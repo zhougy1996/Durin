@@ -2,7 +2,6 @@
 
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/PostProcessPasses.h"
-#include "GBufferContract.h"
 #include "Renderers/DeferredLighting.h"
 #include "Renderers/GroundTruthAmbientOcclusion.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -57,7 +56,6 @@ namespace Durin
 		ASSERT_TRUE(Layout.IsValid());
 		ASSERT_EQ(Layout.NumColorRenderTargets, 1u);
 		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.Format, EPixelFormat::R8_UNORM);
-		EXPECT_EQ(ContactShadow::CalculateTargetBytes(1920, 1080), 2'073'600u);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ContactVisibilityRouteTableIsPureAndBounded)
@@ -262,7 +260,7 @@ namespace Durin
 		EXPECT_LT(FShadow::CalculateTargetBytes(Size, Size), FShadow::MaximumRetainedBytesPerRoute);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudParametersAndCountersAreExplicit)
+	TEST(FRendererRenderTargetLayoutTests, ValidatesVolumetricCloudParameters)
 	{
 		using FRenderer = FVolumetricCloudSpatialRenderer;
 		FRenderer::FParameters Parameters;
@@ -272,34 +270,9 @@ namespace Durin
 		Parameters.PrimarySampleCount = FRenderer::MaximumPrimarySamples;
 		Parameters.LightDirection = FVector3f(0.0f);
 		EXPECT_FALSE(Parameters.IsValid());
-
-		const FRenderer::FRouteInputs Inputs{
-			.bRequested = true,
-			.bRequiredInputsValid = true,
-			.bComputePayloadReady = true,
-			.bComputeTargetReady = true,
-			.bFragmentPayloadReady = true,
-			.bFragmentTargetReady = true,
-			.Width = 1'920,
-			.Height = 1'080,
-			.MaxGroupCountX = 65'535,
-			.MaxGroupCountY = 65'535
-		};
-		const auto Decision = FRenderer::SelectRoute(Inputs);
-		const auto Counters = FRenderer::MakeExecutionCounters(
-			Inputs, Decision, 240, 32
-		);
-		EXPECT_EQ(Counters.Route, FRenderer::ERoute::Compute);
-		EXPECT_EQ(Counters.GroupCountX, 240u);
-		EXPECT_EQ(Counters.GroupCountY, 135u);
-		EXPECT_EQ(Counters.PrimarySamples, 240u);
-		EXPECT_EQ(Counters.LightSamples, 32u);
-		EXPECT_EQ(Counters.TargetBytes, 16'588'800u);
-		EXPECT_EQ(Counters.Dispatches, 1u);
-		EXPECT_EQ(Counters.Draws, 0u);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, GBufferTargetsFreezeFormatsStatesAndByteBudget)
+	TEST(FRendererRenderTargetLayoutTests, GBufferTargetFormatsAndStates)
 	{
 		const FRHIRenderTargetLayout Layout = MakeGBufferTargets();
 		ASSERT_TRUE(Layout.IsValid());
@@ -316,9 +289,6 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
 
 		EXPECT_EQ(Layout.ColorAttachments[4].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(GBufferContract::BytesPerPixel, 16u);
-		EXPECT_EQ(GBufferContract::CalculateTargetBytes(1920, 1080), 33'177'600u);
-		EXPECT_EQ(GBufferContract::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 	}
 
 
@@ -419,7 +389,7 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilRead);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionLayoutAndActiveBytes)
+	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionLayout)
 	{
 		const FRHIRenderTargetLayout Layout =
 			MakeGroundTruthAmbientOcclusionOutput();
@@ -431,19 +401,6 @@ namespace Durin
 		EXPECT_EQ(Color.Format, EPixelFormat::R8_UNORM);
 		EXPECT_EQ(Color.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(GTAO::BytesPerPixel, 1u);
-		EXPECT_EQ(
-			GTAO::CalculateRawTargetBytes(1920, 1080),
-			2'073'600u
-		);
-		EXPECT_EQ(
-			GTAO::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::FullResolution),
-			4'147'200u
-		);
-		EXPECT_EQ(
-			GTAO::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::HalfResolution),
-			3'628'800u
-		);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionHalfMappingIsExact)

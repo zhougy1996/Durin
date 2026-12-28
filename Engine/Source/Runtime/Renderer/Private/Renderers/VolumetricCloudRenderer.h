@@ -16,7 +16,7 @@ namespace Durin
 	struct FPSOPrecacheData;
 	struct FVolumetricCloudPassInputs;
 	struct FCloudDensityReads;
-	struct FSceneRenderTelemetry;
+	struct FSceneViewVolumetricCloudStatistics;
 	struct FRDGTextureParameter;
 	struct FCloudTemporalGraphOutput;
 	enum class ECloudHistoryStatus : int8;
@@ -35,7 +35,6 @@ namespace Durin
 		using ERoute = FSpatial::ERoute;
 		using ERouteReason = FSpatial::ERouteReason;
 		using FParameters = FSpatial::FParameters;
-		using FExecutionCounters = FSpatial::FExecutionCounters;
 		using EQualityTier = FSpatial::EQualityTier;
 
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
@@ -101,13 +100,15 @@ namespace Durin
 		{
 			FRHIUniformBufferRange Uniform;
 			FSpatial::FViewportRect Viewport;
-			FExecutionCounters Counters;
+			FSpatial::FRouteDecision Decision;
+			uint64 PrimarySamples = 0;
+			uint64 LightSamples = 0;
 		};
 
 		auto PrepareSpatialDraw(FRHICommandListImmediate& Commands, const FRenderInput& Input,
 			FSpatial::FRouteDecision Route) -> FPreparedSpatialDraw;
 		void AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw, const FCloudDensityReads& Density,
-			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneRenderTelemetry& Telemetry);
+			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneViewVolumetricCloudStatistics& Statistics);
 		auto PrepareCompositeUniform(FRHICommandListImmediate& Commands, FIntPoint SceneExtent, FIntPoint CloudExtent,
 			bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View) -> FRHIUniformBufferRange;
 		auto EnsureComputeResources_RenderThread() -> bool;

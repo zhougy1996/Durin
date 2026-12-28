@@ -19,7 +19,6 @@ namespace Durin
 
 	namespace RendererPrivate
 	{
-		struct FMeshDrawCommandPassStats;
 		struct FMeshDrawCommand;
 	}
 
@@ -42,7 +41,6 @@ namespace Durin
 	// any contributing pass or scene draw, or after foreign RHI state changes.
 	struct FMeshDrawCommandStateCache
 	{
-		uint32 DrawCalls = 0;
 		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId;
 		const FRHICommandList* CommandList = nullptr;
 		std::shared_ptr<const FRHIParallelRenderPassInfo> RenderPass;

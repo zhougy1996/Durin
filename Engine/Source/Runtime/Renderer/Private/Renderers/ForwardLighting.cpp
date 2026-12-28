@@ -140,7 +140,7 @@ namespace Durin
 		const FDirectionalShadow* MainShadow = nullptr;
 		for (auto& Shadow : View.DirectionalShadows)
 		{
-			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(Commands, Shadow, View.Telemetry.View);
+			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(Commands, Shadow);
 			if (Shadow.Light == View.GetMainDirectionalLight() && Shadow.HasAtlas()) MainShadow = &Shadow;
 		}
 

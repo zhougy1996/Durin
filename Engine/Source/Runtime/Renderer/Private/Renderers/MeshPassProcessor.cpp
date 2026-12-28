@@ -9,13 +9,11 @@
 #include "Logging/LogMacros.h"
 #include "Math/Operations.h"
 #include "Rendering/MeshBatch.h"
-#include "RDG/RDG.h"
+#include "RHICommandList.h"
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Rendering/MeshGeometryRecord.h"
-#include "Renderers/InstanceCullingDrawParams.h"
-#include "RDG/RDGParameters.h"
 
 #include "DynamicRHI.h"
 #include "CoreGlobals.h"
@@ -130,7 +128,7 @@ namespace Durin::RendererPrivate
 		auto& Cache = StateCache ? *StateCache : Local;
 		if (Cache.CommandList != &Commands || !Cache.RenderPass || &Cache.RenderPass->Info.RenderTargetLayout != Commands.GetActiveRenderTargetLayout())
 		{
-			Cache = {.DrawCalls = Cache.DrawCalls, .CommandList = &Commands, .RenderPass = Commands.GetActiveRenderPass()};
+			Cache = {.CommandList = &Commands, .RenderPass = Commands.GetActiveRenderPass()};
 		}
 		// A recording span can visit independent passes with identical local indices.
 		const auto* LocalSet = CachedPipelineId.IsLocal() ? &Pipelines : nullptr;
@@ -198,7 +196,6 @@ namespace Durin::RendererPrivate
 			if constexpr (std::is_same_v<decltype(Args), FRHIDrawIndexedArguments>) Commands.DrawIndexed(Args);
 			else Commands.Draw(Args);
 		}, Geometry.DrawParameters);
-		++Cache.DrawCalls;
 #if PSO_PRECACHING_VALIDATE
 		if (bValidate)
 		{
@@ -432,12 +429,6 @@ namespace Durin::RendererPrivate
 namespace Durin
 {
 	using namespace RendererPrivate;
-	// Readback observers need the whole submitted batch. Lighting needs only the attachments.
-	auto FStaticMeshRenderObservations::CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool
-	{
-		if (GBufferPass) Graph.WaitForPassRecording(GBufferPass);
-		return HasCompleteGBufferDraws(GBufferExpectedDraws);
-	}
 
 	auto FMeshDrawCommandPassSet::FMeshPassDeleter::operator()(FParallelMeshDrawCommandPass* Pass) const -> void
 	{

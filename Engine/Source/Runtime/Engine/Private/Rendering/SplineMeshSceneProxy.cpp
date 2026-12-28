@@ -89,7 +89,6 @@ namespace Durin
 		const auto* Previous = UniformBuffer->GetRHI();
 		UpdateSplineUniform(Commands, *UniformBuffer, InDynamicData.Params);
 		DynamicData = std::move(InDynamicData);
-		++AcceptedDynamicUpdateCount;
 		const auto Before = std::exchange(DeformationRaster, ComputeDeformationRaster(DynamicData.Params));
 		if (Previous != UniformBuffer->GetRHI())
 		{

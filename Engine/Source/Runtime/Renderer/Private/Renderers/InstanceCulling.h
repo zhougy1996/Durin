@@ -12,7 +12,6 @@ namespace Durin
 	class FInstanceCullingContext;
 	struct FInstanceCullingDrawParams;
 	struct FInstanceCullingMergedContext;
-	struct FInstanceCullingTelemetry;
 
 	// One lazy kernel pair shared by the graph's views and cascades.
 	class FInstanceCullingResources
@@ -41,7 +40,7 @@ namespace Durin
 
 	private:
 		friend class FInstanceCullingContext;
-		auto PrepareResources(FInstanceCullingTelemetry& Stats) -> bool;
+		auto PrepareResources() -> bool;
 		auto AddBatch(FInstanceCullingContext& Context, FInstanceCullingDrawParams& Output,
 			const Tasks::FTask& Setup) -> void;
 		auto DeclareBatch(FInstanceCullingMergedContext& Merged, RendererPrivate::EMeshPipelinePass Phase) -> void;

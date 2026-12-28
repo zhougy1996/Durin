@@ -221,10 +221,12 @@ packing.
 
 ## Diagnostics and Qualification
 
-`FSceneViewCounters` reports attempted, successful, and skipped GBuffer draws
-separately for StaticMesh and SplineMesh, plus active
-attachment and retained bytes. Tests can read the four records and the
-RGBA16F SceneColor seed in the post-base-pass extension before lighting.
+GBuffer tracks recording completion only for views requesting occlusion
+feedback or instance visibility capture. Both readbacks require at least
+one native draw and successful submission of every command after instancing.
+If a required cached command is missing, visibility discards the pending
+occlusion batch before scheduling HZB work. This leaves the current frame's
+visibility decisions intact.
 Production allocates no separate emissive texture. Use WorldNormal and
 GeometricNormal for decoded normals, DeviceDepth for raw D32, and
 SceneDepthWorldUnits for linear view depth. The
@@ -232,12 +234,10 @@ SceneDepthWorldUnits for linear view depth. The
 uses the shared material decode for these channels. Repeated tiles and
 exports share one geometry submission per view.
 
-Per-view GPU-culling diagnostics report policy-disabled, unsupported,
-no eligible groups, incompatible inputs, capacity, preparation and dispatch-admission outcomes,
-candidate/group/command/transient-byte counts, separately observed scene and
-standalone scene capacity, actual indirect and remaining
-local-domain direct draws. Submission counters advance when the draw command
-succeeds. Grouped members still count toward logical GBuffer successes.
+After successful recording, primary-view graph capture counts non-spline
+direct draws in the final GBuffer command list. Each merged group counts
+once. Direct fallback counts as direct. The editor shows `N/A` if recording
+was incomplete or no GBuffer result was published.
 Compiled logical queue roles and physical graphics/compute queue
 counts are separate. A scoped subscription to the GPU culling timing channel
 samples the compute interval across frames independently of graph capture.

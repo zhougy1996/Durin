@@ -195,9 +195,10 @@ Direct tests that inspect packed arrays call the update explicitly.
 Light visibility and sorting share a scene light array.
 The renderer identifies each light type through its scene info. Render-thread selection, counts, and SceneInfo
 access remain concrete `FScene` operations and are not part of the publication
-interface. SplineMesh visibility and preparation counters
-separate visible, prepared, rejected, section/triangle, accepted dynamic-update,
-and retained-deformation values and conserve candidates against outcomes.
+interface. Each visibility result owns separate static and spline geometry
+statistics. Cached sections contribute during relevance selection. A primitive
+that also needs a frame build counts once with its build request. Each
+section contributes its instance-weighted triangles once across passes.
 
 A mesh proxy receives its complete material list at creation. Slot assignment
 uses [deferred recreation](#deferred-primitive-recreation). Reload discovers

@@ -53,10 +53,12 @@ callback borrows it for a selected binding.
 
 The main viewport's **Render Options > GPU Instance Culling** starts off for
 each new viewport. Enabling it admits eligible GBuffer groups to indirect
-submission. The Render Graph tab reports actual primary-view GBuffer local
-direct and indirect submissions for the captured frame. When the renderer
-queues an indirect argument readback, the panel also reports its pending,
-failed, canceled or ready state. Ready counts describe that capture.
+submission. The Render Graph tab reports local direct draws for the primary
+GBuffer and indirect draws for the primary view's GBuffer or forward pass.
+A completed pass with no indirect submissions reports zero. Missing or
+incomplete passes show `N/A` for their counts. When the renderer queues an
+indirect argument readback, the panel also reports its pending, failed,
+canceled or ready state. Ready counts describe that capture.
 
 1. In Sandbox, open the level `/Game/Levels/GPUInstanceCulling64`. The Boxes actor has
    one `DInstancedStaticMeshComponent` with 64 saved instances. Both cameras observe

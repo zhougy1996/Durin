@@ -9,9 +9,7 @@
 namespace Durin
 {
 	class FFullscreenGeometryResources;
-	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
-	struct FSceneRenderTelemetry;
 
 	struct FAmbientOcclusionGraphOutput final
 	{
@@ -24,9 +22,7 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const FGBufferGraphOutput& GBuffer;
-		FRendererRDGAllocator& Allocator;
 		FFullscreenGeometryResources& FullscreenGeometry;
-		FSceneRenderTelemetry& Telemetry;
 		FSceneTextureExtent Extent;
 	};
 

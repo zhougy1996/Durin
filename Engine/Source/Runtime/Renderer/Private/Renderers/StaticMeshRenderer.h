@@ -18,7 +18,6 @@ namespace Durin
 	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FRHICommandList;
-	struct FStaticMeshRenderObservations;
 	struct FInstanceCullingDrawParams;
 	struct FMeshDrawCommandPassSet;
 	namespace RendererPrivate { class FMeshPassProcessor; }
@@ -34,18 +33,15 @@ namespace Durin
 	{
 	public:
 		FStaticMeshRenderer() = default;
-		// Pure recording over prepared immutable resources; counters belong to the caller.
-		static auto RecordShadow(FRHICommandList& CommandList, FMeshDrawCommandPassSet& ResolvedView,
+		static auto RecordShadow(FRHICommandList& CommandList, const FMeshDrawCommandPassSet& ResolvedView,
 			const FInstanceCullingDrawParams& PassParameters) -> void;
 
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
 		auto operator=(const FStaticMeshRenderer&)
 			-> FStaticMeshRenderer& = delete;
 
-		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FMeshDrawCommandPassSet& ResolvedView,
+		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, const FMeshDrawCommandPassSet& ResolvedView,
 			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> bool;
-		auto FinalizeExecution_RenderThread(FMeshDrawCommandPassSet& ResolvedView)
-			-> void;
 		auto BuildMeshPasses(FScene& Scene, const FSceneView& View,
 			FSceneVisibilityResult& Selection, FGPUSceneDynamicContext& Dynamic, FMeshDrawCommandPassSet& Output,
 			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {}) -> bool;

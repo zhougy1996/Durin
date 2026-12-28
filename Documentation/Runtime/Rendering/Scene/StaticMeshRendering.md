@@ -373,13 +373,12 @@ Storage sharing leaves sorted translucent submissions separate. Staggered cascad
 updates remain outside this contract.
 
 Visibility counts a primitive once when it selects cached work or requests
-frame-local construction, including primitives that use both paths. Selection
-counts sections and triangles by base-pass bucket before shader selection.
-Water depth and shading share one logical section. Dynamic builds count requests
-per pass, including requests that emit no commands. Persistent command hits
-and misses cover only cache lookups. Draw execution reports actual attempts,
-successes and rejections separately. Renderer publishes a detailed snapshot
-for each successfully submitted view when a telemetry sink is registered.
+frame-local construction, including primitives that use both paths. Cached
+and frame-local work contribute triangle totals by mesh type. Water depth
+and shading share one logical selection. Opt-in mesh work diagnostics count
+dynamic build requests per pass, including requests that emit no commands.
+GBuffer feedback requires a nonempty pass and successful submission of every
+command after instancing. Missing cached commands disqualify occlusion feedback.
 
 Receiver pass setup orders Opaque and Masked commands by base-pass bucket,
 then state bucket and original input order. Grouping stays within each

@@ -61,7 +61,6 @@ namespace Durin
 
 	enum class ERenderPreparationMode : uint8;
 	struct FDrawCommandRelevancePacket;
-	struct FStaticMeshRenderObservations;
 	struct FMeshDrawCommandPassSet;
 	struct FPublishedMeshBuildRequest
 	{
@@ -78,6 +77,8 @@ namespace Durin
 		std::vector<FPublishedMeshBuildRequest> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
 		std::shared_ptr<const FMeshBatchCollector> Dynamic;
+
+		auto NeedsMeshBuild() const -> bool { return Flags.bDynamicRelevance || !UncachedMeshes.empty(); }
 	};
 
 	// Borrowed until frame construction consumes this view's gathered elements.
@@ -92,6 +93,8 @@ namespace Durin
 	struct FSceneVisibilityResult
 	{
 		FSceneViewVisibilityStatistics Counts;
+		FSceneViewGeometryStatistics StaticMesh;
+		FSceneViewGeometryStatistics SplineMesh;
 		std::shared_ptr<const struct FHZBOcclusionFrame> Occlusion;
 		std::shared_ptr<struct FHZBBoundsBatch> PendingTests;
 		std::vector<uint64> FrustumVisibilityMap;
@@ -140,8 +143,7 @@ namespace Durin
 		std::shared_ptr<FDrawCommandRelevancePacket> Commands;
 		std::vector<std::pair<const FPrimitiveSceneInfo*, FPrimitiveViewWork>> Builds;
 		size_t NumDynamicPrimitives = 0;
-		size_t Members = 0;
-		size_t InvalidBoundsFallbacks = 0;
+		bool bHasCasters = false;
 
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 			FProjectedScreenSizeResult Projected, bool bAllowInstanceRanges);

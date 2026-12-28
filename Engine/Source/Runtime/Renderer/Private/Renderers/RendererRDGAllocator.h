@@ -11,18 +11,11 @@ namespace Durin
 	enum class ERDGAllocationObservation : uint8
 	{
 		Scene,
-		GBuffer,
-		GroundTruthAmbientOcclusion,
-		ContactFragment,
-		ContactCompute,
 		VolumetricCloudShadowFragment,
 		VolumetricCloudShadowCompute,
 		VolumetricCloudFragment,
 		VolumetricCloudCompute,
 		VolumetricCloudComposite,
-		GPUCullingCandidates,
-		GPUCullingVisible,
-		GPUCullingArguments,
 		Count,
 	};
 

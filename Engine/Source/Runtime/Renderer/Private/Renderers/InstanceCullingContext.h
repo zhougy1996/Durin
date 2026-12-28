@@ -15,8 +15,6 @@ namespace Durin
 		class FGraphicsMinimalPipelineStateSet;
 		struct FVisibleMeshDrawCommand;
 		struct FMeshDrawCommandOverrideArgs;
-		struct FMeshDrawCommandPassResult;
-		struct FMeshDrawCommandPassStats;
 		using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	}
 	class FGPUSceneDynamicContext;
@@ -25,7 +23,6 @@ namespace Durin
 	class FInstanceCullingManager;
 	struct FInstanceCullingMergedContext;
 	class FRHICommandList;
-	struct FInstanceCullingTelemetry;
 	struct FMeshDrawCommandStateCache;
 	struct FViewFrustum;
 	struct FSceneView;
@@ -42,7 +39,7 @@ namespace Durin
 		explicit FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass) : Pass(InPass) {}
 		RENDERER_API FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass,
 			FInstanceCullingManager& Manager, const FSceneView& View, const FSceneViewRenderOptions& Options,
-			FInstanceCullingTelemetry& Stats, bool bObserveVisibility, const FViewFrustum* Frustum = nullptr);
+			const FViewFrustum* Frustum = nullptr);
 		FInstanceCullingContext(FInstanceCullingContext&&) noexcept = default;
 		auto operator=(FInstanceCullingContext&&) noexcept -> FInstanceCullingContext& = default;
 		FInstanceCullingContext(const FInstanceCullingContext&) = delete;
@@ -53,7 +50,9 @@ namespace Durin
 		void SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& Visible,
 			FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount);
 		auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
-			const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
+			const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs,
+			uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands,
+			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
 		auto GetIndirectArgs() const -> std::span<const FRHIDrawIndexedIndirectArguments>
 		{
 			return bDirectFallback ? std::span<const FRHIDrawIndexedIndirectArguments>{} : std::span(IndirectArgs);
@@ -65,7 +64,13 @@ namespace Durin
 		}
 		auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return Pass; }
 		auto UsesGeneratedIds() const -> bool { return InstanceCullingManager != nullptr; }
-		auto ObservesVisibility() const -> bool { return bCullInstances && bObserveVisibility; }
+		auto IsIndirect(const RendererPrivate::FVisibleMeshDrawCommand& Draw) const -> bool;
+		// Request copy-source usage before BuildRenderingCommands declares the batch.
+		auto RequestVisibilityReadback() -> bool
+		{
+			bVisibilityReadback = bCullInstances;
+			return bVisibilityReadback;
+		}
 		RENDERER_API static auto UploadInstanceIds(FRDGBuilder& Graph, std::vector<uint32> Ids) -> FRDGBufferRef;
 
 	private:
@@ -83,12 +88,11 @@ namespace Durin
 		FUnCulledInstanceLoadBalancer UnCulled;
 		std::vector<FRHIDrawIndexedIndirectArguments> IndirectArgs;
 		std::vector<uint32> DirectIds;
-		FInstanceCullingTelemetry* BuildStats = nullptr;
 		std::array<RendererPrivate::FMeshDrawCommandRun, 3> BasePassRanges{};
 		bool bValidIds = true;
 		bool bDirectFallback = false;
 		RendererPrivate::EMeshPipelinePass Pass;
 		bool bCullInstances = false;
-		bool bObserveVisibility = false;
+		bool bVisibilityReadback = false;
 	};
 } // namespace Durin

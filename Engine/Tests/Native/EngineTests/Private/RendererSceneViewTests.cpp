@@ -708,7 +708,6 @@ namespace Durin
 				Cascade.CasterView.ProjectionMatrix * Cascade.CasterView.ViewMatrix);
 			EXPECT_GT(Cascade.TexelWorldSize.x, 0.0);
 			EXPECT_GT(Cascade.TexelWorldSize.y, 0.0);
-			EXPECT_EQ(Cascade.Filter.ComparisonOperations, 9u);
 			EXPECT_EQ(Cascade.Filter.GuardTexels, 2u);
 		}
 
@@ -851,32 +850,26 @@ namespace Durin
 		const FDirectionalShadowFilter Low = PrepareDirectionalShadowFilter(
 			EDirectionalShadowFilterQuality::Low);
 		EXPECT_EQ(Low.Quality, EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Low.ComparisonOperations, 1u);
 		EXPECT_EQ(Low.GuardTexels, 2u);
 		EXPECT_FLOAT_EQ(Low.FootprintRadiusTexels, 0.5f);
-		EXPECT_FALSE(Low.bUsedInvalidQualityFallback);
 
 		const FDirectionalShadowFilter Medium = PrepareDirectionalShadowFilter(
 			EDirectionalShadowFilterQuality::Medium);
 		EXPECT_EQ(Medium.Quality, EDirectionalShadowFilterQuality::Medium);
-		EXPECT_EQ(Medium.ComparisonOperations, 9u);
 		EXPECT_EQ(Medium.GuardTexels, 2u);
 		EXPECT_FLOAT_EQ(Medium.FootprintRadiusTexels, 1.5f);
 
 		const FDirectionalShadowFilter High = PrepareDirectionalShadowFilter(
 			EDirectionalShadowFilterQuality::High);
 		EXPECT_EQ(High.Quality, EDirectionalShadowFilterQuality::High);
-		EXPECT_EQ(High.ComparisonOperations, 25u);
 		EXPECT_EQ(High.GuardTexels, 3u);
 		EXPECT_FLOAT_EQ(High.FootprintRadiusTexels, 2.5f);
 
 		const FDirectionalShadowFilter Invalid = PrepareDirectionalShadowFilter(
 			static_cast<EDirectionalShadowFilterQuality>(255));
 		EXPECT_EQ(Invalid.Quality, EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Invalid.ComparisonOperations, 1u);
 		EXPECT_EQ(Invalid.GuardTexels, 2u);
 		EXPECT_FLOAT_EQ(Invalid.FootprintRadiusTexels, 0.5f);
-		EXPECT_TRUE(Invalid.bUsedInvalidQualityFallback);
 	}
 
 	TEST(FRendererSceneViewTests,
@@ -965,11 +958,9 @@ namespace Durin
 		EXPECT_FLOAT_EQ(Bounded.RasterConstant, 5.0f);
 		EXPECT_FLOAT_EQ(Bounded.RasterSlope, 0.0f);
 		EXPECT_FLOAT_EQ(Bounded.NormalWorld, DirectionalShadowMaximumNormalOffset);
-		EXPECT_TRUE(Bounded.bTotalClamped);
 		const auto Fallback = CalculateDirectionalShadowBias({0.125, 0.125},
 			{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
 				std::numeric_limits<float>::quiet_NaN()});
-		EXPECT_TRUE(Fallback.bUsedFallback);
 		EXPECT_FLOAT_EQ(Fallback.RasterConstant, 1.25f);
 		EXPECT_FLOAT_EQ(Fallback.RasterSlope, 1.375f);
 		EXPECT_FLOAT_EQ(Fallback.ComparisonDepth, DirectionalShadowComparisonDepthBias);
@@ -991,7 +982,6 @@ namespace Durin
 
 		const auto Invalid = CalculateDirectionalShadowBias(
 			{std::numeric_limits<double>::quiet_NaN(), 0.125});
-		EXPECT_TRUE(Invalid.bUsedFallback);
 		EXPECT_FLOAT_EQ(Invalid.RasterConstant, DirectionalShadowDepthBiasConstant);
 		EXPECT_FLOAT_EQ(Invalid.RasterSlope, DirectionalShadowDepthBiasSlope);
 		EXPECT_FLOAT_EQ(Invalid.RasterClamp, DirectionalShadowDepthBiasClamp);
@@ -1061,7 +1051,6 @@ namespace Durin
 		EXPECT_EQ(Low.Cascades[0].Filter.GuardTexels, 2u);
 		EXPECT_EQ(Invalid.Cascades[0].Filter.Quality,
 			EDirectionalShadowFilterQuality::Low);
-		EXPECT_TRUE(Invalid.Cascades[0].Filter.bUsedInvalidQualityFallback);
 		EXPECT_NE(High.Cascades[0].TexelWorldSize,
 			Low.Cascades[0].TexelWorldSize);
 	}

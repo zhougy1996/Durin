@@ -605,11 +605,11 @@ before releasing inputs.
 `FInstanceCullingContext::SetupDrawCommands` visits each visible command once.
 It appends instance work in source order and compacts adjacent compatible
 commands in place. Each output keeps a bin-local offset. A merged
-command retains the leader's primitive ID and the logical source count. HitProxy
+command retains the leader's primitive ID and combined instance count. HitProxy
 keeps commands separate so each primitive can bind its own token.
 `Draw` start/count ranges index that final array. Setup counts base-pass
 ranges as it emits leaders. Groups never cross base-pass buckets. Each
-indirect group keeps its argument index and source count. Submission rejects
+indirect group keeps its argument index. Submission rejects
 missing indirect bindings without drawing the leader as a direct command.
 
 Every nonempty `FParallelMeshDrawCommandPass::Draw` delegates its final
@@ -653,25 +653,24 @@ Indirect draws bind the start of the view slice. The argument record's
 RDG declares the shared argument buffer as `IndirectArgumentRead`.
 The recorder bounds each argument index by the published view range.
 
-`FMeshDrawCommandPassResult` carries functional completion, source outcomes and
-native/indirect submission counts. Optional detail belongs to
-`FMeshDrawCommandStatsManager`: named CPU-draw/GPU-visibility requests allocate
-pass blocks only on demand. A RenderView statistics output requests CPU detail;
-a telemetry observer additionally requests GPU visibility. `DrawData` records
-source/count/outcome facts for feature-owned classification and reduction.
-Rendering decisions never depend on these observations.
+Mesh submission reports whether all commands succeeded. A failed range
+marks parallel recording incomplete without stopping other ranges.
+The RHI counts recorded draws for the view summary.
+After successful submission, graph capture reads the indirect argument
+count from the primary view's GBuffer or forward pass. Other receiver
+passes use direct draws. Each indirect group owns one argument,
+even if GPU culling rejects all its instances. Direct fallback exposes no
+arguments. Only visibility readback requires copy-source usage on the GPU
+culling buffers.
 
-`QueueDrawRDGIndirectArgsReadback` owns the typed rooted copy pass and query.
-The copy pass declares the shared argument buffer for transfer reads. Once
-drawing completes, it uses the published byte offset and size to read only
-that view's arguments. The query copies the expected records before the
-graph releases the view. Telemetry retains a
-const result handle that may outlive the manager. Each statistics query represents
-one observation and owns its readback directly. Observers receive only GetState
-and GetCounts; transport mutation belongs to the statistics manager. RHI-object
-reuse does not reuse an already parsed query. Failed
-submission cancels the observation. Ready bytes are parsed between Lock/Unlock with exact shape/count
-validation. RHI owns staging capacity/retirement; observations never wait for GPU.
+When GPU culling runs for a captured GBuffer, the GBuffer schedules a rooted
+copy pass after drawing. Incomplete submission or an empty candidate set
+cancels the readback. The copy declares the shared argument buffer for transfer
+reads and uses the published byte offset and size for this view.
+`FInstanceCullingReadback` snapshots the expected arguments before the graph
+releases the culling context. The family capture retains the readback via
+`PollVisibility`, which validates the argument layout and per-group instance
+counts once and caches the result. Polling never waits for GPU completion.
 See [buffer readback](../RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-buffer-readback).
 
 ## Instance Culling Contexts
@@ -685,14 +684,11 @@ completion have separate states.
 
 The renderer selects the primary Forward, GBuffer or ShadowDepth pass
 and directly constructs its move-only `FInstanceCullingContext` with the
-view and optional frustum. Construction records the visibility request
-before checking indirect draw policy. With indirect draws disabled the
-context stays direct without attempting GPU preparation. Otherwise the
-manager checks the family's capability snapshot and prepares both kernels
-once on success. Unsupported hardware and unavailable resources increment
-separate counters and retain direct submission. Only successful GPU
-preparation snapshots a view in RDG. The generated context borrows its view's
-telemetry until merge records the work retained after capacity checks.
+view and optional frustum. With indirect draws disabled the context stays
+direct without attempting GPU preparation. Otherwise the manager checks
+the family's capability snapshot and prepares both kernels once on success.
+Unsupported hardware and unavailable resources retain direct submission.
+Only successful GPU preparation snapshots a view in RDG.
 
 The context enables visibility observation only for requested GBuffer
 culling on generated work. Observation requests copy usage before candidate counts are known. Collecting
@@ -914,8 +910,8 @@ final group count and binds that count in a 16-byte uniform.
 The [ordinary payload](../Shaders/ShaderParameters.md) leaves the registered
 graph parameters unchanged. Both kernels recover the linear
 batch index and reject padding before reading headers or entering barriers.
-Padding consumes no item, batch or visible storage. Dispatch constants are
-per pass and excluded from per-context generated byte statistics.
+Padding consumes no item, batch or visible storage. Dispatch constants
+are per pass.
 
 UE 5.8 creates a deferred context up front and calls `ProcessBatched` from
 RDG callbacks. Durin creates its first batch on demand so phases without
@@ -967,13 +963,8 @@ for 64 singletons. Two or three items use a short search. Larger mixed
 batches distribute item indices by a group-shared prefix maximum. Padding
 lanes participate in barriers before checking the item length. Only
 visibility-tested lanes decode the 18-float4 instance ABI and high/low
-origins. Telemetry counts visibility candidates separately from item,
-batch and output buffer bytes.
-
-Statistics distinguish policy-disabled, unsupported and resources-unavailable
-views. Kernel availability is checked before scheduling. GPUCullingDirectDraws counts actual
-local direct submissions in all GBuffer views. Indirect draw counters also
-include ID generation with visibility tests disabled.
+origins. Primary-view graph capture reports local direct GBuffer submissions
+and indirect draws, including ID generation with visibility tests disabled.
 
 Setup selects direct submission for unavailable resources, unrepresentable
 view parameters and groups outside encoding limits. RDG establishes

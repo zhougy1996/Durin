@@ -424,23 +424,21 @@ views, Renderer assigns a counter to each requested view across its base,
 lighting and output stages. Shared family work stays outside those counters.
 Pass names have no role in attribution. Immediate, parallel raster and owned
 recorders contribute non-empty RHI draws, including indirect draws. Compute
-dispatches and later UI work do not contribute. Mesh and shadow breakdown `DrawCalls` also count emitted native
-submissions, rather than successful logical sources: 64 sources merged into one
-command report one draw. Receiver counts already include GBuffer, forward
-and sorted translucency and must not be added a second time. Shadow counts sum
-native submissions across cascades. Successful source counts remain separate
-Renderer diagnostics. Requesting a statistics output or installing a telemetry
-observer enables detailed mesh pass collection for that invocation; ordinary
-rendering without either request keeps only basic execution outcomes and counts.
+dispatches and later UI work do not contribute. The RHI counts a merged
+draw once. Static mesh, spline and shadow statistics describe prepared
+geometry. Draw counts belong to the view summary. GBuffer feedback requires
+a nonempty command list with no failed submissions. Primary-view graph
+capture collects local direct submissions and requests GPU visibility
+independently of view statistics.
 Contact-shadow statistics carry the actual `Compute`, `Fragment`,
 or inactive route so editor A/B controls cannot confuse a requested preference
 with the producer that completed the view.
 
-Headline triangles count selected main-pass static and spline
-geometry once at the rendered LOD. Shadow triangle submissions remain
-a separate field so changing shadow cascade count does not redefine scene
-geometric complexity. Failed or incomplete renders do not publish partial
-statistics.
+Headline triangles count selected main-pass static and spline geometry
+once at the rendered LOD. Each shadow cascade contributes its prepared
+triangles directly to the requested view's shadow statistics before its
+visibility result is released. Changing the cascade count leaves the main
+geometry total unchanged. Failed views discard their partial statistics.
 
 The expanded statistics overlay and the visible diagnostics panel each request the primary view for the next submission and read the latest snapshot. Their requests coalesce on the owning viewport. Submissions without a UI request skip snapshot publication. Viewport submission consumes the statistics and graph capture requests independently and publishes each requested result on the owning viewport when the family completes.
 The snapshot carries an availability flag and revision and is synchronized for

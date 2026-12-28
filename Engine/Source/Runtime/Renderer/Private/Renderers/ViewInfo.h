@@ -13,10 +13,9 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/RendererProfilingSamples.h"
-#include "Renderers/SceneRenderTelemetry.h"
+#include "ViewRenderStatistics.h"
 #include "Renderers/SceneViewTemporalContext.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -71,10 +70,10 @@ namespace Durin
 		FRDGTextureRef AmbientOcclusion = nullptr;
 		FSceneViewState* ViewState = nullptr;
 		FSceneViewTemporalContext CloudTemporal;
-		FSceneRenderTelemetry Telemetry;
+		EContactShadowExecutionRoute ContactShadowRoute = EContactShadowExecutionRoute::None;
+		FSceneViewVolumetricCloudStatistics CloudStatistics;
 		FSceneColorTiming SceneColorTiming;
 		FRHIDrawCounter* DrawCounter = nullptr;
-		RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
 		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;

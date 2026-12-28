@@ -18,7 +18,6 @@ namespace Durin::Tests
 		FGuid MaskId = FGuid::NewGuid();
 		TStrongObjectPtr<DMaterialParameterCollection> Collection{NewObject<DMaterialParameterCollection>()};
 		TStrongObjectPtr<DMaterial> Material{NewObject<DMaterial>()};
-		FMaterialParameterCollectionLayout Layout;
 
 		void Initialize(FVector4 DefaultColor = FVector4(1, 0, 0, 0))
 		{
@@ -28,9 +27,6 @@ namespace Durin::Tests
 				FMaterialParameterCollectionDeclaration{.Id = MaskId, .Name = FName("Mask"),
 					.Type = EMaterialParameterType::Scalar, .DefaultValue = FVector4(1, 0, 0, 0)}};
 			ASSERT_TRUE(Collection->SetDeclarations(Declarations));
-			auto Built = Collection->BuildLayout();
-			ASSERT_TRUE(Built);
-			Layout = std::move(*Built);
 
 			auto Parameter = [&](FGuid Id) {
 				auto* Expression = NewObject<DMaterialExpressionCollectionParameter>();
@@ -51,24 +47,6 @@ namespace Durin::Tests
 			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 			ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
-		}
-
-		auto MakeSnapshot(FVector4f Color, float Mask = 1.0f) const
-		{
-			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
-			Snapshot->Layout = Layout;
-			Snapshot->Payload = Layout.DefaultPayload;
-			auto Write = [&](FGuid Id, const FVector4f& Value) {
-				const auto& Fields = Layout.UniformLayout.Fields;
-				const auto Field = std::ranges::find(Fields, Id, &FMaterialCollectionField::ParameterId);
-				ASSERT_NE(Field, Fields.end());
-				ASSERT_LE(Field->Size, sizeof(Value));
-				ASSERT_LE(size_t(Field->Offset) + Field->Size, Snapshot->Payload.size());
-				std::memcpy(Snapshot->Payload.data() + Field->Offset, &Value, Field->Size);
-			};
-			Write(ColorId, Color);
-			Write(MaskId, FVector4f(Mask, 0, 0, 0));
-			return Snapshot;
 		}
 	};
 

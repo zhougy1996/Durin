@@ -9,15 +9,9 @@ namespace Durin::GBufferContract
 {
 	// Four RGBA8 GBuffer records plus the existing SceneColor target.
 	inline constexpr uint32 ColorTargetCount = 5;
-	inline constexpr uint64 BytesPerPixel = 16;
 	inline constexpr auto IsSupported(uint32 MaxColorAttachments) -> bool
 	{
 		return MaxColorAttachments >= ColorTargetCount;
-	}
-	inline constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height) -> uint64
-	{
-		const uint64 Pixels = static_cast<uint64>(Width) * Height;
-		return Pixels > std::numeric_limits<uint64>::max() / BytesPerPixel ? std::numeric_limits<uint64>::max() : Pixels * BytesPerPixel;
 	}
 
 	inline constexpr uint8 StandardLitFlag = 1u;

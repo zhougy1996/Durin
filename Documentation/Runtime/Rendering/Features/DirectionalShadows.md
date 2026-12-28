@@ -252,13 +252,9 @@ directional light. Disabling shadow casting must increase the sum of the final
 image's RGB channels. Re-enabling it must restore the original image.
 
 View statistics report the number of lights with valid shadow fits and the
-sum of their active projections. The main light's cascade count and split
-geometry are separate and stay empty when only secondary lights cast shadows.
-Caster counters at each cascade index aggregate all lights.
-
-Telemetry separates unique casters from per-cascade submissions. CPU timings
-separate fitting and caster preparation from resource preparation. Optional
-GPU timings isolate shadow depth from Scene Color.
+sum of their projections. The main light's cascade count stays zero when
+only secondary lights cast shadows. Optional GPU timings isolate shadow
+depth from Scene Color.
 
 `DirectionalShadowPerformanceVulkanTests` uses the same scene at 1920x1080
 with the production task scheduler. After 30 warm-up frames, it measures the

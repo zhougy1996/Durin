@@ -10,8 +10,6 @@
 #include "GBufferGraphOutput.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Math/Operations.h"
@@ -291,14 +289,11 @@ namespace Durin
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
 		using ERoute = ContactShadow::ERoute;
-		using EReason = ContactShadow::ERouteReason;
 		const auto& Prepared = Inputs.Prepared;
 		if (!Prepared || Inputs.Shadow.ContactShadowLength <= 0.0f || !Inputs.GBuffer.bHasDrawCommands) return {};
 
-		const auto PreparedContactRoute = Prepared->Decision;
-		const auto Route = PreparedContactRoute.Route;
+		const auto Route = Prepared->Decision.Route;
 		const auto [Width, Height] = Inputs.Extent;
-		auto& Stats = Inputs.Telemetry.View.ContactShadow;
 		const auto& GBuffer = Inputs.GBuffer;
 		const auto& Textures = GBuffer.Textures;
 		const bool bHasInputs = Textures && GBuffer.Depth
@@ -306,29 +301,11 @@ namespace Durin
 		const auto UniformBuffer = Route != ERoute::FactorOne && bHasInputs
 			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow)
 			: FRHIUniformBufferRange{};
-		std::optional<EReason> Failure;
-		if (Route == ERoute::FactorOne)
-			Failure = PreparedContactRoute.Reason;
-		else if (!UniformBuffer.Buffer)
-			Failure = EReason::InvalidInputs;
-
-		auto GetRetainedBytes = [&Allocator = Inputs.Allocator] {
-			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactFragment)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactCompute);
-		};
-		if (Failure)
-		{
-			Stats.ContactShadowRetainedBytes = GetRetainedBytes();
-			++Stats.ContactShadowRouteReasons[static_cast<size_t>(*Failure)];
-			++Stats.ContactShadowPassFailures;
-			++Stats.ContactShadowFactorOneViews;
-			return {};
-		}
+		if (!UniformBuffer.Buffer) return {};
 
 		const bool bCompute = Route == ERoute::Compute;
 		const auto Visibility = Graph.CreateTexture({
-			.Texture = bCompute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height),
-			.ObservationTag = static_cast<uint32>(bCompute ? ERDGAllocationObservation::ContactCompute : ERDGAllocationObservation::ContactFragment)},
+			.Texture = bCompute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height)},
 			bCompute ? "Scene.ContactShadowVisibility.Compute" : "Scene.ContactShadowVisibility.Fragment");
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		auto FillCommonParameters = [&](auto& Parameters) {
@@ -339,9 +316,7 @@ namespace Durin
 			Parameters.SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		};
 		auto WithTimingAndStats = [&](auto Record) {
-			return [Record = std::move(Record), &Stats, PreparedContactRoute, GetRetainedBytes,
-				TargetBytes = ContactShadow::CalculateTargetBytes(Width, Height)](FRHICommandListImmediate& Cmd) {
-				Stats.ContactShadowRetainedBytes = GetRetainedBytes();
+			return [Record = std::move(Record), &ExecutionRoute = Inputs.ExecutionRoute, Route](FRHICommandListImmediate& Cmd) {
 				const auto TimingSink = ContactShadow::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
@@ -351,21 +326,13 @@ namespace Durin
 				}
 
 				Record(Cmd);
-				if (PreparedContactRoute.Route == ERoute::Compute)
-				{
-					++Stats.ContactShadowDispatches;
-				}
-				else
-				{
-					++Stats.ContactShadowDraws;
-				}
+				ExecutionRoute = Route == ERoute::Compute
+					? EContactShadowExecutionRoute::Compute : EContactShadowExecutionRoute::Fragment;
 				if (Query)
 				{
 					Cmd.EndGPUTimingQuery(Query);
-					TimingSink(Query, PreparedContactRoute.Route);
+					TimingSink(Query, Route);
 				}
-				Stats.ContactShadowActiveBytes += TargetBytes;
-				++Stats.ContactShadowRouteReasons[static_cast<size_t>(PreparedContactRoute.Reason)];
 			};
 		};
 

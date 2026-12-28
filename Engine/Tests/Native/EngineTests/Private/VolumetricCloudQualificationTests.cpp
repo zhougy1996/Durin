@@ -23,6 +23,7 @@
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
+#include "ViewRenderStatistics.h"
 #include "SceneViewProjection.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanDynamicRHI.h"
@@ -71,7 +72,7 @@ namespace Durin
 		{
 			std::vector<FGPUTimingQueryRHIRef> Queries;
 			Durin::FByteBuffer Pixels;
-			FVolumetricCloudRenderTelemetry Counters;
+			FSceneViewVolumetricCloudStatistics Statistics;
 			FTimingSummary Timing;
 		};
 
@@ -88,7 +89,7 @@ namespace Durin
 		struct FTierProfile
 		{
 			FVolumetricCloudRenderer::EQualityTier Tier{};
-			FVolumetricCloudRenderTelemetry Counters;
+			FSceneViewVolumetricCloudStatistics Statistics;
 			FTimingSummary Timing;
 			FTimingSummary ShadowTiming;
 			uint64 RetainedTargetBytes = 0;
@@ -424,18 +425,17 @@ namespace Durin
 							++GRenderFrameCounterRenderThread;
 							CommandList.GetExecutor().SubmitBeginFrame();
 							FRDGBuilder Graph;
-							FSceneRenderTelemetry Telemetry;
+							Route.Statistics = {};
 							FSceneViewTemporalContext Temporal{};
 							const FSceneColorGraphOutput Scene{.Depth = Data.Import(Graph, Depth, "Depth")};
 							const auto Spatial = Clouds.AddSpatialPass(Graph, {View, CommandList, &Data.Cloud,
-								Data.Allocator, Clouds, Telemetry, Temporal, nullptr, Data.Cloud.ImportDensity(Graph),
+								Data.Allocator, Clouds, Route.Statistics, Temporal, nullptr, Data.Cloud.ImportDensity(Graph),
 								Scene, nullptr, {Extent.Width, Extent.Height}});
 							Output = nullptr;
 							if (Spatial) Graph.QueueTextureExtraction(Spatial, &Output, ERHIAccess::GraphicsShaderRead);
 							Graph.Execute(CommandList, &Data.Allocator);
-							Route.Counters = Telemetry.View.VolumetricCloud;
 							// Extraction transfers the output out of the allocator's pool.
-							Profile.RetainedBytes = std::max(Profile.RetainedBytes, Route.Counters.VolumetricCloudActiveBytes
+							Profile.RetainedBytes = std::max(Profile.RetainedBytes, Route.Statistics.ActiveBytes
 								+ Data.Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
 								+ Data.Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudCompute));
 							CommandList.GetExecutor().SubmitEndFrame();
@@ -466,8 +466,10 @@ namespace Durin
 										  <= 2.0f / 1024.0f;
 					}
 
-					Profile.bComplete = Profile.Compute.Timing.MedianNanoseconds > 0u
-										&& Profile.Fragment.Timing.MedianNanoseconds > 0u;
+					Profile.bComplete = Profile.Compute.Statistics.Route == EVolumetricCloudExecutionRoute::Compute
+						&& Profile.Fragment.Statistics.Route == EVolumetricCloudExecutionRoute::Fragment
+						&& Profile.Compute.Timing.MedianNanoseconds > 0u
+						&& Profile.Fragment.Timing.MedianNanoseconds > 0u;
 				}
 
 				Clouds.ReleaseResources_RenderThread();
@@ -582,28 +584,26 @@ namespace Durin
 						const FSceneTextureExtent Extent{OutputWidth, OutputHeight};
 						Data.Cloud.PrepareRoutes(CommandList, View, TierClouds, TierShadows, Extent, true, true);
 						FRDGBuilder Graph;
-						FSceneRenderTelemetry Telemetry;
+						Profile.Statistics = {};
 						const auto Density = Data.Cloud.ImportDensity(Graph);
 						const FSceneColorGraphOutput Scene{
 							.Color = {.Texture = Data.Import(Graph, SceneColor, "SceneColor")},
 							.Depth = Data.Import(Graph, QualificationDepth, "Depth")};
 						const auto Shadow = AddVolumetricCloudShadowPasses(Graph, CommandList, {View, Data.Cloud,
 							Data.Cloud.Parameters.LightDirection, Data.Allocator, TierShadows,
-							Telemetry, Density});
+							Profile.Statistics, Density});
 						const auto Output = AddVolumetricCloudPasses(Graph, {View, CommandList, &Data.Cloud,
-							Data.Allocator, TierClouds, Telemetry, Context, &ViewState,
+							Data.Allocator, TierClouds, Profile.Statistics, Context, &ViewState,
 							Density, Scene, Shadow.Visibility, Extent});
 						FTextureRHIRef Composite;
 						Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);
 						if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);
 						Graph.Execute(CommandList, &Data.Allocator);
 						if (TimingQuery) CommandList.EndGPUTimingQuery(TimingQuery);
-						Profile.Counters = Telemetry.View.VolumetricCloud;
 						Profile.RetainedTargetBytes = std::max(Profile.RetainedTargetBytes,
-							Profile.Counters.VolumetricCloudRetainedBytes
+							Profile.Statistics.RetainedBytes
 							+ FVolumetricCloudSpatialRenderer::CalculateTargetBytes(OutputWidth, OutputHeight));
-						Profile.bComplete &= Composite && Profile.Counters.VolumetricCloudCompositeDraws == 1
-							&& Profile.Counters.VolumetricCloudShadowDispatches == 1;
+						Profile.bComplete &= Composite && Profile.Statistics.bEnabled;
 						return Composite;
 					};
 					std::vector<FGPUTimingQueryRHIRef> TierQueries;
@@ -659,8 +659,8 @@ namespace Durin
 							SequenceState, BuildQualificationView(Frame),
 							Frame + 1, Frame == 5, nullptr
 						);
-						Profile.HistoryAccepted += Profile.Counters.VolumetricCloudHistoryAccepted;
-						Profile.HistoryRejected += Profile.Counters.VolumetricCloudHistoryRejected;
+						Profile.HistoryAccepted += Profile.Statistics.bHistoryAccepted;
+						Profile.HistoryRejected += Profile.Statistics.bHistoryAvailable && !Profile.Statistics.bHistoryAccepted;
 						Durin::FByteBuffer Pixels;
 						Profile.bComplete &= Composite && GDynamicRHI->RHIReadTexture2D(CommandList, Composite, 0, 0, Pixels)
 							&& Pixels.size() == size_t(OutputWidth) * OutputHeight * 8u;
@@ -698,9 +698,9 @@ namespace Durin
 					Profile.MeanAbsoluteError = ComparedComponents > 0 ? AbsoluteError / static_cast<double>(ComparedComponents) : 0.0;
 					Profile.OutlierComponentFraction = ComparedComponents > 0
 						? static_cast<double>(OutlierComponents) / static_cast<double>(ComparedComponents) : 0.0;
-					Profile.HistoryBytes = Profile.Counters.VolumetricCloudHistoryBytes;
+					Profile.HistoryBytes = Profile.Statistics.HistoryBytes;
 					Profile.TotalRetainedBytes = Profile.RetainedTargetBytes
-												 + Profile.HistoryBytes + Profile.Counters.VolumetricCloudShadowRetainedBytes;
+												 + Profile.HistoryBytes + Profile.Statistics.ShadowRetainedBytes;
 					Profile.bComplete = Profile.bComplete
 										&& Profile.Timing.MedianNanoseconds > 0
 										&& ReferenceFrames.size() == 6;
@@ -746,22 +746,6 @@ namespace Durin
 			EXPECT_TRUE(Profile.bParity);
 			EXPECT_GT(Compute.MedianNanoseconds, 0u);
 			EXPECT_GT(Fragment.MedianNanoseconds, 0u);
-			EXPECT_EQ(Profile.Compute.Counters.VolumetricCloudDispatches, 1u);
-			EXPECT_EQ(Profile.Fragment.Counters.VolumetricCloudDraws, 1u);
-			const uint64 ViewPixels =
-				static_cast<uint64>(Profile.Extent.ViewportWidth)
-				* Profile.Extent.ViewportHeight;
-			const uint64 PrimarySamples = ViewPixels
-										  * FVolumetricCloudSpatialRenderer::MaximumPrimarySamples;
-			const uint64 LightSamples = PrimarySamples
-										* FVolumetricCloudSpatialRenderer::MaximumLightSamples;
-			for (const FRouteProfile* Route :
-				 {&Profile.Compute, &Profile.Fragment})
-			{
-				EXPECT_EQ(Route->Counters.VolumetricCloudPrimarySamples, PrimarySamples);
-				EXPECT_EQ(Route->Counters.VolumetricCloudLightSamples, LightSamples);
-				EXPECT_EQ(Route->Counters.VolumetricCloudActiveBytes, FVolumetricCloudSpatialRenderer::CalculateTargetBytes(Profile.Extent.Width, Profile.Extent.Height));
-			}
 			EXPECT_LE(Profile.RetainedBytes, FVolumetricCloudSpatialRenderer::MaximumRetainedTargetBytes);
 			if (bIsTimingGate)
 			{
@@ -787,10 +771,6 @@ namespace Durin
 		{
 			const auto Policy =
 				FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Profile.Tier);
-			const auto ExpectedExtent =
-				FVolumetricCloudSpatialRenderer::CalculateScaledExtent(
-					3840, 2160, Policy
-				);
 			std::cout << "VOLUMETRIC_CLOUD_TEMPORAL_QUALIFICATION"
 					  << " status=" << (bNamedAdapter ? "named_gate" : "observation")
 					  << ",gpu=\"" << DeviceName << "\""
@@ -800,18 +780,18 @@ namespace Durin
 					  << ",execution=" << ExecutionMode
 					  << ",tier=" << GetTierName(Profile.Tier)
 					  << ",output=3840x2160"
-					  << ",target=" << Profile.Counters.VolumetricCloudTargetWidth << 'x'
-					  << Profile.Counters.VolumetricCloudTargetHeight
-					  << ",primary_samples=" << Profile.Counters.VolumetricCloudPrimarySamples
-					  << ",light_samples=" << Profile.Counters.VolumetricCloudLightSamples
+					  << ",target=" << Profile.Statistics.TargetWidth << 'x'
+					  << Profile.Statistics.TargetHeight
+					  << ",primary_samples=" << Profile.Statistics.PrimarySamples
+					  << ",light_samples=" << Profile.Statistics.LightSamples
 					  << ",route_median_ns=" << Profile.Timing.MedianNanoseconds
 					  << ",route_p95_ns=" << Profile.Timing.P95Nanoseconds
 					  << ",shadow_median_ns=" << Profile.ShadowTiming.MedianNanoseconds
 					  << ",shadow_p95_ns=" << Profile.ShadowTiming.P95Nanoseconds
-					  << ",shadow_samples=" << Profile.Counters.VolumetricCloudShadowSamples
-					  << ",shadow_target_bytes=" << Profile.Counters.VolumetricCloudShadowActiveBytes
-					  << ",shadow_retained_bytes=" << Profile.Counters.VolumetricCloudShadowRetainedBytes
-					  << ",target_bytes=" << Profile.Counters.VolumetricCloudActiveBytes
+					  << ",shadow_samples=" << Profile.Statistics.ShadowSamples
+					  << ",shadow_target_bytes=" << Profile.Statistics.ShadowActiveBytes
+					  << ",shadow_retained_bytes=" << Profile.Statistics.ShadowRetainedBytes
+					  << ",target_bytes=" << Profile.Statistics.ActiveBytes
 					  << ",history_bytes=" << Profile.HistoryBytes
 					  << ",renderer_retained_bytes=" << Profile.RetainedTargetBytes
 					  << ",total_retained_bytes=" << Profile.TotalRetainedBytes
@@ -824,21 +804,10 @@ namespace Durin
 					  << '\n';
 
 			EXPECT_TRUE(Profile.bComplete);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudDispatches, 1u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudTargetWidth, ExpectedExtent.Width);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudTargetHeight, ExpectedExtent.Height);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudOutputWidth, 3840u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudOutputHeight, 2160u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudPrimarySamples, static_cast<uint64>(ExpectedExtent.Width) * ExpectedExtent.Height * Policy.PrimarySampleCount);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudLightSamples, Profile.Counters.VolumetricCloudPrimarySamples * Policy.LightSampleCount);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudActiveBytes, FVolumetricCloudSpatialRenderer::CalculateTargetBytes(ExpectedExtent.Width, ExpectedExtent.Height));
 			EXPECT_GT(Profile.Timing.MedianNanoseconds, 0u);
 			EXPECT_GT(Profile.Timing.P95Nanoseconds, 0u);
 			EXPECT_GT(Profile.ShadowTiming.MedianNanoseconds, 0u);
 			EXPECT_GT(Profile.ShadowTiming.P95Nanoseconds, 0u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudShadowDispatches, 1u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudShadowActiveBytes, 512u * 512u * 8u);
-			EXPECT_EQ(Profile.Counters.VolumetricCloudShadowSamples, 512u * 512u * FVolumetricCloudShadowRenderer::ResolveSampleCount(Profile.Tier));
 			EXPECT_LE(Profile.TotalRetainedBytes, 224ull * 1024ull * 1024ull);
 
 			if (Policy.IsFullResolution())

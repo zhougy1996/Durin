@@ -1,11 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "SceneView.h"
 
 namespace Durin::GTAO
 {
-	inline constexpr uint64 BytesPerPixel = 1;
 	struct FRectangle
 	{
 		uint32 X = 0;
@@ -33,29 +31,5 @@ namespace Durin::GTAO
 			HalfY,
 			static_cast<uint32>(HalfEndX - HalfX),
 			static_cast<uint32>(HalfEndY - HalfY)};
-	}
-	inline constexpr auto CalculateRawTargetBytes(uint32 Width, uint32 Height)
-		-> uint64
-	{
-		const uint64 Pixels = static_cast<uint64>(Width) * Height;
-		return Pixels > std::numeric_limits<uint64>::max() / BytesPerPixel
-			? std::numeric_limits<uint64>::max()
-			: Pixels * BytesPerPixel;
-	}
-	inline constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height,
-		EGroundTruthAmbientOcclusionQuality Quality) -> uint64
-	{
-		const uint64 RawBytes = CalculateRawTargetBytes(Width, Height);
-		if (Quality == EGroundTruthAmbientOcclusionQuality::FullResolution)
-		{
-			return RawBytes > std::numeric_limits<uint64>::max() / 2
-				? std::numeric_limits<uint64>::max()
-				: RawBytes * 2;
-		}
-		const uint64 HalfBytes = CalculateRawTargetBytes(
-			CalculateHalfExtent(Width), CalculateHalfExtent(Height));
-		return HalfBytes > (std::numeric_limits<uint64>::max() - RawBytes) / 3
-			? std::numeric_limits<uint64>::max()
-			: RawBytes + HalfBytes * 3;
 	}
 }

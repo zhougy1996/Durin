@@ -3,7 +3,7 @@
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Renderers/SceneRenderTelemetry.h"
+#include "ViewRenderStatistics.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
 #include "RDG/RDG.h"
@@ -313,7 +313,7 @@ namespace Durin
 		FRDGTextureParameter BaseDensity, DetailDensity, Weather;
 		FCloudShadowProjection* Projection = nullptr;
 		FRendererRDGAllocator* Allocator = nullptr;
-		FSceneRenderTelemetry* Telemetry = nullptr;
+		FSceneViewVolumetricCloudStatistics& Statistics;
 	};
 
 	auto FVolumetricCloudShadowRenderer::AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -331,12 +331,7 @@ namespace Durin
 			: State->FragmentResources && FullscreenGeometry.GetVertexBuffer_RenderThread() && FullscreenGeometry.GetIndexBuffer_RenderThread();
 		if (!bInputsValid || !bRouteReady)
 		{
-			const auto Reason = !bInputsValid ? ERouteReason::InvalidInputs
-				: bComputeRoute ? ERouteReason::ComputePayloadUnavailable : ERouteReason::FragmentUnavailable;
-			auto& Stats = Inputs.Telemetry->View.VolumetricCloud;
-			++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Reason)];
-			++Stats.VolumetricCloudShadowFactorOneViews;
-			Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Inputs.Allocator);
+			Inputs.Statistics.ShadowRetainedBytes = GetRetainedShadowBytes(*Inputs.Allocator);
 			return nullptr;
 		}
 		const auto Output = Graph.CreateTexture({
@@ -360,7 +355,7 @@ namespace Durin
 		auto WithTimingAndStats = [&](auto RecordDraw) {
 			return [RecordDraw = std::move(RecordDraw), Decision, TargetBytes = CalculateTargetBytes(Width, Height),
 			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
-			 Telemetry = Inputs.Telemetry](FRHICommandListImmediate& Cmd) {
+			 &Stats = Inputs.Statistics](FRHICommandListImmediate& Cmd) {
 				const auto TimingSink = FVolumetricCloudShadowRenderer::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
@@ -374,20 +369,14 @@ namespace Durin
 					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query, Decision.Route);
 				}
-				auto& Stats = Telemetry->View.VolumetricCloud;
-				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Decision.Reason)];
-				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
-				Stats.VolumetricCloudShadowActiveBytes += TargetBytes;
-				Stats.VolumetricCloudShadowSamples += Samples;
+				Stats.ShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
+				Stats.ShadowActiveBytes += TargetBytes;
+				Stats.ShadowSamples += Samples;
 
 				if (Decision.Route == ERoute::Compute)
-				{
-					++Stats.VolumetricCloudShadowDispatches;
-				}
-				else
-				{
-					++Stats.VolumetricCloudShadowDraws;
-				}
+					Stats.ShadowRoute = EVolumetricCloudExecutionRoute::Compute;
+				else if (Stats.ShadowRoute == EVolumetricCloudExecutionRoute::None)
+					Stats.ShadowRoute = EVolumetricCloudExecutionRoute::Fragment;
 			};
 		};
 
@@ -439,7 +428,7 @@ namespace Durin
 			.BaseDensity = Density.BaseDensity, .DetailDensity = Density.DetailDensity, .Weather = Density.Weather,
 			.Projection = &Output.Projection,
 			.Allocator = &Inputs.Allocator,
-			.Telemetry = &Inputs.Telemetry};
+			.Statistics = Inputs.Statistics};
 		Pass.Draw.Parameters.LightDirection = Inputs.LightDirection;
 		Output.Visibility = Inputs.Renderer.AddShadowPass(Graph, Commands, Pass);
 		return Output;

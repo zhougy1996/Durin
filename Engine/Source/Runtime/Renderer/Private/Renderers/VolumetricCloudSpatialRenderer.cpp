@@ -209,28 +209,4 @@ namespace Durin
 			return {ERoute::Disabled, ERouteReason::FragmentTargetUnavailable};
 		return {ERoute::Disabled, ERouteReason::FragmentPayloadUnavailable};
 	}
-
-	auto FVolumetricCloudSpatialRenderer::MakeExecutionCounters(
-		const FRouteInputs& Inputs, const FRouteDecision& Decision, uint64 PrimarySamples, uint64 LightSamples
-	) -> FExecutionCounters
-	{
-		FExecutionCounters Counters{
-			.Route = Decision.Route,
-			.Reason = Decision.Reason,
-			.PrimarySamples = PrimarySamples,
-			.LightSamples = LightSamples,
-			.TargetBytes = Decision.Route == ERoute::Disabled ? 0 : CalculateTargetBytes(Inputs.Width, Inputs.Height)
-		};
-		if (Decision.Route == ERoute::Compute)
-		{
-			Counters.GroupCountX = CalculateGroupCount(Inputs.Width);
-			Counters.GroupCountY = CalculateGroupCount(Inputs.Height);
-			Counters.Dispatches = 1;
-		}
-		else if (Decision.Route == ERoute::Fragment)
-		{
-			Counters.Draws = 1;
-		}
-		return Counters;
-	}
 } // namespace Durin

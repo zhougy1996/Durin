@@ -341,7 +341,7 @@ Each shadow cascade owns its mesh passes and writes one array layer.
 Recording writes draw counts only to that cascade. Workers do not access
 renderer caches or publish global telemetry. Independent cascades can record
 concurrently when the scheduler is running. After recording, `FinishViews`
-publishes requested telemetry on the render thread without a graph pass.
+builds the requested view statistics on the render thread without a graph pass.
 `DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths.
 The serial path records owned command lists inline.
 An active GPU timing query brackets all cascades on the immediate path.
@@ -457,9 +457,10 @@ imported boundary access without competing manual transitions.
 
 ## Telemetry and Observation
 
-Feature-owned observations reduce once into `FSceneViewStatistics` after successful
-view completion. Policy, readiness and pass success never depend on telemetry.
-Native draw counts, optional per-draw statistics and asynchronous GPU visibility
+For each requested successful view, `FinishViews` reads visibility, mesh and
+shadow results from their owners. Cloud passes populate the cloud statistics
+directly. Contact shadow passes record the executed route. Native draw counts
+and asynchronous GPU visibility
 follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Capacity, admitted upload traffic and backend residency are distinct measurements.
 The `RendererSamples::LocalLightGather` clock starts after visibility launch.
@@ -468,7 +469,8 @@ classification falls outside the sample. Subscribe to `LocalLightPack`
 for writing local light records into the grid upload. Views
 without a grid emit no packing sample. RDG can reuse physical allocations for
 transient light grids, so grid capacity alone does not measure device memory growth.
-Both samples are independent of view telemetry and gate their own clock reads. Capture and timing passes are explicit graph roots.
+Both samples gate their own clock reads independently of view statistics.
+Capture and timing passes are explicit graph roots.
 
 Plugins use [scene view extensions](SceneViewExtensions.md) for family and view passes.
 Tests register [texture observations](RenderGraphDiagnostics.md#pass-output-observation)

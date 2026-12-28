@@ -14,7 +14,6 @@
 
 namespace Durin
 {
-	struct FDirectionalShadowRenderTelemetry;
 	struct FRHISamplerDesc;
 	class FPrimitiveSceneInfo;
 	inline constexpr uint32 MaxDirectionalShadowCascades = DirectionalShadow::MaxCascades;
@@ -35,8 +34,6 @@ namespace Durin
 		float NormalWorld = 0.0f;
 		float ComparisonDepth = DirectionalShadowComparisonDepthBias;
 		float NormalizedRasterSeparation = 0.0f;
-		bool bUsedFallback = false;
-		bool bTotalClamped = false;
 	};
 
 	struct FDirectionalShadowVolume
@@ -53,10 +50,8 @@ namespace Durin
 	{
 		EDirectionalShadowFilterQuality Quality =
 			EDirectionalShadowFilterQuality::Low;
-		uint32 ComparisonOperations = 1;
 		uint32 GuardTexels = DirectionalShadowLowGuardTexels;
 		float FootprintRadiusTexels = 0.5f;
-		bool bUsedInvalidQualityFallback = false;
 	};
 
 	// One fitted cascade owns its caster input and depth work through recording.
@@ -104,7 +99,7 @@ namespace Durin
 	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
 		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
 		std::span<FDirectionalShadow> Lights,
-		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication = {}) -> Tasks::TTask<bool>;
+		bool bAllowInstanceRanges, const Tasks::FTask& Publication = {}) -> Tasks::TTask<bool>;
 
 	RENDERER_API auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc;
 	RENDERER_API auto PrepareDirectionalShadowFilter(

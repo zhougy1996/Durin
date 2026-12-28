@@ -6,11 +6,12 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SceneRenderer.h"
+#include "Renderers/ViewInfo.h"
+#include "ViewRenderStatistics.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RHIDrawCounter.h"
@@ -46,15 +47,13 @@ namespace Durin
 	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
-		auto& Telemetry = ViewInfo.Telemetry;
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto Buffer = SceneUniforms.GetBuffer(Graph);
 		const auto Count = Buffer.operator->() ? Buffer->GPUSceneNumAllocatedInstances : 0;
-		const bool ObserveVisibility = ViewInfo.MeshDrawCommandStats.CollectGPUVisibilityStats();
 		// Only the phase's primary pass participates in deferred GPU batching.
 		// Siblings still order and prepare their own direct streams independently.
 		const auto Schedule = [&](FMeshDrawCommandPassSet& Draws, P Primary, const FSceneView& View,
-			FInstanceCullingTelemetry& Stats, const std::optional<FViewFrustum>& Frustum = {}) {
+			const std::optional<FViewFrustum>& Frustum = {}) {
 			if (!Draws.GPUSceneView.MatchesSubmission(GPUSceneDynamicContext)) return false;
 			if (Primary == P::GBuffer) Draws.Get(Primary); // Account for an empty GBuffer view.
 			for (const auto& Entry : Draws.Entries)
@@ -62,7 +61,7 @@ namespace Durin
 				if (!Entry) continue;
 				const bool IsActivePrimary = Entry->GetPass() == Primary && (Primary == P::GBuffer || Entry->GetMaxNumDraws());
 				auto Context = IsActivePrimary
-					? FInstanceCullingContext(Primary, Manager, View, Family.Options, Stats, ObserveVisibility,
+					? FInstanceCullingContext(Primary, Manager, View, Family.Options,
 						Frustum ? &*Frustum : nullptr)
 					: FInstanceCullingContext(Entry->GetPass());
 				if (!Entry->DispatchInstanceSetup(Graph, GPUSceneDynamicContext, Family.Options.bEnableDynamicInstancing,
@@ -71,14 +70,13 @@ namespace Durin
 			return true;
 		};
 		const auto ReceiverPass = FamilyPipelineState.GetReceiverPass();
-		auto& Stats = ReceiverPass == P::Forward ? Telemetry.View.Forward : Telemetry.View.GBuffer;
-		if (!Schedule(ViewInfo.MeshPasses, ReceiverPass, ViewInfo, Stats, ViewInfo.MainViewCulling.Frustum))
+		if (!Schedule(ViewInfo.MeshPasses, ReceiverPass, ViewInfo, ViewInfo.MainViewCulling.Frustum))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		for (auto& Shadow : ViewInfo.DirectionalShadows)
 		{
 			if (!Shadow.HasAtlas()) continue;
 			for (auto& Projection : Shadow.Cascades)
-				if (!Schedule(Projection.Passes, P::ShadowDepth, Projection.CasterView, Telemetry.View.ShadowDepth))
+				if (!Schedule(Projection.Passes, P::ShadowDepth, Projection.CasterView))
 					return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		return ERenderViewResult::Success;
@@ -153,7 +151,7 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FInitViewTasks& InitTasks) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
@@ -190,25 +188,9 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
 			if (!Visibility.ProcessRenderThreadTasks(Index))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			View.Visibility.Occlusion.reset();
-
-			// A collection callback may change qualification policy for the next view.
-			auto& Telemetry = View.Telemetry.View;
-			const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
-			const bool bCapturePrimary = Family.bCaptureGraph && Index == 0;
-			View.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
-				.bDrawStats = Statistics || bObserveViewTelemetry || bCapturePrimary,
-				.bGPUVisibility = bCapturePrimary});
-			Telemetry.VolumetricCloud.VolumetricCloudQuality =
-				CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
-			Telemetry.VolumetricCloud.VolumetricCloudDebugMode =
-				CanonicalizeVolumetricCloudDebugMode(View.Settings.VolumetricCloud.DebugMode);
-			Telemetry.Visibility = View.Visibility.Counts;
-			if (View.Visibility.PendingTests)
-				Telemetry.OcclusionHistoryHits = View.Visibility.PendingTests->HistoryHits;
 		}
 		Visibility.Finish();
 		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(Views);
@@ -244,7 +226,6 @@ namespace Durin
 			{
 				for (auto& Projection : Shadow.Cascades)
 				{
-					const auto Start = FTime::Nanoseconds();
 					auto Packets = std::move(Projection.Casters);
 					FSceneVisibilityResult Selection;
 					Selection.PersistentRevision = View.Visibility.PersistentRevision;
@@ -256,11 +237,12 @@ namespace Durin
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Projection.Passes, ERenderPreparationMode::ShadowDepth,
 						std::array{Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp});
-					auto& Stats = View.Telemetry.View.DirectionalShadow;
-					const auto Duration = FTime::Nanoseconds() - Start;
-					Stats.ShadowStaticSplinePreparationNanoseconds += Duration;
-					Stats.ShadowLogicalPreparationNanoseconds += Duration;
 					if (!Built) return ERenderViewResult::RendererResourcesUnavailable;
+					if (Index < Result.PerViewStatistics.size())
+					{
+						auto& Statistics = Result.PerViewStatistics[Index].Shadow;
+						Statistics.Triangles += Selection.StaticMesh.Triangles + Selection.SplineMesh.Triangles;
+					}
 				}
 			}
 		}
@@ -310,7 +292,7 @@ namespace Durin
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		{
 			FInitViewTasks InitTasks;
-			Result.Result = BeginInitViews(Graph, Commands, Result, InitTasks);
+			Result.Result = BeginInitViews(Graph, Commands, InitTasks);
 			if (Result.Result == ERenderViewResult::Success)
 				Result.Result = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
 			else if (Scene)
@@ -320,7 +302,7 @@ namespace Durin
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		if (Result.Result == ERenderViewResult::Success)
 		{
-			if (Render(Graph, Commands, InstanceCullingManager))
+			if (Render(Graph, Commands, InstanceCullingManager, Family.bCaptureGraph ? &Result.InstanceCulling : nullptr))
 			{
 				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
@@ -336,11 +318,48 @@ namespace Durin
 		if (Result.Result != ERenderViewResult::Success)
 		{
 			Result.PerViewStatistics.clear();
+			Result.InstanceCulling = {};
 			return Result;
 		}
 		if (bCountInvocation && !Result.PerViewStatistics.empty())
 			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.WaitAndGetNumRecordedDrawCommands() - DrawsBefore;
 		return Result;
+	}
+
+	static auto AddSaturated(uint64 A, uint64 B) -> uint64
+	{
+		return B > std::numeric_limits<uint64>::max() - A
+			? std::numeric_limits<uint64>::max() : A + B;
+	}
+
+	static void FinishSceneViewStatistics(const FViewInfo& RenderView,
+		const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics& Result)
+	{
+		Result.Visibility = RenderView.Visibility.Counts;
+		Result.StaticMesh = RenderView.Visibility.StaticMesh;
+		Result.SplineMesh = RenderView.Visibility.SplineMesh;
+		Result.Summary.Triangles = AddSaturated(
+			Result.StaticMesh.Triangles, Result.SplineMesh.Triangles
+		);
+		for (const auto& Shadow : RenderView.DirectionalShadows)
+		{
+			++Result.Shadow.ShadowedLights;
+			Result.Shadow.Projections += Shadow.NumCascades();
+			if (Shadow.Light == RenderView.GetMainDirectionalLight())
+				Result.Shadow.MainLightCascades = Shadow.NumCascades();
+		}
+		Result.Lights.Directional = static_cast<uint32>(RenderView.VisibleDirectionalLights.size());
+		for (const auto& Light : RenderView.GetVisibleLocalLights(SortedLightSet))
+		{
+			if (Light.SortKey == FSortedLightSceneInfo::ESortKey::Point) ++Result.Lights.Point;
+			else ++Result.Lights.Spot;
+		}
+		Result.Shadow.bEnabled = Result.Shadow.Projections != 0;
+		Result.Shadow.ContactRoute = RenderView.ContactShadowRoute;
+		Result.Shadow.bContactEnabled = Result.Shadow.ContactRoute != EContactShadowExecutionRoute::None;
+		Result.VolumetricCloud = RenderView.CloudStatistics;
+		Result.VolumetricCloud.Quality = CanonicalizeVolumetricCloudQuality(RenderView.Settings.VolumetricCloud.Quality);
+		Result.VolumetricCloud.DebugMode = CanonicalizeVolumetricCloudDebugMode(RenderView.Settings.VolumetricCloud.DebugMode);
 	}
 
 	auto FSceneRenderer::FinishViews(FSceneViewFamilyResult& Result) -> void
@@ -355,30 +374,20 @@ namespace Durin
 			}
 			if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.clear();
 		}
-		if (!Result.PerViewStatistics.empty() || IsViewRenderTelemetryObserved())
+		for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
 		{
-			for (size_t Index = 0; Index < Views.size(); ++Index)
+			const auto& View = Views[Index];
+			auto& Statistics = Result.PerViewStatistics[Index];
+			if (View.SceneResult != ERenderViewResult::Success)
 			{
-				auto& View = Views[Index];
-				if (View.SceneResult != ERenderViewResult::Success) continue;
-				auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
-				View.Telemetry.Publish(View, SortedLights, Statistics);
-				if (Statistics && View.DrawCounter)
-					Statistics->Summary.DrawCalls = View.DrawCounter->GetDrawCount();
+				Statistics = {};
+				continue;
 			}
+			FinishSceneViewStatistics(View, SortedLights, Statistics);
+			if (View.DrawCounter) Statistics.Summary.DrawCalls = View.DrawCounter->GetDrawCount();
 		}
-		if (Result.GraphCapture && Primary.SceneResult == ERenderViewResult::Success)
-		{
-			const auto& Draws = Primary.MeshPasses.Observations;
-			Result.InstanceCulling.LocalDirectDraws = Draws.GBufferLocalDirectSubmissions;
-			Result.InstanceCulling.IndirectDraws = Draws.IndirectSubmissions;
-			if (auto Query = Primary.Telemetry.View.GBuffer.GPUCullingVisibility)
-				Result.InstanceCulling.PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) {
-					const auto State = Query->GetState();
-					if (State == ERHIGPUReadbackState::Ready) Counts = Query->GetCounts().value();
-					return State;
-				};
-		}
+		if (!Result.GraphCapture || Primary.SceneResult != ERenderViewResult::Success)
+			Result.InstanceCulling = {};
 	}
 
 	auto FSceneRenderer::ExecuteGraph_RenderThread(

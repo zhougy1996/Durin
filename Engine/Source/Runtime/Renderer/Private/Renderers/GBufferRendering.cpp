@@ -1,15 +1,14 @@
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/InstanceCullingContext.h"
-#include "Renderers/MeshDrawCommandStats.h"
+#include "Renderers/InstanceCullingReadback.h"
+#include "InstanceCullingCapture.h"
+#include "RDG/RDGBufferTransfer.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
-#include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/RendererRDGAllocator.h"
 #include "RDG/RDG.h"
 
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -21,26 +20,11 @@ namespace Durin
 
 	namespace
 	{
-		auto ReduceGBufferMeshDrawCommandStats(const RendererPrivate::FMeshDrawCommandPassStats& Statistics,
-			FStaticMeshRenderObservations& Observations) -> void
-		{
-			for (const auto& Draw : Statistics.DrawData)
-			{
-				const bool bSpline = Draw.bSpline;
-				(bSpline ? Observations.GBufferSplineAttemptedDraws : Observations.GBufferLocalAttemptedDraws) += Draw.NumSourceDraws;
-				if (Draw.bSucceeded) (bSpline ? Observations.GBufferSplineSuccessfulDraws : Observations.GBufferLocalSuccessfulDraws) += Draw.NumSourceDraws;
-				else (bSpline ? Observations.GBufferSplineRejectedDraws : Observations.GBufferLocalRejectedDraws) += Draw.NumSourceDraws;
-				if (!bSpline && !Draw.bIndirect) Observations.GBufferLocalDirectSubmissions += Draw.NativeSubmissions;
-			}
-		}
-
 		auto RecordGBuffer_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FSceneView& RenderView,
-			FMeshDrawCommandPassSet& MeshPasses,
-			FSceneRenderTelemetry& Telemetry,
-			uint32 Width,
-			uint32 Height,
+			const FMeshDrawCommandPassSet& MeshPasses,
+			FGBufferFeedback* Feedback,
 			FRHIParallelRenderPassRef CompletePass,
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs
 		) -> void
@@ -50,41 +34,30 @@ namespace Durin
 			TScopedRendererGPUTimingQuery GBufferTiming(
 				CommandList, GBufferTimingSink
 			);
-			const auto& Pass = std::as_const(MeshPasses).Get(RendererPrivate::EMeshPipelinePass::GBuffer);
-			auto* Statistics = MeshPasses.GBufferPassStats;
-			if (Statistics) Statistics->DrawData.clear();
-			auto Publish = [&MeshPasses, &Telemetry, Statistics, Width, Height](
-				RendererPrivate::FMeshDrawCommandPassResult Result) {
-				auto& O = MeshPasses.Observations;
-				O.GBufferExpectedDraws = std::as_const(MeshPasses).Get(RendererPrivate::EMeshPipelinePass::GBuffer).GetNumSourceDraws();
-				if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O);
-				O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;
-				O.NativeDrawSubmissions += Result.NativeSubmissions; O.IndirectSubmissions += Result.IndirectSubmissions;
-				check(O.GBufferAttemptedDraws == O.GBufferSuccessfulDraws + O.GBufferRejectedDraws);
-				Telemetry.View.GBuffer.GPUCullingIndirectDraws += O.IndirectSubmissions;
-				Telemetry.View.GBuffer.GPUCullingDirectDraws += O.GBufferLocalDirectSubmissions;
-				++Telemetry.View.GBuffer.GBufferEnabledViews;
-				Telemetry.View.GBuffer.GBufferAttachmentBytes =
-					GBufferContract::CalculateTargetBytes(Width, Height);
-				Telemetry.View.GBuffer.GBufferAttemptedDraws = O.GBufferAttemptedDraws;
-				Telemetry.View.GBuffer.GBufferSuccessfulDraws = O.GBufferSuccessfulDraws;
-				Telemetry.View.GBuffer.GBufferRejectedDraws = O.GBufferRejectedDraws;
-				Telemetry.View.GBuffer.GBufferStaticMeshAttemptedDraws = O.GBufferLocalAttemptedDraws;
-				Telemetry.View.GBuffer.GBufferStaticMeshSuccessfulDraws = O.GBufferLocalSuccessfulDraws;
-				Telemetry.View.GBuffer.GBufferStaticMeshRejectedDraws = O.GBufferLocalRejectedDraws;
-				Telemetry.View.GBuffer.GBufferSplineMeshAttemptedDraws = O.GBufferSplineAttemptedDraws;
-				Telemetry.View.GBuffer.GBufferSplineMeshSuccessfulDraws = O.GBufferSplineSuccessfulDraws;
-				Telemetry.View.GBuffer.GBufferSplineMeshRejectedDraws = O.GBufferSplineRejectedDraws;
+			const auto& Pass = MeshPasses.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
+			auto Publish = [&Pass, Feedback](bool bComplete) {
+				if (!bComplete) return;
+				const auto& Draws = Pass.GetMeshDrawCommands();
+				Feedback->bDrawsComplete = !Draws.empty();
+				if (Feedback->Capture)
+				{
+					const auto& Culling = Pass.GetInstanceCullingContext();
+					Feedback->Capture->IndirectDraws = Culling.GetIndirectArgs().size();
+					Feedback->Capture->LocalDirectDraws = std::ranges::count_if(Draws,
+						[&Culling](const auto& Draw) { return !Draw.bSpline && !Culling.IsIndirect(Draw); });
+				}
 			};
 			if (CompletePass)
 			{
 				RendererPrivate::FParallelCommandListSet Set(RenderView, CommandList, std::move(CompletePass));
-				Pass.Dispatch(Set, CommandList, OverrideArgs, Statistics, std::move(Publish));
+				if (Feedback) Pass.Dispatch(Set, CommandList, OverrideArgs, std::move(Publish));
+				else Pass.Dispatch(Set, CommandList, OverrideArgs);
 			}
 			else
 			{
 				RendererPrivate::SetViewportAndScissor(CommandList, RenderView.ViewRect);
-				Publish(Pass.Draw(CommandList, OverrideArgs, nullptr, Statistics));
+				const bool bComplete = Pass.Draw(CommandList, OverrideArgs);
+				if (Feedback) Publish(bComplete);
 			}
 			GBufferTiming.Commit();
 		}
@@ -92,13 +65,19 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
 
+	auto FGBufferFeedback::CanPublish(FRDGBuilder& Graph) const -> bool
+	{
+		if (!Pass) return false;
+		Graph.WaitForPassRecording(Pass);
+		return bDrawsComplete;
+	}
+
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures
 	{
 		const auto [Width, Height] = Extent;
 		const auto Create = [&](const char* Name) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Width, Height, EPixelFormat::RGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
-				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBuffer)}, Name);
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, Name);
 		};
 		FGBufferTextures Textures{{Create("Scene.GBuffer.Material"),
 			Create("Scene.GBuffer.Normals"), Create("Scene.GBuffer.Surface")}};
@@ -109,20 +88,14 @@ namespace Durin
 	auto AddGBufferPasses(
 		FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{
-		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		if (!Inputs.GBuffer) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
-		const auto& Bindings = *Inputs.GBuffer;
-		const auto& GBuffer = Bindings.Textures;
+		if (!Inputs.SceneTextures.GBuffer) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
+		const auto& GBuffer = *Inputs.SceneTextures.GBuffer;
 		if (!Inputs.SceneTextures.Color || !Inputs.SceneTextures.Depth
 			|| !std::ranges::all_of(GBuffer.Colors, [](auto Color) { return Color != nullptr; }))
 		{
-			++Inputs.Telemetry.View.GBuffer.GBufferUnavailableViews;
 			return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		}
-		// Factory classification belongs to the consuming feature, after final draw admission.
 		auto& MeshPasses = Inputs.MeshPasses;
-		MeshPasses.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats(RendererPrivate::EMeshPipelinePass::GBuffer);
-		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = MeshPasses.GBufferPassStats != nullptr;
 		auto& MeshPass = MeshPasses.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 		auto& Culling = MeshPass.GetInstanceCullingContext();
 
@@ -132,12 +105,14 @@ namespace Durin
 				bLoad ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		};
 		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
-			Parameters->RenderTargets[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
+			Parameters->RenderTargets[Index] = ColorBinding(GBuffer.Colors[Index], Inputs.bLoadColors);
 		Parameters->RenderTargets[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
-		Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadColors);
+		Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Inputs.bLoadColors);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->View = Inputs.ViewUniform;
+		auto* Feedback = Inputs.Feedback;
+		const bool bReadVisibility = Feedback && Feedback->Capture && Culling.RequestVisibilityReadback();
 		auto& DrawParams = Parameters->InstanceCulling;
 		if (!MeshPass.BuildRenderingCommands(Graph, DrawParams)) return {};
 		Parameters->InstanceCulling.Scene = Inputs.SceneUniform;
@@ -149,25 +124,30 @@ namespace Durin
 		// Decide pass ownership now. Dispatch sizes the child lists at execution time.
 		Raster.bManualRenderPass = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(MeshPass.GetMaxNumDraws()) >= 2;
 		const auto GBufferPass = Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters,
-			[&MeshPasses,
-				&Telemetry = Inputs.Telemetry,
-				&View = Inputs.View,
-				Width, Height](
+			[&MeshPasses, &View = Inputs.View, Feedback](
 				FRHICommandListImmediate& Commands,
 				const FGBufferPassParameters& PassParameters) {
 				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling);
 				RecordGBuffer_RenderThread(
-					Commands, View, MeshPasses, Telemetry,
-					Width, Height, Commands.IsInsideRenderPass() ? nullptr : FRDGBuilder::GetRenderPassInfo(Commands), OverrideArgs);
+					Commands, View, MeshPasses, Feedback,
+					Commands.IsInsideRenderPass() ? nullptr : FRDGBuilder::GetRenderPassInfo(Commands), OverrideArgs);
 			}, Raster);
-		MeshPasses.Observations.GBufferPass = GBufferPass;
-		if (Culling.ObservesVisibility() && DrawParams.DrawIndirectArgsBuffer)
-			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
-				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams, GBufferPass,
-				[&Culling, &Observations = MeshPasses.Observations, &Graph]() -> FGPUCullingVisibilityQuery::FInput {
-					if (!Observations.CanPublishGBufferFeedback(Graph)) return {};
-					return {Culling.GetCandidateCount(), Culling.GetIndirectArgs()};
+		if (Feedback) Feedback->Pass = GBufferPass;
+		if (bReadVisibility && DrawParams.DrawIndirectArgsBuffer)
+		{
+			auto Query = std::make_shared<FInstanceCullingReadback>();
+			auto* Readback = Graph.AllocParameters<FRDGBufferReadbackParameters>();
+			Readback->Source = RDGCopySource(DrawParams.DrawIndirectArgsBuffer);
+			const auto CopyPass = Graph.AddPass(RDG_EVENT_NAME("GBuffer.InstanceVisibility"), ERDGPassType::Copy, Readback,
+				[Query, &Graph, &Culling, &DrawParams, Feedback](
+					FRHICommandListImmediate& Commands, const FRDGBufferReadbackParameters& Params) {
+					if (!Feedback->CanPublish(Graph)) return Query->Cancel();
+					Query->Enqueue(Commands, Params.Source, Culling, DrawParams.Result.IndirectArgs);
 				});
+			Graph.AddPassDependency(GBufferPass, CopyPass);
+			Graph.MarkPassRoot(CopyPass, "Capture GBuffer instance visibility");
+			Feedback->Capture->PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) { return Query->Poll(Counts); };
+		}
 		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 	}
 } // namespace Durin

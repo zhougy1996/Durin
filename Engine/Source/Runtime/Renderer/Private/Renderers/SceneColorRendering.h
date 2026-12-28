@@ -13,7 +13,6 @@ namespace Durin
 {
 	class FStaticMeshRenderer;
 	struct FMeshDrawCommandPassSet;
-	struct FSceneRenderTelemetry;
 
 	BEGIN_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
@@ -31,7 +30,6 @@ namespace Durin
 		const FSceneColorGraphOutput& BaseScene;
 		FStaticMeshRenderer& StaticMeshes;
 		FMeshDrawCommandPassSet& MeshPasses;
-		FSceneRenderTelemetry& Telemetry;
 	};
 
 	inline constexpr std::string_view SceneColorPassName = "Scene.Color";

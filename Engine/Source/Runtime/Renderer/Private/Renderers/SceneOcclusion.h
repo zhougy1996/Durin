@@ -14,7 +14,7 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FGBufferGraphOutput;
 	struct FPrimitiveFlagsCompact;
-	struct FStaticMeshRenderObservations;
+	struct FGBufferFeedback;
 
 	struct FOcclusionViewKey
 	{
@@ -53,7 +53,6 @@ namespace Durin
 		std::unordered_map<FPrimitiveComponentId, uint32, FPrimitiveComponentIdHash> TestIndices;
 		std::vector<FHZBProjectedBounds> Bounds;
 		FBufferRHIRef BoundsBuffer;
-		uint32 HistoryHits = 0;
 	};
 
 	struct FHZBRange
@@ -64,7 +63,6 @@ namespace Durin
 			FHZBProjectedBounds Bounds;
 		};
 		std::vector<FTest> Tests;
-		uint32 HistoryHits = 0;
 		bool bUntrustedDepth = false;
 	};
 
@@ -107,7 +105,7 @@ namespace Durin
 			uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
 		auto Submit(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferGraphOutput& GBuffer,
-			const FStaticMeshRenderObservations& Meshes, std::shared_ptr<FHZBBoundsBatch> Batch) -> void;
+			const FGBufferFeedback& GBufferFeedback, std::shared_ptr<FHZBBoundsBatch> Batch) -> void;
 	private:
 		auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
 			-> std::shared_ptr<FOcclusionFeedback>;

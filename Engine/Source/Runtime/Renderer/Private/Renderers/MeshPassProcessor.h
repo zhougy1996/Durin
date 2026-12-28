@@ -35,7 +35,6 @@ namespace Durin
 namespace Durin::RendererPrivate
 {
 	class FParallelCommandListSet;
-	struct FMeshDrawCommandPassStats;
 	struct FStaticMeshCommandBuildContext;
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
@@ -74,7 +73,6 @@ namespace Durin::RendererPrivate
 		int32 StateBucketId = INDEX_NONE; // Only the scene's per-pass bucket map assigns an ID.
 		FMeshDrawCommandInfo DrawInfo;
 		uint32 NumInstances = 0; // Zero preserves the source count.
-		uint32 NumSourceDraws = 1;
 		FGPUScenePrimitiveData SceneData;
 		EMeshBasePass BasePass = EMeshBasePass::Opaque;
 		bool bSpline = false;
@@ -99,13 +97,6 @@ namespace Durin::RendererPrivate
 			}
 			return Command->SubmitVisible(Commands, Pipelines, DepthBias, Cache, Args);
 		}
-	};
-	// Functional submission result; independent of optional feature statistics.
-	struct FMeshDrawCommandPassResult
-	{
-		size_t Attempted = 0, Successful = 0, Rejected = 0, NativeSubmissions = 0, IndirectSubmissions = 0;
-		bool bComplete = true, bRenderedGeometry = false;
-		RENDERER_API auto Record(uint32 NumSourceDraws, bool bSuccess, uint32 NativeCalls, bool bIndirect) -> void;
 	};
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API void DispatchPassSetup(FMeshDrawCommandPassSet& Passes);
@@ -132,7 +123,6 @@ namespace Durin::RendererPrivate
 			return static_cast<uint32>(VisibleMeshDrawCommands.size());
 		}
 		auto GetMeshDrawCommands() const -> const FMeshCommandOneFrameArray& { WaitForSetupTask(); return VisibleMeshDrawCommands; }
-		auto GetNumSourceDraws() const -> uint32 { WaitForSetupTask(); return NumSourceDraws; }
 		RENDERER_API void DispatchPassSetup(uint32 NumDynamicElements = 0, TMoveOnlyFunction<void()> Generate = {});
 		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
 			bool bMerge, uint32 InstanceCount) -> bool;
@@ -151,20 +141,19 @@ namespace Durin::RendererPrivate
 		auto GetInstanceCullingContext() -> FInstanceCullingContext& { return InstanceCullingContext; }
 		auto GetInstanceCullingContext() const -> const FInstanceCullingContext& { return InstanceCullingContext; }
 		RENDERER_API auto Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
-			FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
+			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
 		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
-		// A complete RDG raster pass publishes observations only after its recording tasks finish.
+			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
+		// Notify the caller after all child command lists finish recording.
 		RENDERER_API auto Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics,
-			TMoveOnlyFunction<void(FMeshDrawCommandPassResult)> Publish) const -> void;
+			const FMeshDrawCommandOverrideArgs& OverrideArgs,
+			TMoveOnlyFunction<void(bool)> Publish = {}) const -> void;
 		// Explicit ranges index the final list. A null set selects serial recording.
 		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
-			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
-			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
+			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {}) const -> bool;
 	private:
 		auto RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex, uint32 NumMeshDrawCommands, uint32 NumTasks,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const;
+			const FMeshDrawCommandOverrideArgs& OverrideArgs, bool bTrackCompletion) const;
 		friend class FDynamicPassMeshDrawListContext;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		Tasks::FTask SetupTask;
@@ -174,7 +163,6 @@ namespace Durin::RendererPrivate
 		FDynamicMeshDrawCommandStorage MeshDrawCommandStorage;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;
 		FMeshCommandOneFrameArray VisibleMeshDrawCommands;
-		uint32 NumSourceDraws = 0;
 		bool bFinalized = false;
 		EMeshPipelinePass Pass;
 		FInstanceCullingContext InstanceCullingContext;

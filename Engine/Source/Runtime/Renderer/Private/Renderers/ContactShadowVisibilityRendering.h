@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ViewRenderStatistics.h"
 #include "Math/Vector.h"
 #include "RendererAPI.h"
 #include "Renderers/RendererProfilingSamples.h"
@@ -10,13 +11,11 @@
 
 namespace Durin
 {
-	class FRendererRDGAllocator;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FPreparedContactShadow;
 	struct FGBufferGraphOutput;
 	struct FDirectionalShadow;
-	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
 	namespace ContactShadow
@@ -68,8 +67,6 @@ namespace Durin
 		};
 
 		inline constexpr uint32 ThreadGroupSize = 8;
-		inline constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height)
-			-> uint64 { return static_cast<uint64>(Width) * Height; }
 		inline constexpr auto CalculateGroupCount(uint32 Extent) -> uint32
 		{
 			return Extent == 0 ? 0 : (Extent + ThreadGroupSize - 1) / ThreadGroupSize;
@@ -92,8 +89,7 @@ namespace Durin
 		const FSceneView& View;
 		const FDirectionalShadow& Shadow;
 		const std::shared_ptr<const FPreparedContactShadow>& Prepared;
-		FSceneRenderTelemetry& Telemetry;
-		FRendererRDGAllocator& Allocator;
+		EContactShadowExecutionRoute& ExecutionRoute;
 		FFullscreenGeometryResources& FullscreenGeometry;
 		const FGBufferGraphOutput& GBuffer;
 		FSceneTextureExtent Extent;

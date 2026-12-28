@@ -48,13 +48,13 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "GBufferGraphOutput.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/DeferredLightingResources.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Rendering/SceneInterface.h"
+#include "SceneView.h"
 #include "SceneViewProjection.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
@@ -1401,10 +1401,9 @@ namespace Durin
 					.Textures = FGBufferTextures{{SurfaceInput, NormalInput, SurfaceInput}},
 					.Depth = Import(Depth, "GTAO.TestDepth")};
 				FRendererRDGAllocator Allocator;
-				FSceneRenderTelemetry Telemetry;
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
-					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
-					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = Telemetry, .Extent = {65, 33}});
+					{.View = View, .GBuffer = GBuffer,
+					 .FullscreenGeometry = FullscreenGeometry, .Extent = {65, 33}});
 				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
 				if (!Texture)
 				{
@@ -1417,7 +1416,6 @@ namespace Durin
 				Graph.QueueTextureExtraction(Texture->Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
 				Graph.Execute(Commands, &Allocator);
 
-				const auto& Stats = Telemetry.View.AmbientOcclusion;
 				EXPECT_TRUE(Visibility);
 				if (Visibility)
 				{
@@ -1435,17 +1433,12 @@ namespace Durin
 						EXPECT_EQ(Selector->GetSizeY(), 17u);
 					}
 				}
-				EXPECT_EQ(Stats.GroundTruthAmbientOcclusionEnabledViews, 1u);
 				FRDGBuilder MissingInputs;
-				FSceneRenderTelemetry FailedTelemetry;
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
-					{.View = View, .GBuffer = {}, .Allocator = Allocator,
-					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = FailedTelemetry, .Extent = {65, 33}});
+					{.View = View, .GBuffer = {},
+					 .FullscreenGeometry = FullscreenGeometry, .Extent = {65, 33}});
 				EXPECT_FALSE(Failed.Filtered || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
-				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
-				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionUnavailableViews, 1u);
-				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 0u);
 				Allocator.Release_RenderThread();
 				return true;
 			});

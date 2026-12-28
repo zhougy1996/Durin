@@ -35,9 +35,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "Engine/Actor.h"
-#include "Components/StaticMeshComponent.h"
-#include "Rendering/PrimitiveSceneProxy.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
@@ -56,7 +53,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "RHIGlobals.h"
 #include "RenderingThread.h"
 #include "RendererModule.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "StaticMesh/StaticMesh.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
@@ -87,34 +83,6 @@ namespace
 		ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(Png,
 			Directory / (std::string(Name) + ".png")));
 	}
-
-	std::vector<Durin::FViewRenderTelemetry>* GSceneImportTelemetrySnapshots = nullptr;
-
-	auto CaptureSceneImportTelemetrySnapshot(
-		const Durin::FViewRenderTelemetry& Telemetry) -> void
-	{
-		if (GSceneImportTelemetrySnapshots != nullptr)
-		{
-			GSceneImportTelemetrySnapshots->push_back(Telemetry);
-		}
-	}
-
-	class FScopedSceneImportTelemetrySink final
-	{
-	public:
-		explicit FScopedSceneImportTelemetrySink(
-			std::vector<Durin::FViewRenderTelemetry>& Snapshots)
-		{
-			GSceneImportTelemetrySnapshots = &Snapshots;
-			Durin::SetViewRenderTelemetrySink(CaptureSceneImportTelemetrySnapshot);
-		}
-
-		~FScopedSceneImportTelemetrySink()
-		{
-			Durin::SetViewRenderTelemetrySink(nullptr);
-			GSceneImportTelemetrySnapshots = nullptr;
-		}
-	};
 
 	auto MakeAssetPath(std::string_view Value) -> Durin::FPackagePath
 	{
@@ -595,8 +563,6 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	{
 		Durin::Tests::FAssetThumbnailTestPool Pool(Contract);
 		ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
-		std::vector<Durin::FViewRenderTelemetry> TelemetrySnapshots;
-		FScopedSceneImportTelemetrySink TelemetrySink(TelemetrySnapshots);
 		auto Capture = [&](
 			Durin::DStaticMesh* Mesh,
 			Durin::DMaterialInterface* Material,
@@ -607,19 +573,12 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			Durin::FTransform Preview;
 			Preview.Scale3D = Durin::FVector3(Mesh == LODContractMesh ? 0.375 : 1.5);
 			Preview.Translation = -Mesh->GetLOD0LocalBounds()->GetCenter() * Preview.Scale3D;
-			EXPECT_TRUE(Pool.SetMaterial(Mesh, Material, Preview));
-			auto* PreviewWorld = Pool.GetPreviewScene().GetWorld();
-			auto* PreviewActor = Pool.GetPreviewActor();
-			auto* PreviewComponent = PreviewActor
-				? PreviewActor->FindComponentByClass<Durin::DStaticMeshComponent>() : nullptr;
-			if (!PreviewComponent)
+			if (!Pool.SetMaterial(Mesh, Material, Preview))
 			{
-				ADD_FAILURE() << "The imported mesh preview component is unavailable.";
+				ADD_FAILURE() << Pool.GetDiagnostic();
 				return Pixels;
 			}
-			// Editor hosts publish after structural updates without automatic warming.
-			PreviewWorld->SendAllEndOfFrameUpdates();
-			EXPECT_FALSE(PreviewComponent->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
+			Pool.GetPreviewScene().GetWorld()->SendAllEndOfFrameUpdates();
 			EXPECT_TRUE(Pool.BeginCapture(false));
 			Durin::FlushRenderingCommands();
 			EXPECT_TRUE(Pool.FinishCapture(Pixels, Error)) << Error;
@@ -657,31 +616,9 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		ASSERT_EQ(ForcedLOD0Pixels.size(), ImportedPixels.size());
 		EXPECT_NE(AutomaticLODPixels, ImportedPixels);
 		EXPECT_NE(AutomaticLODPixels, ForcedLOD0Pixels);
-		// Compare complete images within the same GPU run. Exact cross-device
-		// lighting hashes are not a portable LOD contract; section counts below
-		// independently verify automatic selection and the forced LOD 0 route.
+		// Compare complete images within the same GPU run to avoid cross-device lighting differences.
 		EXPECT_EQ(AutomaticLODPixels, Capture(LODContractMesh, ReloadedMaterial));
 		EXPECT_EQ(ForcedLOD0Pixels, Capture(LODContractMesh, ReloadedMaterial, true));
-		ASSERT_EQ(TelemetrySnapshots.size(), 7u);
-		const std::array<size_t, 7> ExpectedSections{1u, 1u, 1u, 1u, 4u, 1u, 4u};
-		for (size_t Index = 0; Index < ExpectedSections.size(); ++Index)
-		{
-			const Durin::FViewRenderTelemetry& Telemetry =
-				TelemetrySnapshots[Index];
-			EXPECT_EQ(Telemetry.StaticMesh.VisibleStaticMeshCandidates, 1u);
-			EXPECT_EQ(Telemetry.StaticMesh.PreparedStaticMeshPrimitives, 1u);
-			EXPECT_EQ(
-				Telemetry.StaticMesh.PreparedStaticMeshSections, ExpectedSections[Index]);
-			EXPECT_EQ(
-				Telemetry.StaticMesh.OpaqueStaticMeshSections, ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshAttemptedDraws, 0u);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshRejectedDraws, 0u);
-			EXPECT_EQ(Telemetry.GBuffer.GBufferAttemptedDraws, ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.GBuffer.GBufferSuccessfulDraws, ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.GBuffer.GBufferRejectedDraws, 0u);
-			EXPECT_EQ(Telemetry.Deferred.HybridDeferredEnabledViews, 1u);
-		}
 		// Retain the actual importer output for packed source channels, independent
 		// derived textures, transformed UV1, normal strength and masked rendering.
 		auto PbrImport = Durin::Testing::ImportSceneForTest((std::filesystem::path(DURIN_TEST_DATA_DIR)

@@ -45,20 +45,12 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
-		FMeshDrawCommandPassSet& ResolvedView, const FInstanceCullingDrawParams& PassParameters) -> void
+		const FMeshDrawCommandPassSet& ResolvedView, const FInstanceCullingDrawParams& PassParameters) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RecordShadow");
 		check(CommandList.IsInsideRenderPass());
-		FMeshDrawCommandStateCache BindingGroup;
-		auto& Observations = ResolvedView.Observations;
-		const auto& Pass = std::as_const(ResolvedView).Get(EMeshPipelinePass::ShadowDepth);
-		const auto Result = Pass.Draw(CommandList, GetMeshDrawCommandOverrideArgs(PassParameters), &BindingGroup);
-		Observations.AttemptedDraws += Result.Attempted;
-		Observations.SuccessfulDraws += Result.Successful;
-		Observations.RejectedDraws += Result.Rejected;
-		Observations.NativeDrawSubmissions = Result.NativeSubmissions;
-		Observations.IndirectSubmissions = Result.IndirectSubmissions;
-		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
+		const auto& Pass = ResolvedView.Get(EMeshPipelinePass::ShadowDepth);
+		Pass.Draw(CommandList, GetMeshDrawCommandOverrideArgs(PassParameters));
 	}
 	namespace RendererPrivate
 	{
@@ -277,7 +269,6 @@ namespace Durin
 		const bool Deferred = Receiver && View.Settings.Mode.UsesDeferredSceneColor();
 		const auto NumDynamic = Selection.NumDynamicPrimitives;
 		if (!Selection.AppendStaticCommands(Scene, Dynamic, Output, Bias)) return false;
-		auto& Stats = Output.Observations;
 
 		if (Selection.BuildRequests.empty())
 		{
@@ -291,29 +282,16 @@ namespace Durin
 		std::array<uint32, MeshPassSlotCount> NumElements{};
 		const auto Queue = [&](FDynamicPassMeshDrawListContext::FSource Source, size_t Triangles, bool Lit) {
 			const auto PassMask = Source.PassMask;
-			const bool Spline = Source.bSpline;
 			const auto Count = static_cast<uint32>(std::popcount(Source.ElementMask));
-			const auto Instances = Source.SceneData.GetInstanceCountOverride();
 			for (auto Bits = PassMask; Bits; Bits &= Bits - 1)
 			{
 				const auto Slot = std::countr_zero(Bits);
-				++Stats.DynamicBuilds;
 				NumElements[Slot] += Count;
 			}
 			if (Receiver && Lit) Output.LitMeshPassMask |= PassMask;
 			// Water depth and shading consume the same selection.
-			Triangles *= std::max(1u, Instances);
-			Stats.SelectedSections += Count;
-			Stats.SelectedTriangles += Triangles;
-			if (!Shadow && !(PassMask & MeshPassMask(P::GBuffer)))
-				(Spline ? Stats.GBufferSplineSkippedDraws : Stats.GBufferLocalSkippedDraws) += Count;
-			if (Spline) { Stats.PreparedSplineSections += Count; Stats.PreparedSplineTriangles += Triangles; }
-			switch (Source.BasePass)
-			{
-			case EMeshBasePass::Opaque: Stats.OpaqueSections += Count; Stats.OpaqueTriangles += Triangles; break;
-			case EMeshBasePass::Masked: Stats.MaskedSections += Count; Stats.MaskedTriangles += Triangles; break;
-			case EMeshBasePass::Translucent: Stats.TranslucentSections += Count; Stats.TranslucentTriangles += Triangles; break;
-			}
+			auto& Geometry = Source.bSpline ? Selection.SplineMesh : Selection.StaticMesh;
+			Geometry.Triangles += uint64(Triangles) * std::max(1u, Source.SceneData.GetInstanceCountOverride());
 			Work.Sources.push_back(std::move(Source));
 		};
 
@@ -322,6 +300,8 @@ namespace Durin
 			const auto* Info = Request.Info;
 			auto* Item = Request.Relevance;
 			const bool Spline = Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
+			// One build request covers the primitive, including any cached sections.
+			if (Receiver) ++(Spline ? Selection.SplineMesh : Selection.StaticMesh).Primitives;
 			const auto& Participation = Info->GetProxy().GetRenderParticipation();
 			const bool Participates = Shadow ? Participation.bCastShadow : Participation.bRenderInMainPass;
 			if (Item->Dynamic)
@@ -356,7 +336,6 @@ namespace Durin
 					const bool Translucent = Bucket == EMeshBasePass::Translucent;
 					const bool TriangleList = Mesh.GetTopology() == EGeometryTopology::TriangleList;
 					const bool Lit = !Props.bIsSky && Props.ShadingModel != EMaterialShadingModel::Unlit;
-					const auto FirstSource = Work.Sources.size();
 					for (uint32 Index = 0; Index < Mesh.GetNumElements();)
 					{
 						const auto& Element = Mesh.GetElement(Index);
@@ -376,7 +355,6 @@ namespace Durin
 							.BasePass = Bucket, .bSpline = Spline, .SortDepth = Depth, .PrimitiveId = Info->GetId().Value},
 							NumTriangles, Lit);
 					}
-					if (Work.Sources.size() != FirstSource) Stats.ResourceFallbacks += Mesh.SelectedLOD != Mesh.RequestedLOD;
 				}
 				Output.DynamicCollectors.push_back(std::move(Item->Dynamic));
 			}
@@ -396,7 +374,6 @@ namespace Durin
 						const double Depth = !Shadow && Facts.BasePass == EMeshBasePass::Translucent
 							? GetMeshSortDepth(View, Batch.WorldBounds.GetCenter(), LocalToWorld, Facts.LocalSortCenter) : 0;
 						if (!std::isfinite(Depth)) return true;
-						Stats.ResourceFallbacks += Batch.SelectedLOD != Batch.RequestedLOD;
 						const auto& Mesh = Expand ? Work.Uncached.emplace_back(Batch) : Work.Uncached.emplace_back(std::move(Batch));
 						Queue({.Mesh = Mesh, .ElementMask = 1, .PassMask = Passes, .SceneData = *Data,
 							.BasePass = Facts.BasePass, .bSpline = Spline, .SortDepth = Depth, .PrimitiveId = Info->GetId().Value},
@@ -425,7 +402,12 @@ namespace Durin
 			}
 		}
 		if (Output.GPUSceneView.NumDynamicInstances != NumDynamic) return false;
-		if (auto* Counts = GetMeshWorkCounts()) Counts->DynamicBuilds += Stats.DynamicBuilds;
+		if (auto* Counts = GetMeshWorkCounts())
+		{
+			size_t DynamicBuilds = 0;
+			for (const auto& Source : Work.Sources) DynamicBuilds += std::popcount(Source.PassMask);
+			Counts->DynamicBuilds += DynamicBuilds;
+		}
 
 		for (size_t Slot = 0; Slot < MeshPassSlotCount; ++Slot)
 		{
@@ -455,10 +437,10 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::ExecutePass_RenderThread(FRHICommandListImmediate& CommandList,
-		FMeshDrawCommandPassSet& ResolvedView, EMeshPipelinePass PassType, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> bool
+		const FMeshDrawCommandPassSet& ResolvedView, EMeshPipelinePass PassType, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> bool
 	{
 		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
-		const auto& Pass = std::as_const(ResolvedView).Get(PassType);
+		const auto& Pass = ResolvedView.Get(PassType);
 		const auto Range = Pass.GetBasePassRange(Bucket);
 		if (!Range.NumCommands) return true;
 		FParallelCommandListSet ParallelCommandLists(View, CommandList);
@@ -470,22 +452,7 @@ namespace Durin
 			CommandList.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), FarDepth,
 				float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), FarDepth);
 		}
-		const auto Result = Pass.DispatchDraw(Bucket == EMeshBasePass::Translucent ? nullptr : &ParallelCommandLists,
+		return Pass.DispatchDraw(Bucket == EMeshBasePass::Translucent ? nullptr : &ParallelCommandLists,
 			CommandList, Range.FirstCommand, Range.NumCommands, PassParameters ? GetMeshDrawCommandOverrideArgs(*PassParameters) : FMeshDrawCommandOverrideArgs{});
-		ResolvedView.Observations.AttemptedDraws += Result.Attempted;
-		ResolvedView.Observations.SuccessfulDraws += Result.Successful;
-		ResolvedView.Observations.RejectedDraws += Result.Rejected;
-		ResolvedView.Observations.NativeDrawSubmissions += Result.NativeSubmissions;
-		ResolvedView.Observations.IndirectSubmissions += Result.IndirectSubmissions;
-		return Result.bComplete;
-	}
-
-	auto FStaticMeshRenderer::FinalizeExecution_RenderThread(
-		FMeshDrawCommandPassSet& ResolvedView
-	) -> void
-	{
-		check(IsInRenderingThread());
-		const auto& Observations = ResolvedView.Observations;
-		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
 	}
 } // namespace Durin

@@ -15,8 +15,10 @@
 #include "Misc/MountPaths.h"
 #include "Modules/ModuleManager.h"
 #include "RendererModule.h"
-#include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/ViewRenderTelemetry.h"
+#include "CoreGlobals.h"
+#include "Engine/World.h"
+#include "Engine/WorldSubsystem.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "MaterialPreviewWorld.h"
 #include "SceneView.h"
 #include "DynamicRHI.h"
@@ -41,31 +43,32 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		FCollectionRenderMaterial Inputs;
-		ASSERT_NO_FATAL_FAILURE(Inputs.Initialize());
-	FMaterialPreviewWorld Preview;
-	ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Inputs.Material.Get()));
-	auto* Scene = Preview.World->GetRenderScene();
-	Scene->UpdateMaterialParameterCollection(Inputs.MakeSnapshot({1, 0, 0, 0}));
+		ASSERT_NO_FATAL_FAILURE(Inputs.Initialize(FVector4(0, 1, 0, 0)));
+		FWorldSubsystemRegistration Registration(FSubsystemDescriptor{.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
+		FMaterialPreviewWorld Preview;
+		ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Inputs.Material.Get()));
+		auto* State = Preview.World->GetSubsystem<DMaterialParameterCollectionSubsystem>();
+		ASSERT_TRUE(State);
+		ASSERT_TRUE(State->SetValue(*Inputs.Collection, "Color", FVector4(1, 0, 0, 0)));
+		Preview.World->SendAllEndOfFrameUpdates();
+		auto* Scene = Preview.World->GetRenderScene();
 		const auto Root = Testing::CreateTestFixtureDirectory("MaterialCollectionBaseline");
-		std::string Csv = "run,sample,render_view_ns,command_hits,command_misses\n";
+		std::string Csv = "run,sample,render_view_ns\n";
 		EnqueueRenderCommand("CaptureMaterialCollectionView", [&](FRHICommandListImmediate& Commands) {
 			const auto View = CollectionView();
 			const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 				FRHITextureCreateDesc::Create2D("CollectionBenchmark", 192, 108, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 			ASSERT_TRUE(Target);
-			static FViewRenderTelemetry Telemetry;
 			for (uint32 Run = 0; Run < 3; ++Run)
 			{
 				ASSERT_TRUE(PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(Scene, View), Target));
-				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
 				std::vector<int64> Samples;
 				for (int32 Sample = -30; Sample < 120; ++Sample)
 				{
 					++GRenderFrameCounterRenderThread;
 					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(Commands);
-					Telemetry.StaticMesh = {};
 					const auto Begin = std::chrono::steady_clock::now();
 					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Target).Result;
 					const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Begin).count();
@@ -73,10 +76,8 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 					Commands.GetExecutor().SubmitEndFrame();
 					if (Sample < 0) continue;
 					Samples.push_back(Ns);
-					Csv += std::format("{},{},{},{},{}\n", Run, Sample, Ns,
-						Telemetry.StaticMesh.PersistentCommandHits, Telemetry.StaticMesh.PersistentCommandMisses);
+					Csv += std::format("{},{},{}\n", Run, Sample, Ns);
 				}
-				SetViewRenderTelemetrySink(nullptr);
 				std::ranges::sort(Samples);
 				std::cout << "[MaterialCollectionBaseline] run=" << Run << " median_ns=" << Samples[59]
 					<< " p95_ns=" << Samples[113] << '\n';

@@ -1,7 +1,6 @@
 #include "Rendering/StaticMeshBatchPublication.h"
 #include "RenderingThread.h"
 #include "Rendering/PrimitiveSceneProxy.h"
-#include "Rendering/SplineMeshSceneProxy.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
@@ -244,15 +243,10 @@ namespace Durin
 		std::array<std::vector<FDraw>, RendererPrivate::MeshPassSlotCount> Commands;
 		std::weak_ptr<FGPUScene> GPUScene;
 		uint64 Serial = 0;
-		std::array<size_t, 3> Sections{}, Triangles{};
-		struct FGeometryCounts
-		{
-			size_t Candidates = 0, Accepted = 0, SkippedGBuffer = 0;
-		};
-		FGeometryCounts Local, Spline;
-		size_t SplineSections = 0, SplineTriangles = 0, SplineUpdates = 0;
-		size_t Fallbacks = 0, ProjectionFallbacks = 0;
-		size_t Hits = 0, Misses = 0;
+		FSceneViewGeometryStatistics StaticMesh;
+		FSceneViewGeometryStatistics SplineMesh;
+		bool bHasCommands = false;
+		bool bMissingCachedCommands = false;
 		uint64 LitMeshPassMask = 0;
 	};
 
@@ -263,23 +257,16 @@ namespace Durin
 		if (&Submission.GetGPUScene() != Scene.GPUScene.get()
 			|| (PersistentRevision && PersistentRevision != Scene.GPUScene->GetPersistentRevision())) return false;
 		if (!CommandPackets.empty()) Scene.WaitForCacheMeshDrawCommandsTask();
-		auto& Stats = View.Observations;
 		for (const auto& [Info, Item, Owner] : BuildRequests)
 		{
 			if (!Info || Owner.Resolve() != Info || Info->GetScene() != &Scene) return false;
 			if (!Item->UncachedMeshes.empty() && (!Info->GetStaticMeshes()
 				|| Item->PublicationRevision != Info->GetStaticMeshCommandRevision())) return false;
-			const bool Spline = Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
-			++(Spline ? Stats.VisibleSplineCandidates : Stats.VisibleLocalCandidates);
-			if (Spline) Stats.AcceptedSplineDynamicUpdates += Info->GetSplineMeshProxy().GetAcceptedDynamicUpdateCount();
-			Stats.ProjectedSizeFallbacks += Item->ViewFact.Projected.Status != EProjectedScreenSizeStatus::Valid;
-			// Visibility emits one build request per primitive, including mixed cached and dynamic work.
-			++(Spline ? Stats.PreparedSplinePrimitives : Stats.PreparedLocalPrimitives);
 		}
 		std::array<size_t, MeshPassSlotCount> Counts{};
 		for (const auto& Range : CommandPackets)
 		{
-			if (Range->Hits && (Range->GPUScene.lock() != Scene.GPUScene
+			if (Range->bHasCommands && (Range->GPUScene.lock() != Scene.GPUScene
 				|| Range->Serial != Scene.GetCachedMeshDrawCommandRemovalSerial())) return false;
 			for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
 			{
@@ -299,31 +286,11 @@ namespace Durin
 
 		for (auto& Range : CommandPackets)
 		{
-			const auto& P = *Range;
-			Stats.VisibleLocalCandidates += P.Local.Candidates;
-			Stats.VisibleSplineCandidates += P.Spline.Candidates;
-			Stats.RejectedSplinePrimitives += P.Spline.Candidates - P.Spline.Accepted;
-			Stats.RejectedPrimitives += P.Local.Candidates - P.Local.Accepted + P.Spline.Candidates - P.Spline.Accepted;
-			Stats.ProjectedSizeFallbacks += P.ProjectionFallbacks;
-			Stats.ResourceFallbacks += P.Fallbacks;
-			Stats.SelectedSections += P.Sections[0] + P.Sections[1] + P.Sections[2];
-			Stats.OpaqueSections += P.Sections[0];
-			Stats.MaskedSections += P.Sections[1];
-			Stats.TranslucentSections += P.Sections[2];
-			Stats.OpaqueTriangles += P.Triangles[0];
-			Stats.MaskedTriangles += P.Triangles[1];
-			Stats.TranslucentTriangles += P.Triangles[2];
-			View.LitMeshPassMask |= P.LitMeshPassMask;
-			Stats.PreparedLocalPrimitives += P.Local.Accepted;
-			Stats.PreparedSplinePrimitives += P.Spline.Accepted;
-			Stats.PreparedSplineSections += P.SplineSections;
-			Stats.PreparedSplineTriangles += P.SplineTriangles;
-			Stats.AcceptedSplineDynamicUpdates += P.SplineUpdates;
-			Stats.SelectedTriangles += Range->Triangles[0] + Range->Triangles[1] + Range->Triangles[2];
-			Stats.PersistentCommandHits += Range->Hits;
-			Stats.PersistentCommandMisses += Range->Misses;
-			Stats.GBufferLocalSkippedDraws += P.Local.SkippedGBuffer;
-			Stats.GBufferSplineSkippedDraws += P.Spline.SkippedGBuffer;
+			View.LitMeshPassMask |= Range->LitMeshPassMask;
+			StaticMesh.Primitives += Range->StaticMesh.Primitives;
+			StaticMesh.Triangles += Range->StaticMesh.Triangles;
+			SplineMesh.Primitives += Range->SplineMesh.Primitives;
+			SplineMesh.Triangles += Range->SplineMesh.Triangles;
 			for (size_t Slot = 0; Slot < Range->Commands.size(); ++Slot)
 			{
 				auto& Selected = Range->Commands[Slot];
@@ -384,8 +351,8 @@ namespace Durin
 		const bool Deferred = View.Settings.Mode.UsesDeferredSceneColor();
 		const auto& Scene = *Info.GetScene();
 		const bool Spline = Info.GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
-		auto& Counts = Spline ? Packet.Spline : Packet.Local;
-		const auto Before = Packet.Hits;
+		auto& Geometry = Spline ? Packet.SplineMesh : Packet.StaticMesh;
+		bool bSelectedPrimitive = false;
 		using P = EMeshPipelinePass;
 		// Pass registration is fixed before any view can select commands.
 		static const uint64 CachedPasses = [] {
@@ -424,7 +391,7 @@ namespace Durin
 				// Publication owns pending slots. Never rebuild a missing cached variant in the view.
 				if (!Info.NumInstanceSceneDataEntries || (!Mesh.bFetchInstanceCountFromScene && Info.bHasInactiveInstances))
 				{
-					++Packet.Misses;
+					if (Mode == ERenderPreparationMode::Full) Packet.bMissingCachedCommands = true;
 					continue;
 				}
 				const double Depth = !Shadow && Facts.BasePass == EMeshBasePass::Translucent
@@ -437,11 +404,12 @@ namespace Durin
 					const auto Selected = Scene.SelectStaticCommand(Info, List, Index, Type);
 					if (!Selected.Command)
 					{
-						if (!Shadow || Facts.BasePass != EMeshBasePass::Translucent) ++Packet.Misses;
+						if (Mode == ERenderPreparationMode::Full) Packet.bMissingCachedCommands = true;
 						continue;
 					}
-					if (!Packet.Hits)
+					if (!Packet.bHasCommands)
 					{
+						Packet.bHasCommands = true;
 						Packet.GPUScene = Scene.GPUScene;
 						Packet.Serial = Scene.GetCachedMeshDrawCommandRemovalSerial();
 					}
@@ -452,26 +420,15 @@ namespace Durin
 					SelectedAny = true;
 				}
 				if (!SelectedAny) continue;
-				++Packet.Hits;
+				bSelectedPrimitive = true;
 				if (Facts.bLit) Packet.LitMeshPassMask |= Cached;
 				// A frame build counts the section once even if another pass is cached.
 				if (Cached != Destinations) continue;
-				Counts.SkippedGBuffer += !Shadow && !(Cached & MeshPassMask(P::GBuffer));
-				const auto Bucket = static_cast<size_t>(Facts.BasePass);
-				++Packet.Sections[Bucket];
-				const auto Triangles = size_t(Facts.Triangles) * Count;
-				Packet.Triangles[Bucket] += Triangles;
-				if (Spline) { ++Packet.SplineSections; Packet.SplineTriangles += Triangles; }
+				Geometry.Triangles += uint64(Facts.Triangles) * Count;
 			}
 		}
-		if (!Output.Flags.bDynamicRelevance && Output.UncachedMeshes.empty())
-		{
-			if (Spline) Packet.SplineUpdates += Info.GetSplineMeshProxy().GetAcceptedDynamicUpdateCount();
-			++Counts.Candidates;
-			Counts.Accepted += Packet.Hits != Before;
-			Packet.Fallbacks += LOD.Selected != LOD.Requested;
-			Packet.ProjectionFallbacks += Output.ViewFact.Projected.Status != EProjectedScreenSizeStatus::Valid;
-		}
+		if (Mode == ERenderPreparationMode::Full && bSelectedPrimitive && !Output.NeedsMeshBuild())
+			++Geometry.Primitives;
 	}
 
 	static bool SelectMeshWork(std::shared_ptr<FDrawCommandRelevancePacket>& Packet,
@@ -483,7 +440,7 @@ namespace Durin
 			if (!Packet) Packet = std::make_shared<FDrawCommandRelevancePacket>();
 			SelectStaticCommands(*Packet, Info, View, Item, Mode);
 		}
-		return Item.Flags.bDynamicRelevance || !Item.UncachedMeshes.empty();
+		return Item.NeedsMeshBuild();
 	}
 
 	struct FFrustumWork
@@ -571,7 +528,6 @@ namespace Durin
 			const FBoxScreenSizeProjection Projection(*View);
 			auto& Queries = OcclusionRanges[Index];
 			Queries.Tests.clear();
-			Queries.HistoryHits = 0;
 			Queries.bUntrustedDepth = false;
 			for (size_t Word = First; Word < End; ++Word)
 			{
@@ -760,19 +716,24 @@ namespace Durin
 			auto& Requests = Result->BuildRequests;
 			size_t NumRequests = 0;
 			FRange* LastWithRequests = nullptr;
+			// A cache miss prevents future feedback, without changing this frame's occlusion decisions.
+			const bool bRestoreOccluded = !Result->PendingTests;
 			for (size_t Index = 0; Index < RangeCount; ++Index)
 			{
 				auto& Range = Ranges[Index];
 				if (!Range.PendingRelevance.empty()) return false;
-				if (Range.Counts.OcclusionCulledPrimitives && !Result->PendingTests) RestoreOccluded(Index);
+				if (Range.Counts.OcclusionCulledPrimitives && bRestoreOccluded) RestoreOccluded(Index);
 				if (Range.bHasThreadBound) FinishGatherDynamicMeshElements(Range);
 				Counts.VisiblePrimitives += Range.Counts.VisiblePrimitives;
 				Counts.DrawRelevantPrimitives += Range.Counts.DrawRelevantPrimitives;
 				if (!Range.BuildRequests.empty()) LastWithRequests = &Range;
 				NumRequests += Range.BuildRequests.size();
 				Result->NumDynamicPrimitives += Range.NumDynamicPrimitives;
-				if (Range.Packet && (Range.Packet->Local.Candidates || Range.Packet->Spline.Candidates || Range.Packet->Hits || Range.Packet->Misses))
-					Result->CommandPackets.push_back(std::move(Range.Packet));
+				if (Range.Packet)
+				{
+					if (Range.Packet->bMissingCachedCommands) Result->PendingTests.reset();
+					if (Range.Packet->bHasCommands) Result->CommandPackets.push_back(std::move(Range.Packet));
+				}
 			}
 			if (LastWithRequests && LastWithRequests->BuildRequests.size() == NumRequests)
 				Requests = std::move(LastWithRequests->BuildRequests);
@@ -927,12 +888,12 @@ namespace Durin
 		FPrimitiveViewWork Item;
 		Item.Flags = Info.GetProxy().GetViewRelevance(View);
 		if (!Item.Flags.bShadowRelevance) return;
-		if (!Members && Info.GetScene())
+		if (!bHasCasters && Info.GetScene())
 		{
 			GPUScene = Info.GetScene()->GPUScene;
 			PersistentRevision = Info.GetScene()->GPUScene->GetPersistentRevision();
 		}
-		++Members;
+		bHasCasters = true;
 		Item.ViewFact.Projected = Projected;
 		PrepareMeshWork(Info, View, Item, EMeshCollectionPurpose::Shadow, bAllowInstanceRanges, NumDynamicPrimitives);
 		if (SelectMeshWork(Commands, Info, View, Item, ERenderPreparationMode::ShadowDepth))
@@ -942,7 +903,7 @@ namespace Durin
 	bool FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection)
 	{
 		check(IsInRenderingThread());
-		if (!Members) return true;
+		if (!bHasCasters) return true;
 		const auto Scene = GPUScene.lock();
 		if (!Scene || Scene->GetPersistentRevision() != PersistentRevision
 			|| (Selection.PersistentRevision && Selection.PersistentRevision != PersistentRevision)) return false;

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RDG/RDGParameters.h"
 
 #include "RendererAPI.h"
 
@@ -54,58 +53,6 @@ namespace Durin
 		return Math::Dot(Offset, Offset);
 	}
 
-	struct FStaticMeshRenderObservations
-	{
-		size_t VisibleLocalCandidates = 0;
-		size_t VisibleSplineCandidates = 0;
-		size_t PreparedLocalPrimitives = 0;
-		size_t PreparedSplinePrimitives = 0;
-		size_t RejectedSplinePrimitives = 0;
-		size_t PreparedSplineSections = 0;
-		size_t PreparedSplineTriangles = 0;
-		size_t AcceptedSplineDynamicUpdates = 0;
-		size_t RejectedPrimitives = 0;
-		size_t ProjectedSizeFallbacks = 0;
-		size_t ResourceFallbacks = 0;
-		size_t SelectedSections = 0;
-		size_t SelectedTriangles = 0;
-		size_t OpaqueSections = 0;
-		size_t MaskedSections = 0;
-		size_t TranslucentSections = 0;
-		size_t OpaqueTriangles = 0;
-		size_t MaskedTriangles = 0;
-		size_t TranslucentTriangles = 0;
-		size_t DynamicBuilds = 0;
-		size_t PersistentCommandHits = 0;
-		size_t PersistentCommandMisses = 0;
-		size_t AttemptedDraws = 0;
-		size_t SuccessfulDraws = 0;
-		size_t NativeDrawSubmissions = 0;
-		size_t IndirectSubmissions = 0;
-		size_t RejectedDraws = 0;
-		size_t GBufferAttemptedDraws = 0;
-		size_t GBufferSuccessfulDraws = 0;
-		size_t GBufferRejectedDraws = 0;
-		size_t GBufferLocalAttemptedDraws = 0;
-		size_t GBufferLocalSuccessfulDraws = 0;
-		size_t GBufferLocalDirectSubmissions = 0;
-		size_t GBufferLocalRejectedDraws = 0;
-		size_t GBufferLocalSkippedDraws = 0;
-		size_t GBufferSplineAttemptedDraws = 0;
-		size_t GBufferSplineSuccessfulDraws = 0;
-		size_t GBufferSplineRejectedDraws = 0;
-		size_t GBufferSplineSkippedDraws = 0;
-
-		FRDGPassHandle GBufferPass;
-		size_t GBufferExpectedDraws = 0;
-		auto CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool;
-		auto HasCompleteGBufferDraws(size_t Expected) const -> bool
-		{
-			return Expected && !GBufferRejectedDraws && GBufferAttemptedDraws == Expected
-				&& GBufferSuccessfulDraws == Expected;
-		}
-	};
-
 	struct FMeshDrawCommandPassSet
 	{
 		struct FMeshPassDeleter
@@ -117,7 +64,6 @@ namespace Durin
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
 		uint64 LitMeshPassMask = 0;
-		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
 		auto Find(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass*
 		{
 			return Entries[static_cast<size_t>(Pass)].get();
@@ -125,7 +71,6 @@ namespace Durin
 		FGPUSceneView GPUSceneView;
 		// Draw commands borrow vertex and index buffers until recording completes.
 		std::vector<std::shared_ptr<const FMeshBatchCollector>> DynamicCollectors;
-		FStaticMeshRenderObservations Observations;
 		std::unique_ptr<RendererPrivate::FDynamicMeshCommandBuildContext, FMeshPassDeleter> DynamicCommands;
 		// Drain pass tasks before releasing their batch inputs on early exits.
 		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> Entries;

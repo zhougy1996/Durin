@@ -2,7 +2,6 @@
 #include "DynamicRHI.h"
 #include "Renderers/ShadowMapLayout.h"
 #include "RHITransition.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RenderStageTimings.h"
 
 #include "PipelineStateCache.h"
@@ -75,27 +74,13 @@ namespace Durin
 	}
 
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
-		FDirectionalShadow& Shadow,
-		FViewRenderTelemetry& Telemetry) -> void
+		FDirectionalShadow& Shadow) -> void
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		RendererPrivate::FRenderStageTimings Timings("DirectionalShadow",
 			GRenderFrameCounterRenderThread <= 5 ? 0.0 : 20.0);
 		Timings.Next("TargetResources");
-		const auto PreparationStart = std::chrono::steady_clock::now();
-		struct FPreparationTimingScope
-		{
-			std::chrono::steady_clock::time_point Start;
-			uint64& Nanoseconds;
-			~FPreparationTimingScope()
-			{
-				Nanoseconds += static_cast<uint64>(std::chrono::duration_cast<
-					std::chrono::nanoseconds>(
-						std::chrono::steady_clock::now() - Start).count());
-			}
-		} PreparationTimingScope{
-			PreparationStart, Telemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds};
 		const uint32 Resolution = Shadow.Resolution;
 		const uint32 CascadeCount = Shadow.NumCascades();
 		auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(Shadow); });
@@ -109,11 +94,6 @@ namespace Durin
 		}
 		const auto& Resources = It->Target;
 		if (!Resources) return;
-		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes +=
-			static_cast<uint64>(Resources->Layout.Width) * Resources->Layout.Height * sizeof(float);
-		Telemetry.DirectionalShadow.ShadowTargetBackendBytes += static_cast<size_t>(
-			Resources->Depth->GetBackendAllocationBytes());
-
 		Shadow.Target = *Resources;
 	}
 

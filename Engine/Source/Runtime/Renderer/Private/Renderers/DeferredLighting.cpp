@@ -6,7 +6,6 @@
 #include "Renderers/DirectionalLightParameters.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/ScreenPass.h"

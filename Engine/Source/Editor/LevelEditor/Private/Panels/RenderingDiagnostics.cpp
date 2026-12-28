@@ -102,7 +102,9 @@ namespace Durin::LevelEditor::Diagnostics
 	auto InstanceCounts(const FSceneViewportRenderGraphSnapshot& Graph) -> std::string
 	{
 		const auto& Culling = Graph.InstanceCulling;
-		auto Result = std::format("GBuffer local direct draws: {}  |  Indirect draws: {}", Culling.LocalDirectDraws, Culling.IndirectDraws);
+		const auto Count = [](std::optional<size_t> Value) { return Value ? std::to_string(*Value) : "N/A"; };
+		auto Result = std::format("GBuffer local direct draws: {}  |  Indirect draws: {}",
+			Count(Culling.LocalDirectDraws), Count(Culling.IndirectDraws));
 		if (!Culling.PollVisibility) return Result;
 		FGPUCullingVisibilityCounts Counts;
 		switch (Culling.PollVisibility(Counts))
@@ -228,14 +230,11 @@ namespace Durin::LevelEditor::Diagnostics
 			auto Features(const FSceneViewStatistics& Statistics) -> void
 			{
 				VisibilityRows(Statistics.Visibility);
-				Row("Static mesh", std::format("{} tris, {} draws",
-					Statistics.StaticMesh.Triangles, Statistics.StaticMesh.DrawCalls));
-				Row("Spline mesh", std::format("{} tris",
-					Statistics.SplineMesh.Triangles));
+				Row("Static mesh", std::format("{} tris", Statistics.StaticMesh.Triangles));
+				Row("Spline mesh", std::format("{} tris", Statistics.SplineMesh.Triangles));
 				Row("Shadow", Statistics.Shadow.bEnabled
-					? std::format("{} lights, {} projections, {} tris, {} draws",
-						Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles,
-						Statistics.Shadow.DrawCalls)
+					? std::format("{} lights, {} projections, {} tris",
+						Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles)
 					: "Off");
 				Row("Lights (directional / point / spot)",
 					std::format("{} / {} / {}", Statistics.Lights.Directional,

@@ -128,7 +128,6 @@ namespace Durin
 				for (uint32 Index = 0; Index < Draws.size(); ++Index)
 				{
 					const auto& Draw = Draws[Index];
-					if (Draw.NumSourceDraws != 1) return false;
 					// Tokens belong to this request. Unmapped primitives still write depth with token zero.
 					auto& Target = Targets[Draw.PrimitiveId];
 					if (!Target.Uniform)
@@ -140,7 +139,7 @@ namespace Durin
 						if (!Target.Uniform) return false;
 					}
 					Commands.SetStaticUniformBuffer(ERHIUniformBufferStaticSlot::HitProxy, Target.Uniform);
-					if (!Pass.Draw(Commands, Index, 1, Overrides, &Cache).bComplete) return false;
+					if (!Pass.Draw(Commands, Index, 1, Overrides, &Cache)) return false;
 					const auto& Mesh = *Draw.Command;
 					bFrameDependent = bFrameDependent || (View.MaterialTimeSeconds < 0 && Mesh.bUsesMaterialView)
 						|| UsesChangingTexture(Mesh.VertexBindings) || UsesChangingTexture(Mesh.FragmentBindings);

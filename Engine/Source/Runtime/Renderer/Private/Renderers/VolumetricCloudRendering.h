@@ -19,7 +19,7 @@ namespace Durin
 	struct FRendererResources;
 	struct FCloudDensityReads;
 	struct FSceneColorGraphOutput;
-	struct FSceneRenderTelemetry;
+	struct FSceneViewVolumetricCloudStatistics;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
 
@@ -80,7 +80,7 @@ namespace Durin
 		FVector3f LightDirection;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudShadowRenderer& Renderer;
-		FSceneRenderTelemetry& Telemetry;
+		FSceneViewVolumetricCloudStatistics& Statistics;
 		FCloudDensityReads Density;
 	};
 
@@ -91,7 +91,7 @@ namespace Durin
 		const FVolumetricCloudView* Cloud = nullptr;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudRenderer& Renderer;
-		FSceneRenderTelemetry& Telemetry;
+		FSceneViewVolumetricCloudStatistics& Statistics;
 		FSceneViewTemporalContext& Temporal;
 		FSceneViewState* ViewState;
 		FCloudDensityReads Density;

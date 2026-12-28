@@ -56,7 +56,6 @@ durin_add_native_test(SceneImportRenderingTests
 		${DURIN_PROJECT_SOURCE_DIR}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetForgeBuiltins/Private
 
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data

@@ -510,8 +510,8 @@ overload takes the fullscreen geometry, a prepared shader and pipeline object, a
 the output rectangle. The caller uses the source rectangle to prepare sampling
 parameters. The prepared fullscreen helper captures strong geometry buffer
 references on the render thread and records with `FRHICommandList&`. A callback
-requiring live render-thread state, a timing interval spanning passes or final
-GTAO allocator telemetry uses `FRHICommandListImmediate&`.
+requiring live render-thread state or a timing interval spanning passes
+uses `FRHICommandListImmediate&`.
 
 RDG selects transition edges for queue handoffs and local splits
 before launching recording tasks. Each owned raster pass records its

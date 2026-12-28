@@ -9,8 +9,6 @@
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "SceneInfo.h"
-#include "Renderers/ViewRenderTelemetry.h"
-#include "Misc/Time.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin
@@ -25,18 +23,15 @@ namespace Durin
 			break;
 		case EDirectionalShadowFilterQuality::Medium:
 			Result.Quality = Quality;
-			Result.ComparisonOperations = 9;
 			Result.GuardTexels = DirectionalShadowMediumGuardTexels;
 			Result.FootprintRadiusTexels = 1.5f;
 			break;
 		case EDirectionalShadowFilterQuality::High:
 			Result.Quality = Quality;
-			Result.ComparisonOperations = 25;
 			Result.GuardTexels = DirectionalShadowHighGuardTexels;
 			Result.FootprintRadiusTexels = 2.5f;
 			break;
 		default:
-			Result.bUsedInvalidQualityFallback = true;
 			break;
 		}
 		return Result;
@@ -48,20 +43,15 @@ namespace Durin
 	{
 		FDirectionalShadowBias Result;
 		const double Texel = std::max(TexelWorldSize.x, TexelWorldSize.y);
-		if (!std::isfinite(Texel) || Texel <= 0.0)
-		{
-			Result.bUsedFallback = true;
-			return Result;
-		}
+		if (!std::isfinite(Texel) || Texel <= 0.0) return Result;
 		Result.RasterConstant = static_cast<float>(
 			std::clamp(1.0 + 2.0 * Texel, 1.0, 1.5));
 		Result.RasterSlope = static_cast<float>(
 			std::clamp(1.25 + Texel, 1.25, 2.0));
 		Result.RasterClamp = static_cast<float>(
 			std::clamp(2.0 + 8.0 * Texel, 2.0, 4.0));
-		const auto Strength = [&Result](float Value, float Default) {
+		const auto Strength = [](float Value, float Default) {
 			if (std::isfinite(Value)) return std::clamp(Value, 0.0f, 4.0f);
-			Result.bUsedFallback = true;
 			return Default;
 		};
 		const float Depth = Strength(Settings.Depth, 1.0f);
@@ -72,7 +62,6 @@ namespace Durin
 		const double NormalLimit = std::min(0.75 * Texel,
 			static_cast<double>(DirectionalShadowMaximumNormalOffset));
 		Result.NormalWorld = static_cast<float>(std::min(RequestedNormal, NormalLimit));
-		Result.bTotalClamped = RequestedNormal > NormalLimit;
 		Result.NormalizedRasterSeparation = std::clamp(
 			(Result.RasterConstant + Result.RasterSlope) / 8.0f, 0.0f, 1.0f);
 		return Result;
@@ -516,19 +505,17 @@ namespace Durin
 	auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
 		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
 		std::span<FDirectionalShadow> Lights,
-		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication) -> Tasks::TTask<bool>
+		bool bAllowInstanceRanges, const Tasks::FTask& Publication) -> Tasks::TTask<bool>
 	{
 		if (Lights.empty()) return {};
-		auto Gather = [Primitives, Bounds, Flags, Lights, &Stats, bAllowInstanceRanges] {
+		auto Gather = [Primitives, Bounds, Flags, Lights, bAllowInstanceRanges] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherShadowPrimitives");
-			const auto Start = FTime::Nanoseconds();
 			check(Primitives.size() == Bounds.size() && Bounds.size() == Flags.size());
 			const size_t Count = (Primitives.size() + ShadowPrimitivesPerPacket - 1) / ShadowPrimitivesPerPacket;
 			struct FProjection
 			{
 				FProjectedShadowInfo& Shadow;
 				FBoxScreenSizeProjection ScreenSize;
-				uint32 Cascade;
 				size_t Basis;
 			};
 			std::vector<FProjection> Projections;
@@ -546,30 +533,20 @@ namespace Durin
 							&& Bases[Basis].Forward == Volume.Forward) break;
 					if (Basis == Bases.size()) Bases.push_back(MakeCasterProjectionBasis(Volume));
 					Shadow.Casters.resize(Count);
-					Projections.push_back({Shadow, FBoxScreenSizeProjection(Shadow.CasterView), C, Basis});
+					Projections.push_back({Shadow, FBoxScreenSizeProjection(Shadow.CasterView), Basis});
 				}
 			}
 
-			struct FRangeCounts
-			{
-				size_t Submitted = 0, Hidden = 0, Static = 0, Spline = 0;
-				bool bSucceeded = false;
-			};
-			std::vector<FRangeCounts> Ranges(Count);
+			std::vector<uint8> Succeeded(Count);
 			auto GatherRange = [&](uint64 Range) {
-				auto& Counts = Ranges[Range];
 				const size_t Begin = Range * ShadowPrimitivesPerPacket;
 				const size_t End = std::min(Begin + ShadowPrimitivesPerPacket, Primitives.size());
 				try
 				{
 					for (size_t Index = Begin; Index < End; ++Index)
 					{
-						if (!Flags[Index].bCastShadow) continue;
-						++Counts.Submitted;
-						if (!Flags[Index].bVisible) { ++Counts.Hidden; continue; }
+						if (!Flags[Index].bCastShadow || !Flags[Index].bVisible) continue;
 						const auto& Info = *Primitives[Index];
-						Counts.Static += Info.GetKind() == EPrimitiveSceneProxyKind::StaticMesh;
-						Counts.Spline += Info.GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
 						const auto& Box = Bounds[Index].BoxSphereBounds;
 						std::optional<FProjectedCasterBox> Projected;
 						size_t LastBasis = Bases.size();
@@ -583,12 +560,11 @@ namespace Durin
 							}
 							const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected);
 							if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
-							Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
 							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()),
 								bAllowInstanceRanges);
 						}
 					}
-					Counts.bSucceeded = true;
+					Succeeded[Range] = 1;
 				}
 				catch (...) { /* Reject the entire view before consuming partial command lists. */ }
 			};
@@ -596,42 +572,7 @@ namespace Durin
 				Tasks::ParallelFor("Renderer.GatherShadowPrimitives", Count, GatherRange);
 			else for (size_t Range = 0; Range < Count; ++Range) GatherRange(Range);
 
-			++Stats.ShadowSceneTraversals;
-			for (const auto& Range : Ranges)
-			{
-				if (!Range.bSucceeded) return false;
-				Stats.ShadowUniqueSubmittedCasters += Range.Submitted;
-				Stats.ShadowUniqueHiddenCasters += Range.Hidden;
-				Stats.ShadowUniqueEligibleStaticMeshCasters += Range.Static;
-				Stats.ShadowUniqueEligibleSplineMeshCasters += Range.Spline;
-			}
-			const auto Submitted = Stats.ShadowUniqueSubmittedCasters;
-			const auto Hidden = Stats.ShadowUniqueHiddenCasters;
-			Stats.ShadowCascadeClassificationTests += (Submitted - Hidden) * Projections.size();
-			for (const auto& P : Projections)
-			{
-				size_t Members = 0, Invalid = 0;
-				for (const auto& Packet : P.Shadow.Casters)
-				{
-					Members += Packet.Members;
-					Invalid += Packet.InvalidBoundsFallbacks;
-				}
-				const size_t Culled = Submitted - Hidden - Members;
-				auto& Cascade = Stats.ShadowCascades[P.Cascade];
-				Cascade.SubmittedCasters += Submitted;
-				Cascade.HiddenCasters += Hidden;
-				Cascade.CulledCasters += Culled;
-				Cascade.InvalidBoundsFallbacks += Invalid;
-				Stats.ShadowSubmittedCasters += Submitted;
-				Stats.ShadowHiddenCasters += Hidden;
-				Stats.ShadowCulledCasters += Culled;
-				Stats.ShadowInvalidBoundsFallbacks += Invalid;
-				Stats.ShadowMembershipPopcount += Members;
-			}
-			const auto Duration = FTime::Nanoseconds() - Start;
-			Stats.ShadowGatherNanoseconds += Duration;
-			Stats.ShadowLogicalPreparationNanoseconds += Duration;
-			return true;
+			return std::ranges::all_of(Succeeded, [](uint8 Value) { return Value != 0; });
 		};
 		if (!Publication.IsCompleted())
 			return Tasks::Launch("Renderer.GatherShadowPrimitives", std::move(Gather), Tasks::Prerequisites(Publication));

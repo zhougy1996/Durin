@@ -6,7 +6,7 @@
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDG.h"
 #include "GBufferGraphOutput.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
+#include "Renderers/GBufferRendering.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Shader/GlobalShader.h"
@@ -219,24 +219,20 @@ namespace Durin
 			if (!Pending->TestIndices.contains(Id)) return EOcclusionResult::Unknown;
 		}
 		if (Values[Index] > 1) return EOcclusionResult::Unknown;
-		++Range.HistoryHits;
 		return Values[Index] == 1 ? EOcclusionResult::Occluded : EOcclusionResult::Visible;
 	}
 
 	auto FHZBOcclusionFrame::BuildBatch(std::span<const FHZBRange> Ranges) const -> std::shared_ptr<FHZBBoundsBatch>
 	{
 		size_t Count = 0;
-		uint32 HistoryHits = 0;
 		for (const auto& Range : Ranges)
 		{
 			if (Range.bUntrustedDepth) return {};
 			Count = std::min<size_t>(MaxCandidates, Count + Range.Tests.size());
-			HistoryHits += Range.HistoryHits;
 		}
 		if (!Count) return {};
 		auto Batch = std::make_shared<FHZBBoundsBatch>();
 		Batch->Key = Key;
-		Batch->HistoryHits = HistoryHits;
 		Batch->Bounds.reserve(Count);
 		Batch->TestIndices.reserve(Count);
 		for (const auto& Range : Ranges)
@@ -280,7 +276,7 @@ namespace Durin
 	}
 
 	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
-		const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
+		const FGBufferGraphOutput& GBuffer, const FGBufferFeedback& GBufferFeedback,
 		std::shared_ptr<FHZBBoundsBatch> Batch) -> void
 	{
 		if (!GBuffer.Textures || !GBuffer.Depth || !GBuffer.bHasDrawCommands) return;
@@ -331,8 +327,8 @@ namespace Durin
 		auto Copy = Graph.AllocParameters<P>();
 		Copy->Source = RDGCopySource(Results);
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
-			[Feedback, &Meshes, &Graph, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
-				if (Meshes.CanPublishGBufferFeedback(Graph) && !Meshes.PersistentCommandMisses)
+			[Feedback, &GBufferFeedback, &Graph, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
+				if (GBufferFeedback.CanPublish(Graph))
 					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback, 0, ResultBytes);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");

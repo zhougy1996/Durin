@@ -3,7 +3,6 @@
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/StaticMeshRenderer.h"
 
 #include "Renderers/SceneRendererProfiling.h"
@@ -54,15 +53,13 @@ namespace Durin
 		}
 		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
 			[&View = Inputs.View, &StaticMeshRenderer = Inputs.StaticMeshes,
-			 &Meshes = Inputs.MeshPasses, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
+			 &Meshes = Inputs.MeshPasses](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 					|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
 					return;
 				RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 				StaticMeshRenderer.ExecutePass_RenderThread(CommandList, Meshes,
 					RendererPrivate::EMeshPipelinePass::SortedTranslucency, EMeshBasePass::Translucent, View, &Params.InstanceCulling);
-				StaticMeshRenderer.FinalizeExecution_RenderThread(Meshes);
-				++Stats.HybridDeferredEnabledViews;
 			});
 		if (BeginTiming)
 		{

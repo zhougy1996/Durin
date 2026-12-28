@@ -14,8 +14,8 @@ namespace Durin
 	// Poll the argument readback belonging to this captured primary view.
 	struct FInstanceCullingCapture
 	{
-		size_t LocalDirectDraws = 0;
-		size_t IndirectDraws = 0;
+		std::optional<size_t> LocalDirectDraws;
+		std::optional<size_t> IndirectDraws;
 		std::function<ERHIGPUReadbackState(FGPUCullingVisibilityCounts&)> PollVisibility;
 	};
 }

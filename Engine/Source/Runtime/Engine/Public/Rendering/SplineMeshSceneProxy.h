@@ -32,7 +32,6 @@ namespace Durin
 			FSplineMeshRenderDynamicData InDynamicData);
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::SplineMesh; }
 		auto GetDynamicData() const -> const FSplineMeshRenderDynamicData& { return DynamicData; }
-		auto GetAcceptedDynamicUpdateCount() const -> uint64 { return AcceptedDynamicUpdateCount; }
 		auto GetLocalBounds() const -> FBox override { return DynamicData.LocalBounds; }
 		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands);
 		static auto ComputeDeformationRaster(const FSplineMeshParams& Params) -> FMeshDeformationRasterState;
@@ -53,7 +52,6 @@ namespace Durin
 		FSplineMeshRenderDynamicData DynamicData;
 		FMeshDeformationRasterState DeformationRaster;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
-		uint64 AcceptedDynamicUpdateCount = 0;
 		struct FCachedBinding
 		{
 			uint64 GeometryRecordId = 0;

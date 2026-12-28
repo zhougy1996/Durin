@@ -3,7 +3,6 @@
 #include "RDG/RDG.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "SceneView.h"
 

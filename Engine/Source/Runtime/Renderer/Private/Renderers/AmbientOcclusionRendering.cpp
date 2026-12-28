@@ -3,8 +3,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "GBufferGraphOutput.h"
-#include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ScreenPass.h"
 #include "Math/Operations.h"
@@ -334,22 +332,10 @@ namespace Durin
 				: MakePipeline(Map.GetShader<FGTAOFilterFragmentShader>(), FilterPipeline));
 		const bool bReady = bFilterReady && (!bHalf || (ResolveBuffer.Buffer
 			&& MakePipeline(Map.GetShader<FGTAOResolveFragmentShader>(), ResolvePipeline)));
-		if (!bReady)
-		{
-			auto& Stats = Inputs.Telemetry.View.AmbientOcclusion;
-			++Stats.GroundTruthAmbientOcclusionAttemptedViews;
-			Stats.GroundTruthAmbientOcclusionRetainedBytes = Inputs.Allocator.GetObservedRetainedBytes_RenderThread(
-				ERDGAllocationObservation::GroundTruthAmbientOcclusion);
-			if (!bHasGBuffer) ++Stats.GroundTruthAmbientOcclusionUnavailableViews;
-			else if (!bRawReady) ++Stats.GroundTruthAmbientOcclusionRawPassFailures;
-			else if (!bFilterReady) ++Stats.GroundTruthAmbientOcclusionFilterPassFailures;
-			else ++Stats.GroundTruthAmbientOcclusionResolvePassFailures;
-			return {};
-		}
+		if (!bReady) return {};
 
 		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
-			return Graph.CreateTexture({.Texture = DescribeTarget(Name, TargetWidth, TargetHeight, Clear),
-				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GroundTruthAmbientOcclusion)}, Name);
+			return Graph.CreateTexture({.Texture = DescribeTarget(Name, TargetWidth, TargetHeight, Clear)}, Name);
 		};
 		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f);
 		const auto Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.f);
@@ -380,9 +366,8 @@ namespace Durin
 			Parameters->RenderTargets[0] = {Output, GTAOColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = Output->Desc.ClearValue;
-			const bool bReport = Stage == (bHalf ? EGTAOStage::Resolve : EGTAOStage::Vertical);
 			const FSceneViewRect OutputRect{Rect.X, Rect.Y, Rect.Width, Rect.Height};
-			if (!Timing && !bReport)
+			if (!Timing)
 			{
 				const RendererPrivate::TPreparedFullscreenPass<Shader, FGTAOVertexShader> Draw{
 					Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(), Pipeline};
@@ -391,23 +376,12 @@ namespace Durin
 			}
 			Graph.AddRasterPass(Name, Parameters,
 				[&Geometry, Timing, Pixel, Pipeline, OutputRect,
-				 Stage, bReport, bHalf, Quality, Width, Height,
-				 &Stats = Inputs.Telemetry.View.AmbientOcclusion, &Allocator = Inputs.Allocator](
+				 Stage, bHalf](
 					FRHICommandListImmediate& PassCommands, const typename Shader::FParameters& Params) {
-					if (Timing) Timing->Begin(PassCommands, Stage);
+					Timing->Begin(PassCommands, Stage);
 					RendererPrivate::DrawScreenPass(PassCommands, Geometry, OutputRect,
 						Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, Params); });
-					if (Timing) Timing->EndStage(PassCommands, Stage, bHalf);
-					if (bReport)
-					{
-						++Stats.GroundTruthAmbientOcclusionAttemptedViews;
-						Stats.GroundTruthAmbientOcclusionRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(
-							ERDGAllocationObservation::GroundTruthAmbientOcclusion);
-						++Stats.GroundTruthAmbientOcclusionEnabledViews;
-						if (bHalf) ++Stats.GroundTruthAmbientOcclusionHalfResolutionViews;
-						else ++Stats.GroundTruthAmbientOcclusionFullResolutionViews;
-						Stats.GroundTruthAmbientOcclusionActiveBytes = GTAO::CalculateTargetBytes(Width, Height, Quality);
-					}
+					Timing->EndStage(PassCommands, Stage, bHalf);
 				}, Options);
 		};
 

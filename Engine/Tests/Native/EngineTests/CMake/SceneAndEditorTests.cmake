@@ -389,8 +389,6 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 	SOURCES Private/MaterialCollectionRenderQualificationTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
 	RUNTIME_ONLY_TARGETS ${_native_rhi}
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )

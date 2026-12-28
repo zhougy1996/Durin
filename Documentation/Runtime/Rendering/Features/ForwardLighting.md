@@ -159,10 +159,6 @@ When the pass executes, `SetComputePipelineState` acquires the required pipeline
 and records a command-list wait if compilation is pending. The view holds no
 compute pipeline reference.
 
-Detailed telemetry derives `LocalRecordUploadBytes` from the grid light count
-at publication (64 bytes per uploaded light). Grid metadata, the dummy and
-shadow fallback are excluded.
-
 The view uses 64-by-64-pixel tiles and 32 logarithmic view-depth slices. The last
 slice extends to infinity. The CPU projects each range bound once, conservatively
 covering the whole screen when it crosses the eye plane. Its inclusive cell bounds

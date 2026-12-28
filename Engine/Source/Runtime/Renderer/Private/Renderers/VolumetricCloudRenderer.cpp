@@ -6,7 +6,7 @@
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderTelemetry.h"
+#include "ViewRenderStatistics.h"
 #include "Renderers/ScreenPass.h"
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -397,17 +397,8 @@ namespace Durin
 	{
 		const uint32 OutputWidth = Input.OutputWidth ? Input.OutputWidth : Input.Width;
 		const uint32 OutputHeight = Input.OutputHeight ? Input.OutputHeight : Input.Height;
-		const auto MakeCounters = [&](FSpatial::FRouteDecision Decision, uint64 Samples = 0, uint64 LightSamples = 0) {
-			auto Counters = FSpatial::MakeExecutionCounters({.Width = Input.Width, .Height = Input.Height}, Decision, Samples, LightSamples);
-			Counters.TargetWidth = Input.Width;
-			Counters.TargetHeight = Input.Height;
-			Counters.OutputWidth = OutputWidth;
-			Counters.OutputHeight = OutputHeight;
-			Counters.QualityTier = Input.QualityTier;
-			return Counters;
-		};
 		FPreparedSpatialDraw Draw{};
-		Draw.Counters = MakeCounters({ERoute::Disabled, Route.Reason});
+		Draw.Decision = Route;
 		if (Route.Route == ERoute::Disabled) return Draw;
 
 		const auto* View = Input.View;
@@ -422,7 +413,7 @@ namespace Durin
 		if (!Parameters.IsValid() || !Draw.Viewport.Width || !Draw.Viewport.Height ||
 			!Math::TryInverse(View->GetTranslatedWorldToClip(), InverseViewProjection, 1.0e-8))
 		{
-			Draw.Counters.Reason = ERouteReason::InvalidInputs;
+			Draw.Decision = {ERoute::Disabled, ERouteReason::InvalidInputs};
 			return Draw;
 		}
 		FCloudUniform Uniform;
@@ -475,40 +466,14 @@ namespace Durin
 		Uniform.Jitter[0] = Jitter.x;
 		Uniform.Jitter[1] = Jitter.y;
 		Draw.Uniform = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		const uint64 Samples = uint64(Draw.Viewport.Width) * Draw.Viewport.Height * Parameters.PrimarySampleCount;
-		Draw.Counters = MakeCounters(Route, Samples, Samples * Parameters.LightSampleCount);
+		Draw.PrimarySamples = uint64(Draw.Viewport.Width) * Draw.Viewport.Height * Parameters.PrimarySampleCount;
+		Draw.LightSamples = Draw.PrimarySamples * Parameters.LightSampleCount;
 		return Draw;
-	}
-
-	static void RecordSpatialCounters(FSceneRenderTelemetry& Telemetry, const FVolumetricCloudRenderer::FExecutionCounters& Counters)
-	{
-		auto& Cloud = Telemetry.View.VolumetricCloud;
-		const auto RouteIndex = static_cast<size_t>(Counters.Reason);
-		if (RouteIndex < Cloud.VolumetricCloudRouteReasons.size())
-			++Cloud.VolumetricCloudRouteReasons[RouteIndex];
-		Cloud.VolumetricCloudDispatches += Counters.Dispatches;
-		Cloud.VolumetricCloudDraws += Counters.Draws;
-		Cloud.VolumetricCloudPrimarySamples += Counters.PrimarySamples;
-		Cloud.VolumetricCloudLightSamples += Counters.LightSamples;
-		Cloud.VolumetricCloudTargetWidth = Counters.TargetWidth;
-		Cloud.VolumetricCloudTargetHeight = Counters.TargetHeight;
-		Cloud.VolumetricCloudOutputWidth = Counters.OutputWidth;
-		Cloud.VolumetricCloudOutputHeight = Counters.OutputHeight;
-		Cloud.VolumetricCloudActiveBytes = Counters.TargetBytes;
-		if (Counters.Route == FVolumetricCloudRenderer::ERoute::Disabled)
-			++Cloud.VolumetricCloudDisabledViews;
 	}
 
 	auto FVolumetricCloudRenderer::AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FRDGTextureRef
 	{
-		if (Inputs.Cloud == nullptr)
-		{
-			auto& Telemetry = Inputs.Telemetry.View.VolumetricCloud;
-			++Telemetry.VolumetricCloudDisabledViews;
-			++Telemetry.VolumetricCloudRouteReasons[static_cast<size_t>(
-				ERouteReason::DisabledOrUnneeded)];
-			return {};
-		}
+		if (!Inputs.Cloud) return {};
 		const auto Prepared = Inputs.Cloud->Spatial.value_or(FPreparedCloudSpatial{});
 		auto Decision = Prepared.Decision;
 		const auto& DensityReads = Inputs.Density;
@@ -525,12 +490,14 @@ namespace Durin
 			 .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
 			 .SuccessfulSequence = Inputs.Temporal.SuccessfulSequence, .Width = CloudWidth, .Height = CloudHeight,
 			 .OutputWidth = Width, .OutputHeight = Height}, Decision);
-		if (Draw.Counters.Route == ERoute::Disabled)
-		{
-			RecordSpatialCounters(Inputs.Telemetry, Draw.Counters);
-			return nullptr;
-		}
-		const bool bCompute = Draw.Counters.Route == ERoute::Compute;
+		auto& Stats = Inputs.Statistics;
+		Stats.Reason = Draw.Decision.Reason;
+		Stats.TargetWidth = CloudWidth;
+		Stats.TargetHeight = CloudHeight;
+		Stats.OutputWidth = Width;
+		Stats.OutputHeight = Height;
+		if (Draw.Decision.Route == ERoute::Disabled) return nullptr;
+		const bool bCompute = Draw.Decision.Route == ERoute::Compute;
 		const auto SpatialTexture = Graph.CreateTexture({
 			.Texture = bCompute ? FVolumetricCloudRenderer::DescribeComputeTarget(CloudWidth, CloudHeight)
 				: FVolumetricCloudRenderer::DescribeFragmentTarget(CloudWidth, CloudHeight),
@@ -538,15 +505,15 @@ namespace Durin
 				: ERDGAllocationObservation::VolumetricCloudFragment)},
 			bCompute ? "Scene.VolumetricCloud.Compute" : "Scene.VolumetricCloud.Fragment");
 		AddSpatialDrawPass(Graph, Draw, DensityReads, {Inputs.BaseScene.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}},
-			Inputs.Cloud->DensitySampler, SpatialTexture, Inputs.Telemetry);
+			Inputs.Cloud->DensitySampler, SpatialTexture, Inputs.Statistics);
 		return SpatialTexture;
 	}
 
 	void FVolumetricCloudRenderer::AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw,
 		const FCloudDensityReads& DensityReads, const FRDGTextureParameter& Depth, FRHISampler* Sampler,
-		FRDGTextureRef SpatialTexture, FSceneRenderTelemetry& Telemetry)
+		FRDGTextureRef SpatialTexture, FSceneViewVolumetricCloudStatistics& Statistics)
 	{
-		const bool bCompute = Draw.Counters.Route == ERoute::Compute;
+		const bool bCompute = Draw.Decision.Route == ERoute::Compute;
 		const auto Sampled = [&Graph](const FRDGTextureParameter& Input) {
 			return Graph.CreateSRV(Input.Texture, Input.Range);
 		};
@@ -558,10 +525,15 @@ namespace Durin
 			.DensitySampler = Sampler,
 			.Params = Draw.Uniform};
 		auto WithTimingAndStats = [&](auto Record) {
-			return [Record = std::move(Record), Counters = Draw.Counters, &Telemetry](FRHICommandListImmediate& Cmd) {
+			return [Record = std::move(Record), Route = Draw.Decision.Route, &Statistics,
+				PrimarySamples = Draw.PrimarySamples, LightSamples = Draw.LightSamples](FRHICommandListImmediate& Cmd) {
 				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::VolumetricCloud.Get());
-				RecordObservedSpatial(Cmd, Counters.Route, [&] { Record(Cmd); });
-				RecordSpatialCounters(Telemetry, Counters);
+				RecordObservedSpatial(Cmd, Route, [&] { Record(Cmd); });
+				Statistics.Route = Route == ERoute::Compute
+					? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
+				Statistics.PrimarySamples = PrimarySamples;
+				Statistics.LightSamples = LightSamples;
+				Statistics.ActiveBytes = FSpatial::CalculateTargetBytes(Statistics.TargetWidth, Statistics.TargetHeight);
 				Timing.Commit();
 			};
 		};
@@ -570,7 +542,8 @@ namespace Durin
 			auto* Parameters = Graph.AllocParameters<FCloudComputeShader::FParameters>();
 			Parameters->Inputs = Inputs;
 			Parameters->CloudOutput = Graph.CreateUAV(SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1});
-			const std::array GroupCount{Draw.Counters.GroupCountX, Draw.Counters.GroupCountY, 1u};
+			const std::array GroupCount{FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.x),
+				FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.y), 1u};
 			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Parameters](FRHICommandListImmediate& Cmd) {
 					SetComputePipelineState(Cmd, Payload.PipelineInitializer);
@@ -730,14 +703,12 @@ namespace Durin
 		const auto Policy = FSpatial::ResolveQualityPolicy(Tier);
 		const auto PolicyKey = FSpatial::CalculatePolicyKey(Tier);
 		auto& History = Inputs.ViewState->GetVolumetricCloudHistory();
-		const auto PublishHistory = [&History, PolicyKey, CloudKey = Inputs.Cloud->HistoryKey, &Telemetry = Inputs.Telemetry](
+		const auto PublishHistory = [&History, PolicyKey, CloudKey = Inputs.Cloud->HistoryKey, &Stats = Inputs.Statistics](
 			FRHITexture* Candidate, bool bAccepted) {
 			History.Publish(Candidate, PolicyKey, CloudKey);
-			auto& Stats = Telemetry.View.VolumetricCloud;
-			Stats.VolumetricCloudHistoryBytes = History.GetRetainedBytes();
-			++Stats.VolumetricCloudTemporalDraws;
-			if (bAccepted) ++Stats.VolumetricCloudHistoryAccepted;
-			else ++Stats.VolumetricCloudHistoryRejected;
+			Stats.HistoryBytes = History.GetRetainedBytes();
+			Stats.bHistoryAvailable = true;
+			Stats.bHistoryAccepted = bAccepted;
 		};
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
 		auto* Parameters = Graph.AllocParameters<FCloudTemporalFragmentShader::FParameters>();
@@ -826,9 +797,9 @@ namespace Durin
 			.Texture = DescribeCompositeTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::VolumetricCloudComposite)},
 			"Scene.VolumetricCloud.Composite");
-		const auto RecordStats = [&Stats = Inputs.Telemetry.View.VolumetricCloud, &Allocator = Inputs.Allocator] {
-			++Stats.VolumetricCloudCompositeDraws;
-			Stats.VolumetricCloudRetainedBytes =
+		const auto RecordStats = [&Stats = Inputs.Statistics, &Allocator = Inputs.Allocator] {
+			Stats.bEnabled = true;
+			Stats.RetainedBytes =
 				Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudCompute)
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);

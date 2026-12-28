@@ -28,6 +28,7 @@
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
+#include "ViewRenderStatistics.h"
 #include "SceneViewProjection.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
@@ -240,13 +241,13 @@ namespace Durin
 				using EShadowRoute = FVolumetricCloudShadowRenderer::ERoute;
 				auto TraceShadow = [&](const FSceneView& ShadowView, bool Compute, FVector3f Direction) {
 					FRDGBuilder Graph;
-					FSceneRenderTelemetry Telemetry;
+					FSceneViewVolumetricCloudStatistics Statistics;
 					Data.Cloud.Shadow = CloudShadows.PrepareRoute_RenderThread(CommandList,
 						{.bRequested = true, .Parameters = Data.Cloud.Parameters, .View = &ShadowView,
 						 .Width = MapSize, .Height = MapSize}, true, Compute);
 					EXPECT_EQ(Data.Cloud.Shadow->Route, Compute ? EShadowRoute::Compute : EShadowRoute::Fragment);
 					const auto Shadow = AddVolumetricCloudShadowPasses(Graph, CommandList, {ShadowView, Data.Cloud,
-						Direction, Data.Allocator, CloudShadows, Telemetry, Data.Cloud.ImportDensity(Graph)});
+						Direction, Data.Allocator, CloudShadows, Statistics, Data.Cloud.ImportDensity(Graph)});
 					FTextureRHIRef Visibility;
 					if (Shadow.Visibility)
 						Graph.QueueTextureExtraction(Shadow.Visibility, &Visibility, ERHIAccess::GraphicsShaderRead);
@@ -324,12 +325,12 @@ namespace Durin
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 					FSceneViewTemporalContext Temporal{};
 					FRDGBuilder Graph;
-					FSceneRenderTelemetry Telemetry;
+					FSceneViewVolumetricCloudStatistics Statistics;
 					Data.Cloud.PrepareRoutes(CommandList, View, Clouds, CloudShadows, {64, 32}, false, true);
 					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
 						.Depth = Data.Import(Graph, Depth, "Depth")};
 					const FVolumetricCloudPassInputs Inputs{View, CommandList, &Data.Cloud, Data.Allocator, Clouds,
-						Telemetry, Temporal, nullptr, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
+						Statistics, Temporal, nullptr, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
 					const auto Spatial = Clouds.AddSpatialPass(Graph, Inputs);
 					ASSERT_TRUE(Spatial);
 					const auto Output = Clouds.AddCompositePass(Graph, Inputs, {Spatial});
@@ -358,13 +359,13 @@ namespace Durin
 
 				auto ReadComposite = [&](const FSceneView& TestView, FRHITexture* Cloud, FRHITexture* SceneDepth, FByteBuffer& Pixels) {
 					FRDGBuilder Graph;
-					FSceneRenderTelemetry Telemetry;
+					FSceneViewVolumetricCloudStatistics Statistics;
 					FSceneViewTemporalContext Temporal{};
 					Data.Cloud.Spatial = FPreparedCloudSpatial{.bCompositeReady = true};
 					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
 						.Depth = Data.Import(Graph, SceneDepth, "Depth")};
 					const auto Output = Clouds.AddCompositePass(Graph, {TestView, CommandList, &Data.Cloud, Data.Allocator,
-						Clouds, Telemetry, Temporal, nullptr, {}, Scene,
+						Clouds, Statistics, Temporal, nullptr, {}, Scene,
 						Data.Import(Graph, ComputeShadow, "Shadow"), {64, 32}}, {Data.Import(Graph, Cloud, "Cloud")});
 					FTextureRHIRef Composite;
 					Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);

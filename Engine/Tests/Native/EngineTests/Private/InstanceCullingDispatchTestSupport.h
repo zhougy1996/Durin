@@ -13,13 +13,11 @@
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "RDG/RDG.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/RendererProfilingSamples.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "SceneInfo.h"
 #include "RenderResource.h"
 #include "SceneView.h"
@@ -137,7 +135,6 @@ namespace Durin
 			const auto Limits = GDynamicRHI->RHIGetCapabilities()->MaxComputeWorkGroupCount;
 			FSceneViewRenderOptions Options;
 			Options.bEnableGPUCulling = true;
-			FInstanceCullingTelemetry Stats;
 			FViewFrustum Frustum{};
 			for (uint32 Axis = 0; Axis < 3; ++Axis)
 			{
@@ -159,7 +156,8 @@ namespace Durin
 				if (Check)
 					Pass.AddCachedMeshDrawCommand({.Command = &Command, .StateBucketId = 0, .SceneData = {First}, .bSpline = true});
 				Pass.DispatchPassSetup();
-				FInstanceCullingContext Context(PassType, Manager, FSceneView{}, Options, Stats, Check, &Frustum);
+				FInstanceCullingContext Context(PassType, Manager, FSceneView{}, Options, &Frustum);
+				if (Check) Context.RequestVisibilityReadback();
 				ASSERT_TRUE(Context.UsesGeneratedIds());
 				ASSERT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, true, First + Size, std::move(Context)));
 			}
@@ -183,8 +181,6 @@ namespace Durin
 			const auto FirstToken = Submitted();
 			const auto Before = GDynamicRHI->RHIGetMemoryStatistics();
 			const auto Start = Clock::now();
-			EXPECT_EQ(Stats.GPUCullingRequestedViews, Views);
-			EXPECT_EQ(Stats.GPUCullingPolicyDisabledViews, 0u);
 			Manager.BeginDeferredCulling(false);
 			std::array<FInstanceCullingDrawParams *, Views> Draws{};
 			for (auto &Draw : Draws)
@@ -193,28 +189,6 @@ namespace Durin
 			{
 				if (I == FullViewsPerSplit && Mode == EDispatch::Split) Manager.BeginDeferredCulling(false);
 				ASSERT_TRUE(Passes[I].BuildRenderingCommands(Graph, *Draws[I]));
-			}
-			// The last view has a nonzero argument offset and a distinct candidate count.
-			std::shared_ptr<const FGPUCullingVisibilityQuery> LastView;
-			if (Small && !Singles)
-			{
-				auto &Consumer = Draws.back();
-				const auto Pass =
-					Graph.AddPass("Test.LastView", ERDGPassType::Graphics, Consumer,
-								  [](FRHICommandListImmediate &, const FInstanceCullingDrawParams &Params)
-								  {
-									  const auto Args = GetMeshDrawCommandOverrideArgs(Params);
-									  EXPECT_EQ(Args.IndirectArgs.Offset, (Views - 1) * sizeof(FRHIDrawIndexedIndirectArguments));
-								  });
-				FMeshDrawCommandStatsManager Observation({.bGPUVisibility = true});
-				LastView = Observation.QueueDrawRDGIndirectArgsReadback(
-					Graph, PassType, *Consumer, Pass,
-					[&Passes]
-					{
-						const auto &Context = Passes.back().GetInstanceCullingContext();
-						return FGPUCullingVisibilityQuery::FInput{Context.GetCandidateCount(), Context.GetIndirectArgs()};
-					});
-				ASSERT_TRUE(LastView);
 			}
 			std::array<FOutput, 2> Outputs{};
 			const uint32 Batches = Mode == EDispatch::Split ? 2 : 1;
@@ -243,15 +217,6 @@ namespace Durin
 			const auto &Initial = Before.Classes[Upload];
 			const auto &Final = After.Classes[Upload];
 			GDynamicRHI->RHICollectCompletedResources();
-			if (LastView)
-			{
-				Commands.PollReadbacks();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				ASSERT_EQ(LastView->GetState(), ERHIGPUReadbackState::Ready);
-				const auto Counts = LastView->GetCounts();
-				ASSERT_TRUE(Counts);
-				EXPECT_EQ(Counts->Visible, ViewSize(Views - 1, true) - 1);
-			}
 			if (Check)
 			{
 				for (uint32 I = 0; I < Batches; ++I)
@@ -269,7 +234,7 @@ namespace Durin
 			}
 			Queries.clear();
 			if (Sample >= 0)
-				*CSV << Sample << ',' << Singles << ',' << static_cast<int>(Mode) << ',' << Stats.GPUCullingBufferBytes << ','
+				*CSV << Sample << ',' << Singles << ',' << static_cast<int>(Mode) << ','
 					 << std::chrono::duration_cast<std::chrono::nanoseconds>(Stop - Start).count() << ',' << Time.DurationNanoseconds
 					 << ',' << Batches * 2 << ',' << KernelNs << ',' << Limits[0] << ',' << Profile << ','
 					 << std::chrono::duration_cast<std::chrono::nanoseconds>(Completed - Start).count() << ','

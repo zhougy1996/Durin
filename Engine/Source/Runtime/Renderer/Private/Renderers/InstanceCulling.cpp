@@ -20,9 +20,6 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Shader/GlobalShader.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshDrawCommandStats.h"
-#include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "SceneView.h"
 
 #if defined(_M_X64) || defined(__SSE2__)
@@ -114,7 +111,6 @@ namespace Durin
 					&& Groups <= MaxBytes / sizeof(FMergedBatch) && Groups <= MaxGroups;
 			}
 
-			auto Bytes() const -> size_t { return Items * sizeof(FBalancer::FPackedItem) + Groups * sizeof(FMergedBatch); }
 		};
 
 		struct FCullingBatchSize
@@ -138,12 +134,6 @@ namespace Durin
 				return Instances <= MaxBytes / sizeof(uint32) && Generic.Fits(MaxBytes, MaxGroups)
 					&& UnCulled.Fits(MaxBytes, MaxGroups) && Arguments <= MaxBytes / sizeof(FRHIDrawIndexedIndirectArguments)
 					&& Views <= MaxBytes / sizeof(FInstanceCullingView);
-			}
-
-			auto GetGeneratedBytes() const -> size_t
-			{
-				return Generic.Bytes() + UnCulled.Bytes() + Instances * sizeof(uint32)
-					+ Arguments * sizeof(FRHIDrawIndexedIndirectArguments);
 			}
 		};
 
@@ -208,16 +198,10 @@ namespace Durin
 		}
 	}
 
-	auto FInstanceCullingManager::PrepareResources(FInstanceCullingTelemetry& Stats) -> bool
+	auto FInstanceCullingManager::PrepareResources() -> bool
 	{
-		if (!bSupportsIndirectDraw || !MaxGroups || MaxStorageBytes < sizeof(FInstanceCullingView))
-		{
-			++Stats.GPUCullingUnsupportedViews;
-			return false;
-		}
-		if (Resources.Prepare_RenderThread()) return true;
-		++Stats.GPUCullingResourcesUnavailableViews;
-		return false;
+		return bSupportsIndirectDraw && MaxGroups && MaxStorageBytes >= sizeof(FInstanceCullingView)
+			&& Resources.Prepare_RenderThread();
 	}
 
 	auto FInstanceCullingContext::IsForGraph(const FRDGBuilder& Graph) const -> bool
@@ -227,21 +211,16 @@ namespace Durin
 
 	FInstanceCullingContext::FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass,
 		FInstanceCullingManager& Manager, const FSceneView& View, const FSceneViewRenderOptions& Options,
-		FInstanceCullingTelemetry& Stats, bool ObserveVisibility, const FViewFrustum* Frustum)
+		const FViewFrustum* Frustum)
 		: Pass(InPass)
 	{
-		const bool Cull = Pass == RendererPrivate::EMeshPipelinePass::GBuffer && Options.bEnableGPUCulling;
-		if (Cull) ++Stats.GPUCullingRequestedViews;
-		else ++Stats.GPUCullingPolicyDisabledViews;
-		if (!Options.bEnableIndirectDraws || !Manager.PrepareResources(Stats)) return;
+		if (!Options.bEnableIndirectDraws || !Manager.PrepareResources()) return;
 
 		Scene = Manager.SceneUniforms.GetBuffer(Manager.Graph).operator->();
 		if (!Scene || !Scene->GPUSceneInstanceSceneData) return;
 		InstanceCullingManager = &Manager;
 		CullingView = MakeInstanceCullingView(Manager.Graph, View.ViewLocation, Frustum);
-		BuildStats = &Stats;
-		bCullInstances = Cull;
-		bObserveVisibility = ObserveVisibility;
+		bCullInstances = Pass == RendererPrivate::EMeshPipelinePass::GBuffer && Options.bEnableGPUCulling;
 	}
 
 	void FInstanceCullingContext::SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& Visible,
@@ -287,18 +266,16 @@ namespace Durin
 				&& Leader->BasePass == Draw.BasePass && Leader->DepthBias == Draw.DepthBias && Leader->DrawInfo.Mode == Mode;
 			if (!Join)
 			{
-				Draw.NumSourceDraws = 1;
-				Draw.NumInstances = Range;
+				Draw.NumInstances = (Mergeable || Mode == Info::Indirect) ? Count : Range;
 				++BasePassRanges[static_cast<uint32>(Draw.BasePass)].NumCommands;
 			}
-			else Leader->NumInstances = ++Leader->NumSourceDraws;
+			else ++Leader->NumInstances;
 
 			if (Mode == Info::Indirect)
 			{
 				if (!Join)
 				{
 					Draw.DrawInfo = {Mode, static_cast<uint32>(IndirectArgs.size())};
-					Draw.NumInstances = Count;
 					const auto& Args = std::get<FRHIDrawIndexedArguments>(Command.DrawParameters);
 					IndirectArgs.push_back({.IndexCount = Args.IndexCount, .FirstIndex = Args.FirstIndex,
 						.VertexOffset = Args.VertexOffset, .FirstInstance = Generic.GetTotalNumInstances()});
@@ -460,7 +437,6 @@ namespace Durin
 		uint32 MaxStorageBytes = 0;
 		uint32 MaxGroups = 0;
 		bool bObserveVisibility = false;
-		bool bAsyncCompute = false;
 		template<typename T>
 		struct TBin
 		{
@@ -541,11 +517,6 @@ namespace Durin
 				{
 					if (Next.Fits(MaxStorageBytes, MaxGroups))
 					{
-						auto& Stats = *Context.BuildStats;
-						Stats.GPUCullingCandidates += Context.GetCandidateCount();
-						Stats.GPUCullingCommands += Context.IndirectArgs.size();
-						Stats.GPUCullingBufferBytes += Next.GetGeneratedBytes() - Size.GetGeneratedBytes();
-						Stats.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 						AppendBatch(Context);
 						Size = Next;
 					}
@@ -572,13 +543,12 @@ namespace Durin
 	auto FInstanceCullingManager::AddBatch(FInstanceCullingContext& Context, FInstanceCullingDrawParams& Output,
 		const Tasks::FTask& Setup) -> void
 	{
-		const bool Observe = Context.ObservesVisibility();
+		const bool Observe = Context.bVisibilityReadback;
 		if (!DeferredContext || (Observe && !DeferredContext->bObserveVisibility))
 		{
 			DeferredContext = Graph.AllocObject<FInstanceCullingMergedContext>();
 			DeferredContext->Scene = Context.Scene;
 			DeferredContext->bObserveVisibility = Observe;
-			DeferredContext->bAsyncCompute = bAsyncCompute;
 			DeferredContext->MaxStorageBytes = MaxStorageBytes;
 			DeferredContext->MaxGroups = MaxGroups;
 			DeclareBatch(*DeferredContext, Context.GetPass());
@@ -610,8 +580,7 @@ namespace Durin
 		Merged.VisibleInstances = Graph.CreateBuffer({
 			.Buffer = FRHIBufferDesc(0, sizeof(uint32),
 				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy
-				| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None)),
-			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingVisible)},
+				| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None))},
 			"Scene.InstanceCulling.VisibleInstances", sizeof(uint32), [&Merged] {
 				Merged.MergeBatches();
 				return std::max<uint64>(1, Merged.Size.Instances);
@@ -639,8 +608,7 @@ namespace Durin
 			constexpr uint32 ItemStride = sizeof(FBalancer::FPackedItem);
 			const auto Items = Graph.CreateBuffer({
 				.Buffer = FRHIBufferDesc(0, ItemStride,
-					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy),
-				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates)},
+					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)},
 				Single ? "Scene.InstanceCulling.UnCulled.Items" : "Scene.InstanceCulling.Items", ItemStride, [&Size] { return std::max<uint64>(1, Size.Items); });
 			Graph.QueueBufferUploadPayload(Items, 0, [&Bin] { return Bin.TakeUpload(); });
 			Parameters->ItemBuffer = Graph.CreateSRV(Items);
@@ -671,8 +639,7 @@ namespace Durin
 			Merged.IndirectArgsBuffer = Graph.CreateBuffer({
 				.Buffer = FRHIBufferDesc(0, sizeof(uint32),
 					EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::DestinationCopy
-						| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None)),
-				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingArguments)},
+						| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None))},
 				"Scene.InstanceCulling.IndirectArguments", sizeof(FRHIDrawIndexedIndirectArguments), [&Merged] {
 					if (Merged.Arguments.empty()) Merged.Arguments.resize(sizeof(FRHIDrawIndexedIndirectArguments));
 					return std::max<uint64>(1, Merged.Size.Arguments);
@@ -705,25 +672,28 @@ namespace Durin
 		return true;
 	}
 
+	auto FInstanceCullingContext::IsIndirect(const RendererPrivate::FVisibleMeshDrawCommand& Draw) const -> bool
+	{
+		return !bDirectFallback && Draw.DrawInfo.UsesIndirectArgs();
+	}
+
 	auto FInstanceCullingContext::SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
 		const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands,
-		FRHICommandList& Commands, FMeshDrawCommandStateCache* StateCache, RendererPrivate::FMeshDrawCommandPassStats* Statistics) const -> RendererPrivate::FMeshDrawCommandPassResult
+		FRHICommandList& Commands, FMeshDrawCommandStateCache* StateCache) const -> bool
 	{
-		RendererPrivate::FMeshDrawCommandPassResult Result;
 		if (!bValidIds || StartIndex > VisibleMeshDrawCommands.size() || NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
-		{ Result.bComplete = false; return Result; }
+			return false;
+		bool bComplete = true;
 		FMeshDrawCommandStateCache LocalCache;
 		auto& Cache = StateCache ? *StateCache : LocalCache;
 		for (uint32 DrawIndex = StartIndex; DrawIndex < StartIndex + NumMeshDrawCommands; ++DrawIndex)
 		{
 			const auto& Visible = VisibleMeshDrawCommands[DrawIndex];
-			const uint32 Before = Cache.DrawCalls;
-			const bool Indirect = !bDirectFallback && Visible.DrawInfo.UsesIndirectArgs();
 			auto Submit = [&]() -> bool {
 				if (Visible.DrawInfo.UsesIndirectArgs() && Visible.DrawInfo.Offset >= IndirectArgs.size()) return false;
 				if (!bDirectFallback && Visible.DrawInfo.UsesGeneratedIds() && !OverrideArgs.InstanceBuffer) return false;
 				const auto Index = Visible.DrawInfo.Offset;
-				if (!Indirect)
+				if (!IsIndirect(Visible))
 				{
 					uint32 Offset = Index;
 					if (Visible.DrawInfo.UsesIndirectArgs()) Offset = IndirectArgs[Index].FirstInstance;
@@ -748,10 +718,8 @@ namespace Durin
 				Args.IndirectArgs.Offset += uint64(Index) * Stride;
 				return Visible.SubmitDraw(Commands, Pipelines, &Cache, Args);
 			};
-			const bool Submitted = Submit();
-			Result.Record(Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Indirect);
-			if (Statistics) Statistics->Record(Visible.bSpline, Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Indirect);
+			if (!Submit()) bComplete = false;
 		}
-		return Result;
+		return bComplete;
 	}
 }

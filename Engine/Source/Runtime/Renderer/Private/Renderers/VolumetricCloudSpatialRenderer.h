@@ -88,19 +88,7 @@ namespace Durin
 			Fragment
 		};
 
-		enum class ERouteReason : uint8
-		{
-			DisabledOrUnneeded,
-			InvalidInputs,
-			InvalidExtent,
-			Compute,
-			ComputePayloadUnavailable,
-			ComputeTargetUnavailable,
-			ComputeExtentUnsupported,
-			FragmentPayloadUnavailable,
-			FragmentTargetUnavailable,
-			Count
-		};
+		using ERouteReason = EVolumetricCloudRouteReason;
 
 		struct FRouteInputs
 		{
@@ -120,24 +108,6 @@ namespace Durin
 		{
 			ERoute Route = ERoute::Disabled;
 			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
-		};
-
-		struct FExecutionCounters
-		{
-			ERoute Route = ERoute::Disabled;
-			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
-			uint32 GroupCountX = 0;
-			uint32 GroupCountY = 0;
-			uint64 PrimarySamples = 0;
-			uint64 LightSamples = 0;
-			uint64 TargetBytes = 0;
-			uint32 Dispatches = 0;
-			uint32 Draws = 0;
-			uint32 TargetWidth = 0;
-			uint32 TargetHeight = 0;
-			uint32 OutputWidth = 0;
-			uint32 OutputHeight = 0;
-			EQualityTier QualityTier = EQualityTier::High;
 		};
 
 		static constexpr uint32 ThreadGroupSize = 8;
@@ -167,8 +137,5 @@ namespace Durin
 			uint64 SuccessfulSequence, const FQualityPolicy& Policy
 		) -> FVector2f;
 		static RENDERER_API auto SelectRoute(const FRouteInputs& Inputs) -> FRouteDecision;
-		static RENDERER_API auto MakeExecutionCounters(
-			const FRouteInputs& Inputs, const FRouteDecision& Decision, uint64 PrimarySamples, uint64 LightSamples
-		) -> FExecutionCounters;
 	};
 } // namespace Durin
