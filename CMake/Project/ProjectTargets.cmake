@@ -3,6 +3,16 @@
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/PlatformSources.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../BuildRecords.cmake")
+
+# Generated module metadata runs before add_library. Keep build dependencies
+# separate from the receipt records until the target is created.
+function(durin_module_runtime_file source destination kind license provenance)
+    durin_tsv_record(_row file "${module_name}" "${source}" "${destination}" "${kind}" "${license}" "${provenance}")
+    list(APPEND module_runtime_sources "${source}")
+    set(module_runtime_sources "${module_runtime_sources}" PARENT_SCOPE)
+    set(module_runtime_records "${module_runtime_records}${_row}" PARENT_SCOPE)
+endfunction()
 
 function(durin_module_log project_name module_name)
 	message(STATUS "[${project_name}] Module: ${module_name}")
@@ -87,6 +97,8 @@ function(add_durin_module module_name)
 	if(DEFINED DURIN_MODULE_CMAKE_FILE_${module_name})
 		set(_durin_module_cmake_file "${DURIN_MODULE_CMAKE_FILE_${module_name}}")
 	endif()
+	set(module_runtime_sources "")
+	set(module_runtime_records "")
 	include("${_durin_module_cmake_file}")
 	if(module_plugin_owner)
 		set(DURIN_PROJECT_RUNTIME_OUTPUT_DIR "${DURIN_PROJECT_BIN_ROOT}/Plugins/${module_plugin_owner}/${DURIN_RUNTIME_VARIANT}")
@@ -146,7 +158,8 @@ function(add_durin_module module_name)
 	set_target_properties(${module_name} PROPERTIES DURIN_PLUGIN_OWNER "${module_plugin_owner}"
         DURIN_DEPLOY_OWNER "${DURIN_PROJECT_NAME}"
         DURIN_DYNAMIC_DEPENDENCIES "${module_dynamic_dependencies}"
-        DURIN_DECLARED_RUNTIME_FILES "${module_runtime_files}"
+        DURIN_MODULE_RUNTIME_SOURCES "${module_runtime_sources}"
+        DURIN_MODULE_RUNTIME_RECORDS "${module_runtime_records}"
         DURIN_MODULE_DESCRIPTOR "${module_config_file}")
     if(module_plugin_owner)
         set_property(TARGET ${module_name} PROPERTY DURIN_DEPLOY_OWNER "${module_plugin_owner}")

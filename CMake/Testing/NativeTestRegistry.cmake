@@ -1,29 +1,19 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
-
-# Pass configure-time facts to the registry writer. Keep CMake lists intact in TSV fields.
-function(_durin_append_test_record type)
-	set(_row "${type}")
-	math(EXPR _last "${ARGC} - 1")
-	foreach(_index RANGE 1 ${_last})
-		if("${ARGV${_index}}" MATCHES "[\t\r\n]")
-			message(FATAL_ERROR "Invalid control character in native test ${type} record.")
-		endif()
-		string(APPEND _row "\t${ARGV${_index}}")
-	endforeach()
-	set_property(GLOBAL APPEND_STRING PROPERTY DURIN_NATIVE_TEST_RECORDS "${_row}\n")
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/../BuildRecords.cmake")
 
 function(durin_exclude_native_test_sources)
 	if(NOT ARGN)
 		message(FATAL_ERROR "Native-test exclusions require at least one source.")
 	endif()
-	_durin_append_test_record(exclude "${CMAKE_CURRENT_SOURCE_DIR}" "${ARGN}")
+	durin_tsv_record(_row exclude "${CMAKE_CURRENT_SOURCE_DIR}" "${ARGN}")
+	set_property(GLOBAL APPEND_STRING PROPERTY DURIN_NATIVE_TEST_RECORDS "${_row}")
 endfunction()
 
 function(durin_record_native_test_inventory native_test_root)
 	file(GLOB_RECURSE _sources CONFIGURE_DEPENDS
 		"${native_test_root}/*.cpp" "${native_test_root}/*.mm")
-	_durin_append_test_record(inventory "${native_test_root}" "${_sources}")
+	durin_tsv_record(_row inventory "${native_test_root}" "${_sources}")
+	set_property(GLOBAL APPEND_STRING PROPERTY DURIN_NATIVE_TEST_RECORDS "${_row}")
 endfunction()
 
 function(durin_record_native_test target kind domains modules backends locks owner)
@@ -33,8 +23,9 @@ function(durin_record_native_test target kind domains modules backends locks own
 	if(TARGET "${owner}")
 		get_target_property(_owner_dir "${owner}" SOURCE_DIR)
 	endif()
-	_durin_append_test_record(target "${target}" "${kind}" "${domains}" "${modules}"
+	durin_tsv_record(_row target "${target}" "${kind}" "${domains}" "${modules}"
 		"${backends}" "${locks}" "${owner}" "${_base}" "${DURIN_PROJECT_TESTS_DIR}" "${_owner_dir}" "${_sources}")
+	set_property(GLOBAL APPEND_STRING PROPERTY DURIN_NATIVE_TEST_RECORDS "${_row}")
 	if(kind STREQUAL "ordinary")
 		set_property(GLOBAL APPEND PROPERTY DURIN_ORDINARY_TEST_TARGETS "${target}")
 	endif()

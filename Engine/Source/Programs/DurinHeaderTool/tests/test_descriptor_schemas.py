@@ -12,6 +12,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from durin_header_tool.io.json_helper import load_json_descriptor
+from durin_header_tool.config.module_config import DurinModuleConfig
+from durin_header_tool.config.project_config import read_project_descriptor
+from durin_build.descriptor_context import DescriptorContext
 from durin_build.json_contract import SCHEMA_DIR, schema_validator
 from durin_build.module_config import MODULE_SCHEMA
 from durin_build.project_config import PROJECT_SCHEMA
@@ -189,6 +192,52 @@ def test_non_utf8_descriptor_is_rejected(tmp_path: Path):
     path.write_bytes(b'{"ModuleName":"\xff"}')
     with pytest.raises(ValueError, match="not valid UTF-8"):
         load_json_descriptor(path, MODULE_SCHEMA)
+
+
+def test_descriptor_models_are_scoped_to_context_path_and_owner(tmp_path):
+    project = tmp_path / "Game.dproject"
+    original = '{\r\n  "ProjectName": "Game"\r\n}\r\n'
+    project.write_bytes(original.encode())
+    module = _write_json(tmp_path / "Core.dmodule", {"ModuleName": "Core"})
+    context = DescriptorContext()
+    context.read(project)
+    game = context.load_project(project)
+    core = context.load_module(module, "Game")
+    assert game.source_text == original
+    assert read_project_descriptor(tmp_path / "alias/../Game.dproject", descriptors=context) is game
+    assert DurinModuleConfig.from_file(module, "Game", descriptors=context).descriptor is core
+    other = context.load_module(module, "Engine")
+    assert other.owning_project == "Engine"
+    assert core.owning_project == "Game"
+    assert context.load_module(module, "Game") is core
+
+    _write_json(project, {"ProjectName": "Updated"})
+    _write_json(module, {"ModuleName": "Core", "LinkType": "Static"})
+    assert context.load_project(project) is game
+    assert context.load_module(module, "Game") is core
+    fresh = DescriptorContext()
+    assert fresh.load_project(project).name == "Updated"
+    assert fresh.load_module(module, "Game").link_type == "Static"
+
+
+def test_raw_snapshot_cannot_bypass_project_schema(tmp_path):
+    path = _write_json(tmp_path / "Game.dproject", {
+        "ProjectName": "Game", "ExtraModules": {"DurinEditor": None},
+    })
+    context = DescriptorContext()
+    context.read(path)
+    with pytest.raises(ValueError, match=r"\$\.ExtraModules\.DurinEditor"):
+        context.load_project(path)
+
+
+def test_project_schema_is_scoped_to_context(tmp_path):
+    path = _write_json(tmp_path / "Game.dproject", {"ProjectName": "Game"})
+    _write_json(tmp_path / PROJECT_SCHEMA, {"required": ["Other"]})
+    assert DescriptorContext().load_project(path).name == "Game"
+    with pytest.raises(ValueError, match="Other"):
+        DescriptorContext(schema_directory=tmp_path).load_project(path)
+    with pytest.raises(DevToolError, match="Other"):
+        load_project_descriptor(path, schema_directory=tmp_path)
 
 
 def test_readers_share_cached_validator_and_respect_schema_overrides(tmp_path):

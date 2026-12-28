@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 
+from .cmake_records import read_records
+
 
 def dimension(target: str, key: str, values: str) -> list[str]:
     result = set()
@@ -65,27 +67,30 @@ def read_declarations(records: Path) -> list[dict]:
         claims[path] = owner
 
     declarations = []
-    with records.open(encoding="utf-8") as rows:
-        for line in rows:
-            tag, *fields = line.rstrip("\n").split("\t")
-            if tag == "inventory":
-                root, sources = fields
-                native_root = Path(root)
-                inventory = set(source_paths(root, sources))
-            else:
-                declarations.append((tag, fields))
+    for row in read_records(records):
+        if row.tag == "inventory":
+            if native_root is not None:
+                raise row.error("Duplicate native test inventory")
+            root, sources = row.fields(2)
+            native_root = Path(root)
+            inventory = set(source_paths(root, sources))
+        else:
+            declarations.append(row)
 
-    for tag, fields in declarations:
-        if tag == "exclude":
-            for path in source_paths(*fields):
+    for row in declarations:
+        if row.tag == "exclude":
+            for path in source_paths(*row.fields(2)):
                 if not path.exists():
                     raise ValueError(f"Excluded native-test source does not exist: {path}")
                 claim(path, "configuration exclusion")
             continue
-        if tag != "target":
-            raise ValueError(f"Unexpected native-test record: {tag}")
-        *metadata, base, test_dir, owner_dir, sources = fields
-        target = parse_target(*metadata)
+        if row.tag != "target":
+            raise row.error(f"Unexpected native-test record: {row.tag}")
+        *metadata, base, test_dir, owner_dir, sources = row.fields(11)
+        try:
+            target = parse_target(*metadata)
+        except ValueError as exc:
+            raise row.error(str(exc)) from exc
         targets.append(target)
         tests = Path(test_dir).resolve() if test_dir else None
         for path in source_paths(base, sources, skip_expressions=True):

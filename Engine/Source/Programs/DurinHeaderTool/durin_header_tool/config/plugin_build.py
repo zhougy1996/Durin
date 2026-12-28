@@ -7,16 +7,12 @@ LOCATIONS = {}
 DISCOVERY_DIRECTORIES = {}
 
 
-def load_plugin_build_context():
+def load_plugin_build_context(descriptors):
     from durin_header_tool import config as configs
     projects = list(project_config.PROJECT_CONFIGS.values())
     CATALOGS.clear()
     LOCATIONS.clear()
     DISCOVERY_DIRECTORIES.clear()
-    for name in list(module_config.MODULE_CONFIGS):
-        if module_config.MODULE_CONFIGS[name].owning_plugin:
-            del module_config.MODULE_CONFIGS[name]
-    module_config.ENABLED_MODULES.clear()
     engine_root = environment.DURIN_ENGINE_PROJECT_DIR
     if (not (engine_root / "BuiltinPlugins.json").exists()
             and not any(p.plugin_dependencies or
@@ -26,14 +22,14 @@ def load_plugin_build_context():
     # Preserve ordinary descriptor schema diagnostics before graph enumeration.
     for project in projects:
         for name in project.module_dirs:
-            module_config.DurinModuleConfig.from_file(project.module_path(name))
+            module_config._load_module_config_file(project.module_path(name), project.name, descriptors=descriptors)
     files = [p.path for p in projects]
     for project in projects:
         watched = set()
         catalog, locations = enumerate_plugin_build(
             engine_root, project.path,
             platform=configs.ARCH, runtime_variant=configs.RUNTIME_VARIANT,
-            project_files=files, discovery_directories=watched)
+            project_files=files, discovery_directories=watched, descriptor_context=descriptors)
         CATALOGS[project.name] = catalog
         LOCATIONS[project.name] = locations
         DISCOVERY_DIRECTORIES[project.name] = watched
@@ -49,12 +45,11 @@ def load_plugin_build_context():
                 if existing.descriptor.path != path or existing.owning_plugin != owner:
                     raise ValueError(f"Conflicting workspace module {name}: {path}")
                 continue
-            module = module_config._load_module_config_file(path, owning_project)
+            module = module_config._load_module_config_file(path, owning_project, descriptors=descriptors)
             module.owning_plugin = owner
             module.plugin_host = entry["Host"]
             if module.descriptor.link_type != "Shared":
                 raise ValueError(f"{path}: native plugin modules require Shared linkage")
-    module_config.ENABLED_MODULES.clear()
 
 
 def append_plugin_cmake(content, project_name):

@@ -2,6 +2,11 @@
 from pathlib import Path
 import re
 
+from durin_build.deployment_paths import validate_deployment_destination
+
+from .build_identity import graph_identity
+from .cmake_records import read_records
+
 
 def identifier(target: str) -> str:
     # Match the C identifiers used by existing receipt readers for imported targets.
@@ -9,8 +14,8 @@ def identifier(target: str) -> str:
     return "_" + name if name[:1].isdigit() else name
 
 
-def target_records(fields, platform, project, suffix):
-    name, kind, owner, descriptor, linked, dynamic, binary, filename, license_id, provenance = fields
+def target_records(row, platform, project, suffix):
+    name, kind, owner, descriptor, linked, dynamic, binary, filename, license_id, provenance = row.fields(10)
     module = identifier(name)
     links = ";".join(identifier(link) for link in linked.split(";"))
     yield ("module", module, owner or "Engine", links, dynamic)
@@ -21,34 +26,38 @@ def target_records(fields, platform, project, suffix):
     else:
         category = "NativeLibrary"
         if not descriptor and not license_id:
-            raise ValueError(f"Redistributed native target {name} needs license/provenance declarations")
+            raise row.error(f"Redistributed native target {name} needs license/provenance declarations")
     if bool(license_id) != bool(provenance):
-        raise ValueError(f"{name} requires both license and provenance")
+        raise row.error(f"{name} requires both license and provenance")
     yield ("product", module, category, binary, f"Binaries/{platform}/{filename}", license_id, provenance)
 
 
 def assemble(graph: Path) -> str:
-    header, *rows = graph.read_text(encoding="utf-8").splitlines()
-    engine, platform, arch, config, variant, abi, project, compiler, suffix, compatibility = header.split("\t")
-    lines = [engine, platform, arch, config, variant, abi, project]
-    if platform == "Win64":
+    header, *rows = read_records(graph, minimum=1)
+    identity, (project, compiler, suffix, compatibility) = graph_identity(header, game=True)
+    lines = [*identity, project]
+    if identity.Platform == "Win64":
         toolset = re.search(r"/MSVC/([0-9.]+)/bin/", compiler.replace("\\", "/"))
         if not toolset:
-            raise ValueError("Win64 Game receipts require the explicit MSVC runtime toolset version")
+            raise header.error("Win64 Game receipts require the explicit MSVC runtime toolset version")
         lines.append(f"crt\t{toolset[1]}.0")
     lines.append(f"compat-file\t{compatibility}")
     inputs = []
     for row in rows:
-        tag, *fields = row.split("\t")
-        if tag == "target":
-            lines.extend("\t".join(record) for record in target_records(fields, platform, project, suffix))
-        elif tag == "file":
-            target, declaration = fields
-            path, destination, kind, license_id, provenance = declaration.split("|")
+        if row.tag == "target":
+            lines.extend("\t".join(record) for record in target_records(row, identity.Platform, project, suffix))
+        elif row.tag == "file":
+            target, path, destination, kind, license_id, provenance = row.fields(6)
+            if not path:
+                raise row.error(f"Missing RuntimeFiles source for {target}")
+            try:
+                validate_deployment_destination(destination)
+            except ValueError as exc:
+                raise row.error(str(exc)) from exc
             lines.append("\t".join(("file", identifier(target), path, destination, kind, license_id, provenance)))
-        elif tag == "input":
-            inputs.append(row)
+        elif row.tag == "input":
+            inputs.append(f"input\t{row.required_value()}")
         else:
-            raise ValueError(f"Unknown Game receipt input: {tag}")
+            raise row.error(f"Unknown Game receipt input: {row.tag}")
     lines.extend(dict.fromkeys(inputs))
     return "\n".join(lines) + "\n"

@@ -1,6 +1,7 @@
 # Project-level build entry helpers that load generated metadata and register modules.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/ProjectOutputs.cmake")
 
 set(_durin_build_dir "${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinBuild")
 set(DHT_DIR ${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinHeaderTool)
@@ -17,6 +18,9 @@ file(GLOB_RECURSE DURIN_DHT_TOOL_INPUTS CONFIGURE_DEPENDS
 # Track only the shared build modules imported by DHT.
 list(APPEND DURIN_DHT_TOOL_INPUTS
 	"${_durin_build_dir}/durin_build/__init__.py"
+	"${_durin_build_dir}/durin_build/deployment_paths.py"
+	"${_durin_build_dir}/durin_build/descriptor_context.py"
+	"${_durin_build_dir}/durin_build/identifiers.py"
 	"${_durin_build_dir}/durin_build/json_contract.py"
 	"${_durin_build_dir}/durin_build/module_config.py"
 	"${_durin_build_dir}/durin_build/plugin_config.py"
@@ -92,6 +96,8 @@ function(add_durin_project project_name)
 	endif()
 
 	include("${_durin_project_cmake_file}")
+	durin_set_project_output_paths()
+
 	# Standalone programs in the project's parent directory use the same semantic
 	# feature values as modules, reflection parsing, and shared PCHs.
 	set(DURIN_WITH_EDITOR "${DURIN_WITH_EDITOR}" PARENT_SCOPE)

@@ -10,7 +10,8 @@ def required_paths(parser: argparse.ArgumentParser, *names: str) -> None:
 
 
 def emit_cmake_plan(template: Path, content: str, dependencies: list[str]) -> int:
-    if not template.exists() or template.read_text(encoding="utf-8") != content:
-        template.write_text(content, encoding="utf-8", newline="\n")
+    from ..file_utils import write_if_changed
+
+    write_if_changed(template, content)
     sys.stdout.buffer.write(";".join(dependencies).encode("utf-8"))
     return 0

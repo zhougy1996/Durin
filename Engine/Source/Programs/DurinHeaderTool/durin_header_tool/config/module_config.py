@@ -1,8 +1,8 @@
 from pathlib import Path
 from dataclasses import dataclass, field
 
-from durin_build.module_config import MODULE_SCHEMA, ModuleDescriptor
-from durin_header_tool.io.json_helper import load_json_descriptor
+from durin_build.descriptor_context import DescriptorContext
+from durin_build.module_config import ModuleDescriptor
 from .project_config import get_project_config, find_module
 
 
@@ -33,10 +33,11 @@ class DurinModuleConfig:
         return self._descriptor
 
     @classmethod
-    def from_file(cls, path: Path, owning_project: str = "") -> "DurinModuleConfig":
-        path = path.resolve()
-        descriptor = ModuleDescriptor.from_data(path, load_json_descriptor(path, MODULE_SCHEMA), owning_project)
-        return cls(descriptor.name, path.parent, owning_project, _descriptor=descriptor)
+    def from_file(cls, path: Path, owning_project: str = "", *, descriptors: DescriptorContext | None = None) -> "DurinModuleConfig":
+        if descriptors is None:
+            descriptors = DescriptorContext()
+        descriptor = descriptors.load_module(path, owning_project)
+        return cls(descriptor.name, descriptor.path.parent, owning_project, _descriptor=descriptor)
 
     def active_dynamic_dependencies(self) -> tuple[str, ...]:
         from durin_header_tool import config as configs
@@ -46,8 +47,10 @@ class DurinModuleConfig:
         return len(self.reflect_headers) > 0
     
 # Load the configuration for a module from a file, and caches it
-def _load_module_config_file(module_config_file_path: Path, owning_project: str) -> DurinModuleConfig:
-    module_config = DurinModuleConfig.from_file(module_config_file_path, owning_project)
+def _load_module_config_file(
+    module_config_file_path: Path, owning_project: str, *, descriptors: DescriptorContext | None = None,
+) -> DurinModuleConfig:
+    module_config = DurinModuleConfig.from_file(module_config_file_path, owning_project, descriptors=descriptors)
     MODULE_CONFIGS[module_config.module_name] = module_config
     return module_config
 

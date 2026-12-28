@@ -41,20 +41,22 @@ function(_durin_declare_dbt_inputs name)
     set(DURIN_DBT_${name}_INPUTS "${inputs}" PARENT_SCOPE)
 endfunction()
 
-_durin_declare_dbt_inputs(WORKSPACE
-    MODULES commands/workspace
-    SHARED workspace project_config plugin_config json_contract
+set(_dbt_workspace_inputs
+    SHARED workspace descriptor_context project_config identifiers json_contract
     SCHEMAS durin-workspace.schema.json durin-project.schema.json)
-_durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES commands/native_tests native_test_registry)
-_durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES commands/game_receipt game_receipt_inputs)
+_durin_declare_dbt_inputs(WORKSPACE MODULES commands/workspace ${_dbt_workspace_inputs})
+_durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES cmake_records commands/native_tests native_test_registry)
+_durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES build_identity cmake_records commands/game_receipt game_receipt_inputs SHARED deployment_paths)
 # The completed receipt also fingerprints its planner.
-_durin_declare_dbt_inputs(GAME_RECEIPT MODULES commands/game_receipt game_receipt_inputs target_receipt DEPFILE)
-_durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES commands/export_component export_component)
-_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component export_component SHARED cmake_presets)
-_durin_declare_dbt_inputs(EXPORT_PLAN MODULES commands/export_component export_component_inputs)
-_durin_declare_dbt_inputs(PLUGIN_PLAN MODULES commands/plugin_inventory plugin_inventory_inputs)
-_durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES commands/plugin_inventory plugin_inventory DEPFILE)
-_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES commands/cook cook_compatibility DEPFILE)
+_durin_declare_dbt_inputs(GAME_RECEIPT MODULES build_identity cmake_records commands/game_receipt game_receipt_inputs target_receipt file_utils SHARED deployment_paths DEPFILE)
+_durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES commands/export_component export_component file_utils)
+_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component export_component file_utils
+    SHARED cmake_presets ${_dbt_workspace_inputs})
+_durin_declare_dbt_inputs(EXPORT_PLAN MODULES cmake_records commands/export_component export_component_inputs file_utils)
+_durin_declare_dbt_inputs(PLUGIN_PLAN MODULES build_identity cmake_records commands/plugin_inventory plugin_inventory_inputs file_utils)
+_durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES build_identity cmake_records commands/plugin_inventory plugin_inventory file_utils DEPFILE)
+_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES commands/cook cook_compatibility file_utils DEPFILE)
 
+unset(_dbt_workspace_inputs)
 unset(_dbt_package)
 unset(_dbt_shared)

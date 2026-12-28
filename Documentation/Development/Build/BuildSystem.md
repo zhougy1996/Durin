@@ -223,8 +223,14 @@ Project entry scripts such as `Engine/CMake/EngineSetup.cmake` and `Sandbox/CMak
 
 Selected source plugins use this same module pipeline with separate plugin and
 project ownership. CMake tracks descriptor discovery/enablement and publishes a
-configuration-specific native closure through `<Project>PluginBuild`. CMake
-collects each module's link closure and target types.
+configuration-specific native closure through `<Project>PluginBuild`.
+[`durin_register_plugin_catalog`](../../../CMake/Deployment/PluginBuild.cmake)
+watches each catalog for changes and records module names, owners and deployment
+roots before target creation. Game receipts and Editor exports use those roots.
+Once workspace targets exist, CMake collects each module's link closure and
+target types. Export depends on the inventory targets registered at creation,
+including inventories for content-only plugins. Projects without plugin inputs
+have no inventory target.
 DBT's [`plugin-inventory-inputs`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/plugin_inventory_inputs.py)
 selects the native binaries, groups dependencies by module and returns the
 inventory template and build target names. CMake resolves file paths and
@@ -260,14 +266,29 @@ DHT and DevTool validate each `.dproject` against the schema and pass the result
 to DurinBuild's `ProjectDescriptor`. It resolves module paths, applies root module
 defaults and checks native test directories. DHT tracks project ownership per
 invocation. DevTool keeps the original text for scaffolding edits.
+The project parser owns `PluginDependencies` and preserves declaration order.
+The plugin resolver uses the same field reader. Both use DurinBuild's identifier
+checks, so workspace loading can validate projects without importing the resolver.
 
 Both tools parse schema-validated `.dmodule` data with DurinBuild's
 `ModuleDescriptor`. DevTool checks references across all declared platforms.
 DHT selects active dependencies, computes the module graph and scans reflection
 headers. Reflection commands can restore their inputs without loading descriptors.
 
-During configuration, CMake hashes the DHT Python package, DurinBuild schemas,
-shared JSON validator, package initializer, project and module parsers, plugin
+Each DHT configuration load shares one DurinBuild `DescriptorContext` across
+projects and plugin resolution. The context reads each resolved path once and
+uses a fixed schema directory. `load_project()` caches validated models by path
+and preserves the original text. `load_module()` also keys on the owning project.
+Reading raw JSON first never skips validation when a model is requested.
+Each plugin catalog tracks its own inputs using fingerprints of the original bytes.
+
+Workspace discovery shares a context within each operation. DevTool starts a
+fresh one after scaffolding writes so final validation sees the updated files.
+DBT workspace membership loads only projects. Changes to the context invalidate
+membership, while module and plugin resolver changes leave it untouched.
+
+During configuration, CMake hashes the DHT Python package, DurinBuild descriptor context, schemas,
+shared JSON and identifier validators, package initializer, project and module parsers, plugin
 resolver, runtime variant definitions and `requirements.txt` into `DHT.fingerprint`.
 Those files are configure dependencies,
 and export/reflection build commands depend on the resulting fingerprint. The
@@ -298,11 +319,18 @@ cyclic per-library build edges.
 ```
 
 Sources must stay inside the module. Kinds are NativeLibrary, RuntimeData and
-License; destinations are relative to deployment root. Package CMake integrations
-use `DURIN_DECLARED_RUNTIME_FILES` entries of
+License. DHT and DBT share the deployment destination checks in
+[`deployment_paths.py`](../../../Engine/Source/Programs/DurinBuild/durin_build/deployment_paths.py).
+Use paths relative to the deployment root with forward slashes and no empty,
+`.` or `..` segments. DHT passes each field separately to CMake, so a module's
+`Provenance` can contain a literal `|`.
+
+Package CMake integrations use `DURIN_DECLARED_RUNTIME_FILES` entries of
 `source|destination|kind|license|provenance` and set `DURIN_DEPLOY_LICENSE` plus
 `DURIN_DEPLOY_PROVENANCE` on redistributed third-party native targets. Tracy
-publishes its DLL and license this way. Native module products retain their
+publishes its DLL and license this way. The five fields reserve `|` as a separator.
+CMake converts these entries to the same TSV columns as module declarations
+and tracks source files separately as build dependencies. Native module products retain their
 existing owning project/plugin; imported/link-interface targets retain graph
 identity without inventing a DLL product.
 
@@ -351,7 +379,11 @@ for selection and publication. Other platforms/configurations do not gain receip
 or export capabilities merely because they share the descriptor fields.
 
 The tool-host configure step runs DBT's `export-backend` command to generate
-`ExportBackend.json`. DBT and DevTool share DurinBuild's
+`ExportBackend.json`. Both `export-backend` and `bundle-export-component` use
+DurinBuild's [workspace reader](../../../Engine/Source/Programs/DurinBuild/durin_build/workspace.py)
+to validate project membership in declaration order. Bundling checks that
+the selected project descriptor matches the receipt before creating the
+destination. DBT and DevTool share DurinBuild's
 [preset resolver](../../../Engine/Source/Programs/DurinBuild/durin_build/cmake_presets.py)
 for inherited cache values and `binaryDir`. The generated Games
 records carry preset name, platform, project, configuration and exact receipt/
@@ -369,6 +401,13 @@ The rule runs [`export-component`](../../../Engine/Source/Programs/DurinBuildToo
 to publish the component, backend, platform policy and contract schemas.
 
 ## Build Output Isolation
+
+After loading DHT's project metadata, `add_durin_project` calls
+[`durin_set_project_output_paths`](../../../CMake/Project/ProjectOutputs.cmake)
+before entering module and test directories. Runtime binaries, libraries and
+symbols use the project's binary root. All projects share the Engine test
+output root. Plugin modules override their runtime, library and symbol paths
+within the module scope.
 
 Each worktree owns its `Build/`, `Binaries/`, and `Intermediate/` trees. Use
 separate worktrees when workflows need concurrent writers. Within one worktree,

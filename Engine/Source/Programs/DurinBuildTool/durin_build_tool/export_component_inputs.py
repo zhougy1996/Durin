@@ -1,14 +1,16 @@
 """Select export binaries once for both the publisher recipe and Ninja dependencies."""
 from pathlib import Path
 
+from .cmake_records import read_records
+
 
 def plan(platform: str, cmake: str, graph: Path) -> tuple[str, list[str]]:
     if platform not in {"Win64", "MacOS"}:
         raise ValueError(f"Unsupported export platform: {platform}")
     binaries = [cmake] if platform == "Win64" else []
     recipe = binaries.copy()
-    for row in graph.read_text(encoding="utf-8").splitlines():
-        kind, location, imported, binary, runtime_dlls = row.split("\t")
+    for row in read_records(graph):
+        kind, location, imported, binary, runtime_dlls = row.fields(5, tagged=False)
         # Some imported macOS libraries have a location but no declared library type.
         dylib = platform == "MacOS" and kind == "UNKNOWN_LIBRARY" and location.endswith(".dylib")
         if kind not in {"EXECUTABLE", "SHARED_LIBRARY", "MODULE_LIBRARY"} and not dylib:

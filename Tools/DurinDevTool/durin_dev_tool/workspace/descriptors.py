@@ -4,12 +4,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from durin_build import project_config
-from durin_build.json_contract import SCHEMA_DIR
-from durin_build.module_config import MODULE_SCHEMA, ModuleDescriptor
+from durin_build.descriptor_context import DescriptorContext
+from durin_build.json_contract import SCHEMA_DIR, JsonContractError as BuildJsonContractError
+from durin_build.module_config import ModuleDescriptor
 from durin_build.project_config import ProjectDescriptor
 
-from ..json_contract import load_json_contract
+from ..json_contract import JsonContractError
 from ..errors import DevToolError
 
 
@@ -46,8 +46,12 @@ def load_project_descriptor(
     *,
     schema_directory: Path | None = None,
 ) -> ProjectDescriptor:
+    return read_project_descriptor(DescriptorContext(schema_directory=schema_directory or SCHEMA_DIR), path)
+
+
+def read_project_descriptor(descriptors: DescriptorContext, path: Path) -> ProjectDescriptor:
     try:
-        return project_config.load_project_descriptor(path, schema_directory=schema_directory or SCHEMA_DIR)
+        return descriptors.load_project(path)
     except (OSError, ValueError) as exc:
         raise DevToolError(str(exc)) from exc
 
@@ -58,13 +62,14 @@ def load_module_descriptor(
     *,
     schema_directory: Path | None = None,
 ) -> ModuleDescriptor:
-    resolved = path.resolve()
-    schemas = schema_directory or SCHEMA_DIR
-    data = load_json_contract(
-        resolved, label="Module descriptor", schema_path=schemas.resolve() / MODULE_SCHEMA,
-    )
+    return _load_module(DescriptorContext(schema_directory=schema_directory or SCHEMA_DIR), path, owning_project)
+
+
+def _load_module(descriptors: DescriptorContext, path: Path, owning_project: str) -> ModuleDescriptor:
     try:
-        return ModuleDescriptor.from_data(resolved, data, owning_project)
+        return descriptors.load_module(path, owning_project)
+    except (BuildJsonContractError, FileNotFoundError) as exc:
+        raise JsonContractError(str(exc)) from exc
     except ValueError as exc:
         raise DevToolError(str(exc)) from exc
 
@@ -90,20 +95,18 @@ def load_workspace_descriptors(
     project_paths: Sequence[Path] | None = None,
     schema_directory: Path | None = None,
 ) -> WorkspaceDescriptors:
-    schemas = schema_directory or SCHEMA_DIR
+    descriptors = DescriptorContext(schema_directory=schema_directory or SCHEMA_DIR)
     paths = (
         sorted((path.resolve() for path in project_paths), key=lambda path: str(path).casefold())
         if project_paths is not None
         else sorted(root.resolve().glob("*/*.dproject"), key=lambda path: str(path).casefold())
     )
-    projects = tuple(
-        load_project_descriptor(path, schema_directory=schemas) for path in paths
-    )
-    return assemble_workspace_descriptors(root, projects, schema_directory=schemas)
+    projects = tuple(read_project_descriptor(descriptors, path) for path in paths)
+    return assemble_workspace_descriptors(root, projects, descriptors=descriptors)
 
 
 def assemble_workspace_descriptors(
-    root: Path, projects: tuple[ProjectDescriptor, ...], *, schema_directory: Path,
+    root: Path, projects: tuple[ProjectDescriptor, ...], *, descriptors: DescriptorContext,
 ) -> WorkspaceDescriptors:
     _reject_duplicate(((project.name, project.path) for project in projects), label="project")
 
@@ -111,11 +114,7 @@ def assemble_workspace_descriptors(
     for project in projects:
         for registered_name in project.module_dirs:
             module_path = project.module_path(registered_name)
-            module = load_module_descriptor(
-                module_path,
-                project.name,
-                schema_directory=schema_directory,
-            )
+            module = _load_module(descriptors, module_path, project.name)
             if module.name != registered_name:
                 raise DevToolError(
                     f'Module descriptor "{module.path}" declares "{module.name}" but project '

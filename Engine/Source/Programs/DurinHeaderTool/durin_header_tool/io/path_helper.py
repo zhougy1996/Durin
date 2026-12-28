@@ -11,9 +11,6 @@ def get_project_source_dir(project_name: str) -> Path:
 def get_project_intermediate_dir(project_name: str) -> Path:
     return get_project_dir(project_name) / "Intermediate"
 
-def get_project_binary_dir(project_name: str) -> Path:
-    return get_project_dir(project_name) / "Binaries"
-
 def get_project_config_dir(project_name: str) -> Path:
     return get_project_dir(project_name) / "Configs"
 

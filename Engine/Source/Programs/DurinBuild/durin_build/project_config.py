@@ -5,11 +5,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from .json_contract import SCHEMA_DIR, parse_json_contract, read_json_text
-from .plugin_config import plugin_dependencies
+from .identifiers import is_identifier_list
 
 
 PROJECT_SCHEMA = "durin-project.schema.json"
+
+
+def read_plugin_dependencies(data: dict, path: Path) -> tuple[str, ...]:
+    names = data.get("PluginDependencies", [])
+    if not is_identifier_list(names):
+        raise ValueError(f"{path}: invalid PluginDependencies identifier list")
+    return tuple(names)
 
 
 def _unique_names(names: Iterable[str], path: Path, label: str) -> None:
@@ -81,15 +87,5 @@ class ProjectDescriptor:
         return cls(
             name=data["ProjectName"], path=path, module_dirs=directories, source_text=source_text,
             base_modules=base, extra_modules=extras, native_test_root=root,
-            plugin_dependencies=tuple(plugin_dependencies(data.get("PluginDependencies", []), path)),
+            plugin_dependencies=read_plugin_dependencies(data, path),
         )
-
-
-def load_project_descriptor(path: Path, *, schema_directory: Path = SCHEMA_DIR) -> ProjectDescriptor:
-    path = path.resolve()
-    text = read_json_text(path, label="Project descriptor")
-    data = parse_json_contract(
-        text, label="Project descriptor", source=f'"{path}"',
-        schema_path=schema_directory.resolve() / PROJECT_SCHEMA,
-    )
-    return ProjectDescriptor.from_data(path, data, source_text=text)

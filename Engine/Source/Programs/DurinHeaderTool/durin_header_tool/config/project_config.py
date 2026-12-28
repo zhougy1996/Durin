@@ -1,20 +1,21 @@
 """DHT project loading and per-invocation module ownership."""
 from pathlib import Path
 
-from durin_build.project_config import PROJECT_SCHEMA, ProjectDescriptor
-from durin_header_tool.io.json_helper import load_json_descriptor
+from durin_build.descriptor_context import DescriptorContext
+from durin_build.project_config import ProjectDescriptor
 
 
-def read_project_descriptor(path: Path) -> ProjectDescriptor:
-    path = path.resolve()
-    return ProjectDescriptor.from_data(path, load_json_descriptor(path, PROJECT_SCHEMA))
+def read_project_descriptor(path: Path, *, descriptors: DescriptorContext | None = None) -> ProjectDescriptor:
+    if descriptors is None:
+        descriptors = DescriptorContext()
+    return descriptors.load_project(path)
 
 
 PROJECT_CONFIGS: dict[str, ProjectDescriptor] = {}
 
 
-def load_project_config_file(project_config_file_path: Path) -> ProjectDescriptor:
-    project_config = read_project_descriptor(project_config_file_path)
+def load_project_config_file(project_config_file_path: Path, *, descriptors: DescriptorContext | None = None) -> ProjectDescriptor:
+    project_config = read_project_descriptor(project_config_file_path, descriptors=descriptors)
     existing = PROJECT_CONFIGS.get(project_config.name)
     if existing is not None and existing.path != project_config.path:
         raise ValueError(

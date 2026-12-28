@@ -15,7 +15,6 @@ from .path_helper import (
     get_module_dht_state_dir,
     get_module_export_file_path,
     get_module_intermediate_build_dir,
-    get_project_binary_dir,
     get_project_cmake_dir,
     get_project_cmake_file_path,
     get_project_config_dir,

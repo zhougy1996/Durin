@@ -2,13 +2,18 @@ import json
 from pathlib import Path
 from typing import Any
 
-from durin_build.json_contract import SCHEMA_DIR, load_json_contract
+from durin_build.descriptor_context import DescriptorContext
+from durin_build.json_contract import SCHEMA_DIR
 
 
-def load_json_descriptor(file_path: Path, schema_file_name: str) -> dict[str, Any]:
+def load_json_descriptor(
+    file_path: Path, schema_file_name: str, *, descriptors: DescriptorContext | None = None,
+) -> dict[str, Any]:
     if Path(schema_file_name).name != schema_file_name:
         raise ValueError(f'Invalid descriptor schema name "{schema_file_name}".')
-    return load_json_contract(file_path, label="Descriptor", schema_path=SCHEMA_DIR / schema_file_name)
+    if descriptors is None:
+        descriptors = DescriptorContext()
+    return descriptors.read(file_path, schema_path=SCHEMA_DIR / schema_file_name).data
 
 
 def load_json_file(file_path: Path) -> dict[str, Any]:

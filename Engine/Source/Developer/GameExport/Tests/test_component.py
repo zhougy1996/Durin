@@ -1,4 +1,5 @@
 """Tool component recipes remain independent of the source-development client."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -44,6 +45,8 @@ def fixture(tmp_path, platform="Win64"):
                        (engine / "Source/Developer/GameExport/Contracts/example.schema.json", '{}')]:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(data)
+    (engine / "CMakeLists.txt").touch()
+    (project.parent / "CMakeLists.txt").touch()
     files = tmp_path / "inputs"
     files.mkdir()
     names = (["DurinExportTool", "DurinAssetTool", "libNative.dylib"] if platform == "MacOS"
@@ -76,7 +79,7 @@ def test_component_inventory_binds_worker_tools_and_metadata(tmp_path):
     assert value["DefaultBackend"] == "source"
     files = {f["Path"]: f["Sha256"] for f in value["Files"]}
     assert {value["Worker"], value["BackendMetadata"], value["AssetTool"], "ExportPolicy.json"} <= files.keys()
-    assert all(component.sha(runtime / p) == h for p, h in files.items())
+    assert all(hashlib.sha256((runtime / p).read_bytes()).hexdigest() == h for p, h in files.items())
 
 
 def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source(tmp_path, monkeypatch):
@@ -87,7 +90,7 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     product = engine / "Native.dll"
     product.write_text("native product")
     receipt = tmp_path / "TargetReceipt.json"
-    receipt.write_text(json.dumps(dict(Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=component.sha(product))])))
+    receipt.write_text(json.dumps(dict(Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=hashlib.sha256(product.read_bytes()).hexdigest())])))
     cook = tmp_path / "cook"
     (cook / "Logs").mkdir(parents=True)
     (cook / "CookManifest.bin").write_text("manifest")
@@ -112,7 +115,7 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     assert not (dest / "Cook/Logs").exists()
     data = json.loads((dest / "ExportComponent.json").read_text())
     assert data["DefaultBackend"] == "prebuilt" and "build-source" not in data["Capabilities"]
-    assert all(component.sha(dest / f["Path"]) == f["Sha256"] for f in data["Files"])
+    assert all(hashlib.sha256((dest / f["Path"]).read_bytes()).hexdigest() == f["Sha256"] for f in data["Files"])
     with pytest.raises(ValueError, match="new"):
         component.bundle(runtime / "ExportComponent.json", project, receipt, dest, cook)
 
@@ -130,8 +133,13 @@ def test_recipe_rejects_conflicting_loader_file_names(tmp_path):
 def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path):
     engine = tmp_path / "Engine"
     engine.mkdir()
-    (engine / "Engine.dproject").write_text('{"ProjectName":"Example"}')
-    (tmp_path / "Durin.dworkspace").write_text('{"Projects":["Engine/Engine.dproject"]}')
+    (engine / "Engine.dproject").write_text('{"ProjectName":"Engine"}')
+    (engine / "CMakeLists.txt").touch()
+    example = tmp_path / "Game Files"
+    example.mkdir()
+    (example / "Example.dproject").write_text('{"ProjectName":"Example"}')
+    (example / "CMakeLists.txt").touch()
+    (tmp_path / "Durin.dworkspace").write_text('{"Projects":["Engine/Engine.dproject","Game Files/Example.dproject"]}')
     (tmp_path / "CMakePresets.json").write_text(json.dumps(dict(version=3, configurePresets=[
         dict(name="base", hidden=True, vendor={"microsoft.com/VisualStudioSettings/CMake/1.0":{"hostOS":["Windows"]}}, cacheVariables=dict(DURIN_RUNTIME_VARIANT="DurinGame", CMAKE_BUILD_TYPE="Release")),
         dict(name="CustomGame", inherits="base", binaryDir="${sourceDir}/Different/Products"),
@@ -139,8 +147,29 @@ def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path)
     path = tmp_path / "backend.json"
     component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
     games = json.loads(path.read_text())["Games"]
-    assert len(games) == 2
-    custom, mac = games
+    assert [game["Project"] for game in games] == ["Engine", "Example", "Engine", "Example"]
+    custom, mac = games[1::2]
     assert custom["Name"] == "CustomGame" and custom["Platform"] == "Win64"
     assert Path(custom["TargetReceipt"]) == tmp_path / "Different/Products/TargetReceipts/Example/Release/TargetReceipt.json"
     assert mac["Platform"] == "MacOS" and mac["Configuration"] == "Debug"
+
+    stamp = path.stat().st_mtime_ns
+    component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
+    assert path.stat().st_mtime_ns == stamp
+    (example / "Example.dproject").write_text('{"ProjectName":"Mismatch"}')
+    with pytest.raises(ValueError, match="Mismatch.dproject"):
+        component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
+    assert path.stat().st_mtime_ns == stamp
+
+
+def test_bundle_checks_workspace_and_receipt_before_copying(tmp_path):
+    engine, project, runtime, _ = fixture(tmp_path)
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"Identity":{"Project":"Engine"}}')
+    destination = tmp_path / "bundle"
+    with pytest.raises(ValueError, match="workspace and receipt"):
+        component.bundle(runtime / "ExportComponent.json", project, receipt, destination)
+    (engine.parent / "Durin.dworkspace").write_text('{"Projects":["Example/Example.dproject"]}')
+    with pytest.raises(ValueError, match="begin with Engine"):
+        component.bundle(runtime / "ExportComponent.json", project, receipt, destination)
+    assert not destination.exists()

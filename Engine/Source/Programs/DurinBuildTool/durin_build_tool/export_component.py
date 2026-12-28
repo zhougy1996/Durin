@@ -1,14 +1,11 @@
 """Publish/package the declared export tool component; never invoked by the worker."""
-import hashlib
 import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
-
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from .file_utils import file_sha256, write_if_changed
 
 
 def write(path, value):
@@ -19,12 +16,13 @@ def write(path, value):
 def generate_backend(engine, runtime, cmake, output):
     """Configure-time product sets; clients never reconstruct build output paths."""
     from durin_build.cmake_presets import preset_build_directory, preset_cache_string, resolve_configure_presets
+    from durin_build.workspace import load_workspace_manifest
 
     root = engine.parent
     manifest = json.loads((root / "CMakePresets.json").read_text(encoding="utf-8"))
     presets = resolve_configure_presets(manifest)
     visible = {p["name"] for p in manifest["configurePresets"] if not p.get("hidden", False)}
-    projects = [json.loads((root / f).read_text())["ProjectName"] for f in json.loads((root / "Durin.dworkspace").read_text())["Projects"]]
+    projects = [entry.name for entry in load_workspace_manifest(root)]
     games = []
     for preset in presets.values():
         cache = lambda key: preset_cache_string(preset, key, required=False)
@@ -45,9 +43,7 @@ def generate_backend(engine, runtime, cmake, output):
                    AssetTool=str(runtime / ("DurinAssetTool.exe" if os.name == "nt" else "DurinAssetTool")), Games=games)
     if os.name == "nt":
         backend["Environment"] = {k: os.environ[k] for k in ("PATH", "INCLUDE", "LIB", "LIBPATH") if k in os.environ}
-    content = json.dumps(backend, indent=2)
-    if not output.is_file() or output.read_text(encoding="utf-8") != content:
-        output.write_text(content, encoding="utf-8")
+    write_if_changed(output, json.dumps(backend, indent=2), newline=os.linesep)
 
 
 def mac_loader_name(source):
@@ -67,7 +63,7 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
         source = Path(line)
         name = mac_loader_name(source) if platform == "MacOS" and source.suffix == ".dylib" else source.name
         dest = runtime / name
-        digest = sha(source)
+        digest = file_sha256(source)
         if dest.name in files and files[dest.name] != digest:
             raise ValueError("Conflicting tool component file: " + dest.name)
         if source.resolve() != dest.resolve():
@@ -83,12 +79,12 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
     write(backend, data)
     shutil.copy2(engine / "Source/Developer/GameExport/Contracts" / ("macos-system-v1.json" if mac else "win64-system-v1.json"), runtime / "ExportPolicy.json")
     for item in [backend, runtime / "ExportPolicy.json"]:
-        files[item.name] = sha(item)
+        files[item.name] = file_sha256(item)
     for schema in (engine / "Source/Developer/GameExport/Contracts").glob("*.schema.json"):
         target = runtime / "Contracts" / schema.name
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(schema, target)
-        files[target.relative_to(runtime).as_posix()] = sha(target)
+        files[target.relative_to(runtime).as_posix()] = file_sha256(target)
     component = dict(SchemaVersion=1, Name="DurinExportTool", ProtocolVersion=1,
                      EngineBuild="source:" + compatibility, Platform=platform, Architecture="arm64" if mac else "x64", ToolchainABI=abi,
                      DefaultBackend="source", EngineRoot=str(engine), Worker="DurinExportTool" if mac else "DurinExportTool.exe", AssetTool=asset_tool,
@@ -100,34 +96,38 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
 
 def bundle(component_file, project, receipt_file, destination, cook=None):
     """Build an isolated reuse-only component from explicit tool/product receipts."""
+    from durin_build.workspace import load_workspace_manifest
+
     if destination.exists():
         raise ValueError("Bundle destination must be new")
     component = json.loads(component_file.read_text(encoding="utf-8"))
     receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    engine = Path(component["EngineRoot"]).resolve()
+    workspace = engine.parent
+    project = project.resolve()
+    projects = load_workspace_manifest(workspace)
+    if not any(entry.path == project and entry.name == receipt["Identity"]["Project"] for entry in projects):
+        raise ValueError(f"Project does not match the workspace and receipt: {project}")
     root = component_file.parent
     destination.mkdir(parents=True)
     for record in component["Files"]:
         source = (root / record["Path"]).resolve()
-        if not source.is_relative_to(root.resolve()) or sha(source) != record["Sha256"]:
+        if not source.is_relative_to(root.resolve()) or file_sha256(source) != record["Sha256"]:
             raise ValueError("Stale/invalid component input: " + record["Path"])
         target = destination / record["Path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-    engine = Path(component["EngineRoot"])
-    workspace = engine.parent
     # Only declared project catalog descriptors, not build trees or native source.
-    workspace_file = workspace / "Durin.dworkspace"
-    project_files = [workspace / p for p in json.loads(workspace_file.read_text(encoding="utf-8"))["Projects"]]
-    metadata = [workspace_file, *project_files]
+    metadata = [workspace / "Durin.dworkspace", *(entry.path for entry in projects)]
     builtin_plugins = engine / "BuiltinPlugins.json"
     if builtin_plugins.is_file():
         metadata.append(builtin_plugins)
-    for file in project_files:
-        plugins = file.parent / "Configs/Plugins.json"
+    for entry in projects:
+        plugins = entry.path.parent / "Configs/Plugins.json"
         if plugins.is_file():
             metadata.append(plugins)
         for folder, pattern in [("Source", "*.dmodule"), ("Plugins", "*.dmodule"), ("Plugins", "*.dplugin")]:
-            metadata.extend((file.parent / folder).rglob(pattern))
+            metadata.extend((entry.path.parent / folder).rglob(pattern))
     for source in metadata:
         target = destination / "Metadata" / source.relative_to(workspace)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -142,7 +142,7 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     for product in receipt["Products"]:
         source_record = product["Source"]
         source = (roots[source_record["Root"]] / source_record["Path"]).resolve()
-        if not source.is_relative_to(roots[source_record["Root"]].resolve()) or sha(source) != product["Sha256"]:
+        if not source.is_relative_to(roots[source_record["Root"]].resolve()) or file_sha256(source) != product["Sha256"]:
             raise ValueError("Stale/invalid native product")
         target = targets[source_record["Root"]] / source_record["Path"]
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +161,6 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
         backend["CookDirectory"] = "Cook"
         write(destination / "ExportBackend.json", backend)
     component.update(DefaultBackend="prebuilt", EngineRoot="Metadata/Engine", Capabilities=["preview", "stage-prebuilt", "export-prebuilt", "verify", "archive"])
-    component["Files"] = [dict(Path=p.relative_to(destination).as_posix(), Sha256=sha(p))
+    component["Files"] = [dict(Path=p.relative_to(destination).as_posix(), Sha256=file_sha256(p))
                           for p in sorted(destination.rglob("*")) if p.is_file() and p.name != "ExportComponent.json"]
     write(destination / "ExportComponent.json", component)

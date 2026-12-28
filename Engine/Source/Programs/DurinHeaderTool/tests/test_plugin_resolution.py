@@ -23,6 +23,43 @@ from durin_dev_tool.workspace.plugins import resolve_plugins as resolve_devtool
 CASES = json.loads((ROOT / "Engine/Tests/Native/PluginResolutionTests/Data/Cases.json").read_text(encoding="utf-8"))["Cases"]
 
 
+def test_project_dependencies_do_not_import_plugin_resolver(tmp_path):
+    code = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from durin_build.project_config import ProjectDescriptor
+path = Path("Game.dproject")
+data = {"ProjectName": "Game"}
+assert ProjectDescriptor.from_data(path, data).plugin_dependencies == ()
+data["PluginDependencies"] = ["Water", "_Base2"]
+assert ProjectDescriptor.from_data(path, data).plugin_dependencies == ("Water", "_Base2")
+assert "durin_build.plugin_config" not in sys.modules
+assert "durin_build.descriptor_context" not in sys.modules
+from durin_build.descriptor_context import DescriptorContext
+path.write_text('{"ProjectName":"Game"}')
+assert DescriptorContext().load_project(path).name == "Game"
+assert "durin_build.module_config" not in sys.modules
+assert "durin_build.plugin_config" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-I", "-c", code, ROOT / "Engine/Source/Programs/DurinBuild"],
+                   check=True, cwd=tmp_path)
+
+
+@pytest.mark.parametrize("dependencies", [
+    None, "Water", [1], ["9Water"], ["Water-Tools"], ["Water", "water"],
+])
+def test_invalid_project_plugin_dependencies(tmp_path, dependencies):
+    project = tmp_path / "Engine.dproject"
+    project.write_text(json.dumps(dict(ProjectName="Engine", PluginDependencies=dependencies)))
+    for load in (read_project_descriptor, load_project_descriptor):
+        with pytest.raises((ValueError, DevToolError), match="PluginDependencies"):
+            load(project)
+    for resolve in (enumerate_plugin_build, resolve_plugins):
+        with pytest.raises(ValueError, match="Engine.dproject.*PluginDependencies"):
+            resolve(tmp_path, project)
+
+
 @pytest.mark.parametrize("tool,consumer", [
     ("Engine/Source/Programs/DurinHeaderTool", "durin_header_tool.config.plugin_build"),
     ("Tools/DurinDevTool", "durin_dev_tool.workspace.plugins"),

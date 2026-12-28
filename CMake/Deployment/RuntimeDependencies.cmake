@@ -1,27 +1,6 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../Project/TargetDependencyClosure.cmake")
 
-# Game catalogs already exclude Editor modules. Editor exports use only Runtime hosts.
-function(durin_get_deployment_plugin_roots out catalog)
-    set(_modules)
-    if(catalog)
-        file(READ "${catalog}" _json)
-        string(JSON _count LENGTH "${_json}" Modules)
-        set(_index 0)
-        while(_index LESS _count)
-            if(DURIN_RUNTIME_VARIANT STREQUAL "DurinEditor")
-                string(JSON _host GET "${_json}" Modules ${_index} Host)
-            endif()
-            if(DURIN_RUNTIME_VARIANT STREQUAL "DurinGame" OR _host STREQUAL "Runtime")
-                string(JSON _module GET "${_json}" Modules ${_index} Name)
-                list(APPEND _modules "${_module}")
-            endif()
-            math(EXPR _index "${_index} + 1")
-        endwhile()
-    endif()
-    set(${out} "${_modules}" PARENT_SCOPE)
-endfunction()
-
 # Preserve recipe order and expose direct edges for receipt serialization.
 # Dynamic providers can link back to their consumer, so visit each real target once.
 function(durin_collect_deployment_targets out order)

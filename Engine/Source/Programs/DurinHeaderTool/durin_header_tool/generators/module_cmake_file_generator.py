@@ -1,5 +1,6 @@
 from pathlib import Path
 import shutil
+from durin_build.deployment_paths import validate_deployment_destination
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.model.generated_output import generated_output_names
@@ -13,18 +14,18 @@ def _append_module_configs_to_cmake_content(content: list[str], module_name: str
         return configs.is_module_enabled_for_active_runtime_variant(dep)
 
     content.append('set(module_dynamic_dependencies ' + ' '.join(module_config.active_dynamic_dependencies()) + ')\n')
-    content.append('set(module_runtime_files)\n')
     for item in descriptor.runtime_files:
         source = (module_config.module_dir / item['Source']).resolve()
         if not source.is_relative_to(module_config.module_dir.resolve()):
             raise ValueError('RuntimeFiles Source escapes module: ' + str(source))
         destination = item['Destination']
-        if Path(destination).is_absolute() or any(x in destination for x in ['..', '\\', ':', ';', '"', '\n', '\t']):
-            raise ValueError('Invalid RuntimeFiles destination: ' + destination)
+        validate_deployment_destination(destination)
         fields = [source.as_posix(), destination, item['Kind'], item.get('License', ''), item.get('Provenance', '')]
-        if any(any(c in field for c in [';', '"', '\n', '\t']) for field in fields):
+        if any(any(c in field for c in [';', '"', '\r', '\n', '\t', '$<']) for field in fields):
             raise ValueError('Invalid RuntimeFiles field')
-        content.append('list(APPEND module_runtime_files "' + '|'.join(fields) + '")\n')
+        # CMake reads each argument literally, including optional empty fields.
+        arguments = ' '.join('"' + field.replace('\\', '\\\\').replace('$', '\\$') + '"' for field in fields)
+        content.append(f'durin_module_runtime_file({arguments})\n')
 
     if len(module_config.reflect_headers) > 0:
         reflect_header_file_paths = [f"${{module_dir}}/{Path(header).as_posix()}" for header in module_config.reflect_headers]

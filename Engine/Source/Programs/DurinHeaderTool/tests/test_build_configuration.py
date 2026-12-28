@@ -305,10 +305,9 @@ class TestIntermediateLayout:
         assert expected_root.as_posix() in content
         assert "set(DURIN_WITH_EDITORONLY_DATA 1)" in content
         assert "set(DURIN_PROJECT_RUNTIME_VARIANT_WITH_EDITORONLY_DATA ON)" in content
-        assert (
-            "${DURIN_PROJECT_BINARY_DIR}/${DURIN_ARCH}/${DURIN_THIRDPARTY_OUTPUT_CONFIG}/ThirdParty"
-            in content
-        )
+        assert "DURIN_PROJECT_BINARY_DIR" not in content
+        assert "DURIN_OUTPUT_CONFIG" not in content
+        assert "DURIN_THIRDPARTY_OUTPUT_CONFIG" not in content
 
     def test_game_project_metadata_disables_editor_behavior_and_data(self):
         with (
@@ -412,6 +411,43 @@ class TestIntermediateLayout:
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options
 
 
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="Requires CMake and Ninja")
+def test_project_output_layout_and_regeneration(tmp_path):
+    rules = tmp_path / "ProjectOutputs.cmake"
+    shutil.copyfile(ROOT.parents[3] / "CMake/Project/ProjectOutputs.cmake", rules)
+    (tmp_path / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.24)
+project(Layout NONE)
+include(ProjectOutputs.cmake)
+set(DURIN_WORKSPACE_DIR "${CMAKE_SOURCE_DIR}/workspace tree")
+set(DURIN_OUTPUT_CONFIG "$<CONFIG>")
+set(DURIN_THIRDPARTY_OUTPUT_CONFIG Release)
+function(probe name DURIN_ARCH DURIN_PROJECT_RUNTIME_VARIANT)
+    set(DURIN_PROJECT_DIR "${DURIN_WORKSPACE_DIR}/${name}")
+    durin_set_project_output_paths()
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/${name}.txt" CONTENT
+        "${DURIN_PROJECT_APP_CONFIG_FILE}|${DURIN_PROJECT_RUNTIME_OUTPUT_DIR}|${DURIN_PROJECT_LIB_OUTPUT_ROOT}|${DURIN_PROJECT_SYMBOL_OUTPUT_ROOT}|${DURIN_PROJECT_EXTERNAL_RUNTIME_DIR}|${DURIN_PROJECT_TEST_OUTPUT_ROOT}")
+endfunction()
+probe(Engine Win64 DurinEditor)
+probe(Sandbox MacOS DurinGame)
+file(APPEND "${CMAKE_BINARY_DIR}/configured" "x")
+""", encoding="utf-8")
+    build = tmp_path / "build"
+    subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", build, "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+    workspace = (tmp_path / "workspace tree").as_posix()
+    for name, arch, variant in (("Engine", "Win64", "DurinEditor"), ("Sandbox", "MacOS", "DurinGame")):
+        root = f"{workspace}/{name}/Binaries/{arch}"
+        assert (build / f"{name}.txt").read_text(encoding="utf-8").split("|") == [
+            f"{variant}.yaml", f"{root}/Debug/Runtime/{variant}", f"{root}/Debug/Lib",
+            f"{root}/Debug/Symbols", f"{root}/Release/ThirdParty",
+            f"{workspace}/Engine/Binaries/{arch}/Debug/Tests/{variant}",
+        ]
+    rules.touch()
+    for _ in range(2):
+        subprocess.run(["ninja", "-C", build], check=True)
+        assert (build / "configured").read_text() == "xx"
+
+
 def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monkeypatch):
     from durin_header_tool.config.module_config import DurinModuleConfig
     descriptor=tmp_path/'Fixture.dmodule'
@@ -424,7 +460,8 @@ def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monke
     module_cmake_file_generator._append_module_configs_to_cmake_content(content, 'Fixture')
     text=''.join(content)
     assert 'set(module_dynamic_dependencies Renderer VulkanRHI)' in text
-    assert 'Resources/runtime.bin|RuntimeData' in text
+    assert 'durin_module_runtime_file(' in text
+    assert '"Resources/runtime.bin" "RuntimeData" "" ""' in text
     assert 'module_private_dependencies' not in text and 'module_public_dependencies' not in text
 
 
@@ -436,3 +473,17 @@ def test_runtime_file_source_cannot_escape_its_module(tmp_path, monkeypatch):
     monkeypatch.setattr(configs, 'get_module_config', lambda _:module)
     with pytest.raises(ValueError, match='escapes module'):
         module_cmake_file_generator._append_module_configs_to_cmake_content([], 'Fixture')
+
+
+@pytest.mark.parametrize("destination", ["../outside", "/absolute", "C:/file", "Data\\file", "Data//file",
+                                         "Data/./file", "Data/file.", "Data/a|b", "Data/a;b", "Data/a\tb"])
+def test_runtime_file_rejects_invalid_deployment_paths(tmp_path, monkeypatch, destination):
+    from durin_header_tool.config.module_config import DurinModuleConfig
+
+    descriptor = tmp_path / "Fixture.dmodule"
+    descriptor.write_text(json.dumps(dict(ModuleName="Fixture", RuntimeFiles=[
+        dict(Source="runtime.bin", Destination=destination, Kind="RuntimeData")])))
+    module = DurinModuleConfig.from_file(descriptor)
+    monkeypatch.setattr(configs, "get_module_config", lambda _: module)
+    with pytest.raises(ValueError, match="Invalid deployment destination"):
+        module_cmake_file_generator._append_module_configs_to_cmake_content([], "Fixture")

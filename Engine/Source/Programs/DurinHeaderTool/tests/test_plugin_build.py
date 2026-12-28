@@ -1,3 +1,4 @@
+from collections import Counter
 import json
 from pathlib import Path
 import shutil
@@ -15,8 +16,8 @@ from durin_build_tool import plugin_inventory
 from durin_header_tool import config as configs, io as utils
 from durin_header_tool.cli.main import main
 from durin_header_tool.config import plugin_build
-from durin_build.json_contract import SCHEMA_DIR
-from durin_build.plugin_config import resolve_plugins
+from durin_build.json_contract import SCHEMA_DIR, JsonContractError
+from durin_build.plugin_config import fingerprint, resolve_plugins
 from durin_header_tool.generators.project_cmake_file_generator import generate_project_cmake_file
 from durin_header_tool.generators.module_cmake_file_generator import generate_all_module_cmake_files_for_project
 
@@ -113,7 +114,7 @@ def test_plugin_inventory_incremental_publication(tmp_path):
         relative = programs / package
         shutil.copytree(ROOT / relative, tmp_path / relative, ignore=shutil.ignore_patterns("__pycache__"))
     catalog = {"Inputs": [{"Path": "Plugin/Water", "Hash": "0123456789abcdef"}],
-               "Modules": [{"Name": "Surface", "Owner": "Water"}]}
+               "Modules": [{"Name": "Surface", "Owner": "Water", "Host": "Runtime"}]}
     (tmp_path / "catalog.json").write_text(json.dumps(catalog))
     (tmp_path / "content.json").write_text(json.dumps(dict(catalog, Modules=[])))
     for binary in ("Core", "Surface", "Helper", "Ripple"):
@@ -179,7 +180,10 @@ durin_generate_plugin_builds()
     for module, count in (
         (tool / "plugin_inventory.py", 2),
         (tmp_path / programs / "DurinBuild/durin_build/build_depfile.py", 2),
-        (tool / "cli.py", 3),
+        (tool / "cmake_records.py", 3),
+        (tool / "build_identity.py", 4),
+        (tool / "cli.py", 5),
+        (tool / "file_utils.py", 6),
     ):
         module.touch()
         run()
@@ -279,3 +283,48 @@ def test_workspace_preparation_loads_once_and_cleans_only_owned_variant(workspac
     assert not utils.get_project_cmake_file_path("Engine").exists()
     assert not stale.exists()
     assert all(directory.is_dir() for directory in retained)
+
+
+def test_descriptor_reads_are_shared_only_within_one_invocation(workspace, monkeypatch):
+    engine = workspace / "Engine/Engine.dproject"
+    game = workspace / "Game/Game.dproject"
+    module = engine.parent / "Source/Probe/Probe.dmodule"
+    module.parent.mkdir(parents=True)
+    module.write_text('{"ModuleName":"Probe"}')
+    engine.write_text(json.dumps(dict(ProjectName="Engine", ModuleDirs={"Probe": "Source/Probe"})))
+    plugin = workspace / "Game/Plugins/Water/Source/WaterRuntime/WaterRuntime.dmodule"
+    reads = Counter()
+    read_bytes = Path.read_bytes
+
+    def counted(path):
+        if path.suffix in {".dmodule", ".dproject", ".dplugin"}:
+            reads[path.resolve()] += 1
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    configs.init_configs([game])
+    assert "Probe" in configs.collect_enabled_modules_for_project("Engine", "DurinEditor")
+    assert {engine.resolve(), game.resolve(), module.resolve(), plugin.resolve()} <= reads.keys()
+    assert any(path.suffix == ".dplugin" for path in reads)
+    assert set(reads.values()) == {1}
+
+    before = plugin_build.CATALOGS["Game"]
+    raw = read_bytes(plugin) + b" \r\n"
+    plugin.write_bytes(raw)
+    module.write_text('{"ModuleName":"Probe","LinkType":"Static"}')
+    reads.clear()
+    configs.init_configs([game])
+    assert configs.get_module_config("Probe").descriptor.link_type == "Static"
+    assert set(reads.values()) == {1}
+    after = plugin_build.CATALOGS["Game"]
+    assert before != after
+    assert {"Path": "Plugin/Water/WaterRuntime", "Hash": fingerprint(raw)} in after["Inputs"]
+
+
+def test_plugin_read_does_not_bypass_module_schema(workspace):
+    path = workspace / "Game/Plugins/Water/Source/WaterRuntime/WaterRuntime.dmodule"
+    data = json.loads(path.read_bytes())
+    data["LinkType"] = "Invalid"
+    path.write_text(json.dumps(data))
+    with pytest.raises(JsonContractError, match="LinkType"):
+        configs.init_configs([workspace / "Game/Game.dproject"])

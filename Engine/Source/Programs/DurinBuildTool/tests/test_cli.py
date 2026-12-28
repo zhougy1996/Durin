@@ -38,7 +38,7 @@ assert main(["info"]) == 0
 assert not implementations(), implementations()
 assert main(["cook-compatibility", "--workspace", ".", "--inputs", "missing.txt",
              "--output", "digest", "--header", "header", "--depfile", "deps"]) == 1
-assert implementations() == {"durin_build_tool.cook_compatibility", "durin_build.build_depfile"}, implementations()
+assert implementations() == {"durin_build_tool.cook_compatibility", "durin_build_tool.file_utils", "durin_build.build_depfile"}, implementations()
 """
     result = subprocess.run([sys.executable, "-I", "-c", probe, TOOL], cwd=tmp_path, capture_output=True, check=True)
     assert json.loads(result.stdout)["tool"] == "DurinBuildTool"
@@ -60,6 +60,10 @@ def test_native_registry_reconfigures_for_tool_and_inventory_changes(tmp_path):
     build = tmp_path / "build tree"
     package = source / PACKAGE.relative_to(ROOT)
     shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__"))
+    rules = source / "CMake"
+    (rules / "Testing").mkdir(parents=True)
+    for rule in ("BuildRecords.cmake", "DurinBuildTool.cmake", "Testing/NativeTestRegistry.cmake"):
+        shutil.copyfile(ROOT / "CMake" / rule, rules / rule)
     tests = source / "Tests"
     tests.mkdir()
     (tests / "Probe.cpp").touch()
@@ -68,7 +72,7 @@ cmake_minimum_required(VERSION 3.24)
 project(RegistryProbe NONE)
 set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
 set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
-include("{ROOT.as_posix()}/CMake/Testing/NativeTestRegistry.cmake")
+include("{rules.as_posix()}/Testing/NativeTestRegistry.cmake")
 add_custom_target(ProbeTests SOURCES Tests/Probe.cpp)
 durin_record_native_test(ProbeTests ordinary "World;Core" Engine "" "" "")
 durin_record_native_test_inventory("${{CMAKE_SOURCE_DIR}}/Tests")
@@ -87,8 +91,11 @@ durin_generate_native_test_registry("${{CMAKE_BINARY_DIR}}/DurinNativeTestRegist
     assert marker not in subprocess.check_output(command)
     (package / "commands/cook.py").touch()
     assert marker not in subprocess.check_output(command)
-    for module in ("cli.py", "commands/__init__.py", "commands/native_tests.py", "native_test_registry.py"):
-        (package / module).touch()
+    for dependency in (
+        rules / "BuildRecords.cmake", package / "cli.py", package / "commands/__init__.py",
+        package / "commands/native_tests.py", package / "cmake_records.py", package / "native_test_registry.py",
+    ):
+        dependency.touch()
         assert marker in subprocess.check_output(command)
         assert marker not in subprocess.check_output(command)
     (tests / "Unassigned.mm").touch()
@@ -100,7 +107,7 @@ durin_generate_native_test_registry("${{CMAKE_BINARY_DIR}}/DurinNativeTestRegist
 
 def test_invalid_plugin_graph_preserves_template_and_emits_no_targets(tmp_path):
     graph = tmp_path / "Targets.tsv"
-    graph.write_text("identity\nmodule\tSurface\tWater\tSurface\ntarget\tSurface\tSTATIC_LIBRARY\tunused\n")
+    graph.write_text("1.0\tWin64\tx64\tDebug\tDurinEditor\tabi\nmodule\tSurface\tWater\tSurface\ntarget\tSurface\tSTATIC_LIBRARY\tunused\n")
     template = tmp_path / "Inventory.inputs.in"
     template.write_text("previous")
     result = subprocess.run(
@@ -164,13 +171,14 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/projects" "${{files}}")
     assert output.stat().st_mtime_ns == stamp
     shared = workspace / "Engine/Source/Programs/DurinBuild"
     # No DHT ProjectSetup in this fixture. Only the workspace reader owns these inputs.
-    (shared / "durin_build/module_config.py").touch()
+    for module in ("module_config", "plugin_config"):
+        (shared / f"durin_build/{module}.py").touch()
     subprocess.run(command, check=True)
     assert output.stat().st_mtime_ns == stamp
     for relative in (
         "schemas/durin-workspace.schema.json", "schemas/durin-project.schema.json",
         "durin_build/__init__.py", "durin_build/workspace.py", "durin_build/project_config.py",
-        "durin_build/plugin_config.py", "durin_build/json_contract.py",
+        "durin_build/descriptor_context.py", "durin_build/identifiers.py", "durin_build/json_contract.py",
     ):
         (shared / relative).touch()
         subprocess.run(command, check=True)

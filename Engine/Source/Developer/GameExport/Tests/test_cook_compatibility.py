@@ -74,7 +74,7 @@ file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
     assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]
     marker = b"Computing CookCompatibility"
     assert marker not in run(source, header)
-    for module in (tool / "cli.py", tool / "cook_compatibility.py", shared / "build_depfile.py"):
+    for module in (tool / "cli.py", tool / "cook_compatibility.py", tool / "file_utils.py", shared / "build_depfile.py"):
         (workspace / module).touch()
         assert marker in run(source, header)
         assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]

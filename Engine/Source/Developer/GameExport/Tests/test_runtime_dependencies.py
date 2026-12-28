@@ -38,18 +38,21 @@ endif()
     subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", tmp_path / "build"], check=True)
 
 
-@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Export requires Windows or macOS")
-def test_export_excludes_build_only_dependencies(tmp_path):
+@pytest.fixture
+def export_build(tmp_path):
+    if sys.platform not in ("win32", "darwin"):
+        pytest.skip("Export requires Windows or macOS")
     rules = Path(__file__).resolve().parents[5] / "CMake/Deployment/ExportComponent.cmake"
     # Run the actual DBT commands with imported artifacts and no DevTool checkout.
     programs = Path("Engine/Source/Programs")
-    for package in ("DurinBuildTool/durin_build_tool", "DurinBuild/durin_build"):
+    for package in ("DurinBuildTool/durin_build_tool", "DurinBuild/durin_build", "DurinBuild/schemas"):
         relative = programs / package
         shutil.copytree(rules.parents[2] / relative, tmp_path / relative, ignore=shutil.ignore_patterns("__pycache__"))
     (tmp_path / "Durin.dworkspace").write_text('{"Projects":["Engine/Engine.dproject"]}')
     (tmp_path / "Engine/Engine.dproject").write_text('{"ProjectName":"Engine"}')
-    presets = tmp_path / "CMakePresets.json"
-    presets.write_text('{"version":3,"configurePresets":[]}')
+    (tmp_path / "Engine/CMakeLists.txt").touch()
+    (tmp_path / "catalog.json").write_text('{"Inputs":[],"Modules":[]}')
+    (tmp_path / "CMakePresets.json").write_text('{"version":3,"configurePresets":[]}')
     contracts = tmp_path / "Engine/Source/Developer/GameExport/Contracts"
     contracts.mkdir(parents=True)
     for policy in ("win64-system-v1.json", "macos-system-v1.json"):
@@ -61,7 +64,10 @@ cmake_minimum_required(VERSION 3.24)
 project(ExportProbe NONE)
 set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
 set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
+include("{rules.parent.as_posix()}/PluginBuild.cmake")
+include("{rules.parent.as_posix()}/GameReceipt.cmake")
 include("{rules.as_posix()}")
+set(DURIN_ENGINE_VERSION_STRING 1.0)
 file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
 set(DURIN_RUNTIME_VARIANT DurinEditor)
 set(DURIN_COOK_COMPATIBILITY_FILE "${{CMAKE_SOURCE_DIR}}/compat")
@@ -75,19 +81,65 @@ foreach(tool IN ITEMS DurinExportTool DurinAssetTool)
     set_target_properties(${{tool}} PROPERTIES IMPORTED_LOCATION "${{CMAKE_BINARY_DIR}}/${{tool}}"
         RUNTIME_OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/runtime")
 endforeach()
-foreach(lib IN ITEMS Provider BuildOnly)
+foreach(lib IN ITEMS Provider BuildOnly RuntimePlugin EditorPlugin)
     add_library(${{lib}} SHARED IMPORTED)
     set_target_properties(${{lib}} PROPERTIES IMPORTED_LOCATION "${{CMAKE_BINARY_DIR}}/${{lib}}")
 endforeach()
 add_dependencies(DurinAssetTool BuildOnly)
 set_property(TARGET DurinAssetTool PROPERTY DURIN_DYNAMIC_DEPENDENCIES Provider)
+durin_register_game_project(Engine "${{CMAKE_SOURCE_DIR}}/Engine/Engine.dproject" "")
+durin_register_plugin_catalog(Engine "${{CMAKE_SOURCE_DIR}}/catalog.json")
+durin_generate_plugin_builds()
+# A target following the naming convention is not necessarily an inventory.
+if(NOT TARGET EnginePluginBuild)
+    add_custom_target(EnginePluginBuild COMMAND "${{CMAKE_COMMAND}}" -E false)
+endif()
 durin_generate_export_component()
 """, encoding="utf-8")
     build = tmp_path / "build"
     build.mkdir()
-    for name in ("DurinExportTool", "DurinAssetTool", "Provider", "BuildOnly"):
+    for name in ("DurinExportTool", "DurinAssetTool", "Provider", "BuildOnly", "RuntimePlugin", "EditorPlugin"):
         (build / name).touch()
-    subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", build], check=True)
+    subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", build, "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+    return build
+
+
+def test_export_tracks_optional_plugin_inventory(export_build):
+    build = export_build
+    command = ["ninja", "-C", build, "ExportComponent"]
+    inventory = build / "PluginBuild/Engine/Debug/PluginBuild.json"
+    subprocess.run(command, check=True)
+    assert (build / "runtime/ExportComponent.json").is_file()
+    assert not inventory.exists()
+
+    # A content-only plugin has no module roots but still needs an inventory.
+    catalog = build.parent / "catalog.json"
+    inputs = [{"Path": "Plugin/Content", "Hash": "0123456789abcdef"}]
+    catalog.write_text(json.dumps({"Inputs": inputs, "Modules": []}))
+    subprocess.run(command, check=True)
+    manifest = json.loads(inventory.read_text())
+    assert manifest["Inputs"] == inputs
+    assert manifest["Binaries"] == []
+
+    # Both hosts belong to the inventory. Only Runtime belongs in the export recipe.
+    modules = [dict(Name=host + "Plugin", Owner="Content", Host=host) for host in ("Runtime", "Editor")]
+    catalog.write_text(json.dumps({"Inputs": inputs, "Modules": modules}))
+    subprocess.run(command, check=True)
+    manifest = json.loads(inventory.read_text())
+    assert [entry["Module"] for entry in manifest["Binaries"]] == ["RuntimePlugin", "EditorPlugin"]
+    recipe = build / "ExportComponent.inputs"
+    assert "RuntimePlugin" in recipe.read_text()
+    assert "EditorPlugin" not in recipe.read_text()
+
+    catalog.write_text('{"Inputs":[],"Modules":[]}')
+    subprocess.run(command, check=True)
+    assert "RuntimePlugin" not in recipe.read_text()
+
+
+def test_export_excludes_build_only_dependencies(tmp_path, export_build):
+    build = export_build
+    programs = Path("Engine/Source/Programs")
+    presets = tmp_path / "CMakePresets.json"
     files = {Path(line).name for line in (build / "ExportComponent.inputs").read_text().splitlines()}
     assert "Provider" in files
     assert "BuildOnly" not in files
@@ -111,14 +163,25 @@ durin_generate_export_component()
     assert configured.read_text() == "x"
     package = tmp_path / programs / "DurinBuildTool/durin_build_tool"
     resolver = tmp_path / programs / "DurinBuild/durin_build/cmake_presets.py"
-    for count, module in enumerate((package / "export_component_inputs.py", resolver), start=2):
+    backend = build / "ExportBackend.json"
+    stamp = backend.stat().st_mtime_ns
+    template = build / "ExportComponent.inputs.in"
+    template_stamp = template.stat().st_mtime_ns
+    for count, module in enumerate((package / "export_component_inputs.py", resolver,
+                                    resolver.with_name("workspace.py"),
+                                    resolver.parents[1] / "schemas/durin-project.schema.json"), start=2):
         module.touch()
         assert not run()
         assert configured.read_text() == "x" * count
-    (package / "export_component.py").touch()
-    assert run()
-    assert configured.read_text() == "xxxx"
-    assert not run()
+        assert backend.stat().st_mtime_ns == stamp
+        assert template.stat().st_mtime_ns == template_stamp
+    for count, module in enumerate(("export_component.py", "file_utils.py"), start=6):
+        (package / module).touch()
+        assert run()
+        assert configured.read_text() == "x" * count
+        assert backend.stat().st_mtime_ns == stamp
+        assert template.stat().st_mtime_ns == template_stamp
+        assert not run()
     presets.write_text(json.dumps({"version": 3, "configurePresets": [{
         "name": "Game", "binaryDir": "${sourceDir}/Products",
         "cacheVariables": {"DURIN_RUNTIME_VARIANT": "DurinGame", "CMAKE_BUILD_TYPE": "Release",

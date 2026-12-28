@@ -2,26 +2,20 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
-from .json_contract import DuplicateJsonKeyError, decode_json
+from .descriptor_context import DescriptorContext, fingerprint
+from .identifiers import is_identifier, is_identifier_list
+from .json_contract import DuplicateJsonKeyError
+from .project_config import read_plugin_dependencies
 
 PHASES = ("Providers", "EngineReady", "EditorReady")
 DEPENDENCIES = ("PublicDependencies", "PrivateDependencies",
                 "OptionalPublicDependencies", "OptionalPrivateDependencies")
-IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def canonical(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def fingerprint(text: bytes) -> str:
-    value = 14695981039346656037
-    for byte in text:
-        value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
-    return f"{value:016x}"
 
 
 def plugin_overrides(value, descriptor) -> dict[str, bool]:
@@ -29,18 +23,10 @@ def plugin_overrides(value, descriptor) -> dict[str, bool]:
         raise ValueError(f"{descriptor}: Plugins must be an object")
     seen = set()
     for key, enabled in value.items():
-        if not IDENTIFIER.fullmatch(key) or type(enabled) is not bool or key.lower() in seen:
+        if not is_identifier(key) or type(enabled) is not bool or key.lower() in seen:
             raise ValueError(f"{descriptor}: invalid or duplicate override {key}")
         seen.add(key.lower())
     return dict(value)
-
-
-def plugin_dependencies(value, descriptor) -> list[str]:
-    if (not isinstance(value, list)
-            or any(not isinstance(v, str) or not IDENTIFIER.fullmatch(v) for v in value)
-            or len({v.lower() for v in value}) != len(value)):
-        raise ValueError(f"{descriptor}: invalid PluginDependencies identifier list")
-    return list(value)
 
 
 def enumerate_plugin_build(engine_root, project_file, **kwargs):
@@ -54,15 +40,18 @@ def resolve_plugins(engine_root, project_file, **kwargs):
 
 
 def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
-                    runtime_variant="DurinEditor", project_files=(), discovery_directories=None, build_catalog=False):
+                    runtime_variant="DurinEditor", project_files=(), discovery_directories=None, build_catalog=False,
+                    descriptor_context: DescriptorContext | None = None):
     """Return (portable canonical selection manifest, machine-local locations).
 
     Build artifact identity is a separate schema; source selection never invents
     toolchain/configuration identity or claims native artifacts already exist.
     """
-    if runtime_variant not in ("DurinEditor", "DurinGame") or not IDENTIFIER.fullmatch(platform):
+    if runtime_variant not in ("DurinEditor", "DurinGame") or not is_identifier(platform):
         raise ValueError("invalid target")
     engine_root, project_file = Path(engine_root).resolve(), Path(project_file).resolve()
+    if descriptor_context is None:
+        descriptor_context = DescriptorContext()
     inputs, locations, plugins, modules, projects = {}, {}, {}, {}, []
 
     def fail(path, message, chain=()):
@@ -70,8 +59,8 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
 
     def read(path, logical):
         try:
-            raw = path.read_bytes()
-            data = decode_json(raw.decode("utf-8"))
+            document = descriptor_context.read(path)
+            data = document.data
             if not isinstance(data, dict):
                 fail(path, "descriptor must be an object")
         except DuplicateJsonKeyError as error:
@@ -79,7 +68,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             fail(path, str(error))
         if logical is not None:
-            inputs[logical] = fingerprint(raw)
+            inputs[logical] = document.fingerprint
             locations[logical] = path
         return data
 
@@ -95,8 +84,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
 
     def ids(data, key, path):
         value = data.get(key, [])
-        if (not isinstance(value, list) or any(not isinstance(v, str) or not IDENTIFIER.fullmatch(v) for v in value)
-                or len({v.lower() for v in value}) != len(value)):
+        if not is_identifier_list(value):
             fail(path, "invalid identifier list: " + key)
         return sorted(value, key=str.lower)
 
@@ -107,7 +95,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         return value
 
     def add_module(path, logical, name, owner, host="Runtime", phase="Providers", platforms=None):
-        if not IDENTIFIER.fullmatch(name):
+        if not is_identifier(name):
             fail(path, "invalid module " + name)
         key = name.lower()
         if key in modules:
@@ -126,7 +114,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         # ProjectName participates in logical identity; load strictly before assigning it.
         data = read(path, "Pending")
         name = text(data, "ProjectName", path)
-        if not IDENTIFIER.fullmatch(name) or name.lower() in project_names:
+        if not is_identifier(name) or name.lower() in project_names:
             fail(path, "invalid or duplicate project " + name)
         project_names.add(name.lower())
         inputs["Project/" + name] = inputs.pop("Pending")
@@ -134,10 +122,10 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         directories = data.get("ModuleDirs", {})
         if not isinstance(directories, dict):
             fail(path, "ModuleDirs must be an object")
-        overrides = {name: True for name in ids(data, "PluginDependencies", path)}
+        dependencies = read_plugin_dependencies(data, path)
         if "Plugins" in data:
             fail(path, "Move plugin startup choices to Configs/Plugins.json; use PluginDependencies for required plugins")
-        projects.append((path, data, overrides))
+        projects.append((path, data, dependencies))
         for module, relative in sorted(directories.items()):
             add_module(contained(path.parent, relative) / (module + ".dmodule"),
                        "Project/" + name + "/" + module, module, "")
@@ -152,7 +140,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         if set(data) - allowed or type(data.get("SchemaVersion")) is not int or data["SchemaVersion"] != 1:
             fail(path, "unknown schema version or field")
         name = text(data, "Id", path)
-        if not IDENTIFIER.fullmatch(name) or name.lower() in plugins:
+        if not is_identifier(name) or name.lower() in plugins:
             fail(path, "invalid or duplicate plugin " + name)
         logical = "Plugin/" + name
         inputs[logical] = inputs.pop("Pending")
@@ -217,8 +205,8 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
     if project_file.parent != engine_root:
         root = project_file.parent / "Plugins"
         discover(root, root)
-    overrides = next(o for p, _, o in projects if p == project_file)
-    required = {name.lower() for name in overrides}
+    dependencies = next(deps for p, _, deps in projects if p == project_file)
+    required = {name.lower() for name in dependencies}
     startup = project_file.parent / "Configs/Plugins.json"
     if build_catalog:
         explicit = {key: True for key, plugin in plugins.items()
@@ -362,7 +350,7 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
             next_chain = chain + [target["name"] if target else dep]
             if target:
                 if target["owner"] and not mod["owner"] and eligible(target):
-                    declarations = next(o for _, data, o in projects if mod["name"] in data.get("ModuleDirs", {}))
+                    declarations = next(deps for _, data, deps in projects if mod["name"] in data.get("ModuleDirs", {}))
                     if target["owner"].lower() not in {name.lower() for name in declarations}:
                         fail(mod["path"], "undeclared project plugin dependency: " + target["owner"], next_chain)
                 if source["host"] == "Runtime" and (target["host"] == "Editor" or (not target["owner"] and dep in editor_only)):

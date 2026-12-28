@@ -5,15 +5,7 @@ from pathlib import Path
 
 from durin_build.build_depfile import write_depfile
 
-
-def publish_if_changed(path: Path, content: str) -> None:
-    data = content.encode("ascii")
-    if path.is_file() and path.read_bytes() == data:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(path)
+from .file_utils import file_sha256, write_if_changed
 
 
 def generate(workspace: Path, inputs: Path, output: Path, header: Path, depfile: Path) -> None:
@@ -22,9 +14,9 @@ def generate(workspace: Path, inputs: Path, output: Path, header: Path, depfile:
     contract = hashlib.sha256(f"{version}\n{abi}\n".encode())
     for path in files:
         relative = path.relative_to(workspace).as_posix()
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = file_sha256(path)
         contract.update(f"{relative}:{digest}\n".encode())
     value = contract.hexdigest()
     write_depfile(depfile, output, files)
-    publish_if_changed(header, f'#pragma once\n#define DURIN_COOK_COMPATIBILITY "{value}"\n')
-    publish_if_changed(output, value + "\n")
+    write_if_changed(header, f'#pragma once\n#define DURIN_COOK_COMPATIBILITY "{value}"\n')
+    write_if_changed(output, value + "\n")

@@ -6,15 +6,16 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from durin_build.descriptor_context import DescriptorContext
 from durin_build.json_contract import SCHEMA_DIR
 
 from ..workspace.descriptors import (
     ProjectDescriptor,
     WorkspaceDescriptors,
-    load_project_descriptor,
+    read_project_descriptor,
     assemble_workspace_descriptors,
 )
-from ..workspace.manifest import load_workspace_manifest
+from ..workspace.manifest import read_workspace_manifest
 from ..errors import DevToolError
 
 
@@ -104,7 +105,7 @@ def check_balanced_cmake(content: str, path: Path) -> None:
 def discover_workspace_projects(
     root: Path, *, schema_directory: Path | None = None,
 ) -> WorkspaceDiscovery:
-    schemas = schema_directory or SCHEMA_DIR
+    descriptors = DescriptorContext(schema_directory=schema_directory or SCHEMA_DIR)
     workspace_root = root.resolve()
     root_cmake = workspace_root / "CMakeLists.txt"
     try:
@@ -118,7 +119,7 @@ def discover_workspace_projects(
     if (workspace_root / "Durin.dworkspace").is_file():
         projects = [
             WorkspaceProject(project, project.path.parent, project.path.parent.relative_to(workspace_root).as_posix())
-            for project in load_workspace_manifest(workspace_root, schema_directory=schemas)
+            for project in read_workspace_manifest(workspace_root, descriptors)
         ]
     else:
         registrations = parse_cmake_values(ADD_SUBDIRECTORY_PATTERN, cmake_content)
@@ -142,7 +143,7 @@ def discover_workspace_projects(
                 errors.append(f'Multiple project descriptors exist in "{project_root}".')
                 continue
             seen_roots.add(root_key)
-            project = load_project_descriptor(descriptor_path, schema_directory=schemas)
+            project = read_project_descriptor(descriptors, descriptor_path)
             previous_descriptor = seen_names.get(project.name.casefold())
             if previous_descriptor is not None:
                 errors.append(
@@ -169,7 +170,7 @@ def discover_workspace_projects(
         tuple(projects),
         cmake_content,
         assemble_workspace_descriptors(
-            workspace_root, tuple(project.descriptor for project in projects), schema_directory=schemas,
+            workspace_root, tuple(project.descriptor for project in projects), descriptors=descriptors,
         ),
     )
 

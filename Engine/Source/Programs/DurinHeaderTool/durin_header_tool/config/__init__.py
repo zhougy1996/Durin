@@ -1,3 +1,5 @@
+from durin_build.descriptor_context import DescriptorContext
+
 from . import environment
 from .environment import (
     ARCH,
@@ -26,10 +28,14 @@ from .project_config import (
 )
 
 def init_configs(project_files=()):
+    descriptors = DescriptorContext()
+    project_config.PROJECT_CONFIGS.clear()
+    module_config.MODULE_CONFIGS.clear()
+    module_config.ENABLED_MODULES.clear()
     engine_project_file = environment.DURIN_ENGINE_PROJECT_DIR / "Engine.dproject"
     files = (engine_project_file, *project_files)
     for project_file in dict.fromkeys(path.resolve() for path in files):
-        load_project_config_file(project_file)
+        load_project_config_file(project_file, descriptors=descriptors)
 
     from .plugin_build import load_plugin_build_context
-    load_plugin_build_context()
+    load_plugin_build_context(descriptors)

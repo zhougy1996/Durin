@@ -83,7 +83,13 @@ def test_ninja_refreshes_graph_in_one_build(tmp_path):
     (project / "Engine.dproject").write_text(json.dumps({
         "ProjectName": "Engine", "ModuleDirs": {"Fixture": "Fixture"},
     }), encoding="utf-8")
-    (project / "Fixture/Fixture.dmodule").write_text('{"ModuleName":"Fixture"}', encoding="utf-8")
+    (project / "Fixture/Fixture.dmodule").write_text(json.dumps({
+        "ModuleName": "Fixture", "RuntimeFiles": [
+            dict(Source="a file", Destination="Data/a file", Kind="RuntimeData"),
+            dict(Source="LICENSE", Destination="Licenses/example", Kind="License",
+                 License="MIT", Provenance="package|${literal}"),
+        ],
+    }), encoding="utf-8")
     (project / "dht.py").write_text(f"""
 from pathlib import Path
 import sys
@@ -100,7 +106,9 @@ set(DURIN_WORKSPACE_DIR "{ROOT.parents[3].as_posix()}")
 set(DURIN_TARGET_PLATFORM Win64)
 set(DURIN_RUNTIME_VARIANT DurinEditor)
 include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectSetup.cmake")
-foreach(input durin_build/json_contract.py schemas/durin-project.schema.json schemas/durin-module.schema.json)
+foreach(input durin_build/plugin_config.py durin_build/project_config.py durin_build/module_config.py
+              durin_build/descriptor_context.py durin_build/deployment_paths.py durin_build/identifiers.py
+              durin_build/json_contract.py schemas/durin-project.schema.json schemas/durin-module.schema.json)
     if(NOT "${{DURIN_WORKSPACE_DIR}}/Engine/Source/Programs/DurinBuild/${{input}}" IN_LIST DURIN_DHT_TOOL_INPUTS)
         message(FATAL_ERROR "Missing DHT fingerprint input ${{input}}")
     endif()
@@ -118,6 +126,8 @@ add_subdirectory(Fixture)
     (project / "Fixture/CMakeLists.txt").write_text("""
 set(_durin_module_cmake_file "${CMAKE_SOURCE_DIR}/Intermediate/Build/Win64/DurinEditor/Fixture/Fixture.module.cmake")
 include("${_durin_module_cmake_file}")
+file(WRITE "${CMAKE_BINARY_DIR}/records" "${module_runtime_records}")
+file(WRITE "${CMAKE_BINARY_DIR}/runtime_sources" "${module_runtime_sources}")
 file(WRITE "${CMAKE_BINARY_DIR}/sources" "${module_generated_srcs}")
 if(module_generated_srcs)
     durin_add_module_dht()
@@ -125,6 +135,13 @@ if(module_generated_srcs)
 endif()
 """, encoding="utf-8")
     subprocess.run([cmake, "-G", "Ninja", "-S", project, "-B", build], check=True)
+
+    base = (project / "Fixture").resolve().as_posix()
+    assert (build / "runtime_sources").read_text() == f"{base}/a file;{base}/LICENSE"
+    assert (build / "records").read_text() == (
+        f"file\tFixture\t{base}/a file\tData/a file\tRuntimeData\t\t\n"
+        f"file\tFixture\t{base}/LICENSE\tLicenses/example\tLicense\tMIT\tpackage|${{literal}}\n"
+    )
 
     def run():
         subprocess.run([ninja, "-C", build], check=True)

@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/BuildIdentity.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeDependencies.cmake")
 
@@ -29,34 +30,42 @@ function(durin_generate_game_receipts)
         get_property(_descriptor GLOBAL PROPERTY "DURIN_GAME_DESCRIPTOR_${_project}")
         get_property(_roots GLOBAL PROPERTY "DURIN_GAME_ROOTS_${_project}")
         get_property(_catalog GLOBAL PROPERTY "DURIN_PLUGIN_CATALOG_${_project}")
-        durin_get_deployment_plugin_roots(_plugins "${_catalog}")
+        get_property(_plugins GLOBAL PROPERTY "DURIN_PLUGIN_ROOTS_${_project}")
         durin_collect_deployment_targets(_modules LINKED_FIRST DurinLauncher ${_roots} ${_plugins})
         set(_build_inputs)
         set(_receipt_inputs ${_catalog} "${_descriptor}" ${_workspace_inputs})
         # Pass target facts in traversal order. Only file(GENERATE) resolves artifact paths.
-        string(CONCAT _facts
-            "${DURIN_ENGINE_VERSION_STRING}\t${DURIN_TARGET_PLATFORM}\t${CMAKE_SYSTEM_PROCESSOR}\t$<CONFIG>\t"
-            "${DURIN_RUNTIME_VARIANT}\t${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SIZEOF_VOID_P}\t"
-            "${_project}\t${CMAKE_CXX_COMPILER}\t${CMAKE_EXECUTABLE_SUFFIX}\t${DURIN_COOK_COMPATIBILITY_FILE}\n")
+        durin_tsv_record(_game_fields "${_project}" "${CMAKE_CXX_COMPILER}"
+            "${CMAKE_EXECUTABLE_SUFFIX}" "${DURIN_COOK_COMPATIBILITY_FILE}")
+        durin_build_identity_record(_facts "${_game_fields}")
         foreach(_target IN LISTS _modules)
             foreach(_key IN ITEMS TYPE IMPORTED DURIN_DEPLOY_OWNER DURIN_MODULE_DESCRIPTOR
-                    DURIN_DEPLOY_LICENSE DURIN_DEPLOY_PROVENANCE DURIN_DECLARED_RUNTIME_FILES)
+                    DURIN_DEPLOY_LICENSE DURIN_DEPLOY_PROVENANCE DURIN_DECLARED_RUNTIME_FILES
+                    DURIN_MODULE_RUNTIME_SOURCES DURIN_MODULE_RUNTIME_RECORDS)
                 get_property(_${_key} TARGET "${_target}" PROPERTY ${_key})
             endforeach()
-            string(APPEND _facts
-                "target\t${_target}\t${_TYPE}\t${_DURIN_DEPLOY_OWNER}\t${_DURIN_MODULE_DESCRIPTOR}\t"
-                "${_modules_LINKED_${_target}}\t${_modules_DYNAMIC_${_target}}\t"
-                "$<TARGET_FILE:${_target}>\t$<TARGET_FILE_NAME:${_target}>\t"
-                "${_DURIN_DEPLOY_LICENSE}\t${_DURIN_DEPLOY_PROVENANCE}\n")
+            durin_tsv_record(_row target "${_target}" "${_TYPE}"
+                "${_DURIN_DEPLOY_OWNER}" "${_DURIN_MODULE_DESCRIPTOR}"
+                "${_modules_LINKED_${_target}}" "${_modules_DYNAMIC_${_target}}"
+                "$<TARGET_FILE:${_target}>" "$<TARGET_FILE_NAME:${_target}>"
+                "${_DURIN_DEPLOY_LICENSE}" "${_DURIN_DEPLOY_PROVENANCE}")
+            string(APPEND _facts "${_row}")
             if(NOT _IMPORTED)
                 list(APPEND _build_inputs "${_target}")
             elseif(NOT _TYPE STREQUAL "INTERFACE_LIBRARY")
                 list(APPEND _receipt_inputs "$<TARGET_FILE:${_target}>")
             endif()
+            string(APPEND _facts "${_DURIN_MODULE_RUNTIME_RECORDS}")
+            list(APPEND _build_inputs ${_DURIN_MODULE_RUNTIME_SOURCES})
+            # Package targets still declare source|destination|kind|license|provenance.
             foreach(_file IN LISTS _DURIN_DECLARED_RUNTIME_FILES)
-                string(APPEND _facts "file\t${_target}\t${_file}\n")
-                string(REGEX MATCH "^[^|]+" _path "${_file}")
-                list(APPEND _build_inputs "${_path}")
+                if(NOT _file MATCHES "^([^|]+)[|]([^|]+)[|]([^|]+)[|]([^|]*)[|]([^|]*)$")
+                    message(FATAL_ERROR "Invalid DURIN_DECLARED_RUNTIME_FILES entry on ${_target}: ${_file}")
+                endif()
+                list(APPEND _build_inputs "${CMAKE_MATCH_1}")
+                durin_tsv_record(_row file "${_target}" "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}"
+                    "${CMAKE_MATCH_3}" "${CMAKE_MATCH_4}" "${CMAKE_MATCH_5}")
+                string(APPEND _facts "${_row}")
             endforeach()
             # Native inputs include headers, generated products and target metadata;
             # source edits invalidate reuse even when an old binary is still present.
@@ -79,9 +88,12 @@ function(durin_generate_game_receipts)
                 list(APPEND _receipt_inputs "${_DURIN_MODULE_DESCRIPTOR}")
             endif()
         endforeach()
-        list(JOIN _receipt_inputs "\ninput\t" _paths)
+        foreach(_path IN LISTS _receipt_inputs)
+            durin_tsv_record(_row input "${_path}")
+            string(APPEND _facts "${_row}")
+        endforeach()
         set(_graph "${CMAKE_BINARY_DIR}/TargetReceipts/${_project}/Targets.tsv")
-        file(WRITE "${_graph}" "${_facts}input\t${_paths}\n")
+        file(WRITE "${_graph}" "${_facts}")
         execute_process(COMMAND ${DURIN_DBT_COMMAND} game-receipt-inputs --graph "${_graph}"
             OUTPUT_VARIABLE _spec ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
         set(_root "${CMAKE_BINARY_DIR}/TargetReceipts/${_project}/$<CONFIG>")
