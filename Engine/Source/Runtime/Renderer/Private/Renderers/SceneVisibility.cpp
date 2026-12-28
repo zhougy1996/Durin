@@ -17,6 +17,7 @@
 #include "LightSceneInfo.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
+#include "StaticMesh/StaticMeshResources.h"
 #include "Math/Operations.h"
 #include "Profiling/Profiling.h"
 
