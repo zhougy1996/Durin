@@ -923,16 +923,9 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 		ASSERT_TRUE(Program);
 		const auto Source = GenerateMaterialProgramSlang(*Material, Program->ShaderMapId);
 		ASSERT_TRUE(Source) << FormatMaterialProgramDiagnostics(Source.Diagnostics);
-		FMaterialCompilerEnvironment Environment;
-		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
-		const auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
-		ASSERT_TRUE(Snapshot) << FormatMaterialProgramDiagnostics(Snapshot.Diagnostics);
-		const auto& Module = Snapshot.Snapshot->IR;
 		std::cout << "[WarmMaterialInput] workload=" << (Material == Large.Get() ? "large" : "nested")
 			<< " live=" << Program->LiveValueCount.value() << " source_bytes=" << Source.Source.size()
-			<< " map_bytes=" << Program->GetRetainedBytes()
-			<< " stored=" << Module.GetValues().size() << " arena_blocks=" << Module.GetArenaBlockCount()
-			<< " module_bytes=" << Module.GetRetainedBytes() << '\n';
+			<< " map_bytes=" << Program->GetRetainedBytes() << '\n';
 	}
 	ShaderBuildPrivate::FScopedStageTrace Trace;
 	const auto Directory = Testing::CreateTestFixtureDirectory("WarmMaterialInput");

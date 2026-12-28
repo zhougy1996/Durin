@@ -34,40 +34,13 @@ namespace Durin::MIR
 			.LegalStages = Slot->Semantics.Stages, .Literal = Slot->DefaultValue});
 	}
 
-	// Track reserved arena pages, including unused tails and alignment padding.
-	class FArenaPages final : public std::pmr::memory_resource
-	{
-	public:
-		size_t Bytes = 0;
-		size_t Blocks = 0;
-
-	private:
-		auto do_allocate(size_t Size, size_t Alignment) -> void* override
-		{
-			auto* Page = std::pmr::new_delete_resource()->allocate(Size, Alignment);
-			Bytes += Size;
-			++Blocks;
-			return Page;
-		}
-		auto do_deallocate(void* Page, size_t Size, size_t Alignment) -> void override
-		{
-			std::pmr::new_delete_resource()->deallocate(Page, Size, Alignment);
-		}
-		auto do_is_equal(const std::pmr::memory_resource& Other) const noexcept -> bool override
-		{
-			return this == &Other;
-		}
-	};
-
 	struct FModule::FStorage
 	{
-		FArenaPages Pages;
-		std::pmr::monotonic_buffer_resource Arena{512, &Pages};
+		std::pmr::monotonic_buffer_resource Arena{512, std::pmr::new_delete_resource()};
 		FValueList Values;
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 		std::vector<FAttributeRoot> Attributes;
 		std::vector<FAttributeRoot> CustomOutputs;
-		size_t DynamicBytes = 0;
 
 		~FStorage()
 		{
@@ -99,8 +72,6 @@ namespace Durin::MIR
 		});
 		Stored->Ordinal = Index;
 		Entries.push_back(Stored);
-		if (const auto* Parameter = Stored->As<FParameter>()) Storage->DynamicBytes += Parameter->GetName().capacity();
-		if (const auto* Call = Stored->As<FShaderFunctionCall>()) Storage->DynamicBytes += Call->GetDynamicBytes();
 		return *Stored;
 	}
 
@@ -138,15 +109,6 @@ namespace Durin::MIR
 		const auto It = std::ranges::find(Roots, Id, &FAttributeRoot::AttributeID);
 		check(It != Roots.end());
 		return *It;
-	}
-
-	auto FModule::GetArenaBlockCount() const -> size_t { return Storage->Pages.Blocks; }
-
-	auto FModule::GetRetainedBytes() const -> size_t
-	{
-		return sizeof(FStorage) + Storage->Pages.Bytes + Storage->DynamicBytes
-			+ Storage->Values.Values.capacity() * sizeof(const FValue*)
-			+ (Storage->Attributes.capacity() + Storage->CustomOutputs.capacity()) * sizeof(FAttributeRoot);
 	}
 }
 #endif

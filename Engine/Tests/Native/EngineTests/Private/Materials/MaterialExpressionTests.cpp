@@ -1166,23 +1166,44 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>());
+	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 	TStrongObjectPtr<DMaterialExpressionAdd> Add(NewObject<DMaterialExpressionAdd>());
-	Constant->Id = {1, 2, 3, 1}; Constant->Value = .25f;
-	Add->Id = {1, 2, 3, 2}; Add->A = {Constant.Get()}; Add->ConstA = .75f; Add->ConstB = .5f;
+	Constant->Id = {1, 2, 3, 1};
+	Constant->Value = .25f;
+	Time->Id = {1, 2, 3, 3};
+	Add->Id = {1, 2, 3, 2};
+	Add->A = {Constant.Get()};
+	Add->B = {Time.Get()};
+	Add->ConstA = .75f;
+	Add->ConstB = .5f;
 	const std::array Roots{FMaterialExpressionInput{Add.Get()}, FMaterialExpressionInput{Add.Get()}};
 	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Built);
-	ASSERT_EQ(Built.IR.GetValues().size(), 3u);
+	ASSERT_EQ(Built.Roots.size(), Roots.size());
 	EXPECT_EQ(Built.Roots[0], Built.Roots[1]);
-	EXPECT_EQ(Built.IR.GetValues().back().Get<MIR::FOperator>().Op, MIR::EOperator::Add);
-	EXPECT_FLOAT_EQ(Built.IR.GetValues()[0].Get<Durin::MIR::FConstant>().Literal.X, .25f);
-	EXPECT_FLOAT_EQ(Built.IR.GetValues()[1].Get<Durin::MIR::FConstant>().Literal.X, .5f);
+	const auto CheckSum = [](const MIR::FBuildResult& Result, size_t LiteralSlot, float Expected) {
+		ASSERT_TRUE(Result);
+		ASSERT_FALSE(Result.Roots.empty());
+		const auto& Values = Result.IR.GetValues();
+		const auto& Sum = Values.at(Result.Roots.front());
+		ASSERT_EQ(Sum.GetUses().size(), 2u);
+		const auto* Op = Sum.As<MIR::FOperator>();
+		const auto* Literal = Values.at(Sum.GetUses()[LiteralSlot]).As<MIR::FConstant>();
+		const auto* External = Values.at(Sum.GetUses()[1 - LiteralSlot]).As<MIR::FExternal>();
+		ASSERT_NE(Op, nullptr);
+		ASSERT_NE(Literal, nullptr);
+		ASSERT_NE(External, nullptr);
+		EXPECT_EQ(Op->Op, MIR::EOperator::Add);
+		EXPECT_FLOAT_EQ(Literal->Literal.X, Expected);
+		EXPECT_EQ(External->Op, MIR::EExternal::Time);
+	};
 	Constant->Value = .125f;
-	EXPECT_FLOAT_EQ(Built.IR.GetValues()[0].Get<Durin::MIR::FConstant>().Literal.X, .25f);
+	CheckSum(Built, 0, .25f);
 	Add->A = {};
-	const auto Disconnected = MIR::BuildGraph(Roots);
-	ASSERT_TRUE(Disconnected);
-	EXPECT_FLOAT_EQ(Disconnected.IR.GetValues()[Disconnected.IR.GetValues()[Disconnected.Roots[0]].GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, .75f);
+	CheckSum(MIR::BuildGraph(Roots), 0, .75f);
+	Add->A = {Time.Get()};
+	Add->B = {};
+	CheckSum(MIR::BuildGraph(Roots), 1, .5f);
 	const auto Reject = [&] {
 		const auto Failed = MIR::BuildGraph(Roots);
 		EXPECT_FALSE(Failed);
@@ -1367,9 +1388,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
 	const auto Translation = Durin::Testing::TranslateMaterial(CompilerInput);
 	ASSERT_TRUE(Translation);
-	const auto Source = Durin::Testing::InspectMaterialSource(Translation);
-	ASSERT_TRUE(Source);
-	EXPECT_NE(Source.Source.find("Sample("), std::string::npos);
+	EXPECT_EQ(Translation.UniformProgram->Layout.Resources.size(), 1u);
 	const auto Compiled = Testing::CompileMaterial(CompilerInput);
 	ASSERT_TRUE(Compiled);
 

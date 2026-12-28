@@ -282,10 +282,6 @@ namespace Durin::MIR
 		auto GetIdentity() const -> std::string_view { return Identity; }
 		auto IsValid() const -> bool { return !Identity.empty(); }
 		auto operator==(const FShaderFunctionCall&) const -> bool = default;
-		auto GetDynamicBytes() const -> size_t
-		{
-			return Function.Body.capacity() + Function.Parameters.capacity() * sizeof(EMaterialProgramValueType) + Identity.capacity();
-		}
 
 	private:
 		FShaderFunction Function;
@@ -374,8 +370,6 @@ namespace Durin::MIR
 		ENGINE_API auto GetValues() const -> const FValueList&;
 		ENGINE_API auto GetAttributeRoots() const -> const std::vector<FAttributeRoot>&;
 		ENGINE_API auto GetCustomOutputRoots() const -> const std::vector<FAttributeRoot>&;
-		ENGINE_API auto GetRetainedBytes() const -> size_t;
-		ENGINE_API auto GetArenaBlockCount() const -> size_t;
 
 		auto GetRoots() const
 		{

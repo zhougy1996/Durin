@@ -73,10 +73,7 @@ receive generated source and the effective compilation environment. Neither
 the finished shader map nor the shader cache retains the MIR arena.
 
 On abort or last release the index supplies the list of objects to destroy
-before the arena frees its pages. The retained estimate includes reserved
-arena bytes, index and root capacities, parameter names and native function
-bodies, parameter types and identities. A map holding translation includes
-that estimate once, irrespective of the number of entries.
+before the arena frees its pages.
 
 Request admission checks the configuration and producer versions.
 `MIR::Validate` checks detached inputs against explicit parameter declarations,
