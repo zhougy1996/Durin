@@ -39,7 +39,7 @@
 #include "RenderingThread.h"
 #include "../../SceneViewWarmup.h"
 #include "SceneViewProjection.h"
-#include "SceneTestAccess.h"
+#include "Scene.h"
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
 

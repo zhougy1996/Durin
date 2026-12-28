@@ -23,7 +23,6 @@
 #include "Renderers/DisplayMapping.h"
 #include "RHIGlobals.h"
 #include "RHICommandList.h"
-#include "SceneTestAccess.h"
 #include "RenderingThread.h"
 #include "SceneView.h"
 #include "StaticMesh/StaticMesh.h"

@@ -68,8 +68,9 @@ is predictable before graph construction. A failed required allocation remains
 a failure. The reference workloads are Sandbox GrayboxStage15, WaterBodiesDemo,
 sky lighting, GPU culling, editor picking and a cooked scene. Qualify native
 Apple Silicon Metal and native Win64 Vulkan independently. Use
-`SceneRenderQualificationTests` and `SkyLightingQualificationTests` on each
-platform. [macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
+`SceneRenderQualificationTests` for scene rendering, `SkyBoxIntegrationTests`
+for sky materials, and `GrayboxSceneQualificationTests` for the visible effect
+of sky lighting on each platform. [macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
 supersedes same-host comparisons and the MoltenVK retirement follow-up.
 Earlier measurements remain historical evidence.
 

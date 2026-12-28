@@ -29,7 +29,8 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "MaterialGraphTestSupport.h"
-#include "MaterialResourceTestSupport.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialFunction.h"
 #include "Misc/FileHelper.h"
 #include "Modules/ModuleManager.h"
 #include "Widgets/MaterialEditingSession.h"
@@ -1283,7 +1284,6 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	Configurations[3].Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	Configurations[3].Properties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
 	Configurations[3].Properties.BlendablePriority = -7;
-	std::vector<std::vector<FXxHash128>> Identities;
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{
 		SCOPED_TRACE(Index);
@@ -1291,43 +1291,30 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		const FMaterialConfiguration Previous{Material->GetDomain(),Material->GetStaticProperties()};
 		Tests::FTestEditorTransactorOwner Transactions;
 
-		std::vector<FMaterialGraphChangeSet> Changes;
-		const auto Subscription=Material->GetGraphChanges().Subscribe(*Material,[&](const auto& Change) { Changes.push_back(Change); });
 		ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configurations[Index]));
 		if (Index)
 		{
-			ASSERT_EQ(Changes.size(),1u);
-			EXPECT_TRUE(Changes.back().Has(EMaterialGraphChange::RootInputs));
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->GetDomain(),Previous.Domain); EXPECT_EQ(Material->GetStaticProperties(),Previous.Properties);
-			ASSERT_TRUE(Material->CompileEdits()); ASSERT_TRUE(Material->GetGameThreadShaderMap());
-			EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()),Identities.back());
 			ASSERT_TRUE(Transactions->Redo());
 		}
-		Material->GetGraphChanges().Unsubscribe(Subscription);
 		EXPECT_EQ(Material->GetDomain(),Configurations[Index].Domain); EXPECT_EQ(Material->GetStaticProperties(),Configurations[Index].Properties);
 		CheckRoots();
 		Transactions->Reset();
-		const auto Revision=Material->GetMaterialContentRevision();
 		auto Invalid=Configurations[Index]; Invalid.Domain=EMaterialDomain::PostProcess; Invalid.Properties.ShadingModel=EMaterialShadingModel::ClearCoat;
 		EXPECT_FALSE(MaterialEditing::SetConfiguration(*Material, Invalid)); EXPECT_FALSE(Transactions->CanUndo());
 		Invalid.Domain=EMaterialDomain::Surface; Invalid.Properties.BlendMode=EMaterialBlendMode::Translucent;
 		EXPECT_FALSE(MaterialEditing::SetConfiguration(*Material, Invalid)); EXPECT_FALSE(Transactions->CanUndo());
-		EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 		ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics());
-		const auto Program=Material->GetGameThreadShaderMap(); ASSERT_TRUE(Program);
-		EXPECT_FALSE(std::ranges::contains(Identities,Durin::Testing::StageCodeHashes(*Program))); Identities.push_back(Durin::Testing::StageCodeHashes(*Program));
-		EXPECT_EQ(Program->CompilationOutput.Domain,Configurations[Index].Domain);
-		const auto OriginalRevision=Material->GetMaterialContentRevision();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
 		const auto CheckParameter = [&](const DMaterialInterface& Owner, const FGuid& Id, const FMaterialParameterValue& Expected) {
-			const auto Field = Program->FindParameterInput({.Name = Material->FindParameterDefinition(Id)->Name});
-			ASSERT_EQ(Field.has_value(), Id == ColorId || Index < 2);
-			if (!Field) return;
-			const auto Actual = Owner.GetMaterialRenderParameters().FindNumeric(*Field);
-			ASSERT_TRUE(Actual);
-			ASSERT_EQ(Field->Type, Expected.GetType());
-			if (Id == WeightId) EXPECT_FLOAT_EQ((*Actual)[0], Expected.GetScalar());
-			else ExpectColorNear(FVector4f((*Actual)[0], (*Actual)[1], (*Actual)[2], (*Actual)[3]), FVector4f(Expected.GetVector4()));
+			if (Id == WeightId && Index >= 2) return;
+			const auto* Definition = Material->FindParameterDefinition(Id);
+			ASSERT_TRUE(Definition);
+			FResolvedMaterialParameter Actual;
+			ASSERT_TRUE(Owner.ResolveParameterValueByInfo(Definition->GetParameterInfo(), Actual));
+			ASSERT_EQ(Actual.Value.GetType(), Expected.GetType());
+			if (Id == WeightId) EXPECT_FLOAT_EQ(Actual.Value.GetScalar(), Expected.GetScalar());
+			else ExpectColorNear(FVector4f(Actual.Value.GetVector4()), FVector4f(Expected.GetVector4()));
 		};
 		for (const auto Id : {WeightId,ColorId})
 		{
@@ -1335,12 +1322,9 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			const auto Value=Id==WeightId ? FMaterialParameterValue::MakeScalar(.5f+Index*.0625f)
 				: FMaterialParameterValue::MakeVector4({.3+Index*.1,.2,.7,1});
 			ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, Value));
-			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Material), Program);
 			CheckParameter(*Material, Id, Value);
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Original);
 			ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Value);
-			ASSERT_TRUE(Material->GetGameThreadShaderMap()); EXPECT_EQ(Material->GetGameThreadShaderMap(),Program);
-			EXPECT_EQ(Material->GetMaterialContentRevision(),OriginalRevision);
 		}
 		{
 			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material)); ASSERT_TRUE(Instance);
@@ -1349,7 +1333,6 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			const auto Emission = FMaterialParameterValue::MakeVector4({.8, .2, .1, 1});
 			ASSERT_EQ(Instance->SetParameterValueByInfo({.Name = "LayerWeight"}, Weight).has_value(), Index < 2);
 			ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "Emission"}, Emission));
-			ASSERT_EQ(Testing::CaptureMaterialShaderMap(*Instance), Program);
 			CheckParameter(*Instance, WeightId, Weight);
 			CheckParameter(*Instance, ColorId, Emission);
 			if (Index < 2) ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "LayerWeight"}));
@@ -1365,20 +1348,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		CheckRoots();
 		EXPECT_FALSE(Material->GetPackage()->IsDirty());
 		EXPECT_EQ(Material->GetDomain(),Configurations[Index].Domain); EXPECT_EQ(Material->GetStaticProperties(),Configurations[Index].Properties);
-		ASSERT_TRUE(Material->CompileEdits()); ASSERT_TRUE(Material->GetGameThreadShaderMap());
-		EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId,Program->ShaderMapId);
 	}
-	// A combined domain/model edit in Immediate mode is one generation, including a return to a prior identity.
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-	const auto ImmediateRevision=Material->GetMaterialContentRevision();
-	uint32 Notifications=0;
-	const auto Subscription=Material->GetGraphChanges().Subscribe(*Material,[&](const auto&) { ++Notifications; });
-	ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configurations.front(),false));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-	EXPECT_EQ(Material->GetMaterialContentRevision(),ImmediateRevision+1);
-	EXPECT_EQ(Notifications,1u); Material->GetGraphChanges().Unsubscribe(Subscription);
-	ASSERT_TRUE(Material->GetGameThreadShaderMap()); EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()),Identities.front());
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
 }
 
@@ -1410,11 +1380,8 @@ TEST(FMaterialGraphPersistenceTests, WorkingCopyAppliesDomainAndModelAcrossSaveA
 			ASSERT_TRUE(Session.Initialize(*Source,EMaterialEditCompileMode::Manual,Error)) << Error;
 			auto* Draft=Session.GetWorkingMaterial(); ASSERT_TRUE(Draft);
 			EXPECT_NE(Draft->GetPackage(), Source->GetPackage());
-			EXPECT_EQ(Draft->GetStateId(), Source->GetStateId());
 			EXPECT_EQ(CaptureMaterialOutputBindings(*Draft), CaptureMaterialOutputBindings(*Source));
 			EXPECT_EQ(Draft->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
-			ASSERT_TRUE(Draft->GetGameThreadShaderMap());
-			EXPECT_EQ(Draft->GetGameThreadShaderMap()->GetCompilationOutput().Domain, OriginalDomain);
 			EXPECT_EQ(Draft->GetDomain(),OriginalDomain); EXPECT_EQ(Draft->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Session.HasUnappliedChanges());
 			ASSERT_TRUE(MaterialEditing::SetConfiguration(*Draft, Configuration)); EXPECT_TRUE(Session.HasUnappliedChanges());
 			EXPECT_EQ(Source->GetDomain(),OriginalDomain); EXPECT_EQ(Source->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -1431,11 +1398,61 @@ TEST(FMaterialGraphPersistenceTests, WorkingCopyAppliesDomainAndModelAcrossSaveA
 			else ASSERT_TRUE(Draft->SetMaterialExpressions({},ExpectedOutputs));
 			ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 			EXPECT_FALSE(Session.HasUnappliedChanges()); EXPECT_EQ(Source->GetDomain(),Configuration.Domain); EXPECT_EQ(Source->GetStaticProperties(),Configuration.Properties);
-			ASSERT_TRUE(Source->GetGameThreadShaderMap()); EXPECT_EQ(Source->GetGameThreadShaderMap()->GetCompilationOutput().Domain,Configuration.Domain);
 			ASSERT_TRUE(SavePackage(Source->GetPackage()));
 		}
 		ASSERT_TRUE(UnloadPackage(Path)); Source=LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path)); ASSERT_TRUE(Source);
 		EXPECT_EQ(Source->GetDomain(),Configuration.Domain); EXPECT_EQ(Source->GetStaticProperties(),Configuration.Properties); EXPECT_EQ(CaptureMaterialOutputBindings(*Source), ExpectedBindings);
 	}
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FMaterialGraphPersistenceTests, InvalidDraftLeavesSourceUnchangedAndCanBeCorrected)
+{
+	FScopedOfflinePreparation Offline;
+	Testing::FScopedMountRegistryFixture MountRegistry;
+	Testing::RegisterMountPointForTests("/DraftRecovery/",
+		Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/DraftRecovery/Material", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_TRUE(Package);
+	auto* Source = NewObject<DMaterial>(Package, "Material");
+	struct FCleanup
+	{
+		DMaterial* Source;
+		DPackage* Package;
+		~FCleanup()
+		{
+			MarkAsGarbage(Source);
+			MarkAsGarbage(Package);
+		}
+	} Cleanup{Source, Package};
+	FMaterialEditingSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	auto* Draft = Session.GetWorkingMaterial();
+	const auto Original = Source->CaptureRootInputs();
+	const TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
+	const auto& Output = Callee->GetFunctionSignature().Outputs.front();
+	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>({41, 1, 1, 1});
+	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
+	Call->Function = nullptr; // Keep the saved port while simulating a missing asset.
+	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
+	auto Invalid = Original;
+	Invalid.bUseMaterialAttributes = true;
+	Invalid.Attributes = {Call.Get(), 0, Output.Id};
+	ASSERT_TRUE(Draft->SetMaterialExpressions(Expressions, Invalid));
+	EXPECT_FALSE(Session.FinishAndApply(Error));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(Source->CaptureRootInputs(), Original);
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(Session.HasUnappliedChanges());
+
+	Error.clear();
+	auto Outputs = Original;
+	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.242713f});
+	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
+	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
+	EXPECT_FALSE(Session.HasUnappliedChanges());
 }

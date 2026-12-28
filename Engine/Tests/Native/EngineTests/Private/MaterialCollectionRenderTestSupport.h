@@ -3,15 +3,10 @@
 #include "CoreMinimal.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"
-#include "GeometrySubmissionTestSupport.h"
-#include "LightSceneTestSupport.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "RenderingThread.h"
-#include "SceneTestAccess.h"
 #include "SceneView.h"
 #include <gtest/gtest.h>
 
@@ -76,26 +71,6 @@ namespace Durin::Tests
 			return Snapshot;
 		}
 	};
-
-	inline void AddCollectionGeometry(FScene& Scene, const FProceduralGeometry& Geometry,
-		FMaterialRenderProxy* Material)
-	{
-		auto Proxy = std::make_unique<FProceduralProxy>();
-		Proxy->Geometry = Geometry;
-		Proxy->Materials = {Material, Material};
-		ASSERT_TRUE(Proxy->PublishGeometry());
-		FMatrix Transform(1.0);
-		Transform[0][0] = Transform[1][1] = Transform[2][2] = 0.8;
-		Transform[3][0] = 0.05;
-		FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(901), std::move(Proxy), Transform);
-	}
-
-	inline void AddCollectionLight(FScene& Scene)
-	{
-		FDirectionalLightSceneData Light;
-		Light.Intensity = 3.0f;
-		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(901), Light), nullptr);
-	}
 
 	inline auto CollectionView() -> FSceneViewInitOptions
 	{

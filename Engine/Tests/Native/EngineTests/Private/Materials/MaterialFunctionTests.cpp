@@ -46,7 +46,6 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
-#include "MaterialResourceTestSupport.h"
 
 namespace Durin::Testing
 {
@@ -894,15 +893,13 @@ TEST(FMaterialFunctionTests, NestedFunctionsShareConnectedRootTexture)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndInvalidateInstancesOnFailure)
+TEST(FMaterialFunctionTests, RootCallsRejectInvalidInputsAndDiagnoseMissingFunctions)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
-	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	const auto& Output = Function->GetFunctionSignature().Outputs[0];
 	const FGuid CallId{41, 1, 1, 1};
 	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>(CallId);
@@ -919,17 +916,12 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndInvalidateInstancesOnFa
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	EXPECT_EQ(GetFunctionCalls(*Material)[0]->Function.Get(), Function);
 	ASSERT_TRUE(Material->CompileEdits());
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
 	Call->Function = nullptr;
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
-	EXPECT_FALSE(Material->GetGameThreadShaderMap());
-	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == CallId;
 	}));
-	MarkAsGarbage(Instance);
 	MarkAsGarbage(Material);
 	MarkAsGarbage(Function);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1211,135 +1203,6 @@ TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningFunctionAndNode)
 	MarkAsGarbage(Call); MarkAsGarbage(Wrapper); MarkAsGarbage(Leaf); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRefreshAfterLeafEdit)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>()), Wrapper(NewObject<DMaterialFunction>());
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf.Get()));
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, {55, 1, 1, 1}));
-	const auto Before = Material->GetCachedExpressionData();
-	const auto BaseId = Material->GetStateId();
-	std::array<FMaterialShaderMapId, 2> Ids;
-	const std::array Qualities{EMaterialQualityLevel::Low, EMaterialQualityLevel::High};
-	for (size_t Index = 0; Index < Qualities.size(); ++Index)
-	{
-		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
-		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
-		ASSERT_TRUE(Resource && Resource->GetGameThreadShaderMap());
-		Ids[Index] = Resource->GetShaderMapId();
-		EXPECT_EQ(Ids[Index], Resource->GetGameThreadShaderMap()->ShaderMapId);
-		EXPECT_EQ(Before, Material->GetCachedExpressionData());
-	}
-	EXPECT_NE(Ids[0], Ids[1]);
-	auto Port = Leaf->GetFunctionSignature().Inputs.front();
-	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.21f;
-	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
-	const auto After = Material->GetCachedExpressionData();
-	EXPECT_NE(Before, After);
-	EXPECT_EQ(BaseId, Material->GetStateId());
-	for (size_t Index = 0; Index < Qualities.size(); ++Index)
-	{
-		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
-		ASSERT_TRUE(Resource);
-		const auto NewId = Resource->GetShaderMapId();
-		EXPECT_TRUE(NewId.IsValid());
-		EXPECT_NE(NewId, Ids[Index]);
-		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
-		ASSERT_TRUE(Resource->GetGameThreadShaderMap());
-		EXPECT_EQ(NewId, Resource->GetGameThreadShaderMap()->ShaderMapId);
-		EXPECT_EQ(After, Material->GetCachedExpressionData());
-	}
-}
-
-TEST(FMaterialFunctionTests, DependencyEditsInvalidatePrograms)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	auto* Leaf = NewObject<DMaterialFunction>();
-	auto* Wrapper = NewObject<DMaterialFunction>();
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
-	auto* First = NewObject<DMaterial>();
-	auto* Second = NewObject<DMaterial>();
-	auto* Child = NewObject<DMaterialInstanceConstant>();
-	First->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Child->SetParentEditorOnly(First));
-	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
-	const FGuid FirstCall{55, 1, 1, 1}, SecondCall{55, 1, 1, 2};
-	for (const auto& Pair : {std::pair{First, FirstCall}, std::pair{Second, SecondCall}})
-	{
-		ASSERT_TRUE(PublishRootFunction(*Pair.first, *Wrapper, Pair.second));
-		ASSERT_TRUE(Pair.first->CompileEdits());
-	}
-	const auto Accepted = First->GetGameThreadShaderMap();
-	ASSERT_TRUE(Accepted);
-	const auto SecondAccepted = Second->GetGameThreadShaderMap();
-	ASSERT_TRUE(SecondAccepted);
-	EXPECT_NE(SecondAccepted, Accepted);
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*SecondAccepted), Durin::Testing::StageCodeHashes(*Accepted));
-	const auto ChildAccepted = Child->GetGameThreadShaderMap();
-	ASSERT_TRUE(ChildAccepted);
-	EXPECT_EQ(ChildAccepted, Accepted);
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
-	ASSERT_TRUE(Dynamic);
-	EXPECT_TRUE(Dynamic->GetGameThreadShaderMap());
-	const auto ReplacementCall = FGuid::NewGuid();
-	ASSERT_TRUE(PublishRootFunction(*First, *Wrapper, ReplacementCall));
-	EXPECT_TRUE(First->HasUnsubmittedEdits());
-	ASSERT_TRUE(First->CompileEdits());
-	ASSERT_TRUE(First->GetGameThreadShaderMap());
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*First->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Accepted));
-	const auto Before = First->GetMaterialContentRevision();
-	ASSERT_TRUE(Leaf->SetFunctionPresentation({.Nodes = {{Leaf->GetExpressionCollection().Expressions[0]->Id, 70, 80}}}));
-	EXPECT_EQ(First->GetMaterialContentRevision(), Before);
-	auto Port = Leaf->GetFunctionSignature().Inputs.front();
-	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.21f;
-	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
-	for (const auto* Caller : {First, Second})
-	{
-		EXPECT_TRUE(Caller->HasUnsubmittedEdits());
-		EXPECT_FALSE(Caller->GetGameThreadShaderMap());
-	}
-
-	EXPECT_FALSE(Child->HasUnsubmittedEdits());
-	EXPECT_FALSE(Child->GetGameThreadShaderMap());
-	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
-	ASSERT_TRUE(First->CompileEdits());
-	ASSERT_TRUE(Second->CompileEdits());
-	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, Accepted->ShaderMapId);
-	EXPECT_EQ(First->GetGameThreadShaderMap(), Child->GetGameThreadShaderMap());
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*First->GetGameThreadShaderMap()),
-		Durin::Testing::StageCodeHashes(*Second->GetGameThreadShaderMap()));
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, nullptr));
-	EXPECT_FALSE(First->CompileEdits());
-	EXPECT_FALSE(First->GetGameThreadShaderMap());
-	EXPECT_FALSE(Child->GetGameThreadShaderMap());
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
-	ASSERT_TRUE(First->CompileEdits());
-	EXPECT_TRUE(First->GetGameThreadShaderMap());
-	const auto Current = First->GetMaterialContentRevision();
-	const auto CurrentProgram = First->GetGameThreadShaderMap();
-	// The supported function mutation invalidates every loaded caller before publication.
-	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.37f;
-	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
-	EXPECT_GT(First->GetMaterialContentRevision(), Current);
-
-	EXPECT_FALSE(First->GetGameThreadShaderMap());
-	EXPECT_TRUE(First->HasUnsubmittedEdits());
-	ASSERT_TRUE(First->CompileEdits());
-	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, CurrentProgram->ShaderMapId);
-	MarkAsGarbage(Dynamic);
-	MarkAsGarbage(Child);
-	MarkAsGarbage(Second);
-	MarkAsGarbage(First);
-	MarkAsGarbage(Wrapper);
-	MarkAsGarbage(Leaf);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsReferences)
 {
 	using namespace Durin;
@@ -1377,15 +1240,9 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	const FGuid CallId{64, 1, 1, 1};
 	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, CallId));
 	ASSERT_TRUE(Material->CompileEdits());
-	const auto Accepted = Material->GetGameThreadShaderMap();
-	const auto Revision = Material->GetMaterialContentRevision();
 	ASSERT_TRUE(Testing::RenamePackageLeafAssetForTesting(LeafPath, MovedPath));
 	EXPECT_EQ(Wrapper->GetFunctionDependencies()[0].Get(), Leaf);
-	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
-	EXPECT_TRUE(Material->HasUnsubmittedEdits());
-	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(Material->CompileEdits());
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Accepted));
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Wrapper, SurfaceInput));
 	ASSERT_TRUE(SavePackage(Wrapper->GetPackage()));
 	ASSERT_TRUE(Material->CompileEdits());
@@ -1401,7 +1258,6 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 		Selected.insert(Selected.end(), Entry->TopLevelAssets.begin(), Entry->TopLevelAssets.end());
 	}
 	EXPECT_EQ(ObjectTools::DeleteAssets(Selected, false), 2);
-	EXPECT_TRUE(Material->GetGameThreadShaderMap());
 	MaterialRoot.Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

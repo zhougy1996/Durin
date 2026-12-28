@@ -476,15 +476,9 @@ To cook the instance chain and nested function material, then replay both
 in Win64 Editor and Game, run the commands in one PowerShell session. Editor cooks the same output as
 base properties and static switch overrides change. Edits confined to disabled
 switch records preserve the compiled inputs and schedule no shader work. Game
-loads only the texture-override leaf in each snapshot. It checks shader identity,
-resource sharing and the retained collection range that supplies the default
-normal. Precache uses the procedural mesh's interleaved vertex layout.
-The Game fixture waits for required pipelines before drawing and checks
-full PSO coverage on first use with validation enabled. Pixel readback
-verifies texture sampling and back-face culling. With the inherited leaf,
-High scales the color with a computed gain derived from roughness. A pinned
-Low view uses a separate gain input. Game changes both through one dynamic
-instance, then restores the original pixels. Missing and corrupt stages
+loads the texture-override leaf in each snapshot and checks effective material
+properties, texture addressing, collection defaults, High and Low parameter
+resolution, and dynamic instance overrides. Missing and corrupt stages
 exercise rejection during preparation and first use. The nested material
 loads at both qualities without its source functions. Editor replay also
 checks same-platform transfer. Neither replay loads ShaderBuild.

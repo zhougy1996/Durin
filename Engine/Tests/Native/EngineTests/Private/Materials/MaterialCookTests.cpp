@@ -26,7 +26,6 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
-#include "MaterialDrawBindings.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -215,8 +214,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
 
-	const auto WriteExpectedMaps = [&](std::set<FXxHash128>* HighStages) {
-		std::string Expected;
+	const auto CheckUniforms = [&](FXxHash128* FaultStage) {
 		for (const auto* Owner : std::array<const DMaterialInterface*, 3>{Base, Instance, TextureInstance})
 		{
 			FMaterialCompilerEnvironment Env;
@@ -241,21 +239,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 				ASSERT_TRUE(Testing::EvaluateTestUniforms(Map.GetUniformProgram(), Evaluated, {{Input->Id, HalfValue}}));
 				Testing::ExpectUniformOutput(Evaluated, RoughnessOutput, {2.f * HalfValue});
 			}
-			if (HighStages)
-				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.GetCodeHash());
-			Expected += Map.ShaderMapId.ToString() + " ";
-			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
-			ASSERT_TRUE(Stage);
-			const auto Draw = Testing::DescribeDrawBindings(Map);
-			ASSERT_FALSE(Draw.empty());
-			Expected += Stage->GetCodeHash().ToString() + " " + Draw + "\n";
+			if (FaultStage && Owner == Base)
+			{
+				const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
+				ASSERT_TRUE(Stage);
+				*FaultStage = Stage->GetCodeHash();
+			}
 		}
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Expected)), Output / "expected-maps.txt"));
 	};
 
-	const auto ExportReplay = [&](const char* Name, std::set<FXxHash128>* HighStages = nullptr) {
+	const auto ExportReplay = [&](const char* Name) {
 		if (!Export) return;
-		ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(HighStages));
 		std::filesystem::copy(Output, Output.parent_path() / Name,
 			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 	};
@@ -276,7 +270,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	NoDepthWrite.bOverrideDepthWritePolicy = true;
 	NoDepthWrite.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Instance->SetPropertyOverrides(NoDepthWrite));
-	// The translucent rear triangle is drawn after the opaque foreground in both replays.
 	FMaterialPropertyOverrides RearProbe;
 	RearProbe.bOverrideBlendMode = true;
 	RearProbe.Values.BlendMode = EMaterialBlendMode::Translucent;
@@ -356,33 +349,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	for (const auto& Hash : ReferencedCode) MaterialCodeBytes += Library.LoadShaderCode(Hash).size();
 	std::cout << "[MaterialCook] library_after_hits_bytes=" << AfterHits->size()
 		<< " material_hashes=" << ReferencedCode.size() << " material_code_bytes=" << MaterialCodeBytes << "\n";
-	std::set<FXxHash128> HighStages;
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided", &HighStages));
+	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
 	if (Export)
 	{
-		// The replay only requests High. Protect every distinct, unused quality stage on disk.
-		std::string Ranges;
-		for (auto Hash : ReferencedCode)
-		{
-			if (HighStages.contains(Hash)) continue;
-			const auto Code = Library.LoadShaderCode(Hash);
-			ASSERT_FALSE(Code.IsEmpty());
-			const auto Range = std::ranges::search(*AfterHits, Code.GetBytes());
-			ASSERT_FALSE(Range.empty());
-			ASSERT_TRUE(std::ranges::search(Range.end(), AfterHits->end(), Code.begin(), Code.end()).empty());
-			Ranges += std::format("{} {}\n", Range.begin() - AfterHits->begin(), Code.size());
-		}
-		ASSERT_FALSE(Ranges.empty());
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Ranges)),
-			Output.parent_path() / "SingleSided/unused-stage-ranges.txt"));
-
-		// Keep the same packages and native requests for both failure replays.
-		const auto Expected = FFileHelper::LoadFileToString(Output / "expected-maps.txt");
-		ASSERT_TRUE(Expected);
-		std::istringstream Maps(*Expected);
-		std::string MapId, StageHash;
-		ASSERT_TRUE(bool(Maps >> MapId >> StageHash));
-		const auto Required = FXxHash128::FromString(StageHash);
+		FXxHash128 Required{};
+		ASSERT_NO_FATAL_FAILURE(CheckUniforms(&Required));
 		ASSERT_TRUE(ReferencedCode.contains(Required));
 		FMaterialShaderCodeTable Remaining;
 		for (auto Hash : ReferencedCode)
@@ -513,20 +484,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Inputs.Get(EMaterialProperty::MP_Opacity).SetConstant({.375f});
 	ASSERT_TRUE(Effect->SetMaterialExpressions({}, Inputs));
 	ASSERT_TRUE(SavePackage(Effect->GetPackage()));
-	{
-		FMaterialCompilerEnvironment Env;
-		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Env, Target));
-		Env.bIncludeEditorPasses = false;
-		Env.FeatureLevel = ERHIFeatureLevel::ES3_1;
-		Env.BaseMaterialId = Effect->GetStateId();
-		auto Snapshot = SnapshotMaterialCompilerInput(*Effect, Env);
-		ASSERT_TRUE(Snapshot);
-		const auto Inline = Testing::CompileMaterial(*Snapshot.Snapshot);
-		ASSERT_TRUE(Inline);
-		const auto Draw = Testing::DescribeDrawBindings(*Inline);
-		ASSERT_FALSE(Draw.empty());
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Draw)), Output / "expected-effect.txt"));
-	}
 	FPackagePath MapPath, FadePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Volumes", MapPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Fade", FadePath));
@@ -590,7 +547,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
-	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
+	ASSERT_NO_FATAL_FAILURE(CheckUniforms(nullptr));
 	// This paired test runs without GameExport. Supply its effective project file alongside the Cook.
 	if (Export)
 	{

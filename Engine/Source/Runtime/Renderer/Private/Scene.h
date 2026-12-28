@@ -111,15 +111,15 @@ namespace Durin
 			-> const FVolumetricCloudSceneInfo*;
 
 	private:
-		RENDERER_API explicit FScene(FRendererModule* InRenderer = nullptr,
+		explicit FScene(FRendererModule* InRenderer,
 			ERHIFeatureLevel FeatureLevel = FSceneInterface::GetDefaultFeatureLevel());
 		FRendererModule* Renderer = nullptr;
 		FMaterialRenderProxy* DefaultMaterial = nullptr;
-		RENDERER_API auto GetRendererResources() const -> FRendererResources&;
+		auto GetRendererResources() const -> FRendererResources&;
 		uint64 OcclusionRevision = 1;
 		// Entries appended after this prefix are evaluated together on the next HZB request.
 		size_t NumOcclusionFlagsReady = 0;
-		RENDERER_API ~FScene() override;
+		~FScene() override;
 
 		enum class ELifecycleState : uint8
 		{
@@ -128,20 +128,20 @@ namespace Durin
 			Released
 		};
 
-		RENDERER_API auto AddPrimitiveProxy(FPrimitiveComponentId PrimitiveId, std::unique_ptr<FPrimitiveSceneProxy> Proxy, const FMatrix& Transform, bool bVisible) -> void;
-		RENDERER_API auto RemovePrimitiveProxy(FPrimitiveComponentId PrimitiveId) -> void;
-		RENDERER_API auto TryAddLightProxy(std::unique_ptr<FLightSceneProxy> Proxy) -> bool;
-		RENDERER_API auto TryRemoveLightProxy(FLightSceneProxy* Proxy) -> bool;
-		RENDERER_API auto TryAddVolumetricCloudProxy(
+		auto AddPrimitiveProxy(FPrimitiveComponentId PrimitiveId, std::unique_ptr<FPrimitiveSceneProxy> Proxy, const FMatrix& Transform, bool bVisible) -> void;
+		auto RemovePrimitiveProxy(FPrimitiveComponentId PrimitiveId) -> void;
+		auto TryAddLightProxy(std::unique_ptr<FLightSceneProxy> Proxy) -> bool;
+		auto TryRemoveLightProxy(FLightSceneProxy* Proxy) -> bool;
+		auto TryAddVolumetricCloudProxy(
 			std::unique_ptr<FVolumetricCloudSceneProxy> Proxy
 		) -> bool;
-		RENDERER_API auto TryRemoveVolumetricCloudProxy(
+		auto TryRemoveVolumetricCloudProxy(
 			FVolumetricCloudSceneProxy* Proxy
 		) -> bool;
 
 		auto RequireActive(std::string_view Operation) const -> void;
 		auto IsEmpty_RenderThread() const -> bool;
-		RENDERER_API static auto DestroyScene(FSceneInterface* Scene) -> void;
+		static auto DestroyScene(FSceneInterface* Scene) -> void;
 		static auto GetActiveSceneCount() -> size_t;
 		static auto GetAllocatedSceneCount() -> size_t;
 		auto Clear_RenderThread() -> void;
@@ -182,6 +182,5 @@ namespace Durin
 		friend class FPrimitiveSceneInfo;
 		std::vector<FPrimitiveSceneInfo*> PrimitivesNeedingStaticMeshUpdate;
 		friend class FRendererModule;
-		friend class FSceneInterfaceTestAccess;
 	};
 } // namespace Durin

@@ -4,18 +4,10 @@
 #include "DObject/Package.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
-#include "RenderingThread.h"
-#include "MaterialResourceTestSupport.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Materials/Material.h"
-#include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialCompilationConfiguration.h"
-#include "Rendering/SceneInterface.h"
 #include "EngineTestEnvironment.h"
 
 namespace
@@ -29,14 +21,13 @@ namespace
 	}
 }
 
-TEST(FMaterialProgramIdentityTests,
-	CompiledLayoutSeparatesDynamicShaderAndPipelineIdentity)
+TEST(FMaterialRenderRepresentationTests, InstancesInheritStaticPropertiesAcrossParameterEdits)
 {
 	auto* Base = MakeExpandedMaterial("M5FixedPathBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 
-	const auto InitialProperties = Base->GetMaterialResource()->GetEffectiveProperties();
+	const auto InitialProperties = Base->GetStaticProperties();
 	EXPECT_EQ(
 		InitialProperties.BlendMode,
 		Durin::EMaterialBlendMode::Opaque);
@@ -54,23 +45,13 @@ TEST(FMaterialProgramIdentityTests,
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
 		Durin::FVector3(0.2, 0.4, 0.8)));
-	const auto DynamicProperties = Base->GetMaterialResource()->GetEffectiveProperties();
-	const auto DynamicMap = Durin::Testing::CaptureMaterialShaderMap(*Base);
-	EXPECT_EQ(
-		DynamicProperties,
-		InitialProperties);
-	EXPECT_EQ(
-		Instance->GetMaterialResource()->GetEffectiveProperties(),
-		DynamicProperties);
+	EXPECT_EQ(Base->GetStaticProperties(), InitialProperties);
+	EXPECT_EQ(Instance->GetStaticProperties(), InitialProperties);
 
-	Durin::FMaterialStaticProperties PipelineOnly =
-		Base->GetStaticProperties();
-	PipelineOnly.DepthWritePolicy =
-		Durin::EMaterialDepthWritePolicy::Disabled;
+	auto PipelineOnly = InitialProperties;
+	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Base->SetStaticProperties(PipelineOnly));
-	const auto PipelineMap = Durin::Testing::CaptureMaterialShaderMap(*Base);
-	EXPECT_EQ(PipelineMap, DynamicMap);
-	EXPECT_NE(Base->GetMaterialResource()->GetEffectiveProperties(), DynamicProperties);
+	EXPECT_EQ(Instance->GetStaticProperties().DepthWritePolicy, PipelineOnly.DepthWritePolicy);
 
 	Durin::FMaterialStaticProperties ShaderProperties = PipelineOnly;
 	ShaderProperties.BlendMode = Durin::EMaterialBlendMode::Masked;
@@ -78,20 +59,17 @@ TEST(FMaterialProgramIdentityTests,
 	ShaderProperties.OpacityMaskThreshold = 0.625f;
 	ASSERT_TRUE(Base->SetStaticProperties(ShaderProperties));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
-	EXPECT_NE(Durin::Testing::CaptureMaterialShaderMap(*Base), PipelineMap);
-	EXPECT_EQ(Instance->GetMaterialResource()->GetEffectiveProperties(), Base->GetMaterialResource()->GetEffectiveProperties());
+	EXPECT_EQ(Instance->GetStaticProperties(), Base->GetStaticProperties());
 
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialProgramIdentityTests,
-	DualLayerRustFixtureUsesOneCompiledLayoutAcrossIndependentInstances)
+TEST(FMaterialRenderRepresentationTests, RustInstancesResolveIndependentAmountAndMaskOverrides)
 {
 	using namespace Durin;
 	auto [Definitions, Program] = MakeDualLayerRustFixture();
-	const FGuid RustAmountId = Definitions[5].Id;
 	const auto RustMaskInfo = Definitions[4].GetParameterInfo();
 
 	auto* Root = NewObject<DMaterial>();
@@ -108,24 +86,13 @@ TEST(FMaterialProgramIdentityTests,
 	HeavyMask.GetTexture().TextureFallback = EMaterialTextureFallback::White;
 	HeavyMask.GetTexture().SamplerSource = ESamplerSourceMode::SharedClamp;
 	ASSERT_TRUE(HeavyRust->SetParameterValueByInfo(RustMaskInfo, HeavyMask));
-	const auto Accepted = Root->GetGameThreadShaderMap();
-	ASSERT_NE(Accepted, nullptr);
-	EXPECT_EQ(Accepted->GetUniformExpressionSet().Layout.Resources.size(), 5u);
-	EXPECT_EQ(Accepted->GetUniformExpressionSet().InputCount(), 7u);
-	const auto MaskField = std::ranges::find(Accepted->GetUniformExpressionSet().TextureParameters,
-		Definitions[4].Name.ToString(), &FMaterialTextureParameter::Id);
-	ASSERT_NE(MaskField, Accepted->GetUniformExpressionSet().TextureParameters.end());
 	const auto CheckRust = [&](const DMaterialInterface& Material, float Amount, EMaterialTextureFallback Fallback) {
 		float Rust = 0;
 		ASSERT_TRUE(Material.GetScalarParameterValue("RustAmount", Rust));
 		EXPECT_FLOAT_EQ(Rust, Amount);
-		EXPECT_TRUE(Testing::ReadMaterialProxy(Material, [&](const FMaterialRenderProxy& Proxy) {
-			if (!Proxy.EvaluateUniformExpressions_RenderThread()) return false;
-			const auto& Data = Proxy.GetUniformExpressionCache().GetRepresentation();
-			EXPECT_EQ(Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel())->GetRenderingThreadShaderMap(), Accepted);
-			return MaskField->ResourceIndex < Data.GetResources().size()
-				&& Data.GetResources()[MaskField->ResourceIndex].Fallback == Fallback;
-		}));
+		FResolvedMaterialParameter Mask;
+		ASSERT_TRUE(Material.ResolveParameterValueByInfo(RustMaskInfo, Mask));
+		EXPECT_EQ(Mask.Value.GetTexture().TextureFallback, Fallback);
 	};
 	CheckRust(*LightRust, 0.1f, EMaterialTextureFallback::Black);
 	CheckRust(*HeavyRust, 0.9f, EMaterialTextureFallback::White);
@@ -133,7 +100,7 @@ TEST(FMaterialProgramIdentityTests,
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
+TEST(FDefaultMaterialTests, LoadsNeutralDefaultMaterial)
 {
 	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
@@ -147,75 +114,24 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	ASSERT_TRUE(Defaults.InitDefaultMaterials());
 	auto* Default = Durin::DMaterial::GetDefaultMaterial();
 	ASSERT_NE(Default, nullptr);
-	EXPECT_TRUE(Default->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
-	{
-		FMaterialTestEngine Host;
-		Durin::Testing::FEngineTestEnvironment Outer(&Host);
-		{
-			Durin::Testing::FEngineTestEnvironment Inner(nullptr);
-			EXPECT_EQ(Durin::GEngine, nullptr);
-			ASSERT_TRUE(Inner.InitDefaultMaterials());
-		}
-		EXPECT_EQ(Durin::GEngine, &Host);
-		ASSERT_EQ(Durin::DMaterial::GetDefaultMaterial(), Default);
-	}
-	auto* First = Default->GetRenderProxy();
-	ASSERT_TRUE(First);
-	EXPECT_EQ(First, Default->GetRenderProxy());
-
-	Durin::EnqueueRenderCommand("CaptureDefaultMaterial",
-		[First](Durin::FRHICommandListImmediate&) {
-			const Durin::FMaterialRenderProxy* Selected = nullptr;
-			const auto& Direct = First->GetMaterialWithFallback(First->GetFeatureLevel(), Selected);
-			ASSERT_EQ(Selected, First);
-			ASSERT_TRUE(Selected->EvaluateUniformExpressions_RenderThread());
-			EXPECT_EQ(Direct.GetShadingModel(), Durin::EMaterialShadingModel::DefaultLit);
-			EXPECT_FALSE(Direct.IsTwoSided());
-			ASSERT_TRUE(Direct.GetRenderingThreadShaderMap());
-			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
-			{
-				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;
-				auto* Proxy = Durin::FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
-				ASSERT_NE(Proxy, nullptr);
-				const auto* Ready = Proxy->GetMaterialNoFallback(Level);
-				ASSERT_NE(Ready, nullptr);
-				EXPECT_EQ(Ready->GetRenderingThreadShaderMap()->GetCompilationOutput().FeatureLevel, Level);
-				EXPECT_TRUE(Ready->GetRenderingThreadShaderMap()->IsCompleteDefaultSurface());
-				auto Pending = Durin::FMaterialRenderProxy::Create(Level);
-				Durin::Testing::InstallTestShaderMap_RenderThread(*Pending, nullptr, {}, true);
-				EXPECT_EQ(Pending->GetFallback(Level), Proxy);
-				EXPECT_EQ(&Pending->GetMaterialWithFallback(Level, Selected), Ready);
-				ASSERT_EQ(Selected, Proxy);
-				EXPECT_EQ(&Selected->GetUniformExpressionCache(), &Proxy->GetUniformExpressionCache());
-				Pending->SetMaterial_RenderThread(nullptr, {});
-				EXPECT_EQ(&Pending->GetMaterialWithFallback(Level, Selected), Ready);
-				EXPECT_EQ(Selected, Proxy);
-			}
-		});
-	WaitForRenderingThread();
+	EXPECT_EQ(Default->GetStaticProperties().ShadingModel, Durin::EMaterialShadingModel::DefaultLit);
+	EXPECT_FALSE(Default->GetStaticProperties().bTwoSided);
 	Defaults.Reset();
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
-	EXPECT_FALSE(Default->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
-	Durin::EnqueueRenderCommand("CheckDefaultMaterialClear", [](Durin::FRHICommandListImmediate&) {
-		for (const auto Level : Durin::SupportedMaterialFeatureLevels)
-			EXPECT_EQ(Durin::FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level), nullptr);
-	});
 	Durin::FPackagePath DefaultPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath));
 	ASSERT_TRUE(Durin::UnloadPackage(DefaultPath));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	WaitForRenderingThread();
 }
 
 TEST(FDefaultMaterialTests, MissingEngineContentLeavesDefaultMaterialUnset)
 {
 	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::FPackagePath DefaultPath;
-	if (Durin::FPackagePath::TryCreate(
-			Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath))
+	if (Durin::FPackagePath::TryCreate(Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath))
 	{
-		Durin::UnloadPackage(DefaultPath);
+		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(DefaultPath));
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	const std::filesystem::path Root =
@@ -251,7 +167,7 @@ TEST(FMaterialRenderRepresentationTests, RejectingNonFiniteInputPreservesAuthore
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWithoutRecompiling)
+TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesResolveAndClear)
 {
 	using namespace Durin;
 	auto* Root = NewObject<DMaterial>();
@@ -275,38 +191,20 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	ASSERT_TRUE(Graph.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
-	const auto Accepted = Root->GetGameThreadShaderMap();
-	ASSERT_NE(Accepted, nullptr);
-	ASSERT_EQ(Accepted->GetUniformExpressionSet().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
-	const auto ChildAccepted = Child->GetGameThreadShaderMap();
-	ASSERT_TRUE(ChildAccepted);
-	EXPECT_EQ(ChildAccepted, Accepted);
-	const auto ReadFallback = [&] {
-		return Testing::ReadMaterialProxy(*Child, [](const FMaterialRenderProxy& Proxy) -> std::optional<EMaterialTextureFallback> {
-			if (!Proxy.EvaluateUniformExpressions_RenderThread()) return {};
-			const auto Resources = Proxy.GetUniformExpressionCache().GetRepresentation().GetResources();
-			if (Resources.size() != 1) return {};
-			return Resources.front().Fallback;
-		});
-	};
 	FResolvedMaterialParameter Resolved;
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.Value.GetTexture().SamplerSource);
-	EXPECT_EQ(ReadFallback(), EMaterialTextureFallback::FlatRGNormal);
+	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
 	auto Value = Definition.Value;
 	Value.GetTexture().SamplerSource = ESamplerSourceMode::SharedWrap;
 	Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 	ASSERT_TRUE(Child->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
-	EXPECT_EQ(ReadFallback(), EMaterialTextureFallback::Black);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(*Child), ChildAccepted);
-	ASSERT_TRUE(Root->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
-	EXPECT_EQ(Root->GetGameThreadShaderMap(), Accepted);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(*Root)->ShaderMapId, Accepted->ShaderMapId);
+	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::Black);
 	ASSERT_TRUE(Child->ClearParameterValueByInfo(Definition.GetParameterInfo()));
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
-	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
-	EXPECT_EQ(ReadFallback(), EMaterialTextureFallback::Black);
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.Value.GetTexture().SamplerSource);
+	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
 	MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

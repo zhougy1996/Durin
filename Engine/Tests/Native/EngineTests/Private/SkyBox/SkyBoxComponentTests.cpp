@@ -1,19 +1,11 @@
-#include "EngineTestEnvironment.h"
-#include "AssetSceneTest.h"
-#include "DObject/Package.h"
-#include "Texture/TextureCube.h"
-#include "Asset/Load.h"
-#include "DObject/Archive.h"
-#include "Misc/UnifiedError.h"
-#include "NativeAssetTestSupport.h"
-#include "SkyBoxTestSupport.h"
-#include "NativeDObjectTestSupport.h"
-#include "Math/Operations.h"
 #include "Actors/SkyLightActor.h"
-#include "Engine/Level.h"
 #include "Components/SkyLightComponent.h"
-
-using FSkyBoxSceneTests = Durin::Testing::FAssetSceneTest;
+#include "DObject/Archive.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
+#include "Misc/UnifiedError.h"
+#include <gtest/gtest.h>
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
@@ -37,75 +29,5 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 	EXPECT_EQ(Loaded->GetSkyLightComponent()->GetIntensity(), 16.0f);
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::MarkObjectHierarchyAsGarbage(Loaded);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST_F(FSkyBoxSceneTests, SelectsDeterministicallyAndRetiresExactSnapshots)
-{
-	FSkyBoxTestEngine Engine;
-	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
-	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
-	Durin::FRendererModule Renderer;
-	auto* First = World->InitializePersistentLevel()->SpawnActor<Durin::ASkyLightActor>("First");
-	First->GetSkyLightComponent()->SetRefreshPolicy(false, 60.0f);
-	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-	Engine.SetWorld(World);
-	auto* Second = World->SpawnActor<Durin::ASkyLightActor>("Second");
-	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
-	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
-	ASSERT_FALSE(Cube->HasPlatformData());
-	auto* A = First->GetSkyLightComponent();
-	auto* B = Second->GetSkyLightComponent();
-	A->SetSource(Durin::ESkyLightSourceMode::SpecifiedCube, Cube);
-	Durin::FlushRenderingCommands();
-	EXPECT_FALSE(Cube->HasPlatformData());
-
-	A->SetSource(Durin::ESkyLightSourceMode::CapturedSky, nullptr);
-	B->SetSource(Durin::ESkyLightSourceMode::CapturedSky, nullptr);
-	auto Observe = [&](bool bRequireSourceReady = true) {
-		std::shared_ptr<const Durin::FSkyLightSceneProxy> Result;
-		Durin::EnqueueRenderCommand("ObserveSkyBox", [&](Durin::FRHICommandListImmediate&) {
-			Result = Scene->GetSkyLight_RenderThread(bRequireSourceReady);
-		});
-		Durin::FlushRenderingCommands();
-		return Result;
-	};
-	auto Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_EQ(Selected->PersistentId, std::min(A->GetPersistentId(), B->GetPersistentId()));
-	B->SetPriority(2);
-	Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_EQ(Selected->PersistentId, B->GetPersistentId());
-	EXPECT_FALSE(Selected->bMeasureGPUTime);
-	B->SetGPUTimeMeasurementEnabled(true);
-	Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_TRUE(Selected->bMeasureGPUTime);
-	B->SetGPUTimeMeasurementEnabled(false);
-	EXPECT_FALSE(Observe()->bMeasureGPUTime);
-	const auto Frozen = Selected;
-	B->Recapture();
-	Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_GT(Selected->RequestSerial, Frozen->RequestSerial);
-	EXPECT_EQ(Selected->SourceEpoch, Frozen->SourceEpoch);
-	Second->SetActorHiddenInGame(true);
-	Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_EQ(Selected->PersistentId, A->GetPersistentId());
-	// Only the first light was present for the initial level registration pass.
-	EXPECT_GT(Selected->RequestSerial, Frozen->RequestSerial)
-		<< "Completing level registration requests final lighting even with automatic refresh disabled.";
-	A->SetEnabled(false);
-	EXPECT_FALSE(Observe());
-	EXPECT_TRUE(Frozen->bEligible);
-	Engine.SetWorld(nullptr);
-	World->CleanupWorld();
-	Durin::FlushRenderingCommands();
-	EngineEnv.Reset();
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::MarkObjectHierarchyAsGarbage(Cube);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

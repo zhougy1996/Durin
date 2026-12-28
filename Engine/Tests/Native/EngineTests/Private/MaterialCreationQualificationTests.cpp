@@ -15,12 +15,9 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "Rendering/StaticMeshSceneProxy.h"
-#include "StaticMesh/StaticMeshResources.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
-#include "SceneTestAccess.h"
+#include "MaterialPreviewWorld.h"
 #include "SceneView.h"
 #include "VulkanCreationQualificationSupport.h"
 #include "PCH.VulkanRHI.h"
@@ -41,54 +38,25 @@ namespace Durin
 		constexpr int32 CaptureSize = 256;
 		const FVector3 SurfaceColor{0.25, 0.5, 0.75};
 
-		auto MakeMeasurementMesh() -> std::unique_ptr<FStaticMeshRenderData>
-		{
-			auto Data = std::make_unique<FStaticMeshRenderData>();
-			Data->MaterialSlots = {{"Surface", 0}};
-			auto& LOD = Data->LODResources.emplace_back();
-			const std::vector<FVector3f> Positions{{-1,-1,0}, {1,-1,0}, {1,1,0}, {-1,1,0}};
-			LOD.VertexBuffers.PositionVertexBuffer.Init(Positions);
-			LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(
-				std::vector<FVector3f>(4, {0,0,1}), std::vector<FVector4f>(4, {1,0,0,1}));
-			std::array<std::vector<FVector2f>, MaxStaticMeshUVChannels> UVs;
-			UVs[0] = {{0,0}, {1,0}, {1,1}, {0,1}};
-			LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(UVs), 4, 1);
-			LOD.VertexBuffers.ColorVertexBuffer.Init(std::vector<FVector4f>(4, FVector4f(1)), 4);
-			LOD.IndexBuffer.Init({0,1,2,0,2,3});
-			LOD.Sections.push_back({.Name="Surface", .FirstIndex=0, .IndexCount=6,
-				.MinVertexIndex=0, .MaxVertexIndex=3, .MaterialSlotIndex=0,
-				.LocalBounds=FBox({-1,-1,0},{1,1,0})});
-			LOD.LocalBounds = LOD.Sections[0].LocalBounds;
-			LOD.NumTexCoords = 1;
-			LOD.bHasColorVertexData = true;
-			Data->LODVertexFactories.resize(1);
-			Data->RecalculateBounds();
-			return Data;
-		}
-
 		// Always release scene/material and queued work before renderer and device teardown.
 		class FMaterialMeasurementLifetime
 		{
 		public:
 			~FMaterialMeasurementLifetime()
 			{
-				Scene.reset();
-				Proxy = {};
+				Preview.reset();
 				if (Material) MarkAsGarbage(Material);
 				CollectGarbage(Durin::EObjectFlags::Standalone);
 				Rendering.ReleaseRenderer();
 				EnqueueRenderCommand("MaterialCreationMeasurement", [this](FRHICommandListImmediate&) {
 					Target = nullptr;
-					if (Mesh) Mesh->ReleaseResources();
 				});
 				FlushRenderingCommands();
 			}
 			Testing::FScopedRenderingEnvironment Rendering;
 			FRendererModule& Renderer = Rendering.GetRenderer();
-			std::unique_ptr<FSceneTestOwner> Scene;
-			std::unique_ptr<FStaticMeshRenderData> Mesh;
+			std::optional<Tests::FMaterialPreviewWorld> Preview;
 			DMaterial* Material = nullptr;
-			FMaterialRenderProxy* Proxy = nullptr;
 			FTextureRHIRef Target;
 
 
@@ -148,9 +116,7 @@ namespace Durin
 			if (Round == 0) Manifest << GetVulkanDeviceDescriptionForTiming();
 
 
-			Life.Mesh = MakeMeasurementMesh();
 			EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
-				ASSERT_TRUE(Life.Mesh->InitResources(Cmd));
 				auto Desc = FRHITextureCreateDesc::Create2D("MaterialFirstUse", CaptureSize, CaptureSize,
 					EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable
 					| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback);
@@ -185,11 +151,8 @@ namespace Durin
 			ASSERT_EQ(FrozenShaders.size(), Program->CompiledShaders.size());
 			for (size_t Index = 0; Index < FrozenShaders.size(); ++Index)
 				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->CompiledShaders[Index].GetCode().GetBytes()));
-			Life.Proxy = Life.Material->GetRenderProxy();
-			Life.Scene = std::make_unique<FSceneTestOwner>();
-			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Life.Scene, FPrimitiveComponentId(1),
-				std::make_unique<FStaticMeshSceneProxy>(Life.Mesh.get(), std::vector<FMaterialRenderProxy*>{Life.Proxy}),
-				Math::TranslationMatrix(FVector3(0,0,-0.5)) * Math::ScaleMatrix(FVector3(0.75,0.75,1)));
+			ASSERT_NO_FATAL_FAILURE(Life.Preview.emplace().Initialize(Life.Renderer, Life.Material, -.5));
+			auto* Scene = Life.Preview->World->GetRenderScene();
 			FlushRenderingCommands();
 			const auto PrewarmTrigger = VulkanCreationTimestamp();
 			FByteBuffer FirstPixels;
@@ -209,11 +172,11 @@ namespace Durin
 					View.UnconstrainedViewRect.Width = CaptureSize; View.UnconstrainedViewRect.Height = CaptureSize;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target));
+					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, Durin::FSceneViewFamily(Scene, View), Life.Target));
 					++GRenderFrameCounterRenderThread;
 					Cmd.GetExecutor().SubmitBeginFrame();
 					Life.Renderer.BeginFrame_RenderThread(Cmd);
-					EXPECT_EQ(Life.Renderer.RenderViewFamily_RenderThread(Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target).Result, ERenderViewResult::Success);
+					EXPECT_EQ(Life.Renderer.RenderViewFamily_RenderThread(Cmd, Durin::FSceneViewFamily(Scene, View), Life.Target).Result, ERenderViewResult::Success);
 					Cmd.GetExecutor().SubmitEndFrame();
 					RenderTimes[1] = VulkanCreationTimestamp();
 					Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);

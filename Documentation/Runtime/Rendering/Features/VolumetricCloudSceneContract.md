@@ -106,9 +106,8 @@ transmittance cutoff; current quality policy is defined by
 
 `VolumetricCloudSceneContractTests` covers defaults, clamping, identity,
 serialization, eligibility diagnostics and parameter translation on the CPU.
-`RendererSceneTests` checks component registration, deterministic
-selection, ordered replacement, removal, history invalidation and texture
-readiness with native volume textures.
+`RendererSceneTests` checks cloud component registration, updates and removal
+through a world.
 In both replay modes, `SceneRenderQualificationTests` compares offscreen pixels
 with clouds disabled, with the base density missing, and with valid density.
 Disabling the cloud again must restore the original image.

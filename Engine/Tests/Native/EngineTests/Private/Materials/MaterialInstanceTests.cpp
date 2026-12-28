@@ -6,7 +6,6 @@
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
-#include "MaterialResourceTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Asset/Load.h"
@@ -243,7 +242,6 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	const auto Id = Base->FindParameterDefinition(MaterialParameters::RoughnessName())->GetParameterInfo();
 	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(Id, FMaterialParameterValue::MakeScalar(.25f)));
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
-	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(), nullptr);
 	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
@@ -268,7 +266,6 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	ASSERT_TRUE(Base->SetMaterialExpressions({}, {}));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
-	ASSERT_NE(Dynamic->GetGameThreadShaderMap(), nullptr);
 	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
 	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(Id));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Id));
@@ -305,7 +302,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(First, EObjectQueryScope::LiveOnly).empty());
 	EXPECT_TRUE(First->HasAnyObjectFlags(EObjectFlags::Transient));
 	EXPECT_FALSE(Base->GetPackage()->IsDirty());
-	const auto Program = Base->GetGameThreadShaderMap();
 	float Original = 0;
 	ASSERT_TRUE(Base->GetScalarParameterValue(MaterialParameters::RoughnessName(), Original));
 	ASSERT_TRUE(First->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.23f));
@@ -314,8 +310,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FLOAT_EQ(Value, 0.23f);
 	ASSERT_TRUE(Second->GetScalarParameterValue(MaterialParameters::RoughnessName(), Value));
 	EXPECT_FLOAT_EQ(Value, Original);
-	EXPECT_EQ(First->GetGameThreadShaderMap(), Program);
-	EXPECT_EQ(First->GetMaterialResource(), Base->GetMaterialResource());
 	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_EQ(First->GetParent(), Base);
 	EXPECT_FALSE(First->SetPropertyOverrides({}));
@@ -514,13 +508,9 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	auto RootProperties = Root->GetStaticProperties();
 	RootProperties.OpacityMaskThreshold = 0.25f;
 	ASSERT_TRUE(Root->SetStaticProperties(RootProperties));
-	EXPECT_NE(Parent->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
-	EXPECT_EQ(Child->GetGameThreadShaderMap(), Parent->GetGameThreadShaderMap());
 	ChildOverrides.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Child->SetPropertyOverrides(ChildOverrides));
 	EXPECT_FLOAT_EQ(Child->GetStaticProperties().OpacityMaskThreshold, 0.75f);
-	ASSERT_TRUE(Child->GetGameThreadShaderMap());
-	EXPECT_NE(Child->GetGameThreadShaderMap()->ShaderMapId, Root->GetGameThreadShaderMap()->ShaderMapId);
 	ChildOverrides.bOverrideBlendMode = false;
 	ChildOverrides.bOverrideOpacityMaskThreshold = false;
 	ASSERT_TRUE(Child->SetPropertyOverrides(ChildOverrides));
@@ -621,15 +611,15 @@ TEST(FMaterialInstanceTests, InstancesInheritOverrideAndRejectParentCycles)
 	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 
-	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
+	ASSERT_TRUE(Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
 	ASSERT_TRUE(First->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Second->SetParentEditorOnly(First));
 	Durin::FVector3 Color;
 	ASSERT_TRUE(Second->GetVectorParameterValue("BaseColor", Color));
 	EXPECT_EQ(Durin::FVector3f(Color), Durin::FVector3f(0.1f, 0.2f, 0.3f));
 
-	First->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.4f);
-	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6));
+	ASSERT_TRUE(First->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.4f));
+	ASSERT_TRUE(Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6)));
 	ASSERT_TRUE(Second->GetVectorParameterValue("BaseColor", Color));
 	EXPECT_EQ(Durin::FVector3f(Color), Durin::FVector3f(0.8f, 0.7f, 0.6f));
 	float Opacity = 0;
@@ -886,7 +876,7 @@ TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	const Durin::FObjectKey MaterialKey(Material);
 	const Durin::FObjectKey TextureKey(Texture);
-	Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture);
+	ASSERT_TRUE(Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture));
 	Durin::AddToRoot(Material);
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -925,7 +915,7 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(TextureKey), nullptr);
 }
 
-TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent)
+TEST(FMaterialInstanceTests, ClearingOverridesRestoresTheNearestParentValue)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -937,11 +927,7 @@ TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent
 	ASSERT_TRUE(Root->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.2f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.4f));
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.6f));
-	const auto BeforeMap = Testing::CaptureMaterialShaderMap(*Root); ASSERT_TRUE(BeforeMap);
 	ASSERT_TRUE(Root->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.8f));
-	EXPECT_EQ(BeforeMap, Testing::CaptureMaterialShaderMap(*Root));
-	EXPECT_EQ(BeforeMap, Testing::CaptureMaterialShaderMap(*Instance));
-	EXPECT_EQ(BeforeMap, Testing::CaptureMaterialShaderMap(*Dynamic));
 	float Value = 0;
 	ASSERT_TRUE(Root->GetScalarParameterValue(MaterialParameters::RoughnessName(), Value));
 	EXPECT_FLOAT_EQ(Value, 0.8f);

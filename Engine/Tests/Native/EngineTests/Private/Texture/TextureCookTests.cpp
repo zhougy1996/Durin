@@ -53,7 +53,9 @@
 #include "RHIGlobals.h"
 #include "RenderingThread.h"
 #include "../../../SceneViewWarmup.h"
-#include "SceneTestAccess.h"
+#include "Actors/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "Rendering/SceneInterface.h"
 #include "Serialization/Archive.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
@@ -771,8 +773,9 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	auto* Retired = Invalidated.Get(); Invalidated.Reset(); Durin::MarkAsGarbage(Retired); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
 	auto& Renderer = Rendering->GetRenderer();
-	Durin::FScenePtr SceneOwner = Renderer.CreateScene();
-	auto& Scene = static_cast<Durin::FScene&>(*SceneOwner);
+	Durin::TStrongObjectPtr<Durin::DWorld> SampleWorld(Durin::NewObject<Durin::DWorld>());
+	ASSERT_TRUE(SampleWorld->InitWorld({.Renderer = &Renderer}));
+	auto& Scene = *SampleWorld->GetRenderScene();
 	auto* SampleMesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto& LOD = Durin::FStaticMeshTestAccess::GetMutableRenderData(SampleMesh)->LODResources.front();
 	const float Width = static_cast<float>(ExpectedPlatformData.Mips.front().Width);
@@ -784,13 +787,12 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	auto* SampleInstance = Durin::DMaterialInstanceDynamic::Create(SampleMaterial.Get());
 	ASSERT_TRUE(SampleInstance);
 	ASSERT_TRUE(SampleInstance->SetTextureParameterValue(TextureName, CookedTexture));
-	auto* SampleComponent =
-		Durin::NewObject<Durin::DStaticMeshComponent>();
+	auto* SampleActor = SampleWorld->SpawnActor<Durin::AStaticMeshActor>();
+	ASSERT_TRUE(SampleActor);
+	auto* SampleComponent = SampleActor->GetStaticMeshComponent();
 	SampleComponent->SetStaticMesh(SampleMesh);
 	ASSERT_TRUE(SampleComponent->SetMaterial(SampleInstance));
-	auto SampleProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
-		SampleComponent->CreateSceneProxy());
-	ASSERT_NE(*SampleProxy, nullptr);
+	SampleWorld->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(FeatureLevel, Scene.GetFeatureLevel());
 	auto MaterialProxy = SampleInstance->GetRenderProxy(Scene.GetFeatureLevel());
 	ASSERT_TRUE(MaterialProxy);
@@ -811,7 +813,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	do
 	{
 	Durin::EnqueueRenderCommand("ValidateCookedTextureUpload",
-		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, SampleProxy, &Pending](
+		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, &Pending](
 			Durin::FRHICommandListImmediate& CommandList) {
 			++Durin::GRenderFrameCounterRenderThread;
 			CommandList.GetExecutor().SubmitBeginFrame();
@@ -839,9 +841,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 			}
 
 			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(MaterialProxy->GetFeatureLevel()), nullptr);
-			if (*SampleProxy)
-			Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
-				Durin::FPrimitiveComponentId(1), std::move(*SampleProxy), Durin::FMatrix(1.0));
 			Durin::FRHITextureCreateDesc ColorDesc =
 				Durin::FRHITextureCreateDesc::Create2D(
 					"CookedTextureSampleColor", 17, 17, Durin::EPixelFormat::SRGBA8_UNORM)
@@ -918,9 +917,9 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_EQ(CookedTexture->GetResource()->GetTextureRHI_GameThread(), PublishedBeforeFailure);
 	}
 
-	Durin::FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
+	SampleWorld->CleanupWorld();
+	SampleWorld.Reset();
 	Durin::FlushRenderingCommands();
-	Durin::MarkAsGarbage(SampleComponent);
 	Durin::MarkAsGarbage(SampleMesh);
 	MaterialProxy = nullptr;
 	Durin::MarkAsGarbage(SampleInstance);

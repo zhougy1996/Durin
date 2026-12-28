@@ -27,8 +27,6 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/DObjectGlobals.h"
-#include "SceneInfo.h"
-#include "Rendering/StaticMeshSceneProxy.h"
 #include "Engine/Actor.h"
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
@@ -44,7 +42,7 @@
 #include "Modules/ModuleTestSupport.h"
 #include "RenderingThread.h"
 #include "MaterialShaderInventoryTestSupport.h"
-#include "SceneTestAccess.h"
+#include "RendererModule.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Texture/Texture2D.h"
@@ -209,32 +207,6 @@ namespace
 	}
 
 	using namespace Durin;
-	struct FMaterialSlotsSnapshot
-	{
-		Durin::FStaticMeshSceneProxy* Proxy = nullptr;
-		const Durin::FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<const Durin::FMaterialRenderProxy*> MaterialProxies;
-	};
-
-	auto CaptureMaterialSlots(Durin::FScene* Scene, FPrimitiveComponentId Id = InvalidPrimitiveComponentId) -> FMaterialSlotsSnapshot
-	{
-		FMaterialSlotsSnapshot Snapshot;
-		if (auto* World = Scene->GetWorld()) World->SendAllEndOfFrameUpdates();
-		Durin::EnqueueRenderCommand("CaptureMaterialSlots", [Scene, Id, &Snapshot](Durin::FRHICommandListImmediate&) {
-			Scene->UpdateAllPrimitiveSceneInfos();
-			const auto& Infos = Scene->GetPrimitiveSceneInfos();
-			const auto Found = Id == InvalidPrimitiveComponentId ? Infos.begin() : std::ranges::find(Infos, Id, &FPrimitiveSceneInfo::GetId);
-			if (Found == Infos.end()) return;
-			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&(*Found)->GetProxy());
-			if (Snapshot.Proxy == nullptr) return;
-			Snapshot.RenderData = Snapshot.Proxy->GetRenderData();
-			for (const auto& Proxy : Snapshot.Proxy->GetUsedMaterials())
-				Snapshot.MaterialProxies.push_back(Proxy);
-		});
-		WaitForRenderingThread();
-		return Snapshot;
-	}
-
 	class FRenderSceneHarness
 	{
 	public:
@@ -243,9 +215,7 @@ namespace
 			EXPECT_TRUE(EngineEnv.InitForMaterialTests());
 			EngineEnv.SetEngine(&Engine);
 			World = Durin::NewObject<Durin::DWorld>(&Engine, "MaterialTestWorld");
-			Durin::FRendererModule Renderer;
 			EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-			Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 			Durin::AddToRoot(World.Get());
 			Engine.SetWorld(World.Get());
 		}
@@ -253,14 +223,10 @@ namespace
 		~FRenderSceneHarness()
 		{
 			Engine.SetWorld(nullptr);
-			if (Scene != nullptr)
+			if (World)
 			{
 				World->CleanupWorld();
 				WaitForRenderingThread();
-				Scene = nullptr;
-			}
-			if (World)
-			{
 				Durin::RemoveFromRoot(World.Get());
 				Durin::MarkObjectHierarchyAsGarbage(World.Get());
 				World = nullptr;
@@ -282,7 +248,7 @@ namespace
 		}
 
 		FMaterialTestEngine Engine;
-		Durin::FScene* Scene = nullptr;
+		Durin::FRendererModule Renderer;
 		Durin::TObjectPtr<Durin::DWorld> World;
 		Durin::Testing::FEngineTestEnvironment EngineEnv;
 	};

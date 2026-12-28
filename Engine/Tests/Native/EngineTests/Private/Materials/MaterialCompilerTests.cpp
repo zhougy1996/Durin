@@ -9,6 +9,8 @@
 #include "Serialization/Archive.h"
 #include "Misc/TargetIdentity.h"
 #include "ShaderBuildTrace.h"
+#include "ShaderBuild/ShaderPaths.h"
+#include "Modules/ModuleManager.h"
 #include "Misc/Paths.h"
 #include "MaterialUniformTestSupport.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
@@ -4124,4 +4126,15 @@ TEST(FMaterialBindingContractTests, AdmissionPreservesCompilerAssignedLocations)
 		}
 	}
 	EXPECT_TRUE(FoundMaterial);
+}
+
+TEST(FMaterialCompilerTests, ShaderBuildStartupIsVisibleToLinkedCalls)
+{
+	using namespace Durin;
+	ASSERT_NE(FModuleManager::Get().LoadModule("ShaderBuild"), nullptr);
+	// A second dylib image can start successfully while linked calls still see
+	// an empty mount registry and an uninitialized compiler service.
+	ASSERT_TRUE(std::filesystem::is_regular_file(FShaderPaths::SourcePath("/Engine/MaterialCompilerEnvironment")));
+	FMaterialCompilerEnvironment Environment;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 }

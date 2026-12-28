@@ -3,8 +3,11 @@
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "MaterialShaderInventoryTestSupport.h"
-#include "QueuedMaterialTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialCompileLifecycle.h"
 #include "Modules/ModuleManager.h"
 
 namespace Durin::Testing
@@ -12,13 +15,16 @@ namespace Durin::Testing
 	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
-// Asset compiler shutdown is terminal for the process. Keep it in a dedicated
-// target so ordinary lifecycle cases can run independently and in any order.
-TEST(FMaterialCompileShutdownTests, ShutdownDrainsQueuedMaterials)
+// Asset compiler shutdown is terminal for the process.
+TEST(FMaterialCompileShutdownTests, ShutdownStopsAcceptingMaterialRequests)
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModule("RenderCore");
 	InitializeAssetCompilingManager();
-	ASSERT_NO_FATAL_FAILURE(Testing::CheckQueuedMaterials(true));
+	auto* Material = NewObject<DMaterial>();
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	ShutdownAssetCompilingManager();
 	EXPECT_FALSE(IsMaterialCompilationAcceptingRequests());
+	MarkAsGarbage(Material);
+	CollectGarbage(EObjectFlags::Standalone);
 }

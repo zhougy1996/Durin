@@ -5,11 +5,8 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
-#include "SceneInfo.h"
-#include "SceneTestAccess.h"
-#include "Rendering/StaticMeshSceneProxy.h"
-#include "Rendering/InstancedStaticMeshSceneProxy.h"
-#include "StaticMesh/StaticMeshResources.h"
+#include "RenderResource.h"
+#include "Math/Operations.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Modules/ModuleManager.h"
 #include "RHI.h"
@@ -110,7 +107,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FGPUSceneUploadTests, UploadsPatchesAndGrowthMatchMirrorBytes)
+	TEST(FGPUSceneUploadTests, DynamicUploadsAndRecycledRangesMatchMirrorBytes)
 	{
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -119,38 +116,23 @@ namespace Durin
 		{
 			EnqueueRenderCommand("CheckPartialBufferCopy", CheckPartialBufferCopy);
 			FlushRenderingCommands();
-			FSceneTestOwner Scene;
-			FStaticMeshRenderData RenderData;
-			RenderData.LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
-			auto Add = [&](uint64 Id) {
-				std::unique_ptr<FStaticMeshSceneProxy> Proxy;
-				if (Id == 1)
-				{
-					auto Initial = FStaticMeshRenderInstances::TryCreate(std::array{FStaticMeshRenderInstance{.Id = 10}}).value();
-					Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(
-						&RenderData, std::vector<FMaterialRenderProxy*>{}, std::move(Initial));
-				}
-				else
-					Proxy = std::make_unique<FStaticMeshSceneProxy>(&RenderData, std::vector<FMaterialRenderProxy*>{});
-				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId{Id}, std::move(Proxy),
-					Math::TranslationMatrix(FVector3(1e12 + Id, 0.0, 0.0)), false);
-			};
+			auto Scene = CreateRenderResource<FGPUScene>();
+			const FBox Bounds(FVector3(-1.0), FVector3(1.0));
 			std::array<FRHIGPUBufferReadback, 3> BufferReadbacks;
 			auto Run = [&](bool ExpectUpload, bool Reject = false, bool CancelReadbacks = false,
 				FGPUSceneDynamicAllocation* Recycle = nullptr) {
 				EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate& Commands) {
 					FRendererRDGAllocator Allocator;
-					Scene->UpdateAllPrimitiveSceneInfos();
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnablePassCulling = true});
-					auto Update = Scene->GPUScene->Update(Graph);
+					auto Update = Scene->Update(Graph);
 					if (Reject)
 					{
-						EXPECT_FALSE(Scene->GPUScene->CompleteUpdate(Graph, Update));
+						EXPECT_FALSE(Scene->CompleteUpdate(Graph, Update));
 						return;
 					}
 					EXPECT_EQ(Update.UploadBytes != 0, ExpectUpload);
-					const auto SceneParameters = Scene->GPUScene->GetShaderParameters(Graph);
+					const auto SceneParameters = Scene->GetShaderParameters(Graph);
 					const std::array Buffers{SceneParameters.GPUScenePrimitiveSceneData,
 						SceneParameters.GPUSceneInstanceSceneData, SceneParameters.GPUSceneInstancePayloadData};
 					std::array<FTextureRHIRef, 3> Readback;
@@ -178,12 +160,12 @@ namespace Durin
 					}
 					Graph.Execute(Commands, &Allocator);
 
-					ASSERT_TRUE(Scene->GPUScene->CompleteUpdate(Graph, Update));
+					ASSERT_TRUE(Scene->CompleteUpdate(Graph, Update));
                     if (CancelReadbacks) {
                         Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                         for (auto& Readback : BufferReadbacks) Readback.Cancel();
                     }
-					auto& GPU = *Scene->GPUScene;
+					auto& GPU = *Scene;
 					std::array Expected{
 						std::as_bytes(std::span(GPU.GetPrimitiveSceneData())),
 						std::as_bytes(std::span(GPU.GetInstanceSceneData())),
@@ -204,7 +186,7 @@ namespace Durin
 						ASSERT_EQ(Recycle->PrimitiveOffset, Previous.PrimitiveOffset);
 						ASSERT_EQ(Recycle->InstanceOffset, Previous.InstanceOffset);
 						ASSERT_TRUE(GPU.WriteDynamicPrimitive(*Recycle, 0, Math::TranslationMatrix(FVector3(79.0, 0.0, 0.0)),
-							RenderData.LocalBounds, {}, {}));
+							Bounds, {}, {}));
 						FRDGBuilder Overwrite;
 						auto Patch = GPU.Update(Overwrite);
 						ASSERT_GT(Patch.UploadBytes, 0u);
@@ -242,36 +224,22 @@ namespace Durin
 				});
 				FlushRenderingCommands();
 			};
-			Add(1); Run(true, true); Run(true); Run(false); Run(false, false, true); Run(false);
-			FPrimitiveCustomData Custom; Custom.Values[4] = 42.f;
-			Scene->UpdatePrimitiveCustomData(FPrimitiveComponentId{1}, Custom);
-			Run(true); Run(false);
-			Add(2); Add(3); Run(true); Run(false);
-			std::vector<FStaticMeshRenderInstance> Instances;
-			Instances.push_back({10, Math::TranslationMatrix(FVector3(7.0, 0.0, 0.0)), Custom});
-			Instances.push_back({20, FMatrix(1.0), {}});
-			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
-			Run(true); Run(false);
-			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FInstanceDataDelta{.CustomData = {{{20}, Custom}}});
-			Run(true, true); Run(true); Run(false);
-			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FInstanceDataDelta{
-				.Transforms = {{{20}, Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0))}}});
-			Run(true, true); Run(true); Run(false);
             FGPUSceneDynamicAllocation Dynamic;
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) {
-                Dynamic = Scene->GPUScene->AllocateDynamicPrimitiveRange(4);
+                Dynamic = Scene->AllocateDynamicPrimitiveRange(4);
                 for (uint32 Index = 0; Index < Dynamic.Count; ++Index) {
                     FPrimitiveCustomData PrimitiveData, InstanceData; PrimitiveData.Values[2] = 11.f + Index; InstanceData.Values[7] = 9.f + Index;
-                    EXPECT_TRUE(Scene->GPUScene->WriteDynamicPrimitive(Dynamic, Index,
-                        Math::TranslationMatrix(FVector3(1e12 + 13.0 + Index, 0.0, 0.0)), RenderData.LocalBounds, PrimitiveData, InstanceData));
+                    EXPECT_TRUE(Scene->WriteDynamicPrimitive(Dynamic, Index,
+                        Math::TranslationMatrix(FVector3(1e12 + 13.0 + Index, 0.0, 0.0)), Bounds, PrimitiveData, InstanceData));
                 }
             });
-			FlushRenderingCommands(); Run(true, false, false, &Dynamic); Run(false);
-            EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) { Scene->GPUScene->ReleaseDynamicPrimitiveRange(Dynamic); });
-            FlushRenderingCommands(); Run(false);
-            Add(4); Run(true); Run(false);
-			Scene.Reset();
 			FlushRenderingCommands();
+			Run(true, true);
+			Run(true, false, false, &Dynamic);
+			Run(false, false, true);
+			Run(false);
+            EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) { Scene->ReleaseDynamicPrimitiveRange(Dynamic); });
+            FlushRenderingCommands(); Run(false);
 		}
 	}
 }

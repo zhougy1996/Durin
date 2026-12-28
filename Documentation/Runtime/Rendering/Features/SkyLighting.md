@@ -177,19 +177,11 @@ completed. No legacy environment asset loader or bake program remains.
 
 ## Qualification
 
-`DevTool test SkyLightingQualificationTests --report` validates
-scene-owned captured and specified HDR sources on macOS Metal and Windows Vulkan in inline
-and threaded execution, including all six faces and eight filtering mips,
-nonuniform cube orientation, manual refresh, and retirement. It checks SH9
-against constant radiance and an analytic oblique halo across eleven normals.
-It also compares
-the displayed center pixel of the procedural and cubemap sky materials
-against their expected display-mapped radiance. Both backends
-report GPU timing diagnostics when timestamp sampling is available.
-
-`DevTool test SkyBoxIntegrationTests` exercises real GPU
-capture/filter readback alongside HDR cube face/mip and display sampling. The fixture selects the host backend. Use
-`DURIN_TEST_KEEP_WORK=1` to retain its SkyParity buffers.
+`DevTool test SkyBoxIntegrationTests` renders imported panoramas and a procedural sky
+on the host backend. It checks the final image for cube face orientation, seam
+continuity, HDR tint and intensity, framing, visibility, and the display-mapped
+zenith color. Set `DURIN_TEST_KEEP_WORK=1` to retain the six LDR and six HDR
+display images in `SkyParity`.
 The former Launch runtime smoke and its per-frame timing hooks have been removed.
 
 Cooked Game establishes the cooked asset domain before asset loading and maps

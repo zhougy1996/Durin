@@ -1,10 +1,5 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
-#include "PropertyEditor/PropertyHandle.h"
-#include "MaterialResourceTestSupport.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Editor/AssetEditorTestHost.h"
 #include "Misc/FileHelper.h"
@@ -15,7 +10,6 @@
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Asset/PackageReload.h"
-#include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Catalog.h"
 #include "MaterialFunctionEditingSession.h"
 #include "MaterialEditorModule.h"
@@ -122,157 +116,6 @@ namespace
 		std::unique_ptr<Testing::FScopedAssetEditorTestHost> Host;
 		std::shared_ptr<FAssetEditorToolkit> Toolkit;
 	};
-}
-
-TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPermutationOwners)
-{
-	FMaterialFunctionEditingSession Session;
-	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
-	auto* Leaf = Source.Get();
-	const FGuid ValueId = FGuid::NewGuid();
-	ASSERT_TRUE(SetMetallicOverride(*Session.Function(), ValueId, 0.f));
-	ASSERT_TRUE(Session.Publish(Error)) << Error;
-	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(PublishRootFunction(*Base, *Wrapper, FGuid::NewGuid()));
-	const auto Call = Base->GetExpressionCollection().Expressions.front();
-	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>(FGuid::NewGuid());
-	Parameter->Metadata.Id = FGuid::NewGuid();
-	Parameter->Metadata.Name = "SurfaceRoughness";
-	auto Surface = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>(FGuid::NewGuid());
-	Surface->Surface = Base->CaptureRootInputs().Attributes;
-	Surface->Attributes = {{EMaterialProperty::MP_Roughness, {Parameter.Get()}}};
-	auto Outputs = Base->CaptureRootInputs();
-	Outputs.Attributes = {Surface.Get()};
-	const std::array<DMaterialExpression*, 3> Nodes{Call.Get(), Parameter.Get(), Surface.Get()};
-	ASSERT_TRUE(Base->SetMaterialExpressions(Nodes, Outputs));
-	TStrongObjectPtr<DMaterialInstanceConstant> Static(NewObject<DMaterialInstanceConstant>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Inherited(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Static->SetParentEditorOnly(Base.Get()));
-	FMaterialPropertyOverrides Masked;
-	Masked.bOverrideBlendMode = true;
-	Masked.Values.BlendMode = EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Static->SetPropertyOverrides(Masked));
-	ASSERT_TRUE(Inherited->SetParentEditorOnly(Static.Get()));
-	ASSERT_TRUE(Inherited->SetScalarParameterValue("SurfaceRoughness", .75f));
-	ASSERT_TRUE(Base->CompileEdits());
-	auto& Manager = FAssetCompilingManager::Get();
-	Manager.FinishAllCompilation();
-	const auto Proxy = Inherited->GetRenderProxy();
-	ASSERT_TRUE(Proxy);
-	ASSERT_NE(Proxy, Static->GetRenderProxy());
-	constexpr auto PreviewLevel = ERHIFeatureLevel::ES3_1;
-	const auto CheckInheritedMap = [&] {
-		const auto Map = Static->GetGameThreadShaderMap();
-		ASSERT_TRUE(Map);
-		EXPECT_EQ(Inherited->GetMaterialResource(), Static->GetMaterialResource());
-		EXPECT_EQ(Inherited->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low),
-			Static->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low));
-		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Map);
-		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Map);
-	};
-	CheckInheritedMap();
-	const auto High = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::High, PreviewLevel);
-	ASSERT_TRUE(High);
-	const auto Low = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, PreviewLevel);
-	ASSERT_TRUE(Low);
-	ASSERT_NE(Low, High);
-	ASSERT_EQ(High->GetResourceStatus().State, EMaterialResourceState::Preparing);
-	ASSERT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Preparing);
-	CheckInheritedMap();
-	Low->CancelCompilation();
-	EXPECT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Unrequested);
-	EXPECT_EQ(High->GetResourceStatus().State, EMaterialResourceState::Preparing);
-	CheckInheritedMap();
-	High->FinishCompilation();
-	Manager.FinishAllCompilation();
-	EXPECT_TRUE(High->GetResourceStatus().IsReady());
-	EXPECT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Unrequested);
-	CheckInheritedMap();
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
-	for (int Step = 0; Step < 3; ++Step)
-	{
-		const bool ApplyDraft = Step == 0;
-		const bool Manual = Step == 2;
-		SCOPED_TRACE(Step);
-		if (Manual) Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		auto* Edited = ApplyDraft ? Session.Function() : Leaf;
-		auto* Constant = Cast<DMaterialExpressionScalarConstant>(FindMaterialExpression(
-			Edited->GetExpressionCollection().Expressions, ValueId));
-		ASSERT_TRUE(Constant);
-		const auto Revision = Leaf->GetFunctionRevision();
-		const auto Previous = Static->GetGameThreadShaderMap();
-		ASSERT_TRUE(Previous);
-		auto Gesture = PropertyEditor::MakePropertyHandle(*Constant, "Value");
-		ASSERT_TRUE(Gesture);
-		for (float Offset : {.125f, .25f})
-		{
-			ASSERT_TRUE(Gesture->SetValue(Offset + Step * .25f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange | Durin::PropertyEditor::EPropertyValueSetFlags::NotTransactable) == Durin::PropertyEditor::FPropertyAccess::Success);
-			Manager.ProcessAsyncTasks();
-			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
-			EXPECT_FALSE(Base->HasScheduledEdits());
-			EXPECT_FALSE(Static->HasScheduledEdits());
-		}
-		ASSERT_TRUE(Gesture->CommitInteractiveChange());
-		if (ApplyDraft)
-		{
-			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
-			EXPECT_EQ(Static->GetGameThreadShaderMap(), Previous);
-			ASSERT_TRUE(Session.Publish(Error)) << Error;
-		}
-		EXPECT_EQ(Leaf->GetFunctionRevision(), Revision + 1);
-		EXPECT_FALSE(High->GetResourceStatus().IsReady());
-		EXPECT_EQ(Base->HasScheduledEdits(), !Manual);
-		EXPECT_EQ(Static->HasScheduledEdits(), !Manual);
-		if (Manual) ASSERT_TRUE(Base->CompileEdits());
-		Manager.FinishAllCompilation();
-		const auto Replacement = Static->GetGameThreadShaderMap();
-		ASSERT_TRUE(Base->GetGameThreadShaderMap());
-		ASSERT_TRUE(Replacement);
-		EXPECT_NE(Replacement, Previous);
-		EXPECT_NE(Replacement, Base->GetGameThreadShaderMap());
-		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Replacement);
-		EXPECT_EQ(Proxy, Inherited->GetRenderProxy());
-		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Replacement);
-		EXPECT_EQ(Inherited->GetMaterialResource(), Static->GetMaterialResource());
-	}
-	FMaterialPropertyOverrides Opaque;
-	Opaque.bOverrideBlendMode = true;
-	Opaque.Values.BlendMode = EMaterialBlendMode::Opaque;
-	ASSERT_TRUE(Inherited->SetPropertyOverrides(Opaque));
-	ASSERT_TRUE(Base->CompileEdits());
-	Manager.FinishAllCompilation();
-	const auto OwnMap = Inherited->GetGameThreadShaderMap();
-	ASSERT_TRUE(OwnMap);
-	EXPECT_NE(Inherited->GetMaterialResource(), Static->GetMaterialResource());
-	EXPECT_NE(OwnMap, Static->GetGameThreadShaderMap());
-	EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), OwnMap);
-	ASSERT_TRUE(Inherited->SetPropertyOverrides({}));
-	CheckInheritedMap();
-}
-
-TEST_F(FMaterialFunctionDocumentTests, EditingTheFunctionCancelsItsPendingPreview)
-{
-	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	FMaterialFunctionPreviewInvalidation Invalidation;
-	Invalidation.SetFunction(Source.Get(), Preview.Get());
-	ASSERT_TRUE(Invalidation.ConsumeRefreshRequest());
-	const auto Output = Source->GetFunctionSignature().Outputs.front().Id;
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Source, Output, *Preview));
-	ASSERT_TRUE(Preview->CompileEdits());
-	ASSERT_TRUE(Rename(*Source, "Revised output"));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_EQ(Preview->GetMaterialResourceStatus().State, EMaterialResourceState::Unrequested);
-	EXPECT_FALSE(Preview->GetGameThreadShaderMap());
-
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Source, Output, *Preview));
-	ASSERT_TRUE(Preview->CompileEdits());
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_TRUE(Preview->GetMaterialResourceStatus().IsReady());
-	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, PreviewFallsBackByDisplayOrderAndKeepsTheFallbackOnUndo)

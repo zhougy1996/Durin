@@ -54,7 +54,7 @@
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "SceneTestAccess.h"
+#include "Rendering/SceneInterface.h"
 #include "SceneViewProjection.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
@@ -104,7 +104,7 @@ namespace Durin
 		struct FGridScene
 		{
 			FScenePtr Scene;
-			~FGridScene() { FSceneInterfaceTestAccess::ReleaseScene(Scene); }
+			~FGridScene() { if (Scene) Scene->Release(); }
 		};
 
 		class FValidationFrame final

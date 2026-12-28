@@ -1,11 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "MeshShaderEnvironment.h"
+#include "DynamicRHI.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "RHIGlobals.h"
 #include "SceneView.h"
@@ -25,7 +24,6 @@ namespace
 		}
 		~FGeometryQualificationFrame()
 		{
-			Durin::SetViewRenderTelemetrySink(nullptr);
 			Commands.GetExecutor().SubmitEndFrame();
 		}
 	private:
@@ -41,20 +39,9 @@ namespace
 		Commands.Transition({Target, Color, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead});
 	}
 
-	struct FReleaseMesh
-	{
-		Durin::FStaticMeshRenderData& Data;
-		~FReleaseMesh()
-		{
-			Durin::EnqueueRenderCommand("ReleasePreparedStaticMeshResources", [this](Durin::FRHICommandListImmediate&) { Data.ReleaseResources(); });
-			Durin::FlushRenderingCommands();
-		}
-	};
-
 	auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
-		const std::function<void()>& BeforeDraw = {},
-		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {}) -> Durin::ERenderViewResult
+		Durin::FByteBuffer* Pixels = nullptr) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
 		FTextureRHIRef PendingTarget;
@@ -69,7 +56,6 @@ namespace
 				FGeometryQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				if (BeforeDraw) BeforeDraw();
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
@@ -78,7 +64,7 @@ namespace
 					PendingTarget = std::move(Target);
 					return;
 				}
-				if (Result == ERenderViewResult::Success && AfterDraw) AfterDraw(Commands, Target);
+				if (Result == ERenderViewResult::Success && Pixels) ReadGeometryColor(Commands, Target, *Pixels);
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;

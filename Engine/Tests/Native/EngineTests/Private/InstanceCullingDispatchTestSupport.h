@@ -21,7 +21,7 @@
 #include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "SceneInfo.h"
-#include "SceneTestAccess.h"
+#include "RenderResource.h"
 #include "SceneView.h"
 #include <fstream>
 
@@ -288,7 +288,7 @@ static void RunWrappedDispatch(std::ostream *Samples)
 {
 	using namespace Durin;
 	const bool Large = Samples != nullptr;
-	FSceneTestOwner Owner;
+	auto GPUScene = CreateRenderResource<FGPUScene>();
 	EnqueueRenderCommand(
 		"WrappedDispatch",
 		[&](FRHICommandListImmediate &Commands)
@@ -302,7 +302,7 @@ static void RunWrappedDispatch(std::ostream *Samples)
 			}
 			FRendererRDGAllocator Allocator;
 			FInstanceCullingResources Resources;
-			auto &Scene = *Owner->GPUScene;
+			auto &Scene = *GPUScene;
 			const auto Range = Scene.AllocateDynamicPrimitiveRange(ViewSize(0, !Large) + 2 * Views);
 			for (uint32 I = 0; I < Range.Count; ++I)
 				ASSERT_TRUE(Scene.WriteDynamicPrimitive(Range, I, FMatrix(1.0), FBox(FVector3(-1.0), FVector3(1.0)), {}, {}));

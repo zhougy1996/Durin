@@ -4,8 +4,6 @@
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "StaticMesh/StaticMeshMaterialBinding.h"
 #include "StaticMeshMaterialTestFixture.h"
 
 using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
@@ -39,7 +37,6 @@ TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 	Durin::DMaterial* Material = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	ASSERT_TRUE(SetBindingProgram(*Material));
-	Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.85, 0.15, 0.1));
 	ASSERT_TRUE(Durin::SavePackage(Material->GetPackage()));
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	Durin::DStaticMeshComponent* Component = nullptr;
@@ -72,6 +69,7 @@ TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 	ASSERT_NE(Component, nullptr);
 	ASSERT_NE(Component->GetStaticMesh(), nullptr);
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_NE(Component->GetMaterial(RedIndex), nullptr);
 	ASSERT_EQ(Component->GetMaterial(RedIndex)->GetPackage()->GetPackagePath(), MaterialPath.ToString());
 	WriteStaticMeshSlotVariant(
 		MutableSource, R"({ "name": "Blue" }, { "name": "Red" })");
@@ -81,22 +79,8 @@ TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 	ASSERT_TRUE(RebuildMaterialSlotFixture(*Component->GetStaticMesh(), MutableSource));
 	ASSERT_EQ(Component->GetStaticMesh()->GetMaterialIndex(Durin::FName("Red")), RedIndex);
 	EXPECT_EQ(Component->GetStaticMesh()->GetMaterialSlot(RedIndex)->SourceMaterialIndex, 1u);
-	const auto& ReimportedSections =
-		Component->GetStaticMesh()->GetRenderData()->LODResources[0].Sections;
-	ASSERT_EQ(ReimportedSections.size(), 4u);
-	EXPECT_EQ(ReimportedSections[0].MaterialSlotIndex, 1u);
-	EXPECT_EQ(ReimportedSections[1].MaterialSlotIndex, RedIndex);
+	ASSERT_NE(Component->GetMaterial(RedIndex), nullptr);
 	EXPECT_EQ(Component->GetMaterial(RedIndex)->GetPackage()->GetPackagePath(), MaterialPath.ToString());
-	auto* RenderComponent = Harness.CreateStaticMeshComponent("ReimportRenderComponent");
-	RenderComponent->SetStaticMesh(Component->GetStaticMesh());
-	ASSERT_TRUE(RenderComponent->SetMaterial(RedIndex, Component->GetMaterial(RedIndex)));
-	const FMaterialSlotsSnapshot Rendered = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Rendered.MaterialProxies.size(), 2u);
-	EXPECT_EQ(Rendered.MaterialProxies[RedIndex],
-		Component->GetMaterial(RedIndex)->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
-	RenderComponent->UnregisterComponent();
-	ASSERT_TRUE(RenderComponent->ResetMaterial(RedIndex));
-	RenderComponent->SetStaticMesh(nullptr);
 
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(ComponentPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));

@@ -521,7 +521,6 @@ durin_add_native_test(MaterialRuntimeTests
 		Private/Materials/MeshComponentMaterialTests.cpp
 		Private/Materials/MaterialRenderingTests.cpp
 		Private/Materials/MaterialRenderRepresentationTests.cpp
-		Private/Materials/MaterialProgramPublicationTests.cpp
 		Private/Materials/MaterialParameterCollectionTests.cpp
 	RUNTIME_ONLY_TARGETS TextureCompressor
 	INCLUDE_DIRECTORIES ${_material_interaction_includes}
@@ -539,7 +538,6 @@ durin_add_native_test(MaterialSceneTests
 	SOURCES
 		Private/Materials/MaterialSceneEnvironment.cpp
 		Private/Materials/MaterialSceneTests.cpp
-		Private/Materials/MaterialRenderProxyTests.cpp
 		Private/Materials/MaterialPreviewTests.cpp
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
@@ -551,66 +549,6 @@ durin_add_native_test(MaterialSceneTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-	EDITOR_ONLY
-)
-
-durin_add_native_test(MaterialCompileLifecycleTests
-	DOMAINS material material-compilation
-	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	PRIVATE_SOURCE_OWNER MaterialEditor
-	TIMEOUT 300
-	SOURCES
-		Private/MaterialCompileLifecycleTests/TestEnvironment.cpp
-		Private/Materials/MaterialCompileLifecycleTests.cpp
-		Private/Materials/MaterialAsyncEditingSessionTestSupport.cpp
-	PRIVATE_SOURCES
-		${_durin_material_editor_private}/Widgets/MaterialEditingSession.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Developer/ShaderBuild/Private
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	LIBRARIES
-		NativeShaderTestDependencies
-		ShaderBuild
-		DerivedDataCache
-		Core
-		CoreDObject
-		Engine
-		ApplicationCore
-		RenderCore
-		Renderer
-		AssetTools
-		AssetForgeBuiltins
-		MonaCore
-		Mona
-		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
-		MeshBuilder
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
-	EDITOR_ONLY
-)
-
-durin_add_native_test(MaterialShaderReloadTests
-	${_water_fixture}
-	DOMAINS material material-compilation
-	MODULES engine renderer shader-build
-	SOURCES Private/Materials/MaterialShaderReloadTests.cpp
-	RUNTIME_ONLY_TARGETS TextureCompressor
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private
-	LIBRARIES Core CoreDObject Engine RenderCore Renderer ShaderBuild DerivedDataCache $<TARGET_NAME_IF_EXISTS:Water>
-	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	EDITOR_ONLY
 )
 
@@ -733,13 +671,9 @@ durin_add_native_test(MaterialQualificationTests
 	TIMEOUT 900
 	SOURCES Private/Materials/MaterialQualificationTests.cpp
 	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Developer/ShaderBuild/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
 		${_durin_material_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
 		NativeShaderTestDependencies

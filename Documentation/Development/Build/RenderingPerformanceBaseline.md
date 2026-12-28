@@ -41,8 +41,7 @@ with a smaller worker pool provides no timing baseline.
 | `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, graph transitions and batches |
 | `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
-| `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
-| `StaticMeshRenderPreparationQualificationTests` | Disjoint and mixed static and dynamic views | visible primitives, command hits, misses and dynamic builds. The retired geometry preparation container has no timing or capacity metric |
+| `MaterialQualificationTests` | Material graph layout and loading, dynamic instance updates and object queries | Layout median/p95, load time, individual and batched edits, fresh and reused query contexts |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and persistent command hits/misses |
 | `GPUScenePerformanceVulkanTests` | 64 colored box instances and an optional wrapped dispatch benchmark | Mean batch wall time per rendered frame and optional dispatch CSV |
 | `DirectionalShadowPerformanceVulkanTests` | Five boxes and a receiver under a directional light, 1920x1080 | Mean batch wall time per rendered frame through GPU completion, 30 warm-up and 120 measured frames |
@@ -320,20 +319,19 @@ CPU fence savings to GPU frame time.
 
 ### Binding Update and Submission Workload
 
-`FMaterialQualificationTests.ProxyPublicationAndResolveBaseline` measures 32
-proxies with 8, 32 and 128 scalar parameters. Each of three runs has 30 warm-ups
-and 120 samples. Each sample changes one value, publishes and resolves every
-proxy, then measures unchanged cached resolution separately. Assertions and
-publication copies remain inside the measured interval on both revisions. This
-isolates proxy work, not GameThread instance mutation or GPU execution. The
-fixture writes `MaterialProxyBaseline/samples.csv` and prints per-run median/p95.
+Run `./DevTool test MaterialQualificationTests --report` to measure dynamic
+parameter updates on 1,000 and 10,000 instances. Each workload sets 1, 4 or
+16 numeric parameters individually and in batches. The report also includes
+unchanged and rejected batches. These timings cover calls on the game thread.
+Rendering commands drain outside the timed interval.
 
 Run `./DevTool test MaterialCollectionRenderQualificationTests --report`
 for the three-run, 30-warm-up/120-sample Collection workload. It measures `RenderView` CPU work for
-two masked sections at 192x108 with a fixed world snapshot and Unlit view.
-Each sample must draw both sections. Frame boundaries and the draw check
-fall outside the measured interval. The CSV records CPU duration and
-persistent command hits and misses per sample.
+a masked triangle on a static mesh component at 192x108 with a fixed world
+snapshot and Unlit view. Frame boundaries fall outside the measured interval.
+The CSV records CPU duration and persistent command hits and misses per sample.
+The collection and material creation fixtures now use world components.
+Measure fresh baselines before comparing timings against these workloads.
 `MaterialRenderingVulkanTests` retains the world-snapshot correctness
 checks without repeated sampling or an environment-variable benchmark mode.
 Retain work with `DURIN_TEST_KEEP_WORK=1` and record the exact revision, command,

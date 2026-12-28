@@ -10,7 +10,6 @@
 #include "Engine/World.h"
 #include "HitProxy.h"
 #include "SceneImageQualification.h"
-#include "Rendering/SkyLightSceneProxy.h"
 #include "Math/Operations.h"
 #include "SceneViewProjection.h"
 #include "Tasks/TaskScheduler.h"
@@ -81,8 +80,8 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 	ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(60., double(Width) / Height, .1, 500000., View.ProjectionMatrix));
 	const auto Dir = Testing::CreateTestFixtureDirectory("Graybox");
 	std::map<std::string, FByteBuffer> Images;
-	const auto SkyStatus = Sky->GetSkyLightComponent()->GetUpdateStatus();
-	auto Capture = [&](const char* Name) {
+	constexpr uint32 Center = Width * (Height / 2) + Width / 2;
+	auto Capture = [&](const char* Name, const FByteBuffer* Baseline = nullptr) {
 		SCOPED_TRACE(Name);
 		FByteBuffer Pixels;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
@@ -93,7 +92,6 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 			EnqueueRenderCommand("Graybox", [&](FRHICommandListImmediate& Cmd) {
 				std::optional<Tests::FSceneQualificationFrame> Frame(Cmd);
 				Renderer.BeginFrame_RenderThread(Cmd);
-				if (Images.empty() && SkyStatus->State.load() != ESkyLightUpdateState::Ready) return;
 				auto Target = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("Graybox", Width, Height, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
@@ -105,14 +103,25 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Pixels));
 			});
 			FlushRenderingCommands();
-			if (!Pixels.empty() || testing::Test::HasFatalFailure()) break;
+			if (testing::Test::HasFatalFailure()) return;
+			if (!Pixels.empty())
+			{
+				ASSERT_EQ(Pixels.size(), Width * Height * 4);
+				// The first successful draw can still show the floor without sky lighting.
+				if (!Baseline || std::memcmp(Pixels.data() + 4 * Center, Baseline->data() + 4 * Center, 3) != 0) break;
+				Pixels.clear();
+			}
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		} while (std::chrono::steady_clock::now() < Deadline);
-		ASSERT_EQ(Pixels.size(), Width * Height * 4);
+		ASSERT_FALSE(Pixels.empty()) << "Timed out waiting for " << Name;
 		ASSERT_NO_FATAL_FAILURE(Tests::CheckSceneImage(Dir / Name, Pixels, Tests::ESceneCaptureFormat::SRGBA8));
 		Images.emplace(Name, std::move(Pixels));
 	};
-	ASSERT_NO_FATAL_FAILURE(Capture("lit"));
+	const auto Intensity = Sky->GetSkyLightComponent()->GetIntensity();
+	Sky->GetSkyLightComponent()->SetIntensity(0);
+	ASSERT_NO_FATAL_FAILURE(Capture("nosky"));
+	Sky->GetSkyLightComponent()->SetIntensity(Intensity);
+	ASSERT_NO_FATAL_FAILURE(Capture("lit", &Images.at("nosky")));
 	View.Settings.DirectionalShadow.bEnabled = false;
 	ASSERT_NO_FATAL_FAILURE(Capture("unshadowed"));
 	View.Settings.DirectionalShadow.bEnabled = true;
@@ -123,10 +132,6 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 	View.Settings.PostProcess.ExposureEV = 1.f;
 	ASSERT_NO_FATAL_FAILURE(Capture("exposure"));
 	View.Settings.PostProcess.ExposureEV = 0.f;
-	const auto Intensity = Sky->GetSkyLightComponent()->GetIntensity();
-	Sky->GetSkyLightComponent()->SetIntensity(0);
-	ASSERT_NO_FATAL_FAILURE(Capture("nosky"));
-	Sky->GetSkyLightComponent()->SetIntensity(Intensity);
 	Picking.View = FSceneView(View);
 	Picking.View.SetViewRectangle(View.UnconstrainedViewRect);
 	std::shared_ptr<const FHitProxyMap> Map;
@@ -163,7 +168,7 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 		Edges += Changed("noaa", Pixel);
 	}
 	ASSERT_NO_FATAL_FAILURE(Tests::CheckSceneImage(Dir / "ids", Ids, Tests::ESceneCaptureFormat::PickingId));
-	constexpr uint32 Center = Width * (Height / 2) + Width / 2, Background = Width * 10 + 10;
+	constexpr uint32 Background = Width * 10 + 10;
 	EXPECT_EQ(Ids[Center], std::byte{1});
 	EXPECT_EQ(Ids[Background], std::byte{0});
 	for (auto Count : Coverage) EXPECT_GT(Count, 0u);
