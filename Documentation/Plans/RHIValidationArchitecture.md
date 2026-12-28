@@ -2,17 +2,52 @@
 
 Summary: Move RHI validation into a UE-style device and context decorator with ordered resource operations, submission replay and queue synchronization across Vulkan and Metal.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
 
 ## Current Status
 
+Stage 8 passed Win64 acceptance at `085966766` on 2026-12-28.
+Final exit awaits native Metal binding and replay checks on the updated
+shader inputs. No further CPU timing run is required under the Stage 8C waiver.
+
+On a GTX 1060 6GB with Vulkan 1.4.312, the following complete targets
+passed without skips. Reports and case logs use
+`Build/Stage8Final{onDebug,offDebug,onGame}.{xml,cases.log}`.
+
+- Win64-Debug-DurinEditor passed 833 cases in each of two separate runs
+  with `DURIN_RHI_VALIDATION=on` and `off`. RHIThreadTests (13),
+  RHIInitializationTests (11), RenderContractTests (282), RHICommandListTests
+  (249) and VulkanRHIIntegrationTests (178) covered the producer capture
+  fix and native submission. VulkanQueueQualificationTests (15),
+  RHIResourceTransitionValidationTests (17), RHIResourceViewValidationTests
+  (15), RHITransferValidationTests (11), RHIPipelineCreationTests (32) and
+  RendererRDGAllocatorTests (10) covered queue, resource and binding changes.
+  Validation-only assertions run in the enabled process.
+- Win64-Shipping-DurinGame passed 317 cases with validation requested on.
+  RHICommandListTests, RHIInitializationTests, RHIResourceTransitionValidationTests,
+  RHITransferValidationTests, RendererSceneTests (Vulkan), SandboxGameplayTests
+  and MetalBindingPlanTests exercised the compiled-out build. All 1,022
+  configuration-bearing commands selected Shipping with no validation override.
+  The RHI DLL lacked the switch, FValidationRHI, FValidationContext,
+  FValidationCommandBatch and invalid uniform range strings found in Debug.
+
+The [Stage 7J results](MetalRHIArchitectureAlignment.md#stage-7j-evidence)
+cover native signal publication and retirement. The
+[macOS Stage 4 run](MacOSVulkanRetirement.md#stage-4-evidence) covers the
+context vtable change. Since `0d7cac84a`, the Metal translator, shader format,
+shared binding layout and native fixtures have changed. The fixtures now
+build explicit stage descriptors. Windows layout checks cannot exercise
+Metal remaps or native draw and dispatch. Share the next run with
+[shader qualification](UE58ShaderParameterArchitecture.md#stage-5-evidence).
+
+### Earlier platform runs
+
 [Stage 8F](#stage-8f-use-whole-buffer-barriers) passed on Windows on 2026-12-24.
 On 2026-12-26 the macOS RHI matrix passed at `52346a61e` plus the queue
-and lifecycle test changes below. Stage 8 remains open for a focused Win64
-rerun because the earlier receipts predate the shared queue change.
+and lifecycle test changes below.
 
 - On Apple M4, macOS 27.0.1, `MacOS-arm64-Debug-DurinEditor`, the `all`
   build passed. GPU tests ran outside the sandbox. Reports and logs use
@@ -358,10 +393,14 @@ Transition fences cannot certify retirement or alias reuse.
   viewport presentation and restart where supported. Exercise parallel and
   queue paths on supporting devices and record capability-based exclusions.
 - [x] Validate macOS consumers and repeat the same integration matrix on Metal.
-- [ ] Recheck RHIThreadTests, RHIInitializationTests, RenderContractTests and
+- [x] Recheck RHIThreadTests, RHIInitializationTests, RenderContractTests and
   RHICommandListTests on Win64 Debug with validation on and off after the
   producer capture fix. Include VulkanRHIIntegrationTests for native submission
   and retirement. The change does not alter public headers or the device ABI.
+- [ ] Recheck MetalRHIHeadlessTests, MetalTypedGraphicsTests and
+  MetalCookedScenePreparationTests on MacOS-arm64-Debug-DurinEditor with
+  validation on and off after the shader descriptor migration. Record
+  native binding, draw, dispatch and replay results for the final inputs.
 - [x] Follow UE `FSubresourceState::Assert` and `DecayResourceAccess` for
   UAV writes without overlap scopes. Check all bindings of one draw or
   dispatch before consuming write permission. Preserve barrier sources,
