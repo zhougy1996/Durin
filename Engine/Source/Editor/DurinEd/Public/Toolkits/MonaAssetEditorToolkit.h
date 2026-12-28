@@ -29,8 +29,6 @@ namespace Durin
 		auto RequestDeactivate() -> bool override;
 		auto ResetLayout() -> void override;
 		auto GetWorkspaceContent() -> std::shared_ptr<MWidget>;
-		// Only present after mounting a workspace that uses the default inspector.
-		auto GetDetailsView() const -> const std::shared_ptr<IMonaDetailsView>& { return DetailsView; }
 
 	protected:
 		using FMountWindow = std::function<bool(const std::shared_ptr<MWindow>&, const std::shared_ptr<MWidget>&)>;

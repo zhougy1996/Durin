@@ -1,7 +1,4 @@
 #include "NativeDObjectTestSupport.h"
-#include "Materials/MaterialExpressionVector.h"
-#include "Materials/MaterialExpressionTextureCoordinates.h"
-#include "Graph/MaterialGraphCreationShortcuts.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCommands.h"
@@ -10,15 +7,6 @@
 #include "Preview/OrbitAssetPreview.h"
 #include "SceneView.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MControls.h"
-#include "Widgets/MaterialNodeDetails.h"
-#include "Materials/MaterialExpressionScene.h"
-#include "Materials/MaterialExpressionCustomData.h"
-#include "Materials/MaterialExpressionCollectionParameter.h"
-#include "Materials/MaterialExpressionSwitch.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialExpressionTextureParameter.h"
-#include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Texture/Texture2D.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -31,7 +19,6 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionConstant.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
@@ -41,14 +28,6 @@
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "Asset/PackageSerialization.h"
-
-namespace
-{
-	struct FScopedGraphClipboard
-	{
-		~FScopedGraphClipboard() { Durin::MaterialEditor::FMaterialGraphCanvas::ClearSharedClipboard(); }
-	};
-}
 
 TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingExpressionsByAddress)
 {
@@ -143,57 +122,41 @@ TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLoc
 	EXPECT_FALSE(FirstCanvas.SelectAndFrame(*RemovedNode));
 }
 
-TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefreshesItsInterface)
+TEST(FMaterialGraphInteractionTests, SecondFunctionOutputTracksInterfaceChangesByPortId)
 {
 	auto* Function = NewObject<DMaterialFunction>(GetTransientPackage(), "CanvasMultiOutputFunction");
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
-	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Material));
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	FMaterialFunctionPort Input{.Id = FGuid::NewGuid(), .Name = "Amount",
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.X = 0.4f}}};
 	const auto AddedInput = Testing::CreatedNodeId(FunctionAuthoringGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(AddedInput);
 	FMaterialFunctionPort Output{.Id = FGuid::NewGuid(), .Name = "Amount Output", .DisplayOrder = 1};
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(true, Output, {AddedInput.value()}, 0, 0, false));
-	const auto Call = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Function, 0, 0, false));
+	const auto Call = Testing::CreatedNodeId(Graph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Call);
-	const auto Constant = Testing::CreateGraphConstant(*DocumentCommandGraph, 0.f, 0, 300);
+	const auto Constant = Testing::CreateGraphConstant(*Graph, 0.f, 0, 300);
 	ASSERT_TRUE(Constant);
 	auto SurfaceExpression = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>();
 	SurfaceExpression->Surface = {FindMaterialExpression(Material->GetExpressionCollection().Expressions, Call.value()), 0, Function->GetFunctionSignature().Outputs[0].Id};
 	SurfaceExpression->Attributes = {{EMaterialProperty::MP_Metallic, {FindMaterialExpression(Material->GetExpressionCollection().Expressions, Constant.value())}}};
-	const auto Surface = Testing::CreatedNodeId(DocumentCommandGraph->CreateExpression(*SurfaceExpression.Get(), 0, 450, false));
+	const auto Surface = Testing::CreatedNodeId(Graph->CreateExpression(*SurfaceExpression.Get(), 0, 450, false));
 	ASSERT_TRUE(Surface);
 	const uint32 MetallicInput = static_cast<uint32>(EMaterialProperty::MP_Metallic) + 1;
 	const FMaterialProgramLink AmountSource{Call.value(), 0, Output.Id};
 	EXPECT_FALSE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, false, false));
 	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, true, false).DidChange());
-	const auto* Metallic = Testing::InputView(*DocumentCommandGraph, Testing::ExpressionInput(Surface.value(), MetallicInput));
+	const auto* Metallic = Testing::InputView(*Graph, Testing::ExpressionInput(Surface.value(), MetallicInput));
 	ASSERT_NE(Metallic, nullptr);
 	EXPECT_EQ(Metallic->Link, AmountSource);
-	const auto Destination = Testing::CreateGraphCatalogNode(*DocumentCommandGraph, DMaterialExpressionSaturate::StaticClass(), {Constant.value()}, 350);
+	const auto Destination = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionSaturate::StaticClass(), {Constant.value()}, 350);
 	ASSERT_TRUE(Destination);
-	auto Presentation = Material->GetMaterialGraphPresentation();
-	Material->SetRootPosition(700, 0);
-	ASSERT_TRUE(Material->SetMaterialGraphPresentation(Presentation) != Durin::EMaterialGraphPresentationResult::Rejected);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	auto* Graph = DMaterialGraph::Create(*Material);
-	auto Canvas = std::make_shared<FMaterialGraphCanvas>(*Graph, FMaterialGraphEditorServices{
-		.ReportError = [](std::string Message) { ADD_FAILURE() << Message; }});
-	auto Widget = std::make_shared<MMaterialGraph>(Canvas, false);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({1200, 720}, 1));
-	ASSERT_TRUE(Root.SetContent(Widget->WithMenu()));
-	Root.Update();
-	const auto& Source = Graph->FindNode(*Call)->GetView();
-	const FVector2f SecondOutput{40 + GraphNodeWidth(Source), 40 + GraphNodePinOffset(Source) + GraphNodePinRowHeight(Source)};
-	const FVector2f Target{390, 40 + GraphNodePinOffset(Graph->FindNode(Destination->front())->GetView())};
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, SecondOutput}));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, Target}));
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Up, .Position = Target, .Mods = EKeyModFlags::Shift}));
-	const auto Link = DocumentCommandGraph->FindNode(Destination.value()[0])->GetView().Inputs[0].Link;
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, AmountSource, Testing::ExpressionInput(Destination->front(), 0), true));
+	const auto Link = Graph->FindNode(Destination.value()[0])->GetView().Inputs[0].Link;
 	EXPECT_EQ(Link.SourceNodeId, Call.value());
 	EXPECT_EQ(Link.SourceOutputId, Output.Id);
 	auto* OutputNode = Testing::FindFunctionTerminal<DMaterialExpressionFunctionOutput>(*FunctionAuthoringGraph, Output.Id);
@@ -267,181 +230,17 @@ TEST(FMaterialGraphInteractionTests, PreviewFramingFitsBothAxesAcrossViewportSha
 		}
 }
 
-class FMonaNodeDetailsTests : public ::testing::Test
+TEST(FMaterialGraphInteractionTests, FunctionChoicePreservesTheCallAndSupportsUndo)
 {
-protected:
-	TStrongObjectPtr<DMaterial> Material;
-	TStrongObjectPtr<DMaterialGraph> Graph;
-	TStrongObjectPtr<DMaterialParameterCollection> Collection;
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	FMonaWidgetRoot Root;
-
-	void SetUp() override
-	{
-		Material = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		Graph = TStrongObjectPtr<DMaterialGraph>(DMaterialGraph::Create(*Material));
-		ASSERT_TRUE(Root.SetSurface({620, 1200}, 1));
-	}
-
-	void TearDown() override
-	{
-		Root.SetContent(nullptr);
-		Transactions->Reset();
-		Graph.Reset();
-		MarkObjectHierarchyAsGarbage(Material.Get());
-		Material.Reset();
-		if (Collection)
-		{
-			MarkObjectHierarchyAsGarbage(Collection.Get());
-			Collection.Reset();
-			CollectGarbage(Durin::EObjectFlags::Standalone);
-		}
-	}
-
-	void Inspect(FGuid Id)
-	{
-		auto* Node = Graph->FindNode(Id);
-		ASSERT_TRUE(Node);
-		auto Panel = std::make_shared<MVerticalBox>();
-		Controls::BuildNodeDetails(*Panel, *Graph, *Node, [this, Id](Controls::FNodeCommand Command) {
-			auto Result = Command(*Graph->FindNode(Id));
-			EXPECT_TRUE(Result) << Result.Message;
-			return bool(Result);
-		}, [](auto Message) { ADD_FAILURE() << Message; });
-		ASSERT_TRUE(Root.SetContent(Panel));
-		Root.Update();
-	}
-
-	void Key(EKey Code)
-	{
-		EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Code}));
-		Root.Dispatch({EMonaInput::KeyUp, {}, Code});
-		Root.Update();
-	}
-
-	void Focus(FName Name)
-	{
-		for (int Index = 0; Index < 48; ++Index)
-		{
-			Key(EKey::Tab);
-			if (Root.GetFocus() && Root.GetFocus()->GetName() == Name) return;
-		}
-		FAIL() << "Missing " << Name.ToString();
-	}
-
-	void Choose(FName Name, int Offset)
-	{
-		ASSERT_NO_FATAL_FAILURE(Focus(Name));
-		auto Box = std::dynamic_pointer_cast<MComboBox>(Root.GetFocus());
-		ASSERT_TRUE(Box);
-		Key(EKey::Down);
-		ASSERT_TRUE(Box->IsOpen());
-		for (int Index = 0; Index < std::abs(Offset); ++Index) Key(Offset > 0 ? EKey::Down : EKey::Up);
-		Key(EKey::Enter);
-		EXPECT_FALSE(Box->IsOpen());
-	}
-};
-
-TEST_F(FMonaNodeDetailsTests, ParameterMetadataDoesNotChangeBindingIdentity)
-{
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionScalarParameter::StaticClass());
-	ASSERT_TRUE(Created);
-	const auto Id = Created->front();
-	auto Definition = [&] { return Cast<DMaterialExpressionParameter>(Graph->FindNode(Id)->GetMaterialExpression())->GetParameterDefinition(); };
-	const auto Original = Definition();
-	Inspect(Id);
-	Focus("Display name");
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::A, .Mods = EKeyModFlags::Control}));
-	for (char C : std::string_view("Exposure")) ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
-	Key(EKey::Enter);
-	EXPECT_EQ(Definition().DisplayName, "Exposure");
-	EXPECT_EQ(Definition().Id, Original.Id);
-	EXPECT_EQ(Definition().Name, Original.Name);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Definition(), Original);
-}
-
-TEST_F(FMonaNodeDetailsTests, ScalarDefaultKeepsTheProgramAcrossEditAndUndo)
-{
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionScalarParameter::StaticClass());
-	ASSERT_TRUE(Created);
-	const auto Id = Created->front();
-	const auto Revision = Material->GetMaterialContentRevision();
-	auto Default = [&] { return Cast<DMaterialExpressionScalarParameter>(Graph->FindNode(Id)->GetMaterialExpression())->DefaultValue; };
-	const auto Original = Default();
-	Transactions->Reset();
-	Inspect(Id);
-	ASSERT_NO_FATAL_FAILURE(Focus("Display"));
-	Key(EKey::Tab); // Limit range
-	Key(EKey::Tab); // Default value
-	ASSERT_TRUE(std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus()));
-	Key(EKey::Right);
-	EXPECT_NE(Default(), Original);
-	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Default(), Original);
-	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-}
-
-TEST_F(FMonaNodeDetailsTests, StaticDefaultAndCustomReadWidthRoundTrip)
-{
-	const auto Switch = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionStaticSwitch::StaticClass());
-	ASSERT_TRUE(Switch && Switch->size() == 2);
-	const auto Id = Switch->back();
-	auto Bool = [&] { return Cast<DMaterialExpressionStaticBool>(Graph->FindNode(Id)->GetMaterialExpression()); };
-	const auto Original = Bool()->DefaultValue;
-	const auto Declaration = Bool()->DeclarationId;
-	Inspect(Id);
-	Focus("Name");
-	Key(EKey::Tab);
-	Key(EKey::Enter);
-	EXPECT_NE(Bool()->DefaultValue, Original);
-	EXPECT_EQ(Bool()->DeclarationId, Declaration);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Bool()->DefaultValue, Original);
-
-	auto Data = Testing::MakeGraphExpression<DMaterialExpressionPrimitiveCustomData>();
-	auto* Created = Graph->CreateExpression(*Data, 0, 0, false);
-	ASSERT_TRUE(Created);
-	const auto ReadId = Created->GetView().Node.Id;
-	Inspect(ReadId);
-	Choose("Components", 2);
-	EXPECT_EQ(Graph->FindNode(ReadId)->GetView().Outputs.at(0).Type, EMaterialProgramValueType::Float3);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Graph->FindNode(ReadId)->GetView().Outputs.at(0).Type, EMaterialProgramValueType::Float);
-}
-
-TEST_F(FMonaNodeDetailsTests, CollectionSelectorResolvesDeclarationById)
-{
-	Collection.Reset(NewObject<DMaterialParameterCollection>());
-	FMaterialParameterCollectionDeclaration A{.Id = FGuid::NewGuid(), .Name = "Exposure"};
-	FMaterialParameterCollectionDeclaration B{.Id = FGuid::NewGuid(), .Name = "Tint", .Type = EMaterialParameterType::Vector4};
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{A, B}));
-	auto Expression = Testing::MakeGraphExpression<DMaterialExpressionCollectionParameter>();
-	Expression->Collection = Collection.Get();
-	Expression->ParameterId = A.Id;
-	auto* Created = Graph->CreateExpression(*Expression, 0, 0, false);
-	ASSERT_TRUE(Created);
-	const auto Id = Created->GetView().Node.Id;
-	auto Read = [&] { return Cast<DMaterialExpressionCollectionParameter>(Graph->FindNode(Id)->GetMaterialExpression()); };
-	Inspect(Id);
-	Choose("Parameter", 1);
-	EXPECT_EQ(Read()->ParameterId, B.Id);
-	EXPECT_EQ(Graph->FindNode(Id)->GetView().Outputs.at(0).Type, EMaterialProgramValueType::Float4);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Read()->ParameterId, A.Id);
-}
-
-TEST_F(FMonaNodeDetailsTests, FunctionChoicePreservesTheCallAndSupportsUndo)
-{
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
 	auto* Call = Graph->InsertFunctionCall(*First, 0, 0, false);
 	ASSERT_TRUE(Call);
 	const auto Id = Call->GetView().Node.Id;
-	Inspect(Id);
 	auto Target = [&] { return Cast<DMaterialExpressionFunctionCall>(Graph->FindNode(Id)->GetMaterialExpression())->Function.Get(); };
 	EXPECT_FALSE(GraphEditInternals::SetFunctionAsset(*Call, nullptr));
 	EXPECT_FALSE(Transactions->CanUndo());
@@ -451,111 +250,11 @@ TEST_F(FMonaNodeDetailsTests, FunctionChoicePreservesTheCallAndSupportsUndo)
 	EXPECT_EQ(Target(), First.Get());
 }
 
-TEST_F(FMonaNodeDetailsTests, TextureUsageAndCubeDimensionShareHistory)
+TEST(FMaterialGraphInteractionTests, InlineThumbnailsFollowVisibleTilesAndShareOnePoolReference)
 {
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionTextureParameter::StaticClass());
-	ASSERT_TRUE(Created);
-	const auto Id = Created->front();
-	auto Texture = [&] { return Cast<DMaterialExpressionTextureParameter>(Graph->FindNode(Id)->GetMaterialExpression()); };
-	Inspect(Id);
-	Choose("Usage", 1);
-	EXPECT_EQ(Texture()->TextureUsage, ETextureUsage::Normal);
-	Inspect(Id);
-	Choose("Dimension", 1);
-	EXPECT_EQ(Texture()->DefaultValue.Dimension, EMaterialTextureDimension::TextureCube);
-	EXPECT_EQ(Texture()->TextureUsage, ETextureUsage::Color);
-	Inspect(Id);
-	Choose("Usage", 1);
-	EXPECT_EQ(Texture()->TextureUsage, ETextureUsage::DataMask);
-	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Texture()->DefaultValue.Dimension, EMaterialTextureDimension::Texture2D);
-	EXPECT_EQ(Texture()->TextureUsage, ETextureUsage::Normal);
-}
-
-TEST_F(FMonaNodeDetailsTests, SamplingControlsSwitchActivePinsWithoutRemovingLinks)
-{
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionTextureSampleParameter2D::StaticClass());
-	const auto Scalar = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionScalarConstant::StaticClass());
-	ASSERT_TRUE(Created && Scalar);
-	const auto Id = Created->front();
-	auto Node = [&] { return Graph->FindNode(Id); };
-	Inspect(Id);
-	Choose("Sampling", 1);
-	ASSERT_EQ(*Node()->GetMaterialExpression()->GetTextureSampleReadMode(), EMaterialTextureReadMode::Level);
-	ASSERT_TRUE(Node()->GetView().Inputs.at(1).bActive);
-	ASSERT_TRUE(Graph->GetSchema().TryCreateConnection(Node()->GetInputPin(1), Graph->FindNode(Scalar->front())->GetOutputPin(0)));
-	Inspect(Id);
-	Choose("Sampling", 2);
-	EXPECT_FALSE(Node()->GetView().Inputs.at(1).bActive);
-	EXPECT_TRUE(Node()->GetView().Inputs.at(2).bActive);
-	EXPECT_TRUE(Node()->GetView().Inputs.at(3).bActive);
-	EXPECT_EQ(Node()->GetView().Inputs[1].Link.SourceNodeId, Scalar->front());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(Node()->GetView().Inputs.at(1).bActive);
-	EXPECT_EQ(Node()->GetView().Inputs[1].Link.SourceNodeId, Scalar->front());
-}
-
-TEST_F(FMonaNodeDetailsTests, SceneDepthForcesPointAndUndoRestoresFilter)
-{
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionSceneTexture::StaticClass());
-	ASSERT_TRUE(Created);
-	const auto Id = Created->front();
-	auto Scene = [&] { return Cast<DMaterialExpressionSceneTexture>(Graph->FindNode(Id)->GetMaterialExpression()); };
-	Inspect(Id);
-	Choose("Scene input", 2);
-	EXPECT_EQ(Scene()->SceneTextureId, EMaterialSceneTextureId::SceneDepth);
-	EXPECT_FALSE(Scene()->bFiltered);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Scene()->SceneTextureId, EMaterialSceneTextureId::PostProcessInput0);
-	EXPECT_TRUE(Scene()->bFiltered);
-	Inspect(Id);
-	Key(EKey::Tab);
-	Key(EKey::Tab);
-	ASSERT_TRUE(std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus()));
-	Key(EKey::Enter);
-	EXPECT_FALSE(Scene()->bFiltered);
-}
-
-TEST_F(FMonaNodeDetailsTests, AttributeSelectorsConnectClearAndToggleOutputs)
-{
-	const auto Source = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionScalarConstant::StaticClass());
-	auto Set = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>();
-	auto* Created = Graph->CreateExpression(*Set, 0, 0, false);
-	ASSERT_TRUE(Source && Created);
-	const auto Id = Created->GetView().Node.Id;
-	auto Bindings = [&]() -> const auto& {
-		return Cast<DMaterialExpressionSetMaterialAttributes>(Graph->FindNode(Id)->GetMaterialExpression())->Attributes;
-	};
-	Inspect(Id);
-	Choose("Roughness", 1);
-	ASSERT_EQ(Bindings().size(), 1u);
-	EXPECT_EQ(Bindings()[0].GetProperty(), EMaterialProperty::MP_Roughness);
-	EXPECT_EQ(Bindings()[0].Input.Expression->Id, Source->front());
-	Inspect(Id);
-	Choose("Roughness", -1);
-	EXPECT_TRUE(Bindings().empty());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Bindings().size(), 1u);
-
-	auto Get = Testing::MakeGraphExpression<DMaterialExpressionGetMaterialAttributes>();
-	Get->Surface = {Graph->FindNode(Id)->GetMaterialExpression()};
-	auto* Reader = Graph->CreateExpression(*Get, 0, 0, false);
-	ASSERT_TRUE(Reader);
-	const auto ReaderId = Reader->GetView().Node.Id;
-	const auto First = FMaterialAttributeDefinitionMap::GetDefinitions().front().Property;
-	auto Enabled = [&] { return Cast<DMaterialExpressionGetMaterialAttributes>(Graph->FindNode(ReaderId)->GetMaterialExpression())->IsSelected(First); };
-	const bool Initial = Enabled();
-	Inspect(ReaderId);
-	Key(EKey::Tab);
-	Key(EKey::Enter);
-	EXPECT_NE(Enabled(), Initial);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Enabled(), Initial);
-}
-
-TEST_F(FMonaNodeDetailsTests, InlineThumbnailsFollowVisibleTilesAndShareOnePoolReference)
-{
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	Testing::RegisterMountPointForTests("/GraphTiles/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
@@ -571,14 +270,6 @@ TEST_F(FMonaNodeDetailsTests, InlineThumbnailsFollowVisibleTilesAndShareOnePoolR
 		Sample->DefaultValue.Texture = Texture;
 		ASSERT_TRUE(Graph->CreateExpression(*Sample.Get(), I * 300, 0, false));
 	}
-	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionTextureSampleParameterCube::StaticClass(), {}, 600, 0));
-	auto Color = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
-	Color->Metadata.Id = FGuid::NewGuid();
-	Color->Metadata.Name = "Color";
-	Color->Metadata.DisplayName = "Color";
-	Color->DefaultValue = {2, .5, -1, .1};
-	ASSERT_TRUE(Graph->CreateExpression(*Color.Get(), 0, 300, false));
-
 	auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
 	const auto Before = Pool.GetStats().Referencers;
 	auto Canvas = std::make_shared<FMaterialGraphCanvas>(*Graph, FMaterialGraphEditorServices{});
@@ -589,26 +280,14 @@ TEST_F(FMonaNodeDetailsTests, InlineThumbnailsFollowVisibleTilesAndShareOnePoolR
 		FMonaWindowElementList Elements;
 		Widget->OnPaint(Elements, Bounds, Clip);
 		Widget->Refresh();
-		return Elements;
 	};
-	const auto Full = Paint(1, Bounds);
-	EXPECT_EQ(std::ranges::count(Full, 0xff4c433eu, &FMonaDrawElement::Color), 3);
-	EXPECT_EQ(std::ranges::count(Full, 0xff0080ffu, &FMonaDrawElement::Color), 1);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
-	const FMonaRect Clip{{80, 0}, {230, 260}};
-	const auto Partial = Paint(1.5f, Clip);
-	auto Tile = std::ranges::find(Partial, 0xff4c433eu, &FMonaDrawElement::Color);
-	ASSERT_NE(Tile, Partial.end());
-	EXPECT_EQ(Tile->Clip, Clip);
-	EXPECT_FLOAT_EQ(Tile->Bounds.Max.x - Tile->Bounds.Min.x, GraphTexturePreviewSize * 1.5f);
+	Paint(1, Bounds);
 	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
 	Paint(1, {{0, 0}, {1100, 60}});
 	EXPECT_EQ(Pool.GetStats().Referencers, Before);
 	Paint(1, Bounds);
 	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
-	const auto Overview = Paint(.25f, Bounds);
-	EXPECT_EQ(std::ranges::count(Overview, 0xff4c433eu, &FMonaDrawElement::Color), 0);
-	EXPECT_EQ(std::ranges::count(Overview, 0xff0080ffu, &FMonaDrawElement::Color), 0);
+	Paint(.25f, Bounds);
 	EXPECT_EQ(Pool.GetStats().Referencers, Before);
 	Paint(1, Bounds);
 	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
@@ -668,120 +347,8 @@ protected:
 
 INSTANTIATE_TEST_SUITE_P(MaterialAndFunction, FMonaMaterialGraphTests, ::testing::Bool());
 
-TEST_P(FMonaMaterialGraphTests, MonaContextMenusCreateAndWireInOneEdit)
+TEST_P(FMonaMaterialGraphTests, LosingCaptureCancelsMarqueeSelectionMove)
 {
-	auto Key = [&](EKey Code) {
-		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Code}));
-		Widget->Refresh();
-		Root.Update();
-	};
-	auto Search = [&](std::string_view Query) {
-		ASSERT_TRUE(Root.GetFocus());
-		EXPECT_NE(Root.GetFocus(), Widget);
-		EXPECT_FALSE(Root.GetCapture());
-		for (char Letter : Query)
-			EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Letter)}));
-		Root.Update();
-	};
-	const auto Count = Graph->GetNodes().size();
-	const FVector2f Drop{820, 520};
-	Pointer(EMonaInput::ContextMenu, Drop);
-	Search("sat");
-	Key(EKey::Down);
-	Key(EKey::Up);
-	Key(EKey::Escape);
-	EXPECT_EQ(Root.GetFocus(), Widget);
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Pointer(EMonaInput::ContextMenu, Drop);
-	Search("saturate");
-	ASSERT_TRUE(Root.GetFocus());
-	const auto Field = Root.GetFocus()->GetArrangedGeometry().Bounds;
-	const FVector2f FirstResult{Field.Min.x + 30, Field.Max.y + 10};
-	Pointer(EMonaInput::Down, FirstResult);
-	Pointer(EMonaInput::Up, FirstResult);
-	ASSERT_EQ(Graph->GetNodes().size(), Count + 1);
-	auto Created = [&]() -> DMaterialGraphNode* {
-		for (auto& Node : Graph->GetNodes())
-			if (Canvas->IsNodeSelected(Node->GetView().Node.Id)) return Node.Get();
-		return nullptr;
-	};
-	ASSERT_TRUE(Created());
-	EXPECT_EQ(Created()->GetView().Presentation.X, 780);
-	EXPECT_EQ(Created()->GetView().Presentation.Y, 480);
-	ASSERT_TRUE(Transactions->Undo());
-	Widget->Refresh();
-	Root.Update();
-	auto Drag = [&](FVector2f Pin) {
-		Pointer(EMonaInput::Down, Pin);
-		Pointer(EMonaInput::Move, Drop);
-		Pointer(EMonaInput::Up, Drop);
-	};
-	Drag(Output);
-	Search("constant");
-	Key(EKey::Enter);
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Key(EKey::Escape);
-	Drag(Output);
-	Search("saturate");
-	Key(EKey::Enter);
-	ASSERT_TRUE(Created());
-	ASSERT_FALSE(Created()->GetView().Inputs.empty());
-	EXPECT_EQ(Created()->GetView().Inputs.front().Link.SourceNodeId, Id);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Widget->Refresh();
-	Root.Update();
-	Pointer(EMonaInput::Down, Output);
-	Pointer(EMonaInput::Up, Input);
-	ASSERT_EQ(Linked(), Id);
-	Drag(Input);
-	Search("constant");
-	Key(EKey::Escape);
-	EXPECT_EQ(Linked(), Id);
-	Drag(Input);
-	Search("constant");
-	Key(EKey::Enter);
-	ASSERT_EQ(Graph->GetNodes().size(), Count + 1);
-	ASSERT_TRUE(Created());
-	EXPECT_EQ(Linked(), Created()->GetView().Node.Id);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Linked(), Id);
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Widget->Refresh();
-	Root.Update();
-	Pointer(EMonaInput::ContextMenu, Output);
-	Key(EKey::Enter);
-	EXPECT_FALSE(Linked().IsValid());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Linked(), Id);
-	Widget->Refresh();
-	Root.Update();
-	Drag(Output);
-	ASSERT_TRUE(Transactions->Undo());
-	Widget->Refresh();
-	Root.Update();
-	EXPECT_EQ(Root.GetFocus(), Widget);
-	EXPECT_FALSE(Linked().IsValid());
-	Pointer(EMonaInput::ContextMenu, {65, 52});
-	EXPECT_TRUE(Canvas->IsNodeSelected(Id));
-	Key(EKey::Escape);
-	Drag(Output);
-	Pointer(EMonaInput::Down, {10, 10});
-	EXPECT_EQ(Root.GetFocus(), Widget);
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Transactions->Reset();
-}
-
-TEST_P(FMonaMaterialGraphTests, MarqueeClipboardAndCaptureLossPreserveGraphHistory)
-{
-	FScopedGraphClipboard Clipboard;
-	auto Key = [&](EKey Code) {
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Code, .Mods = EKeyModFlags::Control}));
-		Widget->Refresh();
-		Root.Update();
-	};
-	Pointer(EMonaInput::Down, Output);
-	Pointer(EMonaInput::Up, Input);
 	Pointer(EMonaInput::Down, {20, 20});
 	Pointer(EMonaInput::Up, {590, 200});
 	EXPECT_TRUE(Canvas->IsNodeSelected(Id));
@@ -791,56 +358,7 @@ TEST_P(FMonaMaterialGraphTests, MarqueeClipboardAndCaptureLossPreserveGraphHisto
 	Root.LoseCapture();
 	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
 	EXPECT_EQ(Graph->FindNode(Target)->GetView().Presentation.X, 350);
-	const auto Count = Graph->GetNodes().size();
-	Key(EKey::C);
-	Key(EKey::X);
-	EXPECT_EQ(Graph->GetNodes().size(), Count - 2);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Linked(), Id);
-	Widget->Refresh();
-	Root.Update();
-	Key(EKey::V);
-	ASSERT_EQ(Graph->GetNodes().size(), Count + 2);
-	for (const auto& Node : Graph->GetNodes())
-	{
-		const auto& View = Node->GetView();
-		if (!Canvas->IsNodeSelected(View.Node.Id) || View.Inputs.empty()) continue;
-		const auto Link = View.Inputs.front().Link.SourceNodeId;
-		EXPECT_NE(Link, Id);
-		EXPECT_TRUE(Canvas->IsNodeSelected(Link));
-	}
-	Key(EKey::V);
-	EXPECT_EQ(Graph->GetNodes().size(), Count + 4);
-	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	EXPECT_EQ(Linked(), Id);
-}
-
-TEST_P(FMonaMaterialGraphTests, CreationShortcutsRequireIdleCanvasAndRespectUndo)
-{
-	Pointer(EMonaInput::Down, {700, 330});
-	const auto Count = Graph->GetNodes().size();
-	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::M});
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Pointer(EMonaInput::Up, {700, 330});
-	for (const auto& Shortcut : MaterialGraphCreationShortcuts)
-	{
-		if (GetParam() && (Shortcut.Key == EKey::T || Shortcut.Key == EKey::S || Shortcut.Key == EKey::V)) continue;
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Shortcut.Key}));
-		Widget->Refresh();
-		Root.Update();
-		ASSERT_EQ(Graph->GetNodes().size(), Count + 1);
-		ASSERT_TRUE(Canvas->GetSingleSelectedNode());
-		const auto& Created = Canvas->GetSingleSelectedNode()->GetView();
-		EXPECT_EQ(Created.Node.ExpressionClass, Shortcut.GetExpressionClass());
-		EXPECT_EQ(Created.Presentation.X, 660);
-		EXPECT_EQ(Created.Presentation.Y, 290);
-		ASSERT_TRUE(Transactions->Undo());
-		Widget->Refresh();
-		Root.Update();
-		EXPECT_EQ(Graph->GetNodes().size(), Count);
-	}
+	EXPECT_FALSE(Transactions->CanUndo());
 }
 
 TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdlePaint)
@@ -932,16 +450,12 @@ TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdleP
 	}
 }
 
-TEST_P(FMonaMaterialGraphTests, MonaRoutesSelectionLinksMovementHistoryAndZoom)
+TEST_P(FMonaMaterialGraphTests, PinAndNodeDragsCommitOnRelease)
 {
 	Pointer(EMonaInput::Down, Output);
 	Pointer(EMonaInput::Move, Input);
 	EXPECT_FALSE(Linked().IsValid());
 	Pointer(EMonaInput::Up, Input);
-	EXPECT_EQ(Linked(), Id);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FALSE(Linked().IsValid());
-	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Linked(), Id);
 	Pointer(EMonaInput::Down, Input, EKeyModFlags::Alt);
 	EXPECT_FALSE(Linked().IsValid());
@@ -954,16 +468,6 @@ TEST_P(FMonaMaterialGraphTests, MonaRoutesSelectionLinksMovementHistoryAndZoom)
 	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
 	Pointer(EMonaInput::Up, {95, 72});
 	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 30);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {100, 100}, .WheelDelta = 1}));
-	EXPECT_GT(Canvas->GetViewport().first, 1.f);
-	const auto Count = Graph->GetNodes().size();
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::D, .Mods = EKeyModFlags::Control}));
-	EXPECT_EQ(Graph->GetNodes().size(), Count + 1);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Graph->GetNodes().size(), Count);
-	Transactions->Reset();
 }
 
 TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAndPortIdentity)

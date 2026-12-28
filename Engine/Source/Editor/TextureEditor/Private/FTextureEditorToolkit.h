@@ -46,7 +46,6 @@ namespace Durin::TextureEditor
 	protected:
 		auto PostInitAssetEditor() -> void override;
 	private:
-		friend struct FTextureEditorToolkitTestAccess;
 		friend class FTextureEditorWorkspace;
 		auto OnAssetReloaded(DObject& Asset) -> void override;
 		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override;

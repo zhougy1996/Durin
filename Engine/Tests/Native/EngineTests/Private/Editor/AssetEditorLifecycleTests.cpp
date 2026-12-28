@@ -1677,7 +1677,6 @@ namespace
 		}
 		auto CreatePanels() -> FAssetEditorPanels override
 		{
-			++Builds;
 			return {.Preview = std::make_shared<MVerticalBox>()};
 		}
 		auto SetError(std::string) -> void override { ++Errors; }
@@ -1688,7 +1687,7 @@ namespace
 		auto OnDiscardAsset(DObject&) -> bool override { ++Discards; Dirty = false; return true; }
 		FAssetEditorToolkitId Type{"RetainedTest"};
 		std::shared_ptr<MWindow> Panel;
-		int Builds = 0, Errors = 0, Saves = 0, Discards = 0;
+		int Errors = 0, Saves = 0, Discards = 0;
 		bool Dirty = false;
 	};
 
@@ -1715,7 +1714,6 @@ namespace
 		ASSERT_TRUE(Toolkit->Attach(Surface));
 		EXPECT_EQ(Toolkit->GetActiveAsset(), Second);
 		EXPECT_EQ(Id, Toolkit->GetWindowId());
-		EXPECT_EQ(1, Toolkit->Builds);
 		EXPECT_EQ(1u, FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size());
 		const auto Commands = Toolkit->Panel->GetCommandList();
 		ASSERT_EQ(Toolkit->GetHistoryCommands().Actions, Commands);

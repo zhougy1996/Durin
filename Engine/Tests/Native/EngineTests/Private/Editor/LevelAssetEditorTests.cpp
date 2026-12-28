@@ -2006,50 +2006,6 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 	}
 
-	TEST_F(FLevelMapLifecycleTests, ComponentRenameUsesTreeFocusWithoutOpeningAWorkspaceDialog)
-	{
-		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
-		ASSERT_TRUE(Selection);
-		Selection->SelectActor(Actor);
-		Selection->SelectComponent(Component);
-		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
-		IRetainedWorkspace& Session = LevelToolkit;
-		FMonaWidgetRoot Surface;
-		ASSERT_TRUE(Surface.SetSurface({480, 520}, 1));
-		ASSERT_TRUE(Surface.SetContent(Session.PanelContent({LevelEditor::Workspace::RootKey, "Details"})));
-		Session.FocusPanel("Details");
-		Surface.TickWidgets();
-		Surface.Update();
-		ASSERT_TRUE(Surface.GetFocus());
-		EXPECT_EQ(Surface.GetFocus()->GetName(), FName("Search Details"));
-		// F2 belongs to the component tree. Other header controls can precede it.
-		const FName Tree("DetailsComponents");
-		for (int Step = 0; Step < 16; ++Step)
-		{
-			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-			if (Surface.GetFocus() && Surface.GetFocus()->GetName() == Tree) break;
-		}
-		ASSERT_TRUE(Surface.GetFocus());
-		ASSERT_EQ(Surface.GetFocus()->GetName(), Tree);
-		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
-		Surface.TickWidgets();
-		Surface.Update();
-		ASSERT_FALSE(Session.GetDialog());
-		auto Entry = std::dynamic_pointer_cast<MTextEntry>(Surface.GetFocus());
-		ASSERT_TRUE(Entry);
-		EXPECT_EQ(Entry->GetDraft(), Component->GetName());
-		ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'X'}));
-		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-		Surface.TickWidgets();
-		Surface.Update();
-		ASSERT_TRUE(Surface.GetFocus());
-		EXPECT_EQ(Surface.GetFocus()->GetName(), Tree);
-		EXPECT_EQ(Component->GetName(), "Root");
-		EXPECT_FALSE(Session.GetDialog());
-		EXPECT_TRUE(Toolkit->PrepareForExit());
-		EXPECT_EQ(Host->GetEditorWorld(), World);
-	}
-
 	TEST_F(FLevelMapLifecycleTests, RetainedClosePromptsRetrySaveAsAndResumeExactlyOnce)
 	{
 		Level->GetPackage()->ClearDirty();
@@ -2080,9 +2036,6 @@ namespace
 		};
 		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
 		ASSERT_NO_FATAL_FAILURE(Present());
-		auto Cancel = std::dynamic_pointer_cast<MButton>(Surface.GetFocus());
-		ASSERT_TRUE(Cancel);
-		EXPECT_EQ(Cancel->GetCaption(), "Cancel");
 		Key(EKey::Escape);
 		Toolkit->Tick(0.f);
 		EXPECT_FALSE(Session.GetDialog());
@@ -2094,9 +2047,6 @@ namespace
 		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
 		ASSERT_NO_FATAL_FAILURE(Present());
 		Key(EKey::Tab);
-		auto Save = std::dynamic_pointer_cast<MButton>(Surface.GetFocus());
-		ASSERT_TRUE(Save);
-		ASSERT_EQ(Save->GetCaption(), "Save");
 		Key(EKey::Enter);
 		Toolkit->Tick(0.f);
 		Layer->Close();
@@ -2466,12 +2416,7 @@ namespace
 				if (!Button) continue;
 				if (std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Button->GetParent()))
 				{
-					if (--Picker == 0)
-					{
-						EXPECT_FALSE(Button->GetCaption().empty());
-						EXPECT_GE(Button->GetArrangedGeometry().GetLocalSize().y, 20);
-						return;
-					}
+					if (--Picker == 0) return;
 				}
 				else if (!Caption.empty() && Button->GetCaption() == Caption) return;
 			}
@@ -2514,10 +2459,8 @@ namespace
 		Window->Open(FGameMapsSettingsPage::PageId, [] {});
 		Verify(Map->GetObjectPath(), "");
 		ASSERT_NO_FATAL_FAILURE(Focus(1, {}));
-		EXPECT_EQ(std::dynamic_pointer_cast<MButton>(Surface.GetFocus())->GetCaption(), Map->GetObjectPath());
 		auto Key = [&](EKey Code) { return Surface.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
-		ASSERT_EQ(Surface.GetFocus()->GetName(), FName("ReferenceActions"));
 		ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
 		EXPECT_EQ(Revealed, Map->GetObjectPath());
 

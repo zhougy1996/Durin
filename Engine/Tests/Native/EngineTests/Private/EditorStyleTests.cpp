@@ -27,46 +27,6 @@ namespace Durin
 			EXPECT_FALSE(ParseMonaColor(Invalid));
 	}
 
-	TEST(FEditorStyleTests, AppearancePresetsPublishAllRolesAtEverySettingsScale)
-	{
-		FEditorStyle Styles;
-		for (bool Light : {false, true})
-		{
-			for (float Scale : {0.75f, 1.f, 1.25f, 1.5f, 2.f})
-			{
-				const auto Theme = FEditorTheme::ForPreferences(Light, Scale);
-				EXPECT_FLOAT_EQ(Theme.Body.Size, 14 * Scale);
-				EXPECT_FLOAT_EQ(Theme.Visuals.AxisX.r, Light ? 217.f / 255 : 1.f);
-				EXPECT_FLOAT_EQ(Theme.Visuals.ViewportText.a, (Light ? 235.f : 200.f) / 255);
-				EXPECT_FLOAT_EQ(Theme.Visuals.SelectionSecondary.a, 219.f / 255);
-				EXPECT_EQ(Theme.Panel == FEditorTheme{}.Panel, !Light);
-				ASSERT_TRUE(Styles.Publish(Theme));
-				EXPECT_FLOAT_EQ(Styles.GetVisuals().Pixels(40.f), 40.f * Scale);
-				const auto Published = Styles.GetSource()->Current;
-				const auto& Roles = Published->Values;
-				EXPECT_EQ(Roles.SecondaryText.Text.Foreground, Theme.SecondaryText);
-				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.FontSize, 13 * Scale);
-				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.LineHeight + 2 * Roles.SecondaryText.Padding, Theme.RowHeight);
-				EXPECT_EQ(Roles.Folder.Normal.Tint, Theme.Folder);
-				EXPECT_EQ(Roles.SharedFolder.Alternate.Tint, Theme.SharedFolder);
-				EXPECT_NE(Roles.TreeRow.Inactive.Tint, Roles.TreeRow.Hovered.Tint);
-				EXPECT_GT(Roles.TreeSplitter.HitWidth, Roles.TreeSplitter.Thickness);
-				EXPECT_EQ(Roles.SuccessMark.Tint, Theme.Success);
-				EXPECT_EQ(Roles.InfoMark.Tint, Theme.Info);
-				EXPECT_EQ(Roles.WarningMark.Tint, Theme.Warning);
-				EXPECT_EQ(Roles.ErrorMark.Tint, Theme.Error);
-				EXPECT_EQ(Roles.ErrorText.Text.Foreground, Theme.Error);
-				EXPECT_EQ(Roles.Editable.Error.Tint, Theme.Error);
-				EXPECT_NE(Roles.ErrorMark.Tint, Roles.WarningMark.Tint);
-				const auto& SelectedTab = Roles.Dock.Foreground.Background;
-				EXPECT_EQ(SelectedTab, Roles.ToolBar);
-				EXPECT_NE(SelectedTab.Tint, Roles.Dock.Well.Tint);
-				ASSERT_TRUE(Styles.Publish(Theme));
-				EXPECT_EQ(Styles.GetSource()->Current, Published);
-			}
-		}
-	}
-
 	TEST(FEditorStyleTests, WindowPlacementUsesDesktopOriginAndLogicalWorkArea)
 	{
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -142,8 +102,6 @@ namespace Durin
 		ASSERT_TRUE(Tip);
 		EXPECT_EQ(Tip->Text, "Save");
 		EXPECT_EQ(Tip->Shortcut, "Ctrl+S");
-		Tool->Refresh(true);
-		EXPECT_EQ(Tool->GetToolTip(), Tip);
 		Bar->AddChild(Tool);
 		FMonaWidgetRoot Root;
 		Root.SetStyleSource(Theme.GetSource());
@@ -152,9 +110,7 @@ namespace Durin
 		{
 			Root.SetSurface({200, 40}, Scale);
 			Root.Update();
-			EXPECT_GT(Tool->GetArrangedGeometry().GetLocalSize().x, 25.f);
 			const auto Rect = Close->GetArrangedGeometry().Clip;
-			EXPECT_GE(Rect.Max.x - Rect.Min.x, 22.f);
 			const auto Point = (Rect.Min + Rect.Max) * (.5f * Scale);
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));

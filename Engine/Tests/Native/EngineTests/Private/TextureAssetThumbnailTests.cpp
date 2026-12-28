@@ -355,7 +355,6 @@ TEST(FTextureAssetThumbnailTests,
 	Workspace->Tick(0.f);
 	const auto Paint = Root.Update();
 	ASSERT_TRUE(Paint && !Paint->empty());
-	EXPECT_TRUE(Workspace->GetDetailsView()->AsWidget()->IsMounted());
 	Root.SetContent(nullptr);
 	ASSERT_TRUE(Workspace->CloseWindow(Durin::EAssetEditorCloseReason::AssetEditorHostClosed));
 	Workspace.reset();

@@ -23,7 +23,6 @@ namespace Durin::TextureEditor
 		auto ResetPan() -> void;
 
 	private:
-		friend struct FTextureEditorToolkitTestAccess;
 		auto Bind(DTexture& Texture) -> void;
 		auto CapturePreviewTarget() const
 		{

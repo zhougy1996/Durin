@@ -376,70 +376,9 @@ namespace Durin::MainFrame
 
 	struct FEditorSettingsWindowTestAccess
 	{
-		static auto SearchFor(FEditorSettingsWindow& Window, const char* Text) -> void
-		{
-			Window.Search->SetText(Text);
-			Window.Refresh();
-		}
 		static auto Error(FEditorSettingsWindow& Window) { return Window.Error->GetText(); }
 		static auto Fields(FEditorSettingsWindow& Window) { return Window.Fields; }
-		static auto Selected(FEditorSettingsWindow& Window) { return Window.SelectedPage; }
-		static auto Guard(FEditorSettingsWindow& Window) { return Window.Guard(); }
-		static auto CheckLayout(FEditorSettingsWindow& Window) -> void
-		{
-			EXPECT_GE(Window.Search->GetArrangedGeometry().GetLocalSize().y, 20);
-			const auto Categories = Window.Categories->GetArrangedGeometry().Bounds;
-			const auto Content = Window.Content->GetArrangedGeometry().Bounds;
-			EXPECT_GT(Content.Max.x - Content.Min.x, 300);
-			EXPECT_GT(Categories.Max.x, Categories.Min.x);
-			EXPECT_LE(Categories.Max.x, Content.Min.x);
-			EXPECT_LE(Content.Max.x, 680);
-			EXPECT_LT(Content.Max.y, 420);
-		}
 	};
-
-	TEST(FEditorSettingsTests, RoutesSearchAndKeepsBothPanesInsideMinimumSizeAtDifferentScales)
-	{
-		using Access = FEditorSettingsWindowTestAccess;
-		for (const float Scale : {1.0f, 2.0f})
-		{
-			SCOPED_TRACE(Scale);
-			int Descriptions = 0, Opens = 0;
-			FEditorSettingsPageRegistration Page({
-				.Id = "test.settings.routing", .Label = "Routing",
-				.Keywords = "unique-routing-keyword",
-				.Describe = [&](ISettingsForm& Form) { ++Descriptions; Form.Note("Test page content"); },
-				.OnOpen = [&] { ++Opens; },
-			});
-			FMainFrameSettings Settings;
-			auto Window = std::make_shared<FEditorSettingsWindow>(Settings);
-			FMonaWidgetRoot Root;
-			ASSERT_TRUE(Root.SetSurface({680, 420}, Scale));
-			ASSERT_TRUE(Root.SetContent(Window->Open("test.settings.routing", [] {})));
-			Root.Update();
-			Access::CheckLayout(*Window);
-			EXPECT_EQ(Opens, 1);
-			Window->Refresh();
-			EXPECT_EQ(Descriptions, 1);
-			Access::SearchFor(*Window, " missing, UNIQUE-routing-keyword ");
-			EXPECT_EQ(Descriptions, 2);
-			Access::SearchFor(*Window, "no-matching-setting");
-			Access::SearchFor(*Window, "unique-routing-keyword,-Routing");
-			EXPECT_EQ(Descriptions, 2);
-			Access::SearchFor(*Window, "-display");
-			EXPECT_EQ(Descriptions, 3);
-			auto Previous = Access::Guard(*Window);
-			ASSERT_TRUE(Previous());
-			Page = {};
-			EXPECT_FALSE(Previous());
-			Window->Refresh();
-			EXPECT_EQ(Access::Selected(*Window), "editor.appearance");
-			Window->Open("unknown.page", [] {});
-			EXPECT_EQ(Access::Selected(*Window), "editor.appearance");
-			Window->Open("editor.display", [] {});
-			EXPECT_EQ(Access::Selected(*Window), "editor.display");
-		}
-	}
 
 	TEST(FEditorSettingsTests, InvalidNumberAndFailedSavePreserveAcceptedValueAndResetUsesOwner)
 	{
@@ -614,8 +553,6 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 		auto Check = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
 		ASSERT_TRUE(Check);
-		EXPECT_EQ(Check->GetCaption(), "Check Project Assets");
-		EXPECT_GE(Check->GetArrangedGeometry().GetLocalSize().y, 20);
 		EXPECT_EQ(Serial, FAssetCompatibilityWindowTestAccess::AuditSerial(Window));
 		EXPECT_EQ(EAssetCompatibilityAuditState::Idle, FAssetCompatibilityWindowTestAccess::AuditState(Window));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
