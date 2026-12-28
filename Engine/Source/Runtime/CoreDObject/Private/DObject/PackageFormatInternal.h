@@ -38,6 +38,12 @@ namespace Durin::ObjectPackage::Private
 			|| Kind == EValueKind::Intrinsic || Kind == EValueKind::FixedArray;
 	}
 
+	inline auto FieldLess(const FPropertyTag& A, const FPropertyTag& B) -> bool
+	{
+		if (A.DeclaringType != B.DeclaringType) return BytewiseLess(A.DeclaringType, B.DeclaringType);
+		return BytewiseLess(A.FieldName, B.FieldName);
+	}
+
 	inline auto SortedProperties(std::span<const FPropertyTag> Tags) -> std::vector<const FPropertyTag*>
 	{
 		std::vector<const FPropertyTag*> Result;
@@ -45,10 +51,71 @@ namespace Durin::ObjectPackage::Private
 		for (const auto& Tag : Tags) Result.push_back(&Tag);
 		std::ranges::sort(Result, [](const FPropertyTag* A, const FPropertyTag* B)
 		{
-			if (A->DeclaringType != B->DeclaringType) return BytewiseLess(A->DeclaringType, B->DeclaringType);
-			return BytewiseLess(A->FieldName, B->FieldName);
+			return FieldLess(*A, *B);
 		});
 		return Result;
+	}
+
+	inline auto NameIndex(const std::vector<std::string>& Names, std::string_view Name) -> uint32
+	{
+		if (Name.empty()) return 0;
+		const auto It = std::lower_bound(Names.begin(), Names.end(), Name, BytewiseLess);
+		return It == Names.end() || *It != Name ? 0 : static_cast<uint32>(It - Names.begin() + 1);
+	}
+
+	// Both codecs call this only after checking the value tree. Container
+	// indices are irrelevant to field admission, so aliases share one use.
+	template<class Remap>
+	auto CollectDependencies(const FPackageExport& Export, const std::vector<std::string>& Names,
+		bool bCooked, uint32 Source, Remap MapIndex, uint64& Remaining,
+		std::set<FExportDependency>& Out) -> bool
+	{
+		FExportDependency Use;
+		auto Visit = [&](auto&& Self, const FSerializedValue& Value, FPropertyTypeName Type,
+			const FPropertyTag* Field, EUseStep Step) -> bool {
+			if (!bCooked)
+			{
+				if (Field) Use.Route.push_back({Field->bNative ? EUseStep::Native : EUseStep::Reflected,
+					NameIndex(Names, Field->DeclaringType), NameIndex(Names, Field->FieldName), Type});
+				else Use.Route.push_back({Step});
+			}
+			switch (Type.GetKind())
+			{
+			case EValueKind::HardReference:
+				if (!Value.Reference.IsNull())
+				{
+					if (!MapIndex(Value.Reference, Use.Target)) return false;
+					if (bCooked && Use.Target.IsExport() && Use.Target.GetTableIndex() == Source) break;
+					if (Out.insert(Use).second)
+					{
+						if (!Remaining) return false;
+						--Remaining;
+					}
+				}
+				break;
+			case EValueKind::Struct:
+				for (const auto& Child : Value.Properties)
+					if (!Self(Self, Child.Value, Child.Type, &Child, EUseStep::Reflected)) return false;
+				break;
+			case EValueKind::FixedArray:
+			case EValueKind::Array:
+			case EValueKind::Map:
+				for (size_t I = 0; I < Value.Elements.size(); ++I)
+				{
+					const bool Map = Type.GetKind() == EValueKind::Map;
+					const int32 Side = Map ? int32(I % 2) : 0;
+					if (!Self(Self, Value.Elements[I], Type.GetParameter(Side), nullptr,
+						!Map ? EUseStep::Element : Side ? EUseStep::Value : EUseStep::Key)) return false;
+				}
+				break;
+			default: break;
+			}
+			if (!bCooked) Use.Route.pop_back();
+			return true;
+		};
+		for (const auto& Field : Export.Properties)
+			if (!Visit(Visit, Field.Value, Field.Type, &Field, EUseStep::Reflected)) return false;
+		return true;
 	}
 
 	inline auto SignedFits(EValueKind Kind, int64 Value) -> bool

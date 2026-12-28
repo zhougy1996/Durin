@@ -125,8 +125,8 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	EXPECT_FALSE(IsDObjectInitialized());
 
 	// Encode an empty static asset without registering any reflected type first.
-	// With no fields its complete Authored and Cooked representations are identical.
 	ObjectPackage::FLinkerTables Linker;
+	Linker.Metadata.Summary.bCooked = true;
 	Linker.Metadata.PackagePath = DefaultAssetPath.GetPackagePath();
 	ObjectPackage::FPackageIndex Export;
 	ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));

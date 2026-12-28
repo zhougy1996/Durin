@@ -13,7 +13,7 @@ namespace Durin::ObjectPackage
 
 		// HeaderHash follows these fields and is excluded from its own input.
 		template<typename F>
-		auto SerializeFields(FPackageFileSummary& S, uint32& Flags, F Integer) -> void
+		auto SerializeFields(FPackageFileSummary& S, uint32& Flags, uint32& Projection, F Integer) -> void
 		{
 			Integer(S.FileSize);
 			Integer(S.AssetRegistryDataOffset);
@@ -25,7 +25,9 @@ namespace Durin::ObjectPackage
 			Integer(S.BulkDataSize);
 			Integer(S.ExportCount);
 			Integer(Flags);
-			for (auto* Hash : {&S.BulkDataHash, &S.PayloadHash, &S.ThumbnailTableHash})
+			Integer(Projection);
+			Integer(S.DependencyOffset);
+			for (auto* Hash : {&S.BulkDataHash, &S.DirectoryHash, &S.ThumbnailTableHash})
 			{
 				Integer(Hash->HashLow);
 				Integer(Hash->HashHigh);
@@ -42,9 +44,10 @@ namespace Durin::ObjectPackage
 			if (S.FileSize > DastMaximumPackageBytes || S.ImportOffset > DastMaximumHeaderBytes
 				|| S.BulkDataSize > DastMaximumBulkBytes || S.ExportCount > DastMaximumTableEntries
 				|| S.AssetRegistryDataOffset <= S.SerializedSize || S.ImportOffset <= S.AssetRegistryDataOffset
-				|| S.ExportOffset <= S.ImportOffset || S.ValuesOffset < S.ExportOffset
-				|| (S.ExportCount == 0) != (S.ValuesOffset == S.ExportOffset)
-				|| PayloadEnd(S) < S.ValuesOffset || (S.ExportCount && PayloadEnd(S) == S.ValuesOffset))
+				|| S.ExportOffset <= S.ImportOffset || S.DependencyOffset < S.ExportOffset || S.ValuesOffset < S.DependencyOffset
+				|| (S.ExportCount == 0) != (S.DependencyOffset == S.ExportOffset)
+				|| (S.ExportCount == 0) != (S.ValuesOffset == S.DependencyOffset)
+				|| PayloadEnd(S) < S.ValuesOffset || (S.ExportCount == 0) != (PayloadEnd(S) == S.ValuesOffset))
 				return false;
 			if (!S.ThumbnailTableOffset) return !S.ThumbnailImagesOffset;
 			return S.ThumbnailImagesOffset > S.ThumbnailTableOffset && S.ThumbnailImagesOffset <= S.FileSize
@@ -67,7 +70,7 @@ namespace Durin::ObjectPackage
 		BulkDataSize = static_cast<uint32>(Bulk.size());
 		if (!ValidLayout(*this) || EnumHasAnyFlags(PackageFlags, ~PersistentPackageFlags)) return false;
 		BulkDataHash = Bulk.empty() ? FXxHash128{} : FXxHash128::HashBuffer(Bulk);
-		PayloadHash = FXxHash128::HashBuffer(Main.subspan(ImportOffset, PayloadEnd(*this) - ImportOffset));
+		DirectoryHash = FXxHash128::HashBuffer(Main.subspan(ImportOffset, ValuesOffset - ImportOffset));
 		ThumbnailTableHash = ThumbnailTableOffset
 			? FXxHash128::HashBuffer(Main.subspan(ThumbnailTableOffset, ThumbnailImagesOffset - ThumbnailTableOffset))
 			: FXxHash128{};
@@ -77,7 +80,8 @@ namespace Durin::ObjectPackage
 		Writer.WriteU32(DastPackageMagic);
 		Writer.WriteU32(Version);
 		uint32 Flags = std::to_underlying(PackageFlags);
-		SerializeFields(*this, Flags, [&](auto Value) { Writer.WriteInteger(Value); });
+		uint32 Projection = bCooked ? 1u : 0u;
+		SerializeFields(*this, Flags, Projection, [&](auto Value) { Writer.WriteInteger(Value); });
 		if (Writer.GetBytes().size() != SavedOffset) return false;
 		SavedHash = HashSections(Writer.GetBytes(), Main.subspan(SerializedSize));
 		Writer.WriteHash128(SavedHash);
@@ -105,10 +109,12 @@ namespace Durin::ObjectPackage
 			return {E::InvalidFormatHeader, "Summary", R::InputExtent};
 		bool Ok = true;
 		uint32 Flags = 0;
-		SerializeFields(*this, Flags, [&](auto& Value) { Ok = Ok && Reader.ReadInteger(Value); });
+		uint32 Projection = 0;
+		SerializeFields(*this, Flags, Projection, [&](auto& Value) { Ok = Ok && Reader.ReadInteger(Value); });
 		// Validate all 32 wire bits before narrowing to the live flag type.
-		if (!Ok || (Flags & ~static_cast<uint32>(PersistentPackageFlags)) != 0)
+		if (!Ok || Projection > 1 || (Flags & ~static_cast<uint32>(PersistentPackageFlags)) != 0)
 			return {E::InvalidFormatHeader, "Summary.PackageFlags", R::FormatHeader};
+		bCooked = Projection != 0;
 		PackageFlags = static_cast<EPackageFlags>(Flags);
 		if (!Reader.ReadHash128(SavedHash) || !Reader.ReadHash128(HeaderHash) || !Reader.IsAtEnd() || FileSize != PhysicalSize
 			|| !ValidLayout(*this) || (!ThumbnailTableOffset && !ThumbnailTableHash.IsZero())
@@ -129,10 +135,10 @@ namespace Durin::ObjectPackage
 			&& HashSections(Main.first(SavedOffset), Main.subspan(SerializedSize)) == SavedHash;
 	}
 
-	auto FPackageFileSummary::VerifyPayload(FByteView Main) const -> bool
+	auto FPackageFileSummary::VerifyDirectory(FByteView Main) const -> bool
 	{
-		return Main.size() == FileSize && ValidLayout(*this)
-			&& FXxHash128::HashBuffer(Main.subspan(ImportOffset, PayloadEnd(*this) - ImportOffset)) == PayloadHash;
+		return Main.size() >= ValuesOffset && ValidLayout(*this)
+			&& FXxHash128::HashBuffer(Main.subspan(ImportOffset, ValuesOffset - ImportOffset)) == DirectoryHash;
 	}
 
 	auto FPackageFileSummary::VerifyThumbnailTable(FByteView Table) const -> bool

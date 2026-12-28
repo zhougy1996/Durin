@@ -40,20 +40,16 @@ namespace Durin::AssetPrivate::TaggedPackage
 		const auto& Summary = Linker.Metadata.Summary;
 		const FAssetPackageFingerprint Fingerprint{.FileSize = Summary.FileSize,
 			.ContentHash = Summary.SavedHash, .ReaderVersion = ObjectPackage::DastFormatVersion};
-		std::unordered_set<FPackagePath> RemovedImports;
 		std::vector<FAssetReferenceEdge> Edges;
-		if (auto Result = ExtractReferences(Linker, Fingerprint, Edges, true, &RemovedImports); !Result) return Result;
+		if (auto Result = ExtractReferences(Linker, Fingerprint, Edges, true); !Result) return Result;
 		FCookSource Source;
-		Source.HardPackages = std::move(Linker.Metadata.HardPackageDependencies);
 		Source.BuildPackages = std::move(Linker.Metadata.BuildPackageDependencies);
 		Source.References.reserve(Edges.size());
 		for (auto& Edge : Edges)
 		{
-			if (Edge.Kind != EAssetReferenceKind::SoftObject) RemovedImports.erase(Edge.TargetPath.GetPackagePath());
 			Source.References.push_back({static_cast<uint32>(Edge.SourceObjectId), Edge.Kind, std::move(Edge.TargetPath),
 				std::move(Edge.ExpectedClass), std::move(Edge.FieldName), std::move(Edge.DisplayRoute), Edge.bEditorOnly});
 		}
-		std::erase_if(Source.HardPackages, [&](const auto& Target) { return RemovedImports.contains(Target); });
 		Source.Exports.reserve(Linker.Exports.size());
 		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 		{
@@ -89,7 +85,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 				Context.PackagePath, Out, Policy);
 		if (!Diagnostic)
 			return ReaderError(Diagnostic);
-		if (!Context.PhysicalPath.empty() && ((!Context.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
+		if (!Context.PhysicalPath.empty() && ((!Out.Metadata.Summary.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
 			|| !MatchesPackageExtension(Context.PhysicalPath, Out.Metadata.Summary.PackageFlags)))
 			return Error(PackageReadErrors::CorruptFile, "Conflicting package filename or package flags.");
 		if (!ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
@@ -192,6 +188,11 @@ namespace Durin::AssetPrivate::TaggedPackage
 				for (const auto& Tag : Value.Properties)
 				{
 					const auto FieldPath = Prefix + "." + Tag.FieldName;
+					if (Tag.bNative)
+					{
+						Self(Self, Tag.Value, FieldPath);
+						continue;
+					}
 					const auto* Alias = Catalog.FindSerializedPropertyAlias(Tag.DeclaringType, Tag.FieldName);
 					if (Alias)
 						Record.CanonicalizationEvidence.push_back({Path, Tag.FieldName, Alias->CurrentName,
@@ -208,6 +209,11 @@ namespace Durin::AssetPrivate::TaggedPackage
 			};
 			for (const auto& Property : Export.Properties)
 			{
+				if (Property.bNative)
+				{
+					if (bIncludeNestedMigrationEvidence) InspectTags(InspectTags, Property.Value, ObjectPath + "." + Property.FieldName);
+					continue;
+				}
 				const auto Kind = TypeKind(Property.Type);
 				const std::string Signature = TypeSignature(Property.Type);
 				const auto CanonicalType = CanonicalizeInspectionType(Property.Type, Catalog, Path,

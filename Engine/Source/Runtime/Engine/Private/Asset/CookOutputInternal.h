@@ -12,7 +12,7 @@ namespace Durin::AssetPrivate
 		const std::map<FPackagePath, std::pair<FSoftObjectPath, const DClass*>>& GeneratedExports)
 		-> std::expected<void, UnifiedError::FError>;
 	inline constexpr std::string_view CookPackageSerializer = "engine-package";
-	inline constexpr uint32 CookPackageSerializerVersion = 8;
+	inline constexpr uint32 CookPackageSerializerVersion = 9;
 	inline constexpr char CookRegistryFilename[] = "Content/CookedRegistry.bin";
 	inline constexpr uint32 CookRegistryMagic = 0x47455243; // CREG
 	inline constexpr uint32 CookRegistryVersion = 1;
@@ -21,7 +21,7 @@ namespace Durin::AssetPrivate
 	inline constexpr uint64 MaximumManifestRecordBytes = 256ull * 1024 * 1024;
 	inline constexpr uint64 MaximumManifestBytes = ManifestHeaderSize + MaximumManifestRecordBytes;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT
-	inline constexpr uint32 CookStateVersion = 8;
+	inline constexpr uint32 CookStateVersion = 9;
 	inline constexpr uint64 MaximumCookStateBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32 MaximumCookStateEntries = 1'000'000;
 

@@ -452,6 +452,9 @@ namespace Durin
 		FScopedObjectLoadPhase LoadPhase(Path, EObjectLoadPhase::LoadPackage);
 		if (!Flight.Work) return Error(AssetLoadErrors::StaleData, "Resident dependency retired during loading.");
 		auto& Work = *Flight.Work;
+		const bool bCooked = Work.bCookedInput;
+		if (bCooked && (Work.Result || !Work.Digest.IsZero()))
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, Work.Digest); !Valid) return Valid;
 		if (!Work.Result)
 		{
 			if (FindResidentPackage(Path) && (Work.Result.error().Is(AssetLoadErrors::NotFound)
@@ -460,9 +463,6 @@ namespace Durin
 			return Work.Result;
 		}
 		if (!Work.Tables) return Error(AssetLoadErrors::StaleData, "Prepared package was retired.");
-		const bool bCooked = Work.bCookedInput;
-		if (bCooked)
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, Work.Digest); !Valid) return Valid;
 		const auto& Metadata = Work.Tables->Metadata;
 		if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
 			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
@@ -475,11 +475,9 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ProcessDependencies");
 		FScopedObjectLoadPhase Timing(Path, EObjectLoadPhase::ResolveImports);
 		auto& Dependencies = Flight.Dependencies;
-		Dependencies = std::move(Imports.HardPackages);
-		Flight.Imports.reserve(Imports.Objects.size());
-		for (const auto& Entry : Imports.Objects)
+		Flight.Imports.reserve(Imports.size());
+		for (const auto& Import : Imports)
 		{
-			const auto& Import = Entry.first;
 			const auto Resolution = ResolveAssetObjectPathForOperation(Import);
 			if (!Resolution && !(Resolution.State == EAssetPathResolveState::NotFound
 				&& FindResidentPackage(Import.GetPackagePath())))

@@ -100,7 +100,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FPackagePreparation::Prepare(const FPackagePath& Path, uint64 MaximumBytes, bool bCooked,
+	auto FPackagePreparation::Prepare(const FPackagePath& Path, uint64 MaximumBytes,
 		const AssetPrivate::FPreparationTestHooks& Hooks) -> FResult
 	{
 		using namespace AssetPrivate;
@@ -130,7 +130,7 @@ namespace Durin
 			Digest = FXxHash128::HashBuffer(*Loaded);
 			Tables = std::make_unique<ObjectPackage::FLinkerTables>();
 			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
-				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true, .bCooked = bCooked,
+				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true,
 				.PhysicalPath = File};
 			if (auto Result = TaggedPackage::DecodeLinker(Context, *Tables); !Result) return Result;
 		}
@@ -224,7 +224,7 @@ namespace Durin
 				static_cast<int>(QueuePriority.load()),
 				std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Queued).count(),
 				PackagePath.GetView()));
-			if (!Canceled.load()) Result = Prepare(PackagePath, FileSize, bCookedInput, Callbacks);
+			if (!Canceled.load()) Result = Prepare(PackagePath, FileSize, Callbacks);
 		}
 		catch (...)
 		{

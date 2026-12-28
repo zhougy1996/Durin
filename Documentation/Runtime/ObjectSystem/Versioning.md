@@ -143,14 +143,15 @@ versions have no legacy load fallback.
 
 CoreDObject owns the DAST tag and a single `DastFormatVersion` for
 [authored and cooked packages](../Assets/Packages/AssetPackages.md#tagged-package-codec)
-and the Archive format context. Both extensions use v18. The reader rejects
+and the Archive format context. Both extensions use v19. The reader rejects
 other versions before reading tables. The only persistent package flags are
 `ContainsMap` and `CookGenerated`. The summary stores their combined mask in a
 little-endian uint32 and rejects unknown or session bits before narrowing.
 The header digest covers this field. Asset tags have no package flag semantics.
 
-DAST v18 adds a saved hash and places exported class names and custom
-versions in the Registry section. The checked-in packages use this layout.
+DAST v19 separates reflected and native fields and records the projection
+and per-export dependency and value ranges. The projection is independent
+of package flags. The checked-in packages use this layout.
 Rebuild derived Cook outputs with the current writer.
 
 Each asset stores its tags after its primary ID and bundles. Exports

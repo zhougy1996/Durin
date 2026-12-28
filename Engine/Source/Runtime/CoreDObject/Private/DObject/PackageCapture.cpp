@@ -1024,6 +1024,7 @@ namespace Durin::PackagePrivate
 				const auto& Descriptor = Field.Descriptor;
 				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
 				auto& Tag = Properties.emplace_back();
+				Tag.bNative = !Field.Property;
 				Tag.DeclaringType = Descriptor.DeclaringType.ToString();
 				Tag.FieldName = Descriptor.Name.ToString();
 				Tag.Provenance = Scope.Save.Emission == EEmission::Forced
@@ -1619,6 +1620,7 @@ namespace Durin
 		auto Written = PackagePrivate::WriteExports(Harvest, Policy, PackagePath, Graph);
 		if (!Written) return std::unexpected(std::move(Written.error()));
 		OutLinker = std::move(*Written);
+		OutLinker.Metadata.Summary.bCooked = Policy.bCooking;
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Package->HasThumbnailMap() && (!Policy.bCooking || Policy.bRetainEditorOnlyData))
 		{

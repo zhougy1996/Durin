@@ -486,7 +486,7 @@ A full cache queue may skip a write. Generation leaves package bytes and
 Dirty state alone.
 
 For a clean ordinary request the package image takes priority over the
-derived store. The v18 table has no provenance or revision for a particular
+derived store. The v19 table has no provenance or revision for a particular
 image. Preserve legacy embedded images like custom images. Older generated
 images embedded by earlier editors may therefore remain stale. New generated
 images never enter the package map.

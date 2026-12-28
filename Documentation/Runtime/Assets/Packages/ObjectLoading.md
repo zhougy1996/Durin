@@ -19,15 +19,13 @@ At admission the load context binds the package tables, DAST and custom
 versions, purpose, capabilities, editor filtering and target. Owner and worker
 archives start from these same facts. Each export retains its own cursor.
 
-The linker collects exact authored imports and deprecated routes in one
-traversal. Removed nested fields contribute neither. A top-level v18 tag
-without a reflected declaration can still be consumed by native Serialize.
-Keep its possible imports without treating it as a live reflected property.
-A reflected use of the same path takes precedence. Private preparation may
-bind a candidate to a peer or resident package. Only established dependencies
-can authorize a new scoped external load. Map keys and descendants of nested
-deprecated fields can contribute dependencies without nested migration
-evidence. Cooked packages retain all imports and declared hard packages.
+The linker collects exact imports and deprecated routes in one traversal
+of verified records. Field ownership comes from the stream or nested tag.
+An authored field removed from reflection contributes no dependency, even
+inside a container. A native field contributes its own references regardless
+of reflected names. A shared target remains live if any admitted use survives.
+Private preparation and ordinary loading use the same admitted paths.
+Cooked loading rejects removed fields and requires the cooked projection.
 Audit evidence describes the package,
 including reused exports. PostLoad sees the deprecated fields actually consumed
 by the object's archive.

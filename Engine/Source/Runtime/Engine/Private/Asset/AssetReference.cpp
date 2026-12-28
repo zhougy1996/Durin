@@ -25,46 +25,24 @@ namespace Durin
 	constexpr uint64 MaximumReferenceDisplayRouteBytes = 4 * 1024;
 	constexpr uint64 MaximumReferenceRouteTokenBytes = 1024 * 1024;
 
-	auto ContainsAssetReferenceProperty(
-		const FProperty* Property,
-		std::unordered_set<const DStruct*>& VisitingStructs) -> bool
+	// Structs may contain native fields absent from the reflection catalog.
+	auto MayContainReferences(ObjectPackage::FPropertyTypeName Type) -> bool
 	{
-		if (!Property) return false;
-		switch (Property->GetKind())
+		using K = ObjectPackage::EValueKind;
+		switch (Type.GetKind())
 		{
-		case DurinCodeGen::EPropertyGenFlags::Object:
-		case DurinCodeGen::EPropertyGenFlags::WeakObject:
-		case DurinCodeGen::EPropertyGenFlags::SoftObject:
+		case K::Struct:
+		case K::HardReference:
+		case K::SoftReference:
 			return true;
-		case DurinCodeGen::EPropertyGenFlags::Array:
-			return ContainsAssetReferenceProperty(
-				static_cast<const FArrayProperty*>(Property)->GetInner(), VisitingStructs);
-		case DurinCodeGen::EPropertyGenFlags::Map:
-			return ContainsAssetReferenceProperty(
-				static_cast<const FMapProperty*>(Property)->GetKeyProp(), VisitingStructs)
-				|| ContainsAssetReferenceProperty(
-					static_cast<const FMapProperty*>(Property)->GetValueProp(), VisitingStructs);
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-		{
-			DStruct* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
-			if (!Struct || !VisitingStructs.insert(Struct).second) return false;
-			bool bContainsMatch = false;
-			Struct->ForEachProperty([&](FProperty* Field) {
-				if (!bContainsMatch && Field && !Field->HasAnyPropertyFlags(EPropertyFlags::Transient))
-					bContainsMatch = ContainsAssetReferenceProperty(Field, VisitingStructs);
-			}, EPropertyScope::DeclaredOnly);
-			VisitingStructs.erase(Struct);
-			return bContainsMatch;
-		}
+		case K::FixedArray:
+		case K::Array:
+			return MayContainReferences(Type.GetParameter(0));
+		case K::Map:
+			return MayContainReferences(Type.GetParameter(1));
 		default:
 			return false;
 		}
-	}
-
-	auto ContainsAssetReferenceProperty(const FProperty* Property) -> bool
-	{
-		std::unordered_set<const DStruct*> VisitingStructs;
-		return ContainsAssetReferenceProperty(Property, VisitingStructs);
 	}
 
 	auto CompareReferenceRoute(
@@ -173,47 +151,29 @@ namespace Durin
 		using FReferenceResult = std::expected<void, UnifiedError::FError>;
 		using namespace AssetPrivate::LinkerSchema;
 
+		auto NativeClass(ObjectPackage::FPropertyTypeName Type) -> DClass*
+		{
+			const auto& Name = Type.GetQualifiedName();
+			return Name.empty() || Name == "DObject" ? DObject::StaticClass() : FindClassBySerializedName(FName(Name));
+		}
+
 		struct FLinkerReferenceReader
 		{
 			const ObjectPackage::FLinkerTables& Linker;
 			bool bIncludeInternal;
-			std::unordered_set<FPackagePath>* RemovedImports;
 			std::vector<FAssetReferenceRouteSegment> Route;
-
-			auto CollectRemovedImports(const ObjectPackage::FSerializedValue& Value) const -> void
-			{
-				if (Value.Reference.IsImport())
-					RemovedImports->insert(Linker.Imports[Value.Reference.GetTableIndex()].ObjectPath.GetPackagePath());
-				for (const auto& Field : Value.Properties) CollectRemovedImports(Field.Value);
-				for (const auto& Element : Value.Elements) CollectRemovedImports(Element);
-			}
 
 			auto VisitTag(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag,
 				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
 			{
 				const auto Binding = ResolvePropertyForLoad(Owner, Tag);
-				if (Binding.Route == EPropertyLoadRoute::Removed)
-				{
-					if (RemovedImports) CollectRemovedImports(Tag.Value);
-					return {};
-				}
+				if (Binding.Route == EPropertyLoadRoute::Removed && !Linker.Metadata.Summary.bCooked) return {};
 				auto* Property = Binding.Property;
+				if (Binding.Route == EPropertyLoadRoute::Native)
+					return Visit(nullptr, Tag.Type, Tag.Value, Context, Path, Depth);
 				if (!Property)
 					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {}::{} has incompatible metadata.", Tag.DeclaringType, Path));
 				if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient)) return {};
-				if (!ContainsAssetReferenceProperty(Property))
-				{
-					// A struct may have lost its last reference in the current schema.
-					if (!RemovedImports) return {};
-					using K = ObjectPackage::EValueKind;
-					auto Leaf = Tag.Type;
-					while (Leaf.GetKind() == K::Array || Leaf.GetKind() == K::FixedArray || Leaf.GetKind() == K::Map)
-						Leaf = Leaf.GetParameter(Leaf.GetKind() == K::Map ? 1 : 0);
-					if (Leaf.GetKind() != K::Struct) return {};
-				}
-				const auto Dim = Tag.Type.GetKind() == ObjectPackage::EValueKind::FixedArray ? Tag.Value.Elements.size() : 1;
-				if (Property->GetArrayDim() != Dim)
-					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {} has incompatible array dimensions.", Path));
 				return Visit(Property, Tag.Type, Tag.Value, Context, Path, Depth);
 			}
 
@@ -221,15 +181,16 @@ namespace Durin
 				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
 			{
 				using K = ObjectPackage::EValueKind;
+				if (!MayContainReferences(Type)) return {};
 				if (Path.size() > MaximumReferenceDisplayRouteBytes || Depth > MaximumReferenceContainerDepth)
 					return Error(PackageReadErrors::CorruptFile, "AssetReferenceIndexRouteExceeded: reference route exceeds limits.");
-				Context.bEditorOnly |= bIncludeInternal && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+				Context.bEditorOnly |= bIncludeInternal && Property && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
 				switch (Type.GetKind())
 				{
 				case K::HardReference:
 				{
 					if (Value.Reference.IsNull()) return {};
-					if (Property->GetKind() != DurinCodeGen::EPropertyGenFlags::WeakObject && !Property->IsObjectPtrWrapper())
+					if (Property && Property->GetKind() != DurinCodeGen::EPropertyGenFlags::WeakObject && !Property->IsObjectPtrWrapper())
 						return Error(AssetLoadErrors::UnsupportedProperty, "AssetReferenceSchemaMismatch: raw object pointers are unsupported.");
 					FSoftObjectPath Target;
 					if (Value.Reference.IsExport())
@@ -246,7 +207,7 @@ namespace Durin
 							return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceImport: missing target.");
 						Target = Import->ObjectPath;
 					}
-					return AppendReference(Context, Route, Path, Context.ObjectKind, Property->GetReferencedClass(), std::move(Target));
+					return AppendReference(Context, Route, Path, Context.ObjectKind, Property ? Property->GetReferencedClass() : NativeClass(Type), std::move(Target));
 				}
 				case K::SoftReference:
 				{
@@ -255,11 +216,11 @@ namespace Durin
 					if (!FSoftObjectPath::TryCreate(Value.Text, Target))
 						return Error(AssetLoadErrors::InvalidPath, std::format("SoftReferenceInvalidPath: {} has an invalid path.", Path));
 					return AppendReference(Context, Route, Path, EAssetReferenceKind::SoftObject,
-						static_cast<FSoftObjectProperty*>(Property)->GetExpectedClass(), std::move(Target));
+						Property ? static_cast<FSoftObjectProperty*>(Property)->GetExpectedClass() : NativeClass(Type), std::move(Target));
 				}
 				case K::Struct:
 				{
-					auto* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
+					auto* Struct = Property ? static_cast<FStructProperty*>(Property)->GetStruct() : FindStructBySerializedName(FName(Type.GetQualifiedName()));
 					for (const auto& Field : Value.Properties)
 					{
 						if (Field.DeclaringType != Type.GetQualifiedName()) continue;
@@ -275,7 +236,7 @@ namespace Durin
 				case K::Array:
 				{
 					const bool Fixed = Type.GetKind() == K::FixedArray;
-					auto* Inner = Fixed ? Property : static_cast<FArrayProperty*>(Property)->GetInner();
+					auto* Inner = Fixed || !Property ? Property : static_cast<FArrayProperty*>(Property)->GetInner();
 					for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
 					{
 						Route.push_back({.Kind = Fixed ? EAssetReferenceRouteKind::FixedArray : EAssetReferenceRouteKind::ArrayElement, .Index = Index});
@@ -289,8 +250,6 @@ namespace Durin
 				case K::Map:
 				{
 					auto* Map = static_cast<FMapProperty*>(Property);
-					if (ContainsAssetReferenceProperty(Map->GetKeyProp()))
-						return Error(AssetLoadErrors::TypeMismatch, "AssetReferenceSchemaMismatch: reference Map keys are unsupported.");
 					for (size_t Index = 0; Index < Value.Elements.size(); Index += 2)
 					{
 						FByteBuffer Token;
@@ -300,13 +259,14 @@ namespace Durin
 						std::string Child = Path;
 						AppendMapTokenDisplay(Child, Token);
 						Route.push_back({.Kind = EAssetReferenceRouteKind::MapValue, .MapKeyToken = std::move(Token)});
-						auto Result = Visit(Map->GetValueProp(), Type.GetParameter(1), Value.Elements[Index + 1], Context, Child, Depth + 1);
+						auto Result = Visit(Map ? Map->GetValueProp() : nullptr, Type.GetParameter(1), Value.Elements[Index + 1], Context, Child, Depth + 1);
 						Route.pop_back();
 						if (!Result) return Result;
 					}
 					return {};
 				}
 				default:
+					if (!Property) return {};
 					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: unsupported reference type at {}.", Path));
 				}
 			}
@@ -314,11 +274,9 @@ namespace Durin
 	}
 
 	auto AssetPrivate::TaggedPackage::ExtractReferences(const ObjectPackage::FLinkerTables& Linker,
-		const FAssetPackageFingerprint& Fingerprint, std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal,
-		std::unordered_set<FPackagePath>* OutRemovedImports)
+		const FAssetPackageFingerprint& Fingerprint, std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal)
 		-> std::expected<void, UnifiedError::FError>
 	{
-		if (OutRemovedImports) OutRemovedImports->clear();
 		OutReferences.clear();
 		const auto& Source = Linker.Metadata.PackagePath;
 		if (!Source.IsValid() || Linker.Exports.empty())
@@ -331,8 +289,7 @@ namespace Durin
 				return Error(AssetLoadErrors::TypeMismatch, "AssetReferenceIndexRuntimeTypeMismatch: asset and export differ.");
 		}
 		std::vector<FAssetReferenceEdge> References;
-		std::unordered_set<FPackagePath> RemovedImports;
-		FLinkerReferenceReader Reader{Linker, bIncludeInternal, OutRemovedImports ? &RemovedImports : nullptr};
+		FLinkerReferenceReader Reader{Linker, bIncludeInternal};
 		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 		{
 			const auto& Export = Linker.Exports[Index];
@@ -342,7 +299,7 @@ namespace Durin
 			for (const auto& Tag : Export.Properties)
 			{
 				auto* Owner = FindClassByQualifiedName(FName(Tag.DeclaringType));
-				if (!Owner || !Class->IsChildOf(Owner))
+				if (!Tag.bNative && (!Owner || !Class->IsChildOf(Owner)))
 					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: invalid owner {}.", Tag.DeclaringType));
 				FReferenceExtractionContext Context{
 					.SourcePackage = Source, .Fingerprint = Fingerprint, .ObjectId = Index + 1,
@@ -353,7 +310,6 @@ namespace Durin
 			}
 		}
 		std::ranges::sort(References, &AssetReferenceLess);
-		if (OutRemovedImports) *OutRemovedImports = std::move(RemovedImports);
 		OutReferences = std::move(References);
 		return {};
 	}

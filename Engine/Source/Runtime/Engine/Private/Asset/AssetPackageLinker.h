@@ -38,13 +38,7 @@ namespace Durin::AssetPrivate
 		int32 Priority;
 	};
 
-	struct FLinkerImports
-	{
-		// A reflected use of the same path always wins over a possible native read.
-		enum class EUse { NativeCandidate, Required };
-		std::map<FSoftObjectPath, EUse> Objects;
-		std::vector<FPackagePath> HardPackages;
-	};
+	using FLinkerImports = std::set<FSoftObjectPath>;
 
 	struct FExportDestination
 	{

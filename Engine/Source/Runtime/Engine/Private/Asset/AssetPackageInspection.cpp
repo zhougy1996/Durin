@@ -46,7 +46,7 @@ namespace Durin
 		FByteBuffer BulkBytes;
 		if (auto Read = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Read) return Read;
 		if (auto Read = TaggedPackage::ReadLinker({.PackageBytes = Main, .BulkBytes = BulkBytes,
-			.PackagePath = PackagePath, .bCooked = GetAssetRuntimeConfiguration().IsCooked(), .PhysicalPath = PhysicalPath}, Linker); !Read) return Read;
+			.PackagePath = PackagePath, .PhysicalPath = PhysicalPath}, Linker); !Read) return Read;
 		if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
 		return {};
 	}

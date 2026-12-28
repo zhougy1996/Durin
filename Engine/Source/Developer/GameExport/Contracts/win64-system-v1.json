@@ -8,8 +8,10 @@
   "SystemLibraries": [
     "advapi32.dll",
     "bcrypt.dll",
+    "d2d1.dll",
     "dbghelp.dll",
     "dwmapi.dll",
+    "dwrite.dll",
     "gdi32.dll",
     "kernel32.dll",
     "ole32.dll",

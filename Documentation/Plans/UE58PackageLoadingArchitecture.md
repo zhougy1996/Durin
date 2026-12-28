@@ -9,8 +9,12 @@ Completed:
 
 ## Current Status
 
-Stage 0 caller and contract review completed at `4ef33c80b`. Stage 1 is in
-progress. Architecture work proceeds without a performance baseline. The
+Stage 0 caller and contract review completed at `4ef33c80b`. Stage 1 passed
+with the [v19 cutover](DASTv19AssetFormat.md#integration-results).
+Next, implement Stage 2 shared scheduling. Stage 3 can consume the verified
+export prerequisites after Stage 2 passes. See
+[stage dependencies](#stage-dependencies). Architecture work proceeds
+without a performance baseline. The
 [unified loader](UnifiedPackageLoadingArchitecture.md#current-status) retains
 its separate [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
 No timing claim or acceptance result follows from this change. The
@@ -75,68 +79,21 @@ On 2026-12-28, the source changes in `5b2f33d2a`
 passed `AssetPackageTests`, `PackageLinkerContractTests` and
 `AssetPackageReloadTests` together on Win64-Debug-DurinEditor (MSVC).
 
-On 2026-12-28, the source changes on top of `5b2f33d2a` passed the same
+On 2026-12-28, the source changes in `8077ca549` passed the same
 three targets together on Win64-Debug-DurinEditor. The load context now
 owns shared archive facts. The linker selects exact imports during schema
 inspection. The runtime resolves redirects and builds edges from those
 imports without reinterpreting the tables. New cases cover a corrupt target
 behind a removed nested reference and a native hard reference with its
 target present and absent. The two `FTextureCookedBaseStateTests.*` cases
-also passed under `TextureTests`. After a test-only edit, `AssetPackageTests`
-passed again with the same retired tag ignored and consumed by native code
-on identical bytes. That edit did not change the other targets' inputs.
-Win64 Game and the ambiguous top-level corrupt-target case remain open.
+also passed under `TextureTests`. The [cutover results](DASTv19AssetFormat.md#integration-results)
+cover the final field ownership rules and independent Game loads.
 
 ### DAST v19 assessment
 
-This is a proposal for a separate, single format transition. Stage 1 retains
-v18 and changes no stored bytes. In v18 a retired top-level reflected field
-and a native field can have identical owner, name, type and provenance.
-Conservative scheduling preserves native reads but a corrupt available target
-can still fail the importer. A new field-origin bit alone would describe the
-writer. It cannot prove which fields a newer native serializer will consume.
-
-UE 5.8.0 CL 53629095 provides two useful comparisons under CoreUObject.
-`Public/UObject/ObjectResource.h` records export ranges, tagged property
-boundaries and creation/serialization prerequisites. `Private/UObject/Obj.cpp`
-routes reflected properties through `SerializeScriptProperties` within object
-serialization. `Public/Serialization/AsyncLoading2.h` describes Zen export
-ranges, create and serialize commands and dependency bundles. Preserve
-Durin's DAST identity and native field descriptors. Binary interchange
-with UE is outside scope.
-
-| Boundary | Recommended change in one wire revision | Verification |
-| --- | --- | --- |
-| Capture and field ownership | Have `PackageCapture.cpp` retain the reflected or native origin of each stored field independently of override provenance. Group reflected tags separately from versioned native fields within each export. Keep native fields structured for inspection. | Equal names and types must not cross domains accidentally. Require explicit migration for moves. Retired reflected references must never gate loading. Unknown native schemas need a version rule or a diagnostic. |
-| Export directory | Give each export a bounded payload range and its field boundaries in `PackageLinker.h`, `PackageFormat.cpp` and `PackageReader.cpp`. Keep discovery data readable without values. | Reject overlap, overflow, gaps outside permitted padding, duplicate identities and inconsistent lengths. Compare full and range reads. |
-| Dependencies | Store import use by export and field route so authored schema filtering works before payload decode. Reference existing import or export indices. A hard object pointer needs identity. A native read of another object's values needs explicit serialization ordering. | Have capture and Cook derive use records from one source. Verify payload references against declarations. Test nested containers, aliases, retired and native tags, cycles and missing required targets. |
-| Cooked projection | Cook resolves redirects and filtering and emits compact create/serialize prerequisites. Share the logical reader and scheduler with authored packages. Keep dynamic native preload guarded for data that cannot express static order. | Compare edited and cooked object identity, order, target, versions and values. Reject impossible value cycles. No editor schema lookup to discover cooked edges. |
-| Integrity and bulk | Bind the directory and range digests to the summary. Keep saved-image verification and verify each consumed range before use. Preserve external bulk generation, extent, hash and lease semantics. | A directory alone cannot replace today's whole-payload verification. Check damaged ranges, stale generations, cancellation, rollback and unchanged raw bulk. |
-
-Keep registry hints distinct from binding requirements. Invalidate registry
-and Cook caches by version. Migrate inspection, reference extraction,
-redirect rewriting, reload, package persistence, Cook discovery and output
-verification together. Defer a container backend, a second scheduler, raw
-unversioned native blobs and changes to individual texture or mesh payloads.
-None resolves the v18 ambiguity.
-
-The tracked inventory at `5b2f33d2a` has 54 asset files and four maps,
-all with v18 headers. Engine Content has 28, Engine Plugins seven, Sandbox
-Content 14 and Engine Tests nine. There are eight raw bulk companions.
-Of the nine test packages, six are material fixtures and three are source-free
-Win64 cooked texture fixtures. Preserve their platform data and external
-volume payload through a validated conversion. Regenerate ordinary Cook
-outputs from source. These counts come from tracked file names and fixed
-headers. They do not prove every field can be classified offline.
-
-Before changing versions, follow the [single-baseline policy](../Runtime/ObjectSystem/Versioning.md#early-development-compatibility).
-Use the old reader and registered class schemas offline. Inventory ambiguous
-tags and require explicit mappings when their origin is unknown. Never infer
-native ownership solely from a missing reflected field. Convert to staging,
-compare identities, references, defaults, overrides, version data, thumbnails
-and bulk, then test restart and a fresh Cook. Switch the writer, reader and
-tracked packages together. Remove temporary conversion code after verification.
-External projects need a separately scoped conversion before adopting v19.
+The [DAST plan](DASTv19AssetFormat.md) completed the format and content
+switch. The scheduler receives admitted imports. Verified export ranges are available for Stage 3.
+It never infers native ownership from an absent reflected declaration.
 
 ## Goal
 
@@ -158,9 +115,9 @@ at the review revision. Treat performance effects as hypotheses until traced.
 | `AssetAsyncLoad.cpp` gives each root job a schedule. `Flush` extracts that job. `PackageRead.h` shares flights but repeats nodes, reverse edges and applying lists per root. | Two roots can disagree about progress and need residency rechecks and joins. | One execution table and event graph. Requests subscribe to outcomes. |
 | `PackageRead.cpp` decrements parent counts in `Publish`. `NextComponent` searches for runnable cycles when leaves run out. | A slow deferred callback delays even unrelated construction in an importer. | Wait on specific milestones. Coordinate cycles at the relevant barrier. |
 | `AssetRuntime.cpp` stores application state on the first component member. `ApplyComponent` reconstructs work around that member. `AssetPackageLinkerLoader.cpp` previously used a nullable import map to select a second recursive driver. | Suspension, rollback and dependency ownership change according to the caller. | Separate package execution, component commit and single-package serialization. |
-| `ValidateLinker` filters retired fields, while `PrepareSummary` schedules resolvable imports. Native fields can still consume retired tags. The former `FLinkerLoadOptions` spanned preparation and application. | Unused imports can become required. A late target could not repair the prepared archive before `3a7deb6f1`. | Freeze archive facts at admission and classify references once with their evidence. |
+| `ValidateLinker` filters retired fields, while `PrepareSummary` schedules resolvable imports. Native fields have explicit ownership. The former `FLinkerLoadOptions` spanned preparation and application. | Admission must remain the only source of required imports. A late target could not repair the prepared archive before `3a7deb6f1`. | Freeze archive facts at admission and classify references once with their evidence. |
 | CoreDObject `ObjectLoading.cpp` lends one entire batch via `bBorrowed`. `SetSuspended` participates in admission. Only fresh singletons get export lanes. | Parallel eligibility, legal reentry and budget become coupled. Cycles, partial packages and deferred work can monopolize a frame. | Keep object access independent of queue state and publication. Give owner work resumable cursors too. |
-| `PackageRead.cpp` decodes complete value trees before summary work and retains charges until publication or teardown. | Discovery can wait on unrelated payload work. Earlier construction can also increase memory pressure. | Measure charged and total memory. Evaluate format changes separately. |
+| `PackageRead.cpp` decodes complete value trees before summary work and retains charges until publication or teardown. | Discovery can wait on unrelated payload work. Earlier construction can also increase memory pressure. | Use verified v19 ranges and measure charged and total memory. |
 
 ### Reference and ownership
 
@@ -253,10 +210,11 @@ because its former tests were removed.
 
 ### Scope limits
 
-- Use the existing DAST reader and supported formats. Keep integrity checks,
-  read budgets and forward progress. Range readers, new metadata, payload
-  leases and cook format migration belong in a separate proposal if traces
-  justify them. They are outside this scheduler's acceptance criteria.
+- Consume the verified package view from the [format plan](DASTv19AssetFormat.md).
+  CoreDObject owns bounds, integrity and the archive. Engine resolves
+  redirects and supplies resources. The scheduler owns demand, deadlines,
+  prerequisite release and retention. Keep all wire parsing and migration
+  rules outside it. Preserve read budgets and forward progress.
 - Start with one active object operation per package. Independent packages
   may progress concurrently under existing safety rules. Keep partial restore
   on the owner. Defer per-object grants, read/write sets, conflict tracking
@@ -267,11 +225,28 @@ because its former tests were removed.
   retired object. Independent cache entries may survive if valid without the
   candidate. Do not require a general rollback system for derived work.
 
+## Stage dependencies
+
+The [DAST stages](DASTv19AssetFormat.md#implementation-stages) use the
+existing component loader. Format acceptance never waits for the replacement
+scheduler. The following gates supersede strict numeric order for Stages 1–3.
+
+| Loading work | Entry condition | Exit condition |
+| --- | --- | --- |
+| Stage 1 implementation | Stage 0 complete | Existing archive, import selection and driver removal checks passed at `8077ca549`. |
+| Stage 2 shared scheduling | Stage 1 implementation and DAST Stage 1 interface freeze | Pass Stage 2 with conservative component barriers. Keep byte decoding inside CoreDObject. |
+| Stage 1 final acceptance | DAST Stage 4 landed | Reuse applicable v19 results, verify the top-level retired and native cases and Win64 Game loads. |
+| Stage 3 milestone release | Stage 2 and Stage 1 final acceptance both passed | Consume verified v19 prerequisites for authored and cooked execution. Pass dependency, cycle and failure tests on the integrated revision. |
+| Stages 4–6 | Each preceding loading stage passed | Reuse unchanged coverage and qualify the integrated loader. |
+
+If Stage 2 lands first, validate the v19 cutover against that scheduler.
+If the format lands first, run Stage 2 against v19. Keep one writer per
+checkout. Recheck shared inputs after either integration. No temporary
+format adapter or dual scheduler is a prerequisite.
+
 ## Implementation Stages
 
-Execute in order. Each stage depends on the preceding gate unless a task
-explicitly names an earlier prerequisite. Keep one production driver at each
-cutover. Land the replacement and remove displaced state, adapters and tests
+Keep one production driver at each cutover. Land the replacement and remove displaced state, adapters and tests
 of obsolete internals together. Update the owning contracts in that change.
 Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
 workflows, recording revision, configuration, inputs and results per gate.
@@ -297,22 +272,25 @@ CoreDObject ABI or graph changes.
   fields and implicit preload before reducing dependency edges.
 - [x] Let the reader and linker derive required imports once from existing
   tables, schema and native reads. Give the scheduler resolved edges only.
-  Preserve cooked hard dependencies. Ignore proven discarded fields and
-  handle ambiguous tags conservatively. Test the same tag with and without
-  a native consumer. Avoid a second serialization pass or a mandatory new
-  declaration API for every serializer. Preserve ambiguous top-level imports
-  under v18 as documented in the [format assessment](#dast-v19-assessment).
+  Preserve cooked dependencies and skip removed reflected uses.
+  Native tags retain their own imports without a second serialization pass.
 - [x] Move byte-backed test loads onto the production event path or isolated
   linker fixtures according to intent. Delete the recursive live driver and
   its skeleton callbacks after migrating callers. Private restore uses the same
   operations with explicit sources, no implicit live resolution, separate
   admission and rollback. Preserve cook inspection without construction.
-- [ ] Gate on AssetPackageTests, PackageLinkerContractTests and reload tests.
-  Check Win64 Game target on sync and async load, authored defaults, unknown
-  versions, redirect chains, retired imports absent or present but corrupt,
-  native use of the same tag and required missing targets.
+- [x] After [DAST Stage 4](DASTv19AssetFormat.md#stage-4-switch-the-repository-and-retire-v18),
+  record applicable AssetPackageTests, PackageLinkerContractTests, reload
+  and Win64 Game sync and async evidence. Verify defaults, unknown versions,
+  redirects and missing required targets. A retired reflected reference
+  cannot require an absent or corrupt target. A native reference of the
+  same spelling must bind or fail. Replace the old ambiguous-tag test with
+  these distinct cases. Reuse matching results from the format plan.
 
 ### Stage 2: Move execution and flush to the shared scheduler
+
+Start after the [interface freeze](DASTv19AssetFormat.md#stage-1-prove-the-v19-reader-and-writer-contract)
+and Stage 1 implementation. Final format qualification is independent.
 
 - [ ] Before cutover, verify existing claims, reservations, pins, GC barriers
   and owner-thread rules still protect every operation. Keep private objects
@@ -343,6 +321,14 @@ CoreDObject ABI or graph changes.
   callbacks, advance the delegate clock or strand another consumer.
 
 ### Stage 3: Release imports at the correct milestone
+
+Requires Stage 2 and Stage 1 final acceptance on v19.
+
+- [ ] Consume the admitted export prerequisites directly. Map identity uses
+  to creation readiness and value reads to serialization readiness. Respect
+  Outer and class prerequisites. Keep registry predictions separate. Verify
+  that a removed field cannot block the importer and a required native read
+  cannot observe an unfinished target. Enforce range lifetime across yields.
 
 - [ ] Implement the event table above. Replace unpublished parent counts,
   idle-time root searches and first-member state with execution-local

@@ -57,7 +57,7 @@ namespace Durin
 
 	auto ReadAssetPackageHeaderBytes(FByteView FrontMatter,
 		uint64 PhysicalFileBytes, uint64 PhysicalBulkBytes,
-		const FPackagePath& PackagePath, FAssetPackageHeader& OutHeader)
+		const FPackagePath& PackagePath, FAssetPackageHeader& OutHeader, std::optional<bool> ExpectedCooked)
 		-> FAssetRegistryResult
 	{
 		OutHeader = {};
@@ -70,6 +70,8 @@ namespace Durin
 			PhysicalBulkBytes, PackagePath, Registry); !Result)
 			return ReaderError(FrontMatter, Result);
 
+		if (ExpectedCooked && Registry.Summary.bCooked != *ExpectedCooked)
+			return Error(EAssetRegistryError::CorruptFile, {.Reason = EAssetRegistryFailure::InvalidHeaderAssets});
 		auto Header = FAssetPackageHeader::FromMetadata(std::move(Registry));
 		if (!ValidateMapExports(Header.PackageFlags, Header.TopLevelAssets).value_or(true)
 			|| !ArePackageAssetsValid(Header.TopLevelAssets, PackagePath,

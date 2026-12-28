@@ -18,7 +18,7 @@ namespace Durin
 		{
 			const auto& Source = Input.Source;
 			if (Source.Exports.size() > MaximumCookDependencyRecords || Source.References.size() > MaximumCookDependencyRecords
-				|| Source.HardPackages.size() > MaximumCookDependencyRecords || Source.BuildPackages.size() > MaximumCookDependencyRecords)
+				|| Source.BuildPackages.size() > MaximumCookDependencyRecords)
 				return false;
 			std::unordered_set<std::string_view> Paths;
 			for (const auto& Export : Source.Exports)
@@ -46,11 +46,8 @@ namespace Durin
 				Writer.WriteString(Export.Path);
 				Writer.WriteU8((Export.bTopLevel ? 1 : 0) | (Export.bIncluded ? 2 : 0));
 			}
-			for (const auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
-			{
-				Writer.WriteU32(static_cast<uint32>(Packages->size()));
-				for (const auto& Path : *Packages) Writer.WriteString(Path.GetView());
-			}
+			Writer.WriteU32(static_cast<uint32>(Source.BuildPackages.size()));
+			for (const auto& Path : Source.BuildPackages) Writer.WriteString(Path.GetView());
 			Writer.WriteU32(static_cast<uint32>(Source.References.size()));
 			for (const auto& Edge : Source.References)
 			{
@@ -102,12 +99,9 @@ namespace Durin
 					Export.bIncluded = (Flags & 2) != 0;
 				}
 				std::string Path;
-				for (auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
-				{
-					if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
-					for (uint32 Index = 0; Index < Count; ++Index)
-						if (!Reader.ReadString(Path) || !FPackagePath::TryCreateSerializedReference(Path, Packages->emplace_back())) return false;
-				}
+				if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
+				for (uint32 Index = 0; Index < Count; ++Index)
+					if (!Reader.ReadString(Path) || !FPackagePath::TryCreateSerializedReference(Path, Source.BuildPackages.emplace_back())) return false;
 				if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{

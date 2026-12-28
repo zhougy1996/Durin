@@ -33,7 +33,6 @@ namespace Durin::AssetPrivate
 		FPackagePath PackagePath;
 		uint64 PhysicalBulkBytes = 0;
 		bool bResourceBackedBulk = false;
-		bool bCooked = false;
 		std::string_view PhysicalPath;
 	};
 
@@ -59,10 +58,8 @@ namespace Durin::AssetPrivate
 		auto BulkPayloadId(FXxHash128 Hash) -> FGuid;
 		auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>;
 		// Requires validated tables. Internal edges and editor-only flags are opt-in for Cook.
-		// Removed imports may also appear in surviving edges to the same package.
 		ENGINE_API auto ExtractReferences(const ObjectPackage::FLinkerTables& Linker, const FAssetPackageFingerprint& Fingerprint,
-			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false,
-			std::unordered_set<FPackagePath>* OutRemovedImports = nullptr)
+			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false)
 			-> std::expected<void, UnifiedError::FError>;
 		ENGINE_API auto InspectSchema(IAssetPackageByteSource& Source,
 			const FPackagePath& Path, const FReflectionSchemaCatalog& Catalog,

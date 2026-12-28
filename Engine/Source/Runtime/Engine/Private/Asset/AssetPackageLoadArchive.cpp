@@ -363,43 +363,28 @@ namespace Durin::AssetPrivate
 				FLoadScope* Parent = Scopes.empty() ? nullptr : &Scopes.back();
 				if (Parent && Parent->Type.GetKind() != K::Struct) { Invalid("Nested fields require a struct value."); Scopes.emplace_back(); return; }
 				FProperty* Property = Field.Property;
-				DStructBase* NativeOwner = nullptr;
-				if (Field.Native)
-				{
-					NativeOwner = LoadContext.Schema.FindOwner(Field.DeclaringType);
-					if (NativeOwner) Property = NativeOwner->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly);
-				}
 				const auto* Deprecation = Property ? Property->GetDeprecation() : nullptr;
 				const auto Name = Deprecation ? Deprecation->HistoricalName : Field.Name;
 				const auto Tags = Parent ? FTags(Parent->Value->Properties) : Fields;
 				auto& Cursor = Parent ? Parent->Cursor : Record;
 				const size_t Index = Cursor.FindTag(Tags, Field.DeclaringType, Name);
 				using G = DurinCodeGen::EPropertyGenFlags;
-				const bool bReflected = Property && Property->GetKind() != G::Byte && Property->GetKind() != G::Blob;
 				auto Missing = [&] {
-					const bool bHardReference = Parent && !Deprecation && (bReflected
-						? PackagePrivate::GetSerializedKind(*Property) == G::Object
-						: Field.Native && PackagePrivate::GetNativeKind(Field.Native->LogicalType) == G::Object);
+					const bool bHardReference = Parent && !Deprecation && (Field.Native
+						? PackagePrivate::GetNativeKind(Field.Native->LogicalType) == G::Object
+						: Property && PackagePrivate::GetSerializedKind(*Property) == G::Object);
 					EnterMissingField(bHardReference);
 				};
 				if (Index == Tags.size()) return Missing();
 				const auto& Tag = Tags[Index];
-				const auto Binding = Field.Native && !NativeOwner
-					? LinkerSchema::FPropertyLoadBinding{} : LoadContext.Schema.Resolve(Tag);
+				if (Tag.bNative != (Field.Native != nullptr)) return Missing();
+				const auto Binding = LoadContext.Schema.Resolve(Tag);
 				const auto Route = Binding.Route;
-				if (bReflected)
+				if (Field.Native)
 				{
-					// A historical and current field can request the same stored name.
-					if (Binding.Property != Property) return Missing();
+					if (!LinkerSchema::MatchesNativeType(Field.Native->LogicalType, Tag.Type)) return Missing();
 				}
-				else
-				{
-					if (Field.Native ? !LinkerSchema::MatchesNativeType(Field.Native->LogicalType, Tag.Type)
-						: LinkerSchema::TypeKind(Tag.Type) != G::Blob) return Missing();
-					// A native serializer may own a top-level field without reflection.
-					if (!IsCooking() && Parent && Route == LinkerSchema::EPropertyLoadRoute::Removed) return Missing();
-					if (!Deprecation && Route == LinkerSchema::EPropertyLoadRoute::Deprecated) return Missing();
-				}
+				else if (Binding.Property != Property) return Missing();
 				if (Tag.Type.GetKind() == K::Struct && Tag.Type.GetNumericParameter()
 					&& Tag.Type.GetNumericParameter() != (Field.Native ? Field.Native->LogicalType.NativeFieldVersion : 0))
 				{

@@ -395,7 +395,6 @@ namespace Durin
 		};
 		std::vector<FExport> Exports;
 		std::vector<FReference> References;
-		std::vector<FPackagePath> HardPackages;
 		std::vector<FPackagePath> BuildPackages;
 	};
 

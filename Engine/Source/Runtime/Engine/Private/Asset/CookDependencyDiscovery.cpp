@@ -354,8 +354,7 @@ namespace Durin::AssetPrivate
 		}
 		for (const auto& Edge : Source.References)
 			Bytes += Edge.TargetPath.ToString().size() + Edge.ExpectedClass.size() + Edge.FieldName.size() + Edge.DisplayRoute.size();
-		for (const auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
-			for (const auto& Package : *Packages) Bytes += Package.GetView().size();
+		for (const auto& Package : Source.BuildPackages) Bytes += Package.GetView().size();
 		if (Input.Projection.Records.size() > MaximumCookDependencyRecords)
 			return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path, .Actual = Input.Projection.Records.size(), .Maximum = MaximumCookDependencyRecords});
 		for (const auto& [Key, Declaration] : Input.Declarations)
@@ -443,6 +442,7 @@ namespace Durin::AssetPrivate
 		ObjectPackage::FPackageFileSummary Summary;
 		if (auto Result = Summary.Read(Main, Size); !Result)
 			return Fail({ECookInputStatus::InvalidDependency, ObjectPackage::FormatPackageError(Result)});
+		if (Summary.bCooked) return Fail({ECookInputStatus::InvalidDependency, "Expected authored Cook source: " + Path.ToString()});
 		if (!Summary.VerifyHeader(FByteView(Main).first(Summary.ImportOffset)))
 			return Fail({ECookInputStatus::InvalidDependency, "Cook source digest mismatch: " + Path.ToString()});
 
@@ -647,7 +647,7 @@ namespace Durin::AssetPrivate
 			if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "included");
 			std::vector<FPackagePath> BundlePackages;
 			AssetManager.ModifyCookReferences(Path, BundlePackages);
-			RuntimeEdges += Input.Projection.Source.HardPackages.size() + Input.Projection.Source.References.size() + BundlePackages.size();
+			RuntimeEdges += Input.Projection.Source.References.size() + BundlePackages.size();
 			if (RuntimeEdges > MaximumCookDependencyRecords)
 				return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path, .Actual = RuntimeEdges, .Maximum = MaximumCookDependencyRecords});
 			std::unordered_map<FPackagePath, std::string> BundleRoutes;
@@ -674,15 +674,6 @@ namespace Durin::AssetPrivate
 					Trace->Parents.try_emplace(BundlePackage, Path, DescribeManagedEdge());
 				Pending.push_back(BundlePackage);
 			}
-			std::unordered_set<FPackagePath> ReferencedPackages;
-			for (const auto& Reference : Input.Projection.Source.References)
-				ReferencedPackages.insert(Reference.TargetPath.GetPackagePath());
-			for (const auto& Dependency : Input.Projection.Source.HardPackages)
-				if (!ReferencedPackages.contains(Dependency))
-				{
-					if (Trace) Trace->Parents.try_emplace(Dependency, Path, "hard package import");
-					Pending.push_back(Dependency);
-				}
 			std::unordered_set<FPackagePath> SoftAliases;
 			for (const auto& Reference : Input.Projection.Source.References)
 			{
@@ -753,8 +744,10 @@ namespace Durin::AssetPrivate
 				Node.Inputs = std::move(Input.BuildInputs);
 				Node.Inputs.push_back({ECookBuildDependencyKind::SourcePackage, Path.ToString(), DigestValue(Input.Projection.Digest.Source)});
 				Node.Inputs.push_back({ECookBuildDependencyKind::OwnedBulk, Path.ToString(), DigestValue(Input.Projection.Digest.Bulk)});
-				for (const auto& Dependency : Input.Projection.Source.HardPackages)
+				for (const auto& Reference : Input.Projection.Source.References)
 				{
+					const auto& Dependency = Reference.TargetPath.GetPackagePath();
+					if (Reference.Kind == EAssetReferenceKind::SoftObject || Dependency == Path) continue;
 					FPackagePath Final;
 					if (auto Result = Resolve(Dependency, Final); !Result) return Result;
 					// Keep aliases in the build graph so their actual bytes invalidate dependents.

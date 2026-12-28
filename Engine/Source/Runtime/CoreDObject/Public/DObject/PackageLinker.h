@@ -98,6 +98,7 @@ namespace Durin::ObjectPackage
 		FPropertyTypeName Type;
 		EPropertyProvenance Provenance = EPropertyProvenance::Implicit;
 		FSerializedValue Value;
+		bool bNative = false;
 
 		auto operator==(const FPropertyTag&) const -> bool = default;
 	};

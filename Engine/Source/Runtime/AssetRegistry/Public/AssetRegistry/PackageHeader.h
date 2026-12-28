@@ -42,5 +42,5 @@ namespace Durin
 		uint64 PhysicalFileBytes,
 		uint64 PhysicalBulkBytes,
 		const FPackagePath& PackagePath,
-		FAssetPackageHeader& OutHeader) -> FAssetRegistryResult;
+		FAssetPackageHeader& OutHeader, std::optional<bool> ExpectedCooked = {}) -> FAssetRegistryResult;
 }

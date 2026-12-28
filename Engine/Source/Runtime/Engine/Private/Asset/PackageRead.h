@@ -79,7 +79,7 @@ namespace Durin
 		std::chrono::steady_clock::time_point Queued = std::chrono::steady_clock::now();
 
 		using FResult = std::expected<void, UnifiedError::FError>;
-		auto Prepare(const FPackagePath& Path, uint64 MaximumBytes, bool bCooked,
+		auto Prepare(const FPackagePath& Path, uint64 MaximumBytes,
 			const AssetPrivate::FPreparationTestHooks& Hooks) -> FResult;
 		auto CheckGeneration() const -> FResult;
 		auto ReleaseStorage() -> void;

@@ -510,7 +510,7 @@ namespace Durin
 			FByteBuffer FrontMatter;
 			ObjectPackage::FPackageFileSummary Summary;
 			auto CollectHeader = [&](uint64 Offset, FByteView Chunk) {
-				if (!Offset && (!Summary.Read(Chunk, Package.FileSize) || PackageExtension(Summary.PackageFlags) != Extension
+				if (!Offset && (!Summary.Read(Chunk, Package.FileSize) || !Summary.bCooked || PackageExtension(Summary.PackageFlags) != Extension
 					|| Summary.BulkDataSize != BulkSize || (Bulk && Summary.BulkDataHash != BulkDigest))) return false;
 				if (Offset < Summary.ImportOffset)
 				{

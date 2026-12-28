@@ -78,7 +78,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  DAST v18 reads and writes, generic live graph capture, package persistence,
+  DAST v19 reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -220,8 +220,9 @@ Both request modes predict hard dependencies from the same catalog snapshot,
 including external redirect destinations. Predictions can overlap root
 preparation. Predictions alone never gate application. The linker selects
 [imports during admission](ObjectLoading.md#binding-ownership). The runtime
-resolves redirects once for both scheduling and binding. A top-level v18 tag
-can still schedule a target after the reflected field has been removed.
+resolves redirects once for both scheduling and binding. A retired reflected field
+contributes no imports. A native field with the same spelling retains its
+own dependencies.
 Missing authored names absent from the catalog fail if
 the archive consumes the reference. A scheduled dependency's read or load
 failure still fails the request. Refresh the catalog after replacing files
@@ -395,8 +396,11 @@ CoreDObject checks the DAST tag and `DastFormatVersion` before reading the
 remaining summary. File fingerprints verify the header without decoding
 objects. Schema inspection reads the main image once through its byte source.
 Ordinary saves, Cook, reference rewriting and relocation emit the same format.
-Values starts with the first export. Each export
-records its index, baseline, property count and property tags.
+Each export has a counted reflected stream followed by a counted native
+stream. The export directory bounds both streams and stores the baseline.
+Each stream sorts tags independently. Nested struct tags use the high bit
+of the provenance byte for native ownership. The remaining bits encode
+override intent independently of ownership.
 
 Each property at any level writes the declaring owner and field as nonzero
 package name indices, then the type description, provenance byte and value.
@@ -417,22 +421,19 @@ matching live layout.
 
 ### File Summary And Tables
 
-The 128-byte little-endian `FPackageFileSummary` begins with twelve uint32
-fields in order. These hold the DAST tag, version 18, main file size, offsets
-of Registry, Imports, Exports, Values, thumbnail table and thumbnail images,
-external bulk size, export count and `PackageFlags`. The flag mask occupies
-bytes [44, 48). Names starts at byte 128. Each range
-ends at the next absolute offset or EOF. Zero thumbnail offsets indicate
-absence. Names and Imports carry their own counts. Registry, Exports and
-Values share the summary export count.
+The 136-byte little-endian `FPackageFileSummary` starts with fourteen
+uint32 fields in order. These hold the DAST tag, version 19, main file size,
+offsets of Registry, Imports, Exports, Values, thumbnail table and images,
+external bulk size, export count, package flags, projection (0 authored,
+1 cooked) and dependency offset. Names start at byte 136. Zero thumbnail
+offsets indicate absence. The physical order after Registry is Imports,
+Exports, Dependencies, Values and optional thumbnail table and images.
 
 Five XXH3-128 digests follow, low word first. The external bulk digest covers
-the raw companion. The payload digest covers Imports through Values. The
-thumbnail table has its own digest. Missing bulk and thumbnail table use
-zero digests. The saved hash covers bytes [0, 96) followed by [128, EOF).
-It binds the main image and the recorded bulk digest without hashing either
-its own field or the header digest. The header digest covers [0, 112) followed
-by Names and Registry. Full reads validate the payload, table and images.
+the raw companion. The directory digest covers [ImportOffset, ValuesOffset).
+The thumbnail table has its own digest. Absent companions and thumbnail
+tables use zero digests. The saved hash covers [0, 104) and [136, EOF).
+The header digest covers [0, 120) followed by Names and Registry.
 Cook discovery verifies the saved hash and actual bulk contents before reuse.
 
 The thumbnail directory stores the count and sorted package-relative export
@@ -443,8 +444,18 @@ ranges through `ObjectPackage::LoadThumbnailsFromPackage` without loading a
 package object. Missing names are omitted from a successful result. Capture omits discarded exports and
 omits the table and images when cooking with editor-only data filtered.
 
-Each export record ends with a little-endian 32-bit object flag mask after
-its Outer index. [Asset Residency](AssetResidency.md) defines loadable flags.
+Each export stores a 32-bit object flag mask after its Outer index, then
+the class-default byte, relative dependency and value offsets, reflected
+byte count and a digest over the entire export value range. The next row
+or section end determines the end of each range. The reader verifies
+directory integrity before using the ranges and each digest before decoding.
+
+Authored dependencies identify a target and field route, including nested
+members and container sides. Cooked dependencies group unique targets by
+execution order. Only Create/Serialize may currently contain entries.
+Outer relationships come from the export table. The full reader checks
+the directory against decoded references before returning linker tables.
+ [Asset Residency](AssetResidency.md) defines loadable flags.
 
 Discovery stops at `ImportOffset`. Only the summary, Names and Registry
 are needed for catalog queries. Default bounds are 16 MiB
@@ -503,7 +514,7 @@ a separate query.
 
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v18 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes v19 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -577,7 +588,7 @@ the header. Each reference edge
 shares the source image fingerprint computed once for the traversal.
 `ReadPackage(...)` validates the complete main image and exact external
 segment into a detached linker model. It checks tables, indices, topology,
-types, values, header and payload digests, range placement, complete
+types, values, header, directory and export digests, range placement, complete
 consumption, canonical table/field/key order, numeric ranges and NaN representations,
 Struct baseline context and reference closure before replacing its output. These
 constraints are checked directly while decoding; reading never invokes the writer.
@@ -666,7 +677,7 @@ never infers the on-disk format from a Registry record.
 Asynchronous asset saves delegate staging,
 commit and finalization to CoreDObject and publish Registry metadata in the
 tracked completion. Completed writes survive cancellation and failure. Saving validates the complete new
-v18 closure, publishes owned payloads before the main image that binds them,
+v19 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
 the captured package metadata through `AssetsSaved`. Asynchronous saves protect edits by clearing
 Dirty at submission or while a captured snapshot waits for capacity.
@@ -1023,12 +1034,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v18 through ordinary saving and accepts supported-format
+Canonical resave writes v19 through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
 Apply revalidates the fingerprint, loads through the ordinary package reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v18 closure and
+`SavePackages`. Verification rereads the exact v19 closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

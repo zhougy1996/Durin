@@ -1099,6 +1099,23 @@ TEST_F(FCookFunctionalTests, RequestValuesStayFrozenAcrossCallbacks)
 	EXPECT_TRUE(SchemaObserved);
 }
 
+TEST_F(FCookFunctionalTests, ReferenceDiscoveryAcceptsPackedMaterialConstants)
+{
+	const auto Fixture = Testing::CreateTestFixtureDirectory("PackedMaterialConstants");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/CookTests/", Fixture.generic_string());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Material", Path));
+	auto* Package = CreatePackage(Path);
+	auto* Material = NewObject<DMaterial>(Package, "Material");
+	ASSERT_NE(Material->GetEditorOnlyData(), nullptr);
+	// Complete capture includes BaseColor.Constant even at its default value.
+	ASSERT_TRUE(SavePackage(Package, {.Mode = EPackageSaveMode::Complete}));
+	const auto Inventory = ReadAssetPackageInventory((Fixture / "Material.dasset").generic_string(), Path, true);
+	ASSERT_TRUE(Inventory) << Inventory.error().ToString();
+	EXPECT_FALSE(Inventory->ReferenceError) << Inventory->ReferenceError->ToString();
+}
+
 TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 {
 	const auto Fixture = Testing::CreateTestFixtureDirectory("TransientPreparation");

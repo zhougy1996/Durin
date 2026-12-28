@@ -185,6 +185,7 @@ TEST(FCookedPathTests, WorkspaceRejectsInternalRedirectsWithoutScanningPersisten
 	EXPECT_EQ(Result.RelatedPath, Root / "Content/Game");
 }
 
+#if DURIN_WITH_EDITOR
 TEST(FCookedPathTests, CoordinatorRetainsRootCauseAndResetsItOnNextRun)
 {
 	(void)MakePackageBytes();
@@ -203,6 +204,7 @@ TEST(FCookedPathTests, CoordinatorRetainsRootCauseAndResetsItOnNextRun)
 	EXPECT_FALSE(Result.OutputRootCause);
 	EXPECT_EQ(Retained->OutputRoot, Root);
 }
+#endif
 
 TEST(FCookedPathTests, ResolvesMountedCompanionsAndRejectsTraversal)
 {
@@ -520,7 +522,7 @@ TEST(FCookStateTests, IsCanonicalVersionedAndRejectsCorruption)
 	ASSERT_EQ(Decoded.Entries.size(), 2u);
 	EXPECT_EQ(Decoded.Entries[0].VirtualPackagePath, "/Game/A");
 	EXPECT_EQ(Decoded.Entries[0].BuildDependencies, State.Entries[1].BuildDependencies);
-	EXPECT_EQ(First[4], std::byte{8});
+	EXPECT_EQ(First[4], std::byte{9});
 	EXPECT_FALSE(DecodeCookState(First, FXxHash128{1, 3}, Decoded));
 	EXPECT_TRUE(Decoded.Entries.empty());
 	for (size_t Size = 0; Size < First.size(); ++Size)
@@ -530,7 +532,7 @@ TEST(FCookStateTests, IsCanonicalVersionedAndRejectsCorruption)
 	}
 	auto Trailing = First; Trailing.push_back(std::byte{0});
 	EXPECT_FALSE(DecodeCookState(Trailing, FXxHash128{1, 2}, Decoded));
-	First[4] = std::byte{7};
+	First[4] = std::byte{8};
 	EXPECT_FALSE(DecodeCookState(First, FXxHash128{1, 2}, Decoded));
 }
 
@@ -685,6 +687,7 @@ TEST(FCookOutputStoreTests, RetiresOnlyOwnedAlternateAndRestoresItOnCancellation
 	ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));
 	Linker.Metadata.TopLevelAssets.push_back({Export, Path, "Durin::DWorld"});
 	Linker.Exports.push_back({.ObjectName = "World", .ClassName = "Durin::DWorld"});
+	Linker.Metadata.Summary.bCooked = true;
 	FByteBuffer Bytes, Bulk;
 	ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Bytes, Bulk));
 	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -727,6 +730,7 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 		ObjectPackage::FPackageIndex Export; ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));
 		Linker.Metadata.TopLevelAssets.push_back({Export, Path, "Durin::DObject", {}, bSecondary ? FPrimaryAssetId{} : Primary});
 		Linker.Exports.push_back({.ObjectName = Name, .ClassName = "Durin::DObject"});
+		Linker.Metadata.Summary.bCooked = true;
 		FByteBuffer Bytes, Bulk; ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Bytes, Bulk));
 		const auto Relative = std::format("TestCook/{}.dasset", Name);
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Content" / Relative));
@@ -752,6 +756,7 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 	EXPECT_EQ(CaptureAssetCatalogSnapshot().Assets, Catalog.Assets);
 }
 
+#if DURIN_WITH_EDITOR
 TEST(FCookInputTests, DiscoveryLimitsRetainFirstCause)
 {
 	(void)MakePackageBytes();
@@ -777,6 +782,7 @@ TEST(FCookInputTests, DiscoveryLimitsRetainFirstCause)
     EXPECT_TRUE(Empty.GetPackages().empty());
     EXPECT_FALSE(Empty.GetFailureInfo());
 }
+#endif
 
 TEST(FCookInputTests, FileErrorsRetainDiagnosticContext)
 {
@@ -916,6 +922,7 @@ namespace
 		EXPECT_TRUE(FPackagePath::TryCreate(Path, Identity));
 		FLinkerTables Linker;
 		EXPECT_TRUE(ReadPackage(Main, {}, Identity, Linker));
+		Linker.Metadata.Summary.bCooked = true;
 		FSerializedValue External;
 		External.Bytes = std::move(Payload);
 		External.BulkElementSize = 1;

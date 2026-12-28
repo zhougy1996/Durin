@@ -135,7 +135,10 @@ namespace Durin::AssetPrivate::LinkerSchema
 		auto MatchesProperty(FProperty* Property, FType Type) -> bool
 		{
 			if (!Property) return false;
-			Type = ElementType(Type);
+			// Packed numeric arrays have no per-element value objects.
+			const bool Fixed = Type.GetKind() == K::FixedArray;
+			if (Property->GetArrayDim() != (Fixed ? Type.GetNumericParameter() : 1)) return false;
+			if (Fixed) Type = Type.GetParameter(0);
 			const auto Kind = PackagePrivate::GetSerializedKind(*Property);
 			if (Kind != TypeKind(Type)) return false;
 			switch (Kind)
@@ -205,10 +208,11 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
 	{
+		if (Tag.bNative) return {EPropertyLoadRoute::Native};
 		if (!Owner) return {};
 		FProperty* Current = Owner->FindPropertyByName(FName(Tag.FieldName), EPropertyScope::DeclaredOnly);
 		if (Current && !Current->IsDeprecated() && MatchesProperty(Current, Tag.Type))
-			return {EPropertyLoadRoute::Current, Current, true};
+			return {EPropertyLoadRoute::Current, Current};
 		FProperty* Match = nullptr;
 		bool bAmbiguous = false;
 		bool bHistoricalIdentity = false;
@@ -220,9 +224,9 @@ namespace Durin::AssetPrivate::LinkerSchema
 			if (Match) bAmbiguous = true;
 			else Match = Property;
 		}, EPropertyScope::DeclaredOnly);
-		if (Match && !bAmbiguous) return {EPropertyLoadRoute::Deprecated, Match, Current != nullptr};
+		if (Match && !bAmbiguous) return {EPropertyLoadRoute::Deprecated, Match};
 		if (!Current && !bHistoricalIdentity) return {EPropertyLoadRoute::Removed};
-		return {EPropertyLoadRoute::Incompatible, nullptr, Current != nullptr};
+		return {EPropertyLoadRoute::Incompatible};
 	}
 
 	auto FLoadSchema::FindOwner(FName Name) -> DStructBase*
@@ -243,6 +247,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	auto FLoadSchema::Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
 	{
+		if (Tag.bNative) return {EPropertyLoadRoute::Native};
 		const auto Key = std::tie(Tag.DeclaringType, Tag.FieldName, Tag.Type);
 		if (const auto It = Bindings.find(Key); It != Bindings.end()) return It->second;
 		auto* Owner = FindOwner(FName(Tag.DeclaringType));
@@ -330,7 +335,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 				Record(std::move(Stored), Tag.DeclaringType,
 					Class ? Identity::Class : Identity::Struct, Location::Schema, FieldPath);
 				Stored = Tag.FieldName;
-				Normalize.Field(Owner, Tag.FieldName);
+				if (!Tag.bNative) Normalize.Field(Owner, Tag.FieldName);
 				Record(std::move(Stored), Tag.FieldName, Identity::Property, Location::Schema, FieldPath);
 				if (Index && TagKey(Value.Properties[Index - 1]) >= TagKey(Tag)) bReorder = true;
 				Tag.Type = RemapType(Tag.Type, [&](K Kind, std::string& Name) {

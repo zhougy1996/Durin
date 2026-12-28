@@ -101,6 +101,12 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 	EXPECT_EQ(Header.BulkSegmentExtent, 0u);
 	EXPECT_TRUE(Header.BulkSegmentDigest.IsZero());
 	EXPECT_EQ(Header.BytesRead, HeaderBytes);
+	EXPECT_FALSE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, true));
+	auto Cooked = MakeRegistryFixture();
+	Cooked.Metadata.Summary.bCooked = true;
+	ASSERT_TRUE(Package::WritePackage(Cooked, Main, Bulk));
+	EXPECT_FALSE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, false));
+	EXPECT_TRUE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, true));
 }
 
 TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent)
@@ -132,19 +138,20 @@ TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent
 		std::span(Main).first(static_cast<size_t>(HeaderBytes)), Main.size(), 0, Wrong, Header));
 }
 
-TEST(FPackageRegistryContractTests, ProductionProjectionRejectsRetiredV7)
+TEST(FPackageRegistryContractTests, ProductionProjectionRejectsPreviousVersion)
 {
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
 	Durin::FByteBuffer Retired, Bulk;
 	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture(), Retired, Bulk));
-	Retired[4] = std::byte{7};
+	constexpr uint32 Previous = Package::DastFormatVersion - 1;
+	std::memcpy(Retired.data() + sizeof(uint32), &Previous, sizeof(Previous));
 	FAssetPackageHeader Header;
 	const FAssetRegistryResult Result = ReadAssetPackageHeaderBytes(
 		Retired, Retired.size(), 0, Path("/Game/Retired"), Header);
 	EXPECT_EQ(Result.Error, EAssetRegistryError::UnsupportedVersion);
 	EXPECT_EQ(Result.Context.Reason, EAssetRegistryFailure::UnsupportedVersion);
-	EXPECT_EQ(Result.Context.Actual, 7u);
+	EXPECT_EQ(Result.Context.Actual, Previous);
 	EXPECT_EQ(Header.FormatVersion, 0u);
 }
 

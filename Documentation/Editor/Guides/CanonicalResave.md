@@ -83,7 +83,7 @@ the corresponding old reader.
 Format upgrades must be applied with a reader that still supports the source
 revision before retiring that reader.
 
-Canonical resave requires v18 input and writes v18. DevTool executes writes by default and `--dry-run` previews.
+Canonical resave requires v19 input and writes v19. DevTool executes writes by default and `--dry-run` previews.
 Package-level
 rollback is automatic on verification or catalog-publication failure.
 The lower-level native host retains its own explicit-write interface;

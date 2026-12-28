@@ -12,14 +12,11 @@ namespace Durin { class DStructBase; class DClass; struct FArchiveLogicalTypeDes
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
-	enum class EPropertyLoadRoute : uint8 { Current, Deprecated, Removed, Incompatible };
+	enum class EPropertyLoadRoute : uint8 { Current, Native, Deprecated, Removed, Incompatible };
 	struct FPropertyLoadBinding
 	{
 		EPropertyLoadRoute Route = EPropertyLoadRoute::Incompatible;
 		FProperty* Property = nullptr;
-		// Cooked native fields may lack reflection. A mismatched current property
-		// must still reject; this is distinct from a missing native projection.
-		bool bHasCurrentProperty = false;
 	};
 
 	// One compatibility rule shared by linker admission and the load Archive.

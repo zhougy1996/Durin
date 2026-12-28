@@ -202,8 +202,8 @@ registry reader, publishing primary IDs, bundle metadata, references and
 fingerprints together before reflected default construction. Missing or corrupt
 index data fails bootstrap before publication. The loader checks package bytes
 against the committed digest when loading from storage. External bulk retains
-its generation check at resource registration. Cook emits DAST V18 packages. Cook capture skips generic Registry tags.
-Cook serializer version 8 invalidates older reuse records. Validate the projected top-level
+its generation check at resource registration. Cook emits DAST v19 packages. Cook capture skips generic Registry tags.
+Cook serializer version 9 invalidates older reuse records. Validate the projected top-level
 classes against the summary before publication. Unresolved classes fail Cook.
 Authored maps use `.dmap`. Generated partition cells use `.dasset`. World Partition creates each generated package with `CookGenerated` before
 registration. Capture writes that flag into the first DAST summary.
@@ -464,15 +464,15 @@ runtime stripping. Automatic hard imports remain transitive; explicit declaratio
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
 
-`Metadata/CookState.bin` version 8 binds the entire incremental cache to the XXH128
+`Metadata/CookState.bin` version 9 binds the entire incremental cache to the XXH128
 digest of the exact published `CookManifest.bin` bytes. A mismatched pair
 invalidates both package hits and input projections, including after an interrupted
 publication. A trailing XXH128 checksum protects the state including its dependency projections. The state retains input fingerprints, serializer identity, build
 dependencies, referenced material stage code hashes and a separate input projection
 table for selected, omitted and build-only packages. Package hits contribute their referenced
 code from the previous shader library. Missing code requires fresh capture. Projections bind source, bulk and current
-reflected/native/version/schema inputs to ordered exports, eligibility, hard
-and build packages, unresolved reference routes and instance declarations.
+reflected/native/version/schema inputs to ordered exports, eligibility, explicit build
+packages, unresolved reference routes and instance declarations.
 On a hit, discovery skips Linker decoding and reference extraction. It replays
 the routes against current redirects, target exclusions, NeverCook rules and
 asset manager policy. `reusedSourceProjections` counts these hits independently

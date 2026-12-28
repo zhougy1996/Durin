@@ -211,8 +211,10 @@ namespace Durin::AssetPrivate
 			auto operator=(const FPackageLinkerLoader&) -> FPackageLinkerLoader& = delete;
 			~FPackageLinkerLoader() { if (Work) Work->Join(); DetachExports(); }
 
-			auto InspectValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
-				const std::string* EvidencePath, bool bNativeCandidate = false) -> void;
+			auto AdmitFields(std::span<const ObjectPackage::FPropertyTag> Fields, DClass* Class,
+				const std::string* EvidencePath) -> void;
+			auto AdmitValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
+				const std::string* EvidencePath) -> void;
 			auto InitializePreload(FPackageLoadBindings InBindings) -> void;
 			auto DetachExports() -> void;
 			auto Preload(DObject* Object) -> void { PreloadPackageObject(Load, Object); }
@@ -249,69 +251,72 @@ namespace Durin::AssetPrivate
 			std::unique_ptr<FExportWork> Work;
 		};
 
-		// Authored dependencies must be admitted before construction. Migration evidence
-		// follows the same walk, stopping at a deprecated field or a Map key.
-		auto FPackageLinkerLoader::InspectValue(ObjectPackage::FPropertyTypeName Type,
-			const ObjectPackage::FSerializedValue& Value, const std::string* EvidencePath, bool bNativeCandidate) -> void
+		// The codec has reconciled every reference with its directory. Apply
+		// schema policy to those values once, after normalizing redirects.
+		auto FPackageLinkerLoader::AdmitFields(std::span<const ObjectPackage::FPropertyTag> Fields,
+			DClass* Class, const std::string* EvidencePath) -> void
+		{
+			for (const auto& Tag : Fields)
+			{
+				const auto Binding = Load.Schema.Resolve(Tag);
+				if (Class && !Tag.bNative)
+				{
+					auto* Owner = Cast<DClass>(Load.Schema.FindOwner(FName(Tag.DeclaringType)));
+					if (!Owner || !Class->IsChildOf(Owner))
+						return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
+							std::format("Invalid declaring class {} for field {}.", Tag.DeclaringType, Tag.FieldName)});
+				}
+				if (Binding.Route == EPropertyLoadRoute::Removed && !Load.State.bCooking)
+				{
+					// The archive counts unconsumed top-level tags.
+					if (!Class) ++Load.DiscardedFieldCount;
+					continue;
+				}
+				if (Binding.Route == EPropertyLoadRoute::Incompatible || Binding.Route == EPropertyLoadRoute::Removed)
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
+						std::format("Serialized field {}::{} is incompatible with the live schema.", Tag.DeclaringType, Tag.FieldName)});
+				const bool Deprecated = Binding.Route == EPropertyLoadRoute::Deprecated;
+				if (Deprecated && EvidencePath)
+					Compatibility.RecordDeprecated(Linker.Metadata.PackagePath, *EvidencePath, Tag, Binding.Property->NamePrivate);
+				AdmitValue(Tag.Type, Tag.Value, Deprecated ? nullptr : EvidencePath);
+				if (Load.IsError()) return;
+			}
+		}
+
+		auto FPackageLinkerLoader::AdmitValue(ObjectPackage::FPropertyTypeName Type,
+			const ObjectPackage::FSerializedValue& Value, const std::string* EvidencePath) -> void
 		{
 			using K = ObjectPackage::EValueKind;
-			const bool bValidate = !Load.State.bCooking && !bNativeCandidate;
 			switch (Type.GetKind())
 			{
 			case K::Struct:
-				if (bValidate && !FindStructByQualifiedName(FName(Type.GetQualifiedName())))
-					return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Serialized struct is unavailable or has an invalid schema."});
-				for (const auto& Tag : Value.Properties)
-				{
-					const auto Binding = Load.Schema.Resolve(Tag);
-					if (Binding.Route == EPropertyLoadRoute::Removed)
-					{
-						if (bValidate) ++Load.DiscardedFieldCount;
-						continue;
-					}
-					if (bValidate && Binding.Route == EPropertyLoadRoute::Incompatible)
-						return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
-							std::format("Serialized struct field {}::{} is incompatible with the live schema.", Tag.DeclaringType, Tag.FieldName)});
-					const bool bDeprecated = Binding.Route == EPropertyLoadRoute::Deprecated;
-					if (bDeprecated && EvidencePath)
-						Compatibility.RecordDeprecated(Linker.Metadata.PackagePath, *EvidencePath, Tag, Binding.Property->NamePrivate);
-					if (!Load.State.bCooking || !bDeprecated)
-						InspectValue(Tag.Type, Tag.Value, bDeprecated ? nullptr : EvidencePath, bNativeCandidate);
-					if (Load.IsError()) return;
-				}
-				break;
+				return AdmitFields(Value.Properties, nullptr, EvidencePath);
 			case K::Array:
 			case K::FixedArray:
 			case K::Map:
 			{
 				const auto Parameters = Type.GetParameters();
-				const size_t Arity = Parameters.size();
-				for (size_t Side = 0; Side < Arity; ++Side)
+				for (size_t Side = 0; Side < Parameters.size(); ++Side)
 				{
-					const auto Child = Parameters[Side];
-					const auto Kind = Child.GetKind();
-					const auto* Path = Arity == 2 && Side == 0 ? nullptr : EvidencePath;
-					if (Load.State.bCooking && !Path) continue;
+					const auto Kind = Parameters[Side].GetKind();
 					if (Kind != K::Struct && Kind != K::Array && Kind != K::FixedArray && Kind != K::Map
-						&& (Load.State.bCooking || Kind != K::HardReference)) continue;
-					for (size_t Index = Side; Index < Value.Elements.size(); Index += Arity)
+						&& Kind != K::HardReference) continue;
+					const auto* Path = Parameters.size() == 2 && Side == 0 ? nullptr : EvidencePath;
+					for (size_t Index = Side; Index < Value.Elements.size(); Index += Parameters.size())
 					{
-						InspectValue(Child, Value.Elements[Index], Path, bNativeCandidate);
+						AdmitValue(Parameters[Side], Value.Elements[Index], Path);
 						if (Load.IsError()) return;
 					}
 				}
 				break;
 			}
 			case K::HardReference:
-				if (!Load.State.bCooking && Value.Reference.IsImport())
+				if (Value.Reference.IsImport())
 				{
 					const ObjectPackage::FPackageImport* Import = nullptr;
 					if (!Linker.TryGetImport(Value.Reference, Import) || !Import)
 						return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Hard-reference import is invalid."});
-					if (bNativeCandidate)
-						Imports.Objects.try_emplace(Import->ObjectPath, FLinkerImports::EUse::NativeCandidate);
-					else
-						Imports.Objects.insert_or_assign(Import->ObjectPath, FLinkerImports::EUse::Required);
+					Imports.insert(Import->ObjectPath);
 				}
 				break;
 			default: break;
@@ -324,6 +329,8 @@ namespace Durin::AssetPrivate
 			if (Load.IsError()) return;
 			FScopedObjectLoadPhase Phase(Application.Linker.Metadata.PackagePath, EObjectLoadPhase::ValidateSchema);
 			auto& Linker = Application.Linker;
+			if (Linker.Metadata.Summary.bCooked != Load.State.bCooking)
+				return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Package projection disagrees with load context."});
 			std::string VersionError;
 			if (!FCustomVersionRegistry::Validate(Load.Versions.CustomVersions, VersionError))
 			{
@@ -335,15 +342,6 @@ namespace Durin::AssetPrivate
 			{
 				return Load.Fail(std::move(Result.error()));
 			}
-            for (const auto* Dependencies : {&Linker.Metadata.HardPackageDependencies,
-                &Linker.Metadata.SoftPackageDependencies, &Linker.Metadata.BuildPackageDependencies})
-                for (const auto& Dependency : *Dependencies)
-                    if (Dependency.GetView().starts_with("/Plugins/")
-                        && !FMountPaths::FindMountForVirtualPath(Dependency.GetView()))
-                    {
-                        return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Serialized plugin reference '" + Dependency.ToString()
-                            + "' has no active mount. Enable the required plugin and restart before editing or saving this package."});
-                    }
 			auto& Exports = Application.Exports;
 			BuildExportViews(Load, Linker, Exports);
 			if (Load.IsError()) return;
@@ -362,13 +360,6 @@ namespace Durin::AssetPrivate
 				for (const auto& Name : Definition.RequiredByClasses)
 					if (auto* RequiredClass = FindClassByQualifiedName(FName(Name)))
 						MissingVersions.emplace_back(RequiredClass, Definition);
-			}
-			auto& Imports = Application.Imports;
-			if (Load.State.bCooking)
-			{
-				Imports.HardPackages = Linker.Metadata.HardPackageDependencies;
-				for (const auto& Entry : Linker.Imports)
-					Imports.Objects.emplace(Entry.ObjectPath, FLinkerImports::EUse::Required);
 			}
 			bool bHasWorld = false;
 			for (FExportView& Object : Exports)
@@ -389,39 +380,15 @@ namespace Durin::AssetPrivate
 						return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::UnsupportedVersion,
 							std::format("{} requires custom version '{}' {} at {}; file version is missing.",
 								Object.Export->ClassName, Version.Name, Version.Guid.ToString(), Version.CurrentVersion)}, Object.Path);
-				for (const ObjectPackage::FPropertyTag& Property : Object.Export->Properties)
-				{
-					auto* DeclaringClass = Load.Schema.FindOwner(FName(Property.DeclaringType));
-					bool bDeclaringClassMatches = false;
-					for (DClass* Ancestor = Class; Ancestor; Ancestor = Ancestor->GetSuperClass())
-						if (Ancestor == DeclaringClass)
-						{
-							bDeclaringClassMatches = true;
-							break;
-						}
-					const auto Binding = Load.Schema.Resolve(Property);
-					if (!Load.State.bCooking && bDeclaringClassMatches && Binding.Route == EPropertyLoadRoute::Removed)
-					{
-						// DAST v18 cannot distinguish a native field from a retired reflected tag.
-						Application.InspectValue(Property.Type, Property.Value, nullptr, true);
-						if (Load.IsError()) return;
-						continue;
-					}
-					// Cooked native fields still require exact Archive manifest consumption.
-					const bool bCookedNativeCandidate = Load.State.bCooking
-						&& (!bDeclaringClassMatches || !Binding.bHasCurrentProperty);
-					const bool bCompatible = (bDeclaringClassMatches && Binding.Route == EPropertyLoadRoute::Current)
-						|| Binding.Route == EPropertyLoadRoute::Deprecated || bCookedNativeCandidate;
-					if (!bCompatible)
-					{
-						return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, std::format("Serialized field {}::{} is incompatible with the live schema.",
-								Property.DeclaringType, Property.FieldName)}, Object.Path);
-					}
-					if (!Load.State.bCooking && Binding.Route == EPropertyLoadRoute::Deprecated)
-						Application.Compatibility.RecordDeprecated(Linker.Metadata.PackagePath, Object.Path, Property, Binding.Property->NamePrivate);
-					Application.InspectValue(Property.Type, Property.Value, &Object.Path);
-					if (Load.IsError()) return;
-				}
+				Application.AdmitFields(Object.Export->Properties, Class, &Object.Path);
+				if (Load.IsError()) return;
+			}
+			for (const auto& Import : Application.Imports)
+			{
+				const auto& Dependency = Import.GetPackagePath();
+				if (Dependency.GetView().starts_with("/Plugins/") && !FMountPaths::FindMountForVirtualPath(Dependency.GetView()))
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::MissingDependency,
+						"Serialized plugin reference '" + Dependency.ToString() + "' has no active mount."});
 			}
 			if (bHasWorld != EnumHasAnyFlags(Linker.Metadata.Summary.PackageFlags, EPackageFlags::ContainsMap))
 				return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "World exports disagree with ContainsMap."});
@@ -818,7 +785,7 @@ namespace Durin::AssetPrivate
 			std::vector<TStrongObjectPtr<DObject>> ExternalPins;
 			for (const auto& Application : Applications)
 			{
-				for (const auto& [Import, Use] : Application.Imports.Objects)
+				for (const auto& Import : Application.Imports)
 				{
 					const auto& Path = Import.GetPackagePath();
 					CurrentPath = Application.Linker.Metadata.PackagePath;
@@ -828,8 +795,6 @@ namespace Durin::AssetPrivate
 					if (std::ranges::contains(Sources, Path, &FPackageGraphSource::PackagePath)) continue;
 					if (std::ranges::contains(ExternalPackages, Path, &std::pair<FPackagePath, DPackage*>::first)) continue;
 					DPackage* Package = FindPackage(Path.GetView());
-					// Ambiguous v18 fields cannot authorize new external loads during private restore.
-					if (!Package && Use == FLinkerImports::EUse::NativeCandidate) continue;
 					if (!Package && Options.DependencyLoadScope)
 					{
 						if (IsPackageLoading(Path)) return {.Status = S::Busy, .PackagePath = Path, .Reason = R::DependencyLoad};

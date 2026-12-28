@@ -294,7 +294,7 @@ namespace Durin
 			const auto BulkPath = PackageFiles::Bulk(Relative).generic_string();
 			const auto Bulk = std::ranges::lower_bound(Manifest.Entries, BulkPath, {}, &FCookManifestEntry::RelativePath);
 			const bool HasBulk = Bulk != Manifest.Entries.end() && Bulk->RelativePath == BulkPath;
-			if (auto Result = ReadAssetPackageHeaderBytes(FrontMatter, Entry.FileSize, HasBulk ? Bulk->FileSize : 0, Path, Header); !Result)
+			if (auto Result = ReadAssetPackageHeaderBytes(FrontMatter, Entry.FileSize, HasBulk ? Bulk->FileSize : 0, Path, Header, true); !Result)
 				return std::unexpected(Durin::ToError(Result));
 			if (Header.BytesRead != HeaderBytes || (Header.BulkSegmentExtent != 0) != HasBulk || (HasBulk && (Bulk->Kind != ECookManifestEntryKind::PackageBulk
 				|| Header.BulkSegmentDigest != FXxHash128{Bulk->HashLow, Bulk->HashHigh})))
@@ -637,7 +637,7 @@ namespace Durin
 			auto* Reference = std::get_if<FCookPublishedReference>(&Plan->Source);
 			const FByteView Bytes = Reference ? Reference->FrontMatter : std::get<FCookCapturedPackage>(Plan->Source).PackageBytes;
 			ObjectPackage::FPackageFileSummary Summary;
-			if (!Summary.Read(Bytes, Plan->GetPackageFileSize()) || PackageExtension(Summary.PackageFlags) != Plan->Extension
+			if (!Summary.Read(Bytes, Plan->GetPackageFileSize()) || !Summary.bCooked || PackageExtension(Summary.PackageFlags) != Plan->Extension
 				|| Summary.BulkDataSize != Plan->GetSegmentFileSize()
 				|| (Plan->GetSegmentFileSize() && Summary.BulkDataHash != Plan->SegmentDigest)
 				|| Summary.ImportOffset > Bytes.size())

@@ -136,7 +136,8 @@ namespace Durin
 					if (const auto* Capture = std::get_if<FCookCapturedPackage>(&Plan.GetSource()))
 					{
 						ObjectPackage::FPackageFileSummary Summary;
-						if (!Summary.Read(Capture->PackageBytes, Plan.GetPackageFileSize())
+						if (!Summary.Read(Capture->PackageBytes, Plan.GetPackageFileSize()) || !Summary.bCooked
+							|| !Summary.VerifyDirectory(Capture->PackageBytes)
 							|| PackageExtension(Summary.PackageFlags) != Plan.GetExtension()
 							|| Summary.BulkDataSize != Plan.GetSegmentFileSize()
 							|| (Summary.BulkDataSize && Summary.BulkDataHash != Plan.GetSegmentDigest()))

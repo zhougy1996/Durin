@@ -65,7 +65,7 @@ namespace Durin::AssetToolsPrivate
 			FAssetPackageHeader Header;
 			const auto Hash = FXxHash128::HashBuffer(*Bytes);
 			const auto* Resident = FindResidentPackage(Data.PackagePath);
-			if (!ReadAssetPackageHeaderBytes(*Bytes, Bytes->size(), 0, Data.PackagePath, Header)
+			if (!ReadAssetPackageHeaderBytes(*Bytes, Bytes->size(), 0, Data.PackagePath, Header, false)
 				|| Header.TopLevelAssets != Data.TopLevelAssets || (Resident && Resident->GetDiskImageDigest() != Hash))
 				return UnifiedError::FError{AssetWriteErrors::StaleData, "Redirector changed on disk: " + File};
 

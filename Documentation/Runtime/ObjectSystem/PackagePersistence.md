@@ -98,13 +98,13 @@ native Struct versions and the reflected Bool correction. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
 
-The [v18 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+The [v19 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
 writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.
 
 The logical Archive keeps weak and owning references distinct. Both use the
-same typed object index in v18. The package schema maps either wrapper to
+same typed object index in v19. The package schema maps either wrapper to
 that representation recursively, including Array elements and Map values.
 The live descriptor selects the wrapper during deserialization. A type-default
 Struct must serialize both kinds explicitly to preserve the saved indices.
@@ -149,7 +149,7 @@ Count and stride determine the storage extent. The writer validates shape
 before traversal and the reader decodes into the same layout. The load
 archive reuses one scalar scratch value because a scalar has no nested
 scopes. Reference, bulk and override walks only need the explicit children.
-The DAST v18 codec still emits typed values with variable-length integers,
+The DAST v19 codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory
 layout is local to the detached linker.
 
