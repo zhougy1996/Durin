@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .json_contract import DuplicateJsonKeyError, decode_json
+
 PHASES = ("Providers", "EngineReady", "EditorReady")
 DEPENDENCIES = ("PublicDependencies", "PrivateDependencies",
                 "OptionalPublicDependencies", "OptionalPrivateDependencies")
@@ -69,16 +71,11 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
     def read(path, logical):
         try:
             raw = path.read_bytes()
-            def pairs(items):
-                result = {}
-                for key, value in items:
-                    if key in result:
-                        fail(path, "duplicate JSON field " + key)
-                    result[key] = value
-                return result
-            data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+            data = decode_json(raw.decode("utf-8"))
             if not isinstance(data, dict):
                 fail(path, "descriptor must be an object")
+        except DuplicateJsonKeyError as error:
+            fail(path, "duplicate JSON field " + error.key)
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             fail(path, str(error))
         if logical is not None:

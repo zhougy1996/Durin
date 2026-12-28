@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Any, Mapping
+
+from durin_build.cmake_presets import ConfigurePreset
 
 
 class Action(str, Enum):
@@ -67,9 +68,3 @@ class BuildProfile:
     test_executable_suffix: str
     is_default: bool
     required_commands: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class ConfigurePreset:
-    name: str
-    values: Mapping[str, Any]

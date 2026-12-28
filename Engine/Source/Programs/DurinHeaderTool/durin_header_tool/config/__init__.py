@@ -16,10 +16,10 @@ from .module_config import (
     get_module_config,
     is_module_enabled_for_active_runtime_variant,
 )
-from .runtime_variant_config import DurinRuntimeVariantConfig, get_runtime_variant_config
+from durin_build.runtime_variant_config import DurinRuntimeVariantConfig, get_runtime_variant_config
 from .project_config import (
-    DurinProjectConfig,
-    DurinProjectRuntimeVariantConfig,
+    ProjectDescriptor,
+    read_project_descriptor,
     find_module,
     get_project_config,
     load_project_config_file,

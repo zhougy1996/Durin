@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from durin_build.cmake_presets import resolve_configure_presets
+
 from ..json_contract import JsonContractError, decode_json_contract
 from .errors import BuildToolError
 from .models import BuildProfile, ConfigurePreset, EnvironmentProvider, EnvironmentSetup, LocalConfig
@@ -171,53 +173,7 @@ def load_profiles(path: Path) -> dict[str, BuildProfile]:
 
 def load_configure_presets(path: Path) -> dict[str, ConfigurePreset]:
     manifest = load_json_object(path, label="CMake preset manifest")
-    raw_presets = manifest.get("configurePresets")
-    if not isinstance(raw_presets, list):
-        raise BuildToolError('CMake preset manifest field "configurePresets" must be an array.')
-    by_name: dict[str, dict[str, Any]] = {}
-    for raw in raw_presets:
-        if not isinstance(raw, dict):
-            raise BuildToolError("Each CMake configure preset must be an object.")
-        name = optional_string(raw, "name", label="CMake configure preset")
-        if not name or name in by_name:
-            raise BuildToolError("Each CMake configure preset must have a unique non-empty name.")
-        by_name[name] = raw
-    resolved: dict[str, ConfigurePreset] = {}
-    resolving: set[str] = set()
-
-    def resolve(name: str) -> ConfigurePreset:
-        if name in resolved:
-            return resolved[name]
-        if name in resolving:
-            raise BuildToolError(f'CMake configure preset inheritance contains a cycle at "{name}".')
-        raw = by_name.get(name)
-        if raw is None:
-            raise BuildToolError(f'CMake configure preset "{name}" was not found.')
-        resolving.add(name)
-        merged: dict[str, Any] = {"cacheVariables": {}}
-        inherits = raw.get("inherits", [])
-        if isinstance(inherits, str):
-            inherits = [inherits]
-        if not isinstance(inherits, list) or not all(isinstance(item, str) and item for item in inherits):
-            raise BuildToolError(f'CMake configure preset "{name}" has an invalid inherits field.')
-        for parent_name in reversed(inherits):
-            for key, value in resolve(parent_name).values.items():
-                if key == "cacheVariables":
-                    merged[key].update(value)
-                else:
-                    merged[key] = value
-        for key, value in raw.items():
-            if key == "cacheVariables":
-                if not isinstance(value, dict):
-                    raise BuildToolError(f'CMake configure preset "{name}" cacheVariables must be an object.')
-                merged[key].update(value)
-            elif key != "inherits":
-                merged[key] = value
-        merged["name"] = name
-        resolving.remove(name)
-        resolved[name] = ConfigurePreset(name, merged)
-        return resolved[name]
-
-    for preset_name in by_name:
-        resolve(preset_name)
-    return resolved
+    try:
+        return resolve_configure_presets(manifest)
+    except ValueError as exc:
+        raise BuildToolError(str(exc)) from exc

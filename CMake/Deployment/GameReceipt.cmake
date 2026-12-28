@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeDependencies.cmake")
 
 function(durin_register_game_project name descriptor roots)
@@ -16,14 +17,12 @@ function(durin_generate_game_receipts)
     if(NOT CMAKE_BUILD_TYPE MATCHES "^(Debug|Release)$")
         return()
     endif()
-    set(_planner "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/game_receipt_inputs.py")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_planner}")
-    set(_script "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/target_receipt.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DBT_GAME_RECEIPT_PLAN_INPUTS})
     file(GLOB_RECURSE _build_rules CONFIGURE_DEPENDS
         "${DURIN_WORKSPACE_DIR}/CMake/*.cmake" "${DURIN_WORKSPACE_DIR}/Engine/CMake/*.cmake")
     set(_workspace_inputs "${DURIN_WORKSPACE_DIR}/CMakeLists.txt"
         "${DURIN_WORKSPACE_DIR}/CMakePresets.json" "${CMAKE_BINARY_DIR}/CMakeCache.txt"
-        "${DURIN_WORKSPACE_DIR}/Durin.dworkspace" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" "${_script}" "${_planner}"
+        "${DURIN_WORKSPACE_DIR}/Durin.dworkspace" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
         "${DURIN_WORKSPACE_DIR}/Engine/Engine.dproject" ${_build_rules})
     get_property(_projects GLOBAL PROPERTY DURIN_GAME_PROJECTS)
     foreach(_project IN LISTS _projects)
@@ -83,7 +82,7 @@ function(durin_generate_game_receipts)
         list(JOIN _receipt_inputs "\ninput\t" _paths)
         set(_graph "${CMAKE_BINARY_DIR}/TargetReceipts/${_project}/Targets.tsv")
         file(WRITE "${_graph}" "${_facts}input\t${_paths}\n")
-        execute_process(COMMAND "${Python_EXECUTABLE}" "${_planner}" "${_graph}"
+        execute_process(COMMAND ${DURIN_DBT_COMMAND} game-receipt-inputs --graph "${_graph}"
             OUTPUT_VARIABLE _spec ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
         set(_root "${CMAKE_BINARY_DIR}/TargetReceipts/${_project}/$<CONFIG>")
         set(_output "${_root}/TargetReceipt.json")
@@ -91,14 +90,14 @@ function(durin_generate_game_receipts)
         file(GENERATE OUTPUT "${_inputs}" CONTENT "${_spec}")
         list(REMOVE_DUPLICATES _build_inputs)
         add_custom_command(OUTPUT "${_output}"
-            COMMAND "${Python_EXECUTABLE}" "${_script}"
+            COMMAND ${DURIN_DBT_COMMAND} target-receipt
                 --inputs "${_inputs}" --workspace "${DURIN_WORKSPACE_DIR}"
                 --artifacts "${CMAKE_BINARY_DIR}" --project "${_descriptor}" --catalog "${_catalog}"
                 --output "${_output}" --depfile "${_root}/Build.d"
             # Source inputs are tracked by the publisher's depfile, including
             # headers that can disappear before DHT refreshes its manifest.
-            DEPENDS ${_build_inputs} "${_inputs}" "${_planner}" "${DURIN_COOK_COMPATIBILITY_FILE}"
-                "${_script}" "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/build_depfile.py" "${_catalog}"
+            DEPENDS ${_build_inputs} "${_inputs}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
+                "${DURIN_COOK_COMPATIBILITY_FILE}" "${_catalog}"
             DEPFILE "${_root}/Build.d"
             COMMENT "Publishing completed ${_project} Game receipt"
             VERBATIM)

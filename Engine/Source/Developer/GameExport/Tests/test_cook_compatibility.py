@@ -19,10 +19,11 @@ def test_cook_compatibility_tracks_contents_without_reconfiguring(tmp_path):
     workspace = tmp_path / "source tree"
     build = tmp_path / "build tree"
     engine = workspace / "Engine"
-    scripts = engine / "Scripts/Build"
-    scripts.mkdir(parents=True)
-    for name in ("cook_compatibility.py", "build_depfile.py"):
-        shutil.copyfile(ROOT / "Engine/Scripts/Build" / name, scripts / name)
+    programs = Path("Engine/Source/Programs")
+    tool = programs / "DurinBuildTool/durin_build_tool"
+    shared = programs / "DurinBuild/durin_build"
+    for package in (tool, shared):
+        shutil.copytree(ROOT / package, workspace / package, ignore=shutil.ignore_patterns("__pycache__"))
     builtin = engine / "BuiltinPlugins.json"
     builtin.write_text('{"Descriptors":[]}')
     source = engine / "Source/Runtime/Fixture/Private/Example.cpp"
@@ -33,6 +34,7 @@ def test_cook_compatibility_tracks_contents_without_reconfiguring(tmp_path):
     (workspace / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
 project(Fixture NONE)
+set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
 set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
 set(DURIN_WORKSPACE_PROJECT_FILES "${{CMAKE_SOURCE_DIR}}/Engine/Engine.dproject")
 set(DURIN_ENGINE_VERSION_STRING "1.0")
@@ -70,11 +72,19 @@ file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
     source.touch()
     run(source, header)
     assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]
-    assert b"Computing CookCompatibility" not in run(source, header)
+    marker = b"Computing CookCompatibility"
+    assert marker not in run(source, header)
+    for module in (tool / "cli.py", tool / "cook_compatibility.py", shared / "build_depfile.py"):
+        (workspace / module).touch()
+        assert marker in run(source, header)
+        assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]
+        assert marker not in run(source, header)
     assert (build / "configured").read_text() == "x"
     header = header.rename(header.with_name("Renamed.h"))
     run(source, header)
     header.unlink()
     run(source)
     generated.unlink()
+    run(source)
+    digest.unlink()
     run(source)

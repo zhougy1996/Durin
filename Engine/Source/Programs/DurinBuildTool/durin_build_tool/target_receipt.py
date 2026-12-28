@@ -1,8 +1,9 @@
 """Publish a completed native availability receipt; never infer products from directories."""
-import argparse
 import hashlib
 import json
 from pathlib import Path
+
+from durin_build.build_depfile import write_depfile
 
 
 def canonical(value):
@@ -111,16 +112,6 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
             MinimumVersion=crt_minimum, Provenance=abi, License='Microsoft Visual Studio runtime terms'))
     output.parent.mkdir(parents=True, exist_ok=True)
     if depfile:
-        from build_depfile import write_depfile
         write_depfile(depfile, output, dependencies)
     temp = output.with_suffix('.tmp'); temp.write_text(canonical(receipt), encoding='utf-8'); temp.replace(output)
     return receipt
-
-
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    for flag in ('inputs', 'workspace', 'artifacts', 'project', 'catalog', 'output'):
-        parser.add_argument('--'+flag, type=Path, required=True)
-    parser.add_argument('--depfile', type=Path)
-    args = parser.parse_args()
-    publish(**vars(args))

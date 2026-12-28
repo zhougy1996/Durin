@@ -2,6 +2,7 @@
 
 include_guard(GLOBAL)
 
+set(_durin_build_dir "${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinBuild")
 set(DHT_DIR ${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinHeaderTool)
 set(DHT_MAIN ${Python_EXECUTABLE} "${DHT_DIR}/durin_header_tool/__main__.py")
 
@@ -11,9 +12,17 @@ set(DHT_MAIN ${Python_EXECUTABLE} "${DHT_DIR}/durin_header_tool/__main__.py")
 file(GLOB_RECURSE DURIN_DHT_TOOL_INPUTS CONFIGURE_DEPENDS
 	LIST_DIRECTORIES FALSE
 	"${DHT_DIR}/durin_header_tool/*.py"
-	"${DHT_DIR}/schemas/*.json"
+	"${_durin_build_dir}/schemas/*.json"
 )
-list(APPEND DURIN_DHT_TOOL_INPUTS "${DURIN_WORKSPACE_DIR}/requirements.txt")
+# Track only the shared build modules imported by DHT.
+list(APPEND DURIN_DHT_TOOL_INPUTS
+	"${_durin_build_dir}/durin_build/__init__.py"
+	"${_durin_build_dir}/durin_build/json_contract.py"
+	"${_durin_build_dir}/durin_build/module_config.py"
+	"${_durin_build_dir}/durin_build/plugin_config.py"
+	"${_durin_build_dir}/durin_build/project_config.py"
+	"${_durin_build_dir}/durin_build/runtime_variant_config.py"
+	"${DURIN_WORKSPACE_DIR}/requirements.txt")
 list(SORT DURIN_DHT_TOOL_INPUTS)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DHT_TOOL_INPUTS})
 

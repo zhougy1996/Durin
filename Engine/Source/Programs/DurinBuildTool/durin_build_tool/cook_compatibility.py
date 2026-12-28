@@ -1,10 +1,9 @@
 """Compute the shared Editor/Game Cook identity from the configured input set."""
 
-import argparse
 import hashlib
 from pathlib import Path
 
-from build_depfile import write_depfile
+from durin_build.build_depfile import write_depfile
 
 
 def publish_if_changed(path: Path, content: str) -> None:
@@ -29,10 +28,3 @@ def generate(workspace: Path, inputs: Path, output: Path, header: Path, depfile:
     write_depfile(depfile, output, files)
     publish_if_changed(header, f'#pragma once\n#define DURIN_COOK_COMPATIBILITY "{value}"\n')
     publish_if_changed(output, value + "\n")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    for name in ("workspace", "inputs", "output", "header", "depfile"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    generate(**vars(parser.parse_args()))

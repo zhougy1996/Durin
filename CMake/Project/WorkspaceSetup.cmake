@@ -1,19 +1,22 @@
 include_guard(GLOBAL)
 
-function(add_durin_workspace out_project_files)
-
-	set(_workspace_dir "${CMAKE_SOURCE_DIR}/Tools/DurinDevTool/durin_dev_tool/workspace")
-	set(_loader "${_workspace_dir}/manifest.py")
-	set(_generated "${CMAKE_BINARY_DIR}/DurinWorkspace.cmake")
+function(durin_load_workspace_projects out_project_files)
+	execute_process(
+		COMMAND ${DURIN_DBT_COMMAND} workspace-projects --root "${CMAKE_SOURCE_DIR}"
+		OUTPUT_VARIABLE _projects
+		ENCODING UTF-8
+		COMMAND_ERROR_IS_FATAL ANY
+	)
+	# ProjectSetup already tracks the shared descriptor parsers and schemas.
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-		"${CMAKE_SOURCE_DIR}/Durin.dworkspace" "${_loader}"
-		"${_workspace_dir}/descriptors.py" "${_workspace_dir}/plugins.py")
-	execute_process(COMMAND "${Python_EXECUTABLE}" "${_loader}" "${CMAKE_SOURCE_DIR}" "${_generated}"
-		RESULT_VARIABLE _result)
-	if(NOT _result EQUAL 0)
-		message(FATAL_ERROR "Failed to load Durin.dworkspace.")
-	endif()
-	include("${_generated}")
+		"${CMAKE_SOURCE_DIR}/Durin.dworkspace"
+		"${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinBuild/durin_build/workspace.py"
+		${DURIN_DBT_ENTRY_INPUTS} ${_projects})
+	set(${out_project_files} "${_projects}" PARENT_SCOPE)
+endfunction()
+
+function(add_durin_workspace out_project_files)
+	durin_load_workspace_projects(DURIN_WORKSPACE_PROJECT_FILES)
 	foreach(_project_file IN LISTS DURIN_WORKSPACE_PROJECT_FILES)
 		list(APPEND _project_args --project-file "${_project_file}")
 	endforeach()

@@ -32,8 +32,29 @@ creates test executables and normalizes declaration arguments.
 owns execution hosts, resource locks and CTest registration.
 [NativeTestRegistry.cmake](../../../CMake/Testing/NativeTestRegistry.cmake)
 collects configured test declarations, source inventories and exclusions.
-[native_test_registry.py](../../../Engine/Scripts/Build/native_test_registry.py)
-validates source ownership, test kinds and metadata lists in one batch and publishes the DevTool registry.
+At configure time, CMake passes these records to DurinBuildTool's
+[`native-test-registry` command](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/native_test_registry.py).
+It validates source ownership, test kinds and metadata lists in one batch before
+replacing the DevTool registry. Changes to the DBT entry point or the registry
+module trigger reconfiguration.
+
+## DurinBuildTool
+
+[DurinBuildTool](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/cli.py)
+is an internal Python CLI. From `Engine/Source/Programs/DurinBuildTool`, run
+`python -m durin_build_tool --help` to list commands or
+`python -m durin_build_tool info` to inspect the loaded package and interpreter.
+The CLI writes command results to stdout and diagnostics to stderr.
+
+[DurinBuildTool.cmake](../../../CMake/DurinBuildTool.cmake) defines
+`DURIN_DBT_COMMAND` after Python discovery. Use `COMMAND ${DURIN_DBT_COMMAND} info`
+in either `execute_process` or `add_custom_command`. Track
+`${DURIN_DBT_ENTRY_INPUTS}` and the command's own inputs with
+`CMAKE_CONFIGURE_DEPENDS` for configure-time consumers or `DEPENDS` for build rules.
+At configure time, CMake runs `workspace-projects --root <workspace>` to get
+the ordered absolute project paths as a UTF-8 CMake list. DurinBuild validates
+the complete membership before DBT writes any paths. CMake watches the manifest,
+listed descriptors and loader inputs for changes.
 
 ## Build Configurations
 
@@ -136,7 +157,7 @@ the same manifest. When the last reflected header disappears, preparation
 retires the module's generated DHT directory under the module lock.
 
 After discovery, preparation publishes `DHTContext.json` beside the manifest.
-It records project and module directories, plugin ownership and the resolved
+It records project descriptor paths and module directories, plugin ownership and the resolved
 export dependencies of each reflected module. CMake metadata and the snapshot
 share the same resolved dependency list. Export and Reflection check the
 platform, runtime variant, tool fingerprint and manifest digest before loading
@@ -192,7 +213,15 @@ Project entry scripts such as `Engine/CMake/EngineSetup.cmake` and `Sandbox/CMak
 
 Selected source plugins use this same module pipeline with separate plugin and
 project ownership. CMake tracks descriptor discovery/enablement and publishes a
-configuration-specific native closure through `<Project>PluginBuild`. Generated
+configuration-specific native closure through `<Project>PluginBuild`. CMake
+collects each module's link closure and target types.
+DBT's [`plugin-inventory-inputs`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/plugin_inventory_inputs.py)
+selects the native binaries, groups dependencies by module and returns the
+inventory template and build target names. CMake resolves file paths and
+tracks build dependencies. DBT's
+[`plugin-inventory`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/plugin_inventory.py)
+command stages the binaries and publishes `PluginBuild.json`. Its depfile lets
+Ninja restore missing staged copies. Generated
 state, exports, inventory identity, and the fixture contract are defined in
 [Plugin source build integration](../../Workspace/Plugins.md#source-build-integration).
 
@@ -217,8 +246,20 @@ excluded. Foreign headers remain `HEADER_FILE_ONLY` sources for IDE visibility.
 An unknown target platform fails configuration before a partial module graph is
 created.
 
-During configuration, CMake hashes the tracked DHT Python package together with
-`requirements.txt` into `DHT.fingerprint`. Those files are configure dependencies,
+DHT and DevTool validate each `.dproject` against the schema and pass the result
+to DurinBuild's `ProjectDescriptor`. It resolves module paths, applies root module
+defaults and checks native test directories. DHT tracks project ownership per
+invocation. DevTool keeps the original text for scaffolding edits.
+
+Both tools parse schema-validated `.dmodule` data with DurinBuild's
+`ModuleDescriptor`. DevTool checks references across all declared platforms.
+DHT selects active dependencies, computes the module graph and scans reflection
+headers. Reflection commands can restore their inputs without loading descriptors.
+
+During configuration, CMake hashes the DHT Python package, DurinBuild schemas,
+shared JSON validator, package initializer, project and module parsers, plugin
+resolver, runtime variant definitions and `requirements.txt` into `DHT.fingerprint`.
+Those files are configure dependencies,
 and export/reflection build commands depend on the resulting fingerprint. The
 fingerprint is also passed into DHT's persistent phase bundles,
 so a tool implementation change invalidates both CMake's build edge and DHT's
@@ -260,10 +301,14 @@ ordinary and available plugin closure, then publishes
 `Build/<preset>/TargetReceipts/<Project>/<Configuration>/TargetReceipt.json`.
 It participates in `all`; an individual library build does not publish a complete
 receipt. During configuration CMake records target properties and graph edges
-in a per-project `Targets.tsv`. [game_receipt_inputs.py](../../../Engine/Scripts/Build/game_receipt_inputs.py)
-classifies products, validates redistribution metadata and assembles the
-receipt specification. CMake resolves target paths into `Build.inputs` and
-tracks build dependencies. Only the build publishes a success receipt.
+in a per-project `Targets.tsv`. DBT's
+[`game-receipt-inputs`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/game_receipt_inputs.py)
+command classifies products, validates redistribution metadata and assembles
+the receipt specification. CMake resolves target paths into `Build.inputs`.
+After the products are built, DBT's
+[`target-receipt`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/target_receipt.py)
+command publishes the receipt and writes `Build.d` for incremental updates.
+Planner changes trigger configuration. Publisher changes only rerun publication.
 
 ```powershell
 .\DevTool.bat build SandboxGameReceipt --preset Win64-Debug-DurinGame
@@ -272,8 +317,10 @@ tracks build dependencies. Only the build publishes a success receipt.
 The publisher hashes completed products, source/build inputs and the generated
 build specification. Inputs cover target source/header/generated files, descriptors,
 CMakeCache settings, imported artifacts and build rules; startup-only Plugins.json is excluded.
-Configure lists the CookCompatibility inputs. The build hashes runtime/provider
-sources and DHT/schema inputs when membership or content changes. A depfile
+CMake lists the CookCompatibility inputs at configure time. During the build,
+DBT's [`cook-compatibility`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/cook_compatibility.py)
+command hashes runtime/provider sources and DHT/schema inputs. It updates the
+digest and generated header only when their contents change. A depfile
 tracks edits without making ordinary sources CMake configuration inputs.
 Only PluginCook.cpp includes the generated digest header. Completed receipts
 and ExportComponent read the same digest file. See [Cook input ownership](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
@@ -293,8 +340,10 @@ See [Game deployment](../../Runtime/Application/GameDeployment.md#native-receipt
 for selection and publication. Other platforms/configurations do not gain receipt
 or export capabilities merely because they share the descriptor fields.
 
-The tool-host configure step also generates ExportBackend.json. The existing
-preset loader resolves inherited cache values and binaryDir; the generated Games
+The tool-host configure step runs DBT's `export-backend` command to generate
+`ExportBackend.json`. DBT and DevTool share DurinBuild's
+[preset resolver](../../../Engine/Source/Programs/DurinBuild/durin_build/cmake_presets.py)
+for inherited cache values and `binaryDir`. The generated Games
 records carry preset name, platform, project, configuration and exact receipt/
 artifact/dependency paths. The same records serve DevTool Cook/Stage and the
 published standalone export component. These are declared product sets, not
@@ -302,6 +351,12 @@ completed-build evidence; missing/stale receipts still require a GameReceipt bui
 DHT registers Game roots using the Game variant even in an Editor tool build.
 The tool component follows link/dynamic edges plus explicitly declared Cook and
 Runtime project/plugin providers instead of traversing every shared-library target.
+DBT's [`export-component-inputs`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/export_component_inputs.py)
+selects binaries from that closure and produces both the recipe template and
+its file dependencies. CMake expands target paths and Windows runtime DLL lists
+when generating `ExportComponent.inputs` and the Ninja publication rule.
+The rule runs [`export-component`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/export_component.py)
+to publish the component, backend, platform policy and contract schemas.
 
 ## Build Output Isolation
 

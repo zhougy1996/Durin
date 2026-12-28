@@ -58,8 +58,10 @@ unique without regard to case. Descriptor filenames match `ProjectName`.
 Project entry CMake files retain custom initialization. Unlisted directories
 are not implicitly discovered as build projects.
 
-CMake passes the complete declared `.dproject` set to DurinHeaderTool so
-cross-project module dependencies use the same membership as DevTool.
+DevTool and DurinBuildTool use the same
+[DurinBuild workspace loader](../../Engine/Source/Programs/DurinBuild/durin_build/workspace.py).
+CMake gets the ordered `.dproject` paths from DurinBuildTool and passes them
+to DurinHeaderTool for cross-project dependency resolution.
 
 Projects declare native tests through `Tests.Native.Root`, for example
 `"Tests": {"Native": {"Root": "Tests/Native"}}`. The root is a relative,
@@ -74,12 +76,14 @@ sources to targets and identify the modules each target covers.
 ### Descriptor Schemas And Validation
 
 The repository-owned structural contracts are
-[`durin-project.schema.json`](../../Engine/Source/Programs/DurinHeaderTool/schemas/durin-project.schema.json)
+[`durin-project.schema.json`](../../Engine/Source/Programs/DurinBuild/schemas/durin-project.schema.json)
 and
-[`durin-module.schema.json`](../../Engine/Source/Programs/DurinHeaderTool/schemas/durin-module.schema.json).
-Both use JSON Schema Draft 2020-12. DurinHeaderTool and DurinDevTool validate
-descriptors against the same files before extracting their own model fields;
-the VS Code settings template associates `*.dproject` and `*.dmodule` files
+[`durin-module.schema.json`](../../Engine/Source/Programs/DurinBuild/schemas/durin-module.schema.json).
+Both use JSON Schema Draft 2020-12. DurinBuild owns these schemas alongside
+the workspace and plugin schemas. DurinHeaderTool and DurinDevTool share
+[JSON decoding and validation](../../Engine/Source/Programs/DurinBuild/durin_build/json_contract.py)
+before constructing project and module descriptors.
+The VS Code settings template associates `*.dproject` and `*.dmodule` files
 with them for completion and inline diagnostics. A descriptor may include a
 non-empty `$schema` string for another editor, but it is optional and does not
 select the runtime validator.

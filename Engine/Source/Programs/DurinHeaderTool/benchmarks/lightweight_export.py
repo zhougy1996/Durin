@@ -95,16 +95,16 @@ def check_snapshot(path, data):
 
 def prepare_project(engine):
     source = config.DURIN_ENGINE_PROJECT_DIR
-    project = config.DurinProjectConfig.from_file(source / "Engine.dproject")
+    project = config.read_project_descriptor(source / "Engine.dproject")
 
     def copy(path):
         dest = engine / path.resolve().relative_to(source)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
 
-    copy(project.config_file_path)
-    for name, relative in project.modules.items():
-        descriptor = source / relative
+    copy(project.path)
+    for name in project.module_dirs:
+        descriptor = project.module_path(name)
         copy(descriptor)
         if name in MODULES:
             for header in candidates(descriptor.parent):

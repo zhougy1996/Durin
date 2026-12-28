@@ -6,13 +6,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..context import RepositoryContext
+from durin_build.json_contract import SCHEMA_DIR
+
 from ..workspace.descriptors import (
     ProjectDescriptor,
     WorkspaceDescriptors,
     load_project_descriptor,
     assemble_workspace_descriptors,
-    descriptor_schema_directory,
 )
 from ..workspace.manifest import load_workspace_manifest
 from ..errors import DevToolError
@@ -104,7 +104,7 @@ def check_balanced_cmake(content: str, path: Path) -> None:
 def discover_workspace_projects(
     root: Path, *, schema_directory: Path | None = None,
 ) -> WorkspaceDiscovery:
-    schemas = schema_directory or descriptor_schema_directory(RepositoryContext.load())
+    schemas = schema_directory or SCHEMA_DIR
     workspace_root = root.resolve()
     root_cmake = workspace_root / "CMakeLists.txt"
     try:

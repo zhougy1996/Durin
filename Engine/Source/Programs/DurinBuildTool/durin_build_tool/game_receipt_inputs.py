@@ -1,7 +1,6 @@
 """Assemble Build.inputs at configure time, before CMake resolves target paths."""
 from pathlib import Path
 import re
-import sys
 
 
 def identifier(target: str) -> str:
@@ -53,10 +52,3 @@ def assemble(graph: Path) -> str:
             raise ValueError(f"Unknown Game receipt input: {tag}")
     lines.extend(dict.fromkeys(inputs))
     return "\n".join(lines) + "\n"
-
-
-if __name__ == "__main__":
-    try:
-        sys.stdout.buffer.write(assemble(Path(sys.argv[1])).encode("utf-8"))
-    except ValueError as error:
-        sys.exit(str(error))

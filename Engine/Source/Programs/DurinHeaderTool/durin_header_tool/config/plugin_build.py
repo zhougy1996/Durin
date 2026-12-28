@@ -1,6 +1,6 @@
 """Bind selected project plugins to the existing module pipeline."""
 from . import environment, project_config, module_config
-from .plugin_config import enumerate_plugin_build, canonical
+from durin_build.plugin_config import enumerate_plugin_build, canonical
 
 CATALOGS = {}
 LOCATIONS = {}
@@ -25,34 +25,34 @@ def load_plugin_build_context():
         return
     # Preserve ordinary descriptor schema diagnostics before graph enumeration.
     for project in projects:
-        for relative in project.modules.values():
-            module_config.DurinModuleConfig.from_file(project.project_dir / relative)
-    files = [p.config_file_path for p in projects]
+        for name in project.module_dirs:
+            module_config.DurinModuleConfig.from_file(project.module_path(name))
+    files = [p.path for p in projects]
     for project in projects:
         watched = set()
         catalog, locations = enumerate_plugin_build(
-            engine_root, project.config_file_path,
+            engine_root, project.path,
             platform=configs.ARCH, runtime_variant=configs.RUNTIME_VARIANT,
             project_files=files, discovery_directories=watched)
-        CATALOGS[project.project_name] = catalog
-        LOCATIONS[project.project_name] = locations
-        DISCOVERY_DIRECTORIES[project.project_name] = watched
+        CATALOGS[project.name] = catalog
+        LOCATIONS[project.name] = locations
+        DISCOVERY_DIRECTORIES[project.name] = watched
         for entry in catalog["Modules"]:
             name, owner = entry["Name"], entry["Owner"]
             path = locations[f"Plugin/{owner}/{name}"]
             plugin_file = locations[f"Plugin/{owner}"]
-            owning_project = next(p.project_name for p in projects
+            owning_project = next(p.name for p in projects
                                   if plugin_file.is_relative_to(p.project_dir / "Plugins"))
             existing = next((m for m in module_config.MODULE_CONFIGS.values()
                              if m.module_name.casefold() == name.casefold()), None)
             if existing:
-                if existing.config_file_path != path or existing.owning_plugin != owner:
+                if existing.descriptor.path != path or existing.owning_plugin != owner:
                     raise ValueError(f"Conflicting workspace module {name}: {path}")
                 continue
             module = module_config._load_module_config_file(path, owning_project)
             module.owning_plugin = owner
             module.plugin_host = entry["Host"]
-            if module.link_type != "Shared":
+            if module.descriptor.link_type != "Shared":
                 raise ValueError(f"{path}: native plugin modules require Shared linkage")
     module_config.ENABLED_MODULES.clear()
 

@@ -1,6 +1,7 @@
-import importlib.util
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 from unittest import mock
 
@@ -8,11 +9,14 @@ import pytest
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(ROOT / "Engine/Source/Programs/DurinBuildTool"))
 sys.path.insert(0, str(ROOT / "Engine/Source/Programs/DurinHeaderTool"))
+from durin_build_tool import plugin_inventory
 from durin_header_tool import config as configs, io as utils
 from durin_header_tool.cli.main import main
 from durin_header_tool.config import plugin_build
-from durin_header_tool.config.plugin_config import resolve_plugins
+from durin_build.json_contract import SCHEMA_DIR
+from durin_build.plugin_config import resolve_plugins
 from durin_header_tool.generators.project_cmake_file_generator import generate_project_cmake_file
 from durin_header_tool.generators.module_cmake_file_generator import generate_all_module_cmake_files_for_project
 
@@ -82,26 +86,108 @@ def test_plugin_dependency_enables_nonroot_module_in_another_project(workspace):
 
 
 def test_inventory_is_exact_and_configuration_isolated(tmp_path):
-    spec = importlib.util.spec_from_file_location("plugin_inventory", ROOT / "Engine/Scripts/Build/plugin_inventory.py")
-    inventory = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(inventory)
     selection = tmp_path / "Selection.json"
     selection.write_text(json.dumps(dict(Inputs=[dict(Path="Plugin/Water", Hash="0123456789abcdef")])))
     module, dependency = tmp_path / "Module.dll", tmp_path / "Core.dll"
     module.write_bytes(b"module")
     dependency.write_bytes(b"core")
     inputs = tmp_path / "Inventory.inputs"
-    schema = json.loads((ROOT / "Engine/Source/Programs/DurinHeaderTool/schemas/durin-plugin-build.schema.json").read_text())
+    schema = json.loads((SCHEMA_DIR / "durin-plugin-build.schema.json").read_text())
     for configuration in ("Debug", "Release"):
         inputs.write_text(f"engine-build\nWin64\nx64\n{configuration}\nDurinGame\nMSVC-19\nModule\tWater\tCore;\n---\nModule\t{module}\nCore\t{dependency}\n")
-        result = inventory.publish(selection, inputs, tmp_path / configuration)
+        result = plugin_inventory.publish(selection, inputs, tmp_path / configuration)
         Draft202012Validator(schema).validate(result)
         assert result["Binaries"][0]["RuntimeDependencies"] == ["Runtime/Core.dll"]
     assert (tmp_path / "Debug/PluginBuild.json").read_bytes() != (tmp_path / "Release/PluginBuild.json").read_bytes()
     inputs.write_text("engine-build\nWin64\nx64\nDebug\nDurinGame\nMSVC-19\n---\n")
-    result = inventory.publish(selection, inputs, tmp_path / "Debug")
+    result = plugin_inventory.publish(selection, inputs, tmp_path / "Debug")
     assert result["Binaries"] == []
     assert (tmp_path / "Debug/Runtime/Module.dll").exists()  # stale artifacts are not membership
+
+
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="Requires CMake and Ninja")
+def test_plugin_inventory_incremental_publication(tmp_path):
+    build = tmp_path / "build tree"
+    programs = Path("Engine/Source/Programs")
+    for package in ("DurinBuildTool/durin_build_tool", "DurinBuild/durin_build"):
+        relative = programs / package
+        shutil.copytree(ROOT / relative, tmp_path / relative, ignore=shutil.ignore_patterns("__pycache__"))
+    catalog = {"Inputs": [{"Path": "Plugin/Water", "Hash": "0123456789abcdef"}],
+               "Modules": [{"Name": "Surface", "Owner": "Water"}]}
+    (tmp_path / "catalog.json").write_text(json.dumps(catalog))
+    (tmp_path / "content.json").write_text(json.dumps(dict(catalog, Modules=[])))
+    for binary in ("Core", "Surface", "Helper"):
+        (tmp_path / binary).write_bytes(binary.encode())
+    (tmp_path / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.24)
+project(PluginProbe NONE)
+set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
+file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
+set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
+set(DURIN_ENGINE_VERSION_STRING 1.0)
+set(DURIN_TARGET_PLATFORM Win64)
+set(DURIN_RUNTIME_VARIANT DurinEditor)
+include("{ROOT.as_posix()}/CMake/Project/TargetDependencyClosure.cmake")
+include("{ROOT.as_posix()}/CMake/Deployment/PluginBuild.cmake")
+foreach(name IN ITEMS Core Surface Helper)
+    add_library(${{name}} SHARED IMPORTED)
+    set_property(TARGET ${{name}} PROPERTY IMPORTED_LOCATION "${{CMAKE_SOURCE_DIR}}/${{name}}")
+endforeach()
+add_library(Bridge INTERFACE)
+target_link_libraries(Bridge INTERFACE Helper)
+set_property(TARGET Surface PROPERTY INTERFACE_LINK_LIBRARIES "Bridge;Core")
+durin_register_plugin_catalog(Game "${{CMAKE_SOURCE_DIR}}/catalog.json")
+durin_register_plugin_catalog(Content "${{CMAKE_SOURCE_DIR}}/content.json")
+durin_generate_plugin_builds()
+""", encoding="utf-8")
+    subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", build,
+                    "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+    output = build / "PluginBuild/Game/Debug"
+    manifest = output / "PluginBuild.json"
+    staged = output / "Runtime/Helper"
+
+    def run():
+        subprocess.run(["ninja", "-C", build, "GamePluginBuild", "ContentPluginBuild"], check=True)
+
+    run()
+    assert json.loads(manifest.read_text())["Binaries"] == [
+        dict(Module="Surface", Owner="Water", Path="Runtime/Surface",
+             RuntimeDependencies=["Runtime/Core", "Runtime/Helper"])]
+    content = json.loads((build / "PluginBuild/Content/Debug/PluginBuild.json").read_text())
+    assert content["Binaries"] == []
+    assert content["Identity"]["EngineBuild"].startswith("1.0:")
+    stamp = manifest.stat().st_mtime_ns
+    run()
+    assert manifest.stat().st_mtime_ns == stamp
+    (tmp_path / "Helper").write_bytes(b"updated")
+    run()
+    assert staged.read_bytes() == b"updated"
+    staged.unlink()
+    run()
+    assert staged.read_bytes() == b"updated"
+    configured = build / "configured"
+    assert configured.read_text() == "x"
+    tool = tmp_path / programs / "DurinBuildTool/durin_build_tool"
+    template = output.parent / "Inventory.inputs.in"
+    template_stamp = template.stat().st_mtime_ns
+    stamp = manifest.stat().st_mtime_ns
+    (tool / "plugin_inventory_inputs.py").touch()
+    run()
+    assert configured.read_text() == "xx"
+    assert template.stat().st_mtime_ns == template_stamp
+    assert manifest.stat().st_mtime_ns == stamp
+    for module, count in (
+        (tool / "plugin_inventory.py", 2),
+        (tmp_path / programs / "DurinBuild/durin_build/build_depfile.py", 2),
+        (tool / "cli.py", 3),
+    ):
+        module.touch()
+        run()
+        assert configured.read_text() == "x" * count
+        assert manifest.stat().st_mtime_ns != stamp
+        stamp = manifest.stat().st_mtime_ns
+        run()
+        assert manifest.stat().st_mtime_ns == stamp
 
 
 def test_startup_changes_do_not_change_build_catalog(workspace):

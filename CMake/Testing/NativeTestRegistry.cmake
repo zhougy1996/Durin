@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
+
 # Pass configure-time facts to the registry writer. Keep CMake lists intact in TSV fields.
 function(_durin_append_test_record type)
 	set(_row "${type}")
@@ -48,14 +50,15 @@ function(durin_add_native_test_aggregate_target target_name)
 endfunction()
 
 function(durin_generate_native_test_registry output_path)
-	set(_script "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/native_test_registry.py")
-	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_script}")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DBT_NATIVE_TEST_REGISTRY_INPUTS})
 	get_property(_records GLOBAL PROPERTY DURIN_NATIVE_TEST_RECORDS)
 	set(_input "${CMAKE_BINARY_DIR}/DurinNativeTestRegistry.tsv")
 	file(WRITE "${_input}" "${_records}")
 	execute_process(
-		COMMAND "${Python_EXECUTABLE}" "${_script}" "${_input}" "${output_path}"
-			"${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${CMAKE_PRESET_NAME}"
+		COMMAND ${DURIN_DBT_COMMAND} native-test-registry
+			--records "${_input}" --output "${output_path}"
+			--source-dir "${CMAKE_SOURCE_DIR}" --binary-dir "${CMAKE_BINARY_DIR}"
+			"--preset=${CMAKE_PRESET_NAME}"
 		COMMAND_ERROR_IS_FATAL ANY
 	)
 endfunction()

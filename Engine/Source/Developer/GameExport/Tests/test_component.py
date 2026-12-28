@@ -1,13 +1,33 @@
 """Tool component recipes remain independent of the source-development client."""
-import importlib.util
 import json
 from pathlib import Path
+import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[5]
-spec = importlib.util.spec_from_file_location("export_component", ROOT / "Engine/Scripts/Build/export_component.py")
-component = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(component)
+sys.path.insert(0, str(ROOT / "Engine/Source/Programs/DurinBuildTool"))
+from durin_build_tool import export_component as component
+from durin_build_tool.cli import main
+from durin_build_tool.export_component_inputs import plan
+
+
+def test_export_plan_selects_platform_binaries_and_matching_dependencies(tmp_path):
+    graph = tmp_path / "targets.tsv"
+    graph.write_text(
+        "EXECUTABLE\t\tFALSE\ttool\t$<TARGET_RUNTIME_DLLS:Tool>\n"
+        "MODULE_LIBRARY\t\tTRUE\tplugin\tunused\n"
+        "SHARED_LIBRARY\t\tTRUE\tshared\tunused\n"
+        "UNKNOWN_LIBRARY\t/vendor/lib.1.dylib\tTRUE\tdylib\tunused\n"
+        "UNKNOWN_LIBRARY\t/vendor/lib.a\tTRUE\tarchive\tunused\n"
+        "STATIC_LIBRARY\t\tFALSE\tstatic\tunused\n"
+        "INTERFACE_LIBRARY\t\tFALSE\theaders\tunused\n",
+        encoding="utf-8",
+    )
+    recipe, dependencies = plan("Win64", "cmake.exe", graph)
+    assert dependencies == ["cmake.exe", "tool", "$<TARGET_RUNTIME_DLLS:Tool>", "plugin", "shared"]
+    assert recipe == "cmake.exe\ntool\n$<JOIN:$<TARGET_RUNTIME_DLLS:Tool>,\n>\nplugin\nshared\n"
+    recipe, dependencies = plan("MacOS", "cmake", graph)
+    assert recipe.splitlines() == dependencies == ["tool", "plugin", "shared", "dylib"]
 
 
 def fixture(tmp_path, platform="Win64"):
@@ -79,7 +99,10 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
         (args[-1] / "CookManifest.bin").write_bytes((cook / "CookManifest.bin").read_bytes())
 
     monkeypatch.setattr(component.subprocess, "run", copy_declared)
-    component.bundle(runtime / "ExportComponent.json", project, receipt, dest, cook)
+    assert main([
+        "bundle-export-component", "--component", str(runtime / "ExportComponent.json"),
+        "--project", str(project), "--receipt", str(receipt), "--output", str(dest), "--cook", str(cook),
+    ]) == 0
     assert (dest / "Cook/CookManifest.bin").read_text() == "manifest"
     assert not list(dest.rglob("*.cpp"))
     assert (dest / "Metadata/Engine/Source/Runtime/Native/Native.dmodule").exists()

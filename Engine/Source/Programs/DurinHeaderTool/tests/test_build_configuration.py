@@ -50,40 +50,15 @@ def initialized_configs():
 
 @pytest.mark.usefixtures("initialized_configs")
 class TestModuleDependency:
-    def test_config_files_initialize_dataclasses_once(
-        self,
-        tmp_path_factory: pytest.TempPathFactory,
-    ):
-        root = Path(tmp_path_factory.mktemp("case"))
-        module_path = root / "Fixture.dmodule"
-        module_path.write_text('{"ModuleName": "Fixture"}', encoding="utf-8")
-        project_path = root / "Fixture.dproject"
-        project_path.write_text(
-            '{"ProjectName": "Fixture", "ModuleDirs": {"Fixture": "Source/Fixture"}}',
-            encoding="utf-8",
-        )
-
-        module_post_init = configs.module_config.DurinModuleConfig.__post_init__
-        project_post_init = configs.project_config.DurinProjectConfig.__post_init__
-        with (
-            mock.patch.object(
-                configs.module_config.DurinModuleConfig,
-                "__post_init__",
-                autospec=True,
-                side_effect=module_post_init,
-            ) as initialize_module,
-            mock.patch.object(
-                configs.project_config.DurinProjectConfig,
-                "__post_init__",
-                autospec=True,
-                side_effect=project_post_init,
-            ) as initialize_project,
-        ):
-            module_config = configs.module_config.DurinModuleConfig.from_file(module_path)
-            project_config = configs.project_config.DurinProjectConfig.from_file(project_path)
-
-        initialize_module.assert_called_once_with(module_config)
-        initialize_project.assert_called_once_with(project_config)
+    def test_module_defaults(self, tmp_path: Path):
+        path = tmp_path / "Fixture.dmodule"
+        path.write_text('{"ModuleName": "Fixture"}', encoding="utf-8")
+        module = configs.DurinModuleConfig.from_file(path)
+        assert module.descriptor.link_type == "Shared"
+        assert module.descriptor.pch == "Self"
+        assert module.descriptor.dependencies == ()
+        assert module.descriptor.runtime_files == ()
+        assert module.active_dynamic_dependencies() == ()
 
     def test_config_files_use_explicit_fields_and_preserve_defaults(self, tmp_path: Path):
         module_path = tmp_path / "Fixture.dmodule"
@@ -125,28 +100,29 @@ class TestModuleDependency:
         )
 
         module_config = configs.module_config.DurinModuleConfig.from_file(module_path)
-        project_config = configs.project_config.DurinProjectConfig.from_file(project_path)
+        project_config = configs.project_config.read_project_descriptor(project_path)
 
         assert module_config.module_name == "Fixture"
         assert isinstance(module_config.module_name, str)
-        assert module_config.link_type == "Static"
-        assert module_config.pch == "SharedPCH_Core"
-        assert module_config.private_dependencies == ["Core"]
-        assert module_config.public_dependencies == ["ExampleRuntime"]
-        assert module_config.optional_private_dependencies == ["DurinEd"]
-        assert module_config.optional_public_dependencies == ["ExampleOptional"]
+        descriptor = module_config.descriptor
+        assert descriptor.link_type == "Static"
+        assert descriptor.pch == "SharedPCH_Core"
+        assert descriptor.private_dependencies == ("Core",)
+        assert descriptor.public_dependencies == ("ExampleRuntime",)
+        assert descriptor.optional_private_dependencies == ("DurinEd",)
+        assert descriptor.optional_public_dependencies == ("ExampleOptional",)
         assert module_config.reflect_headers == []
         assert module_config.api_macro == "FIXTURE_API"
-        assert module_config.config_file_path == module_path.resolve()
+        assert descriptor.path == module_path.resolve()
         assert module_config.module_dir == tmp_path.resolve()
 
-        assert project_config.project_name == "Fixture"
-        assert isinstance(project_config.project_name, str)
+        assert project_config.name == "Fixture"
+        assert isinstance(project_config.name, str)
         assert project_config.module_dirs == {"Fixture": "Source/Fixture"}
-        assert project_config.modules == {"Fixture": "Source/Fixture/Fixture.dmodule"}
-        assert project_config.base_modules == ["Fixture"]
-        assert project_config.extra_modules["DurinEditor"].modules == ["Fixture"]
-        assert project_config.config_file_path == project_path.resolve()
+        assert project_config.module_path("Fixture") == tmp_path.resolve() / "Source/Fixture/Fixture.dmodule"
+        assert project_config.base_modules == ("Fixture",)
+        assert project_config.extra_modules["DurinEditor"].modules == ("Fixture",)
+        assert project_config.path == project_path.resolve()
         assert project_config.project_dir == tmp_path.resolve()
         assert not hasattr(project_config, "mounts")
 
@@ -182,7 +158,7 @@ class TestModuleDependency:
         parser = (
             configs.module_config.DurinModuleConfig.from_file
             if path.suffix == ".dmodule"
-            else configs.project_config.DurinProjectConfig.from_file
+            else configs.project_config.read_project_descriptor
         )
         with pytest.raises(ValueError, match=expected):
             parser(path)
@@ -190,65 +166,26 @@ class TestModuleDependency:
     def test_generic_dataclass_json_parser_is_not_public(self):
         assert not hasattr(utils, "dataclass_from_dict")
 
-    def test_enabled_optional_dependencies_join_recursive_dependency_graph(self):
-        module_configs = {
-            "Root": SimpleNamespace(
-                private_dependencies=[],
-                public_dependencies=[],
-                optional_private_dependencies=["Optional"],
-                optional_public_dependencies=[],
-            ),
-            "Optional": SimpleNamespace(
-                private_dependencies=["RequiredLeaf"],
-                public_dependencies=[],
-                optional_private_dependencies=[],
-                optional_public_dependencies=["OptionalLeaf"],
-            ),
-            "RequiredLeaf": SimpleNamespace(
-                private_dependencies=[],
-                public_dependencies=[],
-                optional_private_dependencies=[],
-                optional_public_dependencies=[],
-            ),
-            "OptionalLeaf": SimpleNamespace(
-                private_dependencies=[],
-                public_dependencies=[],
-                optional_private_dependencies=[],
-                optional_public_dependencies=[],
-            ),
-        }
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_optional_dependencies_join_graph_only_when_enabled(self, tmp_path, enabled):
+        modules = {}
+        for name, fields in {
+            "Root": {"OptionalPrivateDependencies": ["Optional"]},
+            "Optional": {"PrivateDependencies": ["RequiredLeaf"], "OptionalPublicDependencies": ["OptionalLeaf"]},
+            "RequiredLeaf": {},
+            "OptionalLeaf": {},
+        }.items():
+            path = tmp_path / f"{name}.dmodule"
+            path.write_text(json.dumps({"ModuleName": name, **fields}), encoding="utf-8")
+            modules[name] = configs.DurinModuleConfig.from_file(path)
 
         with (
-            mock.patch.object(configs.module_config, "get_module_config", side_effect=module_configs.__getitem__),
-            mock.patch.object(
-                configs.module_config,
-                "is_module_enabled_for_active_runtime_variant",
-                side_effect=lambda module_name, runtime_variant: module_name in {"Optional", "OptionalLeaf"},
-            ),
+            mock.patch.object(configs.module_config, "get_module_config", side_effect=modules.__getitem__),
+            mock.patch.object(configs.module_config, "is_module_enabled_for_active_runtime_variant", return_value=enabled),
         ):
-            dependencies = configs.collect_all_dependent_modules("Root", "DurinEditor")
+            dependencies = configs.collect_all_dependent_modules("Root", "DurinEditor" if enabled else "DurinGame")
 
-        assert dependencies == {"Optional", "RequiredLeaf", "OptionalLeaf"}
-
-    def test_disabled_optional_dependency_does_not_join_dependency_graph(self):
-        root_config = SimpleNamespace(
-            private_dependencies=[],
-            public_dependencies=[],
-            optional_private_dependencies=["Optional"],
-            optional_public_dependencies=[],
-        )
-
-        with (
-            mock.patch.object(configs.module_config, "get_module_config", return_value=root_config),
-            mock.patch.object(
-                configs.module_config,
-                "is_module_enabled_for_active_runtime_variant",
-                return_value=False,
-            ),
-        ):
-            dependencies = configs.collect_all_dependent_modules("Root", "DurinGame")
-
-        assert dependencies == set()
+        assert dependencies == ({"Optional", "RequiredLeaf", "OptionalLeaf"} if enabled else set())
 
     def test_launch_reflection_exports_follow_active_runtime_variant(self):
         editor_exports = configs.collect_all_dependent_module_with_export_file("Launch", "DurinEditor")
@@ -317,7 +254,7 @@ class TestIntermediateLayout:
         assert lock_paths[0] == utils.get_dht_project_lock_file_path("Engine")
         assert lock_paths[1:] == [
             utils.get_dht_module_lock_file_path(module_name)
-            for module_name in sorted(set(engine_config.modules) | {m.module_name for m in configs.module_config.MODULE_CONFIGS.values() if m.owning_project == "Engine"})
+            for module_name in sorted(set(engine_config.module_dirs) | {m.module_name for m in configs.module_config.MODULE_CONFIGS.values() if m.owning_project == "Engine"})
         ]
 
     def test_platform_and_runtime_variant_remain_independent_dimensions(self):

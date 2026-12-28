@@ -5,6 +5,8 @@ import platform
 from pathlib import Path
 from typing import Any, Mapping
 
+from durin_build import cmake_presets
+
 from .errors import BuildToolError
 from .models import BuildProfile, ConfigurePreset
 from .settings import PROFILE_ENV_VAR
@@ -86,14 +88,10 @@ def select_preset(
 
 
 def preset_cache_string(preset: ConfigurePreset, name: str, *, required: bool = True) -> str:
-    value = preset.values.get("cacheVariables", {}).get(name)
-    if isinstance(value, dict):
-        value = value.get("value")
-    if value is None and not required:
-        return ""
-    if not isinstance(value, (str, int, float, bool)):
-        raise BuildToolError(f'CMake preset "{preset.name}" must define {name}.')
-    return str(value)
+    try:
+        return cmake_presets.preset_cache_string(preset, name, required=required)
+    except ValueError as exc:
+        raise BuildToolError(str(exc)) from exc
 
 
 def preset_cache_bool(preset: ConfigurePreset, name: str) -> bool:
@@ -101,23 +99,17 @@ def preset_cache_bool(preset: ConfigurePreset, name: str) -> bool:
 
 
 def expand_preset_path(value: Any, preset: ConfigurePreset, *, root: Path) -> Path:
-    root = root.resolve()
-    if not isinstance(value, str) or not value:
-        raise BuildToolError(f'CMake preset "{preset.name}" contains an invalid path.')
-    expanded = value.replace("${sourceDir}", str(root)).replace("${presetName}", preset.name)
-    path = Path(expanded).resolve()
     try:
-        path.relative_to(root)
+        return cmake_presets.expand_preset_path(value, preset, root=root)
     except ValueError as exc:
-        raise BuildToolError(f'CMake preset build directory must stay inside the checkout: "{path}"') from exc
-    return path
+        raise BuildToolError(str(exc)) from exc
 
 
 def preset_build_directory(preset: ConfigurePreset, *, root: Path) -> Path:
-    binary_dir = preset.values.get("binaryDir")
-    if not isinstance(binary_dir, str) or not binary_dir:
-        raise BuildToolError(f'CMake preset "{preset.name}" must define binaryDir.')
-    return expand_preset_path(binary_dir, preset, root=root)
+    try:
+        return cmake_presets.preset_build_directory(preset, root=root)
+    except ValueError as exc:
+        raise BuildToolError(str(exc)) from exc
 
 
 def preset_install_directory(preset: ConfigurePreset, *, root: Path) -> Path | None:

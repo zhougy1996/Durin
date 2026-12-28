@@ -1,11 +1,12 @@
 """Completed-build receipt publication, independent of source-dev orchestration."""
 import json
 from pathlib import Path
-import runpy
+import sys
 import pytest
 from test_contracts import validator
 
-PUBLISH = runpy.run_path(str(Path(__file__).resolve().parents[4] / 'Scripts/Build/target_receipt.py'))['publish']
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "Source/Programs/DurinBuildTool"))
+from durin_build_tool.target_receipt import publish as PUBLISH
 
 
 def fixture(tmp_path):

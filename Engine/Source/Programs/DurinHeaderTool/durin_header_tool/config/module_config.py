@@ -1,10 +1,10 @@
 from pathlib import Path
 from dataclasses import dataclass, field
+
+from durin_build.module_config import MODULE_SCHEMA, ModuleDescriptor
 from durin_header_tool.io.json_helper import load_json_descriptor
 from .project_config import get_project_config, find_module
 
-
-MODULE_SCHEMA = "durin-module.schema.json"
 
 # Stores all loaded module configurations
 MODULE_CONFIGS: dict[str, "DurinModuleConfig"] = {}
@@ -12,62 +12,42 @@ ENABLED_MODULES: dict[tuple[str, str], set[str]] = {}
 
 @dataclass
 class DurinModuleConfig:
-    module_name: str = ""
-    link_type: str = "Shared"
-    pch: str = "Self"
-    module_dir: Path = Path("")
-    config_file_path: Path = Path("")
+    module_name: str
+    module_dir: Path
     owning_project: str = ""
     owning_plugin: str = ""
     plugin_host: str = "Runtime"
-    private_dependencies: list[str] = field(default_factory=list)
-    public_dependencies: list[str] = field(default_factory=list)
-    optional_private_dependencies: list[str] = field(default_factory=list)
-    optional_public_dependencies: list[str] = field(default_factory=list)
-    dynamic_dependencies: dict[str, list[str]] = field(default_factory=dict)
-    runtime_files: list[dict] = field(default_factory=list)
     reflect_headers: list[str] = field(default_factory=list)
-    api_macro: str = ""
     resolved_exports: list[str] | None = None
+    _descriptor: ModuleDescriptor | None = field(default=None, kw_only=True)
 
-    def __post_init__(self):
-        self.api_macro = f"{self.module_name.upper()}_API"
+    @property
+    def api_macro(self) -> str:
+        return f"{self.module_name.upper()}_API"
+
+    @property
+    def descriptor(self) -> ModuleDescriptor:
+        # Reflection commands restore only resolved exports and header locations.
+        if self._descriptor is None:
+            raise ValueError(f"Module '{self.module_name}' has no descriptor in the reflection context.")
+        return self._descriptor
 
     @classmethod
-    def from_file(cls, module_config_file_path: Path) -> "DurinModuleConfig":
-        module_config_file_path = module_config_file_path.resolve()
+    def from_file(cls, path: Path, owning_project: str = "") -> "DurinModuleConfig":
+        path = path.resolve()
+        descriptor = ModuleDescriptor.from_data(path, load_json_descriptor(path, MODULE_SCHEMA), owning_project)
+        return cls(descriptor.name, path.parent, owning_project, _descriptor=descriptor)
 
-        raw_json_data = load_json_descriptor(module_config_file_path, MODULE_SCHEMA)
-        instance = cls(
-            module_name=raw_json_data["ModuleName"],
-            link_type=raw_json_data.get("LinkType", "Shared"),
-            pch=raw_json_data.get("PCH", "Self"),
-            private_dependencies=list(raw_json_data.get("PrivateDependencies", [])),
-            public_dependencies=list(raw_json_data.get("PublicDependencies", [])),
-            optional_private_dependencies=list(
-                raw_json_data.get("OptionalPrivateDependencies", [])
-            ),
-            optional_public_dependencies=list(
-                raw_json_data.get("OptionalPublicDependencies", [])
-            ),
-            dynamic_dependencies=raw_json_data.get("DynamicDependencies", {}),
-            runtime_files=raw_json_data.get("RuntimeFiles", []),
-        )
-        instance.config_file_path = module_config_file_path
-        instance.module_dir = instance.config_file_path.parent
-        return instance
-    
-    def active_dynamic_dependencies(self):
+    def active_dynamic_dependencies(self) -> tuple[str, ...]:
         from durin_header_tool import config as configs
-        return self.dynamic_dependencies.get("All", []) + self.dynamic_dependencies.get(configs.ARCH, [])
+        return self.descriptor.dynamic_dependencies_for(configs.ARCH)
 
     def has_export_file(self) -> bool:
         return len(self.reflect_headers) > 0
     
 # Load the configuration for a module from a file, and caches it
 def _load_module_config_file(module_config_file_path: Path, owning_project: str) -> DurinModuleConfig:
-    module_config = DurinModuleConfig.from_file(module_config_file_path)
-    module_config.owning_project = owning_project
+    module_config = DurinModuleConfig.from_file(module_config_file_path, owning_project)
     MODULE_CONFIGS[module_config.module_name] = module_config
     return module_config
 
@@ -75,7 +55,7 @@ def _load_module_config_file(module_config_file_path: Path, owning_project: str)
 def _load_module_config(module_name: str) -> DurinModuleConfig:
     owning_project_name = find_module(module_name)
     project_config = get_project_config(owning_project_name)
-    module_config_path = project_config.project_dir / project_config.modules[module_name]
+    module_config_path = project_config.module_path(module_name)
     return _load_module_config_file(module_config_path, owning_project=owning_project_name)
 
 # Retrieves the configuration for a module
@@ -97,13 +77,13 @@ def collect_all_dependent_modules(module_name: str, runtime_variant: str | None 
         return set()  # Avoid circular dependencies
     
     visited.add(module_name)
-    module_config = get_module_config(module_name)
-    all_deps = set(module_config.private_dependencies + module_config.public_dependencies)
+    descriptor = get_module_config(module_name).descriptor
+    all_deps = set(descriptor.private_dependencies + descriptor.public_dependencies)
 
     # Optional dependencies do not enable modules. Once enabled independently by
     # the active runtime variant, however, they are part of the module's real build graph
     # and DHT must parse and track their reflection exports like ordinary deps.
-    optional_deps = module_config.optional_private_dependencies + module_config.optional_public_dependencies
+    optional_deps = descriptor.optional_private_dependencies + descriptor.optional_public_dependencies
     all_deps.update(
         dep
         for dep in optional_deps
@@ -134,7 +114,8 @@ def collect_enabled_modules_for_project(project_name: str, runtime_variant: str)
         if module_config.owning_project == project_name:
             enabled_modules.add(module_name)
 
-        for dep in module_config.private_dependencies + module_config.public_dependencies + module_config.active_dynamic_dependencies():
+        descriptor = module_config.descriptor
+        for dep in descriptor.private_dependencies + descriptor.public_dependencies + module_config.active_dynamic_dependencies():
             _visit(dep)
 
     plugin_roots = [m.module_name for m in MODULE_CONFIGS.values()

@@ -1,5 +1,4 @@
 """Publish/package the declared export tool component; never invoked by the worker."""
-import argparse
 import hashlib
 import json
 import os
@@ -19,16 +18,15 @@ def write(path, value):
 
 def generate_backend(engine, runtime, cmake, output):
     """Configure-time product sets; clients never reconstruct build output paths."""
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "Tools/DurinDevTool"))
-    from durin_dev_tool.build.config_io import load_configure_presets
-    from durin_dev_tool.build.selection import preset_cache_string, preset_build_directory
+    from durin_build.cmake_presets import preset_build_directory, preset_cache_string, resolve_configure_presets
+
     root = engine.parent
-    manifest = root / "CMakePresets.json"
-    visible = {p["name"] for p in json.loads(manifest.read_text())["configurePresets"] if not p.get("hidden", False)}
+    manifest = json.loads((root / "CMakePresets.json").read_text(encoding="utf-8"))
+    presets = resolve_configure_presets(manifest)
+    visible = {p["name"] for p in manifest["configurePresets"] if not p.get("hidden", False)}
     projects = [json.loads((root / f).read_text())["ProjectName"] for f in json.loads((root / "Durin.dworkspace").read_text())["Projects"]]
     games = []
-    for preset in load_configure_presets(manifest).values():
+    for preset in presets.values():
         cache = lambda key: preset_cache_string(preset, key, required=False)
         configuration = cache("CMAKE_BUILD_TYPE")
         if preset.name not in visible or cache("DURIN_RUNTIME_VARIANT") != "DurinGame" or configuration not in {"Debug", "Release"}:
@@ -166,28 +164,3 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     component["Files"] = [dict(Path=p.relative_to(destination).as_posix(), Sha256=sha(p))
                           for p in sorted(destination.rglob("*")) if p.is_file() and p.name != "ExportComponent.json"]
     write(destination / "ExportComponent.json", component)
-
-
-if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("--generate-backend", action="store_true")
-    p.add_argument("--cmake", type=Path)
-    p.add_argument("--platform", choices=("Win64", "MacOS"))
-    p.add_argument("--recipe", type=Path)
-    p.add_argument("--backend", type=Path)
-    p.add_argument("--runtime", type=Path)
-    p.add_argument("--engine", type=Path)
-    p.add_argument("--compatibility-file", type=Path)
-    p.add_argument("--abi")
-    p.add_argument("--bundle", type=Path)
-    p.add_argument("--project", type=Path)
-    p.add_argument("--receipt", type=Path)
-    p.add_argument("--output", type=Path)
-    p.add_argument("--cook", type=Path)
-    a = p.parse_args()
-    if a.generate_backend:
-        generate_backend(a.engine.resolve(), a.runtime.resolve(), a.cmake.resolve(), a.output.resolve())
-    elif a.bundle:
-        bundle(a.bundle.resolve(), a.project.resolve(), a.receipt.resolve(), a.output.resolve(), a.cook.resolve() if a.cook else None)
-    else:
-        publish(a.recipe, a.runtime, a.engine, a.compatibility_file.read_text(encoding="ascii").strip(), a.abi, a.backend, a.platform)

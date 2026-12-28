@@ -7,7 +7,9 @@ import sys
 import tempfile
 
 from msvc_evidence import MsvcBuild, compile_flags, has_external, preprocess, require
-from target_receipt import publish
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Source/Programs/DurinBuildTool"))
+from durin_build_tool.target_receipt import publish
 
 
 RUNTIME = {"Engine", "RenderCore", "Renderer", "ShaderFormat", "VulkanRHI", "Launch",

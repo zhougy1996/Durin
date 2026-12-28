@@ -1,7 +1,6 @@
 """Exercise Game receipt planning and incremental publication without compiling the engine."""
 import json
 from pathlib import Path
-import runpy
 import shutil
 import subprocess
 import sys
@@ -12,8 +11,9 @@ from test_contracts import validator
 
 
 ROOT = Path(__file__).resolve().parents[5]
-SCRIPTS = ROOT / "Engine/Scripts/Build"
-assemble = runpy.run_path(str(SCRIPTS / "game_receipt_inputs.py"))["assemble"]
+TOOL = ROOT / "Engine/Source/Programs/DurinBuildTool"
+sys.path.insert(0, str(TOOL))
+from durin_build_tool.game_receipt_inputs import assemble
 
 
 def test_macos_plan_keeps_link_only_targets_and_checks_redistribution(tmp_path):
@@ -40,10 +40,8 @@ def test_game_receipt_incremental_publication(tmp_path):
     workspace = tmp_path / "source tree"
     build = tmp_path / "build tree"
     engine = workspace / "Engine"
-    scripts = engine / "Scripts/Build"
-    scripts.mkdir(parents=True)
-    for script in ("game_receipt_inputs.py", "target_receipt.py", "build_depfile.py"):
-        shutil.copyfile(SCRIPTS / script, scripts / script)
+    for package in (TOOL / "durin_build_tool", TOOL.parent / "DurinBuild/durin_build"):
+        shutil.copytree(package, workspace / package.relative_to(ROOT), ignore=shutil.ignore_patterns("__pycache__"))
     for path in ("CMakePresets.json", "Durin.dworkspace", "Engine/Engine.dproject",
                  "Engine/Core.dmodule", "Engine/launcher.exe", "Engine/Core.dll", "Engine/data.bin"):
         (workspace / path).touch()
@@ -52,9 +50,10 @@ def test_game_receipt_incremental_publication(tmp_path):
     (workspace / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
 project(Probe NONE)
-include("{ROOT.as_posix()}/CMake/Deployment/GameReceipt.cmake")
 set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
 set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
+include("{ROOT.as_posix()}/CMake/Deployment/GameReceipt.cmake")
+file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
 set(DURIN_ENGINE_VERSION_STRING 1.0)
 set(DURIN_RUNTIME_VARIANT DurinGame)
 set(DURIN_TARGET_PLATFORM Win64)
@@ -95,3 +94,23 @@ durin_generate_game_receipts()
     assert run()["InputFingerprint"] != first["InputFingerprint"]
     (engine / "data.bin").write_bytes(b"changed data")
     assert run()["Products"] != first["Products"]
+    configured = build / "configured"
+    assert configured.read_text() == "x"
+    package = workspace / TOOL.relative_to(ROOT) / "durin_build_tool"
+    depfile_writer = engine / "Source/Programs/DurinBuild/durin_build/build_depfile.py"
+    previous = run()
+    for module, count in (
+        (depfile_writer, 1),
+        (package / "target_receipt.py", 1),
+        (package / "game_receipt_inputs.py", 2),
+        (package / "cli.py", 3),
+    ):
+        with module.open("a", encoding="utf-8") as stream:
+            stream.write("\n# updated implementation\n")
+        current = run()
+        assert current["InputFingerprint"] != previous["InputFingerprint"]
+        assert configured.read_text() == "x" * count
+        previous = current
+    stamp = receipt.stat().st_mtime_ns
+    run()
+    assert receipt.stat().st_mtime_ns == stamp

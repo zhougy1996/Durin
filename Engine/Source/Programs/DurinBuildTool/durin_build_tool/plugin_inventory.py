@@ -1,9 +1,11 @@
 """Publish the project's selected native artifacts without inferring membership from DLL scans."""
-import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
+
+from durin_build.build_depfile import write_depfile
+
 
 def publish(catalog_file: Path, inputs: Path, output: Path, depfile: Path | None = None):
     lines = inputs.read_text(encoding="utf-8").splitlines()
@@ -31,7 +33,6 @@ def publish(catalog_file: Path, inputs: Path, output: Path, depfile: Path | None
     output.mkdir(parents=True, exist_ok=True)
     destination = output / "PluginBuild.json"
     if depfile:
-        from build_depfile import write_depfile
         # Track staged copies by their resolved filenames so removing one
         # invalidates the inventory even when the original DLL is current.
         write_depfile(depfile, destination, (output / path for path in paths.values()))
@@ -39,13 +40,3 @@ def publish(catalog_file: Path, inputs: Path, output: Path, depfile: Path | None
     temporary.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     temporary.replace(destination)
     return manifest
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--catalog", type=Path, required=True)
-    parser.add_argument("--inputs", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--depfile", type=Path)
-    args = parser.parse_args()
-    publish(args.catalog, args.inputs, args.output, args.depfile)

@@ -25,7 +25,7 @@ Current built-in runtime variants are:
 - `DurinGame`
 
 Runtime-variant definitions live in
-`Engine/Source/Programs/DurinHeaderTool/durin_header_tool/config/runtime_variant_config.py`.
+[DurinBuild's runtime variant configuration](../../../Engine/Source/Programs/DurinBuild/durin_build/runtime_variant_config.py).
 
 ## Presets And Generated Metadata
 
@@ -130,7 +130,7 @@ modules. Its non-Material Shader authority is the Cook output
 Minimum steps:
 
 1. Add the built-in runtime-variant entry in
-   `Engine/Source/Programs/DurinHeaderTool/durin_header_tool/config/runtime_variant_config.py`.
+   [DurinBuild](../../../Engine/Source/Programs/DurinBuild/durin_build/runtime_variant_config.py).
 2. Add or update matching `ExtraModules.<RuntimeVariant>.Modules` entries in the
    relevant `.dproject` files when the module set should differ.
 3. Add matching presets in `CMakePresets.json`.

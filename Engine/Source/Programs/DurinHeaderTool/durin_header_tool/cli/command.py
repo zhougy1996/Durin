@@ -27,12 +27,12 @@ def _project_output_lock_paths(project):
     from durin_header_tool import config as configs, io as utils
 
     # Include disabled ordinary modules because preparation can remove their outputs.
-    modules = set(project.modules) | {
+    modules = set(project.module_dirs) | {
         module.module_name for module in configs.module_config.MODULE_CONFIGS.values()
-        if module.owning_project == project.project_name and module.owning_plugin
+        if module.owning_project == project.name and module.owning_plugin
     }
     return [
-        utils.get_dht_project_lock_file_path(project.project_name),
+        utils.get_dht_project_lock_file_path(project.name),
         *(utils.get_dht_module_lock_file_path(name) for name in sorted(modules)),
     ]
 
@@ -45,14 +45,14 @@ def _prepare_projects(project_files, operation, manifest):
 
     enabled = enabled_modules()
     discover(enabled, manifest)
-    projects = {project.config_file_path: project for project in configs.project_config.PROJECT_CONFIGS.values()}
+    projects = {project.path: project for project in configs.project_config.PROJECT_CONFIGS.values()}
     for path in dict.fromkeys(path.resolve() for path in project_files):
         project = projects[path]
         with ExitStack() as locks:
             for lock_path in _project_output_lock_paths(project):
                 locks.enter_context(utils.acquire_output_lock(lock_path, operation))
-            generate_project_cmake_file(project.project_name)
-            generate_all_module_cmake_files_for_project(project.project_name)
+            generate_project_cmake_file(project.name)
+            generate_all_module_cmake_files_for_project(project.name)
 
     if manifest:
         from durin_header_tool.config.generation_context import save_generation_context

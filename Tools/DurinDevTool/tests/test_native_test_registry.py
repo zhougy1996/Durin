@@ -149,8 +149,11 @@ def test_registry_loader_reads_selection_and_listing_metadata(tmp_path):
 def test_published_registry_survives_invalid_batch(tmp_path):
     records = tmp_path / "declarations.tsv"
     output = tmp_path / "DurinNativeTestRegistry.json"
-    command = [sys.executable, REPOSITORY_ROOT / "Engine/Scripts/Build/native_test_registry.py",
-               records, output, tmp_path, tmp_path, "debug"]
+    command = [
+        sys.executable, REPOSITORY_ROOT / "Engine/Source/Programs/DurinBuildTool/durin_build_tool/__main__.py",
+        "native-test-registry", "--records", records, "--output", output,
+        "--source-dir", tmp_path, "--binary-dir", tmp_path, "--preset", "debug",
+    ]
     valid = (
         f"target\tWorldTests\tordinary\tWorld;Core\tEngine\tVulkan\tdurin-gpu\tRenderCore\t{tmp_path}\t\t\tWorld.cpp\n"
         f"target\tCoreTests\tqualification\tCore\t\t\t\t\t{tmp_path}\t\t\tCore.mm\n"
@@ -171,6 +174,7 @@ def test_published_registry_survives_invalid_batch(tmp_path):
         records.write_text(valid + duplicate, encoding="utf-8")
         result = subprocess.run(command, capture_output=True, text=True)
         assert result.returncode != 0 and error in result.stderr
+        assert "Traceback" not in result.stderr
         assert output.read_bytes() == previous
 
 

@@ -76,7 +76,8 @@ Before package-path decoding, the worker initializes Core's existing path contex
 from explicit EngineRoot. Installed components therefore also work with the source
 Engine Content/Shaders directories unavailable.
 
-Engine/Scripts/Build/export_component.py can package an installed-style component
+DurinBuildTool's [`bundle-export-component`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/export_component.py)
+command can package an installed-style component
 from that recipe, a completed Game receipt, project catalog metadata and committed
 Cook input. The native worker copies only verified manifest entries. Before
 publishing the original manifest it requires the shader library, checks the

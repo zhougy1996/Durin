@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
 
 set(DURIN_COOK_COMPATIBILITY_FILE "${CMAKE_BINARY_DIR}/CookCompatibility.sha256")
 
@@ -43,16 +44,15 @@ function(durin_add_cook_compatibility project_files)
     list(JOIN _cook_inputs "\n" _paths)
     file(GENERATE OUTPUT "${_manifest}" CONTENT "${DURIN_ENGINE_VERSION_STRING}\n${_abi}\n${_paths}\n")
 
-    set(_scripts "${CMAKE_SOURCE_DIR}/Engine/Scripts/Build")
     set(_generated "${CMAKE_BINARY_DIR}/Generated/Cook")
     set(_header "${_generated}/CookCompatibility.h")
     set(_depfile "${CMAKE_BINARY_DIR}/CookCompatibility.d")
     add_custom_command(
         OUTPUT "${DURIN_COOK_COMPATIBILITY_FILE}" "${_header}"
-        COMMAND "${Python_EXECUTABLE}" "${_scripts}/cook_compatibility.py"
+        COMMAND ${DURIN_DBT_COMMAND} cook-compatibility
             --workspace "${CMAKE_SOURCE_DIR}" --inputs "${_manifest}"
             --output "${DURIN_COOK_COMPATIBILITY_FILE}" --header "${_header}" --depfile "${_depfile}"
-        DEPENDS "${_manifest}" "${_scripts}/cook_compatibility.py" "${_scripts}/build_depfile.py"
+        DEPENDS "${_manifest}" ${DURIN_DBT_COOK_COMPATIBILITY_INPUTS}
         DEPFILE "${_depfile}"
         COMMENT "Computing CookCompatibility"
         VERBATIM)

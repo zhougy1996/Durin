@@ -100,6 +100,11 @@ set(DURIN_WORKSPACE_DIR "{ROOT.parents[3].as_posix()}")
 set(DURIN_TARGET_PLATFORM Win64)
 set(DURIN_RUNTIME_VARIANT DurinEditor)
 include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectSetup.cmake")
+foreach(input durin_build/json_contract.py schemas/durin-project.schema.json schemas/durin-module.schema.json)
+    if(NOT "${{DURIN_WORKSPACE_DIR}}/Engine/Source/Programs/DurinBuild/${{input}}" IN_LIST DURIN_DHT_TOOL_INPUTS)
+        message(FATAL_ERROR "Missing DHT fingerprint input ${{input}}")
+    endif()
+endforeach()
 set(DHT_MAIN "{Path(sys.executable).as_posix()}" "${{CMAKE_SOURCE_DIR}}/dht.py")
 set(manifest "${{CMAKE_BINARY_DIR}}/DHTDiscovery.json")
 list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}" --project-file "${{CMAKE_SOURCE_DIR}}/Engine.dproject")
@@ -151,7 +156,7 @@ endif()
     context = build / "DHTContext.json"
     context.unlink()
     assert "item.gen.cpp" in run()
-    assert context.is_file()
+    assert json.loads(context.read_bytes())["ProjectFiles"] == {"Engine": (project / "Engine.dproject").resolve().as_posix()}
     configured = (build / "sources").stat().st_mtime_ns
     snapshot_time = context.stat().st_mtime_ns
     stamps = [output / f"Fixture.{kind}.stamp" for kind in ("export", "reflection")]

@@ -6,8 +6,8 @@ import pytest
 
 from durin_dev_tool.scaffolding import planning, transaction
 from durin_dev_tool.errors import DevToolError
-from durin_dev_tool.workspace.manifest import load_workspace_manifest, write_cmake
-from durin_dev_tool.json_contract import JsonContractError
+from durin_dev_tool.workspace.manifest import load_workspace_manifest
+from durin_build import workspace as shared_workspace
 from .test_scaffolding import TestModuleScaffolding as _ModuleScaffolding, parse_create_request
 
 
@@ -30,11 +30,8 @@ def test_manifest_is_authoritative_and_preserves_empty_test_project(tmp_path):
     ignored.mkdir()
     (ignored / "Bad.dproject").write_text("invalid")
     assert [p.name for p in load_workspace_manifest(tmp_path)] == ["Engine", "Sandbox"]
+    assert shared_workspace.load_workspace_manifest(tmp_path) == entries
     assert entries[1].native_test_root == tmp_path / "Sandbox/Tests/Native"
-    write_cmake(tmp_path, tmp_path / "generated.cmake")
-    generated = (tmp_path / "generated.cmake").read_text()
-    assert entries[1].path.as_posix() in generated
-    assert "DURIN_WORKSPACE_PROJECT_FILES" in generated
 
 
 @pytest.mark.parametrize("value", ["../outside", ".", "/absolute", "Tests;Other"])
@@ -56,8 +53,31 @@ def test_test_root_rejects_unbounded_paths(tmp_path, value):
 def test_manifest_rejects_invalid_membership(tmp_path, projects):
     workspace(tmp_path)
     (tmp_path / "Durin.dworkspace").write_text(json.dumps({"Projects": projects}))
-    with pytest.raises((DevToolError, JsonContractError)):
+    with pytest.raises(DevToolError):
         load_workspace_manifest(tmp_path)
+
+
+@pytest.mark.parametrize(("relative", "error"), [
+    ("Engine/Nested/Nested.dproject", "overlapping"),
+    ("Other/engine.dproject", "Duplicate"),
+    ("Missing/Missing.dproject", "CMakeLists.txt"),
+    ("Bad[Path/Game.dproject", "Unsupported CMake"),
+])
+def test_shared_membership_errors_reach_devtool(tmp_path, relative, error):
+    workspace(tmp_path)
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"ProjectName": path.stem}), encoding="utf-8")
+    if path.stem != "Missing":
+        (path.parent / "CMakeLists.txt").touch()
+    (tmp_path / "Durin.dworkspace").write_text(
+        json.dumps({"Projects": ["Engine/Engine.dproject", relative]}), encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=error) as shared:
+        shared_workspace.load_workspace_manifest(tmp_path)
+    with pytest.raises(DevToolError) as tool:
+        load_workspace_manifest(tmp_path)
+    assert str(tool.value) == str(shared.value)
 
 
 def test_project_creation_updates_manifest_and_preserves_root_cmake(tmp_path):

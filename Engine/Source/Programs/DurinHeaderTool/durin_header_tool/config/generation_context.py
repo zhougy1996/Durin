@@ -28,8 +28,8 @@ def save_generation_context(manifest: Path, enabled) -> None:
             }
     context = {
         "Identity": _identity(manifest.read_bytes()),
-        "Projects": {p.project_name: p.project_dir.as_posix()
-                     for p in config.project_config.PROJECT_CONFIGS.values()},
+        "ProjectFiles": {p.name: p.path.as_posix()
+                         for p in config.project_config.PROJECT_CONFIGS.values()},
         "Modules": modules,
     }
     io.generate_file(manifest.with_name("DHTContext.json"), json.dumps(context, sort_keys=True, indent=2) + "\n")
@@ -44,8 +44,8 @@ def load_generation_context(manifest: Path, target: str) -> None:
             raise ValueError("platform, runtime variant, tool or discovery manifest changed")
         headers = json.loads(data)
         projects = {
-            name: config.DurinProjectConfig(project_name=name, project_dir=Path(directory))
-            for name, directory in context["Projects"].items()
+            name: config.ProjectDescriptor(name=name, path=Path(project_file))
+            for name, project_file in context["ProjectFiles"].items()
         }
         modules = {}
         for name, record in context["Modules"].items():

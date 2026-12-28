@@ -6,7 +6,6 @@ from pathlib import Path
 from rich.console import Console
 from rich.markup import escape
 
-from ..workspace.descriptors import descriptor_schema_directory
 from ..context import CommandIO, RepositoryContext
 from ..display import color_enabled
 from ..errors import DevToolError
@@ -47,12 +46,11 @@ def execute_create_request(
     root: Path,
 ) -> None:
     renderer = TemplateRenderer(repository.resolve(repository.config.paths.scaffolding_templates))
-    schema_directory = descriptor_schema_directory(repository)
     if isinstance(request, ProjectCreationRequest):
-        plan = plan_project_creation(request, root, renderer=renderer, schema_directory=schema_directory)
+        plan = plan_project_creation(request, root, renderer=renderer)
         message = f'Created project "{request.create_name}" at "{request.destination_path}".'
     else:
-        plan = plan_module_creation(request, root, renderer=renderer, schema_directory=schema_directory)
+        plan = plan_module_creation(request, root, renderer=renderer)
         message = f'Created module "{request.create_name}" in "{request.project_path}".'
 
     color = color_enabled(command_io.color, command_io.stdout)

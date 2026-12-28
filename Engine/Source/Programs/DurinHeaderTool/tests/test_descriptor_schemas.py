@@ -12,11 +12,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from durin_header_tool.io.json_helper import load_json_descriptor
+from durin_build.json_contract import SCHEMA_DIR, schema_validator
+from durin_build.module_config import MODULE_SCHEMA
+from durin_build.project_config import PROJECT_SCHEMA
 
-
-PROJECT_SCHEMA = "durin-project.schema.json"
-MODULE_SCHEMA = "durin-module.schema.json"
-SCHEMA_DIR = ROOT / "schemas"
 WORKSPACE_ROOT = ROOT.parents[3]
 DEV_TOOL_ROOT = WORKSPACE_ROOT / "Tools" / "DurinDevTool"
 if str(DEV_TOOL_ROOT) not in sys.path:
@@ -32,7 +31,7 @@ def _write_json(path: Path, value: object) -> Path:
     return path
 
 
-@pytest.mark.parametrize("schema_name", [PROJECT_SCHEMA, MODULE_SCHEMA])
+@pytest.mark.parametrize("schema_name", [PROJECT_SCHEMA, MODULE_SCHEMA, "durin-workspace.schema.json"])
 def test_descriptor_schema_is_valid_draft_2020_12(schema_name: str):
     schema = json.loads((SCHEMA_DIR / schema_name).read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
@@ -192,14 +191,26 @@ def test_non_utf8_descriptor_is_rejected(tmp_path: Path):
         load_json_descriptor(path, MODULE_SCHEMA)
 
 
-def test_cmake_fingerprint_tracks_descriptor_schemas():
-    project_setup = (WORKSPACE_ROOT / "CMake" / "Project" / "ProjectSetup.cmake").read_text(
-        encoding="utf-8"
-    )
-    assert '"${DHT_DIR}/schemas/*.json"' in project_setup
+def test_readers_share_cached_validator_and_respect_schema_overrides(tmp_path):
+    path = _write_json(tmp_path / "Fixture.dmodule", {"ModuleName": "Fixture"})
+    schema_validator.cache_clear()
+    load_json_descriptor(path, MODULE_SCHEMA)
+    load_module_descriptor(path, "Game")
+    assert schema_validator.cache_info().hits == 1
+    _write_json(tmp_path / MODULE_SCHEMA, {"required": ["Other"]})
+    with pytest.raises(DevToolError, match="Other"):
+        load_module_descriptor(path, "Game", schema_directory=tmp_path)
 
 
-def test_vscode_template_associates_both_descriptor_schemas():
+def test_missing_descriptor_preserves_tool_errors(tmp_path):
+    path = tmp_path / "Absent.dmodule"
+    with pytest.raises(FileNotFoundError, match="Absent.dmodule"):
+        load_json_descriptor(path, MODULE_SCHEMA)
+    with pytest.raises(DevToolError, match="Absent.dmodule"):
+        load_module_descriptor(path, "Game")
+
+
+def test_vscode_template_associates_shared_descriptor_schemas():
     settings = json.loads(
         (WORKSPACE_ROOT / "Templates" / "VSCode" / "settings.json").read_text(
             encoding="utf-8"
@@ -208,8 +219,10 @@ def test_vscode_template_associates_both_descriptor_schemas():
     associations = {
         tuple(entry["fileMatch"]): entry["url"] for entry in settings["json.schemas"]
     }
-    assert associations[("*.dproject",)].endswith("/durin-project.schema.json")
-    assert associations[("*.dmodule",)].endswith("/durin-module.schema.json")
+    for kind in ("workspace", "project", "module", "plugin"):
+        url = associations[(f"*.d{kind}",)]
+        assert (WORKSPACE_ROOT / url).resolve() == SCHEMA_DIR / f"durin-{kind}.schema.json"
+        assert (WORKSPACE_ROOT / url).is_file()
 
 
 @pytest.mark.parametrize(

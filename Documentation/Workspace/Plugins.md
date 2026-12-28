@@ -4,13 +4,14 @@ Summary: Define plugin descriptors, project dependencies, startup choices, sourc
 
 Modules: Projects, Core, Engine, ShaderBuild, MainFrame
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Implemented Boundary
 
 Projects depends only on Core and exposes the value-only `ResolvePlugins`
-query. DHT provides `config.plugin_config.resolve_plugins`; DevTool exposes the
-same Python implementation through `workspace.plugins.resolve_plugins`. Neither
+query. The [DurinBuild library](../../Engine/Source/Programs/DurinBuild/durin_build/plugin_config.py)
+owns the Python resolver `durin_build.plugin_config.resolve_plugins`. DevTool
+adapts its errors through `workspace.plugins.resolve_plugins`. Neither
 resolver builds, loads native code, registers types, or publishes mounts.
 
 Projects now owns project admission, the current-project context, history
@@ -113,7 +114,7 @@ the requested platform exactly. Target variants are DurinEditor and DurinGame;
 Editor modules are excluded from Game. Runtime cannot use EditorReady.
 
 The structural authority is
-[`durin-plugin.schema.json`](../../Engine/Source/Programs/DurinHeaderTool/schemas/durin-plugin.schema.json).
+[`durin-plugin.schema.json`](../../Engine/Source/Programs/DurinBuild/schemas/durin-plugin.schema.json).
 Semantic checks additionally enforce ownership, dependency, and phase rules.
 
 ## Project Dependencies And Startup Configuration
@@ -191,7 +192,7 @@ replace these active roots.
 
 ## Canonical Selection And Build Inventory
 
-[`durin-plugin-selection.schema.json`](../../Engine/Source/Programs/DurinHeaderTool/schemas/durin-plugin-selection.schema.json)
+[`durin-plugin-selection.schema.json`](../../Engine/Source/Programs/DurinBuild/schemas/durin-plugin-selection.schema.json)
 defines target platform/variant, dependency-first plugins with Explicit/RequiredBy
 reasons, dependency/phase-ordered modules with plugin owner, logical descriptor
 inputs and hashes, and a fingerprint.
@@ -214,7 +215,7 @@ returned separately in Locations; relocation preserves selection when descriptor
 bytes stay the same. Callers supply every workspace project for ownership/graph
 validation, in addition to the automatically included engine and active project.
 
-[`durin-plugin-build.schema.json`](../../Engine/Source/Programs/DurinHeaderTool/schemas/durin-plugin-build.schema.json)
+[`durin-plugin-build.schema.json`](../../Engine/Source/Programs/DurinBuild/schemas/durin-plugin-build.schema.json)
 is the available-artifact contract for a project's configured plugin selection. Schema
 version 2 replaces the selection-bound version 1; startup rejects version 1 with
 a configure/build diagnostic. `Inputs` records logical descriptor paths and
@@ -268,7 +269,7 @@ fallback. Existing old exports retain their own binaries and behavior. See
 
 ## Source Build Integration
 
-DHT uses `config.plugin_config.enumerate_plugin_build` for each workspace project.
+DHT uses `durin_build.plugin_config.enumerate_plugin_build` for each workspace project.
 It reads the declared engine plugins and discovers plugins under that project,
 then builds every plugin
 compatible with the target platform and runtime variant, plus their dependencies.

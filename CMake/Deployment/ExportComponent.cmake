@@ -1,22 +1,18 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeDependencies.cmake")
 function(durin_generate_export_component)
     if(NOT DURIN_RUNTIME_VARIANT STREQUAL "DurinEditor")
         return()
     endif()
     get_target_property(_runtime DurinAssetTool RUNTIME_OUTPUT_DIRECTORY)
-    set(_generator "${CMAKE_SOURCE_DIR}/Engine/Scripts/Build/export_component.py")
     set(_backend "${CMAKE_BINARY_DIR}/ExportBackend.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${_generator}" "${CMAKE_SOURCE_DIR}/CMakePresets.json"
-        "${CMAKE_SOURCE_DIR}/Tools/DurinDevTool/durin_dev_tool/build/config_io.py"
-        "${CMAKE_SOURCE_DIR}/Tools/DurinDevTool/durin_dev_tool/build/selection.py")
-    execute_process(COMMAND "${Python_EXECUTABLE}" "${_generator}" --generate-backend
+        ${DURIN_DBT_EXPORT_BACKEND_INPUTS} "${CMAKE_SOURCE_DIR}/CMakePresets.json"
+        "${CMAKE_SOURCE_DIR}/Durin.dworkspace")
+    execute_process(COMMAND ${DURIN_DBT_COMMAND} export-backend
         --engine "${CMAKE_SOURCE_DIR}/Engine" --runtime "${_runtime}" --cmake "${CMAKE_COMMAND}"
-        --output "${_backend}" RESULT_VARIABLE _result)
-    if(NOT _result EQUAL 0)
-        message(FATAL_ERROR "Cannot generate declared Game product sets")
-    endif()
+        --output "${_backend}" COMMAND_ERROR_IS_FATAL ANY)
     if(NOT (WIN32 OR APPLE))
         return()
     endif()
@@ -40,38 +36,23 @@ function(durin_generate_export_component)
         list(APPEND _deployment_roots ${_plugins})
     endforeach()
     durin_collect_deployment_targets(_visited DYNAMIC_FIRST ${_deployment_roots})
-    set(_targets)
+    # Keep target expressions unevaluated until CMake generates the native graph.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DBT_EXPORT_PLAN_INPUTS})
+    set(_graph "${CMAKE_BINARY_DIR}/ExportComponent.targets.tsv")
+    set(_template "${CMAKE_BINARY_DIR}/ExportComponent.inputs.in")
+    set(_facts "")
     foreach(_target IN LISTS _visited)
-        get_target_property(_type "${_target}" TYPE)
-        if(_type STREQUAL "EXECUTABLE" OR _type STREQUAL "SHARED_LIBRARY" OR _type STREQUAL "MODULE_LIBRARY")
-            list(APPEND _targets "${_target}")
-        elseif(APPLE AND _type STREQUAL "UNKNOWN_LIBRARY")
-            # Imported dylibs may have no declared library type.
-            get_target_property(_location "${_target}" IMPORTED_LOCATION)
-            if(_location MATCHES "[.]dylib$")
-                list(APPEND _targets "${_target}")
-            endif()
-        endif()
+        get_property(_type TARGET "${_target}" PROPERTY TYPE)
+        get_property(_location TARGET "${_target}" PROPERTY IMPORTED_LOCATION)
+        get_property(_imported TARGET "${_target}" PROPERTY IMPORTED)
+        string(APPEND _facts "${_type}\t${_location}\t${_imported}\t$<TARGET_FILE:${_target}>\t$<TARGET_RUNTIME_DLLS:${_target}>\n")
     endforeach()
-    set(_recipe "")
-    set(_binaries)
-    if(WIN32)
-        set(_recipe "${CMAKE_COMMAND}\n")
-        list(APPEND _binaries "${CMAKE_COMMAND}")
-    endif()
-    foreach(_target IN LISTS _targets)
-        set(_binary "$<TARGET_FILE:${_target}>")
-        string(APPEND _recipe "${_binary}\n")
-        list(APPEND _binaries "${_binary}")
-        get_target_property(_imported "${_target}" IMPORTED)
-        if(WIN32 AND NOT _imported)
-            set(_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_target}>")
-            string(APPEND _recipe "$<JOIN:${_runtime_dlls},\n>\n")
-            list(APPEND _binaries "${_runtime_dlls}")
-        endif()
-    endforeach()
+    file(WRITE "${_graph}" "${_facts}")
+    execute_process(COMMAND ${DURIN_DBT_COMMAND} export-component-inputs
+        --platform "${DURIN_TARGET_PLATFORM}" --cmake "${CMAKE_COMMAND}" --graph "${_graph}" --output "${_template}"
+        OUTPUT_VARIABLE _binaries ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
     set(_inputs "${CMAKE_BINARY_DIR}/ExportComponent.inputs")
-    file(GENERATE OUTPUT "${_inputs}" CONTENT "${_recipe}")
+    file(GENERATE OUTPUT "${_inputs}" INPUT "${_template}")
 
     set(_contracts "${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts")
     file(GLOB _schemas CONFIGURE_DEPENDS "${_contracts}/*.schema.json")
@@ -82,11 +63,12 @@ function(durin_generate_export_component)
     endforeach()
 
     add_custom_command(OUTPUT ${_products}
-        COMMAND "${Python_EXECUTABLE}" "${_generator}"
+        COMMAND ${DURIN_DBT_COMMAND} export-component
             --platform "${DURIN_TARGET_PLATFORM}" --recipe "${_inputs}" --backend "${_backend}" --runtime "${_runtime}"
             --engine "${CMAKE_SOURCE_DIR}/Engine" --compatibility-file "${DURIN_COOK_COMPATIBILITY_FILE}"
-            --abi "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SIZEOF_VOID_P}"
-        DEPENDS "${DURIN_COOK_COMPATIBILITY_FILE}" "${_generator}" "${_inputs}" "${_backend}" "${_contracts}/win64-system-v1.json" "${_contracts}/macos-system-v1.json"
+            "--abi=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SIZEOF_VOID_P}"
+        DEPENDS "${DURIN_COOK_COMPATIBILITY_FILE}" ${DURIN_DBT_EXPORT_COMPONENT_INPUTS} "${_inputs}" "${_backend}"
+            "${_contracts}/win64-system-v1.json" "${_contracts}/macos-system-v1.json"
             ${_schemas} ${_visited} ${_binaries}
         COMMENT "Publishing ExportComponent"
         VERBATIM)

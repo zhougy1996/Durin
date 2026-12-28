@@ -6,14 +6,14 @@ from durin_header_tool import io as utils
 def _append_project_paths_to_cmake_content(content: list[str], project_name: str) -> None:
     project_config = configs.get_project_config(project_name)
     content.append("# Paths related to this project\n")
-    content.append(f"set(DURIN_PROJECT_CONFIG_FILE \"{project_config.config_file_path.as_posix()}\")\n")
+    content.append(f"set(DURIN_PROJECT_CONFIG_FILE \"{project_config.path.as_posix()}\")\n")
     content.append(f"set(DURIN_PROJECT_INTERMEDIATE_BUILD_DIR \"{utils.get_project_intermediate_build_dir(project_name).as_posix()}\")\n")
     content.append("\n")
 
 def _append_project_global_variables_to_cmake_content(content: list[str], project_name: str) -> None:
     project_config = configs.get_project_config(project_name)
     content.append("# Global variables for durin project\n")
-    test_root = (project_config.project_dir / project_config.native_test_root).as_posix() if project_config.native_test_root else ""
+    test_root = project_config.native_test_root.as_posix() if project_config.native_test_root else ""
     content.append(f'set(DURIN_PROJECT_TESTS_DIR "{test_root}")\n')
     content.append(f"set(DURIN_PROJECT_DIR \"{project_config.project_dir.as_posix()}\")\n")
     content.append(f"set(DURIN_PROJECT_SOURCE_DIR \"{utils.get_project_source_dir(project_name).as_posix()}\")\n")

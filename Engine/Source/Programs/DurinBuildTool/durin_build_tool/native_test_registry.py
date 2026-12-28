@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 
 
 def dimension(target: str, key: str, values: str) -> list[str]:
@@ -105,24 +104,16 @@ def read_declarations(records: Path) -> list[dict]:
     return targets
 
 
-def publish(records: str, output: str, source: str, binary: str, preset: str = "") -> None:
-    targets = read_declarations(Path(records))
+def publish(records: Path, output: Path, source: str, binary: str, preset: str = "") -> None:
+    targets = read_declarations(records)
     targets.sort(key=lambda target: target["name"])
     registry = {
         "schemaVersion": 10,
         "identity": {"sourceDir": source, "binaryDir": binary, "preset": preset or Path(binary).name},
         "targets": targets,
     }
-    path = Path(output)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(registry, separators=(",", ":")) + "\n", encoding="utf-8")
-    temporary.replace(path)
-    print(f"Generated native-test registry ({len(targets)} targets): {path}")
-
-
-if __name__ == "__main__":
-    try:
-        publish(*sys.argv[1:])
-    except ValueError as error:
-        sys.exit(str(error))
+    temporary.replace(output)
+    print(f"Generated native-test registry ({len(targets)} targets): {output}")
