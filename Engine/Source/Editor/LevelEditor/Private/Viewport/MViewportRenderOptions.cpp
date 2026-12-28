@@ -138,9 +138,10 @@ namespace Durin::LevelEditor
 				Bindings.emplace_back([Box, Read](const Target& T) { Box->SetNumber(Read(T.Client->GetViewSettings())); });
 			}
 
+			template<class Scalar>
 			auto CameraNumber(const char* Name, FMonaNumber Format,
 				std::function<double(const FLevelEditorViewportClient&)> Read,
-				std::function<void(FLevelEditorViewportClient&, double)> Write) -> void
+				std::function<void(FLevelEditorViewportClient&, Scalar)> Write) -> void
 			{
 				Format.Caption = Name;
 				auto Box = MNumericDrag::Create(0., Format, [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
@@ -149,7 +150,7 @@ namespace Durin::LevelEditor
 					if (!T.Editor || !T.Access.bCanEditCamera || !std::isfinite(Value.AsDouble())) return {};
 					// Clip and distance changes can clamp other fields. Commit the whole change once.
 					if (Phase != EMonaEdit::Commit) return Value;
-					Write(*T.Editor, Value.AsDouble());
+					Write(*T.Editor, static_cast<Scalar>(Value.AsDouble()));
 					return FNumericValue(Read(*T.Editor));
 				});
 				Add(Box, Name);
@@ -160,7 +161,7 @@ namespace Durin::LevelEditor
 			{
 				Heading("Editor Camera");
 				auto Axis = [&](const char* Name, auto Member) {
-					CameraNumber(Name, {.Step = .25, .Precision = 2},
+					CameraNumber<double>(Name, {.Step = .25, .Precision = 2},
 						[Member](auto& C) { return C.GetCameraTransform().GetLocation().*Member; },
 						[Member](auto& C, double Value) {
 							auto Location = C.GetCameraTransform().GetLocation();
@@ -171,7 +172,7 @@ namespace Durin::LevelEditor
 				Axis("Position X", &FVector3::x);
 				Axis("Position Y", &FVector3::y);
 				Axis("Position Z", &FVector3::z);
-				CameraNumber("Fly Speed", {.Minimum = .05, .Maximum = 10000., .Step = .25, .Precision = 2},
+				CameraNumber<float>("Fly Speed", {.Minimum = .05, .Maximum = 10000., .Step = .25, .Precision = 2},
 					&FLevelEditorViewportClient::GetMovementSpeed, &FLevelEditorViewportClient::SetMovementSpeed);
 				auto Presets = std::make_shared<MHorizontalBox>();
 				for (float Speed : {1.f, 5.f, 25.f, 100.f})
@@ -182,13 +183,13 @@ namespace Durin::LevelEditor
 					Presets->AddChild(Button, FMonaBoxSize::Fill());
 				}
 				Add(Presets, "Speed Presets");
-				CameraNumber("Near Clip", {.Minimum = .001, .Step = .01, .Precision = 3},
+				CameraNumber<float>("Near Clip", {.Minimum = .001, .Step = .01, .Precision = 3},
 					&FLevelEditorViewportClient::GetNearClip, [](auto& C, float V) { C.SetClipDistances(V, C.GetFarClip()); });
-				CameraNumber("Far Clip", {.Minimum = 1., .Maximum = 10000000., .Step = 100., .Precision = 1},
+				CameraNumber<float>("Far Clip", {.Minimum = 1., .Maximum = 10000000., .Step = 100., .Precision = 1},
 					&FLevelEditorViewportClient::GetFarClip, [](auto& C, float V) { C.SetClipDistances(C.GetNearClip(), V); });
-				CameraNumber("Fade Start", {.Minimum = 0., .Step = 100., .Precision = 1},
+				CameraNumber<float>("Fade Start", {.Minimum = 0., .Step = 100., .Precision = 1},
 					&FLevelEditorViewportClient::GetViewFadeStart, [](auto& C, float V) { C.SetViewDistance(V, C.GetViewRenderDistance()); });
-				CameraNumber("Render Distance", {.Minimum = 1., .Step = 100., .Precision = 1},
+				CameraNumber<float>("Render Distance", {.Minimum = 1., .Step = 100., .Precision = 1},
 					&FLevelEditorViewportClient::GetViewRenderDistance, [](auto& C, float V) { C.SetViewDistance(C.GetViewFadeStart(), V); });
 				Action("Restore View Defaults", [](auto& T) { T.Editor->ResetViewDistances(); });
 			}
@@ -388,7 +389,7 @@ namespace Durin::LevelEditor
 		Scroll->AddChild(Form.Rows);
 		Content->AddChild(Scroll, FMonaBoxSize::Fill());
 		auto Box = std::make_shared<MSizeBox>();
-		Box->SetConstraints({.Override = 416}, {.Override = 520});
+		Box->SetConstraints({.Override = 416.f}, {.Override = 520.f});
 		Box->SetContent(Content);
 		Layer->Open(Box, Shading, Scene, Scene, Scene->GetArrangedGeometry().Bounds.Min);
 	}

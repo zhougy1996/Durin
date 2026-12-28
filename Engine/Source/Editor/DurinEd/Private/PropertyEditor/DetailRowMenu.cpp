@@ -18,7 +18,7 @@ namespace Durin::PropertyEditor
 		{
 			auto Item = Style;
 			Item.CaptionAlignment = EMonaAlign::Fill;
-			Item.Label.HorizontalPadding = 10;
+			Item.Label.HorizontalPadding = 10.f;
 			for (const auto& Child : GetChildren())
 				if (auto Button = std::dynamic_pointer_cast<MButton>(Child)) Button->SetStyle(Item);
 		}

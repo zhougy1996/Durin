@@ -104,7 +104,7 @@ namespace Durin
 		auto Stack = std::make_shared<MVerticalBox>();
 		Strip = Stack;
 		Stack->SetName("StatusBar");
-		Stack->AddChild(std::make_shared<MSeparator>(), {.Limits = {1, 1}});
+		Stack->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
 		Stack->AddChild(Row);
 		const auto Weak = weak_from_this();
 		auto Query = [Weak](auto Member) -> FMonaMenuEntry {

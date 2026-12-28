@@ -173,7 +173,7 @@ namespace Durin::MainFrame
 				Result.LevelTitle = std::make_shared<MEllipsisLabel>(Owner->GetEditorDisplayName());
 				Row->AddChild(Result.LevelTitle, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				auto Title = std::make_shared<MSizeBox>();
-				Title->SetConstraints({.Limits = {.Max = 240}}, {});
+				Title->SetConstraints({.Limits = {.Max = 240.f}}, {});
 				Title->SetContent(Row);
 				return Title;
 			});

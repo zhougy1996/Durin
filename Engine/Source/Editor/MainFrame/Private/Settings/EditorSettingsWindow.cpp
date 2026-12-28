@@ -118,7 +118,7 @@ namespace Durin::MainFrame
 			auto Panes = std::make_shared<MHorizontalBox>();
 			Categories = std::make_shared<MSizeBox>();
 			Content = std::make_shared<MSizeBox>();
-			Panes->AddChild(Categories, {.Limits = {210, 260}});
+			Panes->AddChild(Categories, {.Limits = {210.f, 260.f}});
 			Panes->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}});
 			Root->AddChild(Panes, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
 			Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);

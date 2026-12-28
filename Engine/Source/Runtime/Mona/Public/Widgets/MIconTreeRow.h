@@ -19,7 +19,7 @@ namespace Durin
 			Row->SetStyleRole(&FMonaStyles::TreeRow);
 			auto Line = std::make_shared<MHorizontalBox>();
 			Line->AddChild(std::make_shared<MTreeExpander>(Indent, true),
-				{.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 16}});
+				{.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 16.f}});
 			Line->AddChild(Row->Image, {}, {.Padding = {.Left = 2, .Right = 6}, .Vertical = EMonaAlign::Center});
 			// Give each label the same basis so long names cannot change the indentation.
 			auto Text = std::make_shared<MSizeBox>();

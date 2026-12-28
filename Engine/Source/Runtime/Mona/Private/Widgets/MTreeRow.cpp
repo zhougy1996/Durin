@@ -155,7 +155,7 @@ namespace Durin
 		Item.Frame.Pressed = Option.Frame.Pressed;
 		if (!bKeyboardNavigation) Item.Frame.Focus = {};
 		Item.CaptionAlignment = EMonaAlign::Fill;
-		Item.Label.HorizontalPadding = 10;
+		Item.Label.HorizontalPadding = 10.f;
 		for (auto& Button : Entries) Button->SetStyle(Item);
 	}
 

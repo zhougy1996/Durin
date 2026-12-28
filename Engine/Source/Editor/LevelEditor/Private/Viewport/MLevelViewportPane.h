@@ -113,7 +113,7 @@ namespace Durin::LevelEditor
 			Rows->AddChild(Details, {}, {.Padding = {0, 4, 0, 0}});
 			auto Surface = std::make_shared<MBorder>();
 			Surface->SetContent(Rows, {.Padding = {10, 6, 10, 8}});
-			Summary->SetConstraints({.Override = 248}, {});
+			Summary->SetConstraints({.Override = 248.f}, {});
 			Summary->SetContent(Surface);
 			Summary->SetCollapsed(true);
 			Stack->AddChild(Summary, 1, {.Padding = {4, 4, 4, 4},

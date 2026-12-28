@@ -92,7 +92,7 @@ namespace Durin::StaticMeshEditor
 		Root->Cancel = [Weak] {
 			if (auto Self = Weak.lock(); Self && !Self->Operation) Self->bCloseRequested = true;
 		};
-		Scroll = std::make_shared<MScrollBox>(6);
+		Scroll = std::make_shared<MScrollBox>(6.f);
 		Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 6}});
 		auto Fields = std::make_shared<MVerticalBox>();
 		Form = Fields;
