@@ -177,7 +177,7 @@ if __name__ == "__main__":
     p.add_argument("--backend", type=Path)
     p.add_argument("--runtime", type=Path)
     p.add_argument("--engine", type=Path)
-    p.add_argument("--compatibility")
+    p.add_argument("--compatibility-file", type=Path)
     p.add_argument("--abi")
     p.add_argument("--bundle", type=Path)
     p.add_argument("--project", type=Path)
@@ -190,4 +190,4 @@ if __name__ == "__main__":
     elif a.bundle:
         bundle(a.bundle.resolve(), a.project.resolve(), a.receipt.resolve(), a.output.resolve(), a.cook.resolve() if a.cook else None)
     else:
-        publish(a.recipe, a.runtime, a.engine, a.compatibility, a.abi, a.backend, a.platform)
+        publish(a.recipe, a.runtime, a.engine, a.compatibility_file.read_text(encoding="ascii").strip(), a.abi, a.backend, a.platform)

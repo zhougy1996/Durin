@@ -13,7 +13,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def publish(inputs, workspace, artifacts, project, catalog, output):
+def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None):
     # Retire the old success marker before processing. A failed publication cannot
     # leave a success receipt for this invocation.
     output.unlink(missing_ok=True)
@@ -35,13 +35,18 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
         raise ValueError('Receipt source is outside declared roots: ' + str(path))
     modules, products, captured, destinations = {}, [], {}, set()
     crt_minimum = None
+    dependencies = []
     cook_compatibility = None
     for line in lines[7:]:
         fields = line.split('\t')
         if fields[0] == 'crt':
             crt_minimum = fields[1]
-        elif fields[0] == 'compat':
-            cook_compatibility = fields[1]
+        elif fields[0] == 'compat-file':
+            path = Path(fields[1])
+            data = path.read_bytes()
+            cook_compatibility = data.decode('ascii').strip()
+            ref = source(path)
+            captured[canonical(ref)] = dict(**ref, Sha256=sha(data))
         elif fields[0] == 'module':
             _, module, owner, linked, dynamic = fields
             if module in modules:
@@ -69,6 +74,7 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
             modules[module]['RuntimeFiles'].append(destination)
         elif fields[0] == 'input':
             path = Path(fields[1]); ref = source(path, host_input=True)
+            dependencies.append(path)
             captured[canonical(ref)] = dict(**ref, Sha256=sha(path.read_bytes()))
         else:
             raise ValueError('Unknown build input record')
@@ -104,6 +110,9 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
             dict(SystemPolicy='win64-system-v1', CRT='developer-debug-crt' if config=='Debug' else 'vcredist-x64',
             MinimumVersion=crt_minimum, Provenance=abi, License='Microsoft Visual Studio runtime terms'))
     output.parent.mkdir(parents=True, exist_ok=True)
+    if depfile:
+        from build_depfile import write_depfile
+        write_depfile(depfile, output, dependencies)
     temp = output.with_suffix('.tmp'); temp.write_text(canonical(receipt), encoding='utf-8'); temp.replace(output)
     return receipt
 
@@ -112,5 +121,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     for flag in ('inputs', 'workspace', 'artifacts', 'project', 'catalog', 'output'):
         parser.add_argument('--'+flag, type=Path, required=True)
+    parser.add_argument('--depfile', type=Path)
     args = parser.parse_args()
     publish(**vars(args))

@@ -5,15 +5,6 @@ import json
 from pathlib import Path
 import shutil
 
-def write_depfile(depfile, output, dependencies):
-    def escape(path):
-        return (path.as_posix().replace("$", "$$")
-                .replace("#", "\\#").replace(" ", "\\ "))
-
-    paths = " ".join(escape(path) for path in sorted(dependencies))
-    depfile.write_text(f"{escape(output)}: {paths}\n", encoding="utf-8")
-
-
 def publish(catalog_file: Path, inputs: Path, output: Path, depfile: Path | None = None):
     lines = inputs.read_text(encoding="utf-8").splitlines()
     identity = dict(zip(("EngineBuild", "Platform", "Architecture", "Configuration",
@@ -40,6 +31,7 @@ def publish(catalog_file: Path, inputs: Path, output: Path, depfile: Path | None
     output.mkdir(parents=True, exist_ok=True)
     destination = output / "PluginBuild.json"
     if depfile:
+        from build_depfile import write_depfile
         # Track staged copies by their resolved filenames so removing one
         # invalidates the inventory even when the original DLL is current.
         write_depfile(depfile, destination, (output / path for path in paths.values()))

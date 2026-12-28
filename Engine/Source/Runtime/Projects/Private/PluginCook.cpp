@@ -1,4 +1,5 @@
 #include "Plugins/PluginCook.h"
+#include "CookCompatibility.h"
 #include "Plugins/PluginManagement.h"
 #include "Project/Project.h"
 #include "ProjectDescriptor.h"

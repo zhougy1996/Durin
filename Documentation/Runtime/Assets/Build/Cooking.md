@@ -63,7 +63,7 @@ TargetReceiptSha256 bind the committed runtime snapshot and later native admissi
 
 CookCompatibility is a conservative, configuration-independent source contract for
 runtime/provider C++ and headers, plugin declarations, and DHT/schema inputs across
-the workspace. Projects embeds the configure-time digest; receipts carry the same
+the workspace. Projects embeds the build-time digest; receipts carry the same
 value. Debug/Release and Editor/Game feature differences do not enter this digest;
 existing field-retention and family schema rules still own serialization. Native
 ABI, platform and engine checks remain separate. This is not a general binary ABI

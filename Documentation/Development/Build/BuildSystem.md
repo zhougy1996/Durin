@@ -258,9 +258,11 @@ receipt. Configure emits only Build.inputs, never a success receipt.
 The publisher hashes completed products, source/build inputs and the generated
 build specification. Inputs cover target source/header/generated files, descriptors,
 CMakeCache settings, imported artifacts and build rules; startup-only Plugins.json is excluded.
-Configure also computes a configuration-independent CookCompatibility digest over
-runtime/provider source and DHT/schema inputs, embeds it in Projects, and records it
-in completed receipts. See [Cook input ownership](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
+Configure lists the CookCompatibility inputs. The build hashes runtime/provider
+sources and DHT/schema inputs when membership or content changes. A depfile
+tracks edits without making ordinary sources CMake configuration inputs.
+Only PluginCook.cpp includes the generated digest header. Completed receipts
+and ExportComponent read the same digest file. See [Cook input ownership](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
 for its compatibility boundary and host/target admission.
 The receipt also retains catalog BuildInputs and plugin module Binary/Phase
 bindings, so export does not need PluginBuild.json. Existing source admission

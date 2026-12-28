@@ -109,9 +109,9 @@ function(durin_generate_export_component)
     add_custom_command(OUTPUT ${_products}
         COMMAND "${Python_EXECUTABLE}" "${_generator}"
             --platform "${DURIN_TARGET_PLATFORM}" --recipe "${_inputs}" --backend "${_backend}" --runtime "${_runtime}"
-            --engine "${CMAKE_SOURCE_DIR}/Engine" --compatibility "${DURIN_COOK_COMPATIBILITY}"
+            --engine "${CMAKE_SOURCE_DIR}/Engine" --compatibility-file "${DURIN_COOK_COMPATIBILITY_FILE}"
             --abi "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SIZEOF_VOID_P}"
-        DEPENDS "${_generator}" "${_inputs}" "${_backend}" "${_contracts}/win64-system-v1.json" "${_contracts}/macos-system-v1.json"
+        DEPENDS "${DURIN_COOK_COMPATIBILITY_FILE}" "${_generator}" "${_inputs}" "${_backend}" "${_contracts}/win64-system-v1.json" "${_contracts}/macos-system-v1.json"
             ${_schemas} ${_visited} ${_binaries}
         COMMENT "Publishing ExportComponent"
         VERBATIM)

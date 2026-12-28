@@ -13,8 +13,10 @@ def fixture(tmp_path):
     engine.mkdir(); project.parent.mkdir(); artifacts.mkdir()
     project.write_text('{"ProjectName":"Game"}')
     (engine/'Core.dll').write_bytes(b'completed core'); (engine/'Game.exe').write_bytes(b'completed launcher')
+    digest = artifacts / 'CookCompatibility.sha256'
+    digest.write_text('0' * 64 + '\n', encoding='ascii')
     spec=artifacts/'Build.inputs'
-    spec.write_text('1.0\nWin64\nx64\nDebug\nDurinGame\nfixture-abi\nGame\ncrt\t14.44.35207.0\ncompat\t0000000000000000000000000000000000000000000000000000000000000000\n'+
+    spec.write_text('1.0\nWin64\nx64\nDebug\nDurinGame\nfixture-abi\nGame\ncrt\t14.44.35207.0\ncompat-file\t'+str(digest)+'\n'+
         'module\tCore\tEngine\t\t\nmodule\tDurinLauncher\tEngine\tCore\t\n'+
         'product\tCore\tNativeLibrary\t'+str(engine/'Core.dll')+'\tBinaries/Win64/Core.dll\t\t\n'+
         'product\tDurinLauncher\tExecutable\t'+str(engine/'Game.exe')+'\tBinaries/Win64/Game.exe\t\t\n'+
@@ -30,6 +32,8 @@ def test_completed_receipt_is_deterministic_bounded_and_schema_valid(tmp_path):
     (tmp_path/'Engine/Unrelated.dll').write_bytes(b'unrelated/stale')
     PUBLISH(**args)
     assert args['output'].read_bytes()==original
+    assert receipt['CookCompatibility'] == '0' * 64
+    assert any(i['Path'] == 'CookCompatibility.sha256' for i in receipt['Inputs'])
     assert len(receipt['Products'])==2
     assert receipt['Identity']['EngineBuild'].startswith('1.0:')
     assert any(i['Path']=='Build.inputs' for i in receipt['Inputs'])

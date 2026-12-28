@@ -62,6 +62,7 @@ function(durin_generate_plugin_builds)
 			COMMAND "${Python_EXECUTABLE}" "${_script}"
 				--catalog "${_catalog_file}" --inputs "${_spec}" --output "${_root}" --depfile "${_depfile}"
 			DEPENDS ${_build_inputs} "${_catalog_file}" "${_spec}" "${_script}"
+				"${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/build_depfile.py"
 			DEPFILE "${_depfile}"
 			COMMENT "Publishing ${_project} plugin build inventory"
 			VERBATIM)

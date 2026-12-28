@@ -53,7 +53,7 @@ function(durin_generate_game_receipts)
         if(WIN32)
             string(APPEND _spec "crt\t${_crt_minimum}\n")
         endif()
-        string(APPEND _spec "compat\t${DURIN_COOK_COMPATIBILITY}\n")
+        string(APPEND _spec "compat-file\t${DURIN_COOK_COMPATIBILITY_FILE}\n")
         while(_queue)
             list(POP_FRONT _queue _target)
             if(NOT TARGET "${_target}")
@@ -151,8 +151,12 @@ function(durin_generate_game_receipts)
             COMMAND "${Python_EXECUTABLE}" "${_script}"
                 --inputs "${_inputs}" --workspace "${DURIN_WORKSPACE_DIR}"
                 --artifacts "${CMAKE_BINARY_DIR}" --project "${_descriptor}" --catalog "${_catalog}"
-                --output "${_output}"
-            DEPENDS ${_build_inputs} ${_receipt_inputs} "${_inputs}"
+                --output "${_output}" --depfile "${_root}/Build.d"
+            # Source inputs are tracked by the publisher's depfile, including
+            # headers that can disappear before DHT refreshes its manifest.
+            DEPENDS ${_build_inputs} "${_inputs}" "${DURIN_COOK_COMPATIBILITY_FILE}"
+                "${_script}" "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/build_depfile.py" "${_catalog}"
+            DEPFILE "${_root}/Build.d"
             COMMENT "Publishing completed ${_project} Game receipt"
             VERBATIM)
         add_custom_target(${_project}GameReceipt ALL DEPENDS "${_output}")
