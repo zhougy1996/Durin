@@ -109,6 +109,7 @@ namespace Durin
 			OverrideMaterials[SlotIndex] = nullptr;
 			TrimMaterialOverrides();
 		}
+		++MaterialOverridesRevision;
 		MarkPackageDirty();
 		MarkRenderStateDirty();
 		return true;
@@ -180,6 +181,7 @@ namespace Durin
 	{
 		if (OverrideMaterials.empty()) return false;
 		OverrideMaterials.clear();
+		++MaterialOverridesRevision;
 		MarkPackageDirty();
 		MarkRenderStateDirty();
 		return true;
@@ -260,6 +262,7 @@ namespace Durin
 
 	auto DMeshComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
+		if (!Event.MemberProperty || Event.MemberProperty->NamePrivate == FName("OverrideMaterials")) ++MaterialOverridesRevision;
 		Super::PostEditChangeProperty(Event);
 		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate != FName("OverrideMaterials")) return;

@@ -1,6 +1,8 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Graph/MaterialGraphExpressionRegistry.h"
 #include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionVertexInterpolator.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "MaterialExpressionParameters.h"
@@ -24,6 +26,13 @@ namespace Durin::MaterialEditor
 
 	namespace
 	{
+
+		auto UsesVectorConstantNodes(const DMaterialExpression* Expression) -> bool
+		{
+			return Cast<DMaterialExpressionNegate>(Expression) || Cast<DMaterialExpressionVertexInterpolator>(Expression)
+				|| Cast<DMaterialExpressionReflect>(Expression) || Cast<DMaterialExpressionStaticSwitch>(Expression)
+				|| Cast<DMaterialExpressionQualitySwitch>(Expression) || Cast<DMaterialExpressionFeatureLevelSwitch>(Expression);
+		}
 
 		struct FEditableInput
 		{
@@ -253,42 +262,183 @@ namespace Durin::MaterialEditor
 		return SetConstant(Material, nullptr, 0, Property, Enabled, bShouldTransact);
 	}
 
+	namespace
+	{
+		auto FindEditableInput(DObject& Owner, DMaterialExpression* Expression, const FMaterialGraphPinView& View,
+			std::optional<FMaterialRootInputs>& Root) -> FEditableInput
+		{
+			if (auto* Material = Cast<DMaterial>(&Owner); Material && View.MaterialProperty)
+			{
+				Root = Material->CaptureRootInputs();
+				return FindRootInput(*Root, *View.MaterialProperty);
+			}
+			return FindInput(Expression, GetExpressionInputKey(View));
+		}
+
+		auto ExtractValue(const FEditableInput& Input, const FMaterialGraphPinView& InputView) -> std::vector<float>
+		{
+			if (!Input.Source || Input.Source->IsConnected()) return {};
+			auto Value = Input.Read();
+			if (InputView.PortId.IsValid() && InputView.SourceType <= EMaterialProgramValueType::Float4)
+			{
+				const auto V = InputView.Default.Kind == EMaterialFunctionDefaultKind::Numeric ? InputView.Default.Numeric : FMaterialProgramLiteral{};
+				const std::array Components{V.X, V.Y, V.Z, V.W};
+				Value.assign(Components.begin(), Components.begin() + static_cast<size_t>(InputView.SourceType) + 1);
+			}
+			return Value;
+		}
+
+		auto InlineValue(const FEditableInput& Input, DMaterialExpression* Expression, uint32 InputIndex)
+			-> std::expected<std::vector<float>, std::string>
+		{
+			if (!Input.Source || !Input.SupportsDefault() || Input.Source->OutputIndex != 0)
+				return std::unexpected("This source cannot be represented by an inline binding.");
+			auto* Source = Input.Source->Expression.Get();
+			auto Value = ReadConstant(Source);
+			if (Value.empty()) return std::unexpected("Only numeric constants can be inlined; parameter exposure remains an explicit node.");
+			if (Input.RootProperty && Value.size() != Input.Numeric->Constant.size())
+				return std::unexpected("The constant has an incompatible width.");
+			if (Value.size() > 1 && UsesVectorConstantNodes(Expression))
+				return std::unexpected("Keep the vector constant connected to this input.");
+			if (Input.Scalar && Value.size() > 1)
+			{
+				if (!CanBroadcastScalar(Value)) return std::unexpected("This input needs a vector constant node for distinct components.");
+				const bool UsesOperandWidth = Cast<DMaterialExpressionOperandArithmetic>(Expression) != nullptr;
+				bool HasOtherOperand = false;
+				bool PreservesWidth = false;
+				for (uint32 Slot = 0; Slot < Expression->GetAuthoredInputCount(); ++Slot)
+				{
+					if (Slot == InputIndex || !Expression->GetInputInfo(Slot).bActive) continue;
+					const auto* Other = Expression->GetInput(Slot);
+					if (!Other || !Other->IsConnected()) continue;
+					HasOtherOperand = true;
+					const auto Pin = FindExpressionOutputPin(*Other->Expression, Other->OutputIndex);
+					if (Pin && (Pin->Output.Type == static_cast<EMaterialProgramValueType>(Value.size() - 1)
+						|| (UsesOperandWidth && Pin->Output.Type <= EMaterialProgramValueType::Float4 && size_t(Pin->Output.Type) + 1 >= Value.size()))) PreservesWidth = true;
+				}
+				if ((UsesOperandWidth || HasOtherOperand) && !PreservesWidth) return std::unexpected("Keep the vector constant connected to preserve the result width.");
+				Value.resize(1);
+			}
+			return Value;
+		}
+
+		auto PromotionError(const DMaterialGraph& Graph, const FMaterialGraphPin* Pin) -> std::string_view
+		{
+			auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
+			if (!Material) return "Input parameters require a base material.";
+			auto* Node = Pin ? Pin->GetOwningNode() : nullptr;
+			if (!Node || Graph.FindNode(Node->GetView().Node.Id) != Node || Pin->Direction != EMaterialGraphPinDirection::Input
+				|| Node->GetInputPin(Pin->DisplayIndex) != Pin || !Pin->LinkedTo.empty())
+				return "Select an unconnected input.";
+			const auto& View = Node->GetView();
+			const auto& Input = View.Inputs[Pin->DisplayIndex];
+			if (Input.MaterialProperty)
+			{
+				const auto Root = Material->GetNumericInputForProperty(*Input.MaterialProperty);
+				if (!Root || Root->Connection.IsConnected() || *Input.MaterialProperty == EMaterialProperty::MP_Normal)
+					return "This root input cannot be promoted to a numeric parameter.";
+			}
+			if (Input.SourceType > EMaterialProgramValueType::Float4)
+				return "Only numeric inputs can be promoted.";
+			if (Input.PortId.IsValid() && Pin->SourceIndex < 0)
+				return "The function input has no binding.";
+			if (Input.Default.IsSet() && Input.Default.Kind != EMaterialFunctionDefaultKind::Numeric)
+				return "Only numeric function defaults can be promoted.";
+			if (View.Node.ExpressionClass == DMaterialExpressionSetMaterialAttributes::StaticClass() && Input.InputIndex != 0)
+				return "An unconnected attribute inherits its value from the incoming surface.";
+			if (View.Node.UsesMeshUV(Input))
+				return "Enable a constant before promoting an inherited input.";
+			return {};
+		}
+	}
+
+	auto FMaterialGraphSchema::GetContextMenuActions(const DMaterialGraph& Graph,
+		const DMaterialGraphNode* Selected, const FMaterialGraphPin* Pin) const -> std::vector<FMaterialGraphContextAction>
+	{
+		std::vector<FMaterialGraphContextAction> Actions;
+		if (Pin)
+		{
+			if (!Pin->LinkedTo.empty())
+				Actions.push_back({"Break links", [](DMaterialGraph& Current, auto* Live) {
+					return Current.GetSchema().BreakPinLinks(Live);
+				}});
+			if (Pin->Direction != EMaterialGraphPinDirection::Input) return Actions;
+			if (PromotionError(Graph, Pin).empty())
+				Actions.push_back({"Promote to parameter", [](DMaterialGraph& Current, auto* Live) {
+					return Current.PromoteInputToParameter(Live);
+				}});
+
+			const auto& Input = Pin->GetOwningNode()->GetView().Inputs[Pin->DisplayIndex];
+			auto* Asset = Graph.GetMaterialOrFunction();
+			if (Asset && Input.bActive && (!Input.MaterialProperty || SupportsMaterialRootConstant(*Input.MaterialProperty)))
+			{
+				auto* Expression = Pin->GetOwningNode()->GetMaterialExpression();
+				std::optional<FMaterialRootInputs> Root;
+				const auto Binding = FindEditableInput(*Asset, Expression, Input, Root);
+				if (!Pin->LinkedTo.empty() && InlineValue(Binding, Expression, Input.InputIndex))
+					Actions.push_back({"Inline constant", [](DMaterialGraph&, auto* Live) {
+						return Live ? Live->GetOwningNode()->InlineInputNode(Live) : RejectCommand("The input is unavailable.");
+					}});
+				if (!ExtractValue(Binding, Input).empty())
+					Actions.push_back({Input.PortId.IsValid() ? "Connect constant" : "Extract constant", [](DMaterialGraph&, auto* Live) {
+						return Live && Live->GetOwningNode()->ExtractInputDefault(Live) ? FMaterialGraphCommandResult{}
+							: RejectCommand("Cannot extract a constant from this input.");
+					}});
+			}
+			if (!Input.MaterialProperty) return Actions;
+			auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
+			if (Material && MaterialEditing::SurfaceTextureOutput(*Material, *Input.MaterialProperty))
+				Actions.push_back({"Add texture", [Property = *Input.MaterialProperty](DMaterialGraph& Current, auto* Live) {
+					auto* Owner = Cast<DMaterial>(Current.GetMaterialOrFunction());
+					if (!Owner || !Live) return RejectCommand("The material input is unavailable.");
+					const auto& Root = Live->GetOwningNode()->GetView().Presentation;
+					return MaterialEditing::AddTextureToSurfaceOutput(*Owner, {Property, Root.X - 320, Root.Y});
+				}});
+			if (Input.bUseConstant)
+				Actions.push_back({"Reset default", [](DMaterialGraph&, auto* Live) {
+					return Live ? Live->GetOwningNode()->SetPinUseConstant(Live, false) : RejectCommand("The input is unavailable.");
+				}});
+			return Actions;
+		}
+
+		if (!Selected || !Selected->GetView().Node.IsConstant()) return Actions;
+		const auto& Node = Selected->GetView().Node;
+		for (auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
+			EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
+			if (Node.ResultType != Type)
+				Actions.push_back({std::string("Change to ") + GetProgramTypeName(Type), [Id = Node.Id, Type](DMaterialGraph& Current, auto*) {
+					auto* Target = Current.FindNode(Id);
+					if (!Target || !Target->GetView().Node.IsConstant()) return RejectCommand("The constant is unavailable.");
+					return Target->SetConstantValue(MakeParameterValue(Type, Target->GetView().Node.GetConstantLiteral()));
+				}});
+		if (CanOwnParameters())
+			Actions.push_back({"Convert to parameter", [Id = Node.Id](DMaterialGraph& Current, auto*) {
+				auto* Material = Cast<DMaterial>(Current.GetMaterialOrFunction());
+				if (!Material) return RejectCommand("Parameters require a base material.");
+				const auto Name = UniqueParameterName(*Material, "Parameter");
+				return MaterialEditing::ConvertConstantToParameter(*Material, Id, Name);
+			}});
+		return Actions;
+	}
+
 	auto DMaterialGraph::PromoteInputToParameter(const FMaterialGraphPin* Pin, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
+		if (const auto Error = PromotionError(*this, Pin); !Error.empty()) return RejectCommand(std::string(Error));
 		auto* Material = Cast<DMaterial>(GetMaterialOrFunction());
-		if (!Material) return RejectCommand("Input parameters require a base material.");
-		auto* Node = Pin ? Pin->GetOwningNode() : nullptr;
-		if (!Node || FindNode(Node->GetView().Node.Id) != Node || Pin->Direction != EMaterialGraphPinDirection::Input
-			|| Node->GetInputPin(Pin->DisplayIndex) != Pin || !Pin->LinkedTo.empty())
-			return RejectCommand("Select an unconnected input.");
+		auto* Node = Pin->GetOwningNode();
 		const auto& View = Node->GetView();
 		const auto& Input = View.Inputs[Pin->DisplayIndex];
-		if (Input.MaterialProperty && !MaterialEditing::CanPromoteSurfaceOutput(*Material, *Input.MaterialProperty))
-			return RejectCommand("This root input cannot be promoted to a numeric parameter.");
-		if (Input.SourceType > EMaterialProgramValueType::Float4)
-			return RejectCommand("Only numeric inputs can be promoted.");
-		auto Literal = Input.InlineDefault.Literal;
+		auto Literal = Input.Default.IsSet() ? Input.Default.Numeric : Input.InlineDefault.Literal;
 		const auto Type = Input.InlineDefault.Kind == EMaterialInputDefaultKind::Literal ? Input.InlineDefault.Type : Input.SourceType;
-		if (Input.Default.IsSet())
-		{
-			if (Input.Default.Kind == EMaterialFunctionDefaultKind::Numeric) Literal = Input.Default.Numeric;
-			else return RejectCommand("Only numeric function defaults can be promoted.");
-		}
 		if (View.Node.ExpressionClass == DMaterialExpressionMakeMaterialAttributes::StaticClass())
 			Literal = FMaterialAttributeDefinitionMap::GetDefinitions()[Input.InputIndex].DefaultValue;
-		if (View.Node.ExpressionClass == DMaterialExpressionSetMaterialAttributes::StaticClass() && Input.InputIndex != 0)
-			return RejectCommand("An unconnected attribute inherits its value from the incoming surface.");
-		if (Input.bSupportsConstant && !Input.bUseConstant && View.Node.IsSampleUVInput(Input.InputIndex))
-			return RejectCommand("Enable a constant before promoting an inherited input.");
 
 		FMaterialParameterDefinition Definition;
 		Definition.Id = FGuid::NewGuid();
 		const auto BaseName = Input.Name.empty() ? std::string("Parameter") : Input.Name;
-		Definition.Name = FName(BaseName);
-		for (uint32 Suffix = 1; Material->FindParameterDefinition(Definition.Name); ++Suffix)
-			Definition.Name = FName(std::format("{}{}", BaseName, Suffix));
+		Definition.Name = UniqueParameterName(*Material, BaseName);
 		Definition.DisplayName = Definition.Name.ToString();
 		Definition.Value = MakeParameterValue(Type, Literal);
 		Definition.Type = Definition.Value.GetType();
@@ -297,9 +447,7 @@ namespace Durin::MaterialEditor
 		auto& Parameter = *Created.Expression;
 		auto Candidate = Material->GetExpressionCollection();
 		std::optional<FMaterialRootInputs> Root;
-		if (Input.MaterialProperty) Root = Material->CaptureRootInputs();
-		auto* Expression = Node->GetMaterialExpression();
-		auto Destination = Root ? FindRootInput(*Root, *Input.MaterialProperty) : FindInput(Expression, GetExpressionInputKey(Input));
+		auto Destination = FindEditableInput(*Material, Node->GetMaterialExpression(), Input, Root);
 		if (!Destination.Source) return RejectCommand(std::move(Destination.Message));
 		if (Destination.Source->IsConnected()) return RejectCommand("The input is already connected.");
 		const bool NeedsMask = Type == EMaterialProgramValueType::Float2;
@@ -330,18 +478,10 @@ namespace Durin::MaterialEditor
 		auto& Owner = *Graph->GetMaterialOrFunction();
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(Owner)};
 		std::optional<FMaterialRootInputs> Root;
-		if (const auto* Material = Cast<DMaterial>(&Owner); Material && InputView.MaterialProperty) Root = Material->CaptureRootInputs();
-		const auto Input = Root ? FindRootInput(*Root, *InputView.MaterialProperty) : FindInput(Expression, GetExpressionInputKey(InputView));
+		const auto Input = FindEditableInput(Owner, Expression, InputView, Root);
 		if (!Input.Message.empty()) return nullptr;
-		auto Value = Input.Read();
-		if (InputView.PortId.IsValid() && InputView.SourceType <= EMaterialProgramValueType::Float4)
-		{
-			const auto V = InputView.Default.Kind == EMaterialFunctionDefaultKind::Numeric ? InputView.Default.Numeric : FMaterialProgramLiteral{};
-			const std::array Components{V.X, V.Y, V.Z, V.W};
-			Value.assign(Components.begin(), Components.begin() + static_cast<size_t>(InputView.SourceType) + 1);
-		}
-		if (Input.Source->IsConnected() || Value.empty())
-			return nullptr;
+		const auto Value = ExtractValue(Input, InputView);
+		if (Value.empty()) return nullptr;
 		auto Constant = MakeConstant(Value);
 		if (!Constant) return nullptr;
 		SetNodeLayout(*Constant, View.Presentation.X - 320, View.Presentation.Y);
@@ -363,37 +503,13 @@ namespace Durin::MaterialEditor
 		auto& Owner = *Graph->GetMaterialOrFunction();
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(Owner)};
 		std::optional<FMaterialRootInputs> Root;
-		if (const auto* Material = Cast<DMaterial>(&Owner); Material && InputView.MaterialProperty) Root = Material->CaptureRootInputs();
-		const auto Input = Root ? FindRootInput(*Root, *InputView.MaterialProperty) : FindInput(Expression, GetExpressionInputKey(InputView));
-		if (!Input.Message.empty()) return RejectCommand(Input.Message);
-		if (!Input.SupportsDefault() || Input.Source->OutputIndex != 0)
-			return RejectCommand("This source cannot be represented by an inline binding.");
+		const auto Input = FindEditableInput(Owner, Expression, InputView, Root);
+		if (!Input.Source) return RejectCommand(Input.Message);
 		auto* Source = Input.Source->Expression.Get();
-		if (!Source || !std::ranges::contains(Candidate.Expressions, Source, [](const auto& Member) { return Member.Get(); }))
-			return RejectCommand("The source expression is unavailable.");
-		auto Value = ReadConstant(Source);
-		if (Value.empty()) return RejectCommand("Only numeric constants can be inlined; parameter exposure remains an explicit node.");
-		if (Value.size() > 1 && UsesVectorConstantNodes(Expression))
-			return RejectCommand("Keep the vector constant connected to this input.");
-		if (Input.Scalar && Value.size() > 1)
-		{
-			if (!CanBroadcastScalar(Value)) return RejectCommand("This input needs a vector constant node for distinct components.");
-			const bool UsesOperandWidth = Cast<DMaterialExpressionOperandArithmetic>(Expression) != nullptr;
-			bool HasOtherOperand = false;
-			bool PreservesWidth = false;
-			for (uint32 Slot = 0; Slot < Expression->GetAuthoredInputCount(); ++Slot)
-			{
-				if (Slot == InputView.InputIndex || !Expression->GetInputInfo(Slot).bActive) continue;
-				const auto* Other = Expression->GetInput(Slot);
-				if (!Other || !Other->IsConnected()) continue;
-				HasOtherOperand = true;
-				const auto Pin = FindExpressionOutputPin(*Other->Expression, Other->OutputIndex);
-				if (Pin && (Pin->Output.Type == static_cast<EMaterialProgramValueType>(Value.size() - 1)
-					|| (UsesOperandWidth && Pin->Output.Type <= EMaterialProgramValueType::Float4 && size_t(Pin->Output.Type) + 1 >= Value.size()))) PreservesWidth = true;
-			}
-			if ((UsesOperandWidth || HasOtherOperand) && !PreservesWidth) return RejectCommand("Keep the vector constant connected to preserve the result width.");
-			Value.resize(1);
-		}
+		if (!Source || !IsExpressionMember(Owner, Source)) return RejectCommand("The source expression is unavailable.");
+		auto Result = InlineValue(Input, Expression, InputView.InputIndex);
+		if (!Result) return RejectCommand(Result.error());
+		const auto& Value = *Result;
 		const auto* LiveLink = Root ? nullptr : Input.Source;
 		std::optional<FMaterialNumericInput> Numeric;
 		if (Root)

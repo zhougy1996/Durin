@@ -38,6 +38,21 @@ namespace Durin::LevelEditor
 			requiref(Resized.has_value(), "Failed to trim material overrides: {}", ToString(Resized.error()));
 		}
 
+		struct FMaterialInputs
+		{
+			FObjectKey Mesh;
+			uint64 Slots = 0;
+			uint64 Overrides = 0;
+			auto operator==(const FMaterialInputs&) const -> bool = default;
+		};
+
+		auto MaterialInputs(const DStaticMeshComponent* Component) -> FMaterialInputs
+		{
+			if (!Component) return {};
+			auto* Mesh = Component->GetStaticMesh();
+			return {FObjectKey(Mesh), Mesh ? Mesh->GetMaterialSlotsRevision() : 0, Component->GetMaterialOverridesRevision()};
+		}
+
 		// Adds resolved material-slot editing to static-mesh component details.
 		class FStaticMeshComponentDetailsCustomization final : public IDetailCustomization
 		{
@@ -64,131 +79,134 @@ namespace Durin::LevelEditor
 				};
 				auto& Row = Category.empty() ? Builder.AddCustomRow({}, std::move(SearchKeywords))
 					: Builder.EditCategory(Category, "Static Mesh").AddCustomRow({}, std::move(SearchKeywords));
-				Row.WholeRowContent([Weak = TWeakObjectPtr<DStaticMeshComponent>(Component)](const FDetailWidgetContext& Context) {
-					return BuildMaterials(Weak, Context);
+				const TWeakObjectPtr<DStaticMeshComponent> Weak(Component);
+				Row.SetSearchValidator([Weak, Last = MaterialInputs(Component)]() mutable {
+					const auto Now = MaterialInputs(Weak.Get());
+					return std::exchange(Last, Now) == Now;
+				});
+				Row.WholeRowContent([Weak](const FDetailWidgetContext& Context) {
+					auto Host = std::make_shared<MSizeBox>();
+					Host->RegisterAttribute("Materials", TAttribute<FMaterialInputs>::CreateLive([Weak] {
+						return MaterialInputs(Weak.Get());
+					}), [Weak, Context, Box = Host.get(), Rows = FSlotRows{}](const FMaterialInputs& Inputs) mutable {
+						if (auto* Live = Weak.Get(); Live && Context.IsCurrent())
+							Rows.Apply(*Box, *Live, Inputs, Context);
+					});
+					return Host;
 				}).MultiObjectContent("StaticMesh.Materials", *Component, BuildCommonMaterials);
 			}
 
 		private:
 			// Clearing authored overrides is independent of slot ordering. Slot pickers remain
 			// single-component controls until an unambiguous correspondence exists.
-			static auto BuildCommonMaterials(const FDetailWidgetContext& Context) -> FDetailWidgetContent
+			static auto BuildCommonMaterials(const FDetailWidgetContext& Context) -> std::shared_ptr<MWidget>
 			{
 				std::vector<DObject*> Components;
-				std::vector<FObjectKey> Meshes;
-				for (const auto& Weak : Context.Objects)
-				{
-					auto* Component = Cast<DStaticMeshComponent>(Weak.Get());
-					if (!Component) return {};
-					Components.push_back(Component);
-					Meshes.emplace_back(Component->GetStaticMesh());
-				}
+				for (const auto& Weak : Context.Objects) Components.push_back(Weak.Get());
 				auto Handle = PropertyEditor::MakePropertyHandle(Components, "OverrideMaterials");
 				auto Array = Handle ? Handle->AsArray() : nullptr;
 				if (!Array) return {};
-				const auto Size = Array->GetSize();
-				if (!Size) return {};
-				auto Current = [Objects = Context.Objects, Meshes = std::move(Meshes), Array, Size,
-					Revision = Array->GetRevision(), Valid = Context.IsCurrent] {
-					if (!Valid() || Revision != Array->GetRevision() || Size != Array->GetSize()) return false;
-					for (size_t I = 0; I < Objects.size(); ++I)
-						if (Meshes[I] != FObjectKey(static_cast<DStaticMeshComponent*>(Objects[I].Get())->GetStaticMesh())) return false;
-					return true;
-				};
-				if (!Size->Maximum) return {std::make_shared<MLabel>("No material overrides"), Current};
-				auto Guarded = Context;
-				Guarded.bReadOnly |= !Handle->IsEditable();
-				Guarded.PrepareWrite = [Current, Prepare = Context.PrepareWrite] {
-					return Current() && Prepare() && Current();
-				};
-				auto Content = FDetailWidgetContent::Button(Guarded, "Clear All Overrides", [Array, Error = Context.ReportError] {
-					if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
-				});
-				Content.Refresh = std::move(Current);
-				return Content;
-			}
-
-			static auto BuildMaterials(TWeakObjectPtr<DStaticMeshComponent> Weak, const FDetailWidgetContext& Context)
-				-> FDetailWidgetContent
-			{
-				using namespace PropertyEditor;
-				auto* Component = Weak.Get();
-				if (!Component) return {};
-				const FStaticMeshMaterialSlotDetailsModel Model(Component, false);
-				auto Box = std::make_shared<MVerticalBox>();
-				const auto& Entries = Model.GetCurrentEntries();
-				Box->AddChild(std::make_shared<MLabel>(std::format("Materials ({})", Entries.size())));
-				if (Entries.empty())
-					Box->AddChild(std::make_shared<MLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
-						: "Assign a static mesh to edit its material slots."));
-
-				// Slot indices alone are unsafe across a mesh swap, reimport or history replay.
-				struct FSlot { FName Name; FObjectKey Material; EStaticMeshMaterialSource Source; };
-				auto Slots = std::make_shared<std::vector<FSlot>>();
-				auto MatchesSlots = [Weak, Slots, Mesh = FObjectKey(Component->GetStaticMesh()), Stored = Model.HasStoredOverrides()] {
-					auto* Target = Weak.Get();
-					if (!Target || Mesh != FObjectKey(Target->GetStaticMesh())
-						|| Stored != !Target->GetOverrideMaterials().empty()) return false;
-					auto* Asset = Target->GetStaticMesh();
-					if (!Asset) return Slots->empty();
-					const auto& Live = Asset->GetMaterialSlots();
-					if (Live.size() != Slots->size()) return false;
-					for (uint32 Index = 0; Index < Live.size(); ++Index)
-					{
-						const auto& Slot = (*Slots)[Index];
-						if (Slot.Name != Live[Index].Name || Slot.Material != FObjectKey(Target->GetMaterial(Index))
-							|| (Slot.Source == EStaticMeshMaterialSource::ComponentOverride) != !!Target->GetMaterialOverride(Index)) return false;
-					}
-					return true;
-				};
-				auto Current = [Valid = Context.IsCurrent, MatchesSlots] { return Valid() && MatchesSlots(); };
-				auto Submit = [Weak, Current, Prepare = Context.PrepareWrite, Error = Context.ReportError](auto Edit) {
-					if (!Current() || !Prepare() || !Current()) return false;
-					FPropertyEditController View;
-					FPropertyViewContext Policy{.ReportPropertyError = Error};
-					const FStaticMeshMaterialSlotDetailsModel Live(Weak.Get(), false);
-					return Edit(Live, View, Policy);
-				};
-				std::vector<std::shared_ptr<MObjectReference>> Pickers;
-				for (const auto& Entry : Entries)
-				{
-					Slots->push_back({Component->GetStaticMesh()->GetMaterialSlots()[Entry.SlotIndex].Name,
-						FObjectKey(Entry.Material), Entry.Source});
-					auto Label = std::format("{} ({})", Entry.Label, Model.GetSourceLabel(Entry.Source));
-					auto Value = AssetPicker::GetAssetPathOrNone(Entry.Material, Entry.Material ? Entry.Material->GetName() : "None");
-					if (Context.bReadOnly)
-					{
-						Box->AddChild(std::make_shared<MLabel>(Label + "  " + Value));
-						continue;
-					}
-					auto Picker = MObjectReference::Create(Label, DMaterialInterface::StaticClass(),
-						{FObjectKey(Entry.Material), Value, false, Entry.bHasOverride},
-						[Submit, Index = Entry.SlotIndex](FReferenceValue Next) {
-							const auto* Key = std::get_if<FObjectKey>(&Next);
-							if (!Key) return false;
-							return Submit([&](const auto& Live, auto& View, const auto& Policy) {
-								const auto& Slot = Live.GetCurrentEntries()[Index];
-								if (Key->IsNull()) return Live.ResetOverride(View, Policy, Slot);
-								return Live.AssignMaterial(View, Policy, Slot, Cast<DMaterialInterface>(Key->ResolveObjectPtr()));
-							});
-						}, {}, Context.ReportError, {}, Current, Context.ReferenceActions);
-					Box->AddChild(Picker);
-					Pickers.push_back(std::move(Picker));
-				}
-				if (Model.HasStoredOverrides() && !Context.bReadOnly)
-				{
-					auto Clear = MButton::Create("Clear All Overrides", [Submit] {
-						Submit([](const auto& Live, auto& View, const auto& Policy) { return Live.ClearOverrides(View, Policy); });
+				auto Host = std::make_shared<MSizeBox>();
+				Host->RegisterAttribute("Overrides", TAttribute<bool>::CreateLive([Objects = Context.Objects] {
+					return std::ranges::any_of(Objects, [](const auto& Weak) {
+						auto* Component = Cast<DStaticMeshComponent>(Weak.Get());
+						return Component && !Component->GetOverrideMaterials().empty();
 					});
-					Clear->SetName("ClearMaterialOverrides");
-					Box->AddChild(Clear);
-				}
-				return {Box, [MatchesSlots, Pickers = std::move(Pickers)] {
-					if (!MatchesSlots()) return false;
-					for (const auto& Picker : Pickers) Picker->Refresh();
-					return true;
-				}};
+				}), [Box = Host.get(), Array, Handle, Context](bool Any) {
+					if (!Any)
+					{
+						Box->SetContent(std::make_shared<MLabel>("No material overrides"));
+						return;
+					}
+					auto Guarded = Context;
+					Guarded.bReadOnly |= !Handle->IsEditable();
+					Box->SetContent(Guarded.Button("Clear All Overrides", [Array, Error = Context.ReportError] {
+						if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
+					}));
+				});
+				return Host;
 			}
+
+			struct FSlotRows
+			{
+				struct FRow
+				{
+					std::shared_ptr<MEllipsisLabel> Label;
+					std::shared_ptr<PropertyEditor::MObjectReference> Picker;
+				};
+				std::vector<FRow> Rows;
+				std::shared_ptr<MButton> Clear;
+				std::shared_ptr<FMaterialInputs> Displayed;
+
+				auto Apply(MSizeBox& Host, DStaticMeshComponent& Component, FMaterialInputs Inputs,
+					const FDetailWidgetContext& Context) -> void
+				{
+					using namespace PropertyEditor;
+					const FStaticMeshMaterialSlotDetailsModel Model(&Component, false);
+					const auto& Entries = Model.GetCurrentEntries();
+					if (!Displayed || Displayed->Mesh != Inputs.Mesh || Rows.size() != Entries.size()
+						|| Displayed->Slots != Inputs.Slots)
+					{
+						// A reordered or replaced mesh retires the old slot actions. Overrides
+						// keep the existing pickers, including open searches and keyboard focus.
+						Rows.clear();
+						Clear.reset();
+						Displayed = std::make_shared<FMaterialInputs>(Inputs);
+						auto Box = std::make_shared<MVerticalBox>();
+						Box->AddChild(std::make_shared<MLabel>(std::format("Materials ({})", Entries.size())));
+						if (Entries.empty())
+							Box->AddChild(std::make_shared<MLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
+								: "Assign a static mesh to edit its material slots."));
+						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
+						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
+							auto Snapshot = State.lock();
+							return Snapshot && Valid() && Weak.IsValid() && *Snapshot == MaterialInputs(Weak.Get());
+						};
+						auto Submit = [Weak, Current, Prepare = Context.PrepareWrite, Error = Context.ReportError](auto Edit) {
+							if (!Current() || !Prepare() || !Current()) return false;
+							const FStaticMeshMaterialSlotDetailsModel Live(Weak.Get(), false);
+							return Edit(Live, Error);
+						};
+						for (const auto& Entry : Entries)
+						{
+							auto& Row = Rows.emplace_back();
+							Row.Label = std::make_shared<MEllipsisLabel>("");
+							Box->AddChild(Row.Label);
+							if (Context.bReadOnly) continue;
+							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},
+								[Submit, Index = Entry.SlotIndex](FReferenceValue Next) {
+									const auto* Key = std::get_if<FObjectKey>(&Next);
+									if (!Key) return false;
+									return Submit([&](const auto& Live, const auto& Report) {
+										const auto& Slot = Live.GetCurrentEntries()[Index];
+										if (Key->IsNull()) return Live.ResetOverride(Report, Slot);
+										return Live.AssignMaterial(Report, Slot, Cast<DMaterialInterface>(Key->ResolveObjectPtr()));
+									});
+								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions);
+							Box->AddChild(Row.Picker);
+						}
+						if (!Context.bReadOnly)
+						{
+							Clear = MButton::Create("Clear All Overrides", [Submit] {
+								Submit([](const auto& Live, const auto& Report) { return Live.ClearOverrides(Report); });
+							});
+							Clear->SetName("ClearMaterialOverrides");
+							Box->AddChild(Clear);
+						}
+						Host.SetContent(Box);
+					}
+					*Displayed = Inputs;
+					for (const auto& Entry : Entries)
+					{
+						auto& Row = Rows[Entry.SlotIndex];
+						const auto Label = std::format("{} ({})", Entry.Label, Model.GetSourceLabel(Entry.Source));
+						const auto Value = AssetPicker::GetAssetPathOrNone(Entry.Material, Entry.Material ? Entry.Material->GetName() : "None");
+						Row.Label->SetText(Row.Picker ? Label : Label + "  " + Value);
+						if (Row.Picker) Row.Picker->Display({FObjectKey(Entry.Material), Value, false, Entry.bHasOverride});
+					}
+					if (Clear) Clear->SetCollapsed(!Model.HasStoredOverrides());
+				}
+			};
 		};
 	}
 
@@ -229,18 +247,15 @@ namespace Durin::LevelEditor
 		return "Unknown";
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::SubmitOverrideEdit(FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context, uint32 SlotIndex, DMaterialInterface* Material,
-		EPropertyChangeType::Type ChangeType, bool bContinuous) const -> bool
+	auto FStaticMeshMaterialSlotDetailsModel::SubmitOverrideEdit(const std::function<void(std::string)>& Error, uint32 SlotIndex, DMaterialInterface* Material,
+		EPropertyChangeType::Type ChangeType) const -> bool
 	{
 		FArrayProperty* Property = FindOverridesProperty(Component);
 		if (!Component || !Property) return false;
 		FPropertyEditTarget Target = FPropertyEditTarget::ForMember(Component, Property);
-		Target.LogicalIdentity.resize(sizeof(SlotIndex));
-		std::memcpy(Target.LogicalIdentity.data(), &SlotIndex, sizeof(SlotIndex));
 		Target.ChangeType = ChangeType;
-		return PropertyView.SubmitPropertyValueEdit(Context, Target,
-			[SlotIndex, Material](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+		auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
+		if (Handle->SetValueFromCallback([SlotIndex, Material](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 				auto& Array = *static_cast<FArrayProperty*>(ScratchProperty);
 				auto& Object = *static_cast<FObjectProperty*>(Array.GetInner());
 				if (Material && Array.Num(ScratchContainer, ScratchArrayIndex) <= SlotIndex)
@@ -252,37 +267,38 @@ namespace Durin::LevelEditor
 				Object.SetObjectPropertyValue(
 					Array.GetMutableElementPtr(ScratchContainer, SlotIndex, ScratchArrayIndex), Material);
 				if (!Material) TrimScratchOverrides(Array, ScratchContainer, ScratchArrayIndex);
-			}, bContinuous);
+			}) == PropertyEditor::FPropertyAccess::Success) return true;
+		if (Error) Error(Handle->GetLastError());
+		return false;
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::AssignMaterial(FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context, const FStaticMeshMaterialSlotDetailsEntry& Entry,
-		DMaterialInterface* Material, bool bContinuous) const -> bool
+	auto FStaticMeshMaterialSlotDetailsModel::AssignMaterial(const std::function<void(std::string)>& Error, const FStaticMeshMaterialSlotDetailsEntry& Entry,
+		DMaterialInterface* Material) const -> bool
 	{
 		if (!Material || !Component || Entry.SlotIndex >= Component->GetNumMaterials()) return false;
-		return SubmitOverrideEdit(PropertyView, Context, Entry.SlotIndex, Material,
-			Entry.bHasOverride ? EPropertyChangeType::ValueSet : EPropertyChangeType::ArrayAdd, bContinuous);
+		return SubmitOverrideEdit(Error, Entry.SlotIndex, Material,
+			Entry.bHasOverride ? EPropertyChangeType::ValueSet : EPropertyChangeType::ArrayAdd);
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::ResetOverride(FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context, const FStaticMeshMaterialSlotDetailsEntry& Entry) const -> bool
+	auto FStaticMeshMaterialSlotDetailsModel::ResetOverride(const std::function<void(std::string)>& Error, const FStaticMeshMaterialSlotDetailsEntry& Entry) const -> bool
 	{
 		if (!Entry.bHasOverride) return false;
-		return SubmitOverrideEdit(PropertyView, Context, Entry.SlotIndex, nullptr, EPropertyChangeType::ArrayRemove);
+		return SubmitOverrideEdit(Error, Entry.SlotIndex, nullptr, EPropertyChangeType::ArrayRemove);
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::ClearOverrides(FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context) const -> bool
+	auto FStaticMeshMaterialSlotDetailsModel::ClearOverrides(const std::function<void(std::string)>& Error) const -> bool
 	{
 		FArrayProperty* Property = FindOverridesProperty(Component);
 		if (!Component || !Property || !bHasStoredOverrides) return false;
 		FPropertyEditTarget Target = FPropertyEditTarget::ForMember(Component, Property);
 		Target.ChangeType = EPropertyChangeType::ArrayRemove;
-		return PropertyView.SubmitPropertyValueEdit(Context, Target,
-			[](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+		auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
+		if (Handle->SetValueFromCallback([](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 				const auto Resized = static_cast<FArrayProperty*>(ScratchProperty)->Resize(ScratchContainer, 0, ScratchArrayIndex);
 				requiref(Resized.has_value(), "Failed to clear material overrides: {}", ToString(Resized.error()));
-			}, false);
+			}) == PropertyEditor::FPropertyAccess::Success) return true;
+		if (Error) Error(Handle->GetLastError());
+		return false;
 	}
 
 	auto AddStaticMeshMaterialSlotDetails(IDetailLayoutBuilder& Builder, DStaticMeshComponent* Component, std::string_view Category) -> void

@@ -2,16 +2,12 @@
 #include "Graph/MaterialGraphNodeDisplay.h"
 #include "MaterialGraphSchema.h"
 #include "Graph/MaterialGraphCatalog.h"
-#include "Graph/MaterialEditingOperations.h"
 #include "Graph/MaterialGraphEditorCommands.h"
-#include "Materials/MaterialFunction.h"
 #include "Asset/MAssetDragDrop.h"
 #include "Asset/Load.h"
 #include "Texture/Texture2D.h"
 #include "Rendering/StaticTextureDisplaySource.h"
-#include "Materials/MaterialExpressionTextureParameter.h"
 #include "Widgets/MControls.h"
-#include "Graph/MaterialGraphValueTypes.h"
 
 namespace Durin::MaterialEditor
 {
@@ -217,45 +213,12 @@ namespace Durin::MaterialEditor
 		}
 		else
 		{
-			if (Pin && !ReadOnly)
-			{
-				if (!Pin->LinkedTo.empty())
-					Button("Break links", [](FCanvas& Canvas, auto* Live) { Canvas.BreakPinLinks(*Live); });
-				if (Pin->Direction == EMaterialGraphPinDirection::Input)
-				{
-					const auto& Input = Pin->GetOwningNode()->GetView().Inputs[Pin->DisplayIndex];
-					auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
-					if (Material && Pin->LinkedTo.empty() && Input.SourceType <= EMaterialProgramValueType::Float4
-						&& (!Input.MaterialProperty || MaterialEditing::CanPromoteSurfaceOutput(*Material, *Input.MaterialProperty)))
-						Button("Promote to parameter", [](FCanvas& Canvas, auto* Live) {
-							Canvas.CheckCommand(Canvas.EditorGraph->PromoteInputToParameter(Live));
-						});
-					if (Material && Input.MaterialProperty && MaterialEditing::SurfaceTextureOutput(*Material, *Input.MaterialProperty))
-						Button("Add texture", [Property = *Input.MaterialProperty](FCanvas& Canvas, auto* Live) {
-							const auto& Root = Live->GetOwningNode()->GetView().Presentation;
-							auto* Owner = Cast<DMaterial>(Canvas.EditorGraph->GetMaterialOrFunction());
-							Canvas.CheckCommand(MaterialEditing::AddTextureToSurfaceOutput(*Owner, {Property, Root.X - 320, Root.Y}));
-						});
-					if (Input.MaterialProperty && Input.bUseConstant)
-						Button("Reset default", [](FCanvas& Canvas, auto* Live) {
-							Canvas.CheckCommand(Live->GetOwningNode()->SetPinUseConstant(Live, false));
-						});
-				}
-			}
+			if (!ReadOnly)
+				for (auto& Action : Graph.GetSchema().GetContextMenuActions(Graph, C->ResolveSingleSelectedNode(), Pin))
+					Button(Action.Label, [Execute = std::move(Action.Execute)](FCanvas& Canvas, auto* Live) {
+						Canvas.CheckCommand(Execute(*Canvas.EditorGraph, Live));
+					});
 			CommandButton(Commands->Copy);
-			if (auto* Selected = C->ResolveSingleSelectedNode(); !Pin && !ReadOnly && Selected && Selected->GetView().Node.IsConstant())
-			{
-				const auto& Node = Selected->GetView().Node;
-				for (auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
-					EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
-					if (Node.ResultType != Type)
-						Button(std::string("Change to ") + GetProgramTypeName(Type), [Id = Node.Id, Type](FCanvas& Canvas, auto*) {
-							auto* Target = Canvas.EditorGraph->FindNode(Id);
-							Canvas.CheckCommand(Target->SetConstantValue(MakeParameterValue(Type, Target->GetView().Node.GetConstantLiteral())));
-						});
-				if (Graph.GetSchema().CanOwnParameters())
-					Button("Convert to parameter", [Id = Node.Id](FCanvas& Canvas, auto*) { Canvas.ConvertConstant(Id); });
-			}
 			CommandButton(Commands->Duplicate);
 			CommandButton(Commands->Cut);
 			CommandButton(Commands->Delete);
@@ -348,7 +311,7 @@ namespace Durin::MaterialEditor
 		{
 			if (Event.Has(EKeyModFlags::Alt))
 			{
-				if (!ReadOnly && Hit.Pin) C->BreakPinLinks(*Hit.Pin);
+				if (!ReadOnly && Hit.Pin) C->CheckCommand(C->EditorGraph->GetSchema().BreakPinLinks(Hit.Pin));
 				Repaint();
 				return {.bHandled = true};
 			}
@@ -372,12 +335,9 @@ namespace Durin::MaterialEditor
 	}
 
 	auto MMaterialGraph::PaintPreview(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
-		const DMaterialGraphNode* Node) const -> bool
+		const FTopLevelAssetPath& Path) const -> bool
 	{
-		const auto* Parameter = Node ? Cast<DMaterialExpressionTextureParameter>(Node->GetMaterialExpression()) : nullptr;
-		FTopLevelAssetPath Path;
-		if (!Parameter || !Parameter->DefaultValue.Texture.IsValid()
-			|| !FTopLevelAssetPath::TryCreate(Parameter->DefaultValue.Texture->GetObjectPath(), Path)) return false;
+		if (!Path.IsValid()) return false;
 		VisibleTextures.insert(Path);
 		const auto It = Previews.find(Path);
 		if (It == Previews.end() || !It->second.Image) return false;
@@ -431,7 +391,7 @@ namespace Durin::MaterialEditor
 			Out.push_back({Rect({A.x - 2, A.y - 2}, {B.x + 2, B.y + 2}), Clip, Active ? 0xff55b8ffu : 0xff625951u});
 			Out.push_back({Rect(A, B), Clip, 0xff393330});
 			Out.push_back({Rect(A, {B.x, A.y + Header}), Clip, N.View->Node.bMaterialOutput ? 0xff664967u : 0xff684b31u});
-			auto Display = MakeGraphNodeDisplay(*N.View, Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()));
+			auto Display = MakeGraphNodeDisplay(*N.View, *C->EditorGraph);
 			Text(Display.Title, {A.x + 8, A.y + Header * .5f}, Width - 16);
 			if (C->DetailLevel == EMaterialGraphDetailLevel::Overview) continue;
 			float OutputLeft = A.x;
@@ -444,7 +404,7 @@ namespace Durin::MaterialEditor
 				const FMonaRect Tile{Start, Start + FVector2f{Side, Side}};
 				OutputLeft = Tile.Max.x + 4 * Zoom;
 				if (Start.x < Clip.Max.x && Start.y < Clip.Max.y && Tile.Max.x > Clip.Min.x && Tile.Max.y > Clip.Min.y
-					&& !PaintPreview(Out, Tile, Clip, C->EditorGraph->FindNode(N.View->Node.Id)))
+					&& !PaintPreview(Out, Tile, Clip, GetGraphTexturePreviewPath(*C->EditorGraph, N.View->Node.Id)))
 				{
 					Out.push_back({Tile, Clip, 0xff4c433e});
 					Text("Texture", Start + FVector2f{16 * Zoom, Side * .5f}, Side - 16 * Zoom);
@@ -453,10 +413,9 @@ namespace Durin::MaterialEditor
 			else if (!IsHeaderOnlyGraphNode(*N.View) && !IsCompactGraphOperation(*N.View) && !Display.Subtitle.empty())
 			{
 				float Left = A.x + 8 * Zoom;
-				if (Display.Value && (N.View->Node.ResultType == EMaterialProgramValueType::Float3
-					|| N.View->Node.ResultType == EMaterialProgramValueType::Float4))
+				if (Display.Swatch)
 				{
-					const auto& V = *Display.Value;
+					const auto& V = *Display.Swatch;
 					auto Byte = [](float Value) { return uint32(std::clamp(Value, 0.f, 1.f) * 255 + .5f); };
 					const FVector2f Start{Left, A.y + Header + Zoom};
 					Out.push_back({{Start, Start + FVector2f{12, 12} * Zoom}, Clip,

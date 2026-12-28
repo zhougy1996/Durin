@@ -20,6 +20,10 @@ namespace Durin
 		explicit MTextBlock(std::string Value) : Text(std::move(Value)) {}
 		MONA_API auto SetText(std::string Value) -> void;
 		auto GetText() const -> const std::string& { return Text; }
+		auto BindText(TAttribute<std::string> Value) -> void
+		{
+			RegisterAttribute("Text", std::move(Value), [this](const std::string& Next) { SetText(Next); });
+		}
 
 	protected:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
@@ -365,6 +369,7 @@ namespace Durin
 
 	public:
 		auto IsEditingText() const -> bool { return Draft != nullptr; }
+		auto SetOnTextChanged(std::function<void()> Changed) -> void { OnTextChanged = std::move(Changed); }
 		MONA_API auto GetDraft() const -> std::string_view;
 		MONA_API auto HasValidationError() const -> bool;
 
@@ -373,6 +378,7 @@ namespace Durin
 			: TMonaStyled(std::move(Text)) { InitializeStyle(std::move(Style)); }
 		MONA_API auto ApplyStyle(const FMonaEditableStyle& Style) -> void override;
 		FMonaEditableStyle EditStyle;
+		std::function<void()> OnTextChanged;
 		MONA_API auto BeginText(std::string Initial, bool SelectAll) -> void;
 		MONA_API auto CancelText() -> void;
 		virtual auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool = 0;

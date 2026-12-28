@@ -55,7 +55,7 @@ namespace Durin
 			virtual auto IsSelectable(const FTopLevelAssetPath& Path) const -> bool = 0;
 			virtual auto IsTruncated() const -> bool = 0;
 		};
-		DURINED_API auto CreateSearch() -> std::unique_ptr<ISearch>;
+		DURINED_API auto CreateSearch(std::function<void()> OnChanged = {}) -> std::unique_ptr<ISearch>;
 		DURINED_API auto IsSelectable(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config) -> bool;
 		// Commit is synchronous. Null explicitly clears the binding. Cancellation never calls Commit.
 		DURINED_API auto Commit(const FAssetPickerConfig& Config, const FTopLevelAssetPath* Path, std::string& Error) -> bool;

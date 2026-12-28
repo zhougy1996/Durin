@@ -1,9 +1,7 @@
 #include "Graph/MaterialGraphCanvas.h"
 #include "Graph/MaterialGraphNodeDisplay.h"
-#include "Graph/MaterialEditingOperations.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
 #include "MaterialGraphSchema.h"
 
 namespace Durin::MaterialEditor
@@ -63,14 +61,6 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::ReportError(std::string Message) const -> void
 	{
 		if (Services.ReportError) Services.ReportError(std::move(Message));
-	}
-
-	auto FMaterialGraphCanvas::ConvertConstant(FGuid Id) -> void
-	{
-		auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-		FName Name("Parameter");
-		for (int I = 1; Material->FindParameterDefinition(Name); ++I) Name = FName(std::format("Parameter{}", I));
-		CheckCommand(MaterialEditing::ConvertConstantToParameter(*Material, Id, Name));
 	}
 
 	auto FMaterialGraphCanvas::CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool
@@ -250,11 +240,6 @@ namespace Durin::MaterialEditor
 		SetViewport(FrameZoom, CanvasSize * 0.5f - Center * FrameZoom);
 	}
 
-	auto FMaterialGraphCanvas::BreakPinLinks(const FMaterialGraphPin& Pin) -> void
-	{
-		EditorGraph->GetSchema().BreakPinLinks(&Pin);
-	}
-
 	auto FMaterialGraphCanvas::DropAsset(DObject& Asset, FVector2f Position) -> bool
 	{
 		auto* Node = EditorGraph->GetSchema().DroppedAssetOnGraph(*EditorGraph, Asset, int32(Position.x), int32(Position.y));
@@ -393,9 +378,9 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::OpenNode(DMaterialGraphNode& Node) const -> bool
 	{
-		auto* Call = Cast<DMaterialExpressionFunctionCall>(Node.GetMaterialExpression());
-		if (!Call || !Call->Function || !Services.OpenFunction) return false;
-		Services.OpenFunction(Call->Function->GetObjectPath());
+		const auto& Path = Node.GetView().FunctionPath;
+		if (Path.empty() || !Services.OpenFunction) return false;
+		Services.OpenFunction(Path);
 		return true;
 	}
 

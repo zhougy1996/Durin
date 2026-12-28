@@ -1,4 +1,3 @@
-#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "Editor/TransactionRecordTestSupport.h"

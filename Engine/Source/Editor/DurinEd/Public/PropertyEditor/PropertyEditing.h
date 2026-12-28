@@ -110,9 +110,6 @@ namespace Durin
 		void* SnapshotContainer = nullptr;
 		uint32 SnapshotArrayIndex = 0;
 		std::vector<FPropertyEditPathSegment> Path;
-		// Logical identity distinguishes independently edited values that intentionally
-		// share one stable snapshot root, such as GUID-addressed array entries.
-		FByteBuffer LogicalIdentity;
 		EPropertyChangeType::Type ChangeType = EPropertyChangeType::ValueSet;
 
 		DURINED_API auto Validate() const -> std::expected<void, FPropertyEditPathError>;
@@ -140,10 +137,6 @@ namespace Durin
 
 		// Includes storage identity and key values for same-target mutation recursion protection.
 		DURINED_API auto IsSameMutationTarget(const FPropertyEditTarget& Other) const -> bool;
-		// Ignores transient storage addresses when matching a retained UI draft.
-		DURINED_API auto IsSameStableTarget(const FPropertyEditTarget& Other) const -> bool;
-		// Match the current path, including the last successfully published Map key.
-		DURINED_API auto MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool;
 	private:
 		friend class PropertyEditor::FPropertyHandleBase;
 		friend class PropertyEditor::FItemPropertyNode;

@@ -91,19 +91,10 @@ namespace Durin
 		return Category ? FDetailGroup{} : FDetailGroup{"General", "General"};
 	}
 
-	auto FDetailWidgetContent::Text(std::function<std::string()> Read) -> FDetailWidgetContent
+	auto FDetailWidgetContext::ObjectText(std::function<std::string(DObject&)> Read) const -> std::shared_ptr<MWidget>
 	{
-		auto Label = std::make_shared<MLabel>(Read());
-		return {Label, [Label, Read = std::move(Read)] {
-			Label->SetText(Read());
-			return true;
-		}};
-	}
-
-	auto FDetailWidgetContent::ObjectText(const FDetailWidgetContext& Context,
-		std::function<std::string(DObject&)> Read) -> FDetailWidgetContent
-	{
-		return Text([Objects = Context.Objects, Read = std::move(Read)] {
+		auto Label = std::make_shared<MLabel>("");
+		Label->BindText(TAttribute<std::string>::CreateLambda([Objects = Objects, Read = std::move(Read)] {
 			std::string Output;
 			for (const auto& Weak : Objects)
 			{
@@ -118,25 +109,25 @@ namespace Durin
 				Output += Read(*Object);
 			}
 			return Output;
-		});
+		}));
+		if (WatchObjectChanges) WatchObjectChanges(Label);
+		return Label;
 	}
 
-	auto FDetailWidgetContent::Button(const FDetailWidgetContext& Context, std::string Label,
-		std::function<void()> Execute) -> FDetailWidgetContent
+	auto FDetailWidgetContext::Button(std::string Label, std::function<void()> Execute) const -> std::shared_ptr<MWidget>
 	{
-		if (Context.bReadOnly) return {std::make_shared<MLabel>(Label + " (read only)")};
-		auto Button = MButton::Create(Label, [Prepare = Context.PrepareWrite, Execute = std::move(Execute)] {
+		if (bReadOnly) return std::make_shared<MLabel>(Label + " (read only)");
+		auto Button = MButton::Create(Label, [Prepare = PrepareWrite, Execute = std::move(Execute)] {
 			if (Prepare && Prepare()) Execute();
 		});
 		Button->SetName(FName(Label));
-		return {Button};
+		return Button;
 	}
 
 	auto FDetailWidgetRow::Combine(std::span<const FDetailWidgetRow* const> Rows) -> FDetailWidgetRow
 	{
 		if (Rows.empty()) return {};
 		FDetailWidgetRow Result;
-		std::vector<std::function<bool()>> Checks;
 		std::unordered_set<DObject*> Seen;
 		for (const auto* Row : Rows)
 		{
@@ -145,18 +136,13 @@ namespace Durin
 			if (!Object || !Seen.insert(Object).second) return {};
 			if (!Result.Objects.empty() && Object->GetClass() != Result.Objects.front().Get()->GetClass()) return {};
 			Result.Objects.emplace_back(Object);
-			if (Row->Enabled) Checks.push_back(Row->Enabled);
 		}
-		if (!Checks.empty())
-			Result.Enabled = [Checks = std::move(Checks)] {
-				return std::ranges::all_of(Checks, [](const auto& Check) { return Check(); });
-			};
 		Result.Label = Rows.front()->Label;
 		Result.Build = Rows.front()->MultiBuild;
 		return Result;
 	}
 
-	auto FDetailWidgetRow::Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent
+	auto FDetailWidgetRow::Create(const FDetailWidgetContext& Context) const -> std::shared_ptr<MWidget>
 	{
 		if (!Build || !Context.IsCurrent || !Context.IsCurrent()) return {};
 		auto Scoped = Context;
@@ -166,29 +152,19 @@ namespace Durin
 			if (std::ranges::any_of(Objects, [](const auto& Target) { return !Target.IsValid(); })) return {};
 			Scoped.Objects = Objects;
 		}
-		Scoped.bReadOnly |= !CanEdit();
-		auto Matches = [Targets = Objects, Check = Context.bReadOnly ? nullptr : Enabled, Editable = !Scoped.bReadOnly] {
-			return std::ranges::all_of(Targets, [](const auto& Target) { return Target.IsValid(); })
-				&& (!Check || Check() == Editable);
-		};
-		Scoped.IsCurrent = [Current = Context.IsCurrent, Matches] { return Current() && Matches(); };
-		Scoped.IsRowCurrent = [Current = Context.IsRowCurrent ? Context.IsRowCurrent : Context.IsCurrent, Matches] {
-			return Current() && Matches();
+		Scoped.IsCurrent = [Current = Context.IsCurrent, Targets = Objects] {
+			return Current() && std::ranges::all_of(Targets, [](const auto& Target) { return Target.IsValid(); });
 		};
 		Scoped.PrepareWrite = [Current = Scoped.IsCurrent, Prepare = Context.PrepareWrite, Locked = Scoped.bReadOnly] {
 			return !Locked && Prepare && Current() && Prepare() && Current();
 		};
 		auto Content = Build(Scoped);
-		if (Content.Refresh || Enabled || !Objects.empty())
-			Content.Refresh = [Current = Scoped.IsRowCurrent, Refresh = std::move(Content.Refresh)] {
-				return Current() && (!Refresh || Refresh());
-			};
-		if (Content.Widget && !Label.empty())
+		if (Content && !Label.empty())
 		{
 			auto Line = std::make_shared<MHorizontalBox>();
 			Line->AddChild(std::make_shared<MLabel>(Label));
-			Line->AddChild(Content.Widget, FMonaBoxSize::Fill());
-			Content.Widget = Line;
+			Line->AddChild(Content, FMonaBoxSize::Fill());
+			Content = Line;
 		}
 		return Content;
 	}
@@ -207,18 +183,15 @@ namespace Durin
 
 	auto FDetailLayoutBuilderImpl::RefreshSearchData() -> bool
 	{
-		if (SearchText.empty()) return false;
-		if ((!SearchValidator || SearchValidator()) && std::ranges::all_of(SearchDependencies,
-			[](const auto* Row) { return Row->GetSearchValidator()(); })) return false;
-		InvalidateSearch();
-		return true;
-	}
-
-	auto FDetailLayoutBuilderImpl::InvalidateSearch() -> void
-	{
-		bFilterDirty = true;
-		for (const auto& Row : Rows)
-			if (const auto* Child = std::get_if<FChildLayoutRow>(&Row.Content)) Child->Layout->InvalidateSearch();
+		if (SearchText.empty() || bFilterDirty) return false;
+		for (const auto* Item : SearchDependencies)
+		{
+			if (const auto* Child = std::get_if<FChildLayoutRow>(&Item->Content))
+				bFilterDirty |= Child->Layout->RefreshSearchData();
+			else
+				bFilterDirty |= !Item->GetWidgetRow()->GetSearchValidator()();
+		}
+		return bFilterDirty;
 	}
 
 	auto FDetailLayoutBuilderImpl::BindProperty(DObject* Owner, FName Member, std::optional<uint32> Index) const
@@ -565,8 +538,11 @@ namespace Durin
 			const bool Visible = IsRowVisible(Item);
 			// An unmatched value may start matching without a selection or query change.
 			if (!SearchText.empty() && !Item.GetChildFilter().empty())
-				if (const auto* Widget = Item.GetWidgetRow(); Widget && Widget->GetSearchValidator())
-					SearchDependencies.push_back(Widget);
+			{
+				const auto* Widget = Item.GetWidgetRow();
+				if (std::holds_alternative<FChildLayoutRow>(Item.Content) || (Widget && Widget->GetSearchValidator()))
+					SearchDependencies.push_back(&Item);
+			}
 			if (!Visible) continue;
 			++VisibleRowCount;
 			auto* Children = &FilteredRootTreeNodes;

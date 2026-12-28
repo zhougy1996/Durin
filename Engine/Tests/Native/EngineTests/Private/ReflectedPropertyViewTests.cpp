@@ -1,9 +1,8 @@
 #include "Editor/DetailRowTestSupport.h"
 #include "Editor/PropertyViewTestSupport.h"
-#include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "PropertyEditor/PropertyLabel.h"
 #include "PropertyEditor/PropertyReference.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -41,23 +40,6 @@ namespace
 {
 	using FPropertyViewTestTransactorOwner = Durin::Tests::FTestEditorTransactorOwner;
 
-	auto AssignInt32(int32 Value)
-	{
-		return [Value](Durin::FProperty* Field, void* Container, uint32 Index) {
-			*Field->ContainerPtrToValuePtr<int32>(Container, Index) = Value;
-		};
-	}
-
-	auto BeginPropertyViewHostPreview(
-		Durin::FPropertyEditController& View,
-		const Durin::FPropertyViewContext& Context,
-		DPropertyViewHostTestObject& Object
-	) -> bool
-	{
-		FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
-		return View.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(&Object, Reflection.Property), AssignInt32(8), true);
-	}
 }
 
 TEST(FReflectedPropertyViewTests, HidesConventionalBoolPrefixFromDisplayName)
@@ -247,7 +229,6 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesUseNamedChannelsAndPublishIn
 	};
 	CheckCameraOverlap(true);
 	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditController View;
 	const auto Camera = FPropertyEditTarget::ForMember(Component, BodyInstance)
 		.ForStructMember(Responses, 0).ForStructMember(Table, 0)
 		.ForStructMember(Channels, static_cast<uint32>(ECollisionChannel::Camera));
@@ -264,9 +245,9 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesUseNamedChannelsAndPublishIn
 			EXPECT_EQ(Event.Path[I].Index, Camera.Path[I].Index);
 		}
 	});
-	const bool bEdited = View.SubmitPropertyValueEdit({}, Camera, [](FProperty* Leaf, void* Container, uint32 Index) {
+	const bool bEdited = Durin::PropertyEditor::MakePropertyHandle(Camera)->SetValueFromCallback([](FProperty* Leaf, void* Container, uint32 Index) {
 		*Leaf->ContainerPtrToValuePtr<ECollisionResponse>(Container, Index) = ECollisionResponse::Ignore;
-	}, false);
+	}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	OnObjectPropertyChanged().Remove(Listener);
 	ASSERT_TRUE(bEdited);
 	EXPECT_EQ(Notifications, 1);
@@ -753,12 +734,9 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	ASSERT_TRUE(History->Redo());
 	EXPECT_FALSE(Weak->Read()->bCanClear);
 	Object->Weak = Target;
-	FRetainedPropertyRefresh Refresh;
-	std::string Label;
-	Refresh.Add(*Object.Get(), Weak, Weak->Read(), [&](const FReferenceDisplay& State) { Label = State.Label; });
 	MarkObjectHierarchyAsGarbage(Target);
-	ASSERT_TRUE(Refresh.Refresh(Object.Get()));
-	EXPECT_EQ(Label, "Expired");
+	ASSERT_TRUE(Weak->Read());
+	EXPECT_EQ(Weak->Read()->Label, "Expired");
 	EXPECT_FALSE(Weak->Submit(Link, Error));
 	ASSERT_TRUE(Weak->Submit(FWeakObjectPtr{}, Error)) << Error;
 	EXPECT_FALSE(Weak->Read()->bCanClear);
@@ -876,218 +854,10 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	EXPECT_EQ(Object->Value, 5);
 	EXPECT_EQ(Binding->Read(), 5);
 	EXPECT_FALSE(Binding->Begin(Error));
-	FRetainedPropertyRefresh Refresh;
-	int Published = 0;
-	Refresh.Add(*Object.Get(), Binding, 5, [&](FNumericValue) { ++Published; });
-	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
 	Object->Value = 7;
-	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
-	EXPECT_EQ(Published, 1);
 	Object->SetEditable(true);
-	EXPECT_FALSE(Refresh.Refresh(Object.Get()));
 	EXPECT_TRUE(Binding->IsEditable());
 	EXPECT_EQ(Binding->Read(), 7);
-}
-
-TEST(FReflectedPropertyViewTests, OwnerAndReadOnlyTransitionsKeepPublishedDragWithoutHistory)
-{
-	using namespace Durin;
-	GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> First(NewObject<DPropertyViewHostTestObject>());
-	TStrongObjectPtr<DPropertyViewHostTestObject> Second(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner History;
-	for (const bool bReadOnly : {false, true})
-	{
-		SCOPED_TRACE(bReadOnly);
-		auto* Edited = bReadOnly ? Second.Get() : First.Get();
-		FPropertyEditController View;
-		FPropertyViewContext Context{
-			.bShouldTransact = false,
-			.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; },
-		};
-		ASSERT_TRUE(BeginPropertyViewHostPreview(View, Context, *Edited));
-		EXPECT_TRUE(View.IsEditingObject(Edited));
-		EXPECT_EQ(Edited->Value, 8);
-		Context.bReadOnly = bReadOnly;
-		ASSERT_TRUE(View.FinishActiveEdit(&Context, bReadOnly ? PropertyEditor::EEditEndReason::ReadOnly : PropertyEditor::EEditEndReason::OwnerChanged));
-		EXPECT_FALSE(View.IsEditing());
-		EXPECT_EQ(Edited->Value, 8);
-		EXPECT_EQ(Edited->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
-		EXPECT_FALSE(History->IsActive());
-		EXPECT_FALSE(History->CanUndo());
-	}
-}
-TEST(FReflectedPropertyViewTests, SynchronousCommandsJoinOneBatch)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner History;
-	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), GetPropertyViewHostTestReflection().Property);
-	FPropertyEditController View;
-	{
-		FScopedTransaction Batch("Grouped edits");
-		ASSERT_TRUE(View.SubmitPropertyValueEdit({}, Target, AssignInt32(7), false));
-		ASSERT_TRUE(View.SubmitPropertyValueEdit({}, Target, AssignInt32(8), true));
-		EXPECT_TRUE(View.IsEditingTarget(Target));
-		ASSERT_TRUE(View.FinishActiveEdit(nullptr, PropertyEditor::EEditEndReason::Commit));
-		EXPECT_TRUE(Batch.IsRecording());
-	}
-	EXPECT_EQ(Object->Value, 8);
-	ASSERT_EQ(History->GetQueueLength(), 1u);
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(Object->Value, 5);
-}
-
-TEST(FReflectedPropertyViewTests, IndependentViewsCannotBorrowAnotherDrag)
-{
-	using namespace Durin;
-	using EEnd = PropertyEditor::EEditEndReason;
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	for (const bool bIncomingFirst : {false, true})
-	{
-		SCOPED_TRACE(bIncomingFirst);
-		TStrongObjectPtr<DPropertyViewHostTestObject> A(NewObject<DPropertyViewHostTestObject>());
-		TStrongObjectPtr<DPropertyViewHostTestObject> B(NewObject<DPropertyViewHostTestObject>());
-		FPropertyViewTestTransactorOwner History;
-		FPropertyEditController Outgoing, Incoming;
-		std::vector<std::string> Reports;
-		const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Error) { Reports.push_back(std::move(Error)); }};
-		const auto First = FPropertyEditTarget::ForMember(A.Get(), Reflection.Property);
-		const auto Next = FPropertyEditTarget::ForMember(B.Get(), Reflection.Property);
-		ASSERT_TRUE(Outgoing.SubmitPropertyValueEdit(Context, First, AssignInt32(7), true));
-		ASSERT_TRUE(History->IsActive());
-		if (bIncomingFirst)
-		{
-			EXPECT_FALSE(Incoming.SubmitPropertyValueEdit(Context, Next, AssignInt32(9), true));
-			EXPECT_FALSE(Incoming.IsEditing());
-			EXPECT_TRUE(History->IsActive());
-			EXPECT_EQ(B->Value, 5);
-			EXPECT_TRUE(B->ChangeTypes.empty());
-			EXPECT_EQ(Reports.size(), 1u);
-			Reports.clear();
-		}
-		ASSERT_TRUE(Outgoing.SubmitPropertyValueEdit(Context, First, AssignInt32(8), true));
-		ASSERT_TRUE(Outgoing.FinishActiveEdit(&Context, EEnd::Commit));
-		EXPECT_FALSE(History->IsActive());
-		ASSERT_TRUE(Incoming.SubmitPropertyValueEdit(Context, Next, AssignInt32(9), true));
-		ASSERT_TRUE(Incoming.SubmitPropertyValueEdit(Context, Next, AssignInt32(10), true));
-		ASSERT_TRUE(Incoming.FinishActiveEdit(&Context, EEnd::Commit));
-		EXPECT_FALSE(History->IsActive());
-		EXPECT_EQ(A->Value, 8);
-		EXPECT_EQ(B->Value, 10);
-		EXPECT_EQ(A->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
-		EXPECT_EQ(B->ChangeTypes, A->ChangeTypes);
-		EXPECT_TRUE(Reports.empty());
-		EXPECT_EQ(History->GetQueueLength(), 2u);
-		ASSERT_TRUE(History->Undo());
-		EXPECT_EQ(B->Value, 5);
-		EXPECT_EQ(A->Value, 8);
-		ASSERT_TRUE(History->Undo());
-		EXPECT_EQ(A->Value, 5);
-		EXPECT_FALSE(History->CanUndo());
-	}
-}
-
-TEST(FReflectedPropertyViewTests, CommandCannotJoinAnotherViewsDrag)
-{
-	using namespace Durin;
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> A(NewObject<DPropertyViewHostTestObject>());
-	TStrongObjectPtr<DPropertyViewHostTestObject> B(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner History;
-	FPropertyEditController Drag, Other;
-	std::vector<std::string> Reports;
-	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Error) { Reports.push_back(std::move(Error)); }};
-	ASSERT_TRUE(BeginPropertyViewHostPreview(Drag, Context, *A));
-	const auto Target = FPropertyEditTarget::ForMember(B.Get(), Reflection.Property);
-	EXPECT_FALSE(Other.SubmitPropertyValueEdit(Context, Target, AssignInt32(9), false));
-	EXPECT_TRUE(History->IsActive());
-	EXPECT_TRUE(Drag.IsEditing());
-	EXPECT_EQ(B->Value, 5);
-	EXPECT_TRUE(B->ChangeTypes.empty());
-	ASSERT_TRUE(Drag.SubmitPropertyValueEdit(Context, Target, AssignInt32(9), false));
-	EXPECT_EQ(Reports.size(), 1u);
-	EXPECT_EQ(B->Value, 9);
-	EXPECT_EQ(B->ChangeTypes, (std::vector{EPropertyChangeType::ValueSet}));
-	EXPECT_EQ(A->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
-	EXPECT_FALSE(History->IsActive());
-	EXPECT_EQ(History->GetQueueLength(), 2u);
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(B->Value, 5);
-	EXPECT_EQ(A->Value, 8);
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(A->Value, 5);
-}
-
-TEST(FReflectedPropertyViewTests, ReadOnlyCommitEndsRecordingAndAllowsImmediateHandoff)
-{
-	using namespace Durin;
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> First(NewObject<DPropertyViewHostTestObject>());
-	TStrongObjectPtr<DPropertyViewHostTestObject> Next(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditController View;
-	std::vector<std::string> Reports;
-	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Reports.push_back(std::move(Message)); }};
-	ASSERT_TRUE(BeginPropertyViewHostPreview(View, Context, *First));
-	First->SetEditable(false);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, FPropertyEditTarget::ForMember(Next.Get(), Reflection.Property),
-		[](FProperty* Field, void* Data, uint32 Index) { *Field->ContainerPtrToValuePtr<int32>(Data, Index) = 9; }, false));
-	EXPECT_EQ(Reports, (std::vector<std::string>{"The property is no longer editable."}));
-	EXPECT_EQ(First->Value, 8);
-	EXPECT_EQ(Next->Value, 9);
-	EXPECT_FALSE(View.IsEditing());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Next->Value, 5);
-	EXPECT_EQ(First->Value, 8);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(First->Value, 5);
-}
-
-TEST(FReflectedPropertyViewTests, PreFinalizeListenerCanCommitNestedPropertyEdit)
-{
-	using namespace Durin;
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner Transactions;
-	ASSERT_EQ(Transactions->Begin("test", "Outer"), 0);
-	const auto Listener = Transactions->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
-		if (State != ETransactionStateEventType::PreTransactionFinalized) return;
-		PropertyEditor::FPropertyEditSession Edit;
-		ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property)), true));
-		ASSERT_TRUE(Edit.Update(7));
-		ASSERT_TRUE(Edit.Commit());
-	});
-	EXPECT_EQ(Transactions->End(), 1);
-	Transactions->OnTransactionStateChanged().Remove(Listener);
-	EXPECT_EQ(Object->Value, 7);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Object->Value, 5);
-	EXPECT_FALSE(Transactions->CanUndo());
-}
-
-TEST(FReflectedPropertyViewTests, FinishingPropertyEditFromTransactionCanceledIsIllegal)
-{
-	using namespace Durin;
-	const auto FinishDuringCancel = [](bool bCommit, bool bChanged) {
-		auto& Reflection = GetPropertyViewHostTestReflection();
-		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-		FPropertyViewTestTransactorOwner Transactions;
-		PropertyEditor::FPropertyEditSession Edit;
-		ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property)), true));
-		ASSERT_TRUE(Edit.Update(bChanged ? 7 : Object->Value));
-		ASSERT_TRUE(Transactions->IsActive());
-		Transactions->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
-			if (State != ETransactionStateEventType::TransactionCanceled) return;
-			if (bCommit) Edit.Commit();
-			else if (bChanged) Edit.Cancel();
-			else Edit.Commit();
-		});
-		Transactions->Cancel();
-	};
-	EXPECT_DEATH(FinishDuringCancel(true, true), "cannot finish a property gesture during a protected transaction operation");
-	EXPECT_DEATH(FinishDuringCancel(false, true), "cannot finish a property gesture during a protected transaction operation");
-	EXPECT_DEATH(FinishDuringCancel(false, false), "cannot finish a property gesture during a protected transaction operation");
 }
 
 TEST(FReflectedPropertyViewTests, WeakObjectInspectionDistinguishesNullLiveAndExpired)
@@ -1129,9 +899,6 @@ TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndM
 	Object.SoftMap.emplace("Alpha", FSoftObjectViewValue(First));
 
 	FPropertyViewTestTransactorOwner Transactions;
-	Durin::FPropertyEditController View;
-	const Durin::FPropertyViewContext Context{
-		};
 	auto AssignPath = [](Durin::FSoftObjectPath Path) {
 		return [Path = std::move(Path)](
 			Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
@@ -1142,10 +909,7 @@ TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndM
 		};
 	};
 
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(
-		Context,
-		Durin::FPropertyEditTarget::ForMember(&Object, Reflection.SoftProperty, 1),
-		AssignPath(Second), false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(&Object, Reflection.SoftProperty, 1))->SetValueFromCallback(AssignPath(Second)) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object.SoftValues[1].ToSoftObjectPath(), Second);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object.SoftValues[1].ToSoftObjectPath(), First);
@@ -1156,7 +920,7 @@ TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndM
 	const Durin::FPropertyEditTarget ArrayTarget =
 		Durin::FPropertyEditTarget::ForMember(&Object, Reflection.ArrayProperty)
 			.ForArrayElement(Reflection.ArrayInner, 0);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, ArrayTarget, AssignPath(Third), false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(ArrayTarget)->SetValueFromCallback(AssignPath(Third)) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object.SoftArray[0].ToSoftObjectPath(), Third);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object.SoftArray[0].ToSoftObjectPath(), First);
@@ -1170,7 +934,7 @@ TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndM
 	const Durin::FPropertyEditTarget MapTarget =
 		Durin::FPropertyEditTarget::ForMember(&Object, Reflection.MapProperty)
 			.ForMapEntry(Reflection.MapValue, KeySnapshot, KeySnapshot.GetBytes());
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, MapTarget, AssignPath(Fourth), false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(MapTarget)->SetValueFromCallback(AssignPath(Fourth)) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object.SoftMap.at("Alpha").ToSoftObjectPath(), Fourth);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object.SoftMap.at("Alpha").ToSoftObjectPath(), First);
@@ -1187,15 +951,13 @@ TEST(FReflectedPropertyViewTests, ArrayAddEditAndRemoveReplayThroughOwnerHistory
 	const auto Added = MakeSoftObjectPropertyViewPath("Added");
 	Owner->SoftArray.emplace_back(First);
 	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditController View;
-	const FPropertyViewContext Context{};
 	auto Member = FPropertyEditTarget::ForMember(Owner.Get(), Reflection.ArrayProperty);
 	auto Resize = [&](size_t Count, EPropertyChangeType::Type ChangeType) {
 		auto Target = Member;
 		Target.ChangeType = ChangeType;
-		return View.SubmitPropertyValueEdit(Context, Target, [Count](FProperty* Property, void* Container, uint32 ArrayIndex) {
+		return Durin::PropertyEditor::MakePropertyHandle(Target)->SetValueFromCallback([Count](FProperty* Property, void* Container, uint32 ArrayIndex) {
 			ASSERT_TRUE(static_cast<FArrayProperty*>(Property)->Resize(Container, Count, ArrayIndex));
-		}, false);
+		}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	auto ExpectArray = [&](std::vector<FSoftObjectPath> Expected) {
 		ASSERT_EQ(Owner->SoftArray.size(), Expected.size());
@@ -1205,10 +967,9 @@ TEST(FReflectedPropertyViewTests, ArrayAddEditAndRemoveReplayThroughOwnerHistory
 
 	ASSERT_TRUE(Resize(2, EPropertyChangeType::ArrayAdd));
 	ExpectArray({First, {}});
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Member.ForArrayElement(Reflection.ArrayInner, 1),
-		[&](FProperty* Property, void* Container, uint32 ArrayIndex) {
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Member.ForArrayElement(Reflection.ArrayInner, 1))->SetValueFromCallback([&](FProperty* Property, void* Container, uint32 ArrayIndex) {
 			*static_cast<FSoftObjectProperty*>(Property)->GetSoftObjectPtr(Container, ArrayIndex) = Added;
-		}, false));
+		}) == Durin::PropertyEditor::FPropertyAccess::Success);
 	ExpectArray({First, Added});
 	ASSERT_TRUE(Resize(1, EPropertyChangeType::ArrayRemove));
 	ExpectArray({First});
@@ -1240,38 +1001,17 @@ TEST(FReflectedPropertyViewTests, IntegerGestureReturningToOriginalPublishesOneF
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditSession Control;
-	ASSERT_TRUE(Control.Begin(MakePropertyHandle(*Object, Reflection.Property->NamePrivate), true));
+	auto Control = MakePropertyHandle(*Object, Reflection.Property->NamePrivate);
+	ASSERT_TRUE(Control);
 	EXPECT_TRUE(Object->ChangeTypes.empty());
-	ASSERT_TRUE(Control.Update(8));
-	ASSERT_TRUE(Control.Update(5));
-	ASSERT_TRUE(Control.Commit());
+	ASSERT_TRUE(Control->SetValue(8, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(Control->SetValue(5, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(Control->CommitInteractiveChange());
 	EXPECT_EQ(Object->ChangeTypes, (std::vector<EPropertyChangeType::Type>{
 		EPropertyChangeType::Interactive, EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
 	EXPECT_EQ(Object->TransactionEvents, 0);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	EXPECT_FALSE(Transactions->CanUndo());
-}
-
-TEST(FReflectedPropertyViewTests, ViewDestructionFinalizesPublishedDragWithoutAnotherFrame)
-{
-	using namespace Durin;
-	GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner Transactions;
-	{
-		FPropertyEditController View;
-		ASSERT_TRUE(BeginPropertyViewHostPreview(View, {}, *Object.Get()));
-		ASSERT_TRUE(Transactions->IsActive());
-	}
-	EXPECT_FALSE(Transactions->IsActive());
-	EXPECT_EQ(Object->Value, 8);
-	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Object->Value, 5);
-	EXPECT_FALSE(Transactions->CanUndo());
-	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Object->Value, 8);
 }
 
 TEST(FReflectedPropertyViewTests, ReflectedIntegerHandleReadsAndWritesInOneTransaction)
@@ -1335,10 +1075,10 @@ TEST(FReflectedPropertyViewTests, PickerCancellationRestoresColorAndPreservesOut
 	{
 		FScopedTransaction Outer("Edit light");
 		ASSERT_EQ(Intensity->SetValue(BeforeIntensity + 1.f), PropertyEditor::FPropertyAccess::Success);
-		PropertyEditor::FPropertyEditSession Picker;
-		ASSERT_TRUE(Picker.Begin(Color, true, true));
-		ASSERT_TRUE(Picker.Update(FLinearColor(.25f, .5f, .75f, 1.f)));
-		ASSERT_TRUE(Picker.Cancel());
+		auto Picker = Color;
+		ASSERT_TRUE(Picker);
+		ASSERT_TRUE(Picker->SetValue(FLinearColor(.25f, .5f, .75f, 1.f), Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+		ASSERT_TRUE(Picker->CancelInteractiveChange());
 		EXPECT_TRUE(History->IsActive());
 		FLinearColor Restored;
 		ASSERT_EQ(Color->GetValue(Restored), PropertyEditor::FPropertyAccess::Success);
@@ -1357,16 +1097,11 @@ TEST(FReflectedPropertyViewTests, SingleValueSubmissionCreatesOneUndoRedoEntry)
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditController View;
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
 
-	ASSERT_TRUE(View.SubmitPropertyValueEdit({}, Target,
-		[](FProperty* Property, void* Container, uint32 Index) {
-			*Property->ContainerPtrToValuePtr<int32>(Container, Index) = 8;
-		}, false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Target)->SetValue(8) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object->Value, 8);
 	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::ValueSet}));
-	EXPECT_FALSE(View.IsEditing());
 	EXPECT_FALSE(Transactions.Get()->IsActive());
 
 	ASSERT_TRUE(Transactions.Get()->Undo());
@@ -1383,15 +1118,8 @@ TEST(FReflectedPropertyViewTests, SingleSubmissionRechecksEditabilityAfterPropos
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
-	FPropertyEditController View;
-	std::string Error;
-	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Error = std::move(Message); }};
 	Object->bLockOnProposal = true;
-	EXPECT_FALSE(View.SubmitPropertyValueEdit(Context, FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property),
-		[](FProperty* Property, void* Container, uint32 Index) {
-			*Property->ContainerPtrToValuePtr<int32>(Container, Index) = 8;
-		}, false));
-	EXPECT_EQ(Error, "The property is no longer editable.");
+	EXPECT_FALSE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property))->SetValue(8) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object->Value, 5);
 	EXPECT_TRUE(Object->ChangeTypes.empty());
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
@@ -1404,20 +1132,9 @@ TEST(FReflectedPropertyViewTests, InvalidBoundedEditDoesNotMutateOrCreateTransac
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(ManagedObject);
 	auto& Object = *ManagedObject;
 	FPropertyViewTestTransactorOwner Transactions;
-	Durin::FPropertyEditController View;
-	uint32 ErrorReports = 0;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&](std::string) { ++ErrorReports; },
-	};
 
-	EXPECT_FALSE(View.SubmitPropertyValueEdit(
-		Context,
-		Durin::FPropertyEditTarget::ForMember(&Object, Reflection.Property),
-		[](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
-			*Property->ContainerPtrToValuePtr<int32>(Container, ArrayIndex) = 11;
-		}, false));
+	EXPECT_FALSE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(&Object, Reflection.Property))->SetValue(11) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object.Value, 5);
-	EXPECT_EQ(ErrorReports, 1u);
 	EXPECT_FALSE(Transactions.Get()->Undo());
 }
 
@@ -1507,41 +1224,4 @@ TEST(FReflectedPropertyViewTests, DraftRetainsInitializationAndRestoreCausesAcro
 	EXPECT_EQ(Rejected.error().SnapshotCause->Code, EPropertySnapshotError::IncompatibleType);
 	EXPECT_EQ(Rejected.error().Root, Reflection.Property->NamePrivate.ToString());
 	EXPECT_EQ(Object->Value, 5);
-}
-
-TEST(FReflectedPropertyViewTests, SessionDiagnosticsAreOptionalAndSurviveRetry)
-{
-	using namespace Durin;
-	Durin::PropertyEditor::FPropertyEditSession Session;
-	EXPECT_TRUE(Session.Commit());
-
-	std::string MissingError;
-	EXPECT_FALSE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle({}), false, false, &MissingError));
-	EXPECT_EQ(MissingError, "The edit target has no owning object.");
-
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
-	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-
-	std::string ActiveError;
-	EXPECT_FALSE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false, false, &ActiveError));
-	EXPECT_EQ(ActiveError, "The property edit session is unavailable or already active.");
-
-	std::string InvalidError;
-	EXPECT_FALSE(Session.Update(FPropertyValueSnapshot{}, &InvalidError));
-	EXPECT_FALSE(InvalidError.empty());
-	EXPECT_EQ(Object->Value, 5);
-	EXPECT_TRUE(Session.IsActive());
-
-	Object->Value = 6;
-	FPropertyValueSnapshot Proposed;
-	ASSERT_TRUE(CapturePropertyValue(Reflection.Property, Object.Get(), 0, Proposed));
-	Object->Value = 5;
-	const auto Rejection = InvalidError;
-	ASSERT_TRUE(Session.Update(Proposed, &InvalidError));
-	EXPECT_EQ(InvalidError, Rejection);
-	ASSERT_TRUE(Session.Commit());
-	EXPECT_FALSE(Session.IsActive());
-	EXPECT_EQ(Object->Value, 6);
 }

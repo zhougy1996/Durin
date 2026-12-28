@@ -1,3 +1,4 @@
+#include "PropertyEditor/PropertyHandle.h"
 #include "FMaterialInstanceEditor.h"
 #include "Widgets/MaterialControls.h"
 
@@ -49,11 +50,6 @@ namespace Durin::MaterialEditor
 		EditorSession.Activate(&Object);
 	}
 
-	auto FMaterialInstanceEditor::RequestDeactivate() -> bool
-	{
-		return FinishParameterEdit(true);
-	}
-
 	auto FMaterialInstanceEditor::OnCloseAsset(DObject&) -> void
 	{
 		Parameters.reset();
@@ -74,7 +70,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialInstanceEditor::OnSaveAsset(DObject& Object) -> bool
 	{
 		const TStrongObjectPtr<DObject> Target(&Object);
-		return FinishParameterEdit(false) && IsEditorOpen() && Source.Get() == Target.Get()
+		return IsEditorOpen() && Source.Get() == Target.Get()
 			&& EditorSession.Save(Target.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
@@ -187,19 +183,6 @@ namespace Durin::MaterialEditor
 		if (auto Current = std::exchange(Preview, {})) Current->SetVisible(false);
 	}
 
-	auto FMaterialInstanceEditor::FinishParameterEdit(bool bCancel) -> bool
-	{
-		const FPropertyViewContext Context = MakePropertyViewContext();
-		return PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit);
-	}
-
-	auto FMaterialInstanceEditor::MakePropertyViewContext() -> FPropertyViewContext
-	{
-		return {
-			.ReportError = [this](std::string Error) { SetError(std::move(Error)); },
-		};
-	}
-
 	auto FMaterialInstanceEditor::SetError(std::string Message) -> void
 	{
 		ErrorMessage = std::move(Message);
@@ -284,11 +267,10 @@ namespace Durin::MaterialEditor
 			auto Self = Current();
 			if (!Self) return false;
 			auto* Target = Self->Source.Get();
-			auto* Property = Target->GetClass()->FindPropertyByName(FName("Parent"));
-			return Property && Self->PropertyView.SubmitPropertyValueEdit(Self->MakePropertyViewContext(),
-				FPropertyEditTarget::ForMember(Target, Property), [Parent](FProperty* Field, void* Container, uint32 Index) {
-					static_cast<FObjectProperty*>(Field)->SetObjectPropertyValue(Container, Parent, Index);
-				}, false);
+			auto Handle = PropertyEditor::MakePropertyHandle(*Target, "Parent");
+			if (Handle->SetValue(FObjectKey(Parent)) == PropertyEditor::FPropertyAccess::Success) return true;
+			Self->SetError(Handle->GetLastError());
+			return false;
 		}, Error));
 
 		Panel->AddChild(std::make_shared<MLabel>("Rendering overrides", &FMonaStyles::Heading));
@@ -297,11 +279,10 @@ namespace Durin::MaterialEditor
 			auto Self = Current();
 			if (!Self) return false;
 			auto* Target = Self->Source.Get();
-			auto* Property = Target->GetClass()->FindPropertyByName(FName("PropertyOverrides"));
-			return Property && Self->PropertyView.SubmitPropertyValueEdit(Self->MakePropertyViewContext(),
-				FPropertyEditTarget::ForMember(Target, Property), [Next](FProperty* Field, void* Container, uint32 Index) {
-					*Field->ContainerPtrToValuePtr<FMaterialPropertyOverrides>(Container, Index) = Next;
-				}, false);
+			auto Handle = PropertyEditor::MakePropertyHandle(*Target, "PropertyOverrides");
+			if (Handle->SetValue(Next) == PropertyEditor::FPropertyAccess::Success) return true;
+			Self->SetError(Handle->GetLastError());
+			return false;
 		};
 		FResolvedMaterialProperties Resolved;
 		auto Result = ResolveMaterialProperties(*Instance, Resolved);
@@ -350,24 +331,24 @@ namespace Durin::MaterialEditor
 			auto Label = Entry.ParameterInfo.Name.ToString();
 			if (Entry.bOrphan)
 			{
-				Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry] {
-					if (auto Self = Current()) Self->Parameters->RemoveOrphan(Self->PropertyView, Self->MakePropertyViewContext(), Entry);
+				Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry, Error] {
+					if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
 				}));
 				return;
 			}
 			if (!Entry.Definition) return;
 			if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
-			auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry](bool Enabled) {
-				if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Self->PropertyView, Self->MakePropertyViewContext(), Entry, Enabled);
+			auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry, Error](bool Enabled) {
+				if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
 			});
 			Toggle->SetEnabled(Entry.bCanOverride);
 			Panel->AddChild(Toggle);
 			if (!Entry.bHasLocalOverride && Entry.Source)
 				Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Entry.Source->GetName()));
 			auto Fields = std::make_shared<MVerticalBox>();
-			Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry](auto Value) {
+			Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
 				auto Self = Current();
-				return Self && Self->Parameters->SubmitValueEdit(Self->PropertyView, Self->MakePropertyViewContext(), Entry, Value, false);
+				return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
 			}, Error, ParameterPreview);
 			Fields->SetEnabled(Entry.bHasLocalOverride);
 			Panel->AddChild(Fields);

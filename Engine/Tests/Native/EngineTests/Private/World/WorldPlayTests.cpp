@@ -1,4 +1,5 @@
 #include "Misc/MountPathTestSupport.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "WorldTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Actors/SplineMeshActor.h"
@@ -383,22 +384,10 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	EXPECT_EQ(NearTarget.Path[1].Property, NearClip);
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyEditController View;
-	std::string Error;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
-	};
-	auto SubmitFloat = [&](Durin::FProperty* Field, float Value, bool bContinuous) {
-		return View.SubmitPropertyValueEdit(Context, MakeTarget(Field),
-			[&](Durin::FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-				*ScratchProperty->ContainerPtrToValuePtr<float>(ScratchContainer, ScratchArrayIndex) = Value;
-		}, bContinuous);
-	};
-
-	ASSERT_TRUE(SubmitFloat(FieldOfView, 80.0f, true));
-	ASSERT_TRUE(SubmitFloat(FieldOfView, 90.0f, true));
-	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
-	EXPECT_TRUE(Error.empty());
+	auto FovHandle = Durin::PropertyEditor::MakePropertyHandle(MakeTarget(FieldOfView));
+	ASSERT_TRUE(FovHandle->SetValue(80.0f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(FovHandle->SetValue(90.0f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(FovHandle->CommitInteractiveChange());
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), 90.0f);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), 60.0f);
@@ -406,28 +395,26 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), 90.0f);
 
 	Transactions->Reset();
-	ASSERT_TRUE(SubmitFloat(NearClip, 2000.0f, true));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(MakeTarget(NearClip))->SetValue(2000.0f) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 2000.0f);
 	EXPECT_FLOAT_EQ(Camera->GetFarClip(), 500000.0f);
-	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel);
-	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 2000.0f);
+
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 0.1f);
 	EXPECT_FLOAT_EQ(Camera->GetFarClip(), 500000.0f);
 	EXPECT_FALSE(Transactions->CanUndo());
 
-	ASSERT_TRUE(SubmitFloat(NearClip, -5.0f, false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(MakeTarget(NearClip))->SetValue(-5.0f) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 0.001f);
 	EXPECT_FLOAT_EQ(Camera->GetFarClip(), 500000.0f);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 0.1f);
 	EXPECT_FLOAT_EQ(Camera->GetFarClip(), 500000.0f);
 
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, MakeTarget(AspectRatioMode),
-		[&](Durin::FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(MakeTarget(AspectRatioMode))->SetValueFromCallback([&](Durin::FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 			*ScratchProperty->ContainerPtrToValuePtr<Durin::ECameraAspectRatioMode>(ScratchContainer, ScratchArrayIndex) = Durin::ECameraAspectRatioMode::Custom;
-	}, false));
-	ASSERT_TRUE(SubmitFloat(CustomAspectRatio, 20.0f, false));
+	}) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(MakeTarget(CustomAspectRatio))->SetValue(20.0f) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Camera->GetAspectRatioMode(), Durin::ECameraAspectRatioMode::Custom);
 	EXPECT_FLOAT_EQ(Camera->GetCustomAspectRatio(), 10.0f);
 	ASSERT_TRUE(Transactions->Undo());

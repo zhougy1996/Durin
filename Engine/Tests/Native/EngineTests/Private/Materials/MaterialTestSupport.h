@@ -34,7 +34,6 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "PropertyEditor/PropertyEditing.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "DObject/Class.h"
 #include "StaticMeshMaterialSlotDetails.h"
 #include "Workspace/LevelEditorContext.h"

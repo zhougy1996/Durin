@@ -8,7 +8,10 @@
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Property.h"
-#include "DObject/PropertyChange.h"
+#include "DObject/ObjectDelegates.h"
+#include "Components/SceneComponent.h"
+#include "PropertyEditor/DetailRowBindings.h"
+#include "Widgets/MWidget.h"
 #include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/PropertyValueDraft.h"
@@ -381,88 +384,68 @@ namespace Durin::PropertyEditor
 		return Rows;
 	}
 
-	auto FRetainedPropertyRefresh::Clear() -> void
+	auto FDetailRowBindings::Clear() -> void
 	{
 		Pending.clear();
+		LiveRows.clear();
+		ObjectAttributes.clear();
 		ByOwner.clear();
-		bAll = false;
+		Rows.clear();
+		EditStateEpoch = GetPropertyEditStateEpoch();
 	}
 
-	auto FRetainedPropertyRefresh::Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void
+	auto FDetailRowBindings::Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update, bool Live) -> void
 	{
-		InvalidateSamples();
-		if (bAll) return;
-		const auto [First, Last] = ByOwner.equal_range(FObjectKey(&Owner));
-		if (First == Last) return;
-		// Only plain member and member.leaf writes identify a safe subset.
-		const auto Path = Event.Path;
-		const bool bMember = Event.MemberProperty == Event.LeafProperty;
-		if (Event.Origin != EPropertyChangeOrigin::Edit || !Event.MemberProperty || !Event.LeafProperty
-			|| (Event.ChangeType != EPropertyChangeType::ValueSet && Event.ChangeType != EPropertyChangeType::Interactive)
-			|| Path.size() != (bMember ? 1u : 2u) || Path.front().Property != Event.MemberProperty
-			|| Path.back().Property != Event.LeafProperty || Path.front().Selector != EPropertyPathSelector::None
-			|| Path.back().Selector != EPropertyPathSelector::None)
-			return InvalidateAll();
+		if (!Handle) return;
+		auto& Row = Rows.emplace_back(FRow{Handle, Handle->GetMemberProperty(), Handle->GetEditState(), std::move(Update)});
+		if (!Row.Publish) return;
+		// A mixed row depends on every selected owner, including child component layouts.
+		for (const auto& Binding : static_cast<const FPropertyHandleBase&>(*Handle).GetNodeBindings())
+		{
+			const auto Node = Binding.Pin();
+			auto* Owner = Node ? Node->GetObject() : nullptr;
+			if (!Owner) continue;
+			ByOwner.emplace(FObjectKey(Owner), &Row);
+			// Gizmos write transforms directly. Reference labels and availability can
+			// change without a write to the property holding the reference.
+			const auto* Member = Node->GetPath().MemberProperty;
+			if (Member && Cast<DSceneComponent>(Owner) && DSceneComponent::IsRelativeTransformProperty(Member->NamePrivate))
+				Live = true;
+		}
+		if (Live) LiveRows.push_back(&Row);
+	}
 
-		bool bMatched = false;
+	auto FDetailRowBindings::Invalidate(DObject& Owner, const FProperty* Member) -> void
+	{
+		const auto [First, Last] = ByOwner.equal_range(FObjectKey(&Owner));
 		for (auto It = First; It != Last; ++It)
 		{
-			auto& Row = It->second;
-			if (Row.Member != Event.MemberProperty
-				|| (!bMember && Row.Leaf != Event.LeafProperty)) continue;
-			bMatched = true;
-			if (!std::exchange(Row.bDirty, true)) Pending.push_back(&Row);
+			auto* Row = It->second;
+			if (Member && Row->Member != Member) continue;
+			if (!std::exchange(Row->Dirty, true)) Pending.push_back(Row);
 		}
-		if (!bMatched) InvalidateAll();
 	}
 
-	auto FRetainedPropertyRefresh::RefreshVisibleOwners() -> bool
+	auto FDetailRowBindings::Update() -> bool
 	{
-		FPropertyReadScope Scope;
-		return RefreshValidatedOwners();
-	}
+		// Conditions may depend on another object. A permission change alters the
+		// projected controls, but leaves the property maps intact.
+		const auto Epoch = GetPropertyEditStateEpoch();
+		if (std::exchange(EditStateEpoch, Epoch) != Epoch)
+		{
+			for (const auto& Row : Rows)
+				if (Row.State != Row.Handle->GetEditState()) return false;
+			for (const auto& Weak : ObjectAttributes)
+				if (auto Widget = Weak.lock()) Widget->InvalidateAttributes();
+		}
 
-	auto FRetainedPropertyRefresh::RefreshValidatedOwners() -> bool
-	{
-		const bool Force = std::exchange(bAll, false);
-		Pending.clear();
-		bool Valid = true;
-		for (auto& [Key, Row] : ByOwner)
+		for (auto* Row : LiveRows)
+			if (!Row->Dirty && !Row->Publish(false)) return false;
+		for (auto* Row : std::exchange(Pending, {}))
 		{
-			if (!Key.ResolveObjectPtr()) return false;
-			Valid &= Row.Update(std::exchange(Row.bDirty, false) || Force);
+			Row->Dirty = false;
+			if (!Row->Publish(true)) return false;
 		}
-		return Valid;
-	}
-
-	auto FRetainedPropertyRefresh::Refresh(const DObject* LiveOwner) -> bool
-	{
-		FPropertyReadScope Scope;
-		bool bValid = true;
-		if (std::exchange(bAll, false))
-		{
-			for (auto& [Owner, Row] : ByOwner)
-			{
-				Row.bDirty = false;
-				bValid &= Row.Update(true);
-			}
-		}
-		else
-		{
-			// Direct component setters (including gizmos) can bypass property notifications.
-			if (LiveOwner)
-			{
-				const auto [First, Last] = ByOwner.equal_range(FObjectKey(LiveOwner));
-				for (auto It = First; It != Last; ++It)
-				{
-					auto& Row = It->second;
-					bValid &= Row.Update(std::exchange(Row.bDirty, false));
-				}
-			}
-			for (auto* Row : Pending)
-				if (std::exchange(Row->bDirty, false)) bValid &= Row->Update(true);
-		}
-		Pending.clear();
-		return bValid;
+		return true;
 	}
 }

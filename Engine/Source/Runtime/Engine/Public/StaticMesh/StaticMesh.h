@@ -217,6 +217,7 @@ namespace Durin
 			return nullptr;
 #endif
 		}
+		auto GetMaterialSlotsRevision() const -> uint64 { return MaterialSlotsRevision; }
 		auto GetNumMaterialSlots() const -> uint32 { return static_cast<uint32>(MaterialSlots.size()); }
 		auto GetMaterialSlots() const -> const std::vector<FMeshMaterialSlotDefinition>& { return MaterialSlots; }
 		ENGINE_API auto GetMaterialSlot(uint32 SlotIndex) const -> const FMeshMaterialSlotDefinition*;
@@ -302,6 +303,7 @@ namespace Durin
 
 		DPROPERTY()
 		std::vector<FMeshMaterialSlotDefinition> MaterialSlots;
+		uint64 MaterialSlotsRevision = 0;
 
 		DPROPERTY()
 		TObjectPtr<DBodySetup> BodySetup;

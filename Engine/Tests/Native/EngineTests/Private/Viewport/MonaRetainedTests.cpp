@@ -24,6 +24,62 @@ namespace
 	};
 }
 
+TEST_F(FMonaRetainedTests, BoundValuesCoalesceInvalidationsAndStopAfterReplacement)
+{
+	using namespace Durin;
+	bool Enabled = true;
+	int Reads = 0;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
+	auto Widget = std::make_shared<MBox>(FVector2f{32, 20}, 1);
+	Widget->BindEnabled(TAttribute<bool>::CreateLambda([&] { ++Reads; return Enabled; }));
+	ASSERT_TRUE(Root.SetContent(Widget));
+	const auto Initial = Root.Update();
+	EXPECT_TRUE(Widget->IsEnabled());
+	EXPECT_EQ(Root.Update(), Initial);
+	EXPECT_EQ(Reads, 1);
+	Enabled = false;
+	Widget->InvalidateAttributes();
+	Widget->InvalidateAttributes();
+	Root.Update();
+	EXPECT_FALSE(Widget->IsEnabled());
+	EXPECT_EQ(Reads, 2);
+	Widget->BindEnabled(TAttribute<bool>(true));
+	Widget->InvalidateAttributes();
+	Root.Update();
+	EXPECT_TRUE(Widget->IsEnabled());
+	EXPECT_EQ(Reads, 2);
+}
+
+TEST_F(FMonaRetainedTests, LiveBindingsFollowVisibleParentsAndCanRestoreTheirOwnVisibility)
+{
+	using namespace Durin;
+	bool Hidden = true;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
+	auto Parent = std::make_shared<MSizeBox>();
+	auto Child = std::make_shared<MBox>(FVector2f{32, 20}, 1);
+	Child->BindCollapsed(TAttribute<bool>::CreateLive([&] { return Hidden; }));
+	ASSERT_TRUE(Parent->SetContent(Child));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	Root.Update();
+	EXPECT_TRUE(Child->IsCollapsed());
+	Parent->SetCollapsed(true);
+	Hidden = false;
+	Root.Update();
+	EXPECT_TRUE(Child->IsCollapsed());
+	Parent->SetCollapsed(false);
+	Root.Update();
+	EXPECT_FALSE(Child->IsCollapsed());
+	ASSERT_TRUE(Parent->SetContent(nullptr));
+	Hidden = true;
+	Root.Update();
+	EXPECT_FALSE(Child->IsCollapsed());
+	ASSERT_TRUE(Parent->SetContent(Child));
+	Root.Update();
+	EXPECT_TRUE(Child->IsCollapsed());
+}
+
 TEST_F(FMonaRetainedTests, ToolTipTargetsFollowPhysicalHitsWithoutEnablingDisabledInput)
 {
 	using namespace Durin;

@@ -6,6 +6,7 @@
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/TransactionObjectEvent.h"
 #include "DObject/Property.h"
+#include "DObject/PropertyChange.h"
 #include "PropertyEditor/ItemPropertyNode.h"
 #include "PropertyEditor/ObjectPropertyNode.h"
 #include "PropertyEditor/PropertyValueDraft.h"
@@ -33,8 +34,16 @@ namespace Durin::PropertyEditor
 			}
 		});
 		Replayed = OnObjectTransacted().AddLambda([this](DObject& Owner, const FTransactionObjectEvent& Event) {
-			if (Event.Type == ETransactionObjectEventType::UndoRedo && Object.Get() == &Owner)
-				ClearCachedReadAddresses();
+			if (Event.Type != ETransactionObjectEventType::UndoRedo || GetObject() != &Owner) return;
+			ClearCachedReadAddresses();
+			const auto& Fields = Event.Change.ChangedProperties;
+			for (const auto& Weak : Containers)
+			{
+				auto Node = Weak.lock();
+				if (!Node) continue;
+				if (Fields.empty() || std::ranges::contains(Fields, Node->GetPath().MemberProperty->NamePrivate))
+					Node->RebuildChildren();
+			}
 		});
 	}
 
@@ -42,6 +51,7 @@ namespace Durin::PropertyEditor
 	{
 		OnObjectsReinstanced().Remove(Reinstanced);
 		OnObjectTransacted().Remove(Replayed);
+		if (Changed.IsValid()) OnObjectPropertyChanged().Remove(Changed);
 	}
 
 	auto FObjectPropertyNode::GetObject() const -> DObject*
@@ -78,6 +88,24 @@ namespace Durin::PropertyEditor
 	auto FObjectPropertyNode::RegisterContainer(const std::shared_ptr<FItemPropertyNode>& Node) -> void
 	{
 		Containers.emplace_back(Node);
+		if (Changed.IsValid()) return;
+		Changed = OnObjectPropertyChanged().AddLambda([this](DObject& Owner, const FPropertyChangedEvent& Event) {
+			if (GetObject() != &Owner) return;
+			for (const auto& Weak : Containers)
+			{
+				auto Container = Weak.lock();
+				if (!Container) continue;
+				const auto& Path = Container->GetPath();
+				if (Event.MemberProperty != Path.MemberProperty) continue;
+				const auto* Field = Path.LeafProperty;
+				const bool KeyChanged = Field->GetKind() == DurinCodeGen::EPropertyGenFlags::Map
+					&& Event.LeafProperty == static_cast<const FMapProperty*>(Field)->GetKeyProp();
+				if (KeyChanged || Event.LeafProperty == Field || Event.LeafProperty == Event.MemberProperty
+					|| (Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove
+						| EPropertyChangeType::ArrayMove | EPropertyChangeType::ArrayClear)))
+					Container->RebuildChildren();
+			}
+		});
 	}
 
 	auto FObjectPropertyNode::EnsureDataIsValid() -> EValidation
@@ -125,22 +153,13 @@ namespace Durin::PropertyEditor
 		return ChildNodes.emplace_back(InitNode(std::move(Params)));
 	}
 
-	// One set of subscriptions per container node, shared by all array/map adapters.
 	struct FItemPropertyNode::FContainerData
 	{
 		using FElementKey = std::pair<uint64, FByteBuffer>;
 		std::map<FElementKey, std::shared_ptr<FItemPropertyNode>> Children;
 		std::optional<uint64> Count;
-		uint64 ValidatedPass = 0;
 		uint64 Revision = 0;
 		bool bChildrenRebuilt = false;
-		FDelegateHandle Changed, Replayed;
-
-		~FContainerData()
-		{
-			OnObjectPropertyChanged().Remove(Changed);
-			OnObjectTransacted().Remove(Replayed);
-		}
 	};
 
 	FItemPropertyNode::~FItemPropertyNode() = default;
@@ -151,26 +170,6 @@ namespace Durin::PropertyEditor
 		Container = std::make_unique<FContainerData>();
 		const auto Self = std::static_pointer_cast<FItemPropertyNode>(shared_from_this());
 		if (auto Owner = Root.lock()) Owner->RegisterContainer(Self);
-		const auto Weak = std::weak_ptr(Self);
-		Container->Changed = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const FPropertyChangedEvent& Event) {
-			auto Node = Weak.lock();
-			if (!Node || Node->GetObject() != &Object || Event.MemberProperty != Node->Target.MemberProperty) return;
-			const auto* Field = Node->Target.LeafProperty;
-			const bool KeyChanged = Field->GetKind() == DurinCodeGen::EPropertyGenFlags::Map
-				&& Event.LeafProperty == static_cast<const FMapProperty*>(Field)->GetKeyProp();
-			if (KeyChanged || Event.LeafProperty == Field || Event.LeafProperty == Event.MemberProperty
-				|| (Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove
-					| EPropertyChangeType::ArrayMove | EPropertyChangeType::ArrayClear)))
-				Node->RebuildChildren();
-		});
-		Container->Replayed = OnObjectTransacted().AddLambda([Weak](DObject& Object, const FTransactionObjectEvent& Event) {
-			if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-			auto Node = Weak.lock();
-			if (!Node || Node->GetObject() != &Object) return;
-			const auto& Fields = Event.Change.ChangedProperties;
-			if (Fields.empty() || std::ranges::find(Fields, Node->Target.MemberProperty->NamePrivate) != Fields.end())
-				Node->RebuildChildren();
-		});
 	}
 
 	auto FItemPropertyNode::GetRevision() const -> uint64 { return Container->Revision; }
@@ -211,20 +210,11 @@ namespace Durin::PropertyEditor
 		const bool Rebuilt = std::exchange(Container->bChildrenRebuilt, false);
 		if (Container->Count)
 		{
-			const auto Pass = FPropertyReadScope::Pass;
 			const auto Count = ReadCount();
 			if (!Count) return EValidation::PropertiesChanged;
 			if (Count != Container->Count) return EValidation::ArraySizeChanged;
-			Container->ValidatedPass = Pass;
 		}
 		return Rebuilt ? EValidation::ChildrenRebuilt : EValidation::DataValid;
-	}
-
-	// Only the passive display may reuse a count. Selectors and writes still read live storage.
-	auto FItemPropertyNode::HasValidatedCount(uint64 Revision) const -> bool
-	{
-		return Container && Container->Count && Container->Revision == Revision
-			&& Container->ValidatedPass == FPropertyReadScope::Pass;
 	}
 
 	auto FItemPropertyNode::GetNumElements() -> std::optional<uint64>

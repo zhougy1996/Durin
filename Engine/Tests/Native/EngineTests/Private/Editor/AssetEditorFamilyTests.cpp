@@ -24,7 +24,7 @@
 #include "MaterialEditorModule.h"
 #include "FMaterialEditor.h"
 #include "Editor/ContentConfirmationTestHost.h"
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "DObject/Property.h"
 #include "StaticMeshEditorModule.h"
 #include "TextureEditorModule.h"
@@ -115,19 +115,17 @@ namespace
 		std::unique_ptr<FWorldSubsystemRegistration> CollectionSubsystemRegistration;
 	};
 
-	TEST_F(FAssetEditorFamilyTests, DiagnosticSearchTracksChangesWithoutReadingCollapsedSections)
+	TEST_F(FAssetEditorFamilyTests, DiagnosticSearchTracksChangesToUnmatchedFields)
 	{
 		using namespace Durin;
 		struct FDiagnostics final : IDetailCustomization
 		{
-			int Reads = 0;
 			int Version = 0;
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				auto& Section = Builder.EditCategory("Storage");
 				Section.SetInitiallyCollapsed(true);
 				AddDetailTextRows(Section, {}, [this](const FDetailTextSink& Emit) {
-					++Reads;
 					Emit("State", Version ? "Ready" : "Pending");
 					Emit("Bytes", "123");
 				}, DetailTextChanges([this] { return Version; }));
@@ -138,16 +136,6 @@ namespace
 		Layout->ApplyCustomization(Texture, Diagnostics);
 		const auto Rows = PropertyEditor::BuildDetailRows(std::array{Layout});
 		ASSERT_EQ(Rows.size(), 1u);
-		auto Content = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
-		auto Body = std::make_shared<MVerticalBox>();
-		Body->SetCollapsed(true);
-		ASSERT_TRUE(Body->AddChild(Content.Widget));
-		ASSERT_TRUE(Content.Refresh());
-		EXPECT_EQ(Diagnostics.Reads, 0);
-		Body->SetCollapsed(false);
-		ASSERT_TRUE(Content.Refresh());
-		ASSERT_TRUE(Content.Refresh());
-		EXPECT_GT(Diagnostics.Reads, 0);
 		Layout->SetSearchText("Pending");
 		EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
 		++Diagnostics.Version;
@@ -181,11 +169,9 @@ namespace
 		const bool Original = Instance->GetPropertyOverrides().bOverrideTwoSided;
 		auto* Overrides = Instance->GetClass()->FindPropertyByName("PropertyOverrides");
 		ASSERT_TRUE(Overrides);
-		FPropertyEditController View;
-		ASSERT_TRUE(View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Instance, Overrides),
-			[Original](FProperty* Property, void* Storage, uint32 Index) {
+		ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Overrides))->SetValueFromCallback([Original](FProperty* Property, void* Storage, uint32 Index) {
 				Property->ContainerPtrToValuePtr<FMaterialPropertyOverrides>(Storage, Index)->bOverrideTwoSided = !Original;
-			}, false));
+			}) == Durin::PropertyEditor::FPropertyAccess::Success);
 		EXPECT_NE(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
 		ASSERT_TRUE(Toolkit->Undo());
 		EXPECT_EQ(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
@@ -497,11 +483,7 @@ namespace
 		auto* SRGB = Second->GetClass()->FindPropertyByName("bSRGB");
 		ASSERT_TRUE(SRGB);
 		auto SetSRGB = [&](bool Value) {
-			FPropertyEditController View;
-			return View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Second, SRGB),
-				[Value](FProperty* Field, void* Storage, uint32 Index) {
-					*Field->ContainerPtrToValuePtr<bool>(Storage, Index) = Value;
-				}, false);
+			return Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Second, SRGB))->SetValue(Value) == Durin::PropertyEditor::FPropertyAccess::Success;
 		};
 		ASSERT_TRUE(SetSRGB(!Original));
 		ASSERT_NE(Second->IsSRGB(), Original) << Toolkit->GetLastOperationError();

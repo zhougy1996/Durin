@@ -7,11 +7,10 @@
 #include "PropertyEditor/DetailGroup.h"
 #include "PropertyEditor/DetailWidgetRow.h"
 
-namespace Durin { class IDetailLayoutBuilder; class MDetailsViewBase; }
+namespace Durin { class IDetailLayoutBuilder; }
 
 namespace Durin::PropertyEditor
 {
-	class FPropertyEditor;
 
 	template<typename T>
 	class TDiscretePropertyEdit
@@ -113,7 +112,6 @@ namespace Durin::PropertyEditor
 			if (Collection->GetSize() != Size || Revision != Collection->GetRevision()) return {};
 			return Size;
 		}
-		auto GetRevision() const -> uint64 { return Revision; }
 		auto IsMap() const -> bool { return dynamic_cast<IPropertyHandleMap*>(Collection.get()) != nullptr; }
 		auto GetIndex() const -> std::optional<uint64> { return Index; }
 		enum class EAction { Add, Clear, Insert, Remove, Up, Down };
@@ -164,74 +162,4 @@ namespace Durin::PropertyEditor
 	using FRetainedDetailRow = std::variant<FRetainedPropertyRow, FRetainedCustomRow>;
 	// Rows borrow their layout handles. Multiple layouts intersect by reflected identity and placement.
 	DURINED_API auto BuildDetailRows(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> std::vector<FRetainedDetailRow>;
-
-	// Rows live until the form is rebuilt. An object can expose several leaves of one member.
-	class FRetainedPropertyRefresh
-	{
-	public:
-		FRetainedPropertyRefresh() = default;
-		DURIN_NONCOPYABLE(FRetainedPropertyRefresh)
-		// Publish only to a passive display. Do not edit the source or rebuild rows during refresh.
-		template<typename TBinding, typename TPublish>
-		auto Add(DObject& Owner, const std::shared_ptr<TBinding>& Binding, decltype(Binding->Read()) Initial, TPublish Publish) -> void
-		{
-			const auto& Handle = Binding->GetHandle();
-			const auto State = Handle ? Handle->GetEditState() : EPropertyEditState::ReadOnly;
-			auto Update = [Binding, Last = Initial, Publish = std::move(Publish)]
-				(bool Force, std::optional<double> Angle) mutable {
-				const auto Value = [&] {
-					if constexpr (std::is_same_v<decltype(Binding->Read()), std::optional<FNumericValue>>)
-						if (Angle) return std::optional<FNumericValue>(*Angle);
-					return Binding->Read();
-				}();
-				if (Value.has_value() != Last.has_value()) return false;
-				if (!Value) return true;
-				if (!Force)
-				{
-					if constexpr (std::is_same_v<decltype(Last), std::optional<FName>>)
-					{
-						if (Value->Equals(*Last, ENameCase::CaseSensitive)) return true;
-					}
-					else if (Value == Last) return true;
-				}
-				Last = Value;
-				InvalidateSamples();
-				Publish(*Value);
-				return true;
-			};
-			std::optional<uint64> Revision;
-			if constexpr (std::is_same_v<TBinding, FCollectionPropertyEdit>)
-				if (Initial && !Binding->IsMap()) Revision = Binding->GetRevision();
-			AddRow(Owner, Handle, Binding->GetMemberProperty(), Handle ? Handle->GetStorageProperty() : Binding->GetLeaf(),
-				State, Revision, std::move(Update));
-		}
-		DURINED_API auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
-		auto InvalidateAll() -> void { InvalidateSamples(); bAll = true; }
-		// False requests a form rebuild after a change in availability or edit permission.
-		DURINED_API auto Refresh(const DObject* LiveOwner = nullptr) -> bool;
-		// The host validates layout dependencies before sampling every displayed owner.
-		DURINED_API auto RefreshVisibleOwners() -> bool;
-		DURINED_API auto Clear() -> void;
-
-	private:
-		friend class Durin::MDetailsViewBase;
-		auto RefreshValidatedOwners() -> bool;
-		static DURINED_API auto InvalidateSamples() -> void;
-		DURINED_API auto AddRow(DObject& Owner, const std::shared_ptr<IPropertyHandle>& Handle,
-			const FProperty* Member, const FProperty* Leaf, EPropertyEditState State, std::optional<uint64> Revision,
-			std::function<bool(bool, std::optional<double>)> Update) -> void;
-		struct FRow
-		{
-			const FProperty* Member;
-			const FProperty* Leaf;
-			std::shared_ptr<FPropertyEditor> Editor;
-			std::function<bool(bool, std::optional<double>)> ReadAndPublish;
-			auto Update(bool Force) -> bool;
-			bool bDirty = false;
-		};
-		std::unordered_multimap<FObjectKey, FRow, FObjectKeyHash> ByOwner;
-		// Node addresses survive rehash. Clear pending work before destroying the rows.
-		std::vector<FRow*> Pending;
-		bool bAll = false;
-	};
 }

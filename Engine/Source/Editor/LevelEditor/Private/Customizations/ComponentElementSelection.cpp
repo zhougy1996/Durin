@@ -20,12 +20,18 @@ namespace Durin::LevelEditor
 		}
 	}
 
+	auto FComponentElementSelection::GetRevision() const -> uint64
+	{
+		return SelectionState ? SelectionState->Revision : 0;
+	}
+
 	auto FComponentElementSelection::Modify() -> void
 	{
 		if (!SelectionState)
 			SelectionState.Reset(NewObject<DLevelEditorSelectionState>(GetTransientPackage(), NAME_None,
 				EObjectFlags::Transactional | EObjectFlags::Transient));
 		if (GUndo) SelectionState->Modify(false);
+		++SelectionState->Revision;
 	}
 
 	auto FComponentElementSelection::Clear() -> void
@@ -73,7 +79,8 @@ namespace Durin::LevelEditor
 		auto* Component = Selection.GetSelectedComponent();
 		if (!SelectionState || SelectionState->Component.Get() != Component) return Empty;
 		auto& Elements = SelectionState->Elements;
-		if (!Elements.empty()) std::erase_if(Elements, std::not_fn(MakeElementValidator(Component)));
+		if (!Elements.empty() && std::erase_if(Elements, std::not_fn(MakeElementValidator(Component))))
+			++SelectionState->Revision;
 		return Elements;
 	}
 

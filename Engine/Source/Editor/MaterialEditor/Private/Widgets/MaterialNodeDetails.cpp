@@ -2,6 +2,10 @@
 #include "Widgets/MaterialControls.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "MaterialGraph.h"
+#include "Graph/MaterialGraphValueTypes.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
+#include "Materials/MaterialFunction.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionParameter.h"
@@ -29,6 +33,120 @@ namespace Durin::MaterialEditor::Controls
 			Input->SetName(FName(Label));
 			Row->AddChild(Input, FMonaBoxSize::Fill());
 			Panel.AddChild(Row);
+		}
+
+		auto Literal(MVerticalBox& Panel, EMaterialProgramValueType Type, FMaterialProgramLiteral Value,
+			std::function<bool(FMaterialProgramLiteral)> Submit) -> void
+		{
+			if (Type > EMaterialProgramValueType::Float4) return;
+			auto Row = std::make_shared<MHorizontalBox>();
+			using L = FMaterialProgramLiteral;
+			constexpr std::array Members{&L::X, &L::Y, &L::Z, &L::W};
+			for (size_t Index = 0; Index <= size_t(Type); ++Index)
+			{
+				auto Member = Members[Index];
+				Row->AddChild(Number(std::string(1, "XYZW"[Index]), Value.*Member, [=](double Next) mutable {
+					Value.*Member = float(Next);
+					return Submit(Value);
+				}), FMonaBoxSize::Fill());
+			}
+			Panel.AddChild(Row);
+		}
+
+		auto InputDefaults(MVerticalBox& Panel, const FMaterialFunctionSignature& Signature, FMaterialFunctionPort Port,
+			std::function<bool(FMaterialFunctionPort)> Write) -> void
+		{
+			using Kind = EMaterialFunctionDefaultKind;
+			Panel.AddChild(MCheckBox::Create("Advanced", Port.bAdvanced, [=](bool Enabled) mutable {
+				Port.bAdvanced = Enabled;
+				Write(Port);
+			}));
+			std::vector<std::pair<Kind, FGuid>> Options;
+			std::vector<std::string> Labels;
+			std::optional<size_t> Selected;
+			ForEachFunctionDefault(Signature, Port, [&](std::string Label, Kind Value, FGuid Id) {
+				if (Value == Port.Default.Kind && (Value != Kind::Input || Id == Port.Default.InputId)) Selected = Options.size();
+				Labels.push_back(std::move(Label));
+				Options.emplace_back(Value, Id);
+			});
+			Panel.AddChild(Choice("Default", std::move(Labels), Selected.value_or(Options.size()), [=](size_t Index) mutable {
+				if (Index == Selected) return;
+				const auto [Value, Id] = Options[Index];
+				Port.Default = {.Kind = Value, .InputId = Id};
+				Write(Port);
+			}));
+			if (Port.Default.Kind == Kind::Numeric)
+				Literal(Panel, Port.Type, Port.Default.Numeric, [=](auto Value) mutable {
+					Port.Default.Numeric = Value;
+					return Write(Port);
+				});
+			if (Port.Default.Kind == Kind::MaterialAttributes)
+				for (const auto& Attribute : FMaterialAttributeDefinitionMap::GetDefinitions())
+				{
+					const auto Property = Attribute.Property;
+					Panel.AddChild(std::make_shared<MLabel>(std::string(Attribute.Name)));
+					Literal(Panel, GetMaterialSurfaceOutputType(Property), GetMaterialSurfaceOutputDefault(std::as_const(Port.Default.Surface), Property),
+						[=](auto Value) mutable {
+							GetMaterialSurfaceOutputDefault(Port.Default.Surface, Property) = Value;
+							return Write(Port);
+						});
+				}
+		}
+
+		auto PortDetails(MVerticalBox& Panel, FMaterialFunctionPort Port, const FEditNode& Edit) -> void
+		{
+			std::vector<std::string> Labels;
+			for (auto Type : FunctionPortTypes) Labels.emplace_back(GetProgramTypeName(Type));
+			const auto Selected = std::ranges::find(FunctionPortTypes, Port.Type) - FunctionPortTypes.begin();
+			Panel.AddChild(Choice("Type", std::move(Labels), Selected, [Edit, Port](size_t Index) {
+				Edit([&](auto& Node) { return Node.SetFunctionPort(ChangeFunctionPortType(Port, FunctionPortTypes[Index])); });
+			}));
+			Panel.AddChild(Number("Order", Port.DisplayOrder, [Edit, Port](double Value) mutable {
+				Port.DisplayOrder = int32(Value);
+				return Edit([&](auto& Node) { return Node.SetFunctionPort(Port); });
+			}, nullptr, true));
+		}
+
+		auto InputDetails(MVerticalBox& Panel, const FMaterialGraphPin& Target, const FEditNode& Edit,
+			const std::function<void(FGuid)>& Navigate) -> void
+		{
+			const auto& View = Target.GetOwningNode()->GetView();
+			const auto& Pin = View.Inputs[Target.DisplayIndex];
+			auto Label = Pin.Name;
+			if (!Target.LinkedTo.empty())
+			{
+				const auto* Link = Target.LinkedTo.front();
+				const auto& Source = Link->GetOwningNode()->GetView();
+				if (!Pin.bActive) Label += " (unused)";
+				auto Title = std::format("{}  {}.{}", Label, Source.PrimaryLabel, Source.Outputs[Link->DisplayIndex].Name);
+				Panel.AddChild(MButton::Create(Title, [Navigate, Id = Source.Node.Id] { Navigate(Id); }));
+				if (!Pin.bSupportsConstant) return;
+				Label += " when disconnected";
+			}
+			else if (Pin.PortId.IsValid())
+			{
+				Panel.AddChild(std::make_shared<MWrappedLabel>(Label + "  " + DescribeFunctionDefault(Pin.Default)));
+				return;
+			}
+			else if (Pin.MaterialProperty == EMaterialProperty::MP_Normal)
+			{
+				Panel.AddChild(std::make_shared<MLabel>("Default tangent-space normal (0, 0, 1)"));
+				return;
+			}
+			else if (View.Node.UsesMeshUV(Pin)) Panel.AddChild(std::make_shared<MLabel>("Mesh UV0"));
+
+			if (!Pin.bActive) return;
+			const auto PinId = Target.GetId();
+			if (Pin.bSupportsConstant)
+				Panel.AddChild(MCheckBox::Create(Label + " constant", Pin.bUseConstant, [Edit, PinId](bool Use) {
+					Edit([&](auto& Node) { return Node.SetPinUseConstant(Node.FindPinById(PinId), Use); });
+				}));
+			if (Pin.InlineDefault.Kind != EMaterialInputDefaultKind::Literal || (Pin.bSupportsConstant && !Pin.bUseConstant)) return;
+			Panel.AddChild(std::make_shared<MLabel>(Label));
+			Literal(Panel, Pin.InlineDefault.Type, Pin.InlineDefault.Literal, [Edit, PinId, Default = Pin.InlineDefault](auto Value) mutable {
+				Default.Literal = Value;
+				return Edit([&](auto& Node) { return Node.PinDefaultValueChanged(Node.FindPinById(PinId), Default); });
+			});
 		}
 
 		auto CollectionDetails(MVerticalBox& Panel, const DMaterialExpressionCollectionParameter& Expression,
@@ -154,69 +272,115 @@ namespace Durin::MaterialEditor::Controls
 					}));
 			}
 		}
+
+		auto ExpressionDetails(MVerticalBox& Panel, const DMaterialGraph& Graph, DMaterialExpression* Expression,
+			const FMaterialGraphNodeView& View, const FEditNode& Edit, std::function<void(std::string)> Error,
+			std::weak_ptr<FMaterialParameterPreview> Preview) -> void
+		{
+			if (Expression->CanRenameNode())
+				TextField(Panel, "Name", Expression->GetEditableName(), [Edit](const std::string& Text) {
+					return Edit([&](auto& Node) { return Node.OnRenameNode(Text); });
+				});
+			if (const auto* In = Cast<DMaterialExpressionFunctionInput>(Expression))
+			{
+				if (auto* Function = Cast<DMaterialFunction>(Graph.GetMaterialOrFunction()))
+					InputDefaults(Panel, Function->GetFunctionSignature(), In->Port, [Edit](auto Next) {
+						return Edit([&](auto& Node) { return Node.SetFunctionPort(Next); });
+					});
+				PortDetails(Panel, In->Port, Edit);
+			}
+			else if (const auto* Out = Cast<DMaterialExpressionFunctionOutput>(Expression))
+				PortDetails(Panel, Out->Port, Edit);
+			if (View.Node.IsConstant())
+				Literal(Panel, View.Node.ResultType, View.Node.GetConstantLiteral(), [Edit, Type = View.Node.ResultType](auto Value) {
+					return Edit([&](auto& Node) { return Node.SetConstantValue(MakeParameterValue(Type, Value)); });
+				});
+			if (auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression))
+			{
+				auto Channels = Mask->GetChannels();
+				auto Row = std::make_shared<MHorizontalBox>();
+				for (size_t Index = 0; Index < Channels.size(); ++Index)
+					Row->AddChild(MCheckBox::Create(std::string(1, "RGBA"[Index]), Channels[Index], [=](bool Enabled) mutable {
+						Channels[Index] = Enabled;
+						Edit([&](auto& Node) { return Node.SetComponentMask(Channels); });
+					}));
+				Panel.AddChild(Row);
+			}
+			if (auto* Param = Cast<DMaterialExpressionParameter>(Expression))
+				ParameterDetails(Panel, *Param, Edit, Error, Preview);
+			if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Expression))
+			{
+				TextField(Panel, "Name", Bool->Name.ToString(), [Edit, Value = Bool->DefaultValue](const auto& Text) {
+					return Edit([&](auto& Node) { return SetStaticBool(Node, FName(Text), Value); });
+				});
+				Panel.AddChild(MCheckBox::Create("Default value", Bool->DefaultValue, [Edit, Name = Bool->Name](bool Value) {
+					Edit([&](auto& Node) { return SetStaticBool(Node, Name, Value); });
+				}));
+			}
+			auto CustomData = [&](auto* Data) {
+				if (!Data) return;
+				Panel.AddChild(Number("Data index", Data->DataIndex, [Edit, Count = Data->ComponentCount](double Value) {
+					return Value >= 0 && Value <= std::numeric_limits<uint32>::max()
+						&& Edit([&](auto& Node) { return SetCustomData(Node, uint32(Value), Count); });
+				}, nullptr, true));
+				Panel.AddChild(Choice("Components", {"1", "2", "3", "4"}, Data->ComponentCount - 1, [Edit, Index = Data->DataIndex](size_t Next) {
+					Edit([&](auto& Node) { return SetCustomData(Node, Index, uint32(Next + 1)); });
+				}));
+			};
+			CustomData(Cast<DMaterialExpressionPrimitiveCustomData>(Expression));
+			CustomData(Cast<DMaterialExpressionInstanceCustomData>(Expression));
+			if (auto* Collection = Cast<DMaterialExpressionCollectionParameter>(Expression))
+				CollectionDetails(Panel, *Collection, Edit, Error);
+			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
+				Panel.AddChild(Reference("Function", DMaterialFunctionInterface::StaticClass(), Call->Function.Get(),
+					[Edit](DObject* Object) {
+						return Edit([&](auto& Node) { return SetFunctionAsset(Node, Cast<DMaterialFunctionInterface>(Object)); });
+					}, std::move(Error), false));
+			if (const auto* Mode = Expression->GetTextureSampleReadMode())
+				Panel.AddChild(Choice("Sampling", {"Implicit", "Level", "Bias", "Grad"}, size_t(*Mode), [Edit](size_t Index) {
+					Edit([&](auto& Node) { return SetTextureReadMode(Node, EMaterialTextureReadMode(Index)); });
+				}));
+			if (const auto* Scene = Cast<DMaterialExpressionSceneTexture>(Expression))
+			{
+				const auto Id = Scene->SceneTextureId;
+				std::vector<std::string> Labels;
+				for (const auto& Input : MaterialSceneTextures) Labels.emplace_back(Input.Label);
+				Panel.AddChild(Choice("Scene input", std::move(Labels), size_t(Id), [Edit, Filtered = Scene->bFiltered](size_t Index) {
+					Edit([&](auto& Node) { return SetSceneInput(Node, EMaterialSceneTextureId(Index), Filtered); });
+				}));
+				if (IsValidMaterialSceneTextureRead(Id, EMaterialSceneTextureFilter::Linear))
+					Panel.AddChild(MCheckBox::Create("Linear filtering", Scene->bFiltered, [Edit, Id](bool Enabled) {
+						Edit([&](auto& Node) { return SetSceneInput(Node, Id, Enabled); });
+					}));
+				else Panel.AddChild(std::make_shared<MLabel>("Point sampling only"));
+				if (Id == EMaterialSceneTextureId::SceneDepth) Panel.AddChild(std::make_shared<MLabel>("Positive view Z in world units"));
+				if (Id == EMaterialSceneTextureId::DeviceDepth) Panel.AddChild(std::make_shared<MLabel>("Raw device depth [0, 1]"));
+			}
+			if (auto* Get = Cast<DMaterialExpressionGetMaterialAttributes>(Expression))
+				for (const auto& Attribute : FMaterialAttributeDefinitionMap::GetDefinitions())
+					Panel.AddChild(MCheckBox::Create(std::string(Attribute.Name), Get->IsSelected(Attribute.Property),
+						[Edit, Id = Attribute.AttributeID](bool Enabled) {
+							Edit([&](auto& Node) { return Node.SetAttributeOutputEnabled(Id, Enabled); });
+						}));
+		}
 	}
 
 	auto BuildNodeDetails(MVerticalBox& Panel, DMaterialGraph& Graph, DMaterialGraphNode& Selected,
-		const FEditNode& Edit, std::function<void(std::string)> Error, std::weak_ptr<FMaterialParameterPreview> Preview) -> void
+		const FEditNode& Edit, std::function<void(FGuid)> Navigate,
+		std::function<void(std::string)> Error, std::weak_ptr<FMaterialParameterPreview> Preview) -> void
 	{
 		auto* Expression = Selected.GetMaterialExpression();
-		if (!Expression) return;
-		if (auto* Param = Cast<DMaterialExpressionParameter>(Expression))
-			ParameterDetails(Panel, *Param, Edit, Error, Preview);
-		if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Expression))
+		const auto& View = Selected.GetView();
+		if (Expression) ExpressionDetails(Panel, Graph, Expression, View, Edit, std::move(Error), Preview);
+		const bool Overrides = Cast<DMaterialExpressionSetMaterialAttributes>(Expression) != nullptr;
+		if (Overrides) AttributeInputs(Panel, Graph, Selected, Edit);
+		for (const auto& Pin : Selected.GetPins())
 		{
-			TextField(Panel, "Name", Bool->Name.ToString(), [Edit, Value = Bool->DefaultValue](const auto& Text) {
-				return Edit([&](auto& Node) { return SetStaticBool(Node, FName(Text), Value); });
-			});
-			Panel.AddChild(MCheckBox::Create("Default value", Bool->DefaultValue, [Edit, Name = Bool->Name](bool Value) {
-				Edit([&](auto& Node) { return SetStaticBool(Node, Name, Value); });
-			}));
+			if (Pin.Direction != EMaterialGraphPinDirection::Input) continue;
+			const auto& Input = View.Inputs[Pin.DisplayIndex];
+			if (Overrides && Input.InputIndex != 0) continue;
+			if (!Input.bActive && (Pin.LinkedTo.empty() || Input.MaterialProperty)) continue;
+			InputDetails(Panel, Pin, Edit, Navigate);
 		}
-		auto CustomData = [&](auto* Data) {
-			if (!Data) return;
-			Panel.AddChild(Number("Data index", Data->DataIndex, [Edit, Count = Data->ComponentCount](double Value) {
-				return Value >= 0 && Value <= std::numeric_limits<uint32>::max()
-					&& Edit([&](auto& Node) { return SetCustomData(Node, uint32(Value), Count); });
-			}, nullptr, true));
-			Panel.AddChild(Choice("Components", {"1", "2", "3", "4"}, Data->ComponentCount - 1, [Edit, Index = Data->DataIndex](size_t Next) {
-				Edit([&](auto& Node) { return SetCustomData(Node, Index, uint32(Next + 1)); });
-			}));
-		};
-		CustomData(Cast<DMaterialExpressionPrimitiveCustomData>(Expression));
-		CustomData(Cast<DMaterialExpressionInstanceCustomData>(Expression));
-		if (auto* Collection = Cast<DMaterialExpressionCollectionParameter>(Expression))
-			CollectionDetails(Panel, *Collection, Edit, Error);
-		if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
-			Panel.AddChild(Reference("Function", DMaterialFunctionInterface::StaticClass(), Call->Function.Get(),
-				[Edit](DObject* Object) {
-					return Edit([&](auto& Node) { return SetFunctionAsset(Node, Cast<DMaterialFunctionInterface>(Object)); });
-				}, std::move(Error), false));
-		if (const auto* Mode = Expression->GetTextureSampleReadMode())
-			Panel.AddChild(Choice("Sampling", {"Implicit", "Level", "Bias", "Grad"}, size_t(*Mode), [Edit](size_t Index) {
-				Edit([&](auto& Node) { return SetTextureReadMode(Node, EMaterialTextureReadMode(Index)); });
-			}));
-		if (const auto* Scene = Cast<DMaterialExpressionSceneTexture>(Expression))
-		{
-			const auto Id = Scene->SceneTextureId;
-			std::vector<std::string> Labels;
-			for (const auto& Input : MaterialSceneTextures) Labels.emplace_back(Input.Label);
-			Panel.AddChild(Choice("Scene input", std::move(Labels), size_t(Id), [Edit, Filtered = Scene->bFiltered](size_t Index) {
-				Edit([&](auto& Node) { return SetSceneInput(Node, EMaterialSceneTextureId(Index), Filtered); });
-			}));
-			if (IsValidMaterialSceneTextureRead(Id, EMaterialSceneTextureFilter::Linear))
-				Panel.AddChild(MCheckBox::Create("Linear filtering", Scene->bFiltered, [Edit, Id](bool Enabled) {
-					Edit([&](auto& Node) { return SetSceneInput(Node, Id, Enabled); });
-				}));
-			else Panel.AddChild(std::make_shared<MLabel>("Point sampling only"));
-			if (Id == EMaterialSceneTextureId::SceneDepth) Panel.AddChild(std::make_shared<MLabel>("Positive view Z in world units"));
-			if (Id == EMaterialSceneTextureId::DeviceDepth) Panel.AddChild(std::make_shared<MLabel>("Raw device depth [0, 1]"));
-		}
-		if (auto* Get = Cast<DMaterialExpressionGetMaterialAttributes>(Expression))
-			for (const auto& Attribute : FMaterialAttributeDefinitionMap::GetDefinitions())
-				Panel.AddChild(MCheckBox::Create(std::string(Attribute.Name), Get->IsSelected(Attribute.Property),
-					[Edit, Id = Attribute.AttributeID](bool Enabled) {
-						Edit([&](auto& Node) { return Node.SetAttributeOutputEnabled(Id, Enabled); });
-					}));
-		if (Cast<DMaterialExpressionSetMaterialAttributes>(Expression)) AttributeInputs(Panel, Graph, Selected, Edit);
 	}
 }

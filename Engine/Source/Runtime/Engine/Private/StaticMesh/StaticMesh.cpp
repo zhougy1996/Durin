@@ -335,6 +335,7 @@ namespace Durin
 			return {};
 		}
 		MaterialSlots[SlotIndex].Name = Name;
+		++MaterialSlotsRevision;
 		NotifyStaticMeshCompilationMutation(*this);
 		if (RenderData && SlotIndex < RenderData->MaterialSlots.size())
 			RenderData->MaterialSlots[SlotIndex].Name = Name.ToString();
@@ -383,6 +384,7 @@ namespace Durin
 			if (InMaterialSlots != nullptr)
 			{
 				MaterialSlots = std::move(*InMaterialSlots);
+				++MaterialSlotsRevision;
 			}
 #if DURIN_WITH_EDITORONLY_DATA
 			if (PreparedSource) Source = std::move(*PreparedSource);
@@ -606,6 +608,7 @@ namespace Durin
 			InSource.ReleaseGeometry();
 			Source = std::move(InSource);
 			MaterialSlots = std::move(Slots);
+			++MaterialSlotsRevision;
 			AssetImportData = &ImportData;
 			NotifyCollisionSourceChanged();
 		}
@@ -624,6 +627,7 @@ namespace Durin
 
 	auto DStaticMesh::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
+		if (!Event.MemberProperty || Event.MemberProperty->NamePrivate == FName("MaterialSlots")) ++MaterialSlotsRevision;
 		Super::PostEditChangeProperty(Event);
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
@@ -679,6 +683,7 @@ namespace Durin
 		FMeshMaterialSlotDefinition& Slot = MaterialSlots[SlotIndex];
 		if (Slot.DefaultMaterial == Material) return;
 		Slot.DefaultMaterial = Material;
+		++MaterialSlotsRevision;
 		NotifyStaticMeshCompilationMutation(*this);
 		MarkPackageDirty();
 

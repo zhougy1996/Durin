@@ -5,15 +5,6 @@
 
 namespace Durin::PropertyEditor
 {
-	// Passive projections share only within one uninterrupted traversal.
-	struct FPropertyReadScope
-	{
-		FPropertyReadScope() { Invalidate(); }
-		~FPropertyReadScope() { Invalidate(); }
-		static auto Invalidate() -> void { ++Pass; }
-		static inline thread_local uint64 Pass = 0;
-	};
-
 	class FPropertyNode;
 	class FItemPropertyNode;
 	class FComplexPropertyNode;

@@ -41,9 +41,7 @@ namespace Durin::MaterialEditor
 		{
 			auto& Metadata = Parameter.Metadata;
 			Metadata.Id = FGuid::NewGuid();
-			Metadata.Name = FName(BaseName);
-			for (uint32 Suffix = 1; Material.FindParameterDefinition(Metadata.Name); ++Suffix)
-				Metadata.Name = FName(std::format("{}{}", BaseName, Suffix));
+			Metadata.Name = UniqueParameterName(Material, BaseName);
 			Metadata.DisplayName = Metadata.Name.ToString();
 		}
 
@@ -221,7 +219,7 @@ namespace Durin::MaterialEditor
 			return AcceptsCreationSource(*Default, *Source);
 		}
 		if (const auto* Port = std::get_if<FMaterialGraphPortCreation>(&Action.Payload))
-			return HasFunctionPorts() && Port->Type <= EMaterialProgramValueType::MaterialAttributes
+			return HasFunctionPorts() && std::ranges::contains(FunctionPortTypes, Port->Type)
 				&& (!Source || (Port->bOutput && AcceptsPort(Port->Type, *Source)));
 		if (std::holds_alternative<FMaterialGraphCollectionParameterCreation>(Action.Payload)) return !Source;
 		return true; // Function calls use the signature of the loaded asset.

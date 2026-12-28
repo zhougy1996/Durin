@@ -1,9 +1,9 @@
 #pragma once
 
-#include "PropertyEditor/RetainedPropertyLayout.h"
+#include "PropertyEditor/DetailRowBindings.h"
 
 namespace Durin::PropertyEditor
 {
-	auto MakeColorEditor(DObject& Owner, const std::shared_ptr<IPropertyHandle>& Handle,
-		const FDetailWidgetContext& Context, FRetainedPropertyRefresh& Rows) -> std::shared_ptr<MWidget>;
+	auto MakeColorEditor(const std::shared_ptr<IPropertyHandle>& Handle,
+		const FDetailWidgetContext& Context, FDetailRowBindings& Rows) -> std::shared_ptr<MWidget>;
 }

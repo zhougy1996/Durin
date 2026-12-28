@@ -72,7 +72,7 @@ durin_add_native_test(EditorObjectTests
 		Private/Editor/TransactionHistoryTests.cpp
 		Private/Editor/TransactionAnnotationTests.cpp
 		Private/Editor/TransactionReinstancingTests.cpp
-		Private/Editor/ReflectedPropertyEditSessionTests.cpp
+		Private/Editor/ReflectedPropertyHandleTests.cpp
 		Private/Editor/ReflectedPropertyTransactionTests.cpp
 		Private/Editor/ReflectedPropertyContainerTests.cpp
 		Private/Editor/EditorFunctionActionTests.cpp

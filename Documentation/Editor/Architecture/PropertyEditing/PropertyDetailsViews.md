@@ -68,8 +68,7 @@ read-only checks still apply. Use `AddDetailTextRows` for a searchable group
 of read-only facts in the same category. Give each field a unique stable label within the group. Mona uses the property columns and offers Copy for the original value. An individual match filters the fields, while a category match reveals the whole group. Pre-search expansion survives filtering. A collapsed group skips ordinary reads. Active searches track value changes even for groups without a current match. Supply `DetailTextChanges` with the metadata that controls expensive formatting. Keep bulk acquisition and rendering out of these readers.
 
 Default rows include transient properties and editor actions. Level Editor
-filters transient properties. The view observes the editor transactor when
-available. Keep any supplied workspace commands alive until close.
+filters transient properties. Keep any supplied workspace commands alive until close.
 
 `MDetailsView` builds the
 property maps. `MDetailsViewBase` owns the widget tree, search, expansion,
@@ -79,12 +78,19 @@ privately for group arrows and reset icons.
 The view drains deferred actions in order before checking live targets. Nested
 ticks cannot traverse a partially updated form. Layout invalidation requests
 one rebuild. A tick checks the host, registration and layout dependencies, then
-validates each root list including embedded owners. Structural changes rebuild
-the affected presentation after traversal. During a captured map-key edit,
-defer validation of the retired element until release.
+validates each root list including embedded owners. Changes to the selected
+objects, layout dependencies or customization registry rebuild the property maps.
+Container shape, search, filters and row permissions only replace the displayed
+rows. During a captured map-key edit, defer validation of the retired element
+until release.
 
-Passive custom refresh checks the row generation, owners, edit condition
-and row-specific dependencies. `IsRowCurrent` is valid only within that pass.
+Property notifications queue the affected member on every matching row. A
+whole-object notification or transaction replay queues the affected owner's rows.
+Each multi-selection binding tracks all participating owners. Repeated changes
+coalesce before the next tick. Numeric, boolean and enum controls can switch
+between mixed and common values in place. The widget setters own paint and
+layout invalidation. An ordinary edit does not request a new layout.
+
 Commands and pickers use `IsCurrent` to check the selection and layout again.
 `PrepareWrite` rechecks after settling an active edit and after host handoff.
 `Close` cancels any remaining preview, drops deferred actions, removes listeners
@@ -125,26 +131,23 @@ whose lifetime covers the cached layout.
 - `AddCustomRow` returns a [widget row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailWidgetRow.h)
   owned by the layout. Use `WholeRowContent` for a complete widget tree or
   `ValueContent` for a value beside a label. Use the optional search callback
-  for dynamic keywords. The layout owns placement, filtering and the
-  `IsEnabled` predicate. Function requests
+  for dynamic keywords. The layout owns placement and filtering. Function requests
   follow [Editor Function Actions](EditorFunctionActions.md).
 
-The retained factory runs only for a matching row. Create fresh widgets for
-each form and copy the context callbacks that the widgets need. Use `Text`
-for a live diagnostic and `Button` for a discrete action. Custom controls
-must respect `bReadOnly` and call `PrepareWrite` before submitting an edit
-through the existing handle or feature command. The host checks the owner,
-selection and form generation across handoff. A refresh callback updates
-passive values in place and returns false to request new controls. Recheck
-domain identities such as slot indices before writing.
+A matching factory returns its widget directly. Bind display values through
+[Mona attributes](../../../Runtime/Application/MonaWidgets.md#bound-attributes).
+Use `Context.ObjectText` for object diagnostics and `Context.Button` for a discrete action.
+Register notification-driven controls with `WatchObjectChanges` or `WatchCommandChanges`.
+The control setter owns invalidation. Dynamic groups can replace their local
+content when the source structure changes. Check `bReadOnly` and `PrepareWrite`
+before editing. Recheck domain identities such as slot indices after handoff.
 
 Use `MultiObjectContent` to register a separate factory for a selection.
 Give it a stable operation identifier and the actual target of the row.
 A counterpart must appear exactly once per visible layout in the same group
 and owner role. Targets must be distinct, live and of the same class.
 The primary factory receives their weak references in `Context.Objects`.
-Every target's enable predicate participates in command admission, including
-after handoff. Bind a shared handle for a batch edit. Use `ObjectText` for
+The host rechecks every target after handoff. Bind a shared handle for a batch edit. Use `ObjectText` for
 a per-object diagnostic. Single-object factories never run for a selection.
 
 ## Layout Cache And Search

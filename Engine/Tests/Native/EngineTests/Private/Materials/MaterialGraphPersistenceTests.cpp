@@ -1,6 +1,5 @@
 #include "MaterialShaderTestOutput.h"
 #include "NativeDObjectTestSupport.h"
-#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"

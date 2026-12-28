@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Materials/MaterialTypes.h"
 #include "DObject/WeakObjectPtr.h"
 
@@ -62,21 +62,17 @@ namespace Durin::MaterialEditor
 
 		static auto SelectControl(const FMaterialParameterDefinition& Definition) -> EMaterialParameterControlKind;
 		auto SubmitValueEdit(
-			FPropertyEditController& PropertyView,
-			const FPropertyViewContext& Context,
+			const std::function<void(std::string)>& Error,
 			const FMaterialParameterPanelEntry& Entry,
-			const FMaterialParameterValue& Value,
-			bool bContinuous
+			const FMaterialParameterValue& Value
 		) const -> bool;
 		auto SetOverrideEnabled(
-			FPropertyEditController& PropertyView,
-			const FPropertyViewContext& Context,
+			const std::function<void(std::string)>& Error,
 			const FMaterialParameterPanelEntry& Entry,
 			bool bEnabled
 		) const -> bool;
 		auto RemoveOrphan(
-			FPropertyEditController& PropertyView,
-			const FPropertyViewContext& Context,
+			const std::function<void(std::string)>& Error,
 			const FMaterialParameterPanelEntry& Entry
 		) const -> bool;
 

@@ -1,4 +1,4 @@
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureSource.h"
 #include "Image/Image.h"
@@ -23,9 +23,6 @@ TEST(FAssetPropertyEditTests, PreservesPreviewCancellationAndAssetUndoRedo)
 	Texture->SetSource(std::move(Source));
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	std::string Error;
-	Durin::FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Error = Message; }};
-	Durin::FPropertyEditController View;
 	auto* Resolution = Texture->GetClass()->FindPropertyByName("MaxResolution");
 	ASSERT_NE(Resolution, nullptr);
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Texture, Resolution);
@@ -33,24 +30,23 @@ TEST(FAssetPropertyEditTests, PreservesPreviewCancellationAndAssetUndoRedo)
 	const auto AssignResolution = [](Durin::FProperty* Property, void* Container, uint32 Index) {
 		*Property->ContainerPtrToValuePtr<uint32>(Container, Index) = 512;
 	};
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Target, AssignResolution, true)) << Error;
+	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(Target);
+	ASSERT_TRUE(EditedHandle->SetValueFromCallback(AssignResolution, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
-	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
-	ASSERT_TRUE(Transactions->Undo());
+	ASSERT_TRUE(EditedHandle->CancelInteractiveChange());
+	EXPECT_FALSE(Transactions->CanUndo());
 	EXPECT_EQ(Texture->GetMaxResolution(), Original);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Target, AssignResolution, false)) << Error;
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Target)->SetValueFromCallback(AssignResolution) == Durin::PropertyEditor::FPropertyAccess::Success);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Texture->GetMaxResolution(), Original);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
 	auto* Declarations = Collection->GetClass()->FindPropertyByName("Declarations");
 	ASSERT_NE(Declarations, nullptr);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Durin::FPropertyEditTarget::ForMember(Collection, Declarations),
-		[](Durin::FProperty* Property, void* Container, uint32 Index) {
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Collection, Declarations))->SetValueFromCallback([](Durin::FProperty* Property, void* Container, uint32 Index) {
 			*Property->ContainerPtrToValuePtr<std::vector<Durin::FMaterialParameterCollectionDeclaration>>(Container, Index) = {
 				{.Id = Durin::FGuid::NewGuid(), .Name = Durin::FName("Amount"), .Type = Durin::EMaterialParameterType::Scalar}};
-		}, false)) << Error;
+		}) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Collection->GetDeclarations().size(), 1u);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Collection->GetDeclarations().empty());

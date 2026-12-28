@@ -9,7 +9,6 @@
 namespace Durin
 {
 	struct FEditorHistoryCommands;
-	class DTransactor;
 	class IDetailHostContext;
 
 	struct FDetailsViewHeader
@@ -31,7 +30,6 @@ namespace Durin
 		std::function<FDetailsViewHeader(const std::shared_ptr<MVerticalBox>&)> BuildHeader;
 		std::function<std::shared_ptr<IDetailHostContext>()> CreateHostContext;
 		// Optional workspace services. Commands must outlive the open view.
-		DTransactor* History = nullptr;
 		const FEditorHistoryCommands* Commands = nullptr;
 	};
 

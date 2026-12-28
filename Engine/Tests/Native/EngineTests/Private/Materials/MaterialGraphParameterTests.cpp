@@ -21,7 +21,6 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
-#include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/PropertyEditing.h"
 
 TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)

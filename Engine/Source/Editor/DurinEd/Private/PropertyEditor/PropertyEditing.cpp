@@ -17,8 +17,8 @@
 #include "Logging/LogMacros.h"
 #include "Misc/AssertionMacros.h"
 #include "Tools/EditorScriptCall.h"
-#include "PropertyEditor/PropertyEditSession.h"
 #include "Transactions/Transactor.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
@@ -128,7 +128,6 @@ namespace Durin
 		const bool bInteractive = (Flags & EPropertyValueSetFlags::InteractiveChange) != 0;
 		if (!bChanged && (bInteractive || !bInteractiveChangeInProgress)) return;
 		bInteractiveChangeInProgress = bInteractive;
-		FPropertyReadScope::Invalidate();
 		NotifyMutation(Target, Flags);
 		// Follow this handle's rename and final gesture notification, never a second structural edit.
 		if (EditedKey && Target.BoundRevision && IsMapKeyTarget(Target))
@@ -408,15 +407,10 @@ namespace Durin
 
 	auto FPropertyEditTarget::IsSameMutationTarget(const FPropertyEditTarget& Other) const -> bool
 	{
-		return SnapshotContainer == Other.SnapshotContainer && IsSameStableTarget(Other);
-	}
-
-	auto FPropertyEditTarget::IsSameStableTarget(const FPropertyEditTarget& Other) const -> bool
-	{
-		if (Object != Other.Object || MemberProperty != Other.MemberProperty
+		if (SnapshotContainer != Other.SnapshotContainer || Object != Other.Object || MemberProperty != Other.MemberProperty
 			|| LeafProperty != Other.LeafProperty || SnapshotProperty != Other.SnapshotProperty
 			|| SnapshotArrayIndex != Other.SnapshotArrayIndex
-			|| LogicalIdentity != Other.LogicalIdentity || Path.size() != Other.Path.size()) return false;
+			|| Path.size() != Other.Path.size()) return false;
 		for (size_t Index = 0; Index < Path.size(); ++Index)
 		{
 			const FPropertyEditPathSegment& Left = Path[Index];
@@ -452,7 +446,7 @@ namespace Durin
 	}
 
 	auto FPropertyValueDraft::AssignLeaf(const FPropertyEditTarget& Target, const FResolvedPropertyValue& Leaf,
-		const FAssignment& Assign, bool* Duplicate) -> std::expected<void, std::string>
+		const FAssignment& Assign) -> std::expected<void, std::string>
 	{
 		if (!IsMapKeyTarget(Target)) return Assign(Leaf);
 
@@ -478,19 +472,11 @@ namespace Durin
 
 		const auto Result = MapProperty->RenameKeyChecked(Map.Container, Leaf.Container, Proposed.GetValue(), Map.ArrayIndex);
 		if (Result == EContainerOpResult::DuplicateKey)
-		{
-			if (Duplicate) *Duplicate = true;
 			return std::unexpected(std::string("Map keys must be unique."));
-		}
 		if (Result != EContainerOpResult::Success)
 			return std::unexpected(std::format("Reflected map key rename failed (result {}).", static_cast<uint32>(Result)));
 		RenamedKey = std::move(Snapshot);
 		return {};
-	}
-
-	auto FPropertyEditTarget::MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool
-	{
-		return ChangeType == Other.ChangeType && IsSameMutationTarget(Other);
 	}
 
 	auto FPropertyValueDraft::SupportsCoordinateDraft(const FPropertyEditTarget& Target) -> bool
@@ -640,12 +626,12 @@ namespace Durin
 			return true;
 		}
 		constexpr auto Stale = "The property transaction is no longer active.";
-		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
+		if (!PropertyEditor::FPropertyHandleBase::CanPublish()) return std::unexpected(Stale);
 		if (WriteTarget.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
 			Object->MarkPackageDirty();
 		else
 			(void)Object->Modify();
-		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
+		if (!PropertyEditor::FPropertyHandleBase::CanPublish()) return std::unexpected(Stale);
 		if (!TargetObject.IsValid()) return std::unexpected(Unavailable);
 		// A direct FVector3 member has no setter or omitted fields. Assignment
 		// publishes exactly the normalized value already compared above.
@@ -711,17 +697,24 @@ namespace Durin
 	auto PropertyEditor::FPropertyHandleBase::WriteSelection(EPropertyValueSetFlags::Type Flags,
 		const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>
 	{
+		std::expected<bool, std::string> Result;
+		if (!RunChange(Flags, [&] {
+			Result = PublishSelection(Flags, Prepare);
+			return Result.has_value();
+		})) return std::unexpected(LastError);
+		return Result;
+	}
+
+	auto PropertyEditor::FPropertyHandleBase::PublishSelection(EPropertyValueSetFlags::Type Flags,
+		const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>
+	{
 		LastError.clear();
 		auto Fail = [&](std::string Message) -> std::expected<bool, std::string> {
 			LastError = std::move(Message);
 			return std::unexpected(LastError);
 		};
-		if (!IsEditable() || !FPropertyEditSession::CanPublish() || !CanApplyEditorEdit())
+		if (!IsEditable() || !FPropertyHandleBase::CanPublish() || !CanApplyEditorEdit())
 			return Fail("The selection is no longer editable.");
-		const auto Target = ResolveTarget();
-		FScopedTransaction Scope("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
-			Target.Object, !(Flags & EPropertyValueSetFlags::NotTransactable)
-				&& !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional));
 		std::vector<FPendingWrite> Writes(PerObject.size());
 		std::vector<TStrongObjectPtr<DObject>> Owners;
 		Owners.reserve(PerObject.size());
@@ -733,7 +726,7 @@ namespace Durin
 			const TGuardValue Guard(H.Pending, &Writes[I]);
 			if (auto Result = Prepare(H); !Result) return Fail(Result.error());
 		}
-		if (!IsEditable() || !FPropertyEditSession::CanPublish()) return Fail("The selection changed during validation.");
+		if (!IsEditable() || !FPropertyHandleBase::CanPublish()) return Fail("The selection changed during validation.");
 		bool Changed = false;
 		for (size_t I = 0; I < Writes.size(); ++I)
 		{
@@ -747,7 +740,7 @@ namespace Durin
 				Field.Object->MarkPackageDirty();
 			else (void)Field.Object->Modify();
 		}
-		if (!IsEditable() || !FPropertyEditSession::CanPublish()) return Fail("The selection changed during recording.");
+		if (!IsEditable() || !FPropertyHandleBase::CanPublish()) return Fail("The selection changed during recording.");
 		// Modify can run package listeners. Never overwrite sibling edits made by a listener.
 		for (size_t I = 0; I < Writes.size(); ++I)
 		{

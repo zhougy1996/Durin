@@ -7,6 +7,7 @@
 #include "Rendering/MonaDrawElements.h"
 #include "MonaCoreAPI.h"
 #include "Widgets/MListSelection.h"
+#include "Widgets/MonaAttribute.h"
 
 namespace Durin
 {
@@ -283,6 +284,37 @@ namespace Durin
 		MONACORE_API virtual auto AsWidget() -> std::shared_ptr<MWidget>;
 		virtual auto IsWindow() -> bool { return false; }
 
+		// Registration is keyed per widget. Rebinding replaces the previous getter.
+		// Apply uses the normal setter so each widget owns its invalidation reason.
+		template<typename T, typename F>
+		auto RegisterAttribute(FName Key, TAttribute<T> Value, F Apply) -> void
+		{
+			if (!CanChange()) return;
+			if (!Value.IsBound())
+			{
+				UnregisterAttribute(Key);
+				Apply(Value.Get());
+				return;
+			}
+			const bool Live = Value.IsLive();
+			BindAttribute(Key, Live, [Value = std::move(Value), Apply = std::move(Apply), Last = std::optional<T>{}]() mutable {
+				auto Next = Value.Get();
+				if (Last && *Last == Next) return;
+				Last.emplace(std::move(Next));
+				Apply(*Last);
+			});
+		}
+		MONACORE_API auto UnregisterAttribute(FName Key) -> void;
+		MONACORE_API auto InvalidateAttributes() -> void;
+		auto BindEnabled(TAttribute<bool> Value) -> void
+		{
+			RegisterAttribute("Enabled", std::move(Value), [this](bool Next) { SetEnabled(Next); });
+		}
+		auto BindCollapsed(TAttribute<bool> Value) -> void
+		{
+			RegisterAttribute("Collapsed", std::move(Value), [this](bool Next) { SetCollapsed(Next); });
+		}
+
 		auto GetParent() const -> std::shared_ptr<MWidget> { return ParentWidget.lock(); }
 		auto SetName(FName InName) -> MWidget* { Name = InName; return this; }
 		auto GetName() const -> FName { return Name; }
@@ -415,6 +447,21 @@ namespace Durin
 		FMonaSlot ParentSlot;
 		FPlacementData PlacementData;
 		std::vector<std::shared_ptr<MWidget>> Children;
+		struct FAttributeBinding
+		{
+			FName Key;
+			bool Live;
+			std::function<void()> Evaluate;
+		};
+		struct FAttributes
+		{
+			std::vector<std::shared_ptr<FAttributeBinding>> Bindings;
+			bool Queued = false;
+			bool Live = false;
+		};
+		std::unique_ptr<FAttributes> Attributes;
+		MONACORE_API auto BindAttribute(FName Key, bool Live, std::function<void()> Evaluate) -> void;
+		auto UpdateAttributes(bool Live) -> void;
 		FMonaWidgetRoot* Root = nullptr;
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};

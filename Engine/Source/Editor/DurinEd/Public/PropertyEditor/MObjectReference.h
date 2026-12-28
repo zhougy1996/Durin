@@ -26,10 +26,10 @@ namespace Durin::PropertyEditor
 			TObjectKey<AActor> ContextActor = {}, std::function<bool()> IsCurrent = {},
 			FReferenceActions Actions = {}, FReferenceAssetFilter Filter = {}) -> std::shared_ptr<MObjectReference>;
 		DURINED_API auto Display(const FReferenceDisplay& State) -> void;
-		DURINED_API auto Refresh() -> void;
 
 	private:
 		auto Toggle() -> void;
+		auto UpdateChoices(std::string_view Text) -> void;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
 		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;

@@ -3,11 +3,17 @@
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
 #include "DObject/ObjectKey.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "Transactions/Transactor.h"
 
 namespace Durin
 {
+	struct FEditorFunctionContext
+	{
+		bool bShouldTransact = true;
+		std::function<void(std::string)> ReportError;
+		bool bReadOnly = false;
+	};
+
 	// Requests own identities only; they are re-resolved after finishing a property edit.
 	struct FEditorFunctionRequest
 	{
@@ -27,11 +33,9 @@ namespace Durin
 		bool bInvoked = false;
 	};
 
-	DURINED_API auto CanExecuteEditorFunction(const FPropertyViewContext& Context,
+	DURINED_API auto CanExecuteEditorFunction(const FEditorFunctionContext& Context,
 		const FEditorFunctionRequest& Request) -> EEditorFunctionError;
-	DURINED_API auto ExecuteEditorFunctions(const FPropertyViewContext& Context,
+	DURINED_API auto ExecuteEditorFunctions(const FEditorFunctionContext& Context,
 		std::span<const FEditorFunctionRequest> Requests, const std::function<bool()>& Prepare) -> FEditorFunctionResult;
-	DURINED_API auto ExecuteEditorFunction(FPropertyEditController& View, const FPropertyViewContext& Context,
-		const FEditorFunctionRequest& Request) -> FEditorFunctionResult;
 	DURINED_API auto DescribeEditorFunctionError(EEditorFunctionError Error) -> std::string_view;
 }

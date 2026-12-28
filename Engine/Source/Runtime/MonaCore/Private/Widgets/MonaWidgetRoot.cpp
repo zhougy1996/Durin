@@ -563,7 +563,22 @@ namespace Durin
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		const auto& Snapshot = CachedElements.Snapshot;
-		if (bTraversing || bDispatch) return Snapshot;
+		if (bTraversing || bDispatch || bUpdatingAttributes) return Snapshot;
+		// Setters run outside traversal, before the retained paint fast path.
+		// Invalidations raised during this pass are consumed on the next update.
+		if (!DirtyAttributes.empty() || !LiveAttributes.empty())
+		{
+			const TGuardValue Updating(bUpdatingAttributes, true);
+			const auto Live = LiveAttributes;
+			for (const auto& Widget : std::exchange(DirtyAttributes, {}))
+				if (Widget->Root == this) Widget->UpdateAttributes(false);
+			for (const auto& Widget : Live)
+			{
+				if (Widget->Root != this) continue;
+				const auto Parent = Widget->GetParent();
+				if (!Parent || !Parent->IsEffectivelyCollapsed()) Widget->UpdateAttributes(true);
+			}
+		}
 		LastPaint = {};
 		if (!Menus.PendingRow.expired()) Menus.UpdatePending(*this, TimeSeconds ? *TimeSeconds : FTime::Seconds());
 		if (Pending.empty() && DeferredInvalidations.empty() && Invalidation.Widgets.Volatile.empty()

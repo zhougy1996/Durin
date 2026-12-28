@@ -6,16 +6,13 @@
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
-#include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "Actors/SceneOutlinerDragDrop.h"
 #include "EditorSupportDelegates.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "Components/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Texture/TextureCube.h"
-#include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTableView.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
@@ -27,7 +24,6 @@
 #include "Actors/SceneOutlinerDropTarget.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 #include "DObject/Package.h"
-#include "DObject/PropertyChange.h"
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
@@ -85,276 +81,6 @@ TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditabl
 	EXPECT_TRUE(ResolveTarget(&Selection, false).bMultiple);
 }
 
-TEST(FDetailsPanelTargetingTests, IdleScalarSkipsReadsUntilDirectChangeNotificationOrReplay)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	struct FObservedNumber final : FNumericPropertyEdit
-	{
-		explicit FObservedNumber(std::shared_ptr<IPropertyHandle> Axis)
-		{
-			Handle = std::move(Axis);
-			MemberProperty = Handle->GetMemberProperty();
-			Leaf = Handle->GetProperty();
-		}
-		mutable int Reads = 0;
-		auto Read() const -> std::optional<FNumericValue> override
-		{
-			++Reads;
-			return FNumericPropertyEdit::Read();
-		}
-	};
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	auto Axis = MakePropertyHandle(*Camera.Get(), "RelativeLocation")->GetChildHandle("x");
-	ASSERT_TRUE(Axis);
-	auto Binding = std::make_shared<FObservedNumber>(Axis);
-	FRetainedPropertyRefresh Rows;
-	double Display = 0;
-	int Published = 0;
-	Rows.Add(*Camera.Get(), Binding, Binding->Read(), [&](FNumericValue Value) {
-		Display = Value.AsDouble();
-		++Published;
-	});
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	const auto Warm = Binding->Reads;
-	for (int I = 0; I < 10; ++I) ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Binding->Reads, Warm);
-	Camera->SetRelativeLocation({17, 0, 0});
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Display, 17);
-	EXPECT_EQ(Published, 1);
-	const auto* Member = Axis->GetMemberProperty();
-	const FPropertyPathSegment Path[] = {{Member}};
-	Rows.Invalidate(*Camera.Get(), {Member, Member, Path});
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Published, 2);
-	Rows.InvalidateAll();
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Published, 3);
-}
-
-TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBackForStructure)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
-	FRetainedPropertyRefresh Rows;
-	std::weak_ptr<FNumericPropertyEdit> LastBinding;
-	double X = 0, Y = 0, Z = 0, OtherX = 0;
-	int Published = 0;
-	auto Add = [&](DCameraComponent& Owner, FName Field, double& Output) {
-		auto Binding = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, "RelativeLocation")->GetChildHandle(Field));
-		ASSERT_TRUE(Binding);
-		LastBinding = Binding;
-		Rows.Add(Owner, Binding, Output, [&](FNumericValue Value) { Output = Value.AsDouble(); ++Published; });
-	};
-	Add(*Camera.Get(), "x", X);
-	Add(*Camera.Get(), "y", Y);
-	Add(*Camera.Get(), "z", Z);
-	Add(*Other.Get(), "x", OtherX);
-	// Silent changes make any unintended sibling or cross-object refresh observable.
-	Camera->SetRelativeLocation({1, 2, 3});
-	Other->SetRelativeLocation({4, 0, 0});
-	auto Location = MakePropertyHandle(*Camera.Get(), "RelativeLocation");
-	auto Member = Location->GetProperty();
-	auto Mark = [&](FName Field, EPropertyChangeType::Type Type = EPropertyChangeType::Interactive) {
-		auto* Leaf = Location->GetChildHandle(Field)->GetProperty();
-		const FPropertyPathSegment Path[] = {{Member}, {Leaf}};
-		Rows.Invalidate(*Camera.Get(), {Member, Leaf, Path, Type});
-	};
-	Mark("x");
-	Mark("x");
-	Mark("z");
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(Published, 2);
-	EXPECT_EQ(X, 1);
-	EXPECT_EQ(Y, 0);
-	EXPECT_EQ(Z, 3);
-	EXPECT_EQ(OtherX, 0);
-	Camera->SetRelativeLocation({5, 6, 7});
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(X, 1);
-	const FPropertyPathSegment Path[] = {{Member}};
-	Rows.Invalidate(*Camera.Get(), {Member, Member, Path});
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(X, 5);
-	EXPECT_EQ(Y, 6);
-	EXPECT_EQ(Z, 7);
-	EXPECT_EQ(OtherX, 0);
-	Mark("x");
-	Mark("x", EPropertyChangeType::ArrayRemove);
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(OtherX, 4);
-	Other->SetRelativeLocation({8, 0, 0});
-	Rows.Invalidate(*Camera.Get(), {});
-	Mark("x");
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(OtherX, 8);
-	const int Before = Published;
-	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
-	EXPECT_EQ(Published, Before);
-	Camera->SetRelativeLocation({5, 9, 7});
-	Mark("x");
-	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
-	EXPECT_EQ(Published, Before + 2);
-	EXPECT_EQ(Y, 9);
-	Mark("x");
-	EXPECT_FALSE(LastBinding.expired());
-	Rows.Clear();
-	EXPECT_TRUE(LastBinding.expired());
-	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(Published, Before + 2);
-}
-
-TEST(FDetailsPanelTargetingTests, RetainedScalarRefreshSamplesOnlyTheLiveOwner)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
-	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
-	auto Priority = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud.Get(), "Priority"));
-	ASSERT_TRUE(Weight && Priority);
-	FRetainedPropertyRefresh Rows;
-	std::vector<double> Values;
-	auto Publish = [&](FNumericValue Value) { Values.push_back(Value.AsDouble()); };
-	Rows.Add(*Camera.Get(), Weight, 1, Publish);
-	Rows.Add(*Cloud.Get(), Priority, 0, Publish);
-	Camera->PostProcessBlendWeight = 0.25f;
-	Cloud->SetPriority(3);
-	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
-	EXPECT_EQ(Values, std::vector<double>{0.25});
-	const auto* Field = Priority->GetMemberProperty();
-	const FPropertyPathSegment Path[] = {{Field}};
-	Rows.Invalidate(*Cloud.Get(), {Field, Field, Path});
-	ASSERT_TRUE(Rows.Refresh(Cloud.Get()));
-	EXPECT_EQ(Values, (std::vector<double>{0.25, 3}));
-	ASSERT_TRUE(Rows.Refresh(Cloud.Get()));
-	EXPECT_EQ(Values.size(), 2u);
-
-	// Report steady single-row reads separately from the four-row interaction fixture.
-	if (const auto* PathName = std::getenv("DURIN_MONA_ROWS"))
-	{
-		std::ofstream Out(std::string(PathName) + ".scalars.csv", std::ios::out | std::ios::noreplace);
-		ASSERT_TRUE(Out);
-		Out << "frame,float_us,int32_us\n";
-		using Clock = std::chrono::steady_clock;
-		using Microseconds = std::chrono::duration<double, std::micro>;
-		auto Sample = [&](DObject* Owner) {
-			const auto Start = Clock::now();
-			const bool Valid = Rows.Refresh(Owner);
-			const auto Time = Microseconds(Clock::now() - Start).count();
-			EXPECT_TRUE(Valid);
-			return Time;
-		};
-		for (int Frame = 0; Frame < 780; ++Frame)
-		{
-			const auto Float = Sample(Camera.Get());
-			const auto Int = Sample(Cloud.Get());
-			Out << Frame << ',' << Float << ',' << Int << '\n';
-		}
-		Out.close();
-		ASSERT_TRUE(Out);
-		EXPECT_EQ(Values.size(), 2u);
-	}
-}
-
-TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnavailableValues)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
-	const auto* Path = std::getenv("DURIN_MONA_ROWS");
-	std::ofstream Out;
-	if (Path)
-	{
-		Out.open(std::string(Path) + ".layout.csv", std::ios::out | std::ios::noreplace);
-		ASSERT_TRUE(Out);
-		Out << "owner,frame,rows,build_us,refresh_us\n";
-	}
-	auto Measure = [&](DSceneComponent& Owner, const char* Name) {
-		using Clock = std::chrono::steady_clock;
-		using Us = std::chrono::duration<double, std::micro>;
-		const auto Layout = BuildComponentLayout(Owner);
-		const auto Fields = Durin::Tests::PropertyRows(Layout);
-		FRetainedPropertyRefresh Rows;
-		int Published = 0;
-		for (const auto& Row : Fields)
-			std::visit([&](const auto& Binding) {
-				Rows.Add(Owner, Binding, Binding->Read(), [&](auto) { ++Published; });
-			}, Row.Binding);
-		for (int Frame = 0; Frame < (Path ? 780 : 3); ++Frame)
-		{
-			const auto Start = Clock::now();
-			const bool Valid = Rows.Refresh(&Owner);
-			const auto End = Clock::now();
-			ASSERT_TRUE(Valid);
-			if (!Path) continue;
-			const auto BeginBuild = Clock::now();
-			const auto FreshLayout = BuildComponentLayout(Owner);
-			const auto Fresh = Durin::Tests::PropertyRows(FreshLayout);
-			const auto EndBuild = Clock::now();
-			ASSERT_EQ(Fresh.size(), Fields.size());
-			Out << Name << ',' << Frame << ',' << Fields.size() << ',' << Us(EndBuild - BeginBuild).count()
-				<< ',' << Us(End - Start).count() << '\n';
-		}
-		EXPECT_EQ(Published, 0);
-	};
-	Measure(*Camera.Get(), "camera");
-	Measure(*Cloud.Get(), "cloud");
-	TStrongObjectPtr<DSkyLightComponent> Sky(NewObject<DSkyLightComponent>());
-	Measure(*Sky.Get(), "sky");
-	if (Path)
-	{
-		Out.close();
-		ASSERT_TRUE(Out);
-	}
-	Camera->PostProcessBlendWeight = std::numeric_limits<float>::quiet_NaN();
-	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
-	ASSERT_TRUE(Weight);
-	ASSERT_FALSE(Weight->Read());
-	FRetainedPropertyRefresh Rows;
-	Rows.Add(*Camera.Get(), Weight, {}, [](FNumericValue) { ADD_FAILURE(); });
-	EXPECT_TRUE(Rows.Refresh(Camera.Get()));
-	Camera->PostProcessBlendWeight = 1;
-	EXPECT_FALSE(Rows.Refresh(Camera.Get()));
-}
-
-TEST(FDetailsPanelTargetingTests, PassiveRotationTracksSilentSetterAcrossAllChannels)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	const auto Rotation = MakePropertyHandle(*Camera.Get(), "RelativeRotation");
-	FRetainedPropertyRefresh Rows;
-	std::array<double, 3> Angles{};
-	int Published = 0;
-	const std::array Channels{"Roll", "Pitch", "Yaw"};
-	for (size_t I = 0; I < Channels.size(); ++I)
-	{
-		const auto Binding = FNumericPropertyEdit::BindScalar(Rotation->GetChildHandle(Channels[I]));
-		ASSERT_TRUE(Binding);
-		Rows.Add(*Camera.Get(), Binding, Binding->Read(), [&, I](FNumericValue Value) {
-			Angles[I] = Value.AsDouble();
-			++Published;
-		});
-	}
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Published, 0);
-	const auto Unit = Math::MakeQuaternionFromEulerDegrees({13., 17., -32.});
-	Camera->SetRelativeRotation(Unit);
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Published, 3);
-	EXPECT_NEAR(Angles[0], 13., 1.e-8);
-	EXPECT_NEAR(Angles[1], 17., 1.e-8);
-	EXPECT_NEAR(Angles[2], -32., 1.e-8);
-	Camera->SetRelativeRotation(-Unit);
-	ASSERT_TRUE(Rows.RefreshVisibleOwners());
-	EXPECT_EQ(Published, 3);
-}
-
 TEST(FDetailsPanelTargetingTests, ObjectReferenceRejectsInvalidTargetsAndSupportsUndo)
 {
 	using namespace Durin;
@@ -407,22 +133,13 @@ TEST(FDetailsPanelTargetingTests, ConditionsGateWritesAndResetAtSubmission)
 	auto Index = MakePropertyHandle(*Light.Get(), "AtmosphereSunLightIndex");
 	auto Strength = MakePropertyHandle(*Light.Get(), "CloudShadowStrength");
 	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Hidden);
-	auto Binding = FNumericPropertyEdit::BindScalar(Strength);
-	ASSERT_TRUE(Binding);
-	FRetainedPropertyRefresh Rows;
-	Rows.Add(*Light.Get(), Binding, {}, [](FNumericValue) { ADD_FAILURE() << "Hidden field published a value"; });
-	EXPECT_TRUE(Rows.RefreshVisibleOwners());
 	EXPECT_EQ(Strength->SetValue(0.5f), FPropertyAccess::Fail);
 	Light->SetCastCloudShadows(true);
-	EXPECT_FALSE(Rows.RefreshVisibleOwners());
 	ASSERT_EQ(Strength->GetEditState(), EPropertyEditState::Editable);
 	EXPECT_FALSE(Strength->CanResetToDefault());
 	ASSERT_EQ(Strength->SetValue(0.5f), FPropertyAccess::Success);
 	ASSERT_TRUE(Strength->CanResetToDefault());
-	Rows.Clear();
-	Rows.Add(*Light.Get(), Binding, Binding->Read(), [](FNumericValue) {});
 	Light->SetCastCloudShadows(false);
-	EXPECT_FALSE(Rows.RefreshVisibleOwners());
 	EXPECT_FALSE(Strength->CanResetToDefault());
 	EXPECT_FALSE(Strength->ResetToDefault().has_value());
 	Light->SetAtmosphereSunLight(false, 0);

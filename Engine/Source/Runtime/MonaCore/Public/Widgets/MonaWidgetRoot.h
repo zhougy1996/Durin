@@ -264,6 +264,8 @@ namespace Durin
 		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
 		std::vector<std::shared_ptr<MWidget>> TickableWidgets;
+		std::vector<std::shared_ptr<MWidget>> DirtyAttributes, LiveAttributes;
+		bool bUpdatingAttributes = false;
 		std::optional<double> LastTick;
 		bool bTicking = false;
 		FMonaCachedElementData CachedElements;

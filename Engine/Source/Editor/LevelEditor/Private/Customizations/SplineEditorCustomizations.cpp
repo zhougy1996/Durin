@@ -42,7 +42,7 @@ namespace Durin::LevelEditor
 		}
 
 		auto BuildSplineControls(DSplineComponent& Component, ILevelEditor& Editor, const FDetailWidgetContext& Context)
-			-> FDetailWidgetContent
+			-> std::shared_ptr<MWidget>
 		{
 			auto* Spline = &Component;
 			const auto* Selection = Editor.GetElementSelection();
@@ -92,7 +92,7 @@ namespace Durin::LevelEditor
 			if (Selected.empty())
 			{
 				Text("Choose a control point in the viewport.");
-				return {Box, Current};
+				return Box;
 			}
 			const auto& Point = *Component.GetSplinePoint(Selected.front());
 			Text(std::format("Selected points ({})", Selected.size()));
@@ -164,7 +164,7 @@ namespace Durin::LevelEditor
 			}
 			if (Selected.size() < Component.GetNumSplinePoints())
 				Button("Delete", [Spline](auto& Elements) { DeleteSelectedSplinePoints(Elements, *Spline, true); });
-			return {Box, Current};
+			return Box;
 		}
 
 		class FSplineDetailsCustomization final : public IDetailCustomization
@@ -179,7 +179,18 @@ namespace Durin::LevelEditor
 				Builder.HideProperty(Builder.GetProperty("SplineCurve"));
 				Builder.EditCategory("Spline").AddCustomRow("Spline Edit Points Segments Length Position Rotation Scale Input Key Loop Key Tangents Interpolation Automatic Clamped Aligned Broken Add Duplicate Delete Loop Reorder")
 					.WholeRowContent([&Editor, Spline](const FDetailWidgetContext& Context) {
-						return BuildSplineControls(*Spline, Editor, Context);
+						auto Host = std::make_shared<MSizeBox>();
+						using FInputs = std::pair<std::shared_ptr<const FSplineEvaluationData>, uint64>;
+						const TWeakObjectPtr<DSplineComponent> Weak(Spline);
+						Host->RegisterAttribute("SplineInputs", TAttribute<FInputs>::CreateLive([Weak, &Editor] {
+							const auto* Live = Weak.Get();
+							const auto* Selection = Editor.GetElementSelection();
+							return FInputs{Live ? Live->GetEvaluationData() : nullptr, Selection ? Selection->GetRevision() : 0};
+						}), [Box = Host.get(), Weak, &Editor, Context](const FInputs&) {
+							if (auto* Live = Weak.Get(); Live && Context.IsCurrent())
+								Box->SetContent(BuildSplineControls(*Live, Editor, Context));
+						});
+						return Host;
 					});
 			}
 		};
@@ -211,14 +222,12 @@ namespace Durin::LevelEditor
 				};
 				Builder.EditCategory("Diagnostics").AddCustomRow("Spline Path Generated Segments Diagnostics Edit")
 					.WholeRowContent([OutputText, EditSpline](const FDetailWidgetContext& Context) {
-						auto Output = FDetailWidgetContent::ObjectText(Context, OutputText);
 						auto Box = std::make_shared<MVerticalBox>();
-						Box->AddChild(Output.Widget);
-						Box->AddChild(FDetailWidgetContent::Button(Context, "Edit Spline", EditSpline).Widget);
-						Output.Widget = Box;
-						return Output;
+						Box->AddChild(Context.ObjectText(OutputText));
+						Box->AddChild(Context.Button("Edit Spline", EditSpline));
+						return Box;
 					}).MultiObjectContent("SplineMesh.Output", *Actor, [OutputText](const FDetailWidgetContext& Context) {
-						return FDetailWidgetContent::ObjectText(Context, OutputText);
+						return Context.ObjectText(OutputText);
 					});
 			}
 		};

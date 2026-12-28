@@ -28,7 +28,7 @@
 #include "Toolkits/AssetEditorSession.h"
 #include "Transactions/Transactor.h"
 #include "Components/CameraComponent.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Yaml/Yaml.h"
 #include <gtest/gtest.h>
 
@@ -358,21 +358,20 @@ namespace
 		const auto Original = Camera->GetRelativeLocation();
 		auto Handle = PropertyEditor::MakePropertyHandle(*Camera.Get(), "RelativeLocation");
 		ASSERT_TRUE(Handle);
-		PropertyEditor::FPropertyEditSession Session;
-		ASSERT_TRUE(Session.Begin(Handle, true, true));
-		ASSERT_TRUE(Session.Update(Original + FVector3(1, 0, 0)));
+		auto Session = Handle;
+		ASSERT_TRUE(Session);
+		ASSERT_TRUE(Session->SetValue(Original + FVector3(1, 0, 0), Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 		ASSERT_TRUE(Host->GetTransactor()->IsActive());
 		Toolkit->Deactivate = [&] {
-			if (Session.IsActive())
+			if (Session)
 			{
 				EXPECT_FALSE(Host->IsShutdownRequested());
-				EXPECT_TRUE(Session.Cancel());
+				EXPECT_TRUE(Session->CancelInteractiveChange());
 			}
 			return true;
 		};
 		Host->PreExit();
 		EXPECT_TRUE(Toolkit->IsClosed());
-		EXPECT_FALSE(Session.IsActive());
 		EXPECT_EQ(Camera->GetRelativeLocation(), Original);
 		EXPECT_FALSE(Host->GetTransactor()->IsActive());
 	}
@@ -903,8 +902,6 @@ namespace
 		TickHost();
 		EXPECT_EQ(Edit->GetToolkit(), AssetEditorSubsystem->GetActiveAssetToolkit());
 	}
-
-
 
 	TEST_F(FAssetEditorLifecycleTests, HostFactoryIsEditorLocalAndFailedPresentationDoesNotPublish)
 	{

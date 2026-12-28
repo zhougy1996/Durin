@@ -50,7 +50,6 @@ namespace Durin::MaterialEditor
 	private:
 		uint64 Revision = 0;
 		auto ReportError(std::string Message) const -> void;
-		auto ConvertConstant(FGuid Id) -> void;
 		auto CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool;
 		TStrongObjectPtr<DMaterialGraph> EditorGraph;
 		const FMaterialGraphEditorServices Services;
@@ -157,7 +156,6 @@ namespace Durin::MaterialEditor
 		auto BeginLink(const FMaterialGraphPin& Pin, FVector2f Mouse) -> void { Interaction = FLinkingInteraction{FPinHandle(Pin), Mouse}; }
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
-		auto BreakPinLinks(const FMaterialGraphPin& Pin) -> void;
 		auto DropAsset(DObject& Asset, FVector2f Position) -> bool;
 		auto ValidateInteraction() -> void;
 		auto ResolveSingleSelectedNode() const -> DMaterialGraphNode*;

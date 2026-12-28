@@ -19,7 +19,6 @@ namespace Durin::PropertyEditor
 		auto GetEditState() -> EPropertyEditState;
 		auto IsContainerRow() const -> bool { return Target.BoundRevision || Target.MatchesRow; }
 		auto TrackContainer() -> void;
-		auto HasValidatedCount(uint64 Revision) const -> bool;
 		auto GetRevision() const -> uint64;
 		auto GetNumElements() -> std::optional<uint64>;
 		auto RebuildChildren(bool bNotifyView = true) -> void;

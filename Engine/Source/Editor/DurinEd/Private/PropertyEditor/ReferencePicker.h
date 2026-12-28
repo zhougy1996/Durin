@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset/AssetPicker.h"
+#include "Delegates/Delegate.h"
 #include "PropertyEditor/ReferenceActions.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 
@@ -25,7 +26,9 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> Context,
-			FReferenceAssetFilter Filter = {});
+			FReferenceAssetFilter Filter = {}, std::function<void()> OnChanged = {});
+		~FReferencePicker();
+		auto GetRevision() const -> uint64 { return Revision; }
 		auto Update(std::string_view Text) -> bool;
 		auto Labels() const -> std::vector<std::string>;
 		auto IsActorPicker() const -> bool { return bActors; }
@@ -52,6 +55,8 @@ namespace Durin::PropertyEditor
 		std::string PathPrefix;
 		FAssetPickerConfig Config;
 		std::unique_ptr<AssetPicker::ISearch> Assets;
+		FDelegateHandle ActorChanged;
+		uint64 Revision = 0;
 		TObjectKey<AActor> Context;
 		std::vector<FActorChoice> Actors;
 		bool bWeak = false;

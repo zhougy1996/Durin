@@ -18,7 +18,6 @@ namespace Durin::PropertyEditor
 		auto GetEditState() const -> EPropertyEditState;
 		template<typename T>
 		auto GetValueData(T& OutValue) const -> FPropertyAccess::Result;
-		auto ReadRotation(const FItemPropertyNode& Node) const -> std::optional<double>;
 
 	private:
 		friend class FPropertyHandleBase;
@@ -39,8 +38,13 @@ namespace Durin::PropertyEditor
 		static auto Combine(std::vector<std::shared_ptr<IPropertyHandle>> Handles) -> std::shared_ptr<IPropertyHandle>;
 		auto GetProperty() const -> const FProperty* override
 		{ return PerObject.empty() ? GetStorageProperty() : PerObject.front()->GetProperty(); }
-		explicit FPropertyHandleBase(FPropertyNodeBinding InBinding) : PropertyValue(std::move(InBinding)) {}
-		auto GetPropertyValue() const -> const FPropertyValueImpl& { return PropertyValue; }
+		explicit FPropertyHandleBase(FPropertyNodeBinding InBinding);
+		~FPropertyHandleBase() override;
+		auto CommitInteractiveChange() -> bool override { return EndChange(false); }
+		auto CancelInteractiveChange() -> bool override { return EndChange(true); }
+		auto SetValueFromCallback(const std::function<void(FProperty*, void*, uint32)>& Assign,
+			EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result override;
+		static auto CanPublish() -> bool;
 		auto GetEditState() const -> EPropertyEditState override;
 		auto GetPropertyNode() const -> std::shared_ptr<FItemPropertyNode> { return PropertyValue.Binding.Pin(); }
 		auto BindChild(FPropertyEditTarget Target) const -> std::shared_ptr<IPropertyHandle>;
@@ -100,7 +104,14 @@ namespace Durin::PropertyEditor
 
 	private:
 		auto ResetToDefault() -> std::expected<bool, std::string> override;
-		friend class FPropertyEditSession;
+		struct FInteractiveChange;
+		std::unique_ptr<FInteractiveChange> Interaction;
+		auto StartChange(bool Transact) -> bool;
+		auto EndChange(bool Cancel) -> bool;
+		auto RestorePreview(IPropertyHandle& Handle, const FPropertyValueSnapshot& Original) -> std::expected<bool, std::string>;
+		auto RunChange(EPropertyValueSetFlags::Type Flags, const std::function<bool()>& Write) -> bool;
+		auto PublishSelection(EPropertyValueSetFlags::Type Flags,
+			const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>;
 		template<typename, typename> friend class FPropertyHandleContainer;
 		struct FPendingWrite
 		{
@@ -119,6 +130,9 @@ namespace Durin::PropertyEditor
 			-> std::expected<bool, EPropertyWriteFailure> override;
 		template<typename TWrite>
 		auto PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot = true)
+			-> std::expected<bool, EPropertyWriteFailure>;
+		template<typename TWrite>
+		auto PublishSingle(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot)
 			-> std::expected<bool, EPropertyWriteFailure>;
 		auto WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
 			FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;

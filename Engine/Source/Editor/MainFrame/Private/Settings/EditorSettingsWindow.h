@@ -12,7 +12,6 @@ namespace Durin
 	class MHorizontalBox;
 	class MVerticalBox;
 	class MWidget;
-	namespace PropertyEditor { class MObjectReference; }
 }
 
 namespace Durin::MainFrame
@@ -50,7 +49,6 @@ namespace Durin::MainFrame
 		std::shared_ptr<MSizeBox> Categories, Content;
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MLabel> Error;
-		std::vector<std::shared_ptr<PropertyEditor::MObjectReference>> Pickers;
 		std::string SelectedPage = "editor.appearance";
 		std::string Filter;
 		std::function<bool()> CanEdit;

@@ -179,9 +179,11 @@ namespace Durin
 
 	auto MTextEntry::CancelText() -> void
 	{
+		const bool Changed = Draft && GetDraft() != GetText();
 		Draft.reset();
 		SetVolatilePaint(false);
 		if (CanChange()) Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+		if (Changed && OnTextChanged) OnTextChanged();
 	}
 
 	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
@@ -250,6 +252,7 @@ namespace Durin
 			Draft->Invalid = false;
 			Draft->MeasuredScale = 0;
 			Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+			if (OnTextChanged) OnTextChanged();
 		}
 		else Invalidate(EMonaInvalidateWidgetReason::Paint);
 		return {.bHandled = true};
@@ -305,6 +308,7 @@ namespace Durin
 		if (!CanChange() || Value == GetText()) return;
 		if (IsEditingText()) CancelText();
 		MTextBlock::SetText(std::move(Value));
+		if (OnTextChanged) OnTextChanged();
 	}
 
 	auto MEditableText::SetReadOnly(bool ReadOnly) -> void

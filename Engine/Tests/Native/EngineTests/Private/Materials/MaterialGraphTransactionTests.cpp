@@ -19,7 +19,6 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
-#include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/PropertyEditing.h"
 
 TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsReplayInBothOrders)

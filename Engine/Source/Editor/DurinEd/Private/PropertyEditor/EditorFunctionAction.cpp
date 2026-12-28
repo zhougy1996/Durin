@@ -31,7 +31,7 @@ namespace Durin
 		return "Editor action failed.";
 	}
 
-	auto CanExecuteEditorFunction(const FPropertyViewContext& Context,
+	auto CanExecuteEditorFunction(const FEditorFunctionContext& Context,
 		const FEditorFunctionRequest& Request) -> EEditorFunctionError
 	{
 		if (!IsInGameThread()) return EEditorFunctionError::WrongThread;
@@ -50,15 +50,7 @@ namespace Durin
 		return EEditorFunctionError::None;
 	}
 
-	auto ExecuteEditorFunction(FPropertyEditController& View, const FPropertyViewContext& Context,
-		const FEditorFunctionRequest& Request) -> FEditorFunctionResult
-	{
-		return ExecuteEditorFunctions(Context, {&Request, 1}, [&] {
-			return View.FinishActiveEdit(&Context, PropertyEditor::EEditEndReason::Commit);
-		});
-	}
-
-	auto ExecuteEditorFunctions(const FPropertyViewContext& Context,
+	auto ExecuteEditorFunctions(const FEditorFunctionContext& Context,
 		std::span<const FEditorFunctionRequest> Requests, const std::function<bool()>& Prepare) -> FEditorFunctionResult
 	{
 		FEditorFunctionResult Result;

@@ -22,6 +22,14 @@ namespace Durin
 		// Selection order preserves the last selected element as the primary element.
 		std::vector<LevelEditor::FEditorSubElementSelection> Elements;
 
+		uint64 Revision = 0;
+
+		void PostEditUndo() override
+		{
+			++Revision;
+			Super::PostEditUndo();
+		}
+
 		void Serialize(FArchive& Ar) override
 		{
 			Super::Serialize(Ar);

@@ -65,7 +65,7 @@ namespace Durin
 		auto IsValid() const -> bool { return InitializationError.Code == EPropertyValueDraftError::None; }
 		using FAssignment = std::function<std::expected<void, std::string>(const FResolvedPropertyValue&)>;
 		auto AssignLeaf(const FPropertyEditTarget& Target, const FResolvedPropertyValue& Leaf,
-			const FAssignment& Assign, bool* Duplicate = nullptr) -> std::expected<void, std::string>;
+			const FAssignment& Assign) -> std::expected<void, std::string>;
 		auto GetRenamedKey() const -> const std::optional<FPropertyValueSnapshot>& { return RenamedKey; }
 
 		auto GetError() const -> const FPropertyValueDraftError& { return InitializationError; }
@@ -119,6 +119,7 @@ namespace Durin
 			if (auto Written = Write(Leaf, *this); !Written) return std::unexpected(Written.error());
 			if (auto Valid = ValidatePropertyEditValue(Property, Memory, ArrayIndex); !Valid)
 				return std::unexpected(ToString(Valid.error()));
+			if (IsCoordinateDraft()) return {};
 			if (auto Result = Capture(References); !Result)
 				return std::unexpected(FormatPropertyValueDraftError(Result.error()));
 			return {};

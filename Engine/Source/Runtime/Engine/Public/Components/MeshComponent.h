@@ -44,6 +44,7 @@ namespace Durin
 		ENGINE_API auto ClearMaterialOverrides() -> bool;
 		ENGINE_API auto GetMaterialOverride(uint32 SlotIndex) const -> DMaterialInterface*;
 		ENGINE_API auto HasMaterialOverride(uint32 SlotIndex) const -> bool;
+		auto GetMaterialOverridesRevision() const -> uint64 { return MaterialOverridesRevision; }
 		auto GetOverrideMaterials() const -> const std::vector<TObjectPtr<DMaterialInterface>>& { return OverrideMaterials; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
@@ -61,5 +62,6 @@ namespace Durin
 		// Keep dormant indices across mesh replacement; only non-null overrides are authored.
 		DPROPERTY()
 		std::vector<TObjectPtr<DMaterialInterface>> OverrideMaterials;
+		uint64 MaterialOverridesRevision = 0;
 	};
 }

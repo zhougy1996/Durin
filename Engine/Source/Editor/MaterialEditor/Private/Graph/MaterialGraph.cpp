@@ -335,12 +335,13 @@ namespace Durin::MaterialEditor
 		return PinGraph(Input)->LinkMaterialExpressionsFromGraph(*Input, Input == A ? B : A, Replace, bShouldTransact).DidChange();
 	}
 
-	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact) const -> void
+	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact) const -> FMaterialGraphCommandResult
 	{
 		auto* Graph = PinGraph(Pin);
-		if (!Graph) return;
-		if (Pin->Direction == EMaterialGraphPinDirection::Output) Graph->BreakOutputLinks(*Pin, bShouldTransact);
-		else Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact);
+		if (!Graph) return GraphEditInternals::RejectCommand("The graph pin no longer exists.");
+		return Pin->Direction == EMaterialGraphPinDirection::Output
+			? Graph->BreakOutputLinks(*Pin, bShouldTransact)
+			: Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact);
 	}
 
 	auto DMaterialGraphNode::CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse

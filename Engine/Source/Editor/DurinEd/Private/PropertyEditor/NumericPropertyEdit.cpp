@@ -115,7 +115,7 @@ namespace Durin::PropertyEditor
 	auto FNumericPropertyEdit::PreviewSlider(FNumericValue Proposal, std::string& Error) -> bool
 	{
 		const auto Params = GetParameters();
-		if (!Params.AllowSpin)
+		if (!IsActive() || !Params.AllowSpin)
 		{
 			Error = "This field only accepts typed input.";
 			return false;
@@ -123,24 +123,29 @@ namespace Durin::PropertyEditor
 		// Let existing outliers move back gradually without snapping on first input.
 		if (Proposal.IsFinite())
 		{
-			if (Params.SliderMinimum) Proposal = std::max(Proposal, std::min(*Params.SliderMinimum, Original));
-			if (Params.SliderMaximum) Proposal = std::min(Proposal, std::max(*Params.SliderMaximum, Original));
+			if (Params.SliderMinimum) Proposal = std::max(Proposal, std::min(*Params.SliderMinimum, *Original));
+			if (Params.SliderMaximum) Proposal = std::min(Proposal, std::max(*Params.SliderMaximum, *Original));
 		}
 		return Preview(Proposal, Error);
 	}
 
 	auto FNumericPropertyEdit::Write(FNumericValue Proposal, std::string& Error) -> bool
 	{
+		auto Submit = [&](auto Value) {
+			if (Handle->SetValue(Value, EPropertyValueSetFlags::InteractiveChange) == FPropertyAccess::Success) return true;
+			Error = Handle->GetLastError();
+			return false;
+		};
 		return VisitNumber(Leaf->GetKind(), [&]<typename T>(T) {
 			if constexpr (std::integral<T>)
 			{
-				if (auto Exact = Proposal.AsInteger<T>()) return Session.Update(*Exact, &Error);
+				if (auto Exact = Proposal.AsInteger<T>()) return Submit(*Exact);
 				Error = "Expected a whole number in the property's integer range.";
 			}
 			else
 			{
 				const double Value = Proposal.AsDouble();
-				if (std::abs(Value) <= std::numeric_limits<T>::max()) return Session.Update(static_cast<T>(Value), &Error);
+				if (std::abs(Value) <= std::numeric_limits<T>::max()) return Submit(static_cast<T>(Value));
 				Error = "The property value is outside the floating-point range.";
 			}
 			return false;
@@ -149,20 +154,18 @@ namespace Durin::PropertyEditor
 
 	FNumericPropertyEdit::~FNumericPropertyEdit()
 	{
-		if (IsActive()) Session.Cancel();
+		if (IsActive()) Handle->CancelInteractiveChange();
 	}
 
 	auto FNumericPropertyEdit::Begin(std::string& Error) -> bool
 	{
 		auto Current = Read();
-		bMixed = !Current;
-		if (bMixed) Current = MixedSample();
-		if (!Current || !IsEditable())
+		if (!Current) Current = MixedSample();
+		if (IsActive() || !Current || !IsEditable())
 		{
 			Error = "The property is no longer editable.";
 			return false;
 		}
-		if (!Session.Begin(Handle, true, true, &Error)) return false;
 		Original = *Current;
 		return true;
 	}
@@ -170,15 +173,9 @@ namespace Durin::PropertyEditor
 	auto FNumericPropertyEdit::Finish(bool bCommit, std::string& Error) -> bool
 	{
 		if (!IsActive()) return true;
-		const auto Current = Read();
-		// Restoring a preview is a write too. Let the session report lost access and retain undo.
-		const bool bRestore = IsEditable() && (!bCommit || !Current || (!bMixed && *Current == Original));
-		const auto Result = Session.Finish(bRestore, &Error);
-		if (Result == FPropertyEditSession::EFinishResult::Deferred)
-		{
-			Error = "Wait for the current property notification to finish.";
-			return false;
-		}
-		return Result == FPropertyEditSession::EFinishResult::Closed;
+		Original.reset();
+		if (bCommit ? Handle->CommitInteractiveChange() : Handle->CancelInteractiveChange()) return true;
+		Error = Handle->GetLastError();
+		return false;
 	}
 }

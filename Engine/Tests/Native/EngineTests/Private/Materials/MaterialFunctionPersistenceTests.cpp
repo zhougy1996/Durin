@@ -1,6 +1,6 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -206,17 +206,17 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		const auto Revision = Leaf->GetFunctionRevision();
 		const auto Previous = Static->GetGameThreadShaderMap();
 		ASSERT_TRUE(Previous);
-		PropertyEditor::FPropertyEditSession Gesture;
-		ASSERT_TRUE(Gesture.Begin(PropertyEditor::MakePropertyHandle(*Constant, "Value"), false));
+		auto Gesture = PropertyEditor::MakePropertyHandle(*Constant, "Value");
+		ASSERT_TRUE(Gesture);
 		for (float Offset : {.125f, .25f})
 		{
-			ASSERT_TRUE(Gesture.Update(Offset + Step * .25f));
+			ASSERT_TRUE(Gesture->SetValue(Offset + Step * .25f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange | Durin::PropertyEditor::EPropertyValueSetFlags::NotTransactable) == Durin::PropertyEditor::FPropertyAccess::Success);
 			Manager.ProcessAsyncTasks();
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
 			EXPECT_FALSE(Base->HasScheduledEdits());
 			EXPECT_FALSE(Static->HasScheduledEdits());
 		}
-		ASSERT_TRUE(Gesture.Commit());
+		ASSERT_TRUE(Gesture->CommitInteractiveChange());
 		if (ApplyDraft)
 		{
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);

@@ -8,12 +8,38 @@
 
 namespace Durin::MaterialEditor
 {
+	inline constexpr std::array FunctionPortTypes{
+		EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
+		EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4,
+		EMaterialProgramValueType::Texture2D, EMaterialProgramValueType::TextureCube,
+		EMaterialProgramValueType::MaterialAttributes
+	};
+
 	inline auto InitialFunctionDefault(EMaterialProgramValueType Type) -> EMaterialFunctionDefaultKind
 	{
 		using Kind = EMaterialFunctionDefaultKind;
 		if (Type <= EMaterialProgramValueType::Float4) return Kind::Numeric;
 		if (Type == EMaterialProgramValueType::MaterialAttributes) return Kind::MaterialAttributes;
 		return Kind::None;
+	}
+
+	inline auto ForEachFunctionDefault(const FMaterialFunctionSignature& Signature, const FMaterialFunctionPort& Port,
+		auto Add) -> void
+	{
+		using Kind = EMaterialFunctionDefaultKind;
+		Add("Required input", Kind::None, FGuid{});
+		const auto Initial = InitialFunctionDefault(Port.Type);
+		if (Initial != Kind::None) Add(Initial == Kind::Numeric ? "Numeric" : "Surface", Initial, FGuid{});
+		if (Port.Type == EMaterialProgramValueType::Float2) Add("UV channel 0", Kind::UV0, FGuid{});
+		for (const auto& Input : Signature.Inputs)
+			if (Input.Type == Port.Type && Input.Id != Port.Id) Add("Use " + Input.Name, Kind::Input, Input.Id);
+	}
+
+	inline auto ChangeFunctionPortType(FMaterialFunctionPort Port, EMaterialProgramValueType Type) -> FMaterialFunctionPort
+	{
+		if (Port.Type != Type && Port.Default.IsSet()) Port.Default = {.Kind = InitialFunctionDefault(Type)};
+		Port.Type = Type;
+		return Port;
 	}
 
 	inline auto DescribeFunctionDefault(const FMaterialFunctionDefault& Value) -> std::string

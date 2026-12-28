@@ -73,11 +73,9 @@ namespace Durin::PropertyEditor
 		Clear->SetEnabled(State.bCanClear);
 	}
 
-	auto MObjectReference::Refresh() -> void
+	auto MObjectReference::UpdateChoices(std::string_view Text) -> void
 	{
-		if (!Search) return;
-		const auto Text = Input->IsEditingText() ? Input->GetDraft() : std::string_view(Input->GetText());
-		if (!Search->Update(Text)) return;
+		if (!Search || !Search->Update(Text)) return;
 		const bool RestoreFocus = Choices && Choices->HasFocus();
 		if (Choices) RemoveChild(Choices);
 		auto Labels = Search->Labels();
@@ -145,6 +143,7 @@ namespace Durin::PropertyEditor
 	{
 		if (Search)
 		{
+			UnregisterAttribute("Search");
 			Search.reset();
 			RemoveChild(Input);
 			if (Choices) RemoveChild(Choices);
@@ -154,9 +153,18 @@ namespace Durin::PropertyEditor
 			Value->RequestFocus();
 			return;
 		}
-		Search = std::make_shared<FReferencePicker>(Required, Empty, ContextActor, Filter);
+		auto Changed = [Weak = weak_from_this()] {
+			if (auto Self = Weak.lock()) Self->InvalidateAttributes();
+		};
+		Search = std::make_shared<FReferencePicker>(Required, Empty, ContextActor, Filter, Changed);
 		Menu->SetCollapsed(true);
 		Input = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+		Input->SetOnTextChanged(std::move(Changed));
 		AddChild(Input);
+		using FQuery = std::pair<std::string, uint64>;
+		RegisterAttribute("Search", TAttribute<FQuery>::CreateLambda([this] {
+			const auto Text = Input->IsEditingText() ? Input->GetDraft() : std::string_view(Input->GetText());
+			return FQuery{Text, Search->GetRevision()};
+		}), [this](const FQuery& Query) { UpdateChoices(Query.first); });
 	}
 }

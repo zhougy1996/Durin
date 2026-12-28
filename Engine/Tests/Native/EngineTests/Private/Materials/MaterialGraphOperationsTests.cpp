@@ -899,7 +899,7 @@ TEST(FMaterialGraphOperationsTests, RootCommandsRespectExtendedPropertiesAndSpat
 		SCOPED_TRACE(uint32(Property));
 		ASSERT_TRUE(Graph->PromoteInputToParameter(Graph->FindRootPin(Property), false));
 		EXPECT_TRUE(Material->GetExpressionInputForProperty(Property)->IsConnected());
-		EXPECT_FALSE(MaterialEditing::CanPromoteSurfaceOutput(*Material, Property));
+		EXPECT_FALSE(Graph->PromoteInputToParameter(Graph->FindRootPin(Property), false));
 	}
 	EXPECT_TRUE(CompileGraphAndWait(*Material));
 }

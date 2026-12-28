@@ -12,6 +12,6 @@ namespace Durin::MaterialEditor::Controls
 	using FNodeCommand = std::function<FMaterialGraphCommandResult(DMaterialGraphNode&)>;
 	using FEditNode = std::function<bool(FNodeCommand)>;
 	auto BuildNodeDetails(MVerticalBox& Panel, DMaterialGraph& Graph, DMaterialGraphNode& Selected,
-		const FEditNode& Edit, std::function<void(std::string)> Error,
+		const FEditNode& Edit, std::function<void(FGuid)> Navigate, std::function<void(std::string)> Error,
 		std::weak_ptr<FMaterialParameterPreview> Preview = {}) -> void;
 }

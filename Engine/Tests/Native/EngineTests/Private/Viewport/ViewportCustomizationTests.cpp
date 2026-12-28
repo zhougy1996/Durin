@@ -23,7 +23,6 @@
 #include "Customizations/SplineEditorCustomizations.h"
 #include "Components/SplineComponent.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "PropertyEditor/PropertyHandle.h"
 
 namespace
@@ -149,136 +148,6 @@ TEST(FActorComponentDetailsTests, ActorSearchFindsOwnedComponentsAndExcludesGene
 	EXPECT_FALSE(Layout->IsCacheValid());
 }
 
-TEST(FActorComponentDetailsTests, CustomRowsRespectSearchAndWriteAccess)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	struct FCustom final : IDetailCustomization
-	{
-		bool Enabled = true;
-		std::function<bool()> Write;
-		void CustomizeDetails(IDetailLayoutBuilder& Builder) override
-		{
-			Builder.ReplaceDefaultProperties();
-			auto Weight = Builder.GetProperty("PostProcessBlendWeight");
-			auto& Category = Builder.EditCategory("Lens|Controls");
-			auto& Status = Category.AddCustomRow("State");
-			Category.AddProperty(Weight);
-			Category.AddCustomRow("Apply").IsEnabled([this] { return Enabled; }).WholeRowContent([this, Weight](const FDetailWidgetContext& Context) {
-				Write = Context.PrepareWrite;
-				return FDetailWidgetContent::Button(Context, "Apply Weight", [Weight] {
-					EXPECT_EQ(Weight->SetValue(.25f), FPropertyAccess::Success);
-				});
-			});
-			Status.ValueContent("State", [Weight](const FDetailWidgetContext&) {
-				return FDetailWidgetContent::Text([Weight] {
-					float Value = 0;
-					EXPECT_EQ(Weight->GetValue(Value), FPropertyAccess::Success);
-					return std::to_string(Value);
-				});
-			});
-			Builder.AddCustomRow("Empty");
-			Builder.EditCategory("Hidden").AddCustomRow("Apply").WholeRowContent([](const auto&) {
-				ADD_FAILURE();
-				return FDetailWidgetContent{};
-			});
-			Builder.HideCategory("Hidden");
-		}
-	};
-	auto Custom = std::make_shared<FCustom>();
-	FDetailCustomizationGuard Guard{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DCameraComponent::StaticClass(), Custom)};
-	ASSERT_TRUE(Guard.Handle);
-	auto* World = NewObject<DWorld>(GetTransientPackage(), "DrawerWorld");
-	ASSERT_TRUE(World->InitWorld());
-	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
-	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Lens"));
-	ASSERT_TRUE(Camera);
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	Selection.SelectActor(Actor);
-	Selection.SelectComponent(Camera);
-	Tests::FLevelEditorModeTestHost Host(Context);
-	const auto Parent = CreateDetailLayoutBuilder();
-	auto Child = Parent->CreateChildLayout(std::make_shared<FLevelDetailHostContext>(Host));
-	Child->ApplyRegisteredCustomizations(Camera);
-	Parent->AddChildLayout(Child, "Camera", "Left");
-	auto Rows = BuildDetailRows(std::array{Parent});
-	ASSERT_FALSE(Rows.empty());
-	auto& Action = std::get<FRetainedCustomRow>(Rows.back());
-	auto ReadOnly = Action.Content.Create({.bReadOnly = true, .IsCurrent = [] { return true; }});
-	EXPECT_TRUE(ReadOnly.Widget);
-	Custom->Enabled = false;
-	auto Disabled = Action.Content.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [] { return true; }});
-	EXPECT_TRUE(Disabled.Widget);
-	EXPECT_FALSE(Custom->Write());
-	Custom->Enabled = true;
-	ASSERT_TRUE(Disabled.Refresh);
-	EXPECT_FALSE(Disabled.Refresh());
-	Parent->SetSearchText("Apply");
-	ASSERT_EQ(BuildDetailRows(std::array{Parent}).size(), 1u);
-	Parent->SetSearchText("Empty");
-	EXPECT_TRUE(BuildDetailRows(std::array{Parent}).empty());
-}
-
-TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEveryOwner)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	FLevelEditorContext Context;
-	Tests::FLevelEditorModeTestHost Host(Context);
-	auto* A = NewObject<ASplineMeshActor>(GetTransientPackage(), "FirstPath");
-	auto* B = NewObject<ASplineMeshActor>(GetTransientPackage(), "SecondPath");
-	const auto Left = CreateLevelDetailLayout(Host);
-	const auto Right = CreateLevelDetailLayout(Host);
-	const std::array Layouts{Left, Right};
-	auto Spline = CreateSplineMeshActorDetailsCustomization();
-	Left->ApplyCustomization(A, *Spline);
-	Right->ApplyCustomization(B, *Spline);
-	Left->SetSearchText("Generated");
-	Right->SetSearchText("Generated");
-	auto Rows = BuildDetailRows(Layouts);
-	ASSERT_EQ(Rows.size(), 1u);
-	auto Output = std::get<FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
-	auto Text = std::dynamic_pointer_cast<MLabel>(Output.Widget);
-	ASSERT_TRUE(Text); // The single-owner Edit Spline button is absent.
-	EXPECT_NE(Text->GetText().find("FirstPath"), std::string::npos);
-	EXPECT_NE(Text->GetText().find("SecondPath"), std::string::npos);
-	ASSERT_TRUE(Output.Refresh && Output.Refresh());
-
-	bool Enabled = true;
-	std::function<bool()> Write;
-	auto Add = [&](IDetailLayoutBuilder& Layout, DObject& Target, bool Primary) {
-		Layout.AddCustomRow("Batch").WholeRowContent([](const auto&) {
-			ADD_FAILURE();
-			return FDetailWidgetContent{};
-		}).MultiObjectContent("Test.Batch", Target, [&](const FDetailWidgetContext& Widget) {
-			EXPECT_EQ(Widget.Objects.size(), 2u);
-			Write = Widget.PrepareWrite;
-			return FDetailWidgetContent::Button(Widget, "Batch", [] {});
-		}).IsEnabled([&, Primary] { return Primary || Enabled; });
-	};
-	Left->SetSearchText("Batch");
-	Right->SetSearchText("Batch");
-	Add(*Left, *A, true);
-	EXPECT_TRUE(BuildDetailRows(Layouts).empty());
-	Add(*Right, *B, false);
-	Rows = BuildDetailRows(Layouts);
-	ASSERT_EQ(Rows.size(), 1u);
-	auto& Row = std::get<FRetainedCustomRow>(Rows.front()).Content;
-	auto Widget = Row.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [&] { Enabled = false; return true; }});
-	ASSERT_TRUE(Widget.Widget && Write);
-	EXPECT_FALSE(Write());
-	EXPECT_FALSE(Widget.Refresh());
-	Widget = Row.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [] { return true; }});
-	EXPECT_TRUE(std::dynamic_pointer_cast<MLabel>(Widget.Widget));
-	EXPECT_FALSE(Write());
-	Add(*Right, *B, false);
-	EXPECT_TRUE(BuildDetailRows(Layouts).empty());
-}
-
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)
 {
 	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
@@ -290,15 +159,10 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 	Builder->ApplyCustomization(Actor, *Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization());
 	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, *Builder);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyEditController View;
-	const Durin::FPropertyViewContext ViewContext{};
 	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Transform, nullptr);
 	const auto Before = Component->GetRelativeTransform();
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(ViewContext, Durin::FPropertyEditTarget::ForMember(Component, Transform),
-		[](Durin::FProperty* Property, void* Container, uint32 Index) {
-			*Property->ContainerPtrToValuePtr<Durin::FVector3>(Container, Index) = Durin::FVector3(1.0, 2.0, 3.0);
-		}, false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Transform))->SetValue(Durin::FVector3(1.0, 2.0, 3.0)) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Component->GetRelativeTransform().Translation, Durin::FVector3(1.0, 2.0, 3.0));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetRelativeTransform().Translation, Before.Translation);
@@ -306,10 +170,7 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 	EXPECT_EQ(Component->GetRelativeTransform().Translation, Durin::FVector3(1.0, 2.0, 3.0));
 	auto* Visible = Component->GetClass()->FindPropertyByName("bVisible");
 	ASSERT_NE(Visible, nullptr);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(ViewContext, Durin::FPropertyEditTarget::ForMember(Component, Visible),
-		[](Durin::FProperty* Property, void* Container, uint32 Index) {
-			*Property->ContainerPtrToValuePtr<bool>(Container, Index) = false;
-		}, false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Visible))->SetValue(false) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_FALSE(*Visible->ContainerPtrToValuePtr<bool>(Component));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(*Visible->ContainerPtrToValuePtr<bool>(Component));

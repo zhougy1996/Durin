@@ -45,12 +45,6 @@ namespace
 					static_cast<uint32>(Index)});
 		return static_cast<uint32>(Index);
 	}
-
-	auto MakeContext(FPropertyTransactionHarness& Transactions, std::string& Error)
-		-> Durin::FPropertyViewContext
-	{
-		return {.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); }};
-	}
 }
 
 TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantOverridesHidden)
@@ -123,14 +117,13 @@ TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 	Component->SetStaticMesh(Mesh);
 
 	FPropertyTransactionHarness Transactions;
-	Durin::FPropertyEditController PropertyView;
 	std::string Error;
-	const auto Context = MakeContext(Transactions, Error);
+	auto Report = [&](std::string Message) { Error = std::move(Message); };
 
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Initial(Component, false);
-	ASSERT_TRUE(Initial.AssignMaterial(PropertyView, Context, Initial.GetCurrentEntries()[0], First));
+	ASSERT_TRUE(Initial.AssignMaterial(Report, Initial.GetCurrentEntries()[0], First));
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel WithFirst(Component, false);
-	ASSERT_TRUE(WithFirst.AssignMaterial(PropertyView, Context, WithFirst.GetCurrentEntries()[1], Second));
+	ASSERT_TRUE(WithFirst.AssignMaterial(Report, WithFirst.GetCurrentEntries()[1], Second));
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);
 	EXPECT_EQ(Component->GetMaterialOverride(SecondIndex), Second);
 	ASSERT_TRUE(Transactions->Undo());
@@ -140,15 +133,13 @@ TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 	EXPECT_EQ(Component->GetMaterialOverride(SecondIndex), Second);
 
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Replace(Component, false);
-	ASSERT_TRUE(Replace.AssignMaterial(PropertyView, Context, Replace.GetCurrentEntries()[0], Second, true));
-	EXPECT_EQ(Component->GetMaterialOverride(0), Second);
-	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
+	ASSERT_TRUE(Replace.AssignMaterial(Report, Replace.GetCurrentEntries()[0], Second));
 	EXPECT_EQ(Component->GetMaterialOverride(0), Second);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);
 
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Reset(Component, false);
-	ASSERT_TRUE(Reset.ResetOverride(PropertyView, Context, Reset.GetCurrentEntries()[0]));
+	ASSERT_TRUE(Reset.ResetOverride(Report, Reset.GetCurrentEntries()[0]));
 	EXPECT_EQ(Component->GetMaterialOverride(0), nullptr);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);
@@ -156,7 +147,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 	Component->SetStaticMesh(Durin::DStaticMesh::CreateDebugTriangle());
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel SmallerMesh(Component, false);
 	ASSERT_TRUE(SmallerMesh.HasStoredOverrides());
-	ASSERT_TRUE(SmallerMesh.ClearOverrides(PropertyView, Context));
+	ASSERT_TRUE(SmallerMesh.ClearOverrides(Report));
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);
@@ -205,11 +196,10 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 
 	FPropertyTransactionHarness Transactions;
 	Component->GetPackage()->ClearDirty();
-	Durin::FPropertyEditController PropertyView;
 	std::string Error;
-	const auto Context = MakeContext(Transactions, Error);
+	auto Report = [&](std::string Message) { Error = std::move(Message); };
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Model(Component);
-	ASSERT_TRUE(Model.AssignMaterial(PropertyView, Context, Model.GetCurrentEntries()[0], Material));
+	ASSERT_TRUE(Model.AssignMaterial(Report, Model.GetCurrentEntries()[0], Material));
 	EXPECT_TRUE(Component->GetPackage()->IsDirty());
 	EXPECT_TRUE(Error.empty());
 	ASSERT_TRUE(Transactions->Undo());

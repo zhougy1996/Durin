@@ -32,43 +32,24 @@ namespace Durin::MaterialEditor
 			return FMaterialParameterValue::MakeScalar(std::floor(Scalar + 0.5f));
 		}
 
-		auto SetOverrideIdentity(FPropertyEditTarget& Target, const FMaterialParameterInfo& Info, const FGuid& OrphanId) -> void
-		{
-			if (Info.IsGlobal())
-			{
-				const auto Name = Info.Name.ToString();
-				Target.LogicalIdentity.resize(1 + Name.size());
-				Target.LogicalIdentity.front() = std::byte{1};
-				std::memcpy(Target.LogicalIdentity.data() + 1, Name.data(), Name.size());
-			}
-			else
-			{
-				Target.LogicalIdentity.resize(1 + sizeof(OrphanId));
-				Target.LogicalIdentity.front() = std::byte{0};
-				std::memcpy(Target.LogicalIdentity.data() + 1, &OrphanId, sizeof(OrphanId));
-			}
-		}
-
 		auto SubmitRootArrayEdit(
-			FPropertyEditController& PropertyView,
-			const FPropertyViewContext& Context,
+			const std::function<void(std::string)>& Error,
 			DObject* Object,
 			FArrayProperty* Property,
-			const FGuid& ParameterId,
 			EPropertyChangeType::Type ChangeType,
-			bool bContinuous,
-			const std::function<void(const FArrayProperty&, void*, uint32)>& Mutate,
-			const FMaterialParameterInfo& Info
+			const std::function<void(const FArrayProperty&, void*, uint32)>& Mutate
 		) -> bool
 		{
 			if (!Object || !Property || !Mutate) return false;
 			FPropertyEditTarget Target = FPropertyEditTarget::ForMember(Object, Property);
-			SetOverrideIdentity(Target, Info, ParameterId);
 			Target.ChangeType = ChangeType;
 			const auto Assign = [Mutate](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 					Mutate(*static_cast<FArrayProperty*>(ScratchProperty), ScratchContainer, ScratchArrayIndex);
 				};
-			return PropertyView.SubmitPropertyValueEdit(Context, Target, Assign, bContinuous);
+			auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
+			if (Handle->SetValueFromCallback(Assign) == PropertyEditor::FPropertyAccess::Success) return true;
+			if (Error) Error(Handle->GetLastError());
+			return false;
 		}
 
 		template<typename TRecord>
@@ -187,11 +168,9 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialParameterPanelModel::SubmitValueEdit(
-		FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context,
+		const std::function<void(std::string)>& Error,
 		const FMaterialParameterPanelEntry& Entry,
-		const FMaterialParameterValue& Value,
-		bool bContinuous
+		const FMaterialParameterValue& Value
 	) const -> bool
 	{
 		if (!Entry.Definition || Entry.bOrphan || !Material || !Instance || !Entry.bHasLocalOverride) return false;
@@ -211,20 +190,21 @@ namespace Durin::MaterialEditor
 				if (!Row || Row->ParameterInfo != Entry.ParameterInfo || Row->ParameterId != Entry.ParameterId) continue;
 				auto Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
 				Target.BindArrayRow(&TRecord::ParameterInfo, Row->ParameterInfo, &TRecord::ParameterId, Row->ParameterId);
-				SetOverrideIdentity(Target, Entry.ParameterInfo, Row->ParameterId);
 				TRecord Proposed;
 				Proposed.SetValue(CanonicalizeValue(*Entry.Definition, Value));
-				return PropertyView.SubmitPropertyValueEdit(Context, Target, [Edited = Proposed.Value](FProperty*, void* Container, uint32) {
+				auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
+				if (Handle->SetValueFromCallback([Edited = Proposed.Value](FProperty*, void* Container, uint32) {
 					static_cast<TRecord*>(Container)->Value = Edited;
-				}, bContinuous);
+				}) == PropertyEditor::FPropertyAccess::Success) return true;
+				if (Error) Error(Handle->GetLastError());
+				return false;
 			}
 			return false;
 		});
 	}
 
 	auto FMaterialParameterPanelModel::SetOverrideEnabled(
-		FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context,
+		const std::function<void(std::string)>& Error,
 		const FMaterialParameterPanelEntry& Entry,
 		bool bEnabled
 	) const -> bool
@@ -232,8 +212,8 @@ namespace Durin::MaterialEditor
 		if (!Instance || !Entry.Definition || Entry.bOrphan || Entry.bHasLocalOverride == bEnabled) return false;
 		return VisitMaterialParameterValueType(Entry.Definition->Type, [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
-			return SubmitRootArrayEdit(PropertyView, Context, Instance, Property, Entry.ParameterId,
-				bEnabled ? EPropertyChangeType::ArrayAdd : EPropertyChangeType::ArrayRemove, false,
+			return SubmitRootArrayEdit(Error, Instance, Property,
+				bEnabled ? EPropertyChangeType::ArrayAdd : EPropertyChangeType::ArrayRemove,
 				[Id = Entry.ParameterId, Info = Entry.Definition->GetParameterInfo(), Value = CanonicalizeValue(*Entry.Definition, Entry.Value), bEnabled](
 					const FArrayProperty& ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 					if (bEnabled)
@@ -248,13 +228,12 @@ namespace Durin::MaterialEditor
 						Override->SetValue(Value);
 					}
 					else RemoveScratchOverride<TRecord>(ScratchProperty, ScratchContainer, ScratchArrayIndex, Id, Info);
-				}, Entry.ParameterInfo);
+				});
 		});
 	}
 
 	auto FMaterialParameterPanelModel::RemoveOrphan(
-		FPropertyEditController& PropertyView,
-		const FPropertyViewContext& Context,
+		const std::function<void(std::string)>& Error,
 		const FMaterialParameterPanelEntry& Entry
 	) const -> bool
 	{
@@ -262,12 +241,12 @@ namespace Durin::MaterialEditor
 		if (Entry.ParameterInfo.IsGlobal() && !Instance->IsParameterValueOrphanByInfo(Entry.ParameterInfo)) return false;
 		return VisitMaterialParameterValueType(Entry.Value.GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
-			return SubmitRootArrayEdit(PropertyView, Context, Instance, Property, Entry.ParameterId,
-				EPropertyChangeType::ArrayRemove, false,
+			return SubmitRootArrayEdit(Error, Instance, Property,
+				EPropertyChangeType::ArrayRemove,
 				[Id = Entry.ParameterId, Info = Entry.ParameterInfo](const FArrayProperty& ScratchProperty,
 					void* ScratchContainer, uint32 ScratchArrayIndex) {
 					RemoveScratchOverride<TRecord>(ScratchProperty, ScratchContainer, ScratchArrayIndex, Id, Info);
-				}, Entry.ParameterInfo);
+				});
 		});
 	}
 }

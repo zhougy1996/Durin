@@ -4,7 +4,7 @@
 #include "PropertyEditor/DetailCustomization.h"
 
 #include "LevelEditorAPI.h"
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 
 namespace Durin
 {
@@ -46,17 +46,15 @@ namespace Durin::LevelEditor
 		auto GetCurrentEntries() const -> const std::vector<FStaticMeshMaterialSlotDetailsEntry>& { return CurrentEntries; }
 		LEVELEDITOR_API static auto GetSourceLabel(EStaticMeshMaterialSource Source) -> std::string_view;
 
-		LEVELEDITOR_API auto AssignMaterial(FPropertyEditController& PropertyView, const FPropertyViewContext& Context,
-			const FStaticMeshMaterialSlotDetailsEntry& Entry, DMaterialInterface* Material,
-			bool bContinuous = false) const -> bool;
-		LEVELEDITOR_API auto ResetOverride(FPropertyEditController& PropertyView, const FPropertyViewContext& Context,
+		LEVELEDITOR_API auto AssignMaterial(const std::function<void(std::string)>& Error,
+			const FStaticMeshMaterialSlotDetailsEntry& Entry, DMaterialInterface* Material) const -> bool;
+		LEVELEDITOR_API auto ResetOverride(const std::function<void(std::string)>& Error,
 			const FStaticMeshMaterialSlotDetailsEntry& Entry) const -> bool;
-		LEVELEDITOR_API auto ClearOverrides(FPropertyEditController& PropertyView,
-			const FPropertyViewContext& Context) const -> bool;
+		LEVELEDITOR_API auto ClearOverrides(const std::function<void(std::string)>& Error) const -> bool;
 
 	private:
-		LEVELEDITOR_API auto SubmitOverrideEdit(FPropertyEditController& PropertyView, const FPropertyViewContext& Context,
-			uint32 SlotIndex, DMaterialInterface* Material, EPropertyChangeType::Type ChangeType, bool bContinuous = false) const -> bool;
+		LEVELEDITOR_API auto SubmitOverrideEdit(const std::function<void(std::string)>& Error,
+			uint32 SlotIndex, DMaterialInterface* Material, EPropertyChangeType::Type ChangeType) const -> bool;
 
 		// Non-owning component whose current slot state is snapshotted by this model.
 		DStaticMeshComponent* Component = nullptr;

@@ -122,58 +122,6 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FSplineDetailsCustomizationTests, BuildsPointControlsAndInvalidatesThemWhenSelectionChanges)
-{
-	auto* World = Durin::NewObject<Durin::DWorld>();
-	ASSERT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
-	auto* Level = World->GetPersistentLevel();
-	auto* Actor = Level->SpawnActor<Durin::AActor>("SplineDetailsRowsActor");
-	ASSERT_NE(Actor, nullptr);
-	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
-	ASSERT_NE(Spline, nullptr);
-	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
-	Context.SynchronizeWorld(World);
-	Context.GetMutableSelectionSet().SelectActor(Actor);
-	Context.GetMutableSelectionSet().SelectComponent(Spline);
-	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(3.0));
-	Context.ElementSelection.Select(Spline, {Durin::LevelEditor::EEditorSubElementKind::Point, 0});
-	ASSERT_EQ(Context.ElementSelection.GetElements().size(), 1u);
-	const auto Builder = Durin::LevelEditor::CreateLevelDetailLayout(Editor);
-	Builder->ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
-
-	using namespace Durin::PropertyEditor;
-	const auto Rows = BuildDetailRows(std::array{Builder});
-	ASSERT_EQ(Rows.size(), 1u);
-	const auto* Row = std::get_if<FRetainedCustomRow>(&Rows.front());
-	ASSERT_NE(Row, nullptr);
-	const Durin::FDetailWidgetContext WidgetContext{.IsCurrent = [] { return true; }};
-	auto Controls = Row->Content.Create(WidgetContext);
-	ASSERT_TRUE(Controls.Widget && Controls.Refresh && Controls.Refresh());
-	Durin::FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({640, 1200}, 1));
-	ASSERT_TRUE(Root.SetContent(Controls.Widget));
-	Root.Update();
-	std::unordered_set<const Durin::MWidget*> Visited;
-	int NumericFields = 0;
-	bool CanDuplicate = false;
-	while (Root.Dispatch({Durin::EMonaInput::KeyDown, {}, Durin::EKey::Tab}))
-	{
-		const auto Focus = Root.GetFocus();
-		if (!Focus || !Visited.insert(Focus.get()).second) break;
-		if (std::dynamic_pointer_cast<Durin::MNumericDrag>(Focus)) ++NumericFields;
-		if (Focus->GetName() == Durin::FName("Duplicate")) CanDuplicate = true;
-	}
-	EXPECT_TRUE(CanDuplicate);
-	// Loop key, input key, position, rotation and scale.
-	EXPECT_GE(NumericFields, 11);
-	Context.ElementSelection.Clear();
-	EXPECT_FALSE(Controls.Refresh());
-
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FSplineViewportAuthoringTests, CubicSplitPreservesShapeAtInsertedIndex)
 {
 	auto* Actor = Durin::NewObject<Durin::AActor>();

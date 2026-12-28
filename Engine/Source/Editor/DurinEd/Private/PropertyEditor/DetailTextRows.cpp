@@ -15,9 +15,11 @@ namespace Durin
 			std::function<bool()> HasChanged;
 			std::vector<std::pair<std::string, std::string>> Fields;
 			uint64 Revision = 0;
+			uint64 SearchRevision = 0;
 
 			auto Update() -> void
 			{
+				if (Revision && !HasChanged) return;
 				if (HasChanged && !HasChanged() && Revision) return;
 				decltype(Fields) Next;
 				Read([&](const char* Label, std::string_view Value) { Next.emplace_back(Label, Value); });
@@ -30,15 +32,21 @@ namespace Durin
 		class MDetailTextRows final : public PropertyEditor::MDetailColumnGroup
 		{
 		public:
-			explicit MDetailTextRows(std::string_view InFilter) : Filter(InFilter) {}
-
-			auto Refresh(FDetailTextSource& Source) -> bool
+			MDetailTextRows(std::string_view InFilter, const std::shared_ptr<FDetailTextSource>& Source) : Filter(InFilter)
 			{
-				for (auto Parent = GetParent(); Parent; Parent = Parent->GetParent())
-					if (Parent->IsCollapsed()) return true;
-				Source.Update();
-				if (Revision == Source.Revision) return true;
-				Revision = Source.Revision;
+				auto Read = [Source] {
+					Source->Update();
+					return Source->Revision;
+				};
+				RegisterAttribute("Fields", Source->HasChanged ? TAttribute<uint64>::CreateLive(Read)
+					: TAttribute<uint64>::CreateLambda(Read), [this, Source](uint64 Revision) {
+						ApplyFields(*Source, Revision);
+					});
+			}
+
+		private:
+			auto ApplyFields(const FDetailTextSource& Source, uint64 Revision) -> void
+			{
 				if (!Grid->GetParent())
 				{
 					Grid->SetColumnFill(0, 1);
@@ -82,10 +90,8 @@ namespace Durin
 					Grid->RemoveChild(Pair.second.Surface);
 					return true;
 				});
-				return true;
 			}
 
-		private:
 			struct FRow
 			{
 				uint64 Seen = 0;
@@ -101,7 +107,6 @@ namespace Durin
 				for (auto& [Name, Row] : Rows) Row.Columns.Arrange(Width);
 			}
 			std::string Filter;
-			uint64 Revision = 0;
 			std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
 			std::unordered_map<std::string, FRow> Rows;
 		};
@@ -113,18 +118,17 @@ namespace Durin
 		auto Source = std::make_shared<FDetailTextSource>(std::move(Read), std::move(HasChanged));
 		auto& Row = Category.AddCustomRow(Keywords, [Source] {
 			Source->Update();
+			Source->SearchRevision = Source->Revision;
 			std::string Terms;
 			for (const auto& [Name, Value] : Source->Fields) Terms += Name + '\n' + Value + '\n';
 			return Terms;
 		});
 		Row.SetSearchValidator([Source] {
-			const auto Previous = Source->Revision;
 			Source->Update();
-			return Previous == Source->Revision;
+			return Source->SearchRevision == Source->Revision;
 		});
 		Row.WholeRowContent([Source](const FDetailWidgetContext& Context) {
-			auto Rows = std::make_shared<MDetailTextRows>(Context.ChildFilter);
-			return FDetailWidgetContent{Rows, [Source, Rows] { return Rows->Refresh(*Source); }};
+			return std::make_shared<MDetailTextRows>(Context.ChildFilter, Source);
 		});
 	}
 }

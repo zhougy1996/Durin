@@ -13,7 +13,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Texture/Texture2D.h"
 
 using FMaterialSceneTests = Durin::Testing::FAssetSceneTest;
@@ -397,10 +397,10 @@ TEST_F(FMaterialSceneTests, ReflectedPositionalMaterialOverrideUsesSharedTransac
 	ASSERT_TRUE(Durin::CapturePropertyValue(OverridesProperty, Component, 0, Proposed));
 	ASSERT_TRUE(Durin::RestorePropertyValue(OverridesProperty, Component, 0, Original));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyEditSession EditSession;
-	ASSERT_TRUE(EditSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty)), true));
-	EXPECT_TRUE(EditSession.Update(Proposed));
-	EXPECT_TRUE(EditSession.Commit());
+	auto EditSession = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty));
+	ASSERT_TRUE(EditSession);
+	EXPECT_TRUE(EditSession->SetValueFromSnapshot(Proposed, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange).has_value());
+	EXPECT_TRUE(EditSession->CommitInteractiveChange());
 	CheckSlot(Second);
 	ASSERT_TRUE(Transactions->Undo());
 	CheckSlot(First);

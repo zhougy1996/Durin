@@ -51,8 +51,6 @@ namespace Durin
 		virtual auto SetSearchText(std::string_view Text) -> void = 0;
 		virtual auto EnsureDataIsValid() const -> PropertyEditor::EPropertyDataValidationResult = 0;
 		virtual auto RefreshSearchData() -> bool = 0;
-		// Returns whether dynamic search data still matches its previous snapshot.
-		virtual auto SetSearchValidator(std::function<bool()> Validator) -> void = 0;
 		virtual auto GetHostContext() const -> IDetailHostContext* = 0;
 		virtual auto SetCacheValidator(std::function<bool()> Validator) -> void = 0;
 		virtual auto IsCacheValid() const -> bool = 0;

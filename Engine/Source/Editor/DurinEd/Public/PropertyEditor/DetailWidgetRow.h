@@ -21,39 +21,24 @@ namespace Durin
 		PropertyEditor::FReferenceActions ReferenceActions;
 		// Actual customization targets, which can be external components of selected Actors.
 		std::vector<TWeakObjectPtr<DObject>> Objects;
-		// Passive refresh only. Actions must always call IsCurrent.
-		std::function<bool()> IsRowCurrent;
-		std::function<void()> RequestRefresh;
 		std::string ChildFilter;
-	};
 
-	struct FDetailWidgetContent
-	{
-		std::shared_ptr<MWidget> Widget;
-		// Update passive content in place. Return false when the row needs rebuilding.
-		std::function<bool()> Refresh;
-
-		DURINED_API static auto Text(std::function<std::string()> Read) -> FDetailWidgetContent;
-		DURINED_API static auto ObjectText(const FDetailWidgetContext& Context,
-			std::function<std::string(DObject&)> Read) -> FDetailWidgetContent;
-		DURINED_API static auto Button(const FDetailWidgetContext& Context, std::string Label,
-			std::function<void()> Execute) -> FDetailWidgetContent;
+		// Invalidate bound attributes after object edits, including dependencies on other owners.
+		std::function<void(const std::shared_ptr<MWidget>&)> WatchObjectChanges;
+		std::function<void(const std::shared_ptr<MWidget>&)> WatchCommandChanges;
+		DURINED_API auto ObjectText(std::function<std::string(DObject&)> Read) const -> std::shared_ptr<MWidget>;
+		DURINED_API auto Button(std::string Label, std::function<void()> Execute) const -> std::shared_ptr<MWidget>;
 	};
 
 	class FDetailWidgetRow
 	{
 	public:
-		using FFactory = std::function<FDetailWidgetContent(const FDetailWidgetContext&)>;
+		using FFactory = std::function<std::shared_ptr<MWidget>(const FDetailWidgetContext&)>;
 		auto WholeRowContent(FFactory Factory) -> FDetailWidgetRow& { return ValueContent({}, std::move(Factory)); }
 		auto ValueContent(std::string_view Name, FFactory Factory) -> FDetailWidgetRow&
 		{
 			Label = Name;
 			Build = std::move(Factory);
-			return *this;
-		}
-		auto IsEnabled(std::function<bool()> Predicate) -> FDetailWidgetRow&
-		{
-			Enabled = std::move(Predicate);
 			return *this;
 		}
 		// Only explicitly paired rows participate. The multi-object factory owns operation policy.
@@ -68,7 +53,7 @@ namespace Durin
 			std::function<std::string(DObject&)> Read) -> FDetailWidgetRow&
 		{
 			FFactory Factory = [Read = std::move(Read)](const FDetailWidgetContext& Context) {
-				return FDetailWidgetContent::ObjectText(Context, Read);
+				return Context.ObjectText(Read);
 			};
 			ValueContent(Name, Factory);
 			return MultiObjectContent(Id, Target, std::move(Factory));
@@ -78,9 +63,8 @@ namespace Durin
 		auto SetChildFilter(std::string_view Filter) -> void { ChildFilter = Filter; }
 		auto SetSearchValidator(std::function<bool()> Validator) -> void { SearchValidator = std::move(Validator); }
 		auto GetSearchValidator() const -> const std::function<bool()>& { return SearchValidator; }
-		auto CanEdit() const -> bool { return !Enabled || Enabled(); }
 		auto HasContent() const -> bool { return bool(Build); }
-		DURINED_API auto Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent;
+		DURINED_API auto Create(const FDetailWidgetContext& Context) const -> std::shared_ptr<MWidget>;
 
 	private:
 		std::string Label, ChildFilter;
@@ -88,6 +72,5 @@ namespace Durin
 		FFactory Build, MultiBuild;
 		std::string MultiId;
 		std::vector<TWeakObjectPtr<DObject>> Objects;
-		std::function<bool()> Enabled;
 	};
 }

@@ -45,7 +45,7 @@ namespace Durin::MaterialEditor
 			uint64 CatalogRevision = 0;
 		};
 		auto PaintPreview(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
-			const DMaterialGraphNode* Node) const -> bool;
+			const FTopLevelAssetPath& Path) const -> bool;
 		auto RefreshPreviews() -> void;
 		// Paint records demand only. Pool requests run on the next editor tick.
 		mutable std::unordered_set<FTopLevelAssetPath> VisibleTextures;

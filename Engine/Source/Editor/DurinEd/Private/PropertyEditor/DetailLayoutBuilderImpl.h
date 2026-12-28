@@ -27,8 +27,6 @@ namespace Durin
 		auto SetSearchText(std::string_view Text) -> void override;
 		auto EnsureDataIsValid() const -> PropertyEditor::EPropertyDataValidationResult override;
 		auto RefreshSearchData() -> bool override;
-		// Returns whether dynamic search data still matches its previous snapshot.
-		auto SetSearchValidator(std::function<bool()> Validator) -> void override { SearchValidator = std::move(Validator); }
 		auto GetHostContext() const -> IDetailHostContext* override { return OwnedHost.get(); }
 		auto SetCacheValidator(std::function<bool()> Validator) -> void override { CacheValidator = std::move(Validator); }
 		auto IsCacheValid() const -> bool override { return !CacheValidator || CacheValidator(); }
@@ -84,14 +82,13 @@ namespace Durin
 		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&;
 		auto AddFunction(const DFunction& Function, const FDetailCategoryImpl* Category) -> void;
 		auto IsRowVisible(const FDetailItemNode& Row) const -> bool;
-		auto InvalidateSearch() -> void;
 		auto FilterDetailLayout() const -> void;
 
 		std::string SearchText;
 		std::deque<FDetailItemNode> Rows;
 		std::unordered_set<FPropertyRowKey, FPropertyRowKeyHash> SuppressedDefaultRows;
 		mutable std::vector<const IDetailTreeNode*> FilteredRootTreeNodes;
-		mutable std::vector<const FDetailWidgetRow*> SearchDependencies;
+		mutable std::vector<const FDetailItemNode*> SearchDependencies;
 		mutable uint32 VisibleRowCount = 0;
 		mutable bool bFilterDirty = true;
 		std::unordered_set<const FProperty*> HiddenProperties;
@@ -106,7 +103,6 @@ namespace Durin
 		std::shared_ptr<IDetailHostContext> OwnedHost;
 		std::optional<uint64> RegistryRevision;
 		std::function<bool()> CacheValidator;
-		std::function<bool()> SearchValidator;
 		bool bCustomizationBound = false;
 	};
 

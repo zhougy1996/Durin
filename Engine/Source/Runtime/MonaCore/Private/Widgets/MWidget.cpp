@@ -19,6 +19,59 @@ namespace Durin
 
 	auto MWidget::AsWidget() -> std::shared_ptr<MWidget> { return shared_from_this(); }
 
+	auto MWidget::BindAttribute(FName Key, bool Live, std::function<void()> Evaluate) -> void
+	{
+		UnregisterAttribute(Key);
+		if (!Attributes) Attributes = std::make_unique<FAttributes>();
+		Attributes->Bindings.push_back(std::make_shared<FAttributeBinding>(Key, Live, std::move(Evaluate)));
+		if (Live)
+		{
+			if (!std::exchange(Attributes->Live, true) && Root) Root->LiveAttributes.push_back(shared_from_this());
+		}
+		else InvalidateAttributes();
+	}
+
+	auto MWidget::UnregisterAttribute(FName Key) -> void
+	{
+		if (!Attributes || !CanChange()) return;
+		std::erase_if(Attributes->Bindings, [Key](const auto& Entry) { return Entry->Key == Key; });
+		if (Attributes->Live && std::ranges::none_of(Attributes->Bindings, &FAttributeBinding::Live))
+		{
+			Attributes->Live = false;
+			if (Root) std::erase(Root->LiveAttributes, shared_from_this());
+		}
+		if (Attributes->Bindings.empty())
+		{
+			if (Root && Attributes->Queued) std::erase(Root->DirtyAttributes, shared_from_this());
+			Attributes.reset();
+		}
+	}
+
+	auto MWidget::InvalidateAttributes() -> void
+	{
+		if (Root && Attributes && !std::exchange(Attributes->Queued, true))
+			Root->DirtyAttributes.push_back(shared_from_this());
+	}
+
+	auto MWidget::UpdateAttributes(bool Live) -> void
+	{
+		if (!Attributes) return;
+		if (!Live) Attributes->Queued = false;
+		// Applying one attribute can detach the widget or replace another binding.
+		if (Attributes->Bindings.size() == 1)
+		{
+			const auto Entry = Attributes->Bindings.front();
+			if (Entry->Live == Live) Entry->Evaluate();
+			return;
+		}
+		const auto Bindings = Attributes->Bindings;
+		for (const auto& Entry : Bindings)
+		{
+			if (!Root || !Attributes) return;
+			if (Entry->Live == Live && std::ranges::contains(Attributes->Bindings, Entry)) Entry->Evaluate();
+		}
+	}
+
 	auto MWidget::SetRoot(FMonaWidgetRoot* Owner) -> void
 	{
 		auto Transfer = [&](auto Member) {
@@ -27,11 +80,18 @@ namespace Durin
 		};
 		if (HasDynamicChildren()) Transfer(&FMonaWidgetRoot::DynamicParents);
 		if (CanTick()) Transfer(&FMonaWidgetRoot::TickableWidgets);
+		if (Attributes)
+		{
+			if (Attributes->Live) Transfer(&FMonaWidgetRoot::LiveAttributes);
+			if (Root && std::exchange(Attributes->Queued, false)) std::erase(Root->DirtyAttributes, shared_from_this());
+		}
 		const auto* Previous = GetStyleSet();
 		if (Root && !Root->DeferredInvalidations.empty())
 			std::erase_if(Root->DeferredInvalidations, [this](const auto& Request) { return Request.Widget.lock().get() == this; });
 		ArrangementIndex = {};
 		Root = Owner;
+		if (Attributes && std::ranges::any_of(Attributes->Bindings, [](const auto& Entry) { return !Entry->Live; }))
+			InvalidateAttributes();
 		for (const auto& Child : Children) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
 	}

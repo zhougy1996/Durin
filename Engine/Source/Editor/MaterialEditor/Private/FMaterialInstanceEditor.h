@@ -5,7 +5,6 @@
 #include "Widgets/MControls.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Toolkits/AssetEditorSession.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "Settings/EditorSettings.h"
 #include "Toolkits/MonaAssetEditorToolkit.h"
 
@@ -29,7 +28,6 @@ namespace Durin::MaterialEditor
 		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		auto OnOpenAsset(DObject& Object) -> bool override;
 		auto OnActivateAsset(DObject& Object) -> void override;
-		auto RequestDeactivate() -> bool override;
 		auto OnCloseAsset(DObject& Object) -> void override;
 		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
@@ -50,8 +48,6 @@ namespace Durin::MaterialEditor
 
 	private:
 		class FReloadParticipant;
-		auto FinishParameterEdit(bool bCancel) -> bool;
-		auto MakePropertyViewContext() -> FPropertyViewContext;
 		auto SetError(std::string Message) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
 		auto Tick(float DeltaSeconds) -> void override;
@@ -65,7 +61,6 @@ namespace Durin::MaterialEditor
 
 		FAssetEditorSession EditorSession;
 		TStrongObjectPtr<DMaterialInstance> Source;
-		FPropertyEditController PropertyView;
 		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
 		uint64 RowRevision = 0;
 		uint64 ContentRevision = 0;

@@ -137,11 +137,11 @@ namespace Durin::MaterialEditor
 			if (const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Data)) return Sample->ParameterId;
 			return {};
 		}
-		auto IsSampleUVInput(uint32 Index) const -> bool
+		auto UsesMeshUV(const FMaterialGraphPinView& Input) const -> bool
 		{
 			const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Data);
 			return Sample && Sample->Sample.Dimension == EMaterialTextureDimension::Texture2D
-				&& Index == Sample->Sample.CoordinatesInput();
+				&& Input.bSupportsConstant && !Input.bUseConstant && Input.InputIndex == Sample->Sample.CoordinatesInput();
 		}
 		auto IsConstant() const -> bool { return std::holds_alternative<FMaterialParameterValue>(Data); }
 		auto IsTextureSample() const -> bool { return std::holds_alternative<FMaterialGraphSampleInfo>(Data); }

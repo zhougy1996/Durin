@@ -46,7 +46,7 @@
 #include "WorldPartition/WorldPartitionDebug.h"
 #include "SceneView.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "DObject/Property.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "DObject/DObjectArray.h"
@@ -696,13 +696,9 @@ namespace
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(World->GetWorldPartition()->GetRuntimePartition());
 		ASSERT_TRUE(Grid);
 		{
-			FPropertyEditController View;
 			auto* Size = Grid->GetClass()->FindPropertyByName("CellSize");
 			ASSERT_TRUE(Size);
-			ASSERT_TRUE(View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Grid, Size),
-				[](FProperty* Property, void* Storage, uint32 Index) {
-					*Property->ContainerPtrToValuePtr<double>(Storage, Index) = 17.;
-				}, false));
+			ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Grid, Size))->SetValue(17.) == Durin::PropertyEditor::FPropertyAccess::Success);
 		}
 		EXPECT_EQ(Grid->CellSize, 17.);
 		ASSERT_TRUE(Toolkit->Undo());
@@ -712,11 +708,7 @@ namespace
 		auto* Partition = World->GetWorldPartition();
 		auto* Spatial = Actor->GetClass()->FindPropertyByName("bIsSpatiallyLoaded");
 		ASSERT_TRUE(Spatial && Actor->GetIsSpatiallyLoaded());
-		FPropertyEditController ActorView;
-		ASSERT_TRUE(ActorView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Actor, Spatial),
-			[](FProperty* Property, void* Storage, uint32 Index) {
-				*Property->ContainerPtrToValuePtr<bool>(Storage, Index) = false;
-			}, false));
+		ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Actor, Spatial))->SetValue(false) == Durin::PropertyEditor::FPropertyAccess::Success);
 		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
 		ASSERT_TRUE(Toolkit->Undo());
 		EXPECT_TRUE(Actor->GetIsSpatiallyLoaded());
@@ -724,11 +716,7 @@ namespace
 		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
 		auto* Limit = Partition->GetClass()->FindPropertyByName("MaxLoadingStreamingCells");
 		ASSERT_TRUE(Limit);
-		FPropertyEditController BudgetView;
-		ASSERT_TRUE(BudgetView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Partition, Limit),
-			[](FProperty* Property, void* Storage, uint32 Index) {
-				*Property->ContainerPtrToValuePtr<uint32>(Storage, Index) = 7;
-			}, false));
+		ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Partition, Limit))->SetValue(7u) == Durin::PropertyEditor::FPropertyAccess::Success);
 		ASSERT_TRUE(Toolkit->SaveCurrent());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		auto* Reloaded = Host->GetEditorWorld()->GetWorldPartition();
@@ -1642,7 +1630,6 @@ namespace
 		Diagnostic.clear();
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
-
 
 	}
 

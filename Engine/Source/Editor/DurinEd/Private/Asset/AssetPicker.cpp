@@ -34,9 +34,12 @@ namespace Durin::AssetPicker
 			bool bFullRefresh = true;
 			std::unordered_set<FTopLevelAssetPath> PendingPaths;
 			FDelegateHandle QueryChanged;
-			FPickerSearch()
+			explicit FPickerSearch(std::function<void()> OnChanged)
 			{
-				QueryChanged = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch& Batch) { QueueChanges(Batch); });
+				QueryChanged = OnAssetQueryChanged().AddLambda([this, Changed = std::move(OnChanged)](const FContentChangeBatch& Batch) {
+					QueueChanges(Batch);
+					if (Changed && (bFullRefresh || !PendingPaths.empty())) Changed();
+				});
 			}
 			~FPickerSearch() override { OnAssetQueryChanged().Remove(QueryChanged); }
 			auto Matches() const -> const std::vector<FTopLevelAssetPath>& override { return MatchingPaths; }
@@ -153,9 +156,9 @@ namespace Durin::AssetPicker
 		return std::string(Separator == std::string_view::npos ? ObjectPath : ObjectPath.substr(Separator + 1));
 	}
 
-	auto CreateSearch() -> std::unique_ptr<ISearch>
+	auto CreateSearch(std::function<void()> OnChanged) -> std::unique_ptr<ISearch>
 	{
-		return std::make_unique<FPickerSearch>();
+		return std::make_unique<FPickerSearch>(std::move(OnChanged));
 	}
 
 	auto Commit(const FAssetPickerConfig& Config, const FTopLevelAssetPath* Path, std::string& Error) -> bool

@@ -27,7 +27,6 @@
 #include "Import/EditorReimportHandler.h"
 #include "Notifications/Notification.h"
 #include "PropertyEditor/PropertyEditing.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "Settings/EditorSettings.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"

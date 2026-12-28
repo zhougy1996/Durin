@@ -26,7 +26,7 @@ namespace Durin::PropertyEditor
 		TWeakObjectPtr<DObject> Object;
 		const DClass* ObjectClass;
 		std::vector<std::weak_ptr<FItemPropertyNode>> Containers;
-		FDelegateHandle Reinstanced, Replayed;
+		FDelegateHandle Reinstanced, Replayed, Changed;
 		bool bReplaced = false;
 	};
 

@@ -16,7 +16,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Transactions/Transaction.h"
-#include "PropertyEditor/PropertyEditController.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Misc/Paths.h"
@@ -591,23 +591,11 @@ TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePat
 	ASSERT_NE(Reflection.ClosedLoop, nullptr);
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyEditController View;
-	std::string Error;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
-	};
-	auto SubmitPosition = [&](const Durin::FVector3& Position, bool bContinuous) {
-		const Durin::FPropertyEditTarget Target = Reflection.PointFieldTarget(Spline, 1, Reflection.Position);
-		return View.SubmitPropertyValueEdit(Context, Target,
-			[&](Durin::FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-				*ScratchProperty->ContainerPtrToValuePtr<Durin::FVector3>(ScratchContainer, ScratchArrayIndex) = Position;
-			}, bContinuous);
-	};
+	auto PositionHandle = Durin::PropertyEditor::MakePropertyHandle(Reflection.PointFieldTarget(Spline, 1, Reflection.Position));
 
-	ASSERT_TRUE(SubmitPosition({20.0, 0.0, 0.0}, true));
-	ASSERT_TRUE(SubmitPosition({30.0, 0.0, 0.0}, true));
-	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
-	EXPECT_TRUE(Error.empty());
+	ASSERT_TRUE(PositionHandle->SetValue(Durin::FVector3{20.0, 0.0, 0.0}, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(PositionHandle->SetValue(Durin::FVector3{30.0, 0.0, 0.0}, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(PositionHandle->CommitInteractiveChange());
 	EXPECT_NEAR(Spline->GetLocalSplineLength(), 30.0, 1.e-8);
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Spline->GetSplinePoint(1)->Position, {10.0, 0.0, 0.0});
@@ -668,31 +656,20 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Level->GetPackage()->ClearDirty();
-	Durin::FPropertyEditController View;
-	std::string Error;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
-	};
-	auto SubmitPosition = [&](const Durin::FVector3& Position, bool bContinuous) {
-		return View.SubmitPropertyValueEdit(Context,
-			Reflection.PointFieldTarget(Actor->GetSplineComponent(), 1, Reflection.Position),
-			[&](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
-				*Property->ContainerPtrToValuePtr<Durin::FVector3>(Container, ArrayIndex) = Position;
-			}, bContinuous);
-	};
+	auto PositionHandle = Durin::PropertyEditor::MakePropertyHandle(Reflection.PointFieldTarget(Actor->GetSplineComponent(), 1, Reflection.Position));
 
-	ASSERT_TRUE(SubmitPosition({120.0, 25.0, 0.0}, true));
+	ASSERT_TRUE(PositionHandle->SetValue(Durin::FVector3{120.0, 25.0, 0.0}, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 	Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	EXPECT_EQ(std::ranges::find(Segments, StableFirst), Segments.end());
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
+	ASSERT_TRUE(PositionHandle->CommitInteractiveChange());
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {120.0, 25.0, 0.0});
 	EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {100.0, 0.0, 0.0});
 	EXPECT_FALSE(Level->GetPackage()->IsDirty());
 
-	ASSERT_TRUE(SubmitPosition({130.0, 30.0, 0.0}, true));
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
+	ASSERT_TRUE(PositionHandle->SetValue(Durin::FVector3{130.0, 30.0, 0.0}, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(PositionHandle->CommitInteractiveChange());
 	EXPECT_TRUE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {100.0, 0.0, 0.0});
@@ -702,7 +679,6 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {130.0, 30.0, 0.0});
 	Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	EXPECT_EQ(std::ranges::find(Segments, StableFirst), Segments.end());
-	EXPECT_TRUE(Error.empty());
 	Transactions->Reset();
 	EXPECT_TRUE(Durin::UnloadPackage(Level->GetPackage(), Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

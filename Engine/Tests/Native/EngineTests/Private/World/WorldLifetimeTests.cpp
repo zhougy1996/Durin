@@ -8,7 +8,7 @@
 #include "EngineTestEnvironment.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "DObject/Package.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
@@ -590,21 +590,23 @@ TEST(FWorldTests, ReflectedActorVisibilitySynchronizesInteractiveCancelAndHistor
 	ASSERT_TRUE(Durin::CapturePropertyValue(Hidden, Light, 0, HiddenValue));
 	Light->SetActorHiddenInGame(false);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyEditSession Session;
+	std::shared_ptr<Durin::PropertyEditor::IPropertyHandle> Session;
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Light, Hidden);
-	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Session.Update(HiddenValue));
+	Session = Durin::PropertyEditor::MakePropertyHandle(Target);
+	ASSERT_TRUE(Session);
+	ASSERT_TRUE(Session->SetValueFromSnapshot(HiddenValue, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange).has_value());
 	EXPECT_TRUE(Light->IsHidden());
 	EXPECT_TRUE(Scene.Lights.empty());
-	ASSERT_TRUE(Session.Cancel());
+	ASSERT_TRUE(Session->CommitInteractiveChange());
 	EXPECT_TRUE(Light->IsHidden());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Light->IsHidden());
 	EXPECT_TRUE(Scene.Lights.contains(Light->GetLightComponent()));
 	EXPECT_FALSE(Transactions->CanUndo());
-	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Session.Update(HiddenValue));
-	ASSERT_TRUE(Session.Commit());
+	Session = Durin::PropertyEditor::MakePropertyHandle(Target);
+	ASSERT_TRUE(Session);
+	ASSERT_TRUE(Session->SetValueFromSnapshot(HiddenValue, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange).has_value());
+	ASSERT_TRUE(Session->CommitInteractiveChange());
 	EXPECT_TRUE(Scene.Lights.empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Scene.Lights.contains(Light->GetLightComponent()));

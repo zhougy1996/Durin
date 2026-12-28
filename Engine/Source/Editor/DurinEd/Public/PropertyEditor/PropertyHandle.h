@@ -11,7 +11,7 @@
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 
-namespace Durin { class DEnum; class FPropertyEditController; class FPropertyValueDraft; }
+namespace Durin { class DEnum; class FPropertyValueDraft; }
 
 namespace Durin::PropertyEditor
 {
@@ -149,6 +149,11 @@ namespace Durin::PropertyEditor
 		virtual auto SetValue(const FQuat& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
 			-> std::expected<bool, EPropertyWriteFailure> = 0;
+		// InteractiveChange starts on the first write. A final ordinary write also commits.
+		virtual auto CommitInteractiveChange() -> bool = 0;
+		virtual auto CancelInteractiveChange() -> bool = 0;
+		virtual auto SetValueFromCallback(const std::function<void(FProperty*, void*, uint32)>& Assign,
+			EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto GetLastError() const -> const std::string& = 0;
 		template<typename T> requires requires { T::StaticStruct(); }
 		auto SetValue(const T& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result
@@ -161,11 +166,8 @@ namespace Durin::PropertyEditor
 
 	private:
 		friend class FPropertyHandleBase;
-		friend class FPropertyEditSession;
-		friend class FRetainedPropertyRefresh;
 		friend class FFixedArrayHandle;
 		template<typename, typename> friend class FPropertyHandleContainer;
-		friend class ::Durin::FPropertyEditController;
 		virtual auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> = 0;
 		virtual auto FinishInteractiveChange() -> void = 0;

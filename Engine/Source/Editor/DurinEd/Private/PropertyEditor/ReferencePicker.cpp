@@ -3,6 +3,7 @@
 #include "Asset/MAssetDragDrop.h"
 
 #include "DObject/SoftObjectPtr.h"
+#include "EditorSupportDelegates.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -22,7 +23,7 @@ namespace Durin::PropertyEditor
 	}
 
 	FReferencePicker::FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> InContext,
-		FReferenceAssetFilter Filter)
+		FReferenceAssetFilter Filter, std::function<void()> OnChanged)
 		: PathPrefix(std::move(Filter.PathPrefix)), Context(InContext), bWeak(std::holds_alternative<FWeakObjectPtr>(Empty))
 	{
 		Config.RequiredClass = Required;
@@ -31,6 +32,16 @@ namespace Durin::PropertyEditor
 		Config.MaxSearchResults = 64;
 		if (std::holds_alternative<FSoftObjectPath>(Empty)) Config.AssignmentMode = EAssetAssignmentMode::AssetPath;
 		bActors = AssetPicker::MatchesClass(Required, AActor::StaticClass(), EAssetClassPolicy::Derived);
+		if (!OnChanged) return;
+		auto Changed = [this, Notify = std::move(OnChanged)] { ++Revision; Notify(); };
+		if (bActors)
+			ActorChanged = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([Changed](DLevel&, FActorHierarchyChange) { Changed(); });
+		else Assets = AssetPicker::CreateSearch(std::move(Changed));
+	}
+
+	FReferencePicker::~FReferencePicker()
+	{
+		if (ActorChanged.IsValid()) FEditorSupportDelegates::ActorHierarchyChanged.Remove(ActorChanged);
 	}
 
 	auto FReferencePicker::ResolveActor(AActor* Actor, DWorld* World, FSoftObjectPtr& Soft) const -> bool

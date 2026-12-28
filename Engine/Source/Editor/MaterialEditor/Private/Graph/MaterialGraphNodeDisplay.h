@@ -10,6 +10,10 @@
 #include "MaterialGraphOperations.h"
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Materials/Material.h"
+#include "MaterialGraph.h"
+#include "DObject/AssetPath.h"
+#include "Materials/MaterialExpressionTextureParameter.h"
+#include "Texture/Texture2D.h"
 
 namespace Durin::MaterialEditor
 {
@@ -123,33 +127,46 @@ namespace Durin::MaterialEditor
 		return Type == EMaterialProgramValueType::Float ? Text : "(" + Text + ")";
 	}
 
+	inline auto GetGraphTexturePreviewPath(const DMaterialGraph& Graph, FGuid Id) -> FTopLevelAssetPath
+	{
+		const auto* Node = Graph.FindNode(Id);
+		const auto* Parameter = Node ? Cast<DMaterialExpressionTextureParameter>(Node->GetMaterialExpression()) : nullptr;
+		FTopLevelAssetPath Path;
+		if (Parameter && Parameter->DefaultValue.Texture.IsValid())
+			FTopLevelAssetPath::TryCreate(Parameter->DefaultValue.Texture->GetObjectPath(), Path);
+		return Path;
+	}
+
 	struct FMaterialGraphNodeDisplay
 	{
 		std::string Title;
 		std::string Subtitle;
-		std::optional<FMaterialProgramLiteral> Value;
+		std::optional<FMaterialProgramLiteral> Swatch;
 	};
 
 	inline auto MakeGraphNodeDisplay(const FMaterialGraphNodeView& Node,
-		const DMaterial* Material = nullptr) -> FMaterialGraphNodeDisplay
+		const DMaterialGraph& Graph) -> FMaterialGraphNodeDisplay
 	{
 		FMaterialGraphNodeDisplay Display{Node.PrimaryLabel, Node.SecondaryLabel};
 		if (Node.Node.bMaterialOutput) return Display;
+		auto FormatValue = [&](EMaterialProgramValueType Type, const FMaterialProgramLiteral& Value) {
+			if (Type == EMaterialProgramValueType::Float3 || Type == EMaterialProgramValueType::Float4)
+				Display.Swatch = Value;
+			return FormatGraphNumericValue(Type, Value);
+		};
 		if (Node.Node.IsConstant())
 		{
-			Display.Value = Node.Node.GetConstantLiteral();
-			Display.Title = FormatGraphNumericValue(Node.Node.ResultType, *Display.Value);
+			Display.Title = FormatValue(Node.Node.ResultType, Node.Node.GetConstantLiteral());
 			Display.Subtitle = std::format("Constant ({})", GetProgramTypeName(Node.Node.ResultType));
 		}
-		else if (Node.Node.IsNumericParameter() && Material)
+		else if (Node.Node.IsNumericParameter())
 		{
+			const auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
+			if (!Material) return Display;
 			FResolvedMaterialParameter Resolved;
 			if (const auto* Definition = Material->FindParameterDefinition(Node.Node.GetParameterId());
 				Definition && Material->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Resolved))
-			{
-				Display.Value = ReadParameterLiteral(Resolved.Value);
-				Display.Subtitle = FormatGraphNumericValue(GetProgramType(Resolved.Value.GetType()), *Display.Value);
-			}
+				Display.Subtitle = FormatValue(GetProgramType(Resolved.Value.GetType()), ReadParameterLiteral(Resolved.Value));
 		}
 		return Display;
 	}

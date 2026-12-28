@@ -152,7 +152,13 @@ namespace Durin::StaticMeshEditor
 			Emit("Indices", std::to_string(LOD.GetNumIndices()));
 			Emit("Triangles", std::to_string(LOD.GetNumIndices() / 3));
 			Emit("Sections", std::to_string(LOD.Sections.size()));
-		});
+		}, DetailTextChanges([Weak = weak_from_this(), WeakMesh] {
+			auto Self = Weak.lock();
+			const auto* State = Self ? static_cast<FStaticMeshEditor&>(*Self).CurrentState() : nullptr;
+			const auto* Mesh = WeakMesh.Get();
+			return std::tuple{State ? std::optional(State->SelectedLOD) : std::nullopt,
+				Mesh ? Mesh->GetRenderData() : nullptr, Mesh ? Mesh->GetRenderResourceStatus().Revision : 0};
+		}));
 		Add("Material Slots", 1, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			if (Mesh->GetMaterialSlots().empty()) Emit("Slots", "None");
 			for (const auto& Slot : Mesh->GetMaterialSlots())

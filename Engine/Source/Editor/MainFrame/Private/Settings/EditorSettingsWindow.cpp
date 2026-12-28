@@ -144,7 +144,6 @@ namespace Durin::MainFrame
 			Filter = Text;
 			Rebuild(false);
 		}
-		for (const auto& Picker : Pickers) Picker->Refresh();
 	}
 
 	auto FEditorSettingsWindow::Rebuild(bool OpenPage) -> void
@@ -153,7 +152,6 @@ namespace Durin::MainFrame
 		Revision = Registry.GetRevision();
 		++Generation;
 		Dirty = false;
-		Pickers.clear();
 		CanEdit = {};
 		auto Pages = Registry.GetPages();
 		Pages.insert(Pages.begin(), {Appearance(Host), Display(Host)});
@@ -292,7 +290,6 @@ namespace Durin::MainFrame
 			}, {}, [Current](std::string Message) {
 				if (auto Self = Current()) Self->Error->SetText(std::move(Message));
 			}, {}, [Current] { return bool(Current()); }, Actions, {true, std::move(Mount)});
-		Pickers.push_back(Picker);
 		Add(Picker);
 	}
 

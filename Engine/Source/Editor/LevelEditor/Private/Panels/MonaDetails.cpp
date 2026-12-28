@@ -168,7 +168,6 @@ namespace Durin::LevelEditor
 					auto Self = Weak.lock();
 					return Self ? std::make_shared<FLevelDetailHostContext>(Self->Editor) : nullptr;
 				},
-				.History = &History,
 				.Commands = &Commands
 			});
 			Surface = std::make_shared<MSurface>(Weak);

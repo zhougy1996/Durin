@@ -31,12 +31,6 @@ namespace Durin::MaterialEditor
 		return Message.empty() ? "The material graph command failed." : Message;
 	}
 
-	auto MaterialEditing::CanPromoteSurfaceOutput(const DMaterial& Material, EMaterialProperty Property) -> bool
-	{
-		const auto Input = Material.GetNumericInputForProperty(Property);
-		return Input && !Input->Connection.IsConnected() && Property != EMaterialProperty::MP_Normal;
-	}
-
 	auto MaterialEditing::SurfaceTextureOutput(const DMaterial& Material, EMaterialProperty Property) -> std::optional<EMaterialSampleOutput>
 	{
 		if (!Material.GetNumericInputForProperty(Property)) return {};
@@ -271,9 +265,8 @@ namespace Durin::MaterialEditor
 		auto* Link = Root.GetExpressionInputForProperty(Request.Output);
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Texture(NewObject<DMaterialExpressionTextureSampleParameter2D>());
 		Texture->Id = FGuid::NewGuid();
-		Texture->Metadata.Id = FGuid::NewGuid(); Texture->Metadata.Name = "TextureParameter";
-		for (uint32 Suffix = 1; Material.FindParameterDefinition(Texture->Metadata.Name); ++Suffix)
-			Texture->Metadata.Name = FName(std::format("TextureParameter{}", Suffix));
+		Texture->Metadata.Id = FGuid::NewGuid();
+		Texture->Metadata.Name = UniqueParameterName(Material, "TextureParameter");
 		Texture->Metadata.DisplayName = Texture->Metadata.Name.ToString();
 		if (Request.Output == EMaterialProperty::MP_Normal)
 		{

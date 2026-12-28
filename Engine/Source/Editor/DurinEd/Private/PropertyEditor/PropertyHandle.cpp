@@ -20,7 +20,6 @@
 #include "Math/Vector.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 #include "Transactions/Transactor.h"
-#include "PropertyEditor/PropertyEditSession.h"
 
 namespace Durin::PropertyEditor
 {
@@ -31,6 +30,8 @@ namespace Durin::PropertyEditor
 			if (OutError) *OutError = Message;
 			return false;
 		}
+
+		using FPropertyAssignment = std::function<void(FProperty*, void*, uint32)>;
 
 		struct FStructValue
 		{
@@ -193,8 +194,6 @@ namespace Durin::PropertyEditor
 	{
 		FRotationSample Committed;
 		std::optional<FRotationSample> Preview;
-		uint64 SamplePass = 0;
-		std::optional<FPropertyRotation> Sample;
 
 		auto Resolve(const FQuat& Unit) -> const FPropertyRotation&
 		{
@@ -205,24 +204,6 @@ namespace Durin::PropertyEditor
 			return Committed.Degrees;
 		}
 	};
-
-	auto FPropertyValueImpl::ReadRotation(const FItemPropertyNode& Node) const -> std::optional<double>
-	{
-		auto Parent = std::static_pointer_cast<FItemPropertyNode>(Node.GetParentNodeSharedPtr());
-		if (!Parent || !Parent->RotationCache) return {};
-		auto& Cache = *Parent->RotationCache;
-		const auto Pass = FPropertyReadScope::Pass;
-		if (Cache.SamplePass != Pass)
-		{
-			FQuat Live, Unit;
-			Cache.Sample.reset();
-			if (GetValueData(Live) == FPropertyAccess::Success && Math::TryNormalize(Live, Unit))
-				Cache.Sample = Cache.Resolve(Unit);
-			Cache.SamplePass = Pass;
-		}
-		if (!Cache.Sample) return {};
-		return *Node.GetProjection()->ContainerPtrToValuePtr<double>(&*Cache.Sample);
-	}
 
 	class FRotationChannelHandle final : public FPropertyHandleBase
 	{
@@ -261,7 +242,9 @@ namespace Durin::PropertyEditor
 			LastError.clear();
 			auto Next = *Degrees;
 			auto& Angle = *Channel->ContainerPtrToValuePtr<double>(&Next);
-			if (std::remainder(Value - Angle, 360.) == 0) return FPropertyAccess::Success;
+			if (std::remainder(Value - Angle, 360.) == 0)
+				return (Flags & EPropertyValueSetFlags::InteractiveChange) || CommitInteractiveChange()
+					? FPropertyAccess::Success : FPropertyAccess::Fail;
 			Angle = Value;
 			const auto Unit = Math::Normalize(Math::MakeQuaternionFromEulerDegrees({
 				std::remainder(Next.Roll, 360.), std::remainder(Next.Pitch, 360.), std::remainder(Next.Yaw, 360.)}));
@@ -414,7 +397,9 @@ namespace Durin::PropertyEditor
 	template<typename TValue>
 	static auto AssignTypedValue(const FResolvedPropertyValue& Leaf, const TValue& Value, std::string* OutError) -> bool
 	{
-		if constexpr (std::is_same_v<TValue, FStructValue>)
+		if constexpr (std::is_same_v<TValue, FPropertyAssignment>)
+			Value(const_cast<FProperty*>(Leaf.Property), Leaf.Container, Leaf.ArrayIndex);
+		else if constexpr (std::is_same_v<TValue, FStructValue>)
 		{
 			if (static_cast<const FStructProperty*>(Leaf.Property)->GetStruct() != Value.Type
 				|| !Leaf.Property->CopyAssignValue(Leaf.Property->GetValuePtr(Leaf.Container, Leaf.ArrayIndex), Value.Data))
@@ -452,33 +437,6 @@ namespace Durin::PropertyEditor
 			Field->SetObjectPropertyValue(Leaf.Container, Object, Leaf.ArrayIndex);
 		}
 		else *Leaf.Property->ContainerPtrToValuePtr<TValue>(Leaf.Container, Leaf.ArrayIndex) = Value;
-		return true;
-	}
-
-	template<typename TValue>
-	static auto PrepareTypedValue(const FPropertyEditTarget& Target, const TValue& Value,
-		FPropertyValueDraft& Draft, FPropertyValueSnapshotPayload& Proposed, std::string* OutError) -> bool
-	{
-		if (!IsEditablePath(Target) || !MatchesValueType<TValue>(Target.LeafProperty))
-			return Reject(OutError, "The property edit cannot write this value.");
-		if (!Draft.IsValid()) return Reject(OutError, FormatPropertyValueDraftError(Draft.GetError()));
-
-		FResolvedPropertyValue Leaf;
-		if (const auto Resolved = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Resolved)
-			return Reject(OutError, FormatPropertyValueDraftError(Resolved.error()));
-		auto Assign = [&](const FResolvedPropertyValue& Destination) -> std::expected<void, std::string> {
-			std::string Error;
-			if (!AssignTypedValue(Destination, Value, &Error)) return std::unexpected(std::move(Error));
-			return {};
-		};
-		if (auto Result = Draft.AssignLeaf(Target, Leaf, Assign); !Result) return Reject(OutError, Result.error());
-		if (const auto Validated = ValidatePropertyEditValue(
-			Draft.GetRootProperty(), Draft.GetRootContainer(), Draft.GetRootArrayIndex()); !Validated)
-			return Reject(OutError, ToString(Validated.error()));
-
-		if (Draft.IsCoordinateDraft()) return true;
-		if (const auto Captured = Draft.Capture(Proposed); !Captured)
-			return Reject(OutError, FormatPropertyValueDraftError(Captured.error()));
 		return true;
 	}
 
@@ -842,13 +800,10 @@ namespace Durin::PropertyEditor
 		return SetValueWithFlags(FStructValue{Type, Value}, Flags);
 	}
 
-	static auto PreparePropertyWrite(const FPropertyEditTarget& Target, DObject* Owner,
-		EPropertyValueSetFlags::Type Flags, std::optional<FScopedTransaction>& Scope) -> bool
+	static auto PreparePropertyWrite(const FPropertyEditTarget& Target, DObject* Owner) -> bool
 	{
-		if (!CanApplyEditorEdit() || !FPropertyEditSession::CanPublish()) return false;
+		if (!FPropertyHandleBase::CanPublish()) return false;
 		const bool bTransactional = !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
-		Scope.emplace("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
-			Owner, bTransactional && !(Flags & EPropertyValueSetFlags::NotTransactable));
 		if (!CanApplyEditorEdit() || !IsValid(Owner)) return false;
 		const auto Recording = ResolveEditorTransactor(false);
 		if (!Recording) return false;
@@ -865,6 +820,13 @@ namespace Durin::PropertyEditor
 			return;
 		}
 		if (const auto Target = ResolveTarget(); Target.Object) NotifyValueSet(Target, EPropertyValueSetFlags::DefaultFlags, false);
+	}
+
+	auto FPropertyHandleBase::SetValueFromCallback(const std::function<void(FProperty*, void*, uint32)>& Assign,
+		EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		if (!Assign) { LastError = "Missing property assignment."; return FPropertyAccess::Fail; }
+		return SetValueWithFlags(Assign, Flags);
 	}
 
 	auto FPropertyHandleBase::SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags)
@@ -889,6 +851,19 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
+		std::expected<bool, EPropertyWriteFailure> Result = std::unexpected(EPropertyWriteFailure::Access);
+		const bool Ok = RunChange(Flags, [&] {
+			Result = PublishSingle(Flags, Write, bCaptureSnapshot);
+			return Result.has_value();
+		});
+		if (!Ok && Result) return std::unexpected(EPropertyWriteFailure::Access);
+		return Result;
+	}
+
+	template<typename TWrite>
+	auto FPropertyHandleBase::PublishSingle(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot)
+		-> std::expected<bool, EPropertyWriteFailure>
+	{
 		LastError.clear();
 		auto Fail = [&](EPropertyWriteFailure Kind, std::string Message) {
 			LastError = std::move(Message);
@@ -904,8 +879,7 @@ namespace Durin::PropertyEditor
 			return Fail(EPropertyWriteFailure::Access, "The editor is shutting down.");
 		if (!IsEditablePath(Target)) return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
 
-		std::optional<FScopedTransaction> Scope;
-		if (!PreparePropertyWrite(Target, Owner.Get(), Flags, Scope))
+		if (!PreparePropertyWrite(Target, Owner.Get()))
 			return Fail(EPropertyWriteFailure::Access, "The property edit is unavailable.");
 		if (!IsEditablePath(Target))
 			return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
@@ -925,17 +899,14 @@ namespace Durin::PropertyEditor
 	template<typename TValue>
 	auto FPropertyHandleBase::SetValueWithFlags(const TValue& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
-		if (!IsEditable())
-		{
-			LastError = "The property is unavailable or read-only.";
-			return FPropertyAccess::Fail;
-		}
 		if (!PerObject.empty())
 		{
 			const auto Result = WriteSelection(Flags, [&](IPropertyHandle& H) -> std::expected<bool, std::string> {
 				FPropertyAccess::Result Access;
 				if constexpr (std::is_same_v<TValue, FStructValue>)
 					Access = H.SetStructValue(Value.Type, Value.Data, Flags);
+				else if constexpr (std::is_same_v<TValue, FPropertyAssignment>)
+					Access = H.SetValueFromCallback(Value, Flags);
 				else Access = H.SetValue(Value, Flags);
 				if (Access != FPropertyAccess::Success) return std::unexpected(H.GetLastError());
 				return true;
@@ -951,10 +922,18 @@ namespace Durin::PropertyEditor
 			std::optional<FPropertyValueDraft> Draft;
 			if (Coordinates) Draft.emplace(Target, *Target.SnapshotProperty->ContainerPtrToValuePtr<FVector3>(Target.Object));
 			else Draft.emplace(Target, &Before);
-			std::string Error;
-			FPropertyValueSnapshotPayload Proposed;
-			if (!PrepareTypedValue(Target, Value, *Draft, Proposed, &Error)) return std::unexpected(std::move(Error));
-			if (!Coordinates && Proposed == Before)
+			if constexpr (!std::is_same_v<TValue, FPropertyAssignment>)
+				if (!MatchesValueType<TValue>(Target.LeafProperty)) return std::unexpected("The property cannot accept this value.");
+			FPropertyValueSnapshot Proposed;
+			auto Prepare = [&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft& Scratch) {
+				return Scratch.AssignLeaf(Target, Leaf, [&](const FResolvedPropertyValue& Destination) -> std::expected<void, std::string> {
+					std::string Error;
+					if (!AssignTypedValue(Destination, Value, &Error)) return std::unexpected(std::move(Error));
+					return {};
+				});
+			};
+			if (auto Ready = Draft->Prepare(Target, Proposed, Prepare); !Ready) return std::unexpected(Ready.error());
+			if (!Coordinates && Proposed.GetPayload() == Before)
 			{
 				// A nested editor field can be omitted from snapshots. Its owner still needs
 				// the proposal to translate a changed leaf into the authored representation.

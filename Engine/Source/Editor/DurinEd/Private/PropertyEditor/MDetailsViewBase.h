@@ -3,12 +3,15 @@
 #include "CoreMinimal.h"
 #include "PropertyEditor/IDetailsViewPrivate.h"
 #include "PropertyEditor/DetailColumns.h"
+#include "PropertyEditor/DetailRowBindings.h"
 #include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Delegates/Delegate.h"
 
 namespace Durin
 {
+	class DTransactor;
+
 	class MDetailsViewBase : public MCompoundWidget, public IDetailsViewPrivate
 	{
 	public:
@@ -55,9 +58,10 @@ namespace Durin
 		PropertyEditor::FDetailFilters Filters;
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;
-		TWeakObjectPtr<DTransactor> Transactions;
-		FDelegateHandle PropertyChanged, Undo, Redo;
-		PropertyEditor::FRetainedPropertyRefresh Rows;
+		FDelegateHandle PropertyChanged, Transacted, TransactionChanged, UndoBufferChanged;
+		TWeakObjectPtr<DTransactor> CommandHistory;
+		std::vector<std::weak_ptr<MWidget>> CommandAttributes;
+		PropertyEditor::FDetailRowBindings Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 RowGeneration = 0;
 	};

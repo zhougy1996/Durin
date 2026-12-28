@@ -10,7 +10,6 @@
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Transactions/Transaction.h"
-#include "PropertyEditor/PropertyEditController.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"

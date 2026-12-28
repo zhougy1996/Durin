@@ -25,6 +25,7 @@ namespace Durin::LevelEditor
 		auto GetSelectedComponent() const -> DActorComponent* { return Selection.GetSelectedComponent(); }
 		LEVELEDITOR_API auto Select(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
 		LEVELEDITOR_API auto Toggle(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
+		LEVELEDITOR_API auto GetRevision() const -> uint64;
 		LEVELEDITOR_API auto GetPrimary() const -> const FEditorSubElementSelection&;
 		LEVELEDITOR_API auto GetElements() const -> const std::vector<FEditorSubElementSelection>&;
 		LEVELEDITOR_API auto Modify() -> void;

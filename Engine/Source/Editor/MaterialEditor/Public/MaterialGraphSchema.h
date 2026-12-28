@@ -21,6 +21,12 @@ namespace Durin::MaterialEditor
 				|| (Response == EMaterialGraphConnectionResponse::ReplaceInput && Replace);
 		}
 	};
+	struct FMaterialGraphContextAction
+	{
+		std::string Label;
+		std::function<FMaterialGraphCommandResult(DMaterialGraph&, const FMaterialGraphPin*)> Execute;
+	};
+
 	// Stateless graph policy. Asset loading, transactions and editor services belong to callers.
 	class FMaterialGraphSchema
 	{
@@ -32,7 +38,9 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API virtual auto TryCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B,
 			bool Replace = false, bool bShouldTransact = true) const -> bool;
 		MATERIALEDITOR_API virtual auto BreakPinLinks(const FMaterialGraphPin* Pin,
-			bool bShouldTransact = true) const -> void;
+			bool bShouldTransact = true) const -> FMaterialGraphCommandResult;
+		MATERIALEDITOR_API auto GetContextMenuActions(const DMaterialGraph& Graph,
+			const DMaterialGraphNode* Selected, const FMaterialGraphPin* Pin) const -> std::vector<FMaterialGraphContextAction>;
 		MATERIALEDITOR_API virtual auto GetGraphContextActions(const DMaterialGraph& Graph,
 			const FMaterialGraphPin* Source = nullptr) const -> std::vector<FMaterialGraphCreationAction>;
 		MATERIALEDITOR_API auto DroppedAssetOnGraph(DMaterialGraph& Graph, DObject& Asset, int32 X, int32 Y) const -> DMaterialGraphNode*;

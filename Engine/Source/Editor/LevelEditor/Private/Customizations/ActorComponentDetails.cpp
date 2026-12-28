@@ -14,55 +14,11 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
 #include "LevelEditorCustomizations.h"
-#include "StaticMesh/StaticMesh.h"
 
 namespace Durin::LevelEditor
 {
 	namespace
 	{
-		struct FMaterialSlotSearchState
-		{
-			FName Name;
-			bool bOverride;
-			bool bMeshDefault;
-
-			auto operator==(const FMaterialSlotSearchState&) const -> bool = default;
-		};
-
-		auto GetMaterialSlotSearchState(const DStaticMeshComponent& Component,
-			const FMeshMaterialSlotDefinition& Slot, uint32 Index) -> FMaterialSlotSearchState
-		{
-			const bool bOverride = Component.GetMaterialOverride(Index) != nullptr;
-			return {Slot.Name, bOverride, !bOverride && !!Slot.DefaultMaterial};
-		}
-
-		auto GetMaterialSlots(const DStaticMeshComponent* Component) -> std::span<const FMeshMaterialSlotDefinition>
-		{
-			const auto* Mesh = Component ? Component->GetStaticMesh() : nullptr;
-			return Mesh ? Mesh->GetMaterialSlots() : std::span<const FMeshMaterialSlotDefinition>{};
-		}
-
-		struct FMaterialSlotSearchSnapshot
-		{
-			TWeakObjectPtr<DStaticMeshComponent> Component;
-			std::vector<FMaterialSlotSearchState> States;
-
-			auto Update() -> bool
-			{
-				const auto* Current = Component.Get();
-				const auto Slots = GetMaterialSlots(Current);
-				bool bUnchanged = Slots.size() == States.size();
-				States.resize(Slots.size());
-				for (uint32 Index = 0; Index < Slots.size(); ++Index)
-				{
-					const auto State = GetMaterialSlotSearchState(*Current, Slots[Index], Index);
-					bUnchanged &= States[Index] == State;
-					States[Index] = State;
-				}
-				return bUnchanged;
-			}
-		};
-
 		struct FComponentLayoutDependency
 		{
 			explicit FComponentLayoutDependency(DActorComponent* InComponent)
@@ -88,19 +44,11 @@ namespace Durin::LevelEditor
 		{
 			std::vector<FComponentLayoutDependency> Components;
 			Components.reserve(Actor.GetComponents().size());
-			std::vector<FMaterialSlotSearchSnapshot> Meshes;
 			for (const auto& Entry : Actor.GetComponents())
 			{
 				if (!IsAggregatedComponent(Entry.Get())) continue;
 				Components.emplace_back(Entry.Get());
-				if (auto* Mesh = Cast<DStaticMeshComponent>(Entry.Get())) Meshes.push_back({Mesh, {}});
 			}
-			if (!Meshes.empty())
-				Builder.SetSearchValidator([Meshes = std::move(Meshes)]() mutable {
-					bool bUnchanged = true;
-					for (auto& Mesh : Meshes) bUnchanged &= Mesh.Update();
-					return bUnchanged;
-				});
 			Builder.SetCacheValidator([Actor = TWeakObjectPtr<AActor>(&Actor),
 				Root = TWeakObjectPtr<DSceneComponent>(Actor.GetRootComponent()),
 				Components = std::move(Components), Revision = DetailsPanelTargeting::GetComponentRevision(Actor)]() mutable {
@@ -156,10 +104,6 @@ namespace Durin::LevelEditor
 						Dependency = FComponentLayoutDependency(Component)] {
 						return Dependency.Matches(Dependency.Component.Get());
 					});
-					if (auto* Mesh = Cast<DStaticMeshComponent>(Component))
-						Builder.SetSearchValidator([Search = FMaterialSlotSearchSnapshot{Mesh, {}}]() mutable {
-							return Search.Update();
-						});
 				}
 			}
 		};
@@ -183,7 +127,7 @@ namespace Durin::LevelEditor
 				}
 				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light")
 					.ValueContent("Recapture", [Component](const FDetailWidgetContext& Context) {
-						return FDetailWidgetContent::Button(Context, "Recapture Sky Light", [Component] { Component->Recapture(); });
+						return Context.Button("Recapture Sky Light", [Component] { Component->Recapture(); });
 					});
 			}
 		};

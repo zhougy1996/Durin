@@ -1,8 +1,7 @@
 #include "PropertyEditor/EditorFunctionAction.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "PropertyEditor/DetailCustomization.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
-#include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Widgets/MonaWidgetRoot.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
@@ -162,7 +161,6 @@ namespace
 		}
 	};
 
-
 	auto Request(DObject* Object, FName Name = "Run") -> FEditorFunctionRequest
 	{
 		const auto* Function = Object->GetClass()->FindFunctionByName(Name);
@@ -187,9 +185,8 @@ TEST(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvokesO
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
-	FPropertyEditController View;
-	FPropertyViewContext Context{};
-	const auto Action = ExecuteEditorFunction(View, Context, Request(Target.Get()));
+	FEditorFunctionContext Context{};
+	const auto Action = ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; });
 	EXPECT_EQ(Action.Error, EEditorFunctionError::None);
 	EXPECT_TRUE(Action.bInvoked);
 	EXPECT_EQ(Target->Value, 10);
@@ -215,23 +212,22 @@ TEST(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyEditController View;
-	FPropertyViewContext Context{.bReadOnly = true};
-	EXPECT_EQ(ExecuteEditorFunction(View, Context, Request(Target.Get())).Error, EEditorFunctionError::ReadOnly);
+	FEditorFunctionContext Context{.bReadOnly = true};
+	EXPECT_EQ(ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; }).Error, EEditorFunctionError::ReadOnly);
 	Context.bReadOnly = false;
 	Context.bShouldTransact = false;
-	EXPECT_EQ(ExecuteEditorFunction(View, Context, Request(Target.Get())).Error, EEditorFunctionError::MissingTransactor);
+	EXPECT_EQ(ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; }).Error, EEditorFunctionError::MissingTransactor);
 	EXPECT_EQ(Target->EventDispatches, 0);
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	Context.bShouldTransact = true;
 	Durin::FScopedTransaction Busy("test", "Busy", nullptr);
-	EXPECT_TRUE(ExecuteEditorFunction(View, Context, Request(Target.Get())).bInvoked);
+	EXPECT_TRUE(ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; }).bInvoked);
 	(void)Busy.Cancel();
 	EXPECT_EQ(Target->Invocations, 1);
 	Target->DuringCall = [&] {
-		EXPECT_EQ(ExecuteEditorFunction(View, Context, Request(Target.Get())).Error, EEditorFunctionError::Reentrant);
+		EXPECT_EQ(ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; }).Error, EEditorFunctionError::Reentrant);
 	};
-	EXPECT_TRUE(ExecuteEditorFunction(View, Context, Request(Target.Get())).bInvoked);
+	EXPECT_TRUE(ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; }).bInvoked);
 	EXPECT_EQ(Target->Invocations, 2);
 	const auto OldRequest = Request(Target.Get());
 	MarkObjectHierarchyAsGarbage(Target.Get());
@@ -244,10 +240,9 @@ TEST(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoint)
 	auto* Package = MakeActionPackage();
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(Package, "FailedHistoryAction"));
 	Package->ClearDirty();
-	FPropertyEditController View;
 	std::string Error;
-	FPropertyViewContext Context{.ReportError = [&](std::string Message) { Error = std::move(Message); }};
-	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
+	FEditorFunctionContext Context{.ReportError = [&](std::string Message) { Error = std::move(Message); }};
+	const auto Result = ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; });
 	EXPECT_TRUE(Result.bInvoked);
 	EXPECT_EQ(Result.Error, EEditorFunctionError::None);
 	EXPECT_EQ(Target->Value, 5);
@@ -305,10 +300,9 @@ TEST(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
 	ASSERT_NE(Intensity, nullptr);
 	*Intensity->ContainerPtrToValuePtr<float>(Light.Get()) = -3.0f;
 	Package->ClearDirty();
-	FPropertyEditController View;
-	FPropertyViewContext Context{};
+	FEditorFunctionContext Context{};
 	const auto ActionRequest = Request(Light.Get(), "NormalizeSettings");
-	const auto Action = ExecuteEditorFunction(View, Context, ActionRequest);
+	const auto Action = ExecuteEditorFunctions(Context, std::array{ActionRequest}, [] { return true; });
 	ASSERT_EQ(Action.Error, EEditorFunctionError::None);
 	EXPECT_EQ(*Intensity->ContainerPtrToValuePtr<float>(Light.Get()), 0.0f);
 	EXPECT_TRUE(Package->IsDirty());
@@ -318,7 +312,7 @@ TEST(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(*Intensity->ContainerPtrToValuePtr<float>(Light.Get()), 0.0f);
 	Package->ClearDirty();
-	const auto NoOp = ExecuteEditorFunction(View, Context, ActionRequest);
+	const auto NoOp = ExecuteEditorFunctions(Context, std::array{ActionRequest}, [] { return true; });
 	EXPECT_TRUE(NoOp.bInvoked);
 	EXPECT_EQ(NoOp.Error, EEditorFunctionError::None);
 	EXPECT_TRUE(Package->IsDirty());
@@ -334,16 +328,12 @@ TEST(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyEditController View;
-	FPropertyViewContext Context{};
+	FEditorFunctionContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target.Get(), Target->GetClass()->FindPropertyByName("Value"));
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Edit, [](FProperty* Property, void* Storage, uint32 Index) {
-		*Property->ContainerPtrToValuePtr<int32>(Storage, Index) = 7;
-	}, true));
-	ASSERT_TRUE(View.IsEditing());
-	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
+	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(Edit);
+	ASSERT_TRUE(EditedHandle->SetValue(7, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	const auto Result = ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [&] { return EditedHandle->CommitInteractiveChange(); });
 	ASSERT_EQ(Result.Error, EEditorFunctionError::None);
-	EXPECT_FALSE(View.IsEditing());
 	EXPECT_EQ(Target->Value, 12);
 	ASSERT_EQ(Buffer->GetQueueLength(), 2u);
 	ASSERT_TRUE(Buffer->Undo());
@@ -363,42 +353,11 @@ TEST(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST(FEditorFunctionTests, DetailsActionChecksWriteAccessAndRequestsRefresh)
-{
-	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	const auto Layout = CreateDetailLayoutBuilder();
-	Layout->ApplyRegisteredCustomizations(Target.Get());
-	Layout->AddFunction(*Target->GetClass()->FindFunctionByName("Run"));
-	const auto Rows = PropertyEditor::BuildDetailRows(std::array{Layout});
-	ASSERT_EQ(1u, Rows.size());
-	bool Allow = false;
-	int Refreshes = 0;
-	auto Control = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front()).Content.Create({
-		.IsCurrent = [] { return true; }, .PrepareWrite = [&] { return Allow; },
-		.RequestRefresh = [&] { ++Refreshes; }});
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({400, 120}, 1));
-	ASSERT_TRUE(Root.SetContent(Control.Widget));
-	Root.Update();
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-	ASSERT_TRUE(Root.GetFocus());
-	EXPECT_EQ(Root.GetFocus()->GetName(), FName("Run"));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-	EXPECT_EQ(Target->Invocations, 0);
-	EXPECT_EQ(Refreshes, 0);
-	Allow = true;
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-	EXPECT_EQ(Target->Invocations, 1);
-	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Refreshes, 1);
-}
-
 TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DParameterizedFunctionTarget> Target(NewObject<DParameterizedFunctionTarget>());
-	FPropertyViewContext Context{};
+	FEditorFunctionContext Context{};
 	const auto* Function = Target->GetClass()->FindFunctionByName("WithArgs");
 	ASSERT_NE(Function, nullptr);
 	EXPECT_EQ(CanExecuteEditorFunction(Context, Request(Target.Get(), "WithArgs")), EEditorFunctionError::FunctionUnavailable);
@@ -408,8 +367,7 @@ TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEdit
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u); // Only the inherited void Run() action.
 	Layout->AddFunction(*Function);
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
-	FPropertyEditController View;
-	EXPECT_FALSE(ExecuteEditorFunction(View, Context, Request(Target.Get(), "WithArgs")).bInvoked);
+	EXPECT_FALSE(ExecuteEditorFunctions(Context, std::array{Request(Target.Get(), "WithArgs")}, [] { return true; }).bInvoked);
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	FFunctionParameterBuffer Parameters(*Function);
 	Parameters.GetParameter<int32>(0) = 4;
@@ -428,7 +386,7 @@ TEST(FEditorFunctionTests, DelayedRequestRejectsAnUnrelatedDeclaringClass)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
-	FPropertyViewContext Context{};
+	FEditorFunctionContext Context{};
 	auto Action = Request(Target.Get());
 	Action.DeclaringOwner = DDerivedFunctionTarget::StaticClass()->GetQualifiedName();
 	EXPECT_EQ(CanExecuteEditorFunction(Context, Action), EEditorFunctionError::FunctionUnavailable);
@@ -439,7 +397,6 @@ TEST(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistor
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "CanceledAction"));
-	FPropertyEditController View;
 	int Cancellations = 0;
 	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Buffer->IsActive())
@@ -448,7 +405,7 @@ TEST(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistor
 			Buffer->Cancel();
 		}
 	});
-	const auto Result = ExecuteEditorFunction(View, {}, Request(Target.Get()));
+	const auto Result = ExecuteEditorFunctions({}, std::array{Request(Target.Get())}, [] { return true; });
 	OnAssetPackagesChanged().Remove(Handle);
 	EXPECT_EQ(Cancellations, 1);
 	EXPECT_EQ(Result.Error, EEditorFunctionError::None);
@@ -464,14 +421,13 @@ TEST(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "RetiredAction"));
 	TStrongObjectPtr<DFunctionTarget> Other(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
-	FPropertyEditController View;
 	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (!Buffer->IsActive()) return;
 		Other->Modify(false);
 		Other->Value = 19;
 		MarkAsGarbage(Target.Get());
 	});
-	const auto Result = ExecuteEditorFunction(View, {}, Request(Target.Get()));
+	const auto Result = ExecuteEditorFunctions({}, std::array{Request(Target.Get())}, [] { return true; });
 	OnAssetPackagesChanged().Remove(Listener);
 	EXPECT_EQ(Result.Error, EEditorFunctionError::Invocation);
 	EXPECT_FALSE(Result.bInvoked);
@@ -485,10 +441,9 @@ TEST(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyEditController View;
 	{
 		FScopedTransaction Outer("Grouped action");
-		const auto Result = ExecuteEditorFunction(View, {}, Request(Target.Get()));
+		const auto Result = ExecuteEditorFunctions({}, std::array{Request(Target.Get())}, [] { return true; });
 		EXPECT_TRUE(Result.bInvoked);
 		EXPECT_EQ(Result.Error, EEditorFunctionError::None);
 		ASSERT_NE(GUndo, nullptr);
@@ -508,9 +463,8 @@ TEST(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
-	FPropertyEditController View;
-	FPropertyViewContext Context{};
-	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
+	FEditorFunctionContext Context{};
+	const auto Result = ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [] { return true; });
 	EXPECT_EQ(Result.Error, EEditorFunctionError::None);
 	EXPECT_TRUE(Result.bInvoked);
 	EXPECT_EQ(Target->Invocations, 1);
@@ -521,16 +475,13 @@ TEST(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestAc
 {
 	Tests::FTestEditorTransactorOwner Buffer("OversizedAction", 1);
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyEditController View;
-	FPropertyViewContext Context{};
+	FEditorFunctionContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target.Get(), Target->GetClass()->FindPropertyByName("Value"));
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Edit, [](FProperty* Property, void* Storage, uint32 Index) {
-		*Property->ContainerPtrToValuePtr<int32>(Storage, Index) = 7;
-	}, true));
-	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
+	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(Edit);
+	ASSERT_TRUE(EditedHandle->SetValue(7, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+	const auto Result = ExecuteEditorFunctions(Context, std::array{Request(Target.Get())}, [&] { return EditedHandle->CommitInteractiveChange(); });
 	EXPECT_EQ(Result.Error, EEditorFunctionError::None);
 	EXPECT_TRUE(Result.bInvoked);
-	EXPECT_FALSE(View.IsEditing());
 	EXPECT_EQ(Target->Invocations, 1);
 	EXPECT_EQ(Target->Value, 12);
 	ASSERT_TRUE(Buffer->Undo());

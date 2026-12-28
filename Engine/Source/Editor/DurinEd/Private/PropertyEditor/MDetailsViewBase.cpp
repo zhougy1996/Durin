@@ -10,8 +10,9 @@
 #include "Engine/Actor.h"
 #include "EditorIcons.h"
 #include "Editor/EditorHistoryCommands.h"
-#include "Editor/EditorEngine.h"
+#include "DObject/TransactionObjectEvent.h"
 #include "Transactions/Transactor.h"
+#include "Editor/EditorEngine.h"
 #include "Mona.h"
 #include "Widgets/MSearchBox.h"
 
@@ -153,10 +154,7 @@ namespace Durin
 						Host.Open(Point, Restore, Rows->CategoryActions());
 				};
 			}
-			std::vector<std::shared_ptr<PropertyEditor::MObjectReference>> References;
 			std::vector<std::shared_ptr<MWidget>> Controls;
-			std::vector<std::function<bool()>> CustomRefresh;
-			std::vector<std::pair<std::shared_ptr<MButton>, FMonaUICommand>> HistoryButtons;
 			auto HasCapturedRow() const -> bool
 			{
 				return std::ranges::any_of(Controls, [](const auto& Row) { return Row->HasCapture(); });
@@ -245,19 +243,23 @@ namespace Durin
 	{
 		const auto Weak = WeakView();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
-			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event);
+			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event.MemberProperty);
 		});
-		if (!Args.History)
-			if (auto* Editor = GetTransactionEditor()) Args.History = Editor->GetTransactor();
-		if (!Args.History) return;
-		auto& History = *Args.History;
-		Transactions = &History;
-		Args.History = nullptr;
-		auto Changed = [Weak](const FTransactionContext&, bool Success) {
-			if (auto Self = Weak.lock(); Self && Success) Self->Rows.InvalidateAll();
+		Transacted = OnObjectTransacted().AddLambda([Weak](DObject& Object, const FTransactionObjectEvent& Event) {
+			if (Event.Type == ETransactionObjectEventType::UndoRedo)
+				if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object);
+		});
+		auto* Editor = GetTransactionEditor();
+		auto* Transactor = Editor ? Editor->GetTransactor() : nullptr;
+		if (!Transactor) return;
+		CommandHistory = Transactor;
+		auto Changed = [Weak] {
+			if (auto Self = Weak.lock())
+				for (const auto& Entry : Self->CommandAttributes)
+					if (auto Widget = Entry.lock()) Widget->InvalidateAttributes();
 		};
-		Undo = History.OnUndo().AddLambda(Changed);
-		Redo = History.OnRedo().AddLambda(Changed);
+		TransactionChanged = Transactor->OnTransactionStateChanged().AddLambda([Changed](const auto&, auto) { Changed(); });
+		UndoBufferChanged = Transactor->OnUndoBufferChanged().AddLambda(Changed);
 	}
 
 	auto MDetailsViewBase::Close() -> void
@@ -267,15 +269,18 @@ namespace Durin
 		FinishActiveEdit(false);
 		if (PropertyChanged.IsValid()) OnObjectPropertyChanged().Remove(PropertyChanged);
 		PropertyChanged.Reset();
-		if (auto* History = Transactions.Get())
+		if (Transacted.IsValid()) OnObjectTransacted().Remove(Transacted);
+		Transacted.Reset();
+		if (auto* Transactor = CommandHistory.Get())
 		{
-			History->OnUndo().Remove(Undo);
-			History->OnRedo().Remove(Redo);
+			Transactor->OnTransactionStateChanged().Remove(TransactionChanged);
+			Transactor->OnUndoBufferChanged().Remove(UndoBufferChanged);
 		}
-		Transactions.Reset();
+		CommandHistory.Reset();
 		++RowGeneration;
 		if (IsMounted()) ReplaceContent(nullptr);
 		Rows.Clear();
+		CommandAttributes.clear();
 		Form.reset();
 		DetailLayouts.clear();
 		SelectedObjects.clear();
@@ -303,8 +308,6 @@ namespace Durin
 	{
 		if (!Active) return true;
 		auto Binding = std::exchange(Active, {});
-		++RowGeneration;
-		RequestRefresh();
 		std::string Error;
 		if (Binding->Finish(bCommit && IsCurrent(), Error)) return true;
 		ReportError(std::move(Error));
@@ -318,49 +321,33 @@ namespace Durin
 		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{bUpdating};
 		RunDeferredActions();
 		if (bClosed || !IsMounted()) return;
-		if (Form && Form->Results)
-			for (const auto& [Button, Command] : Form->Results->HistoryButtons)
-				Button->SetCollapsed(!Args.Commands->Actions->CanExecuteAction(Command));
-
-		// A map-key preview retires its value row. Keep capture until the gesture finishes.
-		const bool EditingKey = Active && Active->GetHandle() && Active->GetHandle()->IsMapKey();
 		using EValidation = PropertyEditor::EPropertyDataValidationResult;
 		auto Validation = EValidation::DataValid;
-		bool Rebuild = ConsumeRefreshRequest() || bReadOnly != (Args.IsReadOnly && Args.IsReadOnly());
-		if (!Rebuild)
-		{
-			PropertyEditor::FPropertyReadScope Scope;
+		const bool Rebuild = ConsumeRefreshRequest() || bReadOnly != (Args.IsReadOnly && Args.IsReadOnly())
+			|| !std::ranges::all_of(DetailLayouts, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
+		// A map-key preview retires its value row. Keep capture until the gesture finishes.
+		const bool EditingKey = Active && Active->GetHandle() && Active->GetHandle()->IsMapKey();
+		if (!Rebuild && !EditingKey)
 			for (const auto& Layout : DetailLayouts)
-			{
-				if (!IsLayoutCurrent(*Layout))
-				{
-					Rebuild = true;
-					break;
-				}
-				if (!EditingKey) Validation = std::max(Validation, Layout->EnsureDataIsValid());
-			}
-			if (!Rebuild && !EditingKey && Validation == EValidation::DataValid)
-				Rebuild = !Rows.RefreshValidatedOwners();
-		}
+				Validation = std::max(Validation, Layout->EnsureDataIsValid());
+
 		if (Rebuild || Validation >= EValidation::PropertiesChanged)
 		{
 			if (!FinishActiveEdit(false) || bClosed) return;
-			ConsumeRefreshRequest();
 			Build();
 			return;
 		}
-		if (!Form || !Form->Search) return;
+		if (EditingKey || !Form || !Form->Search) return;
 		const auto Query = Form->Search->Refresh();
-		if (Validation == EValidation::DataValid && Query == Filter && (Active || !Filters.NeedsRefresh())
-			&& std::ranges::none_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); })
-			&& std::ranges::all_of(Form->Results->CustomRefresh, [](const auto& Refresh) { return Refresh(); }))
+		const bool Project = Validation != EValidation::DataValid || Query != Filter || !Rows.Update()
+			|| (!Active && Filters.NeedsRefresh())
+			|| (!Query.empty() && std::ranges::any_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
+		if (Project)
 		{
-			for (const auto& Reference : Form->Results->References) Reference->Refresh();
-			return;
+			if (!FinishActiveEdit(false) || bClosed) return;
+			Filter = Query;
+			ShowRows();
 		}
-		if (!FinishActiveEdit(false) || bClosed) return;
-		Filter = Query;
-		ShowRows();
 	}
 
 	auto MDetailsViewBase::Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Value)
@@ -378,7 +365,13 @@ namespace Durin
 			Active = Binding;
 			return Value;
 		}
-		else if (Active != Binding) return {};
+		else if (Active != Binding)
+		{
+			// A host handoff can settle the edit before the widget loses capture.
+			// Return the accepted value on release without opening another transaction.
+			if (Phase == EMonaEdit::Commit || Phase == EMonaEdit::Cancel) return Binding->Read();
+			return {};
+		}
 		else if (Phase == EMonaEdit::Preview || Phase == EMonaEdit::PreviewText)
 		{
 			const bool Accepted = IsCurrent() && (Phase == EMonaEdit::PreviewText
@@ -436,8 +429,12 @@ namespace Durin
 				if (auto Self = Weak.lock()) Self->ReportError(std::move(Error));
 			},
 			.ReferenceActions = Actions,
-			.IsRowCurrent = RowCurrent,
-			.RequestRefresh = [Weak] { if (auto Self = Weak.lock()) Self->ForceRefresh(); }
+			.WatchObjectChanges = [Weak, RowCurrent](const auto& Widget) {
+				if (auto Self = Weak.lock(); Self && RowCurrent()) Self->Rows.WatchObjectChanges(Widget);
+			},
+			.WatchCommandChanges = [Weak, RowCurrent](const auto& Widget) {
+				if (auto Self = Weak.lock(); Self && RowCurrent()) Self->CommandAttributes.emplace_back(Widget);
+			}
 		};
 	}
 
@@ -471,7 +468,7 @@ namespace Durin
 					Caption += Value->IsMixed() ? std::format(" ({}-{}, mixed)", Value->Minimum, Value->Maximum)
 						: std::format(" ({})", Value->Minimum);
 				Line->AddChild(std::make_shared<MEllipsisLabel>(Caption));
-				Rows.Add(Owner, Binding, Value, [](FCollectionSize) {});
+				Rows.Add(Binding, Value, [](FCollectionSize) {});
 				if (!Value || bReadOnly || !Binding->IsEditable()) return Line;
 				auto Buttons = std::make_shared<MGridPanel>();
 				Line->AddChild(Buttons);
@@ -534,7 +531,7 @@ namespace Durin
 					Label->SetText(Prefix + Text + (Disabled ? " (condition not met)" : " (read only)"));
 				};
 				if (Value) Display(*Value);
-				Rows.Add(Owner, Binding, Value, std::move(Display));
+				Rows.Add(Binding, Value, std::move(Display));
 				return Label;
 			}
 			const auto Handle = Component ? Row.StructHandle : Binding->GetHandle();
@@ -548,11 +545,15 @@ namespace Durin
 					{.Padding = {5, 5, 5, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
 				OutReset->SetCollapsed(!Handle->CanResetToDefault());
 			}
-			auto Track = [&](auto Display) {
-				Rows.Add(Owner, Binding, Value, [Handle, Reset = OutReset, Display = std::move(Display)](const auto& Current) {
-					Display(Current);
+			auto Track = [&](auto Display, std::function<void()> ShowMixed = {}) {
+				auto UpdateReset = [Handle, Reset = OutReset] {
 					if (Reset) Reset->SetCollapsed(!Handle->CanResetToDefault());
-				});
+				};
+				if (ShowMixed) ShowMixed = [Show = std::move(ShowMixed), UpdateReset] { Show(); UpdateReset(); };
+				Rows.Add(Binding, Value, [UpdateReset, Display = std::move(Display)](const auto& Current) {
+					Display(Current);
+					UpdateReset();
+				}, std::move(ShowMixed));
 			};
 			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 			{
@@ -562,8 +563,9 @@ namespace Durin
 							return Self->Edit(Binding, Phase, Next);
 						return {};
 					});
-				if (Mixed) Control->SetUndetermined(Component ? "Mixed" : "Multiple Values");
-				Track([Control](FNumericValue Current) { Control->SetNumber(Current); });
+				auto ShowMixed = [Control, Component] { Control->SetUndetermined(Component ? "Mixed" : "Multiple Values"); };
+				if (Mixed) ShowMixed();
+				Track([Control](FNumericValue Current) { Control->SetNumber(Current); }, ShowMixed);
 				return Control;
 			}
 			else if constexpr (std::is_same_v<T, FNamePropertyEdit> || std::is_same_v<T, FStringPropertyEdit>)
@@ -589,7 +591,7 @@ namespace Durin
 			{
 				auto Control = MCheckBox::Create("", Value,
 					[Submit, Binding](bool Next) { Submit(Binding, Next); });
-				Track([Control](bool Current) { Control->SetChecked(Current); });
+				Track([Control](bool Current) { Control->SetChecked(Current); }, [Control] { Control->SetChecked({}); });
 				return Control;
 			}
 			else if constexpr (std::is_same_v<T, FObjectPropertyEdit>)
@@ -627,9 +629,10 @@ namespace Durin
 					if (Index) Control->SetSelection(Index);
 					else Control->SetSelection({}, Binding->Display(Current));
 				};
-				if (Mixed) Control->SetSelection({}, "Multiple Values");
+				auto ShowMixed = [Control] { Control->SetSelection({}, "Multiple Values"); };
+				if (Mixed) ShowMixed();
 				else Display(*Value);
-				Track(std::move(Display));
+				Track(std::move(Display), ShowMixed);
 				return Control;
 			}
 			return {};
@@ -640,6 +643,7 @@ namespace Durin
 	{
 		++RowGeneration;
 		Rows.Clear();
+		CommandAttributes.clear();
 		DetailLayouts.clear();
 		Form = std::make_shared<MDetailsForm>(Args.Commands);
 		bReadOnly = Args.IsReadOnly && Args.IsReadOnly();
@@ -726,6 +730,7 @@ namespace Durin
 	auto MDetailsViewBase::ShowRows() -> void
 	{
 		Rows.Clear();
+		CommandAttributes.clear();
 		Filters.BeginProjection();
 		for (const auto& [Button, Flag] : Form->Toggles)
 			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Button);
@@ -757,7 +762,7 @@ namespace Durin
 				if (Handle && Handle->GetEditState() == EPropertyEditState::Hidden)
 				{
 					// Keep watching the condition even when its entire group is absent.
-					std::visit([&](const auto& Binding) { Rows.Add(*Owner, Binding, {}, [](const auto&) {}); }, Property->Binding);
+					Rows.Bind(Handle);
 					continue;
 				}
 				Target.emplace(*Property);
@@ -769,13 +774,11 @@ namespace Durin
 					const auto& Compared = Target->Handle;
 					if (!Compared) continue;
 					const bool Changed = Compared->DiffersFromDefault();
-					// Watch excluded fields too. Direct setters can bypass notifications.
-					std::visit([&](const auto& Binding) {
-						Rows.Add(*Owner, Binding, Binding->Read(), [Weak, Compared, Changed](const auto&) {
-							if (auto Self = Weak.lock(); Self && Compared->DiffersFromDefault() != Changed)
-								Self->Filters.Dirty = true;
-						});
-					}, Property->Binding);
+					Rows.Bind(Compared, [Weak, Compared, Changed](bool) {
+						if (auto Self = Weak.lock(); Self && Compared->DiffersFromDefault() != Changed)
+							Self->Filters.Dirty = true;
+						return true;
+					});
 					if (!Changed) continue;
 				}
 			}
@@ -783,15 +786,13 @@ namespace Durin
 			{
 				if (Filters.RestrictsRows()) continue;
 				const auto& Custom = std::get<PropertyEditor::FRetainedCustomRow>(Field);
-				auto Content = Custom.Content.Create(WidgetContext(*Owner));
-				if (!Content.Widget) continue;
-				Control = std::move(Content.Widget);
+				Control = Custom.Content.Create(WidgetContext(*Owner));
+				if (!Control) continue;
 				if (auto Group = std::dynamic_pointer_cast<PropertyEditor::MDetailColumnGroup>(Control))
 				{
 					Group->ColumnSize = ColumnSize;
 					Group->Menu = Menu;
 				}
-				if (Content.Refresh) Results->CustomRefresh.push_back(std::move(Content.Refresh));
 			}
 			const auto& Groups = std::visit([](const auto& Row) -> const auto& { return Row.Groups; }, Field);
 			size_t Common = 0;
@@ -825,8 +826,6 @@ namespace Durin
 			}
 			const auto Group = !Branch.empty() && Branch.back()->Components ? Branch.back() : nullptr;
 			if (Property) Control = MakeValueWidget(*Owner, *Property, Group ? Group->Reset : Reset);
-			auto Reference = std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Control);
-			if (Reference) Results->References.push_back(Reference);
 			Results->Controls.push_back(Control);
 			std::string Tip;
 			if (Property)
@@ -869,7 +868,7 @@ namespace Durin
 			const auto FieldControl = Control;
 			if (Reset) Control = WithResetSlot(Control, Reset);
 			if (Property && Property->StructHandle)
-				Append(PropertyEditor::MakeColorEditor(*Owner, Property->StructHandle, WidgetContext(*Owner), Rows));
+				Append(PropertyEditor::MakeColorEditor(Property->StructHandle, WidgetContext(*Owner), Rows));
 			if (Property && !std::holds_alternative<std::shared_ptr<PropertyEditor::FCollectionPropertyEdit>>(Property->Binding))
 			{
 				auto Columns = Results->NewColumns();
@@ -902,8 +901,11 @@ namespace Durin
 					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration && Self->IsCurrent())
 						Self->Args.Commands->Actions->TryExecuteAction(Command);
 				});
-				Button->SetCollapsed(!Args.Commands->Actions->CanExecuteAction(Command));
-				Results->HistoryButtons.emplace_back(Button, Command);
+				Button->BindCollapsed(TAttribute<bool>::CreateLambda([Actions = std::weak_ptr(Args.Commands->Actions), Command] {
+					const auto List = Actions.lock();
+					return !List || !List->CanExecuteAction(Command);
+				}));
+				CommandAttributes.emplace_back(Button);
 				Button->SetStyleRole(&FMonaStyles::Tool);
 				History->AddChild(Button);
 			}

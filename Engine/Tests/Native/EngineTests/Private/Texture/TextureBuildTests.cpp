@@ -2,7 +2,7 @@
 #include "Asset/Cook.h"
 #include "NativePackageTestSupport.h"
 #include "Asset/PackageInventory.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
@@ -2705,61 +2705,38 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	ASSERT_NE(CompressionQualityProperty, nullptr);
 	ASSERT_NE(AlphaMipModeProperty, nullptr);
 	ASSERT_NE(AlphaCoverageThresholdProperty, nullptr);
-	Durin::FPropertyEditController PropertyView;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	std::string Error;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
-	};
 
 	const auto SubmitUsage = [&](Durin::ETextureUsage Usage) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, UsageProperty),
-			[Usage](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, UsageProperty))->SetValueFromCallback([Usage](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
 				static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
 					Container, static_cast<uint64>(Usage), ArrayIndex);
-			}, false);
+			}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto SubmitSRGB = [&](bool bSRGB) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, SRGBProperty),
-			[bSRGB](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
-				*Property->ContainerPtrToValuePtr<bool>(Container, ArrayIndex) = bSRGB;
-			}, false);
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, SRGBProperty))->SetValue(bSRGB) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto SubmitMaxResolution = [&](uint32 MaxResolution) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, MaxResolutionProperty),
-			[MaxResolution](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
-				*Property->ContainerPtrToValuePtr<uint32>(Container, ArrayIndex) = MaxResolution;
-			}, false);
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, MaxResolutionProperty))->SetValue(MaxResolution) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto SubmitCompressionQuality = [&](Durin::ETextureCompressionQuality Quality) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, CompressionQualityProperty),
-			[Quality](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, CompressionQualityProperty))->SetValueFromCallback([Quality](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
 				static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
 					Container, static_cast<uint64>(Quality), ArrayIndex);
-			}, false);
+			}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto SubmitAlphaMipMode = [&](Durin::ETextureAlphaMipMode Mode) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, AlphaMipModeProperty),
-			[Mode](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaMipModeProperty))->SetValueFromCallback([Mode](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
 				static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
 					Container, static_cast<uint64>(Mode), ArrayIndex);
-			}, false);
+			}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto SubmitAlphaCoverageThreshold = [&](float Threshold) {
-		return PropertyView.SubmitPropertyValueEdit(Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty),
-			[Threshold](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
-				*Property->ContainerPtrToValuePtr<float>(Container, ArrayIndex) = Threshold;
-			}, false);
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty))->SetValue(Threshold) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 
 	const auto InitialPlatformDataIdentity = Texture->GetPlatformDataShared();
-	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::Normal)) << Error;
+	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::Normal));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::Normal);
 	EXPECT_FALSE(Texture->IsSRGB());
@@ -2778,7 +2755,7 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::Normal);
 	EXPECT_FALSE(Texture->IsSRGB());
 
-	ASSERT_TRUE(SubmitSRGB(true)) << Error;
+	ASSERT_TRUE(SubmitSRGB(true));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_TRUE(Texture->IsSRGB());
 	EXPECT_EQ(Texture->GetPlatformData()->PixelFormat, Durin::EPixelFormat::BC5_UNORM);
@@ -2787,12 +2764,12 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	EXPECT_FALSE(Texture->IsSRGB());
 	EXPECT_EQ(Texture->GetPlatformData()->PixelFormat, Durin::EPixelFormat::BC5_UNORM);
 
-	ASSERT_TRUE(SubmitMaxResolution(1)) << Error;
+	ASSERT_TRUE(SubmitMaxResolution(1));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Texture->GetMaxResolution(), 1u);
 	ASSERT_EQ(Texture->GetPlatformData()->Mips.size(), 1u);
 	EXPECT_EQ(Texture->GetPlatformData()->Mips.front().Width, 1u);
-	ASSERT_TRUE(SubmitCompressionQuality(Durin::ETextureCompressionQuality::High)) << Error;
+	ASSERT_TRUE(SubmitCompressionQuality(Durin::ETextureCompressionQuality::High));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Texture->GetCompressionQuality(), Durin::ETextureCompressionQuality::High);
 	ASSERT_TRUE(Transactions->Undo());
@@ -2809,10 +2786,10 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Texture->GetCompressionQuality(), Durin::ETextureCompressionQuality::High);
-	ASSERT_TRUE(SubmitAlphaMipMode(Durin::ETextureAlphaMipMode::PreserveCoverage)) << Error;
+	ASSERT_TRUE(SubmitAlphaMipMode(Durin::ETextureAlphaMipMode::PreserveCoverage));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Texture->GetAlphaMipMode(), Durin::ETextureAlphaMipMode::PreserveCoverage);
-	ASSERT_TRUE(SubmitAlphaCoverageThreshold(0.4f)) << Error;
+	ASSERT_TRUE(SubmitAlphaCoverageThreshold(0.4f));
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.4f);
 	ASSERT_TRUE(Transactions->Undo());
@@ -2828,27 +2805,26 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.4f);
 
-	Error.clear();
-	ASSERT_TRUE(SubmitUsage(static_cast<Durin::ETextureUsage>(255))) << Error;
+	ASSERT_TRUE(SubmitUsage(static_cast<Durin::ETextureUsage>(255)));
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::Color);
 	EXPECT_TRUE(Texture->IsSRGB());
-	ASSERT_TRUE(SubmitCompressionQuality(static_cast<Durin::ETextureCompressionQuality>(255))) << Error;
+	ASSERT_TRUE(SubmitCompressionQuality(static_cast<Durin::ETextureCompressionQuality>(255)));
 	EXPECT_EQ(Texture->GetCompressionQuality(), Durin::ETextureCompressionQuality::Normal);
-	ASSERT_TRUE(SubmitAlphaMipMode(static_cast<Durin::ETextureAlphaMipMode>(255))) << Error;
+	ASSERT_TRUE(SubmitAlphaMipMode(static_cast<Durin::ETextureAlphaMipMode>(255)));
 	EXPECT_EQ(Texture->GetAlphaMipMode(), Durin::ETextureAlphaMipMode::Average);
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	const auto LastBuild = [&] { return Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId; };
 	const auto BeforeGesture = LastBuild();
-	Durin::PropertyEditor::FPropertyEditSession Gesture;
-	ASSERT_TRUE(Gesture.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty)), true));
-	ASSERT_TRUE(Gesture.Update(1.0f));
+	auto Gesture = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty));
+	ASSERT_TRUE(Gesture);
+	ASSERT_TRUE(Gesture->SetValue(1.0f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	Durin::FPropertyValueSnapshot Corrected;
 	ASSERT_TRUE(Durin::CapturePropertyValue(AlphaCoverageThresholdProperty, Texture, 0, Corrected));
-	EXPECT_TRUE(Gesture.Update(Corrected));
+	EXPECT_TRUE(Gesture->SetValueFromSnapshot(Corrected, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange).has_value());
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	EXPECT_EQ(LastBuild(), BeforeGesture);
-	ASSERT_TRUE(Gesture.Commit());
+	ASSERT_TRUE(Gesture->CommitInteractiveChange());
 	EXPECT_NE(LastBuild(), BeforeGesture);
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
@@ -2862,12 +2838,10 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	const auto DataBeforeFilter = Texture->GetPlatformDataShared();
 	auto* Filter = Texture->GetClass()->FindPropertyByName("Filter");
 	ASSERT_NE(Filter, nullptr);
-	ASSERT_TRUE(PropertyView.SubmitPropertyValueEdit(Context,
-		Durin::FPropertyEditTarget::ForMember(Texture, Filter),
-		[](Durin::FProperty* Property, void* Container, uint32 Index) {
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, Filter))->SetValueFromCallback([](Durin::FProperty* Property, void* Container, uint32 Index) {
 			static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
 				Container, static_cast<uint64>(Durin::ETextureFilter::Nearest), Index);
-		}, false)) << Error;
+		}) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Texture->Filter, Durin::ETextureFilter::Nearest);
 	EXPECT_EQ(Texture->GetPlatformDataShared(), DataBeforeFilter);
 	Transactions->Reset();
@@ -2891,25 +2865,17 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 	ASSERT_NE(Texture, nullptr);
 	Durin::FProperty* UsageProperty = Texture->GetClass()->FindPropertyByName("Usage");
 	ASSERT_NE(UsageProperty, nullptr);
-	Durin::FPropertyEditController PropertyView;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	std::string Error;
-	const Durin::FPropertyViewContext Context{
-		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); }};
 	const auto SubmitUsage = [&](Durin::ETextureUsage Usage) {
-		return PropertyView.SubmitPropertyValueEdit(
-			Context,
-			Durin::FPropertyEditTarget::ForMember(Texture, UsageProperty),
-			[Usage](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
+		return Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, UsageProperty))->SetValueFromCallback([Usage](Durin::FProperty* Property, void* Container, uint32 ArrayIndex) {
 				static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
 					Container, static_cast<uint64>(Usage), ArrayIndex);
-			},
-			false);
+			}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	const auto Preview = Texture->GetPlatformDataShared();
 	ASSERT_TRUE(Preview);
 	FTextureBuildGate Gate;
-	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::Normal)) << Error;
+	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::Normal));
 	ASSERT_TRUE(Gate.WaitForStart());
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::Normal);
 	EXPECT_FALSE(Texture->IsSRGB());
@@ -2919,7 +2885,7 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 	EXPECT_FALSE(Texture->HasPlatformData());
 
 	Gate.Release.Trigger();
-	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::DataMask)) << Error;
+	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::DataMask));
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::DataMask);
 	EXPECT_FALSE(Texture->IsAsyncCacheComplete());
 	EXPECT_EQ(Texture->GetPlatformDataShared(), Preview);
@@ -2979,14 +2945,9 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ASSERT_FALSE(Texture.GetSource().GetMipData().IsValid());
 
 	Tests::FTestEditorTransactorOwner Transactions;
-	FPropertyEditController View;
-	const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
 	auto* Resolution = Texture.GetClass()->FindPropertyByName("MaxResolution");
 	ASSERT_NE(Resolution, nullptr);
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, FPropertyEditTarget::ForMember(&Texture, Resolution),
-		[](FProperty* Property, void* Container, uint32 Index) {
-			*Property->ContainerPtrToValuePtr<uint32>(Container, Index) = 1;
-		}, false));
+	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(&Texture, Resolution))->SetValue(1u) == Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Texture.GetMaxResolution(), 1u);
 	EXPECT_TRUE(Transactions->CanUndo());
 	EXPECT_FALSE(Transactions->IsActive());
