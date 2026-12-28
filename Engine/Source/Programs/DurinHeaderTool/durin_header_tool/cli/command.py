@@ -125,7 +125,6 @@ def setup_parser(parser: argparse.ArgumentParser):
         help="The name of the module to generate export file for.",
         required=True,
     )
-    add_common_arguments(module_export_parser)
     module_export_parser.set_defaults(execute=generate_module_export_file)
 
     reflection_parser = subparsers.add_parser(
@@ -138,5 +137,7 @@ def setup_parser(parser: argparse.ArgumentParser):
         help="The name of the module to run the header tool for.",
         required=True,
     )
-    add_common_arguments(reflection_parser)
+    for generator in (module_export_parser, reflection_parser):
+        generator.add_argument("--dep-target", type=Path, help="Stamp to track reflected header dependencies for.")
+        add_common_arguments(generator)
     reflection_parser.set_defaults(execute=generate_reflection_files)

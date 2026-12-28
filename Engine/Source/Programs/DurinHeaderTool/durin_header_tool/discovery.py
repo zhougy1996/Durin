@@ -75,13 +75,13 @@ def _classify(entry: os.DirEntry, record) -> list:
     return [*stamp, is_reflected(Path(entry))]
 
 
-def _write_depfile(manifest: Path, files: dict):
+def write_depfile(target: Path, files):
     # Depfile inputs may disappear before CMake checks its source globs.
     def escape(path):
         return path.replace("$", "$$").replace(" ", "\\ ").replace("#", "\\#")
 
     deps = " ".join(escape(path) for path in sorted(files))
-    io.generate_file(manifest.with_suffix(".d"), f"{escape(manifest.as_posix())}: {deps}\n")
+    io.generate_file(target.with_suffix(".d"), f"{escape(target.as_posix())}: {deps}\n")
 
 
 def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
@@ -107,7 +107,7 @@ def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
         state = json.dumps({"context": context, "files": files}, sort_keys=True)
         io.generate_file(manifest.with_suffix(".cache"), state)
         if check:
-            _write_depfile(manifest, files)
+            write_depfile(manifest, files)
         else:
             # Refresh Ninja's depfile after a glob change even for ordinary headers.
             digest = hashlib.sha256(json.dumps(sorted(files)).encode()).hexdigest()

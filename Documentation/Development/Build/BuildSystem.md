@@ -114,7 +114,9 @@ Incremental checks reuse those directories without loading project or plugin
 descriptors. The digest refreshes the depfile when an ordinary header joins
 or leaves the tree. Ninja checks the reflection manifest as a configure input
 before building targets. A depfile tracks edits to candidate headers, including
-ordinary headers. The existing source globs detect additions and removals.
+ordinary headers. Export and reflection commands also record their header
+inputs in depfiles. Keeping those paths out of explicit Ninja inputs lets
+CMake's source globs trigger reconfiguration after a deletion or rename.
 Discovery reuses file size and modification time for unchanged candidates
 within the same tool, platform and parser configuration. Missing or obsolete
 discovery inputs trigger reconfiguration. During normal edits only membership

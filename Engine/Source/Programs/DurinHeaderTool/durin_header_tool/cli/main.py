@@ -52,6 +52,10 @@ def main():
         for lock_path in _get_output_lock_paths(args):
             lock_stack.enter_context(utils.acquire_output_lock(lock_path, args.function))
         args.execute(args)
+        if generating and args.dep_target:
+            from durin_header_tool.discovery import write_depfile
+            module = configs.get_module_config(args.module)
+            write_depfile(args.dep_target, ((module.module_dir / h).as_posix() for h in module.reflect_headers))
 
 if __name__ == "__main__":
     main()

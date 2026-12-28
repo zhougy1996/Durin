@@ -106,13 +106,17 @@ list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}" --project-file "$
 durin_watch_reflection("${{manifest}}" ${{DURIN_DHT_CONTEXT_ARGS}})
 execute_process(COMMAND ${{DHT_MAIN}} prepare_workspace_build ${{DURIN_DHT_CONTEXT_ARGS}} COMMAND_ERROR_IS_FATAL ANY)
 file(GLOB headers CONFIGURE_DEPENDS "Fixture/Public/*.h")
-include("Intermediate/Build/Win64/DurinEditor/Fixture/Fixture.module.cmake")
-file(WRITE "${{CMAKE_BINARY_DIR}}/sources" "${{module_generated_srcs}}")
+include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectTargets.cmake")
+set(DURIN_DHT_LOG_LEVEL INFO)
+add_subdirectory(Fixture)
+""", encoding="utf-8")
+    (project / "Fixture/CMakeLists.txt").write_text("""
+set(_durin_module_cmake_file "${CMAKE_SOURCE_DIR}/Intermediate/Build/Win64/DurinEditor/Fixture/Fixture.module.cmake")
+include("${_durin_module_cmake_file}")
+file(WRITE "${CMAKE_BINARY_DIR}/sources" "${module_generated_srcs}")
 if(module_generated_srcs)
-    add_custom_target(generate ALL
-        COMMAND ${{DHT_MAIN}} generate_module_export_file -m Fixture ${{DURIN_DHT_CONTEXT_ARGS}}
-        COMMAND ${{DHT_MAIN}} generate_reflection_files -m Fixture ${{DURIN_DHT_CONTEXT_ARGS}}
-        VERBATIM)
+    durin_add_module_dht()
+    add_custom_target(generate ALL DEPENDS Fixture_DHT)
 endif()
 """, encoding="utf-8")
     subprocess.run([cmake, "-G", "Ninja", "-S", project, "-B", build], check=True)
@@ -150,10 +154,15 @@ endif()
     assert context.is_file()
     configured = (build / "sources").stat().st_mtime_ns
     snapshot_time = context.stat().st_mtime_ns
+    stamps = [output / f"Fixture.{kind}.stamp" for kind in ("export", "reflection")]
+    before_edit = [stamp.stat().st_mtime_ns for stamp in stamps]
     header.write_text("\n" + declaration, encoding="utf-8")
     assert "item.gen.cpp" in run()
     assert (build / "sources").stat().st_mtime_ns == configured
     assert context.stat().st_mtime_ns == snapshot_time
+    assert all(stamp.stat().st_mtime_ns > old for stamp, old in zip(stamps, before_edit))
+    idle = subprocess.run([ninja, "-C", build], check=True, stdout=subprocess.PIPE)
+    assert b"[DHT]" not in idle.stdout
     header.write_text("// ordinary again", encoding="utf-8")
     assert not run()
     assert not output.exists()
@@ -162,5 +171,8 @@ endif()
     assert not run()
     added.write_text(declaration, encoding="utf-8")
     assert "Added.gen.cpp" in run()
-    added.unlink()
+    renamed = added.rename(public / "Renamed.h")
+    assert "Renamed.gen.cpp" in run()
+    renamed.unlink()
     assert not run()
+    assert not output.exists()
