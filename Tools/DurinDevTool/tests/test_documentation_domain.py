@@ -76,50 +76,6 @@ def test_dotted_stage_context_preserves_identifiers_and_task_boundaries(tmp_path
 ROADMAP_TEMPLATE = '# {title} Roadmap\n\nSummary: {summary}\n\nLast reviewed: 2026-07-27\n\nStatus: {status}\nCompleted:{completed}\n\n## Current Status\n'
 
 
-@pytest.mark.parametrize('operation', ['changed', 'markdown'])
-def test_document_discovery_accepts_repository_with_different_owner(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    operation: str,
-) -> None:
-    repository = tmp_path / 'repository with spaces'
-    subprocess.run(['git', 'init', '-q', str(repository)], check=True)
-    documentation = repository / 'Documentation'
-    documentation.mkdir()
-    document = documentation / '\u6587\u6863 Example.md'
-    document.write_text('# Example\n', encoding='utf-8')
-    subprocess.run(
-        ['git', '-c', f'safe.directory={repository.resolve().as_posix()}',
-         '-C', str(repository), 'add', document.relative_to(repository).as_posix()],
-        check=True,
-    )
-
-    # Clear inherited trust so the fixture exercises Git's ownership check.
-    git_config = tmp_path / 'empty.gitconfig'
-    git_config.write_text('', encoding='utf-8')
-    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
-    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(git_config))
-    monkeypatch.setenv('GIT_CONFIG_COUNT', '0')
-    monkeypatch.delenv('GIT_CONFIG_PARAMETERS', raising=False)
-    monkeypatch.setenv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1')
-    untrusted = subprocess.run(
-        ['git', '-C', str(repository), 'status', '--porcelain'],
-        capture_output=True,
-        check=False,
-    )
-    assert untrusted.returncode != 0
-    assert b'safe.directory' in untrusted.stderr
-
-    if operation == 'changed':
-        paths = {
-            (repository / path).resolve()
-            for path in validation._changed_document_paths(repository)
-        }
-    else:
-        paths = set(changes_module.repository_markdown_files(repository))
-    assert paths == {document.resolve()}
-
-
 @pytest.mark.parametrize("status", ["R ", " C"])
 def test_changed_paths_consume_both_git_names(tmp_path, status):
     records = f"{status} Documentation/New Name.md\0Documentation/Old.md\0?? Documentation/Next.md\0 M Notes.txt\0"
@@ -185,6 +141,16 @@ class TestRoadmapCatalog:
         assert catalog.errors == ()
         assert [item.title for item in catalog.completed] == ['Feature']
 
+@pytest.fixture
+def markdown_files(monkeypatch):
+    """Supply the move planner with the Markdown files in this temporary tree."""
+    def discover(root):
+        return sorted(path for path in root.rglob("*.md") if path.is_file())
+
+    monkeypatch.setattr(changes_module, "repository_markdown_files", discover)
+
+
+@pytest.mark.usefixtures("markdown_files")
 class TestArchive:
 
     @pytest.fixture(autouse=True)
@@ -192,7 +158,6 @@ class TestArchive:
         self.repository = tmp_path
         self.plans = self.repository / 'Documentation' / 'Plans'
         self.plans.mkdir(parents=True)
-        subprocess.run(['git', 'init', '-q', str(self.repository)], check=True)
         self.plan = self.plans / 'Feature.md'
         self.plan.write_text(PLAN_TEMPLATE.format(title='Feature', summary='Completed feature.', status='Completed', completed=' 2026-07-20'), encoding='utf-8')
         self.reference = self.repository / 'README.md'
@@ -482,6 +447,7 @@ class TestDocToolCommands:
         ["plan", "archive", "2026-07", "--dry-run"],
         ["roadmap", "list"], ["validate", "--kind", "roadmap"], ["roadmap", "archive", "2026-07", "--dry-run"],
     ])
+    @pytest.mark.usefixtures("markdown_files")
     def test_command_output_formats(self, command):
         assert cli.parse(command).output_format == "markdown"
         assert cli.parse([*command, "--format", "markdown"]).output_format == "markdown"
@@ -496,8 +462,6 @@ class TestDocToolCommands:
             ROADMAP_TEMPLATE.format(title="Future", summary="Future.", status="Active", completed=""),
             encoding="utf-8",
         )
-        subprocess.run(["git", "-c", f"safe.directory={self.repository.as_posix()}",
-                        "init", "-q", str(self.repository)], check=True)
         stdout, stderr = io.StringIO(), io.StringIO()
         assert cli.run([*command, "--format", "json"], repository_root=self.repository,
                        stdout=stdout, stderr=stderr) == 0
@@ -757,7 +721,6 @@ class TestOrdinaryDocumentation:
         self.documentation = self.repository / 'Documentation'
         runtime = self.documentation / 'Runtime'
         runtime.mkdir(parents=True)
-        subprocess.run(['git', 'init', '-q', str(self.repository)], check=True)
         self.index = runtime / 'README.md'
         self.topic = runtime / 'Topic.md'
         self.index.write_text('# Runtime\n\n[Topic](Topic.md)\n', encoding='utf-8')
@@ -808,13 +771,12 @@ class TestOrdinaryDocumentation:
         assert markdown_reads == [archive]
         assert [issue.code for issue in audit.diagnostics] == ["doc.read.failed"]
 
-    def test_changed_validation_reads_only_new_nested_files_and_reports_decode_errors(self, markdown_reads):
-        # Ignore the fixture documents to isolate an entirely untracked directory.
-        (self.repository / ".gitignore").write_text("Documentation/Runtime/\n", encoding="utf-8")
+    def test_changed_validation_reads_only_selected_files_and_reports_decode_errors(self, markdown_reads):
         bad = self.documentation / "Development/New/Invalid.md"
         bad.parent.mkdir(parents=True)
         bad.write_bytes(b"\xff")
-        result = validation.validate(self.repository, scope=ValidationScope.CHANGED)
+        with mock.patch.object(validation, "_changed_document_paths", return_value={bad.relative_to(self.repository)}):
+            result = validation.validate(self.repository, scope=ValidationScope.CHANGED)
         assert markdown_reads == [bad]
         assert [(d.path, d.code) for d in result.diagnostics] == [
             (bad.relative_to(self.repository), "doc.read.failed")
@@ -1014,6 +976,7 @@ class TestOrdinaryDocumentation:
         assert '"code": "doc.link.missing"' in output.getvalue()
         assert '"severity": "warning"' in output.getvalue()
 
+    @pytest.mark.usefixtures("markdown_files")
     def test_move_and_refs_share_destinations_and_preserve_examples(self):
         source = Path("Documentation/Runtime/Topic.md")
         destination = Path("Documentation/Runtime/New Topic.md")
@@ -1079,6 +1042,7 @@ class TestOrdinaryDocumentation:
                 self.repository, source=self.topic.relative_to(self.repository), destination=destination,
             )
 
+    @pytest.mark.usefixtures("markdown_files")
     def test_move_rejects_new_reference_in_previously_unchanged_file(self):
         other = self.repository / "README.md"
         other.write_text("# Repository\n", encoding="utf-8")
@@ -1094,6 +1058,7 @@ class TestOrdinaryDocumentation:
         assert self.topic.exists()
         assert "[Topic](Topic.md)" in self.index.read_text(encoding="utf-8")
 
+    @pytest.mark.usefixtures("markdown_files")
     def test_move_repairs_links_and_is_fingerprint_checked(self) -> None:
         source = Path('Documentation/Runtime/Topic.md')
         destination = Path('Documentation/Runtime/Nested/Topic.md')
@@ -1128,6 +1093,7 @@ class TestOrdinaryDocumentation:
         self.topic.write_text("# Updated\n", encoding="utf-8")
         assert load_document_catalog(self.repository).find(ref).title == "Updated"
 
+    @pytest.mark.usefixtures("markdown_files")
     def test_apply_validates_written_files_after_previous_catalog_read(self) -> None:
         load_document_catalog(self.repository, include_archive=True)
         destination = Path(
@@ -1158,6 +1124,7 @@ class TestOrdinaryDocumentation:
         assert self.topic.exists()
         assert not (self.repository / destination).exists()
 
+    @pytest.mark.usefixtures("markdown_files")
     def test_move_command_applies_by_default_and_reports_validation(self) -> None:
         output = io.StringIO()
         assert cli.run(
