@@ -757,9 +757,9 @@ namespace Durin
 		State->InstanceDirty.MarkAll();
 		State->PayloadDirty.MarkAll();
 	}
-	auto FGPUScene::GetPrimitiveSceneData() const -> std::span<const FPrimitiveSceneShaderData> { return State->Primitives; }
-	auto FGPUScene::GetInstanceSceneData() const -> std::span<const FInstanceSceneShaderData> { return State->Instances; }
-	auto FGPUScene::GetInstancePayloadData() const -> std::span<const FPrimitiveCustomData> { return State->Payload; }
+	auto FGPUScene::GetPrimitiveSceneData() const -> const std::vector<FPrimitiveSceneShaderData>& { return State->Primitives; }
+	auto FGPUScene::GetInstanceSceneData() const -> const std::vector<FInstanceSceneShaderData>& { return State->Instances; }
+	auto FGPUScene::GetInstancePayloadData() const -> const std::vector<FPrimitiveCustomData>& { return State->Payload; }
 	auto FGPUScene::GetResourceBuffers() const -> std::array<FBufferRHIRef, 3>
 	{ return {State->PrimitiveBuffer, State->InstanceBuffer, State->PayloadBuffer}; }
 	auto FGPUScene::IsDirty() const -> bool

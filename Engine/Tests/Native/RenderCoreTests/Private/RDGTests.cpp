@@ -226,10 +226,9 @@ namespace Durin
 			for (uint32 PassIndex = 0; PassIndex <= Builder.GetPasses().size(); ++PassIndex)
 			{
 				const bool bFinal = PassIndex == Builder.GetPasses().size();
-				const auto Buffers = bFinal ? Builder.GetFinalBarriers().GetBufferTransitions()
-					: std::span<const FRDGBufferTransition>(Builder.GetPasses()[PassIndex].Barriers.GetBufferTransitions());
-				const auto Textures = bFinal ? Builder.GetFinalBarriers().GetTextureTransitions()
-					: std::span<const FRDGTextureTransition>(Builder.GetPasses()[PassIndex].Barriers.GetTextureTransitions());
+				const auto& Batch = bFinal ? Builder.GetFinalBarriers() : Builder.GetPasses()[PassIndex].Barriers;
+				const auto& Buffers = Batch.GetBufferTransitions();
+				const auto& Textures = Batch.GetTextureTransitions();
 				size_t BufferIndex = 0;
 				size_t TextureIndex = 0;
 				for (const auto& Event : Capture.Transitions)
@@ -1386,7 +1385,7 @@ namespace Durin
 				Graph.AddRasterPass(std::format("Draw{}", Index), P, [](FRHICommandListImmediate&) {});
 			}
 			Graph.Execute(Executor.GetImmediateCommandList());
-			const auto Passes = Graph.GetPasses();
+			const auto& Passes = Graph.GetPasses();
 			ASSERT_EQ(Passes.size(), 3u);
 			ASSERT_EQ(Graph.GetExecutionPlan().Batches.front().NumPasses, 3u);
 			for (uint32 Index = 0; Index < 3; ++Index)
@@ -1462,7 +1461,7 @@ namespace Durin
 		}
 		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
 		ExpectCapturedBarriersMatchPlan(Builder);
-		const auto Barriers = Builder.GetPasses()[1].Barriers.GetBufferTransitions();
+		const auto& Barriers = Builder.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Barriers.size(), 1u);
 		EXPECT_EQ(Barriers.front().RequiredAfter, ERHIAccess::GraphicsShaderRead);
 		EXPECT_TRUE(Builder.GetPasses()[2].Barriers.GetBufferTransitions().empty());
@@ -1574,7 +1573,7 @@ namespace Durin
 		EXPECT_EQ(Capture.Parameters[0].Use, ERDGUse::Write);
 		EXPECT_TRUE(Capture.Parameters[0].bDiscard);
 		EXPECT_FALSE(Capture.Parameters[0].bPassManagedTransition);
-		const auto Final = Builder.GetFinalBarriers().GetTextureTransitions();
+		const auto& Final = Builder.GetFinalBarriers().GetTextureTransitions();
 		ASSERT_EQ(Final.size(), 3u);
 		EXPECT_EQ(Final[0].ExpectedBefore, ERHIAccess::Discard);
 		EXPECT_EQ(Final[1].ExpectedBefore, ERHIAccess::Discard);
@@ -1860,7 +1859,7 @@ namespace Durin
 			ASSERT_EQ(Fields.size(), 256u);
 			EXPECT_EQ(Fields.back().BufferOffset, 0u);
 			EXPECT_EQ(Fields.back().BufferSize, 4096u);
-			const auto Barriers = Graph.GetPasses()[0].Barriers.GetBufferTransitions();
+			const auto& Barriers = Graph.GetPasses()[0].Barriers.GetBufferTransitions();
 			ASSERT_EQ(Barriers.size(), 1u);
 			EXPECT_EQ(Barriers[0].RequiredAfter, ERHIAccess::GraphicsShaderRead | ERHIAccess::VertexBufferRead);
 		}
@@ -1898,7 +1897,7 @@ namespace Durin
 			const auto Fields = PresentFields(Capture);
 			ASSERT_EQ(Fields.size(), 2u);
 			EXPECT_EQ(Fields[1].BufferSize, 64u);
-			const auto Transitions = Graph.GetPasses()[0].Barriers.GetBufferTransitions();
+			const auto& Transitions = Graph.GetPasses()[0].Barriers.GetBufferTransitions();
 			ASSERT_EQ(Transitions.size(), 1u);
 			EXPECT_EQ(Transitions[0].RequiredAfter, ERHIAccess::GraphicsShaderRead | Access);
 		}
@@ -2093,7 +2092,7 @@ namespace Durin
 		Graph.AddPass(std::format("Dynamic{}", 7), ERDGPassType::Copy, Inputs, Record);
 		Graph.SetNameScope({});
 		Graph.Execute(GetCommandList());
-		const auto Passes = Graph.GetPasses();
+		const auto& Passes = Graph.GetPasses();
 		ASSERT_EQ(Passes.size(), 4u);
 		EXPECT_EQ(Passes[0].Name, "Static");
 		EXPECT_EQ(Passes[1].Name, "BorrowedName");
@@ -4166,7 +4165,7 @@ namespace Durin
 		ASSERT_EQ(Snapshot.Dependencies.size(), 1u);
 		EXPECT_EQ(Snapshot.Dependencies[0].BeforePass, 0u);
 		EXPECT_EQ(Snapshot.Dependencies[0].AfterPass, 1u);
-		const auto Transitions =
+		const auto& Transitions =
 			Builder.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Transitions.size(), 1u);
 		const auto& Transition = Transitions[0];
@@ -4476,10 +4475,10 @@ namespace Durin
 		const auto Capture = Graph.Capture();
 		ASSERT_EQ(Capture.Parameters.size(), 1u);
 		EXPECT_EQ(Capture.Parameters[0].TextureRange, Range);
-		const auto Initial = Graph.GetPasses().front().Barriers.GetTextureTransitions();
+		const auto& Initial = Graph.GetPasses().front().Barriers.GetTextureTransitions();
 		ASSERT_EQ(Initial.size(), 1u);
 		EXPECT_EQ(Initial.front().Range, Range);
-		const auto Final = Graph.GetFinalBarriers().GetTextureTransitions();
+		const auto& Final = Graph.GetFinalBarriers().GetTextureTransitions();
 		ASSERT_EQ(Final.size(), 1u);
 		EXPECT_EQ(Final.front().Range, Range);
 		ExpectCapturedBarriersMatchPlan(Graph);
@@ -4505,9 +4504,9 @@ namespace Durin
 			Graph.SetPassAsyncComputeEligible(Reader);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
 			ASSERT_TRUE(Result) << Result.error();
-			const auto Passes = Graph.GetPasses();
+			const auto& Passes = Graph.GetPasses();
 			ASSERT_EQ(Passes.size(), 3u);
-			const auto First = Passes[0].Barriers.GetTextureTransitions();
+			const auto& First = Passes[0].Barriers.GetTextureTransitions();
 			ASSERT_EQ(First.size(), bAsync ? 1u : 2u);
 			EXPECT_EQ(First[0].RequiredAfter, bAsync ? Graphics : Graphics | Compute);
 			EXPECT_EQ(First.back().RequiredAfter, Graphics);
@@ -4544,9 +4543,9 @@ namespace Durin
 		}
 		const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
 		ASSERT_TRUE(Result) << Result.error();
-		const auto Passes = Graph.GetPasses();
+		const auto& Passes = Graph.GetPasses();
 		ASSERT_EQ(Passes.size(), 8u);
-		const auto Barriers = [&](uint32 Index) { return Passes[Index].Barriers.GetBufferTransitions(); };
+		const auto Barriers = [&](uint32 Index) -> const auto& { return Passes[Index].Barriers.GetBufferTransitions(); };
 		ASSERT_EQ(Barriers(1).size(), 1u);
 		EXPECT_EQ(Barriers(1)[0].RequiredAfter, Graphics | Compute);
 		EXPECT_TRUE(Barriers(2).empty());
@@ -5122,7 +5121,7 @@ namespace Durin
 		EXPECT_EQ(Fields[1].BufferSize, 64u);
 		EXPECT_EQ(Fields[2].BufferSize, 64u);
 		EXPECT_EQ(Fields.back().Access, ERHIAccess::IndirectArgumentRead);
-		const auto Inspect = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
+		const auto& Inspect = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Inspect.size(), 1u);
 		EXPECT_EQ(Inspect[0].RequiredAfter, ERHIAccess::ComputeShaderRead | ERHIAccess::IndirectArgumentRead);
 		EXPECT_TRUE(Graph.GetPasses()[2].Barriers.GetBufferTransitions().empty());
@@ -5146,7 +5145,7 @@ namespace Durin
 			{Buffer, ERDGUse::Read, Indirect}});
 		const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		const auto Barriers = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
+		const auto& Barriers = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Barriers.size(), 1u);
 		EXPECT_EQ(Barriers[0].RequiredAfter, Shader | Indirect);
 		const auto Capture = Graph.Capture();
@@ -5292,7 +5291,7 @@ namespace Durin
 			Graph.MarkPassRoot(Overwrite);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
 			ASSERT_TRUE(Result.has_value()) << Result.error();
-			const auto Passes = Graph.GetPasses();
+			const auto& Passes = Graph.GetPasses();
 			ASSERT_EQ(Passes.size(), bKeepAttachment ? 2u : 1u);
 			EXPECT_EQ(Passes.back().Name, "Overwrite");
 			const auto& Plan = Graph.GetExecutionPlan();
@@ -5790,7 +5789,7 @@ namespace Durin
 		Builder.MarkPassRoot(AddConsumer("Second"));
 		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
 		const auto& Plan = Builder.GetExecutionPlan();
-		const auto Scheduled = Builder.GetPasses();
+		const auto& Scheduled = Builder.GetPasses();
 		ASSERT_EQ(Scheduled.size(), 4u);
 		EXPECT_EQ(Scheduled[2].Name, "First");
 		EXPECT_EQ(Scheduled[3].Name, "Second");
@@ -6020,7 +6019,7 @@ namespace Durin
 			EXPECT_EQ(Graph.GetPasses()[Dependencies[0].BeforePass].Name, "WriteSelected");
 			EXPECT_EQ(Graph.GetPasses()[Dependencies[0].AfterPass].Name, "ReadSelected");
 
-			const auto Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
+			const auto& Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
 			ASSERT_EQ(Transitions.size(), 1u);
 			EXPECT_EQ(Transitions[0].Range, Selected);
 			EXPECT_EQ(Transitions[0].ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
@@ -6583,7 +6582,7 @@ namespace Durin
 
 		const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		const auto Passes = Graph.GetPasses();
+		const auto& Passes = Graph.GetPasses();
 		ASSERT_EQ(Passes.size(), 3u);
 		constexpr uint32 AsyncIndex = 1;
 		EXPECT_EQ(Passes[AsyncIndex].Name, "AsyncOverwrite");
@@ -7384,7 +7383,7 @@ namespace Durin
 			RDGTest::FTexture{{Texture, {ERHITextureAspect::Color, 3, 1, 0, 1}, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		const auto Final = Builder.GetFinalBarriers().GetTextureTransitions();
+		const auto& Final = Builder.GetFinalBarriers().GetTextureTransitions();
 		ASSERT_EQ(Final.size(), 3u);
 		EXPECT_EQ(Final[0].Range.FirstMip, 0u);
 		EXPECT_EQ(Final[0].ExpectedBefore, ERHIAccess::GraphicsShaderRead);

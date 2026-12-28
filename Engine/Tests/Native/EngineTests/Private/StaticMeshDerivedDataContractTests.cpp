@@ -97,7 +97,7 @@ TEST(FStaticMeshDerivedDataContractTests, CollisionKeyCoversCanonicalGeometryAnd
 	ASSERT_TRUE(Repeated);
 	EXPECT_TRUE(std::ranges::equal(Bytes, Repeated->GetCanonicalBytes()));
 	EXPECT_EQ(Action->GetFunction().Version, Durin::PhysicsCollisionBuildFunctionVersion);
-	const auto Constants = Action->GetConstants();
+	const auto& Constants = Action->GetConstants();
 	const auto Identity = std::ranges::find(Constants, "BuilderVersion", &Durin::DerivedData::FBuildConstant::Name);
 	ASSERT_NE(Identity, Constants.end());
 	ASSERT_NE(std::get_if<uint64>(&Identity->Value), nullptr);
@@ -181,7 +181,7 @@ TEST(FStaticMeshDerivedDataContractTests, BuilderIdentityIsAConstantIndependentO
 	const auto Baseline = MakeStaticMeshBuildAction(Input);
 	ASSERT_TRUE(Baseline);
 	EXPECT_EQ(Baseline->GetFunction().Version, StaticMeshRenderBuildFunctionVersion);
-	const auto Constants = Baseline->GetConstants();
+	const auto& Constants = Baseline->GetConstants();
 	const auto It = std::ranges::find(Constants, "BuilderVersion", &DerivedData::FBuildConstant::Name);
 	ASSERT_NE(It, Constants.end());
 	const auto* Identity = std::get_if<uint64>(&It->Value);

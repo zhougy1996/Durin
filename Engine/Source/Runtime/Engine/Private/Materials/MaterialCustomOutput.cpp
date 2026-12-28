@@ -24,7 +24,7 @@ namespace Durin
 		Definitions.push_back(Definition);
 		std::ranges::sort(Definitions, {}, &FMaterialCustomOutputDefinition::FunctionName);
 	}
-	auto GetMaterialCustomOutputs() -> std::span<const FMaterialCustomOutputDefinition>
+	auto GetMaterialCustomOutputs() -> const std::vector<FMaterialCustomOutputDefinition>&
 	{
 		return RegisteredOutputs();
 	}

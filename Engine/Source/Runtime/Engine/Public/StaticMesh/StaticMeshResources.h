@@ -415,7 +415,7 @@ namespace Durin
 		FBox LocalBounds;
 
 		auto HasValidLODLayout() const -> bool { return !LODResources.empty() && LODVertexFactories.size() == LODResources.size(); }
-		ENGINE_API auto GetReferencedMaterialSlots_RenderThread() const -> std::span<const uint32>;
+		ENGINE_API auto GetReferencedMaterialSlots_RenderThread() const -> const std::vector<uint32>&;
 		ENGINE_API auto InitResources(FRHICommandListImmediate& RHICmdList) -> bool;
 		ENGINE_API auto ReleaseResources() -> void;
 		ENGINE_API auto SetLODReady_RenderThread(uint32 LODIndex, bool bReady) -> void;

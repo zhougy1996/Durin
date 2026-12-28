@@ -38,7 +38,7 @@ namespace Durin
 		auto GetGeometryId() const -> uint64 { return GeometryId; }
 		auto GetBinding() const -> const std::shared_ptr<const FVertexFactoryInputBinding>& { return Binding; }
 		auto GetTopology() const -> EGeometryTopology { return Topology; }
-		auto GetElements() const -> std::span<const FMeshBatchElement> { return *Elements; }
+		auto GetElements() const -> const std::vector<FMeshBatchElement>& { return *Elements; }
 
 	private:
 		FMeshGeometryRecord() = default;

@@ -362,7 +362,7 @@ namespace Durin::LevelEditor
 		if (All || Gesture == EGesture::Range || Gesture == EGesture::AddRange)
 		{
 			const auto Source = Tree.GetItemsSource();
-			auto Items = Source->GetItems();
+			std::span<const FMonaListItemId> Items = Source->GetItems();
 			if (!All)
 			{
 				auto Start = std::ranges::find(Components, RangeAnchor, &FComponentOption::Key);

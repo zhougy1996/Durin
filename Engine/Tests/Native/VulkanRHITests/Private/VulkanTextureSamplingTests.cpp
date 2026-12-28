@@ -1834,7 +1834,7 @@ namespace Durin
 					Graph.Execute(Commands);
 
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
-					const auto Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+					const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
 					ASSERT_EQ(Signals.size(), 3u);
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals.back()).Queue, Queues.Graphics);
 					for (uint32 Index = 0; Index < 2; ++Index)

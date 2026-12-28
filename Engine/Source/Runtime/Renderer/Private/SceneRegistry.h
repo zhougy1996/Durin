@@ -15,7 +15,7 @@ namespace Durin
 		auto Clear() -> void;
 		auto Num() const -> size_t { return InfosByProxy.size(); }
 
-		auto GetLights() const -> std::span<FLightSceneInfo* const> { return Lights; }
+		auto GetLights() const -> const std::vector<FLightSceneInfo*>& { return Lights; }
 
 	private:
 		std::unordered_map<FLightSceneProxy*, std::unique_ptr<FLightSceneInfo>> InfosByProxy;

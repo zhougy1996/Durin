@@ -266,7 +266,7 @@ namespace Durin
 		// Persistent external-resource owners use it to retire logical allocations.
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
 		RENDERCORE_API auto HasCompiledPlan() const -> bool;
-		RENDERCORE_API auto GetPasses() const -> std::span<const FRDGCompiledPass>;
+		RENDERCORE_API auto GetPasses() const -> const std::vector<FRDGCompiledPass>&;
 		// Available after recording for retained passes belonging to this graph.
 		RENDERCORE_API auto GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>;
 		RENDERCORE_API auto GetFinalBarriers() const -> const FRDGBarrierBatch&;
@@ -295,7 +295,7 @@ namespace Durin
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
-		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
+		RENDERCORE_API auto GetSubmissionSyncPoints() const -> const std::vector<FRHIGPUSyncPointRef>&;
 		auto Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator,
 			uint32 MinAliasBufferBytes = 0) -> std::expected<void, std::string>;
 		void CollectDiagnostics();

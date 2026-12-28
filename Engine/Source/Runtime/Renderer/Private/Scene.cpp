@@ -1053,7 +1053,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FScene::GetLightSceneInfos() const -> std::span<FLightSceneInfo* const>
+	auto FScene::GetLightSceneInfos() const -> const std::vector<FLightSceneInfo*>&
 	{
 		return Lights->GetLights();
 	}

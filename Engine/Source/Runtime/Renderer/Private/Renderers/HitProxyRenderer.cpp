@@ -122,7 +122,7 @@ namespace Durin
 			bool DrawScene(FRHICommandList& Commands, const FParallelMeshDrawCommandPass& Pass,
 				const FSceneView& View, const FInstanceCullingDrawParams& Instances)
 			{
-				const auto Draws = Pass.GetMeshDrawCommands();
+				const auto& Draws = Pass.GetMeshDrawCommands();
 			const auto Overrides = GetMeshDrawCommandOverrideArgs(Instances);
 				FMeshDrawCommandStateCache Cache;
 				for (uint32 Index = 0; Index < Draws.size(); ++Index)

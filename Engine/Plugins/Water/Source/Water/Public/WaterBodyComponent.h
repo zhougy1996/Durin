@@ -142,7 +142,7 @@ namespace Durin
 			FVector3 FlowDirection;
 		};
 
-		auto GetRiverTriangles() const -> std::span<const FRiverTriangle>;
+		auto GetRiverTriangles() const -> const std::vector<FRiverTriangle>&;
 		auto FindRiverTriangle(FVector2 LocalXY, FVector3& Weights) const -> const FRiverTriangle*;
 		auto SampleBase(FVector2 LocalXY) const -> std::optional<FWaterBodySample> override;
 		auto GatherLocalEdges(std::vector<std::pair<FVector2, FVector2>>& Edges) const -> void override;

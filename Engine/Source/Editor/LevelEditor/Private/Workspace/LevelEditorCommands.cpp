@@ -229,7 +229,7 @@ namespace Durin::LevelEditor
 		}
 		const auto Id = std::get<FGuid>(Item);
 		if (!Id.IsValid()) return LevelDisplayName(Current);
-		const auto Folders = Current->GetActorFolders();
+		const auto& Folders = Current->GetActorFolders();
 		if (const auto It = std::ranges::find(Folders, Id, &FActorFolder::Id); It != Folders.end()) return It->Name;
 		return {};
 	}

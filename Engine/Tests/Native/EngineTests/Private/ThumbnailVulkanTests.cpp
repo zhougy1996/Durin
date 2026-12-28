@@ -324,8 +324,7 @@ namespace
 TEST_F(FThumbnailVulkanTests, WaterZoneSurfaceCaptureCompletesOnPreviewSphere)
 {
 	using namespace Durin;
-	const auto RegisteredMounts = FMountPaths::GetRegisteredMountPoints();
-	std::vector<FMountPoint> Mounts(RegisteredMounts.begin(), RegisteredMounts.end());
+	auto Mounts = FMountPaths::GetRegisteredMountPoints();
 	if (std::ranges::none_of(Mounts, [](const FMountPoint& Mount) { return Mount.VirtualRoot == "/Plugins/Water/"; }))
 	{
 		Mounts.push_back({.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,

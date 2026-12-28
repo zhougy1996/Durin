@@ -327,7 +327,7 @@ namespace Durin
 		auto NotifyMountPointsChanged() -> void { FMountPaths::OnMountPointsChanged().Broadcast(); }
 	}
 
-	auto FMountPaths::GetRegisteredMountPoints() -> std::span<const FMountPoint> { return MountPoints; }
+	auto FMountPaths::GetRegisteredMountPoints() -> const std::vector<FMountPoint>& { return MountPoints; }
 	auto FMountPaths::OnMountPointsChanged() -> TMulticastDelegate<void()>& { static TMulticastDelegate<void()> Event; return Event; }
 
 	auto FMountPaths::FindMountForVirtualPath(std::string_view VirtualPath) -> std::expected<FMountLookup, FMountPathError>

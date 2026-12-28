@@ -152,8 +152,8 @@ namespace Durin
 		// weak targets clear, while expired/removed hard targets reject preparation.
 		COREDOBJECT_API auto RemapObjectKey(FObjectKey Key, bool bWeak = false) const
 			-> std::expected<FObjectKey, FObjectReplacementError>;
-		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
-		auto GetPreparedObjects() const -> std::span<DObject* const> { return PreparedObjects; }
+		auto GetEntries() const -> const std::vector<FEntry>& { return Entries; }
+		auto GetPreparedObjects() const -> const std::vector<DObject*>& { return PreparedObjects; }
 
 	private:
 		std::vector<FEntry> Entries;

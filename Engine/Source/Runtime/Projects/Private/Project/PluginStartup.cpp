@@ -143,7 +143,7 @@ namespace Durin
             Result.Identity = {std::string(GetEngineVersionString()) + ":" + CoreHash, Result.Request.Platform,
                 DURIN_PLUGIN_ARCHITECTURE, DURIN_BUILD_TYPE_STRING, Result.Request.RuntimeVariant, DURIN_PLUGIN_TOOLCHAIN};
             Result.InventoryFile = std::filesystem::path(DURIN_PLUGIN_BUILD_ROOT) / Project->Name / DURIN_BUILD_TYPE_STRING / "PluginBuild.json";
-            const auto Active = GetActivePluginIds(); Result.ActivePlugins.assign(Active.begin(), Active.end());
+            const auto& Active = GetActivePluginIds(); Result.ActivePlugins.assign(Active.begin(), Active.end());
             OutContext = std::move(Result); OutReason.clear(); return true;
         }
         catch (const std::exception& Error) { OutReason = Error.what(); return false; }

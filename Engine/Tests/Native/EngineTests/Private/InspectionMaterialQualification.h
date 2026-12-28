@@ -19,7 +19,7 @@ namespace Durin::Tests::Inspection
 				Material->CacheResourceShadersForRendering(Fixture.Scene->GetFeatureLevel(),
 					EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 			};
-			const auto Slots = Data.GetOverviewMaterials();
+			const auto& Slots = Data.GetOverviewMaterials();
 			for (size_t I = 0; I < Slots.size(); ++I)
 			{
 				if (I) DefaultOverview += ',';

@@ -16,8 +16,8 @@ namespace Durin::DerivedData
 		std::vector<FBuildOutputMessage> Messages;
 		auto GetSchema() const -> std::string_view { return Schema; }
 		auto GetSchemaVersion() const -> uint32 { return SchemaVersion; }
-		auto GetMetadata() const -> std::span<const FBuildOutputMeta> { return Metadata; }
-		auto GetMessages() const -> std::span<const FBuildOutputMessage> { return Messages; }
+		auto GetMetadata() const -> const std::vector<FBuildOutputMeta>& { return Metadata; }
+		auto GetMessages() const -> const std::vector<FBuildOutputMessage>& { return Messages; }
 		auto GetValues() const -> std::span<const FValueWithId> { return Record.GetValues(); }
 		auto FindValue(FValueId Id) const -> const FValue* { return Record.FindValue(Id); }
 		auto FindMeta(FValueId Id) const -> FCbObjectView

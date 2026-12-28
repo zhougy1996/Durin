@@ -73,7 +73,7 @@ namespace
 		auto Result = std::make_shared<FObservedLight>();
 		Durin::EnqueueRenderCommand("ObserveLight",
 			[&Scene, Result](Durin::FRHICommandListImmediate&) {
-				const auto Lights = Scene.GetLightSceneInfos();
+				const auto& Lights = Scene.GetLightSceneInfos();
 				const auto It = std::ranges::find(Lights, Durin::ELightSceneProxyKind::Directional, &Durin::FLightSceneInfo::GetKind);
 				Result->bPresent = It != Lights.end();
 				if (Result->bPresent)
@@ -1117,7 +1117,7 @@ TEST_F(FRendererSceneTests, LightRemovalCompactsSceneIndicesAndPreservesComponen
 	EXPECT_EQ(Scene.GetLightSceneInfos().back()->GetSceneIndex(), 1u);
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, Surviving);
 	Durin::FlushRenderingCommands();
-	const auto Lights = Scene.GetLightSceneInfos();
+	const auto& Lights = Scene.GetLightSceneInfos();
 	ASSERT_EQ(Lights.size(), 1u);
 	EXPECT_EQ(Lights.front()->GetKind(), Durin::ELightSceneProxyKind::Spot);
 	EXPECT_EQ(Lights.front()->GetId().Value, 77u);

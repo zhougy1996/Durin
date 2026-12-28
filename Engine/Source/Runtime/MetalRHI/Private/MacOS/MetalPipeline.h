@@ -27,7 +27,7 @@ namespace Durin
 			Library.reset();
 		}
 
-		auto GetMetalBindings() const -> std::span<const FMetalShaderBinding> { return Bindings.Bindings; }
+		auto GetMetalBindings() const -> const std::vector<FMetalShaderBinding>& { return Bindings.Bindings; }
 		auto GetFunction() const -> MTL::Function* { return Function.get(); }
 
 	private:

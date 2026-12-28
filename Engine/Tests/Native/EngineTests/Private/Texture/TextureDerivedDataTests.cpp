@@ -1031,7 +1031,7 @@ TEST(FTextureDerivedDataTests, BuilderIdentityAndAdapterVersionIndependentlyInva
 	auto Check = [](auto Input, auto MakeAction) {
 		const auto Baseline = MakeAction(Input, {});
 		ASSERT_TRUE(Baseline);
-		const auto Constants = Baseline->GetConstants();
+		const auto& Constants = Baseline->GetConstants();
 		const auto It = std::ranges::find(Constants, "BuilderVersion", &DerivedData::FBuildConstant::Name);
 		ASSERT_NE(It, Constants.end());
 		const auto* Identity = std::get_if<uint64>(&It->Value);
@@ -1080,7 +1080,7 @@ TEST(FTextureDerivedDataTests, AdaptersRejectMismatchedBuilderIdentityBeforeRead
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled}); return OnResolved({Inputs, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok}); }
 		auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
-				const auto Requested = Action.GetInputs();
+				const auto& Requested = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 			std::vector<FBuildInput> Result;
 			for (const auto& Input : Requested)

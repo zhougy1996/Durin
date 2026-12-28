@@ -89,7 +89,7 @@ namespace Durin
 			const FPropertyChangedEvent& Event) -> void override;
 
 		auto GetCollectionId() const -> FGuid { return CollectionId; }
-		auto GetDeclarations() const -> std::span<const FMaterialParameterCollectionDeclaration>
+		auto GetDeclarations() const -> const std::vector<FMaterialParameterCollectionDeclaration>&
 		{
 			return Declarations;
 		}

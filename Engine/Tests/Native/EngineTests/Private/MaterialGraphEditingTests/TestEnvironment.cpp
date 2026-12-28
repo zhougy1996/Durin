@@ -14,8 +14,7 @@ namespace Durin::Testing
 	{
 		auto SetUp() -> void override
 		{
-			const auto Existing = FMountPaths::GetRegisteredMountPoints();
-			std::vector<FMountPoint> Definitions(Existing.begin(), Existing.end());
+			auto Definitions = FMountPaths::GetRegisteredMountPoints();
 			// The Water component's class default validates its asset paths during DObject startup.
 			Definitions.push_back({.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
 				.Root = std::filesystem::path(FPaths::RootDir()) / "Engine/Plugins/Water/Content"});

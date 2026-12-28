@@ -321,7 +321,7 @@ namespace Durin
 		RequestGarbageCollection();
 		return true;
 	}
-	auto FAssetDeleteModel::GetPendingDeletedAssets() const -> std::span<const std::unique_ptr<FPendingDelete>> { return Impl->Pending; }
+	auto FAssetDeleteModel::GetPendingDeletedAssets() const -> const std::vector<std::unique_ptr<FPendingDelete>>& { return Impl->Pending; }
 	auto FAssetDeleteModel::GetDeletedObjectCount() const -> int32
 	{
 		return Impl->Deleted;

@@ -13,7 +13,7 @@ namespace Durin::MIR
 		std::span<const FMaterialExpressionInput> Inputs) -> void
 	{
 		if (!Builder.Result.Diagnostics.empty()) return;
-		const auto Families = GetMaterialCustomOutputs();
+		const auto& Families = GetMaterialCustomOutputs();
 		const auto Family = std::ranges::find(Families, Definition.FunctionName, &FMaterialCustomOutputDefinition::FunctionName);
 		if (Family == Families.end() || Family->Outputs.data() != Definition.Outputs.data()
 			|| Family->Outputs.size() != Definition.Outputs.size())

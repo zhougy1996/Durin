@@ -39,7 +39,7 @@ namespace Durin::AssetPicker
 				QueryChanged = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch& Batch) { QueueChanges(Batch); });
 			}
 			~FPickerSearch() override { OnAssetQueryChanged().Remove(QueryChanged); }
-			auto Matches() const -> std::span<const FTopLevelAssetPath> override { return MatchingPaths; }
+			auto Matches() const -> const std::vector<FTopLevelAssetPath>& override { return MatchingPaths; }
 			auto IsTruncated() const -> bool override { return bTruncated; }
 
 			void QueueChanges(const FContentChangeBatch& Batch)

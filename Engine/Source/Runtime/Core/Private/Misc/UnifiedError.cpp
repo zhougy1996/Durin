@@ -19,7 +19,7 @@ namespace Durin::UnifiedError
 	auto FError::GetDomain() const -> const std::string& { require(Data); return Data->Domain; }
 	auto FError::GetCode() const -> const std::string& { require(Data); return Data->Code; }
 	auto FError::GetMessage() const -> const std::string& { require(Data); return Data->Message; }
-	auto FError::GetContexts() const -> std::span<const FErrorContext> { require(Data); return Data->Contexts; }
+	auto FError::GetContexts() const -> const std::vector<FErrorContext>& { require(Data); return Data->Contexts; }
 	auto FError::Is(FErrorId Id) const -> bool
 	{
 		return Data && Data->Domain == Id.Domain && Data->Code == Id.Code;

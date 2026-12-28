@@ -73,7 +73,7 @@ namespace Durin
 		if (Slots.empty()) return;
 		auto Bindings = std::make_shared<std::vector<FMaterialRenderTexture>>(Slots.size());
 		for (size_t I = 0; I < Slots.size(); ++I) (*Bindings)[I].Dimension = Slots[I];
-		const auto Textures = Parameters.GetTextures();
+		const auto& Textures = Parameters.GetTextures();
 		for (size_t I = 0; I < Textures.size(); ++I)
 			if (Textures[I]) BindTexture((*Bindings)[Expressions.TextureParameters[I].ResourceIndex], *Textures[I]);
 		Resources = std::move(Bindings);

@@ -1030,7 +1030,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             EXPECT_EQ(Map.GetResource()->GetStage(Shader->GetResourceIndex())->Descriptors,
                 Relocated.CompiledShaders[Index].GetShaderCode()->Descriptors);
             if (!Index) continue;
-            const auto Bindings = Map.GetShader(&ReplayType)->GetBindings().GetUniformBuffers();
+            const auto& Bindings = Map.GetShader(&ReplayType)->GetBindings().GetUniformBuffers();
             const auto Params = std::ranges::find(Bindings, offsetof(FReplayParameters, Params), &FShaderParameterBinding::Offset);
             ASSERT_NE(Params, Bindings.end());
             EXPECT_EQ(Params->SetIndex, 2u); EXPECT_EQ(Params->BindingIndex, 11u);

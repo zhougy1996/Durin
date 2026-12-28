@@ -286,7 +286,7 @@ TEST_F(FObjectToolsTests, DeleteAssetsSharesObjectOrchestrationAndRetainsTheExac
 	ObjectTools::SetDeletePrompt([&](auto* Model, auto, auto) {
 		++Prompts;
 		EXPECT_EQ(Model->GetState(), FAssetDeleteModel::EState::Finished);
-		const auto Pending = Model->GetPendingDeletedAssets();
+		const auto& Pending = Model->GetPendingDeletedAssets();
 		EXPECT_EQ(Pending.size(), 1u);
 		if (Pending.size() != 1) return false;
 		EXPECT_EQ(Pending.front()->GetObject(), Object);
@@ -771,7 +771,7 @@ TEST_F(FAssetDeleteModelTests, ReportsSamePackageReferencersByObjectGraph)
 	FAssetDeleteModel Model(Selection);
 	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
 	EXPECT_FALSE(Model.CanDelete());
-	const auto Pending = Model.GetPendingDeletedAssets();
+	const auto& Pending = Model.GetPendingDeletedAssets();
 	ASSERT_EQ(Pending.size(), 1u);
 	const auto& References = Pending.front()->MemoryReferences.ExternalReferences;
 	const auto Found = std::ranges::find_if(References, [&](const auto& Ref) { return Ref.Referencer.Get() == Sibling; });

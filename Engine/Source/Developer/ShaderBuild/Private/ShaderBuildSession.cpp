@@ -137,7 +137,7 @@ namespace Durin
 			FBuildInputReference Identity;
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
-				const auto Sources = Definition.GetSources();
+				const auto& Sources = Definition.GetSources();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 				if (Sources.size() != 1 || Sources[0] != FBuildSourceReference{"Closure", "CapturedShaderClosure"}) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
@@ -148,7 +148,7 @@ namespace Durin
 				const auto& Sources = Recipe->Sources;
 				const auto& Dependencies = Sources.Dependencies;
 				const auto& Generated = Sources.GeneratedSource;
-				const auto Inputs = Action.GetInputs();
+				const auto& Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Inputs.size() != 1 || Inputs[0] != Identity || Dependencies.size() > ShaderCaptureLimits::MaximumFiles) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});

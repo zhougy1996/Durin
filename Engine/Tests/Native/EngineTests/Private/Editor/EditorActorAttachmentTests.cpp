@@ -315,7 +315,7 @@ TEST(FEditorActorFolderTests, ValidatesFolderMovesAndPromotesContentsOnDelete)
 	EXPECT_EQ(Actor->GetFolderId(), Folder);
 	ASSERT_TRUE(Editor->DeleteActorFolder(Level, Folder, {false}));
 	EXPECT_EQ(Actor->GetFolderId(), Other);
-	auto Folders = Level.GetActorFolders();
+	const auto& Folders = Level.GetActorFolders();
 	ASSERT_EQ(Folders.size(), 2u);
 	EXPECT_EQ(Folders.front().Id, Nested);
 	EXPECT_EQ(Folders.front().ParentId, Other);
@@ -354,7 +354,7 @@ TEST(FEditorActorFolderTests, SavesAndReloadsFoldersAndTheirMembers)
 	ASSERT_NE(LoadedMap, nullptr);
 	auto* Loaded = LoadedMap->GetPersistentLevel();
 	ASSERT_NE(Loaded, nullptr);
-	const auto Folders = Loaded->GetActorFolders();
+	const auto& Folders = Loaded->GetActorFolders();
 	ASSERT_EQ(Folders.size(), 2u);
 	EXPECT_EQ(Folders[0].Id, Folder);
 	EXPECT_EQ(Folders[0].Name, "Lighting");

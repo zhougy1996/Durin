@@ -45,7 +45,7 @@ namespace
 		const Durin::FGuid& ParameterId
 	) -> const Durin::MaterialEditor::FMaterialParameterPanelEntry*
 	{
-		const auto Entries = Model.GetEntries();
+		const auto& Entries = Model.GetEntries();
 		const auto It = std::ranges::find(Entries, ParameterId, &Durin::MaterialEditor::FMaterialParameterPanelEntry::ParameterId);
 		return It == Entries.end() ? nullptr : &*It;
 	}

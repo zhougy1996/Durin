@@ -165,7 +165,7 @@ namespace Durin::VulkanRHI
 							[&](auto Id) { return bool(Reached[Id.Index]); });
 					const bool Ordered = Reached[RasterBatch->Id.Index];
 					EXPECT_EQ(Ordered, Variant.bOrdered || !Shared);
-					const auto Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+					const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
 					ASSERT_EQ(Signals.size(), Batches.size());
 					const auto C = Read(Compute), G = Read(Raster);
 					if (Read(Start))

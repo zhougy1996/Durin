@@ -39,7 +39,7 @@ namespace Durin::MainFrame
 		auto GetFilter() const -> std::string_view { return SearchText.data(); }
 		auto GetMinimum() const -> ELogLevel { return MinimumLogLevel; }
 		auto GetRevision() const -> uint64 { return Revision; }
-		auto GetVisible() -> std::span<const size_t> { RefreshVisibleRecords(); return VisibleRecordIndices; }
+		auto GetVisible() -> const std::vector<size_t>& { RefreshVisibleRecords(); return VisibleRecordIndices; }
 		auto ReadVisible() -> bool;
 		bool bAutoScroll = true;
 		bool bShowTime = false;

@@ -341,7 +341,7 @@ namespace Durin::MainFrame
 		const float Within = Before.Offset - List->GetLineOffset(Index);
 		if (Changed)
 		{
-			const auto Visible = S->GetVisible();
+			const auto& Visible = S->GetVisible();
 			const auto Issue = S->GetIssueFilter();
 			Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
 			Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
@@ -360,7 +360,7 @@ namespace Durin::MainFrame
 			Revision = S->GetRevision();
 		}
 		const auto Source = List->GetItemsSource();
-		const auto Items = Source->GetItems();
+		const auto& Items = Source->GetItems();
 		if (Items.empty()) return;
 		if (Away)
 		{

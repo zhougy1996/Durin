@@ -47,7 +47,7 @@ namespace Durin
 			const auto Key = StringUtils::FoldAscii(StringUtils::CodepointToUtf8(Codepoint));
 			if (Now - Last > std::chrono::milliseconds(850) || Prefix == Key) Reset();
 			Last = Now;
-			const auto Items = Source->GetItems();
+			const auto& Items = Source->GetItems();
 			const auto Cursor = List.GetSelection().GetSelectorItem();
 			const auto Index = Cursor ? Source->FindIndex(*Cursor) : std::nullopt;
 			auto Find = [&](std::string_view Query, bool Continue) -> FMonaListItemId {

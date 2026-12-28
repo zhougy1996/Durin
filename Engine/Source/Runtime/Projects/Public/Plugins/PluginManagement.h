@@ -22,8 +22,8 @@ namespace Durin
         std::vector<std::string> ActivePlugins;
     };
     PROJECTS_API auto MakePluginManagementContext(FPluginManagementContext& OutContext, std::string& OutReason) -> bool;
-    PROJECTS_API auto GetActivePluginIds() -> std::span<const std::string>;
-    PROJECTS_API auto GetPluginStartupDiagnostics() -> std::span<const std::string>;
+    PROJECTS_API auto GetActivePluginIds() -> const std::vector<std::string>&;
+    PROJECTS_API auto GetPluginStartupDiagnostics() -> const std::vector<std::string>&;
     // Atomic startup-config save; stale sessions cannot overwrite changes to either input file.
     PROJECTS_API auto SaveProjectPluginOverrides(const std::map<std::string, bool>& Overrides,
         std::string_view ExpectedDisk, std::string_view ExpectedProjectDisk, std::string& OutReason) -> bool;

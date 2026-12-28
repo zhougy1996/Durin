@@ -2499,7 +2499,7 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestCon
 		EXPECT_TRUE(Failure.Is(AssetLoadErrors::TypeMismatch));
 		EXPECT_EQ(Failure.GetMessage(), Error->GetMessage());
 		EXPECT_EQ(Failure.GetMessage().find(ObjectPath.ToString()), std::string::npos);
-		const auto Contexts = Failure.GetContexts();
+		const auto& Contexts = Failure.GetContexts();
 		ASSERT_EQ(Contexts.size(), Error->GetContexts().size());
 		ASSERT_FALSE(Contexts.empty());
 		EXPECT_EQ(Contexts.back().Key, "requested object");
@@ -2534,7 +2534,7 @@ TEST_F(FAsyncAssetLoadTests, DetailedFailureIdentifiesMissingDependencyWithoutPa
 	{
 		ASSERT_TRUE(*Failure);
 		EXPECT_TRUE((*Failure)->Is(AssetLoadErrors::NotFound));
-		const auto Contexts = (*Failure)->GetContexts();
+		const auto& Contexts = (*Failure)->GetContexts();
 		EXPECT_TRUE(std::ranges::any_of(Contexts, [&](const auto& Context) {
 			return Context.Key == "dependency package" && Context.Value == DependencyPath.ToString();
 		}));
@@ -3796,7 +3796,7 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
 	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
 	ASSERT_TRUE(Handle->GetError());
 	EXPECT_TRUE(Handle->GetError()->Is(AssetLoadErrors::StaleData));
-	const auto Contexts = Handle->GetError()->GetContexts();
+	const auto& Contexts = Handle->GetError()->GetContexts();
 	ASSERT_EQ(Contexts.size(), 1u);
 	EXPECT_EQ(Contexts.front().Key, "requested package");
 	EXPECT_EQ(Contexts.front().Value, Path.ToString());
@@ -9850,7 +9850,7 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 			ASSERT_FALSE(LoadedValue);
 			ASSERT_TRUE(LoadedValueError);
 			EXPECT_TRUE(LoadedValueError->Is(Durin::AssetLoadErrors::TypeMismatch));
-			const auto Contexts = LoadedValueError->GetContexts();
+			const auto& Contexts = LoadedValueError->GetContexts();
 			ASSERT_EQ(Contexts.size(), 2u);
 			EXPECT_EQ(Contexts[0].Key, "redirect path");
 			EXPECT_EQ(Contexts[0].Value, MakeFormerMainObjectPath(TargetPath).ToString());

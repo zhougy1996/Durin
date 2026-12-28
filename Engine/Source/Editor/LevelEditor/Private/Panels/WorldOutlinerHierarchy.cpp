@@ -299,7 +299,7 @@ namespace Durin::LevelEditor
 		using FInfo = FMonaTreeItemsSource::FInfo;
 		if (Id == LevelId)
 		{
-			const auto Roots = Model.GetRootNodeIndices();
+			const auto& Roots = Model.GetRootNodeIndices();
 			return FInfo{{}, false, std::ranges::any_of(Roots, [this](uint32 I) { return Model.IsNodeVisible(I); })};
 		}
 		const auto Index = ModelIndex(Id);

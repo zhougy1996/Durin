@@ -15,7 +15,7 @@ namespace Durin
 		FAssetDeleteModel(const FAssetDeleteModel&) = delete;
 		auto operator=(const FAssetDeleteModel&) -> FAssetDeleteModel& = delete;
 		auto AddObjectToDelete(DObject* Object) -> void;
-		auto GetPendingDeletedAssets() const -> std::span<const std::unique_ptr<FPendingDelete>>;
+		auto GetPendingDeletedAssets() const -> const std::vector<std::unique_ptr<FPendingDelete>>&;
 		auto Tick(float DeltaTime) -> void;
 		auto CanDelete() const -> bool;
 		auto DoDelete() -> bool;

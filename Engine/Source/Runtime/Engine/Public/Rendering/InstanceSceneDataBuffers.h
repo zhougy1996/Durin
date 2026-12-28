@@ -63,7 +63,7 @@ namespace Durin
 		ENGINE_API auto UpdateTransforms(const FMatrix& LocalToWorld) -> void;
 		ENGINE_API static auto TryCreate(std::span<const FInstanceSceneData> Instances)
 			-> std::optional<FInstanceSceneDataBuffers>;
-		auto GetInstances() const -> std::span<const FInstanceSceneData> { return Rows; }
+		auto GetInstances() const -> const std::vector<FInstanceSceneData>& { return Rows; }
 		auto GetByRelativeId(size_t RelativeId) const -> const FInstanceSceneData& { return Rows[Order[RelativeId]]; }
 		auto GetWorldByIndex(size_t Index) const -> const FWorldInstance& { return World[Index]; }
 		auto GetWorldByRelativeId(size_t RelativeId) const -> const FWorldInstance& { return World[Order[RelativeId]]; }

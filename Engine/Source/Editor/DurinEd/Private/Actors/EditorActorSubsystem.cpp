@@ -196,7 +196,7 @@ namespace Durin
 
 		auto CheckFolderMove(const DLevel& Level, const FMoveActorFolder& Command) -> EIssue
 		{
-			const auto Folders = Level.GetActorFolders();
+			const auto& Folders = Level.GetActorFolders();
 			std::unordered_map<FGuid, const FActorFolder*> ById;
 			ById.reserve(Folders.size());
 			for (const auto& Entry : Folders) ById.emplace(Entry.Id, &Entry);

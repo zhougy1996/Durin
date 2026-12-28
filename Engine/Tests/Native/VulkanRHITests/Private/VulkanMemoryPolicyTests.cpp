@@ -1161,7 +1161,7 @@ namespace Durin::VulkanRHI
 					}
 					Graph.Execute(Commands);
 					SubmitAndWaitForDriver(Commands.GetExecutor());
-					const auto Points = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+					const auto& Points = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
 					ASSERT_EQ(Points.size(), WithConsumer ? 5u : 4u);
 					ASSERT_EQ(Graph.GetGPUCompletion(), Points.back());
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Points.back()).Queue, Queues.Graphics);

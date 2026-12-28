@@ -228,7 +228,7 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		// The executor has handed off every earlier prefix. No recording table is needed.
 		check(PendingPayloads.empty());
-		auto Queues = Device.GetPhysicalQueues();
+		std::span<FVulkanQueue* const> Queues = Device.GetPhysicalQueues();
 		if (std::ranges::any_of(Queues, &FVulkanQueue::HasFailed)) Queues = {};
 		FBatch Markers;
 		Markers.reserve(Queues.size());

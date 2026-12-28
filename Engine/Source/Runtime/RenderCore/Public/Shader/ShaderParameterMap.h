@@ -91,9 +91,9 @@ namespace Durin
 	class FShaderParameterBindings
 	{
 	public:
-		auto GetResources() const -> std::span<const FShaderParameterBinding> { return Resources; }
-		auto GetUniformBuffers() const -> std::span<const FShaderParameterBinding> { return UniformBuffers; }
-		auto GetGraphUniformBuffers() const -> std::span<const FShaderParameterBinding> { return GraphUniformBuffers; }
+		auto GetResources() const -> const std::vector<FShaderParameterBinding>& { return Resources; }
+		auto GetUniformBuffers() const -> const std::vector<FShaderParameterBinding>& { return UniformBuffers; }
+		auto GetGraphUniformBuffers() const -> const std::vector<FShaderParameterBinding>& { return GraphUniformBuffers; }
 		auto GetDescriptorCount() const -> size_t { return DescriptorCount; }
 	private:
 		friend struct FShaderMapEntry;

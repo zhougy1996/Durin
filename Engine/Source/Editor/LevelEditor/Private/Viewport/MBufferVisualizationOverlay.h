@@ -45,7 +45,7 @@ namespace Durin::LevelEditor
 				Invalidate(EMonaInvalidateWidgetReason::Layout);
 			}
 			auto& Data = GetBufferVisualizationData();
-			const auto Slots = Data.GetOverviewMaterials();
+			const auto& Slots = Data.GetOverviewMaterials();
 			const bool Overview = Client.IsBufferVisualizationModeSelected({});
 			auto Settings = Client.GetViewSettings();
 			auto Reason = Data.GetUnavailableReason(Settings);

@@ -219,9 +219,7 @@ namespace Durin
 		-> FPreparedSimpleElements
 	{
 		FPreparedSimpleElements Prepared;
-		std::vector<FSimpleElement> Elements(
-			View.SimpleElements.GetElements().begin(),
-			View.SimpleElements.GetElements().end());
+		auto Elements = View.SimpleElements.GetElements();
 		Elements.insert(Elements.end(), AdditionalElements.begin(),
 			AdditionalElements.end());
 		Prepared.Statistics.SubmittedElementCount =

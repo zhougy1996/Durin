@@ -83,7 +83,7 @@ namespace Durin
 		ENGINE_API auto MakeUniqueActorLabel(const std::string& RequestedLabel, const AActor* IgnoredActor = nullptr,
 			std::span<const std::string> ReservedLabels = {}) const -> std::string;
 		auto GetActors() const -> const std::vector<TObjectPtr<AActor>>& { return Actors; }
-		auto GetActorFolders() const -> std::span<const FActorFolder> { return ActorFolders; }
+		auto GetActorFolders() const -> const std::vector<FActorFolder>& { return ActorFolders; }
 
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }

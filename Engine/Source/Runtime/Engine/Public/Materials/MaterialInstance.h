@@ -98,7 +98,7 @@ namespace Durin
 		ENGINE_API auto SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool;
 #endif
 		auto GetPropertyOverrides() const -> const FMaterialPropertyOverrides& { return PropertyOverrides; }
-		auto GetStaticBoolOverrides() const -> std::span<const FMaterialStaticBoolOverride>
+		auto GetStaticBoolOverrides() const -> const std::vector<FMaterialStaticBoolOverride>&
 		{
 			return StaticParametersRuntime.StaticSwitchParameters;
 		}

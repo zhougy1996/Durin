@@ -1049,7 +1049,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		for (const auto& Request : Visible.BuildRequests)
 		{
 			ASSERT_TRUE(Request.Relevance->Dynamic);
-			const auto Batches = Request.Relevance->Dynamic->GetBatches();
+			const auto& Batches = Request.Relevance->Dynamic->GetBatches();
 			ASSERT_EQ(Batches.size(), 2u);
 			EXPECT_GE(Batches.front().BatchId, uint64{1} << 40);
 			EXPECT_GE(Batches.front().GetElement(0).ElementId, uint64{1} << 48);
@@ -2270,7 +2270,7 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMate
 				ASSERT_EQ(Selection.BuildRequests.size(), 1u);
 				const auto& Request = Selection.BuildRequests.front();
 				ASSERT_TRUE(Request.Relevance->Dynamic);
-				const auto Batches = Request.Relevance->Dynamic->GetBatches();
+				const auto& Batches = Request.Relevance->Dynamic->GetBatches();
 				ASSERT_FALSE(Batches.empty());
 				EXPECT_EQ(Batches.front().GetElement(0).Indices.Buffer, Data.LODResources[0].IndexBuffer.GetRHI());
 			}
@@ -2541,7 +2541,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				FGPUSceneDynamicContext Submission(Scene->GPUScene);
 				ASSERT_TRUE(Visible.AppendStaticCommands(*Scene, Submission, Output));
 				EXPECT_EQ(Output.Observations.SelectedSections, 1u);
-				const auto Draws = Output.Get(EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
+				const auto& Draws = Output.Get(EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
 				ASSERT_EQ(Draws.size(), 1u);
 				EXPECT_TRUE(Output.Get(EMeshPipelinePass::Forward).GetMeshDrawCommands().empty());
 				ASSERT_TRUE(Draws[0].Command);
@@ -2615,7 +2615,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			const std::array<float, 3> Bias{float(Extent), 1.f, 0.f};
 			FGPUSceneDynamicContext Submission(Scene->GPUScene);
 			ASSERT_TRUE(Selection.AppendStaticCommands(*Scene, Submission, Output, Bias));
-			const auto Draws = Output.Get(EMeshPipelinePass::ShadowDepth).GetMeshDrawCommands();
+			const auto& Draws = Output.Get(EMeshPipelinePass::ShadowDepth).GetMeshDrawCommands();
 			ASSERT_EQ(Draws.size(), 1u);
 			EXPECT_EQ(Draws[0].DepthBias, Bias);
 			EXPECT_EQ(Draws[0].Command, Scene->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(),
@@ -2837,7 +2837,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	{
 		if (HighScene->GetFeatureLevel() != ERHIFeatureLevel::ES3_1)
 		{
-			const auto HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
+			const auto& HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			ASSERT_EQ(HighRequests.size(), 1u);
 			EXPECT_NE(Repeated[0], HighRequests[0]);
 		}
@@ -2977,7 +2977,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				ASSERT_FALSE(PassA.GetMeshDrawCommands().empty());
 				DynamicA = PassA.GetMeshDrawCommands().back().Command;
 				ASSERT_TRUE(DynamicA && !DynamicA->bCached);
-				const auto VisibleA = PassA.GetMeshDrawCommands();
+				const auto& VisibleA = PassA.GetMeshDrawCommands();
 				ASSERT_EQ(VisibleA.size(), 1u);
 				EXPECT_EQ(DynamicA->VertexBindings, Cached->VertexBindings);
 				EXPECT_EQ(DynamicA->VertexStreams.size(), Cached->VertexStreams.size());
@@ -3219,8 +3219,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	using namespace Durin::Tests;
 	Testing::FScopedMountRegistryFixture OriginalMounts;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
-	std::vector<FMountPoint> Mounts(Defaults.begin(), Defaults.end());
+	auto Mounts = FMountPaths::GetRegisteredMountPoints();
 	std::erase_if(Mounts, [](const auto& Mount) { return Mount.VirtualRoot == "/Game/"; });
 	Mounts.push_back({.VirtualRoot = "/Game/", .Owner = EMountOwner::ActiveProject,
 		.Root = std::filesystem::path(FPaths::RootDir()) / "Sandbox", .ContentPath = "Content",

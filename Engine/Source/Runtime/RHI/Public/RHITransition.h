@@ -122,9 +122,9 @@ namespace Durin
 			if (Signal == ERHIPipeline::None) return ERHIPipeline::None;
 			return Signal == ERHIPipeline::Graphics ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 		}
-		auto GetInfos() const -> std::span<const FRHITransitionInfo> { return Description.Infos; }
+		auto GetInfos() const -> const std::vector<FRHITransitionInfo>& { return Description.Infos; }
 
-		auto GetResolvedInfos() const -> std::span<const FRHITransitionInfo> { return Resolved.empty() ? Description.Infos : Resolved; }
+		auto GetResolvedInfos() const -> const std::vector<FRHITransitionInfo>& { return Resolved.empty() ? Description.Infos : Resolved; }
 
 	protected:
 		RHI_API FRHITransition(FRHITransitionDesc InDesc, const FRHIQueueCapabilities& Queues);

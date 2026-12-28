@@ -59,7 +59,7 @@ namespace Durin
 			if (!End) return {};
 			auto Start = Source.FindIndex(Anchor).value_or(*End);
 			if (Start > *End) std::swap(Start, *End);
-			return Source.GetItems().subspan(Start, *End - Start + 1);
+			return std::span(Source.GetItems()).subspan(Start, *End - Start + 1);
 		}
 	};
 }

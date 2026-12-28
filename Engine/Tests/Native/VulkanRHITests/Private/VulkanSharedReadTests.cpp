@@ -41,7 +41,7 @@ namespace Durin
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			const auto Capture = Graph.Capture();
 			const auto& Plan = Capture.ExecutionPlan;
-			const auto Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+			const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
 			ASSERT_EQ(Signals.size(), Plan.Batches.size());
 			ASSERT_EQ(Graph.GetPasses().size(), bTerminal ? 6u : 5u);
 			std::vector<FRDGSubmissionId> Submissions(Graph.GetPasses().size());

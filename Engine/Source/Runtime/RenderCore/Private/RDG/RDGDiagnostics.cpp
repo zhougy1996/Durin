@@ -136,7 +136,7 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::GetPasses() const
-		-> std::span<const FRDGCompiledPass> { return State->Compiled->Passes; }
+		-> const std::vector<FRDGCompiledPass>& { return State->Compiled->Passes; }
 
 	auto FRDGBuilder::GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>
 	{
@@ -152,7 +152,7 @@ namespace Durin
 	auto FRDGBuilder::GetExecutionPlan() const -> const FRDGExecutionPlan&
 	{ return State->Compiled->ExecutionPlan; }
 
-	auto FRDGBuilder::GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>
+	auto FRDGBuilder::GetSubmissionSyncPoints() const -> const std::vector<FRHIGPUSyncPointRef>&
 	{ return State->Execution.SubmissionSyncPoints; }
 
 	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics

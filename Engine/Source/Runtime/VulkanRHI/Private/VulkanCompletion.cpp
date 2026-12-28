@@ -71,7 +71,7 @@ namespace Durin::VulkanRHI
 	uint32 FVulkanInterruptThread::Run()
 	{
 		InterruptDevice = &Device;
-		const auto Queues = Device.GetPhysicalQueues();
+		const auto& Queues = Device.GetPhysicalQueues();
 		std::vector<vk::Semaphore> Semaphores(Queues.size() + 1);
 		std::vector<uint64> Values(Queues.size() + 1);
 		Semaphores[0] = Wake;

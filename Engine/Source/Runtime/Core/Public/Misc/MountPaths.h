@@ -86,7 +86,7 @@ namespace Durin
 	public:
 		FMountPaths() = delete;
 		inline static constexpr std::string_view ProjectContentMountRoot = "/Game/";
-		static CORE_API auto GetRegisteredMountPoints() -> std::span<const FMountPoint>;
+		static CORE_API auto GetRegisteredMountPoints() -> const std::vector<FMountPoint>&;
 		// Owner-thread notification after committed publication or registry replacement/restoration.
 		static CORE_API auto OnMountPointsChanged() -> TMulticastDelegate<void()>&;
 		static CORE_API auto FindMountForVirtualPath(std::string_view VirtualPath) -> std::expected<FMountLookup, FMountPathError>;

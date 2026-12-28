@@ -58,7 +58,7 @@ TEST(WorldOutlinerHierarchyModelTests, DuplicateLabelsKeepIdentityOrderAcrossMov
 	Model.Rebuild(std::array{MakeInput(Second, 0, "Twin"), MakeInput(Child, First, "Needle"), MakeInput(First, 0, "Twin")});
 	Model.SetExpanded(First, true);
 	const auto CheckOrder = [&] {
-		const auto Roots = Model.GetRootNodeIndices();
+		const auto& Roots = Model.GetRootNodeIndices();
 		ASSERT_EQ(Roots.size(), 2u);
 		EXPECT_EQ(Roots[0], Model.FindIndex(First));
 		EXPECT_EQ(Roots[1], Model.FindIndex(Second));
@@ -93,7 +93,7 @@ TEST(WorldOutlinerHierarchyModelTests, BreaksCyclesAndKeepsEveryNodeReachable)
 	Model.Rebuild(Inputs);
 
 	ASSERT_EQ(Model.GetRootNodeIndices().size(), 1);
-	const auto Nodes = Model.GetNodes();
+	const auto& Nodes = Model.GetNodes();
 	ASSERT_EQ(Nodes.size(), 3);
 	EXPECT_EQ(Model.GetRootNodeIndices().front(), 1u);
 	EXPECT_EQ(Nodes[1].Parent, FWorldOutlinerHierarchyModel::InvalidNodeIndex);

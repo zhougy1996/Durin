@@ -81,19 +81,19 @@ namespace Durin
 		ENGINE_API auto FindClass(std::string_view QualifiedName) const -> const FReflectionSchemaClass*;
 		ENGINE_API auto FindField(const FReflectionSchemaClass& ObjectClass,
 			std::string_view DeclaringType, std::string_view Name) const -> const FReflectionSchemaField*;
-		auto GetClasses() const -> std::span<const FReflectionSchemaClass> { return Classes; }
+		auto GetClasses() const -> const std::vector<FReflectionSchemaClass>& { return Classes; }
 		ENGINE_API auto FindSerializedAlias(std::string_view StoredIdentity) const
 			-> const FReflectionSerializedAlias*;
-		auto GetSerializedAliases() const -> std::span<const FReflectionSerializedAlias> { return SerializedAliases; }
+		auto GetSerializedAliases() const -> const std::vector<FReflectionSerializedAlias>& { return SerializedAliases; }
 		ENGINE_API auto FindSerializedPropertyAlias(std::string_view DeclaringType,
 			std::string_view StoredName) const -> const FReflectionSerializedPropertyAlias*;
-		auto GetSerializedPropertyAliases() const -> std::span<const FReflectionSerializedPropertyAlias>
+		auto GetSerializedPropertyAliases() const -> const std::vector<FReflectionSerializedPropertyAlias>&
 			{ return SerializedPropertyAliases; }
 		ENGINE_API auto FindDeprecatedPropertyRoute(std::string_view DeclaringType,
 			std::string_view StoredName, DurinCodeGen::EPropertyGenFlags Kind,
 			std::string_view TypeSignature) const
 			-> const FReflectionDeprecatedPropertyRoute*;
-		auto GetDeprecatedPropertyRoutes() const -> std::span<const FReflectionDeprecatedPropertyRoute>
+		auto GetDeprecatedPropertyRoutes() const -> const std::vector<FReflectionDeprecatedPropertyRoute>&
 			{ return DeprecatedPropertyRoutes; }
 
 	private:

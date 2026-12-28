@@ -251,7 +251,7 @@ namespace Durin
 
 		ENGINE_API auto Add(FDynamicMeshBatch Batch) -> void;
 		auto GetNumDynamicPrimitives() const -> size_t { return NumDynamicPrimitives; }
-		auto GetBatches() const -> std::span<const FDynamicMeshBatch> { return Batches; }
+		auto GetBatches() const -> const std::vector<FDynamicMeshBatch>& { return Batches; }
 
 	private:
 		size_t NumDynamicPrimitives = 0;

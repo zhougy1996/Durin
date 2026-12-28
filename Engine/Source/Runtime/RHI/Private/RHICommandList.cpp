@@ -66,7 +66,7 @@ namespace Durin
 					requiref(Parameter.Resource && Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer,
 						"Resource table binding requires a logical Uniform Buffer.");
 					const auto* Uniform = static_cast<const FRHIUniformBuffer*>(Parameter.Resource);
-					const auto Table = Uniform->GetResourceTable();
+					const auto& Table = Uniform->GetResourceTable();
 					const auto Index = Parameter.ResourceIndex;
 					requiref(Index < Table.size() && Index < Uniform->GetLayout().Resources.size(),
 						"Uniform resource member is outside its layout.");

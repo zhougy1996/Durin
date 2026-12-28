@@ -35,7 +35,7 @@ namespace Durin
 	{
 		auto BuildFamilyPipelineState(const FSceneViewFamily& Family, const FRHITexture& Output) -> FFamilyPipelineState
 		{
-			const auto Views = Family.GetViews();
+			const std::span Views(Family.GetViews());
 			const FSceneViewRect FullRect{0, 0, Output.GetSizeX(), Output.GetSizeY()};
 			const bool bFamilyOutput = Views.size() > 1 || (Views.size() == 1
 				&& Views.front().UnconstrainedViewRect != FSceneViewRect{}
@@ -112,7 +112,7 @@ namespace Durin
 			FamilyPipelineState.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
 			FamilyPipelineState.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
 
-		const auto Extensions = Family.GetViewExtensions();
+		const auto& Extensions = Family.GetViewExtensions();
 		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
 
 		const auto WaterData = SharedResources.GetWaterData(Graph, Scene);

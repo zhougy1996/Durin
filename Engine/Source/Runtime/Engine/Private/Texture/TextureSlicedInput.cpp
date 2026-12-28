@@ -22,7 +22,7 @@ namespace Durin::TexturePrivate
 				FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				const auto Sources = Definition.GetSources();
+				const auto& Sources = Definition.GetSources();
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource"
 					|| !Source.IsValid() || Source.GetBlocks().size() != 1 || Source.GetLayers().size() != 1)
 					return OnResolved({{}, EStatus::Error});
@@ -33,7 +33,7 @@ namespace Durin::TexturePrivate
 				FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				const auto Inputs = Action.GetInputs();
+				const auto& Inputs = Action.GetInputs();
 				if (Inputs.size() != 1 || Inputs[0] != Reference) return OnResolved({{}, EStatus::Error});
 				const auto Mips = Source.GetMipData(); // Checks the entire authored payload hash.
 				if (!Mips.IsValid()) return OnResolved({{}, EStatus::Error});

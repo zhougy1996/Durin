@@ -542,7 +542,7 @@ namespace Durin::LevelEditor
 			const FIntPoint Mouse{int32(Position.x), int32(Position.y)};
 			if (bOverview)
 			{
-				const auto Slots = GetBufferVisualizationData().GetOverviewMaterials();
+				const auto& Slots = GetBufferVisualizationData().GetOverviewMaterials();
 				for (size_t I = 0; I < Slots.size(); ++I)
 				{
 					if (Slots[I].IsNone()) continue;

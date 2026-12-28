@@ -249,7 +249,7 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	ASSERT_TRUE(Cached);
 	EXPECT_EQ(Cached->TagsAndValues, Secondary->TagsAndValues);
 	const FAssetReferenceIndex WarmIndex = CaptureAssetReferenceIndex();
-	const auto WarmEdges = WarmIndex.GetEdges();
+	const auto& WarmEdges = WarmIndex.GetEdges();
 	EXPECT_EQ((std::vector<FAssetPackageReferenceEdge>(
 		WarmEdges.begin(), WarmEdges.end())), ColdEdges);
 
@@ -259,7 +259,7 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	EXPECT_EQ(Full.CatalogStats.Reparsed, 1u);
 	EXPECT_EQ(Full.CatalogStats.HeaderFileBytesRead, HeaderBytes);
 	const FAssetReferenceIndex FullIndex = CaptureAssetReferenceIndex();
-	const auto FullEdges = FullIndex.GetEdges();
+	const auto& FullEdges = FullIndex.GetEdges();
 	EXPECT_EQ((std::vector<FAssetPackageReferenceEdge>(
 		FullEdges.begin(), FullEdges.end())), ColdEdges);
 
@@ -655,7 +655,7 @@ TEST(FAssetRegistryResultTests, UnifiedErrorConversionRetainsOwnedIdentityAndEvi
 	const auto Error = ToError(Result);
 	Result.Context.Path.clear();
 	EXPECT_TRUE(Error.Is({"AssetRegistry", "StaleData"}));
-	const auto Contexts = Error.GetContexts();
+	const auto& Contexts = Error.GetContexts();
 	EXPECT_TRUE(std::ranges::any_of(Contexts, [](const auto& Entry) {
 		return Entry.Key == "path" && Entry.Value == "/Game/Temporary";
 	}));

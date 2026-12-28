@@ -55,7 +55,7 @@ namespace Durin
 		GAMEPLAYABILITIES_API auto Adjust(FGameplayTag Attribute, double Delta, std::span<const FModifierGroup> Groups = {})
 			-> std::optional<double>;
 		GAMEPLAYABILITIES_API auto CanSpend(FGameplayTag Attribute, double Cost) const -> bool;
-		auto Entries() const -> std::span<const FAttributeSpec> { return Values; }
+		auto Entries() const -> const std::vector<FAttributeSpec>& { return Values; }
 
 	private:
 		friend class DAbilitySystemComponent;

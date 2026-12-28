@@ -30,7 +30,7 @@ namespace Durin::UnifiedError
 		CORE_API auto GetCode() const -> const std::string&;
 		CORE_API auto Is(FErrorId Id) const -> bool;
 		CORE_API auto GetMessage() const -> const std::string&;
-		CORE_API auto GetContexts() const -> std::span<const FErrorContext>;
+		CORE_API auto GetContexts() const -> const std::vector<FErrorContext>&;
 		CORE_API auto PushContext(std::string Key, std::string Value) -> FError&;
 		CORE_API auto ToString() const -> std::string;
 		// Error identity is independent of presentation and propagation context.

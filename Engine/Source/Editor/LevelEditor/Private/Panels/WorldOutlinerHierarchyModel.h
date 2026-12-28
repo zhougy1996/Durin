@@ -41,8 +41,8 @@ namespace Durin::LevelEditor
 		auto SetExpanded(const FKey& Key, bool bExpanded) -> void;
 		auto SetAllExpanded(bool bExpanded) -> void;
 
-		auto GetNodes() const -> std::span<const FNode> { return Nodes; }
-		auto GetRootNodeIndices() const -> std::span<const uint32> { return RootNodeIndices; }
+		auto GetNodes() const -> const std::vector<FNode>& { return Nodes; }
+		auto GetRootNodeIndices() const -> const std::vector<uint32>& { return RootNodeIndices; }
 		auto GetFilter() const -> const std::string& { return CachedFilter; }
 		auto Contains(const FKey& Key) const -> bool;
 		auto FindIndex(const FKey& Key) const -> uint32
@@ -53,7 +53,7 @@ namespace Durin::LevelEditor
 		auto Position(const FKey& Key) const -> std::pair<uint32, uint32>;
 		const auto& GetExpansionOverrides() const { return RowExpansion; }
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
-		auto GetFilterBranches() const -> std::span<const uint32> { return FilterBranches; }
+		auto GetFilterBranches() const -> const std::vector<uint32>& { return FilterBranches; }
 		auto HasVisibleChildren(uint32 Index) const -> bool
 		{
 			return CachedFilter.empty() ? !Nodes[Index].Children.empty() : FilterVisibility[Index] == Ancestor;

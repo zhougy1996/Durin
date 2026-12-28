@@ -88,7 +88,7 @@ TEST(InstanceCullingLoadBalancer, SplitsRangesAndCoalescesAdjacentItems)
     for (const auto Batch : Balancer.GetBatches())
     {
         ASSERT_LE(Batch.GetFirstItem() + Batch.GetNumItems(), Balancer.GetItems().size());
-        for (const auto Item : Balancer.GetItems().subspan(Batch.GetFirstItem(), Batch.GetNumItems()))
+        for (const auto Item : std::span(Balancer.GetItems()).subspan(Batch.GetFirstItem(), Batch.GetNumItems()))
         {
             EXPECT_EQ(Item.GetBatchPrefix(), Candidate % 64);
             EXPECT_LE(Item.GetBatchPrefix() + Item.GetNumInstances(), 64u);
@@ -203,7 +203,7 @@ TEST_F(FRendererSceneContractTests, TranslucentPassSortsBackToFrontAndBreaksDept
 		}
 		FRDGBuilder Graph;
 		ASSERT_TRUE(SetupMeshDrawCommands(Graph, Passes, Submission, false, 4));
-		const auto Instances = Pass.GetMeshDrawCommands();
+		const auto& Instances = Pass.GetMeshDrawCommands();
 		ASSERT_EQ(Instances.size(), 3u);
 		for (uint32 I = 0; I < 3; ++I) EXPECT_EQ(Instances[I].PrimitiveId, I + 1);
 	});

@@ -11,7 +11,7 @@ namespace Durin::ContentBrowser
 	struct FContentBrowserItem
 	{
 		std::vector<FContentBrowserItemData> InternalItems;
-		auto GetInternalItems() const -> std::span<const FContentBrowserItemData> { return InternalItems; }
+		auto GetInternalItems() const -> const std::vector<FContentBrowserItemData>& { return InternalItems; }
 		auto GetPrimaryInternalItem() const -> const FContentBrowserItemData* { return InternalItems.empty() ? nullptr : &InternalItems.front(); }
 		auto GetItemName() const -> const std::string& { return InternalItems.empty() ? EmptyDescription() : InternalItems.front().GetItemName(); }
 		auto GetDisplayName() const -> const std::string& { return InternalItems.empty() ? EmptyDescription() : InternalItems.front().GetDisplayName(); }

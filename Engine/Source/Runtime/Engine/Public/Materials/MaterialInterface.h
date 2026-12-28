@@ -161,7 +161,7 @@ namespace Durin
 		auto HasPendingPreparation() const -> bool { return GameThreadCompilingShaderMapId != 0; }
 #endif
 		// Borrowed until the next edit, request or result on the game thread.
-		auto GetResourceDiagnostics() const -> std::span<const FMaterialProgramDiagnostic> { return Diagnostics; }
+		auto GetResourceDiagnostics() const -> const std::vector<FMaterialProgramDiagnostic>& { return Diagnostics; }
 
 	private:
 		FMaterialCollectionBindings CollectionBindings;

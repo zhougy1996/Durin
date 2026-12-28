@@ -218,7 +218,7 @@ namespace Durin
 #endif
 		}
 		auto GetNumMaterialSlots() const -> uint32 { return static_cast<uint32>(MaterialSlots.size()); }
-		auto GetMaterialSlots() const -> std::span<const FMeshMaterialSlotDefinition> { return MaterialSlots; }
+		auto GetMaterialSlots() const -> const std::vector<FMeshMaterialSlotDefinition>& { return MaterialSlots; }
 		ENGINE_API auto GetMaterialSlot(uint32 SlotIndex) const -> const FMeshMaterialSlotDefinition*;
 		ENGINE_API auto FindMaterialSlot(FName Name) const -> const FMeshMaterialSlotDefinition*;
 		ENGINE_API auto GetMaterialIndex(FName Name) const -> std::optional<uint32>;

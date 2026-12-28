@@ -115,7 +115,7 @@ namespace Durin
 	public:
 		RHI_API auto Add(const FRHIGPUSyncPointRef& Signal) -> bool;
 		RHI_API auto IsRetirementEligible() const -> bool;
-		auto GetSyncPoints() const -> std::span<const FRHIGPUSyncPointRef> { return Signals; }
+		auto GetSyncPoints() const -> const std::vector<FRHIGPUSyncPointRef>& { return Signals; }
 	private:
 		std::vector<FRHIGPUSyncPointRef> Signals;
 	};

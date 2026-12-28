@@ -603,7 +603,7 @@ namespace
 		EXPECT_EQ(Info(0).NumInstanceSceneDataEntries, 1u);
 		EXPECT_EQ(Info(1).NumInstanceSceneDataEntries, 0u);
 		EXPECT_EQ(Info(2).NumInstanceSceneDataEntries, 3u);
-		const auto Data = (*Scene)->GPUScene->GetInstanceSceneData();
+		const auto& Data = (*Scene)->GPUScene->GetInstanceSceneData();
 		const auto Offset = Info(2).InstanceSceneDataOffset;
 		EXPECT_EQ(std::bit_cast<uint32>(Data[Offset].Data[17].y), 10u);
 		EXPECT_EQ(std::bit_cast<uint32>(Data[Offset + 2].Data[17].y), 30u);
@@ -958,7 +958,7 @@ namespace
 			EXPECT_TRUE(Changed.FirstDynamicInstance >= First.FirstDynamicInstance + First.NumDynamicInstances
 				|| First.FirstDynamicInstance >= Changed.FirstDynamicInstance + Changed.NumDynamicInstances);
 			EXPECT_FLOAT_EQ(GPU->GetInstancePayloadData()[First.FirstDynamicInstance].Values[0], 0.f);
-			EXPECT_TRUE(std::ranges::equal(std::as_bytes(std::span(&Old, 1)), std::as_bytes(GPU->GetInstanceSceneData().subspan(First.FirstDynamicInstance, 1))));
+			EXPECT_TRUE(std::ranges::equal(std::as_bytes(std::span(&Old, 1)), std::as_bytes(std::span(GPU->GetInstanceSceneData()).subspan(First.FirstDynamicInstance, 1))));
 			EXPECT_FLOAT_EQ(GPU->GetInstancePayloadData()[Changed.FirstDynamicInstance].Values[0], 7.f);
 			EXPECT_EQ(GPU->GetStatistics().UploadBytes, Bytes);
 			DirectIds = {First.FirstDynamicInstance, First.FirstDynamicInstance + 1, Changed.FirstDynamicInstance, Changed.FirstDynamicInstance + 1};
@@ -1908,7 +1908,7 @@ namespace
 			EXPECT_TRUE(Pass.HasPendingSetup());
 			EXPECT_EQ(Pass.GetMaxNumDraws(), 3u);
 			Gate.Trigger();
-			const auto Draws = Pass.GetMeshDrawCommands();
+			const auto& Draws = Pass.GetMeshDrawCommands();
 			ASSERT_EQ(Draws.size(), 2u);
 			EXPECT_EQ(Pass.GetMaxNumDraws(), 2u);
 			EXPECT_EQ(Draws.front().BasePass, EMeshBasePass::Opaque);
@@ -2148,7 +2148,7 @@ namespace
 			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, Submission, true, 5));
 			FInstanceCullingDrawParams Params;
 			ASSERT_TRUE(Pass.BuildRenderingCommands(SetupGraph, Params));
-			const auto Visible = Pass.GetMeshDrawCommands();
+			const auto& Visible = Pass.GetMeshDrawCommands();
 			ASSERT_EQ(Visible.size(), 4u);
 			EXPECT_EQ(Visible[0].NumInstances, 2u);
 			EXPECT_EQ(Visible[0].DrawInfo.Mode, FMeshDrawCommandInfo::Direct);
@@ -2297,7 +2297,7 @@ namespace
 		(*Scene)->UpdatePrimitiveTransform(FPrimitiveComponentId{1}, Parent);
 		Run();
 		// GPU rows are in stable ID order, even when the authored rows are reversed.
-		const auto Packed = (*Scene)->GPUScene->GetInstanceSceneData();
+		const auto& Packed = (*Scene)->GPUScene->GetInstanceSceneData();
 		EXPECT_FLOAT_EQ(Packed[Offset].Data[12].x, 10.f);
 		EXPECT_FLOAT_EQ(Packed[Offset + 1].Data[12].x, 6.f);
 		EXPECT_FLOAT_EQ(Packed[Offset + 1].Data[4].x, -0.5f);
@@ -2700,7 +2700,7 @@ namespace
 		const auto Before = (*Scene)->GPUScene->GetInstanceSceneData()[0];
 		Add(2); EXPECT_GT(Run().BufferRebuilds, 0u);
 		EXPECT_TRUE(std::ranges::equal(std::as_bytes(std::span(&Before, 1)),
-			std::as_bytes((*Scene)->GPUScene->GetInstanceSceneData().first(1))));
+			std::as_bytes(std::span((*Scene)->GPUScene->GetInstanceSceneData()).first(1))));
 		Proxy->Source = Sources({10, 20, 30}); Dirty(EGPUSceneDirtyState::InstanceData);
 		EXPECT_GT(Run().BufferRebuilds, 0u);
 		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 3u);

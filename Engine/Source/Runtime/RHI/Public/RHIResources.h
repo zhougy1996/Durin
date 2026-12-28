@@ -270,7 +270,7 @@ namespace Durin
 		auto GetHash() const -> FXxHash128 { return CodeHash; }
 		auto GetTarget() const -> const FShaderTargetIdentity& { return Target; }
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
-		auto GetStaticBindings() const -> std::span<const FRHIStaticUniformBinding> { return StaticBindings; }
+		auto GetStaticBindings() const -> const std::vector<FRHIStaticUniformBinding>& { return StaticBindings; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 
 	private:
@@ -1659,12 +1659,12 @@ namespace Durin
 		auto GetLayout() const -> const FRHIUniformBufferLayout& { return Layout; }
 		auto GetSize() const -> uint32 { return Layout.ConstantBufferSize; }
 		auto GetLifetimeUsage() const -> ERHIBufferLifetimeUsage { return LifetimeUsage; }
-		auto GetResourceTable() const -> std::span<const TRefCountPtr<FRHIResource>> { return ResourceTable; }
+		auto GetResourceTable() const -> const std::vector<TRefCountPtr<FRHIResource>>& { return ResourceTable; }
 		// Ordered RHI replay only. Updating does not refresh existing shader bindings.
 		RHI_API virtual auto UpdateContents(FByteView Data,
 			std::span<FRHIResource* const> References) -> void;
 		auto GetPendingData() const -> const std::shared_ptr<const FRHIBufferUploadData>& { return PendingData; }
-		auto GetPendingReferences() const -> std::span<const TRefCountPtr<FRHIResource>> { return PendingReferences; }
+		auto GetPendingReferences() const -> const std::vector<TRefCountPtr<FRHIResource>>& { return PendingReferences; }
 	protected:
 		// Native backends initialize their own storage directly from the caller's bytes.
 		RHI_API FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,

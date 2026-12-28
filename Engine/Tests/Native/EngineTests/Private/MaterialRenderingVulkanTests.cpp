@@ -1345,7 +1345,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					{
 						if (!Geometry)
 						{
-							const auto Elements = Batch.GeometryRecord->GetElements();
+							const auto& Elements = Batch.GeometryRecord->GetElements();
 							const auto Record = FMeshGeometryRecord::Publish(std::make_unique<FStaticMeshBatchBinding>(
 								static_cast<const FStaticMeshBatchBinding&>(*Batch.GeometryRecord->GetBinding())),
 								std::vector<FMeshBatchElement>(Elements.begin(), Elements.end()), Batch.GetTopology());
@@ -4337,8 +4337,7 @@ TEST_F(FMaterialRenderingVulkanTests, ProjectVisualizationSurvivesQueuedPackageR
 	const auto Root = Testing::CreateTestFixtureDirectory("VisualizationProject");
 	Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
-	std::vector<FMountPoint> Mounts(Defaults.begin(), Defaults.end());
+	auto Mounts = FMountPaths::GetRegisteredMountPoints();
 	Mounts.push_back({.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);

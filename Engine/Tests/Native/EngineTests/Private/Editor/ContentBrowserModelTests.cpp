@@ -999,7 +999,7 @@ TEST_F(FContentBrowserModelTests, LimitsTraversalDiagnosticsAcrossTreeRequests)
 		Model.RequestDirectoryChildrenSnapshot(Path.generic_string());
 	}
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	const auto Diagnostics = Model.GetEnumerationDiagnostics();
+	const auto& Diagnostics = Model.GetEnumerationDiagnostics();
 	ASSERT_EQ(Diagnostics.size(), 8u);
 	EXPECT_FALSE(Diagnostics.front().Message.empty());
 	EXPECT_FALSE(Diagnostics.front().PhysicalPath.empty());

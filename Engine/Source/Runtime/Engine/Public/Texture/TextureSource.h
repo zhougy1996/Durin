@@ -218,8 +218,8 @@ namespace Durin
 		auto GetKind() const -> ETextureSourceKind { return Kind; }
 		auto HasTransparency() const -> bool { return TransparencyMask != 0; }
 		auto GetTransparencyMask() const -> uint8 { return TransparencyMask; }
-		auto GetBlocks() const -> std::span<const FTextureSourceBlock> { return Blocks; }
-		auto GetLayers() const -> std::span<const FTextureSourceLayer> { return Layers; }
+		auto GetBlocks() const -> const std::vector<FTextureSourceBlock>& { return Blocks; }
+		auto GetLayers() const -> const std::vector<FTextureSourceLayer>& { return Layers; }
 		auto GetGammaSpace() const -> ETextureSourceGammaSpace { return GammaSpace; }
 		auto GetCompression() const -> ETextureSourceCompression { return Compression; }
 		auto GetDecodedPayloadSize() const -> uint64 { return DecodedPayloadSize; }

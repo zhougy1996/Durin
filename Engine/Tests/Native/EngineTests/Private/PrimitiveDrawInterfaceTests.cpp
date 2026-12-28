@@ -27,7 +27,7 @@ namespace Durin
 		Color = FVector4f(1.0f);
 		PDI.Seal();
 
-		const auto Elements = View.SimpleElements.GetElements();
+		const auto& Elements = View.SimpleElements.GetElements();
 		ASSERT_EQ(Elements.size(), 4u);
 		EXPECT_TRUE(View.SimpleElements.IsSealed());
 		EXPECT_EQ(Elements[0].Type, ESimpleElementType::Line);

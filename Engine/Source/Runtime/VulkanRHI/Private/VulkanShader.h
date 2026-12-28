@@ -27,7 +27,7 @@ namespace Durin::VulkanRHI
 			EShaderStageFlags Stage;
 			auto Address() const { return std::pair{Set, Slot}; }
 		};
-		auto GetBindings() const -> std::span<const FDescriptorBinding> { return Bindings; }
+		auto GetBindings() const -> const std::vector<FDescriptorBinding>& { return Bindings; }
 
 		auto HasReflectedVertexInputs() const -> bool
 		{

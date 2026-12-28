@@ -91,8 +91,8 @@ namespace Durin
 			return Program.get() == &Expressions && Missing == 0;
 		}
 		ENGINE_API auto FindNumeric(const FMaterialInputIndex& Input) const -> std::optional<FLanes>;
-		auto GetNumeric() const -> std::span<const FLanes> { return Numeric; }
-		auto GetTextures() const -> std::span<const std::optional<FMaterialTextureValue>> { return Textures; }
+		auto GetNumeric() const -> const std::vector<FLanes>& { return Numeric; }
+		auto GetTextures() const -> const std::vector<std::optional<FMaterialTextureValue>>& { return Textures; }
 		auto operator==(const FMaterialUniformInputs&) const -> bool = default;
 	private:
 		friend class FMaterialRenderProxy;

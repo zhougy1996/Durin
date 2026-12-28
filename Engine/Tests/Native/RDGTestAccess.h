@@ -12,7 +12,7 @@ namespace Durin
 	{
 	public:
 		static auto GetSubmissionSyncPoints(const FRDGBuilder& Builder)
-			-> std::span<const FRHIGPUSyncPointRef>
+			-> const std::vector<FRHIGPUSyncPointRef>&
 		{ return Builder.GetSubmissionSyncPoints(); }
 		static auto SetAllocationRetirementCompletion(
 			FRDGAllocationRetirement& Retirement,

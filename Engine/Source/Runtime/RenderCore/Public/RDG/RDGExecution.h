@@ -257,9 +257,9 @@ namespace Durin
 		{ BufferTransitions.push_back(Transition); }
 		auto AddTransition(FRDGTextureTransition Transition) -> void
 		{ TextureTransitions.push_back(Transition); }
-		auto GetBufferTransitions() const -> std::span<const FRDGBufferTransition>
+		auto GetBufferTransitions() const -> const std::vector<FRDGBufferTransition>&
 		{ return BufferTransitions; }
-		auto GetTextureTransitions() const -> std::span<const FRDGTextureTransition>
+		auto GetTextureTransitions() const -> const std::vector<FRDGTextureTransition>&
 		{ return TextureTransitions; }
 
 	private:

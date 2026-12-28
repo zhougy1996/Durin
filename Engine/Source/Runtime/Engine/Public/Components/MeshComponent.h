@@ -44,7 +44,7 @@ namespace Durin
 		ENGINE_API auto ClearMaterialOverrides() -> bool;
 		ENGINE_API auto GetMaterialOverride(uint32 SlotIndex) const -> DMaterialInterface*;
 		ENGINE_API auto HasMaterialOverride(uint32 SlotIndex) const -> bool;
-		auto GetOverrideMaterials() const -> std::span<const TObjectPtr<DMaterialInterface>> { return OverrideMaterials; }
+		auto GetOverrideMaterials() const -> const std::vector<TObjectPtr<DMaterialInterface>>& { return OverrideMaterials; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;

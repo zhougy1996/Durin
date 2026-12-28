@@ -181,7 +181,7 @@ namespace Durin
 
 	auto MTreeView::CaptureScrollAnchor() const -> FScrollAnchor
 	{
-		const auto Items = GetItemsSource()->GetItems();
+		const auto& Items = GetItemsSource()->GetItems();
 		const size_t Index = size_t(GetOffset() / GetLineHeight());
 		return {Index < Items.size() ? Items[Index] : FId{}, GetOffset()};
 	}

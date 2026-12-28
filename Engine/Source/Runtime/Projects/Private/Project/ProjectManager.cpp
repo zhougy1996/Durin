@@ -244,8 +244,8 @@ namespace Durin
 	}
 
 	namespace { auto Manager() -> FProjectManager& { static FProjectManager Instance; return Instance; } }
-    auto GetActivePluginIds() -> std::span<const std::string> { return ActivePluginIds; }
-    auto GetPluginStartupDiagnostics() -> std::span<const std::string> { return StartupDiagnostics; }
+    auto GetActivePluginIds() -> const std::vector<std::string>& { return ActivePluginIds; }
+    auto GetPluginStartupDiagnostics() -> const std::vector<std::string>& { return StartupDiagnostics; }
     auto SaveProjectPluginOverrides(const std::map<std::string, bool>& Overrides, std::string_view ExpectedDisk, std::string_view ExpectedProjectDisk, std::string& OutReason) -> bool
     { return Manager().SavePluginOverrides(Overrides, ExpectedDisk, ExpectedProjectDisk, OutReason); }
 

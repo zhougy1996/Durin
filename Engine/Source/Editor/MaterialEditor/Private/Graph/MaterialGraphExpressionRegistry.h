@@ -24,7 +24,7 @@ namespace Durin::MaterialEditor
 
 	MATERIALEDITOR_API auto GetMaterialExpressionInputFallback(const DMaterialExpression& Expression, int32 Index)
 		-> std::vector<float>;
-	MATERIALEDITOR_API auto GetMaterialExpressionDescriptions() -> std::span<const FMaterialExpressionDescription>;
+	MATERIALEDITOR_API auto GetMaterialExpressionDescriptions() -> const std::vector<FMaterialExpressionDescription>&;
 	MATERIALEDITOR_API auto FindMaterialExpressionDescription(const DClass* Class) -> const FMaterialExpressionDescription*;
 
 	inline auto CanCreateMaterialExpressionDirectly(const FMaterialExpressionDescription& Description) -> bool

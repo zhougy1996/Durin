@@ -175,7 +175,7 @@ namespace Durin
 		FShaderMapBase Map;
 		const auto Restore = [&] { return Map.InitializeContent(Content, Library.GetTarget(), &Library); };
 		ASSERT_TRUE(Restore());
-		const auto Uniforms = Map.GetShader(&Target)->GetBindings().GetUniformBuffers();
+		const auto& Uniforms = Map.GetShader(&Target)->GetBindings().GetUniformBuffers();
 		ASSERT_EQ(Uniforms.size(), 1u);
 		EXPECT_EQ(Uniforms.front(), (FShaderParameterBinding{16, 1, 5, EShaderParameterType::UniformBuffer, 1}));
 		const FShaderType Missing("MissingLayout", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain");

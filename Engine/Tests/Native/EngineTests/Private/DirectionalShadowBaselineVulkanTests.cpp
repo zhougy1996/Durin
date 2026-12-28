@@ -668,7 +668,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						const auto& Plan = *Snapshot.Logical.PreparedView;
 						using P = Durin::RendererPrivate::EMeshPipelinePass;
 						const auto& Camera = Snapshot.Resolved.Scene.Receiver;
-						const auto Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetMeshDrawCommands();
+						const auto& Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetMeshDrawCommands();
 						ASSERT_EQ(Draws.size(), 1u);
 						EXPECT_EQ(Draws.front().PrimitiveId, 1u);
 						ASSERT_TRUE(Plan.GetMainShadow());

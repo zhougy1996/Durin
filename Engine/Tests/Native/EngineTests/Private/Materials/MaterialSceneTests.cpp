@@ -260,8 +260,7 @@ TEST_F(FMaterialSceneTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverri
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadMaterialSlots");
 	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
-	std::vector<FMountPoint> Mounts(Defaults.begin(), Defaults.end());
+	auto Mounts = FMountPaths::GetRegisteredMountPoints();
 	Mounts.push_back({.VirtualRoot = "/ReloadMaterialSlots/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);

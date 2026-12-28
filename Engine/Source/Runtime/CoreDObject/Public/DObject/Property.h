@@ -59,7 +59,7 @@ namespace Durin
 		auto GetKind() const -> DurinCodeGen::EPropertyGenFlags { return Kind; }
 		auto GetReferencedClass() const -> DClass* { return ReferencedClass; }
 		auto IsObjectPtrWrapper() const -> bool { return bIsObjectPtrWrapper; }
-		auto GetLegacyNames() const -> std::span<const FName> { return LegacyNames; }
+		auto GetLegacyNames() const -> const std::vector<FName>& { return LegacyNames; }
 		auto GetTypedMetadata() const -> const FPropertyMetadata& { return TypedMetadata; }
 		COREDOBJECT_API auto SetTypedMetadata(const FPropertyMetadataParams* InMetadata) -> void;
 		auto IsDeprecated() const -> bool { return Deprecation.has_value(); }

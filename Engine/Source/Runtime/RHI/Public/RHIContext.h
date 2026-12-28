@@ -112,7 +112,7 @@ namespace Durin
 		virtual auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void {}
 		virtual auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void
 		{
-			if (const auto Infos = Transition->GetResolvedInfos(); !Infos.empty()) RHITransition(Infos);
+			if (const auto& Infos = Transition->GetResolvedInfos(); !Infos.empty()) RHITransition(Infos);
 		}
 		virtual auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferCopyRegion> Regions) -> void = 0;

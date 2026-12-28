@@ -112,9 +112,9 @@ namespace Durin
 		RENDERER_API auto ReleaseRHI() -> void override;
         RENDERER_API auto GetStatistics() const -> FGPUSceneStatistics;
 		auto GetFriendlyName() const -> std::string override { return "GPUScene"; }
-		RENDERER_API auto GetPrimitiveSceneData() const -> std::span<const FPrimitiveSceneShaderData>;
-		RENDERER_API auto GetInstanceSceneData() const -> std::span<const FInstanceSceneShaderData>;
-		RENDERER_API auto GetInstancePayloadData() const -> std::span<const FPrimitiveCustomData>;
+		RENDERER_API auto GetPrimitiveSceneData() const -> const std::vector<FPrimitiveSceneShaderData>&;
+		RENDERER_API auto GetInstanceSceneData() const -> const std::vector<FInstanceSceneShaderData>&;
+		RENDERER_API auto GetInstancePayloadData() const -> const std::vector<FPrimitiveCustomData>&;
 		RENDERER_API auto GetResourceGeneration() const -> uint64;
 		RENDERER_API auto GetResourceBuffers() const -> std::array<FBufferRHIRef, 3>;
 		RENDERER_API auto FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>;

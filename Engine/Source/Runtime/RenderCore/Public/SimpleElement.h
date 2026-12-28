@@ -124,7 +124,7 @@ namespace Durin
 		static constexpr uint32 MaxElementCount = 65'536;
 		static constexpr uint64 MaxPayloadBytes = 8ull * 1024ull * 1024ull;
 
-		auto GetElements() const -> std::span<const FSimpleElement>
+		auto GetElements() const -> const std::vector<FSimpleElement>&
 		{
 			return Elements;
 		}

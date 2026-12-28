@@ -64,7 +64,7 @@ namespace Durin
 		// Each view submits its UnconstrainedViewRect in output pixels. A zero rectangle
 		// on a singleton selects the entire acquired output. InitViews computes ViewRect.
 		auto GetViews() -> std::span<FSceneView> { return Views; }
-		auto GetViews() const -> std::span<const FSceneView> { return Views; }
+		auto GetViews() const -> const std::vector<FSceneView>& { return Views; }
 		FSceneViewRenderOptions Options;
 		bool bPresentOutput = false;
 		EViewStatisticsScope StatisticsScope = EViewStatisticsScope::None;
@@ -72,7 +72,7 @@ namespace Durin
 
 		// Explicit extensions also work for synchronous render-thread submissions.
 		ENGINE_API void AddViewExtension(FSceneViewExtensionRef Extension);
-		auto GetViewExtensions() const -> std::span<const FSceneViewExtensionRef> { return ViewExtensions; }
+		auto GetViewExtensions() const -> const std::vector<FSceneViewExtensionRef>& { return ViewExtensions; }
 
 	private:
 		friend ENGINE_API auto AddSceneView(FSceneViewInitOptions) -> void;

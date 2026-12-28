@@ -299,7 +299,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Init.RenderTargetLayout.NumColorRenderTargets=1;
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
-			const auto Accepted = Layout.GetEntries();
+			const auto& Accepted = Layout.GetEntries();
 			using Storage = FMaterialShaderBindingLayout::EStorage;
 			FTextureRHIRef Independent, FloatOutput, Passthrough;
 			FSceneView View;

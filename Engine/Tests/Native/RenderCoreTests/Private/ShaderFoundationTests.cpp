@@ -860,7 +860,7 @@ namespace Durin
 		const auto Result = Map.Initialize(Entries,
 			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 		ASSERT_TRUE(Result) << Result.error();
-		const auto Resources = Map.GetShader(&Type)->GetBindings().GetResources();
+		const auto& Resources = Map.GetShader(&Type)->GetBindings().GetResources();
 		ASSERT_EQ(Resources.size(), 2u);
 		EXPECT_EQ(Resources[0].ArraySize, 2u);
 		EXPECT_EQ(Resources[1].ArraySize, 2u);
@@ -1006,7 +1006,7 @@ namespace Durin
 		const FShader* Shader = ShaderMap.GetShader(&FragmentShaderType);
 		ASSERT_NE(Shader, nullptr);
 
-		const auto FirstBindings = Shader->GetBindings().GetResources();
+		const auto& FirstBindings = Shader->GetBindings().GetResources();
 		ASSERT_EQ(FirstBindings.size(), 1u);
 		EXPECT_EQ(FirstBindings[0].BindingIndex, 3u);
 		EXPECT_EQ(FirstBindings[0].Offset, offsetof(FParameters, FontTexture));
@@ -1053,7 +1053,7 @@ namespace Durin
 
 		const auto* FragmentShader = static_cast<const FStaticFragmentShader*>(ShaderMap.GetShader(&FragmentShaderType));
 		ASSERT_NE(FragmentShader, nullptr);
-		const auto Bindings = FragmentShader->GetBindings().GetResources();
+		const auto& Bindings = FragmentShader->GetBindings().GetResources();
 		ASSERT_EQ(Bindings.size(), 1u);
 		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
 		EXPECT_EQ(Bindings[0].Offset, offsetof(FStaticFragmentShader::FParameters, FontTexture));

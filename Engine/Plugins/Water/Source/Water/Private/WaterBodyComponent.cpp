@@ -325,7 +325,7 @@ namespace Durin
 		return FWaterBodySample{.BasePosition = FVector3(P, 0)};
 	}
 
-	auto DRiverBodyComponent::GetRiverTriangles() const -> std::span<const FRiverTriangle>
+	auto DRiverBodyComponent::GetRiverTriangles() const -> const std::vector<FRiverTriangle>&
 	{
 		if (RiverTriangles) return *RiverTriangles;
 		if (!IsValidRiver(Points)) return RiverTriangles.emplace();
@@ -411,7 +411,7 @@ namespace Durin
 	{
 		const auto& Transform = GetWorldTransform();
 		if (!HasSupportedTransform(Transform)) return {};
-		const auto Triangles = GetRiverTriangles();
+		const auto& Triangles = GetRiverTriangles();
 		if (Triangles.empty()) return {};
 		std::vector<std::pair<FVector2, FVector2>> Edges;
 		Edges.reserve(Triangles.size() + 2);

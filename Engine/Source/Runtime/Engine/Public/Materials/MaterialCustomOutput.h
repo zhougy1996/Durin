@@ -23,6 +23,6 @@ namespace Durin
 		EMaterialShaderEntry Entry;
 		std::span<const FMaterialCustomOutputSlot> Outputs;
 	};
-	ENGINE_API auto GetMaterialCustomOutputs() -> std::span<const FMaterialCustomOutputDefinition>;
+	ENGINE_API auto GetMaterialCustomOutputs() -> const std::vector<FMaterialCustomOutputDefinition>&;
 	ENGINE_API auto FindMaterialCustomOutputSlot(FGuid Id) -> const FMaterialCustomOutputSlot*;
 }

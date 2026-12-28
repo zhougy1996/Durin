@@ -289,7 +289,7 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 		ASSERT_TRUE(Child->SetParentEditorOnly(OtherParent.Get()));
 		World->SendAllEndOfFrameUpdates();
 		// The other parent can immediately reuse the same native PSOs.
-		const auto Rebound = Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
+		const auto& Rebound = Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 		ASSERT_EQ(Rebound.size(), 2u);
 		EXPECT_NE(Rebound.front(), Rebound.back());
 		EXPECT_EQ(Count(), !Component->IsPSOPrecaching() ? 1u : 0u);
@@ -392,7 +392,7 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 			ProcessThreadUntilIdle();
 			EXPECT_FALSE(Peer->HasSceneProxy());
 			Loaded->PrecachePSOs();
-			const auto Reloaded = Loaded->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
+			const auto& Reloaded = Loaded->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			EXPECT_TRUE(Reloaded.size() == 1 && Reloaded.front() != LoadedId);
 			Pending.Trigger();
 			EXPECT_TRUE(Peer->IsPSOPrecaching());
@@ -401,7 +401,7 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 			EXPECT_TRUE(Peer->HasSceneProxy());
 			EXPECT_EQ(Count(), 2u);
 			EXPECT_FALSE(Loaded->HasSceneProxy());
-			const auto Requests = Peer->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
+			const auto& Requests = Peer->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			ASSERT_EQ(Requests.size(), 1u);
 			EXPECT_EQ(Requests.front(), LoadedId);
 			Peer->UnregisterComponent();

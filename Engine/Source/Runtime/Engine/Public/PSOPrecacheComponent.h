@@ -33,7 +33,7 @@ namespace Durin
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool;
 		auto IsPSOPrecaching() const -> bool { return JobSet != CompletedJobSet; }
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
-		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequestID> { return Requests; }
+		auto GetMaterialPSOPrecacheRequests() const -> const std::vector<FMaterialPSOPrecacheRequestID>& { return Requests; }
 	private:
 		uint64 JobSet = 0;
 		uint64 CompletedJobSet = 0;

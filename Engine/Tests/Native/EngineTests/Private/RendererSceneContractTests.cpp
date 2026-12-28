@@ -854,7 +854,7 @@ TEST_F(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmitt
 		AddSceneView(FSceneViewInitOptions(Family));
 		Family.AddViewExtension(First);
 		FSceneViewExtensions::SetupViewExtensions(Family, Viewport.get());
-		const auto Active = Family.GetViewExtensions();
+		const auto& Active = Family.GetViewExtensions();
 		ASSERT_EQ(Active.size(), 3u);
 		EXPECT_EQ(Active[0], High);
 		EXPECT_EQ(Active[1], First);

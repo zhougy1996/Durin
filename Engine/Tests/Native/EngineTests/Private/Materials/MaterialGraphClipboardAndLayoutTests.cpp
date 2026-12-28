@@ -288,7 +288,7 @@ TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresenta
 		SemanticRevision);
 	const FMaterialGraphPresentation FirstLayout =
 		Material->GetMaterialGraphPresentation();
-	const auto Nodes = EditorGraph->GetNodes();
+	const auto& Nodes = EditorGraph->GetNodes();
 	for (size_t A = 0; A < Nodes.size(); ++A)
 		for (size_t B = A + 1; B < Nodes.size(); ++B)
 			EXPECT_FALSE(NodesOverlap(Nodes[A]->GetView(), Nodes[B]->GetView()));

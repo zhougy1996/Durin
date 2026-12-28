@@ -49,7 +49,7 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto GetMaterialExpressionDescriptions() -> std::span<const FMaterialExpressionDescription>
+	auto GetMaterialExpressionDescriptions() -> const std::vector<FMaterialExpressionDescription>&
 	{
 		return GetExpressionDescriptions().Descriptions;
 	}

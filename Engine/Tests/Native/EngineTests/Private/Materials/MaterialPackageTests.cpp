@@ -186,7 +186,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	ASSERT_TRUE(Graph.Apply(*Parent));
 	Survivor->Name = "UseDetail";
 	ASSERT_TRUE(Graph.Apply(*Parent));
-	const auto Overrides = Instance->GetStaticBoolOverrides();
+	const auto& Overrides = Instance->GetStaticBoolOverrides();
 	ASSERT_EQ(Overrides.size(), 2u);
 	EXPECT_EQ(Overrides[0], (FMaterialStaticBoolOverride{Survivor->DeclarationId, true, {.Name = Survivor->Name}, true}));
 	EXPECT_EQ(Overrides[1], (FMaterialStaticBoolOverride{RemovedId, false, {}, true}));

@@ -694,7 +694,7 @@ TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelect
 	ASSERT_EQ(Source->Find({4})->Depth, 2);
 	MTreeView Tree(20.f, Source, {}), Other(20.f, Source, {});
 	auto Visible = [&] {
-		const auto Items = Tree.GetItemsSource()->GetItems();
+		const auto& Items = Tree.GetItemsSource()->GetItems();
 		return std::vector<FId>(Items.begin(), Items.end());
 	};
 	EXPECT_EQ(Visible(), (std::vector<FId>{{1}, {5}}));
@@ -812,7 +812,7 @@ TEST_F(FMonaRetainedTests, TreeRowDragUsesReleaseZoneAndPreservesExpandedSubtree
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded({1}));
 	EXPECT_EQ(Child, Tree->GetVisibleRow(3));
-	const auto Items = Tree->GetItemsSource()->GetItems();
+	const auto& Items = Tree->GetItemsSource()->GetItems();
 	EXPECT_EQ(std::vector<FId>(Items.begin(), Items.end()), (std::vector<FId>{{3}, {4}, {1}, {2}}));
 }
 

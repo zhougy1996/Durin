@@ -101,7 +101,7 @@ namespace Durin::Testing
 		Resource->FinishCompilation();
 		if (Diagnostics)
 		{
-			const auto Errors = Resource->GetResourceDiagnostics();
+			const auto& Errors = Resource->GetResourceDiagnostics();
 			Diagnostics->assign(Errors.begin(), Errors.end());
 		}
 		return Resource->GetGameThreadShaderMap();

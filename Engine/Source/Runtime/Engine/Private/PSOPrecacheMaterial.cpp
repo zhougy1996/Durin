@@ -56,7 +56,7 @@ namespace Durin
 		std::vector<FPSOPrecacheRequestResult> Active;
 		std::vector<FPSOPrecacheRequestID> Cached;
 
-		auto Pending() -> std::span<const FPSOPrecacheRequestResult>
+		auto Pending() -> const std::vector<FPSOPrecacheRequestResult>&
 		{
 			std::erase_if(Active, [](const auto& Request) { return Request.AsyncCompileEvent.IsCompleted(); });
 			return Active;

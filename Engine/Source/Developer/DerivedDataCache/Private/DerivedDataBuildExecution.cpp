@@ -59,7 +59,7 @@ namespace Durin::DerivedData::Private
 			if (!Entry) return Failed("Build function is not registered.");
 			if (!Policy.Has(EBuildPolicy::BuildLocal)) return Failed("No usable cache value is available and local build is disabled.");
 			const auto Inputs = ResolvedInputs.GetInputs();
-			const auto Identities = Action.GetInputs();
+			const auto& Identities = Action.GetInputs();
 			if (Inputs.size() != Identities.size()) return Failed("Resolved input count mismatch.");
 			uint64 Total = 0;
 			for (size_t Index = 0; Index < Inputs.size(); ++Index)

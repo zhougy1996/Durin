@@ -19,7 +19,7 @@ namespace Durin
 		ENGINE_API explicit AGameState(const FObjectInitializer& ObjectInitializer);
 
 		// Borrowed until the next membership change.
-		auto GetPlayerArray() const -> std::span<const TWeakObjectPtr<APlayerState>> { return Players; }
+		auto GetPlayerArray() const -> const std::vector<TWeakObjectPtr<APlayerState>>& { return Players; }
 		ENGINE_API auto AddPlayerState(APlayerState* Player) -> bool;
 		ENGINE_API auto RemovePlayerState(APlayerState* Player) -> bool;
 

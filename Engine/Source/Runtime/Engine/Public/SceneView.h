@@ -361,7 +361,7 @@ namespace Durin
 		ENGINE_API void ResolvePostProcessMaterials_GameThread();
 		ENGINE_API void ConfigureBufferVisualizationSettings();
 		auto GetBufferVisualizationSettings() const -> const FBufferVisualizationSettings& { return BufferVisualization; }
-		auto GetPostProcessMaterials() const -> std::span<const FPostProcessMaterialPass> { return PostProcessMaterials; }
+		auto GetPostProcessMaterials() const -> const std::vector<FPostProcessMaterialPass>& { return PostProcessMaterials; }
 
 		// Borrow through enqueue or synchronous rendering only. Never replay a copy after owner destruction.
 		FSceneViewStateInterface* State = nullptr;

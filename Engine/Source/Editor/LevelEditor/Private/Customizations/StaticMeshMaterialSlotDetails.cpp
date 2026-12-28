@@ -116,7 +116,7 @@ namespace Durin::LevelEditor
 				if (!Component) return {};
 				const FStaticMeshMaterialSlotDetailsModel Model(Component, false);
 				auto Box = std::make_shared<MVerticalBox>();
-				auto Entries = Model.GetCurrentEntries();
+				const auto& Entries = Model.GetCurrentEntries();
 				Box->AddChild(std::make_shared<MLabel>(std::format("Materials ({})", Entries.size())));
 				if (Entries.empty())
 					Box->AddChild(std::make_shared<MLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."

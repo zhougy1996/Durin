@@ -30,7 +30,7 @@ namespace Durin::PhysicsPrivate
 			explicit FResolver(FPhysicsCookInput Input) : Input(std::move(Input)) {}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
-				const auto Sources = Definition.GetSources();
+				const auto& Sources = Definition.GetSources();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Sources.size() != 1 || Sources[0].Name != "Geometry" || Sources[0].Source != "CapturedGeometry" || Input.GetIdentity().IsZero())
@@ -39,7 +39,7 @@ namespace Durin::PhysicsPrivate
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
-				const auto Inputs = Action.GetInputs();
+				const auto& Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Inputs.size() != 1 || Inputs[0] != Reference(Input.GetIdentity()))

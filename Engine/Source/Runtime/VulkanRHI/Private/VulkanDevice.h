@@ -235,7 +235,7 @@ namespace Durin::VulkanRHI
 		auto GetGraphicsQueue() const -> FVulkanQueue* { return GraphicsQueue; }
 		auto GetQueueCapabilities() const -> const FRHIQueueCapabilities& { return QueueCapabilities; }
 		auto FindQueue(FRHIQueueId Id) const -> FVulkanQueue*;
-		auto GetPhysicalQueues() const -> std::span<FVulkanQueue* const> { return PhysicalQueues; }
+		auto GetPhysicalQueues() const -> const std::vector<FVulkanQueue*>& { return PhysicalQueues; }
 		bool UsesInterruptThread() const { return InterruptThread != nullptr; }
 		void KickInterruptThread();
 		VULKANRHI_API auto PollQueues() const -> void;

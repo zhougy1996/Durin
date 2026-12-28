@@ -63,8 +63,8 @@ namespace Durin
 		// resolution, while the compact batch table still describes the work.
 		auto TakeItems() -> std::vector<FPackedItem> { return std::move(Items); }
 		auto GetNumItems() const -> uint32 { return static_cast<uint32>(Items.size()); }
-		auto GetItems() const -> std::span<const FPackedItem> { return Items; }
-		auto GetBatches() const -> std::span<const FPackedBatch> { return Batches; }
+		auto GetItems() const -> const std::vector<FPackedItem>& { return Items; }
+		auto GetBatches() const -> const std::vector<FPackedBatch>& { return Batches; }
 
 	private:
 		uint32 TotalInstances = 0;

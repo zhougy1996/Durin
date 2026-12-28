@@ -126,7 +126,7 @@ namespace Durin::RendererPrivate
 			if (HasPendingSetup()) return MaxNumDraws;
 			return static_cast<uint32>(VisibleMeshDrawCommands.size());
 		}
-		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { WaitForSetupTask(); return VisibleMeshDrawCommands; }
+		auto GetMeshDrawCommands() const -> const FMeshCommandOneFrameArray& { WaitForSetupTask(); return VisibleMeshDrawCommands; }
 		auto GetNumSourceDraws() const -> uint32 { WaitForSetupTask(); return NumSourceDraws; }
 		RENDERER_API void DispatchPassSetup(uint32 NumDynamicElements = 0, TMoveOnlyFunction<void()> Generate = {});
 		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,

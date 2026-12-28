@@ -19,7 +19,7 @@ namespace Durin
 		MONACORE_API static auto Create(std::span<const FMonaListItemId> Items,
 			std::span<const FMonaListItemId> NonSelectable = {})
 			-> std::shared_ptr<const FMonaListItemsSource>;
-		auto GetItems() const -> std::span<const FMonaListItemId> { return Order; }
+		auto GetItems() const -> const std::vector<FMonaListItemId>& { return Order; }
 		auto IsSelectable(FMonaListItemId Item) const -> bool
 		{
 			return Indices.Find(Item) >= 0 && !Excluded.contains(Item.Value);

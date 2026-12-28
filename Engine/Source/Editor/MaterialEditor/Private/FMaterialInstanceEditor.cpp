@@ -341,7 +341,7 @@ namespace Durin::MaterialEditor
 		Panel->SetCollapsed(!ProfileSettings->bParametersVisible);
 		Body->AddChild(Panel);
 		Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
-		const auto Entries = Parameters->GetEntries();
+		const auto& Entries = Parameters->GetEntries();
 		FMaterialParameterGroup Root;
 		for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
 		auto AddEntry = [&](const FMaterialParameterPanelEntry& Entry) {

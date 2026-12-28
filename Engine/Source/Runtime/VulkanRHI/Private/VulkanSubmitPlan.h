@@ -42,7 +42,7 @@ namespace Durin::VulkanRHI
 			return Start;
 		}
 
-		auto PendingWaits() const -> std::span<const FRHIGPUCompletionPoint> { return Waits; }
+		auto PendingWaits() const -> const std::vector<FRHIGPUCompletionPoint>& { return Waits; }
 		void BeginPayload() { Waits.clear(); }
 
 	private:

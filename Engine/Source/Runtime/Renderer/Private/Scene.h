@@ -104,9 +104,9 @@ namespace Durin
 		auto UpdatePrimitiveOcclusion_RenderThread() -> void;
 
 		auto GetPrimitiveSceneInfos() const -> const std::vector<FPrimitiveSceneInfo*>& { return Primitives; }
-		auto GetPrimitiveBounds() const -> std::span<const FPrimitiveBounds> { return PrimitiveBounds; }
-		auto GetPrimitiveFlagsCompact() const -> std::span<const FPrimitiveFlagsCompact> { return PrimitiveFlagsCompact; }
-		RENDERER_API auto GetLightSceneInfos() const -> std::span<FLightSceneInfo* const>;
+		auto GetPrimitiveBounds() const -> const std::vector<FPrimitiveBounds>& { return PrimitiveBounds; }
+		auto GetPrimitiveFlagsCompact() const -> const std::vector<FPrimitiveFlagsCompact>& { return PrimitiveFlagsCompact; }
+		RENDERER_API auto GetLightSceneInfos() const -> const std::vector<FLightSceneInfo*>&;
 		RENDERER_API auto GetActiveVolumetricCloudSceneInfo_RenderThread() const
 			-> const FVolumetricCloudSceneInfo*;
 

@@ -648,7 +648,7 @@ namespace Durin
 		Key(EKey::Enter);
 		Update();
 		EXPECT_TRUE(Editor.IsBufferVisualizationModeSelected({}));
-		const auto Slots = GetBufferVisualizationData().GetOverviewMaterials();
+		const auto& Slots = GetBufferVisualizationData().GetOverviewMaterials();
 		auto& Overlay = Pane->GetBuffers();
 		for (size_t I = 0; I < Slots.size(); ++I)
 		{

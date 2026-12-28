@@ -83,7 +83,7 @@ namespace Durin
 	auto FMonaListSelectionModel::Apply(const FMonaListItemsSource& Source, EOperation Operation, FMonaListItemId Item, EMonaSelectInfo Info) -> bool
 	{
 		if (Mode == EMonaSelectionMode::None) return false;
-		const auto Items = Source.GetItems();
+		const auto& Items = Source.GetItems();
 		if (Operation == EOperation::Clear)
 		{
 			const bool Changed = !Selected.empty();
@@ -107,7 +107,7 @@ namespace Durin
 			if (!Anchor) Anchor = *std::ranges::find_if(Items, [&](auto Id) { return Source.IsSelectable(Id); });
 			Selector = Item;
 			const int32 Start = *Source.FindIndex(*Anchor);
-			const auto Range = Items.subspan(std::min(Start, *Index), std::abs(Start - *Index) + 1);
+			const auto Range = std::span(Items).subspan(std::min(Start, *Index), std::abs(Start - *Index) + 1);
 			const auto Before = Selected.size();
 			if (Operation == EOperation::Range)
 				std::erase_if(Selected, [&](uint64 Value) {

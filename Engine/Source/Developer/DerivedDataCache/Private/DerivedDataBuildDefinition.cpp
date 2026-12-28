@@ -98,8 +98,8 @@ namespace Durin::DerivedData
 		auto EncodeAction(const FBuildAction& Action) -> FByteBuffer
 		{
 			const auto& Function = Action.GetFunction();
-			const auto Constants = Action.GetConstants();
-			const auto Inputs = Action.GetInputs();
+			const auto& Constants = Action.GetConstants();
+			const auto& Inputs = Action.GetInputs();
 			FByteBuffer Bytes;
 			WriteString(Bytes, "Durin.DerivedData.BuildAction");
 			WriteGuid(Bytes, Action.GetBuildSystemVersion());
@@ -197,7 +197,7 @@ namespace Durin::DerivedData
 			return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidFunction, Function.Name});
 		if (auto Valid = Private::ValidateBuildFunction(Function); !Valid) return std::unexpected(Valid.error());
 		if (auto Valid = NormalizeInputs(Inputs); !Valid) return std::unexpected(Valid.error());
-		const auto Sources = Definition.GetSources();
+		const auto& Sources = Definition.GetSources();
 		if (Inputs.size() != Sources.size())
 			return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidInput, {}});
 		for (size_t Index = 0; Index < Inputs.size(); ++Index)

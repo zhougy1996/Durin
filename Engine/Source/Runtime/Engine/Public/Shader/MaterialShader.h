@@ -102,9 +102,9 @@ namespace Durin
 		};
 		auto UsesSceneProvider(EMaterialPassProvider Role) const -> bool
 		{ return (SceneMask & (1u << uint8(Role))) != 0; }
-		auto GetSceneEntries() const -> std::span<const FSceneEntry> { return SceneEntries; }
+		auto GetSceneEntries() const -> const std::vector<FSceneEntry>& { return SceneEntries; }
 		auto UsesMaterialView() const -> bool { return bUsesMaterialView; }
-		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
+		auto GetEntries() const -> const std::vector<FEntry>& { return Entries; }
 	private:
 		friend class FMaterialShader;
 		bool bUsesMaterialView = false;

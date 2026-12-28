@@ -54,7 +54,7 @@ namespace Durin
 	{
 	public:
 		auto GetRevision() const -> uint64 { return Revision; }
-		auto GetEdges() const -> std::span<const FAssetPackageReferenceEdge> { return Edges; }
+		auto GetEdges() const -> const std::vector<FAssetPackageReferenceEdge>& { return Edges; }
 		auto GetSourceFingerprints() const
 			-> const std::unordered_map<FPackagePath, FAssetPackageFingerprint>&
 		{
@@ -65,7 +65,7 @@ namespace Durin
 		ASSETREGISTRY_API auto FindTargets(const FPackagePath& Source) const
 			-> std::vector<FPackagePath>;
 		auto IsComplete() const -> bool { return bComplete; }
-		auto GetErrors() const -> std::span<const FAssetRegistryResult> { return Errors; }
+		auto GetErrors() const -> const std::vector<FAssetRegistryResult>& { return Errors; }
 
 	private:
 		uint64 Revision = 0;

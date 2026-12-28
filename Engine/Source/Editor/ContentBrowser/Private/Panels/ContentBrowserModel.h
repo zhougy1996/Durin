@@ -64,11 +64,11 @@ namespace Durin::ContentBrowser::Private
 
 		auto GetCurrentPhysicalPath() const -> const std::string& { return Session.CurrentPhysicalPath; }
 		auto GetCurrentVirtualPath() const -> const std::string& { return Session.CurrentVirtualPath; }
-		auto GetMounts() const -> std::span<const FMountSnapshot> { return MountSnapshot; }
+		auto GetMounts() const -> const std::vector<FMountSnapshot>& { return MountSnapshot; }
 		// Copy the range to retain its snapshot and ordering across a refresh.
 		auto GetItems() const -> const FContentBrowserItemRange& { return Items; }
 		auto GetItemsSnapshot() const -> const FContentBrowserItemRange& { return AllItems; }
-		auto GetHistory() const -> std::span<const std::string> { return Session.NavigationHistory; }
+		auto GetHistory() const -> const std::vector<std::string>& { return Session.NavigationHistory; }
 		auto GetHistoryIndex() const -> int32 { return Session.HistoryIndex; }
 		auto GetSearch() const -> const std::string& { return Session.Query.Search; }
 		auto GetSortColumn() const -> EContentBrowserSortColumn { return Session.Query.SortColumn; }
@@ -77,7 +77,7 @@ namespace Durin::ContentBrowser::Private
 		auto IsShowingHiddenFiles() const -> bool { return Session.Query.bShowHiddenFiles; }
 		auto IsShowingRedirectors() const -> bool { return Session.Query.bShowRedirectors; }
 		auto GetEnumerationDiagnostics() const
-			-> std::span<const FEnumerationDiagnostic> { return EnumerationDiagnostics; }
+			-> const std::vector<FEnumerationDiagnostic>& { return EnumerationDiagnostics; }
 
 		// Retaining this owner keeps children valid across cache invalidation.
 		auto GetDirectorySnapshot(std::string_view PhysicalDirectory) const

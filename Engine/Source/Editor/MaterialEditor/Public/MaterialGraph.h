@@ -52,7 +52,7 @@ namespace Durin::MaterialEditor
 		GENERATED_BODY()
 	public:
 		explicit DMaterialGraphNode(const FObjectInitializer& Initializer) : DObject(Initializer) {}
-		auto GetPins() const -> std::span<const FMaterialGraphPin> { return Pins; }
+		auto GetPins() const -> const std::vector<FMaterialGraphPin>& { return Pins; }
 		// Display ordinals select pins; SourceIndex selects a slot in the underlying expression.
 		MATERIALEDITOR_API auto GetInputPin(int32 InputIndex) const -> const FMaterialGraphPin*;
 		MATERIALEDITOR_API auto GetOutputPin(int32 OutputIndex) const -> const FMaterialGraphPin*;
@@ -134,7 +134,7 @@ namespace Durin::MaterialEditor
 		auto GetMaterialOrFunction() const -> DObject* { return Owner.Get(); }
 		MATERIALEDITOR_API auto GetSchema() const -> const FMaterialGraphSchema&;
 		auto GetRootNode() const -> DMaterialGraphNode* { return FindNode(RootViewId); }
-		auto GetNodes() const -> std::span<const TObjectPtr<DMaterialGraphNode>> { return Nodes; }
+		auto GetNodes() const -> const std::vector<TObjectPtr<DMaterialGraphNode>>& { return Nodes; }
 		auto GetOutputs() const -> const FMaterialAttributeValues& { return Outputs; }
 		MATERIALEDITOR_API auto FindNode(const FGuid& Id) const -> DMaterialGraphNode*;
 		auto ResolveNode(const FMaterialGraphNodeAddress& Address) const -> DMaterialGraphNode*

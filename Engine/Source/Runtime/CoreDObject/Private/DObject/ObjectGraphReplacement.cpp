@@ -733,7 +733,7 @@ namespace Durin
 			for (const auto& Entry : Impl->Map.GetEntries())
 				if (Entry.Previous->HasAnyInternalFlags(EObjectInternalFlags::RootSet))
 					return Reject(std::unexpected(FObjectReplacementError{.Code = E::Unsupported, .Reason = R::RootedObject, .ObjectPath = Entry.Previous->GetObjectPath()}));
-			const auto PreparedObjects = Impl->Map.GetPreparedObjects();
+			const auto& PreparedObjects = Impl->Map.GetPreparedObjects();
 			const std::unordered_set<DObject*> PreparedSet(PreparedObjects.begin(), PreparedObjects.end());
 			for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
 			{

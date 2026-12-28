@@ -816,7 +816,7 @@ namespace Durin
 		NumViews = Views.size();
 		const bool bSchedule = bAllowTasks && IsTaskSchedulerRunning();
 		const bool bParallel = bSchedule && (NumViews > 1 || Scene.GetPrimitiveBounds().size() >= 1024);
-		const auto Lights = Scene.GetLightSceneInfos();
+		const std::span Lights(Scene.GetLightSceneInfos());
 		for (size_t Index = 0; Index < NumViews; ++Index)
 		{
 			auto& Packet = Packets[Index];

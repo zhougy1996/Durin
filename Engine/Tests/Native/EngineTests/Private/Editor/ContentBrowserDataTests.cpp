@@ -2256,7 +2256,7 @@ namespace
 		const auto Rows = Enumerate();
 		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/EmptyDelete"; });
 		ASSERT_NE(Folder, Rows.end());
-		const auto Items = Folder->GetInternalItems();
+		const auto& Items = Folder->GetInternalItems();
 		const auto FileItem = std::ranges::find_if(Items, [](const auto& Item) { return Item.GetOwnerDataSource()->GetDataSourceName() == FName("File"); });
 		ASSERT_NE(FileItem, Items.end());
 		ObjectTools::SetDeletePrompt([](auto* Model, auto Paths, auto) { return !Model && Paths.size() == 1; });
@@ -2613,8 +2613,7 @@ namespace
 		FContentBrowserItem File;
 		Data->EnumerateItemsAtPath("/ProviderTests/MixedFolder/delete.txt", [&](FContentBrowserItem&& Row) { File = std::move(Row); return false; });
 		ASSERT_NE(File.GetPrimaryInternalItem(), nullptr);
-		const auto Items = Folder->GetInternalItems();
-		std::vector<FContentBrowserItemData> Selection(Items.begin(), Items.end());
+		auto Selection = Folder->GetInternalItems();
 		Selection.push_back(*File.GetPrimaryInternalItem());
 		EXPECT_TRUE(Data->BulkDeleteItems(Selection));
 		EXPECT_FALSE(std::filesystem::exists(Root / "MixedFolder"));

@@ -1290,7 +1290,7 @@ namespace Durin::LevelEditor
 			auto& Selection = Context.GetMutableSelectionSet();
 			Selection.SetSelectedActors({A, B}, A);
 			Tick();
-			const auto Items = Tree->GetItemsSource()->GetItems();
+			const auto& Items = Tree->GetItemsSource()->GetItems();
 			ASSERT_EQ(Items.size(), 4u);
 			const auto First = Items[1], Second = Items[2], Third = Items[3];
 			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);

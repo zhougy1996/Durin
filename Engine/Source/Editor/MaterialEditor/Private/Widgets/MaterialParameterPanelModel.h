@@ -58,7 +58,7 @@ namespace Durin::MaterialEditor
 
 		auto GetMaterial() const -> DMaterialInterface* { return Material; }
 		auto GetInstance() const -> DMaterialInstance* { return Instance; }
-		auto GetEntries() const -> std::span<const FMaterialParameterPanelEntry> { return Entries; }
+		auto GetEntries() const -> const std::vector<FMaterialParameterPanelEntry>& { return Entries; }
 
 		static auto SelectControl(const FMaterialParameterDefinition& Definition) -> EMaterialParameterControlKind;
 		auto SubmitValueEdit(

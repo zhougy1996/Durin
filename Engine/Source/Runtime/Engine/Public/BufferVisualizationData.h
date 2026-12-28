@@ -56,7 +56,7 @@ namespace Durin
 		ENGINE_API bool SetVisualizationTarget(FSceneViewSettings& Settings, std::string_view Target) const;
 		ENGINE_API void SetCurrentOverviewMaterialNames(std::string_view Names);
 		bool IsDifferentToCurrentOverviewMaterialNames(std::string_view Names) const { return Names != OverviewNames; }
-		auto GetOverviewMaterials() const -> std::span<const FName> { return Overview; }
+		auto GetOverviewMaterials() const -> const std::vector<FName>& { return Overview; }
 
 	private:
 		friend class FMaterialReferenceReplacementParticipant;

@@ -42,7 +42,7 @@ namespace Durin::StaticMeshPrivate
 			}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
-				const auto Sources = Definition.GetSources();
+				const auto& Sources = Definition.GetSources();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Sources.size() != 2 || SourceHash.IsZero() || ReconciliationHash.IsZero()
 					|| Slots.empty() || Slots.size() > MaximumMeshMaterialSlots)
@@ -55,7 +55,7 @@ namespace Durin::StaticMeshPrivate
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
-				const auto Inputs = Action.GetInputs();
+				const auto& Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Inputs.size() != 2 || std::ranges::find(Inputs, SourceReference(SourceHash)) == Inputs.end()
 					|| std::ranges::find(Inputs, ReconciliationReference(ReconciliationHash)) == Inputs.end())

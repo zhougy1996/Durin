@@ -527,7 +527,7 @@ namespace Durin
 		NotifyGeometryChanged_RenderThread();
 	}
 
-	auto FStaticMeshRenderData::GetReferencedMaterialSlots_RenderThread() const -> std::span<const uint32>
+	auto FStaticMeshRenderData::GetReferencedMaterialSlots_RenderThread() const -> const std::vector<uint32>&
 	{
 		CheckRenderingThread();
 		const auto GeometryId = [](const FStaticMeshLODResources& LOD) -> uint64 {

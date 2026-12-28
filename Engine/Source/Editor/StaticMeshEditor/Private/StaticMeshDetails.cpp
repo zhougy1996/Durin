@@ -160,7 +160,7 @@ namespace Durin::StaticMeshEditor
 		}, [WeakMesh, Previous = std::vector<std::tuple<FName, FName, std::string>>{}]() mutable {
 			auto* Mesh = WeakMesh.Get();
 			if (!Mesh) return true;
-			const auto Slots = Mesh->GetMaterialSlots();
+			const auto& Slots = Mesh->GetMaterialSlots();
 			bool Changed = Previous.size() != Slots.size();
 			Previous.resize(Slots.size());
 			for (size_t Index = 0; Index < Slots.size(); ++Index)

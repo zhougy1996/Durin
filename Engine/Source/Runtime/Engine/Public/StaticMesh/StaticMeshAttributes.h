@@ -30,17 +30,17 @@ namespace Durin
 	{
 	public:
 		explicit FStaticMeshConstAttributes(const FMeshDescription& InDescription) : Description(InDescription) {}
-		auto GetVertexPositions(size_t Section) const -> std::span<const FVector3f>
+		auto GetVertexPositions(size_t Section) const -> const std::vector<FVector3f>&
 		{ return Description.Sections.at(Section).Positions; }
-		auto GetVertexInstanceNormals(size_t Section) const -> std::span<const FVector3f>
+		auto GetVertexInstanceNormals(size_t Section) const -> const std::vector<FVector3f>&
 		{ return Description.Sections.at(Section).Normals; }
-		auto GetVertexInstanceTangents(size_t Section) const -> std::span<const FVector4f>
+		auto GetVertexInstanceTangents(size_t Section) const -> const std::vector<FVector4f>&
 		{ return Description.Sections.at(Section).Tangents; }
-		auto GetVertexInstanceUVs(size_t Section, size_t Channel) const -> std::span<const FVector2f>
+		auto GetVertexInstanceUVs(size_t Section, size_t Channel) const -> const std::vector<FVector2f>&
 		{ return Description.Sections.at(Section).UVChannels.at(Channel); }
-		auto GetVertexInstanceColors(size_t Section) const -> std::span<const FVector4f>
+		auto GetVertexInstanceColors(size_t Section) const -> const std::vector<FVector4f>&
 		{ return Description.Sections.at(Section).Colors; }
-		auto GetPolygonGroups() const -> std::span<const FMeshPolygonGroup> { return Description.PolygonGroups; }
+		auto GetPolygonGroups() const -> const std::vector<FMeshPolygonGroup>& { return Description.PolygonGroups; }
 	private:
 		const FMeshDescription& Description;
 	};

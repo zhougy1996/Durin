@@ -72,8 +72,8 @@ namespace Durin::DerivedData
 	{
 	public:
 		auto GetFunctionName() const -> std::string_view { return FunctionName; }
-		auto GetConstants() const -> std::span<const FBuildConstant> { return Constants; }
-		auto GetSources() const -> std::span<const FBuildSourceReference> { return Sources; }
+		auto GetConstants() const -> const std::vector<FBuildConstant>& { return Constants; }
+		auto GetSources() const -> const std::vector<FBuildSourceReference>& { return Sources; }
 	private:
 		friend class FBuildDefinitionBuilder;
 		DERIVEDDATACACHE_API static auto TryCreate(std::string FunctionName,
@@ -114,7 +114,7 @@ namespace Durin::DerivedData
 		auto GetFunction() const -> const FBuildFunctionDescriptor& { return Function; }
 		auto GetFunctionVersion() const -> const FGuid& { return FunctionVersion; }
 		auto GetBuildSystemVersion() const -> const FGuid& { return BuildSystemVersion; }
-		auto GetConstants() const -> std::span<const FBuildConstant> { return Constants; }
+		auto GetConstants() const -> const std::vector<FBuildConstant>& { return Constants; }
 		auto FindConstant(std::string_view Name) const -> const FBuildConstantValue*
 		{
 			const auto It = std::ranges::lower_bound(Constants, Name, {}, &FBuildConstant::Name);
@@ -124,7 +124,7 @@ namespace Durin::DerivedData
 		{
 			return std::get_if<T>(FindConstant(Name));
 		}
-		auto GetInputs() const -> std::span<const FBuildInputReference> { return Inputs; }
+		auto GetInputs() const -> const std::vector<FBuildInputReference>& { return Inputs; }
 		auto GetKey() const -> const FCacheKey& { return Key; }
 		auto GetCanonicalBytes() const -> FByteView { return CanonicalBytes; }
 	private:

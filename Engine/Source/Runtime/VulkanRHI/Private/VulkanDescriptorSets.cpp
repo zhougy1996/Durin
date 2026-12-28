@@ -24,7 +24,7 @@ namespace Durin::VulkanRHI
 		const FRHIShader* First, const FRHIShader* Second)
 	{
 		const auto& Limits = Device.GetGpuProperties().limits;
-		auto A = static_cast<const FVulkanShader*>(First)->GetBindings();
+		std::span<const FVulkanShader::FDescriptorBinding> A = static_cast<const FVulkanShader*>(First)->GetBindings();
 		auto B = Second ? static_cast<const FVulkanShader*>(Second)->GetBindings() : std::span<const FVulkanShader::FDescriptorBinding>{};
 		uint32 DynamicUniformBudget = Limits.maxDescriptorSetUniformBuffersDynamic;
 		while (!A.empty() || !B.empty())

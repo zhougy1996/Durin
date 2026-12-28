@@ -105,7 +105,7 @@ namespace Durin
 		ENGINE_API auto GetMapChangeProgress() const -> std::optional<FMapChangeProgress>;
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
 		ENGINE_API auto GetWorldContextFromWorld(const DWorld* World) const -> const FWorldContext*;
-		auto GetWorldContexts() const -> std::span<const FWorldContext> { return WorldContexts; }
+		auto GetWorldContexts() const -> const std::vector<FWorldContext>& { return WorldContexts; }
 
 		ENGINE_API auto BeginDestroy() -> void override;
 		ENGINE_API auto IsReadyForFinishDestroy() -> bool override;
