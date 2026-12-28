@@ -22,20 +22,13 @@
 
 namespace Durin::AssetPrivate
 {
-	class FValidatedLoosePackage;
-	struct FExportTestHooks
-	{
-		bool bOwnerOnly = false;
-		std::function<void(const FPackagePath&, const DClass*, ELoadingOperation, bool)> ObserveWorker;
-	};
-	ENGINE_API auto SetExportHooksForTests(FExportTestHooks Hooks) -> void;
-
 	struct FExportLanes
 	{
-		FPackageLoadBatch& Batch;
+		FPackageLoadScope* Scope;
 		std::shared_ptr<FThreadEvent> Progress;
 		uint64 ExecutionId;
 		int32 Priority;
+		std::chrono::steady_clock::time_point Deadline;
 	};
 
 	using FLinkerImports = std::set<FSoftObjectPath>;
@@ -44,7 +37,7 @@ namespace Durin::AssetPrivate
 	{
 		DPackage& Package;
 		FXxHash128 MainDigest;
-		const FValidatedLoosePackage* ValidatedBulk = nullptr;
+		FPackageResourceHandle BulkResource;
 		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
 	};
 
@@ -126,16 +119,17 @@ namespace Durin::AssetPrivate
 	// work from CreateExports through publication or rollback.
 	struct FLinkerEvents;
 	using FLinkerResult = std::expected<void, UnifiedError::FError>;
-	auto PrepareLinker(ObjectPackage::FLinkerTables&& Tables, FArchiveState Options, FLinkerImports& Imports)
-		-> std::expected<std::shared_ptr<FLinkerEvents>, UnifiedError::FError>;
+	auto PrepareLinker(ObjectPackage::FLinkerTables&& Tables, FArchiveState Options) -> std::shared_ptr<FLinkerEvents>;
+	auto ValidateSummary(FLinkerEvents& Events, FLinkerImports& Imports,
+		std::chrono::steady_clock::time_point Deadline) -> FLinkerResult;
 	using FBoundImports = std::unordered_map<FSoftObjectPath, DObject*>;
 	auto CreateExports(FLinkerEvents& Events, const FExportDestination& Destination,
 		const FBoundImports& Imports, FExportLanes* Lanes) -> FLinkerResult;
 	auto HasPendingExports(const FLinkerEvents& Events) -> bool;
 	auto CanAdvanceExports(const FLinkerEvents& Events) -> bool;
-	auto TakeExportPins(FLinkerEvents& Events) -> std::vector<TStrongObjectPtr<DObject>>;
+	auto CommitExports(FLinkerEvents& Events) -> std::vector<TStrongObjectPtr<DObject>>;
 	auto PreloadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
 	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
 	auto PostLoadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
-	auto DeferredPostLoadExports(FLinkerEvents& Events) -> void;
+	auto DeferredPostLoadExports(FLinkerEvents& Events, std::chrono::steady_clock::time_point Deadline) -> void;
 }

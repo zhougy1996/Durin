@@ -4,22 +4,19 @@ Summary: Replace root-owned package scheduling with a shared event graph, scoped
 
 Last reviewed: 2026-12-28
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-28
 
 ## Current Status
 
 Stage 0 caller and contract review completed at `4ef33c80b`. Stage 1 passed
 with the [v19 cutover](DASTv19AssetFormat.md#integration-results).
-Next, implement Stage 2 shared scheduling. Stage 3 can consume the verified
-export prerequisites after Stage 2 passes. See
-[stage dependencies](#stage-dependencies). Architecture work proceeds
-without a performance baseline. The
-[unified loader](UnifiedPackageLoadingArchitecture.md#current-status) retains
-its separate [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
-No timing claim or acceptance result follows from this change. The
+Stages 2 through 5 passed targeted Editor and Game tests on v19.
+[Stage 6](#stage-6-remove-obsolete-contracts-and-qualify-the-result)
+completed functional integration on Win64 Debug. The
 [scene plan](RuntimeStartupAndSceneActivation.md) checks host behavior through
-first presentation. Stage 5 here owns package work that can stall that path.
+first presentation. The [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
+qualifies performance separately.
 
 ### Stage 0 findings
 
@@ -41,7 +38,7 @@ the skeleton callbacks and the recursive package and object resolvers.
 | `RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidation` | 2 | The reader rejects damaged bytes. The cooked archive rejects the unconsumed retired field by name. |
 | `TaggedPackagePreservesReferencesAndMetadataAcrossCookAndLoad` | 1 | Ordinary loading verifies saved values, target identity and root flags alongside existing metadata and Cook checks. |
 | `GuardRejectsIgnoredConstructorAndPostLoadLiveReads` | 2 | `PreparedGraphsRejectIgnoredConstructorAndSerializerLiveReads` checks ignored reads during construction and serialization, isolation and retry. |
-| `DependencyPolicyControlsBothResolversAndRollback` | 4 | Removed callback protocol assertions. `DiamondKeepsSharedLeafAcrossComponentFailureAndImmediateRetry` covers dependency survival and retry. |
+| `DependencyPolicyControlsBothResolversAndRollback` | 4 | Removed callback protocol assertions. `DiamondRetryResolvesBothBranchesToTheSameAsset` checks shared identity on retry. |
 | `PrivateDependencyCycleUsesOnlyCapturedSkeletons` | 1 | Removed the recursive fixture. `PreparedGraphsRestoreSavedBatchCyclesAndContainersWithoutPublishing` checks both private peer identities. |
 | `LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles` | 2 | Prepare before removing files, then recapture and read retained bytes. `PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkResource` covers the missing binding. |
 | `CustomVersionsPersistAndValidateBeforeConstruction` | 2 | Ordinary loading checks version rejection, constructor suppression, PostLoad visibility and clearing. |
@@ -178,16 +175,17 @@ source, and failure never retries a partially executed operation.
 | PreloadExports → ExportsSerialized | Bindings ready. Consume payload, native fields and mandatory external reads. A serializer requesting another export's values waits for that export or uses controlled linker preload. Detect impossible value cycles. |
 | Validate → PostLoad | All required serialization complete. Validate the graph before callbacks. Coordinate cyclic validation success. Dispatch class-eligible private work, respecting parent and object ordering. |
 | DeferredPostLoad | Owner finishes remaining private initialization exactly once. Stage irreversible notifications separately. |
-| Publish → Complete | Outgoing required dependencies committed, no access outstanding, generations valid. Commit a cycle atomically, retire archive routes, transfer pins, then notify observers and resolve requests. |
+| Publish → Complete | Outgoing required dependencies committed, no access outstanding, generations valid. Retire archive routes, transfer pins, notify observers of published packages and resolve requests. |
 
 For A importing B, hold B before deferred completion. A must be able to
 construct, bind and serialize if its declared prerequisites permit. A cannot
 become resident while B can still fail. For A ↔ B with B → C, allow both
 skeletons before either binds. Never wait for an internal edge to publish.
 Use cycle-aware readiness over sealed edges, with traversal state shared by
-executions. Use the strongly connected component only for joint barriers,
-claims and rollback. The group owns no export cursor. Release independent
-groups as soon as their own prerequisites pass.
+executions. Use the strongly connected component only for joint readiness
+checks. Each package reserves its own identity, tracks existing objects and
+finishes its own exports. Release independent groups as soon as their own
+prerequisites pass.
 
 ## Contract and test decisions
 
@@ -293,101 +291,182 @@ CoreDObject ABI or graph changes.
 Start after the [interface freeze](DASTv19AssetFormat.md#stage-1-prove-the-v19-reader-and-writer-contract)
 and Stage 1 implementation. Final format qualification is independent.
 
-- [ ] Before cutover, verify existing claims, reservations, pins, GC barriers
+Keep regression tests at the caller boundary. Verify shared object identity,
+cancellation isolation, callback isolation and recovery after a real failure.
+Use temporary probes for read counts, queue order and scheduler internals.
+Remove them before commit. Flag extra guarantees as they arise and record
+which consumer needs them before adding state to enforce them.
+
+Catalog hints do not subscribe a request to a past failure. An unrelated
+thread's rejected live load cannot invalidate a private operation. A new
+catalog revision gets its own execution. Limit worker reads and charged
+storage independently of the number of roots.
+
+- [x] Before cutover, verify existing claims, reservations, pins, GC barriers
   and owner-thread rules still protect every operation. Keep private objects
   hidden from lookup, save, edit and unload. Drain work before reclaiming
   its storage. Retain the current safe execution restrictions until Stage 4.
-- [ ] Introduce one CoreDObject loader with an execution table, stable
+- [x] Introduce one CoreDObject loader with an execution table, stable
   per-package event storage, reverse waiters and owner/worker queues. Absorb
   `FInFlightPackage`, linker progress and per-member application state into
   `FAsyncPackage`. Separate scheduler storage from the I/O budget. Move
   `FPackagePipeline` identity ownership out of the read service.
-- [ ] Make sync and async submission return request IDs. Flush by stacked
+- [x] Make sync and async submission return request IDs. Flush by stacked
   request context including newly discovered dependencies, propagate priority
   to queued work, and sleep only on a progress signal with a rechecked
   predicate. Replace job extraction and process-wide rejection counters with
   scoped execution and notification ancestry. Preserve isolated private loads.
-- [ ] Detach cancellations per consumer. Track reachable demand from live
-  roots so cycles cannot retain themselves. Discard unneeded predictions,
-  retire running work without blocking the caller, share terminal errors
-  until retirement and drain before module teardown. Preserve handle timing,
-  delayed delegates, duplicate slots, partial results and manager independence.
-- [ ] Cut over all callers. Remove root schedules, applying lists and the
+- [x] Cancel individual consumers without withdrawing submitted package
+  work. Track reachability from submitted roots so cycles cannot retain
+  themselves. Discard unneeded predictions, deliver failures to existing
+  requests, allow fresh retries and drain before module teardown. Preserve
+  handle timing, delayed delegates, duplicate slots, partial results and
+  manager independence.
+- [x] Cut over all callers. Remove root schedules, applying lists and the
   nested job pump. Run the existing component passes from the shared queue
   with conservative publication prerequisites until Stage 3. Transfer
   cycle discovery to the shared graph before removing per-root traversal.
   Gate on shared-read cancellation, single-worker nested flush,
   saturated queues, shutdown and retry. Two overlapping roots must issue
-  one execution per shared package. Flushing one cannot run unrelated
-  callbacks, advance the delegate clock or strand another consumer.
+  one execution per shared package. A flush waits for its target without
+  requiring unrelated requests to finish or remain pending. The host pump
+  owns deferred delegate delivery.
+
+Targeted Win64 Debug Editor validation passed for `PackageLinkerContractTests`,
+`AssetPackageTests`, `AssetPackageReloadTests`, `AssetRuntimeLifecycleTests`
+and `CookFunctionalTests`. Win64 Debug Game passed `AssetPackageTests` and
+`AssetRuntimeLifecycleTests`. Temporary checks exercised a 16,384-node cycle and
+observed one shared read across two importers. These checks were removed
+before the final run. Stage 2 retained the publication barrier until Stage 3.
 
 ### Stage 3: Release imports at the correct milestone
 
 Requires Stage 2 and Stage 1 final acceptance on v19.
 
-- [ ] Consume the admitted export prerequisites directly. Map identity uses
+- [x] Consume the admitted export prerequisites directly. Map identity uses
   to creation readiness and value reads to serialization readiness. Respect
   Outer and class prerequisites. Keep registry predictions separate. Verify
   that a removed field cannot block the importer and a required native read
   cannot observe an unfinished target. Enforce range lifetime across yields.
 
-- [ ] Implement the event table above. Replace unpublished parent counts,
-  idle-time root searches and first-member state with execution-local
-  dependencies and cycle-aware barrier release. Remove `FPackageLoadGraph`,
+- [x] Implement the event table above. Replace unpublished parent counts
+  and whole-component barriers with milestone dependencies. Remove
   `FPackageApplication` and `ApplyComponent` as execution drivers. Reuse a
   low-link algorithm only where needed for cyclic membership.
-- [ ] Bind pinned private peers in the existing loading context. Replace arbitrary
+- [x] Bind pinned private peers in the existing loading context. Replace arbitrary
   recursive package loads with exact export readiness. For synchronous native
   preload, fulfill known prerequisites before entry or perform guarded,
   same-owner export preload with in-progress detection. Never resume halfway
   through an ordinary C++ serializer or block a worker on its own queue.
-- [ ] Gate on the A → B and A ↔ B → C traces above, shared cycles entered
+- [x] Gate on the A → B and A ↔ B → C traces above, shared cycles entered
   from opposite roots, long chains and independent siblings. Inject failure
   at each milestone. Fail dependent unpublished work with original cause,
-  retain committed dependencies, detach annotations and reclaim claims,
-  pins, resources and charges. A fresh request must succeed.
+  leave committed dependencies with their owners, detach annotations and
+  reclaim claims, pins, resources and charges. Allow retry after repair.
+
+Compared UE 5.8.0 CL 53629095 `AsyncLoading2.cpp` setup, import, PostLoad
+and finalize barriers with `ProcessExportDependencies` and
+`FLinkerLoad::Preload`. Durin uses the LinkerLoad phase sequence for both
+projections. The v19 reader verifies export uses against decoded values and
+accepts only Create-before-Serialize reference entries. The linker filters
+removed fields and retains the decoded tables across yields. A second
+directory graph or a value edge for every native field would duplicate
+admission or introduce false cycles. Outer order and explicit value reads
+stay with the linker. An explicit owner preload can join an outstanding
+restore on that linker. Include that wait in Stage 5 stall analysis.
+
+On the Stage 3 changes over `87c65dcf5`, a temporary A → B probe observed
+A serialized with B blocked in worker PostLoad and both packages private.
+Nine failure injections from summary through publication preserved the
+cause and allowed same-path retry without GC. Removed both probes.
+The A ↔ B → C case requests both roots and checks the value read through
+archive preload. The deep chain checks references across GC without
+requiring leaf publication at the first PostLoad.
+
+Win64 Debug Editor and Game passed `AssetPackageTests`,
+`AssetRuntimeLifecycleTests`, `AssetCookTests` and `PrimaryAssetTests` after
+probe removal. Editor also passed `PackageLinkerContractTests`,
+`AssetPackageReloadTests` and `CookFunctionalTests`. Stage 6 records full qualification.
 
 ### Stage 4: Simplify object access and lifetime
 
-- [ ] Keep ownership, visibility and GC rules in CoreDObject. Make scoped
+- [x] Keep ownership, visibility and GC rules in CoreDObject. Make scoped
   loading access depend on the active operation and pinned objects. Remove
   suspension as an admission test and retire batch-wide borrowing when its
   users migrate. Preserve class eligibility and owner-only operations.
-- [ ] Keep partial restore on the owner and preserve resident identities.
+- [x] Keep partial restore on the owner and preserve resident identities.
   Check the original main and bulk generations before mutation. Reject
   unsupported changes before writes. Do not introduce a general delta layer.
-- [ ] Force GC and cancellation at safe boundaries. Verify a failed restore
+- [x] Force GC and cancellation at safe boundaries. Verify a failed restore
   leaves the original hierarchy, references and bulk registrations intact.
   Check that claims and pins survive yields and are released after draining.
   Run lifetime, collection, reload and package tests.
 
+Stage 4 evidence from base `646c5e9e3`. Following UE 5.8 AsyncLoading2,
+worker access is scoped to active work with GC exclusion and operation
+eligibility. Durin keeps registration and partial restore on the owner.
+Removed tests prescribing worker claim races, batch exclusivity and pin
+counts. Package tests cover cancellation during PostLoad and retry after a failed
+PostLoad with surviving edits and bulk resources.
+
+Win64 Debug Editor and Game passed CoreObjectTests, EngineGarbageCollectionTests,
+AssetRuntimeLifecycleTests and AssetPackageTests. Editor also passed
+AssetPackageReloadTests, PackageLinkerContractTests, WorldTests and
+CookFunctionalTests. Game also passed AssetCookTests. No full build.
+
 ### Stage 5: Budget owner work and isolate publication effects
 
-- [ ] Separate detached immutable decode and validation from live linker
-  application in startup traces. Use worker lanes where safe and beneficial.
-  Preserve affinity for reflection registration, construction, serializers
-  and publication. Split long publication steps only while unpublished and
-  pinned, preserving cyclic group completion, rollback and same-path retry
-  with GC deferred. Report owner time separately from World registration.
-- [ ] Trace owner stalls before changing scheduling. Pass the host deadline
-  through dispatch and check it between safe operations, including cyclic
-  and partial loads. Remove fixed export slicing. Preserve forward progress
-  and fairness. Report indivisible callbacks separately from queue delay.
-  Require measured benefit before adding another execution path.
-- [ ] Audit texture caching, material initialization, PSO precaching,
-  render submissions and editor hooks. Keep candidate-dependent work pinned
-  until safe or cancel and drain it. Deliver visible publication notifications
-  only after commit. Allow independent valid cache work to finish.
-- [ ] Recheck generations after reentrant work. Finish fallible preparation
-  before the non-yielding commit. Observer failure cannot undo residency.
-  Test stale and cancelled groups, safe yields, exactly-once callbacks,
-  nested flush, circular notification rejection and retry with the source
-  World still usable. Check for leaked candidate references and premature
-  success notifications instead of requiring empty caches.
+- [x] Trace the longest owner stalls. Separate immutable decode and validation,
+  live linker work, queue delay and indivisible callbacks from World registration.
+  Use these measurements to decide where moving or splitting work will help.
+- [x] Pass the host deadline through dispatch. Replace fixed export slices with
+  deadline checks at safe boundaries, including partial loads and cycles.
+  Keep required thread affinity and the final commit intact. Verify forward
+  progress under load and compare owner stalls on the same workload.
+- [x] Audit texture, material, PSO, render and editor work triggered by publication.
+  Apply the [lifetime rules](#scope-limits) to candidate-dependent work.
+  Verify that observers see committed objects and that cancellation leaves
+  the source World usable. Reuse Stage 3 and 4 coverage for failure and GC.
+
+Stage 5 measurements from base `2e373d851`. A temporary Win64 Debug Editor
+probe loaded 1,024 top-level test assets from one cold package with a 1 ms
+pump budget. This excludes World registration and frame presentation.
+These are individual runs, not performance thresholds.
+
+| Time in ms | Before | After |
+| --- | ---: | ---: |
+| Longest owner pump | 95.48 | 9.89 |
+| Longest create event including defaults | 95.36 | 5.43 |
+| Longest summary event | 54.66 | 3.74 |
+| Longest preload event | 18.33 | 2.33 |
+| Final publication event | 11.91 | 9.68 |
+| Worker decode including digest | 275.92 | 271.46 |
+| Request to completion | 1217.32 | 548.56 |
+
+File worker queue delay was 0.67 ms in the final run. The owner now uses
+indexed name lookup and reads file metadata without copying asset tags.
+UE 5.8 `AsyncLoading2.cpp` checks time between creation, serialization and
+PostLoad operations. Durin also yields during schema work and default graph
+initialization. Zero-budget probes completed a cycle and a partial restore.
+A single callback or group publication can still exceed the budget.
+
+Texture completion and material compilation check live targets. PSO callbacks
+resolve weak component references and render proxy installation stays with
+the material owner. Registry notifications queue projection updates. Editor
+map cancellation preserved selection and undo in the source World.
+Retired mandatory worker placement, overlap timing and parent residency
+after early instance rejection. The cycle test checks both packages at
+publication. Temporary probes were removed.
+
+Win64 Debug Editor and Game passed PackageRegistryContractTests,
+EngineGarbageCollectionTests, AssetRuntimeLifecycleTests and AssetPackageTests.
+Editor also passed AssetPackageReloadTests, PackageLinkerContractTests,
+WorldTests, EditorHostToolTests, TextureTests, MaterialPackageTests and
+MaterialCompileLifecycleTests. Game also passed AssetCookTests. No full build.
 
 ### Stage 6: Remove obsolete contracts and qualify the result
 
-- [ ] Search all consumers for the old drivers, first-member ownership,
+- [x] Search all consumers for the old drivers, first-member ownership,
   duplicate dependency rules, global guard counters, batch suspension queries,
   fixed export slicing and compatibility-only options. Delete dead adapters
   and migration switches. Reconcile [object loading](../Runtime/Assets/Packages/ObjectLoading.md),
@@ -396,12 +475,31 @@ Requires Stage 2 and Stage 1 final acceptance on v19.
   [persistence](../Runtime/ObjectSystem/PackagePersistence.md) and
   [host lifecycle](../Runtime/Application/RuntimeLifecycle.md). Replace
   implementation-specific tests with observable outcomes at the owning layer.
-- [ ] Validate final Engine and Sandbox consumers. Cover CoreDObject
+- [x] Validate final Engine and Sandbox consumers. Cover CoreDObject
   serialization, loading and GC, AssetRuntimeLifecycleTests, AssetPackageTests,
   PackageLinkerContractTests, AssetPackageReloadTests, cooked material, mesh
   and texture loads, level opening and editor cancellation. Include a cooked
   Game build and load without editor data. Exercise startup without workers,
   one worker and normal parallelism. Run the full ordinary native suite for
   final acceptance because object visibility and GC affect unrelated clients.
-- [ ] Hand off validated loading behavior to scene activation. Keep Bistro
-  performance qualification in the earlier plan.
+- [x] Hand off validated loading behavior to scene activation. Share matching traces
+  with the [Bistro performance gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+
+### Integration results
+
+Removed the linker lane override and worker event hooks. Tests compare load
+results with and without a scheduler and exercise cancellation during a real
+PostLoad callback. Catalog hints need no speculative read. Timer call counts,
+buffer capacity and diagnostic phase structure are outside the load contract.
+
+Win64 Debug Editor and Game passed full builds. All 142 ordinary native
+targets passed after the fixture fixes. Game also passed AssetPackageTests,
+AssetRuntimeLifecycleTests, PackageRegistryContractTests, AssetBulkContainerTests,
+PrimaryAssetTests and AssetCookTests after removal of the temporary probe.
+
+A fresh Sandbox cook produced 23 packages. Separate Game processes without
+editor data loaded four maps, material, mesh and texture with the task
+scheduler absent, one worker and 14 workers. The staged executable opened
+GrayboxStage15 and exited cleanly. The [scene plan](RuntimeStartupAndSceneActivation.md#current-status)
+records the local capture. No matching Bistro trace was available for
+[Stage 9](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).

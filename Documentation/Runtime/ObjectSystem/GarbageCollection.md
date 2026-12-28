@@ -154,15 +154,15 @@ reflection registration, PostInitProperties, publication and destruction.
 The loader resolves and retains exact class metadata on the owner before
 dispatch. Name interning does not confer permission to mutate object names.
 
-A package batch claims all requested paths under one mutex. Claim operations
-touch identities only. Release that mutex before accessing objects, pinning,
+The owner claims package paths under one mutex. Claims reserve identities
+without granting object access. Release that mutex before accessing objects, pinning,
 taking the GC admission mutex, issuing work or calling observers. Reserve
 private roots on the owner. Public path lookup and ordinary enumeration omit
 these roots. Internal graph traversal can include them. Identity handles
 and raw pointers already entrusted to internal code are not discovery APIs.
 
-The owner can issue one borrow at a time per batch, only for a fresh private
-graph. Independent batches can overlap. Construction, restore, read-only
+Worker access is scoped to the active operation, exact class and pinned
+target in a fresh private graph. Construction, restore, read-only
 graph validation and PostLoad require separate exact class permissions.
 For validation and PostLoad the owner also checks object readiness and each
 pending non-package Outer. An implementation requiring another object's

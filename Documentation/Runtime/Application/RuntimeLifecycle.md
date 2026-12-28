@@ -440,8 +440,10 @@ Before host startup advancement and `DEngine::Tick()`, the engine calls
 `ProcessThreadUntilIdle(GameThread)`. It services ready Game main tasks in
 priority and FIFO order until the queue is temporarily empty. Game local
 requires explicit queue selection. Launch then polls package saves and services
-async loading and asset compilation. During startup and map preparation, these
-latter two services use the time remaining before the host deadline. The frame
+async loading and asset compilation. While preparing a map, Launch passes
+the remaining time to the [package pump](../Assets/Packages/AssetStreaming.md)
+and only starts compilation processing if time remains. These are cooperative
+limits. A callback or final publication can run past the deadline. The frame
 counter advances for loading frames as well as running frames. Eligible named
 waits can also execute ready Game tasks. Asset-service mailboxes
 retain their own admission, payload, frame-budget, explicit-wait, and shutdown

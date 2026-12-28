@@ -19,13 +19,12 @@ require an explicit process flag:
 
 The flag enables collection independently of Tracy and log verbosity. Trace/Debug
 sink thresholds still apply to detailed output. Object-load reports are buffered
-on the owner thread and emitted only for applications taking at least 16 ms;
-the flag remains active for later loads in the same process.
+on the owner thread for blocking flushes lasting at least 16 ms.
+The flag remains active for later loads in the same process.
 
 Without the flag, only the process-entry, first-presentation and host-ready
-milestones read the startup clock. Detailed object-load sessions do not read
-clocks, retain package statistics, or aggregate bindings and override-validation
-work. Existing scheduler budgets, UI progress, cache service counters and RHI
+milestones read the startup clock. Disabled object-load diagnostics skip detailed timing
+and aggregation. Existing scheduler budgets, UI progress, cache service counters and RHI
 lifetime statistics retain their functional owners; this flag does not disable
 them. DDC retains its one-line shutdown summary.
 

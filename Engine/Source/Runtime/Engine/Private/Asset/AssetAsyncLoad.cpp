@@ -8,10 +8,10 @@
 #include "AssetRuntimeStateInternal.h"
 #include "AssetLiveLoadGuard.h"
 #include "PackageRead.h"
-#include "PackageLoadGraph.h"
 #include "Profiling/Profiling.h"
 #include "AssetRegistry/Catalog.h"
 #include "CoreGlobals.h"
+#include "Threading/RunnableThread.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "DObject/SoftObjectPtr.h"
@@ -27,7 +27,6 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		constexpr size_t MaximumBackgroundRoots = FPackagePipeline::MaxOutstanding;
 		// Match the Core pool's oldest-first turn under sustained priority traffic.
 		constexpr uint64 FairDispatchInterval = 8;
 
@@ -393,8 +392,6 @@ namespace Durin
 	private:
 		using FLoadResult = FAssetLoadService::FLoadResult;
 
-		inline static uint64 NextRequestId = 1;
-		inline static uint64 NextTurn = 1;
 		struct FRequest
 		{
 			std::shared_ptr<FStreamableHandle> Handle;
@@ -403,35 +400,20 @@ namespace Durin
 			int32 Priority = 0;
 			EMode Mode = EMode::Async;
 			FSoftObjectPath FinalPath;
-			uint64 Id = NextRequestId++;
-			uint64 Turn = NextTurn++;
 			std::chrono::steady_clock::time_point Submitted = std::chrono::steady_clock::now();
 
 			auto GetPath() const -> const FSoftObjectPath& { return Handle->Targets[Slot]; }
 		};
 
-		struct FJob
-		{
-			FJob(FPackagePath Root, FPackagePipeline& Pipeline, const FRequest& Request)
-				: Path(std::move(Root)), Schedule(Pipeline, Path, Request.Id, Request.Priority, Request.Mode == EMode::Sync),
-				  Turn(Request.Turn)
-			{}
-
-			FPackagePath Path;
-			FPackageSchedule Schedule;
-			std::vector<FRequest> Requests;
-			uint64 Turn;
-			bool bParked = true;
-
-		};
 		// Separate FIFO lanes allow an oldest-first turn without resorting
 		// the entire pending queue on every host frame.
 		std::map<int32, std::deque<FRequest>, std::greater<>> Pending;
 		uint64 DispatchCount = 0;
 		bool bPreferDelegate = true;
 		FStreamableDelegateDelayHelper DelayedDelegates;
-		FPackagePipeline Pipeline;
-		std::vector<std::unique_ptr<FJob>> Jobs;
+		FAssetPackageLoader Packages;
+		std::map<uint64, FRequest> Active;
+		bool bCanAdvance = false;
 		std::unordered_map<const FStreamableHandle*, std::shared_ptr<FStreamableHandle>> PendingAggregates;
 		std::shared_ptr<FStreamableAggregateRefreshQueue> AggregateRefreshes = std::make_shared<FStreamableAggregateRefreshQueue>();
 		bool bProcessing = false;
@@ -517,18 +499,57 @@ namespace Durin
 			return Result;
 		}
 
-		auto AdvanceJob(FJob& Job) -> std::optional<FAssetLoadService::FPackageResult>
+		auto ResultFor(const FAsyncPackage& Root) -> FAssetLoadService::FPackageResult
 		{
+			if (Root.Failure) return std::unexpected(*Root.Failure);
+			if (Root.Revision != GetAssetCatalogRevision())
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::StaleData, "Asset catalog changed during loading. Retry the request."});
+			return FindResidentPackage(Root.Path);
+		}
+
+		// Resolve all slots of one execution before a delegate can mutate its package.
+		auto Finish(const FAsyncPackage& Root) -> void
+		{
+			std::vector<uint64> Joined;
+			for (const auto& [Id, Consumer] : Active)
+				if (&Packages.GetRoot(Id) == &Root) Joined.push_back(Id);
 			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
-			auto Package = Loader.Advance(Job.Schedule);
-			if (!Package) return std::nullopt;
-			for (const auto& Request : Job.Requests)
+			for (auto Id : Joined)
 			{
-				if (Request.Handle->IsComplete()) continue;
-				CompleteRequest(Request.Handle, Request.Slot, WithContext(Request.GetPath(), Request.FinalPath,
-					Loader.FinishTarget(Request.FinalPath, Request.ExpectedClass, *Package)));
+				auto Request = std::move(Active.at(Id));
+				Active.erase(Id);
+				if (!Request.Handle || Request.Handle->WasCanceled())
+				{
+					Packages.Detach(Id);
+					continue;
+				}
+				auto Result = Loader.FinishTarget(Request.FinalPath, Request.ExpectedClass, ResultFor(Root));
+				Packages.Detach(Id);
+				CompleteRequest(Request.Handle, Request.Slot, WithContext(Request.GetPath(), Request.FinalPath, std::move(Result)));
 			}
-			return Package;
+		}
+
+		auto Flush(uint64 Id, const FSoftObjectPath& Path, const FRequest& Request) -> FLoadResult
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.FlushRequest");
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={}", Id));
+			TGuardValue Processing(bProcessing, true);
+			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
+			auto& Root = Packages.GetRoot(Id);
+			AssetPrivate::FObjectLoadTimingSession TimingSession(Root.Path);
+			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Root.Path, AssetPrivate::EObjectLoadPhase::ObjectApplication);
+			const bool Complete = Packages.Flush(Id, [&] { return Loader.Advance(Packages); });
+			if (!Complete)
+			{
+				Packages.Detach(Id);
+				return WithContext(Path, Request.FinalPath, std::unexpected(UnifiedError::FError{
+					AssetLoadErrors::CircularDependency, "Nested load requires a package in the active execution."}));
+			}
+			auto Result = Loader.FinishTarget(Request.FinalPath, Request.ExpectedClass, ResultFor(Root));
+			// Delegate delivery and the frame clock belong to the outer host pump.
+			Finish(Root);
+			Packages.Detach(Id);
+			return WithContext(Path, Request.FinalPath, std::move(Result));
 		}
 
 		// Cold targets join one root. Only the submitting caller may flush its own request.
@@ -539,63 +560,18 @@ namespace Durin
 					AssetLoadErrors::ShuttingDown, "Streamable requests are draining."}));
 			if (Request.Mode == EMode::Sync) Request.Priority = std::numeric_limits<int32>::max();
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.SubmitRequest");
-			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} priority={} queue_us={} {}", Request.Id, Request.Priority,
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("priority={} queue_us={} {}", Request.Priority,
 				std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Request.Submitted).count(),
 				Path.ToString()));
 			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
 			auto Immediate = Loader.ResolveTarget(Path, Request.ExpectedClass, Request.FinalPath);
 			if (!Immediate || *Immediate) return WithContext(Path, Request.FinalPath, std::move(Immediate));
 			const auto& Root = Request.FinalPath.GetPackagePath();
-			auto It = std::ranges::find_if(Jobs, [&](const auto& Job) {
-				return Job->Path == Root && !Job->Requests.empty();
-			});
-			if (It == Jobs.end())
-			{
-				if (Request.Mode == EMode::Async && Jobs.size() >= MaximumBackgroundRoots)
-				{
-					// Only a new cold root consumes a slot. Preserve FIFO until one opens.
-					Pending[Request.Priority].push_front(std::move(Request));
-					return std::nullopt;
-				}
-				Jobs.push_back(std::make_unique<FJob>(Root, Pipeline, Request));
-				It = std::prev(Jobs.end());
-			}
-			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("root_request={}", (*It)->Schedule.RequestId));
-			const auto Id = Request.Id;
-			const auto Mode = Request.Mode;
-			(*It)->Schedule.RaisePriority(Request.Priority);
-			(*It)->Requests.push_back(std::move(Request));
-			if (Mode == EMode::Sync) return Flush(Id, Path);
+			const auto Id = Packages.Submit(Root, Request.Priority, Request.Mode == EMode::Sync);
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={}", Id));
+			if (Request.Mode == EMode::Sync) return Flush(Id, Path, Request);
+			Active.emplace(Id, std::move(Request));
 			return std::nullopt;
-		}
-
-		auto Flush(uint64 RequestId, const FSoftObjectPath& Path) -> FLoadResult
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.FlushRequest");
-			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={}", RequestId));
-			for (auto It = Jobs.begin(); It != Jobs.end(); ++It)
-			{
-				auto& Requests = (*It)->Requests;
-				auto Found = std::ranges::find(Requests, RequestId, &FRequest::Id);
-				if (Found == Requests.end()) continue;
-				auto Request = std::move(*Found);
-				Requests.erase(Found);
-				auto Job = std::move(*It);
-				Jobs.erase(It);
-				Job->Schedule.Promote();
-				// A nested host pump must not advance unrelated graphs or the delegate clock.
-				TGuardValue Processing(bProcessing, true);
-				AssetPrivate::FObjectLoadTimingSession TimingSession(Job->Path);
-				AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Job->Path, AssetPrivate::EObjectLoadPhase::ObjectApplication);
-				while (true)
-				{
-					if (auto Package = AdvanceJob(*Job))
-						return WithContext(Path, Request.FinalPath,
-							FAssetRuntimeState::Get().GetLoadService().FinishTarget(Request.FinalPath, Request.ExpectedClass, *Package));
-					if (Job->Schedule.bWaiting) Job->Schedule.Wait();
-				}
-			}
-			return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, "Missing package load request."});
 		}
 
 		auto CheckAdmission(std::string_view Operation, const FPackagePath& Path = {}) const
@@ -611,6 +587,8 @@ namespace Durin
 	public:
 		auto LoadSync(const FSoftObjectPath& Path, const DClass* ExpectedClass) -> FLoadResult
 		{
+			if (!FAssetLiveLoadGuard::Check() || (GIsGameThreadIdInitialized && !IsInGameThread()))
+				return WithContext(Path, {}, std::unexpected(FAssetLiveLoadGuard::RejectionError()));
 			FRequest Request{.ExpectedClass = ExpectedClass, .Mode = EMode::Sync};
 			return *Submit(Path, Request);
 		}
@@ -714,57 +692,40 @@ namespace Durin
 
 		enum class EStep { Idle, Progress, Complete };
 
-		auto AdvanceGraph() -> EStep
+		auto AdvanceGraph(std::chrono::steady_clock::time_point Deadline) -> EStep
 		{
-			const bool Oldest = (DispatchCount + 1) % FairDispatchInterval == 0;
-			auto Before = [Oldest](int32 A, uint64 TurnA, int32 B, uint64 TurnB) {
-				return Oldest || A == B ? TurnA < TurnB : A > B;
-			};
-			auto Lane = Pending.end();
-			for (auto It = Pending.begin(); It != Pending.end(); ++It)
+			for (auto& [Id, Request] : Active)
 			{
-				const auto& Head = It->second.front();
-				// A resolved request still in Pending was deferred for root capacity.
-				if (Head.FinalPath.IsValid() && Jobs.size() >= MaximumBackgroundRoots && !Head.Handle->IsComplete()) continue;
-				if (Lane == Pending.end() || Head.Turn < Lane->second.front().Turn) Lane = It;
-				if (!Oldest) break;
-			}
-			auto Best = Jobs.end();
-			for (auto It = Jobs.begin(); It != Jobs.end(); ++It)
-			{
-				const auto& Job = **It;
-				if (Job.bParked) continue;
-				if (Best == Jobs.end() || Before(Job.Schedule.Priority, Job.Turn, (*Best)->Schedule.Priority, (*Best)->Turn))
-					Best = It;
-			}
-			if (Lane == Pending.end() && Best == Jobs.end()) return EStep::Idle;
-			++DispatchCount;
-			if (Lane != Pending.end() && (Best == Jobs.end() || Before(Lane->first, Lane->second.front().Turn,
-				(*Best)->Schedule.Priority, (*Best)->Turn)))
-			{
-				auto Request = std::move(Lane->second.front());
-				Lane->second.pop_front();
-				if (Lane->second.empty()) Pending.erase(Lane);
-				if (Request.Handle->IsComplete()) return EStep::Progress;
-				if (Request.Handle->RequestedCount == 0) Complete(Request.Handle);
-				else if (auto Result = Submit(Request.GetPath(), Request))
-					CompleteRequest(Request.Handle, Request.Slot, *Result);
-				else return EStep::Progress;
-				return EStep::Complete;
+				// Cancellation releases the subscriber. Submitted package work runs to completion.
+				if (Request.Handle && Request.Handle->WasCanceled()) Request.Handle.reset();
+				const auto& Root = Packages.GetRoot(Id);
+				if (Root.IsComplete() || Root.Revision != GetAssetCatalogRevision())
+				{
+					Finish(Root);
+					return EStep::Complete;
+				}
 			}
 
-			// Detach before entering user code. Nested flushes can remove other jobs.
-			auto Active = std::move(*Best);
-			Jobs.erase(Best);
-			std::erase_if(Active->Requests, [](const FRequest& R) { return R.Handle->IsComplete(); });
-			if (Active->Requests.empty()) return EStep::Complete;
-			AssetPrivate::FObjectLoadTimingSession TimingSession(Active->Path);
-			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Active->Path, AssetPrivate::EObjectLoadPhase::ObjectApplication);
-			if (AdvanceJob(*Active)) return EStep::Complete;
-			Active->Turn = NextTurn++;
-			Active->bParked = Active->Schedule.bWaiting;
-			Jobs.push_back(std::move(Active));
-			return EStep::Progress;
+			const bool Oldest = ++DispatchCount % FairDispatchInterval == 0;
+			auto Lane = Pending.begin();
+			if (Oldest)
+				for (auto It = Pending.begin(); It != Pending.end(); ++It)
+					if (It->second.front().Submitted < Lane->second.front().Submitted) Lane = It;
+			if (bCanAdvance && !Active.empty() && (Lane == Pending.end() || (!Oldest && DispatchCount % 2 == 0)))
+			{
+				if (FAssetRuntimeState::Get().GetLoadService().Advance(Packages, Deadline)) return EStep::Progress;
+				bCanAdvance = false;
+			}
+			if (Lane == Pending.end()) return EStep::Idle;
+			auto Request = std::move(Lane->second.front());
+			Lane->second.pop_front();
+			if (Lane->second.empty()) Pending.erase(Lane);
+			if (Request.Handle->IsComplete()) return EStep::Progress;
+			if (Request.Handle->RequestedCount == 0) Complete(Request.Handle);
+			else if (auto Result = Submit(Request.GetPath(), Request))
+				CompleteRequest(Request.Handle, Request.Slot, *Result);
+			else return EStep::Progress;
+			return EStep::Complete;
 		}
 
 	public:
@@ -775,9 +736,12 @@ namespace Durin
 			TGuardValue Processing(bProcessing, true);
 			using Clock = std::chrono::steady_clock;
 			const auto Start = Clock::now();
-			Pipeline.Reap();
+			const std::chrono::duration<double, std::milli> Budget(std::max(0.0, Milliseconds));
+			const auto Deadline = Budget < Clock::time_point::max() - Start
+				? Start + std::chrono::duration_cast<Clock::duration>(Budget) : Clock::time_point::max();
+			Packages.Reap();
 			DelayedDelegates.AdvanceFrame(HostFrame);
-			for (auto& Job : Jobs) Job->bParked = false;
+			bCanAdvance = !Active.empty();
 			uint32 Completed = 0;
 			do
 			{
@@ -786,7 +750,7 @@ namespace Durin
 				bool Delivered = bPreferDelegate && DeliverDelegate();
 				if (!Delivered)
 				{
-					const auto Step = AdvanceGraph();
+					const auto Step = AdvanceGraph(Deadline);
 					if (Step == EStep::Idle)
 					{
 						if (!DeliverDelegate()) break;
@@ -798,7 +762,7 @@ namespace Durin
 				bPreferDelegate = !Delivered;
 				const auto Now = Clock::now();
 				const double Elapsed = std::chrono::duration<double, std::milli>(Now - Start).count();
-				if (Elapsed >= Milliseconds)
+				if (Now >= Deadline)
 				{
 					const auto Kind = Delivered ? "delegate" : "graph";
 					const auto Duration = std::chrono::duration<double, std::milli>(Now - Before).count();
@@ -824,7 +788,7 @@ namespace Durin
 			auto Parents = std::exchange(PendingAggregates, {});
 			auto Requests = std::exchange(Pending, {});
 			auto Callbacks = DelayedDelegates.TakePendingDelegates();
-			auto Reads = std::exchange(Jobs, {});
+			auto Consumers = std::exchange(Active, {});
 			for (const auto& WeakOwner : Owners)
 				if (const auto Owner = WeakOwner.lock())
 				{
@@ -836,12 +800,9 @@ namespace Durin
 			for (const auto& [Priority, Lane] : Requests)
 				for (const auto& Request : Lane) Request.Handle->CancelHandle();
 			for (const auto& Entry : Callbacks) Entry.second->CancelHandle();
-			for (auto& Job : Reads)
-			{
-				for (const auto& Request : Job->Requests) Request.Handle->CancelHandle();
-				Job.reset();
-			}
-			Pipeline.Drain();
+			for (const auto& [Id, Request] : Consumers)
+				if (Request.Handle) Request.Handle->CancelHandle();
+			Packages.Shutdown();
 			AggregateRefreshes->clear();
 			DispatchCount = 0;
 			bPreferDelegate = true;

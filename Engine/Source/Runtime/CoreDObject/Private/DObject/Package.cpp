@@ -487,7 +487,7 @@ namespace Durin
 	auto CreatePackage(const FPackagePath& Path, EPackageFlags Flags) -> DPackage*
 	{
 		if (!Path.IsValid() || (Flags != EPackageFlags::None && Flags != EPackageFlags::CookGenerated)) return nullptr;
-		if (!Private::IsObjectOwnerThread() || FPackageLoadBatch::IsClaimed(Path)) return nullptr;
+		if (!Private::IsObjectOwnerThread() || FPackageLoadScope::IsClaimed(Path)) return nullptr;
 		if (auto* Existing = FindPackage(Path.GetView()))
 			return Flags == EPackageFlags::None && Existing->IsAssetPackage() && !Existing->IsGarbage() ? Existing : nullptr;
 		if (!IsRootNameAvailable(FName(Path.GetView()))) return nullptr;

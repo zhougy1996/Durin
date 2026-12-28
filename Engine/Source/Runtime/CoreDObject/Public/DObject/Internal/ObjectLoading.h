@@ -9,12 +9,11 @@ namespace Durin
 {
 	class DClass;
 	class DPackage;
-	class FPackageLoadBatch;
+	class FPackageLoadScope;
 
 	enum class ELoadingOperation : uint8 { Construct, Restore, Validate, PostLoad };
 
-	// A single, owner-issued borrow. The owner keeps the batch alive, joins
-	// the worker, then destroys the event before publication or rollback.
+	// Owner-issued access pins the exact target until the worker has joined.
 	class FLoadingObjectEvent
 	{
 	public:
@@ -28,11 +27,10 @@ namespace Durin
 			const DObject* Target) -> bool;
 
 	private:
-		friend class FPackageLoadBatch;
+		friend class FPackageLoadScope;
 		auto TryRun(const std::function<void()>& Work) -> bool;
 		std::unique_ptr<DObject> Constructed;
-		FLoadingObjectEvent(FPackageLoadBatch& Batch, ELoadingOperation Operation, DClass* Type, DObject* Target);
-		FPackageLoadBatch& Batch;
+		FLoadingObjectEvent(ELoadingOperation Operation, DClass* Type, DObject* Target);
 		ELoadingOperation Operation;
 		DClass* Type;
 		TStrongObjectPtr<DObject> Target;
@@ -40,37 +38,30 @@ namespace Durin
 		std::atomic<EState> State = EState::Ready;
 	};
 
-	// Claims are detached identities. Only the object owner can attach live
-	// packages. A failed batch withdraws fresh roots and restores partial ones.
-	class FPackageLoadBatch
+	// Owns one package identity and its original objects until loading finishes.
+	class FPackageLoadScope
 	{
 	public:
-		FPackageLoadBatch() = default;
-		FPackageLoadBatch(const FPackageLoadBatch&) = delete;
-		auto operator=(const FPackageLoadBatch&) -> FPackageLoadBatch& = delete;
-		COREDOBJECT_API ~FPackageLoadBatch();
-		COREDOBJECT_API auto TryClaim(std::span<const FPackagePath> Paths) -> bool;
+		FPackageLoadScope() = default;
+		FPackageLoadScope(const FPackageLoadScope&) = delete;
+		auto operator=(const FPackageLoadScope&) -> FPackageLoadScope& = delete;
+		COREDOBJECT_API ~FPackageLoadScope();
 		COREDOBJECT_API static auto IsClaimed(const FPackagePath& Path) -> bool;
-		COREDOBJECT_API auto SetSuspended(bool Value) -> void;
-		COREDOBJECT_API static auto IsSuspended(const FPackagePath& Path) -> bool;
 		COREDOBJECT_API static auto IsIdle() -> bool;
 		COREDOBJECT_API auto Reserve(const FPackagePath& Path, DPackage* Existing) -> DPackage*;
+		auto GetPackage() const -> DPackage* { return Root.Get(); }
+		auto GetExistingObjects() const -> const std::unordered_set<DObject*>* { return ExistingObjects.empty() ? nullptr : &ExistingObjects; }
 		COREDOBJECT_API auto Publish() -> void;
 		// Target is the private Outer for construction or the private export for other operations.
 		COREDOBJECT_API auto TryIssue(ELoadingOperation Operation,
 			DClass* Type, DObject* Target) -> std::unique_ptr<FLoadingObjectEvent>;
 
 	private:
-		friend class FLoadingObjectEvent;
-		struct FReservation
-		{
-			TStrongObjectPtr<DPackage> Package;
-			bool bExisting;
-		};
-		std::unordered_set<FPackagePath> Claims;
-		std::vector<FReservation> Reservations;
-		bool bBorrowed = false;
-		auto ReleaseClaims() -> void;
+		FPackagePath Claim;
+		TStrongObjectPtr<DPackage> Root;
+		// Resident objects survive a failed partial restore. Only new exports retire.
+		std::unordered_set<DObject*> ExistingObjects;
+		std::vector<TStrongObjectPtr<DObject>> ExistingPins;
 	};
 
 	namespace Private

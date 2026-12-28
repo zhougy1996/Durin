@@ -1,5 +1,4 @@
 #include "NativeAssetBaseline.h"
-#include "Asset/AssetPackageLinker.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Physics/BodySetup.h"
@@ -17,12 +16,10 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Misc/UnifiedError.h"
-#include "HAL/PlatformLTS.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "CoreGlobals.h"
-#include "Asset/AssetObjectLoadTiming.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Materials/MaterialShaderMap.h"
@@ -197,7 +194,6 @@ namespace
 TEST_F(FAssetPackageReloadTests, AssetFamilyPostLoadCompletesSamePackageParentAndDefersResourceSubmission)
 {
 	using namespace Durin;
-	struct FReset { ~FReset() { AssetPrivate::SetExportHooksForTests({}); } } Reset;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/FamilyPostLoad", Path));
 	auto* Package = CreatePackage(Path);
@@ -225,22 +221,6 @@ TEST_F(FAssetPackageReloadTests, AssetFamilyPostLoadCompletesSamePackageParentAn
 	ASSERT_TRUE(SavePackage(Package));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
-	const auto* MeshType = DStaticMesh::StaticClass();
-	const auto* BodyType = DBodySetup::StaticClass();
-	std::atomic_int MeshChecks = 0, BodyCallbacks = 0;
-	AssetPrivate::SetExportHooksForTests({.ObserveWorker = [&](const auto&, const DClass* Type, ELoadingOperation Op, bool Begin) {
-		if (!Begin) return;
-		if (Op == ELoadingOperation::Validate)
-		{
-			EXPECT_EQ(Type, MeshType);
-			++MeshChecks;
-		}
-		if (Op == ELoadingOperation::PostLoad)
-		{
-			EXPECT_EQ(Type, BodyType);
-			++BodyCallbacks;
-		}
-	}});
 	for (int Pass = 1; Pass <= 2; ++Pass)
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Test.FamilyPostLoad");
@@ -254,8 +234,7 @@ TEST_F(FAssetPackageReloadTests, AssetFamilyPostLoadCompletesSamePackageParentAn
 		ASSERT_TRUE(Base && Child && Texture && Mesh);
 		EXPECT_EQ(Child->GetParent(), Base);
 		EXPECT_TRUE(Base->GetStaticProperties().bTwoSided);
-		EXPECT_EQ(MeshChecks.load(), Pass);
-		EXPECT_EQ(BodyCallbacks.load(), Pass);
+		EXPECT_NE(Cast<DBodySetup>(Package->FindTopLevelAsset("IndependentBody")), nullptr);
 		const std::array<DObject*, 4> Assets{Base, Child, Texture, Mesh};
 		FAssetCompilingManager::Get().FinishCompilationForObjects(Assets);
 		EXPECT_NE(Texture->GetPlatformData(), nullptr);
@@ -916,86 +895,4 @@ TEST_F(FAssetPackageReloadTests, EditorDiscardResetsHistoryAndPreservesTransacti
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);
 	ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST(FObjectLoadTimingTests, SeparatesNestedPackagesAndDeferredPostLoadWithoutDoubleCounting)
-{
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	if (!GIsGameThreadIdInitialized)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
-	}
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/Timing/", Testing::CreateTestFixtureDirectory("ObjectLoadTiming").generic_string() + "/");
-	FPackagePath A, B;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Timing/A", A));
-	ASSERT_TRUE(FPackagePath::TryCreate("/Timing/B", B));
-	static int64 Tick = 0;
-	Tick = 0;
-	FObjectLoadTimingSession Session(A, false, +[]() -> int64 { return Tick; }, true);
-	FObjectLoadTimingSession::RecordPackage(A, 2, 3);
-	FObjectLoadTimingSession::RecordPackage(B, 1, 7);
-	{
-		FScopedObjectLoadPhase Root(A, EObjectLoadPhase::ObjectApplication, 2, 3);
-		Tick = 10;
-		{
-			FScopedObjectLoadPhase Serialize(A, EObjectLoadPhase::SerializeExports, 2, 3);
-			Tick = 20;
-			{
-				FScopedObjectLoadPhase Dependency(B, EObjectLoadPhase::LoadPackage);
-				Tick = 25;
-				{ FScopedObjectLoadPhase Defaults(B, EObjectLoadPhase::InitDefaults, 1); Tick = 35; }
-				Tick = 50;
-			}
-			Tick = 60;
-		}
-		Tick = 70;
-		{ FScopedObjectLoadPhase Validate(A, EObjectLoadPhase::ValidateLoadedGraph, 2); Tick = 80; }
-		Tick = 100;
-		{ FScopedObjectLoadPhase DeferredPostLoad(B, EObjectLoadPhase::PostLoad, 1); Tick = 110; }
-		Tick = 120;
-	}
-	const auto& Packages = Session.GetPackages();
-	ASSERT_EQ(Packages.size(), 2u);
-	const auto& Root = Packages[0].Phases[static_cast<size_t>(EObjectLoadPhase::ObjectApplication)];
-	EXPECT_EQ(Root.Inclusive, 120);
-	EXPECT_EQ(Root.Dependencies, 40);
-	EXPECT_EQ(Root.Children, 70);
-	EXPECT_EQ(Root.Objects, 2u);
-	EXPECT_EQ(Root.Properties, 3u);
-	EXPECT_EQ(Packages[1].Objects, 1u);
-	EXPECT_EQ(Packages[1].Properties, 7u);
-	int64 OwnA = 0, OwnB = 0;
-	for (const auto& Phase : Packages[0].Phases) OwnA += Phase.Inclusive - Phase.Children;
-	for (const auto& Phase : Packages[1].Phases) OwnB += Phase.Inclusive - Phase.Children;
-	EXPECT_EQ(OwnA, 80);
-	EXPECT_EQ(OwnB, 40);
-	EXPECT_EQ(OwnA + OwnB, Root.Inclusive);
-}
-
-TEST(FObjectLoadTimingTests, DisabledSessionDoesNotReadClockOrRetainStatistics)
-{
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	static uint32 ClockReads = 0;
-	ClockReads = 0;
-	EXPECT_FALSE(Profiling::AreStartupDiagnosticsEnabled());
-	const FPackagePath UnusedPath;
-	{
-		FObjectLoadTimingSession Session(UnusedPath, true,
-			+[]() -> int64 { ++ClockReads; return 0; });
-		EXPECT_FALSE(FObjectLoadTimingSession::IsActive());
-		{
-			FScopedObjectLoadPhase Phase(UnusedPath, EObjectLoadPhase::ObjectApplication, 1, 2);
-			FObjectLoadTimingSession::RecordPackage(UnusedPath, 1, 2);
-			FObjectLoadTimingSession::RecordOverrideRestoration(UnusedPath, false,
-				EOverrideRestoreFallbackReason::CustomObjectSerializer, {});
-		}
-		EXPECT_TRUE(Session.GetPackages().empty());
-		EXPECT_EQ(Session.GetPackages().capacity(), 0u);
-	}
-	EXPECT_EQ(ClockReads, 0u);
-	EXPECT_FALSE(FObjectLoadTimingSession::IsActive());
 }

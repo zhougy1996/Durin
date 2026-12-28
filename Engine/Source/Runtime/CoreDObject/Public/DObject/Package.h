@@ -137,7 +137,7 @@ namespace Durin
 		friend COREDOBJECT_API auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>;
 		auto CommitPreparedPackageRegistration(DPackage* Previous) noexcept -> void;
 		friend class FObjectGraphReplacement;
-		friend class FPackageLoadBatch;
+		friend class FPackageLoadScope;
 		// Mounted package identity; invalid only for compiled-in metadata packages.
 		FPackagePath PackagePath;
 

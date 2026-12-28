@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "AssetRegistry/Publication.h"
+#include "AssetRegistry/PackageReadInfo.h"
 
 namespace Durin::AssetPrivate
 {
@@ -13,6 +14,8 @@ namespace Durin::AssetPrivate
 
 		auto ValidateParticipants(const FAssetCatalogSnapshot& Expected,
 			std::span<const FPackagePath> Participants) const -> FAssetRegistryAdmissionResult;
+		auto FindPackageReadInfo(const FPackagePath& Path, std::vector<FPackagePath>* DependencyHints) const
+			-> std::optional<FPackageReadInfo>;
 		auto FindPackageExact(const FPackagePath& Path) const -> FPackageCatalogEntry;
 		auto FindAssetExact(const FTopLevelAssetPath& Path) const
 			-> FAssetCatalogEntry;

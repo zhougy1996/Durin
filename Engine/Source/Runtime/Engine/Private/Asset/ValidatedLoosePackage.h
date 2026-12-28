@@ -16,8 +16,12 @@ namespace Durin::AssetPrivate
 		static auto Prepare(const std::filesystem::path& PackagePath,
 			const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries)
 			-> std::expected<FValidatedLoosePackage, FPackageResourceRegistrationError>;
-		auto Register(FPackageResourceManager& Manager, std::string LogicalPackageId) const
+		auto Register(FPackageResourceManager& Manager, std::string LogicalPackageId,
+			bool bAllowReplacement, FPackageResourceHandle* Created = nullptr) const
 			-> FPackageResourceRegistrationResult;
+
+		static auto Withdraw(FPackageResourceManager& Manager, const std::string& Id,
+			const FPackageResourceHandle& Created) -> void;
 
 	private:
 		FValidatedLoosePackage() = default;

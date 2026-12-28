@@ -11,7 +11,7 @@ namespace Durin::AssetPrivate
 	// UE-style loading landmarks, without changing loading ownership or scheduling.
 	enum class EObjectLoadPhase : uint8
 	{
-		ObjectApplication, LoadPackage, ReadPackage, InspectBulk,
+		ObjectApplication, LoadPackage,
 		ValidateSchema, CreateExports, ResolveImports,
 		Preload, InitDefaults, CreateClassDefaults, MatchDefaultSubobjects,
 		CopyDefaultProperties, SerializeExports, RestoreEditorState,
@@ -38,25 +38,23 @@ namespace Durin::AssetPrivate
 	class FObjectLoadTimingSession
 	{
 	public:
-		using FClock = int64 (*)();
-		explicit FObjectLoadTimingSession(const FPackagePath& InRoot, bool bInLog = true, FClock InClock = Now,
-			bool bInEnabled = Profiling::AreStartupDiagnosticsEnabled())
-			: Clock(InClock), bLog(bInLog), bEnabled(bInEnabled), Previous(Current)
+		explicit FObjectLoadTimingSession(const FPackagePath& InRoot)
+			: bEnabled(Profiling::AreStartupDiagnosticsEnabled()), Previous(Current)
 		{
 			Current = bEnabled ? this : nullptr;
 			if (!bEnabled) return;
 			Root = InRoot;
-			Started = Clock();
+			Started = Now();
 		}
 		~FObjectLoadTimingSession()
 		{
 			Current = Previous;
 			if (!bEnabled) return;
-			const int64 Elapsed = Clock() - Started;
+			const int64 Elapsed = Now() - Started;
 			check(Top == nullptr);
-			if (!bLog || Elapsed < 16'000'000) return;
+			if (Elapsed < 16'000'000) return;
 			constexpr std::array<std::string_view, static_cast<size_t>(EObjectLoadPhase::Count)> Names{
-				"ObjectApplication", "LoadPackage", "ReadPackage", "InspectBulk",
+				"ObjectApplication", "LoadPackage",
 				"ValidateSchema", "CreateExports", "ResolveImports",
 				"Preload", "InitDefaults", "CreateClassDefaults", "MatchDefaultSubobjects",
 				"CopyDefaultProperties", "SerializeExports", "RestoreEditorState",
@@ -90,7 +88,6 @@ namespace Durin::AssetPrivate
 		}
 		FObjectLoadTimingSession(const FObjectLoadTimingSession&) = delete;
 		auto operator=(const FObjectLoadTimingSession&) -> FObjectLoadTimingSession& = delete;
-		auto GetPackages() const -> const std::vector<FObjectLoadPackageTiming>& { return Packages; }
 		static auto IsActive() -> bool { return Current != nullptr; }
 		static auto RecordPackage(const FPackagePath& Path, uint64 Objects, uint64 Properties) -> void
 		{
@@ -127,8 +124,7 @@ namespace Durin::AssetPrivate
 			return Packages.size() - 1;
 		}
 		FPackagePath Root;
-		FClock Clock;
-		bool bLog, bEnabled;
+		bool bEnabled;
 		int64 Started = 0;
 		std::vector<FObjectLoadPackageTiming> Packages;
 		FScopedObjectLoadPhase* Top = nullptr;
@@ -148,12 +144,12 @@ namespace Durin::AssetPrivate
 			if (!Session) return;
 			PackageIndex = Session->FindPackage(Path);
 			Parent = std::exchange(Session->Top, this);
-			Started = Session->Clock();
+			Started = Session->Now();
 		}
 		~FScopedObjectLoadPhase()
 		{
 			if (!Session) return;
-			const int64 Elapsed = Session->Clock() - Started;
+			const int64 Elapsed = Session->Now() - Started;
 			check(Session->Top == this);
 			Session->Top = Parent;
 			auto& Result = Session->Packages[PackageIndex].Phases[static_cast<size_t>(Phase)];

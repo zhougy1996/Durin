@@ -637,8 +637,7 @@ namespace Durin::AssetPrivate
 		const FPackageOverrideRestore& OnValidatedValues) -> void
 	{
 		if (IsError()) return;
-		if (!Private::IsObjectOwnerThread()
-			&& !FLoadingObjectEvent::Allows(ELoadingOperation::Restore, Object.GetClass(), &Object))
+		if (!Private::IsObjectOwnerThread())
 			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Export restore requires loading access."});
 		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
 		FPackageExportRead Read(Object, Fields, Objects, Bindings, OnValidatedValues, *this);
@@ -685,6 +684,9 @@ namespace Durin::AssetPrivate
 
 	auto FPackageLoadContext::SerializeValues(FPackageExportRead& Read) -> void
 	{
+		if (!Private::IsObjectOwnerThread()
+			&& !FLoadingObjectEvent::Allows(ELoadingOperation::Restore, Read.Object.GetClass(), &Read.Object))
+			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Worker restore requires access to this export."});
 		InvokeExport(Read, [&](auto& Archive) {
 			if (Archive.IsCooking()) Read.Object.SerializeCooked(Archive);
 			else Read.Object.Serialize(Archive);

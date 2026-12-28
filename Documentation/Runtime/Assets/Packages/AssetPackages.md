@@ -211,12 +211,12 @@ retain their actual operation/session owners.
 
 `LoadPackage(FPackagePath)`, `LoadObject` and streamable handles use the same
 package request service. On a cold miss, a synchronous caller starts or joins
-the resolved root's read and waits only for that job. This follows UE's
+the resolved root and flushes its request ID. This follows UE's
 `LoadPackage`, `LoadPackageAsync` and targeted `FlushAsyncLoading` sequence.
-Durin keeps the job private. No manager or handle is required for a bare load.
+No manager or handle is required for a bare load.
 See [pump and backend limits](AssetStreaming.md#pump-and-backend-limits).
 
-Both request modes predict hard dependencies from the same catalog snapshot,
+Background requests predict hard dependencies from the catalog snapshot,
 including external redirect destinations. Predictions can overlap root
 preparation. Predictions alone never gate application. The linker selects
 [imports during admission](ObjectLoading.md#binding-ownership). The runtime
@@ -228,10 +228,12 @@ the archive consumes the reference. A scheduled dependency's read or load
 failure still fails the request. Refresh the catalog after replacing files
 externally so the next request budgets the current generation.
 
-Direct requests and imports share in-flight execution, including failure and
-temporary retention of published exports for outstanding consumers. Each
-importer adds its own diagnostics to the shared result.
-Only import edges can use cyclic skeletons before component completion.
+Direct requests and imports share in-flight execution. Outstanding consumers
+temporarily retain published exports. On failure, current importers receive
+the cause with their own context. Later requests can start a new load.
+An admitted import can bind a private skeleton before the target publishes.
+Ordinary lookup cannot see it. Explicit archive preload restores a referenced
+export when its values are required.
 A nested public load from `PostLoad` has its own request.
 
 `LoadObject(FSoftObjectPath)` resolves an exact top-level asset or descendant,
@@ -306,9 +308,9 @@ construction; handle completion also covers queued/reading requests.
 
 The DAST codec decodes tables without constructing objects. The package
 loader admits dependencies and binds exact imports before serialization.
-A missing binding cannot start another package load. A failed component
-releases its candidates and leaves independently completed dependencies
-resident. See [object loading](ObjectLoading.md#package-event-graph) for
+A missing binding cannot start another package load. Failure discards
+unpublished candidates without unloading already committed dependencies.
+See [object loading](ObjectLoading.md#package-event-graph) for
 construction, validation and publication ordering.
 
 Editor tools can unload a batch of packages, explicitly discarding unsaved edits
@@ -789,30 +791,21 @@ ordinary save publishes them. There is no public prepared-save protocol or
 import-specific Registry rollback policy. Optional persistence uses `SavePackage`
 or `FAssetSaveBatch`; a save failure retains the imported live graph for retry.
 
-Load checks the DAST summary, decodes the linker tables and validates the
-schema. The [package event graph](ObjectLoading.md#package-event-graph)
-orders components before object creation. Each component creates or reuses
-its packages and registers loose BulkData before constructing exports.
-Strong pins retain objects before restored fields reference them.
+The [package event graph](ObjectLoading.md#package-event-graph) owns
+loading order and public visibility. Compatible requests join the same load.
+Private bindings can resolve skeletons before ordinary lookup sees them.
+The loader restores Standalone per export. Saving a claimed package fails
+with `InUse`.
 
-Only internal dependency bindings can return skeletons. `FindResidentPackage`
-and ordinary residency enumeration exclude in-flight records; public package and
-object loads return `InUse` during package application. Raw Core object existence is
-not an asset readiness guarantee. The component holds its private export and import tables through PostLoad.
-Group validation finishes
-before PostLoad begins. Completion removes the pending records. Loading restores
-Standalone from each serialized export.
-
-Hard-reference cycles form a strongly connected completion group. Every member
-restores values before any group graph validation, and every member validates
-before the first PostLoad. Dependencies complete before dependents; cyclic
-members receive PostLoad in reverse discovery order, with reverse object order within each package.
+Cycle peers finish restoring values before group validation. Every member
+validates before the first PostLoad. Callbacks that need another object's
+initialization use `ConditionalPostLoad` without relying on traversal order.
 All members become publicly ready together. Failure retires incomplete members
 and their resources; independent completed dependencies and pre-existing residents
 remain valid. Explicit load scopes also record successful dependencies of a
 failed root and can release those exact generations normally. Failed candidates
-withdraw their exact package registration and become private before releasing
-pending-load ownership. Same-path retry does not depend on physical GC, which may
+withdraw only registrations they created. Partial packages regain visibility
+with their original objects and disk membership intact. Same-path retry does not depend on physical GC, which may
 remain deferred by an enclosing operation. Marking the published package as
 garbage retires its loose resource. Late destruction cannot remove a replacement
 generation's registration. The host schedules collection of the discarded objects.
@@ -825,12 +818,12 @@ the load. `ValidateLoadedObjectGraph` is read-only and runs on fully restored gr
 values, with cooked/private context. Family source, slot, material and ownership
 checks run at this boundary before initialization notifications.
 
-`PostLoad()` is a void, non-transactional initialization notification. Recoverable
-load and publication-preparation gates precede it. Resource compilation/readiness
+`PostLoad()` is a void, non-transactional initialization notification. Schema and graph checks
+precede it. Cancellation or a generation change can still prevent publication. Resource compilation/readiness
 remains separate from object readiness. A cyclic peer's values are available, but
 its PostLoad may not have run. Reentrant public loads may consume ready packages or
 complete an independent component; a new component cannot refer back into one
-already running PostLoad. Requests for that incomplete component fail `InUse`.
+already running PostLoad. Requests that reenter the notifying component fail with `CircularDependency`.
 Callback exceptions produce a classified load failure, discard the incomplete
 component and restore loader/report state. This cleanup does not compensate
 notifications, compilation requests or other external effects already executed.
@@ -880,8 +873,9 @@ recursive dependency load cannot publish one of those targets. The caller admits
 ordinary external loading and PostLoad separately from candidate deserialization.
 After these explicit loads finish, a live-operation guard covers candidate
 construction, field/ledger restoration and final validation. Implicit live loads,
-saves, unloads and mutation entry points reject the call; even an ignored rejection
-invalidates the entire batch. Callback exceptions return InvalidClosure (allocation
+saves, unloads and mutation entry points reject the call. Ignoring a rejection
+within that scope invalidates the batch. An unrelated thread cannot invalidate
+the batch by attempting a live load. Callback exceptions return InvalidClosure (allocation
 failures return BudgetExceeded) after candidate ownership unwinds.
 Graph owners retain exact strong references to their objects and external dependencies
 across GC. Active load components and projection fences return Busy; preparation

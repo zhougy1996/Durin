@@ -7,7 +7,7 @@
 #include "Misc/UnifiedError.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/Private/QueuedWorkNode.h"
-#include "PackageLoadGraph.h"
+#include "DObject/Internal/AsyncPackageLoader.h"
 #include "ValidatedLoosePackage.h"
 
 namespace Durin
@@ -98,90 +98,54 @@ namespace Durin
 		std::atomic_bool Canceled = false;
 	};
 
-	struct FPackageApplication;
-	struct FInFlightPackage
+	struct FPackageCandidate;
+	struct FAssetPackageState
 	{
-		uint64 Revision;
-		uint64 ExecutionId;
 		int32 Priority = std::numeric_limits<int32>::min();
-		auto RaisePriority(int32 NewPriority) -> void;
 		TRefCountPtr<FPackagePreparation> Work;
+		std::shared_ptr<FPackageCandidate> Candidate;
 		std::shared_ptr<AssetPrivate::FLinkerEvents> Linker;
-		std::shared_ptr<FPackageApplication> Application;
-		std::vector<FPackagePath> Dependencies;
 		std::vector<std::pair<FSoftObjectPath, FSoftObjectPath>> Imports;
-		std::optional<UnifiedError::FError> Failure;
 		std::vector<TStrongObjectPtr<DObject>> PublishedPins;
 		auto CanAdvance() const -> bool;
-		~FInFlightPackage() { if (Work) Work->Canceled.store(true); }
+		auto ReleaseFailedLoad() -> void
+		{
+			Linker.reset();
+			Candidate.reset();
+			Work = nullptr;
+		}
+		auto PinResident(const FPackagePath& Path) -> void;
+		auto RaisePriority(int32 NewPriority, bool bBlocking) -> void;
+		~FAssetPackageState() { if (Work) Work->Canceled.store(true); }
 	};
 
-	class FPackagePipeline
+	using FAsyncPackage = TAsyncPackageLoader<FAssetPackageState>::FAsyncPackage;
+
+	class FPackageReads
 	{
 	public:
-		static constexpr size_t MaxOutstanding = 8;
-		~FPackagePipeline() { Drain(); }
-		auto GetPeakReadBytes() const -> uint64 { return Budget->GetPeakBytes(); }
-		auto Acquire(const FPackagePath& Path, uint64 Revision) -> std::shared_ptr<FInFlightPackage>;
 		enum class EDemand { Prediction, Deferrable, Required };
-		auto Start(const FPackagePath& Path, FInFlightPackage& Flight, bool bBlocking, EDemand Demand) -> bool;
+		auto Start(FAsyncPackage& Package, bool bBlocking, EDemand Demand,
+			const std::shared_ptr<FThreadEvent>& Progress) -> bool;
 		auto Reap() -> void;
 		auto Drain() -> void;
-		auto Forget(const FPackagePath& Path, const std::shared_ptr<FInFlightPackage>& Flight) -> void;
-		std::shared_ptr<FThreadEvent> Progress = std::make_shared<FThreadEvent>();
 	private:
+		static constexpr size_t MaxOutstanding = 8;
 		std::shared_ptr<FPackageReadBudget> Budget = std::make_shared<FPackageReadBudget>();
-		std::unordered_map<FPackagePath, std::weak_ptr<FInFlightPackage>> Table;
 		std::vector<TRefCountPtr<FPackagePreparation>> Running;
-		std::vector<std::pair<FPackagePath, std::shared_ptr<FInFlightPackage>>> Retiring;
-		uint64 NextExecutionId = 1;
 	};
 
-	// Edges and consumer interest are request-local. The package work is shared.
-	// Ordinary leaves enter Ready directly. Only cycles require a low-link search.
-	class FPackageSchedule
+	class FAssetPackageLoader : public TAsyncPackageLoader<FAssetPackageState>
 	{
 	public:
-		using FVertex = FPackageLoadGraph::FVertex;
-		FPackageSchedule(FPackagePipeline& Pipeline, const FPackagePath& Root, uint64 RequestId, int32 Priority, bool bBlocking);
-		~FPackageSchedule();
-		FPackageSchedule(const FPackageSchedule&) = delete;
-		auto operator=(const FPackageSchedule&) -> FPackageSchedule& = delete;
-		auto RaisePriority(int32 NewPriority) -> void;
-		auto Promote() -> void;
-		auto Wait() -> void;
-
+		~FAssetPackageLoader() { Shutdown(); }
+		auto Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> uint64;
+		auto Reap() -> void { Reads.Reap(); TAsyncPackageLoader<FAssetPackageState>::Reap(); }
+		auto NextSummary() -> FAsyncPackage*;
+		auto Shutdown() -> void;
 	private:
-		friend class FAssetLoadService;
-		friend class FAssetLoadRequestService;
-		struct FNode
-		{
-			FPackagePath Path;
-			std::shared_ptr<FInFlightPackage> Flight;
-			std::vector<FNode*> Parents;
-			size_t Remaining = 0;
-			enum class EState { Predicted, Queued, Prepared, Applying, Published } State = EState::Predicted;
-		};
-		auto Interest(const FPackagePath& Path) -> FNode&;
-		auto Require(FNode& Node) -> void;
 		auto Fill() -> void;
-		auto NextSummary() -> FNode*;
-		auto Discover(FNode& Node) -> void;
-		auto Publish(FNode& Node) -> void;
-		auto NextComponent() -> std::vector<FVertex>;
-		FPackagePipeline& Pipeline;
-		FPackagePath Root;
-		uint64 RequestId;
-		uint64 CatalogRevision;
-		int32 Priority;
-		bool bBlocking;
-		bool bWaiting = false;
-		bool bCheckCycles = false;
-		bool bHasNonTreeEdge = false;
-		std::unordered_map<FPackagePath, FNode> Nodes;
-		std::deque<FNode*> Pending;
-		std::vector<FNode*> Reading;
-		std::deque<FNode*> Ready;
-		std::deque<FNode*> Applying;
+		uint64 NextRequestId = 1;
+		FPackageReads Reads;
 	};
 }

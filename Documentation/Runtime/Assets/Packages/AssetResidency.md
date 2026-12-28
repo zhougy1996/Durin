@@ -50,12 +50,15 @@ the missing exports against the original disk image. They preserve surviving
 object identities and edited values. Package capture requires a fully loaded
 package.
 
-Restoration checks the main file digest recorded by the package. An async
-restore also checks the current file against the captured image. The main
+Blocking and asynchronous restores check the package's original main file
+digest and recheck the file generation before publication. The main
 file identifies the external `.dbulk` segment, which undergoes the same
 bounded-memory validation as a first load. A missing or changed required
-segment fails restoration with `StaleData`. After the original files are
-restored the caller can retry. Restored fields read ranges on demand through
+segment or a conflicting registered generation fails restoration with
+`StaleData` before writing export values. The owner pins the original
+hierarchy through restoration. On failure it retires new exports, withdraws
+only registrations created by this attempt and restores package visibility.
+Restoring the original files allows a retry. Restored fields read ranges on demand through
 the [loose package resource](../../ObjectSystem/BulkData.md#package-resource-ownership).
 Only operations that explicitly prepare an independent snapshot retain the
 entire segment for later reads.

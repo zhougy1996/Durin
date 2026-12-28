@@ -14,7 +14,7 @@ namespace Durin
 	namespace
 	{
 		std::mutex ClaimMutex;
-		std::unordered_map<FPackagePath, bool> Claimed;
+		std::unordered_set<FPackagePath> Claimed;
 		thread_local const FLoadingObjectEvent* CurrentEvent = nullptr;
 
 		// Admission and completion only. No mutex spans a callback, queue wait,
@@ -64,17 +64,15 @@ namespace Durin
 		Quiescent.wait(Lock, [] { return Active == 0; });
 	}
 
-	FLoadingObjectEvent::FLoadingObjectEvent(FPackageLoadBatch& Batch, ELoadingOperation Operation,
+	FLoadingObjectEvent::FLoadingObjectEvent(ELoadingOperation Operation,
 		DClass* Type, DObject* Target)
-		: Batch(Batch), Operation(Operation), Type(Type), Target(Target)
+		: Operation(Operation), Type(Type), Target(Target)
 	{
-		Batch.bBorrowed = true;
 	}
 
 	FLoadingObjectEvent::~FLoadingObjectEvent()
 	{
 		require(Private::IsObjectOwnerThread() && State.load() != EState::Running);
-		Batch.bBorrowed = false;
 	}
 
 	auto FLoadingObjectEvent::Allows(ELoadingOperation Operation, DClass* Type, const DObject* Target) -> bool
@@ -114,7 +112,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FPackageLoadBatch::TryIssue(ELoadingOperation Operation,
+	auto FPackageLoadScope::TryIssue(ELoadingOperation Operation,
 		DClass* Type, DObject* Target) -> std::unique_ptr<FLoadingObjectEvent>
 	{
 		EClassFlags Capability;
@@ -126,13 +124,11 @@ namespace Durin
 		case ELoadingOperation::PostLoad: Capability = EClassFlags::AsyncPostLoad; break;
 		default: return {};
 		}
-		if (!Private::IsObjectOwnerThread() || bBorrowed || !Type || !Type->HasAnyClassFlags(Capability)
+		if (!Private::IsObjectOwnerThread() || !Type || !Type->HasAnyClassFlags(Capability)
 			|| IsGarbageCollecting() || IsIncrementalReachabilityAnalysisPending() || IsIncrementalPurgePending()
 			|| !IsValid(Target) || Target->IsTemplateObject()) return {};
 		auto* Package = Target->GetPackage();
-		if (!Package || !Package->IsGraphPrivate() || std::ranges::none_of(Reservations, [&](const auto& Entry) {
-			return !Entry.bExisting && Entry.Package.Get() == Package;
-		})) return {};
+		if (!Package || Package != Root.Get() || !Package->IsGraphPrivate() || GetExistingObjects()) return {};
 		if (Operation == ELoadingOperation::Construct)
 		{
 			if (!CanConstructObjectOfClass(Type, DObject::StaticClass())) return {};
@@ -146,60 +142,30 @@ namespace Durin
 				if (!IsValid(Outer) || !Outer->GetClass()->HasAnyClassFlags(Capability)
 					|| !Outer->IsReadyForAsyncPostLoad()) return {};
 		}
-		return std::unique_ptr<FLoadingObjectEvent>(new FLoadingObjectEvent(*this, Operation, Type, Target));
+		return std::unique_ptr<FLoadingObjectEvent>(new FLoadingObjectEvent(Operation, Type, Target));
 	}
 
-	auto FPackageLoadBatch::TryClaim(std::span<const FPackagePath> Paths) -> bool
-	{
-		if (!Claims.empty() || Paths.empty()) return false;
-		std::unordered_set<FPackagePath> Requested;
-		for (const auto& Path : Paths)
-			if (!Path.IsValid() || !Requested.insert(Path).second) return false;
-		std::lock_guard Lock(ClaimMutex);
-		for (const auto& Path : Requested)
-			if (Claimed.contains(Path)) return false;
-		Claims.swap(Requested);
-		for (const auto& Path : Claims) Claimed.emplace(Path, false);
-		return true;
-	}
-
-	auto FPackageLoadBatch::IsClaimed(const FPackagePath& Path) -> bool
+	auto FPackageLoadScope::IsClaimed(const FPackagePath& Path) -> bool
 	{
 		std::lock_guard Lock(ClaimMutex);
 		return Claimed.contains(Path);
 	}
 
-	auto FPackageLoadBatch::SetSuspended(bool Value) -> void
-	{
-		std::lock_guard Lock(ClaimMutex);
-		for (const auto& Path : Claims) Claimed.at(Path) = Value;
-	}
-
-	auto FPackageLoadBatch::IsSuspended(const FPackagePath& Path) -> bool
-	{
-		std::lock_guard Lock(ClaimMutex);
-		const auto It = Claimed.find(Path);
-		return It != Claimed.end() && It->second;
-	}
-
-	auto FPackageLoadBatch::IsIdle() -> bool
+	auto FPackageLoadScope::IsIdle() -> bool
 	{
 		std::lock_guard Lock(ClaimMutex);
 		return Claimed.empty();
 	}
 
-	auto FPackageLoadBatch::ReleaseClaims() -> void
+	auto FPackageLoadScope::Reserve(const FPackagePath& Path, DPackage* Existing) -> DPackage*
 	{
-		std::lock_guard Lock(ClaimMutex);
-		for (const auto& Path : Claims) Claimed.erase(Path);
-		Claims.clear();
-	}
-
-	auto FPackageLoadBatch::Reserve(const FPackagePath& Path, DPackage* Existing) -> DPackage*
-	{
-		if (!Private::IsObjectOwnerThread() || bBorrowed || !Claims.contains(Path)
+		if (!Private::IsObjectOwnerThread() || Claim.IsValid() || !Path.IsValid()
 			|| FindPackage(Path.GetView()) != Existing) return nullptr;
-		Reservations.reserve(Claims.size());
+		{
+			std::lock_guard Lock(ClaimMutex);
+			if (!Claimed.insert(Path).second) return nullptr;
+			Claim = Path;
+		}
 		auto* Package = Existing;
 		if (!Package)
 		{
@@ -211,37 +177,46 @@ namespace Durin
 		else
 		{
 			if (!IsValid(Package) || !Package->IsAssetPackage() || Package->IsFullyLoaded()) return nullptr;
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished))
+			{
+				ExistingObjects.insert(Object);
+				if (Object != Package) ExistingPins.emplace_back(Object);
+			}
 			Package->bGraphPrivate = true;
 			Private::InvalidateSoftObjectCaches();
 		}
-		Reservations.push_back({TStrongObjectPtr<DPackage>(Package), Existing != nullptr});
+		Root.Reset(Package);
 		return Package;
 	}
 
-	auto FPackageLoadBatch::Publish() -> void
+	auto FPackageLoadScope::Publish() -> void
 	{
-		require(Private::IsObjectOwnerThread() && !bBorrowed && Reservations.size() == Claims.size());
-		for (const auto& Entry : Reservations) Entry.Package->bGraphPrivate = false;
+		require(Private::IsObjectOwnerThread() && Root);
+		Root->bGraphPrivate = false;
 		Private::InvalidateSoftObjectCaches();
-		ReleaseClaims();
-		auto Published = std::exchange(Reservations, {});
-		for (const auto& Entry : Published)
-			OnAssetPackagesChanged().Broadcast(&Entry.Package->GetPackagePathIdentity());
 	}
 
-	FPackageLoadBatch::~FPackageLoadBatch()
+	FPackageLoadScope::~FPackageLoadScope()
 	{
-		require(!bBorrowed && (Reservations.empty() || Private::IsObjectOwnerThread()));
-		for (const auto& Entry : Reservations)
+		if (!Claim.IsValid()) return;
+		require(Private::IsObjectOwnerThread());
+		if (Root && Root->IsGraphPrivate())
 		{
-			if (Entry.bExisting) Entry.Package->bGraphPrivate = false;
+			if (GetExistingObjects())
+			{
+				for (auto* Object : GDObjectArray.GetObjectHierarchy(Root.Get(), EObjectQueryScope::IncludeUnpublished))
+					if (!Object->IsGarbage() && !ExistingObjects.contains(Object))
+						MarkObjectHierarchyAsGarbage(Object);
+				Root->bGraphPrivate = false;
+				Private::InvalidateSoftObjectCaches();
+			}
 			else
 			{
-				MarkObjectHierarchyAsGarbage(Entry.Package.Get());
-				Entry.Package->RetireGarbageRegistration();
+				MarkObjectHierarchyAsGarbage(Root.Get());
+				Root->RetireGarbageRegistration();
 			}
 		}
-		if (!Reservations.empty()) Private::InvalidateSoftObjectCaches();
-		if (!Claims.empty()) ReleaseClaims();
+		std::lock_guard Lock(ClaimMutex);
+		Claimed.erase(Claim);
 	}
 }

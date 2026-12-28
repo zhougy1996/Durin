@@ -44,52 +44,50 @@ Refresh the catalog after replacing files externally.
 
 ## Package event graph
 
-The request owns an iterative traversal. The shared in-flight package owns
+Requests subscribe to roots in one CoreDObject graph. Each package owns
 the decoded linker, exact import paths and resolved package edges for one
 catalog revision. Ordinary summary processing validates the schema before
 creating any objects. Resolving redirects here makes the final package the
 dependency. Cooked data also requires the declared hard package list.
 
-The owner processes completed summaries in readiness order. Reverse edges
-count unpublished dependencies. Leaves and newly unblocked parents enter
-a ready queue. When a cycle is possible and no leaf can run, an iterative
-low-link search finds strongly connected components whose outgoing edges
-are all published. Undecoded dependencies block only their dependents.
-Mark the whole component published before notifying its parents. Another
-request can publish a shared dependency while traversal is suspended.
-Recheck residency before construction and retain published exports across
-yields.
+A package can start creating exports once its required closure has completed
+setup. Binding needs the target skeletons. An import can resolve an exact
+private object through its dependency edge while ordinary lookup remains
+empty. Serializers start when the required bindings are in place. The linker
+retains the decoded exports and their pins across yields. A pointer needs
+only identity. Use [Preload](#object-preload) for a
+specific value read.
 
-Within a component, admit all package identities, create every skeleton and
-initialize defaults, then bind imports to peers or completed dependencies.
-An ordinary serializer looks up prebound objects without entering package
-loading. Preload all exports before validation. Validate all members before
-PostLoad and check the catalog revision again before publication. Successful
-components transfer their pins to outstanding requests. On failure detach
-linker annotations, retire new objects and release the pending identities.
-Previously committed dependencies survive a failed importer.
+Validation waits for dependency serialization. PostLoad waits for validation,
+and the deferred owner pass waits for eligible worker callbacks. Only final
+publication requires committed outgoing dependencies. A failure propagates
+to unpublished importers. Committed dependencies remain subject to normal
+residency and GC. Loading does not undo earlier PostLoad side effects.
 
-An in-flight package owns its private application across host frames.
-Fresh singletons retain their construction and preload cursors, bindings,
-pins and batch claim while suspended. A second request for the same revision
-can resume the same work. An active callback cannot reenter that application.
-Cyclic components require synchronous peer preload and partial packages
-retain existing live objects. Both finish on the owner in one event.
+The owner wakes importers when a prerequisite changes. An iterative low-link
+search identifies cycles during setup. Cycle peers create all skeletons
+before binding and never wait for a peer to publish. They coordinate phase
+readiness and check all input generations before exposing references.
+Each package owns its name, existing objects and completion. Each linker
+retains its own export cursors.
+Cycles and partial restores stay on the owner and can yield within a pass.
+A targeted flush resumes the same work without the interactive deadline.
 Private batch preparation admits its own sources and retains candidates
 without publishing them or running PostLoad.
 
 ## Private construction and restore
 
 CoreDObject owns [loading access and collection](../../ObjectSystem/GarbageCollection.md#loading-access-and-collection).
-The shared loader claims the entire component before reserving root names.
+The owner reserves each package name when starting its exports.
 New packages register privately. A partially resident package keeps its
 identity and becomes private during restoration. Public lookup, enumeration
 and ordinary name lookup omit both. Occupancy checks still protect the name.
 An owner with a direct reference receives `InUse` on save during loading.
 Only the package holding the registry entry owns retirement of its bulk
-generation. On failure withdraw fresh roots and restore visibility of
-existing packages after cleaning up new exports. Release claims and expose
-every member before the first publication notification.
+generation. Failed loads release their own claims and discard newly created
+objects. Restoring a partial package preserves its existing objects and
+makes them visible again. Package change notifications identify individual
+packages and carry no ordering guarantee across a cycle.
 
 Native class flags opt in separately. `AsyncConstruct` allows only the
 native constructor of a leaf with an explicit name, an already pinned
@@ -106,8 +104,7 @@ authorization. The owner retains the graph and dependencies across the
 event. Existing live exports, replacement graphs, implicit loads,
 service registration and callbacks touching global mutable state remain
 owner work. The owner resolves import paths and binds and pins their targets
-before preload. Each linker lends at most one operation at a time. Independent
-linkers can run concurrently. The owner completes registration, consumption
+before preload. The owner completes registration, consumption
 validation and override restoration before advancing the corresponding cursor.
 
 Primary data assets, asset redirectors, asset import data and the four material
@@ -120,17 +117,19 @@ ticket or task scheduler execute on the owner.
 After preload, validate the complete component before any PostLoad callback.
 `AsyncValidate` permits read-only graph validation. `AsyncPostLoad` independently
 permits private initialization. Both default to owner execution. The owner
-checks the exact class, private batch membership, object and Outer readiness
+checks the exact class, owning package, object and Outer readiness
 and `IsReadyForAsyncPostLoad` before lending the object. A class must account
 for the references its callback reads. A refused borrow leaves the work on
 the owner. Failure of an executed operation rejects the component without
 retrying the callback on another thread.
 
-The linker installs disk membership and marks new exports pending. It visits
-eligible exports in reverse order, retaining the cursor across worker events.
-DeferredPostLoad finishes pending objects in reverse order on the owner before
-publication. This final owner pass is synchronous because its callbacks can
-publish side effects. `ConditionalPostLoad` consumes pending state before
+When binding ordinary exports for preload, the linker marks new objects
+pending PostLoad. Existing objects retain their state. The export's
+`bNeedsLoad` breaks recursive serialization and the object's pending bit
+prevents repeated PostLoad. Eligible private callbacks may run on workers.
+The owner finishes pending PostLoad work before publication and can yield
+between callbacks while the component remains private. Each callback
+runs to completion. `ConditionalPostLoad` consumes pending state before
 entering the callback, then clears migration metadata. A material instance
 can finish its parent before refreshing bindings even when the parent occurs
 later in the same export traversal. Replacement and duplication mark their
@@ -139,10 +138,14 @@ graphs before notifications and use this same entry point on the owner.
 During owner notifications a nested blocking load can finish independent
 work. A public request that reaches a component on the notification stack,
 directly or through an import, fails with `CircularDependency` before waiting.
-This also applies when the nested request joins an already prepared job.
-The outer component retains its application and publishes only after its
-notifications finish. Internal `ConditionalPostLoad` ordering within a
-component does not require a public load.
+This also applies when the nested request joins a prepared execution.
+Internal `ConditionalPostLoad` calls can finish a peer without a public load.
+
+Each package records disk membership and its resave hint at completion.
+The owner releases the package's name claim and private state before
+notifying observers. `IsFullyLoaded()` also accounts for subsequent loss
+of exports to GC. It does not determine whether an individual export
+needs PostLoad.
 
 | Family | Execution boundary |
 |---|---|
@@ -182,7 +185,7 @@ private batch preparation returns its existing reason and owned cause.
 
 Preload restores object values and authored intent; graph validation and PostLoad
 remain separate. Phase boundaries stop on failure before graph validation,
-notification or publication. Existing scoped rollback retires failed ordinary candidates and
+notification or publication. The loader retires failed ordinary candidates and
 private candidate ownership discards incomplete prepared graphs. Serializer
 writes are not individually rolled back. The serializer/restoration callback
 boundary catches exceptions once, retains the original message and object identity,
@@ -234,19 +237,21 @@ last pending result without a recorded failure. A worker cannot recursively
 preload a peer. Serializers requiring that behavior stay on the owner.
 
 Foreign-object preloads dispatch directly to the recorded loader/export and
-preserve its first failure. The owning loader detaches its annotations before
-component rollback or private candidate retirement, including
+preserve its first failure. If the owner explicitly requests a value while
+the target linker has a worker restore in flight, it joins and consumes that
+restore before accessing the linker. The owning loader detaches its annotations before
+retiring ordinary or private candidates, including
 exception unwinding.
 Private preparation attaches every prepared loader before any export is read;
 its candidate graphs remain hidden from public asset lookup. Failed loaders do
 no further work and newly created loaders on the same identities can retry.
 
 After successful value restoration, the ordinary loader detaches its bindings
-and keeps the export table and its strong references through component completion. Validation and disk membership use the full table. During partial
+and keeps the export table and its strong references through package
+completion. Validation and disk membership use the full table. During partial
 restoration only newly restored objects receive PostLoad.
 
-The load service coordinates dependency-component validation, PostLoad and
-publication after all member packages finish their export traversal. Private
+The load service coordinates validation and PostLoad across cycles. Private
 preparation restores the complete batch before graph validation and never runs
 candidate PostLoad. Neither a cleared NeedLoad flag nor a nested preload permits
 publication of an incomplete component.
@@ -280,16 +285,12 @@ bindings and private graphs; previously published replacement graphs remain inta
 
 ## Object-load timing and work
 
-With `--startup-diagnostics`, owner-thread asynchronous object application buffers `AssetLoad` diagnostics and
-emits them after an uninterrupted application slice taking at least 16 ms. `ObjectLoadTiming` names the root
-request; `ObjectLoadPackage` reports each package's own time, serialized export
-count and top-level property tags. Counts exclude package containers and do not
-count all recursively nested values.
-
-Collection is disabled by default. Disabled sessions do not read their clock,
-copy the root identity, allocate package-statistic storage, enumerate exports for
-diagnostic counts, or collect binding/strict-restoration work counters. Ordinary
-load validation and publication are unchanged. The process flag and retained
+With `--startup-diagnostics`, a blocking flush taking at least 16 ms reports
+`ObjectLoadTiming` for the requested root and `ObjectLoadPackage` for the
+work observed during that flush. A flush can join a partially complete load.
+Use the [async event trace](AssetStreaming.md) to examine queue delays, reads
+and work outside that interval. Export counts exclude package containers
+and property counts cover top-level tags. Diagnostics are off by default. The process flag and retained
 Tracy zones are described in [CPU profiling](../../../Development/Build/Profiling.md#startup-and-load-diagnostics).
 
 `ObjectLoadPhase` retains loading landmarks including `CreateExports`, `Preload`,

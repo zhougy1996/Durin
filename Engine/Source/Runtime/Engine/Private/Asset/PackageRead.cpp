@@ -3,6 +3,7 @@
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
 #include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/PackageReadInfo.h"
 #include "AssetPackageFileRead.h"
 #include "AssetPackageTaggedCodec.h"
 #include "DObject/DObjectArray.h"
@@ -154,51 +155,17 @@ namespace Durin
 		return CheckGeneration();
 	}
 
-	auto FPackagePipeline::Acquire(const FPackagePath& Path, uint64 Revision) -> std::shared_ptr<FInFlightPackage>
+	auto FPackageReads::Reap() -> void
 	{
-		auto& Slot = Table[Path];
-		auto Flight = Slot.lock();
-		if (!Flight || Flight->Revision != Revision)
-		{
-			Flight = std::make_shared<FInFlightPackage>();
-			Flight->Revision = Revision;
-			Flight->ExecutionId = NextExecutionId++;
-			Slot = Flight;
-		}
-		return Flight;
-	}
-
-	auto FPackagePipeline::Forget(const FPackagePath& Path, const std::shared_ptr<FInFlightPackage>& Flight) -> void
-	{
-		if (Flight.use_count() != 1) return;
-		// Keep the private graph alive on the owner without blocking cancellation.
-		// A new interest can still join this exact revision through Table.
-		if (!Flight->CanAdvance())
-		{
-			Retiring.emplace_back(Path, Flight);
-			return;
-		}
-		auto It = Table.find(Path);
-		if (It != Table.end() && It->second.lock() == Flight) Table.erase(It);
-	}
-
-	auto FPackagePipeline::Reap() -> void
-	{
-		Progress->Reset();
-		std::erase_if(Retiring, [this](const auto& Entry) {
-			const auto& [Path, Flight] = Entry;
-			if (!Flight->CanAdvance()) return false;
-			Forget(Path, Flight);
-			return true;
-		});
 		std::erase_if(Running, [](const auto& Work) { return Work->Done.IsTriggered(); });
 	}
 
-	auto FPackagePipeline::Drain() -> void
+	auto FPackageReads::Drain() -> void
 	{
 		for (const auto& Work : Running) Work->Done.Wait();
 		Running.clear();
-		Retiring.clear();
+		if (Profiling::AreStartupDiagnosticsEnabled())
+			DURIN_DEBUG_CATEGORY("AssetLoad", "pipeline_peak_bytes={}", Budget->GetPeakBytes());
 	}
 
 	static auto ReadPriority(int32 Priority) -> EQueuedWorkPriority
@@ -207,8 +174,9 @@ namespace Durin
 		return Priority < 0 ? EQueuedWorkPriority::Low : EQueuedWorkPriority::Normal;
 	}
 
-	auto FInFlightPackage::RaisePriority(int32 NewPriority) -> void
+	auto FAssetPackageState::RaisePriority(int32 NewPriority, bool bBlocking) -> void
 	{
+		if (bBlocking && Work) Work->Limit = FPackageReadBudget::FlushLimit;
 		if (NewPriority <= Priority) return;
 		Priority = NewPriority;
 		if (Work && !Work->Done.IsTriggered())
@@ -243,17 +211,18 @@ namespace Durin
 		Progress->Trigger();
 	}
 
-	auto FPackagePipeline::Start(const FPackagePath& Path, FInFlightPackage& Flight, bool bBlocking,
-		EDemand Demand) -> bool
+	auto FPackageReads::Start(FAsyncPackage& Flight, bool bBlocking, EDemand Demand,
+		const std::shared_ptr<FThreadEvent>& Progress) -> bool
 	{
+		const auto& Path = Flight.Path;
 		const bool bPrediction = Demand == EDemand::Prediction;
 		if (Flight.Work || Flight.Failure || !Flight.PublishedPins.empty()) return true;
 		// Predictions cannot occupy the last demand slot. Background work
 		// cannot occupy the last slot reserved for a targeted flush.
 		const size_t Limit = MaxOutstanding - (bBlocking ? 0 : 1) - (bPrediction ? 1 : 0);
 		if (Running.size() >= Limit) return false;
-		const auto Entry = FindPackageExact(Path);
-		if (!Entry || Entry.Revision != Flight.Revision)
+		const auto Entry = FindPackageReadInfo(Path);
+		if (!Entry || Entry->Revision != Flight.Revision)
 		{
 			if (!bPrediction) Flight.Failure.emplace(AssetLoadErrors::StaleData, "Package left the catalog.");
 			return !bPrediction;
@@ -280,194 +249,68 @@ namespace Durin
 		return true;
 	}
 
-	FPackageSchedule::FPackageSchedule(FPackagePipeline& Pipeline, const FPackagePath& Root, uint64 RequestId,
-		int32 Priority, bool bBlocking)
-		: Pipeline(Pipeline), Root(Root), RequestId(RequestId), CatalogRevision(GetAssetCatalogRevision()),
-		  Priority(Priority), bBlocking(bBlocking)
+
+	auto FAssetPackageState::PinResident(const FPackagePath& Path) -> void
 	{
-		Require(Interest(Root));
-		Fill();
-		if (bBlocking) return;
-		// A single level of hints is enough to overlap the root with initial reads.
-		// The decoded import table alone can promote a hint to a required edge.
-		if (auto Entry = FindPackageExact(Root))
-		{
-			bool bSpace = true;
-			for (const auto& Path : Entry->Dependencies)
-			{
-				if (!bSpace && !FindResidentPackage(Path)) continue;
-				auto& Node = Interest(Path);
-				if (bSpace) bSpace = Pipeline.Start(Path, *Node.Flight, bBlocking, FPackagePipeline::EDemand::Prediction);
-			}
-		}
+		if (auto* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded())
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Resident, EObjectQueryScope::LiveOnly))
+				PublishedPins.emplace_back(Object);
 	}
 
-	FPackageSchedule::~FPackageSchedule()
+	auto FAssetPackageLoader::Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> uint64
 	{
-		if (Profiling::AreStartupDiagnosticsEnabled() && Nodes.size() > 1)
-			DURIN_DEBUG_CATEGORY("AssetLoad", "Package graph request={} root={} nodes={} pipeline_peak_bytes={}",
-				RequestId, Root.GetView(), Nodes.size(), Pipeline.GetPeakReadBytes());
-		for (const auto& [Path, Node] : Nodes) Pipeline.Forget(Path, Node.Flight);
-		Nodes.clear();
-		Pipeline.Reap();
-	}
-
-	auto FPackageSchedule::RaisePriority(int32 NewPriority) -> void
-	{
-		if (NewPriority <= Priority) return;
-		Priority = NewPriority;
-		// Every required node belongs to this root's transitive closure.
-		// Shared executions retain the highest demand until retirement.
-		for (const auto& [Path, Node] : Nodes)
-			if (Node.State != FNode::EState::Predicted) Node.Flight->RaisePriority(Priority);
-	}
-
-	auto FPackageSchedule::Promote() -> void
-	{
-		bBlocking = true;
-		RaisePriority(std::numeric_limits<int32>::max());
-		for (const auto& [Path, Node] : Nodes)
-			if (Node.State != FNode::EState::Predicted && Node.Flight->Work) Node.Flight->Work->Limit = FPackageReadBudget::FlushLimit;
-	}
-
-	auto FPackageSchedule::Wait() -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.WaitForPreparation");
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={}", RequestId));
-		Pipeline.Progress->Wait();
-	}
-
-	auto FPackageSchedule::Interest(const FPackagePath& Path) -> FNode&
-	{
-		auto [It, New] = Nodes.try_emplace(Path);
-		auto& Node = It->second;
-		if (!New) return Node;
-		Node.Path = Path;
-		Node.Flight = Pipeline.Acquire(Path, CatalogRevision);
-		auto& Flight = *Node.Flight;
-		if (Flight.PublishedPins.empty())
-			if (auto* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded())
-				for (auto* Object : GDObjectArray.GetObjectHierarchy(Resident, EObjectQueryScope::LiveOnly))
-					Flight.PublishedPins.emplace_back(Object);
+		const auto Id = NextRequestId++;
+		auto& Root = Attach(Id, Path, GetAssetCatalogRevision(), Priority);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PackageInterest");
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} execution={} revision={} {}", RequestId,
-			Flight.ExecutionId, CatalogRevision, Path.GetView()));
-		return Node;
-	}
-
-	auto FPackageSchedule::Require(FNode& Node) -> void
-	{
-		if (Node.State != FNode::EState::Predicted) return;
-		Node.Flight->RaisePriority(Priority);
-		if (bBlocking && Node.Flight->Work) Node.Flight->Work->Limit = FPackageReadBudget::FlushLimit;
-		Node.State = FNode::EState::Queued;
-		Pending.push_back(&Node);
-	}
-
-	auto FPackageSchedule::Fill() -> void
-	{
-		Pipeline.Reap();
-		while (!Pending.empty())
-		{
-			auto* Node = Pending.front();
-			const auto Demand = Reading.empty() && Ready.empty() && Applying.empty()
-				? FPackagePipeline::EDemand::Required : FPackagePipeline::EDemand::Deferrable;
-			if (!Pipeline.Start(Node->Path, *Node->Flight, bBlocking, Demand)) break;
-			Reading.push_back(Node);
-			Pending.pop_front();
-		}
-	}
-
-	auto FPackageSchedule::NextSummary() -> FNode*
-	{
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} execution={}", Id, Root.ExecutionId));
+		if (bSync || Root.RootCount > 1 || Root.State != EState::Pending) return Id;
 		Fill();
-		for (auto It = Reading.begin(); It != Reading.end(); ++It)
+		if (Root.State != EState::Reading) return Id;
+		// Pin resident hints until admission. Speculative reads never gate readiness.
+		std::vector<FPackagePath> Hints;
+		if (const auto Entry = FindPackageReadInfo(Path, &Hints); Entry && Entry->Revision == Root.Revision)
 		{
-			auto* Node = *It;
-			const auto& Work = Node->Flight->Work;
-			if (Work && !Work->Done.IsTriggered()) continue;
-			Reading.erase(It);
-			return Node;
-		}
-		return nullptr;
-	}
-
-	auto FPackageSchedule::Discover(FNode& Node) -> void
-	{
-		Node.State = FNode::EState::Prepared;
-		for (const auto& Path : Node.Flight->Dependencies)
-		{
-			auto& Child = Interest(Path);
-			if (Child.State == FNode::EState::Published) continue;
-			if (Child.State == FNode::EState::Prepared) bHasNonTreeEdge = bCheckCycles = true;
-			Require(Child);
-			Child.Parents.push_back(&Node);
-			++Node.Remaining;
-		}
-		if (Node.Path == Root)
-		{
-			// Only the root predicts. Drop unused hints before admitting further
-			// demand so their decoded tables cannot starve required imports.
-			std::erase_if(Nodes, [&](const auto& Pair) {
-				if (Pair.second.State != FNode::EState::Predicted) return false;
-				Pipeline.Forget(Pair.first, Pair.second.Flight);
-				return true;
-			});
-		}
-		if (!Node.Remaining) Ready.push_back(&Node);
-		Fill();
-	}
-
-	auto FPackageSchedule::Publish(FNode& Node) -> void
-	{
-		Node.State = FNode::EState::Published;
-		if (bHasNonTreeEdge && !Node.Parents.empty()) bCheckCycles = true;
-		for (auto* Parent : Node.Parents)
-			if (Parent->State != FNode::EState::Published && --Parent->Remaining == 0)
-				Ready.push_back(Parent);
-	}
-
-	auto FPackageSchedule::NextComponent() -> std::vector<FVertex>
-	{
-		while (!Ready.empty())
-		{
-			auto* Node = Ready.front();
-			Ready.pop_front();
-			if (Node->State != FNode::EState::Published)
-				return {{Node->Path, 0, Node->Flight.get()}};
-		}
-		if (!bCheckCycles && (!Reading.empty() || !Pending.empty() || !Applying.empty())) return {};
-		bCheckCycles = false;
-		// Search only when a non-tree edge was discovered and no leaf is ready.
-		// Unknown summaries are barriers, never members of a runnable component.
-		FPackageLoadGraph Search(Root);
-		while (!Search.IsComplete())
-		{
-			auto& Vertex = Search.Current();
-			auto& Node = Nodes.at(Vertex.Path);
-			if (Node.State == FNode::EState::Prepared)
+			bool Space = true;
+			for (const auto& Hint : Hints)
 			{
-				Vertex.Flight = Node.Flight.get();
-				if (Vertex.NextImport < Node.Flight->Dependencies.size())
-				{
-					Search.Visit(Node.Flight->Dependencies[Vertex.NextImport++]);
-					continue;
-				}
-				const auto Group = Search.ReadyComponent();
-				if (!Group.empty())
-				{
-					std::unordered_set<FPackagePath> Members;
-					for (const auto& Member : Group) Members.insert(Member.Path);
-					bool bReady = true;
-					for (const auto& Member : Group)
-						for (const auto& Path : Member.Flight->Dependencies)
-							if (!Members.contains(Path) && Nodes.at(Path).State != FNode::EState::Published)
-								bReady = false;
-					if (bReady) return {Group.begin(), Group.end()};
-				}
+				if (!Space && !FindResidentPackage(Hint)) continue;
+				auto& Child = FindOrInsert(Hint, Root.Revision);
+				Root.Predictions.push_back(&Child);
+				if (Space && Child.State == EState::Predicted)
+					Space = Reads.Start(Child, false, FPackageReads::EDemand::Prediction, Progress);
 			}
-			Search.FinishVertex();
 		}
-		return {};
+		return Id;
+	}
+
+	auto FAssetPackageLoader::Fill() -> void
+	{
+		while (auto* Node = Take(Pending, [](auto*) { return true; }))
+		{
+			const auto InScope = [this](auto* Item) { return Eligible(*Item); };
+			const auto Demand = std::ranges::none_of(Reading, InScope) && std::ranges::none_of(Ready, InScope)
+				? FPackageReads::EDemand::Required : FPackageReads::EDemand::Deferrable;
+			if (!Reads.Start(*Node, FlushId != 0, Demand, Progress))
+			{
+				Pending.insert(Pending.begin(), Node);
+				break;
+			}
+			Node->State = EState::Reading;
+			Reading.push_back(Node);
+		}
+	}
+
+	auto FAssetPackageLoader::NextSummary() -> FAsyncPackage*
+	{
+		Fill();
+		auto* Result = Take(Reading, [](auto* Node) { return !Node->Work || Node->Work->Done.IsTriggered(); });
+		if (Result) Reads.Reap();
+		return Result;
+	}
+
+	auto FAssetPackageLoader::Shutdown() -> void
+	{
+		Drain();
+		Reads.Drain();
 	}
 }

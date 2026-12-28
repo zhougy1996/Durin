@@ -764,7 +764,7 @@ namespace Durin
 		}
 		auto Validated = AssetPrivate::FValidatedLoosePackage::Prepare(PackagePath, Summary, Entries);
 		if (!Validated) return std::unexpected(std::move(Validated.error()));
-		return Validated->Register(*this, std::move(LogicalPackageId));
+		return Validated->Register(*this, std::move(LogicalPackageId), true);
 	}
 
 	auto AssetPrivate::FValidatedLoosePackage::Prepare(const std::filesystem::path& PackagePath,
@@ -788,7 +788,8 @@ namespace Durin
 		return Result;
 	}
 
-	auto AssetPrivate::FValidatedLoosePackage::Register(FPackageResourceManager& Manager, std::string LogicalPackageId) const
+	auto AssetPrivate::FValidatedLoosePackage::Register(FPackageResourceManager& Manager, std::string LogicalPackageId,
+		bool bAllowReplacement, FPackageResourceHandle* Created) const
 		-> FPackageResourceRegistrationResult
 	{
 		using FLoosePackageResource = FPackageResourceManager::FLoosePackageResource;
@@ -803,11 +804,27 @@ namespace Durin
 			}
 			const auto It = Manager.Resources.find(LogicalPackageId);
 			if (It != Manager.Resources.end() && It->second->Matches(SegmentPath, Summary)) return It->second;
+			if (It != Manager.Resources.end() && !bAllowReplacement)
+				return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidGeneration,
+					.Message = "Partial restoration requires the original bulk generation."});
 			Resource = std::make_shared<FLoosePackageResource>(SegmentPath, Summary);
 			Previous = std::exchange(Manager.Resources[std::move(LogicalPackageId)], Resource);
 		}
+		if (Created) *Created = Resource;
 		if (Previous) Previous->Retire();
 		return Resource;
+	}
+
+	auto AssetPrivate::FValidatedLoosePackage::Withdraw(FPackageResourceManager& Manager, const std::string& Id,
+		const FPackageResourceHandle& Created) -> void
+	{
+		{
+			std::lock_guard Lock(Manager.Mutex);
+			auto It = Manager.Resources.find(Id);
+			if (It == Manager.Resources.end() || It->second != Created) return;
+			Manager.Resources.erase(It);
+		}
+		Created->Retire();
 	}
 
 	auto FPackageResourceManager::RetirePackage(std::string_view LogicalPackageId) -> void

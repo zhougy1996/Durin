@@ -29,9 +29,9 @@ namespace Durin::AssetPrivate::LinkerSchema
 	class FLoadSchema
 	{
 	public:
-		// Fixups precede object construction and preserve original identities as
-		// evidence. A failed candidate is discarded; evidence is replaced on success.
-		auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
+		// Finish binding serialized identities before any field admission.
+		auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker, size_t& NextExport,
+			std::chrono::steady_clock::time_point Deadline,
 			uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto FindOwner(FName Name) -> DStructBase*;
 		auto Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;

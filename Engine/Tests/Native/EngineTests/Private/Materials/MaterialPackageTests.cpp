@@ -383,19 +383,15 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 	ASSERT_TRUE(Durin::ObjectPackage::WritePackage(Linker, InstanceBytes, Bulk));
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(InstanceBytes)), Root / "Instance.dasset"));
 
-	Durin::DMaterialInstance* LoadedInstance = nullptr;
-	const auto Load =
-		Durin::LoadObject<Durin::DMaterialInstance>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), Durin::EObjectLoadFlags::NoWarn);
-		LoadedInstance = Load;
-	EXPECT_FALSE(Load);
-	EXPECT_EQ(LoadedInstance, nullptr);
-	EXPECT_NE(Durin::FindResidentPackage(BasePath), nullptr);
+	std::optional<Durin::UnifiedError::FError> InstanceError;
+	EXPECT_FALSE(Durin::LoadObject<Durin::DMaterialInstance>(
+		Durin::Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), &InstanceError));
+	ASSERT_TRUE(InstanceError);
+	EXPECT_TRUE(InstanceError->Is(Durin::PackageReadErrors::UnsupportedVersion)) << InstanceError->ToString();
 	EXPECT_EQ(Durin::FindResidentPackage(InstancePath), nullptr);
-	Durin::DMaterial* LoadedBase = nullptr;
-	const auto BaseLoad = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(BasePath), &BaseLoadError);
-	LoadedBase = BaseLoad;
-	EXPECT_TRUE(BaseLoad) << (BaseLoadError ? BaseLoadError->ToString() : "");
-	EXPECT_NE(LoadedBase, nullptr);
+	const auto BaseLoad = Durin::LoadObject<Durin::DMaterial>(
+		Durin::Testing::MakePackageLeafAssetObjectPathForTests(BasePath), &BaseLoadError);
+	ASSERT_NE(BaseLoad, nullptr) << (BaseLoadError ? BaseLoadError->ToString() : "");
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BasePath));
 	Durin::FByteBuffer After;
 	auto AfterRead = Durin::FFileHelper::LoadFileToArray(Root / "Base.dasset");

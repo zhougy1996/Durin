@@ -11,8 +11,10 @@ Last reviewed: 2026-12-27
 Authored replacement intent is independent of save emission mode and of
 non-mutating save overrides. Its sole state/facade and validated restoration
 contract are defined in [Authored Property Overrides](PropertyOverrides.md).
-Engine's [object loader](../Assets/Packages/ObjectLoading.md) owns package-tag
-interpretation and load-local bindings; this substrate remains Engine-independent.
+CoreDObject decodes the package tables and owns the shared event graph.
+Engine's [object loader](../Assets/Packages/ObjectLoading.md) interprets
+asset fields and binds live references. Detached reads require neither
+the asset registry nor a running loader.
 
 `DPackage::Save(FPackageSaveOptions)` and
 `FSavePackageContext{Options}.SaveAsync(Package)` persist

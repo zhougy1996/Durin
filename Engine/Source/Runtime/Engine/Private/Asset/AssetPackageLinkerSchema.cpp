@@ -307,21 +307,21 @@ namespace Durin::AssetPrivate::LinkerSchema
 		};
 	}
 
-	auto FLoadSchema::FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
+	auto FLoadSchema::FixupSerializedNames(ObjectPackage::FLinkerTables& Linker, size_t& NextExport,
+		std::chrono::steady_clock::time_point Deadline,
 		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		const auto& PackagePath = Linker.Metadata.PackagePath;
-		FIdentityNormalizer Normalize(Types.emplace());
-		std::vector<FAssetCanonicalizationEvidence> Evidence;
-		uint64 Count = 0;
+		if (!Types) Types.emplace();
+		FIdentityNormalizer Normalize(*Types);
 		using K = ObjectPackage::EValueKind;
 		using Identity = EAssetReflectedIdentityKind;
 		using Location = EAssetSerializedIdentityLocation;
 		auto Record = [&](std::string Stored, const std::string& Current, Identity Kind,
 			Location Where, const std::string& Path) {
 			if (Stored == Current) return;
-			++Count;
-			if (OutEvidence) Evidence.push_back({PackagePath, std::move(Stored), Current, Kind, Where, Path});
+			++OutCount;
+			if (OutEvidence) OutEvidence->push_back({PackagePath, std::move(Stored), Current, Kind, Where, Path});
 		};
 		auto Visit = [&](auto& Self, auto& Value, const std::string& Path) -> bool {
 			bool bReorder = false;
@@ -359,8 +359,9 @@ namespace Durin::AssetPrivate::LinkerSchema
 						return false;
 			return true;
 		};
-		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+		while (NextExport < Linker.Exports.size())
 		{
+			const auto Index = NextExport++;
 			auto& Export = Linker.Exports[Index];
 			auto Stored = Export.ClassName;
 			Normalize.Class(Export.ClassName);
@@ -369,15 +370,14 @@ namespace Durin::AssetPrivate::LinkerSchema
 			if (!Visit(Visit, Export, Path))
 				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
 					"Property tags have invalid types or duplicate identities after name resolution."});
+			if (NextExport < Linker.Exports.size() && std::chrono::steady_clock::now() >= Deadline) return {};
 		}
 		for (auto& Asset : Linker.Metadata.TopLevelAssets) Normalize.Class(Asset.AssetClassName);
 		for (auto& Import : Linker.Imports) Normalize.Class(Import.ClassName);
-		std::ranges::sort(Evidence, [](const auto& Left, const auto& Right) {
+		if (OutEvidence) std::ranges::sort(*OutEvidence, [](const auto& Left, const auto& Right) {
 			return std::tie(Left.Location, Left.LogicalPath, Left.Kind, Left.StoredIdentity, Left.CurrentIdentity)
 				< std::tie(Right.Location, Right.LogicalPath, Right.Kind, Right.StoredIdentity, Right.CurrentIdentity);
 		});
-		OutCount = Count;
-		if (OutEvidence) *OutEvidence = std::move(Evidence);
 		return {};
 	}
 

@@ -7,7 +7,6 @@
 #include "AssetSubsystemFwd.h"
 #include "DObject/Internal/ObjectLoading.h"
 #include "PackageRead.h"
-#include "PackageLoadGraph.h"
 #include "Asset/Load.h"
 #include "AssetRegistryOperationsInternal.h"
 #include "DObject/StrongObjectPtr.h"
@@ -36,28 +35,30 @@ namespace Durin
 			FSoftObjectPath& FinalPath) -> FLoadResult;
 		auto FinishTarget(const FSoftObjectPath& FinalPath,
 			const DClass* ExpectedClass, const FPackageResult& Package) -> FLoadResult;
-		// An empty result means the next owner-thread event can resume later.
-		auto Advance(FPackageSchedule& Schedule) -> std::optional<FPackageResult>;
+		// Advance at most one owner event in the active flush context.
+		auto Advance(FAssetPackageLoader& Loader,
+			std::chrono::steady_clock::time_point Deadline = std::chrono::steady_clock::time_point::max()) -> bool;
 		auto FindLoadedObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			DObject* Cached) -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
 		auto IsPackageLoading(const FPackagePath& Path) const -> bool
 		{
-			return FPackageLoadBatch::IsClaimed(Path);
+			return FPackageLoadScope::IsClaimed(Path);
 		}
 
 		auto IsIdle() const -> bool
 		{
-			return FPackageLoadBatch::IsIdle();
+			return FPackageLoadScope::IsIdle();
 		}
 
 	private:
 		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
 		auto CheckPackage(const FPackagePath& Path, bool bImport = false) const -> FPackageResult;
 		using FStepResult = std::expected<void, UnifiedError::FError>;
-		auto PrepareSummary(const FPackagePath& Path, FInFlightPackage& Flight) -> FStepResult;
-		auto ApplyComponent(std::span<const FPackageLoadGraph::FVertex> Component, FPackageSchedule& Schedule)
-			-> FPackageResult;
+		auto PrepareSummary(const FPackagePath& Path, FAsyncPackage& Flight, std::vector<FPackagePath>& Dependencies,
+			std::chrono::steady_clock::time_point Deadline) -> FStepResult;
+		auto ReservePackage(FAsyncPackage& Member) -> FStepResult;
+		auto BindImports(FAsyncPackage& Node) -> FStepResult;
 
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
 
