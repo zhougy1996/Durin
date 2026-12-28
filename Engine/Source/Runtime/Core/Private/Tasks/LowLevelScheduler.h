@@ -4,6 +4,7 @@
 #include "LocalTaskQueue.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/CoreStd.h"
+#include "TaskDelivery.h"
 #include "Tasks/Private/LowLevelTask.h"
 #include "Tasks/TaskPriority.h"
 
@@ -37,7 +38,7 @@ namespace Durin::LowLevelTasks
 
 		auto TryLaunch(FTask& Task, bool bWakeWorker = true) -> bool
 		{
-			if (!Task.TryPrepareLaunch()) return false;
+			if (!FTaskDelivery::TryPrepareLaunch(Task)) return false;
 			LaunchInternal(Task, bWakeWorker);
 			return true;
 		}

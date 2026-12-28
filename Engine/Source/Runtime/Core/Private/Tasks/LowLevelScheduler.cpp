@@ -6,6 +6,7 @@
 #include "LocalTaskQueue.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/StartupFailure.h"
+#include "TaskDelivery.h"
 #include "Threading/Oversubscription.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
@@ -150,7 +151,7 @@ namespace Durin::LowLevelTasks
 	{
 		const bool bWorker = CurrentWorker != nullptr;
 		const bool bGame = !bWorker && GameProducerId != 0 && FPlatformLTS::GetCurrentThreadId() == GameProducerId;
-		const auto Priority = static_cast<size_t>(Task.Priority);
+		const auto Priority = static_cast<size_t>(Task.GetPriority());
 		const bool Background = Priority >= FLocalTaskQueue::ForegroundLanes;
 		bWakeWorker |= !bWorker || CurrentWorker->Standby || (Background && !CurrentWorker->Background);
 		auto* Local = bGame ? &GameQueue : !bWakeWorker ? &CurrentWorker->Queue : nullptr;
@@ -213,8 +214,8 @@ namespace Durin::LowLevelTasks
 			{
 				if (Queued.fetch_sub(1, std::memory_order_relaxed) > 1 && !NotifyGroup(Group) && !Worker.Background)
 					NotifyGroup(Groups[1]);
-				FBackgroundThreadPriority Priority(Task->Priority >= Tasks::ETaskPriority::BackgroundHigh);
-				Task->ExecuteTask();
+				FBackgroundThreadPriority Priority(Task->GetPriority() >= Tasks::ETaskPriority::BackgroundHigh);
+				FTaskDelivery::Execute(*Task);
 				continue;
 			}
 			if (GetNumWorkers() == 0) return;

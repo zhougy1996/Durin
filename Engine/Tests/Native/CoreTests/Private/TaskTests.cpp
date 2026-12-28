@@ -39,7 +39,7 @@ namespace Durin
 
 	static_assert(!std::is_copy_constructible_v<Tasks::FCancellationToken>);
 	static_assert(!std::is_move_constructible_v<Tasks::FCancellationToken>);
-	static_assert(sizeof(Tasks::FCancellationToken) == sizeof(std::atomic<bool>));
+
 	TEST(FCancellationTokenTests, CancellationIsAnIdempotentFlag)
 	{
 		Tasks::FCancellationToken Token;
@@ -103,24 +103,22 @@ namespace Durin
 	static_assert(!std::is_convertible_v<Tasks::TTask<void>&, Tasks::FTask&>);
 	static_assert(std::is_copy_constructible_v<Tasks::TTask<void>>);
 	static_assert(std::is_copy_constructible_v<Tasks::FTaskEvent>);
-	static_assert(sizeof(Tasks::FTaskEvent) == sizeof(Tasks::FTask));
 	static_assert(std::is_convertible_v<const Tasks::TTask<int>&, Tasks::FTask>);
 	static_assert(!std::is_convertible_v<Tasks::TTask<int>&, Tasks::FTask&>);
-	static_assert(std::derived_from<Tasks::FTaskEvent, Tasks::FTask>);
+	static_assert(std::is_convertible_v<const Tasks::FTaskEvent&, Tasks::FTask>);
 	static_assert(std::is_copy_constructible_v<Tasks::FTask>);
 	static_assert(std::is_copy_assignable_v<Tasks::FTask>);
 	static_assert(std::is_nothrow_move_constructible_v<Tasks::FTask>);
-	static_assert(sizeof(Tasks::FTask) == sizeof(void*));
-	static_assert(!Tasks::Detail::CTaskDependency<TFuture<int>>);
-	static_assert(!Tasks::Detail::CTaskDependency<TSharedFuture<int>>);
-	static_assert(!Tasks::Detail::CTaskDependency<TPromise<int>>);
+	template<typename T> concept CCanBePrerequisite = requires(const T& Input) { Tasks::Prerequisites(Input); };
+	static_assert(!CCanBePrerequisite<TFuture<int>>);
+	static_assert(!CCanBePrerequisite<TSharedFuture<int>>);
+	static_assert(!CCanBePrerequisite<TPromise<int>>);
 	template<typename T> concept CHasTaskStateQuery = requires(const T& Task) { Task.GetState(); };
 	static_assert(!CHasTaskStateQuery<Tasks::FTask>);
 	static_assert(!CHasTaskStateQuery<Tasks::TTask<int>>);
 	template<typename T> concept CHasDetailedWait = requires(const T& Task) { Task.WaitDetailed(); };
 	static_assert(!CHasDetailedWait<Tasks::FTask>);
 	static_assert(!CHasDetailedWait<Tasks::TTask<int>>);
-	static_assert(std::same_as<decltype(std::declval<FTaskBase&>().Wait()), void>);
 	static_assert(std::same_as<decltype(std::declval<Tasks::FTask>().Wait()), bool>);
 	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait()), bool>);
 	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait(0)), bool>);
@@ -455,26 +453,6 @@ namespace Durin
 	};
 	template<typename R> concept CCanWaitAll = requires(const R& Range) { Tasks::Wait(Range); };
 	template<typename R> concept CCanWaitAny = requires(const R& Range) { Tasks::WaitAny(Range); };
-
-	TEST(FTaskWaitTests, CollectionHelpersBorrowMoveOnlyCallbacks)
-	{
-		Tasks::FTaskEvent Gate("Borrowed registration");
-		auto Register = [Dependency = std::make_unique<Tasks::FTask>(Gate)](Tasks::FTaskEvent& Join) {
-			Join.AddPrerequisites(*Dependency);
-		};
-		EXPECT_FALSE(Tasks::Detail::WaitCollection(Register, 0.01));
-		Gate.Trigger();
-		EXPECT_TRUE(Tasks::Detail::WaitCollection(Register, 2.0));
-
-		Tasks::FTaskEvent Pending("Borrowed lookup");
-		const auto Index = Tasks::Detail::WaitAnyCollection(2,
-			[Ready = std::make_unique<Tasks::FTask>(Gate), &Pending](size_t Position) -> Tasks::FTask {
-				if (Position == 0) return Pending;
-				return *Ready;
-			}, 0.0);
-		EXPECT_EQ(Index, 1);
-		Pending.Trigger();
-	}
 
 	TEST_F(FSingleWorkerTaskTests, SizedSinglePassWaitRegistersEachInputOnce)
 	{

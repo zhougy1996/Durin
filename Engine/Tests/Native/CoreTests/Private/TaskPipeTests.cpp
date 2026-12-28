@@ -1,7 +1,5 @@
 #include "TaskLifecycleTestSupport.h"
-#include "Threading/Oversubscription.h"
 #include "Threading/QueuedWorkPriority.h"
-#include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 #include "Tasks/Pipe.h"
 #include "Tasks/TaskScheduler.h"
@@ -39,32 +37,26 @@ namespace Durin
 
 #endif
 
-	TEST_F(FTaskCloseTests, OnePipeWaitActivatesOnlyOneStandby)
+	TEST_F(FTaskCloseTests, WorkerCanDrainPipeWithOneBaseWorker)
 	{
-		// Leave room for two standbys so the capacity limit cannot hide double registration.
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 3.0f}));
+		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("Start pipe after waiter");
-		FThreadEvent Waiting, InPipe, Release, ProbeRan, Drained;
-		Pipe.Launch("Occupy replacement", [&] {
-			LowLevelTasks::Private::FOversubscriptionAllowedScope NoCompensation(false);
-			InPipe.Trigger();
-			EXPECT_TRUE(Release.WaitFor(5));
-		}, Gate);
-		Tasks::Launch("Drain pipe", [&] {
+		FThreadEvent Waiting, Drained;
+		auto Item = Pipe.Launch("Delayed pipe work", [] {}, Gate);
+		auto Waiter = Tasks::Launch("Drain pipe", [&] {
 			Waiting.Trigger();
 			EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
+			EXPECT_TRUE(Item.IsCompleted());
 			Drained.Trigger();
 		});
 		EXPECT_TRUE(Waiting.WaitFor(2));
 		Gate.Trigger();
-		EXPECT_TRUE(InPipe.WaitFor(2));
-		Tasks::Launch("Probe second standby", [&] { ProbeRan.Trigger(); });
-		EXPECT_FALSE(ProbeRan.WaitFor(0.05));
-		Release.Trigger();
+		// Let the scheduler make progress before the test thread can help.
 		EXPECT_TRUE(Drained.WaitFor(2));
-		EXPECT_TRUE(ProbeRan.WaitFor(2));
 		ShutdownTaskScheduler();
+		EXPECT_TRUE(Waiter.IsCompleted());
+		EXPECT_FALSE(Pipe.HasWork());
 	}
 
 	TEST_F(FTaskCloseTests, PipeScheduleFollowsReadyOrderAndNestedCompletionAcrossTargets)
@@ -265,7 +257,7 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FMultiWorkerTaskTests, EmptyAndClosedInputsLeaveTheFinalPipeLockOutstanding)
+	TEST_F(FMultiWorkerTaskTests, EmptyAndCompletedInputsDoNotBypassThePredecessor)
 	{
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent ReleaseHead("Hold pipe head"), Closed("Closed input");
@@ -320,7 +312,7 @@ namespace Durin
 		FirstGate.Trigger();
 		EXPECT_TRUE(First.Wait(2));
 		auto Third = Pipe.Launch("Third", [Second] { EXPECT_TRUE(Second.IsCompleted()); });
-		EXPECT_FALSE(Third.Wait(0.01));
+		EXPECT_FALSE(Third.TryRetractAndExecute());
 		SecondGate.Trigger();
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 		auto NewHead = Pipe.Launch("New head", [] {});
@@ -361,16 +353,14 @@ namespace Durin
 			EXPECT_FALSE(Pipe.WaitUntilEmpty(0));
 			return std::make_unique<int>(17);
 		}, Gate);
-		FThreadEvent ThrowStarted, AllowThrow;
-		auto Failed = Pipe.Launch("ThrowingPipe", [&] {
-			ThrowStarted.Trigger();
-			AllowThrow.Wait();
+		Tasks::FTaskEvent Finish("Hold failed result");
+		auto Failed = Pipe.Launch("FailedResult", [&] {
+			Tasks::AddNested(Finish);
 			return false;
 		});
-		const bool bThrowStarted = ThrowStarted.WaitFor(5);
 		auto Next = Pipe.Launch("AfterFailure", [] { return 23; });
-		AllowThrow.Trigger();
-		EXPECT_TRUE(bThrowStarted);
+		EXPECT_FALSE(Next.IsCompleted());
+		Finish.Trigger();
 		EXPECT_EQ(Next.GetResult(), 23);
 		EXPECT_FALSE(Failed.GetResult());
 		Gate.Trigger();

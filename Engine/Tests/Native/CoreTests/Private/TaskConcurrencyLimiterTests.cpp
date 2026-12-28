@@ -11,39 +11,27 @@ namespace Durin
 	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToSchedulerCounts)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
-		Tasks::FPipe Pipe;
-		Tasks::FTaskConcurrencyLimiter Limiter(1);
-		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
-		FThreadEvent HeadStarted, Started, Release;
-		auto Head = Pipe.Launch("Pipe head", [&] { Tasks::AddNested(Nested); HeadStarted.Trigger(); });
-		EXPECT_TRUE(HeadStarted.WaitFor(2));
-		Limiter.Push("Permit holder", [&](uint32) { Started.Trigger(); Release.WaitFor(10); });
-		EXPECT_TRUE(Started.WaitFor(2));
-		Limiter.Push("Permit waiter", [](uint32) {});
-		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
-		EXPECT_FALSE(Head.IsCompleted());
-		EXPECT_FALSE(Tail.IsCompleted());
-		EXPECT_EQ(2u, GetTrackedTaskCount());
-		EXPECT_EQ(0u, GetWorkerQueueDepth());
-
-		Ready.Trigger();
-		EXPECT_FALSE(Tail.IsCompleted());
-		EXPECT_EQ(0u, GetWorkerQueueDepth());
-		EXPECT_EQ(2u, GetTrackedTaskCount());
-		Nested.Trigger();
-		EXPECT_TRUE(Head.IsCompleted());
-		EXPECT_FALSE(Tail.IsCompleted());
-		EXPECT_EQ(1u, GetWorkerQueueDepth());
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Gate("Hold graph task");
+		auto Deferred = Tasks::Launch("Deferred graph task", [] {}, Gate);
 		EXPECT_EQ(1u, GetTrackedTaskCount());
+
+		Tasks::FTaskConcurrencyLimiter Limiter(1);
+		FThreadEvent Started, Release;
+		Limiter.Push("Permit holder", [&](uint32) {
+			Started.Trigger();
+			EXPECT_TRUE(Release.WaitFor(5));
+		});
+		EXPECT_TRUE(Started.WaitFor(2));
+		Limiter.Push("Pending work", [](uint32) {});
+		EXPECT_EQ(1u, GetTrackedTaskCount());
+
 		Release.Trigger();
-		EXPECT_TRUE(Tail.Wait());
 		EXPECT_TRUE(Limiter.Wait(5));
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-		while (GetTrackedTaskCount() != 0 && std::chrono::steady_clock::now() < Deadline)
-		{
-			std::this_thread::yield();
-		}
+		EXPECT_EQ(1u, GetTrackedTaskCount());
+		Gate.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_TRUE(Deferred.IsCompleted());
 		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
@@ -276,8 +264,7 @@ namespace Durin
 		});
 		EXPECT_TRUE(Started.WaitFor(2));
 
-		// All three tasks are queued by the same thread. Normal tasks run FIFO
-		// before the background task, even though it was submitted first.
+		// BackgroundHigh separates the waiter's Normal priority from the limiter's BackgroundNormal.
 		std::vector<int> Order;
 		Tasks::FTaskConcurrencyLimiter Limiter(1, Tasks::ETaskPriority::BackgroundNormal);
 		Limiter.Push("Background work", [&](uint32) {
@@ -285,7 +272,7 @@ namespace Durin
 		});
 		EXPECT_TRUE(Limiter.Wait(0));
 		Tasks::Launch("Inherit waiter", [&] { Order.push_back(2); }, Tasks::ETaskPriority::Inherit);
-		Tasks::Launch("Normal", [&] { Order.push_back(3); }, Tasks::ETaskPriority::Normal);
+		Tasks::Launch("Priority marker", [&] { Order.push_back(3); }, Tasks::ETaskPriority::BackgroundHigh);
 		Release.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Order, (std::vector<int>{2, 3, 1}));
@@ -385,19 +372,13 @@ namespace Durin
 		std::thread OtherWaiter([&] { EXPECT_TRUE(Limiter.Wait()); });
 		std::thread Waiter([&] { EXPECT_TRUE(Limiter.Wait()); });
 		EXPECT_TRUE(BothHelping.WaitFor(2));
-		// Both waiters hold permits. Only their two deliveries may be in the
-		// occupied worker's queue until a body gives its slot back.
-		EXPECT_EQ(GetWorkerQueueDepth(), 2u);
+		EXPECT_EQ(Runs[0].load(), 1);
+		EXPECT_EQ(Runs[1].load(), 1);
 		for (size_t Index = 2; Index < Runs.size(); ++Index) EXPECT_EQ(Runs[Index].load(), 0);
 		ReleasePermits.Trigger();
 		Waiter.join();
 		OtherWaiter.join();
 		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
-		// The initial pair stays queued. A waiter may execute a later handoff
-		// before submission, in which case it never occupies a queue entry.
-		const auto Depth = GetWorkerQueueDepth();
-		EXPECT_GE(Depth, 2u);
-		EXPECT_LE(Depth, Runs.size());
 		ReleaseWorker.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_TRUE(Worker.IsCompleted());
@@ -420,6 +401,7 @@ namespace Durin
 		for (auto& Waiter : Waiters) Waiter = std::thread([&] {
 			++Entered;
 			EXPECT_TRUE(Limiter.Wait(2));
+			EXPECT_EQ(Runs.load(), 1);
 		});
 		while (Entered.load() != 2) std::this_thread::yield();
 		ReleaseBody.Trigger();

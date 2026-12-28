@@ -6,7 +6,7 @@
 
 namespace Durin::LowLevelTasks
 {
-	class FScheduler;
+	class FTaskDelivery;
 
 	// One owner reference backs either a direct execution or a queued delivery.
 	// Callers racing submission or inspecting state must hold their own lifetime pin.
@@ -52,27 +52,13 @@ namespace Durin::LowLevelTasks
 		}
 
 	private:
-		friend class FScheduler;
-		friend struct FTaskTestHarness;
+		friend class FTaskDelivery;
 		enum class EState : uint8 { Ready, Scheduled, Running, Expediting, Expedited, Completed };
-		auto TryPrepareLaunch() -> bool
-		{
-			auto Expected = EState::Ready;
-			return State.compare_exchange_strong(Expected, EState::Scheduled, std::memory_order_acq_rel);
-		}
 
 		auto TryClaimScheduled() -> bool
 		{
 			auto Expected = EState::Scheduled;
 			return State.compare_exchange_strong(Expected, EState::Running, std::memory_order_acquire);
-		}
-
-		// Exactly one queue consumer arrives, even if a helper claimed the entry.
-		auto ExecuteTask() -> void
-		{
-			if (!TryClaimScheduled()) return FinishExpedition(EState::Expediting);
-			RunEntry();
-			Complete();
 		}
 
 		auto RunEntry() -> void
