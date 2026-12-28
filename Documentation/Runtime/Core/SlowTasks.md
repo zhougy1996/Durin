@@ -9,7 +9,7 @@ Last reviewed: 2026-12-27
 ## Ownership and Lifetimes
 
 `Misc/SlowTask.h`, `Misc/ScopedSlowTask.h`, and `Misc/FeedbackContext.h` expose
-`FSlowTask`, `FScopedSlowTask`, and `FFeedbackContext`. Core contains no ImGui,
+`FSlowTask`, `FScopedSlowTask`, and `FFeedbackContext`. Core contains no UI,
 Engine, editor, native-window, or work-scheduler dependency for this service.
 
 `FScopedFeedbackContext` lexically redirects `FFeedbackContext::Get()` on the

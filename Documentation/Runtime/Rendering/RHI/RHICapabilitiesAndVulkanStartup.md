@@ -189,7 +189,7 @@ compute queue is provisioned. The [resource contract](RHIResourceTransitions.md#
 also checks sharing rules and the effective pipeline masks.
 RDG scheduling additionally requires explicit builder/view opt-in and an
 allocator supporting multi-queue lifetime proofs. A later main or
-ImGui detached surface must support the graphics/presentation family.
+detached surface must support the graphics/presentation family.
 `FVulkanDevice::ValidatePresentSupport` only validates compatibility; it never creates
 a wrapper for an unprovisioned family. An incompatible surface fails its new
 swapchain/viewport candidate before native swapchain creation and cannot disturb

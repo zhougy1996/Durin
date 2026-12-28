@@ -546,8 +546,7 @@ vertex/index usage share a device-owned mapped page pool. A discard lock reserve
 the full logical capacity, aligned to at least the device's
 non-coherent atom size and 16-byte alignment. Independent slices never share a
 flush atom. The original allocation remains the temporary-upload fallback;
-buffers no longer preallocate three complete physical versions. ImGui keeps
-its outer two-frame buffer ring and existing growth policy for that fallback.
+buffers no longer preallocate three complete physical versions.
 
 The initial shared page is 64 KiB. Backend growth doubles page capacity, rounded
 to 64 KiB and raised for larger requests, with at most four pages and 4 MiB of
@@ -591,7 +590,7 @@ uses the prior temporary-memory upload path and its existing synchronization.
 `Vulkan.Buffer.TryMappedWrite` and `Vulkan.Buffer.CommitMappedWrite` expose
 mapping acquisition and replay flush/barrier work in Tracy. This path removes
 the intermediate CPU byte allocation and replay memcpy when a mapped range
-is available; it does not remove the copy from ImGui's draw-list storage.
+is available.
 
 Frame end submits both provisioned command contexts, but records only the
 graphics context end-frame sync point for the two-slot pacing policy. Reusing

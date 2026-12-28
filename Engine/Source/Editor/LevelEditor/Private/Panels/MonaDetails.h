@@ -14,7 +14,6 @@ namespace Durin
 	struct FEditorHistoryCommands;
 	class DTransactor;
 	class FComponentCreation;
-	class MWindow;
 	class MOverlay;
 	class MModalLayer;
 	class MTreeView;
@@ -47,10 +46,8 @@ namespace Durin::LevelEditor
 			ComponentShare = Share;
 			SaveComponentShare = std::move(Save);
 		}
-		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;
-		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;
 		auto Settle(bool bCommit) -> bool;
 		auto Close() -> void;
@@ -75,7 +72,6 @@ namespace Durin::LevelEditor
 		PropertyEditor::FReferenceActions Actions;
 		std::shared_ptr<FLevelEditorCommands> Workspace;
 		std::optional<DetailsPanelTargeting::FTarget> Locked;
-		std::weak_ptr<MWindow> Window;
 		DetailsPanelTargeting::FTarget Selection;
 		struct FComponentOption
 		{

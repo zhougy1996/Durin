@@ -653,16 +653,6 @@ durin_add_native_test(AssetPackageReloadTests
 	EDITOR_ONLY
 )
 
-durin_add_native_test(MonaImGuiTests
-	DOMAINS editor-shell
-	MODULES mona-imgui
-	PRIVATE_SOURCE_OWNER MonaImGui
-	SOURCES Private/UIStyleTests.cpp Private/MonaImGuiBackendTests.cpp
-	LIBRARIES Core ApplicationCore RHI RenderCore MonaCore MonaImGui
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaImGui/Private
-	EDITOR_ONLY
-)
-
 durin_add_native_test(EditorShellTests
 	DOMAINS editor-shell
 	MODULES durin-ed level-editor main-frame

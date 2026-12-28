@@ -38,7 +38,6 @@ direction.
 | `Renderer` | Renderer scene representation, accepted Material-result adaptation, bounded exact Material/mesh shader-map and pipeline storage, view preparation, render passes, feature renderers, simple-element collection/GPU execution, and frame execution | [source](../../Engine/Source/Runtime/Renderer) |
 | `MonaCore` | [Retained widgets, layout, input and paint snapshots](../Runtime/Application/MonaWidgets.md), widget event and viewport display-source contracts with no application, native-window, or presentation lifetime | [source](../../Engine/Source/Runtime/MonaCore) |
 | `Mona` | Mona application lifetime, native windows, [native surfaces](../Runtime/Application/MonaWidgets.md#native-surfaces), game input routing, RHI-backed window presentation and higher-level viewport widgets | [source](../../Engine/Source/Runtime/Mona) |
-| `MonaImGui` | [Optional debug host integration](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle), platform input adapter, ImGui draw resources, widgets and third-party boundary | [source](../../Engine/Source/Runtime/MonaImGui) |
 | `Launch` | Runtime bootstrap, command-line launch, project selection, application lifetime, and runtime-variant UI-backend composition | [source](../../Engine/Source/Runtime/Launch) |
 
 ## Editor Modules

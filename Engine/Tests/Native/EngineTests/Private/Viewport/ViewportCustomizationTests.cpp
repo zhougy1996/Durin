@@ -6,7 +6,6 @@
 #include "Panels/MonaDetails.h"
 #include "Editor/EditorHistoryCommands.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MWindow.h"
 #include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
@@ -292,11 +291,9 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -338,7 +335,7 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	Search->RequestFocus();
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'q'}));
 	Refresh();
-	EXPECT_FALSE(Window->ContainsWidget(X));
+	EXPECT_FALSE(X->IsMounted());
 	ASSERT_TRUE(Key(EKey::Escape));
 	Refresh();
 	EXPECT_EQ(Search->GetText(), "sidelens");
@@ -439,11 +436,9 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
 	bool Allow = false;
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -475,12 +470,14 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 	Selection.SelectComponent(Camera);
 	EXPECT_TRUE(Custom->Write());
 	const auto Removed = Root.GetFocus();
+	ASSERT_TRUE(Removed);
 	ASSERT_TRUE(FDetailCustomizationRegistry::Get().Unregister(Guard.Handle));
 	Guard.Handle = {};
 	EXPECT_FALSE(Child->AreCustomizationsCurrent());
 	EXPECT_FALSE(Custom->Write());
 	Refresh();
-	EXPECT_FALSE(Window->ContainsWidget(Removed));
+	EXPECT_FALSE(Removed->IsMounted());
+	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
 	EXPECT_FALSE(Custom->Write());
 }
@@ -513,11 +510,9 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
 		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -535,7 +530,7 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	Key(EKey::Enter);
 	EXPECT_EQ(Spline->GetNumSplinePoints(), Before + 1);
 	Refresh();
-	EXPECT_FALSE(Window->ContainsWidget(Old));
+	EXPECT_FALSE(Old->IsMounted());
 	ASSERT_TRUE(History->Undo());
 	Refresh();
 	EXPECT_EQ(Spline->GetNumSplinePoints(), Before);
@@ -552,6 +547,7 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	Mesh->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
 	Key(EKey::Enter);
 	EXPECT_EQ(Mesh->GetMaterialOverride(0), Material);
+	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
 }
 
@@ -646,11 +642,9 @@ TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsIn
 		if (Switch) Selection.SelectActor(B);
 		return true;
 	}, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -674,6 +668,7 @@ TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsIn
 	Key(EKey::Enter);
 	EXPECT_EQ(Left->GetMaterialOverride(0), First);
 	EXPECT_EQ(Right->GetMaterialOverride(0), Second);
+	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
 }
 
@@ -710,11 +705,9 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 		if (ChangeSelection) Selection.SelectActor(A);
 		return true;
 	}, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -734,7 +727,7 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 	auto Old = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Enter));
 	Refresh();
-	EXPECT_FALSE(Window->ContainsWidget(Old));
+	EXPECT_FALSE(Old->IsMounted());
 	EXPECT_EQ(Left.size(), 1u);
 	EXPECT_EQ(Right.size(), 2u);
 	ASSERT_TRUE(Focus("ArrayClear"));
@@ -758,6 +751,7 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 	EXPECT_EQ(Left.size(), 1u);
 	EXPECT_EQ(Right.size(), 1u);
 	EXPECT_TRUE(History->CanRedo());
+	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
 }
 
@@ -781,11 +775,9 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
-	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
-	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
 	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -806,7 +798,7 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 	const auto Old = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Enter));
 	Refresh();
-	EXPECT_FALSE(Window->ContainsWidget(Old));
+	EXPECT_FALSE(Old->IsMounted());
 	ASSERT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
 	ASSERT_TRUE(Focus("ArrayRemove"));
 	ASSERT_TRUE(Key(EKey::Enter));

@@ -1,4 +1,4 @@
-// ImGui UI shader
+// Exercise vertex projection, color interpolation and texture sampling.
 
 struct VSInput
 {
@@ -19,8 +19,8 @@ struct ProjectionUniform {
     float2 uTranslate;
 };
 
-Texture2D<float4> FontTexture;
-SamplerState FontSampler;
+Texture2D<float4> SampledTexture;
+SamplerState SampledSampler;
 ConstantBuffer<ProjectionUniform> Projection;
 
 [shader("vertex")]
@@ -36,5 +36,5 @@ VSOutput VertexMain(VSInput input)
 [shader("fragment")]
 float4 FragmentMain(VSOutput input) : SV_Target
 {
-    return input.col * FontTexture.Sample(FontSampler, input.uv);
+    return input.col * SampledTexture.Sample(SampledSampler, input.uv);
 }

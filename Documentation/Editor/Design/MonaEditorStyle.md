@@ -6,7 +6,7 @@ Modules: EditorStyle, MainFrame, LevelEditor, ContentBrowser, Mona, MonaCore
 
 ## Ownership
 
-[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows bind to the same source. The immediate host uses its [own styling](UIStyle.md).
+[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows bind to the same source.
 
 [EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
 
@@ -27,8 +27,7 @@ defaults. Reapply appearance preferences or restart after editing a file.
   Mona widget dimensions already include their preference scale.
 
 When migrating a customized theme, move matching scene colors from
-`SemanticColors` to `Visuals`. Legacy controls read `MonaImGui.*.yaml`
-independently. Their ImGui color names do not map directly to widget roles.
+`SemanticColors` to `Visuals`.
 
 ## Roles
 

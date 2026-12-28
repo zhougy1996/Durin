@@ -8,7 +8,6 @@
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
-#include "Widgets/MWindow.h"
 #include "Workspace/LevelEditorCommands.h"
 
 #include "ViewportTestSupport.h"
@@ -447,20 +446,18 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
 	FEditorModeTools Manager;
 	FMonaWidgetRoot Root;
-	auto Window = std::make_shared<MWindow>();
 	ASSERT_TRUE(Root.SetSurface({480, 360}, 1));
-	ASSERT_TRUE(Root.SetContent(Window));
 	auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Fixture.Client.FocusActor(Actor); });
 	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
-	ASSERT_TRUE(Panel->Attach(Window));
+	ASSERT_TRUE(Root.SetContent(Panel->Content()));
+	ASSERT_TRUE(Panel->GetTree());
+	Panel->GetTree()->RequestFocus();
 	FEditorHistoryCommands History({}, {});
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
 		[] { return true; }, History);
 	FMonaWidgetRoot DetailsRoot;
-	auto DetailsWindow = std::make_shared<MWindow>();
 	ASSERT_TRUE(DetailsRoot.SetSurface({380, 480}, 1));
-	ASSERT_TRUE(DetailsRoot.SetContent(DetailsWindow));
-	Details->Attach(DetailsWindow, *Fixture.Editor.GetTransactions());
+	ASSERT_TRUE(DetailsRoot.SetContent(Details->Content(*Fixture.Editor.GetTransactions())));
 	Details->Refresh();
 	auto Key = [&](EKey Code) { return DetailsRoot.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	EXPECT_FALSE(Key(EKey::Tab));

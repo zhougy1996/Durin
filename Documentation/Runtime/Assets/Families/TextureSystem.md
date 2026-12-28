@@ -692,7 +692,7 @@ developer machines where a millisecond threshold would not.
 The editor previews the built platform representation and allows each mip level
 to be selected. The preview can show the original RGBA result or visualize the
 R, G, B, or A channel as opaque grayscale. Channel filtering renders into an
-offscreen RGBA8 texture and does not alter the shared ImGui shader. Every open
+offscreen RGBA8 texture. Every open
 texture document owns independent preview state and registered preview textures,
 so simultaneously visible documents cannot reuse or overwrite one another's
 image. Missing or invalid platform data falls back to canonical imported pixels

@@ -188,10 +188,10 @@ evidence and the unresolved private display policy are recorded in the
 
 Window resize follows a request/prepare boundary. Platform framebuffer callbacks
 overwrite the window's latest pending extent without enqueueing RHI work. Immediately
-before a scene or ImGui window submits its draw, `PrepareViewportForDraw()` consumes
+before a window submits its draw, `PrepareViewportForDraw()` consumes
 that extent. When RenderThread is active, Mona drains previously accepted render
 and RHI commands before calling the main-thread `RHIResizeViewport()` interface.
-This keeps older ImGui draw snapshots paired with their original back buffer even
+This keeps queued draws paired with their original back buffer even
 when a backend, such as Metal, replaces that buffer immediately. The barrier runs
 only for a new extent; ordinary frames and duplicate sizes do not add a wait, and
 no GPU-idle wait is added. `FSceneViewport::QueryPresentation(Generation, CompositionWindow)`
@@ -582,9 +582,7 @@ extent/count ranges, or no supported alpha choice reject the candidate before
 
 The published backbuffer format is derived from the actual selected swapchain
 image format, which may differ from the caller's preferred format. Render-pass
-and framebuffer views must use that published actual format. MonaImGui caches
-one graphics pipeline per observed backbuffer format and creates its render-pass
-layout from the same format; the Vulkan selector prefers either RGBA or BGRA
+and framebuffer views must use that published actual format. The Vulkan selector prefers either RGBA or BGRA
 sRGB output before a linear fallback. Main and detached viewport qualification records public clear/present work in addition to
 candidate failure, unavailable output, resize, recovery, and teardown.
 

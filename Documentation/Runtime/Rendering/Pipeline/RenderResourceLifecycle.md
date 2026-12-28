@@ -2,7 +2,7 @@
 
 Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardown, and shutdown auditing.
 
-Modules: RenderCore, Engine, Renderer, MonaImGui
+Modules: RenderCore, Engine, Renderer
 
 Last reviewed: 2026-12-25
 
@@ -242,11 +242,7 @@ until the deferred C++ cleanup boundary.
 ## Producer Teardown
 
 An unloadable producer stops admission and flushes accepted render commands
-while its native code and the RHI backend remain mapped. MonaImGui first flushes
-previously accepted draw or upload work that can retain non-owning viewport or
-backend pointers. It then destroys platform and renderer viewport data,
-releases backend RHI ownership, and flushes newly queued release work before
-module shutdown returns.
+while its native code and the RHI backend remain mapped.
 
 Process-level consumer detachment and module ordering are defined by
 [Runtime Lifecycle](../../Application/RuntimeLifecycle.md). Module-owned callable and DLL

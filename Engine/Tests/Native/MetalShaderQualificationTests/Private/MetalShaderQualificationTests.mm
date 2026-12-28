@@ -103,12 +103,12 @@ namespace
 		return std::string((const char*)Code->getBufferPointer(), Code->getBufferSize());
 	}
 
-	enum class EFixture { Compute, Culling, ResourceArray, ImGuiVertex, ImGuiFragment };
+	enum class EFixture { Compute, Culling, ResourceArray, TexturedQuadVertex, TexturedQuadFragment };
 
 	auto TranslateSpirvToMetal(const std::string& Spirv, EFixture Fixture) -> std::string
 	{
-		const auto Stage = Fixture == EFixture::ImGuiVertex ? SpvExecutionModelVertex
-			: Fixture == EFixture::ImGuiFragment ? SpvExecutionModelFragment : SpvExecutionModelGLCompute;
+		const auto Stage = Fixture == EFixture::TexturedQuadVertex ? SpvExecutionModelVertex
+			: Fixture == EFixture::TexturedQuadFragment ? SpvExecutionModelFragment : SpvExecutionModelGLCompute;
 		const bool bAuthoredCulling = Fixture == EFixture::Culling;
 		if (Spirv.empty() || Spirv.size() % sizeof(SpvId) != 0)
 		{
@@ -174,7 +174,7 @@ namespace
                         }
                         if (!Found) { ADD_FAILURE() << "Unknown culling resource: " << Name; BindingResult = SPVC_ERROR_INVALID_ARGUMENT; break; }
                     }
-                    // Native buffer zero holds the ImGui vertex stream.
+                    // Native buffer zero holds the TexturedQuad vertex stream.
                     else if (Type == SPVC_RESOURCE_TYPE_UNIFORM_BUFFER) Binding.msl_buffer = unsigned(Index) + 1;
                     else if (Type == SPVC_RESOURCE_TYPE_SEPARATE_IMAGE) Binding.msl_texture = unsigned(Index);
                     else Binding.msl_sampler = unsigned(Index);
@@ -1099,18 +1099,18 @@ namespace
 		}
 	}
 
-	TEST(FMetalShaderQualificationTests, AuthoredImGuiDrawSamplesTextureIntoCheckedPixel)
+	TEST(FMetalShaderQualificationTests, AuthoredTexturedQuadDrawSamplesTextureIntoCheckedPixel)
 	{
 		@autoreleasepool
 		{
 			const std::string VertexSpirv = CompileShaderCode(
-				"ImGui.slang", "VertexMain", SLANG_SPIRV);
+				"TexturedQuad.slang", "VertexMain", SLANG_SPIRV);
 			const std::string FragmentSpirv = CompileShaderCode(
-				"ImGui.slang", "FragmentMain", SLANG_SPIRV);
+				"TexturedQuad.slang", "FragmentMain", SLANG_SPIRV);
 			ASSERT_FALSE(VertexSpirv.empty());
 			ASSERT_FALSE(FragmentSpirv.empty());
-			const std::string VertexMetal = TranslateSpirvToMetal(VertexSpirv, EFixture::ImGuiVertex);
-			const std::string FragmentMetal = TranslateSpirvToMetal(FragmentSpirv, EFixture::ImGuiFragment);
+			const std::string VertexMetal = TranslateSpirvToMetal(VertexSpirv, EFixture::TexturedQuadVertex);
+			const std::string FragmentMetal = TranslateSpirvToMetal(FragmentSpirv, EFixture::TexturedQuadFragment);
 			ASSERT_FALSE(VertexMetal.empty());
 			ASSERT_FALSE(FragmentMetal.empty());
 			NSString* VertexSource = [[NSString alloc] initWithBytes:VertexMetal.data()
@@ -1162,16 +1162,16 @@ namespace
 			id<MTLBuffer> ProjectionBuffer = [Device newBufferWithBytes:Projection length:sizeof(Projection) options:MTLResourceStorageModeShared];
 			ASSERT_NE(VertexBuffer, nil);
 			ASSERT_NE(ProjectionBuffer, nil);
-			MTLTextureDescriptor* FontDesc = [MTLTextureDescriptor
+			MTLTextureDescriptor* SampledDesc = [MTLTextureDescriptor
 				texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
 				width:1 height:1 mipmapped:NO];
-			FontDesc.storageMode = MTLStorageModeShared;
-			FontDesc.usage = MTLTextureUsageShaderRead;
-			id<MTLTexture> Font = [Device newTextureWithDescriptor:FontDesc];
-			ASSERT_NE(Font, nil);
-			const uint8_t FontPixel[4] = {128, 64, 255, 255};
-			[Font replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
-				withBytes:FontPixel bytesPerRow:sizeof(FontPixel)];
+			SampledDesc.storageMode = MTLStorageModeShared;
+			SampledDesc.usage = MTLTextureUsageShaderRead;
+			id<MTLTexture> Sampled = [Device newTextureWithDescriptor:SampledDesc];
+			ASSERT_NE(Sampled, nil);
+			const uint8_t SampledPixel[4] = {128, 64, 255, 255};
+			[Sampled replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+				withBytes:SampledPixel bytesPerRow:sizeof(SampledPixel)];
 			MTLSamplerDescriptor* SamplerDesc = [MTLSamplerDescriptor new];
 			SamplerDesc.minFilter = MTLSamplerMinMagFilterNearest;
 			SamplerDesc.magFilter = MTLSamplerMinMagFilterNearest;
@@ -1197,7 +1197,7 @@ namespace
 			[Encoder setRenderPipelineState:Pipeline];
 			[Encoder setVertexBuffer:VertexBuffer offset:0 atIndex:0];
 			[Encoder setVertexBuffer:ProjectionBuffer offset:0 atIndex:1];
-			[Encoder setFragmentTexture:Font atIndex:0];
+			[Encoder setFragmentTexture:Sampled atIndex:0];
 			[Encoder setFragmentSamplerState:Sampler atIndex:0];
 			[Encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 			[Encoder endEncoding];

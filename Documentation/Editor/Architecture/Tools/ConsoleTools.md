@@ -14,7 +14,7 @@ MainFrame's private `FConsoleToolAdapter` merges the existing
 `IMainFrameModule::CreateDefaultMainFrame`; the adapter holds a weak object handle and a
 detached service endpoint, never a process-global editor lookup or cached provider.
 MainFrame owns a single `FConsoleSession` for execution, help, completion and
-receipt polling. The ImGui panel and Mona view share its history, filters,
+receipt polling. The Mona view uses the session’s history, filters,
 command draft and bounded records. Mona identifies rows by monotonically
 assigned record ID so front eviction can preserve a manual scroll anchor.
 The drawer and window reuse one view. Only explicit submission executes a draft.

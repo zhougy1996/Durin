@@ -104,42 +104,6 @@ bottom, the button changes to **Latest**, then shows the number of new
 matching records as they arrive. Select it to jump back and resume. Scrolling to the bottom
 also resumes following. Turn off **Follow** to hold the current position.
 
-### Legacy ImGui Console
-
-- **Search output** filters log messages, command echoes, results, and errors.
-- Log records use compact colored `T`, `D`, `I`, `W`, `E`, and `F` level
-  initials centered in one fixed-width slot with a slightly emphasized weight.
-  Source and Message follow naturally without
-  padded columns. Info uses the theme's success green, while Debug, Warn, and
-  Error/Fatal use the theme's info blue, warning amber, and error red. Hover a
-  level for its full name, or a Source value to inspect its module, thread, and
-  source location.
-- The toolbar's **Level** dropdown selects the minimum visible log level:
-  Trace, Debug, Info, Warn, Error, or Fatal. It defaults to Trace (all logs).
-  Selecting Error shows Error and Fatal; selecting Warn also includes Warn.
-  Selection applies immediately and closes the dropdown. The level filter does
-  not hide command results. Options contains Auto Scroll; level selection is
-  available directly on the toolbar.
-- **Auto Scroll** keeps the view at the newest record while the user is already
-  at the bottom. Scrolling upward temporarily suspends following for incoming
-  logs; submitting a command still reveals its echo and result. Its checkbox
-  in Options applies immediately and keeps the popup open when toggled.
-- The down-arrow toolbar action jumps to the latest visible record on demand.
-- Long records wrap to the available panel width instead of requiring
-  horizontal scrolling. Large histories retain variable-height viewport
-  clipping so wrapping does not require drawing every retained record.
-- Right-click an output record and choose **Copy Record** to copy that record,
-  including any text that wraps onto additional display lines.
-- The toolbar's copy button and the context menu's **Copy Visible** copy all
-  records matching the current filters. **Clear** is available in both places
-  and has the same behavior as the `clear` command.
-
-**Clear** removes the Console's currently displayed records but does not rewind
-its logger cursor, delete retained logger history, or truncate the log file.
-Already consumed records are therefore not replayed after a clear; new records
-continue from the current sequence. Log files continue to use the normal
-runtime log path documented in `Documentation/Development/Build/BuildAndRun.md`.
-
 ## Registering A Command
 
 Runtime modules register commands through `FConsoleCommandRegistry` in Core and

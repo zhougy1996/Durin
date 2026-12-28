@@ -102,7 +102,7 @@ and metadata through process exit.
 
 Startup reads the optional user override file without copying a template or
 creating an empty file. Existing entries remain explicit overrides. Logging,
-crash capture, ImGui and cache storage prepare their own directories as needed.
+crash capture and cache storage prepare their own directories as needed.
 Staged Game validates writable paths against its application data root before
 publishing them. See [Game deployment](GameDeployment.md) for the writable path policy.
 
@@ -465,32 +465,13 @@ are current when the engine redraws viewports. It calls `SubmitSurfaces`
 after scene submission and before the render-frame end command. Both calls
 require a live Mona application.
 
-An explicit [MonaImGui](../../../Engine/Source/Runtime/MonaImGui/Public/MonaImGui.h)
-host owns initialization after Mona rendering starts, brackets its own draws
-with `MonaImGui::NewFrame` and `MonaImGui::Render`, and calls
-`MonaImGui::Shutdown` before Mona and the render services stop. Neither
-Launch nor the widget tree drives that lifecycle.
-
-The optional debug host keeps its application and the previous platform
-message handler alive through shutdown. Its [input adapter](../../../Engine/Source/Runtime/MonaImGui/Private/Backend/ImGuiMonaImpl.cpp)
-handles device input only for bound non-retained viewports in its current
-context. Other windows and modal routing stay with the previous handler.
-Window geometry and focus changes reach Mona as well. Shutdown restores the
-previous handler only if the adapter still owns the slot.
-
-MonaImGui owns its font atlas, shader map, pipeline cache, viewport draw
-snapshots and buffer rings. Its RHI adapter presents directly. Retained
-presentation receipts and review samples belong to Mona. The
-[shader source](../../../Engine/Shaders/Slang/ImGui.slang) also serves
-reflection and GPU qualification fixtures without linking the debug module.
-
 The [Level workspace](../../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup) submits the scene on the native window containing the active Mona viewport.
 
 MonaCore owns the [retained widget tree](MonaWidgets.md), event and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,
 and higher-level viewport widgets. Engine exposes MonaCore display-source
 contracts publicly and links Mona privately for its concrete application and
-window integration; MonaCore and Mona never depend on Engine or MonaImGui.
+window integration. MonaCore and Mona do not depend on Engine.
 
 On Windows, an operating-system window move/resize loop may remain inside the
 outer GLFW event pump while dispatching native messages. ApplicationCore

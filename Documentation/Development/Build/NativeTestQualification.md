@@ -32,7 +32,7 @@ synchronization2 and native events and fail on unsupported devices rather than
 counting full-barrier fallback as a pass. For scene output and aliasing,
 run `SceneRenderQualificationTests` on the native device of each host.
 `ShaderDrawQualificationTests` checks exact hit-proxy IDs and distances,
-ImGui color and clipping, and Metal binary shader creation. Both targets
+textured quad color and clipping, and Metal binary shader creation. Both targets
 run inline and threaded without a second device.
 
 Run `VulkanRHIIntegrationTests` and `VulkanQueueQualificationTests` on

@@ -36,7 +36,7 @@ durin_add_native_test(MetalShaderQualificationTests
 		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/InstanceCulling.slang"
 		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/ComputeShaderUtils.inl"
 		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/InstanceCullingLoadBalancer.inl"
-		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/ImGui.slang"
+		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/Qualification/TexturedQuad.slang"
 	DATA_DIRECTORIES "${DURIN_PROJECT_ROOT_DIR}/Tests/Data/MetalShaderQualification"
 	RESOURCE_LOCKS "durin-gpu"
 )

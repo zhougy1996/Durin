@@ -398,8 +398,7 @@ selected transitions, and the same public copy semantics. Buffer writes leave
 the written bytes in `TransferWrite`. Standalone texture updates use the
 published access to enter transfer write for the whole texture, including
 unused mips. Only copied texels become defined. Subsequent rectangles
-order writes on the affected subresource. ImGui transitions once to the
-consumer after the batch. Packed graph uploads use the graph prologue
+order writes on the affected subresource. Packed graph uploads use the graph prologue
 and leave publication to the epilogue. Upload and readback APIs take no
 source access argument.
 
@@ -416,7 +415,7 @@ Metal and Vulkan copy the contiguous bytes to owned staging before returning.
 The normalized region supplies destination offsets and extent, with depth one
 for 2D and layer zero for volumes. Metal uses the packed row and slice pitches.
 Vulkan respects the device's staging alignment and records the copy through
-the decorated context. Complete mip/face initialization and ImGui dirty-region
+the decorated context. Complete mip/face initialization and dirty-region
 batches transition to the consumer state after the complete batch.
 
 Each Metal queue owns separate upload and readback pools. Both allocate

@@ -44,7 +44,6 @@ namespace Durin::LevelEditor
 			Tests::FActorEditorFixture Editor;
 			FLevelEditorContext Context;
 			FMonaWidgetRoot Root;
-			std::shared_ptr<MWindow> Window = std::make_shared<MWindow>();
 			const AActor* Focused = nullptr;
 			bool Allow = true;
 			std::string LevelRename;
@@ -65,17 +64,23 @@ namespace Durin::LevelEditor
 				Context.EditorHost = Editor.GetEditor();
 				Context.SynchronizeActiveWorld();
 				ASSERT_TRUE(Root.SetSurface({480, 360}, 1));
-				ASSERT_TRUE(Root.SetContent(Window));
 			}
 
 			auto TearDown() -> void override
 			{
-				Panel->Close();
 				Root.SetContent(nullptr);
+				Panel->Close();
 				if (!OwnsApplication) return;
 				Mona::FMonaApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = PreviousExit;
+			}
+
+			auto MountOutliner() -> void
+			{
+				ASSERT_TRUE(Root.SetContent(Panel->Content()));
+				ASSERT_TRUE(Panel->GetTree());
+				Panel->GetTree()->RequestFocus();
 			}
 
 			auto Tick() -> void
@@ -183,7 +188,7 @@ namespace Durin::LevelEditor
 		{
 			auto* Actor = Context.GetLevel()->SpawnActor<ACameraActor>("Beacon");
 			ASSERT_TRUE(Actor && Actor->SetActorLabel("FooFOO"));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Search = Panel->GetSearch();
 			auto Paint = [&](const char* Query) {
@@ -215,7 +220,7 @@ namespace Durin::LevelEditor
 				if (I) ASSERT_TRUE(Actor->AttachToActor(Actors[(I - 1) / 4]));
 				Actors.push_back(Actor);
 			}
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto Rows = [&] { return Tree->GetItemsSource()->GetItems().size() - 1; };
@@ -241,7 +246,8 @@ namespace Durin::LevelEditor
 		TEST_F(FMonaWorldOutlinerTests, DoubleClickFocusesTheCurrentActorOnce)
 		{
 			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Alpha");
-			ASSERT_TRUE(Actor && Panel->Attach(Window));
+			ASSERT_TRUE(Actor);
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			const auto Point = FindLabel("Alpha");
 			ASSERT_TRUE(Point);
@@ -268,7 +274,7 @@ namespace Durin::LevelEditor
 			auto* Actors = Context.GetActorEditor();
 			const auto Folder = Actors->CreateActorFolder(*Level, {}, {&Actor, 1}, {false});
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Folder, "Props", {false}));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			const bool Visible = FindLabel("Alpha").has_value();
 			auto Point = FindLabel("Props");
@@ -289,7 +295,7 @@ namespace Durin::LevelEditor
 			auto* Last = Context.GetLevel()->SpawnActor<AActor>("Bravo");
 			ASSERT_TRUE(First && Last);
 			Context.GetMutableSelectionSet().SelectActor(First);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(Panel->GetTree()->HasFocus());
 			auto& Registry = Commands->Bindings;
@@ -329,15 +335,15 @@ namespace Durin::LevelEditor
 			C->SetActorHiddenInGame(true);
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, A);
 			auto Body = Panel->Content();
-			ASSERT_TRUE(Window->SetContent(Body));
+			ASSERT_TRUE(Root.SetContent(Body));
 			Tick();
 			auto Tree = Panel->GetTree();
 			Panel->GetSearch()->SetText("Alpha");
 			Tick();
-			ASSERT_TRUE(Window->SetContent(nullptr));
+			ASSERT_TRUE(Root.SetContent(nullptr));
 			Tick();
 			EXPECT_EQ(Body, Panel->Content());
-			ASSERT_TRUE(Window->SetContent(Body));
+			ASSERT_TRUE(Root.SetContent(Body));
 			Tick();
 			EXPECT_EQ(Tree, Panel->GetTree());
 			EXPECT_EQ(Panel->GetSearch()->GetText(), "Alpha");
@@ -392,7 +398,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(C->SetActorLabel(LongName));
 			B->SetActorHiddenInGame(true);
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, A);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Eye = [&](std::string_view Name) {
 				auto Label = FindLabel(Name);
@@ -443,7 +449,7 @@ namespace Durin::LevelEditor
 			auto* Level = Context.GetLevel();
 			for (int I = 0; I < 24; ++I) ASSERT_TRUE(Level->SpawnActor<AActor>(std::format("Item{:02}", I)));
 			ASSERT_TRUE(Root.SetSurface({458, 253}, 1));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			ASSERT_TRUE(Tree->SetScrollOffset(5.5f * Tree->GetLineHeight()));
@@ -483,7 +489,7 @@ namespace Durin::LevelEditor
 		{
 			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Target");
 			ASSERT_TRUE(Actor);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Press = [&](EKey Key, EKeyModFlags Mods = {}) {
 				Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods});
@@ -523,7 +529,7 @@ namespace Durin::LevelEditor
 			FEditorHistoryCommands Workspace({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 				{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
 			Commands->WorkspaceCommands = Workspace.Actions;
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			constexpr auto Ctrl = EKeyModFlags::Control;
 			PressKey(EKey::H);
@@ -555,7 +561,7 @@ namespace Durin::LevelEditor
 			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Original");
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			PressKey(EKey::F2);
 			TypeName(U"Updated");
@@ -579,7 +585,7 @@ namespace Durin::LevelEditor
 			auto* B = Level->SpawnActor<AActor>("Bravo");
 			ASSERT_TRUE(A && B);
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Panel->GetSearch()->SetText("Bravo");
 			Tick();
 			PressKey(EKey::F2);
@@ -621,7 +627,7 @@ namespace Durin::LevelEditor
 			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Original");
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			PressKey(EKey::F2);
 			ASSERT_TRUE(FindLabel("Rename Actor"));
@@ -643,7 +649,7 @@ namespace Durin::LevelEditor
 			const auto Second = Actors->CreateActorFolder(*Level, {}, {}, {false});
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, First, "Props", {false}));
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Second, "Lights", {false}));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(FindLabel("Lights"));
 			Click(*FindLabel("Lights"));
@@ -678,7 +684,7 @@ namespace Durin::LevelEditor
 		TEST_F(FMonaWorldOutlinerTests, FolderCreationAndDeletionShareHistory)
 		{
 			auto* Level = Context.GetLevel();
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			Allow = false;
 			Tick();
@@ -717,7 +723,7 @@ namespace Durin::LevelEditor
 		TEST_F(FMonaWorldOutlinerTests, NewFolderSelectsAndStartsRenameForRootAndNestedRows)
 		{
 			auto* Level = Context.GetLevel();
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_NO_FATAL_FAILURE(ChooseMenu(LevelDisplayName(Level), "New Folder"));
 			ASSERT_TRUE(FindLabel("Rename Folder"));
@@ -762,7 +768,7 @@ namespace Durin::LevelEditor
 			const auto Parent = Actors->CreateActorFolder(*Level, {}, {&A, 1}, {false});
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Parent, "Source", {false}));
 			Context.GetMutableSelectionSet().SetSelectedActors({A, Child, B}, B);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			Panel->GetSearch()->SetText("Alpha");
 			Tick();
@@ -800,7 +806,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Actors->CreateActorFolder(*Level, {}, {}, {false}).IsValid());
 			const auto Child = Actors->CreateActorFolder(*Level, Parent, {}, {false});
 			ASSERT_TRUE(Child.IsValid());
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Source", "Delete Folder"));
 			ASSERT_EQ(Level->GetActorFolders().size(), 2u);
@@ -826,7 +832,7 @@ namespace Durin::LevelEditor
 			auto* Actors = Context.GetActorEditor();
 			const auto Folder = Actors->CreateActorFolder(*Level, {}, {}, {false});
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Folder, "Props", {false}));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(FindLabel("Props"));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Props")}));
@@ -851,7 +857,7 @@ namespace Durin::LevelEditor
 
 		TEST_F(FMonaWorldOutlinerTests, LevelRenameUsesToolkitAndCancellationNeverCommits)
 		{
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			const auto Name = LevelDisplayName(Context.GetLevel());
 			ASSERT_TRUE(FindLabel(Name));
@@ -889,7 +895,7 @@ namespace Durin::LevelEditor
 			auto* Actor = Level->SpawnActor<AActor>("First");
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			PressKey(EKey::F2);
 			ASSERT_TRUE(FindLabel("Rename Actor"));
@@ -904,6 +910,7 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(FindLabel("Rename Actor"));
 			PressKey(EKey::F2);
 			TypeName(U"Uncommitted");
+			ASSERT_TRUE(Root.SetContent(nullptr));
 			Panel->Close();
 			EXPECT_EQ(Next->GetActorLabel(), "Next");
 		}
@@ -913,7 +920,7 @@ namespace Durin::LevelEditor
 			auto* Level = Context.GetLevel();
 			std::string Error;
 			Context.ReportError = [&](std::string Message) { Error = std::move(Message); };
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			PressKey(EKey::V, EKeyModFlags::Control);
 			EXPECT_FALSE(Error.empty());
@@ -956,7 +963,7 @@ namespace Durin::LevelEditor
 			auto* B = Level->SpawnActor<AActor>("Bravo");
 			ASSERT_TRUE(A && B);
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Alpha", "Rename"));
 			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
@@ -1001,7 +1008,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(A && B);
 			auto& Selection = Context.GetMutableSelectionSet();
 			Selection.SelectActor(A);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(FindLabel("Bravo"));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Bravo")}));
@@ -1062,7 +1069,7 @@ namespace Durin::LevelEditor
 			auto* B = Level->SpawnActor<AActor>("Second");
 			ASSERT_TRUE(A && B);
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			PressKey(EKey::Delete);
 			ASSERT_TRUE(FindLabel("Delete 2 actor(s)?"));
@@ -1084,7 +1091,7 @@ namespace Durin::LevelEditor
 			auto* First = Level->SpawnActor<AActor>("Alpha");
 			auto* Last = Level->SpawnActor<AActor>("Bravo");
 			ASSERT_TRUE(First && Last);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto Search = Panel->GetSearch();
@@ -1150,12 +1157,13 @@ namespace Durin::LevelEditor
 			First->SetActorHiddenInGame(false);
 			Tick();
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
-			Window->RequestCloseWindow();
+			ASSERT_TRUE(Root.SetContent(nullptr));
+			Panel->Close();
 			Root.Update();
-			EXPECT_FALSE(Panel->IsOpen());
+			EXPECT_FALSE(Panel->GetTree());
 			EXPECT_FALSE(Root.GetFocus());
 			EXPECT_FALSE(Tree->GetTreeItemsSource()->IsCurrent());
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			EXPECT_NE(Panel->GetTree(), Tree);
 			Search->SetText("stale");
@@ -1193,7 +1201,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Companion->SetContent(Field));
 			ASSERT_TRUE(App.AddNativeWindow(Companion, nullptr, false));
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Companion, Field));
-			ASSERT_TRUE(Root.SetContent(nullptr));
+			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(Native);
 			ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 			Companion->AddChildWindow(Window);
@@ -1202,10 +1210,11 @@ namespace Durin::LevelEditor
 			Input->OnWindowFocus(Native, true);
 			EXPECT_EQ(App.GetFocusedWindow(), Native);
 			EXPECT_EQ(App.GetActiveTopLevelWindow(), Companion);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_TRUE(Window->SetContent(Panel->Content()));
 			Panel->Refresh();
 			auto Tree = Panel->GetTree();
 			auto Search = Panel->GetSearch();
+			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Window, Tree));
 			ASSERT_FALSE(App.SetSurfaceDefaultFocus(Window, Field));
 			App.PrepareSurfaces();
 			EXPECT_TRUE(Tree->HasFocus());
@@ -1273,7 +1282,9 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Focused, Actor);
 			EXPECT_EQ(Search->GetText(), "T");
 			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			ASSERT_TRUE(Window->SetContent(nullptr));
 			Panel->Close();
+			Window->RequestDestroyWindow();
 			App.FlushPendingWindowDestroys();
 		}
 
@@ -1284,7 +1295,7 @@ namespace Durin::LevelEditor
 			auto* B = Level->SpawnActor<AActor>("Bravo");
 			auto* C = Level->SpawnActor<AActor>("Charlie");
 			ASSERT_TRUE(A && B && C);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto& Selection = Context.GetMutableSelectionSet();
@@ -1321,7 +1332,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(A && B);
 			auto& Selection = Context.GetMutableSelectionSet();
 			Selection.SetSelectedActors({A, B}, B);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Panel->Refresh();
 			auto Tree = Panel->GetTree();
 			Root.Update();
@@ -1359,7 +1370,7 @@ namespace Durin::LevelEditor
 				Transform.Translation.x = Actor == Parent ? 10.0 : 3.0;
 				ASSERT_TRUE(Actor->SetActorTransform(Transform));
 			}
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			const auto Name = LevelDisplayName(Level);
 			auto* History = Editor.GetTransactions();
@@ -1407,7 +1418,7 @@ namespace Durin::LevelEditor
 			const auto Inner = Actors->CreateActorFolder(*Level, {}, {}, {false});
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Outer, "Outer", {false}));
 			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Inner, "Inner", {false}));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_NO_FATAL_FAILURE(Drop("Inner", "Outer"));
 			EXPECT_EQ(Level->GetActorFolders().back().ParentId, Outer);
@@ -1443,7 +1454,7 @@ namespace Durin::LevelEditor
 				Actors.push_back(Actor);
 			}
 			ASSERT_TRUE(Actors[2]->AttachToActor(Actors[1]));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			ASSERT_FALSE(FindLabel("Item02"));
@@ -1474,7 +1485,7 @@ namespace Durin::LevelEditor
 			auto* B = Level->SpawnActor<AActor>("Bravo");
 			ASSERT_TRUE(A && B);
 			for (auto* Actor : {A, B}) ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			FVector2f End;
 			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
@@ -1489,10 +1500,11 @@ namespace Durin::LevelEditor
 			Allow = true;
 			EXPECT_FALSE(A->GetAttachParentActor());
 			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			ASSERT_TRUE(Root.SetContent(nullptr));
 			Panel->Close();
 			Tick();
 			EXPECT_FALSE(Root.IsDragDropping());
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
 			std::string Error;
@@ -1514,7 +1526,7 @@ namespace Durin::LevelEditor
 			auto* Actor = Level->SpawnActor<AActor>("PlayTarget");
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto Before = Tree->GetTreeItemsSource();
@@ -1566,7 +1578,7 @@ namespace Durin::LevelEditor
 		TEST_F(FMonaWorldOutlinerTests, BoundedRowsAcrossScrollFilterResizeAndReveal)
 		{
 			auto* Level = Context.GetLevel();
-			ASSERT_TRUE(Panel->Attach(Window));
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			auto Tree = Panel->GetTree();
 			int32 Created = 0;
 			for (int32 Count : {1000, 10000})

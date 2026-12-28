@@ -2,7 +2,7 @@
 
 Summary: Define platform-window decoration modes and the native Windows and macOS custom-title-bar boundaries.
 
-Modules: ApplicationCore, MonaCore, MonaImGui, MainFrame
+Modules: ApplicationCore, MonaCore, MainFrame
 
 ## Decoration Modes
 
@@ -22,12 +22,7 @@ only between `System` and `None`. The Mona editor primary uses a system frame on
 `FGlfwWindow` owns the ApplicationCore WndProc installed after GLFW creates the
 `HWND` and before the hidden window is shown. It stores and chains the GLFW
 procedure, restores it once before destruction, and exposes one composition point
-for native window features. A later MonaImGui viewport hook chains in this order:
-
-```text
-MonaImGui viewport procedure -> FGlfwWindow procedure -> GLFW procedure
-```
-
+for native window features.
 Features such as modal-loop continuation extend this bridge instead of installing
 a competing ApplicationCore hook.
 
@@ -145,7 +140,7 @@ timeline before adding another synchronization mechanism.
 
 The renderer publishes one complete `FWindowTitleBarLayout` generation per frame.
 Its rectangles are integer renderer-aligned logical client units and contain no
-Win32, Cocoa, GLFW, DWM, or ImGui types. On Windows these units are client pixels.
+Win32, Cocoa, GLFW, or DWM types. On Windows these units are client pixels.
 The native bridge converts a `WM_NCHITTEST` screen point to client space once and
 evaluates:
 

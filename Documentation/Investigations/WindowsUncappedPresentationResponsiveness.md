@@ -58,8 +58,7 @@ The ordinary-frame dependency chain is:
    calls `CompletionTask.Wait`. The
    [task wait](../../Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp)
    waits for task progress without dispatching Win32 messages.
-3. [ImGuiRHIImpl](../../Engine/Source/Runtime/MonaImGui/Private/Backend/ImGuiRHIImpl.cpp)
-   obtains the backbuffer synchronously on the rendering thread.
+3. The former `ImGuiRHIImpl` obtained the backbuffer synchronously on the rendering thread.
    [AcquireBackBufferSynchronously](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp)
    waits for an RHI operation; [FRHIThread::WaitForSerial](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp)
    also uses a non-pumping condition-variable wait.

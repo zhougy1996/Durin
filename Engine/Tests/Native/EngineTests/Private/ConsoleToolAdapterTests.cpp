@@ -421,7 +421,7 @@ namespace Durin::MainFrame
 		Root.Update();
 	}
 
-	TEST_F(FConsoleToolTests, NotificationSubsystemUsesFrameDeltaWithoutMainFrameOrAnImGuiFrame)
+	TEST_F(FConsoleToolTests, NotificationSubsystemUsesFrameDeltaWithoutMainFrame)
 	{
 		auto& Notifications = Host->GetNotificationManager();
 		const auto Id = Notifications.Post({.Message = "Headless notification", .DurationSeconds = 1.0f});

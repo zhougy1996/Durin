@@ -394,55 +394,10 @@ Repository call sites do not invoke `TracySetProgramName` directly. Core's
 profiling adapter formats and retains program-name storage because Tracy may
 consume the supplied character pointer asynchronously.
 
-The main-thread UI path is split into `EngineLoop.UIFrameBuild`,
-`EngineLoop.SceneSubmission`, `EngineLoop.UISubmission`, and
-`EngineLoop.RenderSyncWait`. UI frame construction contains
-`MonaImGui.PlatformNewFrame`, `MonaImGui.NewFrame`, and `Mona.DrawWindows`;
-window drawing includes `LevelEditor.DrawWorkspace`, its SceneViewport,
-WorldOutliner and Details zones, and `ContentBrowser.PrepareForDraw` and
-`ContentBrowser.HostPresenters`. UI submission separates draw-data finalization,
-main-viewport submission, platform-window updates, and platform-window submission
-under `MonaImGui.*`. These are CPU elapsed-time zones; frame synchronization may
-include downstream backlog. There is no separate UI tick phase.
-
-ImGui RHI instrumentation separates main-thread `MonaImGui.RHI.PrepareViewport`,
-`SnapshotDrawData`, `EnqueueViewport`, and `PrepareTextures` work from render-thread
-`RenderViewport`, `BeginViewport`, `GetBackBuffer`, `RenderDrawData`, and
-`EndViewport` recording. All shortened names here have the `MonaImGui.RHI.` prefix.
-`UpdateBuffers` contains `GrowVertexBuffer` / `GrowIndexBuffer`, `LockBuffers`,
-`CopyBuffers`, and `UnlockBuffers`; its zone text reports required upload bytes and
-existing buffer capacities. `ProjectionUniform`, `SetupRenderState`, and
-`DrawCommands` isolate state preparation and draw recording. Draw-command zone
-text reports submitted draws, clipped commands, callbacks, and vertex/index
-counts per viewport invocation; snapshot text also identifies the viewport.
-`UpdateTexture` and `WaitTextureUpload` expose conditional atlas updates and their
-explicit render-thread flush waits. Draw-command text also reports common-state setup,
-scissor-update, and texture-bind counts. Common state is set once per pass and
-restored after user callbacks; ResetRenderState callbacks restore it immediately.
-Clipped commands are rejected before restoring or binding state, and unchanged
-scissor/texture bindings are reused within the pass. Callback invalidation resets
-both binding caches. No state is cached across passes or frames. Buffer growth
-retains approximately 50% headroom, with minimum capacities of 64 KiB for vertices
-and 16 KiB for indices, rounded to element sizes and saturated at the RHI byte-size
-limit. Each in-flight buffer retains its capacity without automatic shrinking.
-Only required bytes are uploaded; grow-zone text reports required and allocated
-capacity bytes.
-
 Dynamic discard writes do not collect per-write profiling snapshots, format
 per-write text, or publish cumulative upload plots. Pool diagnostic APIs remain
 available for explicit inspection; normal acquisition still checks reference
 ownership and GPU retirement metadata.
-
-`MonaImGui.RHI.SampledViewportRingCapacityBytes` and
-`SampledViewportRequestedBytes` describe the last viewport invocation;
-`RenderViewport` text adds viewport identity, frame-slot count, and vertex/index
-byte counts. Ring capacity is the logical sum across ImGui's two frame slots;
-this excludes the shared Vulkan page capacity. With both slots
-allocated at minimum capacity, a viewport retains approximately 160 KiB of
-original fallback buffers; the device initially adds one shared 64 KiB page,
-then grows it on demand within the page-count and byte limits. Page capacity
-is shared across viewports rather than multiplied by every logical buffer.
-These are capacity calculations, not measured performance results.
 
 RHI-thread `RHI.Commands.Replay` reports recorded command counts and
 `RHI.SubmitCommands` measures backend submission, alongside existing Vulkan

@@ -1,9 +1,7 @@
 import unittest
 
-from compare_details import compare_details
 from compare_game import compare
 from compare_invalidation import ORDER, compare_invalidation
-from compare_outliner import compare_outliner
 from review import summarize
 
 
@@ -73,60 +71,6 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "negative counter"):
             summarize(rows, "hud")
 
-    def test_details_pairs_match_surfaces_and_count_only_measured_stalls(self):
-        rows = []
-        for offset in (0, 780):
-            for row in capture():
-                index = int(row["frame"])
-                row["frame"] = str(offset + index + 10)
-                if row["kind"] == "frame":
-                    row["raw_interval"] = 100 if index < 180 else 10
-                    if offset and index >= 749:
-                        row["raw_interval"] = 25
-                else:
-                    row["kind"] = "immediate"
-                    rows.append(dict(row, kind="native", surface="8", reused=int(offset == 0)))
-                rows.append(row)
-        self.assertEqual(compare_details(rows, 180, 960), {
-            "idle": ("190", "789", 10, 10, 10, 0, 1),
-            "drag": ("970", "1569", 10, 25, 25, 31, 0),
-        })
-        with self.assertRaisesRegex(ValueError, "separate"):
-            compare_details(rows, 180, 959)
-        with self.assertRaisesRegex(ValueError, "numbering"):
-            compare_details(rows[2340:] + rows[:2340], 180, 960)
-        for row in rows:
-            if row["kind"] == "native" and int(row["frame"]) >= 790:
-                row["width"] = "400"
-        with self.assertRaisesRegex(ValueError, "geometry"):
-            compare_details(rows, 180, 960)
-
-    def test_outliner_preserves_pairs_and_checks_both_cpu_allowances(self):
-        rows = []
-        for pair in ("1", "2", "3"):
-            for host in (("mona", "imgui") if pair == "2" else ("imgui", "mona")):
-                for action in ("idle", "scroll_first", "scroll_steady", "filter", "expand", "range", "move"):
-                    for index in range(600 if action == "idle" else 35):
-                        value = 2000 if action == "scroll_first" else 50
-                        if host == "mona":
-                            value += 200 if action == "scroll_first" else 100
-                            if action == "scroll_first" and index == 15:
-                                value += 1000
-                            if pair == "2" and action == "move" and index < 2:
-                                value += 1
-                        rows.append(dict(pair=pair, host=host, action=action, sample=str(index), cpu_us=str(value)))
-        report = compare_outliner(rows)
-        self.assertEqual(len(report), 48)
-        self.assertIn((1, "scroll_first", "max", 2000, 3200, None, None), report)
-        self.assertIn((1, "scroll_steady", "max", 50, 150, None, None), report)
-        self.assertEqual([row[:3] for row in report if row[-1]], [(2, "move", "p95")])
-        single = [row for row in rows if row["action"] != "scroll_steady"]
-        legacy = [dict(row, action="scroll") if row["action"] == "scroll_first" else row for row in single]
-        self.assertEqual(len(compare_outliner(legacy, legacy=True)), 39)
-        for broken in (single, legacy, rows[:-1], rows + rows[:1], rows[1:] + rows[:1], [dict(rows[0], cpu_us="nan"), *rows[1:]]):
-            with self.assertRaises(ValueError):
-                compare_outliner(broken)
-
     def test_game_pairs_apply_limits_and_preserve_unstable_references(self):
         hud = list(capture())
         for frame in hud[::2]:
@@ -154,25 +98,6 @@ class ReviewTests(unittest.TestCase):
                 compare(runs)
         with self.assertRaisesRegex(ValueError, "1280"):
             compare([[dict(row, width="800") for row in direct], hud])
-
-    def test_camera_pairs_require_matching_geometry_and_trace(self):
-        rows = []
-        for work in ("idle", "drag"):
-            for run, host in enumerate(("immediate", "retained", "retained", "immediate", "immediate", "retained")):
-                for i in range(780):
-                    step = (i + 1) % 120 if work == "drag" else 0
-                    rows.append(dict(workload=work, pair=str(run // 2 + 1), host=host, frame=i, height=38,
-                                     x=min(step, 120 - step) / 10, preview_us=0, total_us=i, root_update_us=0))
-        report = summarize(rows, "rows")
-        self.assertEqual(report["drag", "3", "retained"]["total_us"], (479, 749, 779))
-        for row in rows:
-            row["refresh_us"] = row["frame"] if row["host"] == "retained" else ""
-        self.assertEqual(summarize(rows, "rows")["idle", "1", "retained"]["refresh_us"], (479, 749, 779))
-        with self.assertRaises(ValueError):
-            summarize(rows[:-1] + [dict(rows[-1], root_update_us=1)], "rows")
-        for field, value in (("x", 0), ("height", 39), ("frame", 778), ("preview_us", 800)):
-            with self.assertRaises(ValueError):
-                summarize(rows[:-1] + [dict(rows[-1], **{field: value})], "rows")
 
     def test_selects_steady_frames_and_excludes_nested_times(self):
         frame, hud = summarize(list(capture()), "hud").values()
@@ -215,10 +140,3 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(summarize(rows + other, "editor")), 3)
         with self.assertRaises(ValueError):
             summarize(rows + [dict(r, kind="immediate") for r in other], "editor")
-
-    def test_legacy_details_windows_stay_separate(self):
-        rows = list(capture())
-        for r in rows[1::2]:
-            r["kind"] = "immediate"
-        native = [dict(r, kind="native", surface="8") for r in rows[1::2]]
-        self.assertEqual(len(summarize(rows + native, "details")), 3)

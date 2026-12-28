@@ -1,7 +1,6 @@
 #include "Panels/MonaWorldOutliner.h"
 #include "Workspace/LevelEditorCommands.h"
 
-#include "Application/MonaApplication.h"
 #include "EditorIcons.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -15,7 +14,6 @@
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MTreeRow.h"
-#include "Widgets/MWindow.h"
 
 namespace Durin::LevelEditor
 {
@@ -515,26 +513,6 @@ namespace Durin::LevelEditor
 		return Body;
 	}
 
-	auto FMonaWorldOutliner::Attach(const std::shared_ptr<MWindow>& Panel) -> bool
-	{
-		if (!Panel || !Panel->IsRetainedSurface() || View || !Content()) return false;
-		if (!Panel->SetContent(Body))
-		{
-			Close();
-			return false;
-		}
-		Window = Panel;
-		if (Panel->GetNativeWindow())
-			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Panel, View->Tree);
-		else View->Tree->RequestFocus();
-		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
-			if (auto Owner = Weak.lock()) Owner->Close();
-		});
-		return true;
-	}
-
-	auto FMonaWorldOutliner::IsOpen() const -> bool { return View != nullptr; }
-
 	auto FMonaWorldOutliner::Refresh() -> void
 	{
 		if (!View) return;
@@ -548,12 +526,6 @@ namespace Durin::LevelEditor
 	{
 		View.reset();
 		Body.reset();
-		auto Panel = Window.lock();
-		Window.reset();
-		if (!Panel) return;
-		Panel->SetCloseRequestHandler({});
-		Panel->SetContent(nullptr);
-		if (Panel->GetNativeWindow() && Panel->IsRetainedSurface()) Panel->RequestDestroyWindow();
 	}
 
 	auto FMonaWorldOutliner::GetTree() const -> std::shared_ptr<MTreeView> { return View ? View->Tree : nullptr; }

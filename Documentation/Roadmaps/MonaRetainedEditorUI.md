@@ -173,10 +173,8 @@ unchanged build are recorded in `Build/MonaM6/debug-boundary.xml`. Thirteen
 additional targets exercised editor tools, asset editors, imports, browser
 workflows, material editing, rendering and thumbnails in `Build/MonaM6/close.xml`.
 The [module boundary check](../../CMake/Tests/MonaModuleBoundaryTests.cmake)
-passed. Only `MonaImGuiTests` links the optional module. Its
-[debug host contract](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
-covers input, rendering and teardown. Shader qualification tests consume
-the shared source independently.
+passed. At that revision, only `MonaImGuiTests` linked the optional module.
+Shader qualification tests consumed the shared source independently.
 
 The isolated Sandbox retained the module descriptor referenced by
 `Engine.dproject`. Omitting that metadata in an initial trial made plugin
@@ -202,10 +200,8 @@ and `restart` evidence. These are functional checks only.
 
 The 2026-12-28 audit covered Engine and Sandbox sources, plugins, native
 tests, module declarations and the macOS arm64 Debug editor link graph.
-No production module imports MonaImGui. No editor public header or shared
-PCH includes an ImGui header. The editor project registers MonaImGui as
-an independent target excluded from the default build for the remaining
-native tests.
+At the time of the audit, only native tests consumed the optional backend.
+The backend and its dedicated tests have since been removed.
 
 The Editor Tools host retired after `302e4f54e`. MainFrame reuses the startup
 window and routes recent assets, open editors and layout resets through
@@ -234,19 +230,15 @@ was built for link validation only. The Windows Vulkan preview cases remain unru
 The last ImGui Outliner and Details comparison fixtures retired after
 `df30e803f`. `ViewportTests` drives the retained Outliner, typed drag operations
 and Play shortcuts through Mona. The legacy drag snapshot and immediate
-command adapter have no remaining consumers. `MonaImGuiTests` owns the
-[cursor, input and window destruction tests](../../Engine/Tests/Native/EngineTests/Private/MonaImGuiBackendTests.cpp).
+command adapter have no remaining consumers.
 On macOS arm64 Debug, `ViewportTests`, `MonaImGuiTests`, `MonaViewportTests`
 and `EditorShellTests` passed. All 44 viewport compile blocks excluded ImGui,
 `nm -u` found no imported ImGui symbols, and the 25 reachable libraries had
-no ImGui linkage. Only `MonaImGuiTests` links MonaImGui in the native test graph.
+no ImGui linkage. Only `MonaImGuiTests` linked MonaImGui in that native test graph.
 
 After `833c5eb6f`, MonaCore has no UI backend registry. Mona windows no
 longer dispatch immediate callbacks, and Launch only prepares and submits
-retained surfaces around scene submission. [MonaImGui](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
-owns its optional frame entry points and context. Window event routing
-remains independent of frame ownership. Only Core is a public module
-dependency of MonaImGui.
+retained surfaces around scene submission. Window event routing remains independent of frame ownership.
 
 The macOS arm64 Debug build passed. Seven native targets passed outside
 the sandbox with Cocoa event access. The editor and 47 other module libraries
@@ -256,10 +248,8 @@ the retired registry or callbacks. Only `MonaImGuiTests` linked MonaImGui.
 After `347ae7eb2`, Mona owns the gameplay event sink and MonaCore owns
 widget gestures. Drag tests use source widgets and shared sessions. The
 global UI input slot, external drag bridge and immediate presentation
-measurements retired. [MonaImGui](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
-is an explicit debug module excluded from the default build. Its only
-linked consumer is `MonaImGuiTests`. Shader qualification fixtures share
-source without loading the module.
+measurements retired. Shader qualification uses a dedicated
+[textured quad](../../Engine/Shaders/Slang/Qualification/TexturedQuad.slang).
 
 The macOS arm64 Debug build, eight native targets, module boundary check
 and 15 review tool tests passed. The 51 Engine and Sandbox module

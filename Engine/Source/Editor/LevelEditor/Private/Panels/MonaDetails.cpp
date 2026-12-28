@@ -115,17 +115,6 @@ namespace Durin::LevelEditor
 
 	FMonaDetails::~FMonaDetails() { Close(); }
 
-	auto FMonaDetails::Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void
-	{
-		if (!Panel || View || !Panel->IsRetainedSurface()) return;
-		if (!Panel->SetContent(Content(History))) return Close();
-		Window = Panel;
-		const auto Weak = weak_from_this();
-		Panel->SetCloseRequestHandler([Weak] {
-			if (auto Self = Weak.lock(); Self && Self->Settle(false)) Self->Close();
-		});
-	}
-
 	auto FMonaDetails::Focus() -> void
 	{
 		if (View) View->FocusSearch();
@@ -284,13 +273,6 @@ namespace Durin::LevelEditor
 		ComponentLayer.reset();
 		Surface.reset();
 		if (auto Old = std::exchange(View, {})) Old->Close();
-		if (auto Panel = Window.lock(); Panel && Panel->IsRetainedSurface())
-		{
-			Panel->SetCloseRequestHandler({});
-			if (Panel->GetNativeWindow()) Panel->RequestDestroyWindow();
-			else Panel->SetContent(nullptr);
-		}
-		Window.reset();
 		CurrentHeader.reset();
 		Selection = {};
 		SelectedParts.clear();

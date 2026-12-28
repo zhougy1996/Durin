@@ -96,7 +96,7 @@ class TestModuleDependency:
                     "PrivateDependencies": ["Core"],
                     "PublicDependencies": ["ExampleRuntime"],
                     "OptionalPrivateDependencies": ["DurinEd"],
-                    "OptionalPublicDependencies": ["MonaImGui"],
+                    "OptionalPublicDependencies": ["ExampleOptional"],
                 }
             ),
             encoding="utf-8",
@@ -134,7 +134,7 @@ class TestModuleDependency:
         assert module_config.private_dependencies == ["Core"]
         assert module_config.public_dependencies == ["ExampleRuntime"]
         assert module_config.optional_private_dependencies == ["DurinEd"]
-        assert module_config.optional_public_dependencies == ["MonaImGui"]
+        assert module_config.optional_public_dependencies == ["ExampleOptional"]
         assert module_config.reflect_headers == []
         assert module_config.api_macro == "FIXTURE_API"
         assert module_config.config_file_path == module_path.resolve()

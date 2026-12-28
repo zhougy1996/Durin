@@ -470,7 +470,7 @@ current selection.
 
 - `Documentation/Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md`
 - [Property Details views](../PropertyEditing/PropertyDetailsViews.md)
-- `Documentation/Editor/Design/UIStyle.md`
+- [Editor style](../../Design/MonaEditorStyle.md)
 - `Documentation/Editor/Guides/StaticMeshInspector.md`
 - `Documentation/Runtime/Application/RuntimeLifecycle.md`
 

@@ -1087,49 +1087,49 @@ namespace Durin
 
 	namespace
 	{
-		class FImGuiDrawVertex final : public FShader
+		class FTexturedQuadDrawVertex final : public FShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FImGuiDrawVertex)
+			BEGIN_SHADER_PARAMETERS(FTexturedQuadDrawVertex)
 				SHADER_PARAMETER_UNIFORM_BUFFER(Projection);
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_SHADER(FImGuiDrawVertex, FShader, "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");
+			DURIN_DECLARE_SHADER(FTexturedQuadDrawVertex, FShader, "/Engine/Qualification/TexturedQuad", EShaderFrequency::Vertex, "VertexMain");
 		};
 
-		class FImGuiDrawFragment final : public FShader
+		class FTexturedQuadDrawFragment final : public FShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FImGuiDrawFragment)
-				SHADER_PARAMETER_TEXTURE(FontTexture);
-				SHADER_PARAMETER_SAMPLER(FontSampler);
+			BEGIN_SHADER_PARAMETERS(FTexturedQuadDrawFragment)
+				SHADER_PARAMETER_TEXTURE(SampledTexture);
+				SHADER_PARAMETER_SAMPLER(SampledSampler);
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_SHADER(FImGuiDrawFragment, FShader, "/Engine/ImGui", EShaderFrequency::Fragment, "FragmentMain");
+			DURIN_DECLARE_SHADER(FTexturedQuadDrawFragment, FShader, "/Engine/Qualification/TexturedQuad", EShaderFrequency::Fragment, "FragmentMain");
 		};
 	}
 
-    TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
+    TEST_F(FEditorGridVulkanTests, TexturedQuadAutomaticBindingsPreserveClippingAndColor)
     {
         FShaderCompileOptions Options(VulkanShaderTarget);
         Options.EntryPoints = {"VertexMain", "FragmentMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-        using VS = FImGuiDrawVertex;
-        using PS = FImGuiDrawFragment;
+        using VS = FTexturedQuadDrawVertex;
+        using PS = FTexturedQuadDrawFragment;
         const std::array<const FShaderType*, 2> Types{&VS::StaticType(), &PS::StaticType()};
         FShaderMapBase Map;
         const auto Prepared = InitializeShaderMapFromTypesSync(Map, Types, Options);
         ASSERT_TRUE(Prepared) << Prepared.Error;
-        EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
+        EnqueueRenderCommand("TexturedQuadAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             FValidationFrame Frame(Commands);
             const TShaderRef<VS> Vertex(static_cast<VS*>(Map.GetShader(Types[0])), &Map);
             const TShaderRef<PS> Fragment(static_cast<PS*>(Map.GetShader(Types[1])), &Map);
-				struct FImGuiVertex
+				struct FTexturedQuadVertex
 				{
 					float Position[2];
 					float UV[2];
 					float Color[4];
 				};
 				// Top-half UI rectangle: asymmetric coverage exposes clip-space Y inversion.
-				const FImGuiVertex Vertices[6] = {
+				const FTexturedQuadVertex Vertices[6] = {
 					{{0, 0}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
 					{{4, 0}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
 					{{0, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
@@ -1137,7 +1137,7 @@ namespace Durin
 					{{4, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
 					{{0, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}}};
 				auto VertexDesc = FRHIBufferCreateDesc::Create(
-					"Authored ImGui vertices", sizeof(Vertices), sizeof(FImGuiVertex),
+					"Authored TexturedQuad vertices", sizeof(Vertices), sizeof(FTexturedQuadVertex),
 					EBufferUsageFlags::VertexBuffer);
 				VertexDesc.InitialData = {.Data = Vertices, .Size = sizeof(Vertices)};
 				auto VertexResult = GDynamicRHI->RHICreateBuffer(
@@ -1146,24 +1146,24 @@ namespace Durin
 				auto VertexBuffer = std::move(VertexResult);
 				FVertexDeclarationElementList Elements{};
 				Elements[0] = {0, 0, EVertexElementType::Float2, 0,
-					sizeof(FImGuiVertex)};
+					sizeof(FTexturedQuadVertex)};
 				Elements[1] = {0, 8, EVertexElementType::Float2, 1,
-					sizeof(FImGuiVertex)};
+					sizeof(FTexturedQuadVertex)};
 				Elements[2] = {0, 16, EVertexElementType::Float4, 2,
-					sizeof(FImGuiVertex)};
+					sizeof(FTexturedQuadVertex)};
 				auto Declaration = GDynamicRHI->RHICreateVertexDeclaration(Elements);
 				ASSERT_TRUE(Declaration);
-				const std::array<uint8_t, 4> FontPixel{128, 64, 255, 255};
-				auto FontDesc = FRHITextureCreateDesc::Create2D(
-					"Authored ImGui font", 1, 1, EPixelFormat::RGBA8_UNORM);
-				FontDesc.SetFlags(ETextureCreateFlags::ShaderResource);
-				auto FontResult = GDynamicRHI->RHICreateTexture(Commands, FontDesc);
-				ASSERT_TRUE(FontResult);
-				auto Font = std::move(FontResult);
-				Commands.UpdateTexture2D(Font.GetReference(),
+				const std::array<uint8_t, 4> SampledPixel{128, 64, 255, 255};
+				auto SampledDesc = FRHITextureCreateDesc::Create2D(
+					"Authored TexturedQuad texture", 1, 1, EPixelFormat::RGBA8_UNORM);
+				SampledDesc.SetFlags(ETextureCreateFlags::ShaderResource);
+				auto SampledResult = GDynamicRHI->RHICreateTexture(Commands, SampledDesc);
+				ASSERT_TRUE(SampledResult);
+				auto Sampled = std::move(SampledResult);
+				Commands.UpdateTexture2D(Sampled.GetReference(),
 					0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4,
-					std::as_bytes(std::span(FontPixel)));
-				Commands.Transition({Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
+					std::as_bytes(std::span(SampledPixel)));
+				Commands.Transition({Sampled.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 				auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointClamp());
 				ASSERT_TRUE(Sampler);
@@ -1171,10 +1171,10 @@ namespace Durin
 				VS::FParameters VertexParameters;
 				VertexParameters.Projection = Commands.CreateUniformBufferRange(Projection, sizeof(Projection));
 				PS::FParameters FragmentParameters;
-				FragmentParameters.FontTexture = Font.GetReference();
-				FragmentParameters.FontSampler = Sampler.GetReference();
+				FragmentParameters.SampledTexture = Sampled.GetReference();
+				FragmentParameters.SampledSampler = Sampler.GetReference();
 				auto ColorDesc = FRHITextureCreateDesc::Create2D(
-					"Authored ImGui target", 4, 4, EPixelFormat::RGBA8_UNORM);
+					"Authored TexturedQuad target", 4, 4, EPixelFormat::RGBA8_UNORM);
 				ColorDesc.SetFlags(ETextureCreateFlags::RenderTargetable
 					| ETextureCreateFlags::CPUReadback);
 				auto ColorResult = GDynamicRHI->RHICreateTexture(
@@ -1194,13 +1194,13 @@ namespace Durin
 				Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 				Initializer.BlendState = Durin::RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 				auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
-					"AuthoredImGui", Initializer);
+					"AuthoredTexturedQuad", Initializer);
 				ASSERT_TRUE(Pipeline);
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.Transition({Pass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
-				Commands.BeginRenderPass(Pass, "AuthoredImGui");
+				Commands.BeginRenderPass(Pass, "AuthoredTexturedQuad");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
 				Commands.SetScissor(1, 0, 2, 3);

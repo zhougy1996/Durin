@@ -276,7 +276,7 @@ snapshot, stress, and WSI scenarios under the `durin-gpu` resource lock.
 Backend-neutral validation and executor rejection/failure remain in focused
 headless RHI targets.
 
-The supported Win64 topology qualifies main and ImGui detached viewports for
+The supported Win64 topology qualifies main and detached viewports for
 create, public clear/present, unavailable output, resize, transactional
 candidate recovery, teardown, and shutdown. The backbuffer publishes the actual
 selected swapchain format rather than the preferred request. Out-of-date and
