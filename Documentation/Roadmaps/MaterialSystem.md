@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-The [MIR architecture plan](../Plans/MaterialIRValueArchitectureAndCompilationIdentity.md)
+The [MIR architecture plan](../Plans/Archive/2026-12/MaterialIRValueArchitectureAndCompilationIdentity.md)
 replaced whole-graph normalization with typed value emission and per-entry
 analysis. Selected program identity preserves declared operand order.
 

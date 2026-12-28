@@ -234,7 +234,7 @@ Win64 Debug validation on the final code:
 
 ### Starting point
 
-Baseline `5700ce0bb` completed [Material compile/runtime separation](MaterialCompileRuntimeSeparation.md).
+Baseline `5700ce0bb` completed [Material compile/runtime separation](Archive/2026-12/MaterialCompileRuntimeSeparation.md).
 The earlier audit covered MIR and selected producers. The Win64 Shipping
 export review still found expression menu methods, uniform builder entry
 points and shader library encoding. Export presence proves availability,

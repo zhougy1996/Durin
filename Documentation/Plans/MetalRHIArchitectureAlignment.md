@@ -90,7 +90,7 @@ queue scheduling and cross-platform performance gates. This plan covers encoder
 reuse within a command buffer. [Metal cooked preparation](MetalCookedLibrariesAndLoadPreparation.md)
 owns loading, prewarming and source-free execution. Preserve its observations.
 Coordinate shared validation changes with [RHI validation](RHIValidationArchitecture.md)
-and view semantics with [RHI resource views](RHIResourceViews.md). Record
+and view semantics with [RHI resource views](Archive/2026-12/RHIResourceViews.md). Record
 affected evidence in the owning plans. No existing acceptance gate is waived.
 
 ## Implementation Stages

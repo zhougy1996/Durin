@@ -126,7 +126,7 @@ Whole-allocation alias handoffs validate both endpoints before committing
 discard and acquisition together. See [queue replay](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation)
 and [transient ownership](../Runtime/Rendering/RHI/RHIResourceTransitions.md#transient-ownership-and-reuse).
 
-Preserve native safety, thread affinity and [creation failure semantics](RHICreationContractTightening.md)
+Preserve native safety, thread affinity and [creation failure semantics](Archive/2026-12/RHICreationContractTightening.md)
 in all modes. Explicit UAV overlap scopes have no Durin producer.
 [Native Test RHI Consolidation](Archive/2026-12/NativeTestRHIConsolidation.md) and
 [RHI Transition Architecture](Archive/2026-12/RHITransitionArchitecture.md) retain their

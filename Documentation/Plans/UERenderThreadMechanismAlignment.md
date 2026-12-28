@@ -43,7 +43,7 @@ Implemented contracts:
   and qualification results.
 - [Shadow Preparation Optimization](Archive/2026-12/ShadowPreparationOptimization.md) owns
   receiver/cascade reuse and projection. Use its fixtures and shared results.
-- [RHI Creation Contract Tightening](RHICreationContractTightening.md) owns
+- [RHI Creation Contract Tightening](Archive/2026-12/RHICreationContractTightening.md) owns
   PSO readiness and terminal submission outcomes.
 - Preserve direct, CPU-instanced, indirect, and serial/inline routes.
   GPU async compute, multiple physical GPU queues, Nanite, bindless rendering,

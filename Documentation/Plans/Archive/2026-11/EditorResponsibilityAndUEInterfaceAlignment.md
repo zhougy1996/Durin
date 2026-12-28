@@ -176,7 +176,7 @@ companion-file policy, cancellation and recovery.
   retains project/scene readiness and the one-frame-loop contract. Service
   updates integrate with its current safe points; no second startup loop or
   readiness owner is introduced.
-- [Restart-Based Plugin System](../../RestartBasedPluginSystem.md) owns plugin
+- [Restart-Based Plugin System](../2026-12/RestartBasedPluginSystem.md) owns plugin
   enablement and loading. This plan adds no Python/MCP enablement policy or
   hot-reload guarantee.
 - [DurinEditor SDK Packaging](../../DurinEditorSdkPackaging.md) owns SDK distribution.

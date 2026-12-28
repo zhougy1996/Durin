@@ -11,9 +11,9 @@ Completed:
 
 [M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona now owns the Level workspace. Material, material instance and function editors now open native Mona windows. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
 
-[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. M6 retired the ImGui browser with [M3 qualification](#deferred-m3-qualification) still pending. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
+[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. M6 retired the ImGui browser with [M3 qualification](#deferred-m3-qualification) still pending. [Mona Slate Invalidation](../Plans/Archive/2026-12/MonaSlateInvalidation.md) passed [Stage 6](../Plans/Archive/2026-12/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/Archive/2026-12/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
-[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5.
+[M4.2](../Plans/Archive/2026-12/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/Archive/2026-12/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/Archive/2026-12/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5.
 
 [M6](#m6-dependency-audit) closed on 2026-12-28 at `99a3ac738`. All production editor workflows and the shared shell have retired their immediate implementations. The [migration freeze](#feature-freeze) has ended for those workflows. The roadmap remains active for [M2 Release measurements](#p2-window-acceptance), [M3 qualification](#deferred-m3-qualification) and [remaining host checks](#remaining-panel-checks).
 
@@ -61,11 +61,11 @@ The fallback views have retired. Use the [last Level shell revision](#remaining-
 - [x] M2 — [Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md). The default Level shell, Outliner, Details and viewport passed functional rollout and rollback checks. The [panel handoff](../Plans/Archive/2026-12/MonaEditorWorkspace.md#panel-handoff) records fallback users and retirement checks.
 - [x] M2.5 — [Editor Visual Foundation](../Plans/Archive/2026-12/MonaEditorVisualFoundation.md). Applied independent styling, drawing, typography and icons to the Level shell and three panels. The owner accepted the visual baseline and requested no old build. Existing captures provide the visual comparison. Repeated Release runs establish current costs and resource lifetimes only. The matched Release comparison remains deferred.
 - [x] M3 — [Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md). Adopted the retained browser in the Windows Mona workspace. Real-host checks moved below by owner decision.
-- [x] M4 rendering prerequisite — [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md). Verified local repaint, geometry reuse, input and presentation against full rebuild. The Details assembly and cache budgets passed.
-- [x] M4.1 — [Shared tools foundation](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence). Inventory complete and both utility presenters available for integration. Default adoption moves to M4.3.
-- [x] M4.2 — [macOS Mona workspace](../Plans/MonaMacOSWorkspace.md#stage-1-evidence). Verified opt-in project startup on Metal and preserved Windows default and rollback behavior.
-- [x] M4.3 — [Common defaults and first retirements](../Plans/MonaMacOSWorkspace.md#stage-3-evidence). Both platforms select Mona for projects. Both hosts open the same Activity History window. Forced ImGui startup was removed at the owner's request.
-- [x] M4.4 — [Shared tools and asset editors](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence). Verified Console, browser, native editors and settings alongside the immediate Material Editor, including live switches, cancellation, restart and layout recovery.
+- [x] M4 rendering prerequisite — [Mona Slate Invalidation](../Plans/Archive/2026-12/MonaSlateInvalidation.md). Verified local repaint, geometry reuse, input and presentation against full rebuild. The Details assembly and cache budgets passed.
+- [x] M4.1 — [Shared tools foundation](../Plans/Archive/2026-12/MonaSharedToolsAndAssetEditors.md#stage-1-evidence). Inventory complete and both utility presenters available for integration. Default adoption moves to M4.3.
+- [x] M4.2 — [macOS Mona workspace](../Plans/Archive/2026-12/MonaMacOSWorkspace.md#stage-1-evidence). Verified opt-in project startup on Metal and preserved Windows default and rollback behavior.
+- [x] M4.3 — [Common defaults and first retirements](../Plans/Archive/2026-12/MonaMacOSWorkspace.md#stage-3-evidence). Both platforms select Mona for projects. Both hosts open the same Activity History window. Forced ImGui startup was removed at the owner's request.
+- [x] M4.4 — [Shared tools and asset editors](../Plans/Archive/2026-12/MonaSharedToolsAndAssetEditors.md#stage-7-evidence). Verified Console, browser, native editors and settings alongside the immediate Material Editor, including live switches, cancellation, restart and layout recovery.
 - [x] M5 — [Material Editor and complex tools](#m5-material-migration). Mona owns the production material editing entry points. Verified graph editing, navigation, selection, history, previews, property changes, save and reopen.
 - [x] M6 — [Legacy cleanup](#m6-dependency-audit). Retired the remaining shell, panel, input and rendering adapters. Verified production startup and restart without the optional ImGui backend.
 
@@ -346,7 +346,7 @@ The [M3 host checks](#deferred-m3-qualification) remain open.
   preview cases. Earlier Windows replay waivers apply only to their named
   stages. The macOS Metal run provides no Vulkan evidence.
 
-[Activity History](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`.
+[Activity History](../Plans/Archive/2026-12/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`.
 
 The ImGui Level shell, viewport, Rendering Diagnostics, World Outliner and Details retired together. Last working revision: `b625215f1`. Mona owns [Level startup](../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup). Keep the outstanding [M2 checks](#p2-window-acceptance) and shared property editors for other tools.
 
@@ -359,7 +359,7 @@ status commands and drawer focus restoration.
 
 - [ ] Verify cross-display Console transfer on a native host. Compare burst,
   filter, manual scroll and follow against idle and hidden operation using
-  the [matched budget](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set).
+  the [matched budget](../Plans/Archive/2026-12/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set).
 
 ## Panel adoption and retirement
 

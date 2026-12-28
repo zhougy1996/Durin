@@ -10,7 +10,7 @@ Completed:
 ## Current Status
 
 Stages 1 through 8 passed. Stage 9 is in progress. The completed
-[World reuse plan](EditorWorldReuseAndLevelActivation.md) supplies the initial
+[World reuse plan](Archive/2026-12/EditorWorldReuseAndLevelActivation.md) supplies the initial
 Bistro evidence. Preserve its save decision and activation invariants.
 
 The [UE 5.8 package loading plan](UE58PackageLoadingArchitecture.md) owns

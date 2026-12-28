@@ -10,9 +10,9 @@ Completed:
 ## Current Status
 
 Source audit at `2c13e67f3` against the local UE 5.8 tree is complete.
-[Shared environment sampling](../Plans/SharedEnvironmentSampling.md) completed P0.
-[Cube array storage](../Plans/CubeArrayStorage.md) completed P1 on Vulkan.
-[Specified reflection environment](../Plans/SpecifiedReflectionEnvironment.md) completed P2 for deferred lighting on Vulkan.
+[Shared environment sampling](../Plans/Archive/2026-12/SharedEnvironmentSampling.md) completed P0.
+[Cube array storage](../Plans/Archive/2026-12/CubeArrayStorage.md) completed P1 on Vulkan.
+[Specified reflection environment](../Plans/Archive/2026-12/SpecifiedReflectionEnvironment.md) completed P2 for deferred lighting on Vulkan.
 P3 is next for explicit six-face scene capture.
 
 ## Outcome

@@ -997,7 +997,7 @@ than cancellation. Keep marker publication a short non-cancellable final step.
 | Export-tool component metadata and dependencies | Engine tool build/distribution rules; SDK packaging consumes the component |
 | Default-level/native explicit-load fixture | Sandbox |
 
-[Restart-Based Plugin System](RestartBasedPluginSystem.md) remains authoritative
+[Restart-Based Plugin System](Archive/2026-12/RestartBasedPluginSystem.md) remains authoritative
 for selection, phase order and immutable plugin lifetime. This plan owns native
 macOS deployment qualification and evolves the already implemented Win64
 deployment envelope. [Runtime Startup And Scene Activation](RuntimeStartupAndSceneActivation.md)
@@ -1237,7 +1237,7 @@ explicitly outside this milestone; do not infer their support from Win64 success
 ## macOS Export Follow-up
 
 Completed 2026-12-26 for macOS arm64 source builds. The
-[plugin plan](RestartBasedPluginSystem.md) covers Editor restart. This follow-up
+[plugin plan](Archive/2026-12/RestartBasedPluginSystem.md) covers Editor restart. This follow-up
 covers directory and ZIP delivery via the shared worker. Developer ID signing,
 notarization, app bundles and clean-machine distribution remain outside this
 qualification.

@@ -120,7 +120,7 @@ and owning document. Recheck against the execution revision.
 
 | ID and owner | Current constraint and impact | Required disposition |
 | --- | --- | --- |
-| C1 RHI creation | [Capabilities](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support) previously described null on unsupported creation. Both backends terminate and [creation Stage 5](RHICreationContractTightening.md#stage-5-align-ue-creation-semantics) requires ordinary allocations to succeed. Late discovery crashed Water. | S0 corrected the contract. S1 audit feature admission. Query optional paths before allocation. Distinguish descriptor errors, required allocation failure, alias eligibility before creation and accepted PSO compilation failure. |
+| C1 RHI creation | [Capabilities](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support) previously described null on unsupported creation. Both backends terminate and [creation Stage 5](Archive/2026-12/RHICreationContractTightening.md#stage-5-align-ue-creation-semantics) requires ordinary allocations to succeed. Late discovery crashed Water. | S0 corrected the contract. S1 audit feature admission. Query optional paths before allocation. Distinguish descriptor errors, required allocation failure, alias eligibility before creation and accepted PSO compilation failure. |
 | C2 Device limits | At Stage 0 the snapshot advertised 8192 for 2D and six layers despite broader exact admission. [Stage 1](#stage-1-evidence) aligns the limits. A dimension bit cannot specify filterability, blending or shader writes. | S1 define guaranteed limits versus exact combinations. Replace unrelated constants with device facts or justified conservative bounds. Keep ES3_1 independent of optional features. |
 | C3 Views and volumes | [Stage 2](#stage-2-evidence) admits single-mip layered color writes and resolves cube faces as physical array layers. Metal supports RGBA8_UNORM and RGBA16_FLOAT sampled and storage arrays and volumes. | Keep attachment and volume usage restrictions separate from shader view support. |
 | C4 Typed buffers | [Resource views](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md) share logical validation. Metal binds native texture buffers and Vulkan checks texel-buffer features. | See [typed graphics and lifetime](#typed-graphics-and-lifetime) for Metal replay and MoltenVK renaming. |
@@ -148,10 +148,10 @@ This plan owns Metal capability expansion and observable cross-backend results.
 Reuse the owning plan's implementation and exact receipts where inputs match.
 Do not close another plan from a subset of its tests.
 
-- [RHI Resource Views](RHIResourceViews.md) owns view hierarchy and backing
+- [RHI Resource Views](Archive/2026-12/RHIResourceViews.md) owns view hierarchy and backing
   migration. Metal Stages 2 and 5 passed. Preserve the qualified backing
   lifetime when extending C3/C4.
-- [RHI Creation Contract Tightening](RHICreationContractTightening.md) closed
+- [RHI Creation Contract Tightening](Archive/2026-12/RHICreationContractTightening.md) closed
   with the Metal allocation fault-injection waiver. Retain its failure
   classification. The waiver supplies no native OOM evidence.
 - [Native Test RHI Consolidation](Archive/2026-12/NativeTestRHIConsolidation.md) and
@@ -953,7 +953,7 @@ the comparison. Preserve structured and raw consumers during Stage 2.
   even after logical validation succeeds (`RejectsUnsupportedShaderViews`).
 - Vulkan checks format features, offset alignment and element limits in
   `VulkanTexture.cpp`. `FVulkanBuffer::UpdateView` replaces the native view
-  and its ID after renaming. Retain the [compute and graphics discard cases](RHIResourceViews.md#vulkan-extension-qualification-at-4879b634b)
+  and its ID after renaming. Retain the [compute and graphics discard cases](Archive/2026-12/RHIResourceViews.md#vulkan-extension-qualification-at-4879b634b)
   as historical references. See [Stage 2](#stage-2-evidence) for current
   Metal readback and lifetime coverage.
 

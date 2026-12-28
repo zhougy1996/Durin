@@ -19,7 +19,7 @@ Make common tasks possible at the existing window size with less scanning and fe
 
 ## Desktop evidence and reproduction
 
-On 2026-12-28 the checkout was at `0d7cac84a` with a clean tracked tree. Used existing MacOS arm64 Debug DurinEditor binaries, Metal, Sandbox and GrayboxStage15. No fresh build or embedded revision check. The normal launcher reached Ready. For macOS window access, followed the [Mac fixture approach](MonaMacOSWorkspace.md#stage-0-fixture) with a copy of the executable, linked libraries and a private copy of launch settings in DurinReview.app. The project stayed in place. The review process exited with code 0.
+On 2026-12-28 the checkout was at `0d7cac84a` with a clean tracked tree. Used existing MacOS arm64 Debug DurinEditor binaries, Metal, Sandbox and GrayboxStage15. No fresh build or embedded revision check. The normal launcher reached Ready. For macOS window access, followed the [Mac fixture approach](Archive/2026-12/MonaMacOSWorkspace.md#stage-0-fixture) with a copy of the executable, linked libraries and a private copy of launch settings in DurinReview.app. The project stayed in place. The review process exited with code 0.
 
 The log reported 1920 × 960 logical workspace and scale 1. The captured window is 3840 × 1920 pixels including title bar. Measurements below refer to this layout and exclude partially clipped rows. The local review bundle is `Build/MonaReview/index.html` with 17 original JPEGs in `captures/`, also packaged as `Build/MonaReview/MonaReview.zip`. IDs are filename prefixes. Build artifacts are local and disposable. Use the steps below when unavailable. These are visual observations, with no frame time or input latency conclusions.
 
