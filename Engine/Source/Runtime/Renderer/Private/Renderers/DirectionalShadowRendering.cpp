@@ -81,8 +81,7 @@ namespace Durin
 			};
 			LastCascade = Policy == "immediate" || Query
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd, const auto& Params) { Record(Cmd, Params); })
-				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial", .bAsyncRecording = Policy != "serial"});
-			Shadow.Cascades[Cascade].DepthPass = LastCascade;
+				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial"});
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
 		}
 		if (Query)

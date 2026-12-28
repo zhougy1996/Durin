@@ -54,7 +54,6 @@
 #include "Renderers/ShadowMapLayout.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"

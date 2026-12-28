@@ -17,8 +17,8 @@ or disabled shadow data leaves that light unshadowed. Optional
 Each view owns one `FDirectionalShadow` per fitted light. It identifies the
 light by its scene proxy and retains the atlas, view cache and comparison
 sampler. Each active cascade is an `FProjectedShadowInfo` with its receiver
-slice, caster volume, caster view, temporary caster packets, mesh passes and
-depth pass handle. The view finishes fitting all lights before launching
+slice, caster volume, caster view, temporary caster packets and mesh passes.
+The view finishes fitting all lights before launching
 one shared traversal of the scene. The collection stays stable until the
 workers finish. Mesh setup consumes the packets.
 

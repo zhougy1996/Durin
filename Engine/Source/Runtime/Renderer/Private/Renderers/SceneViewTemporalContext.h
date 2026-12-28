@@ -8,7 +8,6 @@ namespace Durin
 	enum class ESceneViewDiscontinuity : uint16
 	{
 		None = 0,
-		MissingState = 1 << 0,
 		FirstUse = 1 << 1,
 		ExplicitCameraCut = 1 << 2,
 		SceneChange = 1 << 3,
@@ -53,10 +52,7 @@ namespace Durin
 		FMatrix PreviousViewProjectionMatrix{1.0};
 		uint32 OutputWidth = 0;
 		uint32 OutputHeight = 0;
-		uint64 RenderFrame = 0;
-		uint64 PreviousRenderFrame = 0;
 		uint64 SuccessfulSequence = 0;
-		uint64 FrameGap = 0;
 		ESceneViewDiscontinuity Discontinuities =
 			ESceneViewDiscontinuity::None;
 		bool bHistoryValid = false;

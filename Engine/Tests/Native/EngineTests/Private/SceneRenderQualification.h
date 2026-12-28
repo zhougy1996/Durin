@@ -535,6 +535,9 @@ namespace Durin
 			bDiffersFromDisabled |= (*Compute)[Index] != (*Disabled)[Index];
 		}
 		EXPECT_TRUE(bDiffersFromDisabled);
+		bObserveTelemetry = false;
+		EXPECT_EQ(*Compute, *RenderOffscreen(false));
+		bObserveTelemetry = true;
 
 		TRefCountPtr<FRHIViewport> Viewport;
 		if (bPresentation)
@@ -1418,8 +1421,7 @@ namespace Durin
 			bContactShadows = false;
 		}
 
-		// Cloud history survives a real later-stage failure even when this
-		// stream has no history left after an explicit reset.
+		// After invalidation, a frame without statistics or telemetry must still publish history.
 		{
 			Component->SetEnabled(true);
 			auto HistoryOwner = Renderer.AllocateViewState();
@@ -1427,8 +1429,10 @@ namespace Durin
 			ASSERT_TRUE(HistoryBorrow);
 			RenderOffscreen(false);
 			Renderer.InvalidateViewState(HistoryBorrow);
+			bObserveTelemetry = false;
 			RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 				ERenderMode::Lit);
+			bObserveTelemetry = true;
 			CaptureStatistics(false);
 			EXPECT_TRUE(ViewStatistics.VolumetricCloud.bHistoryAccepted);
 			Component->SetEnabled(false);

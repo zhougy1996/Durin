@@ -1,5 +1,8 @@
 # Engineering Investigations
 
+- [Renderer visibility and directional shadow scheduling](RendererVisibilityAndShadowScheduling.md) —
+  receiver work delays shadow gathering on small worker pools and caster
+  eligibility uses a different view from UE.
 - [Graybox directional shadow ripples](GrayboxDirectionalShadowRipples.md) —
   floor banding on Metal and MoltenVK varies with cascade resolution.
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —

@@ -24,12 +24,14 @@ namespace Durin
 
 	struct FSceneColorFeatureInputs final
 	{
-		FSceneGeometryRecordInputs Record;
+		const FSceneView& View;
+		FViewUniformBufferRef ViewUniform;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
+		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
 		const FSceneColorGraphOutput& BaseScene;
 		FStaticMeshRenderer& StaticMeshes;
 		FMeshDrawCommandPassSet& MeshPasses;
 		FSceneRenderTelemetry& Telemetry;
-		bool bDeferredSceneColor;
 	};
 
 	inline constexpr std::string_view SceneColorPassName = "Scene.Color";

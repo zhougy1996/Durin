@@ -4,16 +4,16 @@ Summary: Remove the per-view preparation and resolution layers and give each ren
 
 Last reviewed: 2026-12-28
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-28
 
 ## Current Status
 
-Stage 1 completed on 2026-12-28. Stage 2 is next. Each view owns its
-visibility, receiver passes and directional shadows. Initialization drains
-caster tasks before the graph or view-state borrow can end. Telemetry now
-reads the view directly. The remaining plan holds preparation settings,
-occlusion feedback and cloud inputs.
+P7 completed on 2026-12-28. The family owns shared scene uniforms,
+sky lighting and reflection captures. Each feature builds its pass inputs.
+RDG finishes borrowed recordings before the renderer releases view state.
+[Stage 4](#stage-4-close-frame-ownership-and-verify-consumers) records the
+final Windows coverage and the remaining P8 qualification work.
 
 This plan replaces the withdrawn `UE58RendererFrameFlow.md` for
 [Renderer P7 and P8](../Roadmaps/UE58RendererArchitecture.md#milestones).
@@ -146,54 +146,121 @@ Evidence on 2026-12-28 from `12df6b38f` plus Stage 1, Win64-Debug-DurinEditor:
 
 Depends on Stage 1.
 
-- [ ] Move capability checks to initialization and consume HZB feedback at
+- [x] Move capability checks to initialization and consume HZB feedback at
   the base pass. Keep view-state history independent of optional statistics.
   Move cloud preparation and fallback selection into cloud code.
-- [ ] Delete `PreparedView`, `FSceneRenderPlan` and `SceneRenderPlan.h`.
+- [x] Delete `PreparedView`, `FSceneRenderPlan` and `SceneRenderPlan.h`.
   Collapse `CollectViewForSubmission` and `PrepareView_RenderThread` where only
   forwarding remains.
-- [ ] Update `DirectionalShadowPerformanceVulkanTests.cpp`,
+- [x] Update `DirectionalShadowPerformanceVulkanTests.cpp`,
   `RendererSceneContractTests.cpp`, cloud fixtures and shared includes.
   Retire probes that would require reconstructing a plan. Verify missing
   cloud textures, camera cuts, disabled history and failure after history
   preparation. Exit when rendering without telemetry has the same output.
 
+Evidence on 2026-12-28 from `22e58695b` plus Stage 2, Win64-Debug-DurinEditor:
+
+- Removed the plan and the two forwarding functions. Cloud code now prepares
+  both routes and imports density and weather once. The HZB tester acquires
+  a slot only after usable GBuffer output. The occlusion CSV keeps
+  `history_hits` from telemetry and drops `produced` and `ready_age_frames`.
+- All 12 native targets passed, including Vulkan HZB enable/disable, missing
+  cloud density, temporal reprojection and scene qualification. Contract
+  tests covered camera cuts and abort after history publication. No backend
+  failure was injected. Both cloud scene targets passed again with checks
+  for identical pixels and history publication without telemetry.
+- Built the directional shadow performance, cloud qualification and water
+  demo targets without running them. Metal and timing runs remain unverified.
+  Logs under `Build/.agent-state/logs/` are
+  `20261228-142742-495774-22672-ctest.log`,
+  `20261228-142935-570099-4692-ctest.log` and
+  `20261228-143005-538208-28068-cmake.log`.
+
 ### Stage 3: Remove the shared resolved resource bundle
 
 Depends on Stage 2. Migrate one feature and all its consumers together.
 
-- [ ] Replace `FResolvedSceneResources&` in base scene, GBuffer, scene color
+- [x] Replace `FResolvedSceneResources&` in base scene, GBuffer, scene color
   and single-layer water code with actual pass inputs. Remove duplicate
   scene uniforms, route decisions and redundant graph resource caches.
   Keep independently useful family routing and typed pass outputs.
-- [ ] Delete `FResolvedSceneResources`. Fold the work of
+- [x] Delete `FResolvedSceneResources`. Fold the work of
   `ResolveViewForSubmission`, `ResolveSceneRenderResources_RenderThread`
   and `PrepareFeatureResources_RenderThread` into their owners. Keep
   resource admission ahead of irreversible history writes. Check deferred
   materials and dynamic providers before consuming their resources.
-- [ ] Migrate material, static mesh, water, editor and auxiliary view
+- [x] Migrate material, static mesh, water, editor and auxiliary view
   callers. Verify hit proxies, material reload, mixed providers, forward,
   deferred, translucent, water, post process,
   offscreen and presentation paths with feature toggles and failed setup.
   Exit when no pass requests the entire resolved view for convenience.
 
+Evidence on 2026-12-28 from `26138b1d7` plus Stage 3, Win64-Debug-DurinEditor:
+
+- UE 5.8 `DeferredShadingRenderer.cpp:3049,3457,3775,4193` passes scene
+  textures and feature inputs to the consuming stages. Water copies its
+  background in `SingleLayerWaterRendering.cpp:1785`. Durin now builds
+  water, AO, contact, cloud, output and overlay resources at their uses.
+  The family uniform comes from the existing graph-aware scene buffer.
+- Removed the shared bundle, per-view feature plan, generic graph cache
+  and three resource forwarding functions. Cloud history publication stays
+  in the recording pass. Submission cleanup aborts pending history when
+  required resources prevent execution.
+- All 18 native targets passed, including Vulkan scene qualification,
+  material reload, mixed providers, hit proxies, AO, post processing,
+  water surface and the Sandbox WaterBodies scene. The editor grid suite
+  passed after the independent Mona error-color correction in `26138b1d7`.
+  See `Build/.agent-state/logs/20261228-144515-681982-22916-ctest.log`.
+- GBuffer and cloud qualification, directional shadow performance and
+  material cook game draw targets built without execution. See
+  `Build/.agent-state/logs/20261228-144710-132989-31448-cmake.log`.
+  Metal and comparative timings remain unverified.
+
 ### Stage 4: Close frame ownership and verify consumers
 
 Depends on Stage 3.
 
-- [ ] Audit `ExecuteFamily`, `FinishViews` and temporal commit or rejection.
+- [x] Audit `ExecuteFamily`, `FinishViews` and temporal commit or rejection.
   Confirm delayed recording cannot outlive borrowed data. Distinguish waits
   for observation from waits needed to publish results. Preserve cleanup
   after partial launch, failed graph authoring and GPUScene registration
   failure. Verify ordered output with recording delayed.
-- [ ] Search all Engine and Sandbox source and tests declared in
+- [x] Search all Engine and Sandbox source and tests declared in
   `Durin.dworkspace` for retired symbols, old includes, alternate paths,
   duplicated owners and tests pinning packet sizes, pass names or task order.
   Review surviving feature inputs against their actual readers.
-- [ ] Record tested revisions, results, unresolved risks and any justified
+- [x] Record tested revisions, results, unresolved risks and any justified
   divergence from UE. Update [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
   and affected feature documents. Close P7 and hand off P8 evidence to the
   roadmap. Independent qualification stays open until verified.
+
+Evidence on 2026-12-28, base `248235ea3` plus this stage's code and tests:
+
+- UE 5.8.0 CL 53629095 `SceneRenderBuilder.cpp:720–753,929–945` orders
+  cleanup after outstanding recording and deletion after cleanup. Durin
+  constructs one temporary renderer per family. Parallel GBuffer children
+  and shadow workers borrow mesh storage through RDG's default execution
+  boundary. This trades possible overlap with GPUScene bookkeeping for a
+  single lifetime without a separate renderer deletion queue.
+- Partial launches drain gathers and cache publication. Setup and authoring
+  failures still finalize the GPUScene upload. A registration failure skips
+  observation. The renderer releases reserved states and discards unfinished
+  cloud candidates on every exit. Cloud publication remains pass-local.
+  These failure edges were reviewed in code. No new fault injection was added.
+- Engine and Sandbox searches found no remaining retired owners or includes.
+  Removed observation and transaction wrappers, frame-age copies and a
+  write-only post-process alias flag. Capture tests still identify outputs
+  by pass and resource names. No compatibility path was added for them.
+- Win64 Debug DurinEditor passed 19 native targets (588 tests). The
+  delayed mesh publication test checks owner liveness and ordered replay
+  without statistics. Vulkan covers inline and threaded scene replay,
+  direct and indirect output, instancing, shadow depth and cloud history.
+  See `Build/.agent-state/logs/20261228-145844-372442-3368-ctest.log`.
+  GBuffer and cloud qualification, shadow performance and material cook
+  game draw targets built only. See `Build/.agent-state/logs/20261228-150043-240089-7920-cmake.log`.
+- P8 should measure the recording tail and GPUScene overlap with matched
+  scheduler and application inputs. No comparative timing or Metal run
+  was performed here. Shared backend interfaces did not change.
 
 ## Validation and risks
 

@@ -7,7 +7,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/ScreenPass.h"
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -510,15 +509,12 @@ namespace Durin
 				ERouteReason::DisabledOrUnneeded)];
 			return {};
 		}
-		const auto Prepared = Inputs.Prepared.value_or(FPreparedCloudSpatial{});
+		const auto Prepared = Inputs.Cloud->Spatial.value_or(FPreparedCloudSpatial{});
 		auto Decision = Prepared.Decision;
-		const auto DensityReads = Inputs.Resolved
-			? DescribeCloudDensityReads(Inputs.Density, Inputs.Cloud->Textures.BaseDensity,
-				Inputs.Cloud->Textures.DetailDensity, Inputs.Resolved->Weather)
-			: FCloudDensityReads{};
+		const auto& DensityReads = Inputs.Density;
 		if (Decision.Route != ERoute::Disabled &&
 			(!DensityReads.BaseDensity.Texture || !DensityReads.DetailDensity.Texture || !DensityReads.Weather.Texture ||
-			 !Inputs.Resolved || !Inputs.Resolved->DensitySampler || !Inputs.BaseScene.Depth ||
+			 !Inputs.Cloud->DensitySampler || !Inputs.BaseScene.Depth ||
 			 Inputs.BaseScene.Depth->Desc.Extent.x != Inputs.Extent.Width || Inputs.BaseScene.Depth->Desc.Extent.y != Inputs.Extent.Height))
 			Decision = {ERoute::Disabled, ERouteReason::InvalidInputs};
 		const auto [CloudWidth, CloudHeight] = Prepared.Extent;
@@ -542,7 +538,7 @@ namespace Durin
 				: ERDGAllocationObservation::VolumetricCloudFragment)},
 			bCompute ? "Scene.VolumetricCloud.Compute" : "Scene.VolumetricCloud.Fragment");
 		AddSpatialDrawPass(Graph, Draw, DensityReads, {Inputs.BaseScene.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}},
-			Inputs.Resolved->DensitySampler, SpatialTexture, Inputs.Telemetry);
+			Inputs.Cloud->DensitySampler, SpatialTexture, Inputs.Telemetry);
 		return SpatialTexture;
 	}
 
@@ -728,7 +724,7 @@ namespace Durin
 	auto FVolumetricCloudRenderer::AddTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
 		FRDGTextureRef Spatial) -> FCloudTemporalGraphOutput
 	{
-		if (!Inputs.Prepared->bTemporalReady || !Inputs.ViewState) return {Spatial};
+		if (!Inputs.Cloud->Spatial->bTemporalReady || !Inputs.ViewState) return {Spatial};
 		auto& Commands = Inputs.Commands;
 		const auto Tier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality);
 		const auto Policy = FSpatial::ResolveQualityPolicy(Tier);
@@ -820,7 +816,7 @@ namespace Durin
 		const FCloudTemporalGraphOutput& Temporal) -> FSceneColorGraphOutput
 	{
 		const auto SceneColor = Inputs.BaseScene.Color.Texture;
-		if (!Inputs.Prepared->bCompositeReady || !SceneColor) return Inputs.BaseScene;
+		if (!Inputs.Cloud->Spatial->bCompositeReady || !SceneColor) return Inputs.BaseScene;
 		const auto Uniform = PrepareCompositeUniform(Inputs.Commands, SceneColor->Desc.Extent, Temporal.Cloud->Desc.Extent,
 			Inputs.DebugShadowMap != nullptr, Temporal.Status, Inputs.View);
 		if (!Uniform.Buffer) return Inputs.BaseScene;

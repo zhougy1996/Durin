@@ -1713,7 +1713,7 @@ namespace
                 auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
                 Params->Output[0] = {Graph.RegisterExternalTexture(Color, "Owners", ERHIAccess::Discard,
                     ERHIAccess::ColorAttachmentReadWrite), {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-                const auto Handle = Graph.AddRasterPass("MeshOwners", Params, [&](FRHICommandListImmediate& Commands) {
+                Graph.AddRasterPass("MeshOwners", Params, [&](FRHICommandListImmediate& Commands) {
                     FSceneView View;
                     View.ViewRect.Width = View.ViewRect.Height = 16;
                     FParallelCommandListSet Set(View, Commands, FRDGBuilder::GetRenderPassInfo(Commands));
@@ -1726,13 +1726,14 @@ namespace
                         EXPECT_TRUE(Static.Resolve());
                         Published = true;
                     });
-                }, {.bManualRenderPass = true, .bAsyncRecording = true});
+                }, {.bManualRenderPass = true});
+                std::jthread Observer([&] {
+                    EXPECT_TRUE(Publishing.Wait(5.0));
+                    EXPECT_FALSE(Published.load());
+                    EXPECT_TRUE(Static.Resolve());
+                    Release.Trigger();
+                });
                 Graph.Execute(DrawExecutor.GetImmediateCommandList());
-                EXPECT_TRUE(Publishing.Wait(5.0));
-                EXPECT_FALSE(Published.load());
-                EXPECT_TRUE(Static.Resolve());
-                Release.Trigger();
-                Graph.WaitForPassRecording(Handle);
                 EXPECT_TRUE(Published.load());
                 EXPECT_TRUE(Replay.FirstVertices.empty());
             }

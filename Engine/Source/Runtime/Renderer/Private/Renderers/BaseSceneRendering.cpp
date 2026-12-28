@@ -1,7 +1,7 @@
 #include "Shader/MaterialShader.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHIStaticStates.h"
-#include "Renderers/ViewInfo.h"
+#include "Renderers/SceneRenderer.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
@@ -29,8 +29,10 @@ namespace Durin
 		{
 			FStaticMeshRenderer& StaticMeshRenderer;
 			FMeshDrawCommandPassSet& MeshPasses;
-			void RenderBootstrap(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&);
-			auto RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&) -> void;
+			const FSceneView& View;
+			const FSceneColorTiming& Timing;
+			void RenderBootstrap(FRHICommandListImmediate&, const FInstanceCullingDrawParams&);
+			auto RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FInstanceCullingDrawParams&) -> void;
 		};
 	} // namespace
 
@@ -54,69 +56,64 @@ namespace Durin
 		return &Metadata;
 	}
 
-	static auto CreateBasePassUniformBuffer(FRDGBuilder& Graph, const FViewInfo& View, FRHISampler* FallbackSampler)
-		-> TRDGUniformBufferRef<FBasePassUniformParameters>
+	bool FSceneRenderer::SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FViewInfo& View, FDeferredDirectionalLightingPassResources& Lighting,
+		TRDGUniformBufferRef<FBasePassUniformParameters>& BasePass)
 	{
-		const auto& Resources = View.GraphResources;
-		const auto& Sky = Resources.Environment;
-		const auto& Main = Resources.GetDirectionalVisibility(View.GetMainDirectionalLight());
-		const auto& Shadow = Main.HasShadow() ? Main.Shadow : Resources.FallbackShadow;
-		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
-			.Lighting = View.SceneResources.Lighting,
-			.LocalLights = Resources.LocalLights,
+		using RendererPrivate::EMeshPipelinePass;
+		const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
+		const auto& Meshes = View.MeshPasses;
+		const auto HasDraws = [&](EMeshPipelinePass Pass) { return Meshes.Get(Pass).GetMaxNumDraws() != 0; };
+		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
+			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
+		if (!bMeshLighting && !bDeferredSceneColor) return true;
+
+		const bool bNeedsBrdf = SkyLighting || Lighting.Reflections || HasDraws(EMeshPipelinePass::SingleLayerWater);
+		auto* BrdfLut = bNeedsBrdf ? SharedResources.EnvironmentLighting.GetBrdfLut_RenderThread(Commands, SharedResources.RDGAllocator) : nullptr;
+		if (bNeedsBrdf && !BrdfLut) return false;
+		auto& Sky = Lighting.Composition.Environment;
+		Sky = CreateDeferredEnvironmentParameters(Graph, ImportSceneEnvironment(Graph, SkyLighting.get(), SharedResources, BrdfLut));
+		if (!Sky.EnvironmentSampler) return false;
+		if (auto* Depth = SharedResources.DefaultTextures.GetShadowDepth_RenderThread())
+		{
+			const auto Texture = Graph.RegisterExternalTexture(FTextureRHIRef(Depth), "Scene.Default.ShadowDepth",
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			Lighting.FallbackShadow = CreateDeferredShadowParameters(Graph, Texture, nullptr);
+		}
+		if (bDeferredSceneColor)
+		{
+			Lighting.Composition.LocalLighting.LocalLights = View.LocalLights;
+			Lighting.Composition.Lighting = Commands.CreateUniformBufferRange(&View.Lighting, sizeof(View.Lighting));
+		}
+		if (!bMeshLighting) return true;
+		const auto& Main = Lighting.GetDirectionalVisibility(View.GetMainDirectionalLight());
+		const auto& Shadow = Main.HasShadow() ? Main.Shadow : Lighting.FallbackShadow;
+		auto* FallbackSampler = SharedResources.SurfaceMaterials.GetFallbackSampler_RenderThread();
+		BasePass = Graph.CreateUniformBuffer(FBasePassUniformParameters{
+			.Lighting = View.Lighting,
+			.LocalLights = View.LocalLights,
 			.SkyIrradianceSH = Sky.SkyIrradianceSH,
 			.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered,
 			.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut,
 			.EnvironmentSampler = Sky.EnvironmentSampler,
 			.DirectionalShadowTexture = Shadow.DirectionalShadowTexture,
 			.DirectionalShadowSampler = Shadow.DirectionalShadowSampler ? Shadow.DirectionalShadowSampler : FallbackSampler});
-	}
-
-	bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		FRendererResources& Resources, bool bDeferredSceneColor)
-	{
-		using RendererPrivate::EMeshPipelinePass;
-		const auto& Scene = View.SceneResources;
-		const auto& Meshes = View.MeshPasses;
-		const auto HasDraws = [&](EMeshPipelinePass Pass) {
-			return Meshes.Get(Pass).GetMaxNumDraws() != 0;
-		};
-		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
-			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
-		const bool bFullscreenLighting = bDeferredSceneColor || Scene.WaterReflection;
-		if (!bMeshLighting && !bFullscreenLighting) return true;
-
-		auto& Shared = View.GraphResources;
-		// Water also uses the integrated BRDF to attenuate scattering without a sky.
-		const bool bNeedsBrdf = Meshes.Environment || (bDeferredSceneColor && Scene.Reflections) || HasDraws(EMeshPipelinePass::SingleLayerWater);
-		auto* BrdfLut = bNeedsBrdf ? Resources.EnvironmentLighting.GetBrdfLut_RenderThread(Commands, Resources.RDGAllocator) : nullptr;
-		if (bNeedsBrdf && !BrdfLut) return false;
-		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
-			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources, BrdfLut));
-		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
-		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowDepth, nullptr);
-		if (!Shared.Environment.EnvironmentSampler) return false;
-		if (bMeshLighting)
-			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
-		if (bFullscreenLighting)
-			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting, sizeof(Scene.Lighting));
 		return true;
 	}
 
 	auto AddBaseScenePass(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
 	{
-		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.MeshPasses};
-		auto RecordInputs = Inputs.Record;
+		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.MeshPasses, Inputs.View, Inputs.Timing};
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
-			Resources.View = RecordInputs.View.GetShaderParameters();
-			Resources.BasePass = RecordInputs.View.GraphResources.BasePassUniformBuffer;
-			Resources.InstanceCulling.Scene = RecordInputs.View.SceneResources.SceneUniformBuffer;
+			Resources.View = Inputs.ViewUniform;
+			Resources.BasePass = Inputs.BasePass;
+			Resources.InstanceCulling.Scene = Inputs.SceneUniform;
 			Resources.RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			Resources.RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 		};
 		FRDGRasterPassOptions Raster;
-		const auto& View = RecordInputs.View;
+		const auto& View = Inputs.View;
 		Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		if (!Inputs.bDeferredSceneColor)
@@ -135,23 +132,21 @@ namespace Durin
 				SetGeometryParameters(*Sky, !Inputs.bLoadSceneTextures);
 				if (!SkyPass->BuildRenderingCommands(Graph, Sky->InstanceCulling))
 					return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.Sky"), Sky, [Recorder, RecordInputs](
+				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.Sky"), Sky, [Recorder](
 					FRHICommandListImmediate& Commands, const FBaseScenePassResources& Pass) mutable {
-					const auto& View = RecordInputs.View;
-					View.Observation.SceneColorTiming.BeginSceneColor(Commands);
+					const auto& View = Recorder.View;
+					Recorder.Timing.BeginSceneColor(Commands);
 					RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
 					Recorder.StaticMeshRenderer.ExecutePass_RenderThread(Commands, Recorder.MeshPasses,
 						P::Sky, EMeshBasePass::Opaque, View, &Pass.InstanceCulling);
 				}, Raster);
 			}
 			SetGeometryParameters(*Parameters, !HasSky && !Inputs.bLoadSceneTextures);
-			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs, HasSky](FRHICommandListImmediate& Commands,
+			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, HasSky](FRHICommandListImmediate& Commands,
 				const FBaseScenePassResources& Pass) mutable {
-				if (!HasSky) RecordInputs.View.Observation.SceneColorTiming.BeginSceneColor(Commands);
-				auto Record = RecordInputs;
-				Record.MeshPassParameters = &Pass.InstanceCulling;
-				Recorder.RenderForwardScene_RenderThread(Commands, Record);
-				RecordInputs.View.Observation.SceneColorTiming.Finish(Commands);
+				if (!HasSky) Recorder.Timing.BeginSceneColor(Commands);
+				Recorder.RenderForwardScene_RenderThread(Commands, Pass.InstanceCulling);
+				Recorder.Timing.Finish(Commands);
 			}, Raster);
 		}
 		else
@@ -160,36 +155,32 @@ namespace Durin
 			SetGeometryParameters(*Bootstrap, false);
 			if (auto* Sky = Inputs.MeshPasses.Find(P::HybridSky); Sky && !Sky->BuildRenderingCommands(Graph, Bootstrap->InstanceCulling))
 				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs](
+			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder](
 				FRHICommandListImmediate& Cmd, const FBaseScenePassResources& P) mutable {
-				RecordInputs.View.Observation.SceneColorTiming.BeginSceneColor(Cmd);
-				auto Record = RecordInputs;
-				Record.MeshPassParameters = &P.InstanceCulling;
-				Recorder.RenderBootstrap(Cmd, Record);
+				Recorder.Timing.BeginSceneColor(Cmd);
+				Recorder.RenderBootstrap(Cmd, P.InstanceCulling);
 			}, Raster);
 		}
-		const auto& Rect = Inputs.Record.View.ViewRect;
+		const auto& Rect = Inputs.View.ViewRect;
 		return FSceneColorGraphOutput{.Color = {Inputs.SceneTextures.Color, {Rect.X, Rect.Y}, {Rect.Width, Rect.Height}}, .Depth = Inputs.SceneTextures.Depth};
 	}
 
-	void FBaseSceneRecorder::RenderBootstrap(FRHICommandListImmediate& CommandList, const FSceneGeometryRecordInputs& Inputs)
+	void FBaseSceneRecorder::RenderBootstrap(FRHICommandListImmediate& CommandList, const FInstanceCullingDrawParams& DrawParams)
 	{
-		const auto& View = Inputs.View;
 		check(CommandList.IsInsideRenderPass());
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, MeshPasses,
-			RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
+			RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, &DrawParams);
 	}
 
 	auto FBaseSceneRecorder::RenderForwardScene_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		const FSceneGeometryRecordInputs& Inputs
+		const FInstanceCullingDrawParams& DrawParams
 	) -> void
 	{
 		check(IsInRenderingThread());
 		check(CommandList.IsInsideRenderPass());
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderScene");
-		const FSceneView& View = Inputs.View;
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
 		for (const EMeshBasePass Pass : {
@@ -197,10 +188,10 @@ namespace Durin
 			 })
 		{
 			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, MeshPasses,
-				RendererPrivate::EMeshPipelinePass::Forward, Pass, View, Inputs.MeshPassParameters);
+				RendererPrivate::EMeshPipelinePass::Forward, Pass, View, &DrawParams);
 		}
 		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, MeshPasses,
-			RendererPrivate::EMeshPipelinePass::Forward, EMeshBasePass::Translucent, View, Inputs.MeshPassParameters);
+			RendererPrivate::EMeshPipelinePass::Forward, EMeshBasePass::Translucent, View, &DrawParams);
 		StaticMeshRenderer.FinalizeExecution_RenderThread(
 			MeshPasses
 		);

@@ -2,20 +2,11 @@
 
 #include "CoreMinimal.h"
 
-#include "RDG/RDGParameters.h"
-#include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshPassTypes.h"
-#include "Renderers/PostProcessPasses.h"
-#include "Renderers/SingleLayerWaterRendering.h"
-#include "Renderers/VolumetricCloudRendering.h"
-#include "Resources/EnvironmentLightingResources.h"
 #include "SceneView.h"
 
 namespace Durin
 {
-	struct FPreparedContactShadow;
-	struct FGPUSceneResourceParameters;
-
 	enum class ESceneColorRoute : uint8 { Forward, Deferred };
 
 	constexpr auto GetSceneColorRoute(const FSceneViewModeSettings& Mode) -> ESceneColorRoute
@@ -38,27 +29,6 @@ namespace Durin
 			using P = RendererPrivate::EMeshPipelinePass;
 			return UsesDeferredSceneColor() ? P::GBuffer : P::Forward;
 		}
-	};
-
-	// Feature choices collected for the current view.
-	struct FPerViewPipelineState final
-	{
-		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusionRequest;
-		bool bContactShadows = false;
-	};
-
-	struct FResolvedSceneResources
-	{
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
-		FPreparedPostProcess PostProcess;
-		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusion;
-		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
-		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
-		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
-		std::optional<FPreparedWaterReflection> WaterReflection;
-		std::shared_ptr<const FReflectionCaptureList> Reflections;
-		FViewLightingUniform Lighting{};
-		std::optional<FResolvedVolumetricCloud> VolumetricCloud;
 	};
 
 } // namespace Durin

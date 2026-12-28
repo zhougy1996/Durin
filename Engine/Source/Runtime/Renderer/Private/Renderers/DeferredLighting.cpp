@@ -14,6 +14,7 @@
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/DeferredLightingResources.h"
 #include "Resources/TextureSubresourceRange.h"
+#include "Resources/EnvironmentLightingResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -138,16 +139,16 @@ namespace Durin::DeferredLighting
 			&& Map.GetShader<FLightVolumeVS>().GetRHIShader(false) && Map.GetShader<FLightVolumePS>().GetRHIShader(false));
 	}
 
-	static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View)
+		static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Lighting)
 	{
-		const auto& Main = View.GraphResources.GetDirectionalVisibility(View.GetMainDirectionalLight());
+		const auto& Main = Lighting.GetDirectionalVisibility(View.GetMainDirectionalLight());
 		const auto& Settings = View.Settings.DirectionalShadow;
 		return Settings.DiagnosticMode == EDirectionalShadowDiagnosticMode::ContactShadowContribution
 			? Main.Contact != nullptr : Main.HasShadow() && Settings.GetMapDiagnostic() != EDirectionalShadowDiagnosticMode::Lit;
 	}
 
 	static auto MakeDirectionalUniform(const FViewInfo& View, const FDirectionalLightSceneProxy& Light,
-		const FViewInfo::FGraphResources::FDirectionalVisibility& Visibility) -> FDirectionalLightUniform
+		const FDeferredDirectionalLightingPassResources::FDirectionalVisibility& Visibility) -> FDirectionalLightUniform
 	{
 		FDirectionalLightUniform Uniform;
 		Uniform.Light = PackDirectionalLight(Light);
@@ -192,11 +193,12 @@ namespace Durin::DeferredLighting
 			&& Composition.LocalLighting.LocalLights && Composition.Lighting.Buffer;
 	}
 
-	auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures) -> bool
+		auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures,
+			const FDeferredDirectionalLightingPassResources& Lighting) -> bool
 	{
 		return SceneTextures.Color && SceneTextures.Depth && View.ViewRect.Width && View.ViewRect.Height
-			&& HasValidInputs(View.DeferredLightingInputs)
-			&& (!View.SceneResources.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
+			&& HasValidInputs(Lighting)
+			&& (!Lighting.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
 	}
 
 	template<typename VertexShader, typename PixelShader>
@@ -220,24 +222,23 @@ namespace Durin::DeferredLighting
 
 	void AddFullscreenLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,
-		const FDeferredLightingResources& Resources)
+			const FDeferredLightingResources& Resources, const FDeferredDirectionalLightingPassResources& Lighting)
 	{
 		FProductionDeferredPassParameters Base{};
 		Base.View = View.GetShaderParameters();
-		const auto& Lighting = View.DeferredLightingInputs;
 		Base.Inputs = Lighting.Composition;
 		Base.Deferred = CreateCompositionUniform(Commands, View, Base.Inputs);
 		Base.RenderTargets[0] = LoadSceneColor(SceneTextures);
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
-		const auto Begin = [&Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd) {
+		const auto Begin = [&Timing = View.SceneColorTiming](FRHICommandListImmediate& Cmd) {
 			Timing.BeginLighting(Cmd);
 		};
-		const auto End = [&Timing = View.Observation.SceneColorTiming, bLastPass = View.NumStandardDeferredLights() == 0](FRHICommandListImmediate& Cmd) {
+		const auto End = [&Timing = View.SceneColorTiming, bLastPass = View.NumStandardDeferredLights() == 0](FRHICommandListImmediate& Cmd) {
 			if (bLastPass) Timing.Finish(Cmd);
 		};
 		const auto Rect = View.ViewRect;
-		const bool bDiagnostic = IsDirectionalDiagnosticEnabled(View);
+		const bool bDiagnostic = IsDirectionalDiagnosticEnabled(View, Lighting);
 		const auto* MainLight = View.GetMainDirectionalLight();
 		std::span<const FDirectionalLightSceneProxy* const> Lights;
 		if (bDiagnostic)
@@ -263,7 +264,7 @@ namespace Durin::DeferredLighting
 						if (!bHasLights) End(Cmd);
 					});
 			};
-			if (const auto& Captures = View.SceneResources.Reflections)
+			if (const auto* Captures = Lighting.Reflections)
 			{
 				struct FSphere { FVector4f CenterRadius, SlotBrightness; };
 				struct FUniform
@@ -300,7 +301,7 @@ namespace Durin::DeferredLighting
 		{
 			auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightPS::FParameters>();
 			Parameters->View = Base.View;
-			const auto& Visibility = View.GraphResources.GetDirectionalVisibility(Light);
+			const auto& Visibility = Lighting.GetDirectionalVisibility(Light);
 			Parameters->Lighting = Visibility.HasShadow() ? Visibility.Lighting : Base.Inputs.Lighting;
 			Parameters->GBuffer = Base.Inputs.GBuffer;
 			Parameters->Shadow = Visibility.HasShadow() ? Visibility.Shadow : Lighting.FallbackShadow;
@@ -322,12 +323,12 @@ namespace Durin::DeferredLighting
 
 	void AddLightVolumePass(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
 		const FViewInfo& View, const FSceneTextures& SceneTextures, const FSortedLightSetSceneInfo& SortedLightSet,
-		const FDeferredLightingResources& Resources)
+			const FDeferredLightingResources& Resources, const FDeferredGBufferParameters& GBuffer)
 	{
 		if (!View.NumStandardDeferredLights()) return;
 		auto Parameters = Graph.AllocParameters<FLightVolumePS::FParameters>();
 		Parameters->View = View.GetShaderParameters();
-		Parameters->GBuffer = View.DeferredLightingInputs.Composition.GBuffer;
+			Parameters->GBuffer = GBuffer;
 		Parameters->RenderTargets[0] = LoadSceneColor(SceneTextures);
 		Parameters->RenderTargets.DepthStencil = {.Texture = SceneTextures.Depth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .LoadAction = ERHIRenderTargetLoadAction::Load,
@@ -390,7 +391,7 @@ namespace Durin::DeferredLighting
 
 		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters,
 			[VolumeVS, VolumePS, &Resources, LightDraws = std::move(LightDraws),
-			 Rect = View.ViewRect, &Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd,
+			 Rect = View.ViewRect, &Timing = View.SceneColorTiming](FRHICommandListImmediate& Cmd,
 				const FLightVolumePS::FParameters& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FGraphicsPipelineStateInitializer Pipeline;

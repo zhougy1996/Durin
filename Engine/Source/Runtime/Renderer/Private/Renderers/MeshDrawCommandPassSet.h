@@ -106,8 +106,6 @@ namespace Durin
 		}
 	};
 
-	struct FSkyLightingGeneration;
-
 	struct FMeshDrawCommandPassSet
 	{
 		struct FMeshPassDeleter
@@ -125,7 +123,6 @@ namespace Durin
 			return Entries[static_cast<size_t>(Pass)].get();
 		}
 		FGPUSceneView GPUSceneView;
-		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		// Draw commands borrow vertex and index buffers until recording completes.
 		std::vector<std::shared_ptr<const FMeshBatchCollector>> DynamicCollectors;
 		FStaticMeshRenderObservations Observations;

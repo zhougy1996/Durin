@@ -301,7 +301,6 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (MaterialMode == 0 && !Clear)
 			{
 				FPostProcessMaterialInputs Request;
-				Request.bAllowSceneColorInputAsOutput = false;
 				Request.SetInput(EPostProcessMaterialInput::SceneColor, *Inputs.PostProcessInput0);
 				EXPECT_TRUE(Request.Validate(Graph));
 				EXPECT_EQ(Request.ReturnUntouchedSceneColorForPostProcessing(Graph).Texture, ColorHandle);

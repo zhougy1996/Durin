@@ -17,6 +17,8 @@
 namespace Durin
 {
 	struct FDeferredLightingResources;
+	struct FReflectionCaptureBinding;
+	class FDirectionalLightSceneProxy;
 	class FFullscreenGeometryResources;
 	class FRDGBuilder;
 	class FRHICommandListImmediate;
@@ -93,6 +95,25 @@ namespace Durin
 		FDeferredCompositionShaderParameters::FParameters Composition{};
 		FDeferredShadowParameters FallbackShadow{};
 		FRDGTextureSRVRef White = nullptr;
+		const std::vector<FReflectionCaptureBinding>* Reflections = nullptr;
+
+		struct FDirectionalVisibility
+		{
+			FDeferredShadowParameters Shadow{};
+			FRHIUniformBufferRange Lighting;
+			FRDGTextureSRVRef Contact = nullptr;
+			FRDGTextureSRVRef Cloud = nullptr;
+			FCloudShadowProjection CloudProjection{};
+
+			bool HasShadow() const { return Shadow.DirectionalShadowTexture && Shadow.DirectionalShadowSampler; }
+		};
+		std::unordered_map<const FDirectionalLightSceneProxy*, FDirectionalVisibility> DirectionalVisibility;
+		auto GetDirectionalVisibility(const FDirectionalLightSceneProxy* Light) const -> const FDirectionalVisibility&
+		{
+			static const FDirectionalVisibility Empty{};
+			const auto It = DirectionalVisibility.find(Light);
+			return It != DirectionalVisibility.end() ? It->second : Empty;
+		}
 	};
 
 	class FDeferredDirectionalLightPS final : public FGlobalShader
@@ -150,12 +171,13 @@ namespace Durin
 			FDeferredLightingResources& Resources,
 			bool bLightVolumes) -> bool;
 
-		auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures) -> bool;
+		auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures,
+			const FDeferredDirectionalLightingPassResources& Lighting) -> bool;
 		void AddFullscreenLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,
-			const FDeferredLightingResources& Resources);
+			const FDeferredLightingResources& Resources, const FDeferredDirectionalLightingPassResources& Lighting);
 		void AddLightVolumePass(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
 			const FViewInfo& View, const FSceneTextures& SceneTextures, const FSortedLightSetSceneInfo& SortedLightSet,
-			const FDeferredLightingResources& Resources);
+			const FDeferredLightingResources& Resources, const FDeferredGBufferParameters& GBuffer);
 	} // namespace DeferredLighting
 } // namespace Durin

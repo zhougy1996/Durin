@@ -14,6 +14,8 @@
 #include "Profiling/Profiling.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ShadowMapLayout.h"
+#include "Renderers/MeshPassTypes.h"
+#include "SceneInfo.h"
 
 #include "Math/Operations.h"
 #include "Scene.h"
@@ -133,10 +135,56 @@ namespace Durin
 		return Packed;
 	}
 
+	auto FSceneRenderer::PrepareViewLighting(FRHICommandListImmediate& Commands, FViewInfo& View) -> void
+	{
+		const FDirectionalShadow* MainShadow = nullptr;
+		for (auto& Shadow : View.DirectionalShadows)
+		{
+			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(Commands, Shadow, View.Telemetry.View);
+			if (Shadow.Light == View.GetMainDirectionalLight() && Shadow.HasAtlas()) MainShadow = &Shadow;
+		}
+
+		// An unavailable diagnostic must not suppress regular lighting or post-processing.
+		auto& Diagnostic = View.Settings.DirectionalShadow.DiagnosticMode;
+		if (!MainShadow || (Diagnostic == EDirectionalShadowDiagnosticMode::ContactShadowContribution
+			&& (!FamilyPipelineState.UsesDeferredSceneColor() || MainShadow->ContactShadowLength <= 0.0f)))
+			Diagnostic = EDirectionalShadowDiagnosticMode::Lit;
+
+		using P = RendererPrivate::EMeshPipelinePass;
+		const auto LitPasses = View.NumVisibleLocalLights ? View.MeshPasses.LitMeshPassMask : 0;
+		const bool Forward = LitPasses & (MeshPassMask(P::Forward) | MeshPassMask(P::SortedTranslucency));
+		const bool Deferred = LitPasses & MeshPassMask(P::GBuffer);
+		if (!Deferred || !FamilyPipelineState.UsesDeferredSceneColor()
+			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
+			View.StandardDeferredStart = View.NumVisibleLocalLights;
+		else if (Family.Options.bEnableLocalLightVolumes)
+			View.StandardDeferredStart = 0;
+
+		const bool bBuildGrid = Forward || (Deferred && View.StandardDeferredStart != 0);
+		auto& Lighting = View.Lighting;
+		Lighting = MainShadow
+			? BuildViewLightingUniform(View, *MainShadow)
+			: BuildViewLightingUniform(View.GetMainDirectionalLight(), View);
+		Lighting.NumGridLights = bBuildGrid ? static_cast<uint32>(View.NumVisibleLocalLights) : 0;
+		if (const auto Light = Scene->GetSkyLight_RenderThread())
+		{
+			if (SkyLighting)
+			{
+				Lighting.EnvironmentControl.x = Light->Intensity;
+				Lighting.EnvironmentControl.y = float(SkyLighting->Prefiltered->GetNumMips() - 1);
+			}
+			if (Light->SourceMode == ESkyLightSourceMode::SpecifiedCube)
+			{
+				const auto Q = Math::Inverse(Light->Rotation);
+				Lighting.EnvironmentRotation = FVector4f(float(Q.x), float(Q.y), float(Q.z), float(Q.w));
+			}
+		}
+	}
+
 	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-		if (!View.SceneResources.Lighting.NumGridLights)
+		if (!View.Lighting.NumGridLights)
 		{
 			// Lit permutations still bind a descriptor when the runtime light count is zero.
 			const auto& Empty = SharedResources.EmptyLocalLights;
@@ -144,7 +192,7 @@ namespace Durin
 			if (!Caps || Caps->MaxStorageBufferRange < Empty->GetSize()) return false;
 			const auto Buffer = Graph.RegisterExternalBuffer(Empty, "Scene.EmptyLocalLights",
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			View.GraphResources.LocalLights = Graph.CreateSRV(Buffer);
+			View.LocalLights = Graph.CreateSRV(Buffer);
 			return true;
 		}
 
@@ -163,7 +211,7 @@ namespace Durin
 		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
 		Params->LightGrid = Graph.CreateUAV(Buffer);
 		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Grid.Groups);
-		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer);
+		View.LocalLights = Graph.CreateSRV(Buffer);
 		return true;
 	}
 

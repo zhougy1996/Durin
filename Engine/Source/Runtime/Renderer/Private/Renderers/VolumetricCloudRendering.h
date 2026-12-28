@@ -14,18 +14,14 @@ namespace Durin
 	class FVolumetricCloudRenderer;
 	class FSceneViewState;
 	struct FGBufferGraphOutput;
-	struct FPreparedVolumetricCloud;
+	class FScene;
+	struct FViewInfo;
+	struct FRendererResources;
+	struct FCloudDensityReads;
 	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
-
-	// Owns cloud bindings that require Renderer resource resolution.
-	struct FResolvedVolumetricCloud
-	{
-		FRHISampler* DensitySampler = nullptr;
-		FRHITexture* Weather = nullptr;
-	};
 
 	struct FPreparedCloudSpatial final
 	{
@@ -35,26 +31,26 @@ namespace Durin
 		bool bTemporalReady = true;
 	};
 
-	struct FPreparedVolumetricCloudPasses final
+	struct FVolumetricCloudView final
 	{
+		FVolumetricCloudSpatialRenderer::FParameters Parameters;
+		FRHITexture* BaseDensity = nullptr;
+		FRHITexture* DetailDensity = nullptr;
+		FRHITexture* Weather = nullptr;
+		FRHISampler* DensitySampler = nullptr;
+		uint64 HistoryKey = 0;
 		std::optional<FVolumetricCloudShadowRenderer::FRouteDecision> Shadow;
 		std::optional<FPreparedCloudSpatial> Spatial;
+
+		RENDERER_API auto PrepareRoutes(FRHICommandListImmediate& Commands, const FSceneView& View,
+			FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer,
+			FSceneTextureExtent OutputExtent, bool bHasCloudShadowLight, bool bAllowCompute) -> void;
+		RENDERER_API auto ImportDensity(FRDGBuilder& Graph) const -> FCloudDensityReads;
 	};
 
-	struct FVolumetricCloudPreparationInputs final
-	{
-		const FSceneView& View;
-		const FPreparedVolumetricCloud* Cloud = nullptr;
-		bool bHasCloudShadowLight = false;
-		const FResolvedVolumetricCloud* Resolved = nullptr;
-		bool bAllowCompute = true;
-		FSceneTextureExtent OutputExtent;
-		bool bProductionDeferred = false;
-	};
-
-	RENDERER_API auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
-		const FVolumetricCloudPreparationInputs& Inputs, FVolumetricCloudRenderer& Renderer,
-		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses;
+	auto PrepareVolumetricCloudView(FRHICommandListImmediate& Commands, FScene& Scene, const FViewInfo& View,
+		FRendererResources& Resources, FSceneTextureExtent OutputExtent, bool bAllowCompute)
+		-> std::optional<FVolumetricCloudView>;
 
 	enum class ECloudHistoryStatus : int8 { Unavailable = -1, Rejected, Accepted };
 
@@ -70,14 +66,6 @@ namespace Durin
 		FRDGTextureRef Visibility = nullptr;
 	};
 
-	// A default handle means the corresponding texture was not imported.
-	struct FCloudDensityInputs final
-	{
-		FRDGTextureRef BaseDensity = nullptr;
-		FRDGTextureRef DetailDensity = nullptr;
-		FRDGTextureRef Weather = nullptr;
-	};
-
 	struct FCloudDensityReads final
 	{
 		FRDGTextureParameter BaseDensity;
@@ -85,35 +73,28 @@ namespace Durin
 		FRDGTextureParameter Weather;
 	};
 
-	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
-		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads;
-
 	struct FCloudShadowFeatureInputs final
 	{
 		const FSceneView& View;
-		const FPreparedVolumetricCloud& Cloud;
+		const FVolumetricCloudView& Cloud;
 		FVector3f LightDirection;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudShadowRenderer& Renderer;
-		const FResolvedVolumetricCloud& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FCloudDensityInputs Density;
-		FVolumetricCloudShadowRenderer::FRouteDecision Prepared;
+		FCloudDensityReads Density;
 	};
 
 	struct FVolumetricCloudPassInputs final
 	{
 		const FSceneView& View;
 		FRHICommandListImmediate& Commands;
-		const FPreparedVolumetricCloud* Cloud = nullptr;
+		const FVolumetricCloudView* Cloud = nullptr;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudRenderer& Renderer;
-		const FResolvedVolumetricCloud* Resolved = nullptr;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneViewTemporalContext& Temporal;
 		FSceneViewState* ViewState;
-		FCloudDensityInputs Density;
-		const std::optional<FPreparedCloudSpatial>& Prepared;
+		FCloudDensityReads Density;
 		const FSceneColorGraphOutput& BaseScene;
 		FRDGTextureRef DebugShadowMap = nullptr;
 		FSceneTextureExtent Extent;

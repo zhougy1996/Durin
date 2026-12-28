@@ -28,7 +28,6 @@ namespace Durin
 		FMaterialSceneTextureInputs SceneTextures;
 		FScreenPassRenderTarget OverrideOutput;
 		EPixelFormat OutputFormat = EPixelFormat::Unknown;
-		bool bAllowSceneColorInputAsOutput = true;
 		EPostProcessMaterialInputContext Context = EPostProcessMaterialInputContext::Scene;
 
 		auto SetInput(EPostProcessMaterialInput Input, FScreenPassTexture Texture) -> void;

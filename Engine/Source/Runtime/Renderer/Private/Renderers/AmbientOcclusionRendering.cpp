@@ -165,34 +165,22 @@ namespace Durin
 		}
 	}
 
-	auto AnalyzeAmbientOcclusionRequest(const FSceneView& View,
-		bool bProductionDeferred)
-		-> std::optional<EGroundTruthAmbientOcclusionQuality>
+	static bool PrepareAmbientOcclusion(FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& FullscreenGeometry, EGroundTruthAmbientOcclusionQuality Quality)
 	{
-		const auto& Settings = View.Settings.AmbientOcclusion;
-		if (!bProductionDeferred || !Settings.bEnabled) return std::nullopt;
-		return Settings.Quality;
-	}
-
-	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry,
-		const std::optional<EGroundTruthAmbientOcclusionQuality>& Request)
-		-> std::optional<EGroundTruthAmbientOcclusionQuality>
-	{
-		if (!Request) return std::nullopt;
 		FullscreenGeometry.EnsureResources_RenderThread(Commands);
 		const auto& Rasterizer = FullscreenGeometry.GetRasterizerState_RenderThread();
 		const auto& Map = GetGlobalShaderMap();
-		if (!Rasterizer || !Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return std::nullopt;
-		const bool bFullReady = *Request == EGroundTruthAmbientOcclusionQuality::HalfResolution
+		if (!Rasterizer || !Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return false;
+		const bool bFullReady = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution
 			|| (Map.GetShader<FGTAORawFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOFilterFragmentShader>().GetRHIShader(false));
-		const bool bHalfReady = *Request == EGroundTruthAmbientOcclusionQuality::FullResolution
+		const bool bHalfReady = Quality == EGroundTruthAmbientOcclusionQuality::FullResolution
 			|| (Map.GetShader<FGTAOSelectorFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOHalfRawFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOHalfFilterFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOResolveFragmentShader>().GetRHIShader(false));
-		return bFullReady && bHalfReady ? Request : std::nullopt;
+		return bFullReady && bHalfReady;
 	}
 
 	namespace
@@ -267,11 +255,12 @@ namespace Durin
 	auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionGraphOutput
 	{
-		if (!Inputs.Prepared) return {};
 		const auto& View = Inputs.View;
+		const auto& Settings = View.Settings.AmbientOcclusion;
 		auto& Geometry = Inputs.FullscreenGeometry;
+		if (!Settings.bEnabled || !PrepareAmbientOcclusion(Commands, Geometry, Settings.Quality)) return {};
 		const auto [Width, Height] = Inputs.Extent;
-		const auto Quality = *Inputs.Prepared;
+		const auto Quality = Settings.Quality;
 		const bool bHalf = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution;
 		const GTAO::FRectangle FullRect{View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height};
 		const auto HalfRect = GTAO::MapFullRectangleToHalf(FullRect);

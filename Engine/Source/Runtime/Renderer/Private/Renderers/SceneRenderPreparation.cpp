@@ -1,37 +1,17 @@
 #include "Renderers/SceneRenderer.h"
 #include "DynamicRHI.h"
-#include "RHITextureReference.h"
-#include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/RenderStageTimings.h"
-#include "Renderers/GPUSceneRendering.h"
-#include "GPUScene.h"
-#include "Resources/RendererResources.h"
-#include "Renderers/SceneViewState.h"
-#include "Renderers/SceneViewPreparation.h"
-
-#include "Renderers/SceneRenderPlan.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/ForwardLighting.h"
-#include "Renderers/MeshPassTypes.h"
-#include "Renderers/VolumetricCloudScenePreparation.h"
-#include "Asset/Asset.h"
-#include "RHICommandList.h"
-#include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
-#include "Math/Operations.h"
-#include "CoreGlobals.h"
 #include "Misc/Time.h"
 
 namespace Durin
 {
 	auto FSceneRenderer::LaunchShadowGather(FViewInfo& ViewInfo, const Tasks::FTask& Publication) -> Tasks::TTask<bool>
 	{
-		auto& Telemetry = ViewInfo.Observation.Telemetry;
+		auto& Telemetry = ViewInfo.Telemetry;
 		auto& Shadows = ViewInfo.DirectionalShadows;
 		const auto* MainLight = ViewInfo.GetMainDirectionalLight();
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
@@ -119,138 +99,6 @@ namespace Durin
 		return GatherShadowPrimitives(Scene->GetPrimitiveSceneInfos(),
 			Scene->GetPrimitiveBounds(), Scene->GetPrimitiveFlagsCompact(), Shadows,
 			Telemetry.View.DirectionalShadow, Family.Options.bEnableInstanceRanges, Publication);
-	}
-
-	auto FSceneRenderer::PrepareView_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo
-	) -> ERenderViewResult
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareView");
-		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
-		if (!Scene) return ERenderViewResult::RendererResourcesUnavailable;
-		auto& PreparedView = *ViewInfo.PreparedView;
-		{
-			auto& Visibility = ViewInfo.Visibility;
-			if (Visibility.PendingTests)
-			{
-				PreparedView.OcclusionHistoryHits = Visibility.PendingTests->HistoryHits;
-				PreparedView.OcclusionFeedback = ViewInfo.Transaction.ViewState->HZBOcclusionTester.Prepare(
-					CommandList, std::move(Visibility.PendingTests));
-			}
-			Visibility.Occlusion.reset();
-			Telemetry.View.Visibility = Visibility.Counts;
-
-			FVolumetricCloudSceneSnapshot Cloud;
-			if (Scene->GetActiveVolumetricCloud_RenderThread(Cloud))
-			{
-				PreparedView.VolumetricCloud.emplace();
-				PreparedView.VolumetricCloud->HistoryKey = Cloud.Desc.HistoryKey;
-				PreparedView.VolumetricCloud->HistoryKey ^=
-					CalculateVolumetricCloudLightingKey(ViewInfo.GetMainDirectionalLight());
-				PreparedView.VolumetricCloud->Parameters =
-					BuildVolumetricCloudParameters(
-						Cloud.Desc.Data, ViewInfo.GetMainDirectionalLight());
-				auto ResolveDimension = [](const FRHITextureReferenceRef& Reference,
-										   ETextureDimension Dimension) -> FRHITexture* {
-					if (!Reference || Reference->IsDefaultTexture()) return nullptr;
-					auto* Texture = Reference->GetReferencedTexture_RenderThread();
-					return Texture->GetDimension() == Dimension ? Texture : nullptr;
-				};
-				PreparedView.VolumetricCloud->Textures.BaseDensity = ResolveDimension(
-					Cloud.Desc.Data.BaseDensityTexture, ETextureDimension::Texture3D
-				);
-				PreparedView.VolumetricCloud->Textures.DetailDensity = ResolveDimension(
-					Cloud.Desc.Data.DetailDensityTexture, ETextureDimension::Texture3D
-				);
-				PreparedView.VolumetricCloud->Textures.Weather = ResolveDimension(
-					Cloud.Desc.Data.WeatherTexture, ETextureDimension::Texture2D
-				);
-			}
-		}
-		return ERenderViewResult::Success;
-	}
-
-	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo
-	) -> ERenderViewResult
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
-		RendererPrivate::FRenderStageTimings Timings("ResolveSceneResources");
-		auto& PreparedView = *ViewInfo.PreparedView;
-		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.SceneResources;
-		Timings.Next("StaticMeshResources");
-		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
-		const FSceneView& View = ViewInfo;
-		ViewInfo.MeshPasses.Environment = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
-		if (Scene) ResolvedSceneResources.Reflections = Scene->EnvironmentLighting->Reflections.Published;
-		Timings.Next("DirectionalShadowResources");
-		const FDirectionalShadow* MainShadow = nullptr;
-		for (auto& Shadow : ViewInfo.DirectionalShadows)
-		{
-			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Shadow, Telemetry.View);
-			if (Shadow.Light == ViewInfo.GetMainDirectionalLight() && Shadow.HasAtlas()) MainShadow = &Shadow;
-		}
-
-		Timings.Next("LocalLightResources");
-		// An unavailable diagnostic must not suppress regular lighting or post-processing.
-		auto& Diagnostic = ViewInfo.Settings.DirectionalShadow.DiagnosticMode;
-		if (!MainShadow || (Diagnostic == EDirectionalShadowDiagnosticMode::ContactShadowContribution
-			&& (!FamilyPipelineState.UsesDeferredSceneColor() || MainShadow->ContactShadowLength <= 0.0f)))
-			Diagnostic = EDirectionalShadowDiagnosticMode::Lit;
-
-		using P = RendererPrivate::EMeshPipelinePass;
-		const auto LitPasses = ViewInfo.NumVisibleLocalLights ? ViewInfo.MeshPasses.LitMeshPassMask : 0;
-		const bool Forward = LitPasses & (MeshPassMask(P::Forward) | MeshPassMask(P::SortedTranslucency));
-		const bool Deferred = LitPasses & MeshPassMask(P::GBuffer);
-		if (!Deferred || !FamilyPipelineState.UsesDeferredSceneColor()
-			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
-			ViewInfo.StandardDeferredStart = ViewInfo.NumVisibleLocalLights;
-		else if (Family.Options.bEnableLocalLightVolumes)
-			ViewInfo.StandardDeferredStart = 0;
-
-		const bool bBuildGrid = Forward || (Deferred && ViewInfo.StandardDeferredStart != 0);
-		auto& Lighting = ResolvedSceneResources.Lighting;
-		Lighting = MainShadow
-			? BuildViewLightingUniform(View, *MainShadow)
-			: BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View);
-		Lighting.NumGridLights = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
-		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
-		{
-			if (const auto& Sky = ViewInfo.MeshPasses.Environment)
-			{
-				Lighting.EnvironmentControl.x = Light->Intensity;
-				Lighting.EnvironmentControl.y = float(Sky->Prefiltered->GetNumMips() - 1);
-			}
-			if (Light->SourceMode == ESkyLightSourceMode::SpecifiedCube)
-			{
-				const auto Q = Math::Inverse(Light->Rotation);
-				Lighting.EnvironmentRotation = FVector4f(float(Q.x), float(Q.y), float(Q.z), float(Q.w));
-			}
-		}
-
-		if (PreparedView.VolumetricCloud)
-		{
-			ResolvedSceneResources.VolumetricCloud.emplace();
-			ResolvedSceneResources.VolumetricCloud->Weather = PreparedView.VolumetricCloud->Textures.Weather
-				? PreparedView.VolumetricCloud->Textures.Weather
-				: SharedResources.DefaultTextures.Get_RenderThread(EDefaultTexture::White);
-			ResolvedSceneResources.VolumetricCloud->DensitySampler =
-				SharedResources.VolumetricCloudRenderer.EnsureDensitySampler_RenderThread();
-		}
-		return ERenderViewResult::Success;
-	}
-
-	auto FSceneRenderer::BuildPerViewPipelineState(const FViewInfo& View) const -> FPerViewPipelineState
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildFeaturePlan");
-		FPerViewPipelineState Plan;
-		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
-		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, bProductionDeferred);
-		Plan.bContactShadows = bProductionDeferred && std::ranges::any_of(View.DirectionalShadows,
-			[](const auto& Shadow) { return Shadow.ContactShadowLength > 0.0f; });
-		return Plan;
 	}
 
 } // namespace Durin

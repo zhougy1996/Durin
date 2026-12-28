@@ -1,7 +1,7 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "GBufferGraphOutput.h"
 #include "Renderers/ViewInfo.h"
-#include "Resources/DeferredLightingResources.h"
+#include "Resources/RendererResources.h"
 #include "RDG/RDG.h"
 
 namespace Durin
@@ -37,26 +37,22 @@ namespace Durin
 		return Views;
 	}
 
-	auto CreateDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
-		const FAmbientOcclusionGraphOutput& AO, const FDeferredLightingResources& Resources)
-		-> FDeferredDirectionalLightingPassResources
+	auto SetupDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
+		const FAmbientOcclusionGraphOutput& AO, FRendererResources& Resources,
+		FDeferredDirectionalLightingPassResources& Output) -> void
 	{
-		FDeferredDirectionalLightingPassResources Output{};
 		auto& Parameters = Output.Composition;
-		const auto& Shared = View.GraphResources;
 		const auto& GBuffer = View.GBufferOutput;
-		if (!GBuffer.Textures) return Output;
-		Parameters.Lighting = Shared.FullscreenLighting;
-		Parameters.LocalLighting.LocalLights = Shared.LocalLights;
+		if (!GBuffer.Textures) return;
 		Parameters.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
-		Output.FallbackShadow = Shared.FallbackShadow;
-		Output.FallbackShadow.DirectionalShadowSampler = Resources.FallbackShadowSampler.GetReference();
-		Parameters.Environment = Shared.Environment;
-		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
-		Output.White = WhiteView;
-		Parameters.bAmbientOcclusionEnabled = View.Settings.AmbientOcclusion.bEnabled && AO.Filtered;
-		Parameters.GroundTruthAmbientOcclusionResolved = Parameters.bAmbientOcclusionEnabled
-			? (AO.Resolved ? AO.Resolved : AO.Filtered) : WhiteView;
-		return Output;
+		Output.FallbackShadow.DirectionalShadowSampler = Resources.DeferredLighting.FallbackShadowSampler.GetReference();
+		if (auto* White = Resources.DefaultTextures.Get_RenderThread(EDefaultTexture::White))
+		{
+			const auto Texture = Graph.RegisterExternalTexture(FTextureRHIRef(White), "Scene.Default.White",
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			Output.White = Graph.CreateSRV(Texture, {ERHITextureAspect::Color, 0, 1, 0, 1});
+		}
+		Parameters.bAmbientOcclusionEnabled = AO.Filtered != nullptr;
+		Parameters.GroundTruthAmbientOcclusionResolved = AO.Filtered ? (AO.Resolved ? AO.Resolved : AO.Filtered) : Output.White;
 	}
 } // namespace Durin

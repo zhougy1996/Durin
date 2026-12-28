@@ -38,8 +38,12 @@ remain costly. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimiz
 covered the earlier cascade and auxiliary paths. Recheck changed consumers.
 The earlier frame flow work delivered P5 and consumer-side recording publication.
 On 2026-12-28 [view ownership](../Plans/UE58RendererViewOwnership.md)
-replaced the withdrawn frame flow plan. P7 starts with view ownership.
-P8 remains open for integration, quiet-lane timing and independent qualifications.
+closed P7. The [final audit](../Plans/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+covers delayed recording and Vulkan replay in both RHI modes.
+The [P8 investigation](../Investigations/RendererVisibilityAndShadowScheduling.md)
+records Release application frames and the 1024-primitive scheduling cliff.
+Stage 3 and Stage 4 both show delayed shadow gathering on two workers.
+Exclusive timing, translation traces and independent qualifications remain open.
 Stage 0 used UE 5.8.0 CL 53629095. Earlier 5.8.2 CL 56702186 evidence
 remains scoped to its recorded inputs.
 
@@ -123,7 +127,7 @@ and migrate callers together when existing APIs force earlier waits.
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,
   including verified caster reuse, hit proxies and resource recovery.
-- [ ] P7: [View ownership and frame integration](../Plans/UE58RendererViewOwnership.md).
+- [x] P7: [View ownership and frame integration](../Plans/UE58RendererViewOwnership.md).
   After P5 and P6, remove duplicate view preparation and resolution storage.
   Exit when each feature owns its work through consumption, changed paths
   preserve output and failures drain borrowed work safely.

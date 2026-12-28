@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Authoring and Compilation
 
@@ -372,7 +372,7 @@ Resolve the view's shader map and render proxy before submission. On the
 render thread, prepare each proxy with `PostProcess::PrepareMaterial` and
 call `AddPostProcessMaterialPass` once per output. Supply the same scene
 color, packed GBuffer, depth, projection and view rectangle every time.
-Set `bAllowSceneColorInputAsOutput = false` and leave the override output
-unset. Keep the independent RGBA16F results alive through their consumer.
+Leave the override output unset. Keep the independent RGBA16F results
+alive through their consumer.
 Feeding a result back as SceneColor would turn these draws into a chain
 and change what later graphs inspect.

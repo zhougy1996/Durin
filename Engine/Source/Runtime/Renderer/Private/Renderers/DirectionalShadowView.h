@@ -9,7 +9,6 @@
 #include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneVisibility.h"
-#include "RDG/RDGDefinitions.h"
 #include "SceneView.h"
 #include "Tasks/Task.h"
 
@@ -74,7 +73,6 @@ namespace Durin
 		FDirectionalShadowFilter Filter;
 		FSceneView CasterView;
 		std::vector<FShadowCasterPacket> Casters;
-		FRDGPassHandle DepthPass;
 		FMeshDrawCommandPassSet Passes;
 	};
 

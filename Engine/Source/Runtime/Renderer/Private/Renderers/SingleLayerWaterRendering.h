@@ -2,23 +2,26 @@
 
 #include "CoreMinimal.h"
 #include "RDG/RDGDefinitions.h"
-#include "Renderers/ScreenPassTypes.h"
+#include "Renderers/BaseSceneRendering.h"
 #include "Renderers/SceneTextures.h"
 
 namespace Durin
 {
-	struct FViewInfo;
 	class FFullscreenGeometryResources;
-	class FWaterSnapshotFragmentShader;
-	class FWaterReflectionFragmentShader;
 
-	using FPreparedWaterSnapshot = RendererPrivate::TPreparedFullscreenPass<FWaterSnapshotFragmentShader>;
-	using FPreparedWaterReflection = RendererPrivate::TPreparedFullscreenPass<FWaterReflectionFragmentShader>;
+	struct FSingleLayerWaterPassInputs
+	{
+		const FSceneView& View;
+		FViewUniformBufferRef ViewUniform;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
+		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
+		FMeshDrawCommandPassSet& MeshPasses;
+		const FSceneColorGraphOutput& SceneColor;
+		FSceneTextureExtent Extent;
+		bool bEnableReflections;
+		const FRHIUniformBufferRange& Lighting;
+	};
 
-	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-		FViewInfo& View,
-		bool bEnableReflections) -> bool;
-
-	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		const FFullscreenGeometryResources& Geometry, FSceneTextureExtent Extent) -> bool;
+	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& Geometry, const FSingleLayerWaterPassInputs& Inputs) -> bool;
 }

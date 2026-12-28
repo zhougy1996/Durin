@@ -1,6 +1,6 @@
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/ViewInfo.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -27,11 +27,10 @@ namespace Durin
 		FRDGBuilder& Graph, const FSceneColorFeatureInputs& Inputs
 	) -> bool
 	{
-		if (!Inputs.bDeferredSceneColor) return true;
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
-		Parameters->View = Inputs.Record.View.GetShaderParameters();
-		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
-		Parameters->InstanceCulling.Scene = Inputs.Record.View.SceneResources.SceneUniformBuffer;
+		Parameters->View = Inputs.ViewUniform;
+		Parameters->BasePass = Inputs.BasePass;
+		Parameters->InstanceCulling.Scene = Inputs.SceneUniform;
 		if (auto* Translucency = Inputs.MeshPasses.Find(RendererPrivate::EMeshPipelinePass::SortedTranslucency);
 			Translucency && !Translucency->BuildRenderingCommands(Graph, Parameters->InstanceCulling)) return false;
 		Parameters->RenderTargets[0] = {
@@ -54,7 +53,7 @@ namespace Durin
 				});
 		}
 		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
-			[&View = Inputs.Record.View, &StaticMeshRenderer = Inputs.StaticMeshes,
+			[&View = Inputs.View, &StaticMeshRenderer = Inputs.StaticMeshes,
 			 &Meshes = Inputs.MeshPasses, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 					|| View.Settings.Mode.RasterMode != ERasterMode::Solid)

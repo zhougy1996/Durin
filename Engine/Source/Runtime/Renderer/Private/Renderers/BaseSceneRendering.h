@@ -13,15 +13,10 @@
 
 namespace Durin
 {
-	struct FViewInfo;
+	struct FSceneView;
+	class FSceneColorTiming;
 	struct FMeshDrawCommandPassSet;
 	class FStaticMeshRenderer;
-
-	struct FSceneGeometryRecordInputs final
-	{
-		const FViewInfo& View;
-		const FInstanceCullingDrawParams* MeshPassParameters = nullptr;
-	};
 
 	BEGIN_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
@@ -38,7 +33,11 @@ namespace Durin
 
 	struct FBaseSceneFeatureInputs final
 	{
-		FSceneGeometryRecordInputs Record;
+		const FSceneView& View;
+		FViewUniformBufferRef ViewUniform;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
+		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
+		const FSceneColorTiming& Timing;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		FStaticMeshRenderer& StaticMeshes;

@@ -2,8 +2,6 @@
 #include "Renderers/InstanceCullingContext.h"
 #include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
-#include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/ViewInfo.h"
 #include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -139,10 +137,10 @@ namespace Durin
 		Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadColors);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
-		Parameters->View = Inputs.View.GetShaderParameters();
+		Parameters->View = Inputs.ViewUniform;
 		auto& DrawParams = Parameters->InstanceCulling;
 		if (!MeshPass.BuildRenderingCommands(Graph, DrawParams)) return {};
-		Parameters->InstanceCulling.Scene = Inputs.View.SceneResources.SceneUniformBuffer;
+		Parameters->InstanceCulling.Scene = Inputs.SceneUniform;
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues.fill(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 		const auto& Clear = Inputs.View.ClearColor;
@@ -150,7 +148,6 @@ namespace Durin
 		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		// Decide pass ownership now. Dispatch sizes the child lists at execution time.
 		Raster.bManualRenderPass = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(MeshPass.GetMaxNumDraws()) >= 2;
-		Raster.bAsyncRecording = Raster.bManualRenderPass;
 		const auto GBufferPass = Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters,
 			[&MeshPasses,
 				&Telemetry = Inputs.Telemetry,

@@ -279,10 +279,13 @@ namespace Durin
 		return Feedback;
 	}
 
-	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
-		const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void
+	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
+		const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
+		std::shared_ptr<FHZBBoundsBatch> Batch) -> void
 	{
-		if (!Feedback || !GBuffer.Textures || !GBuffer.bHasDrawCommands) return;
+		if (!GBuffer.Textures || !GBuffer.Depth || !GBuffer.bHasDrawCommands) return;
+		auto Feedback = Prepare(CommandList, std::move(Batch));
+		if (!Feedback) return;
 		const auto X = TileCount(Feedback->Batch->Key.Width), Y = TileCount(Feedback->Batch->Key.Height);
 		const uint32 Bytes = X * Y * sizeof(float);
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();

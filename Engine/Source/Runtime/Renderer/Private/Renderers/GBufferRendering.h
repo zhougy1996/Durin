@@ -12,7 +12,7 @@ namespace Durin
 {
 	namespace RendererPrivate { class FMeshDrawCommandStatsManager; }
 	struct FMeshDrawCommandPassSet;
-	struct FViewInfo;
+	struct FSceneView;
 	struct FSceneRenderTelemetry;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
@@ -32,7 +32,9 @@ namespace Durin
 
 	struct FGBufferFeatureInputs final
 	{
-		const FViewInfo& View;
+		const FSceneView& View;
+		FViewUniformBufferRef ViewUniform;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
 		FMeshDrawCommandPassSet& MeshPasses;
 		FSceneRenderTelemetry& Telemetry;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;

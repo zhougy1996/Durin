@@ -2,7 +2,6 @@
 
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewInfo.h"
-#include "Renderers/SceneRenderGraphTypes.h"
 
 namespace Durin
 {
@@ -184,7 +183,7 @@ namespace Durin
 		if (Sink)
 		{
 			Stats.ShadowRejectedDraws = Stats.ShadowAttemptedDraws - Stats.ShadowSuccessfulDraws;
-			View.LocalRecordUploadBytes = RenderView.SceneResources.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
+			View.LocalRecordUploadBytes = RenderView.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
 			ReduceDetailedStaticMeshTelemetry(RenderView.MeshPasses.Observations, View);
 			Sink(View);
 		}

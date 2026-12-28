@@ -106,11 +106,11 @@ namespace Durin
 		RENDERER_API auto BeginView(const FSceneView& View, const FScene& Scene,
 			uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
-		RENDERER_API auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
-			-> std::shared_ptr<FOcclusionFeedback>;
-		auto Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
-			const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void;
+		auto Submit(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferGraphOutput& GBuffer,
+			const FStaticMeshRenderObservations& Meshes, std::shared_ptr<FHZBBoundsBatch> Batch) -> void;
 	private:
+		auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
+			-> std::shared_ptr<FOcclusionFeedback>;
 		auto MapResults(FHZBOcclusionFrame& Frame, double Time) -> void;
 		std::array<std::shared_ptr<FOcclusionFeedback>, OcclusionSlotCount> Slots;
 		uint64 Sequence = 0;

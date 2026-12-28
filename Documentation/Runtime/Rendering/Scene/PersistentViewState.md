@@ -4,7 +4,7 @@ Summary: Define optional per-view ownership, previous-view metadata, discontinui
 
 Modules: Renderer, Engine
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-28
 
 ## Public Boundary and Ownership
 
@@ -52,12 +52,12 @@ History age uses `GRenderFrameCounterRenderThread`, not the number of view
 submissions. Other viewports, captures, and retries in the same render frame do
 not age a view's history. Cloud history rejects a gap above 120 render frames or a backwards counter.
 
-After `FitViewToOutput`, Renderer begins a cloud-local candidate with fitted
-projection and view-projection matrices, viewport/output extents,
-and scene identity. The history object compares this compatibility
-metadata against its last publication. Reconstruction receives only the previous
-view-projection matrix and current output size, plus validity, render-frame age,
-discontinuities, and the cloud's successful reconstruction sequence.
+After mesh setup the renderer stages a cloud camera for each reserved view
+using its fitted matrices, viewport, output extent and scene identity.
+History compares those values and the render frame with the last publication.
+The view carries the previous view-projection matrix, current output extent,
+validity, discontinuities and successful reconstruction sequence into cloud
+rendering. The history object alone tracks frame age.
 Resource preparation only reads that sequence; it does not begin a candidate.
 
 ## Feature Publication and Reset Rules

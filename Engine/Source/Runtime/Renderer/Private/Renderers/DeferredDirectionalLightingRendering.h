@@ -16,7 +16,8 @@ namespace Durin
 	RENDERER_API auto CreateDeferredEnvironmentParameters(FRDGBuilder& Graph, const FSceneEnvironmentInputs& Inputs) -> FDeferredEnvironmentParameters;
 	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Texture, FRHISampler* Sampler) -> FDeferredShadowParameters;
 	RENDERER_API auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters;
-	auto CreateDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
-		const FAmbientOcclusionGraphOutput& AO, const FDeferredLightingResources& Resources)
-		-> FDeferredDirectionalLightingPassResources;
+	struct FRendererResources;
+	auto SetupDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
+		const FAmbientOcclusionGraphOutput& AO, FRendererResources& Resources,
+		FDeferredDirectionalLightingPassResources& Output) -> void;
 } // namespace Durin

@@ -1,6 +1,11 @@
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/BaseSceneRendering.h"
-#include "Renderers/SceneRenderPlan.h"
+#include "Renderers/ViewInfo.h"
+#include "Renderers/VolumetricCloudScenePreparation.h"
+#include "Resources/RendererResources.h"
+#include "RHITextureReference.h"
+#include "Scene.h"
+#include "RDG/RDG.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 
@@ -12,58 +17,72 @@
 
 namespace Durin
 {
-	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
-		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads
+	auto FVolumetricCloudView::ImportDensity(FRDGBuilder& Graph) const -> FCloudDensityReads
 	{
-		const auto DescribeRead = [](FRDGTextureRef Handle, const FRHITexture* Texture)
-			-> FRDGTextureParameter {
-			if (!Handle || !Texture) return {};
-			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
+		auto Import = [&](FRHITexture* Texture, std::string_view Name) -> FRDGTextureParameter {
+			if (!Texture) return {};
+			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			return {Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
-		return {
-			.BaseDensity = DescribeRead(Density.BaseDensity, BaseDensity),
-			.DetailDensity = DescribeRead(Density.DetailDensity, DetailDensity),
-			.Weather = DescribeRead(Density.Weather, Weather)};
+		return {Import(BaseDensity, "Scene.VolumetricCloud.BaseDensity"),
+			Import(DetailDensity, "Scene.VolumetricCloud.DetailDensity"),
+			Import(Weather, "Scene.VolumetricCloud.Weather")};
 	}
 
-	auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
-		const FVolumetricCloudPreparationInputs& Inputs, FVolumetricCloudRenderer& Renderer,
-		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses
+	auto PrepareVolumetricCloudView(FRHICommandListImmediate& Commands, FScene& Scene, const FViewInfo& View,
+		FRendererResources& Resources, FSceneTextureExtent OutputExtent, bool bAllowCompute)
+		-> std::optional<FVolumetricCloudView>
 	{
-		if (!Inputs.bProductionDeferred || !Inputs.Cloud) return {};
+		FVolumetricCloudSceneSnapshot Snapshot;
+		if (!Scene.GetActiveVolumetricCloud_RenderThread(Snapshot)) return {};
+		const auto& Data = Snapshot.Desc.Data;
+		const auto* Light = View.GetMainDirectionalLight();
+		auto Resolve = [](const FRHITextureReferenceRef& Reference, ETextureDimension Dimension) -> FRHITexture* {
+			if (!Reference || Reference->IsDefaultTexture()) return nullptr;
+			auto* Texture = Reference->GetReferencedTexture_RenderThread();
+			return Texture && Texture->GetDimension() == Dimension ? Texture : nullptr;
+		};
+		FVolumetricCloudView Cloud;
+		Cloud.Parameters = BuildVolumetricCloudParameters(Data, Light);
+		Cloud.HistoryKey = Snapshot.Desc.HistoryKey ^ CalculateVolumetricCloudLightingKey(Light);
+		Cloud.BaseDensity = Resolve(Data.BaseDensityTexture, ETextureDimension::Texture3D);
+		Cloud.DetailDensity = Resolve(Data.DetailDensityTexture, ETextureDimension::Texture3D);
+		Cloud.Weather = Resolve(Data.WeatherTexture, ETextureDimension::Texture2D);
+		if (!Cloud.Weather) Cloud.Weather = Resources.DefaultTextures.Get_RenderThread(EDefaultTexture::White);
+		Cloud.DensitySampler = Resources.VolumetricCloudRenderer.EnsureDensitySampler_RenderThread();
+		Cloud.PrepareRoutes(Commands, View, Resources.VolumetricCloudRenderer, Resources.VolumetricCloudShadowRenderer,
+			OutputExtent, std::ranges::any_of(View.AtmosphereLights, FViewInfo::CastsCloudShadow), bAllowCompute);
+		return Cloud;
+	}
 
-		FPreparedVolumetricCloudPasses Prepared;
-		const auto& View = Inputs.View;
-		const auto& Cloud = *Inputs.Cloud;
-		const auto [Width, Height] = Inputs.OutputExtent;
-		const bool bAllowCompute = Inputs.bAllowCompute;
-		if (Inputs.bHasCloudShadowLight)
-		{
-			// Keep a requested shadow's factor-one result when its inputs are unresolved.
-			Prepared.Shadow.emplace();
-			if (Inputs.Resolved)
-				*Prepared.Shadow = ShadowRenderer.PrepareRoute_RenderThread(Commands,
-					{.bRequested = true, .Parameters = Cloud.Parameters, .View = &View,
-						.Width = FVolumetricCloudShadowRenderer::MapResolution,
-						.Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, nullptr);
-		}
+	auto FVolumetricCloudView::PrepareRoutes(FRHICommandListImmediate& Commands, const FSceneView& View,
+		FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer,
+		FSceneTextureExtent OutputExtent, bool bHasCloudShadowLight, bool bAllowCompute) -> void
+	{
+		const auto [Width, Height] = OutputExtent;
+		Shadow.reset();
+		Spatial.reset();
+		if (bHasCloudShadowLight)
+			Shadow = ShadowRenderer.PrepareRoute_RenderThread(Commands,
+				{.bRequested = true, .Parameters = Parameters, .View = &View,
+				 .Width = FVolumetricCloudShadowRenderer::MapResolution,
+				 .Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, nullptr);
 
-		if (!Cloud.Textures.BaseDensity || !Cloud.Textures.DetailDensity || !Width || !Height
+		if (!BaseDensity || !DetailDensity || !Width || !Height
 			|| !GDynamicRHI || !GDynamicRHI->RHIIsTextureSupported(Renderer.DescribeCompositeTarget(Width, Height)))
-			return Prepared;
-		auto& Spatial = Prepared.Spatial.emplace();
+			return;
+		auto& Pass = Spatial.emplace();
 		const auto Quality = CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
 		const auto Policy = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Quality);
-		Spatial.Extent = FVolumetricCloudSpatialRenderer::CalculateScaledExtent(Width, Height, Policy);
-		if (Inputs.Resolved)
-			Spatial.Decision = Renderer.PrepareRoute_RenderThread(Commands,
-				{.bRequested = true, .Parameters = Cloud.Parameters, .View = &View, .QualityTier = Quality,
-					.Width = Spatial.Extent.Width, .Height = Spatial.Extent.Height,
-					.OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute, nullptr);
-		Spatial.bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
+		Pass.Extent = FVolumetricCloudSpatialRenderer::CalculateScaledExtent(Width, Height, Policy);
+		Pass.Decision = Renderer.PrepareRoute_RenderThread(Commands,
+			{.bRequested = true, .Parameters = Parameters, .View = &View, .QualityTier = Quality,
+			 .Width = Pass.Extent.Width, .Height = Pass.Extent.Height,
+			 .OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute, nullptr);
+		Pass.bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
 		if (!Policy.IsFullResolution())
-			Spatial.bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
-		return Prepared;
+			Pass.bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
 	}
 
 	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput

@@ -279,7 +279,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 	if (!Output) GTEST_SKIP() << "Set DURIN_OCCLUSION_CSV in an exclusive timing lane.";
 	std::ofstream Csv(Output);
 	ASSERT_TRUE(Csv);
-	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,visible,draw_relevant,prepared,sections,prep_ns,gbuffer_gpu_ns,produced,ready_age_frames,history_hits\n";
+	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,visible,draw_relevant,prepared,sections,prep_ns,gbuffer_gpu_ns,history_hits\n";
 	const bool Reverse = std::getenv("DURIN_OCCLUSION_REVERSE") != nullptr;
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering;
@@ -348,10 +348,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 				struct FSample
 				{
 					FGPUTimingQueryRHIRef Query;
-					std::shared_ptr<FOcclusionFeedback> Feedback;
-					bool Produced = false;
 					uint32 HistoryHits = 0;
-					int Age = -1;
 					uint64 Prepare = 0;
 					FSceneViewVisibilityStatistics Visibility;
 					size_t Prepared = 0, Sections = 0;
@@ -363,30 +360,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 					// A whole-view immediate query cannot span the graph's owned command lists.
 					std::vector<FGPUTimingQueryRHIRef> Queries;
 					Queries.reserve(1);
-					std::vector<int> Pending;
-					auto Poll = [&](int Frame) {
-						std::erase_if(Pending, [&](int Index) {
-							auto& Row = Rows[Index];
-							if (Row.Feedback->Readback.IsReady()) Row.Age = Frame - Index;
-							else if (Row.Feedback->Readback.IsInFlight() || Frame - Index <= 2) return false;
-							Row.Feedback.reset();
-							return true;
-						});
-					};
 					for (int Frame = -Warm; Frame < Count; ++Frame)
 					{
 						BeginFrame();
-						Poll(Frame);
 						Durin::Tests::FPassCapture Capture;
 						std::chrono::steady_clock::time_point Start;
-						if (Frame >= 0) Capture.InspectView = [&](const FViewInfo& Snapshot) {
-							const auto& Plan = *Snapshot.PreparedView;
+						if (Frame >= 0) Capture.InspectView = [&](const FViewInfo&) {
 							auto& Row = Rows[Frame];
 							Row.Prepare = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
-							Row.Feedback = Plan.OcclusionFeedback;
-							Row.HistoryHits = Plan.OcclusionHistoryHits;
-							Row.Produced = Row.Feedback != nullptr;
-							if (Row.Feedback) Pending.push_back(Frame);
 						};
 						Durin::FSceneViewFamily Family(&Scene, View, Options);
 						Capture.AttachTo(Family);
@@ -404,6 +385,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 							ASSERT_EQ(Queries.size(), 1u);
 							Row.Query = std::move(Queries.front());
 							Row.Visibility = GLastTelemetry.Visibility;
+							Row.HistoryHits = GLastTelemetry.OcclusionHistoryHits;
 							EXPECT_LE(Row.Visibility.OcclusionCulledPrimitives, Row.HistoryHits);
 							EXPECT_LE(Row.HistoryHits, Row.Visibility.FrustumVisiblePrimitives);
 							EXPECT_EQ(Row.Visibility.FrustumVisiblePrimitives,
@@ -417,10 +399,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 					for (int Frame = Count; Frame < Count + 120; ++Frame)
 					{
 						BeginFrame();
-						Poll(Frame);
 						Commands.GetExecutor().SubmitEndFrame();
 						Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-						if (Pending.empty() && std::ranges::all_of(Rows, [](const FSample& Row) {
+						if (std::ranges::all_of(Rows, [](const FSample& Row) {
 							return Row.Query->GetResult().State == ERHIGPUTimingResultState::Ready;
 						})) break;
 					}
@@ -433,7 +414,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 							<< ',' << Row.Visibility.SubmittedPrimitives << ',' << Row.Visibility.FrustumVisiblePrimitives << ',' << Row.Visibility.OcclusionCulledPrimitives
 							<< ',' << Row.Visibility.VisiblePrimitives << ',' << Row.Visibility.DrawRelevantPrimitives
 							<< ',' << Row.Prepared << ',' << Row.Sections << ',' << Row.Prepare << ',' << GPU.DurationNanoseconds
-							<< ',' << Row.Produced << ',' << Row.Age << ',' << Row.HistoryHits << '\n';
+							<< ',' << Row.HistoryHits << '\n';
 					}
 					if (High && Options.bEnableOcclusionHistory)
 						EXPECT_TRUE(std::ranges::any_of(Rows, [](const auto& Row) {

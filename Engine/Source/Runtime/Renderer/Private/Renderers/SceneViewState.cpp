@@ -122,7 +122,6 @@ namespace Durin
 		FSceneViewTemporalContext Context;
 		Context.OutputWidth = Current.OutputWidth;
 		Context.OutputHeight = Current.OutputHeight;
-		Context.RenderFrame = RenderFrame;
 		Context.SuccessfulSequence = SuccessfulSequence;
 		if (IsSubmissionActive())
 		{
@@ -145,10 +144,8 @@ namespace Durin
 		else
 		{
 			Context.PreviousViewProjectionMatrix = Committed->ViewProjectionMatrix;
-			Context.PreviousRenderFrame =
-				LastSuccessfulRenderFrame;
-			Context.FrameGap = RenderFrame >= LastSuccessfulRenderFrame ? RenderFrame - LastSuccessfulRenderFrame : std::numeric_limits<uint64>::max();
-			if (Context.FrameGap > SceneViewStateInactiveFrameThreshold)
+			if (RenderFrame < LastSuccessfulRenderFrame
+				|| RenderFrame - LastSuccessfulRenderFrame > SceneViewStateInactiveFrameThreshold)
 				Context.Discontinuities |=
 					ESceneViewDiscontinuity::InactiveGapExpiry;
 			if (Committed->Scene != Current.Scene)

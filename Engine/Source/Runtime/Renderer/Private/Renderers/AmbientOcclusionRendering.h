@@ -13,15 +13,6 @@ namespace Durin
 	struct FGBufferGraphOutput;
 	struct FSceneRenderTelemetry;
 
-	RENDERER_API auto AnalyzeAmbientOcclusionRequest(const FSceneView& View,
-		bool bProductionDeferred)
-		-> std::optional<EGroundTruthAmbientOcclusionQuality>;
-
-	RENDERER_API auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry,
-		const std::optional<EGroundTruthAmbientOcclusionQuality>& Request)
-		-> std::optional<EGroundTruthAmbientOcclusionQuality>;
-
 	struct FAmbientOcclusionGraphOutput final
 	{
 		FRDGTextureSRVRef Filtered = nullptr;
@@ -37,7 +28,6 @@ namespace Durin
 		FFullscreenGeometryResources& FullscreenGeometry;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneTextureExtent Extent;
-		const std::optional<EGroundTruthAmbientOcclusionQuality>& Prepared;
 	};
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion.Evaluate";

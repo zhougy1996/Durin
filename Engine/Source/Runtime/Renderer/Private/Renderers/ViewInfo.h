@@ -10,23 +10,17 @@
 #include "RHIResources.h"
 #include "SceneView.h"
 
-#include "Renderers/BasePassRendering.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/BaseSceneRendering.h"
-#include "Renderers/CloudShadowProjection.h"
-#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/RendererProfilingSamples.h"
-#include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneViewTemporalContext.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/ViewUniformBuffer.h"
-#include "Renderers/VolumetricCloudRendering.h"
 
 namespace Durin
 {
@@ -35,49 +29,6 @@ namespace Durin
 
 	struct FViewInfo final : FSceneView
 	{
-		struct FTransaction final
-		{
-			FSceneViewTemporalContext Temporal;
-			FSceneViewState* ViewState = nullptr;
-		};
-
-		struct FObservation final
-		{
-			FSceneRenderTelemetry Telemetry;
-			FSceneColorTiming SceneColorTiming;
-			FRHIDrawCounter* DrawCounter = nullptr;
-			RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
-		};
-
-		struct FGraphResources
-		{
-			FCloudDensityInputs CloudDensity;
-			FRDGBufferSRVRef LocalLights = nullptr;
-			FDeferredEnvironmentParameters Environment{};
-			FDeferredShadowParameters FallbackShadow{};
-			struct FDirectionalVisibility
-			{
-				FDeferredShadowParameters Shadow{};
-				FRHIUniformBufferRange Lighting;
-				FRDGTextureSRVRef Contact = nullptr;
-				FRDGTextureSRVRef Cloud = nullptr;
-				FCloudShadowProjection CloudProjection{};
-
-				bool HasShadow() const { return Shadow.DirectionalShadowTexture && Shadow.DirectionalShadowSampler; }
-			};
-			std::unordered_map<const FDirectionalLightSceneProxy*, FDirectionalVisibility> DirectionalVisibility;
-			auto GetDirectionalVisibility(const FDirectionalLightSceneProxy* Light) const -> const FDirectionalVisibility&
-			{
-				static const FDirectionalVisibility Empty{};
-				const auto It = DirectionalVisibility.find(Light);
-				return It != DirectionalVisibility.end() ? It->second : Empty;
-			}
-			FRHIUniformBufferRange FullscreenLighting;
-			TRDGUniformBufferRef<FBasePassUniformParameters> BasePassUniformBuffer;
-			FRDGTextureRef DefaultWhite = nullptr;
-			FRDGTextureRef DefaultShadowDepth = nullptr;
-		};
-
 		// Scene indices address visibility. Deferred and grid indices count only visible local lights.
 		std::vector<FVisibleLightViewInfo> VisibleLightInfos;
 		// Ordered by component ID. Forward shading selects one entry, deferred shading visits all.
@@ -115,17 +66,18 @@ namespace Durin
 		FSceneVisibilityResult Visibility;
 		FMeshDrawCommandPassSet MeshPasses;
 		std::vector<FDirectionalShadow> DirectionalShadows;
-		std::optional<FSceneRenderPlan> PreparedView;
-		FResolvedSceneResources SceneResources;
-		RendererEditorAssistance::FPrepared EditorAssistance;
-		FPerViewPipelineState PipelineState;
-		FTransaction Transaction;
-		FObservation Observation;
-		FGraphResources GraphResources;
+		FViewLightingUniform Lighting{};
+		FRDGBufferSRVRef LocalLights = nullptr;
+		FRDGTextureRef AmbientOcclusion = nullptr;
+		FSceneViewState* ViewState = nullptr;
+		FSceneViewTemporalContext CloudTemporal;
+		FSceneRenderTelemetry Telemetry;
+		FSceneColorTiming SceneColorTiming;
+		FRHIDrawCounter* DrawCounter = nullptr;
+		RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
 		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;
-		FDeferredDirectionalLightingPassResources DeferredLightingInputs;
 	};
 
 } // namespace Durin

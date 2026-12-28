@@ -225,6 +225,7 @@ namespace Durin
 	struct FViewRenderTelemetry
 	{
 		FSceneViewVisibilityStatistics Visibility;
+		uint32 OcclusionHistoryHits = 0;
 		FStaticMeshRenderTelemetry StaticMesh;
 		FSplineMeshRenderTelemetry SplineMesh;
 		FDirectionalShadowRenderTelemetry DirectionalShadow;

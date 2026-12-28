@@ -690,7 +690,7 @@ namespace Durin
 		Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'});
 		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 		EXPECT_TRUE(Edit->HasValidationError());
-		Capture(Theme.Warning);
+		Capture(Theme.Error);
 		Theme.Foreground = 0xffccddee;
 		EXPECT_TRUE(Publisher.Publish(Theme));
 		Root.Update();
@@ -1465,16 +1465,10 @@ namespace Durin
 		FlushRenderingCommands();
 		for (bool bHalf : {true, false})
 		{
-			const std::optional Request{bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution
-				: EGroundTruthAmbientOcclusionQuality::FullResolution};
-			std::optional<EGroundTruthAmbientOcclusionQuality> Prepared;
-			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Request);
-				return Prepared.has_value();
-			});
-			EXPECT_TRUE(bPrepared);
-			if (!bPrepared) continue;
-			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
+			View.Settings.AmbientOcclusion.bEnabled = true;
+			View.Settings.AmbientOcclusion.Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution
+				: EGroundTruthAmbientOcclusionQuality::FullResolution;
+			const bool bRendered = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				FRDGBuilder Graph;
 				const auto Import = [&](const FTextureRHIRef& Texture, std::string_view Name) {
 					return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -1488,10 +1482,13 @@ namespace Durin
 				FSceneRenderTelemetry Telemetry;
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
-					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = Telemetry, .Extent = {65, 33}, .Prepared = Prepared});
+					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = Telemetry, .Extent = {65, 33}});
 				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
-				EXPECT_TRUE(Texture);
-				if (!Texture) return true;
+				if (!Texture)
+				{
+					Allocator.Release_RenderThread();
+					return false;
+				}
 				FTextureRHIRef Visibility, Selector;
 				if (bHalf && Output.Selector)
 					Graph.QueueTextureExtraction(Output.Selector->Texture, &Selector, ERHIAccess::GraphicsShaderRead);
@@ -1521,7 +1518,7 @@ namespace Durin
 				FSceneRenderTelemetry FailedTelemetry;
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
 					{.View = View, .GBuffer = {}, .Allocator = Allocator,
-					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = FailedTelemetry, .Extent = {65, 33}, .Prepared = Prepared});
+					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = FailedTelemetry, .Extent = {65, 33}});
 				EXPECT_FALSE(Failed.Filtered || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
@@ -1530,6 +1527,7 @@ namespace Durin
 				Allocator.Release_RenderThread();
 				return true;
 			});
+			EXPECT_TRUE(bRendered);
 		}
 		PumpValidationFrames([&](FRHICommandListImmediate&) {
 			FullscreenGeometry.ReleaseResources_RenderThread();

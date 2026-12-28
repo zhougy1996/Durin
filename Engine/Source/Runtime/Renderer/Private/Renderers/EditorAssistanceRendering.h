@@ -14,13 +14,12 @@ namespace Durin
 	struct FEditorAssistanceFeatureInputs final
 	{
 		const FSceneView& View;
-		const RendererEditorAssistance::FPrepared& Prepared;
 		FRDGTextureRef Output = nullptr;
 		FEditorAssistanceRenderer& Renderer;
 		FRDGTextureRef SceneDepth = nullptr;
 	};
 
 	inline constexpr std::string_view EditorAssistancePassName = "Scene.EditorAssistance";
-	auto AddEditorAssistancePasses(FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs)
+	auto AddEditorAssistancePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FEditorAssistanceFeatureInputs& Inputs)
 		-> void;
 } // namespace Durin

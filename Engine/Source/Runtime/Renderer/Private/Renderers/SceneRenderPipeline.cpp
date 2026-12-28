@@ -1,23 +1,15 @@
-#include "Renderers/RenderStageTimings.h"
-#include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "GPUScene.h"
-#include "Renderers/PostProcessPasses.h"
-#include "Renderers/DeferredLighting.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneViewState.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/SceneViewPreparation.h"
-#include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderer.h"
-#include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
@@ -51,60 +43,14 @@ namespace Durin
 		return Counts ? &Counts->Last : nullptr;
 	}
 
-	auto FSceneRenderer::CollectViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FSceneViewStatistics* OutStatistics) -> ERenderViewResult
-	{
-		RendererPrivate::FRenderStageTimings Timings("RenderView",
-			GRenderFrameCounterRenderThread <= 5 ? 0.0 : 20.0);
-		check(IsInRenderingThread());
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderView");
-
-		// A collection callback may change qualification policy for the next view.
-		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
-		const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
-		const bool bCapturePrimary = Family.bCaptureGraph && &ViewInfo == &Views.front();
-		ViewInfo.Observation.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
-			.bDrawStats = OutStatistics || bObserveViewTelemetry || bCapturePrimary,
-			.bGPUVisibility = bCapturePrimary});
-		Telemetry.View.VolumetricCloud.VolumetricCloudQuality =
-			CanonicalizeVolumetricCloudQuality(ViewInfo.Settings.VolumetricCloud.Quality);
-		Telemetry.View.VolumetricCloud.VolumetricCloudDebugMode =
-			CanonicalizeVolumetricCloudDebugMode(ViewInfo.Settings.VolumetricCloud.DebugMode);
-
-		Timings.Next("PrepareView");
-		const auto Preparation = PrepareView_RenderThread(CommandList, ViewInfo);
-		if (Preparation != ERenderViewResult::Success) return Preparation;
-		FSceneRenderPlan& PreparedView = *ViewInfo.PreparedView;
-		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
-		const auto& Settings = PreparedView.PreparationConfig.Settings;
-		if (FamilyPipelineState.UsesDeferredSceneColor() ? !Settings.bHybrid : !Settings.bForward)
-			return ERenderViewResult::RendererResourcesUnavailable;
-		return ERenderViewResult::Success;
-	}
-
-	auto FSceneRenderer::ResolveViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
-	{
-		RendererPrivate::FRenderStageTimings Timings("ResolveView");
-		Timings.Next("ResolveSceneResources");
-		const auto ResolutionResult = ResolveSceneRenderResources_RenderThread(CommandList, ViewInfo);
-		if (ResolutionResult != ERenderViewResult::Success) return ResolutionResult;
-		Timings.Next("ViewState");
-		auto* ViewState = ViewInfo.Transaction.ViewState;
-		// Route preparation only needs the sampling sequence. Do not begin history
-		// mutation while resource routes and component admission are being decided.
-		if (ViewState) ViewInfo.Transaction.Temporal.SuccessfulSequence = ViewState->GetVolumetricCloudHistory().GetSuccessfulSequence();
-		Timings.Next("PrepareFeatureResources");
-		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo);
-	}
-
 	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
-		auto& Telemetry = ViewInfo.Observation.Telemetry;
+		auto& Telemetry = ViewInfo.Telemetry;
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto Buffer = SceneUniforms.GetBuffer(Graph);
 		const auto Count = Buffer.operator->() ? Buffer->GPUSceneNumAllocatedInstances : 0;
-		const bool ObserveVisibility = ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats();
+		const bool ObserveVisibility = ViewInfo.MeshDrawCommandStats.CollectGPUVisibilityStats();
 		// Only the phase's primary pass participates in deferred GPU batching.
 		// Siblings still order and prepare their own direct streams independently.
 		const auto Schedule = [&](FMeshDrawCommandPassSet& Draws, P Primary, const FSceneView& View,
@@ -156,7 +102,7 @@ namespace Durin
 		{
 			auto& History = View.Visibility.Occlusion;
 			History.reset();
-			auto* State = View.Transaction.ViewState;
+			auto* State = View.ViewState;
 			if (!State) continue;
 			if (!Family.Options.bEnableOcclusionHistory || !View.Settings.Mode.bEnableOcclusionCulling
 				|| !View.MainViewCulling.Frustum)
@@ -213,6 +159,9 @@ namespace Durin
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
 		if (!Scene) return ERenderViewResult::RendererResourcesUnavailable;
+		const auto Config = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
+		if (!Config.Version || (FamilyPipelineState.UsesDeferredSceneColor() ? !Config.Settings.bHybrid : !Config.Settings.bForward))
+			return ERenderViewResult::RendererResourcesUnavailable;
 		// A direct sky capture can publish scene updates itself. Finish it before
 		// visibility and shadow tasks borrow packed scene arrays.
 		if (Scene->EnvironmentLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
@@ -221,14 +170,15 @@ namespace Durin
 		// Freeze view inputs before either visibility or a fitted caster view reads them.
 		for (auto& ViewInfo : Views)
 		{
-			BeginViewSubmission_RenderThread(ViewInfo);
-			auto& PreparedView = ViewInfo.PreparedView.emplace();
-			PreparedView.PreparationConfig = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
-			if (!PreparedView.PreparationConfig.Version
-				|| (ViewInfo.Settings.Mode.RasterMode == ERasterMode::Wireframe
-					&& !PreparedView.PreparationConfig.bSupportsWireframe))
+			if (ViewInfo.Settings.Mode.RasterMode == ERasterMode::Wireframe && !Config.bSupportsWireframe)
 				return ERenderViewResult::RendererResourcesUnavailable;
-			ViewInfo.FeatureLevel = PreparedView.PreparationConfig.FeatureLevel;
+			ViewInfo.ViewState = FSceneViewState::Resolve_RenderThread(ViewInfo.State, SharedResources);
+			if (ViewInfo.ViewState && !ViewInfo.ViewState->TryBeginSubmission())
+			{
+				DURIN_WARN("Interleaved view submission ignored persistent history.");
+				ViewInfo.ViewState = nullptr;
+			}
+			ViewInfo.FeatureLevel = Config.FeatureLevel;
 			if (!std::isfinite(ViewInfo.MaterialTimeSeconds)
 				|| ViewInfo.MaterialTimeSeconds < 0.0)
 				ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
@@ -243,8 +193,22 @@ namespace Durin
 			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
 			if (!Visibility.ProcessRenderThreadTasks(Index))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			const auto Collected = CollectViewForSubmission(Commands, View, Statistics);
-			if (Collected != ERenderViewResult::Success) return Collected;
+			View.Visibility.Occlusion.reset();
+
+			// A collection callback may change qualification policy for the next view.
+			auto& Telemetry = View.Telemetry.View;
+			const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
+			const bool bCapturePrimary = Family.bCaptureGraph && Index == 0;
+			View.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
+				.bDrawStats = Statistics || bObserveViewTelemetry || bCapturePrimary,
+				.bGPUVisibility = bCapturePrimary});
+			Telemetry.VolumetricCloud.VolumetricCloudQuality =
+				CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
+			Telemetry.VolumetricCloud.VolumetricCloudDebugMode =
+				CanonicalizeVolumetricCloudDebugMode(View.Settings.VolumetricCloud.DebugMode);
+			Telemetry.Visibility = View.Visibility.Counts;
+			if (View.Visibility.PendingTests)
+				Telemetry.OcclusionHistoryHits = View.Visibility.PendingTests->HistoryHits;
 		}
 		Visibility.Finish();
 		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(Views);
@@ -292,7 +256,7 @@ namespace Durin
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Projection.Passes, ERenderPreparationMode::ShadowDepth,
 						std::array{Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp});
-					auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;
+					auto& Stats = View.Telemetry.View.DirectionalShadow;
 					const auto Duration = FTime::Nanoseconds() - Start;
 					Stats.ShadowStaticSplinePreparationNanoseconds += Duration;
 					Stats.ShadowLogicalPreparationNanoseconds += Duration;
@@ -304,24 +268,28 @@ namespace Durin
 		// uses only pass-local inputs and can still be running at this point.
 		if (!GPUSceneDynamicContext.Upload(Graph)) return ERenderViewResult::RendererResourcesUnavailable;
 		SceneUniforms.Set(GPUSceneDynamicContext.GetGPUScene());
+		SkyLighting = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
+		Reflections = Scene->EnvironmentLighting->Reflections.Published;
 		for (auto& View : Views)
 		{
-			const auto Outcome = ResolveViewForSubmission(Commands, View);
-			if (Outcome != ERenderViewResult::Success) return Outcome;
-		}
-		for (size_t Index = 0; Index < Views.size(); ++Index)
-		{
-			auto& View = Views[Index];
+			PrepareViewLighting(Commands, View);
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, View, InstanceCullingManager);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
-			if (FamilyPipelineState.UsesDeferredSceneColor() && !PrepareSingleLayerWaterResources(Commands,
-				SharedResources.FullscreenGeometry, View, Family.Options.bEnableWaterReflections))
-				return ERenderViewResult::RendererResourcesUnavailable;
-			if (Index == 0) Result.bPrimaryViewHasEnvironment = View.MeshPasses.Environment || View.SceneResources.Reflections;
-			BeginTemporalState_RenderThread(View);
+			if (View.ViewState)
+				View.CloudTemporal = View.ViewState->GetVolumetricCloudHistory().Begin(
+					BuildSceneViewTemporalMetadata(View, Scene, Output.GetSizeX(), Output.GetSizeY()),
+					GRenderFrameCounterRenderThread, View.bDiscardHistory);
 		}
+		Result.bPrimaryViewHasEnvironment = !Views.empty() && (SkyLighting || Reflections);
 
 		return ERenderViewResult::Success;
+	}
+
+	FSceneRenderer::~FSceneRenderer()
+	{
+		// The family graph and its borrowed recordings have retired, including on early exits.
+		for (auto& View : Views)
+			if (View.ViewState) View.ViewState->EndSubmission();
 	}
 
 	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
@@ -331,56 +299,40 @@ namespace Durin
 		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
 		const bool bCountInvocation = Views.size() == 1 && !Result.PerViewStatistics.empty();
 		const uint64 DrawsBefore = bCountInvocation ? Commands.WaitAndGetNumRecordedDrawCommands() : 0;
-		struct FViewSubmissions
-		{
-			std::span<FViewInfo> ActiveViews;
-			~FViewSubmissions()
-			{
-				for (auto& View : ActiveViews)
-				{
-					if (auto* State = std::exchange(View.Transaction.ViewState, nullptr))
-						State->EndSubmission();
-				}
-			}
-		} Submissions{Views};
 		FRDGBuilder Graph;
 		if (Family.bCaptureGraph) Graph.BeginCapture();
 		if (Views.size() > 1)
 			for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
-				Views[Index].Observation.DrawCounter = Graph.AllocObject<FRHIDrawCounter>();
+				Views[Index].DrawCounter = Graph.AllocObject<FRHIDrawCounter>();
 		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-		ERenderViewResult Initialized;
 		{
 			FInitViewTasks InitTasks;
-			Initialized = BeginInitViews(Graph, Commands, Result, InitTasks);
-			// Successful relevance and caster readers already depend on publication.
-			if (Scene && Initialized != ERenderViewResult::Success) Scene->WaitForCacheMeshDrawCommandsTask();
-			if (Initialized == ERenderViewResult::Success)
-				Initialized = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
+			Result.Result = BeginInitViews(Graph, Commands, Result, InitTasks);
+			if (Result.Result == ERenderViewResult::Success)
+				Result.Result = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
+			else if (Scene)
+				Scene->WaitForCacheMeshDrawCommandsTask();
 		}
 		if (InitViewsTimingSink)
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
-		Result.Result = Initialized;
-		if (Initialized == ERenderViewResult::Success)
+		if (Result.Result == ERenderViewResult::Success)
 		{
-			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 			if (Render(Graph, Commands, InstanceCullingManager))
 			{
 				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
-				Result.Result = ERenderViewResult::Success;
 				Result.GraphCapture = std::move(Capture);
 			}
+			else Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 		}
 		if (auto* Counts = RendererPrivate::GetMeshWorkCounts()) Counts->Report();
 		// Finalize the family upload even when setup or graph authoring stopped early.
 		if (!GPUSceneDynamicContext.RegisterGraphUse(Graph) && Result.Result == ERenderViewResult::Success)
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
-		if (Graph.GetState() == ERDGBuilderState::Recorded)
-			FinishViews(Graph, Result);
+		if (Result.Result == ERenderViewResult::Success) FinishViews(Result);
 		if (Result.Result != ERenderViewResult::Success)
 		{
 			Result.PerViewStatistics.clear();
@@ -391,135 +343,42 @@ namespace Durin
 		return Result;
 	}
 
-	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void
+	auto FSceneRenderer::FinishViews(FSceneViewFamilyResult& Result) -> void
 	{
-		for (size_t Index = 0; Index < Views.size(); ++Index)
+		const auto& Primary = Views.front();
+		if (Primary.SceneResult != ERenderViewResult::Success)
 		{
-			auto& View = Views[Index];
-			// Graph dispatch and GPUScene retirement need no CPU draw totals.
-			// Publish this view only when its recording results are consumed.
-			if (const auto Base = View.MeshPasses.Observations.GBufferPass)
-				Graph.WaitForPassRecording(Base);
-			for (const auto& Shadow : View.DirectionalShadows)
-				for (const auto& Cascade : Shadow.Cascades)
-					if (Cascade.DepthPass) Graph.WaitForPassRecording(Cascade.DepthPass);
-			if (Result.Result != ERenderViewResult::Success || View.SceneResult != ERenderViewResult::Success) continue;
-			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
-			View.Observation.Telemetry.Publish(View, SortedLights, Statistics);
-			if (Statistics && View.Observation.DrawCounter)
-				Statistics->Summary.DrawCalls = View.Observation.DrawCounter->GetDrawCount();
+			if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
+			{
+				Result.Result = Primary.SceneResult;
+				return;
+			}
+			if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.clear();
 		}
-		if (Result.Result != ERenderViewResult::Success) return;
-		if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
+		if (!Result.PerViewStatistics.empty() || IsViewRenderTelemetryObserved())
 		{
-			Result.Result = Views.front().SceneResult;
-			Result.PerViewStatistics.clear();
-			return;
+			for (size_t Index = 0; Index < Views.size(); ++Index)
+			{
+				auto& View = Views[Index];
+				if (View.SceneResult != ERenderViewResult::Success) continue;
+				auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
+				View.Telemetry.Publish(View, SortedLights, Statistics);
+				if (Statistics && View.DrawCounter)
+					Statistics->Summary.DrawCalls = View.DrawCounter->GetDrawCount();
+			}
 		}
-		if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView && Views.front().SceneResult != ERenderViewResult::Success)
-			Result.PerViewStatistics.clear();
-		if (Result.GraphCapture && Views.front().SceneResult == ERenderViewResult::Success)
+		if (Result.GraphCapture && Primary.SceneResult == ERenderViewResult::Success)
 		{
-			const auto& Primary = Views.front();
 			const auto& Draws = Primary.MeshPasses.Observations;
 			Result.InstanceCulling.LocalDirectDraws = Draws.GBufferLocalDirectSubmissions;
 			Result.InstanceCulling.IndirectDraws = Draws.IndirectSubmissions;
-			if (auto Query = Primary.Observation.Telemetry.View.GBuffer.GPUCullingVisibility)
+			if (auto Query = Primary.Telemetry.View.GBuffer.GPUCullingVisibility)
 				Result.InstanceCulling.PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) {
 					const auto State = Query->GetState();
 					if (State == ERHIGPUReadbackState::Ready) Counts = Query->GetCounts().value();
 					return State;
 				};
 		}
-	}
-
-	auto FSceneRenderer::BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void
-	{
-		auto*& ViewState = ViewInfo.Transaction.ViewState;
-		auto& TemporalContext = ViewInfo.Transaction.Temporal;
-		ViewState = FSceneViewState::Resolve_RenderThread(ViewInfo.State, SharedResources);
-		if (ViewState && !ViewState->TryBeginSubmission())
-		{
-			TemporalContext.OutputWidth = Output.GetSizeX();
-			TemporalContext.OutputHeight = Output.GetSizeY();
-			TemporalContext.RenderFrame =
-				GRenderFrameCounterRenderThread;
-			TemporalContext.Discontinuities =
-				ESceneViewDiscontinuity::DuplicateSubmission;
-			DURIN_WARN("Interleaved view submission ignored persistent history.");
-			ViewState = nullptr;
-		}
-	}
-
-	auto FSceneRenderer::BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void
-	{
-		auto*& ViewState = ViewInfo.Transaction.ViewState;
-		auto& TemporalContext = ViewInfo.Transaction.Temporal;
-		if (ViewState != nullptr)
-		{
-			TemporalContext = ViewState->GetVolumetricCloudHistory().Begin(
-				BuildSceneViewTemporalMetadata(
-					ViewInfo, Scene, Output.GetSizeX(), Output.GetSizeY()
-				),
-				GRenderFrameCounterRenderThread, ViewInfo.bDiscardHistory
-			);
-		}
-		else if (TemporalContext.Discontinuities
-				 != ESceneViewDiscontinuity::DuplicateSubmission)
-		{
-			TemporalContext.OutputWidth = Output.GetSizeX();
-			TemporalContext.OutputHeight = Output.GetSizeY();
-			TemporalContext.RenderFrame =
-				GRenderFrameCounterRenderThread;
-			TemporalContext.Discontinuities =
-				ESceneViewDiscontinuity::MissingState;
-		}
-	}
-
-	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
-	{
-		auto& PreparedView = *ViewInfo.PreparedView;
-		const auto& FeaturePlan = ViewInfo.PipelineState;
-		auto& ResolvedSceneResources = ViewInfo.SceneResources;
-		auto& EditorAssistanceRenderer = SharedResources.EditorAssistanceRenderer;
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
-			const RendererEditorAssistance::FRequest EditorAssistanceRequest =
-				FEditorAssistanceRenderer::AnalyzeRequest(ViewInfo, Output.GetFormat());
-			RendererEditorAssistance::FPrepared& PreparedEditorAssistance =
-				ViewInfo.EditorAssistance;
-			if (!EditorAssistanceRequest.IsEmpty())
-				PreparedEditorAssistance = EditorAssistanceRenderer.Prepare_RenderThread(
-					CommandList, ViewInfo, EditorAssistanceRequest);
-			const auto OutputLoad = &ViewInfo != &Views.front() ? EPostProcessOutputLoad::Load
-				: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
-			if (!PostProcess::Prepare(CommandList, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
-				ViewInfo, Scene,
-				Output.GetFormat(), OutputLoad, ResolvedSceneResources.PostProcess))
-				return ERenderViewResult::RendererResourcesUnavailable;
-			const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
-			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
-			if (FeaturePlan.bContactShadows)
-				ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
-					SharedResources.FullscreenGeometry, ViewInfo, OutputExtent);
-			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
-				{.View = ViewInfo,
-				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
-				 .bHasCloudShadowLight = std::ranges::any_of(ViewInfo.AtmosphereLights, FViewInfo::CastsCloudShadow),
-				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
-				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
-				 .OutputExtent = OutputExtent, .bProductionDeferred = bDeferredSceneColor},
-				SharedResources.VolumetricCloudRenderer, SharedResources.VolumetricCloudShadowRenderer);
-			if (bDeferredSceneColor)
-			{
-				if (!DeferredLighting::PrepareResources(CommandList, SharedResources.FullscreenGeometry, SharedResources.DeferredLighting,
-					ViewInfo.NumStandardDeferredLights() != 0))
-					return ERenderViewResult::RendererResourcesUnavailable;
-			}
-			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,
-				SharedResources.FullscreenGeometry, FeaturePlan.AmbientOcclusionRequest);
-		}
-		return ERenderViewResult::Success;
 	}
 
 	auto FSceneRenderer::ExecuteGraph_RenderThread(

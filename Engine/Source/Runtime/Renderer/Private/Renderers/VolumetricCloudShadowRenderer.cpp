@@ -3,7 +3,6 @@
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
@@ -426,17 +425,17 @@ namespace Durin
 		const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
 	{
 		using FRenderer = FVolumetricCloudShadowRenderer;
-		const auto& Textures = Inputs.Cloud.Textures;
-		if (Inputs.Prepared.Route == FRenderer::ERoute::FactorOne || !Textures.BaseDensity
-			|| !Textures.DetailDensity || !Inputs.Resolved.DensitySampler) return {};
-		const auto Density = DescribeCloudDensityReads(Inputs.Density, Textures.BaseDensity, Textures.DetailDensity, Inputs.Resolved.Weather);
+		const auto& Density = Inputs.Density;
+		if (!Inputs.Cloud.Shadow || Inputs.Cloud.Shadow->Route == FRenderer::ERoute::FactorOne
+			|| !Density.BaseDensity.Texture || !Density.DetailDensity.Texture || !Density.Weather.Texture
+			|| !Inputs.Cloud.DensitySampler) return {};
 		FCloudShadowGraphOutput Output;
 		FRenderer::FPassInputs Pass{
-			.Draw = {.bRequested = true, .DensitySampler = Inputs.Resolved.DensitySampler,
+			.Draw = {.bRequested = true, .DensitySampler = Inputs.Cloud.DensitySampler,
 				.Parameters = Inputs.Cloud.Parameters,
 				.View = &Inputs.View, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
 				.Width = FRenderer::MapResolution, .Height = FRenderer::MapResolution},
-			.Decision = Inputs.Prepared,
+			.Decision = *Inputs.Cloud.Shadow,
 			.BaseDensity = Density.BaseDensity, .DetailDensity = Density.DetailDensity, .Weather = Density.Weather,
 			.Projection = &Output.Projection,
 			.Allocator = &Inputs.Allocator,

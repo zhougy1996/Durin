@@ -3,7 +3,6 @@
 #include "RDG/RDG.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneViewState.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -14,22 +13,15 @@ namespace Durin::Tests
 	struct FCloudTestInputs
 	{
 		FRendererRDGAllocator Allocator;
-		FPreparedVolumetricCloud Cloud;
-		FResolvedVolumetricCloud Resolved;
+		FVolumetricCloudView Cloud;
 
 		FCloudTestInputs(FRHITexture* Base, FRHITexture* Detail, FRHITexture* Weather, FRHISampler* Sampler)
-			: Cloud{.Textures = {Base, Detail, Weather}, .HistoryKey = 1}, Resolved{Sampler, Weather} {}
+			: Cloud{.BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather,
+				.DensitySampler = Sampler, .HistoryKey = 1} {}
 
 		static auto Import(FRDGBuilder& Graph, FRHITexture* Texture, std::string_view Name) -> FRDGTextureRef
 		{
 			return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		}
-
-		auto ImportDensity(FRDGBuilder& Graph) const -> FCloudDensityInputs
-		{
-			return {Import(Graph, Cloud.Textures.BaseDensity, "BaseDensity"),
-				Import(Graph, Cloud.Textures.DetailDensity, "DetailDensity"),
-				Import(Graph, Resolved.Weather, "Weather")};
 		}
 	};
 }

@@ -55,9 +55,7 @@
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Renderers/VolumetricCloudRenderer.h"
 #include "DynamicRHI.h"
-#include "Resources/FullscreenGeometryResources.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -263,22 +261,6 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 	EXPECT_EQ(Slot->BufferSize, Size);
 }
 
-TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequiresDeferredInputs)
-{
-	using namespace Durin;
-	FSceneView View;
-	View.Settings.AmbientOcclusion.bEnabled = true;
-	View.Settings.AmbientOcclusion.Quality = EGroundTruthAmbientOcclusionQuality::HalfResolution;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, false));
-
-	const auto Production = AnalyzeAmbientOcclusionRequest(View, true);
-	ASSERT_TRUE(Production);
-	EXPECT_EQ(*Production, EGroundTruthAmbientOcclusionQuality::HalfResolution);
-
-	View.Settings.AmbientOcclusion.bEnabled = false;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, true));
-}
-
 TEST_F(FRendererSceneContractTests, GBufferRequiresFiveColorAttachments)
 {
 	using namespace Durin;
@@ -426,42 +408,6 @@ namespace
 	}
 
 } // namespace
-
-TEST_F(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNeeds)
-{
-	using namespace Durin;
-	EnqueueRenderCommand("CheckCloudInitialization", [](FRHICommandListImmediate& Commands) {
-		FFullscreenGeometryResources Geometry;
-		FVolumetricCloudRenderer Renderer(Geometry);
-		FVolumetricCloudShadowRenderer ShadowRenderer(Geometry);
-		FSceneView View;
-		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
-		bool bHasCloudShadowLight = true;
-		FPreparedVolumetricCloud Cloud;
-		const auto Initialize = [&](bool bDeferred) {
-			return PrepareVolumetricCloudResources_RenderThread(Commands,
-				{.View = View, .Cloud = &Cloud, .bHasCloudShadowLight = bHasCloudShadowLight,
-				 .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
-				Renderer, ShadowRenderer);
-		};
-
-		const auto ShadowOnly = Initialize(true);
-		ASSERT_TRUE(ShadowOnly.Shadow);
-		EXPECT_EQ(ShadowOnly.Shadow->Route, FVolumetricCloudShadowRenderer::ERoute::FactorOne);
-		EXPECT_FALSE(ShadowOnly.Spatial);
-
-		const auto Density = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-			"CloudInitializationDensity", 1, 1, EPixelFormat::RGBA8_UNORM));
-		Cloud.Textures.BaseDensity = Density.GetReference();
-		EXPECT_FALSE(Initialize(true).Spatial);
-
-		Cloud.Textures.DetailDensity = Density.GetReference();
-		const auto Forward = Initialize(false);
-		EXPECT_FALSE(Forward.Shadow);
-		EXPECT_FALSE(Forward.Spatial);
-	});
-	FlushRenderingCommands();
-}
 
 TEST_F(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTile)
 {
@@ -686,10 +632,8 @@ TEST_F(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulF
 	EXPECT_FALSE((*Result)[0].bHistoryValid);
 	EXPECT_TRUE((*Result)[1].bHistoryValid);
 	EXPECT_EQ((*Result)[1].SuccessfulSequence, 1u);
-	EXPECT_EQ((*Result)[1].PreviousRenderFrame, 1u);
 	EXPECT_EQ((*Result)[1].PreviousViewProjectionMatrix, Durin::FMatrix(1.0));
 	EXPECT_TRUE((*Result)[2].bHistoryValid);
-	EXPECT_EQ((*Result)[2].PreviousRenderFrame, 1u);
 	EXPECT_TRUE(Durin::HasAnyViewDiscontinuity(
 		(*Result)[3].Discontinuities,
 		Durin::ESceneViewDiscontinuity::ProjectionChange
@@ -785,7 +729,6 @@ TEST_F(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFa
 			{
 				const auto Context = History.Begin(First, 11, false);
 				EXPECT_TRUE(Context.bHistoryValid);
-				EXPECT_EQ(Context.FrameGap, 0u);
 				EXPECT_EQ(Context.PreviousViewProjectionMatrix, Moved.ViewProjectionMatrix);
 				EXPECT_EQ(History.CommittedPolicyKey, 22u);
 				History.Abort();
@@ -797,7 +740,6 @@ TEST_F(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFa
 			EXPECT_EQ(Boundary.OutputWidth, First.OutputWidth);
 			EXPECT_EQ(Boundary.OutputHeight, First.OutputHeight);
 			EXPECT_TRUE(Boundary.bHistoryValid);
-			EXPECT_EQ(Boundary.PreviousRenderFrame, 11u);
 			EXPECT_EQ(Boundary.SuccessfulSequence, 2u);
 			History.Abort();
 			const auto Expired = History.Begin(First, 132, false);

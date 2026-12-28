@@ -145,7 +145,6 @@ namespace Durin::Tests::Inspection
 		Inputs.SceneTextures.SceneDepth = FScreenPassTexture{Display.Depth, {}, Size};
 		const auto Rows = Math::TransposeToFloat(View.ProjectionMatrix);
 		for (int I = 0; I < 4; ++I) Inputs.SceneTextures.ProjectionRows[I] = Rows[I];
-		Inputs.bAllowSceneColorInputAsOutput = false;
 		std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, InspectionMaterials.size()> Sources{};
 		for (size_t I = 0; I < Sources.size(); ++I)
 		{

@@ -63,6 +63,14 @@ callbacks run during packet handoff. Initialization retains gather handles
 across both calls and drains unfinished readers on early exit before releasing
 graph storage or ending the view-state submission.
 
+The family retains the sky lighting generation and reflection captures.
+After dynamic providers finish and the GPUScene upload is frozen, each view
+prepares its lighting uniform and shadow targets before instance setup.
+The family scene uniform supplies GBuffer, shadow depth, forward shading,
+water and translucency. Each pass receives the shader bindings and mesh
+commands it consumes. The view keeps graph outputs that cross authoring
+phases, including the light grid, GBuffer, scene color and AO texture.
+
 Visibility may read immutable LOD ranges
 during collection. Relevance readers need the completed task before using
 pass exclusions, command masks or offsets into primitive command storage.
@@ -90,10 +98,13 @@ through recording. The context selects ordered or generated instance IDs
 and resolves direct or indirect arguments for each final draw. RDG owns
 packing inputs and the dispatch result. Pending visibility queries retain
 a copy of the expected arguments after the last CPU reader finishes.
-The renderer begins temporal transactions and authors one graph
-across those same views and executes it once. After execution, `FinishViews`
-reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
-and owns its resources, temporal transaction, observations and graph outputs.
+The renderer stages each reserved view's cloud camera and executes one family
+graph. After GPUScene registration succeeds, `FinishViews` resolves the family
+result and publishes requested observations. Queued submissions deliver the
+result to the output callback. Synchronous draws return it to the caller.
+Each `FViewInfo` inherits `FSceneView` and holds the reserved state pointer,
+cloud reconstruction inputs, observations and graph outputs. Destroying
+the family renderer releases reservations, including on setup failure.
 Synchronous rendering and split-screen clients add their
 views with `FSceneViewInitOptions`. The options carry camera transforms and drawing settings along with the
 destination family, view-state identity and assigned rectangle in shared-target
@@ -101,7 +112,11 @@ pixels. Capture cameras that supply an independent world-to-clip transform set
 `ViewProjectionMatrixOverride` explicitly.
 `BeginInitViews` resolves an all-zero singleton rectangle against the acquired target,
 validates the entire layout and derives the centered, aspect-fitted `ViewRect`.
-Each view collects the scene and resolves the resources selected for the draw.
+The family checks the scene feature level and rendering route once. Each
+view checks wireframe support before dispatch. Visibility retains the HZB
+bounds batch until the base pass produces usable depth and draw commands.
+Only then does the view state's tester acquire a feedback slot. Statistics
+observe history hits independently of submission.
 BasePass, lighting, overlays and scene-texture inputs use
 `ViewRect`. Family clear and final display mapping cover `UnconstrainedViewRect`
 so each view retains its own clear color in the bars. Final color sampling
@@ -313,21 +328,20 @@ GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
 view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
 The execution thread reduces results in range order. `CanPublishGBufferFeedback`
 waits only for that GBuffer recording before evaluating occlusion and indirect argument readbacks.
-Without a feedback reader, `FinishViews` waits for the current view's GBuffer
-and cascade handles before reading counters. A recorded family also joins
-these view readers on a failed GPUScene commit, skipping statistics.
-RDG deletion may proceed after the family releases its views. This lets RHI dispatch and
-GPUScene bookkeeping proceed with recording in flight. Forward
-`DispatchDraw` joins inside its open pass. Small ranges and sorted translucency remain
+GBuffer and shadow workers borrow view-owned mesh passes. Their default RDG
+recording lifetime ends inside `Execute`, including when statistics are off.
+RHI can dispatch ordered prefixes while recording continues. GPUScene
+registration follows recording. A failed registration skips publication. Setup and authoring
+failures also finalize the upload. `FinishViews` needs no pass handles or waits.
+Forward `DispatchDraw` joins inside its open pass. Small ranges and sorted translucency remain
 serial. The list ownership, prerequisite and comparison-policy contract lives in
 [RHI command execution](../RHI/RHICommandExecution.md#command-list-roles).
 
-Each shadow cascade owns a render pass, an array layer and its resolved mesh
-view. Recording writes draw counts only to that view. Workers do not access
+Each shadow cascade owns its mesh passes and writes one array layer.
+Recording writes draw counts only to that cascade. Workers do not access
 renderer caches or publish global telemetry. Independent cascades can record
-concurrently when the scheduler is running. Once the graph has joined recording
-tasks, `FinishSubmission` aggregates the per-cascade observations on the render
-thread. Telemetry requires no graph pass.
+concurrently when the scheduler is running. After recording, `FinishViews`
+publishes requested telemetry on the render thread without a graph pass.
 `DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths.
 The serial path records owned command lists inline.
 An active GPU timing query brackets all cascades on the immediate path.
@@ -414,7 +428,7 @@ must be complete. Persistent physical aliases resolve through their declared mem
 
 | Boundary | Failure policy |
 | --- | --- |
-| Preparation/readiness | Optional AO/cloud/shadow resources choose documented fallback/disabled routes before authoring; GPU culling can use direct draws. Required output/environment/base-lighting failures reject the view. |
+| Preparation/readiness | Optional features choose fallbacks when building their passes. GPU culling can use direct draws. Required water snapshot or post-process setup failure stops the family before graph execution. |
 | Authored pass | Recording failure is fatal; readiness fallback does not hide execution errors. GBuffer geometry presence comes from execution outcome, never statistics. |
 | Hybrid chain | Bootstrap → production → retained geometry → Scene Color preserve predecessor failure before raster work. |
 | Final output | Postprocess preserves exact upstream error; editor assistance reads the same completion. No partial statistics publication. |
@@ -423,8 +437,19 @@ must be complete. Persistent physical aliases resolve through their declared mem
 
 Environment selection completes before registration: either a complete candidate
 set/sampler or the complete cube/cube/black fallback receives the declared identities.
-Sky mesh selection is frozen before recording. Cloud density/weather owners and normalized
-fallbacks become declared graph inputs, without side-channel physical bindings.
+Sky mesh selection is frozen before recording. For deferred views, cloud
+code reads the active scene proxy, resolves density and weather textures,
+selects white for missing weather and prepares the shadow and spatial routes.
+Lighting keeps `FVolumetricCloudView` local to graph construction and imports
+the textures once for both routes. Missing density leaves scene color unchanged.
+The view state owns temporal history even when statistics are disabled.
+
+Water prepares its snapshot after confirming draw commands and reads sky
+bindings from the base pass uniform. Post processing prepares its draws
+for the output rectangle. The editor overlay captures its prepared draw
+by value for deferred recording. A pending cloud camera becomes current
+when the cloud pass publishes its result. Ending a submission discards
+any unfinished candidate.
 
 RDG owns inter-pass declarations and transition planning; RHI/backends validate and
 commit physical execution state. Features preserve attachment load/store and
@@ -446,8 +471,7 @@ transient light grids, so grid capacity alone does not measure device memory gro
 Both samples are independent of view telemetry and gate their own clock reads. Capture and timing passes are explicit graph roots.
 
 Plugins use [scene view extensions](SceneViewExtensions.md) for family and view passes.
-The Renderer-private qualification policy snapshots `ObserveAdmittedDraws` per view.
-The callback borrows the plan only during synchronous draw admission. Tests register [texture observations](RenderGraphDiagnostics.md#pass-output-observation)
+Tests register [texture observations](RenderGraphDiagnostics.md#pass-output-observation)
 in `PreRenderView_RenderThread`. Shadow cascades produce one depth layer per write.
 Raw and filtered visibility share one texture. Queued passes own their execution
 data. Subscribing does not enable a feature or change lighting demand.

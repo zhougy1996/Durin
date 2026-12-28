@@ -6,13 +6,6 @@
 
 namespace Durin
 {
-	struct FViewInfo;
-	struct FRendererResources;
-	class FRHICommandListImmediate;
-
-	bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		FRendererResources& Resources, bool bDeferredSceneColor);
-
 	struct FBasePassUniformParameters
 	{
 		FViewLightingUniform Lighting{};

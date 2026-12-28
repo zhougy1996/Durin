@@ -411,9 +411,9 @@ namespace Durin
 					ASSERT_TRUE(PrepareCloudResources(CommandList, Clouds, Input));
 
 					auto RunRoute = [&](FRouteProfile& Route, bool AllowCompute) {
-						const std::optional<FPreparedCloudSpatial> Prepared{FPreparedCloudSpatial{
+						Data.Cloud.Spatial = FPreparedCloudSpatial{
 							.Decision = Clouds.PrepareRoute_RenderThread(CommandList, Input, true, AllowCompute),
-							.Extent = {Extent.Width, Extent.Height}}};
+							.Extent = {Extent.Width, Extent.Height}};
 						FTextureRHIRef Output;
 						GCloudTimingQueries = &Route.Queries;
 						auto VolumetricCloudSampling = FVolumetricCloudRenderer::TimingSamples.Observe(CaptureCloudTiming);
@@ -427,8 +427,8 @@ namespace Durin
 							FSceneViewTemporalContext Temporal{};
 							const FSceneColorGraphOutput Scene{.Depth = Data.Import(Graph, Depth, "Depth")};
 							const auto Spatial = Clouds.AddSpatialPass(Graph, {View, CommandList, &Data.Cloud,
-								Data.Allocator, Clouds, &Data.Resolved, Telemetry, Temporal, nullptr, Data.ImportDensity(Graph),
-								Prepared, Scene, nullptr, {Extent.Width, Extent.Height}});
+								Data.Allocator, Clouds, Telemetry, Temporal, nullptr, Data.Cloud.ImportDensity(Graph),
+								Scene, nullptr, {Extent.Width, Extent.Height}});
 							Output = nullptr;
 							if (Spatial) Graph.QueueTextureExtraction(Spatial, &Output, ERHIAccess::GraphicsShaderRead);
 							Graph.Execute(CommandList, &Data.Allocator);
@@ -579,20 +579,19 @@ namespace Durin
 						);
 						auto Context = ViewState.GetVolumetricCloudHistory().Begin(Metadata, Serial, bCameraCut);
 						const FSceneTextureExtent Extent{OutputWidth, OutputHeight};
-						const auto Prepared = PrepareVolumetricCloudResources_RenderThread(CommandList,
-							{View, &Data.Cloud, true, &Data.Resolved, true, Extent, true}, TierClouds, TierShadows);
+						Data.Cloud.PrepareRoutes(CommandList, View, TierClouds, TierShadows, Extent, true, true);
 						FRDGBuilder Graph;
 						FSceneRenderTelemetry Telemetry;
-						const auto Density = Data.ImportDensity(Graph);
+						const auto Density = Data.Cloud.ImportDensity(Graph);
 						const FSceneColorGraphOutput Scene{
 							.Color = {.Texture = Data.Import(Graph, SceneColor, "SceneColor")},
 							.Depth = Data.Import(Graph, QualificationDepth, "Depth")};
 						const auto Shadow = AddVolumetricCloudShadowPasses(Graph, CommandList, {View, Data.Cloud,
-							Data.Cloud.Parameters.LightDirection, Data.Allocator, TierShadows, Data.Resolved,
-							Telemetry, Density, Prepared.Shadow.value()});
+							Data.Cloud.Parameters.LightDirection, Data.Allocator, TierShadows,
+							Telemetry, Density});
 						const auto Output = AddVolumetricCloudPasses(Graph, {View, CommandList, &Data.Cloud,
-							Data.Allocator, TierClouds, &Data.Resolved, Telemetry, Context, &ViewState,
-							Density, Prepared.Spatial, Scene, Shadow.Visibility, Extent});
+							Data.Allocator, TierClouds, Telemetry, Context, &ViewState,
+							Density, Scene, Shadow.Visibility, Extent});
 						FTextureRHIRef Composite;
 						Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);
 						if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);

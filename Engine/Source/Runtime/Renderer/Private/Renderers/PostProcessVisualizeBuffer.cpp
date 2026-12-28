@@ -207,7 +207,6 @@ namespace Durin
 		const auto& Capture = View.Settings.BufferCapture;
 		const bool bDump = Capture && Capture->GetState() == EBufferCaptureState::Requested;
 		MaterialInputs.OverrideOutput = {};
-		MaterialInputs.bAllowSceneColorInputAsOutput = false;
 		for (size_t Index = 0; Index < Materials.size(); ++Index)
 		{
 			const auto& Target = Materials[Index];
