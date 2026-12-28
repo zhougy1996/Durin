@@ -43,18 +43,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include <gtest/gtest.h>
 
-namespace Durin::RendererPrivate
-{
-    struct FMeshDrawCommandPassTestAccess
-    {
-        static auto SetCommands(FParallelMeshDrawCommandPass& Pass, FMeshCommandOneFrameArray Commands) -> void
-        {
-            Pass.VisibleMeshDrawCommands = std::move(Commands);
-            Pass.bFinalized = true;
-        }
-    };
-}
-
 namespace Durin
 {
 namespace
@@ -1417,15 +1405,23 @@ namespace
     {
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
-            FMeshCommandOneFrameArray Commands(2);
-            Commands[0].NumSourceDraws = 64; Commands[0].bSpline = false;
-            Commands[1].NumSourceDraws = 3; Commands[1].bSpline = true;
+            FGPUSceneDynamicContext Submission;
+            FMeshDrawCommand Draw;
+            Draw.bCached = Draw.bFinalized = true;
+            Draw.PrimitiveIdStreamIndex = 1;
+            Draw.DrawParameters = FRHIDrawArguments{.VertexCount = 3};
             FParallelMeshDrawCommandPass Pass;
-            FMeshDrawCommandPassTestAccess::SetCommands(Pass, std::move(Commands));
+            for (uint32 Index = 0; Index < 64; ++Index)
+                Pass.AddCachedMeshDrawCommand({.Command = &Draw, .StateBucketId = 0, .SceneData = {Index}});
+            Pass.AddCachedMeshDrawCommand({.Command = &Draw, .StateBucketId = 1, .SceneData = {64}, .bSpline = true});
+            FRDGBuilder Graph;
+            Pass.DispatchPassSetup();
+            ASSERT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, true, 65));
+            // Outside a render pass both the merged group and the spline must be rejected.
             FMeshDrawCommandPassStats Statistics;
             const auto Plain = Pass.Draw(Executor.GetImmediateCommandList());
             const auto Result = Pass.Draw(Executor.GetImmediateCommandList(), {}, nullptr, &Statistics);
-            EXPECT_FALSE(Result.bComplete); EXPECT_EQ(Result.Attempted, 67u); EXPECT_EQ(Result.Rejected, 67u);
+            EXPECT_FALSE(Result.bComplete); EXPECT_EQ(Result.Attempted, 65u); EXPECT_EQ(Result.Rejected, 65u);
             EXPECT_EQ(Plain.Attempted, Result.Attempted); EXPECT_EQ(Plain.Rejected, Result.Rejected);
             EXPECT_EQ(Result.NativeSubmissions, 0u);
             ASSERT_EQ(Statistics.DrawData.size(), 2u);
@@ -1433,7 +1429,7 @@ namespace
             EXPECT_EQ(Statistics.DrawData[1].bSpline, true); EXPECT_FALSE(Statistics.DrawData[1].bSucceeded);
             FMeshDrawCommandPassStats SubsetStats;
             const auto Subset = Pass.Draw(Executor.GetImmediateCommandList(), 1, 1, {}, nullptr, &SubsetStats);
-            EXPECT_EQ(Subset.Attempted, 3u); ASSERT_EQ(SubsetStats.DrawData.size(), 1u);
+            EXPECT_EQ(Subset.Attempted, 1u); ASSERT_EQ(SubsetStats.DrawData.size(), 1u);
             EXPECT_EQ(SubsetStats.DrawData[0].bSpline, true);
             EXPECT_FALSE(Pass.Draw(Executor.GetImmediateCommandList(), 2, 1, {}, nullptr, &SubsetStats).bComplete);
             EXPECT_TRUE(Pass.Draw(Executor.GetImmediateCommandList(), 2, 0).bComplete);
@@ -1476,19 +1472,20 @@ namespace
             ASSERT_TRUE(Pipeline->VertexDeclaration);
             EXPECT_EQ(RHI.ShaderCreationCount.load(), 0u);
             std::vector<FMeshDrawCommand> Draws(Count);
-            FMeshCommandOneFrameArray Visible;
-            for (uint32 Index = 0; Index < Count; ++Index) {
-                auto& Draw = Draws[Index]; Draw.bFinalized = true; Draw.CachedPipelineId = Pipeline.GetId();
-                Draw.DrawParameters = FRHIDrawArguments{.VertexCount = 3, .FirstVertex = Index * 3};
-                FVisibleMeshDrawCommand Item;
-                // Inject a missing command to exercise partial recording and rejection counts.
-                Item.Command = Index % 17 ? &Draw : nullptr;
-                Item.bSpline = Index % 2 != 0;
-                Item.NumSourceDraws = Index % 5 + 1;
-                Visible.push_back(Item);
-            }
+            FGPUSceneDynamicContext Submission;
             FParallelMeshDrawCommandPass Pass;
-            FMeshDrawCommandPassTestAccess::SetCommands(Pass, std::move(Visible));
+            for (uint32 Index = 0; Index < Count; ++Index) {
+                auto& Draw = Draws[Index];
+                Draw.bCached = Draw.bFinalized = true;
+                Draw.CachedPipelineId = Pipeline.GetId();
+                Draw.DrawParameters = FRHIDrawArguments{.VertexCount = 3, .FirstVertex = Index * 3};
+                // A non-finite depth bias is rejected during recording, after setup succeeds.
+                if (Index % 17 == 0) Draw.DepthBias[0] = std::numeric_limits<float>::quiet_NaN();
+                Pass.AddCachedMeshDrawCommand({.Command = &Draw, .SceneData = {Index}, .bSpline = Index % 2 != 0});
+            }
+            FRDGBuilder Graph;
+            Pass.DispatchPassSetup();
+            ASSERT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, false, Count));
             FSceneView View; View.ViewRect.X = 7; View.ViewRect.Y = 9; View.ViewRect.Width = 64; View.ViewRect.Height = 32;
             FDrawOrderContext Replay;
             FRHICommandListExecutor DrawExecutor(Replay);
@@ -1513,10 +1510,10 @@ namespace
                 for (uint32 Offset = 0; Offset < Statistics.DrawData.size(); ++Offset) {
                     const uint32 Source = Offset + 3;
                     const auto& Data = Statistics.DrawData[Offset];
-                    EXPECT_EQ(Data.bSpline, Source % 2 != 0); EXPECT_EQ(Data.NumSourceDraws, Source % 5 + 1);
+                    EXPECT_EQ(Data.bSpline, Source % 2 != 0); EXPECT_EQ(Data.NumSourceDraws, 1u);
                     EXPECT_EQ(Data.bSucceeded, Source % 17 != 0);
-                    Attempted += Source % 5 + 1;
-                    if (Data.bSucceeded) { Successful += Source % 5 + 1; ++Native; ExpectedFirstVertices.push_back(Source * 3); }
+                    ++Attempted;
+                    if (Data.bSucceeded) { ++Successful; ++Native; ExpectedFirstVertices.push_back(Source * 3); }
                 }
                 EXPECT_EQ(Result.Attempted, Attempted); EXPECT_EQ(Result.Successful, Successful);
                 EXPECT_EQ(Result.Rejected, Attempted - Successful); EXPECT_EQ(Result.NativeSubmissions, Native);
@@ -1856,7 +1853,70 @@ namespace
             Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
             EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Canceled);
             EXPECT_FALSE(Query->GetCounts());
-            EXPECT_EQ(Graph.GetPasses().size(), 2u);
+        });
+        FlushRenderingCommands();
+    }
+
+    TEST_F(FGPUSceneTests, VisibilityReadbackValidatesDrawIdentityCapacityAndPayloadBeforePublishing)
+    {
+        using namespace RendererPrivate;
+        EnqueueRenderCommand("VisibilityReadback", [&](FRHICommandListImmediate&) {
+            const std::array Expected{FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 0},
+                FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 64}};
+            const auto Check = [&](auto Actual, bool Truncate, std::optional<uint32> Visible) {
+                FRDGBuilder Graph;
+                auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create(
+                    "VisibilityArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
+                auto& Commands = Executor.GetImmediateCommandList();
+                Commands.SwitchPipeline(ERHIPipeline::Graphics);
+                Commands.Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead});
+                auto* Draw = Graph.AllocObject<FInstanceCullingDrawParams>();
+                Draw->DrawIndirectArgsBuffer = Graph.RegisterExternalBuffer(Buffer, "VisibilityArgs",
+                    ERHIAccess::TransferRead, ERHIAccess::TransferRead);
+                Draw->Result.IndirectArgs.Size = sizeof(Expected);
+                const auto Producer = RDGTest::AddPass(Graph, "Draw", ERDGPassType::Copy, RDGTest::FEmpty{});
+                FMeshDrawCommandStatsManager Stats({.bGPUVisibility = true});
+                const auto Query = Stats.QueueDrawRDGIndirectArgsReadback(Graph, {}, *Draw, Producer,
+                    [&] { return FGPUCullingVisibilityQuery::FInput{128, Expected}; });
+                ASSERT_TRUE(Query);
+                Graph.Execute(Commands, &Allocator);
+                Executor.Submit(ERHISubmitFlags::None);
+                ASSERT_TRUE(Backend.PendingReadback);
+                EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Pending);
+                EXPECT_FALSE(Query->GetCounts());
+                const auto Bytes = std::as_bytes(std::span(Actual));
+                FByteBuffer Payload(Bytes.begin(), Bytes.end());
+                if (Truncate) Payload.pop_back();
+                std::exchange(Backend.PendingReadback, {})->Complete(std::move(Payload));
+                if (!Visible)
+                {
+                    EXPECT_FALSE(Query->GetCounts());
+                    EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Failed);
+                    return;
+                }
+                for (int Observer = 0; Observer < 2; ++Observer)
+                {
+                    const auto Counts = Query->GetCounts();
+                    ASSERT_TRUE(Counts);
+                    EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Ready);
+                    EXPECT_EQ(Counts->Candidates, 128u);
+                    EXPECT_EQ(Counts->Visible, *Visible);
+                    EXPECT_EQ(Counts->Culled, 128u - *Visible);
+                }
+            };
+            Check(Expected, false, 0u);
+            auto Actual = Expected;
+            Actual[1].InstanceCount = 64;
+            Check(Actual, false, 64u);
+            Actual[1].InstanceCount = 65;
+            Check(Actual, false, std::nullopt);
+            Actual = Expected;
+            Actual[0].FirstIndex = 0;
+            Check(Actual, false, std::nullopt);
+            Actual = Expected;
+            Actual[0].FirstInstance = 1;
+            Check(Actual, false, std::nullopt);
+            Check(Expected, true, std::nullopt);
         });
         FlushRenderingCommands();
     }

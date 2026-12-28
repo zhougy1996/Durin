@@ -4,28 +4,6 @@
 #include "RHITransition.h"
 #include "RHIContext.h"
 #include "RHICommandList.h"
-#include "Renderers/MeshDrawCommandStats.h"
-
-namespace Durin
-{
-	struct FGPUCullingVisibilityQueryTestAccess
-	{
-		static auto Enqueue(FGPUCullingVisibilityQuery& Query, FRHICommandListImmediate& Commands, FRHIBuffer* Buffer) -> void
-		{ Query.Readback.EnqueueCopy(Commands, Buffer, 4); }
-		static auto ReadSingleDraw(const FGPUCullingVisibilityQuery& Query) -> std::optional<FRHIDrawIndexedIndirectArguments>
-		{
-			std::lock_guard Lock(Query.Mutex);
-			if (Query.Readback.GetDataSize() != sizeof(FRHIDrawIndexedIndirectArguments)) return {};
-			const auto* Bytes = Query.Readback.Lock(sizeof(FRHIDrawIndexedIndirectArguments));
-			if (!Bytes) return {};
-			FRHIDrawIndexedIndirectArguments Args;
-			std::memcpy(&Args, Bytes, sizeof(Args));
-			Query.Readback.Unlock();
-			return Args;
-		}
-		static auto Cancel(FGPUCullingVisibilityQuery& Query) -> void { Query.Readback.Cancel(); }
-	};
-}
 
 namespace Durin::Testing
 {
@@ -65,20 +43,5 @@ namespace Durin::Testing
 		auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override {  }
 		auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override {  }
-		auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
-		{ Pending = std::move(Request); }
-		std::shared_ptr<RHIPrivate::FReadbackState> Pending;
 	};
-
-	inline auto PublishVisibilityReadback(FGPUCullingVisibilityQuery& Query, FByteBuffer Payload, bool bCancel = false) -> void
-	{
-		FVisibilityReadbackContext Context;
-		FRHICommandListExecutor Executor(Context);
-		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Visibility", 4, 4, EBufferUsageFlags::SourceCopy));
-		FGPUCullingVisibilityQueryTestAccess::Enqueue(Query, Executor.GetImmediateCommandList(), Buffer);
-		if (bCancel) FGPUCullingVisibilityQueryTestAccess::Cancel(Query);
-		Executor.Submit(ERHISubmitFlags::None);
-		require(Context.Pending);
-		Context.Pending->Complete(std::move(Payload));
-	}
 }

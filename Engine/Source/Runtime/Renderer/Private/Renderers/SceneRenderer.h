@@ -22,25 +22,14 @@ namespace Durin
 	class FSceneRenderer final
 	{
 	public:
-		RENDERER_API FSceneRenderer(FRendererResources& SharedResources, const FSceneViewFamily& Family, FRHITexture& Output);
+		FSceneRenderer(FRendererResources& SharedResources, const FSceneViewFamily& Family, FRHITexture& Output);
 		FSceneRenderer(const FSceneRenderer&) = delete;
 		auto operator=(const FSceneRenderer&) -> FSceneRenderer& = delete;
 		FSceneRenderer(FSceneRenderer&&) = delete;
 		auto operator=(FSceneRenderer&&) -> FSceneRenderer& = delete;
 		auto ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult;
-		// Authors the staged graph for the prepared views.
-		RENDERER_API auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool;
-		auto GetSceneUniforms() -> FSceneUniformBuffer& { return SceneUniforms; }
-
-		// Same-builder handle for appended consumers; honor the imported final access.
-		auto GetOutputTexture() const -> FRDGTextureRef
-		{
-			check(OutputTexture);
-			return OutputTexture;
-		}
-
 	private:
-		friend struct FSceneRendererTestAccess;
+		auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
 		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FViewInfo& View,
@@ -50,8 +39,7 @@ namespace Durin
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
-		RENDERER_API auto LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool;
-		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
+		auto LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool;
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;

@@ -12,7 +12,9 @@
 
 namespace Durin
 {
-	struct FViewInfo;
+	class FDirectionalLightSceneProxy;
+	struct FResolvedDirectionalShadow;
+	struct FDirectionalShadowRenderTelemetry;
 	struct FRHISamplerDesc;
 	class FPrimitiveSceneInfo;
 	inline constexpr uint32 MaxDirectionalShadowCascades = DirectionalShadow::MaxCascades;
@@ -96,7 +98,13 @@ namespace Durin
 		}
 	};
 
-	inline constexpr size_t ShadowPrimitivesPerPacket = 256;
+	// Light and projection state. Each cascade writes to its resolved pass.
+	struct FPreparedDirectionalShadow
+	{
+		const FDirectionalLightSceneProxy* Light = nullptr;
+		bool bMainLight = false;
+		FPreparedDirectionalShadowView View;
+	};
 
 	RENDERER_API auto TryPrepareDirectionalShadowView(
 		const FSceneView& View,
@@ -107,8 +115,9 @@ namespace Durin
 
 	// All fitted directional lights in this view share a single traversal.
 	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
-		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags, FViewInfo& View,
-		const Tasks::FTask& Publication = {}, bool bDisableCulling = false) -> Tasks::TTask<bool>;
+		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
+		std::span<const FPreparedDirectionalShadow> Lights, std::vector<FResolvedDirectionalShadow>& Resolved,
+		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication = {}) -> Tasks::TTask<bool>;
 
 	RENDERER_API auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc;
 	RENDERER_API auto PrepareDirectionalShadowFilter(

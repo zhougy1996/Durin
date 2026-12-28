@@ -5,12 +5,6 @@
 
 namespace Durin
 {
-	FGPUCullingVisibilityQuery::FGPUCullingVisibilityQuery(uint32 Candidates,
-		std::span<const FRHIDrawIndexedIndirectArguments> ExpectedArguments)
-		: CandidateCount(Candidates), Expected(ExpectedArguments.begin(), ExpectedArguments.end())
-	{
-	}
-
 	auto FGPUCullingVisibilityQuery::ResolveLocked() const -> void
 	{
 		if (State != ERHIGPUReadbackState::Pending) return;

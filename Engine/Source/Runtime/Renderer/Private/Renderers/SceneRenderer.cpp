@@ -342,11 +342,11 @@ namespace Durin
 		AddPostProcessPasses(Graph, Commands, { .View = View, .SceneColor = SceneColor,
 			.GBuffer = View.GBufferOutput, .AmbientOcclusion = AO ? AO->Texture : nullptr,
 			.FullscreenGeometry = SharedResources.FullscreenGeometry,
-			.Output = GetOutputTexture(),
+			.Output = OutputTexture,
 			.Extensions = Family.GetViewExtensions(),
 			.ViewIndex = ViewIndex, .Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
-			.Prepared = View.Logical.EditorAssistance, .Output = GetOutputTexture(),
+			.Prepared = View.Logical.EditorAssistance, .Output = OutputTexture,
 			.Renderer = SharedResources.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth});
 	}

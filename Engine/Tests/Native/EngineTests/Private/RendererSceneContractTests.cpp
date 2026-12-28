@@ -39,7 +39,6 @@
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"
-#include "SceneRendererTestAccess.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Resources/RendererResources.h"
@@ -58,7 +57,6 @@
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "DynamicRHI.h"
-#include "RDGAllocationTestRHI.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -971,60 +969,6 @@ TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesC
 	}
 }
 
-TEST_F(FRendererSceneContractTests, GPUVisibilityQueryRetainsCompletedCountsForMultipleObservers)
-{
-	using namespace Durin;
-	const std::array Expected{FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 0},
-		FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 64}};
-	FGPUCullingVisibilityQuery Query(128, Expected);
-	EXPECT_EQ(Query.GetState(), ERHIGPUReadbackState::Pending);
-	EXPECT_FALSE(Query.GetCounts());
-	auto Actual = Expected;
-	Actual[1].InstanceCount = 64;
-	const auto Bytes = std::as_bytes(std::span(Actual));
-	Testing::PublishVisibilityReadback(Query, FByteBuffer(Bytes.begin(), Bytes.end()));
-	for (int Observer = 0; Observer < 2; ++Observer)
-	{
-		const auto Counts = Query.GetCounts();
-		ASSERT_TRUE(Counts);
-		EXPECT_EQ(Query.GetState(), ERHIGPUReadbackState::Ready);
-		EXPECT_EQ(Counts->Candidates, 128u);
-		EXPECT_EQ(Counts->Visible, 64u);
-		EXPECT_EQ(Counts->Culled, 64u);
-	}
-	FGPUCullingVisibilityQuery Zero(128, Expected);
-	const auto ZeroBytes = std::as_bytes(std::span(Expected));
-	Testing::PublishVisibilityReadback(Zero, FByteBuffer(ZeroBytes.begin(), ZeroBytes.end()));
-	ASSERT_TRUE(Zero.GetCounts());
-	EXPECT_EQ(Zero.GetCounts()->Visible, 0u);
-	EXPECT_EQ(Zero.GetCounts()->Culled, 128u);
-}
-
-TEST_F(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndIdentityWithoutPublishingCounts)
-{
-	using namespace Durin;
-	const std::array Expected{FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 0}};
-	for (int Fault = 0; Fault < 4; ++Fault)
-	{
-		SCOPED_TRACE(Fault);
-		FGPUCullingVisibilityQuery Query(64, Expected);
-		auto Actual = Expected;
-		if (Fault == 0) Actual[0].InstanceCount = 65;
-		if (Fault == 1) Actual[0].FirstIndex = 0;
-		if (Fault == 2) Actual[0].FirstInstance = 1;
-		const auto Bytes = std::as_bytes(std::span(Actual));
-		FByteBuffer Payload(Bytes.begin(), Bytes.end());
-		if (Fault == 3) Payload.pop_back();
-		Testing::PublishVisibilityReadback(Query, std::move(Payload));
-		EXPECT_FALSE(Query.GetCounts());
-		EXPECT_EQ(Query.GetState(), ERHIGPUReadbackState::Failed);
-	}
-	FGPUCullingVisibilityQuery Canceled(64, Expected);
-	Testing::PublishVisibilityReadback(Canceled, {}, true);
-	EXPECT_EQ(Canceled.GetState(), ERHIGPUReadbackState::Canceled);
-	EXPECT_FALSE(Canceled.GetCounts());
-}
-
 TEST_F(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
 	using namespace Durin;
@@ -1874,43 +1818,34 @@ TEST_F(FRendererSceneContractTests, SelectsMeshPassShadersForLocalAndSpline)
 namespace Durin
 {
 
-	TEST_F(FRendererSceneContractTests, FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy)
+	TEST_F(FRendererSceneContractTests, RejectsIncompatibleViewFamiliesBeforeScenePreparation)
 	{
-		EnqueueRenderCommand("FamilyPipelineStateTest", [](FRHICommandListImmediate&) {
-			ASSERT_EQ(GDynamicRHI, nullptr);
-			FRendererResources SharedResources;
+		FRendererModule Renderer;
+		FModuleTestHarness Lifecycle("FamilyAdmission");
+		Lifecycle.Start(Renderer);
+		EnqueueRenderCommand("FamilyAdmission", [&Renderer](FRHICommandListImmediate& Commands) {
 			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 				"FamilyOutput", 32, 32, EPixelFormat::RGBA16_FLOAT));
-			const auto CheckFamily = [&](std::initializer_list<FSceneViewRect> Rects, bool bFamilyOutput, bool bPresent,
-				ERenderMode FirstMode, ERenderMode OtherMode, std::optional<ESceneColorRoute> ExpectedRoute) {
+			const auto Submit = [&](FSceneViewRect Right, ERenderMode Mode) {
 				FSceneViewFamily Family;
-				Family.bPresentOutput = bPresent;
-				Family.Options.bEnableAsyncCompute = bPresent;
-				Family.Options.bEnableTransientAliasing = !bPresent;
-				for (const auto& Rect : Rects)
-				{
-					FSceneViewInitOptions Options(Family);
-					Options.UnconstrainedViewRect = Rect;
-					Options.Settings.Mode.RenderMode = Family.GetViews().empty() ? FirstMode : OtherMode;
-					AddSceneView(std::move(Options));
-				}
-				FSceneRenderer Renderer(SharedResources, Family, *Output);
-				const auto& State = FSceneRendererTestAccess::GetFamilyPipelineState(Renderer);
-				EXPECT_EQ(State.bFamilyOutput, bFamilyOutput);
-				EXPECT_EQ(State.bPresentOutput, bPresent);
-				EXPECT_EQ(State.bEnableAsyncCompute, bPresent);
-				EXPECT_EQ(State.bEnableTransientAliasing, !bPresent);
-				EXPECT_EQ(State.SceneColorRoute, ExpectedRoute);
+				FSceneViewInitOptions LeftView(Family);
+				LeftView.UnconstrainedViewRect = {0, 0, 16, 32};
+				LeftView.Settings.Mode.RenderMode = ERenderMode::Lit;
+				AddSceneView(std::move(LeftView));
+				FSceneViewInitOptions RightView(Family);
+				RightView.UnconstrainedViewRect = Right;
+				RightView.Settings.Mode.RenderMode = Mode;
+				AddSceneView(std::move(RightView));
+				return Renderer.RenderViewFamily_RenderThread(Commands, Family, Output.GetReference()).Result;
 			};
-			constexpr auto Lit = ERenderMode::Lit;
-			constexpr auto Unlit = ERenderMode::Unlit;
-			CheckFamily({{}}, false, false, Unlit, Unlit, ESceneColorRoute::Forward);
-			CheckFamily({{0, 0, 32, 32}}, false, true, Lit, Lit, ESceneColorRoute::Deferred);
-			CheckFamily({{4, 0, 28, 32}}, true, false, Lit, Lit, ESceneColorRoute::Deferred);
-			CheckFamily({{0, 0, 16, 32}, {16, 0, 16, 32}}, true, true, Lit, Lit, ESceneColorRoute::Deferred);
-			CheckFamily({{0, 0, 16, 32}, {16, 0, 16, 32}}, true, true, Unlit, Lit, std::nullopt);
+			// A valid layout reaches scene preparation. This fixture has no scene.
+			EXPECT_EQ(Submit({16, 0, 16, 32}, ERenderMode::Lit), ERenderViewResult::RendererResourcesUnavailable);
+			EXPECT_EQ(Submit({16, 0, 16, 32}, ERenderMode::Unlit), ERenderViewResult::InvalidOutput);
+			EXPECT_EQ(Submit({15, 0, 16, 32}, ERenderMode::Lit), ERenderViewResult::InvalidOutput);
+			EXPECT_EQ(Submit({17, 0, 16, 32}, ERenderMode::Lit), ERenderViewResult::InvalidOutput);
 		});
 		FlushRenderingCommands();
+		Lifecycle.Shutdown();
 	}
 
 	TEST_F(FRendererSceneContractTests, ViewSubmissionGuardsOcclusionBeforeAndAfterCloudPublication)
@@ -1994,53 +1929,6 @@ namespace Durin
 		const FSceneView Capture(Options);
 		EXPECT_EQ(Capture.ViewProjectionMatrix, Options.ViewMatrix);
 		EXPECT_EQ(Capture.ViewRect, FSceneViewRect{});
-	}
-
-	TEST_F(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphBeforeAllocation)
-	{
-		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate& Commands) {
-			Tests::FRDGAllocationTestRHI RHI;
-			FRendererResources SharedResources;
-			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-				"CallerOutput", 32, 32, EPixelFormat::RGBA16_FLOAT)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-			FSceneViewFamily Family;
-			FSceneViewInitOptions Options(Family);
-			Options.UnconstrainedViewRect = {0, 0, 32, 32};
-			Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
-			AddSceneView(std::move(Options));
-			FSceneRenderer Submission(SharedResources, Family, *Output);
-			auto& Prepared = FSceneRendererTestAccess::FirstView(Submission);
-			Prepared.SetViewRectangle(Prepared.UnconstrainedViewRect);
-			Prepared.Logical.PreparedView.emplace();
-			FRDGBuilder Graph;
-			Graph.BeginCapture();
-			auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
-			auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, Submission.GetSceneUniforms(), CullingResources);
-			ASSERT_TRUE(Submission.Render(Graph, Commands, InstanceCullingManager));
-			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
-			EXPECT_FALSE(Graph.HasCompiledPlan());
-			EXPECT_EQ(RHI.Creates, 0u);
-			const auto Consumer = RDGTest::AddPass(Graph, "Caller.ReadScene", ERDGPassType::Graphics,
-				RDGTest::FTexture{{Submission.GetOutputTexture(), {ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-			Graph.MarkPassRoot(Consumer);
-			ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
-			ASSERT_TRUE(Graph.HasCompiledPlan());
-			EXPECT_EQ(Graph.GetPasses().back().Name, "Caller.ReadScene");
-			const auto Capture = Graph.Capture();
-			EXPECT_EQ(std::ranges::find(Capture.Passes, SceneColorPassName, &FRDGPassCapture::Name), Capture.Passes.end());
-			EXPECT_EQ(std::ranges::find(Capture.Resources, "Scene.ColorValue", &FRDGResourceCapture::Name), Capture.Resources.end());
-			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
-				return Resource.Name == "Scene.ProductionDeferredParameters";
-			}));
-			const auto Base = std::ranges::find_if(Graph.GetPasses(), [](const auto& Pass) { return Pass.Name == BaseScenePassName; });
-			ASSERT_NE(Base, Graph.GetPasses().end());
-			for (const auto& Parameter : Capture.Parameters)
-				if (Parameter.PassDeclarationIndex == Base->DeclarationIndex)
-					EXPECT_FALSE(Parameter.bPassManagedTransition) << Parameter.FieldPath;
-			EXPECT_EQ(Graph.GetState(), ERDGBuilderState::Preparing);
-		});
-		FlushRenderingCommands();
 	}
 }
 

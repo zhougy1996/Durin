@@ -9,7 +9,8 @@
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "SceneInfo.h"
-#include "Renderers/ViewInfo.h"
+#include "Renderers/DirectionalShadowResources.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
 
@@ -516,13 +517,15 @@ namespace Durin
 		return Result;
 	}
 
+	static constexpr size_t ShadowPrimitivesPerPacket = 256;
+
 	auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
-		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags, FViewInfo& View,
-		const Tasks::FTask& Publication, bool bDisableCulling) -> Tasks::TTask<bool>
+		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
+		std::span<const FPreparedDirectionalShadow> Lights, std::vector<FResolvedDirectionalShadow>& Resolved,
+		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication) -> Tasks::TTask<bool>
 	{
-		const auto& Lights = View.Logical.PreparedView->DirectionalShadows;
 		if (Lights.empty()) return {};
-		auto Gather = [Primitives, Bounds, Flags, &View, &Lights, bDisableCulling] {
+		auto Gather = [Primitives, Bounds, Flags, Lights, &Resolved, &Stats, bAllowInstanceRanges] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherShadowPrimitives");
 			const auto Start = FTime::Nanoseconds();
 			check(Primitives.size() == Bounds.size() && Bounds.size() == Flags.size());
@@ -537,7 +540,6 @@ namespace Durin
 			};
 			std::vector<FProjection> Projections;
 			std::vector<FCasterProjectionBasis> Bases;
-			auto& Resolved = View.Resolved.Scene.DirectionalShadows;
 			Resolved.resize(Lights.size());
 			Projections.reserve(Lights.size() * MaxDirectionalShadowCascades);
 			for (size_t I = 0; I < Lights.size(); ++I)
@@ -587,19 +589,16 @@ namespace Durin
 						for (const auto& P : Projections)
 						{
 							auto& Packet = P.Packets[Range];
-							if (!bDisableCulling)
+							if (LastBasis != P.Basis)
 							{
-								if (LastBasis != P.Basis)
-								{
-									LastBasis = P.Basis;
-									if (Box.IsValid()) Projected = ProjectCasterBox(Bases[P.Basis], Box);
-								}
-								const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected);
-								if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
-								Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
+								LastBasis = P.Basis;
+								if (Box.IsValid()) Projected = ProjectCasterBox(Bases[P.Basis], Box);
 							}
+							const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected);
+							if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
+							Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
 							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()),
-								View.Logical.bAllowInstanceRanges);
+								bAllowInstanceRanges);
 						}
 					}
 					Counts.bSucceeded = true;
@@ -610,7 +609,6 @@ namespace Durin
 				Tasks::ParallelFor("Renderer.GatherShadowPrimitives", Count, GatherRange);
 			else for (size_t Range = 0; Range < Count; ++Range) GatherRange(Range);
 
-			auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;
 			++Stats.ShadowSceneTraversals;
 			for (const auto& Range : Ranges)
 			{

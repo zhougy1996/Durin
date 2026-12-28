@@ -24,14 +24,10 @@ namespace Durin
 			uint32 Candidates = 0;
 			std::span<const FRHIDrawIndexedIndirectArguments> Arguments;
 		};
-		FGPUCullingVisibilityQuery() = default;
-		FGPUCullingVisibilityQuery(uint32 Candidates,
-			std::span<const FRHIDrawIndexedIndirectArguments> ExpectedArguments);
 		auto GetState() const -> ERHIGPUReadbackState;
 		auto GetCounts() const -> std::optional<FGPUCullingVisibilityCounts>;
 	private:
 		friend class RendererPrivate::FMeshDrawCommandStatsManager;
-		friend struct FGPUCullingVisibilityQueryTestAccess;
 		auto ResolveLocked() const -> void;
 		uint32 CandidateCount = 0;
 		std::vector<FRHIDrawIndexedIndirectArguments> Expected;

@@ -6,7 +6,6 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/SceneOcclusion.h"
-#include "Renderers/SceneRenderer.h"
 #include "Renderers/ViewInfo.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -83,17 +82,17 @@ namespace Durin
 		return false;
 	}
 
-	void FSceneRenderer::GatherAndSortLights(FSortedLightSetSceneInfo& Result) const
+	void FSortedLightSetSceneInfo::GatherAndSortLights(std::span<const FLightSceneInfo* const> Lights, std::span<const FViewInfo> Views)
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherAndSortLights");
-		Result = {};
-		for (const auto* Info : Scene->GetLightSceneInfos())
+		SortedLights.clear();
+		for (const auto* Info : Lights)
 		{
 			if (std::ranges::any_of(Views, [Info](const FViewInfo& View) { return Info->ShouldRenderLight(View); })
 				&& IsValidLight(*Info))
-				Result.SortedLights.emplace_back(Info);
+				SortedLights.emplace_back(Info);
 		}
-		Result.SortLights();
+		SortLights();
 	}
 
 	FSortedLightSceneInfo::FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo)
@@ -197,6 +196,17 @@ namespace Durin
 			Policy.Frustum = Frustum;
 		return Policy;
 	}
+
+	enum class EPrimitiveVisibilityClassification : uint8
+	{
+		Hidden,
+		VisibleInside,
+		VisibleIntersecting,
+		VisibleCullingDisabled,
+		VisibleInvalidBoundsFallback,
+		VisibleInvalidViewFallback,
+		FrustumCulled,
+	};
 
 	static auto ClassifyPrimitive(const FPrimitiveBounds& Input, const FPrimitiveFlagsCompact& Flags,
 		const FMainViewCullingPolicy& Policy) -> EPrimitiveVisibilityClassification
@@ -492,7 +502,6 @@ namespace Durin
 		std::span<const FPrimitiveBounds> Inputs;
 		std::span<const FPrimitiveFlagsCompact> Flags;
 		std::span<FPrimitiveSceneInfo* const> Infos;
-		std::span<EPrimitiveVisibilityClassification> Diagnostics;
 		FMainViewCullingPolicy Policy;
 		FSceneVisibilityResult* Result = nullptr;
 		static constexpr size_t MaxRanges = 8;
@@ -514,24 +523,16 @@ namespace Durin
 		ERenderPreparationMode Mode = ERenderPreparationMode::Full;
 
 		void GatherViewFacts(FRange& Range, uint32 Index,
-			const std::optional<FBoxScreenSizeProjection>& Projection, bool bPublished)
+			const FBoxScreenSizeProjection& Projection, bool bPublished)
 		{
-			const auto& Input = Flags[Index];
 			auto& Output = Result->PrimitiveViewRelevanceMap[Index];
 			Output = {};
 			++Range.Counts.VisiblePrimitives;
-			if (!View)
-			{
-				Output.Flags.bRenderInMainPass = Output.Flags.bDrawRelevance = Input.bRenderInMainPass;
-				Output.Flags.bShadowRelevance = Input.bCastShadow;
-				Range.Counts.DrawRelevantPrimitives += Input.bRenderInMainPass;
-				return;
-			}
 			const auto& Info = *Infos[Index];
 			Output.Flags = Info.GetProxy().GetViewRelevance(*View);
 			if (!Output.Flags.bDrawRelevance || !Output.Flags.bRenderInMainPass) return;
 			++Range.Counts.DrawRelevantPrimitives;
-			Output.ViewFact.Projected = Projection->Project(Info.GetWorldBounds());
+			Output.ViewFact.Projected = Projection.Project(Info.GetWorldBounds());
 			PrepareMeshWork(Info, *View, Output, EMeshCollectionPurpose::Receiver, bAllowInstanceRanges, Range.NumDynamicPrimitives);
 			Range.bHasThreadBound |= Output.Flags.bDynamicRelevance && !Output.Dynamic;
 
@@ -567,22 +568,19 @@ namespace Durin
 			Range = {};
 			auto& Local = Range.Counts;
 			const bool bPublished = Publication.IsCompleted();
-			std::optional<FBoxScreenSizeProjection> Projection;
-			if (View) Projection.emplace(*View);
+			const FBoxScreenSizeProjection Projection(*View);
 			auto& Queries = OcclusionRanges[Index];
 			Queries.Tests.clear();
 			Queries.HistoryHits = 0;
 			Queries.bUntrustedDepth = false;
 			for (size_t Word = First; Word < End; ++Word)
 			{
-				uint64 Mask = 0, Occluded = 0, Definite = 0;
+				uint64 Mask = 0, Occluded = 0;
 				const size_t Base = Word * 64;
 				const size_t Limit = std::min(Base + 64, Inputs.size());
 				for (size_t Primitive = Base; Primitive < Limit; ++Primitive)
 				{
 					const auto Class = ClassifyPrimitive(Inputs[Primitive], Flags[Primitive], Policy);
-					if (!Diagnostics.empty()) Diagnostics[Primitive] = Class;
-					if (!Result->PrimitiveRecords.empty()) Result->PrimitiveRecords[Primitive] = {Infos[Primitive], Class};
 					if (Class == EClass::Hidden) ++Local.HiddenPrimitives;
 					else if (Class == EClass::FrustumCulled) ++Local.FrustumCulledPrimitives;
 					else
@@ -593,17 +591,15 @@ namespace Durin
 						{
 							const auto Hit = Result->Occlusion->Test(*View, *Infos[Primitive], Flags[Primitive], Queries);
 							if (Hit == EOcclusionResult::Occluded) Occluded |= Bit;
-							if (Hit == EOcclusionResult::Visible) Definite |= Bit;
 						}
 						Local.InvalidViewFallbacks += Class == EClass::VisibleInvalidViewFallback;
 						Local.InvalidBoundsFallbacks += Class == EClass::VisibleInvalidBoundsFallback;
 						if (Occluded & Bit) ++Local.OcclusionCulledPrimitives;
-						else if (!Infos.empty()) GatherViewFacts(Range, static_cast<uint32>(Primitive), Projection, bPublished);
+						else GatherViewFacts(Range, static_cast<uint32>(Primitive), Projection, bPublished);
 					}
 				}
 				Result->FrustumVisibilityMap[Word] = Mask;
 				Result->PrimitiveVisibilityMap[Word] = Mask & ~Occluded;
-				Result->PrimitiveDefinitelyUnoccludedMap[Word] = Result->Occlusion ? Definite : Mask;
 			}
 			Range.bComplete = true;
 		}
@@ -622,10 +618,7 @@ namespace Durin
 			}
 			Counts.FrustumVisiblePrimitives = Inputs.size() - Counts.HiddenPrimitives - Counts.FrustumCulledPrimitives;
 			if (Result->Occlusion)
-			{
 				Result->PendingTests = Result->Occlusion->BuildBatch(std::span(OcclusionRanges).first(RangeCount));
-				if (!Result->PendingTests) std::ranges::fill(Result->PrimitiveDefinitelyUnoccludedMap, 0);
-			}
 			bSucceeded = true;
 		}
 
@@ -635,9 +628,7 @@ namespace Durin
 			const size_t Words = (Inputs.size() + 63) / 64;
 			Result->FrustumVisibilityMap.resize(Words);
 			Result->PrimitiveVisibilityMap.resize(Words);
-			Result->PrimitiveDefinitelyUnoccludedMap.resize(Words);
 			Result->PendingTests.reset();
-			Result->SceneInfos.clear();
 			Result->BuildRequests.clear();
 			Result->NumDynamicPrimitives = 0;
 			Result->CommandPackets.clear();
@@ -649,10 +640,10 @@ namespace Durin
 				if (RangeCount)
 				{
 					ClassifyRange(0);
-					if (View && !Publication.IsCompleted())
+					if (!Publication.IsCompleted())
 						CommandsReady[0] = Tasks::Launch("Renderer.ComputeRelevance", [this] { ComputeRangeRelevance(0); },
 							Tasks::Prerequisites(Publication));
-					else if (View) ComputeRangeRelevance(0);
+					else ComputeRangeRelevance(0);
 				}
 				RelevanceReady = CommandsReady[0];
 				bLaunched = true;
@@ -660,7 +651,7 @@ namespace Durin
 				return;
 			}
 
-			const bool bResolveInRange = View && Publication.IsCompleted();
+			const bool bResolveInRange = Publication.IsCompleted();
 			for (size_t Index = 0; Index < RangeCount; ++Index)
 			{
 				TasksByRange[Index] = Tasks::Launch("Renderer.FrustumCull", [this, Index] {
@@ -668,7 +659,7 @@ namespace Durin
 					catch (...) { /* Leave this range incomplete for the owner to retry. */ }
 				});
 				if (bResolveInRange) CommandsReady[Index] = TasksByRange[Index];
-				else if (View)
+				else
 					CommandsReady[Index] = Tasks::Launch("Renderer.ComputeRelevance",
 						[this, Index] { ComputeRangeRelevance(Index); }, Tasks::Prerequisites(TasksByRange[Index], Publication));
 			}
@@ -677,7 +668,7 @@ namespace Durin
 				catch (...) { /* Retry reduction on the owner. */ }
 			},
 				std::span(TasksByRange).first(RangeCount));
-			if (View && !bResolveInRange)
+			if (!bResolveInRange)
 			{
 				Tasks::FTaskEvent Join("Renderer.RelevanceReady");
 				Join.AddPrerequisites(Ready);
@@ -690,7 +681,7 @@ namespace Durin
 		}
 
 		void InitView(const FScene& Scene, const FMainViewCullingPolicy& Culling,
-			FSceneVisibilityResult& Output, bool bCollectRecords = false)
+			FSceneVisibilityResult& Output)
 		{
 			Output.PersistentRevision = Scene.GPUScene->GetPersistentRevision();
 			Inputs = Scene.GetPrimitiveBounds();
@@ -699,7 +690,6 @@ namespace Durin
 			check(Inputs.size() == Infos.size());
 			Policy = Culling;
 			Result = &Output;
-			Output.PrimitiveRecords.resize(bCollectRecords ? Infos.size() : 0);
 		}
 
 		void Drain()
@@ -739,7 +729,7 @@ namespace Durin
 		{
 			auto& Range = Ranges[Index];
 			const auto Previous = Range.BuildRequests.size();
-			const std::optional<FBoxScreenSizeProjection> Projection(std::in_place, *View);
+			const FBoxScreenSizeProjection Projection(*View);
 			const size_t First = Index * WordsPerRange;
 			const size_t End = std::min(First + WordsPerRange, Result->FrustumVisibilityMap.size());
 			for (size_t Word = First; Word < End; ++Word)
@@ -858,18 +848,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FVisibilityTaskData::GetFrustumTask(size_t ViewIndex) const -> Tasks::FTask
-	{
-		check(ViewIndex < NumViews);
-		return Packets[ViewIndex].Frustum.Ready;
-	}
-
-	auto FVisibilityTaskData::GetRelevanceTask(size_t ViewIndex, size_t RangeIndex) const -> Tasks::FTask
-	{
-		check(ViewIndex < NumViews && RangeIndex < Packets[ViewIndex].Frustum.RangeCount);
-		return Packets[ViewIndex].Frustum.CommandsReady[RangeIndex];
-	}
-
 	auto FVisibilityTaskData::ProcessRenderThreadTasks(size_t ViewIndex) -> bool
 	{
 		check(ViewIndex < NumViews);
@@ -891,25 +869,6 @@ namespace Durin
 		NumViews = 0;
 	}
 
-	auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
-		std::span<const FPrimitiveFlagsCompact> Flags,
-		const FSceneView& View, bool bAllowTasks) -> FSceneVisibilityClassification
-	{
-		FSceneVisibilityClassification Result;
-		Result.Primitives.resize(Inputs.size());
-		FSceneVisibilityResult Visibility;
-		auto Work = std::make_unique<FFrustumWork>();
-		Work->Inputs = Inputs;
-		Work->Flags = Flags;
-		Work->Diagnostics = Result.Primitives;
-		Work->Policy = ResolveMainViewCullingPolicy(View);
-		Work->Result = &Visibility;
-		Work->Launch(bAllowTasks && Inputs.size() >= 1024 && IsTaskSchedulerRunning());
-		require(Work->Complete());
-		Result.TaskCount = Work->Ready.IsValid() ? Work->RangeCount : 0;
-		return Result;
-	}
-
 	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode,
 		Tasks::FTask Publication)
 		-> FSceneVisibilityResult
@@ -924,32 +883,6 @@ namespace Durin
 		Work->InitView(Scene, ResolveMainViewCullingPolicy(View), Result);
 		Work->Launch(Scene.GetPrimitiveBounds().size() >= 1024 && IsTaskSchedulerRunning());
 		require(Work->FinalizeRelevance());
-		return Result;
-	}
-
-	auto PrepareSceneVisibility(
-		const FScene& Scene,
-		const FSceneView& View,
-		FSceneVisibilityResult& Result,
-		bool bCollectPrimitiveRecords) -> void
-	{
-		auto Work = std::make_unique<FFrustumWork>();
-		Result.Occlusion.reset();
-		Work->InitView(Scene, ResolveMainViewCullingPolicy(View), Result, bCollectPrimitiveRecords);
-		Work->Launch(Scene.GetPrimitiveBounds().size() >= 1024 && IsTaskSchedulerRunning());
-		require(Work->FinalizeRelevance());
-		Result.SceneInfos.reserve(Result.Counts.VisiblePrimitives);
-		for (size_t Word = 0; Word < Result.PrimitiveVisibilityMap.size(); ++Word)
-			for (uint64 Bits = Result.PrimitiveVisibilityMap[Word]; Bits; Bits &= Bits - 1)
-				Result.SceneInfos.push_back(Work->Infos[Word * 64 + std::countr_zero(Bits)]);
-	}
-
-	auto PrepareSceneVisibility(
-		const FScene& Scene,
-		const FSceneView& View) -> FSceneVisibilityResult
-	{
-		FSceneVisibilityResult Result;
-		PrepareSceneVisibility(Scene, View, Result);
 		return Result;
 	}
 } // namespace Durin

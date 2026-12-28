@@ -42,7 +42,6 @@
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Components/SplineMeshComponent.h"
-#include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneViewPreparation.h"
 #include <gtest/gtest.h>
 
@@ -465,11 +464,9 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 				Scene.UpdateAllPrimitiveSceneInfos();
 				for (const auto* Info : Scene.GetPrimitiveSceneInfos()) {
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bRenderInMainPass, bMain);
+					EXPECT_EQ(Info->GetProxy().GetViewRelevance(View).bRenderInMainPass, bMain);
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bCastShadow, bShadow);
 				}
-				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-				const auto Visibility = PrepareSceneVisibility(Scene, View);
-				EXPECT_EQ(Visibility.Counts.DrawRelevantPrimitives != 0, bMain);
 			});
 			FlushRenderingCommands();
 		};

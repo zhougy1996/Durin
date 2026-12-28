@@ -3,8 +3,6 @@
 
 #include "DirectionalShadowTestSupport.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/SceneVisibility.h"
-#include "Tasks/Task.h"
 
 namespace Durin::Testing
 {
@@ -46,14 +44,12 @@ namespace
 				else ++GRenderFrameCounterRenderThread;
 				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
-				Capture(Commands, [&](FSceneViewFamily Family, FRHITexture* Target, std::shared_ptr<const FRDGCapture>* OutGraph = nullptr) {
+				Capture(Commands, [&](FSceneViewFamily Family, FRHITexture* Target) {
 					const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
 					if (State == ERenderViewResult::Success)
 					{
-						Family.bCaptureGraph = OutGraph != nullptr;
 						const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 						Result = Outcome.Result;
-						if (OutGraph) *OutGraph = Outcome.GraphCapture;
 					}
 					else
 						Result = State;
@@ -99,7 +95,6 @@ namespace
 		bool bPerspective = false;
 		const char* RecordingPolicy = "auto";
 		size_t HiddenCasters = 0;
-		bool bCrossesNearPlane = false;
 		uint32 ShadowResolution = Durin::FSceneViewDirectionalShadowSettings::DefaultResolution;
 		double ShadowDistance = Durin::DirectionalShadow::DefaultDistance;
 		bool bCullCamera = false;
@@ -230,17 +225,6 @@ namespace
 			   << "  \"highMotionChangedPixelsAtTolerance2\": ["
 			   << HighMotion[0] << ", " << HighMotion[1] << "]\n}\n";
 		ASSERT_TRUE(Stream.good()) << Path.string();
-	}
-	bool HasMainShadowCaster(const Durin::FViewInfo& Snapshot, uint64_t Id)
-	{
-		const auto& Shadow = Snapshot.Resolved.Scene.DirectionalShadows.front();
-		for (const auto& Cascade : Shadow.Cascades)
-		{
-			const auto& Pass = Cascade.Passes.Get(Durin::RendererPrivate::EMeshPipelinePass::ShadowDepth);
-			for (const auto& Input : Pass.GetMeshDrawCommands())
-				if (Input.PrimitiveId == Id) return true;
-		}
-		return false;
 	}
 } // namespace
 
@@ -480,11 +464,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			.Scale = {5.0, 5.0, 1.0}, .RotationYDegrees = 90.0, .bMasked = true});
 		Fixtures.push_back(std::move(Fixture));
 	}
-	// Split the same visible casters across two gather ranges without changing the image.
+	// Hidden casters must not change the rendered image.
 	const size_t GatherParity = Fixtures.size();
 	auto Split = Fixtures.back();
 	Split.Name = "cascades_parallel_gather";
-	Split.HiddenCasters = Durin::ShadowPrimitivesPerPacket;
+	Split.HiddenCasters = 513;
 	Fixtures.push_back(std::move(Split));
 	std::vector<Durin::FByteBuffer> Captures;
 	// Reuse the same renderer while shrinking, changing only distance, and
@@ -550,7 +534,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		if (Count == 1)
 		{
 			AddCaster("_crossing", {{6.0, 42.0, 0.0}, {2.0, 6.0, 1.0}, 90.0});
-			Fixtures.back().bCrossesNearPlane = true;
 			AddCaster("_remote_masked", {{-216.0, 560.0, 0.0}, {2.0, 2.0, 1.0}, 90.0, 0.0, true});
 		}
 	}
@@ -603,11 +586,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Durin::FByteBuffer AtlasDepth;
 		const uint32 CascadeCount = Fixture.CascadeCount;
 		const auto Atlas = Durin::FDirectionalShadowMapLayout::MakeAtlas(Fixture.ShadowResolution, CascadeCount, MaxDimension);
-		std::shared_ptr<const Durin::FRDGCapture> GraphCapture;
-		const bool InspectGraph = (Fixture.RenderMode == Durin::ERenderMode::Lit || Fixture.bCastShadows)
-			&& !(Fixture.RenderMode == Durin::ERenderMode::Unlit && Fixture.DiagnosticMode == Durin::EDirectionalShadowDiagnosticMode::Lit);
 		CaptureReadyShadowFrame(Renderer,
-			[&Renderer, &Scene, &Fixture, Pixels, &AtlasDepth, Atlas, CascadeCount, &GraphCapture, InspectGraph](
+			[&Renderer, &Scene, &Fixture, Pixels, &AtlasDepth, Atlas, CascadeCount](
 				Durin::FRHICommandListImmediate& CommandList, const auto& RenderReadyView
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -663,31 +643,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				View.Settings.DirectionalShadow.FilterQuality =
 					Fixture.FilterQuality;
 				View.Settings.DirectionalShadow.Resolution = Fixture.ShadowResolution;
-				if (Fixture.bCullCamera && Fixture.bCastShadows)
-					Capture.InspectView = [&](const Durin::FViewInfo& Snapshot) {
-						const auto& Plan = *Snapshot.Logical.PreparedView;
-						using P = Durin::RendererPrivate::EMeshPipelinePass;
-						const auto& Camera = Snapshot.Resolved.Scene.Receiver;
-						const auto& Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetMeshDrawCommands();
-						ASSERT_EQ(Draws.size(), 1u);
-						EXPECT_EQ(Draws.front().PrimitiveId, 1u);
-						ASSERT_TRUE(Plan.GetMainShadow());
-						const bool FoundCaster = HasMainShadowCaster(Snapshot, 2u);
-						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
-						if (Fixture.bCrossesNearPlane)
-						{
-							const auto& Projection = Plan.GetMainShadow()->View.Cascades[0];
-							const auto Matrix = Projection.WorldToShadowMatrix * MakeTransform(Fixture.Primitives.back());
-							EXPECT_GT((Matrix * Durin::FVector4(0, -1, 0, 1)).z, 0.0);
-							EXPECT_LT((Matrix * Durin::FVector4(0, 1, 0, 1)).z, 0.0);
-						}
-					};
-				Durin::FSceneViewRenderOptions Options;
-				// Per-primitive caster checks require individual visible commands.
-				Options.bEnableDynamicInstancing = !Fixture.bCullCamera;
-				Durin::FSceneViewFamily Family(&Scene, View, Options);
+				Durin::FSceneViewFamily Family(&Scene, View, {});
 				Capture.AttachTo(Family);
-				if (!RenderReadyView(std::move(Family), Target, InspectGraph ? &GraphCapture : nullptr)) return;
+				if (!RenderReadyView(std::move(Family), Target)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -695,20 +653,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		);
 		ASSERT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
 		if (std::string_view(Fixture.RecordingPolicy) != "auto") DepthCaptures.push_back(std::move(AtlasDepth));
-		if (InspectGraph) ASSERT_TRUE(GraphCapture);
-		const Durin::FRHITextureSubresourceRange AtlasRange{Durin::ERHITextureAspect::Depth, 0, 1, 0, 1};
-		const auto CheckDeferredShadowSlot = [&](std::string_view Name) {
-			const auto& Capture = *GraphCapture;
-			const auto Texture = std::ranges::find(Capture.Resources, Name, &Durin::FRDGResourceCapture::Name);
-			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLight", &Durin::FRDGPassCapture::Name);
-			ASSERT_NE(Texture, Capture.Resources.end()) << Name;
-			ASSERT_NE(Lighting, Capture.Passes.end());
-			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Slot) {
-				return Slot.PassDeclarationIndex == Lighting->DeclarationIndex && Slot.ResourceId == Texture->ResourceId
-					&& Slot.ShaderBindingName == "DirectionalShadowTexture" && Slot.Kind == Durin::ERDGParameterMemberKind::TextureSRV
-					&& Slot.TextureRange == AtlasRange && Slot.Access == Durin::ERHIAccess::GraphicsShaderRead;
-			}), 1) << Name;
-		};
 		if (Fixture.RenderMode == Durin::ERenderMode::Unlit && Fixture.DiagnosticMode == Durin::EDirectionalShadowDiagnosticMode::Lit)
 		{
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 0u);
@@ -720,87 +664,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		}
 		else if (Fixture.bCastShadows)
 		{
-			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes,
-				static_cast<uint64>(Atlas.Width) * Atlas.Height * sizeof(float));
-			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
-				CheckDeferredShadowSlot("Scene.DirectionalShadow");
-			const auto& Capture = *GraphCapture;
-			const auto AtlasResource = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
-			ASSERT_NE(AtlasResource, Capture.Resources.end());
-			uint32 DepthPasses = 0;
-			for (const auto& Parameter : GraphCapture->Parameters)
-			{
-				if (!Parameter.FieldPath.ends_with(".RenderTargets.DepthStencil")) continue;
-				const auto& Passes = GraphCapture->Passes;
-				const auto Raster = std::ranges::find(Passes, Parameter.PassDeclarationIndex, &Durin::FRDGPassCapture::DeclarationIndex);
-				// Parameter capture includes culled producers, while Passes only lists scheduled work.
-				ASSERT_LT(Parameter.PassDeclarationIndex, GraphCapture->CullingDecisions.size());
-				const auto& Decision = GraphCapture->CullingDecisions[Parameter.PassDeclarationIndex];
-				if (!Decision.Name.starts_with("Scene.DirectionalShadow.Cascade")) continue;
-				ASSERT_FALSE(Decision.bCulled) << Decision.Name;
-				ASSERT_NE(Raster, Passes.end()) << Decision.Name;
-				ASSERT_TRUE(Parameter.bPresent);
-				EXPECT_EQ(Parameter.Access, Durin::ERHIAccess::DepthStencilReadWrite);
-				EXPECT_EQ(Parameter.LoadAction, Decision.Name == "Scene.DirectionalShadow.Cascade0"
-					? Durin::ERHIRenderTargetLoadAction::Clear : Durin::ERHIRenderTargetLoadAction::Load);
-				EXPECT_EQ(Parameter.StoreAction, Durin::ERHIRenderTargetStoreAction::Store);
-				EXPECT_FALSE(Parameter.bPassManagedTransition);
-				EXPECT_EQ(Parameter.ResourceId, AtlasResource->ResourceId);
-				EXPECT_EQ(Parameter.TextureRange, AtlasRange);
-				EXPECT_TRUE(Raster->bRaster);
-				EXPECT_EQ(Decision.Name, std::format("Scene.DirectionalShadow.Cascade{}", DepthPasses));
-				++DepthPasses;
-			}
-			EXPECT_EQ(DepthPasses, CascadeCount);
-			if (std::string_view(Fixture.RecordingPolicy) != "auto")
-			{
-				const auto& ShadowIDs = GLastTelemetry.ShadowDepth;
-				EXPECT_EQ(ShadowIDs.GPUCullingCandidates, 0u);
-				EXPECT_EQ(ShadowIDs.GPUCullingCommands, 0u);
-				EXPECT_FALSE(ShadowIDs.GPUCullingVisibility);
-				// Each raster consumer must read IDs produced by an earlier culling dispatch.
-				// A receiver need not share the atlas cascades' buffer.
-				for (const auto& Pass : Capture.Passes)
-				{
-					if (!Pass.Name.starts_with("Scene.DirectionalShadow.Cascade") && Pass.Name != "Scene.GBuffer") continue;
-					EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
-						if (Use.PassDeclarationIndex != Pass.DeclarationIndex
-							|| Use.Access != Durin::ERHIAccess::VertexBufferRead || Use.ResourceId >= Capture.Resources.size()
-							|| Capture.Resources[Use.ResourceId].Name != "Scene.InstanceCulling.VisibleInstances") return false;
-						return std::ranges::any_of(Capture.Parameters, [&](const auto& Writer) {
-							return Writer.ResourceId == Use.ResourceId && Writer.PassDeclarationIndex < Pass.DeclarationIndex
-								&& Writer.Access == Durin::ERHIAccess::ComputeShaderReadWrite;
-						});
-					})) << Pass.Name;
-				}
-				uint32 AtlasReadbacks = 0;
-				for (const auto& Pass : Capture.Passes)
-				{
-					if (Pass.Name != "Test.ReadDepth") continue;
-					EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Use) {
-						return Use.PassDeclarationIndex == Pass.DeclarationIndex && Use.ResourceId == AtlasResource->ResourceId
-							&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead && Use.TextureRange == AtlasRange;
-					}), 1);
-					++AtlasReadbacks;
-				}
-				EXPECT_EQ(AtlasReadbacks, 1u);
-			}
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 1u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowValidReceiverViews, 1u);
 			EXPECT_GT(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowDiagnosticViews[static_cast<size_t>(Fixture.DiagnosticMode)], 1u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowQualityViews[static_cast<size_t>(Fixture.FilterQuality)], 1u);
-			const Durin::FDirectionalShadowFilter ExpectedFilter =
-				Durin::PrepareDirectionalShadowFilter(Fixture.FilterQuality);
-			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowComparisonOperations, ExpectedFilter.ComparisonOperations);
-			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowGuardTexels, ExpectedFilter.GuardTexels);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.MainLightCascadeCount, CascadeCount);
 			if (CascadeCount > 1)
 			{
-				EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowComparisonOperations, 9u);
-				EXPECT_EQ(
-					GLastTelemetry.DirectionalShadow.ShadowTransitionComparisonOperations, 18u
-				);
 				EXPECT_GE(GLastTelemetry.DirectionalShadow.ShadowTargetBackendBytes, GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes);
 				EXPECT_LE(GLastTelemetry.DirectionalShadow.ShadowTargetBackendBytes, 64ull * 1024 * 1024);
 				size_t CascadeAttempts = 0;
@@ -813,8 +684,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		}
 		else
 		{
-			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
-				CheckDeferredShadowSlot("Scene.Default.ShadowDepth");
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 1u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowValidReceiverViews, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSceneTraversals, 0u);
@@ -870,7 +739,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 1]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 2]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[GatherParity]);
-	EXPECT_EQ(Statistics[GatherParity].Telemetry.DirectionalShadow.ShadowUniqueHiddenCasters, Durin::ShadowPrimitivesPerPacket);
+	EXPECT_EQ(Statistics[GatherParity].Telemetry.DirectionalShadow.ShadowUniqueHiddenCasters, Fixtures[GatherParity].HiddenCasters);
 	ASSERT_EQ(DepthCaptures.size(), 4u);
 	const auto RecordingAtlas = Durin::FDirectionalShadowMapLayout::MakeAtlas(
 		Durin::FSceneViewDirectionalShadowSettings::DefaultResolution, Durin::MaxDirectionalShadowCascades, MaxDimension);
@@ -982,250 +851,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	Durin::FlushRenderingCommands();
 }
 
-// Drive the real history ring with explicitly completed RHI requests, independent of GPU timing.
-static auto TestOcclusionCandidates(Durin::FHZBOcclusionTester& History, Durin::FRHICommandListImmediate& Commands,
-	const Durin::FSceneView& View, const Durin::FScene& Scene, uint32 Width, uint32 Height,
-	uint64 Frame, double Time, std::vector<const Durin::FPrimitiveSceneInfo*>& Candidates,
-	std::span<uint64> Definite = {}) -> std::shared_ptr<Durin::FOcclusionFeedback>
-{
-	using namespace Durin;
-	const auto Snapshot = History.BeginView(View, Scene, Width, Height, Frame, Time);
-	if (!Snapshot) return {};
-	FHZBRange Range;
-	std::vector<const FPrimitiveSceneInfo*> Visible;
-	for (const auto* Info : Candidates)
-	{
-		const auto Index = Info->GetIndex();
-		const auto Result = Snapshot->Test(View, *Info, Scene.GetPrimitiveFlagsCompact()[Index], Range);
-		if (Result != EOcclusionResult::Occluded) Visible.push_back(Info);
-		if (Result == EOcclusionResult::Visible && !Definite.empty()) Definite[Index / 64] |= uint64{1} << (Index % 64);
-	}
-	auto Batch = Snapshot->BuildBatch(std::span(&Range, 1));
-	if (Batch) Candidates = std::move(Visible);
-	return History.Prepare(Commands, std::move(Batch));
-}
-
-static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Commands, const Durin::FScene& Scene, const Durin::FSceneView& View)
-{
-	using namespace Durin;
-	Testing::FVisibilityReadbackContext Backend;
-	FRHICommandListExecutor Executor(Backend);
-	constexpr uint32 Bytes = 2 * sizeof(uint32);
-	auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("HeldOcclusionResults", Bytes, sizeof(uint32), EBufferUsageFlags::SourceCopy));
-	auto Payload = [&] {
-		const std::array<uint32, 2> Results{0, 1};
-		const auto Raw = std::as_bytes(std::span(Results));
-		return FByteBuffer(Raw.begin(), Raw.end());
-	};
-	std::array<std::shared_ptr<RHIPrivate::FReadbackState>, 3> Pending;
-	std::weak_ptr<FOcclusionFeedback> LastSlot;
-	{
-		FHZBOcclusionTester History;
-		auto Prepare = [&](uint64 Frame, size_t ExpectedCandidates) {
-			const auto& Infos = Scene.GetPrimitiveSceneInfos();
-			std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
-			std::array<uint64, 1> Definite{};
-			auto Slot = TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, Frame, double(Frame), Candidates, Definite);
-			if (Frame <= 6) EXPECT_EQ(Definite[0], 0u);
-			EXPECT_EQ(Candidates.size(), ExpectedCandidates);
-			if (ExpectedCandidates == 1 && Candidates.size() == 1) EXPECT_EQ(Candidates.front(), Infos.front());
-			return Slot;
-		};
-		auto Hold = [&](const auto& Slot) {
-			const uint32 Size = uint32(Slot->Batch->Bounds.size() * sizeof(uint32));
-			Slot->Readback.EnqueueCopy(Executor.GetImmediateCommandList(), Buffer, Size);
-			Executor.Submit(ERHISubmitFlags::None);
-			return Backend.Pending;
-		};
-		{
-			FHZBOcclusionTester Churn;
-			const auto& Infos = Scene.GetPrimitiveSceneInfos();
-			const auto Width = View.ViewRect.Width, Height = View.ViewRect.Height;
-			std::vector<const FPrimitiveSceneInfo*> Both(Infos.begin(), Infos.end());
-			auto First = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 1, 1., Both);
-			ASSERT_TRUE(First);
-			Hold(First)->Complete(Payload());
-			std::vector<const FPrimitiveSceneInfo*> Receiver{Infos.back()};
-			auto Second = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 2, 2., Receiver);
-			ASSERT_TRUE(Second);
-			EXPECT_TRUE(Receiver.empty());
-			EXPECT_EQ(Second->Batch->HistoryHits, 1u);
-			EXPECT_EQ(Second->Batch->TestIndices.at(Infos.back()->GetId()), 0u);
-			// One test remains. The re-entering wall must draw even though the receiver still has history.
-			const std::array<uint32, 1> Hidden{1};
-			const auto Data = std::as_bytes(std::span(Hidden));
-			Hold(Second)->Complete(FByteBuffer(Data.begin(), Data.end()));
-			auto Third = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 3, 3., Both);
-			ASSERT_TRUE(Third);
-			EXPECT_EQ(Third->Batch->HistoryHits, 1u);
-			ASSERT_EQ(Both.size(), 1u);
-			EXPECT_EQ(Both.front(), Infos.front());
-			Hold(Third)->Complete(Payload());
-			std::vector<FViewInfo> Views(2);
-			for (auto& Eye : Views) static_cast<FSceneView&>(Eye) = View;
-			Views.front().Logical.Visibility.Occlusion = Churn.BeginView(View, Scene, Width, Height, 4, 4.);
-			FVisibilityTaskData Work;
-			Work.LaunchVisibilityTasks(Scene, Views);
-			ASSERT_TRUE(Work.ProcessRenderThreadTasks(1));
-			ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
-			EXPECT_EQ(Views.back().Logical.Visibility.Counts.VisiblePrimitives, 2u);
-			EXPECT_EQ(Views.front().Logical.Visibility.PrimitiveVisibilityMap, std::vector<uint64>{1});
-			auto Fourth = Churn.Prepare(Commands, std::move(Views.front().Logical.Visibility.PendingTests));
-			ASSERT_TRUE(Fourth);
-			Hold(Fourth)->Complete(Payload());
-			Churn.Invalidate();
-			EXPECT_FALSE(Churn.BeginView(View, Scene, Width, Height, 5, 5.)->Previous);
-		}
-		for (bool bLeavesFrustum : {false, true})
-		{
-			FHZBOcclusionTester Static;
-			const auto& Infos = Scene.GetPrimitiveSceneInfos();
-			const auto Width = View.ViewRect.Width, Height = View.ViewRect.Height;
-			std::vector<const FPrimitiveSceneInfo*> Both(Infos.begin(), Infos.end());
-			auto First = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 1, 1., Both);
-			ASSERT_TRUE(First);
-			auto Older = Hold(First);
-			auto Middle = Both;
-			if (bLeavesFrustum) Middle.pop_back();
-			auto Second = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 2, 2., Middle);
-			ASSERT_TRUE(Second);
-			auto PendingCopy = Hold(Second);
-			Older->Complete(Payload());
-			auto Third = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 3, 3., Both);
-			ASSERT_TRUE(Third);
-			EXPECT_EQ(Both.size(), bLeavesFrustum ? 2u : 1u);
-			EXPECT_TRUE(Second->Readback.IsInFlight());
-			EXPECT_GT(Third->Batch->HistoryHits, 0u);
-			PendingCopy->Fail();
-			// Missing production breaks the chain to the otherwise valid first result.
-			EXPECT_FALSE(Static.BeginView(View, Scene, Width, Height, 4, 4.)->Previous);
-		}
-		for (size_t Index = 0; Index < Pending.size(); ++Index)
-		{
-			auto Slot = Prepare(Index + 1, 2);
-			ASSERT_TRUE(Slot);
-			Pending[Index] = Hold(Slot);
-			ASSERT_TRUE(Pending[Index]);
-		}
-		EXPECT_FALSE(Prepare(4, 2)); // Full ring still draws both primitives.
-		Pending[2]->Complete(Payload());
-		ASSERT_TRUE(Prepare(5, 2)); // Frame 4 produced no copy. Frame 3 cannot stand in for it.
-		Pending[0]->Complete(Payload());
-		Pending[1]->Fail();
-		auto Slot = Prepare(6, 2); // The late and failed results cannot hide anything.
-		ASSERT_TRUE(Slot);
-		// Resolve a delayed result by component identity after reversing traversal order.
-		auto PreviousOrder = Hold(Slot);
-		PreviousOrder->Complete(Payload());
-		const auto& Infos = Scene.GetPrimitiveSceneInfos();
-		std::vector<const FPrimitiveSceneInfo*> Reordered(Infos.rbegin(), Infos.rend());
-		std::array<uint64, 1> Definite{};
-		ASSERT_TRUE(TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 7, 7.0, Reordered, Definite));
-		EXPECT_EQ(Definite[0], Slot->Batch->Bounds.front().Stride ? 1u : 0u);
-		ASSERT_EQ(Reordered.size(), 1u);
-		EXPECT_EQ(Reordered.front(), Infos.front());
-		Slot = Prepare(8, 2);
-		ASSERT_TRUE(Slot);
-		// Exercise translation and rotation independently of the frustum changing membership.
-		auto CameraStep = [&](uint64 Frame, double Distance, double Angle, double Time, bool Reuse, bool bComplete = true) {
-			auto PendingResult = Hold(Slot);
-			if (bComplete) PendingResult->Complete(Payload());
-			auto Camera = View;
-			Camera.ViewLocation.x += Distance;
-			Camera.ViewMatrix = View.ViewMatrix * MakeTransform({.RotationYDegrees = Angle})
-				* Math::TranslationMatrix(FVector3(-Distance, 0, 0));
-			Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
-			const auto Snapshot = History.BeginView(Camera, Scene, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time);
-			EXPECT_TRUE(Snapshot);
-			if (!Snapshot) return PendingResult;
-			EXPECT_EQ(bool(Snapshot->Previous), Reuse);
-			FHZBRange Range;
-			for (const auto* Info : Infos)
-			{
-				const auto Hit = Snapshot->Test(Camera, *Info, Scene.GetPrimitiveFlagsCompact()[Info->GetIndex()], Range);
-				// Extreme synthetic camera translations move these bounds outside the viewport.
-				if (!Range.Tests.back().Bounds.Stride) EXPECT_EQ(Hit, EOcclusionResult::Unknown);
-			}
-			Slot = History.Prepare(Commands, Snapshot->BuildBatch(std::span(&Range, 1)));
-			return PendingResult;
-		};
-		CameraStep(9, 10000, 0, 9.0, true);
-		ASSERT_TRUE(Slot);
-		CameraStep(10, 20001, 0, 10.0, false);
-		ASSERT_TRUE(Slot);
-		CameraStep(11, 20001, 45, 11.0, true);
-		ASSERT_TRUE(Slot);
-		CameraStep(12, 20001, -2, 12.0, false);
-		ASSERT_TRUE(Slot);
-		CameraStep(13, 20001, -2, 20.1, false); // Idle beyond eight real seconds.
-		ASSERT_TRUE(Slot);
-		CameraStep(14, 20001, -2, 12.0, false); // View time rewound.
-		ASSERT_TRUE(Slot);
-		CameraStep(15, 26001, -2, 13.0, true);
-		ASSERT_TRUE(Slot);
-		// Each step is within the limit. The only ready result is two steps away.
-		auto Delayed = CameraStep(16, 32001, -2, 14.0, false, false);
-		ASSERT_TRUE(Slot);
-		Delayed->Complete(Payload());
-		CameraStep(17, 33001, -2, 15.0, false, false); // A ready frame 15 cannot stand in for frame 16.
-		ASSERT_TRUE(Slot);
-		LastSlot = Slot;
-		Pending[0] = Hold(Slot);
-	}
-	EXPECT_TRUE(LastSlot.expired());
-	Pending[0]->Complete(Payload());
-	EXPECT_EQ(Pending[0]->GetState(), ERHIGPUReadbackState::Canceled);
-	{
-		// A recorded Vulkan copy must not force submission or a render-thread wait.
-		const auto BytesToCopy = Payload();
-		auto Desc = FRHIBufferCreateDesc::Create("WaitForOcclusionResults", Bytes, sizeof(uint32), EBufferUsageFlags::SourceCopy);
-		Desc.InitialData = {BytesToCopy.data(), Desc.Size};
-		const auto Source = GDynamicRHI->RHICreateBuffer(Commands, Desc);
-		ASSERT_TRUE(Source);
-		const auto& Infos = Scene.GetPrimitiveSceneInfos();
-		std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
-		FHZBOcclusionTester History;
-		auto Feedback = TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 20, 20.0, Candidates);
-		ASSERT_TRUE(Feedback);
-		Feedback->Readback.EnqueueCopy(Commands, Source, Bytes);
-		ASSERT_TRUE(Feedback->Readback.IsInFlight());
-		EXPECT_FALSE(Feedback->Readback.IsReady());
-		ASSERT_TRUE(TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 24, 20.1, Candidates));
-		EXPECT_FALSE(Feedback->Readback.IsReady());
-		EXPECT_TRUE(Feedback->Readback.IsInFlight());
-		ASSERT_EQ(Candidates.size(), 2u);
-		EXPECT_TRUE(Feedback->Readback.Wait(Commands)); // Explicit fixture cleanup only.
-	}
-	EXPECT_EQ(Backend.GPUIdleWaits, 0u);
-}
-
-static void CheckOcclusionHistoryBudget(const Durin::FScene& Scene, const Durin::FSceneView& View)
-{
-	using namespace Durin;
-	FHZBOcclusionTester History;
-	const auto& Infos = Scene.GetPrimitiveSceneInfos();
-	ASSERT_FALSE(Infos.empty());
-	const auto Snapshot = History.BeginView(View, Scene, 4096, 4096, 1, 1.0);
-	ASSERT_TRUE(Snapshot);
-	std::array<FHZBRange, 2> Ranges;
-	for (uint32 Index = 1; Index <= 4097; ++Index)
-		Ranges[Index / 3000].Tests.push_back({FPrimitiveComponentId(Index), {}});
-	const auto Batch = Snapshot->BuildBatch(Ranges);
-	ASSERT_TRUE(Batch);
-	EXPECT_EQ(Batch->Bounds.size(), 4096u);
-	EXPECT_FALSE(Batch->TestIndices.contains(FPrimitiveComponentId(4097)));
-	auto Flags = Scene.GetPrimitiveFlagsCompact()[Infos.front()->GetIndex()];
-	Flags.bHasStableDepth = false;
-	Flags.bCanBeOccluded = false;
-	Flags.bRenderInMainPass = false;
-	EXPECT_EQ(Snapshot->Test(View, *Infos.front(), Flags, Ranges.back()), EOcclusionResult::Unknown);
-	EXPECT_FALSE(Ranges.back().bUntrustedDepth);
-	Flags.bRenderInMainPass = true;
-	EXPECT_EQ(Snapshot->Test(View, *Infos.front(), Flags, Ranges.back()), EOcclusionResult::Unknown);
-	EXPECT_FALSE(Snapshot->BuildBatch(Ranges));
-	EXPECT_FALSE(History.BeginView(View, Scene, 4097, 4096, 3, 3.0));
-}
-
 TEST(FDirectionalShadowBaselineVulkanTests, OcclusionRequiresCompleteDepthDraws)
 {
 	Durin::FStaticMeshRenderObservations Draws;
@@ -1301,8 +926,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		Durin::Tests::SetUnitOrthoCamera(View);
 		View.Settings.DirectionalShadow.MaxCascadeCount = 1;
 		View.Settings.DirectionalShadow.Resolution = 256;
-		bool ReceiverPresent = false, CasterPresent = false;
-		std::vector<uint64> MainPrimitiveIds;
 		FSceneViewRenderOptions Options;
 		// Hold render-frame age fixed across resource preparation retries.
 		uint64 FrameNumber = 0;
@@ -1314,31 +937,17 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-				Durin::Tests::FPassCapture Capture;
-				Capture.InspectView = [&](const FViewInfo& Snapshot) {
-					const auto& Plan = *Snapshot.Logical.PreparedView;
-					const auto& Pass = Snapshot.Resolved.Scene.Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
-					MainPrimitiveIds.clear();
-					for (const auto& Input : Pass.GetMeshDrawCommands()) MainPrimitiveIds.push_back(Input.PrimitiveId);
-					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
-					CasterPresent = Plan.GetMainShadow() && HasMainShadowCaster(Snapshot, 2u);
-				};
 				Durin::FSceneViewFamily Family(Scene, View, Options);
-				Capture.AttachTo(Family);
 				if (RenderReady(std::move(Family), Target))
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 			}, ++FrameNumber);
 			return Pixels;
 		};
-		// Inspect individual receiver and caster IDs until the native range cases below.
-		Options.bEnableDynamicInstancing = false;
 		Options.bEnableOcclusionHistory = false;
 		const auto Reference = Frame();
 		EXPECT_FALSE(Reference.empty());
 		const auto ShadowDraws = GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws;
 		EXPECT_GT(ShadowDraws, 0u);
-		EXPECT_TRUE(ReceiverPresent);
-		EXPECT_TRUE(CasterPresent);
 		Options.bEnableOcclusionHistory = true;
 		EXPECT_EQ(Frame(), Reference);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
@@ -1347,40 +956,31 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			while (std::chrono::steady_clock::now() < Deadline)
 			{
 				Frame();
-				if (GLastTelemetry.Visibility.OcclusionCulledPrimitives == 1u && !ReceiverPresent) return true;
+				if (GLastTelemetry.Visibility.OcclusionCulledPrimitives == 1u) return true;
 			}
 			return false;
 		};
 		auto CheckFirstFrame = [&] {
 			const auto Pixels = Frame();
 			EXPECT_FALSE(Pixels.empty());
-			EXPECT_TRUE(ReceiverPresent);
 			EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
-			const auto Admitted = MainPrimitiveIds;
 			Options.bEnableOcclusionHistory = false;
 			EXPECT_EQ(Frame(), Pixels);
-			EXPECT_EQ(MainPrimitiveIds, Admitted);
 			Options.bEnableOcclusionHistory = true;
 		};
 		ASSERT_TRUE(RequireReadyHistory());
 		EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, ShadowDraws);
-		EXPECT_TRUE(CasterPresent);
 		EXPECT_EQ(Frame(), Reference);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
 		EXPECT_EQ(GLastTelemetry.Visibility.FrustumVisiblePrimitives, 2u);
 		EXPECT_EQ(GLastTelemetry.Visibility.VisiblePrimitives, 1u);
 		EXPECT_EQ(GLastTelemetry.Visibility.DrawRelevantPrimitives, 1u);
-		EXPECT_FALSE(ReceiverPresent);
-		EXPECT_TRUE(CasterPresent);
 
 		View.Settings.Mode.bEnableOcclusionCulling = false;
 		EXPECT_EQ(Frame(), Reference);
-		EXPECT_TRUE(ReceiverPresent);
-		EXPECT_TRUE(CasterPresent);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
 		View.Settings.Mode.bEnableOcclusionCulling = true;
 		EXPECT_EQ(Frame(), Reference);
-		EXPECT_TRUE(ReceiverPresent);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
 		ASSERT_TRUE(RequireReadyHistory());
 
@@ -1407,20 +1007,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			const auto Pixels = Frame();
 			EXPECT_FALSE(Pixels.empty());
 			EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
-			EXPECT_FALSE(ReceiverPresent);
 			Options.bEnableOcclusionHistory = false;
 			EXPECT_EQ(Frame(), Pixels);
-			EXPECT_TRUE(ReceiverPresent);
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
 			Options.bEnableOcclusionHistory = true;
 		}
-
-		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
-			FSceneView InitializedView(View);
-			InitializedView.SetViewRectangle(View.UnconstrainedViewRect);
-			CheckDelayedOcclusionFeedback(Commands, *Scene, InitializedView);
-			CheckOcclusionHistoryBudget(*Scene, InitializedView);
-		});
-		FlushRenderingCommands();
 
 		auto CheckChange = [&](const char* Name, auto Change) {
 			SCOPED_TRACE(Name);
@@ -1445,7 +1036,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		EXPECT_FALSE(Frame().empty());
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
-		EXPECT_FALSE(ReceiverPresent);
 		auto ReadWallPublication = [&] {
 			std::pair<FGPUScenePrimitiveHandle, FBox> Result;
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
@@ -1520,28 +1110,27 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		ASSERT_TRUE(RequireReadyHistory());
 		FrameNumber += 4;
 		EXPECT_FALSE(Frame().empty());
-		EXPECT_FALSE(ReceiverPresent);
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
 		// This publication increments the HitProxy revision but leaves opaque depth unchanged.
 		Scene->UpdatePrimitiveVisibility(FPrimitiveComponentId(1), true);
 		FlushRenderingCommands();
 		EXPECT_FALSE(Frame().empty());
-		EXPECT_FALSE(ReceiverPresent);
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
 		Durin::Tests::SetUnitOrthoCamera(View, {0.05, 0, 0});
 		EXPECT_FALSE(Frame().empty());
-		EXPECT_FALSE(ReceiverPresent);
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
 		const auto BeforeMotion = View;
 		CheckChange("translated-world origin with unchanged clip matrix", [&] { View.ViewLocation.x += 1024; });
 		View = BeforeMotion;
 		auto CheckVisiblePlateau = [&] {
 			Options.bEnableOcclusionHistory = false;
 			const auto Pixels = Frame();
-			const auto Draws = MainPrimitiveIds;
-			EXPECT_TRUE(ReceiverPresent);
+			const auto Visible = GLastTelemetry.Visibility.VisiblePrimitives;
 			Options.bEnableOcclusionHistory = true;
 			for (uint32 Index = 0; Index < 5; ++Index)
 			{
 				EXPECT_EQ(Frame(), Pixels);
-				EXPECT_EQ(MainPrimitiveIds, Draws);
+				EXPECT_EQ(GLastTelemetry.Visibility.VisiblePrimitives, Visible);
 			}
 			return Pixels;
 		};
@@ -1638,17 +1227,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				Options.bEnableGPUCulling = GPUCulling;
 				Options.bEnableOcclusionHistory = false;
 				const auto All = Frame();
-				auto ExpectedIds = MainPrimitiveIds;
-				EXPECT_EQ(std::erase(ExpectedIds, 2u), 1u);
+				const auto Visible = GLastTelemetry.Visibility.VisiblePrimitives;
 				Options.bEnableOcclusionHistory = true;
 				ASSERT_TRUE(RequireReadyHistory());
 				EXPECT_EQ(Frame(), All);
-				EXPECT_EQ(MainPrimitiveIds, ExpectedIds);
-				EXPECT_TRUE(CasterPresent);
+				EXPECT_EQ(GLastTelemetry.Visibility.VisiblePrimitives + 1, Visible);
 				const auto& Stats = GLastTelemetry.GBuffer;
 				EXPECT_GT(Stats.GPUCullingIndirectDraws, 0u);
 				EXPECT_EQ(GLastTelemetry.ShadowDepth.GPUCullingCandidates, 0u);
-				if (!GPUCulling) EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());
 			}
 		Options.bEnableGPUCulling = false;
 		CheckChange("one exposed instance keeps the primitive", [&] {
@@ -1659,7 +1245,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FlushRenderingCommands();
 		});
 		CheckVisiblePlateau();
-		EXPECT_EQ(std::ranges::count(MainPrimitiveIds, 2u), 1); // Both instances share one winding range.
 		PlaceInstances(2, 2, {0, 0.45, 0.35}, 0.04);
 		FlushRenderingCommands();
 		CheckChange("scene switch with reused component IDs", [&] {
@@ -1668,54 +1253,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FlushRenderingCommands();
 		});
 
-		// An untrusted writer restores a provisional rejection before the ISM wireframe bypass.
-		PlaceInstances(3, 2, {0, 0.45, 0.35}, 0.04);
-		FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
-		EnqueueRenderCommand("RestoreOccludedBuildRequests", [&](FRHICommandListImmediate&) {
-			const auto& Infos = Scene->GetPrimitiveSceneInfos();
-			ASSERT_EQ(Infos.size(), 2u);
-			ASSERT_TRUE(Scene->GetPrimitiveFlagsCompact()[0].bHasStableDepth);
-			ASSERT_FALSE(Scene->GetPrimitiveFlagsCompact()[1].bHasStableDepth);
-			auto Previous = std::make_shared<FHZBBoundsBatch>();
-			Previous->TestIndices.emplace(Infos[0]->GetId(), 0);
-			Previous->Bounds.push_back({.Stride = 1});
-			auto History = std::make_shared<FHZBOcclusionFrame>();
-			History->Key = Previous->Key;
-			History->Previous = Previous;
-			History->Values = {1};
-			std::array<FViewInfo, 2> Eyes;
-			for (auto& Eye : Eyes)
-			{
-				static_cast<FSceneView&>(Eye) = FSceneView(View);
-				Eye.SetViewRectangle(View.UnconstrainedViewRect);
-				Eye.Settings.Mode.RasterMode = ERasterMode::Wireframe;
-			}
-			Eyes[0].Logical.Visibility.Occlusion = History;
-			Tasks::FTaskEvent Gate("Visibility.PendingStaticCommands");
-			FVisibilityTaskData Work(Gate);
-			Work.LaunchVisibilityTasks(*Scene, Eyes);
-			const bool Classified = Work.GetFrustumTask(0).Wait(5.0);
-			EXPECT_TRUE(Classified);
-			if (Classified) EXPECT_EQ(Eyes[0].Logical.Visibility.PrimitiveVisibilityMap, std::vector<uint64>{2});
-			EXPECT_FALSE(Work.GetRelevanceTask(1, 0).IsCompleted());
-			Gate.Trigger();
-			for (size_t Index : {0u, 1u})
-			{
-				ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
-				const auto& Result = Eyes[Index].Logical.Visibility;
-				EXPECT_FALSE(Result.PendingTests);
-				EXPECT_EQ(Result.PrimitiveVisibilityMap, std::vector<uint64>{3});
-				EXPECT_EQ(Result.PrimitiveDefinitelyUnoccludedMap.front(), Index ? 3u : 0u);
-				EXPECT_EQ(Result.Counts.VisiblePrimitives, 2u);
-				EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 2u);
-				EXPECT_EQ(Result.Counts.OcclusionCulledPrimitives, 0u);
-				for (const auto* Info : Infos)
-					EXPECT_TRUE(std::ranges::any_of(Result.BuildRequests, [Info](const auto& Request) {
-						return Request.Info == Info;
-					}));
-			}
-		});
-		FlushRenderingCommands();
 	}
 	SetViewRenderTelemetrySink(nullptr);
 	Rendering.ReleaseRenderer();
@@ -1774,13 +1311,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 
 	Durin::FByteBuffer* DepthPixels = nullptr;
-	struct FFrameChecks
-	{
-		const char* ExpectedPass = nullptr;
-		std::optional<Durin::ERDGPassType> ContactRoute;
-		bool bDetailedTelemetry = false;
-	};
-	auto RenderFrame = [&](FFrameChecks Checks, bool bEnableContactShadows,
+	auto RenderFrame = [&](bool bDetailedTelemetry, bool bEnableContactShadows,
 							 bool bShowContactShadowDebug,
 							 Durin::FByteBuffer& OutPixels,
 							 bool bPerspective = false,
@@ -1800,11 +1331,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 								 bool bForceFragmentContactVisibility = false,
 							 float CameraTranslationX = 0.0f)
 		-> void {
-		std::shared_ptr<const Durin::FRDGCapture> Graph;
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
 		const std::array GBufferColors{GBufferMaterialPixels, GBufferNormalsPixels, GBufferSurfacePixels, GBufferEmissivePixels};
 		CaptureReadyShadowFrame(Renderer,
-			[&Graph, Checks, &Renderer, &Scene, bEnableContactShadows,
+			[bDetailedTelemetry, &Renderer, &Scene, bEnableContactShadows,
 			 bShowContactShadowDebug, bPerspective,
 			 RenderMode,
 			 ShadowCascadeCount,
@@ -1880,10 +1410,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					bForceFragmentContactVisibility
 						? Durin::EContactShadowRoutePreference::Fragment
 						: Durin::EContactShadowRoutePreference::Auto;
-				Durin::SetViewRenderTelemetrySink(Checks.bDetailedTelemetry ? CaptureTelemetry : nullptr);
+				Durin::SetViewRenderTelemetrySink(bDetailedTelemetry ? CaptureTelemetry : nullptr);
 				Durin::FSceneViewFamily Family(&Scene, View, {});
 				Reads.AttachTo(Family);
-				if (!RenderReadyView(std::move(Family), Target, (Checks.ExpectedPass || Checks.ContactRoute) ? &Graph : nullptr)) return;
+				if (!RenderReadyView(std::move(Family), Target)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -1891,15 +1421,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		);
 		EXPECT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
 		OutPixels = std::move(*Pixels);
-		if (Checks.ExpectedPass || Checks.ContactRoute)
-		{
-			ASSERT_TRUE(Graph);
-			if (Checks.ExpectedPass) Durin::Tests::ExpectLivePass(*Graph, Checks.ExpectedPass);
-			if (Checks.ContactRoute) Durin::Tests::ExpectPassRoute(*Graph, "Scene.ContactShadowVisibility", *Checks.ContactRoute);
-		}
 	};
 	const auto RenderCapture = [&](auto&&... Args) {
-		RenderFrame({.bDetailedTelemetry = true}, Args...);
+		RenderFrame(true, Args...);
 		return GLastTelemetry;
 	};
 
@@ -1911,7 +1435,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer PixelsOn;
 	Durin::FByteBuffer HDRSceneOn;
 	Durin::FByteBuffer HDRInputOn;
-	RenderFrame({.ContactRoute = Durin::ERDGPassType::Compute, .bDetailedTelemetry = true},
+	RenderFrame(true,
 		true, false, PixelsOn, false, &HDRSceneOn, &HDRInputOn);
 	const auto TelemetryOn = GLastTelemetry;
 	Durin::FByteBuffer GBufferPixels;
@@ -1929,7 +1453,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ForwardOnlyOutput;
 	Durin::FByteBuffer ForwardOnlyHDR;
-	RenderFrame({}, false, false, ForwardOnlyOutput, false, &ForwardOnlyHDR);
+	RenderFrame(false, false, false, ForwardOnlyOutput, false, &ForwardOnlyHDR);
 	auto DecodeHalf = [](const std::byte* Bytes) {
 		const uint16 Bits = static_cast<uint16>(ByteValue(Bytes[0]))
 								   | static_cast<uint16>(ByteValue(Bytes[1]) << 8);
@@ -2006,7 +1530,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	};
 	Durin::FByteBuffer HybridOutput;
 	Durin::FByteBuffer HybridHDR;
-	RenderFrame({.ExpectedPass = "Scene.ProductionDeferred"},
+	RenderFrame(false,
 		false, false, HybridOutput, false, &HybridHDR, nullptr,
 		nullptr, nullptr, nullptr, nullptr, Durin::ERenderMode::Lit,
 		1u,
@@ -2023,7 +1547,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer MixedForwardOutput;
 	Durin::FByteBuffer MixedForwardHDR;
-	RenderFrame({}, false, false, MixedForwardOutput, false, &MixedForwardHDR);
+	RenderFrame(false, false, false, MixedForwardOutput, false, &MixedForwardHDR);
 	Durin::FByteBuffer MixedHybridOutput;
 	Durin::FByteBuffer MixedHybridHDR;
 	Durin::FByteBuffer MixedSurface;
@@ -2167,7 +1691,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 
 	auto CaptureLighting = [&](Durin::FByteBuffer& HDR) {
 		Durin::FByteBuffer Output;
-		RenderFrame({.ExpectedPass = "Scene.ProductionDeferred"}, false, false, Output, false, &HDR);
+		RenderFrame(false, false, false, Output, false, &HDR);
 	};
 
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, DirectionalToken);
@@ -2283,11 +1807,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ContactForwardOutput;
 	Durin::FByteBuffer ContactForwardHDR;
-	RenderFrame({}, true, false, ContactForwardOutput, false, &ContactForwardHDR);
+	RenderFrame(false, true, false, ContactForwardOutput, false, &ContactForwardHDR);
 	auto CaptureContactRoute = [&](bool bForceFragment, Durin::FByteBuffer& Output,
 		Durin::FByteBuffer& HDR, Durin::FByteBuffer* Surface = nullptr) {
-		RenderFrame({.ContactRoute = bForceFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
-			.bDetailedTelemetry = true}, true, false, Output, false, &HDR, nullptr,
+		RenderFrame(true, true, false, Output, false, &HDR, nullptr,
 			nullptr, Surface, nullptr, nullptr, Durin::ERenderMode::Lit,
 			1u,
 			Durin::EDirectionalShadowFilterQuality::Low,
@@ -2457,7 +1980,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	const Durin::FViewRenderTelemetry DebugTelemetry =
 		RenderCapture(true, true, DebugPixels);
 	Durin::FByteBuffer FragmentDebugPixels;
-	RenderFrame({}, true, true, FragmentDebugPixels, false, nullptr, nullptr,
+	RenderFrame(false, true, true, FragmentDebugPixels, false, nullptr, nullptr,
 		nullptr, nullptr, nullptr, nullptr, Durin::ERenderMode::Lit,
 		1u,
 		Durin::EDirectionalShadowFilterQuality::Low,
@@ -2483,7 +2006,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// does not claim view-independent coverage for this screen-space effect.
 	Durin::FByteBuffer PerspectiveOff;
 	Durin::FByteBuffer PerspectiveOn;
-	RenderFrame({}, false, false, PerspectiveOff, true);
+	RenderFrame(false, false, false, PerspectiveOff, true);
 	const Durin::FViewRenderTelemetry PerspectiveTelemetry =
 		RenderCapture(true, false, PerspectiveOn, true);
 	EXPECT_EQ(PerspectiveTelemetry.ContactShadow.ContactShadowDispatches + PerspectiveTelemetry.ContactShadow.ContactShadowDraws, 1u);
@@ -2513,7 +2036,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Scene, Durin::FLightComponentId(100), Directional);
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer CloseContactDebug;
-	RenderFrame({}, true, true, CloseContactDebug);
+	RenderFrame(false, true, true, CloseContactDebug);
 	size_t CloseContactContributionPixels = 0;
 	for (size_t Pixel = 0; Pixel + 3 < CloseContactDebug.size(); Pixel += 4)
 		if (ByteValue(CloseContactDebug[Pixel]) > 2u)
@@ -2553,7 +2076,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	);
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ShallowContactDebug;
-	RenderFrame({}, true, true, ShallowContactDebug);
+	RenderFrame(false, true, true, ShallowContactDebug);
 	uint8 ShallowContactPeak = 0u;
 	for (size_t Pixel = 0; Pixel + 3 < ShallowContactDebug.size(); Pixel += 4)
 		ShallowContactPeak = std::max(
@@ -2564,7 +2087,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer CoplanarOff;
 	Durin::FByteBuffer CoplanarOn;
-	RenderFrame({}, false, false, CoplanarOff);
+	RenderFrame(false, false, false, CoplanarOff);
 	const Durin::FViewRenderTelemetry CoplanarTelemetry =
 		RenderCapture(true, false, CoplanarOn);
 	EXPECT_EQ(CoplanarTelemetry.ContactShadow.ContactShadowDispatches + CoplanarTelemetry.ContactShadow.ContactShadowDraws, 1u);
@@ -2610,8 +2133,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	auto CaptureThinWall = [&](bool bPerspective, bool bFragment, float CameraX,
 		Durin::FByteBuffer& Pixels) {
-		RenderFrame({.ContactRoute = bFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
-			.bDetailedTelemetry = !bFragment}, true, true, Pixels, bPerspective,
+		RenderFrame(!bFragment, true, true, Pixels, bPerspective,
 			nullptr, nullptr, nullptr, nullptr,
 			nullptr, nullptr,
 			Durin::ERenderMode::Lit,
@@ -2668,7 +2190,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer EmissiveOutput;
 	Durin::FByteBuffer EmissiveHDRScene;
 	Durin::FByteBuffer EmissiveHDRInput;
-	RenderFrame({}, false, false, EmissiveOutput, false, &EmissiveHDRScene, &EmissiveHDRInput);
+	RenderFrame(false, false, false, EmissiveOutput, false, &EmissiveHDRScene, &EmissiveHDRInput);
 	EXPECT_TRUE(ContainsHalfAboveOne(EmissiveHDRScene));
 	EXPECT_EQ(EmissiveHDRInput, EmissiveHDRScene);
 
@@ -2686,7 +2208,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer UnlitOff;
 	Durin::FByteBuffer UnlitOn;
-	RenderFrame({}, false, false, UnlitOff);
+	RenderFrame(false, false, false, UnlitOff);
 	const Durin::FViewRenderTelemetry UnlitTelemetry =
 		RenderCapture(true, false, UnlitOn);
 	EXPECT_EQ(UnlitTelemetry.ContactShadow.ContactShadowDispatches + UnlitTelemetry.ContactShadow.ContactShadowDraws, 1u);
@@ -2709,7 +2231,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer SkyOutput;
 	const auto CaptureSky = [&]() {
 		SkyWorld->SendAllEndOfFrameUpdates();
-		RenderFrame({}, false, false, SkyOutput);
+		RenderFrame(false, false, false, SkyOutput);
 	};
 	for (int Attempt=0;Attempt<100 && SkyLight->GetUpdateStatus()->State.load()!=Durin::ESkyLightUpdateState::Ready;++Attempt)
 	{

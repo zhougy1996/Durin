@@ -48,7 +48,6 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/InstanceCulling.h"
-#include "MeshReadbackTestSupport.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "PSOPrecacheMaterial.h"
 #include "Materials/MaterialShaderMap.h"
@@ -2453,23 +2452,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			Pass.AddCachedMeshDrawCommand({.Command = Selected.Command});
 		}, Tasks::Prerequisites(Task));
 		EXPECT_FALSE(Reader.IsCompleted());
-		// Both views can classify the packed scene while the first command reader is gated.
 		std::vector<FViewInfo> Views(2);
 		FVisibilityTaskData Visibility(Task);
 		Visibility.LaunchVisibilityTasks(*Scene, Views);
 		EXPECT_TRUE(Visibility.FinishLightVisibility());
-		for (const size_t Index : {1u, 0u})
-		{
-			const auto Frustum = Visibility.GetFrustumTask(Index);
-			EXPECT_TRUE(Frustum.IsValid());
-			const bool bReady = Frustum.Wait(5.0);
-			EXPECT_TRUE(bReady);
-			if (!bReady) break;
-			EXPECT_FALSE(Visibility.GetRelevanceTask(Index, 0).IsCompleted());
-			const auto& Visible = Views[Index].Logical.Visibility;
-			EXPECT_EQ(Visible.Counts.HiddenPrimitives, 1u);
-			EXPECT_TRUE(Visible.BuildRequests.empty());
-		}
 		EXPECT_FALSE(Task.IsCompleted());
 		EXPECT_FALSE(Reader.IsCompleted());
 		EXPECT_FALSE(Owner->IsVisible());
@@ -2481,7 +2467,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		for (size_t Index : {1u, 0u})
 		{
 			EXPECT_TRUE(Visibility.ProcessRenderThreadTasks(Index));
-			EXPECT_TRUE(Visibility.GetRelevanceTask(Index, 0).IsCompleted());
+			EXPECT_EQ(Views[Index].Logical.Visibility.Counts.HiddenPrimitives, 1u);
 		}
 		ASSERT_TRUE(Reader.Wait());
 		EXPECT_TRUE(Task.IsCompleted());

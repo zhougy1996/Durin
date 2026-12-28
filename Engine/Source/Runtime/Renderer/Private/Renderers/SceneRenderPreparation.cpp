@@ -136,7 +136,9 @@ namespace Durin
 		}
 
 		ViewInfo.Logical.ShadowGather = GatherShadowPrimitives(Scene->GetPrimitiveSceneInfos(),
-			Scene->GetPrimitiveBounds(), Scene->GetPrimitiveFlagsCompact(), ViewInfo, Publication);
+			Scene->GetPrimitiveBounds(), Scene->GetPrimitiveFlagsCompact(), PreparedView.DirectionalShadows,
+			ViewInfo.Resolved.Scene.DirectionalShadows, ViewInfo.Observation.Telemetry.View.DirectionalShadow,
+			ViewInfo.Logical.bAllowInstanceRanges, Publication);
 	}
 
 	auto FSceneRenderer::PrepareView_RenderThread(

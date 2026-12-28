@@ -7,17 +7,8 @@
 
 namespace Durin
 {
-	class FDirectionalLightSceneProxy;
 	class FRHITexture;
 	struct FOcclusionFeedback;
-
-	// Light and projection state. Each cascade writes to its resolved pass.
-	struct FPreparedDirectionalShadow
-	{
-		const FDirectionalLightSceneProxy* Light = nullptr;
-		bool bMainLight = false;
-		FPreparedDirectionalShadowView View;
-	};
 
 	// Represents one complete optional cloud preparation.
 	struct FPreparedVolumetricCloud

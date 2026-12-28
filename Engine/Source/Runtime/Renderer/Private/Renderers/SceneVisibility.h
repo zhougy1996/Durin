@@ -26,6 +26,7 @@ namespace Durin
 	};
 
 	class FLightSceneInfo;
+	struct FViewInfo;
 
 	// Durin batches point and spot records together and handles directionals separately.
 	struct FSortedLightSceneInfo
@@ -45,39 +46,11 @@ namespace Durin
 		size_t ClusteredSupportedEnd = 0;
 		size_t LocalLightsEnd = 0;
 
+		RENDERER_API void GatherAndSortLights(std::span<const FLightSceneInfo* const> Lights, std::span<const FViewInfo> Views);
 		RENDERER_API void SortLights();
 		auto GetLocalLights() const { return std::span(SortedLights).first(LocalLightsEnd); }
 		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(LocalLightsEnd); }
 	};
-
-	enum class EPrimitiveVisibilityClassification : uint8
-	{
-		Invalid,
-		Hidden,
-		VisibleInside,
-		VisibleIntersecting,
-		VisibleCullingDisabled,
-		VisibleInvalidBoundsFallback,
-		VisibleInvalidViewFallback,
-		FrustumCulled,
-	};
-
-	struct FPrimitiveVisibilityRecord
-	{
-		const FPrimitiveSceneInfo* SceneInfo = nullptr;
-		EPrimitiveVisibilityClassification Classification =
-			EPrimitiveVisibilityClassification::Invalid;
-	};
-
-	struct FSceneVisibilityClassification
-	{
-		std::vector<EPrimitiveVisibilityClassification> Primitives;
-		size_t TaskCount = 0;
-	};
-	// All classification tasks join before the borrowed bounds can be mutated.
-	RENDERER_API auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
-		std::span<const FPrimitiveFlagsCompact> Flags,
-		const FSceneView& View, bool bAllowTasks = true) -> FSceneVisibilityClassification;
 
 	struct FMeshViewPreparationFact
 	{
@@ -115,7 +88,7 @@ namespace Durin
 		FPrimitiveSceneInfoRef Owner;
 	};
 
-	// All primitive maps use the packed scene index. Only PrepareSceneVisibility returns ordered SceneInfos.
+	// Primitive maps use the packed scene index.
 	struct FSceneVisibilityResult
 	{
 		FSceneViewVisibilityStatistics Counts;
@@ -123,7 +96,6 @@ namespace Durin
 		std::shared_ptr<struct FHZBBoundsBatch> PendingTests;
 		std::vector<uint64> FrustumVisibilityMap;
 		std::vector<uint64> PrimitiveVisibilityMap;
-		std::vector<uint64> PrimitiveDefinitelyUnoccludedMap;
 		std::vector<FPrimitiveViewWork> PrimitiveViewRelevanceMap;
 		std::vector<FMeshBuildRequest> BuildRequests;
 		size_t NumDynamicPrimitives = 0;
@@ -131,11 +103,8 @@ namespace Durin
 		uint64 PersistentRevision = 0;
 		RENDERER_API auto AppendStaticCommands(FScene& Scene, FGPUSceneDynamicContext& Submission, FMeshDrawCommandPassSet& View,
 			std::optional<std::array<float, 3>> Bias = {}) -> bool;
-		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
-		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
 	};
 
-	struct FViewInfo;
 
 	// One family owns the packets until all scene readers retire, including on early returns.
 	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode,
@@ -152,8 +121,6 @@ namespace Durin
 
 		RENDERER_API void LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks = true);
 		RENDERER_API auto FinishLightVisibility() -> bool;
-		RENDERER_API auto GetFrustumTask(size_t ViewIndex) const -> Tasks::FTask;
-		RENDERER_API auto GetRelevanceTask(size_t ViewIndex, size_t RangeIndex) const -> Tasks::FTask;
 		RENDERER_API auto ProcessRenderThreadTasks(size_t ViewIndex) -> bool;
 		RENDERER_API void Finish();
 
@@ -184,19 +151,4 @@ namespace Durin
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 		FPrimitiveViewWork& Relevance,
 		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> size_t;
-
-	// Replaces the result while retaining capacity. Records are opt-in; pointers
-	// borrow scene storage and must be consumed before the scene is mutated.
-	RENDERER_API auto PrepareSceneVisibility(
-		const FScene& Scene,
-		const FSceneView& View,
-		FSceneVisibilityResult& Result,
-		bool bCollectPrimitiveRecords = false
-	) -> void;
-
-	// Convenience entry point for callers that do not retain scratch storage.
-	RENDERER_API auto PrepareSceneVisibility(
-		const FScene& Scene,
-		const FSceneView& View
-	) -> FSceneVisibilityResult;
 } // namespace Durin

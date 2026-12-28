@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Ownership Boundary
 
@@ -16,11 +16,9 @@ against mutation and retirement for the full read interval.
 
 `FRendererModule` owns the material PSO request manager and the shared
 `FRendererResources` containing feature renderers, persistent view state and
-the allocator. Each `FViewInfo` owns its visibility result.
-`FScene` owns its persistent command storage through `GetCachedMeshDrawCommands`.
-A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
-of `FViewInfo` records and the family scene color,
-depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
+the allocator. Visibility is evaluated per view.
+The scene owns cached draw commands. Each family submission shares scene
+textures across its views. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
 `BeginInitViews` validates the layout and passes the existing family graph and
 shared resources to `FScene::UpdateAllPrimitiveSceneInfos` before visibility
 and shadow preparation. This overload requires a graph in Building state and
@@ -106,14 +104,9 @@ so each view retains its own clear color in the bars. Final color sampling
 is clamped to the same assigned region.
 Features receive only the inputs they consume.
 
-`FSceneRenderPlan` owns immutable environment, lighting,
-shadow projections and cloud inputs. It contains no
-game-thread objects, execution resources or telemetry. Material time is
-resolved once in the fitted view. Cascades write directly into resolved passes.
-Each receiver and cascade owns a `FMeshDrawCommandPassSet`. A successful
-processor invocation publishes a command directly to its pass. Pass setup
-orders receiver commands by pass category, state bucket or translucent
-depth. Each command carries its scene address through sorting.
+Rendering uses immutable scene inputs for the duration of their reads.
+Resolve material time once per fitted view. Keep the scene address paired
+with its draw through sorting, including translucent depth ordering.
 
 [Load preparation](LoadPreparation.md#activation-and-uncovered-work) shares
 resource identity and readiness with rendering. Test warmup submits a real
@@ -175,45 +168,22 @@ parameter updates keep the binding and commands when the effective raster
 state is stable. A raster transition invalidates commands. A new uniform
 requires publication. Material changes can also alter caster eligibility.
 
-Visibility ranges overwrite disjoint 64-bit words of the view's
-`FrustumVisibilityMap` and publish local counts. Set bits identify packed
-scene indices before occlusion. A continuation depends on all ranges of
-one view and reduces their counts in range order. At consumption the render
-thread retries incomplete ranges inline and aborts collection if retry fails.
-Each range writes its own words of `PrimitiveVisibilityMap` and
-`PrimitiveDefinitelyUnoccludedMap` while retaining the frustum mask.
-Reduction merges the next GPU tests in packed order. If the batch is
-rejected, finalization restores visibility in ranges with provisional
-rejections. The difference between frustum and visibility masks identifies
-the missing relevance. Only ranges that mix restored and existing requests
-need to reorder those requests. Existing dynamic callbacks never run twice.
-With occlusion disabled, all survivors are definitely unoccluded. With
-history enabled, only visible results with valid projected bounds set
-definite bits. Missing feedback keeps candidates visible without that bit.
+Visibility and relevance must agree for inline and parallel collection.
+A view starts with no results from earlier submissions, even for an empty
+scene. Missing or rejected occlusion feedback keeps frustum survivors
+visible. Restore any provisionally rejected candidates before submission
+without repeating dynamic callbacks. A failed collection must not publish
+partial visibility.
 
-Receivers, sky faces and picking views query the proxy's `GetViewRelevance`
-and require draw and main-pass participation. Each fitted directional
-caster view checks shadow participation independently of receiver visibility.
-Queries may run concurrently and read immutable facts. Viewless classification
-uses compact scene flags. Renderer stores the returned participation bits
-in `FPrimitiveViewWork` alongside projection, LOD and collection results.
-Static selection and dynamic gathering can both contribute to a single
-view. They share the selected LOD when a static list is available. Only
-parallel providers gather on workers. Other providers finish on the render
-thread in packed order.
-
-Each range counts visible and draw-relevant primitives during
-classification. It emits dynamic and uncached build requests in packed
-order. While static publication is pending, the range keeps indices from
-its first unresolved static primitive through later draw-relevant entries.
-Its continuation finishes selection in order. Finalization sums range
-counts and finishes callbacks in ranges with render-thread providers.
-One contributing range transfers its request vector directly. Multiple
-ranges append into one pre-sized allocation in packed order. Requests
-borrow the view's stable relevance entries until pass capture. Only the
-standalone `PrepareSceneVisibility` query materializes a list of surviving
-scene pointers. Reused views rebuild masks, counts and optional records,
-including for empty scenes.
+Receivers, sky faces and picking views use the proxy's `GetViewRelevance`
+and require draw and main-pass participation. Caster visibility depends on
+the shadow projection and shadow participation, independently of receiver
+visibility. Static and dynamic work can both contribute to a view and
+share the selected LOD when a static list is available. Preserve packed
+order for build requests and render-thread callbacks. Only providers
+supporting parallel collection may gather on workers. Finish static
+publication before consuming cached commands and keep borrowed inputs
+valid until their last reader completes.
 
 The receiver merges cached pass lists in range order. An empty build list
 skips frame-local command building. Pass setup generates dynamic and uncached
@@ -222,18 +192,10 @@ commands by view depth or distance with stable ties. Auxiliary and HitProxy
 calls retain independent view policies. GPUScene upload can overlap generation
 and ordering. Instance setup depends on both.
 
-Each enabled cascade owns one `FShadowCasterPacket` per packed range.
-Workers select static commands and gather immutable providers directly.
-After receiver setup dispatch, each cascade hands off command lists and
-remaining build requests in packed order with its own bias. The packets
-expire at handoff. Cached selection and dynamic enqueue contribute to
-`LitMeshPassMask`. Local lighting reads that mask before generation completes.
-Passes with frame-local work scan the same immutable source list in input
-order. Each source carries a pass mask and a separate batch element mask.
-Only matching passes reserve command capacity for that source.
-The pass set retains gathered batches and uncached geometry until all setup
-tasks drain, including passes that never record. View publication reads selection and execution totals without joining
-setup tasks for statistics. The shadow plan holds light and projection data.
+Each cascade uses its own projection and bias. Local lighting must account
+for both cached and dynamic lit draws. Keep gathered batches and uncached
+geometry alive until setup finishes, including passes that never record.
+Statistics must not force setup to finish early.
 Picking IDs belong to the request. Sky capture shares the publication dependency
 across all six faces. Each face must execute and complete its draws. Clearing an
 empty face succeeds. Capture also requires successful GPUScene graph registration.

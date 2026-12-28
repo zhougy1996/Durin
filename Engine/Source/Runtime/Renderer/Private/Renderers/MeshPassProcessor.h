@@ -167,7 +167,6 @@ namespace Durin::RendererPrivate
 			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const;
 		friend class FDynamicPassMeshDrawListContext;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
-		friend struct FMeshDrawCommandPassTestAccess;
 		Tasks::FTask SetupTask;
 		bool bCommandsBuilt = false;
 		const FRDGBuilder* SetupGraph = nullptr;

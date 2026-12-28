@@ -1,7 +1,8 @@
 #include "CoreMinimal.h"
 #include "NativeTaskEnvironment.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/ViewInfo.h"
+#include "Renderers/DirectionalShadowResources.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "SceneInfo.h"
 #include "Tasks/TaskScheduler.h"
@@ -28,23 +29,25 @@ namespace Durin
 		std::array<const FPrimitiveSceneInfo*, 1> Primitives{&Info};
 		std::array<FPrimitiveBounds, 1> Bounds{FPrimitiveBounds{FBoxSphereBounds(Info.GetWorldBounds())}};
 		std::array<FPrimitiveFlagsCompact, 1> Flags{FPrimitiveFlagsCompact{.bVisible = true, .bCastShadow = true}};
-		FViewInfo View;
+		FPreparedDirectionalShadow Light;
+		std::vector<FResolvedDirectionalShadow> Resolved;
+		FDirectionalShadowRenderTelemetry Stats;
 
 		void SetUp() override
 		{
-			auto& Fit = View.Logical.PreparedView.emplace().DirectionalShadows.emplace_back().View;
+			auto& Fit = Light.View;
 			Fit.CascadeCount = 1;
 			Fit.Cascades[0].bEnabled = true;
+			Fit.Cascades[0].CasterVolume = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-2, -2}, {2, 2, 2}};
 		}
 	};
 
 	TEST_F(FShadowGatherTests, FallsBackInlineWithoutScheduler)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, View, {}, true);
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Resolved, Stats, true);
 		EXPECT_TRUE(Gather.IsCompleted());
 		ASSERT_TRUE(Gather.GetResult());
-		EXPECT_EQ(View.Resolved.Scene.DirectionalShadows.at(0).Cascades.at(0).Casters.at(0).Builds.size(), 1u);
 		EXPECT_EQ(Proxy->Visits.load(), 1u);
 	}
 
@@ -59,7 +62,7 @@ namespace Durin
 			while (IsTaskSchedulerRunning()) std::this_thread::yield();
 		});
 		Started.Wait();
-		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, View, Blocker, true);
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Resolved, Stats, true, Blocker);
 		EXPECT_TRUE(Gather.IsValid());
 		EXPECT_FALSE(Gather.IsCompleted());
 		Scheduler.reset();

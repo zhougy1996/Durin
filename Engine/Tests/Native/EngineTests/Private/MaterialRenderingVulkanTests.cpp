@@ -55,7 +55,7 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/InstanceCulling.h"
-#include "MeshReadbackTestSupport.h"
+#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Materials/MaterialShaderMap.h"
@@ -875,19 +875,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		}
 		const auto CheckIndirectDraw = [&](const FObservation& Frame, uint32 Visible) {
 			ASSERT_TRUE(Frame.Telemetry.GBuffer.GPUCullingVisibility);
-			const auto Args = FGPUCullingVisibilityQueryTestAccess::ReadSingleDraw(*Frame.Telemetry.GBuffer.GPUCullingVisibility);
-			ASSERT_TRUE(Args);
-			std::cout << "CULL_DRAW args=" << Args->IndexCount << ',' << Args->InstanceCount << ','
-				<< Args->FirstIndex << ',' << Args->VertexOffset << ',' << Args->FirstInstance
-				<< " color=" << FXxHash128::HashBuffer(Frame.Pixels).ToString() << " gbuffer=";
-			for (const auto& Bytes : Frame.GBuffer)
-				std::cout << FXxHash128::HashBuffer(Bytes).ToString() << ' ';
-			std::cout << '\n';
-			EXPECT_EQ(Args->IndexCount, Geometry->LODResources[0].Sections[0].IndexCount);
-			EXPECT_EQ(Args->InstanceCount, Visible);
-			EXPECT_EQ(Args->FirstIndex, Geometry->LODResources[0].Sections[0].FirstIndex);
-			EXPECT_EQ(Args->VertexOffset, 0);
-			EXPECT_EQ(Args->FirstInstance, 0u);
+			const auto Counts = Frame.Telemetry.GBuffer.GPUCullingVisibility->GetCounts();
+			ASSERT_TRUE(Counts);
+			EXPECT_EQ(Counts->Visible, Visible);
 			EXPECT_EQ(Frame.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 			EXPECT_EQ(Frame.Telemetry.GBuffer.GPUCullingDirectDraws, 0u);
 		};

@@ -167,7 +167,7 @@ namespace Durin
 		const auto GatherSample = RendererSamples::LocalLightGather.Get();
 		const auto Start = GatherSample ? FTime::Nanoseconds() : 0;
 		if (!Visibility.FinishLightVisibility()) return false;
-		GatherAndSortLights(SortedLights);
+		SortedLights.GatherAndSortLights(Scene->GetLightSceneInfos(), Views);
 		for (auto& View : Views)
 		{
 			View.UpdateLocalLightCounts(SortedLights);
@@ -354,7 +354,7 @@ namespace Durin
 			for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
 				Views[Index].Observation.DrawCounter = Graph.AllocObject<FRHIDrawCounter>();
 		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
-		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, GetSceneUniforms(), CullingResources);
+		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		auto Initialized = BeginInitViews(Graph, Commands, Result);
