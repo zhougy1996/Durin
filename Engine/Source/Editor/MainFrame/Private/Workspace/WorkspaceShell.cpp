@@ -143,7 +143,12 @@ namespace Durin::MainFrame
 		};
 	}
 
-	auto FWorkspaceShell::IsDocked() const -> bool
+	auto FWorkspaceShell::ShowsConsoleDrawer() const -> bool
+	{
+		return DrawerSlot && ConsoleBody && ConsoleBody->GetParent() == DrawerSlot;
+	}
+
+	auto FWorkspaceShell::IsBrowserDocked() const -> bool
 	{
 		return HostDock.View && HostDock.View->IsVisible(BrowserKey);
 	}
@@ -226,7 +231,7 @@ namespace Durin::MainFrame
 			if (ConsoleWindow.Open("Durin - Console", ConsoleBody)) Console->FocusInput();
 			else Editor.GetNotificationManager().Post({.Type = ENotificationType::Warning, .Message = "Could not open Console."});
 		}
-		if (bConsoleDrawer || ConsoleWindow.IsOpen()) Console->Refresh();
+		if (ShowsConsoleDrawer() || ShowsConsoleWindow()) Console->Refresh();
 		if (Toasts) Toasts->Refresh();
 	}
 
@@ -238,10 +243,11 @@ namespace Durin::MainFrame
 		auto Edit = std::exchange(HostEdit, {});
 		const auto Native = Windows.Primary->GetNativeWindow();
 		bool FocusSearch = false;
-		if (!DrawerView && !bConsoleDrawer) BrowserBody->RememberFocus(*HostSlot);
-		const bool OpenConsole = Request == ToggleConsole && !bConsoleDrawer;
+		const bool ConsoleWasOpen = ShowsConsoleDrawer();
+		if (!DrawerView && !ConsoleWasOpen) BrowserBody->RememberFocus(*HostSlot);
+		const bool OpenConsole = Request == ToggleConsole && !ConsoleWasOpen;
 		if (OpenConsole && DrawerView && !Browser->CanYield()) Request = None;
-		else if (Request == ToggleConsole) Request = bConsoleDrawer ? Dismiss : SwitchTool;
+		else if (Request == ToggleConsole) Request = ConsoleWasOpen ? Dismiss : SwitchTool;
 		auto FinishDrawer = [&] {
 			if (Request == ToggleBrowser || Request == Dismiss)
 			{
@@ -253,17 +259,16 @@ namespace Durin::MainFrame
 			BrowserBody->ClearReturnFocus();
 		};
 		const bool LostFocus = !Native->IsFocused() || (!DrawerSlot->HasFocusWithin() && !StatusBar->IsChoosingDrawer());
-		const bool SwitchingToBrowser = bConsoleDrawer && (Request == ToggleBrowser || Request == Reveal) && !IsDocked();
-		if (bConsoleDrawer && (Request != None || Edit || LostFocus))
+		const bool SwitchingToBrowser = ConsoleWasOpen && (Request == ToggleBrowser || Request == Reveal) && !IsBrowserDocked();
+		if (ConsoleWasOpen && (Request != None || Edit || LostFocus))
 		{
 			DrawerSlot->SetContent({});
 			DrawerSlot->SetCollapsed(true);
-			bConsoleDrawer = false;
 			if (!SwitchingToBrowser) FinishDrawer();
 		}
 		if (Request == ToggleDock)
 		{
-			if (IsDocked()) Edit = Dock::FEdit{Dock::EAction::Hide, BrowserKey};
+			if (IsBrowserDocked()) Edit = Dock::FEdit{Dock::EAction::Hide, BrowserKey};
 			else Edit = Dock::FEdit{Dock::EAction::Split, BrowserKey, LevelKey,
 				false, Dock::EKind::Vertical, 0.4};
 		}
@@ -274,7 +279,7 @@ namespace Durin::MainFrame
 				DURIN_WARN("Could not publish browser layout. Keeping previous presentation.");
 				FocusSearch = DrawerView != nullptr;
 			}
-			else if (!IsDocked()) Focus(Preferred);
+			else if (!IsBrowserDocked()) Focus(Preferred);
 			else FocusSearch = Edit->Action != Dock::EAction::Resize;
 		}
 		else if (DrawerView && (Request == ToggleBrowser || Request == Dismiss || Request == SwitchTool ||
@@ -306,13 +311,12 @@ namespace Durin::MainFrame
 		if (OpenConsole && !DrawerView && !Edit && DrawerSlot->SetContent(ConsoleBody))
 		{
 			if (PreviousWindow.expired()) PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
-			bConsoleDrawer = true;
 			DrawerSlot->SetCollapsed(false);
 			if (Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
 			if (!Native->IsFocused()) Native->Focus();
 			Console->FocusInput();
 		}
-		if (DrawerView || bConsoleDrawer) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
+		if (DrawerView || ShowsConsoleDrawer()) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
 		if (FocusSearch && Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
 		if (FocusSearch && !Native->IsFocused()) Native->Focus();
 		// Detached updates release cached preview bindings before the hidden controller tick.

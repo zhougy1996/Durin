@@ -391,12 +391,15 @@ namespace Durin::MainFrame
 					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
 						Mapped.push_back(Command);
 				};
-				Add("ContentDrawer", "Browser", [this] { RequestedDrawer = EDrawerRequest::ToggleBrowser; },
-					{EKey::Space, EKeyModFlags::Control}, {}, [this] {
-						return bBrowserVisible && !bBrowserDocked;
+				auto AddTool = [&](const char* Id, const char* Label, EDrawerRequest Request, auto IsShown, FMonaInputChord Chord = {}) {
+					Add(Id, Label, [this, Request] { RequestedDrawer = Request; }, Chord, {}, [Weak = Host, IsShown] {
+						auto Owner = Weak.lock();
+						return Owner && Owner->Shell && std::invoke(IsShown, *Owner->Shell);
 					});
-				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EDrawerRequest::ToggleConsole; }, {}, {},
-					[this] { return bConsoleDrawer; });
+				};
+				AddTool("ContentDrawer", "Browser", EDrawerRequest::ToggleBrowser, &FWorkspaceShell::ShowsBrowserDrawer,
+					{EKey::Space, EKeyModFlags::Control});
+				AddTool("ConsoleDrawer", "Console", EDrawerRequest::ToggleConsole, &FWorkspaceShell::ShowsConsoleDrawer);
 				Add("Export", "Export Game...", [this] { bToggleExport = true; }, {}, {}, [this] {
 					auto Owner = Host.lock();
 					return Owner && Owner->ExportHost.IsOpen();
@@ -413,9 +416,8 @@ namespace Durin::MainFrame
 				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
 				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
 				Add("Upgrade", "Project Asset Upgrade...", [this] { bUpgradeRequested = true; });
-				Add("Browser", "Content Browser", [this] { RequestedDrawer = EDrawerRequest::ToggleDock; }, {}, {}, [this] { return bBrowserDocked; });
-				Add("Console", "Console", [this] { RequestedDrawer = EDrawerRequest::ConsoleWindow; }, {}, {},
-					[this] { return bConsoleWindow; });
+				AddTool("Browser", "Content Browser", EDrawerRequest::ToggleDock, &FWorkspaceShell::IsBrowserDocked);
+				AddTool("Console", "Console", EDrawerRequest::ConsoleWindow, &FWorkspaceShell::ShowsConsoleWindow);
 				Add("Python", "Python Scripts", [this] { bTogglePython = true; }, {}, {}, [this] {
 					auto Owner = Host.lock();
 					return Owner && Owner->PythonWindow.IsOpen();
@@ -446,10 +448,6 @@ namespace Durin::MainFrame
 			bool bAboutRequested = false;
 			bool bUpgradeRequested = false;
 			bool bTogglePlugins = false;
-			bool bBrowserVisible = false;
-			bool bBrowserDocked = false;
-			bool bConsoleDrawer = false;
-			bool bConsoleWindow = false;
 			bool bTogglePython = false;
 			bool bActivityHistoryRequested = false;
 			bool bResetHostDock = false;
@@ -532,9 +530,7 @@ namespace Durin::MainFrame
 				if (Request == ERequest::None && ViewState.bActivityHistoryRequested) Request = ERequest::SwitchTool;
 				if (std::exchange(Context.bRevealContentBrowser, false)) Request = ERequest::Reveal;
 				Context.Shell->UpdateTools(Request, Editor, [&] { return DockEnvironment(*Context.Windows.Primary); });
-				ViewState.bBrowserVisible = Context.Shell->IsBrowsing();
-				ViewState.bBrowserDocked = Context.Shell->IsDocked();
-				if (!ViewState.bBrowserVisible) Context.ContentBrowserTool->Tick();
+				if (!Context.Shell->IsBrowsing()) Context.ContentBrowserTool->Tick();
 				GetDefaultThumbnailManager().GetSharedPool().Tick(Editor.GetCapabilities().bRunTools);
 			}
 
@@ -591,8 +587,6 @@ namespace Durin::MainFrame
 				}
 			}
 			if (Context.HistoryWindow.IsOpen()) Context.ActivityHistory->Refresh();
-			ViewState.bConsoleDrawer = Context.Shell && Context.Shell->ShowsConsoleDrawer();
-			ViewState.bConsoleWindow = Context.Shell && Context.Shell->ShowsConsoleWindow();
 			const auto Closing = Editors.GetNextCloseToolkit();
 			auto Session = Context.Shell ? Context.Shell->GetWorkspace() : nullptr;
 			if (Context.Shell) Context.Shell->PollDialog();

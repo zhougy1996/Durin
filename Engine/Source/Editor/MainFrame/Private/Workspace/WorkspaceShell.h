@@ -37,12 +37,13 @@ namespace Durin::MainFrame
 		~FWorkspaceShell();
 		enum class EDrawerRequest { None, ToggleConsole, ConsoleWindow, ToggleBrowser, ToggleDock, Reveal, Dismiss, SwitchTool };
 		auto InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void;
-		auto ShowsConsoleDrawer() const -> bool { return bConsoleDrawer; }
+		auto ShowsConsoleDrawer() const -> bool;
 		auto ShowsConsoleWindow() const -> bool { return ConsoleWindow.IsOpen(); }
 		auto UpdateTools(EDrawerRequest Request, DEditorEngine& Editor, const std::function<Dock::FEnvironment()>& Environment) -> void;
 		auto ResetHost() -> void { HostEdit = Dock::FEdit{Dock::EAction::Reset}; }
-		auto IsDocked() const -> bool;
-		auto IsBrowsing() const -> bool { return DrawerView || IsDocked(); }
+		auto ShowsBrowserDrawer() const -> bool { return DrawerView != nullptr; }
+		auto IsBrowserDocked() const -> bool;
+		auto IsBrowsing() const -> bool { return ShowsBrowserDrawer() || IsBrowserDocked(); }
 		auto Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
 		auto GetWorkspace() const -> std::shared_ptr<IRetainedWorkspace> { return Workspace.lock(); }
 		auto Request(Dock::FEdit Edit) -> void;
@@ -113,7 +114,6 @@ namespace Durin::MainFrame
 		std::shared_ptr<MActivityToasts> Toasts;
 		std::shared_ptr<MWidgetDrawer> ConsoleBody, BrowserBody;
 		FEditorToolWindow ConsoleWindow;
-		bool bConsoleDrawer = false;
 		std::shared_ptr<MButton> DockButton;
 		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
 		FHostProjection HostDock;
