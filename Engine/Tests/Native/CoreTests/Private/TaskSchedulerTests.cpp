@@ -53,11 +53,15 @@ namespace Durin
 		EXPECT_FALSE(IsGameThreadAcceptingTasks());
 	}
 
-	TEST(FNativeTaskEnvironmentTests, RejectsZeroWorkersAtStartup)
+	TEST(FNativeTaskEnvironmentTests, ProductionSizingStartsAndRetiresScheduler)
 	{
 		using Testing::FScopedTaskEnvironment;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		EXPECT_THROW((FScopedTaskEnvironment{ {.Workers = 0} }), std::invalid_argument);
+		{
+			FScopedTaskEnvironment Scheduler({.Workers = 0});
+			EXPECT_TRUE(IsTaskSchedulerRunning());
+			EXPECT_GT(GetTaskSchedulerWorkerCount(), 0u);
+		}
 		EXPECT_FALSE(IsTaskSchedulerRunning());
 	}
 

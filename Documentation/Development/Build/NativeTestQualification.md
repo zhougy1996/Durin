@@ -29,7 +29,7 @@ On Windows run `.\DevTool.bat test VulkanQueueQualificationTests --report`
 for headless Vulkan qualification with authored shaders. The fixture
 enables `VulkanRHI.Validation`. Native-event cases require
 synchronization2 and native events and fail on unsupported devices rather than
-counting full-barrier fallback as a pass. For scene output and aliasing,
+counting full-barrier fallback as a pass. For offscreen cloud output,
 run `SceneRenderQualificationTests` on the native device of each host.
 `ShaderDrawQualificationTests` checks exact hit-proxy IDs and distances,
 textured quad color and clipping, and Metal binary shader creation. Both targets

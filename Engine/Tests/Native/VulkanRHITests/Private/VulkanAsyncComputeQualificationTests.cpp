@@ -1,5 +1,6 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRHIEnvironment.h"
@@ -25,7 +26,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FProductionTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace Durin::VulkanRHI

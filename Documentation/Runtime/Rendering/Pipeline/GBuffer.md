@@ -253,41 +253,20 @@ Canceled, validate immutable argument fields and per-group capacity, then cache
 visible/culled counts for repeated readers. Pending or failed observation never
 reports a fabricated zero. A real zero-visible result is Ready with visible=0.
 
-`SceneRenderQualificationTests` runs inline and threaded on macOS Metal
-and Windows Vulkan. `GraphStagesPreserveOutputAndDirectFallback` checks
-direct draws and, on unsupported devices, matching output with one
-unsupported view and zero indirect commands.
-`IndirectDrawsPreserveAttachmentsAndVisibilityCounts` requires indirect
-support and checks submitted draws and visibility counts. It compares final color, the three GBuffer attachments, SceneColor seed and sampled D32
-bits against direct rendering, including zero/partial/full visibility, two
-groups, boundary bounds, large origins, resize, pool reuse and failure recovery.
-Qualification reads depth through a compute-to-buffer byte copy because generic
-depth transfers remain outside the RHI contract.
+`GrayboxSceneQualificationTests` loads the authored Sandbox arena and checks
+floor and wall picking, shadows, sky lighting, exposure and antialiasing in the
+final image. `MaterialRenderingVulkanTests` checks that editing an instance
+tint changes the rendered grid and restoring the tint restores the image.
+Both fixtures use the renderer's default submission policy.
 
-`GrayboxSceneQualificationTests` loads the Sandbox map and checks direct
-fallback and picking before adding a transient instanced component. The
-authored actors alone have no eligible instance range. The probe reuses the
-floor mesh and material. Its bounds cross the frustum, so the GPU must
-classify the 64 rows. Require one indirect submission and a Ready argument
-readback with 32 visible and 32 culled. Disabling visibility tests can still
-use indirect arguments. Disabling indirect draws must expand the range to
-direct submissions. Both controls must reproduce the instanced color image.
+`GBufferQualificationTests` renders five box actors and a platform under a
+directional light. Hiding the center box must change the final image. Turning
+the light intensity down to zero must lower the total RGB value. Restoring
+visibility and intensity must reproduce the original pixels. The renderer
+selects the draw path and owns all intermediate attachments.
 
-`GBufferQualificationTests` requires correct images, memory usage, draw
-routes and valid GPU samples. It reports timing observations.
 [Deferred Directional Lighting](../Features/DeferredDirectionalLighting.md#memory-and-qualification)
-lists the current production budgets. Main, auxiliary, preview, thumbnail,
-Present, offscreen, resize, alternating-extent, reload,
-and shutdown coverage must remain qualified as consumers are added.
-
-Hybrid production qualification measures 120 frames after 30 warm-up frames.
-The fixture routes its opaque and masked geometry through GBuffer. Sorted translucency is timed
-separately. The total for each frame is shadow + GBuffer + Scene + post-process.
-GPU timing budgets are diagnostic for both synchronized production and
-isolated sweeps. Exceeding a reference emits `GPU_TIMING_OBSERVATION` with
-the metric, measured nanoseconds and reference nanoseconds. Examples include
-half-resolution GTAO exceeding 65% of the full median and compute contact
-shadows exceeding the fragment median by more than 300,000 ns.
+records historical per-pass timing references.
 
 Performance evidence requires an exclusive quiet GPU lane. The `durin-gpu`
 resource lock serializes targets inside one CTest scheduler, but it does not

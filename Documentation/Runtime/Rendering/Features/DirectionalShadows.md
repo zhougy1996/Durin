@@ -247,16 +247,9 @@ unless a diagnostic requests it. Unlit color stays unchanged.
 
 ## Qualification and Decision Evidence
 
-`DirectionalShadowBaselineVulkanTests` checks material eligibility, disabled
-and Unlit behavior, filtering and cascade selection. For each filter tier,
-the edge fixture compares small camera and light movements against disabling
-shadows in the same scene. Raw changed-pixel counts are diagnostic. Off-camera
-casters must affect the receiver with one, two and three cascades, including
-casters upstream of the depth interval. Check masked and near-plane-crossing
-geometry as well as downstream and lateral rejection. Read
-the completed atlas once, compare immediate, serial and parallel recording
-and verify depth coverage per rectangle. CPU tests cover split fitting,
-atlas limits, overlap and caster membership.
+`DirectionalShadowBaselineVulkanTests` renders five boxes on a platform with a
+directional light. Disabling shadow casting must increase the sum of the final
+image's RGB channels. Re-enabling it must restore the original image.
 
 View statistics report the number of lights with valid shadow fits and the
 sum of their active projections. The main light's cascade count and split
@@ -265,14 +258,13 @@ Caster counters at each cascade index aggregate all lights.
 
 Telemetry separates unique casters from per-cascade submissions. CPU timings
 separate fitting and caster preparation from resource preparation. Optional
-GPU timings isolate shadow depth from Scene Color. In the separate
-`DirectionalShadowPerformanceVulkanTests` target, `ProfilesFiveBoxesWithPersistentDrawCommands`
-and `ProfilesFrozenHighOverlapPreparationFixture` require warm static command
-hits, zero misses and zero dynamic builds with one and three cascades.
-The high-overlap fixture uses 512 primitives and the small fixture keeps five.
-Set `DURIN_MESH_WORK_COUNTS=1` for non-shipping command counters. See
-[deferred lighting qualification](DeferredDirectionalLighting.md#memory-and-qualification)
-for production timing references.
+GPU timings isolate shadow depth from Scene Color.
+
+`DirectionalShadowPerformanceVulkanTests` uses the same scene at 1920x1080
+with the production task scheduler. After 30 warm-up frames, it measures the
+wall time for 120 render submissions through GPU completion and reports the
+mean per frame. The interval excludes world updates and image readback. It
+cannot be compared directly with shadow-only GPU or CPU preparation timings.
 
 The October 2026 projection and command cache measurements remain in this
 file's Git history at `1d6a38b34`. The completed plans record earlier decisions:

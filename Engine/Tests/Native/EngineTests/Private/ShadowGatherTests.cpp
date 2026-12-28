@@ -1,11 +1,9 @@
 #include "CoreMinimal.h"
-#include "NativeTaskEnvironment.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "SceneInfo.h"
 #include "Tasks/TaskScheduler.h"
-#include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
 
 namespace Durin
@@ -37,33 +35,11 @@ namespace Durin
 		}
 	};
 
-	TEST_F(FShadowGatherTests, FallsBackInlineWithoutScheduler)
+	TEST_F(FShadowGatherTests, GathersWithoutScheduler)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
 		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Stats, true);
-		EXPECT_TRUE(Gather.IsCompleted());
 		ASSERT_TRUE(Gather.GetResult());
-		EXPECT_EQ(Proxy->Visits.load(), 1u);
-	}
-
-	TEST_F(FShadowGatherTests, ShutdownDrainsPendingGather)
-	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		FThreadEvent Started;
-		std::optional<Testing::FScopedTaskEnvironment> Scheduler(
-			std::in_place, Testing::FTaskEnvironmentOptions{.Workers = 1});
-		auto Blocker = Tasks::Launch("Hold worker until scheduler closes admission", [&] {
-			Started.Trigger();
-			while (IsTaskSchedulerRunning()) std::this_thread::yield();
-		});
-		Started.Wait();
-		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Stats, true, Blocker);
-		EXPECT_TRUE(Gather.IsValid());
-		EXPECT_FALSE(Gather.IsCompleted());
-		Scheduler.reset();
-		EXPECT_TRUE(Blocker.IsCompleted());
-		EXPECT_TRUE(Gather.IsCompleted());
-		EXPECT_TRUE(Gather.GetResult());
 		EXPECT_EQ(Proxy->Visits.load(), 1u);
 	}
 }

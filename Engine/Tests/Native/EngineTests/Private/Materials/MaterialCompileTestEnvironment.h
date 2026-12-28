@@ -10,6 +10,8 @@
 
 namespace Durin::Testing
 {
-	using FMaterialCompileTestEnvironments = TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment,
+	template<class Scheduler>
+	using TMaterialCompileTestEnvironments = TTestEnvironments<FDerivedDataCacheEnvironment, Scheduler, FAssetEnvironment,
 		FAuthoredShaderEnvironment, FRenderingThreadEnvironment, FAssetCompilingEnvironment>;
+	using FMaterialCompileTestEnvironments = TMaterialCompileTestEnvironments<FTaskEnvironment>;
 }

@@ -21,7 +21,7 @@
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Renderers/SceneViewState.h"
+#include "Renderers/SceneViewTemporalContext.h"
 #include "VolumetricCloudTestInputs.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
@@ -154,7 +154,6 @@ namespace Durin
 				Prepared &= Clouds.PrepareRoute_RenderThread(Cmd, Input, true, true).Route == FVolumetricCloudRenderer::ERoute::Compute;
 				Prepared &= CloudShadows.PrepareRoute_RenderThread(Cmd, Shadow, true, false).Route == FVolumetricCloudShadowRenderer::ERoute::Fragment;
 				Prepared &= CloudShadows.PrepareRoute_RenderThread(Cmd, Shadow, true, true).Route == FVolumetricCloudShadowRenderer::ERoute::Compute;
-				Prepared &= Clouds.EnsureTemporalResources_RenderThread(Cmd);
 				Prepared &= Clouds.EnsureCompositeResources_RenderThread(Cmd);
 				Cmd.GetExecutor().SubmitEndFrame();
 			});
@@ -311,58 +310,41 @@ namespace Durin
 				CommandList.EndRenderPass();
 				CommandList.Transition({SceneClear.ColorRenderTargets[0],
 					Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead});
-				FSceneViewState State;
-				FTextureRHIRef Compute;
+				FTextureRHIRef Compute, Composite;
 				FByteBuffer ComputePixels, CompositePixels;
 				// Exercise the real shader below, inside and above the layer, including a ray pointing away.
 				struct FCamera { double Height; double Slope; bool Hits; };
-				constexpr FCamera Cameras[] = {{1000, 0.15, true}, {1000, 0.15, true}, {2500, 0, true},
+				constexpr FCamera Cameras[] = {{1000, 0.15, true}, {2500, 0, true},
 					{4500, -0.5, true}, {4500, 0.5, false}, {1000, 0.5, true}};
-				for (uint64 Frame = 1; Frame <= std::size(Cameras); ++Frame)
+				View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
+				for (const auto& Camera : Cameras)
 				{
-					const bool Reference = Frame >= 3;
-					// Switching to Overview on the matching camera must keep the previous cloud history.
-					View.Settings.bVisualizeBuffer = Frame == 2;
-					const auto Camera = Cameras[Frame - 1];
 					View.ViewLocation.z = Camera.Height;
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3(1.0, 0.0, Camera.Slope)));
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-					View.Settings.VolumetricCloud.Quality = Reference ? EVolumetricCloudQuality::Reference : EVolumetricCloudQuality::High;
-					auto& History = State.GetVolumetricCloudHistory();
-					auto Temporal = History.Begin(BuildSceneViewTemporalMetadata(View, nullptr, 64, 32), Frame, false);
+					FSceneViewTemporalContext Temporal{};
 					FRDGBuilder Graph;
 					FSceneRenderTelemetry Telemetry;
 					Data.Cloud.PrepareRoutes(CommandList, View, Clouds, CloudShadows, {64, 32}, false, true);
 					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
 						.Depth = Data.Import(Graph, Depth, "Depth")};
 					const FVolumetricCloudPassInputs Inputs{View, CommandList, &Data.Cloud, Data.Allocator, Clouds,
-						Telemetry, Temporal, &State, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
+						Telemetry, Temporal, nullptr, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
 					const auto Spatial = Clouds.AddSpatialPass(Graph, Inputs);
 					ASSERT_TRUE(Spatial);
-					const auto Reconstructed = Clouds.AddTemporalPass(Graph, Inputs, Spatial);
-					const auto Output = Clouds.AddCompositePass(Graph, Inputs, Reconstructed);
-					FTextureRHIRef Composite;
-					if (Reference)
-					{
-						Compute = nullptr;
-						Graph.QueueTextureExtraction(Spatial, &Compute, ERHIAccess::GraphicsShaderRead);
-					}
+					const auto Output = Clouds.AddCompositePass(Graph, Inputs, {Spatial});
+					Composite = nullptr;
+					Compute = nullptr;
+					Graph.QueueTextureExtraction(Spatial, &Compute, ERHIAccess::GraphicsShaderRead);
 					Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);
 					Graph.Execute(CommandList, &Data.Allocator);
-					EXPECT_EQ(Telemetry.View.VolumetricCloud.VolumetricCloudHistoryAccepted, Frame == 2 ? 1u : 0u);
-					EXPECT_EQ(History.GetRetainedBytes() == 0, Reference);
-					History.Abort();
-					if (Reference)
-					{
-						ASSERT_TRUE(Compute && Composite);
-						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(CommandList, Compute, 0, 0, ComputePixels));
-						ASSERT_EQ(ComputePixels.size(), 64u * 32u * 8u);
-						const float Transmission = DecodeHalf(ComputePixels.data() + (15u * 64u + 27u) * 8u + 6u);
-						EXPECT_EQ(Transmission < 0.99f, Camera.Hits) << "Camera height " << Camera.Height;
-						if (Frame == std::size(Cameras))
-							ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(CommandList, Composite, 0, 0, CompositePixels));
-					}
+					ASSERT_TRUE(Compute && Composite);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(CommandList, Compute, 0, 0, ComputePixels));
+					ASSERT_EQ(ComputePixels.size(), 64u * 32u * 8u);
+					const float Transmission = DecodeHalf(ComputePixels.data() + (15u * 64u + 27u) * 8u + 6u);
+					EXPECT_EQ(Transmission < 0.99f, Camera.Hits) << "Camera height " << Camera.Height;
 				}
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(CommandList, Composite, 0, 0, CompositePixels));
 				ASSERT_EQ(CompositePixels.size(), ComputePixels.size());
 				const size_t Center = (15u * 64u + 32u) * 8u;
 				for (size_t Channel = 0; Channel < 3; ++Channel)

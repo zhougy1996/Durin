@@ -46,7 +46,7 @@ namespace Durin::VulkanRHI
 
 		struct FSession
 		{
-			Testing::FScopedTaskEnvironment Workers{Testing::FTaskEnvironmentOptions{.Workers = 1}};
+			Testing::FScopedTaskEnvironment Workers{Testing::FTaskEnvironmentOptions{.Workers = 0}};
 			Testing::FScopedRHIEnvironment Device{ERHIExecutionMode::Threaded};
 		};
 		inline static std::optional<FScopedVulkanValidationTestConfig> Validation;

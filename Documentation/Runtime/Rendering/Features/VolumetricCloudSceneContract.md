@@ -109,9 +109,10 @@ serialization, eligibility diagnostics and parameter translation on the CPU.
 `RendererSceneTests` checks component registration, deterministic
 selection, ordered replacement, removal, history invalidation and texture
 readiness with native volume textures.
-`SceneRenderQualificationTests` drives a real actor and volume assets through
-offscreen, invalid-input, compute and fragment routes in both replay modes.
-`VolumetricCloudSceneVulkanTests` adds Windows presentation and resize.
+In both replay modes, `SceneRenderQualificationTests` compares offscreen pixels
+with clouds disabled, with the base density missing, and with valid density.
+Disabling the cloud again must restore the original image.
+`VolumetricCloudSceneVulkanTests` presents the scene before and after a Windows viewport resize.
 Generic property editing uses the standard transaction system. Cloud Details
 presentation and volume previews are defined by
 [Volumetric Cloud Authoring](../../../Editor/Architecture/LevelEditing/VolumetricCloudAuthoring.md).

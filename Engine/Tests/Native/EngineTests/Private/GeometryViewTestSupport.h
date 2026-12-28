@@ -2,48 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "MeshShaderEnvironment.h"
-#include "GeometryDepthCaptureTestSupport.h"
-#include "Misc/FileHelper.h"
-#include "NativeTestSupport.h"
-#include "ShaderBuild/ShaderPaths.h"
-#include "PreDisplayReadbackTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
-#include "InstanceCullingCapture.h"
 #include "Rendering/SceneInterface.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "RHIGlobals.h"
 #include "SceneView.h"
 #include "StaticMesh/StaticMeshResources.h"
-#include "../../SceneViewWarmup.h"
-
-namespace Durin::Tests
-{
-	class FGeometryDepthEnvironment : public FMeshShaderEnvironment
-	{
-	public:
-		using FMeshShaderEnvironment::FMeshShaderEnvironment;
-
-		auto SetUp() -> void override
-		{
-			const auto Root = Testing::CreateTestFixtureDirectory("GeometryQualification");
-			std::filesystem::create_directories(Root / "Source");
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(
-				std::as_bytes(std::span(DepthCaptureSource)), Root / "Source/Depth.slang"));
-			FShaderPaths::RegisterMountPoint("/GeometryQualification/",
-				(Root / "Source").generic_string(), (Root / "Cache").generic_string());
-			ASSERT_NO_FATAL_FAILURE(FMeshShaderEnvironment::SetUp());
-			ASSERT_TRUE(PrepareGeometryDepthCaptureShadersSync());
-		}
-
-		auto TearDown() -> void override
-		{
-			GeometryDepthCaptureMap.Reset();
-			FMeshShaderEnvironment::TearDown();
-		}
-	};
-}
+#include "TextureCopyReadbackTestSupport.h"
 
 namespace
 {
@@ -65,72 +32,14 @@ namespace
 		Durin::FRHICommandListImmediate& Commands;
 	};
 
-	auto WaitForRenderCommand(Durin::ERenderCommandFenceMode Mode) -> void
-	{
-		Durin::FRenderCommandFence Fence;
-		Fence.BeginFence(Mode);
-		Fence.Wait();
-	}
-
-	auto PollGeometryTimings() -> void
+	auto ReadGeometryColor(Durin::FRHICommandListImmediate& Commands, Durin::FRHITexture* Target, Durin::FByteBuffer& Pixels) -> void
 	{
 		using namespace Durin;
-		// Vulkan resolves timestamp queries when it collects completed submissions.
-		EnqueueRenderCommand("PollGeometryTimings", [](FRHICommandListImmediate&) {
-			GDynamicRHI->RHICollectCompletedResources();
-		});
-		WaitForRenderCommand(ERenderCommandFenceMode::RenderThread);
+		const FRHITextureSubresourceRange Color{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Commands.Transition({Target, Color, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead});
+		Tests::ReadCopySourcePixels(Commands, Target, Pixels);
+		Commands.Transition({Target, Color, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead});
 	}
-
-	auto ReadVisibilityCounts(const Durin::FInstanceCullingCapture& Capture)
-		-> std::optional<Durin::FGPUCullingVisibilityCounts>
-	{
-		using namespace Durin;
-		if (!Capture.PollVisibility) return {};
-		FGPUCullingVisibilityCounts Counts;
-		auto State = Capture.PollVisibility(Counts);
-		for (uint32 Poll = 0; State == ERHIGPUReadbackState::Pending && Poll < 128; ++Poll)
-		{
-			EnqueueRenderCommand("PollGeometryVisibility", [](FRHICommandListImmediate& Commands) {
-				Commands.PollReadbacks();
-			});
-			WaitForRenderCommand(ERenderCommandFenceMode::RHIThread);
-			State = Capture.PollVisibility(Counts);
-		}
-		EXPECT_EQ(State, ERHIGPUReadbackState::Ready);
-		if (State == ERHIGPUReadbackState::Ready) return Counts;
-		return {};
-	}
-
-	auto MakeGeometryTestView(const Durin::FSceneViewInitOptions& Options) -> Durin::FSceneView
-	{
-		Durin::FSceneView View(Options);
-		View.SetViewRectangle(Options.UnconstrainedViewRect);
-		return View;
-	}
-
-	auto CaptureFirstShadowCascade(Durin::Tests::FPassCapture& Reads, Durin::FByteBuffer& Pixels) -> void
-	{
-		Reads.TextureCaptures.push_back({"Scene.DirectionalShadow", 0, true,
-			[&Pixels](Durin::FRDGBuilder& Graph, const Durin::FRDGTextureParameter& Depth, uint32) {
-				ASSERT_EQ(Depth.Range.FirstArrayLayer, 0u);
-				ASSERT_EQ(Depth.Range.NumArrayLayers, 1u);
-				Durin::Tests::AddDepthReadbackPass(Graph, Depth.Texture, Pixels);
-			}});
-	}
-
-	struct FGeometryViewCapture
-	{
-		Durin::FSceneViewRenderOptions Options{};
-		uint64* WarmupNanoseconds = nullptr;
-		uint64* RecordingNanoseconds = nullptr;
-		Durin::FSceneViewStatistics* Statistics = nullptr;
-		const Durin::Tests::FPassCapture* Readbacks = nullptr;
-		Durin::FInstanceCullingCapture* CullingCapture = nullptr;
-		Durin::FRDGCapture* OutGraph = nullptr;
-		// Stateless pixel checks can observe the first ready draw. Timed and history-sensitive views warm up separately.
-		bool bCaptureFirstReadyFrame = false;
-	};
 
 	struct FReleaseMesh
 	{
@@ -145,69 +54,30 @@ namespace
 	auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
-		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {},
-		const FGeometryViewCapture& Capture = {}) -> Durin::ERenderViewResult
+		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {}) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
-		if (Capture.WarmupNanoseconds) *Capture.WarmupNanoseconds = 0;
-		if (Capture.RecordingNanoseconds) *Capture.RecordingNanoseconds = 0;
 		FTextureRHIRef PendingTarget;
 		auto Result = ERenderViewResult::RendererResourcesPending;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
-			FSceneViewFamily Family(&Scene, View, Capture.Options);
+			FSceneViewFamily Family(&Scene, View);
 			for (auto& Submitted : Family.GetViews()) Submitted.ResolvePostProcessMaterials_GameThread();
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				auto Target = std::move(PendingTarget);
 				FGeometryQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				Family.StatisticsScope = Capture.Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
-				if (Capture.bCaptureFirstReadyFrame)
-				{
-					ASSERT_FALSE(View.State);
-				}
-				else
-				{
-					const auto Start = std::chrono::steady_clock::now();
-					const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
-					if (Capture.WarmupNanoseconds) *Capture.WarmupNanoseconds += static_cast<uint64>(
-						std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count());
-					if (State == ERenderViewResult::RendererResourcesPending)
-					{
-						PendingTarget = std::move(Target);
-						return;
-					}
-					if (State != ERenderViewResult::Success)
-					{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				}
 				if (BeforeDraw) BeforeDraw();
-				if (Capture.Readbacks) Capture.Readbacks->AttachTo(Family);
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				Family.bCaptureGraph = Capture.CullingCapture || Capture.OutGraph;
-				const auto RecordingStart = std::chrono::steady_clock::now();
-				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
-				Result = Outcome.Result;
-				if (Capture.bCaptureFirstReadyFrame && Result == ERenderViewResult::RendererResourcesPending)
+				Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+				if (Result == ERenderViewResult::RendererResourcesPending)
 				{
 					PendingTarget = std::move(Target);
 					return;
 				}
-				if (Capture.OutGraph && Result == ERenderViewResult::Success)
-				{
-					ASSERT_TRUE(Outcome.GraphCapture);
-					*Capture.OutGraph = *Outcome.GraphCapture;
-				}
-				if (Capture.CullingCapture) *Capture.CullingCapture = Outcome.InstanceCulling;
-				if (Capture.Statistics && Result == ERenderViewResult::Success)
-				{
-					ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
-					*Capture.Statistics = Outcome.PerViewStatistics.front();
-				}
-				if (Capture.RecordingNanoseconds) *Capture.RecordingNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-					std::chrono::steady_clock::now() - RecordingStart).count());
 				if (Result == ERenderViewResult::Success && AfterDraw) AfterDraw(Commands, Target);
 			});
 			FlushRenderingCommands();

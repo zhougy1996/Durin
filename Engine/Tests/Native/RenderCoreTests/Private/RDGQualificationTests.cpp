@@ -3,7 +3,14 @@
 #include "RHICommandList.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RDGCompileTestSupport.h"
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FProductionTaskEnvironment> Environments;
+}
 
 namespace Durin
 {

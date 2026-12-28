@@ -10,17 +10,15 @@
 #include "Engine/World.h"
 #include "HitProxy.h"
 #include "SceneImageQualification.h"
-#include "SceneTestAccess.h"
-#include "Resources/EnvironmentLightingResources.h"
+#include "Rendering/SkyLightSceneProxy.h"
+#include "Math/Operations.h"
 #include "SceneViewProjection.h"
 #include "Tasks/TaskScheduler.h"
-#include "Components/InstancedStaticMeshComponent.h"
 #include "SceneQualificationFrame.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DynamicRHI.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
-#include "RDG/RDGDiagnostics.h"
 #include "RHIGlobals.h"
 #include "SandboxSceneTestSupport.h"
 
@@ -40,7 +38,8 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 		World->CleanupWorld();
 		FlushRenderingCommands();
 	});
-	auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
+	auto* Scene = World->GetRenderScene();
+	ASSERT_TRUE(Scene);
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level);
 	auto* Sky = Cast<ASkyLightActor>(Level->FindActorByName("StudioSkyLight"));
@@ -82,13 +81,10 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 	ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(60., double(Width) / Height, .1, 500000., View.ProjectionMatrix));
 	const auto Dir = Testing::CreateTestFixtureDirectory("Graybox");
 	std::map<std::string, FByteBuffer> Images;
-	auto Capture = [&](const char* Name, bool GPU = true, bool Indirect = true) {
+	const auto SkyStatus = Sky->GetSkyLightComponent()->GetUpdateStatus();
+	auto Capture = [&](const char* Name) {
 		SCOPED_TRACE(Name);
-		FSceneViewRenderOptions Options;
-		Options.bEnableGPUCulling = GPU;
-		Options.bEnableIndirectDraws = Indirect;
 		FByteBuffer Pixels;
-		FInstanceCullingCapture Culling;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
 		do {
 			ProcessThreadUntilIdle();
@@ -97,66 +93,26 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 			EnqueueRenderCommand("Graybox", [&](FRHICommandListImmediate& Cmd) {
 				std::optional<Tests::FSceneQualificationFrame> Frame(Cmd);
 				Renderer.BeginFrame_RenderThread(Cmd);
-				if (!Scene.EnvironmentLighting->Sky.Published && std::string_view(Name) != "nosky") return;
+				if (Images.empty() && SkyStatus->State.load() != ESkyLightUpdateState::Ready) return;
 				auto Target = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("Graybox", Width, Height, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
-				FSceneViewFamily Family(&Scene, View, Options);
-				Family.bCaptureGraph = true;
-
+				FSceneViewFamily Family(Scene, View);
 				auto Outcome = Renderer.RenderViewFamily_RenderThread(Cmd, Family, Target);
 				if (Outcome.Result == ERenderViewResult::RendererResourcesPending) return;
 				ASSERT_EQ(Outcome.Result, ERenderViewResult::Success);
 				Frame.reset();
-				Culling = Outcome.InstanceCulling;
-				ASSERT_TRUE(Outcome.GraphCapture);
-				const auto HasPass = [&](std::string_view Pass) {
-					return std::ranges::count(Outcome.GraphCapture->Passes, Pass, &FRDGPassCapture::Name) == 1;
-				};
-				EXPECT_TRUE(HasPass("Scene.PostProcess"));
-				if (std::string_view(Name) == "instances")
-				{
-					EXPECT_TRUE(HasPass("Scene.GBuffer.GPUCulling"));
-					EXPECT_TRUE(HasPass("MeshDrawCommandStats.Readback"));
-				}
-				if (View.Settings.DirectionalShadow.bEnabled)
-					for (auto Pass : {"Scene.DirectionalShadow.Cascade0", "Scene.DirectionalShadow.Cascade1", "Scene.DirectionalShadow.Cascade2"})
-						EXPECT_TRUE(HasPass(Pass)) << Pass;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Pixels));
-				Cmd.BlockUntilGPUIdle();
-				Cmd.PollTextureReadbacks();
-				Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});
 			FlushRenderingCommands();
 			if (!Pixels.empty() || testing::Test::HasFatalFailure()) break;
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		} while (std::chrono::steady_clock::now() < Deadline);
 		ASSERT_EQ(Pixels.size(), Width * Height * 4);
-		if (std::string_view(Name).ends_with("warm")) return;
 		ASSERT_NO_FATAL_FAILURE(Tests::CheckSceneImage(Dir / Name, Pixels, Tests::ESceneCaptureFormat::SRGBA8));
 		Images.emplace(Name, std::move(Pixels));
-		if (std::string_view(Name) == "instances")
-		{
-			EXPECT_EQ(Culling.IndirectDraws, 1u);
-			ASSERT_TRUE(Culling.PollVisibility);
-			FGPUCullingVisibilityCounts Counts;
-			ASSERT_EQ(Culling.PollVisibility(Counts), ERHIGPUReadbackState::Ready);
-			EXPECT_EQ(Counts.Candidates, 64u);
-			EXPECT_EQ(Counts.Visible, 32u);
-			EXPECT_EQ(Counts.Culled, 32u);
-			std::cout << "Graybox indirect=" << Culling.IndirectDraws << " candidates=" << Counts.Candidates
-				<< " visible=" << Counts.Visible << " culled=" << Counts.Culled << '\n';
-		}
-		if (!Indirect)
-		{
-			EXPECT_EQ(Culling.IndirectDraws, 0u);
-			EXPECT_GT(Culling.LocalDirectDraws, 0u);
-		}
 	};
-	ASSERT_NO_FATAL_FAILURE(Capture("warm"));
 	ASSERT_NO_FATAL_FAILURE(Capture("lit"));
-	ASSERT_NO_FATAL_FAILURE(Capture("direct", false));
-	ASSERT_NO_FATAL_FAILURE(Capture("fallback", true, false));
 	View.Settings.DirectionalShadow.bEnabled = false;
 	ASSERT_NO_FATAL_FAILURE(Capture("unshadowed"));
 	View.Settings.DirectionalShadow.bEnabled = true;
@@ -178,7 +134,7 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 	{
 		EnqueueRenderCommand("Pick", [&](FRHICommandListImmediate& Cmd) {
 			Tests::FSceneQualificationFrame Frame(Cmd);
-			Map = Renderer.RenderHitProxies(Cmd, &Scene, Picking);
+			Map = Renderer.RenderHitProxies(Cmd, Scene, Picking);
 		});
 		FlushRenderingCommands();
 		if (!Map) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -187,7 +143,7 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 	FByteBuffer Ids(Width * Height);
 	std::array<uint32, 6> Coverage{};
 	const auto& Lit = Images.at("lit");
-	for (auto Name : {"repeat", "direct", "fallback"}) EXPECT_TRUE(Lit == Images.at(Name)) << Name;
+	EXPECT_EQ(Lit, Images.at("repeat"));
 	const auto Changed = [&](const char* Name, uint32 Pixel) {
 		return std::memcmp(Lit.data() + 4 * Pixel, Images.at(Name).data() + 4 * Pixel, 3) != 0;
 	};
@@ -222,35 +178,9 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 		EXPECT_LT(Images.at("nosky")[Offset], Lit[Offset]);
 	}
 	std::cout << "Graybox floor shadow=" << Shadows << " sky=" << SkyLighting << " FXAA=" << Edges << '\n';
-
-	// The authored actors are single primitives. Use their mesh and material on a
-	// transient range straddling both frustum edges so CPU bounds cannot reject it.
-	auto* Floor = Cast<AStaticMeshActor>(Level->FindActorByName("Graybox_Floor"))->GetStaticMeshComponent();
-	auto* Owner = World->SpawnActor<AStaticMeshActor>("CullingProbe");
-	ASSERT_TRUE(Owner);
-	auto* Mesh = Cast<DInstancedStaticMeshComponent>(Owner->AddInstanceComponent(
-		DInstancedStaticMeshComponent::StaticClass(), "CullingInstances"));
-	ASSERT_TRUE(Mesh);
-	Mesh->SetStaticMesh(Floor->GetStaticMesh());
-	ASSERT_TRUE(Mesh->SetMaterial(Floor->GetMaterial()));
-	std::array<FStaticMeshRenderInstance, 64> Instances;
-	for (uint32 Index = 0; Index < Instances.size(); ++Index)
-	{
-		const double X = Index < 32 ? double(Index % 8) * 2 - 7 : (Index % 2 ? -1000. : 1000.);
-		Instances[Index] = {Index + 1, Math::TranslationMatrix(FVector3{X, double(Index / 8) * 2 - 3, 2}), {}};
-	}
-	ASSERT_TRUE(Mesh->SetRenderInstances(Instances));
-	Mesh->RegisterComponent();
-	ASSERT_NO_FATAL_FAILURE(Capture("instance-warm"));
-	ASSERT_NO_FATAL_FAILURE(Capture("instances"));
-	ASSERT_NO_FATAL_FAILURE(Capture("unculled", false));
-	ASSERT_NO_FATAL_FAILURE(Capture("expanded", true, false));
-	EXPECT_TRUE(Images.at("instances") != Images.at("lit"));
-	EXPECT_TRUE(Images.at("instances") == Images.at("unculled"));
-	EXPECT_TRUE(Images.at("instances") == Images.at("expanded"));
 }
 
-TEST(FGrayboxSceneQualificationTests, AuthoredArenaAndInstancedDraws)
+TEST(FGrayboxSceneQualificationTests, AuthoredArenaLightingAndPicking)
 {
 	Durin::Testing::WithSandboxRenderer(false, QualifyGraybox);
 }

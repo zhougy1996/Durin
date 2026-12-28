@@ -232,8 +232,7 @@ namespace Durin
 	}
 
 	auto FScene::CacheMeshDrawCommands(FRDGBuilder& Graph,
-		std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config,
-		std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask
+		std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config) -> Tasks::FTask
 	{
 		CheckRenderingThread();
 		WaitForCacheMeshDrawCommandsTask();
@@ -250,7 +249,7 @@ namespace Durin
 				for (auto& Range : Ranges) Range.DeferredFinalizeMeshDrawCommands();
 				Ranges.clear();
 			}
-		}, Prerequisites);
+		});
 		return CacheMeshDrawCommandsTask;
 	}
 

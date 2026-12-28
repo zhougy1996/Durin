@@ -2,7 +2,7 @@
 
 Summary: Separate the visible CPU light set from GPU admission and give forward and deferred passes a counted local-light buffer with an explicit budget.
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -13,6 +13,8 @@ Stage 0 audited Durin at `1dd30a3a5` and the installed UE 5.8 desktop renderer.
 The [previous plan](Archive/2026-11/LocalLightViewRequirements.md) established pass demand.
 The [forward lighting contract](../Runtime/Rendering/Features/ForwardLighting.md)
 describes the shipping ABI. Stage 1 implements the shared view buffer. Stage 2 qualifies 32 records with a per-view override. The owner deferred selection of a new default until there is a representative target workload and hardware. Ordinary views continue to use four.
+
+The local-light captures and timings below are historical. The cloud scene tests no longer inject receiver or light proxies to collect them.
 
 ## UE 5.8 correspondence
 
@@ -55,7 +57,7 @@ Directional-light selection, cascade data (448 bytes) and environment controls h
 
 #### Stage 1 qualification (Win64, Vulkan)
 
-The reference uses parent `b751c0494` with the capture fixture only. Set `DURIN_LOCAL_LIGHT_CAPTURES` to separate directories on each revision and run `DevTool.bat test VolumetricCloudSceneVulkanTests`. Compare the raw 96 x 64 captures. Final and Lit wireframe use RGBA8. Isolated Local reads the actual RGBA16F deferred attachment. The fixed camera sees a single Lit receiver. Additional masked, Unlit and Lit translucent surfaces enter for the subsequent hybrid and failure tests.
+The reference uses parent `b751c0494` with the capture fixture only. The original `VolumetricCloudSceneVulkanTests` fixture wrote raw 96 x 64 captures to separate `DURIN_LOCAL_LIGHT_CAPTURES` directories for each revision. Final and Lit wireframe use RGBA8. Isolated Local reads the actual RGBA16F deferred attachment. The fixed camera sees a single Lit receiver. Additional masked, Unlit and Lit translucent surfaces enter for the subsequent hybrid and failure tests.
 
 | Visible / uploaded | Final SHA-256 prefix | Local SHA-256 prefix | Forward SHA-256 prefix |
 | --- | --- | --- | --- |
@@ -112,7 +114,7 @@ Gather/sort and record packing are render-thread CPU intervals. GPU timestamps c
 | dense | 32 | 4 | 124.05 / 7.40 | 256 / 256 | 1.321 | 0.795 | 19.456 / 25.300 |
 | dense | 32 | 32 | 134.40 / 13.10 | 2048 / 2048 | 5.394 | 3.924 | 27.361 / 43.206 |
 
-Set `DURIN_LOCAL_LIGHT_SAMPLES` to a writable CSV filename and run `DevTool.bat test VolumetricCloudSceneVulkanTests` to repeat the measurements. The [512 raw samples](../../Engine/Tests/Native/EngineTests/Data/ViewLocalLightResources/Stage2-GTX1060.csv) include all individual pass timings for recomputing medians and nearest-rank P95.
+The original `VolumetricCloudSceneVulkanTests` fixture wrote these measurements to `DURIN_LOCAL_LIGHT_SAMPLES`. The [512 raw samples](../../Engine/Tests/Native/EngineTests/Data/ViewLocalLightResources/Stage2-GTX1060.csv) include all individual pass timings for recomputing medians and nearest-rank P95.
 
 The counted shader visits every admitted record at every shaded receiver pixel. A spatial index could skip out-of-range lights in the sparse layout. The dense layout has co-located spheres that cover the same receivers, so sphere-based binning removes zero of those 32 entries in a covered cell. These samples do not measure index construction or supply a cross-device frame target.
 

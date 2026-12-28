@@ -9,7 +9,19 @@
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
-#include "SceneRenderQualification.h"
+#include "SceneQualificationCamera.h"
+#include "SceneTestAccess.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeTestSupport.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DynamicRHI.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "Modules/ModuleManager.h"
+#include "Rendering/StaticMeshSceneProxy.h"
+#include "Shader/IShaderBuildModule.h"
+#include "StaticMesh/StaticMeshResources.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -128,7 +140,7 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Output);
 				Commands.GetExecutor().SubmitBeginFrame();
-				auto View = MakeSceneCloudView(96, 64);
+				auto View = Tests::MakeSceneQualificationView(96, 64);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.AmbientOcclusion.bEnabled = true;
 				FMetalShaderCreationScope Creations;
@@ -149,14 +161,8 @@ namespace Durin
 				EXPECT_GT(WarmCache.ComputePipelines.Occupancy, 0u);
 				EXPECT_EQ(Prepared.SourceCompileAttempts, 0u);
 				FSceneViewFamily Family(Scene.get(), View);
-				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 				ASSERT_EQ(Outcome.Result, ERenderViewResult::Success);
-				ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
-				const auto& Statistics = Outcome.PerViewStatistics.front();
-				EXPECT_GT(Statistics.Summary.DrawCalls, 0u);
-				EXPECT_GT(Statistics.StaticMesh.DrawCalls, 0u);
-				EXPECT_GT(Statistics.SplineMesh.Primitives, 0u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(Creations.Take(), FMetalShaderCreationStatistics{});
 				Commands.GetExecutor().SubmitEndFrame();

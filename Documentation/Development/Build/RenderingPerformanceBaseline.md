@@ -26,8 +26,12 @@ target's compile definitions. Run correctness gates separately from timing
 acceptance.
 
 For functional regression coverage use `RenderContractTests`,
-`VulkanRHIIntegrationTests` and `DirectionalShadowBaselineVulkanTests`.
+`VulkanRHIIntegrationTests`, `GBufferQualificationTests` and `DirectionalShadowBaselineVulkanTests`.
 Run the following measurement targets separately from those checks.
+
+Use the production scheduler default and record the actual worker count from
+the startup log. Run targets separately on an idle host. A correctness run
+with a smaller worker pool provides no timing baseline.
 
 ## Measurement Inventory
 
@@ -40,15 +44,27 @@ Run the following measurement targets separately from those checks.
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
 | `StaticMeshRenderPreparationQualificationTests` | Disjoint and mixed static and dynamic views | visible primitives, command hits, misses and dynamic builds. The retired geometry preparation container has no timing or capacity metric |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and persistent command hits/misses |
-| `DirectionalShadowPerformanceVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
+| `GPUScenePerformanceVulkanTests` | 64 colored box instances and an optional wrapped dispatch benchmark | Mean batch wall time per rendered frame and optional dispatch CSV |
+| `DirectionalShadowPerformanceVulkanTests` | Five boxes and a receiver under a directional light, 1920x1080 | Mean batch wall time per rendered frame through GPU completion, 30 warm-up and 120 measured frames |
 | `MetalReassociationTests` | Native Metal paired shader comparison on macOS | GPU command-buffer median/p95, paired deltas, output differences and a split-origin visibility check |
 | `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
-| `GBufferQualificationTests` | 1920x1080 production GBuffer/deferred/AO/shadow/contact/postprocess frame | per-pass and total GPU median/p95, retained and peak memory, output parity |
 | `VolumetricCloudQualificationTests` | Spatial compute/fragment routes and temporal quality tiers | GPU median/p95, samples, route counters, history and retained target bytes, output parity |
 
 Do not add a target to this domain merely because it initializes Vulkan. It must
 own a stable performance, scale, or memory workload and publish reproducible
 observations. Correctness-only Vulkan integration remains outside this catalog.
+
+### GPUScene measurements
+
+On Windows, `GPUScenePerformanceVulkanTests` runs `MeasuresInstanceGrid` with
+the production worker count. It renders a 256x256 grid using the default view
+settings. After 30 warm-up frames, the test measures 120 submissions through
+GPU completion. The interval excludes world updates and image readback.
+Historical per-pass and forced-path measurements used different workloads.
+
+For `MeasuresWrappedDispatch`, set `DURIN_WRAPPED_DISPATCH_CSV` to a writable
+absolute file path. This optional benchmark requires GPU timestamps and large
+storage buffers.
 
 ### Metal floating-point reassociation
 

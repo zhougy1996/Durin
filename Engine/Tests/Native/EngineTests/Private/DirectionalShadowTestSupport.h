@@ -1,276 +1,142 @@
 #pragma once
 
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeTaskEnvironment.h"
-#include "NativeAssetEnvironment.h"
-#include "NativeRenderingEnvironment.h"
-#include "../../SceneViewWarmup.h"
-#include "Materials/MaterialInterface.h"
-#include "PreDisplayReadbackTestSupport.h"
-#include "GBufferReadbackTestSupport.h"
-#include "TextureCopyReadbackTestSupport.h"
-#include "Materials/MaterialExpressionTextureCoordinates.h"
-#include "Materials/MaterialExpressionVector.h"
-#include "QualificationViewPreparation.h"
-#include "DObject/Package.h"
-#include "AssetRegistry/Scan.h"
-#include "Misc/MountPaths.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
-#include "CoreGlobals.h"
-#include "Components/SkyLightComponent.h"
-#include "SkyMeshTestSupport.h"
 #include "EngineTestEnvironment.h"
-#include "Actors/SkyLightActor.h"
-#include "Engine/World.h"
-#include "Engine/Level.h"
-#include "Rendering/SkyLightSceneProxy.h"
+#include "SandboxSceneTestSupport.h"
+#include "SceneQualificationFrame.h"
+#include "Actors/DirectionalLightActor.h"
+#include "Actors/StaticMeshActor.h"
+#include "Asset/Load.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "DObject/StrongObjectPtr.h"
 #include "DynamicRHI.h"
-#include "Asset/AssetCompilingManager.h"
-#include "DObject/DObjectGlobals.h"
-#include "DObject/ObjectLifecycle.h"
-#include "LightSceneTestSupport.h"
-#include "Rendering/StaticMeshSceneProxy.h"
-#include "Rendering/InstancedStaticMeshSceneProxy.h"
-#include "GBufferContract.h"
-#include "HAL/PlatformLTS.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialInstance.h"
-#include "Hash/XxHash.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialShaderMap.h"
+#include "Engine/World.h"
 #include "Math/Operations.h"
-#include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
-#include "NativeTestSupport.h"
-#include "RHICommandList.h"
-#include "RDG/RDG.h"
-#include "RDG/RDGParameterStruct.h"
 #include "RendererModule.h"
-#include "Resources/RendererResourceCoordinator.h"
-#include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/DirectionalShadowView.h"
-#include "Renderers/ShadowMapLayout.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
-#include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
-#include "SceneTestAccess.h"
-#include "SceneInfo.h"
-#include "Renderers/SceneOcclusion.h"
-#include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/ViewInfo.h"
-#include "Scene.h"
-#include "GPUScene.h"
-#include "Rendering/SplineMeshSceneProxy.h"
-#include "SceneView.h"
-#include "StaticMesh/StaticMeshResources.h"
-#include "GeometryDepthCaptureTestSupport.h"
-#include "Renderers/DirectionalShadowRenderer.h"
-#include "ShaderBuild/ShaderPaths.h"
-#include "Misc/FileHelper.h"
-
+#include "SceneViewProjection.h"
+#include "StaticMesh/StaticMesh.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
-namespace
+namespace Durin::Tests
 {
-	class FDirectionalShadowAssetCompilingEnvironment final
-		: public Durin::Testing::FAssetEnvironment
+	inline auto SumRGB(const FByteBuffer& Pixels) -> uint64
 	{
-	public:
-		auto SetUp() -> void override
+		uint64 Sum = 0;
+		for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+			Sum += uint8(Pixels[Offset]) + uint8(Pixels[Offset + 1]) + uint8(Pixels[Offset + 2]);
+		return Sum;
+	}
+
+	struct FBoxScene
+	{
+		FRendererModule& Renderer;
+		DWorld& World;
+		FSceneInterface* Scene;
+		DDirectionalLightComponent& Light;
+		AStaticMeshActor& CenterBox;
+		FSceneViewInitOptions View;
+		FTextureRHIRef Target;
+
+		auto Draw(FRHICommandListImmediate& Commands) const -> ERenderViewResult
 		{
-			const auto Root = Durin::Testing::CreateTestFixtureDirectory("ShadowDepthQualification");
-			std::filesystem::create_directories(Root / "Source");
-			const auto Source = Durin::Tests::DepthCaptureSource;
-			ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::span(
-				reinterpret_cast<const std::byte*>(Source.data()), Source.size()), Root / "Source/Depth.slang"));
-			Durin::FShaderPaths::RegisterMountPoint("/GeometryQualification/",
-				(Root / "Source").generic_string(), (Root / "Cache").generic_string());
-			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
-			ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
-			ASSERT_TRUE(Durin::RefreshAssetRegistry());
-			Durin::InitializeAssetCompilingManager();
-			Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
-			ASSERT_TRUE(Durin::Tests::PrepareGeometryDepthCaptureShadersSync());
+			FSceneQualificationFrame Frame(Commands);
+			Renderer.BeginFrame_RenderThread(Commands);
+			FSceneViewFamily Family(Scene, View);
+			return Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
 		}
 
-		auto TearDown() -> void override
+		void Capture(FByteBuffer& Pixels) const
 		{
-			Durin::Tests::GeometryDepthCaptureMap.Reset();
-			Durin::ShutdownAssetCompilingManager();
-			FAssetEnvironment::TearDown();
-			Durin::FModuleManager::Get().UnloadModule("ShaderBuild", true);
-		}
-	};
-
-	struct FPrimitivePlacement
-	{
-		Durin::FVector3 Translation{0.0};
-		Durin::FVector3 Scale{1.0};
-		double RotationYDegrees = 0.0;
-		double RotationZDegrees = 0.0;
-		bool bMasked = false;
-		bool bSingleSidedBox = false;
-	};
-
-	Durin::FViewRenderTelemetry GLastTelemetry;
-
-	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
-	{
-		GLastTelemetry = Telemetry;
-	}
-
-
-	auto MakeQuadRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
-	{
-		auto Data = std::make_unique<Durin::FStaticMeshRenderData>();
-		Data->MaterialSlots = {{"Surface", 0}};
-		auto& LOD = Data->LODResources.emplace_back();
-		const std::vector<Durin::FVector3f> Positions{
-			{-1.0f, -1.0f, 0.0f},
-			{1.0f, -1.0f, 0.0f},
-			{1.0f, 1.0f, 0.0f},
-			{-1.0f, 1.0f, 0.0f}
-		};
-		LOD.VertexBuffers.PositionVertexBuffer.Init(Positions);
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(
-			std::vector<Durin::FVector3f>(4, {0.0f, 0.0f, 1.0f}),
-			std::vector<Durin::FVector4f>(4, {1.0f, 0.0f, 0.0f, 1.0f})
-		);
-		std::array<std::vector<Durin::FVector2f>, Durin::MaxStaticMeshUVChannels>
-			UVs;
-		UVs[0] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(
-			std::move(UVs), 4, 1
-		);
-		LOD.VertexBuffers.ColorVertexBuffer.Init(
-			std::vector<Durin::FVector4f>(4, Durin::FVector4f(1.0f)), 4
-		);
-		LOD.IndexBuffer.Init({0, 1, 2, 0, 2, 3});
-		LOD.Sections.push_back({.Name = "Surface", .FirstIndex = 0, .IndexCount = 6, .MinVertexIndex = 0, .MaxVertexIndex = 3, .MaterialSlotIndex = 0, .LocalBounds = Durin::FBox({-1.0, -1.0, 0.0}, {1.0, 1.0, 0.0})});
-		LOD.LocalBounds = LOD.Sections[0].LocalBounds;
-		LOD.NumTexCoords = 1;
-		LOD.bHasColorVertexData = true;
-		Data->LODVertexFactories.resize(1);
-		Data->RecalculateBounds();
-		return Data;
-	}
-
-	auto MakeBoxRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
-	{
-		auto Data = MakeQuadRenderData();
-		auto& LOD = Data->LODResources[0];
-		LOD.VertexBuffers.PositionVertexBuffer.Init({
-			{-1,-1,-1}, {1,-1,-1}, {1,1,-1}, {-1,1,-1},
-			{-1,-1,1}, {1,-1,1}, {1,1,1}, {-1,1,1}});
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(
-			std::vector<Durin::FVector3f>(8, {0,0,1}), std::vector<Durin::FVector4f>(8, {1,0,0,1}));
-		std::array<std::vector<Durin::FVector2f>, Durin::MaxStaticMeshUVChannels> UVs;
-		UVs[0].resize(8);
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(UVs), 8, 1);
-		LOD.VertexBuffers.ColorVertexBuffer.Init(std::vector<Durin::FVector4f>(8, Durin::FVector4f(1)), 8);
-		LOD.IndexBuffer.Init({0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,3,7,6,3,6,2,0,4,7,0,7,3,1,2,6,1,6,5});
-		LOD.Sections[0].IndexCount = 36;
-		LOD.Sections[0].MaxVertexIndex = 7;
-		LOD.LocalBounds = Durin::FBox({-1,-1,-1},{1,1,1});
-		LOD.Sections[0].LocalBounds = LOD.LocalBounds;
-		Data->RecalculateBounds();
-		return Data;
-	}
-
-	auto MakeMaterialInstance(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor,
-		Durin::EMaterialShadingModel ShadingModel, const Durin::FVector3& Emissive, float Opacity, bool bTwoSided)
-		-> Durin::DMaterialInstanceConstant*
-	{
-		static uint64 MaterialIndex = 0;
-		++MaterialIndex;
-		static Durin::FObjectKey RootHandle;
-		auto* Root = Durin::Cast<Durin::DMaterial>(RootHandle.ResolveObjectPtr());
-		if (!Durin::IsValid(Root))
-		{
-			Root = Durin::NewObject<Durin::DMaterial>();
-			if (!Root || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root))
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			do
 			{
-				ADD_FAILURE() << "Failed to create the shared variant graph.";
-				return {};
+				ProcessThreadUntilIdle();
+				FAssetCompilingManager::Get().ProcessAsyncTasks();
+				World.Tick({.DeltaSeconds = 0.f});
+				ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
+				EnqueueRenderCommand("CaptureBoxScene", [&](FRHICommandListImmediate& Commands) {
+					Result = Draw(Commands);
+					if (Result == ERenderViewResult::Success)
+						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+				});
+				FlushRenderingCommands();
+				if (Result == ERenderViewResult::RendererResourcesPending)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					continue;
+				}
+				ASSERT_EQ(Result, ERenderViewResult::Success);
+				ASSERT_EQ(Pixels.size(), size_t(Target->GetSizeX()) * Target->GetSizeY() * 4);
+				return;
+			} while (std::chrono::steady_clock::now() < Deadline);
+			FAIL() << "Box scene did not become ready";
+		}
+	};
+
+	inline void WithBoxScene(uint32 Width, uint32 Height, const std::function<void(FBoxScene&)>& Run)
+	{
+		Testing::WithSandboxRenderer(false, [&](FRendererModule& Renderer) {
+			Testing::FEngineTestEnvironment Engine;
+			ASSERT_TRUE(Engine.InitForRendering(Renderer));
+			TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+			ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+			const std::shared_ptr<void> Cleanup(nullptr, [&](void*) {
+				World->CleanupWorld();
+				FlushRenderingCommands();
+			});
+			FSoftObjectPath Path;
+			ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Models/Box.Box", Path));
+			auto* Mesh = LoadObject<DStaticMesh>(Path);
+			ASSERT_TRUE(Mesh);
+			FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
+
+			auto* Sun = World->SpawnActor<ADirectionalLightActor>("Sun");
+			ASSERT_TRUE(Sun);
+			FTransform Rotation;
+			Rotation.Rotation = Math::MakeQuaternionFromAxisAngleDegrees(125.0, FVector3{0, 1, 0});
+			ASSERT_TRUE(Sun->SetActorTransform(Rotation));
+			auto* Light = Sun->GetLightComponent();
+			Light->SetIntensity(3.0f);
+			Light->SetCastShadows(true);
+			Light->SetShadowDistance(40.0);
+
+			// A low platform receives shadows from five separated boxes.
+			AStaticMeshActor* Center = nullptr;
+			for (int Index = -1; Index < 5; ++Index)
+			{
+				auto* Actor = World->SpawnActor<AStaticMeshActor>();
+				ASSERT_TRUE(Actor);
+				auto* Component = Actor->GetStaticMeshComponent();
+				Component->SetStaticMesh(Mesh);
+				const auto Bounds = Component->GetLocalBounds();
+				const auto HalfSize = Bounds.GetExtent();
+				ASSERT_TRUE(HalfSize.x > 0 && HalfSize.y > 0 && HalfSize.z > 0);
+				const bool Floor = Index < 0;
+				const FVector3 CenterPoint = Floor ? FVector3{12, 0, -3.25}
+					: FVector3{11.0 + Index % 2 * 3, (Index - 2) * 3.0, -1.5};
+				FTransform Transform;
+				Transform.Scale3D = (Floor ? FVector3{9, 12, 0.25} : FVector3{1, 1, 1.5}) / HalfSize;
+				Transform.Translation = CenterPoint - Bounds.GetCenter() * Transform.Scale3D;
+				ASSERT_TRUE(Actor->SetActorTransform(Transform));
+				if (Index == 2) Center = Actor;
 			}
-			// Instances with the root's static properties use its shader map.
-			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Root));
-			Durin::DObject* RootObject = Root;
-			Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
-				std::span<Durin::DObject* const>(&RootObject, 1));
-			RootHandle = Durin::FObjectKey(Root);
-		}
-		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), std::format("DirectionalShadowMaterial{}", MaterialIndex));
-		Durin::FMaterialPropertyOverrides Overrides;
-		Overrides.bOverrideBlendMode = true;
-		Overrides.bOverrideShadingModel = true;
-		Overrides.bOverrideTwoSided = true;
-		Overrides.bOverrideOpacityMaskThreshold = true;
-		Overrides.Values.BlendMode = BlendMode;
-		Overrides.Values.ShadingModel = ShadingModel;
-		Overrides.Values.bTwoSided = bTwoSided;
-		Overrides.Values.OpacityMaskThreshold = 0.4f;
-		EXPECT_TRUE(Material->SetParentAndPropertyOverrides(Root, Overrides));
-		// Recreate the old Unlit color explicitly; the new execution root is EmissiveColor.
-		const auto AuthoredEmissive = ShadingModel == Durin::EMaterialShadingModel::Unlit
-			? Durin::FVector3(std::clamp(BaseColor.x, 0.0, 1.0), std::clamp(BaseColor.y, 0.0, 1.0), std::clamp(BaseColor.z, 0.0, 1.0)) + Emissive
-			: Emissive;
-		EXPECT_TRUE(Material->SetVectorParameterValue(
-			Durin::AssetForge::Builtins::MaterialParameters::EmissiveName(), AuthoredEmissive));
-		EXPECT_TRUE(Material->SetVectorParameterValue(
-			Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), BaseColor));
-		if (BlendMode == Durin::EMaterialBlendMode::Translucent)
-			EXPECT_TRUE(Material->SetScalarParameterValue(
-				Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-		if (BlendMode == Durin::EMaterialBlendMode::Masked)
-			EXPECT_TRUE(Material->SetScalarParameterValue(
-				Durin::AssetForge::Builtins::MaterialParameters::OpacityMaskName(), 1.0f));
-		if (Material->GetMaterialResourceStatus().State == Durin::EMaterialResourceState::Unrequested)
-			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Material));
-		Durin::DObject* Object = Material;
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
-			std::span<Durin::DObject* const>(&Object, 1));
-		if (!Material->GetMaterialResourceStatus().IsReady()
-			|| !Material->GetGameThreadShaderMap())
-		{
-			std::string Errors;
-			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics())
-				Errors += Diagnostic.Message + "\n";
-			ADD_FAILURE() << "Directional-shadow test material " << MaterialIndex
-				<< " failed (blend=" << static_cast<int>(BlendMode)
-				<< ", state=" << static_cast<int>(Material->GetMaterialResourceStatus().State) << "). " << Errors;
-			return {};
-		}
-		return Material;
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			ASSERT_TRUE(World->GetRenderScene());
+			FBoxScene Scene{Renderer, *World, World->GetRenderScene(), *Light, *Center, {}, {}};
+			Scene.View.UnconstrainedViewRect = {0, 0, Width, Height};
+			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(60., double(Width) / Height,
+				0.1, 100., Scene.View.ProjectionMatrix));
+			EnqueueRenderCommand("CreateBoxSceneTarget", [&](FRHICommandListImmediate& Commands) {
+				Scene.Target = GDynamicRHI->RHICreateTexture(Commands,
+					FRHITextureCreateDesc::Create2D("BoxScene", Width, Height, EPixelFormat::SRGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource
+							| ETextureCreateFlags::CPUReadback));
+			});
+			FlushRenderingCommands();
+			ASSERT_TRUE(Scene.Target);
+			Run(Scene);
+		});
 	}
-
-	auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor,
-		Durin::EMaterialShadingModel ShadingModel = Durin::EMaterialShadingModel::DefaultLit,
-		const Durin::FVector3& Emissive = Durin::FVector3(0.0), float Opacity = 1.0f, bool bTwoSided = true)
-		-> Durin::FMaterialRenderProxy*
-	{
-		auto* Instance = MakeMaterialInstance(BlendMode, BaseColor, ShadingModel, Emissive, Opacity, bTwoSided);
-		return Instance ? Instance->GetRenderProxy() : nullptr;
-	}
-
-	auto MakeTransform(const FPrimitivePlacement& Placement) -> Durin::FMatrix
-	{
-		Durin::FMatrix Transform = Durin::Math::TranslationMatrix(Placement.Translation);
-		if (Placement.RotationYDegrees != 0.0)
-		{
-			Transform = Durin::Math::RotateDegrees(
-				Transform, Placement.RotationYDegrees, Durin::FVectorConstants::Right);
-		}
-		if (Placement.RotationZDegrees != 0.0)
-		{
-			Transform = Durin::Math::RotateDegrees(
-				Transform, Placement.RotationZDegrees, Durin::FVectorConstants::Up);
-		}
-		return Durin::Math::Scale(Transform, Placement.Scale);
-	}
-
 }

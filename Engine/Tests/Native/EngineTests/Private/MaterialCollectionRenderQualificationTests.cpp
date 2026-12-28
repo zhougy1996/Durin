@@ -25,7 +25,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FProductionTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBaseline)

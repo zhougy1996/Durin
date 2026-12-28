@@ -4,7 +4,6 @@
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRenderTelemetry.h"
-#include "Renderers/SceneViewState.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "SceneView.h"
 

@@ -241,34 +241,9 @@ pinning and retirement walks. Never add nested intervals to their parents.
 
 ## RenderTracing
 
-Use Tracy for CPU zones, waits and engine frames. For RDG and RHI dependency
-questions the native Vulkan fixture also writes a bounded structural trace.
-It works independently of the Tracy connection and build option. Shipping
-compiles it out. Run from the checkout root in a fresh PowerShell session.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$directory = Join-Path 'Build/RenderTracing' (Get-Date -Format 'yyyyMMdd-HHmmss')
-$env:DURIN_RENDER_TRACE_DIR = (New-Item -ItemType Directory -Path $directory).FullName
-$env:DURIN_PROFILE_GBUFFER_TRANSLATION = 'trace'
-try {
-    .\DevTool.bat test MaterialRenderingVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --report
-    if ($LASTEXITCODE) { throw $LASTEXITCODE }
-    python Engine/Tests/Native/EngineTests/Scripts/SummarizeTranslation.py $directory
-    if ($LASTEXITCODE) { throw $LASTEXITCODE }
-} finally {
-    Remove-Item Env:DURIN_RENDER_TRACE_DIR, Env:DURIN_PROFILE_GBUFFER_TRANSLATION
-}
-```
-
-`calls.csv` contains whole-call times and independent probe values. Within
-each round, variant 0/1 means inactive/inactive for noise, inactive/active
-for overhead, forced serial/automatic for paired, default/one list per
-chain for split and two renders/first-ready only for firstReady. The
-overhead arm excludes file output. The last three trials write `render.drt`
-after drain. Keep both inputs together. The reader writes `summary.csv`
-and `chains.csv`. Times in these files use nanoseconds. The console reports
-trial, variant, samples, median and p95 in milliseconds.
+Use Tracy for CPU zones, waits and engine frames. The native Vulkan integration
+tests can also export dependency traces independently of Tracy. Shipping builds
+exclude this instrumentation.
 
 With `DURIN_RENDER_TRACE_DIR` set to an existing directory, the Vulkan
 integration case `FVulkanCompletionIntegrationTests.CrossBatchProducerResolutionAndRecovery`
@@ -300,8 +275,8 @@ loss-free captures support dependency analysis. With the output directory
 set, `RHICommandListTests` also emits `channels.drt` and `held.drt` for
 the RDG-only and deliberately blocked buffer controls.
 
-The fixture also records one unmeasured first-ready render with an RDG
-snapshot. Keep `states.drt` and `states.csv` together in the fresh run
+For historical translation captures, keep `states.drt` and `states.csv`
+together in the original run
 directory. The former associates each ordinary texture batch with its
 actual source list after queue and split filtering. The latter stores
 scheduled pass indices, graph-local resource IDs, access masks and ranges.

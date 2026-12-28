@@ -48,7 +48,7 @@
 #include "Misc/FileHelper.h"
 #include "TexturedSurfaceTestFixture.h"
 
-static Durin::Testing::FMaterialCompileTestEnvironments Environments;
+static Durin::Testing::TMaterialCompileTestEnvironments<Durin::Testing::FProductionTaskEnvironment> Environments;
 
 namespace
 {

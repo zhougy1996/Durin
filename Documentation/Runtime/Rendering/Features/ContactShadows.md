@@ -83,7 +83,7 @@ Per-view counters report route, selection reason, dispatches, draws and
 active and retained bytes. Optional GPU timings include producer transitions
 through handoff and exclude deferred consumption.
 
-`DirectionalShadowBaselineVulkanTests` checks compute and fragment parity,
-using orthographic and perspective cameras with reversed-Z scene depth.
+When comparing compute and fragment output, use orthographic and
+perspective cameras with reversed-Z scene depth.
 At an almost edge-on wall, interior shadow samples must retain continuous
 coverage and change by at most four 8-bit display levels under subpixel motion.

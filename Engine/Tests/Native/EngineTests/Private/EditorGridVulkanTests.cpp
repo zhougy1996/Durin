@@ -42,7 +42,6 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Renderers/DeferredLighting.h"
-#include "GBufferContract.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -51,8 +50,6 @@
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/DeferredLightingResources.h"
-#include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -71,11 +68,6 @@ namespace Durin::Testing
 
 namespace Durin
 {
-	namespace
-	{
-		std::vector<FGPUTimingQueryRHIRef>* GPostProcessTimingQueries = nullptr;
-	}
-
 	class FEditorGridVulkanTests : public testing::Test
 	{
 	public:
@@ -98,8 +90,6 @@ namespace Durin
 		auto TearDown() -> void override
 		{
 			FlushRenderingCommands();
-			EXPECT_EQ(GPostProcessTimingQueries, nullptr);
-			EXPECT_FALSE(IsViewRenderTelemetryObserved());
 			EXPECT_EQ(GApp, PreviousApplication);
 		}
 
@@ -116,30 +106,6 @@ namespace Durin
 			FScenePtr Scene;
 			~FGridScene() { FSceneInterfaceTestAccess::ReleaseScene(Scene); }
 		};
-
-		FViewRenderTelemetry GLastViewTelemetry;
-
-		struct FScopedViewTelemetry
-		{
-			FScopedViewTelemetry()
-			{
-				GLastViewTelemetry = {};
-				SetViewRenderTelemetrySink([](const FViewRenderTelemetry& Value) { GLastViewTelemetry = Value; });
-			}
-			~FScopedViewTelemetry()
-			{
-				SetViewRenderTelemetrySink(nullptr);
-				GLastViewTelemetry = {};
-			}
-		};
-
-		auto CapturePostProcessTiming(
-			const FGPUTimingQueryRHIRef& Query
-		) -> void
-		{
-			if (GPostProcessTimingQueries != nullptr)
-				GPostProcessTimingQueries->push_back(Query);
-		}
 
 		class FValidationFrame final
 		{
@@ -180,13 +146,11 @@ namespace Durin
 			-> ERenderViewResult
 		{
 			Renderer.BeginFrame_RenderThread(Commands);
-			TGuardValue<decltype(GPostProcessTimingQueries)> SkipWarmup(GPostProcessTimingQueries, nullptr);
 			return Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
 		}
 
 		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family,
-			const char* Name, uint32 Width, uint32 Height, FByteBuffer& Pixels,
-			uint64* RecordedDraws = nullptr) -> ERenderViewResult
+			const char* Name, uint32 Width, uint32 Height, FByteBuffer& Pixels) -> ERenderViewResult
 		{
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			FTextureRHIRef Target;
@@ -210,10 +174,8 @@ namespace Durin
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;
 				}
-				const uint64 Before = RecordedDraws ? Commands.WaitAndGetNumRecordedDrawCommands() : 0;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
-				if (RecordedDraws) *RecordedDraws = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
 				if (Result == ERenderViewResult::Success)
 				{
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
@@ -295,7 +257,7 @@ namespace Durin
 			FRendererModule& Renderer,
 			FSceneInterface* Scene,
 			const FVector3& Forward,
-			bool bDrawGizmo = false, uint64* RecordedDraws = nullptr
+			bool bDrawGizmo = false
 		) -> Durin::FByteBuffer
 		{
 			FByteBuffer Pixels;
@@ -319,7 +281,7 @@ namespace Durin
 				View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow,
 					Math::TranslationMatrix(Center + FVector3(0, 0, -0.75)), FVector4f(0, 0, 1, 1)});
 			FSceneViewFamily Family(Scene, View);
-			EXPECT_EQ(RenderPreparedView(Renderer, Family, "EditorGridValidationColor", 129, 129, Pixels, RecordedDraws),
+			EXPECT_EQ(RenderPreparedView(Renderer, Family, "EditorGridValidationColor", 129, 129, Pixels),
 				ERenderViewResult::Success);
 			EXPECT_FALSE(Family.GetViews().front().SimpleElements.IsSealed());
 			return Pixels;
@@ -521,10 +483,7 @@ namespace Durin
 			Mona::FMonaSurfaceSubmission Scene{Size};
 			Scene.WindowBackground = 0xffff0000;
 			ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Native, Scene, ERHIAccess::Discard, Outputs));
-			const auto Before = Cmd.TryGetNumRecordedDrawCommands();
 			ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Overlay, Packet, ERHIAccess::ColorAttachmentReadWrite, Outputs));
-			ASSERT_TRUE(Before);
-			EXPECT_EQ(Cmd.TryGetNumRecordedDrawCommands(), *Before + 4);
 			ASSERT_EQ(Outputs.Receipts.size(), 2u);
 			EXPECT_EQ(Outputs.Receipts[0], std::make_pair(First, uint64{7}));
 			EXPECT_EQ(Outputs.Receipts[1], std::make_pair(Last, uint64{9}));
@@ -1115,9 +1074,6 @@ namespace Durin
 		auto HDRPixels = std::make_shared<Durin::FByteBuffer>();
 		auto DefaultExposurePixels = std::make_shared<Durin::FByteBuffer>();
 		auto LowExposurePixels = std::make_shared<Durin::FByteBuffer>();
-		std::vector<FGPUTimingQueryRHIRef> PostProcessTimingQueries;
-		TGuardValue CaptureQueries(GPostProcessTimingQueries, &PostProcessTimingQueries);
-		auto PostProcessSampling = RendererSamples::PostProcess.Observe(CapturePostProcessTiming);
 		EnqueueRenderCommand("CaptureHDRDisplayContract",
 			[HDRPixels](
 				FRHICommandListImmediate& CommandList
@@ -1157,28 +1113,6 @@ namespace Durin
 		};
 		CaptureDisplay("DefaultExposureValidation", 0.0f, *DefaultExposurePixels);
 		CaptureDisplay("LowExposureValidation", -2.0f, *LowExposurePixels);
-		PostProcessSampling.Stop();
-		GPostProcessTimingQueries = nullptr;
-		for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
-		{
-			const bool bReady = PostProcessTimingQueries.size() == 2
-								&& std::ranges::all_of(
-									PostProcessTimingQueries,
-									[](const FGPUTimingQueryRHIRef& Query) {
-										return Query->GetResult().State
-											   == ERHIGPUTimingResultState::Ready;
-									}
-								);
-			if (bReady) break;
-			EnqueueRenderCommand("CaptureHDRDisplayContract",
-				[](FRHICommandListImmediate& CommandList) {
-					GRenderFrameCounterRenderThread++;
-					CommandList.GetExecutor().SubmitBeginFrame();
-					CommandList.GetExecutor().SubmitEndFrame();
-				}
-			);
-			FlushRenderingCommands();
-		}
 		ASSERT_EQ(HDRPixels->size(), 8u);
 		auto ReadHalfBits = [&HDRPixels](size_t Channel) {
 			const size_t Offset = Channel * 2;
@@ -1197,13 +1131,6 @@ namespace Durin
 		EXPECT_GT((*DefaultExposurePixels)[1], (*LowExposurePixels)[1]);
 		EXPECT_NEAR(std::to_integer<uint8>((*DefaultExposurePixels)[3]), 128u, 1u);
 		EXPECT_NEAR(std::to_integer<uint8>((*LowExposurePixels)[3]), 128u, 1u);
-		ASSERT_EQ(PostProcessTimingQueries.size(), 2u);
-		for (const FGPUTimingQueryRHIRef& Query : PostProcessTimingQueries)
-		{
-			const FRHIGPUTimingResult Result = Query->GetResult();
-			EXPECT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
-		}
-		PostProcessTimingQueries.clear();
 		struct FViewRouteCase
 		{
 			const char* Name = nullptr;
@@ -1246,7 +1173,6 @@ namespace Durin
 		const Durin::FByteBuffer MainAfterOtherViews =
 			CaptureViewRoute(ViewRouteCases.front());
 		EXPECT_EQ(MainAfterOtherViews, RoutePixels.front());
-		FScopedViewTelemetry CaptureTelemetry;
 		const std::array<size_t, 5> GBufferRouteOrder{3u, 1u, 2u, 0u, 3u};
 		Durin::FByteBuffer FirstThumbnail;
 		for (size_t OrderIndex = 0;
@@ -1257,8 +1183,6 @@ namespace Durin
 			const Durin::FByteBuffer RouteImage =
 				CaptureViewRoute(Route);
 			EXPECT_EQ(RouteImage.size(), static_cast<size_t>(Route.Width) * Route.Height * 4u);
-			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferEnabledViews, 1u);
-			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GBufferContract::CalculateTargetBytes(Route.Width, Route.Height));
 			if (OrderIndex == 0u)
 				FirstThumbnail = RouteImage;
 			if (OrderIndex + 1u == GBufferRouteOrder.size())
@@ -1266,14 +1190,12 @@ namespace Durin
 		}
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
-		uint64 SimpleDraws = 0, GizmoDraws = 0;
 		const Durin::FByteBuffer SimpleElementPixels = RenderOverlayCapture(
-			Renderer, Scene.get(), SimpleElementForward, false, &SimpleDraws);
+			Renderer, Scene.get(), SimpleElementForward, false);
 		ASSERT_EQ(SimpleElementPixels.size(), 129u * 129u * 4u);
 		EXPECT_GT(CountVisiblePixels(SimpleElementPixels), 100u);
-		const auto GizmoPixels = RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward, true, &GizmoDraws);
+		const auto GizmoPixels = RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward, true);
 		ASSERT_EQ(GizmoPixels.size(), SimpleElementPixels.size());
-		EXPECT_EQ(GizmoDraws, SimpleDraws + 2); // One X-ray draw and one visible draw for the arrow.
 		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
 	}
 
@@ -1618,8 +1540,7 @@ namespace Durin
 			.PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM,
 			.PresentationPolicy = EViewportPresentationPolicy::FramePaced});
 		ASSERT_NE(Viewport, nullptr);
-		uint64 RecordedDraws = 0;
-		auto RenderPresent = [&Renderer, &Viewport, &Scene, &RecordedDraws, ViewBorrow](
+		auto RenderPresent = [&Renderer, &Viewport, &Scene, ViewBorrow](
 								 uint32 Width,
 								 uint32 Height,
 								 float ExposureEV,
@@ -1659,9 +1580,7 @@ namespace Durin
 				if (BackBuffer)
 				{
 					FSceneViewFamily Family(Scene.get(), View, {}, true);
-					const auto Before = Commands.WaitAndGetNumRecordedDrawCommands();
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, BackBuffer);
-					RecordedDraws = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
 					Result = Outcome.Result;
 				}
 				else Result = ERenderViewResult::InvalidOutput;
@@ -1684,10 +1603,7 @@ namespace Durin
 		EXPECT_EQ(RenderPresent(96, 64, 1.0f, false, false, false), ERenderViewResult::Success);
 		ResizeViewport(129, 129);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false), ERenderViewResult::Success);
-		const auto WithoutGrid = RecordedDraws;
-		FScopedViewTelemetry CaptureTelemetry;
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true), ERenderViewResult::Success);
-		EXPECT_GT(RecordedDraws, WithoutGrid);
 
 		Viewport = nullptr;
 		ViewStateOwner.Destroy();

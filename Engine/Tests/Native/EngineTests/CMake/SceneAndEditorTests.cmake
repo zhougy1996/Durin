@@ -213,10 +213,7 @@ if(WIN32 OR APPLE)
 		MODULES renderer engine
 		BACKENDS ${_native_backend}
 		SOURCES Private/SceneRenderQualificationTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_shader_observer}
-		INCLUDE_DIRECTORIES
-			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
-			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		TIMEOUT 600
 	)
@@ -246,7 +243,6 @@ if(WIN32 OR APPLE)
 		SOURCES Private/GrayboxSceneQualificationTests.cpp
 		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
 		RUNTIME_ONLY_TARGETS ${_native_rhi}
-		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
 	durin_add_native_test(WaterSurfaceRenderingTests
@@ -347,13 +343,12 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	RUNTIME_ONLY_TARGETS MeshBuilder AssetForgeBuiltins
 )
 
-durin_add_native_test(MaterialRenderingVulkanTests
-	DOMAINS material renderer
-	MODULES engine renderer vulkan-rhi
+set(_instance_scene_common
+	MODULES engine renderer vulkan-rhi static-mesh-build asset-forge-builtins
+	RUNTIME_ONLY_TARGETS MeshBuilder AssetForgeBuiltins
 	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
-	SOURCES Private/MaterialRenderingVulkanTests.cpp Private/InstanceCullingDispatchVulkanTests.cpp
 	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild TextureCompressor VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
@@ -362,6 +357,19 @@ durin_add_native_test(MaterialRenderingVulkanTests
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+)
+
+durin_add_native_test(MaterialRenderingVulkanTests
+	DOMAINS material renderer
+	SOURCES Private/MaterialRenderingVulkanTests.cpp Private/InstanceCullingDispatchVulkanTests.cpp
+	${_instance_scene_common}
+)
+
+durin_add_native_test(GPUScenePerformanceVulkanTests
+	KIND qualification
+	DOMAINS render-performance renderer
+	SOURCES Private/GPUScenePerformanceVulkanTests.cpp Private/InstanceCullingPerformanceVulkanTests.cpp
+	${_instance_scene_common}
 )
 
 durin_add_native_test(MeshPSOPrecacheTests
@@ -416,6 +424,7 @@ if(MSVC AND TARGET StaticMeshRenderPreparationVulkanTests)
 	# The large scene fixtures instantiate enough material/container code to exceed standard COFF limits.
 	target_compile_options(StaticMeshRenderPreparationVulkanTests PRIVATE /bigobj)
 	target_compile_options(MaterialRenderingVulkanTests PRIVATE /bigobj)
+	target_compile_options(GPUScenePerformanceVulkanTests PRIVATE /bigobj)
 endif()
 
 durin_add_native_test(StaticMeshRenderPreparationQualificationTests
@@ -448,31 +457,31 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-set(_directional_shadow_fixture
-	MODULES asset-forge-builtins engine renderer static-mesh-build
+set(_box_scene_fixture
+	KIND qualification
+	MODULES asset-forge-builtins engine renderer static-mesh-build texture-compressor vulkan-rhi
 	WIN64_ONLY
 	BACKENDS vulkan
-	TIMEOUT 900
+	TIMEOUT 300
 	RUNTIME_ONLY_TARGETS VulkanRHI
-	LIBRARIES Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder RenderCore Renderer ShaderBuild
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder TextureCompressor RenderCore Renderer
 	EDITOR_ONLY
-	# The fixture registers its depth-capture mount before starting ShaderBuild.
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
+durin_add_native_test(GBufferQualificationTests
+	DOMAINS renderer
+	SOURCES Private/GBufferQualificationTests.cpp
+	${_box_scene_fixture}
+)
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
-	KIND qualification
 	DOMAINS renderer shadow
 	SOURCES Private/DirectionalShadowBaselineVulkanTests.cpp
-	${_directional_shadow_fixture}
+	${_box_scene_fixture}
 )
 durin_add_native_test(DirectionalShadowPerformanceVulkanTests
-	KIND qualification
 	DOMAINS render-performance renderer shadow
 	SOURCES Private/DirectionalShadowPerformanceVulkanTests.cpp
-	${_directional_shadow_fixture}
+	${_box_scene_fixture}
 )
 
 durin_add_native_test(HDRDisplayMappingQualificationTests
@@ -488,33 +497,6 @@ durin_add_native_test(HDRDisplayMappingQualificationTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data/HDRDisplayMapping
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
-durin_add_native_test(GBufferQualificationTests
-	KIND qualification
-	DOMAINS render-performance renderer
-	MODULES asset-forge-builtins engine renderer vulkan-rhi
-	WIN64_ONLY
-	BACKENDS vulkan
-	TIMEOUT 900
-	SOURCES Private/GBufferQualificationTests.cpp
-	LIBRARIES
-		NativeShaderTestDependencies
-		Core
-		CoreDObject
-		Engine
-		AssetForgeBuiltins
-		ApplicationCore
-		RenderCore
-		Renderer
-		VulkanRHI
-		Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
@@ -614,11 +596,6 @@ if(WIN32)
 		TIMEOUT 900
 		SOURCES Private/VolumetricCloudSceneVulkanTests.cpp
 		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
-
-		INCLUDE_DIRECTORIES
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 		EDITOR_ONLY
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)

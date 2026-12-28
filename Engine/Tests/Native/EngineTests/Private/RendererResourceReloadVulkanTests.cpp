@@ -433,18 +433,7 @@ float4 FragmentMain() : SV_Target
 				return Pixels;
 			};
 
-		const auto InitialResolveBegin = std::chrono::steady_clock::now();
 		Resolve();
-		const auto InitialResolveEnd = std::chrono::steady_clock::now();
-		const auto InitialResolveMicroseconds =
-			std::chrono::duration_cast<std::chrono::microseconds>(
-				InitialResolveEnd - InitialResolveBegin).count();
-		testing::Test::RecordProperty(
-			"InitialShaderPipelineResolveMicroseconds",
-			static_cast<int>(InitialResolveMicroseconds));
-		std::cout
-			<< "[M5RendererResourceBaseline] initial_resolve_us="
-			<< InitialResolveMicroseconds << '\n';
 		ASSERT_TRUE(Payload) << Query.Error;
 		FGraphicsPipelineStateRHIRef InitialPipeline = Payload->PipelineState;
 		ExpectReloadColor(

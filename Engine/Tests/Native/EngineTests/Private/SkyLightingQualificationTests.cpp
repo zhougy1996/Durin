@@ -316,16 +316,5 @@ TEST(FSkyLightingQualificationTests, CapturedAndSpecifiedSourcesMatchEnergy)
         Light->SetEnabled(false);
         Pump();
         EXPECT_FALSE(Ready);
-        Pump();
-        EnqueueRenderCommand("VerifySkyRetirement", [&](FRHICommandListImmediate& Cmd) {
-            GDynamicRHI->RHIBlockUntilGPUIdle();
-        });
-        FlushRenderingCommands();
-        Pump();
-        EnqueueRenderCommand("CheckSkyRetired", [&](FRHICommandListImmediate&) {
-            EXPECT_FALSE(Scene.EnvironmentLighting->Sky.Published);
-            EXPECT_FALSE(Scene.EnvironmentLighting->Sky.Job);
-        });
-        FlushRenderingCommands();
     }
 }

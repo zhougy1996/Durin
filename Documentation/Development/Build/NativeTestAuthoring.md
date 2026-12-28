@@ -372,7 +372,12 @@ Set `FTaskEnvironmentOptions::bGameThreadExecutor` on the owning scope or
 target environment when required. Only the starter chooses the worker count
 and shuts down the scheduler. Inner scopes reuse the running scheduler and
 check only that a requested game-thread executor is accepting tasks.
-Tests that depend on a specific worker count should assert it directly.
+Reserve worker-count assertions for scheduler policy tests. Renderer correctness
+tests check observable results across execution modes without requiring a task
+to remain pending or a particular number of command lists. Put measurements
+in a separate qualification executable. Register `FProductionTaskEnvironment` before
+the first consumer, or pass `{.Workers = 0}` to the owning environment. This
+uses Core's production sizing policy. A nested scope cannot resize a running pool.
 
 Keep scheduler policy, shutdown and restart tests outside shared Task
 lifetimes. Do not stop or replace a scheduler inside a borrowing scope.

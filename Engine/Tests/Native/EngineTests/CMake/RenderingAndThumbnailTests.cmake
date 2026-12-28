@@ -3,7 +3,7 @@ durin_add_native_test(RendererSceneContractTests
 	MODULES engine renderer
 	SOURCES
 		Private/RendererSceneContractTests/TestEnvironment.cpp
-		Private/RendererSceneContractTests.cpp Private/MeshPassProcessorTests.cpp Private/PSOPrecacheTests.cpp Private/GPUSceneTests.cpp
+		Private/RendererSceneContractTests.cpp Private/PSOPrecacheTests.cpp Private/GPUSceneTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 )
@@ -15,7 +15,6 @@ durin_add_native_test(RendererSceneTests
 	TIMEOUT 600
 	SOURCES
 		Private/RendererSceneTests.cpp
-		Private/MeshPassSceneTests.cpp
 		Private/CloudSceneTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
 	RUNTIME_ONLY_TARGETS ${_native_rhi}

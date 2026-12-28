@@ -10,6 +10,7 @@ namespace Durin::Testing
 {
 	struct FTaskEnvironmentOptions
 	{
+		// Zero delegates sizing to Core, as in FEngineLoop.
 		uint32 Workers = 2;
 		bool bGameThreadExecutor = false;
 	};
@@ -31,8 +32,6 @@ namespace Durin::Testing
 				return;
 			}
 
-			if (!Options.Workers)
-				throw std::invalid_argument("Task environment requires an explicit worker count.");
 			if (!InitializeTaskScheduler(Options.Workers))
 				throw std::runtime_error("Task environment could not start the scheduler.");
 			if (Options.bGameThreadExecutor && !InitializeGameThreadTaskExecutor())
@@ -66,6 +65,12 @@ namespace Durin::Testing
 	private:
 		FTaskEnvironmentOptions Options;
 		std::optional<FScopedTaskEnvironment> Scheduler;
+	};
+
+	class FProductionTaskEnvironment final : public FTaskEnvironment
+	{
+	public:
+		FProductionTaskEnvironment() : FTaskEnvironment({.Workers = 0}) {}
 	};
 
 	class FGameThreadTaskEnvironment final : public FTaskEnvironment

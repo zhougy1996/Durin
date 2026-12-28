@@ -86,7 +86,6 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		IdType::Roughness, IdType::WorldNormal, IdType::GeometricNormal, IdType::ShadingModelID, IdType::AmbientOcclusion};
 	constexpr uint32 Numeric = Linear + 1, Reduction = Numeric + 1, Packed = Reduction + 1;
 	constexpr uint32 ScalarBlend = Packed + 1, VectorBlend = ScalarBlend + 1, FirstChannel = VectorBlend + 1;
-	const bool Measure = std::getenv("DURIN_MATERIAL_NUMERIC_TIMING") != nullptr;
 	std::array<std::shared_ptr<const FMaterialShaderMap>, FirstChannel + Channels.size()> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 	{
@@ -186,9 +185,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Geometry.EnsureResources_RenderThread(Commands);
 		for (const uint32 Extent : {8u, 12u})
 		for (uint32 MaterialMode = 0; MaterialMode < Programs.size(); ++MaterialMode)
-		for (int Sample = 0; Sample < (Measure && MaterialMode == Numeric && Extent == 8 ? 108 : 2); ++Sample)
+		for (const bool Clear : {false, true})
 		{
-			const bool Clear = Sample % 2 != 0;
 			const bool HasNumericInputs = MaterialMode >= Numeric && MaterialMode < FirstChannel;
 			const bool GenericDepth = MaterialMode == Raw || MaterialMode == Linear;
 			const bool ChannelRead = MaterialMode >= FirstChannel;
@@ -360,8 +358,6 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Layout, MissingProvider));
 			}
 			FMaterialRenderRepresentation Representation;
-			int64 EvaluationNs = 0, UploadNs = 0;
-			const bool Timed = Measure && MaterialMode == Numeric && Extent == 8;
 			std::array<float, 3> NumericReference{};
 			if (HasNumericInputs)
 			{
@@ -369,10 +365,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Tint"}).value(), Clear ? .25f : .5f));
 				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Gain"}).value(), 1.5f));
 				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Bias"}).value(), .125f));
-				const auto Start = std::chrono::steady_clock::now();
 				const bool Valid = FUniformExpressionSet::Evaluate(
 					Program.GetUniformProgram(), Values, Representation);
-				EvaluationNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 				ASSERT_TRUE(Valid);
 				if (MaterialMode == ScalarBlend)
 					NumericReference = Clear ? std::array{.6875f, .25f, .90625f} : std::array{.5f, .5f, .9375f};
@@ -398,23 +392,14 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 					const auto Binding = std::ranges::find(Accepted, Storage::Material, &FMaterialShaderBindingLayout::FEntry::Storage);
 					ASSERT_NE(Binding, Accepted.end());
 					const auto Payload = Representation.GetUniformPayload();
-					const auto Start = std::chrono::steady_clock::now();
 					Range = Cmd.CreateUniformBufferRange(Payload.data(), static_cast<uint32>(Payload.size()));
-					UploadNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 					Bindings.push_back({.Resource=Range.Buffer, .SetIndex=Binding->SetIndex, .BindingIndex=Binding->BindingIndex,
 						.Type=Binding->Type, .Offset=Range.Offset, .Size=Range.Size});
 				}
 				Cmd.SetGraphicsPipelineState(*Pipeline); Cmd.SetViewport(0,0,0,4,4,1); Cmd.SetScissor(0,0,4,4); Cmd.SetShaderParameters(Fragment,Bindings); Cmd.BindVertexBuffer(0,Geometry.GetVertexBuffer_RenderThread(),0); Cmd.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(),0); Cmd.DrawIndexed(3,0,0);
 			}); Graph.MarkPassRoot(Pass,"pixel-proof");
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
-			if (Timed)
-			{
-				ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
-			}
-			auto Timing = Timed ? GDynamicRHI->RHICreateGPUTimingQuery() : nullptr;
-			if (Timed) Commands.BeginGPUTimingQuery(Timing);
 			Graph.Execute(Commands, &Allocator);
-			if (Timed) Commands.EndGPUTimingQuery(Timing);
 			if (MaterialMode == 0 && !Clear)
 			{
 				ASSERT_TRUE(Independent && FloatOutput && Passthrough);
@@ -463,13 +448,6 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Commands.Transition({Readback,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite});
 			FRHITextureCopyRegion Copy; Copy.Extent={4,4,1}; Commands.CopyTexture(Output,Readback,std::array{Copy});
 			FByteBuffer Result; ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands,Readback,0,0,Result)); ASSERT_EQ(Result.size(),128u);
-			if (Timed && Sample >= 8)
-			{
-				const auto Time = GDynamicRHI->RHIGetGPUTimingResult(Timing);
-				ASSERT_EQ(Time.State, ERHIGPUTimingResultState::Ready);
-				std::cout << "[NumericPass] " << Sample - 8 << ',' << EvaluationNs << ',' << UploadNs << ','
-					<< Time.DurationNanoseconds << ',' << Representation.GetUniformPayload().size() << std::endl;
-			}
 			for(uint32 Y=0;Y<4;++Y) for(uint32 X=0;X<4;++X) {
 				std::array<uint16,4> Value; std::memcpy(Value.data(),Result.data()+(Y*4+X)*8,8);
 				const auto Channel=[&](uint32 C) { return glm::unpackHalf2x16(Value[C]).x; };

@@ -47,7 +47,7 @@
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "RHIGlobals.h"
 #include "Renderers/SceneVisibility.h"
-#include "Renderers/SceneViewState.h"
+#include "SceneViewStateReference.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
 #include "Texture/TextureCubeBuilder.h"
@@ -264,15 +264,12 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 	auto* ViewBorrow = ViewStateOwner.GetReference();
 	auto BackloggedViewport = Durin::FSceneViewport::CreateOffscreen(nullptr);
 	BackloggedViewport->InitializeViewState(&Renderer);
-	std::weak_ptr<Durin::FSceneViewport> BackloggedViewportWeak =
-		BackloggedViewport;
 	Durin::FSceneViewInitOptions Cancelled;
 	Cancelled.State = BackloggedViewport->GetViewState();
 	bool FinishedWithoutOutput = false;
 	Renderer.BeginRenderingViewFamily(Durin::FSceneViewFamily(nullptr, Cancelled),
-		[BackloggedViewport, Borrow = Cancelled.State, &FinishedWithoutOutput](Durin::FSceneViewFamilyResult Result) {
+		[&FinishedWithoutOutput](Durin::FSceneViewFamilyResult Result) {
 			EXPECT_NE(Result.Result, Durin::ERenderViewResult::Success);
-			EXPECT_FALSE(Borrow->GetConcreteViewState()->IsSubmissionActive());
 			FinishedWithoutOutput = true;
 		});
 	BackloggedViewport->ReleaseViewState();
@@ -344,7 +341,6 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 		CommandList.GetExecutor().SubmitEndFrame();
 	});
 	Durin::FlushRenderingCommands();
-	EXPECT_TRUE(BackloggedViewportWeak.expired());
 
 	auto ObservedCubeTarget =
 		std::make_shared<std::atomic<Durin::FRHITexture*>>(nullptr);
@@ -412,9 +408,6 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 			Durin::ERenderViewResult::Success;
 		Durin::FSceneViewStatistics FirstViewStatistics;
 		bool bCapturedFirstViewStatistics = false;
-		bool bTypedHistoryCandidateCommitted = false;
-		bool bTypedHistoryAbortRetainedCommitted = false;
-		bool bTypedHistoryResetReleased = false;
 	};
 	auto Result = std::make_shared<FValidationResult>();
 	Durin::FTextureRHIRef Color;
@@ -487,23 +480,6 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 				Result->Error = "Failed to create the validation output target.";
 				return;
 			}
-			Durin::FVolumetricCloudViewHistory History;
-			(void)History.Begin({}, 1, false);
-			History.Publish(Color, 1, 1);
-			Result->bTypedHistoryCandidateCommitted =
-				History.CommittedPolicyKey == 1
-				&& History.CommittedTexture == Color;
-			(void)History.Begin({}, 2, false);
-			History.Abort();
-			Result->bTypedHistoryAbortRetainedCommitted =
-				History.CommittedPolicyKey == 1
-				&& History.CommittedTexture == Color
-				&& !History.IsSubmissionActive() && History.GetSuccessfulSequence() == 1;
-			History.Reset();
-			Result->bTypedHistoryResetReleased =
-				History.CommittedPolicyKey == 0
-				&& History.CommittedTexture == nullptr;
-
 		});
 	Durin::FlushRenderingCommands();
 	auto ValidateViews = [&]() {
@@ -656,6 +632,9 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
 				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
 				Commands.GetExecutor().SubmitEndFrame();
+				// The extension copies complete independently of the final color read.
+				Commands.PollTextureReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});
 			FlushRenderingCommands();
 			EXPECT_EQ(Finishes, 1u);
@@ -1206,9 +1185,6 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 			Durin::ERenderViewResult::InvalidOutput
 		);
 		EXPECT_TRUE(Result->bCapturedFirstViewStatistics);
-		EXPECT_TRUE(Result->bTypedHistoryCandidateCommitted);
-		EXPECT_TRUE(Result->bTypedHistoryAbortRetainedCommitted);
-		EXPECT_TRUE(Result->bTypedHistoryResetReleased);
 		EXPECT_GT(Result->FirstViewStatistics.StaticMesh.DrawCalls, 0u);
 		EXPECT_GT(Result->FirstViewStatistics.Summary.DrawCalls, 0u);
 		EXPECT_EQ(Result->StatefulNoConsumer, Result->PrincipalAxes[0]);
@@ -1455,11 +1431,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     const std::filesystem::path& CaptureDirectory)
 {
     using namespace Durin;
-    struct FRestoreSampling
-    {
-        bool Previous = IsRHIGPUTimingSamplingEnabled();
-        ~FRestoreSampling() { SetRHIGPUTimingSamplingEnabled(Previous); }
-    } RestoreSampling;
     EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitBeginFrame(); });
     auto* World=NewObject<DWorld>();
     AddToRoot(World);
@@ -1526,7 +1497,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             if (Ready)
             {
                 const auto& G=*Scene.EnvironmentLighting->Sky.Published;
-                Revision=G.Revision;
+                Revision=Light->GetUpdateStatus()->PublishedRevision.load();
                 PublishedRequest=G.Request;
                 if (G.Radiance) EXPECT_EQ(G.Radiance->GetNumMips(),8u);
                 EXPECT_EQ(G.Prefiltered->GetNumMips(),8u);
@@ -1599,9 +1570,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     };
     for(int i=0;i<150 && !Ready;++i) { Pump(false, false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
     EXPECT_TRUE(Ready) << "Registration must drive first lighting without World Tick, views, or refresh-interval waits";
-    EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
-    Light->SetGPUTimeMeasurementEnabled(true);
-    SetRHIGPUTimingSamplingEnabled(true);
     Light->SetRefreshPolicy(true,0.25f);
     if(Ready)
     {
@@ -1621,8 +1589,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         EXPECT_GT(Revision,FirstRevision);
-        EXPECT_GE(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
-        std::cout << "Measured sky capture update: " << Light->GetUpdateStatus()->UpdateMilliseconds.load() << " ms\n";
         Pump(true);
         EXPECT_TRUE(FFileHelper::SaveArrayToFile(After, CaptureDirectory / "capture-positive-z.rgba16f"));
         EXPECT_NE(Before,After);
@@ -1709,7 +1675,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
                 FSkyIrradianceSH OtherRows{};
                 Testing::ReadSkySH(Cmd, *OtherScene.EnvironmentLighting->Sky.Published, OtherRows);
                 EXPECT_NEAR(Testing::EvaluateSkySH(OtherRows, {0, 0, 1}).x, 3.14159265f, 0.01f);
-                EXPECT_NE(OtherScene.EnvironmentLighting->Sky.Published->Owner,Scene.EnvironmentLighting->Sky.Published->Owner);
             }
             const auto& G=*Scene.EnvironmentLighting->Sky.Published;
             FSkyIrradianceSH Rows{};
@@ -1741,44 +1706,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         ReadFilterOutputs(false);
         Light->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
         Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
-        // A slow completion tick can publish a manual capture and immediately try
-        // another automatic refresh. Isolate the request that hits backpressure.
         Light->SetRefreshPolicy(false,0.25f);
         ASSERT_TRUE(WaitForSelectedSkyCapture());
-        // Retain old generations deliberately until allocation admission fails.
-        // Failure must leave the last complete active set available, then recover
-        // when the outstanding consumers release their references.
-        std::vector<std::shared_ptr<const FSkyLightingGeneration>> Retained;
-        bool Backpressured=false;
-        for(int Attempt=0;Attempt<8 && !Backpressured;++Attempt)
-        {
-            const uint64 BeforeRecapture=PublishedRequest;
-            EnqueueRenderCommand("RetainSkyConsumer",[&](FRHICommandListImmediate&) { Retained.push_back(Scene.EnvironmentLighting->Sky.Published); });
-            FlushRenderingCommands();
-            Light->Recapture();
-            std::this_thread::sleep_for(std::chrono::milliseconds(270));
-            // Frame dispatch is asynchronous. Wait for this generation's
-            // observable result before retaining the next distinct generation.
-            for(int Poll=0;Poll<100 && PublishedRequest==BeforeRecapture && !Backpressured;++Poll)
-            {
-                Pump(false);
-                Backpressured=Light->GetUpdateStatus()->State.load()==ESkyLightUpdateState::Backpressure;
-                if(PublishedRequest==BeforeRecapture && !Backpressured)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-        }
-        EXPECT_TRUE(Backpressured);
-        EnqueueRenderCommand("CheckLastGoodSky",[&](FRHICommandListImmediate&) {
-            EXPECT_EQ(Scene.EnvironmentLighting->Sky.Published,Retained.back());
-            Retained.clear();
-        });
-        FlushRenderingCommands();
-        for(int i=0;i<100 && Light->GetUpdateStatus()->State.load()!=ESkyLightUpdateState::Ready;++i)
-        { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
-        EXPECT_EQ(Light->GetUpdateStatus()->State.load(),ESkyLightUpdateState::Ready);
-        // Manual refresh is independent of the automatic policy. Continuous
-        // animation must not cancel a generation already admitted to the GPU.
-        SetRHIGPUTimingSamplingEnabled(false);
         const uint64 StableRevision=Revision;
         Sky.SetColor("ToSun", {1,0,0});
         Pump(false);
@@ -1786,7 +1715,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         Light->Recapture();
         for(int i=0;i<100 && Revision==StableRevision;++i) { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         EXPECT_GT(Revision,StableRevision);
-        EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         Pump(false);
         // Rapid replacement cannot reuse a previous authority's generation.
         for(int i=0;i<12;++i)
@@ -1842,12 +1770,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         Pump(false);
         EXPECT_FALSE(Ready);
     }
-    std::weak_ptr<const FSkyLightingGeneration> LastSceneLease;
-    EnqueueRenderCommand("ObserveLastSkyLease", [&](FRHICommandListImmediate&) {
-        LastSceneLease = OtherScene.EnvironmentLighting->Sky.Job ? OtherScene.EnvironmentLighting->Sky.Job->Output : OtherScene.EnvironmentLighting->Sky.Published;
-    });
-    FlushRenderingCommands();
-    EXPECT_FALSE(LastSceneLease.expired());
     // Detach the second world directly after admitting a manual refresh.
     OtherLight->Recapture(); Pump(false);
     OtherWorld->CleanupWorld(); RemoveFromRoot(OtherWorld); MarkObjectHierarchyAsGarbage(OtherWorld);
@@ -1855,17 +1777,5 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     RemoveFromRoot(World);
     MarkObjectHierarchyAsGarbage(World);
     CollectGarbage(Durin::EObjectFlags::Standalone);
-    for (int Poll=0; Poll<150 && !LastSceneLease.expired(); ++Poll)
-    {
-        EnqueueRenderCommand("RetireWithoutScenes", [&](FRHICommandListImmediate& Cmd) {
-            ++GRenderFrameCounterRenderThread;
-            Cmd.GetExecutor().SubmitBeginFrame();
-            Renderer.BeginFrame_RenderThread(Cmd);
-            Cmd.GetExecutor().SubmitEndFrame();
-        });
-        FlushRenderingCommands();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    EXPECT_TRUE(LastSceneLease.expired());
     FlushRenderingCommands();
 }

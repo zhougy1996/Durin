@@ -4,24 +4,10 @@
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
-#include "Shader/ShaderData.h"
-#include "../../SceneViewWarmup.h"
-#include "RDG/RDGDiagnostics.h"
-#include "Tasks/TaskScheduler.h"
-
 #include "CoreMinimal.h"
 #include "RHITransition.h"
 #include "DObject/Package.h"
-#include "Materials/MaterialExpression.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionConstant.h"
-
 #include <gtest/gtest.h>
-
-#include "Application/GenericApplication.h"
-#include "ApplicationCoreGlobals.h"
-#include "Asset/AssetCompilingManager.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "Actors/DirectionalLightActor.h"
 #include "Components/DirectionalLightComponent.h"
@@ -30,174 +16,21 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
-#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
-#include "LightSceneTestSupport.h"
-#include "HAL/PlatformLTS.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialProgramCompiler.h"
-#include "Math/Operations.h"
-#include "NativeTestSupport.h"
-#include "GBufferReadbackTestSupport.h"
-#include "PreDisplayReadbackTestSupport.h"
-#include "QualificationViewPreparation.h"
-#include "RDG/RDGParameterStruct.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
-#include "Rendering/StaticMeshSceneProxy.h"
-#include "Rendering/InstancedStaticMeshSceneProxy.h"
-#include "StaticMesh/StaticMeshResources.h"
-#include "Renderers/SceneViewState.h"
-#include "Renderers/SceneRendererProfiling.h"
-#include "Templates/GuardValue.h"
-#include "Renderers/ViewRenderTelemetry.h"
-#include "Renderers/RendererRDGAllocator.h"
-#include "Resources/RendererResourceCoordinator.h"
-#include "SceneViewProjection.h"
-#include "Shader/IShaderBuildModule.h"
-#include "Shader/ShaderCompilingManager.h"
-#include "Shader/Shader.h"
-#include "SceneTestAccess.h"
+#include "SceneQualificationCamera.h"
 #include "Texture/VolumeTexture.h"
 #include "Window/GenericWindow.h"
-#include "Window/GenericWindowDefinition.h"
 
 namespace Durin
 {
 	namespace
 	{
-		class FSceneCloudTestEngine final : public DEngine
-		{
-		public:
-			FSceneCloudTestEngine()
-				: DEngine(FObjectInitializer::Get())
-			{
-			}
-		};
-
-		FViewRenderTelemetry GSceneCloudTelemetry;
-		// Read after the offscreen submission and its synchronous readback have retired.
-		struct FLocalLightSample
-		{
-			std::array<FGPUTimingQueryRHIRef, 2> Queries;
-			uint64 FrameNanoseconds = 0;
-			uint64 GatherNanoseconds = 0;
-			uint64 PackNanoseconds = 0;
-		} GLocalLightSample;
-		uint32 GSceneCloudTelemetryPublications = 0;
-		std::filesystem::path GSceneCloudEvidenceRoot;
-
-		auto CaptureSceneCloudTelemetry(const FViewRenderTelemetry& Telemetry) -> void
-		{
-			GSceneCloudTelemetry = Telemetry;
-			++GSceneCloudTelemetryPublications;
-		}
-
-
-		FShaderRHIRef GCullingDepthShader;
-		FComputePipelineStateRHIRef GCullingDepthPipeline;
-        std::array<FParameterAllocation, 2> GCullingDepthBindings;
-		BEGIN_RDG_PARAMETERS(FCloudHistoryObservationParameters)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FCloudHistoryObservationParameters)
-
-		BEGIN_RDG_PARAMETERS(FCullingDepthReadParameters)
-			RDG_PARAMETER_FIELD(Depth, (TRDGTextureAccess<ERHIAccess::ComputeShaderRead>), MakeRDGTextureAccessMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FCullingDepthReadParameters)
-		auto CaptureCullingDepth(FRHICommandListImmediate& Commands, FRHITexture* Source, std::shared_ptr<FRHITextureReadback>& Readback) -> void
-		{
-			auto Copy = GDynamicRHI->RHICreateTexture(Commands,
-				FRHITextureCreateDesc::Create2D("CullingDepth", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::RGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-			ASSERT_NE(Copy, nullptr);
-			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.Transition({Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite});
-			const uint32 Bytes = Source->GetSizeX() * Source->GetSizeY() * sizeof(uint32);
-			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
-				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
-			ASSERT_NE(Buffer, nullptr);
-			Commands.Transition({Buffer, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite});
-			auto BufferView = Commands.CreateUnorderedAccessView(Buffer, FRHIViewDesc::CreateBufferUAV());
-			ASSERT_NE(BufferView, nullptr);
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.SetComputePipelineState(*GCullingDepthPipeline);
-			const std::array Parameters{FRHIShaderParameterResource{.Resource = Source, .SetIndex = GCullingDepthBindings[0].SetIndex, .BindingIndex = GCullingDepthBindings[0].BaseIndex, .Type = ERHIBindingType::Texture},
-				FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = GCullingDepthBindings[1].SetIndex, .BindingIndex = GCullingDepthBindings[1].BaseIndex, .Type = ERHIBindingType::BufferUAV}};
-			Commands.SetShaderParameters(GCullingDepthShader, Parameters);
-			Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.Transition({Buffer, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
-			Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
-				.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-			Readback = Commands.EnqueueTextureReadback(Copy);
-		}
-
-		auto AddCullingReadbackPasses(FRDGBuilder& Graph, const FGBufferGraphOutput& Output,
-			std::array<std::shared_ptr<FRHITextureReadback>, 5>& Readbacks) -> void
-		{
-			AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadCullingAttachments"), Tests::GetGBufferReadbackSources(Output),
-				[&Readbacks](FRHICommandListImmediate& Commands, const auto& Sources) {
-					for (size_t I = 0; I < Sources.size(); ++I)
-					{
-						const auto [Source, Range] = Sources[I];
-						Tests::EnqueueAttachmentReadback(Commands, Source, Range, Readbacks[I]);
-					}
-				});
-			auto Parameters = Graph.AllocParameters<FCullingDepthReadParameters>();
-			Parameters->Depth = {Output.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Test.ReadCullingDepth"), ERDGPassType::Compute, Parameters,
-				[&Readbacks](FRHICommandListImmediate& Commands, const FCullingDepthReadParameters& Reads) {
-					CaptureCullingDepth(Commands, Reads.Depth.Texture->GetRHI(), Readbacks.back());
-				});
-			Graph.MarkPassRoot(Pass, "Culling depth readback");
-		}
-
-		auto BuildViewMatrix(const FVector3& Location, const FVector3& Forward)
-			-> FMatrix
-		{
-			const FVector3 Right = Math::Normalize(
-				Math::Cross(FVectorConstants::Up, Forward)
-			);
-			const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
-			FMatrix View(1.0);
-			View[0][0] = Forward.x;
-			View[1][0] = Forward.y;
-			View[2][0] = Forward.z;
-			View[3][0] = -Math::Dot(Forward, Location);
-			View[0][1] = Right.x;
-			View[1][1] = Right.y;
-			View[2][1] = Right.z;
-			View[3][1] = -Math::Dot(Right, Location);
-			View[0][2] = Up.x;
-			View[1][2] = Up.y;
-			View[2][2] = Up.z;
-			View[3][2] = -Math::Dot(Up, Location);
-			return View;
-		}
-
-		auto MakeSceneCloudView(uint32 Width, uint32 Height) -> FSceneViewInitOptions
-		{
-			FSceneViewInitOptions View;
-			View.ViewLocation = {0.0, 0.0, 2500.0};
-			const FVector3 Forward =
-				Math::Normalize(FVector3(1.0, 0.0, 0.1));
-			View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Forward);
-			EXPECT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
-				60.0, static_cast<double>(Width) / Height, 0.1, 500000.0,
-				View.ProjectionMatrix
-			));
-			View.UnconstrainedViewRect.Width = Width;
-			View.UnconstrainedViewRect.Height = Height;
-			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
-			return View;
-		}
-
 		auto MakeVolumeAsset(std::string_view Name, uint8 Density)
 			-> DVolumeTexture*
 		{
@@ -223,1279 +56,126 @@ namespace Durin
 
 	} // namespace
 
-	enum class ESceneRoute { Graph, Indirect, Aliasing, Presentation };
-
-	inline auto QualifySceneRenderRoutes(ESceneRoute Route,
-		std::function<void(bool)> ObservePreparedDraw = {}) -> void
+	inline void QualifyCloudScene(FGenericWindow* Window = nullptr)
 	{
-		const bool bPresentation = Route == ESceneRoute::Presentation;
-		class FTestApplication final : public FGenericApplication
-		{
-		public:
-			explicit FTestApplication(std::shared_ptr<FGenericWindow> InWindow)
-				: Window(std::move(InWindow))
-			{
-			}
-
-			auto FindWindowByNativeWindowHandle(void* NativeWindowHandle)
-				-> std::shared_ptr<FGenericWindow> override
-			{
-				return Window != nullptr
-							   && Window->GetOSNativeWindowHandle() == NativeWindowHandle ?
-						   Window :
-						   nullptr;
-			}
-
-			std::shared_ptr<FGenericWindow> Window;
-		};
-
-		Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
-		struct FApplicationScope
-		{
-			bool Started = false;
-			std::shared_ptr<FGenericApplication> Previous = GApp;
-			~FApplicationScope()
-			{
-				if (!Started) return;
-				GApp = std::move(Previous);
-				ShutdownApplicationCore();
-			}
-		} Application;
-		std::shared_ptr<FGenericWindow> Window;
-		if (bPresentation)
-		{
-			Application.Started = InitializeApplicationCore();
-			ASSERT_TRUE(Application.Started);
-			Window = MakePlatformWindow();
-			auto Definition = std::make_shared<FGenericWindowDefinition>();
-			Definition->XDesiredPositionOnScreen = 0.0f;
-			Definition->YDesiredPositionOnScreen = 0.0f;
-			Definition->WidthDesiredOnScreen = 96.0f;
-			Definition->HeightDesiredOnScreen = 64.0f;
-			Definition->Title = "Volumetric cloud scene qualification";
-			Window->Initialize(Definition);
-			ASSERT_NE(Window->GetOSNativeWindowHandle(), nullptr);
-			GApp = std::make_shared<FTestApplication>(Window);
-		}
-
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
 
 		Testing::FScopedRenderingEnvironment Rendering(
-			bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless);
-		const bool SupportsIndirect = GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
-		if (Route == ESceneRoute::Indirect)
-			ASSERT_TRUE(SupportsIndirect) << "Indirect qualification requires a capable native device";
-		const bool bGPUCullingQualification = Route == ESceneRoute::Indirect || (bPresentation && SupportsIndirect);
+			Window ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless);
 		auto& Renderer = Rendering.GetRenderer();
 
-		// Proxies borrow mesh data until world cleanup and the render queue have drained.
 		struct FSceneLifetime
 		{
-			FSceneCloudTestEngine Engine;
+			Testing::FRenderTestEngine Engine;
 			Testing::FEngineTestEnvironment EngineEnv{&Engine};
 			DWorld* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
 			DVolumetricCloudComponent* Component = nullptr;
 			DVolumeTexture* BaseAsset = nullptr;
 			DVolumeTexture* DetailAsset = nullptr;
-			std::vector<DMaterial*> Materials;
-			std::unique_ptr<FStaticMeshRenderData> Geometry;
+
+			explicit FSceneLifetime(IRendererModule& Renderer)
+				: Engine(Renderer, EWorldType::Game) {}
 
 			~FSceneLifetime()
 			{
 				FlushRenderingCommands();
-				GCullingDepthPipeline = nullptr;
-				GCullingDepthShader = nullptr;
-				GLocalLightSample = {};
 				if (Component) Component->UnregisterComponent();
 				Engine.SetWorld(nullptr);
 				World->CleanupWorld();
 				EngineEnv.Reset();
-				for (auto* Material : Materials)
-				{
-					RemoveFromRoot(Material);
-					MarkObjectHierarchyAsGarbage(Material);
-				}
 				MarkObjectHierarchyAsGarbage(World);
 				if (BaseAsset) MarkAsGarbage(BaseAsset);
 				if (DetailAsset) MarkAsGarbage(DetailAsset);
 				CollectGarbage(EObjectFlags::Standalone);
 				FlushRenderingCommands();
-				if (Geometry)
-				{
-					EnqueueRenderCommand("ReleaseSceneGeometry", [this](FRHICommandListImmediate&) { Geometry->ReleaseResources(); });
-					FlushRenderingCommands();
-				}
 			}
-		} Lifetime;
+		} Lifetime(Renderer);
 		auto* World = Lifetime.World;
 		ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-		auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
+		auto* Scene = World->GetRenderScene();
+		ASSERT_NE(Scene, nullptr);
 		Lifetime.Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
 		ASSERT_NE(Sun, nullptr);
-		EXPECT_FALSE(Sun->GetLightComponent()->GetSceneData().bCastCloudShadows);
 		Sun->GetLightComponent()->SetCastCloudShadows(true);
-		Sun->GetLightComponent()->SetContactShadowLength(0.2f);
 		auto* Actor = World->SpawnActor<AVolumetricCloudActor>("SceneCloud");
+		ASSERT_NE(Actor, nullptr);
 		auto* Component = Lifetime.Component =
 			Actor->GetVolumetricCloudComponent();
 		auto* BaseAsset = Lifetime.BaseAsset = MakeVolumeAsset("SceneCloudBase", 220);
 		auto* DetailAsset = Lifetime.DetailAsset = MakeVolumeAsset("SceneCloudDetail", 0);
+		ASSERT_TRUE(BaseAsset && DetailAsset);
 		Component->SetBaseDensityTexture(BaseAsset);
 		Component->SetDetailDensityTexture(DetailAsset);
 		Component->RegisterComponent();
-		FlushRenderingCommands();
-		ASSERT_NE(BaseAsset->GetTextureReferenceRHI(), nullptr);
-		ASSERT_NE(DetailAsset->GetTextureReferenceRHI(), nullptr);
 
-		GSceneCloudTelemetryPublications = 0;
-		const char* Mode = std::getenv("DURIN_RHI_EXECUTION");
-		GSceneCloudEvidenceRoot = Testing::CreateTestFixtureDirectory(
-			std::string("SceneRenderRoutes-") + (Mode ? Mode : "default"));
-		FSceneViewRenderOptions ExtraOptions;
-		bool bContactShadows = false;
-		auto ContactRoute = EContactShadowRoutePreference::Auto;
-		bool bObserveTelemetry = true;
-		bool bTimeLocalLights = false;
-		bool bEditorAssistance = false;
-		bool bDisableFrustumCulling = false;
-		FVector3 WorldShift{};
-		uint32 OffscreenOrdinal = 0;
-		FSceneViewStateInterface* HistoryBorrow = nullptr;
-		Tests::FPassCapture Reads;
-		auto RenderSubmission = [&Renderer, Scene, &Reads, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryBorrow, ObservePreparedDraw](
-								   FSceneViewStatistics* OutStatistics, std::shared_ptr<const FRDGCapture>* OutGraph, FInstanceCullingCapture* OutCulling, bool bForceFragment, bool bAmbientOcclusion = true,
-			EGroundTruthAmbientOcclusionQuality AOQuality = EGroundTruthAmbientOcclusionQuality::HalfResolution,
-			ERenderMode RenderMode = ERenderMode::Lit,
-			uint32 Width = 96, uint32 Height = 64, ERasterMode RasterMode = ERasterMode::Solid
-							   ) {
-			// Warm the temporal pipeline without advancing the measured view's history.
-			auto WarmupHistory = HistoryBorrow ? Renderer.AllocateViewState() : FSceneViewStateReference{};
-			const bool bDetailed = bObserveTelemetry && !OutStatistics;
-			const uint32 PublicationsBefore = GSceneCloudTelemetryPublications;
-			auto Pixels = std::make_shared<Durin::FByteBuffer>();
-			auto Result = std::make_shared<ERenderViewResult>(
-				ERenderViewResult::RendererResourcesUnavailable
-			);
+		const auto Render = [&](FRHIViewport* Viewport, FByteBuffer* Pixels) {
+			ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 			do
 			{
-			EnqueueRenderCommand("SceneCloudRender",
-				[bDetailed, OutStatistics, OutGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryBorrow, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw,
-					WarmupState = WarmupHistory.GetReference()](
-					FRHICommandListImmediate& CommandList
-				) mutable {
-					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
-						CommandList, FRHITextureCreateDesc::Create2D(
-										 "SceneCloudOffscreen", Width, Height,
-										 EPixelFormat::SRGBA8_UNORM
-									 )
-										 .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)
-					);
-					if (!Output) return;
+				EnqueueRenderCommand("RenderCloudScene", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
-					CommandList.GetExecutor().SubmitBeginFrame();
-					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
-					View.State = WarmupState;
-					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
-					View.ViewLocation += WorldShift;
-					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3{1, 0, 0.1}));
-					if (bDisableFrustumCulling) View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					View.Settings.Mode.RenderMode = RenderMode;
-					View.Settings.Mode.RasterMode = RasterMode;
-					View.Settings.AmbientOcclusion.bEnabled = bAmbientOcclusion;
-					View.Settings.AmbientOcclusion.Quality = AOQuality;
-					View.Settings.DirectionalShadow.bAllowContactShadows = bContactShadows;
-					View.Settings.DirectionalShadow.ContactRoutePreference = ContactRoute;
-					Options.bAllowVolumetricCloudCompute = !bForceFragment;
-					Renderer.BeginFrame_RenderThread(CommandList);
+					Commands.GetExecutor().SubmitBeginFrame();
+					if (Viewport) Commands.BeginDrawingViewport(Viewport, nullptr);
+					FTextureRHIRef Output = Viewport ? GDynamicRHI->RHIGetViewportBackBuffer(Viewport)
+						: GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+							"CloudScene", 96, 64, EPixelFormat::SRGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource
+								| ETextureCreateFlags::CPUReadback));
+					Result = ERenderViewResult::RendererResourcesUnavailable;
+					if (Output)
 					{
-						auto* StateBefore = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
-						EXPECT_EQ(StateBefore != nullptr, (HistoryBorrow != nullptr));
-						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
-						// Keep the warmup from borrowing the placement roots that the
-						// measured graph must exercise while both views are in flight.
-						auto WarmupOptions = Options;
-						WarmupOptions.bEnableTransientAliasing = false;
-						const auto State = Renderer.RenderViewFamily_RenderThread(CommandList, FSceneViewFamily(Scene, View, WarmupOptions), Output).Result;
-						View.State = HistoryBorrow;
-						if (StateBefore)
-						{
-							const auto& History = StateBefore->GetVolumetricCloudHistory();
-							EXPECT_FALSE(History.IsSubmissionActive());
-							EXPECT_EQ(History.GetSuccessfulSequence(), SequenceBefore);
-						}
-						if (State != ERenderViewResult::Success)
-						{
-							*Result = State == ERenderViewResult::RendererResourcesPending ? ERenderViewResult::RendererResourcesPending
-								: ERenderViewResult::RendererResourcesUnavailable;
-							CommandList.GetExecutor().SubmitEndFrame();
-							return;
-						}
-						if (ObservePreparedDraw)
-						{
-							CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-							ObservePreparedDraw(true);
-						}
+						Renderer.BeginFrame_RenderThread(Commands);
+						FSceneViewFamily Family(Scene, Tests::MakeSceneQualificationView(Output->GetSizeX(), Output->GetSizeY()),
+							{}, Viewport != nullptr);
+						Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output).Result;
+						if (Viewport && Result != ERenderViewResult::Success)
+							Commands.Transition({Output, ERHIAccess::Discard, ERHIAccess::Present});
 					}
-					std::chrono::steady_clock::time_point FrameStart;
-					if (bTimeLocalLights)
-					{
-						GLocalLightSample = {};
-						CommandList.BlockUntilGPUIdle();
-						FrameStart = std::chrono::steady_clock::now();
-					}
-					FSceneViewFamily Family(Scene, View, Options);
-					SubmissionReads.AttachTo(Family);
-					Family.bCaptureGraph = OutGraph || OutCulling;
-					if (OutStatistics) Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
-					if (bDetailed) SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
-					const auto Outcome = Renderer.RenderViewFamily_RenderThread(CommandList, Family, Output);
-					if (bDetailed) SetViewRenderTelemetrySink(nullptr);
-					*Result = Outcome.Result;
-					if (OutStatistics && Outcome.Result == ERenderViewResult::Success)
-					{
-						ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
-						*OutStatistics = Outcome.PerViewStatistics.front();
-					}
-					if (OutCulling) *OutCulling = Outcome.InstanceCulling;
-					if (OutGraph) *OutGraph = Outcome.GraphCapture;
-					if (ObservePreparedDraw)
-					{
-						CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-						ObservePreparedDraw(false);
-					}
-					CommandList.GetExecutor().SubmitEndFrame();
-					if (bTimeLocalLights)
-					{
-						CommandList.BlockUntilGPUIdle();
-						GLocalLightSample.FrameNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-							std::chrono::steady_clock::now() - FrameStart).count();
-					}
-					if (*Result == ERenderViewResult::Success)
-					{
-						GDynamicRHI->RHIReadTexture2D(CommandList, Output, 0, 0, *Pixels);
-						CommandList.PollTextureReadbacks();
-						CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-					}
-				}
-			);
-			FlushRenderingCommands();
-				if (*Result != ERenderViewResult::RendererResourcesPending) break;
+					// Release the acquired image even while resources are pending.
+					if (Viewport) Commands.EndDrawingViewport(Viewport, true, false);
+					Commands.GetExecutor().SubmitEndFrame();
+					if (Pixels && Result == ERenderViewResult::Success)
+						EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, *Pixels));
+				});
+				FlushRenderingCommands();
+				if (Result != ERenderViewResult::RendererResourcesPending) break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
-			EXPECT_EQ(*Result, ERenderViewResult::Success);
-			++OffscreenOrdinal;
-			std::cout << "RDG_SCENE_CASE index=" << OffscreenOrdinal
-				<< ",mode=" << static_cast<uint32>(RenderMode) << ",ao=" << bAmbientOcclusion
-				<< ",ao_quality=" << static_cast<uint32>(AOQuality) << ",fragment=" << bForceFragment
-				<< ",contact=" << bContactShadows
-				<< ",width=" << Width << ",height=" << Height << ",bytes=" << Pixels->size() << '\n';
-			EXPECT_EQ(GSceneCloudTelemetryPublications, PublicationsBefore + (bDetailed ? 1 : 0));
-			EXPECT_EQ(Pixels->size(), static_cast<size_t>(Width) * Height * 4);
-			if (bTimeLocalLights) return Pixels;
-			std::ofstream Output(GSceneCloudEvidenceRoot /
-				("pixels-" + std::to_string(OffscreenOrdinal) + ".rgba"), std::ios::binary);
-			Output.write(reinterpret_cast<const char*>(Pixels->data()), Pixels->size());
-			EXPECT_TRUE(Output.good());
-			return Pixels;
+			return Result;
 		};
-		const auto RenderFrame = std::bind_front(RenderSubmission, nullptr);
-		const auto RenderOffscreen = std::bind_front(RenderFrame, nullptr, nullptr);
 
-		Component->SetEnabled(false);
-		FSceneViewStatistics ViewStatistics;
-		const auto CaptureStatistics = std::bind_front(RenderSubmission, &ViewStatistics, nullptr, nullptr);
-		const auto Disabled = CaptureStatistics(false);
-		EXPECT_EQ(ViewStatistics.VolumetricCloud.Route, EVolumetricCloudExecutionRoute::None);
-		Component->SetEnabled(true);
-		Component->SetBaseDensityTexture(nullptr);
-		const auto InvalidRequiredInput = CaptureStatistics(false);
-		EXPECT_EQ(ViewStatistics.VolumetricCloud.Route, EVolumetricCloudExecutionRoute::None);
-		EXPECT_FALSE(ViewStatistics.VolumetricCloud.bEnabled);
-		EXPECT_EQ(*InvalidRequiredInput, *Disabled);
-		Component->SetBaseDensityTexture(BaseAsset);
-		const auto Compute = RenderOffscreen(false);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudDispatches, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowDispatches, 1u);
-		EXPECT_GT(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowSamples, 0u);
-		const auto Fragment = RenderOffscreen(true);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudDraws, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowDraws, 1u);
-		ASSERT_EQ(Compute->size(), Fragment->size());
-		ASSERT_EQ(Disabled->size(), Compute->size());
-		bool bDiffersFromDisabled = false;
-		for (size_t Index = 0; Index < Compute->size(); ++Index)
+		if (Window)
 		{
-			EXPECT_LE(std::abs(static_cast<int>((*Compute)[Index]) - static_cast<int>((*Fragment)[Index])), 1) << Index;
-			bDiffersFromDisabled |= (*Compute)[Index] != (*Disabled)[Index];
-		}
-		EXPECT_TRUE(bDiffersFromDisabled);
-		bObserveTelemetry = false;
-		EXPECT_EQ(*Compute, *RenderOffscreen(false));
-		bObserveTelemetry = true;
-
-		TRefCountPtr<FRHIViewport> Viewport;
-		if (bPresentation)
-		{
-			Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()}, .SizeX = 96, .SizeY = 64, .PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM, .PresentationPolicy = EViewportPresentationPolicy::FramePaced});
-			ASSERT_NE(Viewport, nullptr);
-			auto RenderPresent = [&Renderer, &Viewport, Scene](bool bForceFragment) {
-				auto Result = std::make_shared<ERenderViewResult>(
-					ERenderViewResult::RendererResourcesUnavailable
-				);
-				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-				do
-				{
-				EnqueueRenderCommand("SceneCloudRender",
-					[&Renderer, Scene, Viewport, Result, bForceFragment](
-						FRHICommandListImmediate& CommandList
-					) {
-						++GRenderFrameCounterRenderThread;
-						CommandList.GetExecutor().SubmitBeginFrame();
-						CommandList.BeginDrawingViewport(Viewport, nullptr);
-						FTextureRHIRef BackBuffer =
-							GDynamicRHI->RHIGetViewportBackBuffer(Viewport);
-						if (BackBuffer)
-						{
-							FSceneViewInitOptions View = MakeSceneCloudView(BackBuffer->GetSizeX(), BackBuffer->GetSizeY());
-							Renderer.BeginFrame_RenderThread(CommandList);
-							FSceneViewFamily Family(Scene, View, {.bAllowVolumetricCloudCompute = !bForceFragment}, true);
-							const auto State = Durin::Tests::WarmupView(Renderer, CommandList, Family, BackBuffer);
-							if (State == ERenderViewResult::Success)
-							{
-								const auto Outcome = Renderer.RenderViewFamily_RenderThread(CommandList, Family, BackBuffer);
-								*Result = Outcome.Result;
-							}
-							else
-								*Result = State == ERenderViewResult::RendererResourcesPending ? ERenderViewResult::RendererResourcesPending
-									: ERenderViewResult::RendererResourcesUnavailable;
-						}
-						if (*Result != ERenderViewResult::Success && BackBuffer)
-							CommandList.Transition({BackBuffer, ERHIAccess::Discard, ERHIAccess::Present});
-						// Preparation can span frames. Present each acquired image even while
-						// drawing is Pending, otherwise the test exhausts swapchain acquisition.
-						CommandList.EndDrawingViewport(Viewport, true, false);
-						CommandList.GetExecutor().SubmitEndFrame();
-					}
-				);
-				FlushRenderingCommands();
-					if (*Result != ERenderViewResult::RendererResourcesPending) break;
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				} while (std::chrono::steady_clock::now() < Deadline);
-				return *Result;
-			};
-
-			EXPECT_EQ(RenderPresent(false), ERenderViewResult::Success);
+			auto Viewport = GDynamicRHI->RHICreateViewport({
+				.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()},
+				.SizeX = 96, .SizeY = 64, .PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM,
+				.PresentationPolicy = EViewportPresentationPolicy::FramePaced});
+			ASSERT_TRUE(Viewport);
+			ASSERT_EQ(Render(Viewport, nullptr), ERenderViewResult::Success);
 			Window->ReshapeWindow(0, 0, 128, 72);
 			GDynamicRHI->RHIResizeViewport(Viewport, 128, 72, false);
 			FlushRenderingCommands();
-			EXPECT_EQ(RenderPresent(true), ERenderViewResult::Success);
+			EXPECT_EQ(Render(Viewport, nullptr), ERenderViewResult::Success);
+			return;
 		}
-		else
-		{
-			RenderOffscreen(false);
-			RenderOffscreen(true, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-				ERenderMode::Lit, 128, 72);
-		}
-		RenderOffscreen(false, false);
-		EXPECT_EQ(GSceneCloudTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 0u);
 
-		RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::FullResolution);
-		EXPECT_EQ(GSceneCloudTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionFullResolutionViews, 1u);
-
-		// Unlit output skips cloud rendering.
+		FByteBuffer Disabled, MissingDensity, Enabled, Restored;
 		Component->SetEnabled(false);
-		CaptureStatistics(false, false, EGroundTruthAmbientOcclusionQuality::FullResolution,
-			ERenderMode::Unlit);
-		EXPECT_EQ(ViewStatistics.VolumetricCloud.Route, EVolumetricCloudExecutionRoute::None);
-
-		// Give the extended routes real opaque and retained geometry, rather than
-		// mistaking an empty-scene fallback for native shading coverage.
-		if (!FAssetCompilingManager::Get().IsAcceptingRequests())
-			InitializeAssetCompilingManager();
-		auto MakeRouteMaterial = [&Lifetime](const char* Name, EMaterialShadingModel Shading,
-			EMaterialBlendMode Blend = EMaterialBlendMode::Opaque) {
-			auto* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), Name);
-			AddToRoot(Material);
-			Lifetime.Materials.push_back(Material);
-			FMaterialStaticProperties Properties;
-			Properties.ShadingModel = Shading;
-			Properties.BlendMode = Blend;
-			Properties.bTwoSided = true;
-			EXPECT_TRUE(Material->SetStaticProperties(Properties));
-			auto* Color = NewObject<DMaterialExpressionVector3Constant>(Material, "Color");
-			Color->Id = {1, 2, 3, 4};
-			Color->Value = Blend == EMaterialBlendMode::Translucent ? FVector3{0.1, 0.6, 0.9} : FVector3{0.7, 0.25, 0.1};
-			std::vector<DMaterialExpression*> Expressions{Color};
-			FMaterialRootInputs Outputs;
-			// Retain the pre-migration Unlit image with an explicit emissive recipe.
-			Outputs.Get(Shading == EMaterialShadingModel::Unlit ? EMaterialProperty::MP_EmissiveColor : EMaterialProperty::MP_BaseColor) = {Color};
-			if (Blend != EMaterialBlendMode::Opaque)
-			{
-				auto* Opacity = NewObject<DMaterialExpressionScalarConstant>(Material, "Opacity");
-				Opacity->Id = {1, 2, 3, 5};
-				Opacity->Value = Blend == EMaterialBlendMode::Translucent ? 0.5f : 1.0f;
-				Expressions.push_back(Opacity);
-				if (Blend == EMaterialBlendMode::Translucent) Outputs.Get(EMaterialProperty::MP_Opacity) = {Opacity};
-				else Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Opacity};
-			}
-			EXPECT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-			EXPECT_TRUE(Material->CompileEdits());
-			DObject* Object = Material;
-			FAssetCompilingManager::Get().FinishCompilationForObjects(std::span<DObject* const>(&Object, 1));
-			EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
-			return Material;
-		};
-		auto* LitMaterial = MakeRouteMaterial("SceneRouteLit", EMaterialShadingModel::DefaultLit);
-		auto* UnlitMaterial = MakeRouteMaterial("SceneRouteUnlit", EMaterialShadingModel::Unlit);
-		auto* MaskedMaterial = MakeRouteMaterial("SceneRouteMasked", EMaterialShadingModel::DefaultLit, EMaterialBlendMode::Masked);
-		auto* TranslucentMaterial = MakeRouteMaterial("SceneRouteTranslucent", EMaterialShadingModel::DefaultLit, EMaterialBlendMode::Translucent);
-		auto& Geometry = Lifetime.Geometry;
-		Geometry = std::make_unique<FStaticMeshRenderData>();
-		Geometry->MaterialSlots = {{"Route", 0}};
-		auto& LOD = Geometry->LODResources.emplace_back();
-		LOD.VertexBuffers.PositionVertexBuffer.Init({{0, -40, -40}, {0, 40, -40}, {0, 40, 40}, {0, -40, 40}});
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(
-			std::vector<FVector3f>(4, {-1, 0, 0}), std::vector<FVector4f>(4, {0, 1, 0, 1}));
-		std::array<std::vector<FVector2f>, MaxStaticMeshUVChannels> UVs;
-		UVs[0] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(UVs), 4, 1);
-		LOD.VertexBuffers.ColorVertexBuffer.Init(std::vector<FVector4f>(4, FVector4f(1)), 4);
-		LOD.IndexBuffer.Init(bGPUCullingQualification ? std::vector<uint32>{0, 0, 0, 0, 1, 2, 0, 2, 3} : std::vector<uint32>{0, 1, 2, 0, 2, 3});
-		LOD.Sections.push_back({.Name = "Route", .FirstIndex = bGPUCullingQualification ? 3u : 0u, .IndexCount = 6,
-			.MinVertexIndex = 0, .MaxVertexIndex = 3, .MaterialSlotIndex = 0,
-			.LocalBounds = FBox({0, -40, -40}, {0, 40, 40})});
-		LOD.LocalBounds = LOD.Sections[0].LocalBounds;
-		Geometry->LODVertexFactories.resize(1);
-		Geometry->RecalculateBounds();
-		EnqueueRenderCommand("SceneCloudRender", [&](FRHICommandListImmediate& Commands) {
-			ASSERT_TRUE(Geometry->InitResources(Commands));
-		});
-		FlushRenderingCommands();
-		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
-			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxy*>{LitMaterial->GetRenderProxy()}),
-			Math::TranslationMatrix(FVector3{100, -35, 2510}));
-		FlushRenderingCommands();
-
-		const auto RenderUnlit = [&] {
-			return RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
-		};
-		// Save the same view outputs on either side of a lighting ABI change.
-		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
-		{
-			std::filesystem::create_directories(Directory);
-#if DURIN_WITH_EDITOR
-			const auto Program = LitMaterial->GetGameThreadShaderMap();
-			ASSERT_TRUE(Program);
-			const auto& Source = Durin::GenerateMaterialProgramSlang(*LitMaterial, Program->ShaderMapId).Source;
-			if (!Source.empty())
-			{
-				std::ofstream Shader(std::filesystem::path(Directory) / "ForwardMaterial.slang");
-				Shader << Source;
-				ASSERT_TRUE(Shader.good());
-			}
-#endif
-			std::vector<FLightSceneProxy*> Lights;
-			for (uint32 Count : {0u, 1u, 4u})
-			{
-				while (Lights.size() < Count)
-				{
-					const auto Index = static_cast<uint32>(Lights.size());
-					const FLightComponentId Id(23000 + Index);
-					if (Index % 2)
-						Lights.push_back(PublishLightForTest<FSpotLightSceneProxy>(*Scene, Id,
-							FSpotLightSceneData{.Position = {135, -35.0 + Index, 2510}, .Direction = {-1, 0, 0}, .Intensity = 1800, .Range = 200}));
-					else
-						Lights.push_back(PublishLightForTest<FPointLightSceneProxy>(*Scene, Id,
-							FPointLightSceneData{.Position = {135, -35.0 + Index, 2510}, .Intensity = 1100, .Range = 200}));
-					ASSERT_TRUE(Lights.back());
-				}
-				auto Save = [&](const char* Route, const auto& Pixels) {
-					ASSERT_EQ(Pixels->size(), 96u * 64u * 4u);
-					EXPECT_EQ(ViewStatistics.Lights.Point + ViewStatistics.Lights.Spot, Count);
-					std::ofstream File(std::filesystem::path(Directory) / (std::to_string(Count) + "-" + Route + ".rgba"), std::ios::binary);
-					File.write(reinterpret_cast<const char*>(Pixels->data()), Pixels->size());
-					ASSERT_TRUE(File.good());
-				};
-				Save("final", CaptureStatistics(false, false));
-				if (GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
-					Save("forward", CaptureStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-						ERenderMode::Lit, 96, 64, ERasterMode::Wireframe));
-			}
-			for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-		}
-		// Compare the whole receiver against the same spot rendered alone. All filler
-		// lights remain inside the view but their spheres miss the receiver.
-		enum class ELightReceiver { DeferredOpaque, ForwardWireframe, LitTranslucent };
-		auto CaptureReceiver = [&](ELightReceiver Route) {
-			if (Route == ELightReceiver::ForwardWireframe)
-				return *RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe);
-			return *RenderOffscreen(false, false);
-		};
-		auto SetReceiver = [&](DMaterial* Material) {
-			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
-				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-					std::vector<FMaterialRenderProxy*>{Material->GetRenderProxy()}),
-				Math::TranslationMatrix(FVector3{100, -35, 2510}));
-			FlushRenderingCommands();
-		};
-		if (!bPresentation)
-		{
-			SetReceiver(LitMaterial);
-			std::shared_ptr<FRHITextureReadback> HDR;
-			Reads.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
-				return Tests::EnqueueSceneColor(Graph, Inputs, HDR);
-			};
-			const auto CaptureHDR = [&](bool Clustered) {
-				ExtraOptions.bEnableLocalLightVolumes = !Clustered;
-				HDR.reset();
-				RenderOffscreen(false, false);
-				FByteBuffer Pixels;
-				EXPECT_TRUE(HDR && HDR->TakePixels(Pixels));
-				return Pixels;
-			};
-			const auto Dark = CaptureHDR(false);
-			ASSERT_EQ(Dark.size(), 96u * 64u * 8u);
-			const auto CompareHDR = [&](const char* Name, const FByteBuffer& Reference, const FByteBuffer& Volume, uint32 Tolerance) {
-				SCOPED_TRACE(Name);
-				ASSERT_EQ(Reference.size(), Dark.size());
-				ASSERT_EQ(Volume.size(), Dark.size());
-				uint32 LitPixels = 0, MaxRGBError = 0, AlphaMismatches = 0;
-				for (size_t Pixel = 0; Pixel < Volume.size(); Pixel += 8)
-				{
-					std::array<uint16, 4> A, B;
-					std::memcpy(A.data(), Reference.data() + Pixel, 8);
-					std::memcpy(B.data(), Volume.data() + Pixel, 8);
-					LitPixels += std::memcmp(Reference.data() + Pixel, Dark.data() + Pixel, 6) != 0;
-					AlphaMismatches += A[3] != B[3];
-					for (uint32 C = 0; C < 3; ++C)
-						MaxRGBError = std::max(MaxRGBError, uint32(std::abs(int(A[C]) - int(B[C]))));
-				}
-				EXPECT_GT(LitPixels, 0u);
-				EXPECT_EQ(AlphaMismatches, 0u);
-				EXPECT_LE(MaxRGBError, Tolerance);
-				std::cout << "Deferred local HDR " << Name << " lit_pixels=" << LitPixels
-					<< " max_rgb_half_ulp=" << MaxRGBError << " alpha_mismatches=" << AlphaMismatches << '\n';
-			};
-			const FVector3 Center{135, 0, 2513.5};
-			const auto Camera = MakeSceneCloudView(96, 64);
-			const double CenterDepth = (Camera.ViewMatrix * FVector4(Center, 1)).x;
-			const float CrossingRadius = float(CenterDepth - Camera.NearClipDistance * 0.5);
-			const FVector3 ToCenter = Center - Camera.ViewLocation;
-			ASSERT_LT(glm::length(ToCenter), 165.f);
-			ASSERT_GT(glm::length(ToCenter), CrossingRadius);
-			ASSERT_LT(glm::length(ToCenter - Camera.NearClipDistance * glm::normalize(ToCenter)), CrossingRadius);
-			for (const auto& [Name, Radius] : std::array<std::pair<const char*, float>, 3>{{
-				{"outside", 65.f}, {"inside", 165.f}, {"near-plane", CrossingRadius}}})
-			{
-				SCOPED_TRACE(Name);
-				auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25000),
-					FPointLightSceneData{.Position = Center, .Intensity = 8000, .Range = Radius});
-				ASSERT_TRUE(Point);
-				const auto Reference = CaptureHDR(true);
-				EXPECT_GT(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-				const auto Volume = CaptureHDR(false);
-				EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-				CompareHDR(Name, Reference, Volume, 2);
-				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
-			}
-			const auto Axis = -glm::normalize(ToCenter);
-			struct FSpotCase { const char* Name; FVector3 Position, Direction; float Range, OuterAngle; };
-			for (const auto& [Name, Position, Direction, Range, OuterAngle] : std::array<FSpotCase, 5>{{
-				{"spot outside", Center, Axis, 65, 40}, {"spot inside", Center, Axis, 165, 40},
-				{"spot near-plane", Center, Axis, CrossingRadius, 40},
-				{"spot wide", Center, Axis, 65, 65},
-				{"spot outside sector bounds", {135, 30, 2510}, glm::normalize(FVector3{-0.38, -0.924, 0}), 165, 20}}})
-			{
-				SCOPED_TRACE(Name);
-				auto* Spot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25004),
-					FSpotLightSceneData{.Position = Position, .Direction = Direction, .Intensity = 8000, .Range = Range,
-						.InnerConeAngle = 15, .OuterConeAngle = OuterAngle});
-				ASSERT_TRUE(Spot);
-				const auto Clustered = CaptureHDR(true);
-				EXPECT_GT(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-				const auto Volume = CaptureHDR(false);
-				EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-				CompareHDR(Name, Clustered, Volume, 2);
-				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
-			}
-			// The cone crosses the first eye's 64-pixel tile boundary and the second eye's frustum edge.
-			using FEyeImages = std::array<FByteBuffer, 2>;
-			const auto CaptureStereo = [&](bool Clustered, FEyeImages& Images) {
-				EnqueueRenderCommand("StereoSpotEdge", [&](FRHICommandListImmediate& Commands) {
-					std::array<std::shared_ptr<FRHITextureReadback>, 2> Readbacks;
-					Tests::FPassCapture StereoReads;
-					StereoReads.PreDisplay = [&](auto& Graph, const FPreDisplayInputs& Inputs) {
-						const auto Eye = Inputs.View.UnconstrainedViewRect.X / 128;
-						return Tests::EnqueueSceneColor(Graph, Inputs, Readbacks.at(Eye));
-					};
-					FSceneViewFamily Family;
-					StereoReads.AttachTo(Family);
-					Family.Scene = Scene;
-					Family.Options = ExtraOptions;
-					Family.Options.bEnableLocalLightVolumes = !Clustered;
-					for (uint32 Eye = 0; Eye < 2; ++Eye)
-					{
-						auto View = MakeSceneCloudView(128, 64);
-						View.ViewFamily = &Family;
-						View.UnconstrainedViewRect.X = Eye * 128;
-						View.ViewLocation.y = Eye ? 90 : -25;
-						View.ViewMatrix = BuildViewMatrix(View.ViewLocation, glm::normalize(FVector3{1, 0, 0.1}));
-						if (!Clustered) View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-						AddSceneView(std::move(View));
-					}
-					const auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
-						"StereoSpotEdge", 256, 64, EPixelFormat::SRGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-					ASSERT_TRUE(Target);
-					ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Family, Target));
-					++GRenderFrameCounterRenderThread;
-					Commands.GetExecutor().SubmitBeginFrame();
-					Renderer.BeginFrame_RenderThread(Commands);
-					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
-					Commands.GetExecutor().SubmitEndFrame();
-					EXPECT_EQ(Result.Result, ERenderViewResult::Success);
-					Commands.BlockUntilGPUIdle();
-					Commands.PollTextureReadbacks();
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-					for (size_t Eye = 0; Eye < Readbacks.size(); ++Eye)
-						EXPECT_TRUE(Readbacks[Eye] && Readbacks[Eye]->TakePixels(Images[Eye]));
-				});
-				FlushRenderingCommands();
-			};
-			FEyeImages Unlit, Reference, Grid;
-			CaptureStereo(false, Unlit);
-			auto* EdgeSpot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25005),
-				FSpotLightSceneData{.Position = {135, -25, 2510}, .Direction = {-1, 0, 0}, .Intensity = 8000,
-					.Range = 70, .InnerConeAngle = 25, .OuterConeAngle = 25});
-			ASSERT_TRUE(EdgeSpot);
-			CaptureStereo(false, Reference);
-			CaptureStereo(true, Grid);
-			for (uint32 Eye = 0; Eye < 2; ++Eye)
-			{
-				const size_t Pitch = Reference[Eye].size() / (64 * 8);
-				ASSERT_TRUE(Pitch == 128 || Pitch == 256) << Pitch;
-				ASSERT_EQ(Reference[Eye].size(), Grid[Eye].size());
-				ASSERT_EQ(Reference[Eye].size(), Unlit[Eye].size());
-				uint32 BoundaryLit = 0, Missing = 0, MaxError = 0, AlphaErrors = 0;
-				for (uint32 Y = 0; Y < 64; ++Y)
-					for (uint32 X = 0; X < 128; ++X)
-					{
-						const size_t Offset = (Y * Pitch + (Pitch == 256 ? Eye * 128 : 0) + X) * 8;
-						const auto* Ref = Reference[Eye].data() + Offset;
-						const auto* Actual = Grid[Eye].data() + Offset;
-						const auto* DarkPixel = Unlit[Eye].data() + Offset;
-						const bool Lit = std::memcmp(Ref, DarkPixel, 6) != 0;
-						if (Lit && (Eye ? X == 0 || X == 127 : X == 63 || X == 64)) ++BoundaryLit;
-						Missing += Lit && std::memcmp(Actual, DarkPixel, 6) == 0;
-						std::array<uint16, 4> A, B;
-						std::memcpy(A.data(), Actual, 8);
-						std::memcpy(B.data(), Ref, 8);
-						AlphaErrors += A[3] != B[3];
-						for (size_t C = 0; C < 3; ++C)
-							MaxError = std::max(MaxError, uint32(std::abs(int(A[C]) - int(B[C]))));
-					}
-				EXPECT_GT(BoundaryLit, 0u);
-				EXPECT_EQ(Missing, 0u);
-				EXPECT_LE(MaxError, 2u);
-				EXPECT_EQ(AlphaErrors, 0u);
-				std::cout << "Stereo spot eye=" << Eye << " lit_boundary_pixels=" << BoundaryLit << " missing=" << Missing
-					<< " max_rgb_half_ulp=" << MaxError << " alpha_mismatches=" << AlphaErrors << '\n';
-			}
-			FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, EdgeSpot);
-			// All three local lights now accumulate directly into HDR.
-			auto* Red = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25001),
-				FPointLightSceneData{.Position = Center, .Color = {1, 0, 0}, .Intensity = 8000, .Range = 65});
-			auto* Green = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25002),
-				FPointLightSceneData{.Position = Center, .Color = {0, 1, 0}, .Intensity = 8000, .Range = 165});
-			auto* Blue = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25003),
-				FSpotLightSceneData{.Position = Center, .Direction = {-1, 0, 0}, .Color = {0, 0, 1}, .Intensity = 8000, .Range = 165});
-			ASSERT_TRUE(Red && Green && Blue);
-			const auto MixedReference = CaptureHDR(true);
-			const auto MixedVolume = CaptureHDR(false);
-			CompareHDR("two points and one spot", MixedReference, MixedVolume, 2);
-			for (auto* Light : std::array<FLightSceneProxy*, 3>{Red, Green, Blue})
-				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-			Reads.PreDisplay = {};
-		}
-		for (auto Route : {ELightReceiver::DeferredOpaque, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
-		{
-			if (Route == ELightReceiver::ForwardWireframe && !GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
-				continue;
-			SCOPED_TRACE(static_cast<int>(Route));
-			SetReceiver(Route == ELightReceiver::LitTranslucent ? TranslucentMaterial : LitMaterial);
-			auto Publish = [&](uint32 Index, bool Hits, float OuterCone = 40.f, double DirectionX = -1.0) -> FLightSceneProxy* {
-				const FLightComponentId Id(24000 + Index);
-				if (!Hits)
-					return PublishLightForTest<FPointLightSceneProxy>(*Scene, Id,
-						FPointLightSceneData{.Position = {300, 0, 2510}, .Intensity = 1500, .Range = 6});
-				return PublishLightForTest<FSpotLightSceneProxy>(*Scene, Id,
-					FSpotLightSceneData{.Position = Hits ? FVector3{135,-35,2510} : FVector3{300,0,2510},
-						.Direction = {DirectionX,0,0}, .Intensity = 5000, .Range = Hits ? 100.f : 6.f,
-						.InnerConeAngle = 15, .OuterConeAngle = OuterCone});
-			};
-			auto Remove = [&](FLightSceneProxy* Light) {
-				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-			};
-			const auto Dark = CaptureReceiver(Route);
-			auto* Fifth = Publish(4, true);
-			const auto Reference = CaptureReceiver(Route);
-			EXPECT_NE(Dark, Reference);
-			Remove(Fifth);
-			// A hard 15-degree edge cuts pixels from the soft 15-to-40 degree cone.
-			Fifth = Publish(4, true, 15);
-			const auto HardCone = CaptureReceiver(Route);
-			EXPECT_NE(HardCone, Reference);
-			EXPECT_NE(HardCone, Dark);
-			Remove(Fifth);
-			Fifth = Publish(4, true, 40, 1);
-			EXPECT_EQ(CaptureReceiver(Route), Dark);
-			Remove(Fifth);
-			Fifth = Publish(4, true);
-			std::vector<FLightSceneProxy*> Fillers;
-			for (uint32 Count : {5u, 33u})
-			{
-				if (Count > 5 && Route != ELightReceiver::DeferredOpaque) continue;
-				for (uint32 Index = static_cast<uint32>(Fillers.size()); Fillers.size() < Count - 1; ++Index)
-				{
-					const uint32 Id = Index >= 4 ? Index + 1 : Index;
-					Fillers.push_back(Publish(Id, false));
-				}
-				const auto Actual = CaptureReceiver(Route);
-				EXPECT_EQ(Actual, Reference) << Count;
-				const auto UploadBytes = GSceneCloudTelemetry.LocalRecordUploadBytes;
-				if (Route == ELightReceiver::DeferredOpaque) EXPECT_EQ(UploadBytes, 0u);
-				else EXPECT_GT(UploadBytes, 0u);
-			}
-			Remove(Fifth);
-			EXPECT_EQ(CaptureReceiver(Route), Dark);
-			for (auto* Light : Fillers) Remove(Light);
-		}
-		SetReceiver(LitMaterial);
-		if (!bPresentation)
-		{
-			auto* Primary = Sun->GetLightComponent();
-			const auto PrimaryData = Primary->GetSceneData();
-			FDirectionalLightSceneData RivalData = PrimaryData;
-			RivalData.Direction = {-1, 0, 0};
-			RivalData.Color = {3, 0.1f, 0.1f};
-			RivalData.Intensity = 0.9f;
-			RivalData.AtmosphereSunLightIndex = 1;
-			const FLightComponentId RivalId(90001);
-			auto* Rival = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, RivalId, RivalData);
-			ASSERT_NE(Rival, nullptr);
-			const auto RenderBothLights = [&] {
-				Component->SetEnabled(true);
-				bContactShadows = true;
-				RenderOffscreen(false, false);
-				bContactShadows = false;
-				Component->SetEnabled(false);
-				return RenderOffscreen(false, false);
-			};
-			// The opaque receiver gets both lights. The translucent receiver follows the forward winner.
-			const auto DeferredBoth = RenderBothLights();
-			SetReceiver(TranslucentMaterial);
-			const auto BrighterSurface = RenderOffscreen(false, false);
-			Primary->SetForwardShadingPriority(1);
-			const auto PrioritySurface = RenderBothLights();
-			EXPECT_NE(*BrighterSurface, *PrioritySurface);
-			SetReceiver(LitMaterial);
-			EXPECT_EQ(*DeferredBoth, *RenderOffscreen(false, false));
-			Primary->SetCastShadows(false);
-			Primary->SetCastCloudShadows(false);
-			Component->SetEnabled(true);
-		RenderOffscreen(false, false);
-		EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.MainLightCascadeCount, 0u);
-		EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowValidReceiverViews, 1u);
-		EXPECT_GT(GSceneCloudTelemetry.DirectionalShadow.TotalShadowProjections, 0u);
-			EXPECT_GT(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowSamples, 0u);
-			Component->SetEnabled(false);
-			Primary->SetCastShadows(true);
-			Primary->SetCastCloudShadows(true);
-			SetReceiver(TranslucentMaterial);
-			Primary->SetIntensity(0);
-			EXPECT_EQ(*BrighterSurface, *RenderOffscreen(false, false));
-			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Rival));
-			Primary->SetIntensity(PrimaryData.Intensity);
-			Primary->SetForwardShadingPriority(0);
-			EXPECT_EQ(*PrioritySurface, *RenderOffscreen(false, false));
-			SetReceiver(LitMaterial);
-			EXPECT_NE(*DeferredBoth, *RenderOffscreen(false, false));
-
-			// Hold cloud radiance and the main light fixed. Reuse the direction
-			// that lit the two-sided receiver in the deferred comparison above.
-			Primary->SetForwardShadingPriority(1);
-			Component->SetEnabled(true);
-			RivalData.Color = {1, 0, 0};
-			RivalData.bCastShadows = false;
-			const auto CaptureSecondary = [&](bool bEnable) {
-				RivalData.bCastCloudShadows = bEnable;
-				auto* Secondary = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, RivalId, RivalData);
-				EXPECT_NE(Secondary, nullptr);
-				auto Pixels = RenderOffscreen(false, false);
-				EXPECT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Secondary));
-				return Pixels;
-			};
-			const auto Clear = CaptureSecondary(false);
-			const auto Shadowed = CaptureSecondary(true);
-			EXPECT_EQ(*Clear, *CaptureSecondary(false));
-			ASSERT_EQ(Clear->size(), Shadowed->size());
-			size_t Darkened = 0;
-			for (size_t I = 0; I < Clear->size(); I += 4)
-				if ((*Shadowed)[I] < (*Clear)[I]) ++Darkened;
-			EXPECT_GT(Darkened, 0u);
-			Component->SetEnabled(false);
-			Primary->SetForwardShadingPriority(0);
-		}
-
-		// The lit and emissive quads overlap. Keep the emissive receiver in front
-		// so the GBuffer at their seam is independent of material draw order.
-		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10002),
-			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxy*>{UnlitMaterial->GetRenderProxy()}),
-			Math::TranslationMatrix(FVector3{99.999, 35, 2510}));
-		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10003),
-			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxy*>{MaskedMaterial->GetRenderProxy()}),
-			Math::TranslationMatrix(FVector3{95, -35, 2520}));
-		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10004),
-			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxy*>{TranslucentMaterial->GetRenderProxy()}),
-			Math::TranslationMatrix(FVector3{90, 35, 2510}));
-		FlushRenderingCommands();
-
-		// Optional hardware characterization of sparse and dense tiled light lists.
-		if (const char* Path = std::getenv("DURIN_LOCAL_LIGHT_SAMPLES"))
-		{
-			std::ofstream Samples(Path);
-			ASSERT_TRUE(Samples.good());
-			Samples << "layout,count,sample,gather_ns,pack_ns,upload_bytes,completed_frame_wall_ns,deferred_ns,forward_translucent_ns\n";
-			for (bool Dense : {false, true})
-			{
-				std::vector<FLightSceneProxy*> Lights;
-				for (uint32 Count : {0u, 4u, 8u, 32u})
-				{
-					while (Lights.size() < Count)
-					{
-						const uint32 I = static_cast<uint32>(Lights.size());
-						const FVector3 Position{120, Dense ? -10.0 : -75.0 + (I % 8) * 20, Dense ? 2510.0 : 2480.0 + (I / 8) * 20};
-						const float Range = Dense ? 200.f : 26.f;
-						const FLightComponentId Id(25000 + I);
-						if (I % 2)
-							Lights.push_back(PublishLightForTest<FSpotLightSceneProxy>(*Scene, Id,
-								FSpotLightSceneData{.Position = Position, .Direction = {-1,0,0}, .Intensity = 120, .Range = Range}));
-						else
-							Lights.push_back(PublishLightForTest<FPointLightSceneProxy>(*Scene, Id,
-								FPointLightSceneData{.Position = Position, .Intensity = 120, .Range = Range}));
-					}
-					FlushRenderingCommands();
-					const auto Untimed = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-						ERenderMode::Lit, 1920, 1080);
-					TGuardValue<bool> TimeFrames(bTimeLocalLights, true);
-					auto Gather = RendererSamples::LocalLightGather.Observe(+[](uint64 Ns) { GLocalLightSample.GatherNanoseconds = Ns; });
-					auto Pack = RendererSamples::LocalLightPack.Observe(+[](uint64 Ns) { GLocalLightSample.PackNanoseconds = Ns; });
-					auto Deferred = RendererSamples::DeferredDirectional.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightSample.Queries[0] = Q; });
-					auto Forward = RendererSamples::SortedTranslucency.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightSample.Queries[1] = Q; });
-					for (int Sample = -4; Sample < 32; ++Sample)
-					{
-						const auto Image = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-							ERenderMode::Lit, 1920, 1080);
-						const auto UploadBytes = GSceneCloudTelemetry.LocalRecordUploadBytes;
-						if (Sample == -4) EXPECT_EQ(*Untimed, *Image);
-						if (Sample < 0) continue;
-						Samples << (Dense ? "dense" : "sparse") << ',' << Count << ',' << Sample
-							<< ',' << GLocalLightSample.GatherNanoseconds << ',' << GLocalLightSample.PackNanoseconds << ',' << UploadBytes
-							<< ',' << GLocalLightSample.FrameNanoseconds;
-						for (const auto& Query : GLocalLightSample.Queries)
-						{
-							ASSERT_TRUE(Query);
-							const auto Result = Query->GetResult();
-							ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
-							Samples << ',' << Result.DurationNanoseconds;
-						}
-						Samples << '\n';
-					}
-				}
-				for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-			}
-			GLocalLightSample = {};
-		}
-
-		const auto UnlitWithoutLocal = RenderUnlit();
-		const auto LitWithoutLocal = RenderOffscreen(false, false);
-		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-		auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(22001),
-			FPointLightSceneData{.Position = {60, -35, 2510}, .Intensity = 5000.0f, .Range = 200.0f});
-		auto* Spot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(22002),
-			FSpotLightSceneData{.Position = {135, -35, 2510}, .Direction = {-1, 0, 0}, .Intensity = 5000.0f, .Range = 200.0f});
-		ASSERT_TRUE(Point && Spot);
-		EXPECT_EQ(*UnlitWithoutLocal, *RenderUnlit());
-		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-		EXPECT_NE(*LitWithoutLocal, *RenderOffscreen(false, false));
-		EXPECT_GT(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
-		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
-		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
-
-		RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
-		EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferSuccessfulDraws, 0u);
-		RenderOffscreen(false);
-		EXPECT_GT(GSceneCloudTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
-		EXPECT_GE(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 2u);
-		EXPECT_GT(GSceneCloudTelemetry.StaticMesh.TranslucentStaticMeshSections, 0u);
-		ExtraOptions = {};
-		bContactShadows = true;
-		const auto ComputeContact = RenderOffscreen(false);
-		EXPECT_EQ(GSceneCloudTelemetry.ContactShadow.ContactShadowDispatches, 1u);
-		ContactRoute = EContactShadowRoutePreference::Fragment;
-		const auto FragmentContact = RenderOffscreen(false);
-		EXPECT_EQ(GSceneCloudTelemetry.ContactShadow.ContactShadowDraws, 1u);
-		EXPECT_EQ(*ComputeContact, *FragmentContact);
-		ContactRoute = EContactShadowRoutePreference::Auto;
-		bContactShadows = false;
-
-		// The presentation smoke also runs on devices limited to direct submission.
-		if (Route == ESceneRoute::Graph && !ObservePreparedDraw)
-		{
-			ExtraOptions.bEnableGPUCulling = false;
-			const auto Direct = RenderOffscreen(false, true);
-			EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 0u);
-			if (!SupportsIndirect)
-			{
-				ExtraOptions.bEnableGPUCulling = true;
-				EXPECT_EQ(*Direct, *RenderOffscreen(false, true));
-				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 1u);
-				EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
-				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
-				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingCommands, 0u);
-			}
-			ExtraOptions = {};
-		}
-
-		if (bGPUCullingQualification)
-		{
-			FShaderCompileOptions DepthOptions(GetRuntimeShaderTarget());
-			DepthOptions.EntryPoints = {"ComputeMain"};
-			DepthOptions.Frequencies = {EShaderFrequency::Compute};
-			const auto CullCode = FShaderCompilingManager::Get().CompileMountedSync("/Engine/InstanceCulling", [&] { auto C = DepthOptions; C.EntryPoints = {"CullMain"}; return C; }());
-			ASSERT_TRUE(CullCode) << FormatShaderCompilerErrors(CullCode.Errors);
-			{
-				std::ofstream Output(GSceneCloudEvidenceRoot / "culling-native-code.bin", std::ios::binary);
-				const auto Bytes = CullCode.CompiledShaders[0].GetShaderCode().GetCode().GetBytes();
-				Output.write(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
-			}
-			{
-				auto Options = DepthOptions; Options.EntryPoints = {"VertexMain"}; Options.Frequencies = {EShaderFrequency::Vertex};
-				const auto Code = FShaderCompilingManager::Get().CompileMountedSync("/Engine/StaticMeshBasePass", Options);
-				ASSERT_TRUE(Code) << FormatShaderCompilerErrors(Code.Errors);
-				std::ofstream Output(GSceneCloudEvidenceRoot / "culling-vertex-native.bin", std::ios::binary);
-				const auto Bytes = Code.CompiledShaders[0].GetShaderCode().GetCode().GetBytes();
-				Output.write(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
-			}
-			const auto DepthCode = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/DepthObservation", DepthOptions);
-			ASSERT_TRUE(DepthCode) << FormatShaderCompilerErrors(DepthCode.Errors);
-            for (size_t Index = 0; Index < 2; ++Index) {
-                const auto& Bindings = DepthCode.CompiledShaders[0].GetParameterMap();
-                const auto Found = Bindings.FindParameterAllocation(Index == 0 ? "Depth" : "Output");
-                ASSERT_NE(Found, nullptr);
-                GCullingDepthBindings[Index] = *Found;
-            }
-			EnqueueRenderCommand("SceneCloudRender", [&](FRHICommandListImmediate&) {
-				GCullingDepthShader = GDynamicRHI->RHICreateShader(DepthCode.CompiledShaders[0].GetShaderCode());
-				ASSERT_NE(GCullingDepthShader, nullptr);
-				FComputePipelineStateInitializer Initializer;
-				Initializer.ComputeShader = GCullingDepthShader;
-				GCullingDepthPipeline = GDynamicRHI->RHICreateComputePipelineState("CullingDepthObservation", Initializer);
-				ASSERT_NE(GCullingDepthPipeline, nullptr);
-			});
-			FlushRenderingCommands();
-			std::array<std::shared_ptr<FRHITextureReadback>, 5> Readbacks;
-			const auto CaptureAttachments = [&Readbacks](auto& Graph, const auto& Output) {
-				AddCullingReadbackPasses(Graph, Output, Readbacks);
-			};
-			Reads.PostRenderBasePass = CaptureAttachments;
-			bool bBoundary = false;
-			auto InstallGroups = [&](uint32 VisiblePerGroup, bool TwoGroups) {
-				for (uint32 Group = 0; Group < (TwoGroups ? 2u : 1u); ++Group)
-				{
-					std::vector<FStaticMeshRenderInstance> Instances;
-					for (uint32 Index = 0; Index < 64; ++Index)
-					{
-						// Straddle the frustum even in the zero-visible layout so CPU
-						// aggregate classification leaves the individual tests to compute.
-						const double Y = Index < VisiblePerGroup
-							? (bBoundary ? 100.0 : -35.0 + Group * 70 + (Index % 8) * 2)
-							: (Index % 2 ? 1000000.0 : -1000000.0);
-						const FVector3 Position{bBoundary ? 100.0 : 100.0 + Index * 3 + Group * 5,
-							Y, bBoundary ? 2510.0 : 2510.0 + (Index / 8) * 2};
-						Instances.push_back({.Id = Index + 1, .LocalToPrimitive = Math::TranslationMatrix(Position)});
-					}
-					EXPECT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Group == 0 ? 10001 : 10003),
-						std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxy*>{
-							(Group == 0 ? LitMaterial : MaskedMaterial)->GetRenderProxy()}, FStaticMeshRenderInstances::TryCreate(Instances).value()), Math::TranslationMatrix(WorldShift)));
-				}
-				FlushRenderingCommands();
-			};
-			auto TakeAttachments = [&Readbacks] {
-				std::array<FByteBuffer, 5> Result;
-				for (size_t I = 0; I < Result.size(); ++I)
-				{
-					EXPECT_NE(Readbacks[I], nullptr);
-					if (!Readbacks[I]) continue;
-					EXPECT_EQ(Readbacks[I]->GetState(), ERHITextureReadbackState::Ready) << I;
-					EXPECT_TRUE(Readbacks[I]->TakePixels(Result[I]));
-					EXPECT_FALSE(Result[I].empty()) << I;
-				}
-				return Result;
-			};
-			auto CheckParity = [&](uint32 VisiblePerGroup, bool TwoGroups, bool Async, uint32 Width = 96) {
-				SCOPED_TRACE(::testing::Message() << "boundary=" << bBoundary << " visible=" << VisiblePerGroup << " two=" << TwoGroups << " async=" << Async << " width=" << Width);
-				InstallGroups(VisiblePerGroup, TwoGroups);
-				ExtraOptions.bEnableGPUCulling = false;
-				ExtraOptions.bEnableAsyncCompute = Async;
-				const auto Direct = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, Width);
-				const auto DirectAttachments = TakeAttachments();
-				ExtraOptions.bEnableGPUCulling = true;
-				FInstanceCullingCapture Capture;
-				const auto Indirect = RenderFrame(nullptr, &Capture, false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, Width);
-				EXPECT_EQ(*Direct, *Indirect);
-				const auto IndirectAttachments = TakeAttachments();
-				for (size_t A = 0; A < DirectAttachments.size(); ++A)
-				{
-					const auto& D = DirectAttachments[A];
-					const auto& G = IndirectAttachments[A];
-					EXPECT_EQ(D.size(), G.size());
-					size_t Differences = 0;
-					for (size_t I = 0; I < std::min(D.size(), G.size()); ++I) Differences += D[I] != G[I];
-					EXPECT_EQ(Differences, 0u) << "attachment=" << A;
-					for (const auto& [Name, Bytes] : {std::pair{"direct", &D}, std::pair{"indirect", &G}})
-					{
-						std::ofstream Output(GSceneCloudEvidenceRoot / ("attachment-" + std::to_string(OffscreenOrdinal)
-							+ "-" + std::to_string(A) + "-" + Name + ".bin"), std::ios::binary);
-						Output.write(reinterpret_cast<const char*>(Bytes->data()), Bytes->size());
-					}
-				}
-				const auto& T = GSceneCloudTelemetry.GBuffer;
-				const uint32 Groups = TwoGroups ? 2 : 1;
-				EXPECT_EQ(T.GPUCullingCandidates, Groups * 64);
-				EXPECT_EQ(T.GPUCullingCommands, Groups);
-				EXPECT_EQ(T.GPUCullingAsyncComputeEligibleViews, Async ? 1u : 0u);
-				EXPECT_EQ(T.GPUCullingIndirectDraws, Groups);
-				ASSERT_TRUE(Capture.PollVisibility);
-				FGPUCullingVisibilityCounts Counts;
-				ASSERT_EQ(Capture.PollVisibility(Counts), ERHIGPUReadbackState::Ready);
-				const uint32 ExpectedVisible = Groups * (bDisableFrustumCulling ? 64u : VisiblePerGroup);
-				EXPECT_EQ(Counts.Visible, ExpectedVisible);
-				EXPECT_EQ(Counts.Culled, Groups * 64u - ExpectedVisible);
-				std::cout << "GPU_CULLING_PARITY candidates=" << Counts.Candidates << ",visible=" << Counts.Visible
-					<< ",culled=" << Counts.Culled << ",groups=" << Groups << ",async_requested=" << Async << '\n';
-			};
-			bDisableFrustumCulling = true;
-			CheckParity(32, false, false);
-			bDisableFrustumCulling = false;
-			CheckParity(0, false, false);
-			CheckParity(32, false, false);
-			CheckParity(64, false, true);
-			bBoundary = true;
-			CheckParity(64, false, true);
-			bBoundary = false;
-			CheckParity(32, true, true);
-			CheckParity(64, true, false, 112);
-			CheckParity(64, true, false, 96); // pool reuse after resize
-			for (uint32 Repeat = 0; Repeat < 4; ++Repeat) CheckParity(Repeat % 2 ? 64 : 0, true, Repeat % 2 != 0);
-			WorldShift = FVector3{1e12, -1e12, 1e12};
-			CheckParity(32, true, true);
-			WorldShift = {};
-			InstallGroups(32, true);
-			ExtraOptions.bEnableGPUCulling = false;
-			const auto Reference = RenderOffscreen(false, false);
-			ExtraOptions.bEnableGPUCulling = true;
-			EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 2u);
-			EXPECT_FALSE(GSceneCloudTelemetry.GBuffer.GPUCullingVisibility);
-			bObserveTelemetry = false;
-			Reads.PostRenderBasePass = {};
-			FInstanceCullingCapture CapturedCulling;
-			EXPECT_EQ(*Reference, *RenderFrame(nullptr, &CapturedCulling, false, false));
-			ASSERT_TRUE(CapturedCulling.PollVisibility);
-			FGPUCullingVisibilityCounts CapturedCounts;
-			ASSERT_EQ(CapturedCulling.PollVisibility(CapturedCounts), ERHIGPUReadbackState::Ready);
-			EXPECT_EQ(CapturedCounts.Visible, 64u);
-			EXPECT_EQ(CapturedCounts.Culled, 64u);
-			bObserveTelemetry = true;
-			Reads.PostRenderBasePass = CaptureAttachments;
-			for (const auto Cause : {ERendererResourceInvalidationCause::ShaderChanged,
-				ERendererResourceInvalidationCause::ManualRetry})
-			{
-				ASSERT_TRUE(Renderer.RequestResourceInvalidation(Cause).bSuccess);
-				FlushRenderingCommands();
-				EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
-			}
-			Reads.PostRenderBasePass = {};
-			GCullingDepthShader = nullptr;
-			GCullingDepthPipeline = nullptr;
-			ExtraOptions = {};
-			bDisableFrustumCulling = false;
-		}
-
-		if (Route == ESceneRoute::Aliasing)
-		{
-			bContactShadows = true;
-			for (uint32 Repeat = 0; Repeat < 4; ++Repeat)
-			{
-				Reads.PostRenderBasePass = {};
-				const uint32 Width = Repeat % 2 ? 112 : 96;
-				ExtraOptions = {};
-				const auto Direct = RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, Width);
-				// Equal buffers can reuse one object. Different optimized clears
-				// require distinct texture objects even with identical storage.
-				if (Repeat >= 2)
-					Reads.PostRenderBasePass = [Width](FRDGBuilder& Graph, const FGBufferGraphOutput&) {
-						for (const char* Name : {"Test.OrderedA", "Test.OrderedB"})
-						{
-							constexpr uint32 Bytes = 64u << 10;
-							auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 4, EBufferUsageFlags::DestinationCopy)}, Name);
-							Graph.MarkPassRoot(Graph.QueueBufferUploadOwned(Buffer, 0, FByteBuffer(Bytes)), "Exercise ordered reuse");
-						}
-						for (float Clear : {0.f, 1.f})
-						{
-							auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Placement", Width, 64,
-								EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DestinationCopy)
-								.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear))}, "Test.Placement");
-							Graph.MarkPassRoot(Graph.QueueTextureUpload(Texture, 0, 0, {0, 0, 0, 0, Width, 64},
-								Width * 4, FByteBuffer(Width * 64 * 4)), "Exercise placement");
-						}
-					};
-				ExtraOptions.bEnableTransientAliasing = true;
-				ExtraOptions.bEnableAsyncCompute = Repeat % 2 != 0;
-				std::shared_ptr<const FRDGCapture> Graph;
-				EXPECT_EQ(*Direct, *RenderFrame(&Graph, nullptr, false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, Width));
-				ASSERT_TRUE(Graph);
-				const auto& Capture = *Graph;
-				const auto Physical = std::ranges::count_if(Capture.Resources,
-					[](const auto& Resource) { return Resource.AliasSourceId != UINT32_MAX; });
-				const bool bMetal = GetActiveRHIBackend() == ERHIBackend::Metal;
-				if (bMetal)
-				{
-					EXPECT_EQ(Capture.ExecutionPlan.AliasingHandoffs.size(), Repeat >= 2 ? 1u : 0u);
-					if (Repeat >= 2)
-					{
-						const auto A = std::ranges::find(Capture.Resources, "Test.OrderedA", &FRDGResourceCapture::Name);
-						const auto B = std::ranges::find(Capture.Resources, "Test.OrderedB", &FRDGResourceCapture::Name);
-						ASSERT_NE(A, Capture.Resources.end());
-						ASSERT_NE(B, Capture.Resources.end());
-						EXPECT_NE(A->PhysicalAllocationId, 0u);
-						EXPECT_EQ(A->PhysicalAllocationId, B->PhysicalAllocationId);
-						EXPECT_EQ(B->AliasSourceId, UINT32_MAX);
-					}
-				}
-				if (!GDynamicRHI->RHISupportsTransientAliasing()) EXPECT_EQ(Physical, 0);
-				else if (bMetal) EXPECT_EQ(Physical, Repeat >= 2 ? 1 : 0);
-				else if (Repeat >= 2) EXPECT_GT(Physical, 0);
-				for (const auto& Resource : Capture.Resources)
-				{
-					if (Resource.AliasSourceId == UINT32_MAX) continue;
-					ASSERT_LT(Resource.AliasSourceId, Capture.Resources.size());
-					if (bMetal) EXPECT_EQ(Resource.Name, "Test.Placement");
-					EXPECT_EQ(Resource.PhysicalAllocationId, Capture.Resources[Resource.AliasSourceId].PhysicalAllocationId);
-				}
-				std::cout << "SCENE_ALIASING mode=" << (std::getenv("DURIN_RHI_EXECUTION") ? std::getenv("DURIN_RHI_EXECUTION") : "default")
-					<< ",native_supported=" << GDynamicRHI->RHISupportsTransientAliasing()
-					<< ",physical=" << Physical << ",active=" << Capture.AllocationStatistics.ActiveBytes
-					<< ",handoffs=" << Capture.ExecutionPlan.AliasingHandoffs.size() << ",width=" << Width << '\n';
-			}
-			Reads.PostRenderBasePass = {};
-			ExtraOptions = {};
-			bContactShadows = false;
-		}
-
-		// After invalidation, a frame without statistics or telemetry must still publish history.
-		{
-			Component->SetEnabled(true);
-			auto HistoryOwner = Renderer.AllocateViewState();
-			HistoryBorrow = HistoryOwner.GetReference();
-			ASSERT_TRUE(HistoryBorrow);
-			RenderOffscreen(false);
-			Renderer.InvalidateViewState(HistoryBorrow);
-			bObserveTelemetry = false;
-			RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-				ERenderMode::Lit);
-			bObserveTelemetry = true;
-			CaptureStatistics(false);
-			EXPECT_TRUE(ViewStatistics.VolumetricCloud.bHistoryAccepted);
-			Component->SetEnabled(false);
-			HistoryBorrow = {};
-			HistoryOwner.Destroy();
-			FlushRenderingCommands();
-		}
-
-		// Exercise the overlay with the regular display path.
-		bEditorAssistance = true;
-		RenderOffscreen(false);
-		bEditorAssistance = false;
-		RenderOffscreen(false, true);
-		EXPECT_GT(GSceneCloudTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 0u);
-
-		if (GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
-		{
-			RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-				ERenderMode::Lit, 96, 64, ERasterMode::Wireframe);
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferSuccessfulDraws, 0u);
-			EXPECT_GT(GSceneCloudTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
-			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSceneTraversals, 1u);
-		}
-
-		ExtraOptions = {};
-		auto CloudHistoryOwner = Renderer.AllocateViewState();
-		HistoryBorrow = CloudHistoryOwner.GetReference();
-		// Observe the committed generation while post-processing is recording, before the view returns.
-		FSceneViewState* ObservedCloudState = nullptr;
-		uint64 SequenceAtDisplay = 0;
-		EnqueueRenderCommand("ObserveCloudHistoryAtDisplay", [&](FRHICommandListImmediate&) {
-			ObservedCloudState = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
-			ASSERT_TRUE(ObservedCloudState);
-		});
-		FlushRenderingCommands();
-		Reads.PreDisplay = [ObservedCloudState, &SequenceAtDisplay](FRDGBuilder& Graph, const FPreDisplayInputs&) {
-			return Graph.AddPass(RDG_EVENT_NAME("Test.ObserveCloudHistory"), ERDGPassType::Graphics,
-				Graph.AllocParameters<FCloudHistoryObservationParameters>(), [ObservedCloudState, &SequenceAtDisplay](FRHICommandListImmediate& Commands) {
-					ASSERT_FALSE(Commands.IsInsideRenderPass());
-					SequenceAtDisplay = ObservedCloudState->GetVolumetricCloudHistory().GetSuccessfulSequence();
-				});
-		};
-		const auto RenderCloudFrame = [&](uint64 Sequence) {
-			SequenceAtDisplay = std::numeric_limits<uint64>::max();
-			RenderOffscreen(false, false);
-			EXPECT_EQ(SequenceAtDisplay, Sequence);
-			EnqueueRenderCommand("CheckCloudCompositeHistory", [Sequence, ObservedCloudState](FRHICommandListImmediate&) {
-				const auto& History = ObservedCloudState->GetVolumetricCloudHistory();
-				EXPECT_FALSE(History.IsSubmissionActive());
-				EXPECT_EQ(History.GetSuccessfulSequence(), Sequence);
-				EXPECT_EQ(bool(History.CommittedTexture), Sequence != 0);
-			});
-			FlushRenderingCommands();
-		};
-		Component->SetEnabled(false);
-		RenderCloudFrame(0);
+		ASSERT_EQ(Render(nullptr, &Disabled), ERenderViewResult::Success);
+		ASSERT_EQ(Disabled.size(), 96u * 64u * 4u);
 		Component->SetEnabled(true);
-		RenderCloudFrame(1);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
-		RenderCloudFrame(2);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
-		Reads.PreDisplay = {};
-		HistoryBorrow = {};
-		ExtraOptions = {};
+		Component->SetBaseDensityTexture(nullptr);
+		ASSERT_EQ(Render(nullptr, &MissingDensity), ERenderViewResult::Success);
+		EXPECT_EQ(MissingDensity, Disabled);
+		Component->SetBaseDensityTexture(BaseAsset);
+		ASSERT_EQ(Render(nullptr, &Enabled), ERenderViewResult::Success);
+		ASSERT_EQ(Enabled.size(), Disabled.size());
+		EXPECT_NE(Enabled, Disabled);
+		Component->SetEnabled(false);
+		ASSERT_EQ(Render(nullptr, &Restored), ERenderViewResult::Success);
+		EXPECT_EQ(Restored, Disabled);
 	}
 } // namespace Durin

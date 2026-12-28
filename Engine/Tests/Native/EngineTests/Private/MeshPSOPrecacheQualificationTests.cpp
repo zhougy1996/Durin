@@ -23,7 +23,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, Tests::FMeshShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FProductionTaskEnvironment, Tests::FMeshShaderEnvironment> Environments;
 
 	class FMeshPSOPrecacheTests : public FRenderingTest {};
 

@@ -185,9 +185,9 @@ namespace Durin
                     }
 					auto& GPU = *Scene->GPUScene;
 					std::array Expected{
-						std::as_bytes(Scene->GPUScene->GetPrimitiveSceneData()),
-						std::as_bytes(Scene->GPUScene->GetInstanceSceneData()),
-						std::as_bytes(Scene->GPUScene->GetInstancePayloadData())};
+						std::as_bytes(std::span(GPU.GetPrimitiveSceneData())),
+						std::as_bytes(std::span(GPU.GetInstanceSceneData())),
+						std::as_bytes(std::span(GPU.GetInstancePayloadData()))};
 					// Queue a second graph over the same storage before waiting for the first readback.
 					std::array<FByteBuffer, 3> Snapshot;
 					if (Recycle)

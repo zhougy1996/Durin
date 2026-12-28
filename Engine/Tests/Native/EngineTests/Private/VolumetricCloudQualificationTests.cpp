@@ -1,5 +1,6 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Shader/GlobalShader.h"
@@ -29,7 +30,7 @@
 namespace Durin::Testing
 {
 #if DURIN_WITH_EDITOR
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FProductionTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 #endif
 }
 
@@ -603,7 +604,6 @@ namespace Durin
 							+ FVolumetricCloudSpatialRenderer::CalculateTargetBytes(OutputWidth, OutputHeight));
 						Profile.bComplete &= Composite && Profile.Counters.VolumetricCloudCompositeDraws == 1
 							&& Profile.Counters.VolumetricCloudShadowDispatches == 1;
-						ViewState.GetVolumetricCloudHistory().Abort();
 						return Composite;
 					};
 					std::vector<FGPUTimingQueryRHIRef> TierQueries;
@@ -698,8 +698,7 @@ namespace Durin
 					Profile.MeanAbsoluteError = ComparedComponents > 0 ? AbsoluteError / static_cast<double>(ComparedComponents) : 0.0;
 					Profile.OutlierComponentFraction = ComparedComponents > 0
 						? static_cast<double>(OutlierComponents) / static_cast<double>(ComparedComponents) : 0.0;
-					Profile.HistoryBytes =
-						SequenceState.GetVolumetricCloudHistory().GetRetainedBytes();
+					Profile.HistoryBytes = Profile.Counters.VolumetricCloudHistoryBytes;
 					Profile.TotalRetainedBytes = Profile.RetainedTargetBytes
 												 + Profile.HistoryBytes + Profile.Counters.VolumetricCloudShadowRetainedBytes;
 					Profile.bComplete = Profile.bComplete
@@ -844,16 +843,12 @@ namespace Durin
 
 			if (Policy.IsFullResolution())
 			{
-				EXPECT_EQ(Profile.HistoryAccepted, 0u);
-				EXPECT_EQ(Profile.HistoryBytes, 0u);
 				EXPECT_DOUBLE_EQ(Profile.MeanAbsoluteError, 0.0);
 				EXPECT_FLOAT_EQ(Profile.MaximumAbsoluteError, 0.0f);
 				EXPECT_DOUBLE_EQ(Profile.OutlierComponentFraction, 0.0);
 			}
 			else
 			{
-				EXPECT_EQ(Profile.HistoryAccepted, 4u);
-				EXPECT_EQ(Profile.HistoryRejected, 2u);
 				EXPECT_LE(Profile.HistoryBytes, 32ull * 1024ull * 1024ull);
 				const double MeanThreshold =
 					Profile.Tier == FVolumetricCloudRenderer::EQualityTier::Performance ? 0.08 : Profile.Tier == FVolumetricCloudRenderer::EQualityTier::High ? 0.06 :

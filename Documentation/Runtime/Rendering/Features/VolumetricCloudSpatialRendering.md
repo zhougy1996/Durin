@@ -103,15 +103,9 @@ on NVIDIA GeForce RTX 3090 with Vulkan 1.4.325 enforces a 12 ms compute
 median, a 32 ms compute p95 and a fragment median at most twice the compute
 median. Other devices report timings for observation only.
 
-Production views receive their input from the selected immutable Engine
-scene snapshot. Tests force the fragment route through the feature-bounded
-Renderer-private `FScopedRendererQualificationPolicy`; the graph executor
-snapshots this value without mutating cloud preparation. There is no cloud
-preparation callback or shipping option that can select the qualification
-route. `VolumetricCloudSceneVulkanTests` uses real reflected actors and volume
-assets to prove exact no-cloud behavior, compute/fragment final SRGBA8 parity,
-offscreen output, window-backed Present, resize, post-process continuity, and
-clean shutdown through the same `RenderViewFamily_RenderThread` scheduler.
+Scene tests use the renderer's default settings. See the
+[cloud scene contract](VolumetricCloudSceneContract.md) for offscreen and
+windowed coverage.
 
 Run both executor lanes explicitly:
 

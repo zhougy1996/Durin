@@ -235,18 +235,18 @@ feature byte costs do not define independent cache quotas.
 
 ## Memory and Qualification
 
-Production renders directly into Scene Color. The qualification fixture's Scene Color/depth, GBuffer,
-half-resolution GTAO, and SDR output subtotal with five color targets is
-69,984,000 bytes, or 120,315,648 bytes with the 6144×2048 D32 shadow atlas. These are named fixture
-subtotals, not a frame-wide allocation ceiling or a count of every optional
-cloud/contact/debug resource.
+Production renders directly into Scene Color. In the historical 1920x1080
+fixture, Scene Color/depth, GBuffer, half-resolution GTAO and SDR output
+totaled 69,984,000 bytes. Including the 6144×2048 D32 shadow atlas raised
+the subtotal to 120,315,648 bytes. These figures exclude optional cloud,
+contact and debug resources.
 
-[`GBufferQualificationTests`](../../../../Engine/Tests/Native/EngineTests/Private/GBufferQualificationTests.cpp)
-qualifies the mixed Static/Spline Lit fixture plus base-pass Unlit and sorted translucent surfaces on NVIDIA GeForce
-RTX 3090, driver 591.86, Vulkan 1.4.325, validation enabled,
-`Win64-Debug-DurinEditor`, 1920x1080, 30 warm-up and 120 measured frames.
-The synchronized production intervals and quiet-GPU requirement follow
-[GBuffer qualification](../Pipeline/GBuffer.md#diagnostics-and-qualification).
+The following historical references used mixed static and spline meshes,
+Unlit surfaces and sorted translucency on an NVIDIA GeForce RTX 3090,
+driver 591.86, Vulkan 1.4.325, validation enabled, `Win64-Debug-DurinEditor`,
+1920x1080, 30 warm-up and 120 measured frames. The current
+[GBuffer qualification](../Pipeline/GBuffer.md#diagnostics-and-qualification)
+checks final images only.
 
 | Production interval | Median reference | p95 reference |
 | --- | ---: | ---: |
@@ -259,9 +259,6 @@ The synchronized production intervals and quiet-GPU requirement follow
 The AO composition median increment has a 75,000 ns reference. Total p95
 above 125% of its median suggests unstable samples. These timings are
 diagnostic. Rerun on a quiet GPU before drawing performance conclusions.
-The tests retain decoded-record, quantization, shadow-discontinuity, background,
-alpha, and above-one-radiance comparisons across primitive, material, filter,
-cascade, projection, aspect, extent, and view-route variants.
 
 Historical isolated/migration runs belong to the
 [Deferred Directional Lighting plan](../../../Plans/Archive/2026-08/DeferredDirectionalLighting.md)

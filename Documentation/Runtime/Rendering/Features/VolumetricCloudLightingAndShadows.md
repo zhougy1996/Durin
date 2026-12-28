@@ -131,9 +131,9 @@ Historical measurements and rollout decisions remain in the
 `VolumetricCloudSceneContractTests`, `RendererSceneTests`,
 `RenderShaderContractTests`,
 `VolumetricCloudVulkanTests`, `VolumetricCloudSceneVulkanTests`, and
-`VolumetricCloudQualificationTests` cover selected-light mutation, uniform and
-reflection layout, compute/fragment parity, scene integration, fitted views,
-fallback, retry, invalidation, release, both executors, and the named 4K gate.
+`VolumetricCloudQualificationTests` cover shader layout, compute/fragment
+parity, scene integration and the named 4K gate. Scene tests leave the
+execution path to the renderer.
 
 ## Related documentation
 

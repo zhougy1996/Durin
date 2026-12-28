@@ -64,7 +64,7 @@ namespace Durin
 		std::shared_ptr<FEnvironmentLightingSceneState> EnvironmentLighting = std::make_shared<FEnvironmentLightingSceneState>();
 		RENDERER_API auto WaitForCacheMeshDrawCommandsTask() -> void;
 		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
-			const FSceneRenderPreparationConfig& Config, std::span<const Tasks::FTask> Prerequisites = {}) -> Tasks::FTask;
+			const FSceneRenderPreparationConfig& Config) -> Tasks::FTask;
 		RENDERER_API auto ResetCachedMeshDrawCommands() -> void;
 		// Visibility readers depend on the cache task and must never join it here.
 		// Borrowed until the next scene mutation. Reacquire even if the command index is reused.

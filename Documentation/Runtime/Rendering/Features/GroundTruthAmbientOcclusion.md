@@ -112,14 +112,6 @@ resolved R8 target. Its exact formula is
 Allocation and retention follow [frame resource lifetimes](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes);
 feature byte costs do not define independent cache quotas.
 
-`GBufferQualificationTests` exercises full/half quality, image parity, isolation,
-failure, resize, and release in inline and threaded execution. Valid timing
-samples are required. Raw, filter, resolve, feature and AO composition costs
-are diagnostic. The report includes the half-resolution median as a percentage
-of the full-resolution median. The synchronized production route reports
-timing against the references in
-[Deferred Directional Lighting](DeferredDirectionalLighting.md#memory-and-qualification).
-
 The screen-space result cannot observe off-screen casters and does not repair
 direct-shadow leaks. Shadow maps remain authoritative for direct visibility;
 the separate contact-shadow path remains an opt-in near-field detail term.
