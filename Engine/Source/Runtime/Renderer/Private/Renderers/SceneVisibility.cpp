@@ -14,6 +14,7 @@
 
 #include "Scene.h"
 #include "SceneInfo.h"
+#include "LightSceneInfo.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
 #include "Math/Operations.h"

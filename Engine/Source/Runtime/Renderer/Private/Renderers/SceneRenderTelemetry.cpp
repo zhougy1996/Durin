@@ -3,6 +3,7 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneRenderGraphTypes.h"
+#include "Renderers/SceneRenderPlan.h"
 
 namespace Durin
 {

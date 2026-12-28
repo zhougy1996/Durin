@@ -2,22 +2,20 @@
 
 #include "CoreMinimal.h"
 
-#include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDGParameters.h"
-#include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshPassTypes.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
-#include "Renderers/SceneRenderPlan.h"
-#include "Renderers/SceneTextures.h"
 #include "Renderers/VolumetricCloudRendering.h"
+#include "Resources/EnvironmentLightingResources.h"
 #include "SceneView.h"
-#include "Renderers/ViewPreparationMath.h"
 
 namespace Durin
 {
+	struct FPreparedContactShadow;
 	struct FGPUSceneResourceParameters;
 
 	enum class ESceneColorRoute : uint8 { Forward, Deferred };

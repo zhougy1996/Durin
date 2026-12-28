@@ -18,6 +18,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "Renderers/PostProcessPasses.h"
+#include "Renderers/PostProcessMaterialInputs.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "SceneTestAccess.h"
 #include "WaterRenderingTestSupport.h"

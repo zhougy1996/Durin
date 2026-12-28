@@ -8,6 +8,7 @@
 #include "PipelineStateCache.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/StaticMeshRenderer.h"
 

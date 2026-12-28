@@ -1,53 +1,22 @@
 #pragma once
 
 #include "CoreMinimal.h"
-
-#include "RendererAPI.h"
-#include "RHIResources.h"
-
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/ShadowMapLayout.h"
-#include "Renderers/SceneVisibility.h"
-#include "Renderers/ViewPreparationMath.h"
-#include "Renderers/SceneViewState.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/VolumetricCloudRenderer.h"
-
-#include "IRendererModule.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "SceneView.h"
 #include "SceneRenderPreparationConfig.h"
 
 namespace Durin
 {
+	class FDirectionalLightSceneProxy;
+	class FRHITexture;
+	struct FOcclusionFeedback;
+
 	// Light and projection state. Each cascade writes to its resolved pass.
 	struct FPreparedDirectionalShadow
 	{
 		const FDirectionalLightSceneProxy* Light = nullptr;
 		bool bMainLight = false;
 		FPreparedDirectionalShadowView View;
-	};
-
-	// Keep the exact allocation selected for this shadow alive through graph setup.
-	struct FDirectionalShadowTarget
-	{
-		FDirectionalShadowMapLayout Layout;
-		FTextureRHIRef Depth;
-		std::shared_ptr<FRHITextureViewCache> Views;
-		FSamplerRHIRef Sampler;
-	};
-
-	struct FResolvedDirectionalShadow
-	{
-		FDirectionalShadowTarget Target;
-		struct FCascade
-		{
-			std::vector<FShadowCasterPacket> Casters;
-			FRDGPassHandle DepthPass;
-			FMeshDrawCommandPassSet Passes;
-		};
-		std::vector<FCascade> Cascades;
-		auto IsEnabled() const -> bool { return Target.Depth != nullptr; }
 	};
 
 	// Represents one complete optional cloud preparation.
@@ -63,15 +32,7 @@ namespace Durin
 		uint64 HistoryKey = 0;
 	};
 
-	// Owns cloud bindings that require Renderer resource resolution.
-	struct FResolvedVolumetricCloud
-	{
-		FRHISampler* DensitySampler = nullptr;
-		FRHITexture* Weather = nullptr;
-	};
-
 	// Command-local owner of immutable feature-bounded logical preparation.
-	struct FOcclusionFeedback;
 	struct FSceneRenderPlan
 	{
 		FSceneRenderPreparationConfig PreparationConfig;

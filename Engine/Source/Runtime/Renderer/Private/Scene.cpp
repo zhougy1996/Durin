@@ -11,6 +11,7 @@
 #include "Resources/RendererResources.h"
 #include "RendererModule.h"
 #include "SceneRegistry.h"
+#include "LightSceneInfo.h"
 #include "GPUScene.h"
 
 #include "Components/LightComponent.h"

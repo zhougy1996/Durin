@@ -1,4 +1,4 @@
-#include "SceneInfo.h"
+#include "LightSceneInfo.h"
 #include "Materials/MaterialInterface.h"
 #include <gtest/gtest.h>
 

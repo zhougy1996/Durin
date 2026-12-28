@@ -1,30 +1,37 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "SceneView.h"
-#include "SceneInfo.h"
-#include "Renderers/ForwardLighting.h"
-#include "Renderers/SceneVisibility.h"
-#include "Tasks/Task.h"
-#include "Renderers/ViewUniformBuffer.h"
-#include "Renderers/BasePassRendering.h"
-#include "Renderers/DeferredDirectionalLightingRendering.h"
-#include "Renderers/DeferredLighting.h"
-#include "GBufferGraphOutput.h"
-#include "Renderers/PostProcessRendering.h"
-#include "Renderers/MeshDrawCommandStats.h"
 
+#include "GBufferGraphOutput.h"
+#include "IRendererModule.h"
+#include "LightSceneInfo.h"
+#include "RDG/RDGParameters.h"
+#include "RendererAPI.h"
+#include "RHIResources.h"
+#include "SceneView.h"
+#include "Tasks/Task.h"
+
+#include "Renderers/BasePassRendering.h"
+#include "Renderers/BaseSceneRendering.h"
+#include "Renderers/CloudShadowProjection.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
-#include "Renderers/SceneRenderPlan.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/SceneRenderTelemetry.h"
+#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneRenderGraphTypes.h"
+#include "Renderers/SceneRenderPlan.h"
+#include "Renderers/SceneRenderTelemetry.h"
+#include "Renderers/SceneViewTemporalContext.h"
+#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewPreparationMath.h"
+#include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/VolumetricCloudRendering.h"
 
 namespace Durin
 {
+	class FSceneViewState;
 	class FRHIDrawCounter;
+
 	// Owns all submission-local state and keeps policy, resources, transaction,
 	// and observation lifetimes distinct.
 	struct FViewInfo final : FSceneView

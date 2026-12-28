@@ -66,6 +66,7 @@
 #include "Renderers/SceneRenderPlan.h"
 #include "SceneViewExtension.h"
 #include "SceneInfo.h"
+#include "LightSceneInfo.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewPreparationMath.h"

@@ -11,6 +11,7 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Renderers/MaterialSceneTextures.h"
 #include "Renderers/PostProcessMaterial.h"
+#include "Renderers/PostProcessMaterialInputs.h"
 #include "Renderers/PostProcessPasses.h"
 #include "SceneView.h"
 #include "RDG/RDGParameterStruct.h"

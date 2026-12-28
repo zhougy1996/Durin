@@ -1,11 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/PostProcessMaterialInputs.h"
+#include "RendererAPI.h"
+#include "Renderers/ScreenPassTexture.h"
 #include "SceneView.h"
 
 namespace Durin
 {
+	struct FPostProcessMaterialInputs;
+	class FRHICommandListImmediate;
 	struct FPreparedPostProcessMaterial;
 	struct FSceneView;
 	class FFullscreenGeometryResources;

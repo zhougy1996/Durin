@@ -9,10 +9,11 @@
 #include "Shader/GlobalShader.h"
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
-#include "Materials/MaterialRenderTypes.h"
+#include "RendererAPI.h"
 
 namespace Durin
 {
+	class FMaterialRenderProxy;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FScene;

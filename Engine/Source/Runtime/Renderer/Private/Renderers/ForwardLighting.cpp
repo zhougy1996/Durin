@@ -17,7 +17,7 @@
 
 #include "Math/Operations.h"
 #include "Scene.h"
-#include "SceneInfo.h"
+#include "LightSceneInfo.h"
 #include "SceneView.h"
 
 namespace Durin

@@ -1,4 +1,5 @@
 #include "Renderers/PostProcessMaterial.h"
+#include "Renderers/PostProcessMaterialInputs.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameterStruct.h"

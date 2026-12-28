@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "SceneInfo.h"
+#include "LightSceneInfo.h"
 
 namespace Durin
 {

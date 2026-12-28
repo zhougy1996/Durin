@@ -15,11 +15,17 @@ namespace Durin
 	class FSceneViewState;
 	struct FGBufferGraphOutput;
 	struct FPreparedVolumetricCloud;
-	struct FResolvedVolumetricCloud;
 	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
+
+	// Owns cloud bindings that require Renderer resource resolution.
+	struct FResolvedVolumetricCloud
+	{
+		FRHISampler* DensitySampler = nullptr;
+		FRHITexture* Weather = nullptr;
+	};
 
 	struct FPreparedCloudSpatial final
 	{

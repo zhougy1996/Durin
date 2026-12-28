@@ -11,7 +11,6 @@
 #include "Rendering/PrimitiveComponentId.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveSceneProxy.h"
-#include "Rendering/LightSceneProxy.h"
 #include "Rendering/VolumetricCloudSceneProxy.h"
 
 namespace Durin
@@ -22,7 +21,6 @@ namespace Durin
 	}
 	class FScene;
 	class FMaterial;
-	struct FViewInfo;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
 
@@ -150,35 +148,6 @@ namespace Durin
 		FBox LocalBounds;
 		FBox WorldBounds;
 		bool bVisible = true;
-	};
-
-	// Owns one light proxy plus Renderer-derived family membership and bounds.
-	class FLightSceneInfo final
-	{
-	public:
-		RENDERER_API explicit FLightSceneInfo(
-			std::shared_ptr<FLightSceneProxy> InProxy, uint32 InSceneIndex);
-		RENDERER_API ~FLightSceneInfo();
-
-		auto GetSceneIndex() const -> uint32 { return SceneIndex; }
-		RENDERER_API auto ShouldRenderLight(const FViewInfo& View) const -> bool;
-		auto GetId() const -> FLightComponentId { return Proxy->GetDesc().Id; }
-		auto GetKind() const -> ELightSceneProxyKind { return Kind; }
-		auto GetBoundingSphere() const -> const FVector4& { return BoundingSphere; }
-		auto GetSpotCone() const -> const FVector4f& { return SpotCone; }
-		auto GetProxy() const -> const FLightSceneProxy& { return *Proxy; }
-		RENDERER_API auto GetDirectionalProxy() const -> const FDirectionalLightSceneProxy&;
-		RENDERER_API auto GetPointProxy() const -> const FPointLightSceneProxy&;
-		RENDERER_API auto GetSpotProxy() const -> const FSpotLightSceneProxy&;
-
-	private:
-		friend class FLightSceneRegistry;
-		// Valid for the current scene layout. Component identity survives swap removal.
-		uint32 SceneIndex;
-		std::shared_ptr<FLightSceneProxy> Proxy;
-		ELightSceneProxyKind Kind = ELightSceneProxyKind::Directional;
-		FVector4 BoundingSphere{0}; // World-space center and radius.
-		FVector4f SpotCone{0};
 	};
 
 	// Owns one attached cloud candidate and its proxy-to-scene association.

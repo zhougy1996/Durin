@@ -3,13 +3,13 @@
 #include "CoreMinimal.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "Renderers/DirectionalShadowView.h"
 
-#include "Renderers/SceneRenderGraphTypes.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
+	struct FGPUSceneResourceParameters;
+	struct FResolvedDirectionalShadow;
 	struct FPreparedDirectionalShadow;
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)

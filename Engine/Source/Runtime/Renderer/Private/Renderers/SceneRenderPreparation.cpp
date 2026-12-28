@@ -7,6 +7,7 @@
 #include "Renderers/GPUSceneRendering.h"
 #include "GPUScene.h"
 #include "Resources/RendererResources.h"
+#include "Renderers/SceneViewState.h"
 #include "Renderers/SceneViewPreparation.h"
 
 #include "Renderers/SceneRenderPlan.h"

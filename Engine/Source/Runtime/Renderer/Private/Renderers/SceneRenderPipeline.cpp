@@ -7,6 +7,7 @@
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/DeferredLighting.h"
 #include "Resources/RendererResources.h"
+#include "Renderers/SceneViewState.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"

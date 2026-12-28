@@ -9,6 +9,7 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/RendererProfilingSamples.h"
 

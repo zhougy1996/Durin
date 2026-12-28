@@ -4,6 +4,8 @@
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/RendererResources.h"
+#include "Renderers/SceneViewState.h"
+#include "Renderers/SceneRenderPlan.h"
 #include "RDG/RDG.h"
 
 #include "Renderers/AmbientOcclusionRendering.h"

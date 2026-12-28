@@ -4,6 +4,7 @@
 #include "RDG/RDG.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/PostProcessMaterial.h"
+#include "Renderers/PostProcessMaterialInputs.h"
 #include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/RendererRDGAllocator.h"
 

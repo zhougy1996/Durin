@@ -38,6 +38,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "SceneInfo.h"
+#include "LightSceneInfo.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewPreparationMath.h"

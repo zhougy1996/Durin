@@ -1,4 +1,5 @@
 #include "Renderers/PostProcessVisualizeBuffer.h"
+#include "Renderers/PostProcessMaterialInputs.h"
 
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/PostProcessPasses.h"
