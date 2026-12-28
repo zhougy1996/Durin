@@ -1,6 +1,7 @@
 from . import build_request_fixtures as request_fixtures
 import pytest
 import io
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,7 +113,7 @@ class TestCore:
         registry.target.side_effect = lambda name: SimpleNamespace(name=name) if name != "Missing" else None
         with mock.patch.object(native_test_registry, "load_native_test_registry", return_value=registry), \
              mock.patch.object(build_core, "preset_build_directory", return_value=tmp_path), \
-             mock.patch.object(build_core, "cache_is_usable", return_value=True), \
+             mock.patch.object(build_core, "build_tree_state", return_value=build_core.BuildTreeState.CURRENT), \
              mock.patch.object(build_core, "run_command") as build, \
              mock.patch.object(build_runtime, "run_command") as run:
             resolved = build_core.perform_action(context, output)
@@ -257,6 +258,8 @@ class TestCore:
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         directory = Path(tmp_path_factory.mktemp('case'))
         (directory / 'CMakeCache.txt').write_text('CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n', encoding='utf-8')
+        with (directory / 'CMakeCache.txt').open('a', encoding='utf-8') as cache:
+            cache.write(f'DURIN_BUILD_RULES_VERSION:INTERNAL={build_core.BUILD_RULES_VERSION}\n')
         (directory / 'build.ninja').touch()
         context = build_context.BuildContext(request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='ALL')), models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', cmake='cmake', jobs=4, environment={})
         with mock.patch.object(build_core, 'preset_build_directory', return_value=directory), mock.patch.object(build_core, 'ninja_uses_english_msvc_prefix', return_value=True), mock.patch.object(build_core, 'run_command') as run, mock.patch.object(build_core, 'resolve_configured_selection', return_value=selection('CoreTests')):
@@ -266,11 +269,50 @@ class TestCore:
         directory = tmp_path_factory.mktemp('case')
         cache = Path(directory) / 'CMakeCache.txt'
         cache.write_text('CMAKE_MAKE_PROGRAM:FILEPATH=CMAKE_MAKE_PROGRAM-NOTFOUND\n', encoding='utf-8')
-        assert not build_core.cache_is_usable(cache)
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.UNUSABLE
         cache.write_text('CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n', encoding='utf-8')
-        assert not build_core.cache_is_usable(cache)
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.UNUSABLE
         (Path(directory) / 'build.ninja').touch()
-        assert build_core.cache_is_usable(cache)
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.NEEDS_CONFIGURE
+
+    @pytest.mark.parametrize("arguments,target", [
+        (["build", "Core"], "Core"), (["test", "CoreTests"], "CoreTests"),
+        (["clean"], "clean"), (["rebuild", "Core"], "clean"), (["recover"], "Core"),
+    ])
+    def test_legacy_graph_is_upgraded_before_ninja(self, tmp_path, arguments, target):
+        preset = self.make_preset()
+        context = build_context.BuildContext(
+            request_fixtures.parse_build_request(arguments), models.LocalConfig(), self.make_profile(),
+            {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={},
+        )
+        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+        (tmp_path / "CMakeCache.txt").write_text("CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n")
+        (tmp_path / "build.ninja").touch()
+        with (
+            mock.patch.object(build_core, "preset_build_directory", return_value=tmp_path),
+            mock.patch.object(build_core, "prepare_configure_dependencies"),
+            mock.patch.object(build_core, "resolve_configured_selection", return_value=selection("CoreTests")),
+            mock.patch.object(build_core, "run_command") as run,
+        ):
+            override = target if arguments[0] == "recover" else None
+            build_core.perform_action(context, output, target_override=override)
+        commands = [call.args[0] for call in run.call_args_list]
+        assert commands[0] == ["cmake", "--preset", "debug"]
+        assert commands[1][:5] == ["cmake", "--build", str(tmp_path), "--target", target]
+
+    def test_graph_version_requires_exact_match_and_completed_generation(self, tmp_path):
+        cache = tmp_path / "CMakeCache.txt"
+        graph = tmp_path / "build.ninja"
+        version = build_core.BUILD_RULES_VERSION
+        cache.write_text(f"DURIN_BUILD_RULES_VERSION:INTERNAL={version}0\n")
+        graph.touch()
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.NEEDS_CONFIGURE
+        cache.write_text(f"DURIN_BUILD_RULES_VERSION:INTERNAL={version}\n")
+        os.utime(graph, (1, 1))
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.NEEDS_CONFIGURE
+        graph.touch()
+        assert build_core.build_tree_state(cache) is build_core.BuildTreeState.CURRENT
+
     def test_build_fresh_configures_cache_without_ninja_graph(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
@@ -309,7 +351,7 @@ class TestCore:
         build_directory = Path(directory)
         rules = build_directory / 'CMakeFiles' / 'rules.ninja'
         rules.parent.mkdir()
-        rules.write_text('msvc_deps_prefix = 注意: 包含文件:  \n', encoding='utf-8')
+        rules.write_text('msvc_deps_prefix = 娉ㄦ剰: 鍖呭惈鏂囦欢:  \n', encoding='utf-8')
         assert not build_core.ninja_uses_english_msvc_prefix(build_directory)
         rules.write_text('msvc_deps_prefix = Note: including file:  \n', encoding='utf-8')
         assert build_core.ninja_uses_english_msvc_prefix(build_directory)

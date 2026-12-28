@@ -91,3 +91,7 @@ endif()
 durin_enforce_code_model_only_build()
 
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT DurinLauncher)
+
+# Bump with DevTool's BUILD_RULES_VERSION only when an older Ninja graph
+# cannot run its own CMake regeneration (e.g. deleted DHT inputs).
+set(DURIN_BUILD_RULES_VERSION 1 CACHE INTERNAL "Durin build graph compatibility")

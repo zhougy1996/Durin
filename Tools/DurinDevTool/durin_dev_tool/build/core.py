@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from enum import Enum, auto
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable, Sequence
@@ -73,19 +74,31 @@ def operation_metadata(context: BuildContext, *, target: str | None = None) -> d
     }
 
 
-def cache_is_usable(cache_file: Path) -> bool:
-    if not cache_file.is_file():
-        return False
+# Matches DURIN_BUILD_RULES_VERSION in the root CMakeLists.txt.
+BUILD_RULES_VERSION = 1
+
+
+class BuildTreeState(Enum):
+    UNUSABLE = auto()
+    NEEDS_CONFIGURE = auto()
+    CURRENT = auto()
+
+
+def build_tree_state(cache_file: Path) -> BuildTreeState:
     try:
+        # A failed CMake generation can publish a cache before replacing the
+        # Ninja graph. Never trust a new version stamp on an older graph.
+        cache_time = cache_file.stat().st_mtime_ns
+        graph_time = (cache_file.parent / "build.ninja").stat().st_mtime_ns
         content = cache_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return False
+        return BuildTreeState.UNUSABLE
     if "CMAKE_MAKE_PROGRAM:FILEPATH=CMAKE_MAKE_PROGRAM-NOTFOUND" in content:
-        return False
-    # Every registered Durin preset uses Ninja. CMake writes its cache before
-    # generation completes, so a failed configure can leave a plausible cache
-    # without the build graph that cmake --build requires.
-    return (cache_file.parent / "build.ninja").is_file()
+        return BuildTreeState.UNUSABLE
+    version = f"DURIN_BUILD_RULES_VERSION:INTERNAL={BUILD_RULES_VERSION}"
+    if graph_time < cache_time or f"\n{version}\n" not in f"\n{content}\n":
+        return BuildTreeState.NEEDS_CONFIGURE
+    return BuildTreeState.CURRENT
 
 
 def ninja_uses_english_msvc_prefix(build_directory: Path) -> bool:
@@ -159,9 +172,11 @@ def perform_action(
     environment = context.environment or os.environ
     build_directory = preset_build_directory(context.preset, root=paths.root)
     cache_file = build_directory / "CMakeCache.txt"
+    state = build_tree_state(cache_file)
+    usable = state is not BuildTreeState.UNUSABLE
 
     if request.action is Action.CONFIGURE:
-        fresh = request.fresh or (cache_file.exists() and not cache_is_usable(cache_file))
+        fresh = request.fresh or (cache_file.exists() and not usable)
         configure_build_tree(
             context,
             output,
@@ -171,54 +186,21 @@ def perform_action(
             definitions=request.defines,
         )
         return
-    if request.action is Action.CLEAN:
-        if not cache_is_usable(cache_file):
-            output.warning(f'Build tree is already clean or unconfigured: "{build_directory}"')
-            return
-        with output.stage("Clean"):
-            run_command(
-                [context.cmake, "--build", str(build_directory), "--target", "clean"],
-                environment=environment,
-                output=output,
-                cwd=paths.root,
-                state_directory=paths.state_directory,
-            )
-        return
 
-    if request.action is Action.REBUILD:
-        if cache_is_usable(cache_file):
-            with output.stage("Clean"):
-                run_command(
-                    [context.cmake, "--build", str(build_directory), "--target", "clean"],
-                    environment=environment,
-                    output=output,
-                    cwd=paths.root,
-                    state_directory=paths.state_directory,
-                )
-        else:
-            output.warning(f'Skipping clean because the build tree is unconfigured: "{build_directory}"')
-        configure_build_tree(
-            context,
-            output,
-            build_directory=build_directory,
-            paths=paths,
-            fresh=True,
-        )
-    elif not cache_is_usable(cache_file) or (
+    cleaning = request.action in (Action.CLEAN, Action.REBUILD)
+    if usable and not cleaning and (
         context.current_host == "windows"
         and context.profile.environment_provider is EnvironmentProvider.VISUAL_STUDIO
         and not ninja_uses_english_msvc_prefix(build_directory)
     ):
-        if cache_is_usable(cache_file):
-            output.warning("Existing Ninja rules do not use the English MSVC dependency prefix; reconfiguring.")
+        output.warning("Existing Ninja rules do not use the English MSVC dependency prefix; reconfiguring.")
+        configure_build_tree(context, output, build_directory=build_directory, paths=paths, fresh=True)
+    elif state is BuildTreeState.NEEDS_CONFIGURE:
+        output.info("Refreshing outdated build rules before invoking Ninja.")
+        configure_build_tree(context, output, build_directory=build_directory, paths=paths, fresh=False)
+    elif not usable and not cleaning:
         configure_build_tree(
-            context,
-            output,
-            build_directory=build_directory,
-            paths=paths,
-            # Avoid a redundant --fresh for a new tree, but discard unusable or
-            # incompatible state.
-            fresh=cache_file.exists(),
+            context, output, build_directory=build_directory, paths=paths, fresh=cache_file.exists(),
         )
     elif request.action is Action.TEST:
         # Let Ninja refresh stale CMake inputs before reading the generated registry.
@@ -230,6 +212,22 @@ def perform_action(
                 cwd=paths.root,
                 state_directory=paths.state_directory,
             )
+
+    if cleaning:
+        if usable:
+            with output.stage("Clean"):
+                run_command(
+                    [context.cmake, "--build", str(build_directory), "--target", "clean"],
+                    environment=environment,
+                    output=output,
+                    cwd=paths.root,
+                    state_directory=paths.state_directory,
+                )
+        else:
+            output.warning(f'Skipping clean because the build tree is unconfigured: "{build_directory}"')
+        if request.action is Action.CLEAN:
+            return
+        configure_build_tree(context, output, build_directory=build_directory, paths=paths, fresh=True)
 
     targets = tuple(target_override.split(";")) if target_override else cmake_build_targets(context)
     selection = None

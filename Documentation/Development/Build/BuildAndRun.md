@@ -294,8 +294,13 @@ directory access do not require entering the interactive shell.
 
 An ordinary `configure` preserves the existing CMake cache. Pass `--fresh` to
 discard it explicitly, or repeat `-DNAME=VALUE` to override CMake cache
-values for that configuration. `rebuild` and automatic recovery from an
-unusable or incompatible build tree always fresh-configure before building.
+values for that configuration. DevTool checks the cached build rule version
+before invoking Ninja. An unversioned or mismatched graph, or one older than
+its cache, gets an ordinary configure first. Increment the root CMake
+`DURIN_BUILD_RULES_VERSION` and DevTool's `BUILD_RULES_VERSION` together only
+when the previous graph cannot regenerate itself. Ordinary rule edits use
+Ninja's incremental regeneration. Rebuilds and recovery from an unusable
+cache still use a fresh configuration.
 
 For output modes, command logs, and heartbeats, see
 [Command output and logs](../Tooling/DurinDevTool.md#command-output-and-logs).
