@@ -8,7 +8,8 @@ set(DURIN_DBT_COMMAND "${Python_EXECUTABLE}" "${_dbt_package}/__main__.py")
 set(DURIN_DBT_ENTRY_INPUTS
     "${_dbt_package}/__init__.py"
     "${_dbt_package}/__main__.py"
-    "${_dbt_package}/cli.py")
+    "${_dbt_package}/cli.py"
+    "${_dbt_package}/commands/__init__.py")
 set(DURIN_BUILD_DEPFILE_INPUTS
     "${_dbt_shared}/durin_build/__init__.py"
     "${_dbt_shared}/durin_build/build_depfile.py")
@@ -41,18 +42,19 @@ function(_durin_declare_dbt_inputs name)
 endfunction()
 
 _durin_declare_dbt_inputs(WORKSPACE
+    MODULES commands/workspace
     SHARED workspace project_config plugin_config json_contract
     SCHEMAS durin-workspace.schema.json durin-project.schema.json)
-_durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES native_test_registry)
-_durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES game_receipt_inputs)
+_durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES commands/native_tests native_test_registry)
+_durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES commands/game_receipt game_receipt_inputs)
 # The completed receipt also fingerprints its planner.
-_durin_declare_dbt_inputs(GAME_RECEIPT MODULES game_receipt_inputs target_receipt DEPFILE)
-_durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES export_component)
-_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES export_component SHARED cmake_presets)
-_durin_declare_dbt_inputs(EXPORT_PLAN MODULES export_component_inputs)
-_durin_declare_dbt_inputs(PLUGIN_PLAN MODULES plugin_inventory_inputs)
-_durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES plugin_inventory DEPFILE)
-_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES cook_compatibility DEPFILE)
+_durin_declare_dbt_inputs(GAME_RECEIPT MODULES commands/game_receipt game_receipt_inputs target_receipt DEPFILE)
+_durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES commands/export_component export_component)
+_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component export_component SHARED cmake_presets)
+_durin_declare_dbt_inputs(EXPORT_PLAN MODULES commands/export_component export_component_inputs)
+_durin_declare_dbt_inputs(PLUGIN_PLAN MODULES commands/plugin_inventory plugin_inventory_inputs)
+_durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES commands/plugin_inventory plugin_inventory DEPFILE)
+_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES commands/cook cook_compatibility DEPFILE)
 
 unset(_dbt_package)
 unset(_dbt_shared)

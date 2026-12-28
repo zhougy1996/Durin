@@ -23,6 +23,29 @@ def test_module_and_absolute_entry_use_the_same_package(tmp_path):
     assert Path(info["python"]) == Path(sys.executable)
 
 
+def test_dispatch_loads_only_the_selected_implementation(tmp_path):
+    # Inspect a fresh interpreter, independent of imports during pytest collection.
+    probe = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from durin_build_tool.cli import main
+
+def implementations():
+    return {name for name in sys.modules if name.startswith(("durin_build_tool.", "durin_build."))
+            and name != "durin_build_tool.cli" and not name.startswith("durin_build_tool.commands")}
+
+assert main(["info"]) == 0
+assert not implementations(), implementations()
+assert main(["cook-compatibility", "--workspace", ".", "--inputs", "missing.txt",
+             "--output", "digest", "--header", "header", "--depfile", "deps"]) == 1
+assert implementations() == {"durin_build_tool.cook_compatibility", "durin_build.build_depfile"}, implementations()
+"""
+    result = subprocess.run([sys.executable, "-I", "-c", probe, TOOL], cwd=tmp_path, capture_output=True, check=True)
+    assert json.loads(result.stdout)["tool"] == "DurinBuildTool"
+    assert result.stderr.startswith(b"DurinBuildTool: ")
+    assert b"missing.txt" in result.stderr
+
+
 @pytest.mark.parametrize("args", [[], ["unknown"], ["info", "--unknown"], ["native-test-registry"]])
 def test_invalid_command_keeps_stdout_clean(args):
     result = subprocess.run([sys.executable, "-m", "durin_build_tool", *args], cwd=TOOL, capture_output=True)
@@ -62,7 +85,9 @@ durin_generate_native_test_registry("${{CMAKE_BINARY_DIR}}/DurinNativeTestRegist
     command = ["ninja", "-C", build]
     marker = b"Generated native-test registry"
     assert marker not in subprocess.check_output(command)
-    for module in ("cli.py", "native_test_registry.py"):
+    (package / "commands/cook.py").touch()
+    assert marker not in subprocess.check_output(command)
+    for module in ("cli.py", "commands/__init__.py", "commands/native_tests.py", "native_test_registry.py"):
         (package / module).touch()
         assert marker in subprocess.check_output(command)
         assert marker not in subprocess.check_output(command)
