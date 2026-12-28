@@ -5,7 +5,7 @@
 #include "RendererAPI.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshRenderPreparationCommon.h"
-#include "Renderers/SurfaceMaterial.h"
+#include "RHIShaderParameters.h"
 
 #ifndef MESH_DRAW_COMMAND_DEBUG_DATA
 #define MESH_DRAW_COMMAND_DEBUG_DATA (!DURIN_BUILD_SHIPPING)
@@ -28,6 +28,14 @@ namespace Durin::RendererPrivate
 		int32 PSOCollectorIndex = INDEX_NONE;
 	};
 #endif
+
+	// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
+	struct FMeshDrawShaderBindings
+	{
+		std::vector<FRHIShaderParameterResource> Parameters;
+		auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> void;
+		auto operator==(const FMeshDrawShaderBindings&) const -> bool = default;
+	};
 
 	// Commands borrow pipeline state. Geometry and parameter resources belong to the sources.
 	struct FMeshDrawCommand

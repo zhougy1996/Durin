@@ -13,7 +13,6 @@
 
 namespace Durin
 {
-	struct FShaderBindingState;
 	class FScene;
 	class FDefaultTextureResources;
 
@@ -102,14 +101,6 @@ namespace Durin
 			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
-		};
-
-		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
-		struct FMeshDrawShaderBindings
-		{
-			std::vector<FRHIShaderParameterResource> Parameters;
-			auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> void;
-			auto operator==(const FMeshDrawShaderBindings&) const -> bool = default;
 		};
 
 		auto PrepareCompiledSurfaceMaterial(

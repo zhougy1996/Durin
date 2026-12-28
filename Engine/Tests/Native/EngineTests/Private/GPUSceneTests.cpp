@@ -25,6 +25,8 @@
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
+#include "Renderers/MeshDrawCommandStats.h"
+#include "Renderers/MeshDrawCommandSubmission.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/StaticMeshSceneProxy.h"

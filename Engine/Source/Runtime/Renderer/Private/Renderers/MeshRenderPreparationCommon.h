@@ -3,12 +3,9 @@
 #include "CoreMinimal.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshPassTypes.h"
-#include "RDG/RDGParameters.h"
 
-#include "Materials/MaterialRenderProxy.h"
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
-#include "RendererAPI.h"
 
 namespace Durin
 {
@@ -23,7 +20,6 @@ namespace Durin
 	namespace RendererPrivate
 	{
 		struct FMeshDrawCommandPassStats;
-		struct FMeshDrawShaderBindings;
 		struct FMeshDrawCommand;
 	}
 

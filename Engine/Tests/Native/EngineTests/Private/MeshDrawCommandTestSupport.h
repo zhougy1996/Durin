@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Rendering/MeshBatch.h"
 #include "Renderers/GPUSceneRendering.h"
 

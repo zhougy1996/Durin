@@ -2,16 +2,19 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassTypes.h"
-#include "Renderers/InstanceCullingDrawParams.h"
 #include "RendererAPI.h"
 #include "InstanceCullingCapture.h"
-#include "RHICommandList.h"
-#include "RDG/RDGBufferTransfer.h"
+#include "RHIGPUReadback.h"
+#include "RHIResources.h"
 
 namespace Durin::RendererPrivate { class FMeshDrawCommandStatsManager; }
 
 namespace Durin
 {
+	class FRDGBuilder;
+	class FRDGPassHandle;
+	struct FInstanceCullingDrawParams;
+
 	// Optional observation only. Rendering never consumes this asynchronous result.
 	class RENDERER_API FGPUCullingVisibilityQuery final
 	{
@@ -68,33 +71,9 @@ namespace Durin::RendererPrivate
 		auto CreatePassStats(EMeshPipelinePass Pass) -> FMeshDrawCommandPassStats*
 		{ return CollectStats() ? &GetPassStats(Pass) : nullptr; }
 
-		template<typename TObserve>
-		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, EMeshPipelinePass Pass,
+		RENDERER_API auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, EMeshPipelinePass Pass,
 			const FInstanceCullingDrawParams& Draw, FRDGPassHandle DrawPass,
-			TObserve Observe) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
-		{
-			if (!CollectGPUVisibilityStats()) return {};
-			auto& Statistics = GetPassStats(Pass);
-			require(!Statistics.GPUVisibility);
-			auto Query = std::make_shared<FGPUCullingVisibilityQuery>();
-			Statistics.GPUVisibility = Query;
-			using P = FRDGBufferReadbackParameters;
-			auto Parameters = Graph.AllocParameters<P>();
-			Parameters->Source = RDGCopySource(Draw.DrawIndirectArgsBuffer);
-			const auto ReadbackPass = Graph.AddPass(RDG_EVENT_NAME("MeshDrawCommandStats.Readback"), ERDGPassType::Copy, Parameters,
-				[Query, &Result = Draw.Result, Observe = std::move(Observe)](FRHICommandListImmediate& Commands, const P& Parameters) {
-					const auto Input = Observe();
-					if (!Input.Candidates) { Query->Readback.Cancel(); return; }
-					const auto Range = Result.IndirectArgs;
-					require(Input.Arguments.size_bytes() == Range.Size);
-					Query->CandidateCount = Input.Candidates;
-					Query->Expected.assign(Input.Arguments.begin(), Input.Arguments.end());
-					EnqueueRDGBufferReadback(Commands, Parameters.Source, Query->Readback, Range.Offset, Range.Size);
-				});
-			Graph.AddPassDependency(DrawPass, ReadbackPass);
-			Graph.MarkPassRoot(ReadbackPass, "Explicit mesh draw statistics observer");
-			return Query;
-		}
+			TMoveOnlyFunction<FGPUCullingVisibilityQuery::FInput()> Observe) -> std::shared_ptr<const FGPUCullingVisibilityQuery>;
 	private:
 		auto GetPassStats(EMeshPipelinePass Pass) -> FMeshDrawCommandPassStats&
 		{ if (!PassData) PassData.emplace(); return PassData->try_emplace(Pass).first->second; }

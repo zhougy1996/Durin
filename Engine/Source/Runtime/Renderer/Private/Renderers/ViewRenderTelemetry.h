@@ -4,7 +4,6 @@
 
 #include "RendererAPI.h"
 #include "RHIResources.h"
-#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 
@@ -13,6 +12,8 @@
 
 namespace Durin
 {
+	class FGPUCullingVisibilityQuery;
+
 	// Reconciles one cascade's independent caster, draw, and fitting outcomes.
 	struct FDirectionalShadowCascadeTelemetry
 	{

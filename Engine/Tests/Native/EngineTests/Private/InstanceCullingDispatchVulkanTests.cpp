@@ -12,6 +12,7 @@
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "Renderers/InstanceCullingDrawParams.h"
+#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "RDG/RDG.h"

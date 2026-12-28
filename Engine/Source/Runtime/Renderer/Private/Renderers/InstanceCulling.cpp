@@ -20,6 +20,7 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Shader/GlobalShader.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "SceneView.h"

@@ -14,7 +14,7 @@ namespace Durin
 	class FGPUSceneDynamicContext;
 	class FInstanceCullingContext;
 	class FScene;
-	class FMaterial;
+	struct FMaterial;
 	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FRHICommandList;

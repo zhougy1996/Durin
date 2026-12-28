@@ -1,4 +1,8 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
+#include "Renderers/SurfaceMaterial.h"
+#include "Shader/MaterialShader.h"
+#include "VertexFactory.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Materials/MaterialShaderMap.h"

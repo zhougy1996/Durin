@@ -1,4 +1,5 @@
 #include "Renderers/MaterialShaderInputs.h"
+#include "Materials/MaterialInterface.h"
 #include "RHIStaticStates.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshDrawCommandPassSet.h"

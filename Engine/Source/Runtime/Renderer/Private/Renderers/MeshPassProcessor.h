@@ -1,36 +1,41 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Containers/InlineAllocator.h"
-#include "Renderers/GraphicsMinimalPipelineState.h"
-#include "Renderers/MeshDrawCommand.h"
-#include "Renderers/CachedMeshDrawCommandInfo.h"
-#include "Tasks/Task.h"
 #include "CoreGlobals.h"
-#include "Materials/MaterialInterface.h"
-#include "PipelineStateCache.h"
-#include "Misc/Build.h"
 #include "Misc/EnumClassFlags.h"
-#include "Renderers/MeshDrawCommandSubmission.h"
-#include "Renderers/MeshDrawCommandStats.h"
 #include "PSOPrecacheMaterial.h"
-#include "Renderers/GPUSceneRendering.h"
-#include "Renderers/InstanceCullingContext.h"
-#include "Renderers/MeshPassTypes.h"
-#include "Renderers/MeshRenderPreparationCommon.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
+#include "RDG/RDGDefinitions.h"
 #include "RendererAPI.h"
-#include "Shader/MaterialShader.h"
-#include "VertexFactory.h"
-#include "Renderers/SurfaceMaterial.h"
+#include "Renderers/GPUSceneRendering.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
+#include "Renderers/InstanceCullingContext.h"
+#include "Renderers/MeshDrawCommand.h"
+#include "Renderers/MeshPassTypes.h"
+#include "RHIResources.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
+	class FMaterialRenderProxy;
+	class FMeshMaterialShaderType;
 	class FPrimitiveSceneInfo;
+	class FScene;
+	class FVertexFactoryType;
+	struct FInstanceCullingDrawParams;
+	struct FMaterial;
+	struct FMaterialShaderTypes;
+	struct FMaterialShaders;
+	struct FMaterialStaticProperties;
+	struct FMeshBatch;
+	struct FMeshDrawCommandPassSet;
+	struct FMeshDrawCommandStateCache;
+	struct FSceneView;
 }
 
 namespace Durin::RendererPrivate
 {
+	class FParallelCommandListSet;
+	struct FMeshDrawCommandPassStats;
 	struct FStaticMeshCommandBuildContext;
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
