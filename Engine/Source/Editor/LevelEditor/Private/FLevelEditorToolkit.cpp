@@ -334,9 +334,9 @@ namespace Durin::LevelEditor
 		return RequestDeactivate() && !HasPendingOperation();
 	}
 
-	auto FLevelEditorToolkit::SaveForExit() -> bool
+	auto FLevelEditorToolkit::SaveEditedAssets() -> bool
 	{
-		return PrepareForExit() && (GetUnsavedChanges().empty() || SaveCurrent());
+		return GetUnsavedChanges().empty() || SaveCurrent();
 	}
 
 	auto FLevelEditorToolkit::GetEditorDisplayName() const -> std::string
@@ -594,6 +594,15 @@ namespace Durin::LevelEditor
 		if (Key.Panel == "Details" && Context->EditorHost)
 			if (auto* History = Context->EditorHost->GetTransactor()) return EnsureDetails().Content(*History);
 		return {};
+	}
+
+	auto FLevelEditorToolkit::BeginLayoutEdit(bool Detaching) -> std::function<bool()>
+	{
+		auto* Editors = GetAssetEditorSubsystem();
+		if (!Editors || HasPendingOperation() || !Editors->ActivateAssetToolkit(*this)) return {};
+		auto Current = CaptureCommandTarget();
+		if (Detaching && !RequestDeactivate()) return {};
+		return Current;
 	}
 
 	auto FLevelEditorToolkit::FocusPanel(std::string_view Panel) -> void

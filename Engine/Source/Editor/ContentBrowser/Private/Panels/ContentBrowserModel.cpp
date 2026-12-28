@@ -101,6 +101,13 @@ namespace Durin::ContentBrowser::Private
 				Session.CurrentPhysicalPath, std::move(Message)});
 	}
 
+	auto FContentBrowserModel::HasSnapshotWork() const -> bool
+	{
+		return PendingChanges.bFullRefresh || !PendingChanges.Changes.empty() || (ItemFilter && !PendingItemUpdates.empty())
+			|| (ItemsTask.IsValid() ? ItemsTask.IsCompleted() : IsLoading())
+			|| (TreeTask.IsValid() ? TreeTask.IsCompleted() : !RequestedDirectoryChildrenSnapshots.empty());
+	}
+
 	auto FContentBrowserModel::PumpPendingSnapshots() -> bool
 	{
 		if (!DataQuery.IsAcceptingRequests())

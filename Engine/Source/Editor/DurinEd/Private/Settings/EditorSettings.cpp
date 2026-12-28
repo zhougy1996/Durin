@@ -16,24 +16,19 @@ namespace Durin
 		const uint64 Handle = NextHandle++;
 		Page.RegistrationId = Handle;
 		Pages.push_back(std::move(Page));
-		++Revision;
+		OnPagesChanged.Broadcast();
 		return Handle;
 	}
 
 	auto FEditorSettingsRegistry::Unregister(uint64 Handle) -> void
 	{
 		if (!Handle) return;
-		if (std::erase_if(Pages, [Handle](const auto& Page) { return Page.RegistrationId == Handle; })) ++Revision;
+		if (std::erase_if(Pages, [Handle](const auto& Page) { return Page.RegistrationId == Handle; })) OnPagesChanged.Broadcast();
 	}
 
 	auto FEditorSettingsRegistry::RequestOpen(std::string PageId) -> void
 	{
-		OpenRequest = std::move(PageId);
-	}
-
-	auto FEditorSettingsRegistry::TakeOpenRequest() -> std::optional<std::string>
-	{
-		return std::exchange(OpenRequest, std::nullopt);
+		OnOpenRequested.Broadcast(std::move(PageId));
 	}
 
 	FEditorSettingsPageRegistration::FEditorSettingsPageRegistration(FEditorSettingsPage Page)

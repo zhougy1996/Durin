@@ -61,7 +61,7 @@ namespace Durin::ContentBrowser::Private
 		// Publish the fixture before the first timed refresh can change the catalog.
 		{
 			FContentBrowserPanel Bootstrap({.LastDirectory = (Root / "Mixed").generic_string()}, {}, {.DataSubsystem = Data});
-			Bootstrap.Tick();
+			Bootstrap.Tick(0.f);
 			Bootstrap.Execute(EBrowserCommand::Refresh);
 			Data->Tick(0.f);
 			Settle(Bootstrap);
@@ -95,8 +95,7 @@ namespace Durin::ContentBrowser::Private
 				const auto Start = FClock::now();
 				Action();
 				const auto Updated = FClock::now();
-				if (View) View->Update(false);
-				if (!Visible) Panel.Tick();
+				if (Panel.IsTickable()) Panel.Tick(0.f);
 				const auto Layout = FClock::now();
 				// Pick resolves pending measure and arrangement before building the paint list.
 				auto Hit = View && Visible ? Surface.Pick({600, 300}) : nullptr;

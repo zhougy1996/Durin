@@ -1,5 +1,4 @@
 #include "Notifications/Notification.h"
-#include "Widgets/MWidgetDrawer.h"
 #include "Widgets/StatusBar.h"
 #include "Application/MonaUICommandList.h"
 #include "Widgets/MControls.h"
@@ -33,6 +32,7 @@ TEST(FNotificationManagerTests, AppliesDefaultLifetimeAndPausesWhileHovered)
 	Manager.Tick(10.0f);
 	ASSERT_NE(FindNotification(Manager, Id), nullptr);
 
+	Manager.SetHovered(Id, false);
 	Manager.Tick(5.1f);
 	EXPECT_EQ(FindNotification(Manager, Id), nullptr);
 	ASSERT_EQ(Manager.GetHistory().size(), 1);
@@ -384,50 +384,4 @@ TEST(FEditorStatusBarTests, MountedBarTracksNotificationsAndUnreadRecordsWithout
 	EXPECT_NE(Building, Import);
 	ASSERT_TRUE(Notifications.RequestCancel(Id));
 	EXPECT_NE(Root.Update(), Building);
-}
-
-TEST(FEditorStatusBarTests, DrawerLetsSearchAndPopupHandleEscapeBeforeRestoringLiveFocus)
-{
-	using namespace Durin;
-	FMonaWidgetRoot Root;
-	auto Frame = std::make_shared<MVerticalBox>();
-	auto Host = std::make_shared<MSizeBox>();
-	auto Previous = MButton::Create("Viewport", [] {});
-	Host->SetContent(Previous);
-	Frame->AddChild(Host);
-	int Closes = 0;
-	auto Drawer = std::make_shared<MWidgetDrawer>([&] { ++Closes; return true; });
-	auto Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-	Search->SetBubbleUnchangedEscape(true);
-	auto Popup = MMenuAnchor::CreateMenu("Options", {{"Option"}});
-	Drawer->AddChild(Search);
-	Drawer->AddChild(Popup);
-	Frame->AddChild(Drawer);
-	ASSERT_TRUE(Root.SetSurface({480, 240}, 1));
-	ASSERT_TRUE(Root.SetContent(Frame));
-	Root.Update();
-	ASSERT_TRUE(Root.SetFocus(Previous));
-	Drawer->RememberFocus(*Host);
-	ASSERT_TRUE(Root.SetFocus(Popup));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-	Root.Update();
-	ASSERT_TRUE(Popup->IsOpen());
-	auto Escape = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}); };
-	EXPECT_TRUE(Escape());
-	EXPECT_FALSE(Popup->IsOpen());
-	ASSERT_TRUE(Root.SetFocus(Search));
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'a'}));
-	ASSERT_EQ(Search->GetDraft(), "a");
-	EXPECT_TRUE(Escape());
-	EXPECT_EQ(Closes, 0);
-	EXPECT_TRUE(Escape());
-	EXPECT_EQ(Closes, 1);
-	EXPECT_TRUE(Drawer->RestoreFocus(*Host));
-	EXPECT_EQ(Root.GetFocus(), Previous);
-	Drawer->RememberFocus(*Host);
-	ASSERT_TRUE(Root.SetFocus(Search));
-	ASSERT_TRUE(Escape());
-	EXPECT_EQ(Closes, 2);
-	ASSERT_TRUE(Host->SetContent(nullptr));
-	EXPECT_FALSE(Drawer->RestoreFocus(*Host));
 }

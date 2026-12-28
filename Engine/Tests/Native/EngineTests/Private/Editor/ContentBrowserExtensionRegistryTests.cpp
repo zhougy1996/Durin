@@ -35,30 +35,6 @@ namespace Durin
 
 namespace Durin::ContentBrowser
 {
-	TEST(FContentBrowserExtensionRegistryTests, ScopedPresentationIsolatesHostsAndDrainsExpiredOwnerOnce)
-	{
-		auto Owner = std::make_shared<uint8>(0), Other = std::make_shared<uint8>(0);
-		FScopedHostPresentation Presentation;
-		Presentation.Bind({.Lifetime = Owner, .bHasLifetime = true});
-		int Draws = 0, Stops = 0;
-		auto Draw = [&] { ++Draws; };
-		auto Stop = [&] { ++Stops; };
-		Presentation.Draw({.Lifetime = Other, .bHasLifetime = true}, Draw, Stop);
-		Presentation.Stop(Other, Stop);
-		EXPECT_EQ(0, Draws); EXPECT_EQ(0, Stops);
-		Presentation.Draw({.Lifetime = Owner, .bHasLifetime = true}, Draw, Stop);
-		EXPECT_EQ(1, Draws);
-		const std::weak_ptr<void> Expired = Owner;
-		Owner.reset();
-		Presentation.Draw({.Lifetime = Other, .bHasLifetime = true}, Draw, Stop);
-		Presentation.Stop(Expired, Stop);
-		EXPECT_EQ(1, Draws); EXPECT_EQ(1, Stops);
-		Presentation.Bind({.Lifetime = Other, .bHasLifetime = true});
-		Presentation.Stop(Other, Stop);
-		Presentation.Stop(Other, Stop);
-		EXPECT_EQ(2, Stops);
-	}
-
 	TEST(FContentBrowserExtensionRegistryTests, StopOnlyContributionsWithdraw)
 	{
 		auto Owner = std::make_shared<uint8>(0);
@@ -182,58 +158,6 @@ namespace Durin::ContentBrowser
 		EXPECT_FALSE(std::filesystem::exists("/content/Project.dasset"));
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, ReusesHostSnapshotAndRejectsRetiredRegistrations)
-	{
-		int Presentations = 0;
-		std::string Error;
-		auto Register = [&](std::string Id, int Order, bool bPresenter = true) {
-			return RegisterExtension({
-				.Id = std::move(Id), .Label = "Cached presenter", .Order = Order,
-				.Mutation = EContentMutation::ReadOnly,
-				.IsApplicable = [](const auto&) { return true; },
-				.Invoke = [](const auto&) {},
-				.PresentHost = bPresenter
-					? std::function<void(const FExtensionHost&, bool)>{[&](const FExtensionHost&, bool) { ++Presentations; }}
-					: std::function<void(const FExtensionHost&, bool)>{}}, Error);
-		};
-		auto Later = Register("test.cached.later", 20);
-		auto Earlier = Register("test.cached.earlier", 10);
-		ASSERT_TRUE(Later.IsValid()) << Error;
-		ASSERT_TRUE(Earlier.IsValid()) << Error;
-		const auto Snapshot = CaptureHostPresenters();
-		EXPECT_EQ(CaptureHostPresenters(), Snapshot);
-		const auto First = std::ranges::find(*Snapshot, "test.cached.earlier", &FExtensionDescriptor::Id);
-		const auto Last = std::ranges::find(*Snapshot, "test.cached.later", &FExtensionDescriptor::Id);
-		ASSERT_NE(First, Snapshot->end());
-		ASSERT_NE(Last, Snapshot->end());
-		EXPECT_LT(First, Last);
-		EXPECT_TRUE(DispatchHostPresentation(*First, false));
-		EXPECT_TRUE(DispatchHostPresentation(*First, true));
-		EXPECT_EQ(Presentations, 2);
-
-		// Unrelated commands do not invalidate the host presentation list.
-		auto Command = Register("test.cached.command", 0, false);
-		ASSERT_TRUE(Command.IsValid()) << Error;
-		EXPECT_EQ(CaptureHostPresenters(), Snapshot);
-		Command.Reset();
-		EXPECT_EQ(CaptureHostPresenters(), Snapshot);
-
-		Earlier.Reset();
-		const auto Removed = CaptureHostPresenters();
-		EXPECT_NE(Removed, Snapshot);
-		EXPECT_EQ(std::ranges::find(*Removed, "test.cached.earlier", &FExtensionDescriptor::Id), Removed->end());
-		EXPECT_FALSE(DispatchHostPresentation(*First, true));
-		auto Replacement = Register("test.cached.earlier", 10);
-		ASSERT_TRUE(Replacement.IsValid()) << Error;
-		const auto Replaced = CaptureHostPresenters();
-		EXPECT_NE(Replaced, Removed);
-		EXPECT_FALSE(DispatchHostPresentation(*First, true));
-		const auto Current = std::ranges::find(*Replaced, "test.cached.earlier", &FExtensionDescriptor::Id);
-		ASSERT_NE(Current, Replaced->end());
-		EXPECT_TRUE(DispatchHostPresentation(*Current, true));
-		EXPECT_EQ(Presentations, 3);
-	}
-
 	struct FCreationHost : Testing::FModalTestHost
 	{
 		FScopedExtensionRegistration Registration;
@@ -249,7 +173,6 @@ namespace Durin::ContentBrowser
 			const auto Entries = CaptureExtensions(EExtensionCategory::Create);
 			auto Found = std::ranges::find(Entries, Id, &FExtensionDescriptor::Id);
 			if (Found != Entries.end()) Entry = *Found;
-			EXPECT_FALSE(Entry.PresentHost);
 		}
 
 		auto Type(std::string_view Text) -> void
@@ -506,11 +429,9 @@ namespace Durin::ContentBrowser
 	}
 
 	TEST(FContentBrowserExtensionRegistryTests,
-		RejectsMutatingInvocationsAndRemovesHostPresenters)
+		RejectsMutatingInvocationsWhenReadOnly)
 	{
 		int Invocations = 0;
-		int Presentations = 0;
-		bool bLastPresentationAllowedMutation = true;
 		std::string Error;
 		std::vector<FScopedExtensionRegistration> Registrations;
 		for (const EExtensionCategory Category : {
@@ -526,14 +447,6 @@ namespace Durin::ContentBrowser
 				.Mutation = ::Durin::ContentBrowser::EContentMutation::MutatesContent,
 				.IsApplicable = [](const auto&) { return true; },
 				.Invoke = [&Invocations](const auto&) { ++Invocations; },
-				.PresentHost = Category == EExtensionCategory::Import
-					? std::function<void(const FExtensionHost&, bool)>{[
-						&Presentations,
-						&bLastPresentationAllowedMutation](const FExtensionHost&, bool bAllowAssetMutation) {
-						++Presentations;
-						bLastPresentationAllowedMutation = bAllowAssetMutation;
-					}}
-					: std::function<void(const FExtensionHost&, bool)>{},
 				}, Error);
 			ASSERT_TRUE(Registration.IsValid()) << Error;
 
@@ -546,20 +459,6 @@ namespace Durin::ContentBrowser
 			Registrations.push_back(std::move(Registration));
 		}
 		EXPECT_EQ(Invocations, 2);
-
-		const auto Presenters = CaptureHostPresenters();
-		const auto Presenter = std::ranges::find(
-			*Presenters, "test.mutation-policy.import", &FExtensionDescriptor::Id);
-		ASSERT_NE(Presenter, Presenters->end());
-		EXPECT_TRUE(DispatchHostPresentation(*Presenter, false));
-		EXPECT_EQ(Presentations, 1);
-		EXPECT_FALSE(bLastPresentationAllowedMutation);
-
-		Registrations.clear();
-		const auto Remaining = CaptureHostPresenters();
-		EXPECT_EQ(std::ranges::find(*Remaining, "test.mutation-policy.import",
-			&FExtensionDescriptor::Id), Remaining->end());
-		EXPECT_EQ(Presentations, 1);
 	}
 	TEST(FContentBrowserExtensionRegistryTests, PresentsUnknownTypeThroughProductionDetailsAndMenu)
 	{

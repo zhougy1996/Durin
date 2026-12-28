@@ -16,6 +16,8 @@
 #include "Interfaces/IProjectManager.h"
 #include "Misc/Paths.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MViewport.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "DObject/Class.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Transactions/Transactor.h"
@@ -304,7 +306,8 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	EXPECT_TRUE(Editor->CanTransact());
 	EXPECT_TRUE(Editor->GetStartupError().empty());
 
-	auto SceneViewport = FSceneViewport::CreateOffscreen(nullptr);
+	auto Widget = std::make_shared<MViewport>();
+	auto SceneViewport = FSceneViewport::CreateOffscreen(nullptr, Widget);
 	SceneViewport->SetSceneGeneration(17);
 	FEditorEngineTestAccess::SetStartupViewport(*Editor, SceneViewport);
 	auto Window = std::make_shared<MWindow>();
@@ -339,7 +342,9 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 	const auto Receipt = SceneViewport->GetOutputReceipt();
-	Editor->SetSceneCompositionWindow(Window);
+	FMonaWidgetRoot PrimaryRoot;
+	ASSERT_TRUE(Window->SetContent(Widget));
+	ASSERT_TRUE(PrimaryRoot.SetContent(Window));
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
 	Receipt->RecordProduced(17);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
@@ -364,11 +369,14 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	// The primary shell stays visible while the scene moves to another presenter.
 	auto Tools = std::make_shared<MWindow>();
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Tools, Auxiliary);
-	Editor->SetSceneCompositionWindow(Tools);
+	FMonaWidgetRoot ToolsRoot;
+	ASSERT_TRUE(Window->SetContent(nullptr));
+	ASSERT_TRUE(Tools->SetContent(Widget));
+	ASSERT_TRUE(ToolsRoot.SetContent(Tools));
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Auxiliary);
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
-	Editor->SetSceneCompositionWindow({});
+	ASSERT_TRUE(Tools->SetContent(nullptr));
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Renderer.OnWindowDestroyed(Tools);
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());

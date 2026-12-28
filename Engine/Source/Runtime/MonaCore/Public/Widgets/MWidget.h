@@ -315,6 +315,8 @@ namespace Durin
 				if (!Query || Query == &Child) Visit(Child, Bounds);
 			}
 		};
+		// Sent once along the old and new paths during focus dispatch. Defer structural edits.
+		virtual auto OnFocusChanging(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void {}
 		virtual auto OnHoverChanged(bool Hovered) -> void {}
 		// Checked after arrangement, before routing more events to a captured widget.
 		virtual auto IsCaptureGeometryValid() const -> bool { return true; }
@@ -365,6 +367,10 @@ namespace Durin
 		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
 		MONACORE_API virtual auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void;
+		// Root changes can occur during tree edits. Schedule structural work for the next update.
+		virtual auto OnRootChanged() -> void {}
+		MONACORE_API auto RequestWidgetUpdate() -> void;
+		virtual auto OnWidgetUpdate() -> void {}
 		// Opt in for the lifetime of the widget. Tick may edit the tree before layout.
 		virtual auto CanTick() const -> bool { return false; }
 		virtual auto Tick(const FMonaGeometry&, double /*CurrentTime*/, float /*DeltaSeconds*/) -> void {}

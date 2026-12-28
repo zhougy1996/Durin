@@ -75,6 +75,8 @@ namespace Durin
 		}
 		// User close requests may be deferred by the owner; destruction bypasses this policy.
 		auto SetCloseRequestHandler(std::function<void()> Handler) -> void { CloseRequestHandler = std::move(Handler); }
+		auto SetMaximizedChangedHandler(std::function<void(bool)> Handler) -> void { MaximizedChangedHandler = std::move(Handler); }
+		auto SetGeometryChangedHandler(std::function<void()> Handler) -> void { GeometryChangedHandler = std::move(Handler); }
 		MONA_API auto RequestCloseWindow() -> void;
 		MONA_API auto RequestDestroyWindow() -> void;
 
@@ -149,7 +151,8 @@ namespace Durin
 	protected:
 		FCommandSource CommandSource;
 		std::function<bool()> ActivationHandler;
-		std::function<void()> CloseRequestHandler;
+		std::function<void()> CloseRequestHandler, GeometryChangedHandler;
+		std::function<void(bool)> MaximizedChangedHandler;
 
 		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Title;
 

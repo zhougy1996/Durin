@@ -9,7 +9,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Panels/ContentBrowserExtensionPresentation.h"
-#include "Profiling/Profiling.h"
 
 #ifdef _WIN32
 	#include <shellapi.h>
@@ -24,19 +23,6 @@ namespace Durin::ContentBrowser::Private
 		std::vector<FContentBrowserItem> CopiedContent;
 		std::string CopiedContentToken;
 		uint64 CopySerial = 0;
-	}
-
-	auto FContentBrowserPanel::DispatchHostPresenters(
-		bool bInAllowAssetMutation) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.HostPresenters");
-		if (AdmissionState != EAdmissionState::Accepting)
-			return;
-		const auto Presenters = CaptureHostPresenters();
-		for (const auto& Extension : *Presenters)
-			(void)DispatchHostPresentation(
-				Extension, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true,
-					.AssetEditors = HostContext.AssetEditors, .CanMutateContent = HostContext.CanMutateContent});
 	}
 
 	auto FContentBrowserPanel::MakeExtensionAction(const FExtensionDescriptor& Extension, FExtensionContext Context)
@@ -256,10 +242,11 @@ namespace Durin::ContentBrowser::Private
 				if (!Lifetime.expired() && GetDataSubsystem()) ApplyItemDataUpdates(Updates);
 			});
 			ItemDataRefreshedHandle = Data->OnItemDataRefreshed().AddLambda([this, Lifetime] {
-				if (!Lifetime.expired()) ThumbnailReferences->Clear();
+				if (!Lifetime.expired()) { ThumbnailReferences->Clear(); RequestViewUpdate(); }
 			});
 		}
 
+		PresentationRevision = GetPresentationRevision();
 		Model.RefreshMountSnapshot();
 		RestoreViewSettings(PresentationSettings);
 		if (!PresentationSettings.LastDirectory.empty())
@@ -287,21 +274,29 @@ namespace Durin::ContentBrowser::Private
 		SettingsPage = {};
 	}
 
-	auto FContentBrowserPanel::Tick() -> void
+	auto FContentBrowserPanel::GetTickableEditor() const -> DEditorEngine*
+	{
+		auto* Data = GetDataSubsystem();
+		return Data ? Data->GetTickableEditor() : nullptr;
+	}
+
+	auto FContentBrowserPanel::IsTickable() const -> bool
+	{
+		return AdmissionState == EAdmissionState::Accepting
+			&& (ThumbnailReferences->HasDemand() || bSelectionRepairDeferred || Model.HasSnapshotWork() || PresentationRevision != GetPresentationRevision());
+	}
+
+	auto FContentBrowserPanel::Tick(float) noexcept -> void
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
-		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.PrepareForDraw");
-		// The host browser is constructed after workspace modules register their
-		// thumbnail renderers. Rebuild the restored directory snapshot once
-		// those registrations have completed and the panel is first submitted.
-		if (bRefreshItemsOnFirstTick)
-		{
-			RefreshItemsSnapshot();
-			bRefreshItemsOnFirstTick = false;
-		}
-
-		RefreshMountSnapshot();
-		if (Model.PumpPendingSnapshots() || bSelectionRepairDeferred) RepairSelection();
+		if (ThumbnailReferences->Tick()) PresentThumbnails();
+		const auto Navigation = Model.GetNavigationRevision();
+		const auto Directories = Model.GetDirectoryRevision();
+		const bool Loading = Model.IsLoading();
+		const bool Published = Model.HasSnapshotWork() && Model.PumpPendingSnapshots();
+		if (Navigation != Model.GetNavigationRevision()) OnNavigated();
+		if (Published || bSelectionRepairDeferred) RepairSelection();
+		if (Directories != Model.GetDirectoryRevision() || Loading != Model.IsLoading()) RequestViewUpdate();
 		CompletePendingItemAction();
 		if (const uint64 Revision = GetPresentationRevision(); Revision != PresentationRevision)
 		{
@@ -354,13 +349,6 @@ namespace Durin::ContentBrowser::Private
 		return true;
 	}
 
-	auto FContentBrowserPanel::RefreshMountSnapshot() -> void
-	{
-		const bool HadDirectory = !Model.GetCurrentPhysicalPath().empty();
-		Model.RefreshMountSnapshot();
-		if (HadDirectory && Model.GetCurrentPhysicalPath().empty()) OnNavigated();
-	}
-
 	auto FContentBrowserPanel::PhysicalToVirtualDirectory(
 		std::string_view PhysicalPath) const -> std::string
 	{
@@ -392,6 +380,7 @@ namespace Durin::ContentBrowser::Private
 		PendingItemAction.reset();
 		ThumbnailReferences->CancelPendingRequests();
 		bResetContentScroll = true;
+		if (!Retained.expired()) SaveViewSettings();
 	}
 
 	auto FContentBrowserPanel::Refresh() -> void
@@ -430,6 +419,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::ApplyItemDataUpdates(std::span<const FContentBrowserItemDataUpdate> Updates) -> void
 	{
+		RequestViewUpdate();
 		FContentChangeBatch FileChanges;
 		const auto FileSource = DataQuery.FindSourceKey(FName("File"));
 		for (const auto& Update : Updates)
@@ -474,7 +464,6 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.ClearFilters();
-		SyncSearchText();
 		RepairSelection();
 		bFocusSearch = true;
 	}
@@ -483,7 +472,6 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.SetSearch(Text);
-		SyncSearchText();
 		RepairSelection();
 	}
 
@@ -504,17 +492,20 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::SetSort(EContentBrowserSortColumn Column, bool Ascending) -> void
 	{
+		RequestViewUpdate();
 		if (AdmissionState == EAdmissionState::Accepting) Model.SetSort(Column, Ascending);
 	}
 
 	auto FContentBrowserPanel::ClearSelection() -> void
 	{
+		RequestViewUpdate();
 		SelectionState = {};
 		PendingReveal = {};
 	}
 
 	auto FContentBrowserPanel::RepairSelection() -> void
 	{
+		RequestViewUpdate();
 		// A later-in-frame mutation can refresh rows before the next owner Tick
 		// publishes its move/delete events. Keep old keys until migration runs.
 		if (auto* Data = GetDataSubsystem(); Data && Data->HasPendingItemDataUpdates()) { bSelectionRepairDeferred = true; return; }
@@ -524,6 +515,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::SelectItem(size_t Index, bool Extend, bool Toggle) -> void
 	{
+		RequestViewUpdate();
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		SelectionState.Select(Model.GetItems(), Index, Extend, Toggle);
 	}
@@ -560,6 +552,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::CancelRename() -> void
 	{
+		RequestViewUpdate();
 		PendingFolder.reset();
 		RenameTarget = {};
 	}
@@ -620,7 +613,6 @@ namespace Durin::ContentBrowser::Private
 		const auto Parent = std::filesystem::path(Path).parent_path().generic_string();
 		if (!NavigateToPhysical(Parent)) return false;
 		Model.ClearFilters();
-		SyncSearchText();
 		ClearSelection();
 		SelectionState.Selected.insert(Item.GetItemKey());
 		return true;
@@ -770,8 +762,8 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::FocusFolderInParent(
 		std::string_view PhysicalDirectory, bool bDelete) -> void
 	{
+		RequestViewUpdate();
 		const auto Key = Model.RevealPhysicalItem(PhysicalDirectory);
-		SyncSearchText();
 		if (!Key.IsValid())
 		{
 			SetError("The folder could not be shown in its mounted parent directory.");
@@ -849,6 +841,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::RequestFocus() -> bool
 	{
+		RequestViewUpdate();
 		if (AdmissionState != EAdmissionState::Accepting)
 			return false;
 		bFocusSearch = true;
@@ -912,11 +905,13 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::SetError(std::string Message) -> void
 	{
+		RequestViewUpdate();
 		ErrorMessage = std::move(Message);
 	}
 
 	auto FContentBrowserPanel::SetWarning(std::string Message) -> void
 	{
+		RequestViewUpdate();
 		WarningMessage = std::move(Message);
 	}
 } // namespace Durin::ContentBrowser::Private

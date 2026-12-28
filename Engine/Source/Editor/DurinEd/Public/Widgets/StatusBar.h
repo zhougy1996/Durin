@@ -10,8 +10,6 @@
 namespace Durin
 {
 	class FNotificationManager;
-	class MEditorTool;
-	class MMenuAnchor;
 
 	// One source per host. The modal presenter and the strip share the same slow task sample.
 	struct FStatusBarSource
@@ -27,7 +25,6 @@ namespace Durin
 	public:
 		DURINED_API static auto Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FMonaUICommandList> Actions,
 			std::shared_ptr<MWidget> Document = {}) -> std::shared_ptr<MStatusBar>;
-		DURINED_API auto IsChoosingDrawer() const -> bool;
 
 	private:
 		struct FCounts
@@ -41,8 +38,6 @@ namespace Durin
 		auto IsCompact() const -> bool { return GetSurfaceSize().x < 500; }
 		std::weak_ptr<const FStatusBarSource> Source;
 		std::weak_ptr<FMonaUICommandList> Actions;
-		std::shared_ptr<MMenuAnchor> Overflow;
-		std::shared_ptr<MEditorTool> Content, Console;
 		TMonaAttribute<FCounts, EMonaInvalidateWidgetReason::None> Counts;
 		std::string ConsoleLabel, ActivityLabel;
 	};

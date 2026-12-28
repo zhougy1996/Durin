@@ -60,6 +60,25 @@ namespace Durin
 		return Action;
 	}
 
+	auto FNotificationManager::Publish(FNotification Item, ENotificationPresentation Presentation, bool RecordHistory) -> void
+	{
+		if (RecordHistory) History.emplace_back(Item);
+		switch (Presentation)
+		{
+		case ENotificationPresentation::StatusBar:
+			if (Item.Type == ENotificationType::Progress) StatusTasks.push_back(std::move(Item));
+			else StatusNotification = std::move(Item);
+			break;
+		case ENotificationPresentation::HistoryOnly:
+			break;
+		case ENotificationPresentation::Toast:
+			Notifications.emplace_back(std::move(Item));
+			OnToastsChanged.Broadcast();
+			break;
+		}
+		if (RecordHistory) OnHistoryChanged.Broadcast();
+	}
+
 	auto FNotificationManager::Post(FNotificationDesc Desc) -> FNotificationId
 	{
 		const FNotificationId Id = NextId.fetch_add(1, std::memory_order_relaxed);
@@ -71,14 +90,7 @@ namespace Durin
 			Notification.Details = std::move(Desc.Details);
 			Notification.RemainingSeconds = ResolveDuration(Notification.Type, Desc.DurationSeconds);
 			Notification.Action = GuardAction(std::move(Desc.Action));
-			if (Desc.bRecordInHistory) History.emplace_back(Notification);
-			switch (Desc.Presentation)
-			{
-			case ENotificationPresentation::StatusBar: StatusNotification = std::move(Notification); break;
-			case ENotificationPresentation::HistoryOnly: break;
-			case ENotificationPresentation::Toast:
-			default: Notifications.emplace_back(std::move(Notification)); break;
-			}
+			Publish(std::move(Notification), Desc.Presentation, Desc.bRecordInHistory);
 		});
 		return bQueued ? Id : 0;
 	}
@@ -101,14 +113,7 @@ namespace Durin
 			Notification.Progress = NormalizeProgress(Desc.Progress);
 			Notification.Action = GuardAction(std::move(Desc.Action));
 			Notification.Cancel = GuardCallback(std::move(Desc.Cancel));
-			if (Desc.bRecordInHistory) History.emplace_back(Notification);
-			switch (Desc.Presentation)
-			{
-			case ENotificationPresentation::StatusBar: StatusTasks.push_back(std::move(Notification)); break;
-			case ENotificationPresentation::HistoryOnly: break;
-			case ENotificationPresentation::Toast:
-			default: Notifications.emplace_back(std::move(Notification)); break;
-			}
+			Publish(std::move(Notification), Desc.Presentation, Desc.bRecordInHistory);
 		});
 		return bQueued ? Id : 0;
 	}
@@ -156,7 +161,8 @@ namespace Durin
 	auto FNotificationManager::Dismiss(FNotificationId Id) -> void
 	{
 		Enqueue([this, Id] {
-			std::erase_if(Notifications, [Id](const FNotification& Notification) { return Notification.Id == Id; });
+			if (std::erase_if(Notifications, [Id](const FNotification& Notification) { return Notification.Id == Id; }))
+				OnToastsChanged.Broadcast();
 			std::erase_if(StatusTasks, [Id](const FNotification& Item) { return Item.Id == Id; });
 			if (StatusNotification && StatusNotification->Id == Id) StatusNotification.reset();
 		});
@@ -179,7 +185,6 @@ namespace Durin
 			{
 				*Notification.RemainingSeconds -= SafeDelta;
 			}
-			Notification.bHovered = false;
 		}
 		const auto Expired = std::erase_if(Notifications, [](const FNotification& Notification) {
 			return Notification.RemainingSeconds && *Notification.RemainingSeconds <= 0.0f;
@@ -189,10 +194,10 @@ namespace Durin
 		{
 			if (StatusNotification->RemainingSeconds && !StatusNotification->bHovered)
 				*StatusNotification->RemainingSeconds -= SafeDelta;
-			StatusNotification->bHovered = false;
 			if (StatusNotification->RemainingSeconds && *StatusNotification->RemainingSeconds <= 0.0f)
 				StatusNotification.reset();
 		}
+		if (Expired) OnToastsChanged.Broadcast();
 	}
 
 	auto FNotificationManager::SetHovered(FNotificationId Id, bool bHovered) -> void
@@ -231,7 +236,9 @@ namespace Durin
 
 	auto FNotificationManager::ClearHistory() -> void
 	{
+		if (History.empty()) return;
 		History.clear();
+		OnHistoryChanged.Broadcast();
 	}
 
 	auto FNotificationManager::Enqueue(std::function<void()> Command) -> bool
@@ -263,12 +270,16 @@ namespace Durin
 
 	auto FNotificationManager::UpdateAll(FNotificationId Id, const std::function<void(FNotification&)>& Update) -> void
 	{
-		for (auto* Item : {Find(Id), FindStatus(Id), FindHistory(Id)})
+		auto* Toast = Find(Id);
+		auto* Record = FindHistory(Id);
+		for (auto* Item : {Toast, FindStatus(Id), Record})
 		{
 			if (!Item) continue;
 			Update(*Item);
 			++Item->Revision;
 		}
+		if (Toast) OnToastsChanged.Broadcast();
+		if (Record) OnHistoryChanged.Broadcast();
 	}
 
 	auto FNotificationManager::ResolveDuration(ENotificationType Type, float RequestedSeconds) -> std::optional<float>

@@ -35,16 +35,15 @@ namespace Durin::ContentBrowser
 	using FSavePresentationSettings =
 		std::function<bool(const FPresentationSettings&)>;
 
-	// The host owns placement. Update ticks the controller while the browser is visible.
+	// The host owns placement and focus requests.
 	class IRetainedBrowser
 	{
 	public:
 		virtual ~IRetainedBrowser() = default;
 		virtual auto Content() const -> std::shared_ptr<MWidget> = 0;
-		virtual auto HasActiveDrag() const -> bool = 0;
 		// A pending command or modal edit also keeps the host from auto-dismissing the drawer.
 		virtual auto CanYield() const -> bool = 0;
-		virtual auto Update(bool FocusSearch) -> void = 0;
+		virtual auto FocusSearch() -> void = 0;
 	};
 
 
@@ -52,8 +51,6 @@ namespace Durin::ContentBrowser
 	{
 	public:
 		virtual auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> = 0;
-		virtual auto Tick() -> void = 0;
-		virtual auto DispatchHostPresenters(bool bAllowAssetMutation) -> void = 0;
 	};
 
 	CONTENTBROWSER_API auto CreateContentBrowserTool(

@@ -74,6 +74,7 @@ namespace Durin
 
 	auto MWidget::SetRoot(FMonaWidgetRoot* Owner) -> void
 	{
+		if (Root == Owner) return;
 		auto Transfer = [&](auto Member) {
 			if (Root) std::erase(Root->*Member, shared_from_this());
 			if (Owner) (Owner->*Member).push_back(shared_from_this());
@@ -92,6 +93,15 @@ namespace Durin
 		Root = Owner;
 		for (const auto& Child : Children) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
+		OnRootChanged();
+	}
+
+	auto MWidget::RequestWidgetUpdate() -> void
+	{
+		if (!Root) return;
+		auto& Requests = Root->RefreshRequests;
+		if (std::ranges::none_of(Requests, [this](const auto& Entry) { return Entry.lock().get() == this; }))
+			Requests.push_back(weak_from_this());
 	}
 
 	auto MWidget::GetStyleSet() const -> const FMonaStyleSet*

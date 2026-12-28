@@ -240,10 +240,9 @@ namespace Durin
 			else if (Member == &FStatusBarSource::Activity) Args.Hint("Activity History");
 			auto Button = MEditorTool::Create(Entry(Member), Icon, Args);
 			Row->AddChild(Button, {}, {.Padding = {4, 2, 4, 1}, .Vertical = EMonaAlign::Center});
-			return Button;
 		};
-		Content = Add(&FStatusBarSource::ContentDrawer, EEditorIcon::Folder);
-		Console = Add(&FStatusBarSource::Console, EEditorIcon::Terminal);
+		Add(&FStatusBarSource::ContentDrawer, EEditorIcon::Folder);
+		Add(&FStatusBarSource::Console, EEditorIcon::Terminal);
 		Row->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 		if (Document) Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
 		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill());
@@ -253,7 +252,7 @@ namespace Durin
 			return !Self || !Self->IsCompact() || !Self->Counts.Get().Unread;
 		}));
 		Row->AddChild(Badge, {}, {.Vertical = EMonaAlign::Center});
-		Overflow = MMenuAnchor::CreateMenu("More", {Entry(&FStatusBarSource::Console), Entry(&FStatusBarSource::Activity)},
+		auto Overflow = MMenuAnchor::CreateMenu("More", {Entry(&FStatusBarSource::Console), Entry(&FStatusBarSource::Activity)},
 			[Commands = Actions] {
 				auto List = Commands.lock();
 				return List ? List->CaptureTarget() : FMonaUICommandList::FGuard{};
@@ -263,10 +262,5 @@ namespace Durin
 			return !Self || !Self->IsBound() || !Self->IsCompact();
 		}));
 		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
-	}
-
-	auto MStatusBar::IsChoosingDrawer() const -> bool
-	{
-		return Content->HasCapture() || Console->HasCapture() || Overflow->HasCapture() || Overflow->IsOpen();
 	}
 }

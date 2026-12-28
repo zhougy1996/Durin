@@ -3,6 +3,7 @@
 #include "Subsystems/AssetEditorOpenSupport.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
+#include "Logging/LogMacros.h"
 
 #include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorIdentity.h"
@@ -110,10 +111,10 @@ namespace Durin
 	auto DAssetEditorSubsystem::CloseAssetEditorsForShutdown(bool bExitApproved) -> void
 	{
 		if (bClosingEditors) return;
-		struct FStopScope { bool& Flag; explicit FStopScope(bool& Value) : Flag(Value) { Flag = true; } ~FStopScope() { Flag = false; } } StopScope(bClosingEditors);
+		const TGuardValue Closing(bClosingEditors, true);
+		if (!SaveOpenAssetEditors()) DURIN_WARN("Could not save open asset editor state.");
+		ToolkitHostFactory = {};
 		const auto Toolkits = FToolkitManager::Get().GetToolkits(this);
-		PendingCloses.clear();
-		for (const auto& Toolkit : Toolkits) Toolkit->ClearPendingClose();
 		for (const auto& Toolkit : Toolkits)
 		{
 			if (bExitApproved)
@@ -136,7 +137,6 @@ namespace Durin
 	{
 		if (!CanCall()) return;
 		DispatchEditorCallback([&] {
-			ResumeReadyCloseRequests();
 			// Snapshot before callbacks. A window may close itself or open another toolkit.
 			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(this))
 			{

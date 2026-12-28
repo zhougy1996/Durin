@@ -7,6 +7,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transactor.h"
+#include "TickableEditorObject.h"
 
 namespace Durin::ContentBrowser
 {
@@ -23,6 +24,41 @@ namespace Durin::ContentBrowser
 			return true;
 		}
 	}
+
+	class FScopedHostPresentation::FActive final : public FTickableEditorObject, public std::enable_shared_from_this<FActive>
+	{
+	public:
+		FActive(FExtensionHost Owner, std::function<void(const FExtensionHost&)> Callback)
+			: Host(std::move(Owner)), Advance(std::move(Callback)) {}
+
+		auto GetTickableEditor() const -> DEditorEngine* override
+		{
+			auto* Service = Host.AssetEditors.Get();
+			return Service && !Host.IsExpired() ? Service->GetEditor() : nullptr;
+		}
+
+		auto Tick(float) noexcept -> void override
+		{
+			// A completion callback can release the operation during dispatch.
+			DispatchHostCallback(Host.AssetEditors, [Self = shared_from_this()] { Self->Advance(Self->Host); });
+		}
+
+		FExtensionHost Host;
+		std::function<void(const FExtensionHost&)> Advance;
+	};
+
+	auto FScopedHostPresentation::Bind(const FExtensionHost& Host, std::function<void(const FExtensionHost&)> Tick) -> void
+	{
+		Active = std::make_shared<FActive>(Host, std::move(Tick));
+	}
+
+	auto FScopedHostPresentation::Stop(const std::weak_ptr<void>& Lifetime) -> bool
+	{
+		if (!Active || !Active->Host.bHasLifetime || !Active->Host.Matches(Lifetime)) return false;
+		Reset();
+		return true;
+	}
+
 	auto MakeImportDialogCallbacks(const FExtensionInvocation& Invocation, std::string ClassName) -> FImportDialogCallbacks
 	{
 		auto IsAlive = [Host = Invocation.Host] { return !Host.IsExpired(); };
@@ -44,7 +80,6 @@ namespace Durin::ContentBrowser
 		{
 			std::mutex Mutex;
 			std::unordered_map<std::string, FExtensionDescriptor> Entries;
-			std::shared_ptr<const std::vector<FExtensionDescriptor>> HostPresenters;
 			std::unordered_map<std::string, FAssetTypeExtras> Extras;
 			uint64 PresentationRevision = 0;
 			uint64 NextExtensionSerial = 1;
@@ -85,19 +120,13 @@ namespace Durin::ContentBrowser
 				return {};
 			}
 			Descriptor.RegistrationSerial = State->NextExtensionSerial++;
-			if (Descriptor.PresentHost || Descriptor.StopHostPresentation) State->HostPresenters.reset();
 			State->Entries.emplace(Descriptor.Id, std::move(Descriptor));
 		}
 		return FScopedExtensionRegistration([WeakState = std::weak_ptr(State), Id] {
 			if (const std::shared_ptr<FRegistryState> Registry = WeakState.lock())
 			{
 				std::scoped_lock Lock(Registry->Mutex);
-				const auto It = Registry->Entries.find(Id);
-				if (It != Registry->Entries.end())
-				{
-					if (It->second.PresentHost || It->second.StopHostPresentation) Registry->HostPresenters.reset();
-					Registry->Entries.erase(It);
-				}
+				Registry->Entries.erase(Id);
 			}
 		});
 	}
@@ -119,24 +148,6 @@ namespace Durin::ContentBrowser
 				< std::tie(Right.Order, Right.Id);
 		});
 		return Snapshot;
-	}
-
-	auto CaptureHostPresenters() -> std::shared_ptr<const std::vector<FExtensionDescriptor>>
-	{
-		const std::shared_ptr<FRegistryState> State = GetRegistryState();
-		std::scoped_lock Lock(State->Mutex);
-		if (State->HostPresenters) return State->HostPresenters;
-		auto Snapshot = std::make_shared<std::vector<FExtensionDescriptor>>();
-		for (const auto& [Id, Descriptor] : State->Entries)
-			if (Descriptor.PresentHost || Descriptor.StopHostPresentation)
-				Snapshot->push_back(Descriptor);
-		std::ranges::sort(*Snapshot, [](const FExtensionDescriptor& Left,
-			const FExtensionDescriptor& Right) {
-			return std::tie(Left.Order, Left.Id)
-				< std::tie(Right.Order, Right.Id);
-		});
-		State->HostPresenters = std::move(Snapshot);
-		return State->HostPresenters;
 	}
 
 	auto InvokeExtension(
@@ -231,11 +242,15 @@ namespace Durin::ContentBrowser
 	}
 	auto StopHostPresentations(const std::weak_ptr<void>& HostLifetime) -> void
 	{
-		const auto Snapshot = CaptureHostPresenters();
 		const auto State = GetRegistryState();
-		for (const auto& Entry : *Snapshot)
+		std::vector<FExtensionDescriptor> Snapshot;
 		{
-			if (!Entry.StopHostPresentation) continue;
+			std::scoped_lock Lock(State->Mutex);
+			for (const auto& [Id, Entry] : State->Entries)
+				if (Entry.StopHostPresentation) Snapshot.push_back(Entry);
+		}
+		for (const auto& Entry : Snapshot)
+		{
 			{
 				std::scoped_lock Lock(State->Mutex);
 				const auto Current = State->Entries.find(Entry.Id);
@@ -262,17 +277,4 @@ namespace Durin::ContentBrowser
 		return Rows;
 	}
 
-	auto DispatchHostPresentation(
-		const FExtensionDescriptor& Descriptor, bool bAllowAssetMutation, const FExtensionHost& Host) -> bool
-	{
-		if (!Descriptor.PresentHost || Host.IsExpired()) return false;
-		const auto State = GetRegistryState();
-		{
-			std::scoped_lock Lock(State->Mutex);
-			const auto It = State->Entries.find(Descriptor.Id);
-			if (It == State->Entries.end() || It->second.RegistrationSerial != Descriptor.RegistrationSerial)
-				return false;
-		}
-		return DispatchHostCallback(Host.AssetEditors, [&] { Descriptor.PresentHost(Host, bAllowAssetMutation); });
-	}
 } // namespace Durin::ContentBrowser

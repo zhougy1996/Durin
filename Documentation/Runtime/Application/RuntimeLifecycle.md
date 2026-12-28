@@ -240,9 +240,9 @@ The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#s
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
-composing it. MainFrame clears the previous composition window before drawing.
-LevelEditor reports the Mona window containing the mounted scene image.
-Floating the viewport changes the composition window.
+composing it. An offscreen scene viewport resolves its visible widget's current
+Mona window directly. Moving the scene to a floating window changes the
+presentation target. A detached or hidden widget cannot satisfy the gate.
 `FSceneViewport::QueryPresentation()` validates scene generation and render
 outcome, then delegates receipt matching to Mona. An auxiliary output, old
 generation or replaced or removed window mapping cannot satisfy it. Service-only fixtures

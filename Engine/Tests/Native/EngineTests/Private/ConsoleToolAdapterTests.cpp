@@ -1,9 +1,7 @@
 #include "Panels/ConsoleToolAdapter.h"
 #include "Panels/ConsoleSession.h"
-#include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MWidgetDrawer.h"
 #include "Panels/ConsoleToolArguments.h"
 #include "Tools/NativeToolset.h"
 #include "Editor/EditorEngineTestSupport.h"
@@ -53,16 +51,6 @@ namespace Durin::MainFrame
 			if (auto Parsed = Document.Parse(Result.Message); !Parsed) { ADD_FAILURE() << Result.Message; return {}; }
 			return Document.GetRootView().GetView(Name).GetString();
 		}
-		auto InvokeActivity(FMonaWidgetRoot& Root) -> void
-		{
-			for (int I = 0; I < 6 && (!Root.GetFocus() || Root.GetFocus()->GetName() != FName("ActivityAction")); ++I)
-				ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
-			ASSERT_TRUE(Root.GetFocus());
-			ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-		}
-
 		class FConsoleToolTests : public testing::Test
 		{
 		protected:
@@ -120,55 +108,22 @@ namespace Durin::MainFrame
 		};
 	}
 
-	TEST_F(FConsoleToolTests, ConsoleTransfersDraftAndConsumesHiddenReceiptOnce)
+	TEST_F(FConsoleToolTests, EditorConsumesHiddenConsoleReceiptOnce)
 	{
 		Register();
-		auto Session = std::make_shared<FConsoleSession>(*Host);
-		Session->Tick();
-		Session->Clear();
-		auto View = MConsole::Create(Session);
-		int Dismissals = 0;
-		auto Body = std::make_shared<MWidgetDrawer>([&] { ++Dismissals; return true; });
-		ASSERT_TRUE(Body->AddChild(View, FMonaBoxSize::Fill()));
-		FMonaWidgetRoot Drawer, Window;
-		ASSERT_TRUE(Drawer.SetSurface({900, 400}, 1) && Drawer.SetContent(Body));
-		Drawer.Update();
-		View->FocusInput();
-		for (char C : std::string_view("tests/ech"))
-			ASSERT_TRUE(Drawer.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<char32_t>(C)}));
-		ASSERT_TRUE(Drawer.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-		EXPECT_EQ("tests/echo ", Session->GetCommand());
-		ASSERT_TRUE(Drawer.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-		EXPECT_EQ(Dismissals, 1);
-		EXPECT_EQ("tests/echo ", Session->GetCommand());
-		ASSERT_TRUE(Drawer.SetContent({}));
-		EXPECT_EQ(0, Calls);
-		ASSERT_TRUE(Window.SetSurface({980, 520}, 1.5f) && Window.SetContent(Body));
-		Window.Update();
-		View->FocusInput();
-		ASSERT_TRUE(Window.GetFocus());
-		EXPECT_EQ(Window.GetFocus()->GetName(), FName("ConsoleInput"));
+		FConsoleSession Session(*Host);
 		{
 			FReplayBarrier Transaction(Host->GetTransactor());
-			ASSERT_TRUE(Window.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			ASSERT_TRUE(Window.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter, .bRepeat = true}));
+			Session.ExecuteCommand("tests/echo");
 			EXPECT_EQ(0, Calls);
 		}
-		ASSERT_TRUE(Window.SetContent({}));
-		Tools()->TickTools();
-		Session->Tick();
-		Session->Tick();
+		Host->Tick(0.f, false);
+		Host->Tick(0.f, false);
+		Host->Tick(0.f, false);
 		EXPECT_EQ(1, Calls);
-		EXPECT_EQ(1, std::ranges::count_if(Session->GetRecords(), [](const auto& Record) {
+		EXPECT_EQ(1, std::ranges::count_if(Session.GetRecords(), [](const auto& Record) {
 			return Record.Type == EConsoleRecordType::Result && Record.Text.contains("default");
 		}));
-		ASSERT_TRUE(Drawer.SetContent(Body));
-		View->Refresh();
-		Drawer.Update();
-		View->FocusInput();
-		ASSERT_TRUE(Drawer.Dispatch({EMonaInput::KeyDown, {}, EKey::Up}));
-		EXPECT_EQ("tests/echo ", Session->GetCommand());
-		EXPECT_EQ(1, Calls);
 	}
 
 	TEST(FConsolePresentationTests, HiddenSourceRemainsSearchableAndCopyable)
@@ -206,90 +161,15 @@ namespace Durin::MainFrame
 		EXPECT_EQ(Session.GetErrorCount(), 0u);
 	}
 
-	TEST_F(FConsoleToolTests, ConsoleReflowsLongCommandsWithoutSplittingRecords)
-	{
-		auto Session = std::make_shared<FConsoleSession>(*Host);
-		Session->Clear();
-		const std::string Command = "help " + std::string(180, 'w');
-		Session->ExecuteCommand(Command);
-		auto View = MConsole::Create(Session);
-		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({600, 800}, 1) && Root.SetContent(View));
-		View->Refresh();
-		Root.Update();
-		const auto& List = View->GetList();
-		const auto First = List->GetItemsSource()->GetItems().front();
-		const auto Narrow = List->GetLineOffset(1);
-		ASSERT_TRUE(List->SetSelection(First));
-		ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
-		Root.Update();
-		EXPECT_GT(Narrow, List->GetLineOffset(1));
-		EXPECT_EQ(List->GetSelectedItems(), std::vector<FMonaListItemId>{First});
-		EXPECT_TRUE(Session->CopyText().contains(Command));
-	}
-
-	TEST_F(FConsoleToolTests, ConsoleBurstBoundsRowsAndKeepsManualScrollOnReopen)
-	{
-		auto Session = std::make_shared<FConsoleSession>(*Host);
-		auto View = MConsole::Create(Session);
-		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({900, 400}, 1) && Root.SetContent(View));
-		Register();
-		Session->Tick();
-		for (int I = 0; I < 2600; ++I) Session->ExecuteCommand("help missing");
-		{
-			FReplayBarrier Transaction(Host->GetTransactor());
-			Session->ExecuteCommand("tests/echo");
-		}
-		ASSERT_EQ(FConsoleRecordModel::MaxRecords, Session->GetRecords().size());
-		Root.Update();
-		View->Refresh();
-		Root.Update();
-		const auto& List = View->GetList();
-		EXPECT_GT(List->GetRealizedRows().size(), 0u);
-		EXPECT_LT(List->GetRealizedRows().size(), 32u);
-		EXPECT_GT(List->GetScrollMetrics().Offset, 1000.f);
-		List->SetScrollOffset(240.f);
-		Root.Update();
-		ASSERT_TRUE(Root.SetContent({}));
-		ASSERT_TRUE(Root.SetContent(View));
-		View->Refresh();
-		Root.Update();
-		EXPECT_FLOAT_EQ(240.f, List->GetScrollMetrics().Offset);
-		EXPECT_FALSE(Session->bAutoScroll);
-		const auto Anchor = List->GetItemsSource()->GetItems()[List->GetLineAtOffset(List->GetOffset())];
-		Tools()->TickTools();
-		Session->Tick();
-		View->Refresh();
-		Root.Update();
-		const auto Offset = List->GetScrollMetrics().Offset;
-		EXPECT_LT(Offset, 240.f);
-		EXPECT_EQ(Anchor, List->GetItemsSource()->GetItems()[List->GetLineAtOffset(Offset)]);
-
-		Session->RequestScrollToLatest();
-		View->Refresh();
-		Root.Update();
-		EXPECT_GT(List->GetScrollMetrics().Offset, 1000.f);
-		List->SetScrollOffset(240.f);
-		View->Refresh();
-		Root.Update();
-		EXPECT_FLOAT_EQ(240.f, List->GetScrollMetrics().Offset);
-		List->SetScrollOffset(List->GetScrollMetrics().MaxOffset());
-		Root.Update();
-		View->Refresh();
-		EXPECT_TRUE(Session->bAutoScroll);
-	}
-
 	TEST_F(FConsoleToolTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)
 	{
 		auto& Manager = Host->GetNotificationManager();
 		const auto Id = Manager.BeginProgress({.Message = "Building",
 			.Action = FNotificationAction{"Open", {}, [&] { ++Calls; }}, .Cancel = [&] { ++Calls; }});
 		Host->Tick(0.f, false);
-		auto Toasts = std::make_shared<MActivityToasts>(*Host);
+		auto Toasts = MActivityToasts::Create(*Host);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({420, 240}, 1) && Root.SetContent(Toasts));
-		Toasts->Refresh();
 		Root.Update();
 		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
 		ASSERT_TRUE(Root.GetFocus());
@@ -300,12 +180,11 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(Root.GetCapture());
 		Manager.CompleteProgress(Id);
 		Host->Tick(0.f, false);
-		Toasts->Refresh();
 		Root.Update();
 		Root.Dispatch({EMonaInput::Up, Point});
 		EXPECT_FALSE(Root.GetCapture());
 		EXPECT_EQ(0, Calls);
-		InvokeActivity(Root);
+		EXPECT_TRUE(Manager.InvokeAction(Id));
 		EXPECT_EQ(1, Calls);
 	}
 
@@ -325,100 +204,6 @@ namespace Durin::MainFrame
 		Host->Tick(0.f, false);
 		EXPECT_EQ("5", MActivityToasts::VisibleToasts(Manager).front().Message);
 		EXPECT_EQ(8u, Manager.GetHistory().size());
-	}
-
-	TEST_F(FConsoleToolTests, ToastAndHistoryShareProgressAndActionLifetimeWithoutTools)
-	{
-		auto& Manager = Host->GetNotificationManager();
-		int Cancels = 0;
-		bool Enabled = true;
-		const auto Id = Manager.BeginProgress({.Message = "Building", .Progress = .25f,
-			.Action = FNotificationAction{"Open", [&] { return Enabled; }, [&] { ++Calls; }},
-			.Cancel = [&] { ++Cancels; }});
-		auto Toasts = std::make_shared<MActivityToasts>(*Host);
-		auto History = MActivityHistory::Create(*Host);
-		FMonaWidgetRoot Primary, Window;
-		ASSERT_TRUE(Primary.SetSurface({420, 240}, 2) && Primary.SetContent(Toasts));
-		ASSERT_TRUE(Window.SetSurface({900, 400}, 1) && Window.SetContent(History));
-		auto Refresh = [&] {
-			Host->Tick(0.f, false);
-			Toasts->Refresh();
-			History->Refresh();
-			Primary.Update();
-			Window.Update();
-		};
-		Refresh();
-		ASSERT_FALSE(Toasts->IsCollapsed());
-		ASSERT_TRUE(Window.SetContent({}));
-		Manager.UpdateProgress(Id, .75f, "Finishing");
-		Refresh();
-		ASSERT_TRUE(Window.SetContent(History));
-		Refresh();
-		ASSERT_EQ(1u, Manager.GetHistory().size());
-		EXPECT_EQ(Id, Manager.GetHistory().front().Id);
-		EXPECT_EQ(.75f, Manager.GetHistory().front().Progress);
-		InvokeActivity(Primary);
-		InvokeActivity(Window);
-		EXPECT_EQ(1, Cancels);
-		EXPECT_EQ(0, Calls);
-		Manager.CompleteProgress(Id, "Ready");
-		Refresh();
-		InvokeActivity(Window);
-		EXPECT_EQ(1, Calls);
-		InvokeActivity(Primary);
-		EXPECT_EQ(2, Calls);
-		Enabled = false;
-		InvokeActivity(Primary);
-		EXPECT_EQ(2, Calls);
-		Host->Tick(60.f, false);
-		Refresh();
-		EXPECT_TRUE(Toasts->IsCollapsed());
-		ASSERT_EQ(1u, Manager.GetHistory().size());
-		EXPECT_EQ(Id, Manager.GetHistory().front().Id);
-		Enabled = true;
-		Refresh();
-		InvokeActivity(Window);
-		EXPECT_EQ(3, Calls);
-		Manager.ClearHistory();
-		InvokeActivity(Window);
-		EXPECT_EQ(3, Calls);
-	}
-
-	TEST_F(FConsoleToolTests, ActivityRechecksActionsAfterExpiryAndCancel)
-	{
-		auto& Manager = Host->GetNotificationManager();
-		bool Enabled = true;
-		Manager.Post({.Message = "Ready", .DurationSeconds = .1f,
-			.Action = FNotificationAction{"Open", [&] { return Enabled; }, [&] { ++Calls; }}});
-		Host->Tick(0.f, false);
-		auto View = MActivityHistory::Create(*Host);
-		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({900, 400}, 1) && Root.SetContent(View));
-		View->Refresh();
-		Root.Update();
-		Host->Tick(.2f, false);
-		EXPECT_TRUE(Manager.GetNotifications().empty());
-		ASSERT_FALSE(Manager.GetHistory().empty());
-		Enabled = false;
-		InvokeActivity(Root);
-		EXPECT_EQ(0, Calls);
-		Enabled = true;
-		InvokeActivity(Root);
-		EXPECT_EQ(1, Calls);
-		Manager.ClearHistory();
-		InvokeActivity(Root);
-		EXPECT_EQ(1, Calls);
-		auto Id = Manager.BeginProgress({.Message = "Working", .Cancel = [&] { ++Calls; }});
-		Host->Tick(0.f, false);
-		View->Refresh();
-		Root.Update();
-		InvokeActivity(Root);
-		EXPECT_FALSE(Manager.RequestCancel(Id));
-		EXPECT_EQ(2, Calls);
-		Manager.CancelProgress(Id);
-		Host->Tick(0.f, false);
-		View->Refresh();
-		Root.Update();
 	}
 
 	TEST_F(FConsoleToolTests, NotificationSubsystemUsesFrameDeltaWithoutMainFrame)

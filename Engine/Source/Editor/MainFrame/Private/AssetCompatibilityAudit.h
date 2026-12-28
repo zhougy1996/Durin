@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Tasks/Task.h"
+#include "Delegates/Delegate.h"
 
 #include "MainFrameAPI.h"
 #include "AssetRegistry/Catalog.h"
@@ -72,7 +73,6 @@ namespace Durin
 		FAssetCompatibilityAuditModel(const FAssetCompatibilityAuditModel&) = delete;
 		auto operator=(const FAssetCompatibilityAuditModel&) -> FAssetCompatibilityAuditModel& = delete;
 
-		MAINFRAME_API auto RunCurrentProjectAudit() -> bool;
 		MAINFRAME_API auto RunAudit(
 			const std::unordered_map<FPackagePath, FPackageData>& Assets,
 			FReflectionCompatibilityCatalog Catalog) -> bool;
@@ -82,13 +82,11 @@ namespace Durin
 		MAINFRAME_API auto Shutdown() -> void;
 
 		// Drains worker notices without scanning the registry or reading package bytes.
-		MAINFRAME_API auto Tick() -> void;
+		MAINFRAME_API auto DrainMailbox() -> void;
 		// Reconciles paths/fingerprints against a caller-owned catalog snapshot.
 		// Callers should use the catalog revision to avoid redundant reconciliation.
 		MAINFRAME_API auto ReconcileAssetCatalog(
 			const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void;
-		// Convenience path for callers that already own a changed catalog snapshot.
-		MAINFRAME_API auto Tick(const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void;
 		MAINFRAME_API auto GetPresentationRecords() const
 			-> const std::vector<FAssetPackageCompatibilityRecord>&;
 		MAINFRAME_API auto FindRecord(const FPackagePath& Path) const
@@ -97,13 +95,11 @@ namespace Durin
 		auto GetState() const -> EAssetCompatibilityAuditState { return State; }
 		auto GetProgress() const -> FAssetCompatibilityAuditProgress { return Progress; }
 		auto GetRequestSerial() const -> uint64 { return RequestSerial; }
-		auto GetPresentationRevision() const -> uint64 { return PresentationRevision; }
+		TMulticastDelegate<void()> OnPresentationChanged;
 		auto GetFailure() const -> const std::string& { return Failure; }
 
 	private:
 		struct FMailbox;
-		auto DrainMailbox() -> void;
-		auto Reconcile(const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void;
 		auto InvalidatePresentation() -> void;
 
 		FAssetCompatibilityProbe Probe;
@@ -112,8 +108,7 @@ namespace Durin
 		Tasks::FTask TerminalTask;
 		std::unordered_map<FPackagePath, FAssetPackageCompatibilityRecord> Records;
 		mutable std::vector<FAssetPackageCompatibilityRecord> PresentationRecords;
-		mutable uint64 CachedPresentationRevision = std::numeric_limits<uint64>::max();
-		uint64 PresentationRevision = 0;
+		mutable bool bPresentationDirty = true;
 		FAssetCompatibilityAuditProgress Progress;
 		EAssetCompatibilityAuditState State = EAssetCompatibilityAuditState::Idle;
 		uint64 RequestSerial = 0;

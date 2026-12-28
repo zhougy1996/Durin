@@ -1,5 +1,6 @@
 #include "Workspace/WorkspaceShell.h"
 
+#include "Application/MonaApplication.h"
 #include "Application/MonaUICommandList.h"
 #include "Workspace/WorkspaceMenus.h"
 #include "Docking/MDockingArea.h"
@@ -30,7 +31,7 @@ namespace Durin::MainFrame
 		TMonaAttribute<EMode, EMonaInvalidateWidgetReason::None, true> Mode;
 	};
 
-	auto FWorkspaceShell::BuildAreaContent(const Dock::FEnvironment& Env, FAreaHost& Area) -> FAreaContent
+	auto FWorkspaceShell::BuildAreaContent(const std::shared_ptr<MDockingArea>& DockArea) -> FAreaContent
 	{
 		const auto Weak = weak_from_this();
 		auto Root = std::make_shared<MVerticalBox>();
@@ -48,7 +49,7 @@ namespace Durin::MainFrame
 
 		FMonaMenu All;
 		auto Assets = std::make_shared<FWorkspaceAssetMenus>();
-		auto Menu = [&](std::string Title, FMonaMenu Items) {
+		auto Menu = [&](std::string Title, auto Items) {
 			return MMenuAnchor::CreateMenu(std::move(Title), std::move(Items),
 				[Actions, Assets, Owner = Toolkit] {
 					if (auto Session = Owner.lock())
@@ -74,7 +75,7 @@ namespace Durin::MainFrame
 			Command("LevelEditor", "CloseLevel"), Command("LevelEditor", "EditLevel"),
 			Command("LevelEditor", "RootGameMode"), Command("LevelEditor", "EnableWorldPartition"),
 			SubMenu("Recent Assets", &FWorkspaceAssetMenus::Recent), Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
-		if (Area.Window == Windows.Primary) FileMenu = File;
+		if (!DockArea->GetManagedWindow()) FileMenu = File;
 		Group("Edit", {Undo, Redo, Command("LevelEditor", "EditMode"), Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
 			Command("MainFrame", "Plugins")});
 		Group("Play", {Play, Pause, Step, Command("LevelEditor", "StartAtCamera"),
@@ -83,44 +84,56 @@ namespace Durin::MainFrame
 		Group("Tools", {Drawer, Command("MainFrame", "ConsoleDrawer"), Command("MainFrame", "Activity"),
 			Command("MainFrame", "Upgrade"), Command("MainFrame", "Python")});
 
-		FMonaMenu Panels, Floats;
-		for (const auto& Panel : Level.GetProfile().Panels)
+		FMonaMenu Panels;
+		for (const auto& Panel : LevelTabs->GetProfile().Panels)
 		{
-			Dock::FKey Key{Level.GetProfile().Scope, Panel.Id};
+			Dock::FKey Key{LevelTabs->GetProfile().Scope, Panel.Id};
 			Panels.push_back({Key.Panel, {
 				.Execute = [Weak, Key] { if (auto Self = Weak.lock()) Self->Open(Key.Panel); },
 				.CanExecute = [Weak] { return !Weak.expired(); },
 				.IsChecked = [Weak, Key] {
 					auto Self = Weak.lock();
-					return Self && std::ranges::any_of(Self->Areas,
-						[&](const auto& Host) { return Host.DockArea->IsVisible(Key); });
+					auto* Area = Self ? Self->LevelTabs->FindArea(Key) : nullptr;
+					return Area && Area->IsVisible(Key);
 				}}});
 		}
-		for (size_t I = 0; I < Env.Displays.size(); ++I)
-		{
-			const auto& Display = Env.Displays[I];
-			for (const auto& Panel : Level.GetProfile().Panels)
-			{
-				Dock::FEdit Edit{.Action = Dock::EAction::Float, .Key = {Level.GetProfile().Scope, Panel.Id},
-					.Bounds = {Display.Id, 64, 64}};
-				auto Text = std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100);
-				Floats.push_back({std::move(Text), {
-					.Execute = [Weak, Edit] { if (auto Self = Weak.lock()) Self->Request(Edit); },
-					.CanExecute = [Weak, Key = Edit.Key] {
-						auto Self = Weak.lock();
-						return Self && std::ranges::any_of(Self->Areas,
-							[&](const auto& Host) { return Host.DockArea->ContainsTab(Key); });
-					}}});
-			}
-		}
-		Panels.push_back({"Reset Level Layout", {[Weak] { if (auto Self = Weak.lock()) Self->Request({Dock::EAction::Reset}); }}});
+		Panels.push_back({"Reset Level Layout", {[Weak] { if (auto Self = Weak.lock()) Self->ResetLevel(); }}});
 		Panels.push_back(Command("MainFrame", "ResetHost"));
 		Panels.push_back(SubMenu("Editors", &FWorkspaceAssetMenus::Editors));
 		Panels.push_back(SubMenu("Reset Asset Editor Layout", &FWorkspaceAssetMenus::Reset));
 		Panels.push_back(Command("MainFrame", "Console"));
 		Panels.push_back(Command("MainFrame", "Browser"));
 		Group("Window", std::move(Panels));
-		if (!Floats.empty()) Group("Float", std::move(Floats));
+		auto FloatMenu = [Weak] {
+			FMonaMenu Entries;
+			auto Self = Weak.lock();
+			if (!Self) return Entries;
+			auto& Tabs = *Self->LevelTabs;
+			const auto Env = Dock::GetEnvironment(*Self->Windows.Primary);
+			for (size_t I = 0; I < Env.Displays.size(); ++I)
+			{
+				const auto& Display = Env.Displays[I];
+				for (const auto& Panel : Tabs.GetProfile().Panels)
+				{
+					Dock::FKey Key{Tabs.GetProfile().Scope, Panel.Id};
+					auto Text = std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100);
+					Entries.push_back({std::move(Text), {
+						.Execute = [Weak, Key, Id = Display.Id] {
+							Mona::FMonaApplication::Get().Defer([Weak, Key, Id] {
+								if (auto Shell = Weak.lock()) Shell->LevelTabs->FloatTab(Key, Id);
+							});
+						},
+						.CanExecute = [Owner = Tabs.weak_from_this(), Key] {
+							auto Manager = Owner.lock();
+							return Manager && Manager->FindArea(Key);
+						}}});
+				}
+			}
+			return Entries;
+		};
+		All.push_back({.Label = "Float", .SubMenu = TAttribute<std::shared_ptr<const FMonaMenu>>::CreateLambda(
+			[FloatMenu] { return std::make_shared<const FMonaMenu>(FloatMenu()); })});
+		Commands->AddMenu(Menu("Float", FloatMenu));
 		Group("Help", {Command("MainFrame", "About")});
 		auto Overflow = Menu("Commands", std::move(All));
 		Commands->SetOverflow(Overflow);
@@ -144,7 +157,7 @@ namespace Durin::MainFrame
 		Tool(Pause, EEditorIcon::Pause, EEditorIcon::Play);
 		Tool(Step, EEditorIcon::Step);
 		Root->AddChild(Toolbar);
-		Root->AddChild(Area.DockArea, FMonaBoxSize::Fill());
+		Root->AddChild(DockArea, FMonaBoxSize::Fill());
 
 		return {Menus, Root};
 	}

@@ -1,3 +1,4 @@
+#include "Application/MonaApplication.h"
 #include "Panels/BrowserName.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
@@ -19,6 +20,8 @@
 
 namespace Durin::ContentBrowser::Private
 {
+	class FRetainedBrowser;
+
 	namespace
 	{
 		using FId = FMonaListItemId;
@@ -52,6 +55,13 @@ namespace Durin::ContentBrowser::Private
 		class MBrowserRoot final : public MVerticalBox
 		{
 		public:
+			std::weak_ptr<FRetainedBrowser> View;
+			using MWidget::RequestWidgetUpdate;
+			auto OnWidgetUpdate() -> void override;
+			auto OnRootChanged() -> void override;
+			auto OnFocusChanging(const std::shared_ptr<MWidget>&, const std::shared_ptr<MWidget>& Next) -> void override;
+			auto HasDynamicChildren() const -> bool override { return true; }
+			auto UpdateChildrenAfterLayout() -> void override;
 			auto Styles() const -> const FMonaStyles& { return FMonaStyleSet::Resolve(GetStyleSet()); }
 			std::function<bool(const FMonaInput&)> Handle;
 			std::function<bool(const FMonaDragDropEvent&, bool)> Receive;
@@ -101,12 +111,15 @@ namespace Durin::ContentBrowser::Private
 	public:
 		explicit FRetainedBrowser(FContentBrowserPanel& Owner) : Browser(Owner), Lifetime(Owner.ExtensionLifetime) {}
 		auto CanYield() const -> bool override { return !HasActiveDrag() && !Pending && Modal->IsCollapsed(); }
-		auto HasActiveDrag() const -> bool override { return Drag && !Operation.expired(); }
 		auto Content() const -> std::shared_ptr<MWidget> override { return Surface; }
 
 		auto Build() -> void
 		{
 			const auto Weak = weak_from_this();
+			Root->View = Weak;
+			Modal->OnClosed = [Weak] {
+				if (auto V = Weak.lock()) V->ResetModal();
+			};
 			Surface->AddChild(Root, 0);
 			Surface->AddChild(Modal, 1);
 			Root->Handle = [Weak](const FMonaInput& Event) {
@@ -146,7 +159,13 @@ namespace Durin::ContentBrowser::Private
 			Bar->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 			auto ModeButton = [&](const char* Label, EEditorIcon Icon, EContentBrowserViewMode Mode) {
 				Bar->AddChild(MEditorTool::Create({Label, {
-					.Execute = [Weak, Mode] { if (auto V = Weak.lock(); V && V->Live()) V->Browser.ViewMode = Mode; },
+					.Execute = [Weak, Mode] {
+						if (auto V = Weak.lock(); V && V->Live())
+						{
+							V->Browser.ViewMode = Mode;
+							V->SavePreferences();
+						}
+					},
 					.IsChecked = [Weak, Mode] {
 						auto V = Weak.lock();
 						return V && V->Live() && V->Browser.ViewMode == Mode;
@@ -233,7 +252,7 @@ namespace Durin::ContentBrowser::Private
 				return Row;
 			});
 			Tree->SetOnExpansionChanged([Weak](FId, bool) {
-				if (auto V = Weak.lock()) V->FoldersDirty = true;
+				if (auto V = Weak.lock()) { V->FoldersDirty = true; V->Root->RequestWidgetUpdate(); }
 			});
 			Tree->SetControlSpaceSelectionEnabled(false);
 			Tree->SetSelectionMode(EMonaSelectionMode::Single);
@@ -298,7 +317,10 @@ namespace Durin::ContentBrowser::Private
 				{{Sidebar, Ratio, 112.f}, {Body, 1.f - Ratio, 160.f}},
 				[Weak](size_t, float Left, size_t, float Right) {
 					if (auto V = Weak.lock(); V && V->Live() && Left + Right > 0)
+					{
 						V->Browser.ManualTreeRatio = std::min(Left / (Left + Right), FPresentationSettings::MaximumTreeRatio);
+						V->SavePreferences();
+					}
 				});
 			Panes->SetStyleRole(&FMonaStyles::TreeSplitter);
 			Root->AddChild(Panes, FMonaBoxSize::Fill());
@@ -326,6 +348,7 @@ namespace Durin::ContentBrowser::Private
 				if (auto V = Weak.lock(); V && V->Live())
 				{
 					V->FoldersDirty = V->RevealFolder = true;
+					V->Root->RequestWidgetUpdate();
 					V->Tree->RequestFocus();
 				}
 			}}}, EEditorIcon::Locate, IconOnly);
@@ -359,36 +382,38 @@ namespace Durin::ContentBrowser::Private
 			Root->AddChild(Footer);
 		}
 
-		auto Update(bool FocusSearch) -> void override
+		auto FocusSearch() -> void override
 		{
-			if (!Live())
-			{
-				ResetDrag();
-				Dismiss();
-				if (Lifetime.expired() || Items.begin() != Browser.Model.GetItems().begin())
-					ReleaseGrid();
-				else if (Grid && !Suspended)
-				{
-					Grid->ReleaseImages();
-					Browser.ThumbnailReferences->CancelPendingRequests();
-				}
-				Suspended = true;
-				return;
-			}
-			Suspended = false;
-			if (!HasActiveDrag()) ResetDrag();
-			Browser.Tick();
-			if (!Live()) return;
-			if (auto Run = std::exchange(Pending, {})) Run();
+			if (Live()) Search->GetInput()->RequestFocus();
+		}
+
+		auto Suspend() -> void
+		{
+			ResetDrag();
+			Pending = {};
+			Dismiss();
+			if (Grid) Grid->ReleaseImages();
+			if (!Lifetime.expired()) Browser.ThumbnailReferences->CancelPendingRequests();
+		}
+
+		auto SavePreferences() -> void
+		{
+			Browser.SaveViewSettings();
+			Root->RequestWidgetUpdate();
+		}
+
+		auto ApplyChanges() -> void
+		{
 			if (!Live()) return;
 			UpdateDestination();
 			if (!Live()) return;
 			UpdateName();
 			if (!Live()) return;
 			auto& Model = Browser.Model;
-			if (std::exchange(Browser.bFocusSearch, false) || FocusSearch) Search->GetInput()->RequestFocus();
+			SyncSearchText();
+			if (std::exchange(Browser.bFocusSearch, false)) FocusSearch();
 			RefreshFolders();
-			if (!Tree->HasFocusWithin()) TypeAhead.Reset();
+			UpdateSplitter();
 			const bool Changed = Items.begin() != Model.GetItems().begin();
 			if (Changed)
 			{
@@ -414,6 +439,7 @@ namespace Durin::ContentBrowser::Private
 			}
 			ProjectSelection();
 			UpdateBody(Changed);
+			PresentThumbnails();
 			const auto Count = Browser.SelectionState.Selected.size();
 			std::string Message = std::format("{} {}", Items.size(), Items.size() == 1 ? "item" : "items");
 			if (Count) Message += std::format("    ·    {} selected", Count);
@@ -427,8 +453,10 @@ namespace Durin::ContentBrowser::Private
 			else if (!Browser.WarningMessage.empty()) Notice = std::exchange(Browser.WarningMessage, {});
 			if (!Notice.empty()) Message = Notice;
 			Status->SetText(std::move(Message));
-			Browser.SaveViewSettings();
-			// A rejected preference write restores the previous controller value.
+		}
+
+		auto UpdateSplitter() -> void
+		{
 			const float Width = Panes->GetArrangedGeometry().GetLocalSize().x;
 			// Remount clears geometry. Keep the last split until the new width is known.
 			if (Width <= 0 && !Browser.ManualTreeRatio) return;
@@ -439,6 +467,25 @@ namespace Durin::ContentBrowser::Private
 				Panes->SetShare(0, Ratio);
 				Panes->SetShare(1, 1.f - Ratio);
 			}
+		}
+
+		auto RequestUpdate() -> void { Root->RequestWidgetUpdate(); }
+
+		auto PresentThumbnails() -> void
+		{
+			if (Live() && Grid) Grid->Present(*Browser.ThumbnailReferences, Cursor);
+		}
+
+		auto AfterLayout() -> void
+		{
+			if (!Live()) return;
+			UpdateSplitter();
+			UpdateBody(false);
+		}
+
+		auto ResetTypeAhead(const std::shared_ptr<MWidget>& Next) -> void
+		{
+			if (!Next || !Tree->ContainsWidget(Next)) TypeAhead.Reset();
 		}
 
 		auto SyncSearchText() -> void
@@ -459,19 +506,25 @@ namespace Durin::ContentBrowser::Private
 				{}, {.Padding = {12, 8, 12, 6}});
 			auto Header = std::make_shared<MHorizontalBox>();
 			Picker->Up = MButton::Create("Up", [Weak] {
-				if (auto P = Weak.lock()) P->Next = P->Parent;
+				if (auto P = Weak.lock()) P->Navigate(P->Parent);
 			});
 			Header->AddChild(Picker->Up);
 			Header->AddChild(Picker->Path, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
 			Box->AddChild(Header, {}, {.Padding = {12, 0, 12, 6}});
 			Box->AddChild(Picker->Body, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 6}});
 			auto Buttons = std::make_shared<MHorizontalBox>();
-			Picker->Cancel = MButton::Create("Cancel", [Weak] {
-				if (auto P = Weak.lock()) P->Cancelled = true;
+			Picker->Cancel = MButton::Create("Cancel", [Owner = weak_from_this()] {
+				if (auto V = Owner.lock()) V->Dismiss();
 			});
 			Buttons->AddChild(Picker->Cancel);
-			Picker->Accept = MButton::Create(Duplicate ? "Duplicate" : "Move", [Weak] {
-				if (auto P = Weak.lock(); P && !P->Next) P->Accepted = true;
+			Picker->Accept = MButton::Create(Duplicate ? "Duplicate" : "Move", [Weak, Owner = weak_from_this()] {
+				if (auto V = Owner.lock()) V->Defer([Weak, Owner] {
+					auto P = Weak.lock();
+					auto View = Owner.lock();
+					if (!P || !View || P->Next || !View->Browser.CanWriteDirectory(P->Physical, P->Virtual)) return;
+					View->Dismiss();
+					P->Submit(P->Physical, P->Virtual);
+				});
 			});
 			Picker->Accept->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Picker->Accept, {}, {.Padding = {8, 0, 0, 0}});
@@ -479,13 +532,23 @@ namespace Durin::ContentBrowser::Private
 			auto Card = std::make_shared<MSizeBox>();
 			Card->SetConstraints({.Override = 420.f}, {.Override = 300.f});
 			Card->SetContent(Box);
-			Picker->Next = Browser.Model.GetCurrentPhysicalPath();
+			Picker->Navigate = [Weak, Owner = weak_from_this()](std::string Path) {
+				if (auto P = Weak.lock()) P->Next = std::move(Path);
+				if (auto V = Owner.lock()) V->RequestUpdate();
+			};
+			Picker->Navigate(Browser.Model.GetCurrentPhysicalPath());
 			Modal->Open(Card, Picker->Cancel, Root, Results());
 		}
 
-		~FRetainedBrowser() override { Dismiss(); ReleaseGrid(); }
+		~FRetainedBrowser() override
+		{
+			ResetModal();
+			if (!Modal->IsCollapsed()) Modal->Close();
+			ReleaseGrid();
+		}
 
 	private:
+		auto HasActiveDrag() const -> bool { return Drag && !Operation.expired(); }
 		struct FDestinationPicker
 		{
 			std::function<void(std::string, std::string)> Submit;
@@ -495,23 +558,16 @@ namespace Durin::ContentBrowser::Private
 			std::optional<std::string> Next;
 			std::string Physical, Virtual, Parent;
 			std::shared_ptr<const FContentBrowserDirectorySnapshot> Children;
-			bool Accepted = false, Cancelled = false;
+			std::function<void(std::string)> Navigate;
 		};
 		std::shared_ptr<FDestinationPicker> Picker;
 
 		auto UpdateDestination() -> void
 		{
 			if (!Picker) return;
-			if (Modal->IsCollapsed() || Picker->Cancelled || !Browser.CanMutateContent()) return Dismiss();
+			if (Modal->IsCollapsed() || !Browser.CanMutateContent()) return Dismiss();
 			auto& P = *Picker;
 			auto& Model = Browser.Model;
-			if (P.Accepted)
-			{
-				auto Choice = Picker;
-				Dismiss();
-				Choice->Submit(Choice->Physical, Choice->Virtual);
-				return;
-			}
 			if (P.Next)
 			{
 				const auto Resolved = Model.ResolveMountPath(*P.Next);
@@ -548,7 +604,7 @@ namespace Durin::ContentBrowser::Private
 			auto Add = [&](std::string Label, std::string Path) {
 				Empty = false;
 				auto Button = MButton::Create(std::move(Label), [Weak = std::weak_ptr(Picker), Path = std::move(Path)] {
-					if (auto State = Weak.lock()) State->Next = Path;
+					if (auto State = Weak.lock()) State->Navigate(Path);
 				});
 				Button->SetStyleRole(&FMonaStyles::Tool);
 				Rows->AddChild(Button);
@@ -572,15 +628,28 @@ namespace Durin::ContentBrowser::Private
 			P.Body->SetContent(Scroll);
 		}
 
+		auto Defer(std::function<void()> Action) -> void
+		{
+			if (Pending) return;
+			Pending = std::move(Action);
+			Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+				if (auto V = Weak.lock(); V && V->Live())
+					if (auto Run = std::exchange(V->Pending, {})) Run();
+			});
+		}
+
 		auto Dismiss() -> void
 		{
-			Pending = {};
+			if (!Modal->IsCollapsed()) Modal->Close();
+			else ResetModal();
+		}
+
+		auto ResetModal() -> void
+		{
 			Picker.reset();
-			Submitted = false;
 			if (Name && !Lifetime.expired()) Browser.CancelRename();
 			Name.reset();
 			Issue.reset();
-			if (!Modal->IsCollapsed()) Modal->Close();
 		}
 
 		auto Results() const -> std::shared_ptr<MListView> { return Grid ? Grid : List; }
@@ -597,10 +666,9 @@ namespace Durin::ContentBrowser::Private
 			auto Size = std::make_shared<MSizeBox>();
 			Size->SetConstraints({.Override = 340.f}, {.Override = 320.f});
 			Size->SetContent(Box);
-			// Keep drawer focus until MainFrame has processed this input batch.
-			Pending = [this, Size, Initial = Focus ? Focus : Cancel, Folder, Point] {
+			Defer([this, Size, Initial = Focus ? Focus : Cancel, Folder, Point] {
 				Modal->Open(Size, Initial, Root, Folder ? Tree : Results(), Point);
-			};
+			});
 		}
 
 		auto ShowInfo() -> void
@@ -643,7 +711,7 @@ namespace Durin::ContentBrowser::Private
 				auto Button = MButton::Create(Label, [Weak = weak_from_this(), Run = std::move(Action.Run)] {
 					if (auto V = Weak.lock(); V && V->Live())
 					{
-						V->Pending = Run;
+						V->Defer(Run);
 						V->Modal->Close();
 					}
 				});
@@ -685,12 +753,19 @@ namespace Durin::ContentBrowser::Private
 			DragOrder = Items;
 			Drag = std::make_shared<FDragSnapshot>();
 			Drag->Items = ContentBrowserQuery::CopySelection(Items, Browser.SelectionState.Selected);
-			if (Drag->Items.size() != Browser.SelectionState.Selected.size() || !DragCurrent()) return {};
+			if (Drag->Items.size() != Browser.SelectionState.Selected.size() || !DragCurrent())
+			{
+				ResetDrag();
+				return {};
+			}
 			auto Op = Drag->MakeAssetOperation([Weak = weak_from_this(), Source = std::weak_ptr(Drag)] {
 				auto V = Weak.lock();
 				return V && !Source.expired() && V->Drag == Source.lock() && V->DragCurrent();
 			});
 			if (!Op) Op = std::make_shared<FMonaDecoratedDragDropOp>(std::format("{} content items", Drag->Items.size()));
+			Op->OnFinished = [Weak = weak_from_this(), Source = std::weak_ptr(Drag)] {
+				if (auto V = Weak.lock(); V && V->Drag == Source.lock()) V->ResetDrag();
+			};
 			Operation = Op;
 			return Op;
 		}
@@ -719,10 +794,10 @@ namespace Durin::ContentBrowser::Private
 			if (Commit)
 			{
 				// Keep the full provider selection private to browser moves. Viewports only get paths.
-				Pending = [this, Source = Drag, Physical, Destination, Current = Browser.ActionGuard()] {
+				Defer([this, Source = Drag, Physical, Destination, Current = Browser.ActionGuard()] {
 					if (Current() && Browser.CanWriteDirectory(Physical, Destination))
 						Browser.MoveItems(Source->Items, Destination);
-				};
+				});
 			}
 			return true;
 		}
@@ -745,7 +820,7 @@ namespace Durin::ContentBrowser::Private
 								V->Modal->Close();
 							}
 						});
-						Pending = [this, Remove, Point] { Modal->Open(Remove, Remove, Root, Tree, Point); };
+						Defer([this, Remove, Point] { Modal->Open(Remove, Remove, Root, Tree, Point); });
 					}
 					else if (Id.Value && Id.Value <= Paths.size()) ShowMenu({}, Paths[Id.Value - 1], Point);
 					else ShowMenu({}, Browser.Model.GetCurrentPhysicalPath(), Point);
@@ -806,12 +881,12 @@ namespace Durin::ContentBrowser::Private
 					Path = Paths[Id->Value - 1];
 				}
 			}
-			Pending = [this, Current = Browser.ActionGuard(), Key = *Command, Path] {
+			Defer([this, Current = Browser.ActionGuard(), Key = *Command, Path] {
 				if (!Current()) return;
 				if (Path.empty()) Browser.Execute(Key);
 				else if (Browser.CanManageFolder(Path, Browser.PhysicalToVirtualDirectory(Path)))
 					Browser.FocusFolderInParent(Path, Key == EBrowserCommand::Delete);
-			};
+			});
 			return true;
 		}
 
@@ -827,7 +902,9 @@ namespace Durin::ContentBrowser::Private
 				auto Box = std::make_shared<MVerticalBox>();
 				Box->AddChild(std::make_shared<MLabel>(Browser.PendingFolder ? "New Folder" : "Rename"));
 				Name = std::make_shared<MBrowserName>(Browser.RenameBuffer.data());
-				Name->Submit = [Weak = weak_from_this()] { if (auto V = Weak.lock()) V->Submitted = true; };
+				Name->Submit = [Weak = weak_from_this()] {
+					if (auto V = Weak.lock()) V->Defer([Self = V.get()] { Self->SubmitName(); });
+				};
 				Box->AddChild(Name);
 				Issue = std::make_shared<MEllipsisLabel>("");
 				Box->AddChild(Issue);
@@ -840,7 +917,11 @@ namespace Durin::ContentBrowser::Private
 				Size->SetContent(Box);
 				Modal->Open(Size, Name, Root, Results());
 			}
-			if (!Name || !std::exchange(Submitted, false)) return;
+		}
+
+		auto SubmitName() -> void
+		{
+			if (!Name) return;
 			const auto Text = Name->GetCurrentText();
 			const auto* Item = Browser.SelectedItem();
 			if (!Browser.CanMutateContent()) Issue->SetText("Editing is currently disabled.");
@@ -885,6 +966,7 @@ namespace Durin::ContentBrowser::Private
 			if (!Live() || Browser.bIconSizeLocked || !Grid) return;
 			Browser.IconSize = std::clamp(Browser.IconSize + 8.f * Delta,
 				FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize);
+			SavePreferences();
 		}
 
 		auto UpdateColumns() -> void
@@ -950,6 +1032,13 @@ namespace Durin::ContentBrowser::Private
 					Grid = std::make_shared<MBrowserGrid>(Layout, IntentHandler, [Weak = weak_from_this()](float Delta) {
 						if (auto V = Weak.lock()) V->Zoom(Delta);
 					});
+					Grid->OnVisibleRowsChanged = [Weak = weak_from_this()] {
+						if (auto V = Weak.lock(); V && V->Live() && V->Grid)
+						{
+							V->Grid->RequestThumbnails(*V->Browser.ThumbnailReferences);
+							V->PresentThumbnails();
+						}
+					};
 					Grid->SetOnMouseButtonDoubleClick(DoubleClickHandler);
 					Grid->BeginDrag = StartDrag;
 					Grid->IsSelected = [Weak = weak_from_this()](const FContentBrowserItemKey& Key) {
@@ -965,14 +1054,10 @@ namespace Durin::ContentBrowser::Private
 				}
 				if (Focused) (Grid ? std::static_pointer_cast<MListView>(Grid) : List)->RequestFocus();
 			}
-			if (Grid)
+			if (Reflow)
 			{
-				if (Reflow)
-				{
-					Grid->Reflow(Items, Columns);
-					if (Anchor.Value) Grid->SetScrollOffset(float((Anchor.Value - 1) / Columns) * Grid->GetLineHeight());
-				}
-				Grid->Present(*Browser.ThumbnailReferences, Cursor);
+				Grid->Reflow(Items, Columns);
+				if (Anchor.Value) Grid->SetScrollOffset(float((Anchor.Value - 1) / Columns) * Grid->GetLineHeight());
 			}
 			if (!Items.empty() && !Browser.Model.IsLoading() && Geometry.IsArranged())
 			{
@@ -1110,6 +1195,7 @@ namespace Durin::ContentBrowser::Private
 			if (!Path) return;
 			if (!Browser.NavigateToPhysical(*Path))
 			{
+				Root->RequestWidgetUpdate();
 				Notice = "Folder is no longer available";
 				RevealFolder = FoldersDirty = true;
 			}
@@ -1207,14 +1293,12 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MBrowserName> Name;
 		std::shared_ptr<MEllipsisLabel> Issue;
 		std::function<void()> Pending;
-		bool Submitted = false;
 		std::shared_ptr<MSizeBox> Crumbs = std::make_shared<MSizeBox>();
 		std::shared_ptr<MSplitter> Panes;
 		std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
 		std::shared_ptr<MTableView> Details;
 		std::shared_ptr<MComboBox> Sort;
 		std::shared_ptr<MBrowserGrid> Grid;
-		bool Suspended = false;
 		MListView::FSelectionIntent IntentHandler;
 		MListView::FOnMouseButtonDoubleClick DoubleClickHandler;
 		std::optional<FContentBrowserItemKey> PressedKey;
@@ -1243,9 +1327,35 @@ namespace Durin::ContentBrowser::Private
 		FId Cursor;
 	};
 
-	auto FContentBrowserPanel::SyncSearchText() -> void
+	auto MBrowserRoot::OnRootChanged() -> void
 	{
-		if (auto View = Retained.lock()) View->SyncSearchText();
+		if (IsMounted()) RequestWidgetUpdate();
+		else if (auto V = View.lock()) V->Suspend();
+	}
+
+	auto MBrowserRoot::OnWidgetUpdate() -> void
+	{
+		if (auto V = View.lock()) V->ApplyChanges();
+	}
+
+	auto MBrowserRoot::UpdateChildrenAfterLayout() -> void
+	{
+		if (auto V = View.lock()) V->AfterLayout();
+	}
+
+	auto MBrowserRoot::OnFocusChanging(const std::shared_ptr<MWidget>&, const std::shared_ptr<MWidget>& Next) -> void
+	{
+		if (auto V = View.lock()) V->ResetTypeAhead(Next);
+	}
+
+	auto FContentBrowserPanel::RequestViewUpdate() -> void
+	{
+		if (auto View = Retained.lock()) View->RequestUpdate();
+	}
+
+	auto FContentBrowserPanel::PresentThumbnails() -> void
+	{
+		if (auto View = Retained.lock()) View->PresentThumbnails();
 	}
 
 	auto FContentBrowserPanel::ShowDestinationPicker(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void

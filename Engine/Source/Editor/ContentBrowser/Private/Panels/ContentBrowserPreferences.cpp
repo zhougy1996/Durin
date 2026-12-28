@@ -48,6 +48,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::RestoreViewSettings(const FPresentationSettings& Next) -> void
 	{
+		RequestViewUpdate();
 		ManualTreeRatio = Next.TreeWidth;
 		ViewMode = static_cast<EContentBrowserViewMode>(Next.ViewMode);
 		IconSize = Next.IconSize;

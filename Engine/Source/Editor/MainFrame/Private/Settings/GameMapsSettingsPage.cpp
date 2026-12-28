@@ -60,7 +60,7 @@ namespace Durin::MainFrame
 		if (!Project) return Form.Note("No project is currently open.");
 		Form.Note("Project  ·  " + Project->Name, Project->ProjectFile);
 		if (!LoadError.empty()) Form.Note(LoadError);
-		if (!CanEdit()) return Form.Note("Stop Play before changing project settings.");
+		Form.Note("Stop Play to edit these maps.");
 		auto Map = [&](const char* Label, auto Member, std::string Mount) {
 			Form.Asset(Label, DWorld::StaticClass(), std::move(Mount), (Draft.Get()->*Member).ToSoftObjectPath(),
 				[this, Member](const FSoftObjectPath& Path) {

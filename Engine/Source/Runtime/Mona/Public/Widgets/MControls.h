@@ -180,6 +180,7 @@ namespace Durin
 			const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus,
 			std::optional<FVector2f> Anchor = {}) -> void;
 		MONA_API auto Close() -> void;
+		std::function<void()> OnClosed;
 
 	private:
 		auto ComputeDesiredSize() const -> FVector2f override { return {}; }

@@ -246,6 +246,11 @@ namespace Durin
 		return *SharedPool;
 	}
 
+	auto DThumbnailManager::TickSharedPool(bool AllowAdmissions) -> void
+	{
+		if (SharedPool) SharedPool->Tick(AllowAdmissions);
+	}
+
 	auto DThumbnailManager::ResetSharedPool() -> void
 	{
 		if (!SharedPool) return;

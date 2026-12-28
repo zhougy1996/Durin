@@ -1,4 +1,6 @@
 #include "FileHelpers.h"
+#include "Notifications/Notification.h"
+#include "TickableEditorObject.h"
 #include "Profiling/Profiling.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
@@ -145,17 +147,69 @@ namespace Durin
 		}
 	}
 
-	auto FEditorFileUtils::BeginSaveAll() -> std::unique_ptr<FAssetSaveBatch>
+	struct DEditorEngine::FSaveAllTask final : FTickableEditorObject
+	{
+		DEditorEngine& Editor;
+		std::unique_ptr<FAssetSaveBatch> Batch;
+		FNotificationId Progress = 0;
+
+		FSaveAllTask(DEditorEngine& InEditor, std::unique_ptr<FAssetSaveBatch> InBatch)
+			: Editor(InEditor), Batch(std::move(InBatch)) {}
+
+		auto GetTickableEditor() const -> DEditorEngine* override { return &Editor; }
+
+		auto Tick(float) noexcept -> void override
+		{
+			// A retry prompt can initiate shutdown. Pin the task across user callbacks.
+			const auto KeepAlive = Editor.PendingSaveAll;
+			const auto Before = Batch->NumCompleted();
+			const bool Done = Batch->Tick();
+			if (Editor.PendingSaveAll != KeepAlive) return;
+			auto& Notifications = Editor.GetNotificationManager();
+			if (!Done)
+			{
+				const auto Completed = Batch->NumCompleted();
+				if (Completed != Before)
+					Notifications.UpdateProgress(Progress, float(Completed) / float(Batch->NumPackages()),
+						std::format("Saving packages ({}/{})", Completed, Batch->NumPackages()));
+				return;
+			}
+
+			const auto Report = Batch->Finish();
+			const auto Saved = std::ranges::count_if(Report.Outcomes,
+				[](const auto& Row) { return IsPackageSaveCommitted(Row.Result); });
+			const auto Summary = std::format("Saved {} of {} packages.", Saved, Report.Outcomes.size());
+			if (const auto* Failure = Report.FirstFailure())
+				Notifications.FailProgress(Progress, Summary + " " + Failure->Path.ToString() + ": " + Failure->Result.Error->ToString());
+			else if (Batch->IsCanceled()) Notifications.CancelProgress(Progress, Summary);
+			else Notifications.CompleteProgress(Progress, Summary);
+			Editor.PendingSaveAll.reset();
+			Editor.OnSaveAllFinished.Broadcast();
+		}
+	};
+
+	auto DEditorEngine::SaveAllPackages() -> void
 	{
 		CheckGameThread();
-		if (Prompting) return {};
+		auto CanSave = [this] {
+			return GetCapabilities().bEditWorld && CanTransact() && !GetTransactor()->IsActive();
+		};
+		if (PendingSaveAll || Prompting || !AreEditorSubsystemsInitialized() || !CanSave()) return;
 		TGuardValue Guard(Prompting, true);
-		const auto Packages = GetDirtyPackages(true, true);
-		if (Packages.empty()) return {};
+		const auto Packages = Files::GetDirtyPackages(true, true);
+		if (Packages.empty()) return;
 		std::unique_ptr<FAssetSaveBatch> Batch;
 		if (StartEditorSave(Packages, {.bCheckDirty = true, .bPromptToSave = true, .bCanBeDeclined = false,
-			.Title = "Save All Packages", .Message = "Save changes to these packages?"}, Batch) != PR_Success) return {};
-		return Batch;
+			.Title = "Save All Packages", .Message = "Save changes to these packages?"}, Batch) != Files::PR_Success
+			|| !CanSave()) return;
+
+		Batch->CanContinue = CanSave;
+		PendingSaveAll = std::make_shared<FSaveAllTask>(*this, std::move(Batch));
+		PendingSaveAll->Progress = GetNotificationManager().BeginProgress({
+			.Message = "Saving packages...", .Progress = 0.f,
+			.Cancel = [Weak = std::weak_ptr(PendingSaveAll)] {
+				if (auto Task = Weak.lock()) Task->Batch->Cancel();
+			}});
 	}
 
 	auto DEditorLoadingAndSavingUtils::SavePackages(std::span<DPackage* const> Input, bool OnlyDirty) -> bool

@@ -30,6 +30,7 @@ namespace Durin::MainFrame
 			auto Construct(TWeakObjectPtr<DEditorEngine> Owner, const FNotification& Item, bool Toast = false) -> void
 			{
 				Id = Item.Id;
+				if (Toast) ToastHost = Owner;
 				auto Body = std::make_shared<MHorizontalBox>();
 				if (Toast) SetFrameStyle(FMonaFrameStyle{});
 				SetContent(Body, {.Padding = Toast ? FMonaMargin{10, 8, 8, 8} : FMonaMargin{}});
@@ -52,6 +53,7 @@ namespace Durin::MainFrame
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().InvokeAction(Target);
 					});
 					Action->SetName("ActivityAction");
+					if (Item.Action->IsEnabled) Action->SetEnabled(TAttribute<bool>::CreateLambda(Item.Action->IsEnabled));
 					Body->AddChild(Action, {}, {.Vertical = EMonaAlign::Center});
 				}
 				if (Toast)
@@ -77,13 +79,15 @@ namespace Durin::MainFrame
 				}
 				if (!Action) return;
 				Action->SetCollapsed(Item.CanCancel() || !Item.Action);
-				if (Action->IsCollapsed()) return;
-				// Enablement can retire the history. Never borrow Item across the call.
-				const auto Enabled = Item.Action->IsEnabled;
-				Action->SetEnabled(!Enabled || Enabled());
+			}
+
+			auto OnHoverChanged(bool Hovered) -> void override
+			{
+				if (auto* Editor = ToastHost.Get()) Editor->GetNotificationManager().SetHovered(Id, Hovered);
 			}
 
 		private:
+			TWeakObjectPtr<DEditorEngine> ToastHost;
 			size_t Position = 0;
 			FNotificationId Id = 0;
 			std::shared_ptr<MEllipsisLabel> Message, Details;
@@ -91,7 +95,13 @@ namespace Durin::MainFrame
 		};
 	}
 
-	MActivityToasts::MActivityToasts(DEditorEngine& Editor) : Host(&Editor) {}
+	auto MActivityToasts::Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityToasts>
+	{
+		auto View = std::make_shared<MActivityToasts>();
+		View->Host = &Editor;
+		Editor.GetNotificationManager().OnToastsChanged.AddSP(View->shared_from_this(), &MActivityToasts::RequestWidgetUpdate);
+		return View;
+	}
 
 	auto MActivityToasts::VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>
 	{
@@ -111,7 +121,7 @@ namespace Durin::MainFrame
 		return Visible;
 	}
 
-	auto MActivityToasts::Refresh() -> void
+	auto MActivityToasts::OnWidgetUpdate() -> void
 	{
 		auto* Editor = Host.Get();
 		if (!Editor || !IsMounted()) return;
@@ -137,7 +147,6 @@ namespace Durin::MainFrame
 			for (const auto& Item : Ordered)
 			{
 				auto& Row = static_cast<MActivityRow&>(*Rows[Index++]);
-				if (Row.IsHovered()) Manager.SetHovered(Item.Id, true);
 				Row.Update(Item);
 			}
 		}
@@ -148,6 +157,7 @@ namespace Durin::MainFrame
 	{
 		auto View = std::make_shared<MActivityHistory>();
 		View->Construct(Editor);
+		Editor.GetNotificationManager().OnHistoryChanged.AddSP(View->shared_from_this(), &MActivityHistory::RequestWidgetUpdate);
 		return View;
 	}
 
@@ -170,7 +180,7 @@ namespace Durin::MainFrame
 		AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
 	}
 
-	auto MActivityHistory::Refresh() -> void
+	auto MActivityHistory::OnWidgetUpdate() -> void
 	{
 		auto* Editor = Host.Get();
 		if (!Editor || !IsMounted()) return;

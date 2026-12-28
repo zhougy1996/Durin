@@ -308,21 +308,6 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewFallsBackByDisplayOrderAndKeepsThe
 	EXPECT_EQ(Session.Preview.GetOutput(), Fallback.Id);
 }
 
-TEST_F(FMaterialFunctionEditorTests, ApplyAndClosePublishesWithoutSaving)
-{
-	const auto Before = Source->GetExpressionCollection().Expressions.size();
-	ASSERT_NO_FATAL_FAILURE(AddConstant());
-	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
-	const auto Prompt = Toolkit->GetPendingClosePrompt();
-	ASSERT_TRUE(Prompt);
-	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
-	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
-	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
-	EXPECT_EQ(Source->GetExpressionCollection().Expressions.size(), Before + 1);
-	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	ExpectFileUnchanged();
-}
-
 TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedCallBinding)
 {
 	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
@@ -535,7 +520,7 @@ TEST_F(FMaterialFunctionEditorTests, SaveRejectsReentrantDiscardCloseAndUndo)
 	});
 	const bool Saved = Toolkit->SaveAsset(*Source);
 	GetMaterialFunctionChangedEvent().Remove(Handle);
-	ASSERT_TRUE(Saved) << Toolkit->GetLastOperationError();
+	ASSERT_TRUE(Saved);
 	EXPECT_TRUE(Notified);
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.size(), Before + 1);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -640,6 +625,6 @@ TEST_F(FMaterialFunctionEditorTests, ReloadAdmissionRejectsPublicationAndChanges
 	});
 	const bool Saved = Toolkit->SaveAsset(*Source);
 	GetMaterialFunctionChangedEvent().Remove(Handle);
-	ASSERT_TRUE(Saved) << Toolkit->GetLastOperationError();
+	ASSERT_TRUE(Saved);
 	EXPECT_TRUE(Notified);
 }

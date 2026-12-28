@@ -17,11 +17,10 @@ namespace Durin::MainFrame
 
 		auto LoadDisplaySettings(const FYamlNodeView& Display, FMainFrameSettings& Settings) -> void
 		{
-			Settings.SetDisplaySettings(
+			Settings.SetWindowSize(
 				static_cast<int32>(Display.GetView("WindowWidth").GetInt(Settings.GetWindowWidth())),
-				static_cast<int32>(Display.GetView("WindowHeight").GetInt(Settings.GetWindowHeight())),
-				static_cast<float>(Display.GetView("UIScale").GetDouble(Settings.GetUIScale()))
-			);
+				static_cast<int32>(Display.GetView("WindowHeight").GetInt(Settings.GetWindowHeight())));
+			Settings.SetUIScale(static_cast<float>(Display.GetView("UIScale").GetDouble(Settings.GetUIScale())));
 			Settings.SetColorTheme(Display.GetView("ColorTheme").GetString("Dark") == "Light"
 				? EEditorColorTheme::Light : EEditorColorTheme::Dark);
 			Settings.SetWindowMaximized(Display.GetView("WindowMaximized").GetBool(true));
@@ -93,12 +92,5 @@ namespace Durin::MainFrame
 			return false;
 		}
 		return true;
-	}
-
-	auto FMainFrameSettings::SetDisplaySettings(int32 Width, int32 Height, float Scale) -> void
-	{
-		WindowWidth = Width;
-		WindowHeight = Height;
-		UIScale = std::clamp(Scale, 0.75f, 2.0f);
 	}
 }

@@ -46,13 +46,11 @@ namespace Durin
 		DURINED_API auto GetOpenMethod() const -> EAssetOpenMethod override;
 		DURINED_API auto GetLastActivationTime() -> double override;
 		DURINED_API auto FocusWindow(DObject* Object = nullptr) -> void override;
-		auto RequestCloseWindow(EAssetEditorCloseReason Reason) -> void { CloseWindow(Reason); }
 		// Returns true when the window is closed by the time this call returns.
 		DURINED_API auto CloseWindow(EAssetEditorCloseReason Reason) -> bool override;
 		auto IsClosed() const -> bool { return bClosed; }
 
 		DURINED_API virtual auto PrepareForExit() -> bool;
-		DURINED_API virtual auto SaveForExit() -> bool;
 		DURINED_API virtual auto GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange>;
 		DURINED_API virtual auto GetEditorDisplayName() const -> std::string;
 		virtual auto GetToolkitId() const -> const FAssetEditorToolkitId& = 0;
@@ -65,18 +63,13 @@ namespace Durin
 		virtual auto ResetLayout() -> void = 0;
 		DURINED_API auto GetActiveAsset() const -> DObject*;
 		DURINED_API auto ActivateAsset(DObject& Asset) -> bool;
-		// Returns true once the asset is closed. A request awaiting confirmation returns false.
+		// Returns true once the asset is closed.
 		DURINED_API auto RequestCloseAsset(DObject& Asset) -> bool;
-		DURINED_API auto GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>;
-		// Returns true when the response closes the asset or cancels its request.
-		DURINED_API auto ResolvePendingClose(uint64 RequestId, EAssetEditorCloseResponse Response) -> bool;
-		virtual auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse { return EAssetEditorCloseResponse::Save; }
 		DURINED_API auto IsAssetDirty(const DObject& Asset) const -> bool;
 		DURINED_API auto CanSaveAsset(const DObject& Asset) const -> bool;
 		DURINED_API auto SaveAsset(DObject& Asset) -> bool;
 		DURINED_API auto DiscardAsset(DObject& Asset) -> bool;
 
-		virtual auto GetLastOperationError() const -> std::string { return {}; }
 		auto IsReadOnly() const -> bool { return OpenMethod == EAssetOpenMethod::View || !CanEditAssets(); }
 		DURINED_API auto IsEditorOpen() const -> bool;
 		DURINED_API auto IsActiveEditor() const -> bool;
@@ -97,7 +90,8 @@ namespace Durin
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }
 		auto Redo() -> bool { return ExecuteEditorCommand([&] { return OnRedo(); }); }
 	protected:
-		auto IsClosing() const -> bool { return ActiveCloseReason.has_value() || PendingClose; }
+		DURINED_API virtual auto SaveEditedAssets() -> bool;
+		auto IsClosing() const -> bool { return bClosing; }
 		// CloseWindow asks permission before ToolkitManager releases ownership.
 		DURINED_API virtual auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool;
 		// Called once before the Toolkit releases its presentation attachment.
@@ -109,12 +103,6 @@ namespace Durin
 		virtual auto PostInitAssetEditor() -> void {}
 		virtual auto OnOpenAsset(DObject&) -> bool { return true; }
 		virtual auto OnActivateAsset(DObject&) -> void {}
-		// Check close admission and settle active edits before querying confirmation policy.
-		DURINED_API virtual auto OnRequestCloseAsset(DObject& Asset) -> bool;
-		virtual auto NeedsCloseConfirmation(const DObject&) const -> bool { return false; }
-		virtual auto ApplyBeforeClose(DObject&) -> bool { return false; }
-		// An Apply prompt discards the working copy through the normal close callback.
-		virtual auto PrepareToDiscardDraft(DObject&) -> bool { return false; }
 		virtual auto OnCloseAsset(DObject&) -> void {}
 		virtual auto OnCanSaveAsset(const DObject&) const -> bool { return false; }
 		virtual auto OnSaveAsset(DObject&) -> bool { return false; }
@@ -128,23 +116,12 @@ namespace Durin
 		friend class DAssetEditorSubsystem;
 		friend class DAssetEditor;
 		friend class FToolkitManager;
-		friend class FNonWindowToolkitHost;
 		auto NotifyClosed() -> std::shared_ptr<IToolkitHost>;
 		auto AbortInitialization() -> void;
-		auto CloseWindowInternal(EAssetEditorCloseReason Reason, bool bPublishRequest) -> bool;
 		friend class FToolkitAssetReloadParticipant;
 		auto InitAssetEditor(const FAssetEditorInitArgs& Args, TStrongObjectPtr<DObject> Provider, DAssetEditor* Editor = nullptr) -> bool;
 		auto HasEditingObject(const DObject& Object) const -> bool;
-		auto TryCloseAsset(DObject& Asset) -> bool;
 		auto CloseAdmittedAsset(DObject& Asset) -> void;
-		auto SupportsCloseResponse(EAssetEditorCloseResponse Response) const -> bool;
-		enum class ECloseResolution : uint8 { Aborted, Closed, Retry };
-		auto ResolveAssetClose(FObjectKey& Key, EAssetEditorCloseResponse Response) -> ECloseResolution;
-		auto ResumePendingClose(uint64 RequestId) -> void;
-		auto IsWaitingForCloseResponse(uint64 RequestId) const -> bool;
-		auto HasPendingWindowClose() const -> bool;
-		auto NotifyHostCloseAborted() -> void;
-		auto ClearPendingClose() -> void;
 		DURINED_API auto ExecuteEditorCommand(const std::function<bool()>& Command) -> bool;
 		std::optional<FEditorHistoryCommands> HistoryCommands;
 		TStrongObjectPtr<DAssetEditor> OwningAssetEditor;
@@ -160,16 +137,7 @@ namespace Durin
 		std::string InstanceKey;
 		std::string WindowId;
 		double LastActivationTime = 0;
-		std::optional<EAssetEditorCloseReason> ActiveCloseReason;
-		enum class EClosePhase : uint8 { WaitingForResponse, Resolving, ReadyToResume };
-		struct FPendingClose
-		{
-			FAssetEditorClosePrompt Prompt;
-			std::optional<EAssetEditorCloseReason> WindowReason;
-			FObjectKey Asset;
-			EClosePhase Phase = EClosePhase::WaitingForResponse;
-		};
-		std::shared_ptr<FPendingClose> PendingClose;
+		bool bClosing = false;
 		bool bPrimary = true;
 		bool bInitialized = false;
 		bool bClosed = false;

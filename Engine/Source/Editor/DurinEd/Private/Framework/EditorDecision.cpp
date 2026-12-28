@@ -8,8 +8,7 @@
 
 namespace Durin
 {
-	auto ShowEditorDecision(std::string Title, std::string Message, std::string Primary, std::string Secondary,
-		const std::function<bool(const std::shared_ptr<MWindow>&, const std::shared_ptr<MWidget>&)>& Mount)
+	auto ShowEditorDecision(std::string Title, std::string Message, std::string Primary, std::string Secondary)
 		-> EEditorDecision
 	{
 		if (!Mona::FMonaApplication::IsInitialized()) return EEditorDecision::Cancel;
@@ -41,8 +40,7 @@ namespace Durin
 
 		auto Window = std::make_shared<MWindow>();
 		Window->SetTitle(Prompt->Title);
-		const bool Mounted = Mount ? Mount(Window, Prompt->Content) : MountEditorWindow(Window, Prompt->Content, {540, 260}, {500, 180});
-		if (!Mounted) return EEditorDecision::Cancel;
+		if (!MountEditorWindow(Window, Prompt->Content, {540, 260}, {500, 180})) return EEditorDecision::Cancel;
 		auto Result = EEditorDecision::Cancel;
 		if (!App.AddModalWindow(Window, {.Parent = Parent, .InitialFocus = Prompt->InitialFocus, .OnTick = [&] {
 			if (!Prompt->bCancelled && !Prompt->Choice) return;

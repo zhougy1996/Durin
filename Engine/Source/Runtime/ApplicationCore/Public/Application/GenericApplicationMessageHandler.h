@@ -17,6 +17,8 @@ namespace Durin
 
 		virtual auto OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void {};
 
+		virtual auto OnWindowMaximized(const std::shared_ptr<FGenericWindow>& Window, bool bMaximized) -> void {}
+
 		virtual auto OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void {};
 
 		virtual auto OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void {};

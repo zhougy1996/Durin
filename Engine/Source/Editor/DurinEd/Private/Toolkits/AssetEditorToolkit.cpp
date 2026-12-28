@@ -2,6 +2,7 @@
 #include "Application/MonaApplication.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
+#include "Templates/GuardValue.h"
 
 #include "Toolkits/AssetEditor.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -74,7 +75,6 @@ namespace Durin
 	{
 		if (bClosed) return {};
 		bClosed = true;
-		ClearPendingClose();
 		for (const auto& Asset : EditingAssets)
 			if (auto* Object = Asset.Get(); IsValid(Object)) OnCloseAsset(*Object);
 		OnClose();
@@ -120,69 +120,43 @@ namespace Durin
 	}
 	auto FAssetEditorToolkit::CloseWindow(EAssetEditorCloseReason Reason) -> bool
 	{
-		return CloseWindowInternal(Reason, true);
-	}
-
-	auto FAssetEditorToolkit::CloseWindowInternal(EAssetEditorCloseReason Reason, bool bPublishRequest) -> bool
-	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (bClosed) return true;
-		auto* AssetEditorSubsystem = GetAssetEditorSubsystem();
-		struct FCloseScope
-		{
-			std::optional<EAssetEditorCloseReason>& Active;
-			FCloseScope(std::optional<EAssetEditorCloseReason>& InActive, EAssetEditorCloseReason Reason) : Active(InActive) { Active = Reason; }
-			~FCloseScope() { Active.reset(); }
-		};
+		auto* Editors = GetAssetEditorSubsystem();
+		if (!Editors || bClosing) return false;
 		if (Reason == EAssetEditorCloseReason::EditorExit)
 		{
-			if (!AssetEditorSubsystem || !AssetEditorSubsystem->bClosingEditors || ActiveCloseReason) return false;
-			const auto Lease = shared_from_this();
-			const FCloseScope CloseScope(ActiveCloseReason, Reason);
-			const FScopedEditorTransactionContext Context(AssetEditorSubsystem->GetEditor());
-			if (!OnRequestClose(Reason)) return false;
-			FToolkitManager::Get().CloseToolkit(*this);
-			return bClosed;
+			if (!Editors->bClosingEditors) return false;
 		}
-		if (!AssetEditorSubsystem || !IsEditorOpen() || IsClosing()) return false;
+		else if (!IsEditorOpen()) return false;
+
 		const auto Lease = shared_from_this();
-		const TStrongObjectPtr<DObject> KeepAlive(OwningAssetEditor.Get());
-		bool Closed = false;
-		AssetEditorSubsystem->DispatchEditorCallback([&] {
-			const FCloseScope CloseScope(ActiveCloseReason, Reason);
-			if (bPublishRequest)
-				AssetEditorSubsystem->PublishEvent({.Type = EAssetEditorEvent::CloseRequested,
-					.Editor = FObjectKey(OwningAssetEditor.Get()), .Method = OpenMethod, .InstanceId = WindowId});
-			if (bClosed) { Closed = true; return; }
-			if (!OnRequestClose(Reason)) return;
-			if (!bClosed) FToolkitManager::Get().CloseToolkit(*this);
-			Closed = bClosed;
-		});
-		return Closed;
+		const auto KeepAlive = OwningAssetEditor;
+		TGuardValue Closing(bClosing, true);
+		const FScopedEditorTransactionContext Context(Editors->GetEditor());
+		if (Reason != EAssetEditorCloseReason::EditorExit)
+			Editors->PublishEvent({.Type = EAssetEditorEvent::CloseRequested,
+				.Editor = FObjectKey(OwningAssetEditor.Get()), .Method = OpenMethod, .InstanceId = WindowId});
+		if (!bClosed && OnRequestClose(Reason)) FToolkitManager::Get().CloseToolkit(*this);
+		return bClosed;
 	}
 
-	auto FAssetEditorToolkit::OnRequestClose(EAssetEditorCloseReason Reason) -> bool
+	auto FAssetEditorToolkit::OnRequestClose(EAssetEditorCloseReason) -> bool
 	{
-		if (Reason == EAssetEditorCloseReason::EditorExit) return PrepareForExit();
-		const auto Assets = GetEditingObjects();
-		for (auto* Asset : Assets)
-			if (HasEditingObject(*Asset) && (PendingClose || !TryCloseAsset(*Asset)))
-				return false;
-		return true;
+		return PrepareForExit();
 	}
 
 	auto FAssetEditorToolkit::PrepareForExit() -> bool
 	{
 		if (IsClosed()) return true;
-		return !PendingClose && RequestDeactivate();
+		return RequestDeactivate();
 	}
 
-	auto FAssetEditorToolkit::SaveForExit() -> bool
+	auto FAssetEditorToolkit::SaveEditedAssets() -> bool
 	{
-		if (!PrepareForExit()) return false;
 		for (auto* Asset : GetEditingObjects())
 			if (HasEditingObject(*Asset) && IsAssetDirty(*Asset) && !SaveAsset(*Asset)) return false;
-		return PrepareForExit() && GetUnsavedChanges().empty();
+		return true;
 	}
 
 	auto FAssetEditorToolkit::GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange>
@@ -264,42 +238,17 @@ namespace Durin
 	auto FAssetEditorToolkit::RequestCloseAsset(DObject& Asset) -> bool
 	{
 		auto* Editors = GetAssetEditorSubsystem();
-		if (!Editors || !IsEditorOpen() || PendingClose || !HasEditingObject(Asset)) return false;
+		if (!Editors || bClosing || !IsEditorOpen() || !HasEditingObject(Asset)) return false;
+		if (EditingAssets.size() <= 1) return CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+
 		const auto Lease = shared_from_this();
-		bool bClosedAsset = false;
+		const auto KeepAlive = OwningAssetEditor;
+		const TStrongObjectPtr<DObject> Target(&Asset);
+		TGuardValue Closing(bClosing, true);
 		Editors->DispatchEditorCallback([&] {
-			bClosedAsset = TryCloseAsset(Asset);
-			if (bClosedAsset && GetEditingObjects().empty() && !IsClosed())
-				CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+			if (RequestDeactivate() && IsEditorOpen() && HasEditingObject(Asset)) CloseAdmittedAsset(Asset);
 		});
-		return bClosedAsset;
-	}
-
-	auto FAssetEditorToolkit::OnRequestCloseAsset(DObject&) -> bool
-	{
-		// Package edits survive the tab. Editors with private working copies handle those separately.
-		return RequestDeactivate();
-	}
-
-	auto FAssetEditorToolkit::TryCloseAsset(DObject& Asset) -> bool
-	{
-		if (!OnRequestCloseAsset(Asset)) return false;
-		if (IsClosed()) return true;
-		if (!HasEditingObject(Asset)) return false;
-		if (NeedsCloseConfirmation(Asset))
-		{
-			if (!PendingClose)
-			{
-				PendingClose = std::make_shared<FPendingClose>(FPendingClose{
-					.Prompt = {.RequestId = GetAssetEditorSubsystem()->QueueClose(*this), .WindowId = WindowId, .Label = Asset.GetName()},
-					.WindowReason = ActiveCloseReason ? ActiveCloseReason : GetEditingObjects().size() == 1
-						? std::optional(EAssetEditorCloseReason::AssetEditorHostClosed) : std::nullopt,
-					.Asset = FObjectKey(&Asset)});
-			}
-			return false;
-		}
-		CloseAdmittedAsset(Asset);
-		return true;
+		return !HasEditingObject(Asset);
 	}
 
 	auto FAssetEditorToolkit::CloseAdmittedAsset(DObject& Asset) -> void
@@ -310,124 +259,13 @@ namespace Durin
 		if (ActiveAsset == Key)
 		{
 			ActiveAsset = {};
-			if (auto* Next = GetActiveAsset(); Next && IsEditorOpen()) ActivateAsset(*Next);
+			if (auto* Next = GetActiveAsset(); Next && IsEditorOpen())
+			{
+				ActiveAsset = FObjectKey(Next);
+				OnActivateAsset(*Next);
+			}
 		}
 		NotifyEditingObjectsChanged();
-	}
-
-	auto FAssetEditorToolkit::SupportsCloseResponse(EAssetEditorCloseResponse Response) const -> bool
-	{
-		return Response == EAssetEditorCloseResponse::Cancel || (!IsReadOnly()
-			&& (Response == EAssetEditorCloseResponse::Discard || Response == GetClosePrimaryAction()));
-	}
-
-	auto FAssetEditorToolkit::ClearPendingClose() -> void
-	{
-		const auto Request = std::exchange(PendingClose, {});
-		if (!Request) return;
-		if (auto* Editors = GetAssetEditorSubsystem()) Editors->RemoveQueuedClose(Request->Prompt.RequestId);
-	}
-
-	auto FAssetEditorToolkit::GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>
-	{
-		if (!PendingClose || PendingClose->Phase != EClosePhase::WaitingForResponse) return std::nullopt;
-		return PendingClose->Prompt;
-	}
-
-	auto FAssetEditorToolkit::ResolvePendingClose(uint64 RequestId, EAssetEditorCloseResponse Response) -> bool
-	{
-		const auto Lease = weak_from_this().lock();
-		const auto Request = PendingClose;
-		auto* Editors = GetAssetEditorSubsystem();
-		if (!Lease || !Editors || !Editors->CanCall() || !IsWaitingForCloseResponse(RequestId)
-			|| !SupportsCloseResponse(Response)) return false;
-		if (Response == EAssetEditorCloseResponse::Cancel)
-		{
-			ClearPendingClose();
-			if (Request->WindowReason) NotifyHostCloseAborted();
-			return true;
-		}
-
-		ECloseResolution Result = ECloseResolution::Aborted;
-		Request->Phase = EClosePhase::Resolving;
-		Editors->DispatchEditorCallback([&] { Result = ResolveAssetClose(Request->Asset, Response); });
-		const bool bClosedAsset = Result == ECloseResolution::Closed;
-		if (PendingClose != Request) return bClosedAsset;
-		if (bClosedAsset && Request->WindowReason && IsEditorOpen())
-			Request->Phase = EClosePhase::ReadyToResume;
-		else if (Result == ECloseResolution::Retry && IsEditorOpen())
-		{
-			Request->Prompt.Error = GetLastOperationError();
-			Request->Phase = EClosePhase::WaitingForResponse;
-		}
-		else
-		{
-			ClearPendingClose();
-			if (Result == ECloseResolution::Aborted && Request->WindowReason) NotifyHostCloseAborted();
-		}
-		return bClosedAsset;
-	}
-
-	auto FAssetEditorToolkit::IsWaitingForCloseResponse(uint64 RequestId) const -> bool
-	{
-		return PendingClose && PendingClose->Prompt.RequestId == RequestId
-			&& PendingClose->Phase == EClosePhase::WaitingForResponse && IsEditorOpen();
-	}
-
-	auto FAssetEditorToolkit::HasPendingWindowClose() const -> bool
-	{
-		return PendingClose && PendingClose->WindowReason.has_value();
-	}
-
-	auto FAssetEditorToolkit::NotifyHostCloseAborted() -> void
-	{
-		if (const auto ClosingHost = GetToolkitHost()) ClosingHost->OnToolkitCloseAborted(*this);
-	}
-
-	auto FAssetEditorToolkit::ResumePendingClose(uint64 RequestId) -> void
-	{
-		if (!PendingClose || PendingClose->Prompt.RequestId != RequestId
-			|| PendingClose->Phase != EClosePhase::ReadyToResume) return;
-		const auto Reason = *PendingClose->WindowReason;
-		ClearPendingClose();
-		if (!CloseWindowInternal(Reason, false) && !HasPendingWindowClose()) NotifyHostCloseAborted();
-	}
-
-	auto FAssetEditorToolkit::ResolveAssetClose(FObjectKey& Key, EAssetEditorCloseResponse Response) -> ECloseResolution
-	{
-		auto* Existing = Key.ResolveObjectPtr();
-		if (!Existing || !HasEditingObject(*Existing)) return ECloseResolution::Aborted;
-		const std::string Resource = Existing->GetObjectPath();
-		const bool bDiscardDraft = Response == EAssetEditorCloseResponse::Discard
-			&& GetClosePrimaryAction() == EAssetEditorCloseResponse::Apply;
-		bool bResolved = false;
-		switch (Response)
-		{
-		case EAssetEditorCloseResponse::Save: bResolved = SaveAsset(*Existing); break;
-		case EAssetEditorCloseResponse::Discard:
-			bResolved = bDiscardDraft ? ExecuteEditorCommand([&] { return PrepareToDiscardDraft(*Existing); })
-				: DiscardAsset(*Existing);
-			break;
-		case EAssetEditorCloseResponse::Apply:
-			bResolved = ExecuteEditorCommand([&] { return ApplyBeforeClose(*Existing); });
-			break;
-		default: return ECloseResolution::Aborted;
-		}
-		if (IsClosed()) return ECloseResolution::Closed;
-		if (!IsEditorOpen()) return ECloseResolution::Aborted;
-		if (!bResolved) return ECloseResolution::Retry;
-		Existing = Key.ResolveObjectPtr();
-		if (Response == EAssetEditorCloseResponse::Discard && !bDiscardDraft)
-			for (auto* Asset : GetEditingObjects())
-				if (Asset->GetObjectPath() == Resource) { Existing = Asset; break; }
-		if (!IsValid(Existing) || !HasEditingObject(*Existing)) return ECloseResolution::Aborted;
-		Key = FObjectKey(Existing);
-		if (bDiscardDraft)
-		{
-			CloseAdmittedAsset(*Existing);
-			return ECloseResolution::Closed;
-		}
-		return TryCloseAsset(*Existing) ? ECloseResolution::Closed : ECloseResolution::Retry;
 	}
 
 	auto FAssetEditorToolkit::InitAssetEditor(const FAssetEditorInitArgs& Args,

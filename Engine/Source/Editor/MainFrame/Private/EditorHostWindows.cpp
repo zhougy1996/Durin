@@ -27,12 +27,17 @@ namespace Durin::MainFrame
 	auto FEditorToolWindow::Open(const char* Title, const std::shared_ptr<MWidget>& Body,
 		FVector2f Desired, FVector2f Minimum) -> bool
 	{
+		PendingClose.reset();
 		auto Focus = Mona::FMonaApplication::Get().GetFocusedWindow();
 		if (!Window)
 		{
 			auto Panel = std::make_shared<MWindow>();
 			Panel->SetTitle(Title);
-			if (!MountEditorWindow(Panel, Body, Desired, Minimum)) return false;
+			if (!MountEditorWindow(Panel, Body, Desired, Minimum))
+			{
+				if (OnClosed) OnClosed();
+				return false;
+			}
 			Panel->SetCloseRequestHandler([this] { RequestClose(); });
 			Window = std::move(Panel);
 		}
@@ -41,23 +46,23 @@ namespace Durin::MainFrame
 		return true;
 	}
 
-	auto FEditorToolWindow::GetNativeHandle() const -> void*
+	auto FEditorToolWindow::RequestClose() -> void
 	{
-		return Window ? Window->GetNativeWindow()->GetOSNativeWindowHandle() : nullptr;
-	}
-
-	auto FEditorToolWindow::SettleClose() -> void
-	{
-		if (!bClosing) return;
-		auto Target = Previous.lock();
-		const bool Restore = Window && Window->GetNativeWindow()->IsFocused();
-		Close();
-		if (Restore && Target && Target->IsVisible() && !Target->IsMinimized()) Target->Focus();
+		if (!Window || PendingClose) return;
+		PendingClose = std::make_shared<bool>();
+		Mona::FMonaApplication::Get().Defer([this, Request = std::weak_ptr(PendingClose)] {
+			if (Request.expired()) return;
+			auto Target = Previous.lock();
+			const bool Restore = Window->GetNativeWindow()->IsFocused();
+			Close();
+			if (OnClosed) OnClosed();
+			if (Restore && Target && Target->IsVisible() && !Target->IsMinimized()) Target->Focus();
+		});
 	}
 
 	auto FEditorToolWindow::Close() -> void
 	{
-		bClosing = false;
+		PendingClose.reset();
 		if (!Window) return;
 		Window->SetCloseRequestHandler({});
 		Window->SetContent({});
@@ -66,26 +71,54 @@ namespace Durin::MainFrame
 		Window.reset();
 	}
 
-	auto FEditorHostWindows::Initialize(std::shared_ptr<MWindow> Startup, std::string Title, FIntPoint Size,
-		bool bMaximize) -> bool
+	auto FEditorHostWindows::Initialize(std::shared_ptr<MWindow> Startup, std::string Title, DEngine& Engine) -> bool
 	{
+		Settings.Load();
+		ApplyDisplaySettings(Settings, &Engine);
 		auto& App = Mona::FMonaApplication::Get();
 		if (!FEditorStyle::Get().Publish({})) return false;
 		Primary = std::move(Startup);
 		Primary->SetTitle(Title);
-		Primary->ReshapeWindow({60, 60}, {static_cast<float>(Size.x), static_cast<float>(Size.y)});
+		Primary->ReshapeWindow({60, 60}, {static_cast<float>(Settings.GetWindowWidth()), static_cast<float>(Settings.GetWindowHeight())});
 		auto Content = std::make_shared<MLabel>("Loading editor...");
 		if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary, PrepareEditorSurfaceShaders)) return false;
 		App.SetSurfaceStyleSource(Primary, FEditorStyle::Get().GetSource());
-		if (bMaximize) Primary->MaximizeWindow();
+		if (Settings.IsWindowMaximized()) Primary->MaximizeWindow();
+		Primary->SetMaximizedChangedHandler([this](bool Maximized) {
+			if (!Primary->IsMinimized() && Settings.SetWindowMaximized(Maximized)) RequestPlacementSave();
+		});
+		Primary->SetGeometryChangedHandler([this] {
+			if (Primary->IsMinimized() || Primary->IsMaximized()) return;
+			const auto Size = Primary->GetWindowSize();
+			if (Settings.SetWindowSize(static_cast<int32>(Size.x), static_cast<int32>(Size.y))) RequestPlacementSave();
+		});
+		ApplyAppearanceSettings(Settings);
 		return true;
 	}
 
-	auto FEditorHostWindows::ResetHandlers() const -> void
+	auto FEditorHostWindows::RequestPlacementSave() -> void
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		App.CancelDeferred(PendingPlacementSave);
+		PendingPlacementSave = App.DeferAfter(std::chrono::milliseconds(500), [this] {
+			PendingPlacementSave.Reset();
+			Settings.Save();
+		});
+	}
+
+	auto FEditorHostWindows::Shutdown() -> void
 	{
 		FEditorStyle::Get().Shutdown();
 		if (Primary)
 		{
+			Primary->SetGeometryChangedHandler({});
+			Primary->SetMaximizedChangedHandler({});
+			if (PendingPlacementSave.IsValid())
+			{
+				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().CancelDeferred(PendingPlacementSave);
+				PendingPlacementSave.Reset();
+				Settings.Save();
+			}
 			Primary->SetCommandSource({});
 			Primary->SetActivationHandler({});
 			Primary->SetCloseRequestHandler({});

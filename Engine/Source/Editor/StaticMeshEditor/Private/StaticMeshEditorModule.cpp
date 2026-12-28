@@ -58,29 +58,24 @@ namespace Durin
 			},
 			.Invoke = [this](const auto& Invocation) {
 				if (Integration->ImportDialog) return;
-				Integration->Presentation.Bind(Invocation.Host);
 				Integration->ImportDialog = std::make_shared<FStaticMeshImportDialog>(
 					ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
 				Integration->ImportDialog->Open(Invocation.Context.VirtualDirectory);
-			},
-			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowAssetMutation) {
-				Integration->Presentation.Draw(Host, [&] {
+				Integration->Presentation.Bind(Invocation.Host, [this](const ContentBrowser::FExtensionHost& Host) {
 					auto Dialog = Integration->ImportDialog;
-					if (!Dialog) return;
 					const auto CanMutate = [&] {
 						return !Host.IsExpired() && Integration->ImportDialog == Dialog
 							&& Host.CanMutateContent && Host.CanMutateContent();
 					};
-					if (!Dialog->Tick(bAllowAssetMutation && CanMutate(), CanMutate) && Integration->ImportDialog == Dialog)
+					if (!Dialog->Tick(CanMutate(), CanMutate) && Integration->ImportDialog == Dialog)
 					{
-						Integration->ImportDialog.reset();
 						Integration->Presentation.Reset();
+						Integration->ImportDialog.reset();
 					}
-				},
-					[&] { Integration->ImportDialog.reset(); });
+				});
 			},
 			.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
-				Integration->Presentation.Stop(Lifetime, [&] { Integration->ImportDialog.reset(); });
+				if (Integration->Presentation.Stop(Lifetime)) Integration->ImportDialog.reset();
 			},
 			}, Error);
 		if (!ImportExtension.IsValid())
@@ -97,6 +92,7 @@ namespace Durin
 	auto FStaticMeshEditorModule::UnregisterContributions() -> void
 	{
 		Integration->ImportExtension.Reset();
+		Integration->Presentation.Reset();
 		Integration->ImportDialog.reset();
 		ThumbnailRegistration.reset();
 	}

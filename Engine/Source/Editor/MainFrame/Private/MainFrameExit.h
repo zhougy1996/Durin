@@ -4,24 +4,23 @@
 #include "CoreGlobals.h"
 #include "Project/Project.h"
 #include "ProjectDescriptor.h"
-#include "Subsystems/AssetEditorSubsystem.h"
 
 namespace Durin::MainFrame
 {
 	class FMainFrameExit
 	{
 	public:
-		auto Request(std::string Restart = {}) -> void
+		auto Request(std::string Restart = {}) -> bool
 		{
-			if (State != EState::Idle) return;
+			if (State != EState::Idle) return false;
 			State = EState::Pending;
 			RestartProject = std::move(Restart);
+			return true;
 		}
 
-		auto RequestProjectSwitch(const DAssetEditorSubsystem& Editors, std::string Path) -> bool
+		auto RequestProjectSwitch(std::string Path) -> bool
 		{
-			if (State != EState::Idle || Path.empty() || Editors.GetNextCloseToolkit()) return false;
-			Request(std::move(Path));
+			if (Path.empty() || !Request(std::move(Path))) return false;
 			Switching = true;
 			return true;
 		}
@@ -54,8 +53,6 @@ namespace Durin::MainFrame
 			else RequestEngineExit();
 			return {};
 		}
-
-		bool bSaveFailed = false;
 
 	private:
 		enum class EState { Idle, Pending, Approved };

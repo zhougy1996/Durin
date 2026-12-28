@@ -25,7 +25,9 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserThumbnailReferences& operator=(const FContentBrowserThumbnailReferences&) = delete;
 
 		auto BeginFrame() -> void;
-		// Half-open visible row interval. Both presenters use the same prefetch policy.
+		// Renew only the resources held by the current visible and prefetch rows.
+		auto HasDemand() const -> bool { return !SourcePaths.empty() || !AssetThumbnails.empty(); }
+		auto Tick() -> bool;
 		auto RequestRows(const FContentBrowserItemRange& Items, size_t Columns, size_t First, size_t End) -> void;
 		auto Request(const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void;
 		auto Find(const FContentBrowserItemKey& Identity) const -> FContentBrowserThumbnailView;
@@ -37,11 +39,21 @@ namespace Durin::ContentBrowser::Private
 	private:
 		std::unique_ptr<FSourceImageThumbnailCache> SourceImages;
 		std::unordered_set<FContentBrowserItemKey, FContentBrowserItemKeyHash> RequestedItems;
-		std::unordered_map<FContentBrowserItemKey, std::string, FContentBrowserItemKeyHash> SourcePaths;
+		struct FSourceRequest
+		{
+			std::string Path;
+			uintmax_t Bytes;
+			std::filesystem::file_time_type Time;
+			EAssetThumbnailPriority Priority;
+			FContentBrowserThumbnailView Published;
+		};
+		std::unordered_map<FContentBrowserItemKey, FSourceRequest, FContentBrowserItemKeyHash> SourcePaths;
 		struct FCachedAssetThumbnail
 		{
 			std::unique_ptr<FAssetThumbnail> Thumbnail;
 			std::string AssetPath;
+			EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Prefetch;
+			FContentBrowserThumbnailView Published;
 		};
 		FDelegateHandle AssetQueryChanged;
 		std::unordered_map<FContentBrowserItemKey, FCachedAssetThumbnail, FContentBrowserItemKeyHash> AssetThumbnails;

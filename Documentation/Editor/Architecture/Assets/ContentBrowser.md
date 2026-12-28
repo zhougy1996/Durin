@@ -44,13 +44,10 @@ mutation gating, and is retired with its presenter. Python-specific execution,
 job state and errors remain owned by MainFrame/DurinPython rather than the browser.
 
 Releasing a feature handle removes it from future snapshots. The host stops
-dispatch and releases captured descriptors before unloading feature code. An extension may also
-contribute one presenter for its feature-owned dialog. MainFrame dispatches
-through the browser tool with the current asset-mutation policy. Host presenters share an immutable
-snapshot sorted by `(Order, Id)`, rebuilt only after a presenter is registered
-or unregistered. Captures remain owned during dispatch; retired registration
-serials cannot dispatch even if their old snapshot is still retained. Active
-presenters are independent of browser body visibility.
+dispatch and releases captured descriptors before unloading feature code. An import feature binds an active operation to the invoking editor with
+`FScopedHostPresentation`. Completion, host retirement and module shutdown
+release the binding. Active operations run in the owning editor's transaction
+context and recheck destination permissions before submitting changes.
 Commands explicitly declare `ReadOnly`
 or `MutatesContent`, independently of their menu category; registration rejects
 unspecified policies. Mutating commands are disabled while Play denies content
@@ -102,12 +99,10 @@ details, and unlocked Ctrl-wheel thumbnail resizing remain local browser control
 
 ## Panel and presenter lifetime
 
-MainFrame runs native extension presenters on the editor tick, independently
-of browser visibility. Each dispatch checks the registration
-serial and host lifetime.
-The browser supplies a live permission query for work spanning a picker or build.
+The editor advances pending scans and active imports even when the browser is hidden.
+The controller schedules a single Mona update for model publications and user changes.
+Mounting reads the current state. Arrangement handles responsive widths and visible rows.
 
-MainFrame submits one visible body or one hidden tick per tool per frame.
 The [panel controller](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanel.h)
 owns the query, model, selection anchor, pending reveal, preferences and thumbnail
 references. Its [Mona view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
@@ -176,7 +171,7 @@ Temporary detach keeps the grid rows for the same published order, withdraws
 thumbnail requests and releases card images. Remount reuses the column count
 until arrangement supplies a width. Retiring the view releases the grid.
 
-MainFrame processes retained requests on the editor tick.
+Mona defers browser commands until input routing finishes.
 A failed transfer restores the previous projection. Search takes keyboard focus
 on explicit open. A pending reveal waits for publication and list geometry.
 Directory revisions invalidate the tree after asynchronous publication.
@@ -216,8 +211,7 @@ revision. `ContentStorage::FContentMountPaths` is a stateless projection over th
 service, shared by navigation and operation validation. Operations retain no
 mount snapshot or injected path service. Directory conversion handles mount roots
 explicitly and resolves other directories directly, without a synthetic child.
-The display snapshot never authorizes a mutation. An unchanged registry skips path conversion and snapshot construction,
-including during hidden-panel ticks. Publication and test-registry replacement
+The display snapshot never authorizes a mutation. Mount changes reach the model through the data subsystem's full refresh event. Publication and test-registry replacement
 or restoration invalidate this cache; catalog reconciliation and pending async
 result processing retain their independent frame-pump behavior.
 
@@ -437,7 +431,7 @@ verified publication.
 Double-click routes through the asset editor subsystem and its registered exact-class
 asset definitions. `MaterialEditor`, `TextureEditor`, and `StaticMeshEditor` register
 their asset routes. Each StaticMesh asset opens in the **StaticMesh Inspector**
-workspace, which also supports grouped inspection. The static mesh importer runs on the browser host tick. Only a successful save triggers the browser reveal callback. A failed write leaves the [import form](AssetImportFramework.md) available for reading and copying the error.
+workspace, which also supports grouped inspection. The static mesh importer registers for editor ticks while active. Only a successful save triggers the browser reveal callback. A failed write leaves the [import form](AssetImportFramework.md) available for reading and copying the error.
 
 ## Retained List
 
@@ -501,7 +495,7 @@ request admission. Cards pass an item and visible/prefetch priority to
 `FContentBrowserThumbnailReferences`. This service checks live renderer
 availability and obtains exact asset and package metadata from AssetRegistry,
 then retains lightweight `FAssetThumbnail` references and submits requests to the
-`DThumbnailManager`-owned shared `FAssetThumbnailPool`. Cards do not select a
+`DThumbnailManager`-owned shared `FAssetThumbnailPool`. The grid submits demand when the realized range changes. The service renews visible and prefetched resources and signals changed previews. Cards do not select a
 renderer or production path. `DurinEd` owns scheduling, persistence,
 render/readback/upload, preview scenes, reference pinning, texture reuse, and
 budgets. Feature editor modules own their exact-class renderers. Unsupported

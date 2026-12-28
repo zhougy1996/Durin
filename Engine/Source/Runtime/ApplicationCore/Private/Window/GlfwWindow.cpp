@@ -700,6 +700,7 @@ namespace Durin
 		glfwSetWindowUserPointer(GlfwWindow, nullptr);
 		glfwSetWindowPosCallback(GlfwWindow, nullptr);
 		glfwSetWindowSizeCallback(GlfwWindow, nullptr);
+		glfwSetWindowMaximizeCallback(GlfwWindow, nullptr);
 		glfwSetFramebufferSizeCallback(GlfwWindow, nullptr);
 		glfwSetKeyCallback(GlfwWindow, nullptr);
 		glfwSetCharCallback(GlfwWindow, nullptr);
@@ -852,6 +853,11 @@ namespace Durin
 		// Register all GLFW callbacks
 		glfwSetWindowPosCallback(GlfwWindow, WindowPosCallBack);
 		glfwSetWindowSizeCallback(GlfwWindow, WindowSizeCallBack);
+		glfwSetWindowMaximizeCallback(GlfwWindow, [](GLFWwindow* Window, int Maximized) {
+			if (auto PlatformWindow = FindPlatformWindow(Window))
+				if (auto* Handler = GApp->GetMessageHandler())
+					Handler->OnWindowMaximized(PlatformWindow, Maximized == GLFW_TRUE);
+		});
 		glfwSetFramebufferSizeCallback(GlfwWindow, FramebufferSizeCallBack);
 		glfwSetKeyCallback(GlfwWindow, KeyCallBack);
 		glfwSetCharCallback(GlfwWindow, CharCallBack);

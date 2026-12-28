@@ -1,4 +1,5 @@
 #include "FMaterialEditor.h"
+#include "Framework/EditorDecision.h"
 #include "Materials/ObjectCacheContext.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MMaterialGraph.h"
@@ -124,12 +125,7 @@ namespace Durin::MaterialEditor
 
 	FMaterialEditor::~FMaterialEditor()
 	{
-		CaptureCanvasViewport();
-		UnregisterUndo();
-		SettingsPage = {};
-		RequestDeactivate();
-		ProfileSettings->Save();
-		ReleaseActiveSession();
+		if (!IsClosed()) ReleaseEditorSession();
 	}
 
 	auto FMaterialEditor::GetToolkitId() const -> const FAssetEditorToolkitId&
@@ -168,14 +164,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::RequestDeactivate() -> bool
 	{
-		return EndCanvasInteraction();
-	}
-
-	auto FMaterialEditor::OnCloseAsset(DObject&) -> void
-	{
-		CaptureCanvasViewport();
-		ReleaseActiveSession();
-		ProfileSettings->Save();
+		return !bExecutingApply && EndCanvasInteraction();
 	}
 
 	auto FMaterialEditor::OnSaveAsset(DObject& Object) -> bool
@@ -198,32 +187,21 @@ namespace Durin::MaterialEditor
 		if (&Asset == GetActiveAsset()) ResetSession(Asset);
 	}
 
-	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> bool
+	auto FMaterialEditor::OnRequestClose(EAssetEditorCloseReason Reason) -> bool
 	{
-		return !bExecutingApply && FAssetEditorToolkit::OnRequestCloseAsset(Asset);
-	}
+		if (!FAssetEditorToolkit::OnRequestClose(Reason)) return false;
+		if (Reason == EAssetEditorCloseReason::EditorExit || IsReadOnly() || !HasUnappliedChanges()) return true;
+		const auto* Asset = GetActiveAsset();
+		if (!Asset) return false;
 
-	auto FMaterialEditor::NeedsCloseConfirmation(const DObject&) const -> bool
-	{
-		return !IsReadOnly() && HasUnappliedChanges();
-	}
-
-	auto FMaterialEditor::ApplyBeforeClose(DObject& Asset) -> bool
-	{
-		return GetActiveAsset() == &Asset && ApplyWorkingCopy();
-	}
-
-	auto FMaterialEditor::PrepareToDiscardDraft(DObject& Asset) -> bool
-	{
-		if (GetActiveAsset() != &Asset) return false;
-		if (bExecutingApply)
-		{
-			SetError("Material publication is in progress.");
-			return false;
-		}
-		if (RequestDeactivate()) return true;
-		SetError("Finish the active edit before closing the editor.");
-		return false;
+		const auto Session = ActiveSession;
+		const auto Choice = ShowEditorDecision("Close Material Editor",
+			std::format("Apply draft changes to \"{}\" before closing?", Asset->GetObjectPath()),
+			"Apply and Close", "Discard Draft");
+		if (!IsEditorOpen() || ActiveSession != Session || GetActiveAsset() != Asset || bExecutingApply) return false;
+		// OnClose releases the draft only after the close has been accepted.
+		return Choice == EEditorDecision::Secondary
+			|| (Choice == EEditorDecision::Primary && ApplyWorkingCopy() && !HasUnappliedChanges());
 	}
 
 	auto FMaterialEditor::OnIsAssetDirty(const DObject& Object) const -> bool
@@ -454,7 +432,7 @@ namespace Durin::MaterialEditor
 				return Toolkit && Toolkit->IsEditorOpen() && Toolkit->ResetPreferences();
 			}});
 	}
-	auto FMaterialEditor::OnClose() -> void
+	auto FMaterialEditor::ReleaseEditorSession() -> void
 	{
 		RequestDeactivate();
 		UnregisterUndo();
@@ -462,6 +440,11 @@ namespace Durin::MaterialEditor
 		CaptureCanvasViewport();
 		ProfileSettings->Save();
 		ReleaseActiveSession();
+	}
+
+	auto FMaterialEditor::OnClose() -> void
+	{
+		ReleaseEditorSession();
 		FMonaAssetEditorToolkit::OnClose();
 	}
 	auto FMaterialEditor::GetPreferencesPageId() const -> std::string

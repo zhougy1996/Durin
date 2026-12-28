@@ -69,8 +69,7 @@ namespace Durin::LevelEditor
 		});
 		ViewportClient->SetEditorOwner(Context.EditorHost);
 		ViewportWidget = std::make_shared<MLevelViewport>();
-		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get());
-		ViewportWidget->SetDisplaySource(SceneViewport);
+		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get(), ViewportWidget);
 		if (EditorOwner.Get() != nullptr)
 		{
 			EditorOwner.Get()->SetMainSceneViewport(SceneViewport);
@@ -78,8 +77,7 @@ namespace Durin::LevelEditor
 
 		CameraPreviewViewportClient = std::make_unique<FCameraPreviewViewportClient>();
 		CameraPreviewViewportWidget = std::make_shared<MCameraPreview>();
-		CameraPreviewSceneViewport = FSceneViewport::CreateOffscreen(CameraPreviewViewportClient.get());
-		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
+		CameraPreviewSceneViewport = FSceneViewport::CreateOffscreen(CameraPreviewViewportClient.get(), CameraPreviewViewportWidget);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);
 		RegisterViewportConsoleCommands();
 	}
@@ -155,7 +153,8 @@ namespace Durin::LevelEditor
 			FConsoleCommandRegistry::Get().UnregisterCommand(Handle);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->UnregisterAuxiliarySceneViewport(CameraPreviewSceneViewport.get());
 		CameraPreviewSceneViewport.reset();
-		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->SetMainSceneViewport(nullptr);
+		if (auto* Editor = EditorOwner.Get(); Editor && Editor->GetMainSceneViewport() == SceneViewport)
+			Editor->SetMainSceneViewport(nullptr);
 		SceneViewport.reset();
 	}
 
@@ -376,7 +375,7 @@ namespace Durin::LevelEditor
 	auto FSceneViewportPanel::InvalidatePresentation() -> void
 	{
 		for (const auto& View : {SceneViewport, CameraPreviewSceneViewport})
-			View->SetSceneGeneration(View->GetSceneGeneration());
+			View->InvalidatePresentation();
 	}
 
 	auto FSceneViewportPanel::Focus() -> void
@@ -388,13 +387,9 @@ namespace Durin::LevelEditor
 	{
 		auto* Editor = Context.EditorHost;
 		if (!Editor || !Pane) return;
-		std::shared_ptr<MWidget> Parent = ViewportWidget;
-		while (Parent && !Parent->IsWindow()) Parent = Parent->GetParent();
-		auto Window = std::dynamic_pointer_cast<MWindow>(Parent);
-		const bool Presented = Window && ViewportWidget->IsMounted() && !Window->IsMinimized()
-			&& !ViewportWidget->IsEffectivelyCollapsed();
-		if (!Presented && !DisplayWindow) return;
-		const bool Visible = Presented && Context.GetLevel();
+		const auto Window = SceneViewport->FindPresentationWindow();
+		if (!Window && !DisplayWindow) return;
+		const bool Visible = Window && Context.GetLevel();
 		if (auto Drop = ViewportWidget->TakePlacement(Visible && !Context.IsReadOnly() ? Editor->GetSceneGeneration() : 0))
 		{
 			std::vector<FAssetData> Assets;
@@ -444,7 +439,6 @@ namespace Durin::LevelEditor
 			CancelTransform();
 			DURIN_INFO("Level display mounted at scale {}.", Window->GetWindowGeometryInScreen().Scale);
 		}
-		if (!Editor->IsPlayingInNewWindow()) Editor->SetSceneCompositionWindow(Window);
 		FinalizeViewportFrame(Context);
 		auto Input = ViewportWidget->Sample();
 		Input.bFocused &= Window->GetNativeWindow()->IsFocused();

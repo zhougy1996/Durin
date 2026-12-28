@@ -24,6 +24,7 @@ namespace Durin
 		uint64 NextId = 1;
 		std::map<uint64, std::function<void(const FAssetEditorEvent&)>> Subscribers;
 		std::vector<FAssetOpenTarget> Recent;
+		std::string SessionProject;
 	};
 	auto DAssetEditorSubsystem::OnAssetRelocated(const FAssetData& Asset, const FSoftObjectPath& Previous) -> void
 	{
@@ -102,6 +103,7 @@ namespace Durin
 		bool Restored = true;
 		for (const auto& Entry : Entries)
 		{
+			if (!CanCall()) return false;
 			const auto Asset = ResolveEditorAsset(Entry.AssetPath);
 			if (!Asset) { Restored = false; continue; }
 			auto Opened = OpenAssets({.AssetEditors = this, .Assets = {*Asset}, .OpenMethod = Entry.Method,
@@ -112,15 +114,20 @@ namespace Durin
 	}
 	namespace
 	{
-		auto StatePath(std::string Path) -> std::string
-		{ return Path.empty() ? FPaths::LaunchConfigsDir() + "AssetEditorState/" + FXxHash128::HashBuffer(std::string_view(FPaths::ProjectFile())).ToString() + ".yaml" : std::move(Path); }
+		auto StatePath(std::string_view Project) -> std::string
+		{
+			return FPaths::LaunchConfigsDir() + "AssetEditorState/" + FXxHash128::HashBuffer(Project).ToString() + ".yaml";
+		}
 	}
-	auto DAssetEditorSubsystem::SaveEditorState(std::string FilePath) const -> bool
+	auto DAssetEditorSubsystem::SaveOpenAssetEditors() -> bool
 	{
+		if (!Lifecycle || Lifecycle->SessionProject.empty()) return true;
+		const auto Project = std::exchange(Lifecycle->SessionProject, {});
+		if (Project != FPaths::ProjectFile()) return true;
 		FYamlDocument Document;
 		auto Root = Document.GetMutableRoot();
 		Root.SetChildValue("Version", 2);
-		Root.SetChildValue("Project", FPaths::ProjectFile());
+		Root.SetChildValue("Project", Project);
 		auto EditorEntries = Root.AddSequence("OpenAssets");
 		for (const auto& Entry : CaptureEditorState())
 		{
@@ -131,34 +138,42 @@ namespace Durin
 		auto Recent = Root.AddSequence("Recent");
 		for (const auto& Target : GetRecentAssets())
 		{ auto Node = Recent.AppendMap(); Node.SetChildValue("Path", Target.AssetPath.ToString()); }
-		FilePath = StatePath(std::move(FilePath));
+		const auto FilePath = StatePath(Project);
 		std::error_code Error;
 		std::filesystem::create_directories(std::filesystem::path(FilePath).parent_path(), Error);
 		return !Error && static_cast<bool>(Document.SaveToFile(FilePath));
 	}
-	auto DAssetEditorSubsystem::LoadEditorState(std::string FilePath) -> bool
+	auto DAssetEditorSubsystem::RestorePreviouslyOpenAssets() -> bool
 	{
+		if (!CanCall()) return false;
+		if (!Lifecycle) Lifecycle = std::make_shared<FLifecycleState>();
+		const auto Project = FPaths::ProjectFile();
+		const auto FilePath = StatePath(Project);
+		std::error_code Error;
+		if (!std::filesystem::exists(FilePath, Error))
+		{
+			if (Error) return false;
+			Lifecycle->SessionProject = Project;
+			return true;
+		}
 		FYamlDocument Document;
-		FilePath = StatePath(std::move(FilePath));
-		if (!std::filesystem::exists(FilePath)) return true;
 		if (!Document.LoadFromFile(FilePath)) return false;
 		const auto Root = Document.GetRootView();
-		if (Root.GetView("Project").GetString() != FPaths::ProjectFile()) return false;
-		if (Root.GetView("Version").GetInt() != 2) return true;
+		if (Root.GetView("Project").GetString() != Project || Root.GetView("Version").GetInt() != 2) return false;
 		const auto Nodes = Root.GetView("OpenAssets");
+		const auto Recent = Root.GetView("Recent");
+		if (!Nodes.IsSequence() || !Recent.IsSequence()) return false;
 		std::vector<FAssetEditorRestoreEntry> Entries;
 		for (size_t I = 0; I < Nodes.Num(); ++I)
 		{
 			const auto Node = Nodes.GetView(I);
 			const auto Method = Node.GetView("Method").GetString();
-			const auto OpenMethod = Method == "View" ? EAssetOpenMethod::View : Method == "Edit" ? EAssetOpenMethod::Edit : static_cast<EAssetOpenMethod>(255);
 			FSoftObjectPath Path;
-			FSoftObjectPath::TryCreate(Node.GetView("Path").GetString(), Path);
-			Entries.push_back({.AssetPath = Path, .Method = OpenMethod});
+			if ((Method != "View" && Method != "Edit") || !FSoftObjectPath::TryCreate(Node.GetView("Path").GetString(), Path))
+				return false;
+			Entries.push_back({.AssetPath = Path, .Method = Method == "View" ? EAssetOpenMethod::View : EAssetOpenMethod::Edit});
 		}
-		if (!Lifecycle) Lifecycle = std::make_shared<FLifecycleState>();
 		Lifecycle->Recent.clear();
-		const auto Recent = Root.GetView("Recent");
 		for (size_t I = 0; I < std::min<size_t>(32, Recent.Num()); ++I)
 		{
 			FSoftObjectPath Path;
@@ -169,6 +184,9 @@ namespace Durin
 					Lifecycle->Recent.push_back(*Asset);
 			}
 		}
-		return RestoreEditorState(Entries);
+		const bool Restored = RestoreEditorState(Entries);
+		// Never replace an unreadable or foreign file, or a session interrupted by shutdown.
+		if (CanCall()) Lifecycle->SessionProject = Project;
+		return Restored;
 	}
 }

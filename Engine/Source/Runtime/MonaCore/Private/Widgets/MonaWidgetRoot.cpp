@@ -570,12 +570,18 @@ namespace Durin
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		const auto& Snapshot = CachedElements.Snapshot;
-		if (bTraversing || bDispatch || bUpdatingAttributes) return Snapshot;
+		if (bTraversing || bDispatch || bUpdatingWidgets) return Snapshot;
+		if (!RefreshRequests.empty())
+		{
+			const TGuardValue Updating(bUpdatingWidgets, true);
+			for (auto& Weak : std::exchange(RefreshRequests, {}))
+				if (auto Widget = Weak.lock(); Widget && Widget->Root == this) Widget->OnWidgetUpdate();
+		}
 		// Resolve visibility before evaluating content or reusing the paint snapshot.
 		// Hold a stable list because change handlers can replace entire subtrees.
 		if (!AttributeWidgets->empty())
 		{
-			const TGuardValue Updating(bUpdatingAttributes, true);
+			const TGuardValue Updating(bUpdatingWidgets, true);
 			const auto Widgets = AttributeWidgets;
 			for (const auto& Widget : *Widgets)
 			{
@@ -849,6 +855,9 @@ namespace Durin
 		else if (Hover.Contains(Subtree)) ChangeHover(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
 		if (Captor) CaptureChanged(Captor);
 		if (Captor) Captor->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Captor->GetArrangedGeometry()});
+		if (!Subtree)
+			for (auto Widget = Focused; Widget; Widget = Widget->GetParent())
+				Widget->OnFocusChanging(Focused, {});
 		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel,
 			.Geometry = Focused->GetArrangedGeometry()});
 		for (auto& Edit : Pending)
@@ -965,7 +974,12 @@ namespace Durin
 		if (Click.Released || Click.Double) Click = {};
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;
+		const auto PreviousPath = Focus.Pin();
 		Focus.Assign(NextPath);
+		const auto Common = FMonaEventRouter::CommonLength(PreviousPath, NextPath);
+		for (size_t I = 0; I < PreviousPath.size() - Common; ++I)
+			PreviousPath[I].Widget->OnFocusChanging(Previous, Next);
+		for (const auto& Entry : NextPath) Entry.Widget->OnFocusChanging(Previous, Next);
 		Invalidation.RequestFullPaint();
 		if (Previous && Previous == Menus.Host()) Previous->DismissPopup();
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,

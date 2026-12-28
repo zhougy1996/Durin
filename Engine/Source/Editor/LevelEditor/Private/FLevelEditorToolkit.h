@@ -63,12 +63,10 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto Construct() -> void;
 		LEVELEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		LEVELEDITOR_API auto GetEditorDisplayName() const -> std::string override;
-		auto GetLastOperationError() const -> std::string override { return EditorError; }
 		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		LEVELEDITOR_API auto RequestDeactivate() -> bool override;
 		auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool override;
 		auto PrepareForExit() -> bool override;
-		auto SaveForExit() -> bool override;
 		auto GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange> override;
 		// Handled means the workspace owns the request and reports any execution failure.
 		LEVELEDITOR_API auto CancelLevelOpen() -> bool;
@@ -98,6 +96,7 @@ namespace Durin::LevelEditor
 		auto PostInitAssetEditor() -> void override;
 
 	private:
+		auto SaveEditedAssets() -> bool override;
 		friend class ::Durin::FLevelEditorModule;
 
 		enum class ELevelOperation { OpenLevel, CloseLevel, SaveAs };
@@ -149,6 +148,7 @@ namespace Durin::LevelEditor
 		auto EnsureDetails() -> FMonaDetails&;
 		auto SetPanelOpener(FOpenPanel Open) -> void override { OpenPanel = std::move(Open); }
 		auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> override;
+		auto BeginLayoutEdit(bool Detaching) -> std::function<bool()> override;
 		auto FocusPanel(std::string_view Panel) -> void override;
 		auto SetError(std::string Message) -> void;
 

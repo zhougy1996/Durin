@@ -115,8 +115,6 @@ namespace Durin
 		DURINED_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		DURINED_API auto QueryAutomationStartup(std::string& OutError) const -> EHostStartupState;
-		// The presenter reports the window containing the current offscreen scene image.
-		auto SetSceneCompositionWindow(const std::shared_ptr<MWindow>& Window) -> void { SceneCompositionWindow = Window; }
 		DURINED_API auto GetCapabilities() const -> FEditorCapabilities;
 		auto GetStartupError() const -> const std::string& override { return StartupError; }
 		DURINED_API auto PreExit() -> void override;
@@ -141,7 +139,11 @@ namespace Durin
 		// Called by a stopping provider before releasing its registration tokens.
 		DURINED_API auto RemoveEditorSubsystems(FName Provider) -> void;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
-		// MainFrame phase: after transaction event publication and before notification drawing.
+		// Interactive Save All owns its confirmed selection until submitted writes settle.
+		DURINED_API auto SaveAllPackages() -> void;
+		TMulticastDelegate<void()> OnSaveAllFinished;
+		auto IsSaveAllInProgress() const -> bool { return PendingSaveAll != nullptr; }
+
 		DURINED_API auto GetNotificationManager() -> FNotificationManager&;
 		DURINED_API auto StartPlaySession(DLevel* SourceLevel, std::string* OutError = nullptr) -> bool;
 		DURINED_API auto StartPlaySession(const FPlayRequest& Request, std::string* OutError = nullptr) -> bool;
@@ -240,6 +242,8 @@ namespace Durin
 	private:
 		auto CheckEditorSubsystemUpdate() -> void;
 
+		struct FSaveAllTask;
+		std::shared_ptr<FSaveAllTask> PendingSaveAll;
 
 		// Sole editor-session transaction history.
 		DPROPERTY(Transient)
@@ -271,7 +275,7 @@ namespace Durin
 		EPlayState PlayState = EPlayState::Stopped;
 		EPlayDestination PlayDestination = EPlayDestination::EmbeddedViewport;
 		std::vector<std::pair<FObjectKey, FObjectKey>> PlayToEditorObjects;
-		std::shared_ptr<FSceneViewport> PreviousSceneViewport;
+		std::weak_ptr<FSceneViewport> PreviousSceneViewport;
 		std::unique_ptr<FViewportClient> PlayWindowViewportClient;
 		std::shared_ptr<FSceneViewport> PlayWindowViewport;
 		std::shared_ptr<MWindow> PlayWindow;
@@ -280,7 +284,6 @@ namespace Durin
 		std::vector<uint64> ConsoleCommandHandles;
 		IMainFrameModule* MainFrameModule = nullptr;
 		std::weak_ptr<MWindow> StartupWindow;
-		std::weak_ptr<MWindow> SceneCompositionWindow;
 
 		friend DURINED_API auto GLevelEditorModeTools(DEditorEngine&) -> LevelEditor::FEditorModeTools&;
 		std::unique_ptr<LevelEditor::FEditorModeTools> LevelEditorModeTools;

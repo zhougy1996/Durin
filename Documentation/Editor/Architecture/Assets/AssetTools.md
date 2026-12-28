@@ -308,12 +308,16 @@ independent failures. Successful retries leave no failed entry.
 
 MainFrame uses Mona `ShowEditorDecision` for save confirmation and Retry,
 Skip or Cancel. Cancel has initial focus. **File > Save All Packages**
-confirms a fixed selection of dirty maps and
-content and returns a batch to MainFrame. Frame ticks admit work within a
-soft 3 ms budget. Individual preparation, capture and separately pumped
+calls `DEditorEngine::SaveAllPackages()`. DurinEd pins the dirty maps and
+content before confirmation. An accepted batch registers an editor tickable
+until all outcomes are known. It checks edit access before each admission
+and updates the progress notification when the completed count changes.
+Each update has a soft 3 ms budget. Individual preparation, capture and separately pumped
 GameThread commits can exceed that budget. Progress cancellation stops
-admission and drains submitted writes. The host gates duplicate commands
-and exit until completion. Unsubmitted packages keep their edits for retry.
+admission and drains submitted writes. DurinEd rejects duplicate requests.
+MainFrame checks `IsSaveAllInProgress()` before proceeding with exit. Forced
+shutdown stops admission and leaves submitted writes under Engine ownership.
+Unsubmitted packages keep their edits for retry.
 Blocking callers drive the same batch to completion. They wait on required
 tasks under pressure. Tools without a running GameThread executor use the
 same capture and commit synchronously.

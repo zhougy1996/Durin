@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Delegates/Delegate.h"
+#include "Settings/MainFrameSettings.h"
 
 namespace Durin
 {
@@ -11,7 +13,7 @@ namespace Durin
 
 namespace Durin::MainFrame
 {
-	// The native callback requests closure. Detach content at the next frame boundary.
+	// Detach content outside the input path that requested closure.
 	class FEditorToolWindow final
 	{
 	public:
@@ -22,23 +24,27 @@ namespace Durin::MainFrame
 		auto Open(const char* Title, const std::shared_ptr<MWidget>& Body,
 			FVector2f Desired = {840, 460}, FVector2f Minimum = {620, 240}) -> bool;
 		auto IsOpen() const -> bool { return Window != nullptr; }
-		auto GetNativeHandle() const -> void*;
-		auto RequestClose() -> void { bClosing = true; }
-		auto SettleClose() -> void;
+		auto RequestClose() -> void;
+		std::function<void()> OnClosed;
 		auto Close() -> void;
 
 	private:
 		std::shared_ptr<MWindow> Window;
 		std::weak_ptr<FGenericWindow> Previous;
-		bool bClosing = false;
+		std::shared_ptr<void> PendingClose;
 	};
 
 	class FEditorHostWindows
 	{
 	public:
-		auto Initialize(std::shared_ptr<MWindow> Startup, std::string Title, FIntPoint Size, bool bMaximize) -> bool;
-		auto ResetHandlers() const -> void;
+		auto Initialize(std::shared_ptr<MWindow> Startup, std::string Title, DEngine& Engine) -> bool;
+		auto Shutdown() -> void;
 
+		FMainFrameSettings Settings;
 		std::shared_ptr<MWindow> Primary;
+
+	private:
+		auto RequestPlacementSave() -> void;
+		FDelegateHandle PendingPlacementSave;
 	};
 }

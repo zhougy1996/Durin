@@ -79,6 +79,7 @@ namespace Durin
 		DURINED_API auto Num() const -> size_t;
 		// Lazily creates the manager-owned process pool. Tests may still inject a
 		// local manager into an independently constructed pool.
+		auto TickSharedPool(bool AllowAdmissions) -> void;
 		DURINED_API auto GetSharedPool() -> FAssetThumbnailPool&;
 		// Drains and destroys the process pool without retiring renderer registrations.
 		// MainFrame uses this after releasing browser references and unregistering modules.

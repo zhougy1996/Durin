@@ -361,8 +361,8 @@ the displayed/cancellable job. Scoped unregistration rejects retained action
 identities after presenter retirement. A newly created presenter observes the module's startup submission, including
 its admission failure, rather than submitting the file again. Recreating or
 closing the panel does not restart the job or stop its session.
-MainFrame polls active jobs from `TickMainFrame` after the script pump even
-while the window is closed. The presenter keeps the path and terminal snapshot,
+The presenter observes an active job on the next editor tick after the script pump,
+even while the window is closed. The presenter keeps the path and terminal snapshot,
 logs completion once and releases the widget bindings on close. Detached controls
 cannot submit or cancel jobs. The window virtualizes output rows and copies
 the captured output and exception details from the snapshot. Long scripts block panel interaction;

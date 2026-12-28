@@ -282,10 +282,10 @@ source and its dependents.
 The toolbar, Save, and Apply and Close share the toolkit's Apply
 entry point. Save persists the source package after Apply succeeds. Apply and
 Close publishes to the in-memory source and closes the editor, leaving the
-source package dirty. A failed Apply keeps the draft and close confirmation open.
+source package dirty. A failed Apply cancels closing and preserves the draft.
 The close confirmation is driven by unapplied draft changes and offers Apply and
-Close, Discard Draft and Close, and Cancel.
-Discard Draft and Close releases the working copy and preserves any already-applied
+Close, Discard Draft, and Cancel.
+Discard Draft in the close dialog releases the working copy and preserves any already-applied
 source changes in memory. The toolbar and application exit still offer Save.
 
 Discard Draft rebuilds either editor's draft from the current in-memory source.

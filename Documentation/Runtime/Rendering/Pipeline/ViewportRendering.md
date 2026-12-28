@@ -194,11 +194,14 @@ and RHI commands before calling the main-thread `RHIResizeViewport()` interface.
 This keeps queued draws paired with their original back buffer even
 when a backend, such as Metal, replaces that buffer immediately. The barrier runs
 only for a new extent; ordinary frames and duplicate sizes do not add a wait, and
-no GPU-idle wait is added. `FSceneViewport::QueryPresentation(Generation, CompositionWindow)`
+no GPU-idle wait is added. `FSceneViewport::QueryPresentation(Generation)`
 is the shared read-only application-thread query for Editor and Game. It returns
 Pending for a zero/stale generation or an unpresented output, Failed for a current
 render failure, and Presented only after receipt matching succeeds. Window-backed
-output uses its bound window; offscreen output requires its composition window.
+output uses its bound window. Offscreen output resolves the window containing
+its mounted, visible `MViewport`. Both the display source and the widget
+hold weak references to each other. A detached or rebound widget cannot
+report presentation for its previous producer.
 Internally, `FMonaRenderer::IsOutputPresented` matches the receipt against that
 window's current RHI viewport; missing/removed mappings and replaced-view receipts
 remain pending. Window-to-viewport lookup stays inside Mona. Polling does not
@@ -217,7 +220,7 @@ the normal pipelined end-of-frame synchronization.
 `FSceneViewport` exposes unambiguous Engine-owned factories:
 
 - `CreateWindowBacked(FViewportClient*, std::shared_ptr<MWindow>)` creates a native-window viewport.
-- `CreateOffscreen(FViewportClient*, FSceneInterface*)` creates an optional isolated-scene offscreen viewport.
+- `CreateOffscreen(Client, Widget, Scene)` creates an offscreen viewport. The optional widget presents the output. The optional scene isolates previews from the main world.
 
 ## Scene View Settings
 

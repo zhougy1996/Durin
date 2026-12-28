@@ -354,7 +354,13 @@ successfully initialized notification service. The host does not construct or
 separately destroy a manager. There is one notification history per editor host,
 independent of World replacement and PIE.
 
-MainFrame publishes transaction presentation feedback. After the optional
+The notification subsystem subscribes to the editor's transaction buffer at
+initialization and removes the subscriptions at deinitialization. A finalized
+edit enters notification history only when its ID matches the current undo
+entry. Undo and redo publish their own outcomes. World changes reset the
+contents of the buffer without replacing the session's subscriptions.
+
+After the optional
 main-frame update, the normal editor tick calls `DEditorNotificationSubsystem::Tick`
 once using the engine frame delta, including when no MainFrame exists.
 The subsystem owns notification time advancement; the overlay never ages the

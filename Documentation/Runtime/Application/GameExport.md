@@ -111,8 +111,8 @@ client. Low-level stage/preview commands remain available with reuse-only policy
 and fresh-directory publication.
 
 MainFrame opens **File > Export Game** in a native Mona `FEditorToolWindow`.
-The view owns pending confirmation. The MainFrame tick checks edit access and
-pending closes before allowing **Save All and Export**. Documents and dirty
+The view owns pending confirmation. **Save All and Export** binds its enabled state
+to the host write policy and checks it again before saving and dispatching. Documents and dirty
 packages use the same save path as editor exit. A failed save blocks dispatch.
 
 `FExportWindow` owns one background GameExport client across view closes and

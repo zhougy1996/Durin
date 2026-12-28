@@ -1,9 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Docking/TabManager.h"
+#include "Docking/DockLayout.h"
 #include "MainFrameAPI.h"
 #include "Misc/FilePath.h"
+
+namespace Durin::Dock { class FTabManager; }
 
 namespace Durin::MainFrame
 {
@@ -11,5 +13,5 @@ namespace Durin::MainFrame
 
 	// Restore one project profile and bind its persistence destination.
 	MAINFRAME_API auto LoadDockLayout(FFilePath File, Dock::FProfile Profile, const Dock::FEnvironment& Env)
-		-> Dock::FTabManager;
+		-> std::shared_ptr<Dock::FTabManager>;
 }

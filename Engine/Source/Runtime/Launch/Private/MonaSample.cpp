@@ -139,11 +139,10 @@ namespace Durin::MonaSample
 				Stack->AddChild(std::make_shared<MValueBar>());
 				if (Mode == ESample::Scene)
 				{
-					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client);
-					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
 					auto View = std::make_shared<MViewport>();
 					View->SetDesiredSize({480, 240});
-					View->SetDisplaySource(Sample->Scene);
+					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client, View);
+					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
 					Stack->AddChild(View);
 				}
 				Sample->Image = std::make_shared<FCornerImage>();
@@ -236,8 +235,7 @@ namespace Durin::MonaSample
 			}
 			return;
 		}
-		if (Sample->Scene->QueryPresentation(Sample->Scene->GetSceneGeneration(),
-			Window.get()) == EScenePresentationState::Presented)
+		if (Sample->Scene->QueryPresentation(Sample->Scene->GetSceneGeneration()) == EScenePresentationState::Presented)
 		{
 			Sample->bReported = true;
 			DURIN_INFO(STR("Mona native scene presentation verified"));

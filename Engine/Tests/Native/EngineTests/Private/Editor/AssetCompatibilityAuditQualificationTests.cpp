@@ -54,7 +54,7 @@ TEST_F(FAssetCompatibilityAuditQualificationTests, RepresentativeCorpusMeasuresW
 	std::chrono::steady_clock::duration PeakMailboxDuration{};
 	ASSERT_TRUE(WaitUntil([&] {
 		const auto TickStarted = std::chrono::steady_clock::now();
-		Model.Tick(Assets);
+		Model.DrainMailbox();
 		PeakMailboxDuration = std::max(
 			PeakMailboxDuration, std::chrono::steady_clock::now() - TickStarted);
 		return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed;

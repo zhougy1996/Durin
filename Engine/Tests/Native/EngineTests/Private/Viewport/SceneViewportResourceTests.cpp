@@ -274,14 +274,12 @@ namespace Durin
 		auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
 		FLevelEditorViewportClient Client;
 		Client.BindCommands(Commands);
-		auto Main = FSceneViewport::CreateOffscreen(nullptr);
-		auto Camera = FSceneViewport::CreateOffscreen(nullptr);
-		Main->SetSceneGeneration(5);
-		Camera->SetSceneGeneration(7);
 		auto Scene = std::make_shared<MLevelViewport>();
 		auto Preview = std::make_shared<MCameraPreview>();
-		Scene->SetDisplaySource(Main);
-		Preview->SetDisplaySource(Camera);
+		auto Main = FSceneViewport::CreateOffscreen(nullptr, Scene);
+		auto Camera = FSceneViewport::CreateOffscreen(nullptr, Preview);
+		Main->SetSceneGeneration(5);
+		Camera->SetSceneGeneration(7);
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Options = std::make_shared<FViewportRenderOptions>([&] { return FViewportRenderTarget{&Client, &Client}; });
 		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions(), Options);
@@ -1273,9 +1271,12 @@ namespace Durin
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 		auto Window = std::make_shared<MWindow>();
-		MWindow OtherWindow;
+		auto Widget = std::make_shared<MViewport>();
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Window->SetContent(Widget));
+		ASSERT_TRUE(Root.SetContent(Window));
 		auto Direct = FSceneViewport::CreateWindowBacked(nullptr, Window);
-		auto Offscreen = FSceneViewport::CreateOffscreen(nullptr);
+		auto Offscreen = FSceneViewport::CreateOffscreen(nullptr, Widget);
 		Direct->SetSceneGeneration(17);
 		Offscreen->SetSceneGeneration(17);
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
@@ -1302,43 +1303,44 @@ namespace Durin
 			Receipt->RecordProduced(17);
 			// A loading frame can present the native window without presenting this scene.
 			Primary->RecordSuccessfulPresentation();
-			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Pending);
+			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
 			Receipt->RecordPresented(17, Auxiliary);
-			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Pending);
+			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
 			Receipt->RecordPresented(16, Primary);
-			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Pending);
+			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
 			Receipt->RecordPresented(17, Primary);
 			for (int Poll = 0; Poll != 3; ++Poll)
-				EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Presented);
-			EXPECT_EQ(Viewport->QueryPresentation(0, Window.get()), EScenePresentationState::Pending);
-			EXPECT_EQ(Viewport->QueryPresentation(18, Window.get()), EScenePresentationState::Pending);
+				EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Presented);
+			EXPECT_EQ(Viewport->QueryPresentation(0), EScenePresentationState::Pending);
+			EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		}
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Presented);
+		Widget->SetCollapsed(true);
 		EXPECT_EQ(Offscreen->QueryPresentation(17), EScenePresentationState::Pending);
-		EXPECT_EQ(Offscreen->QueryPresentation(17, &OtherWindow), EScenePresentationState::Pending);
+		Widget->SetCollapsed(false);
 		EXPECT_TRUE(Resize.PendingExtent.has_value());
 		EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
 		Renderer.OnWindowDestroyed(Window);
 		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 		for (const auto& Viewport : Viewports)
 		{
-			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Pending);
+			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
 			Viewport->GetOutputReceipt()->RecordPresented(17, Replacement);
-			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Presented);
+			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Presented);
 		}
 		const auto OldReceipt = Offscreen->GetOutputReceipt();
 		Offscreen->SetSceneGeneration(18);
 		OldReceipt->RecordPresented(18, Replacement);
-		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Pending);
+		EXPECT_EQ(Offscreen->QueryPresentation(18), EScenePresentationState::Pending);
 		Offscreen->GetOutputReceipt()->RecordPresented(18, Replacement);
-		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Presented);
+		EXPECT_EQ(Offscreen->QueryPresentation(18), EScenePresentationState::Presented);
 		EXPECT_EQ(Primary->PolicyRequests, 0u);
 		EXPECT_EQ(Replacement->PolicyRequests, 0u);
 		EXPECT_EQ(RHI.ResizeCount, 0u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 		Renderer.OnWindowDestroyed(Window);
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
-		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Pending);
+		EXPECT_EQ(Offscreen->QueryPresentation(18), EScenePresentationState::Pending);
 	}
 
 	TEST(FSceneViewportReceiptTests, PresentationFailureIsScopedToTheRequestedCurrentGeneration)
@@ -1609,12 +1611,11 @@ namespace Durin
 		};
 		FViewportEngine Engine(Renderer);
 		LevelEditor::FLevelEditorViewportClient Client;
-		auto Viewport = FSceneViewport::CreateOffscreen(&Client);
+		auto Widget = std::make_shared<MViewport>();
+		auto Viewport = FSceneViewport::CreateOffscreen(&Client, Widget);
 		Engine.SetMainSceneViewport(Viewport);
 		Engine.InstallWorld(17);
 		FMonaWidgetRoot Root;
-		auto Widget = std::make_shared<MViewport>();
-		Widget->SetDisplaySource(Viewport);
 		ASSERT_TRUE(Root.SetContent(Widget));
 		Mona::FMonaElementBatcher Batcher;
 		auto Draw = [&](FVector2f Size) {

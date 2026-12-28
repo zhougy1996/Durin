@@ -76,8 +76,9 @@ Immediate successful tool calls render JSON data; failures render diagnostic
 codes, paths, and messages. Result display truncates at 64 KiB. Queued calls display a session/sequence receipt
 immediately. Console Tick polls up to 256 retained receipt identities and appends
 their completion, cancellation, or expiration without blocking GameThread.
-MainFrame invokes this polling once from `TickMainFrame` before refreshing
-the workspace, independently of rendering and Console visibility.
+The session registers with its owning editor independently of rendering and
+Console visibility. Record and filter changes schedule one list update on the
+mounted view. Scroll events control following. Reopening reads the current records.
 Closing a drawer or window leaves the session and pending receipts alive.
 Destroying the adapter cancels its queued submissions. Running cancellation remains
 cooperative. Host shutdown closes admission and settles pending work through the

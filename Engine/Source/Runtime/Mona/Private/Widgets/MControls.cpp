@@ -50,6 +50,7 @@ namespace Durin
 		Panel.reset();
 		if (auto Target = Restore.lock()) Target->RequestFocus();
 		Restore.reset();
+		if (OnClosed) OnClosed();
 	}
 
 	auto MModalLayer::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void

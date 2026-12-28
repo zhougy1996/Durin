@@ -24,6 +24,7 @@ namespace Durin::ContentBrowser::Private
 		// Owner-thread, nonblocking frame pump; true means item publication or failure
 		// completed and the panel may repair its selection against current rows.
 		auto PumpPendingSnapshots() -> bool;
+		auto HasSnapshotWork() const -> bool;
 		auto IsLoading() const -> bool { return ItemsRequest && ItemsRequest->State != EItemsRequestState::Completed; }
 		auto GetDirectoryRevision() const -> uint64 { return DirectoryRevision; }
 		auto GetNavigationRevision() const -> uint64 { return Session.NavigationRevision; }

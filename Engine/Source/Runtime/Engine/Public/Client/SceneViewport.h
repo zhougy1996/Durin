@@ -24,6 +24,7 @@ namespace Durin
 	enum class ERenderViewResult : uint8;
 	class FSceneInterface;
 	class MWindow;
+	class MViewport;
 
 	enum class EScenePresentationState : uint8 { Pending, Presented, Failed };
 
@@ -55,9 +56,10 @@ namespace Durin
 			FViewportClient* InViewportClient,
 			const std::shared_ptr<MWindow>& InWindow) -> std::shared_ptr<FSceneViewport>;
 
-		ENGINE_API static auto CreateOffscreen(
-			FViewportClient* InViewportClient,
-			FSceneInterface* InRenderScene = nullptr) -> std::shared_ptr<FSceneViewport>;
+		// A widget presents the offscreen output without retaining the producer.
+		ENGINE_API static auto CreateOffscreen(FViewportClient* Client,
+			const std::shared_ptr<MViewport>& Widget = {}, FSceneInterface* Scene = nullptr) -> std::shared_ptr<FSceneViewport>;
+		ENGINE_API auto FindPresentationWindow() const -> std::shared_ptr<MWindow>;
 
 		~FSceneViewport() override = default;
 
@@ -70,7 +72,8 @@ namespace Durin
 		ENGINE_API auto ConsumeHistoryReset() const -> bool;
 
 		auto SetSceneGeneration(uint64 Generation) -> void
-		{ SceneGeneration = Generation; OutputReceipt = std::make_shared<FViewportOutputReceipt>(); }
+		{ SceneGeneration = Generation; InvalidatePresentation(); }
+		auto InvalidatePresentation() -> void { OutputReceipt = std::make_shared<FViewportOutputReceipt>(); }
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
 		auto GetOutputReceipt() const -> std::shared_ptr<FViewportOutputReceipt> override { return OutputReceipt; }
 		auto OnDisplaySubmitted() -> void override { bDisplayRequested = true; }
@@ -81,8 +84,7 @@ namespace Durin
 		}
 		auto WasDisplayed() const -> bool { return bWasDisplayed; }
 		// Read-only application-thread query for the current scene generation.
-		// Window output uses its own window; offscreen output requires its composition window.
-		ENGINE_API auto QueryPresentation(uint64 Generation, const MWindow* CompositionWindow = nullptr) const -> EScenePresentationState;
+		ENGINE_API auto QueryPresentation(uint64 Generation) const -> EScenePresentationState;
 
 		ENGINE_API auto PrepareDisplay(const FVector2f& DesiredSize) -> void override;
 		ENGINE_API auto GetDisplayTexture() const -> const FTextureRHIRef& override;
@@ -134,6 +136,7 @@ namespace Durin
 		bool bWasDisplayed = false;
 		EOutputPolicy OutputPolicy = EOutputPolicy::Window;
 		std::weak_ptr<MWindow> Window;
+		std::weak_ptr<MViewport> ViewportWidget;
 		FVector2f OffscreenExtent = {640.0f, 360.0f};
 		FTextureRHIRef RenderTargetRHI;
 		FSceneInterface* RenderScene = nullptr;

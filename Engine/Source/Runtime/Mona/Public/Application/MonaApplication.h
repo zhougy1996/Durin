@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "MonaAPI.h"
+#include "Delegates/Delegate.h"
 #include "MonaFwd.h"
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
@@ -74,6 +75,9 @@ namespace Durin::Mona
 		MONA_API auto TickModalWindow(std::shared_ptr<MWindow> Window) -> void;
 
 		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow = true) -> bool;
+		// Share the parent's surface setup and attach the child only after native creation succeeds.
+		MONA_API auto AddWindowAsNativeChild(const std::shared_ptr<MWindow>& Window,
+			const std::shared_ptr<MWindow>& Parent, bool bShow = true) -> bool;
 		// Mount an already registered hidden window before it acquires a presentation target.
 		// The caller owns showing the window and retains its registration on failure.
 		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
@@ -119,6 +123,11 @@ namespace Durin::Mona
 
 		MONA_API auto GetRenderer() const -> FMonaRenderer*;
 
+		// Run after platform input and widget dispatch, outside nested modal pumps.
+		MONA_API auto Defer(std::function<void()> Action) -> void;
+		// Cancellable one-shot work uses wall time, independent of any game world.
+		MONA_API auto DeferAfter(std::chrono::milliseconds Delay, std::function<void()> Action) -> FDelegateHandle;
+		MONA_API auto CancelDeferred(FDelegateHandle Handle) -> void;
 		MONA_API auto ProcessDeferredEvents() -> void override;
 
 		MONA_API auto FindWindowByNativeWindowHandle(void* InNativeWindowHandle) -> std::shared_ptr<FGenericWindow> override;
@@ -138,6 +147,8 @@ namespace Durin::Mona
 
 		// Message handler functions
 		auto OnWindowFocus(const std::shared_ptr<FGenericWindow> &InPlatformWindow, bool bFocused) -> void override;
+
+		auto OnWindowMaximized(const std::shared_ptr<FGenericWindow>& Window, bool bMaximized) -> void override;
 
 		auto OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void override;
 
@@ -215,6 +226,14 @@ namespace Durin::Mona
 		auto NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void;
 
 		// Destruction is deferred until event dispatch and drawing are complete.
+		std::deque<std::function<void()>> DeferredActions;
+		struct FDelayedAction
+		{
+			FDelegateHandle Handle;
+			std::function<void()> Execute;
+		};
+		std::multimap<std::chrono::steady_clock::time_point, FDelayedAction> DelayedActions;
+		bool bProcessingDeferredEvents = false;
 		std::vector<std::shared_ptr<MWindow>> WindowDestroyQueue;
 
 		std::unique_ptr<FMonaRenderer> Renderer;

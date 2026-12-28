@@ -213,8 +213,16 @@ namespace Durin
 		if (bWorkspaceReady)
 		{
 			Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::HostReady);
-			if (HasCurrentProject()) LoadDefaultMapAtStartup();
-			if (bShutdownRequested) return false;
+			if (HasCurrentProject())
+			{
+				LoadDefaultMapAtStartup();
+				if (bShutdownRequested) return false;
+				// Restored editors may transact and focus native hosts. Finish map startup first.
+				auto* Editors = GetEditorSubsystem<DAssetEditorSubsystem>();
+				if (Editors && !Editors->RestorePreviouslyOpenAssets() && !bShutdownRequested)
+					GetNotificationManager().Post({.Type = ENotificationType::Warning, .Message = "Some asset editors could not be restored."});
+				if (bShutdownRequested) return false;
+			}
 		}
 		Profiling::TryLogStartupTimingSummary();
 		DURIN_DEBUG("Editor services initialized");
@@ -257,8 +265,7 @@ namespace Durin
 		if (GetWorld())
 		{
 			if (!MainSceneViewport) return EHostStartupState::Pending;
-			const auto Window = SceneCompositionWindow.lock();
-			const auto Presentation = MainSceneViewport->QueryPresentation(GetSceneGeneration(), Window.get());
+			const auto Presentation = MainSceneViewport->QueryPresentation(GetSceneGeneration());
 			if (Presentation == EScenePresentationState::Failed)
 			{
 				OutError = "The committed initial scene could not render for primary presentation.";
@@ -755,6 +762,7 @@ namespace Durin
 		if (bShutdownRequested) return;
 		if (MainFrameModule) MainFrameModule->TickMainFrame(DeltaSeconds);
 		if (bShutdownRequested) return;
+		if (GEditor == this) GetDefaultThumbnailManager().TickSharedPool(GetCapabilities().bRunTools);
 		if (auto* Notifications = GetEditorSubsystem<DEditorNotificationSubsystem>()) Notifications->Tick(DeltaSeconds);
 	}
 
@@ -795,7 +803,8 @@ namespace Durin
 
 	auto DEditorEngine::RequestSubsystemDeinitialization() -> void
 	{
-		// These consumers own their asynchronous work and retained callbacks.
+		// Stop admitting packages before retiring prompts and notifications. Engine tracks submitted writes.
+		PendingSaveAll.reset();
 		if (auto* Tools = GetEditorSubsystem<DEditorToolSubsystem>()) Tools->RequestShutdown();
 		if (auto* Notifications = GetEditorSubsystem<DEditorNotificationSubsystem>()) Notifications->RequestShutdown();
 		if (EditorWorld) EditorWorld->BeginTearingDown();
@@ -1008,14 +1017,13 @@ namespace Durin
 		GlobalPlayWorldActions = std::make_shared<FGlobalPlayWorldActions>(*this, Bindings);
 		if (Request.Destination == EPlayDestination::NewWindow)
 		{
-			PreviousSceneViewport = GetMainSceneViewport();
 			if (!Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().GetRenderer())
 			{
 				if (OutError) *OutError = "Play window requires a UI renderer.";
 				return false;
 			}
-			InitializePlayWindowViewportClient(
-				PreviousSceneViewport ? PreviousSceneViewport->GetViewportClient() : nullptr);
+			const auto EditorViewport = GetMainSceneViewport();
+			InitializePlayWindowViewportClient(EditorViewport ? EditorViewport->GetViewportClient() : nullptr);
 			PlayWindow = std::make_shared<MWindow>();
 			PlayWindow->SetTitle("Durin Play");
 			PlayWindow->ReshapeWindow({160.0f, 160.0f}, {1280.0f, 720.0f});
@@ -1036,6 +1044,7 @@ namespace Durin
 			PlayWindowViewport = FSceneViewport::CreateWindowBacked(
 				PlayWindowViewportClient.get(), PlayWindow);
 			PlayWindowViewport->SetSceneGeneration(GetSceneGeneration());
+			PreviousSceneViewport = EditorViewport;
 			SetMainSceneViewport(PlayWindowViewport);
 			SetGameInputWindow(PlayWindow->GetNativeWindow());
 		}
@@ -1081,7 +1090,8 @@ namespace Durin
 		if (WorldToDestroy) ShutdownWorld(*WorldToDestroy, EEndPlayReason::EndPlayInEditor);
 		if (PlayDestination == EPlayDestination::NewWindow)
 		{
-			SetMainSceneViewport(PreviousSceneViewport);
+			if (PlayWindowViewport && GetMainSceneViewport() == PlayWindowViewport)
+				SetMainSceneViewport(PreviousSceneViewport.lock());
 			if (PlayWindow)
 			{
 				const auto& Windows = Mona::FMonaApplication::Get().GetWindows();

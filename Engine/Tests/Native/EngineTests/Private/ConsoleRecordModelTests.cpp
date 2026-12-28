@@ -107,8 +107,4 @@ TEST(FConsoleRecordModelTests, BurstFiltersRetainedLogsAndKeepsManualScroll)
 	Model.AddText(EConsoleRecordType::Result, "Completed");
 	EXPECT_TRUE(Rows.back().Matches(ELogLevel::Fatal, "complete"));
 	EXPECT_FALSE(Rows.back().Matches(ELogLevel::Trace, "texture"));
-	EXPECT_TRUE(ShouldFollowConsole(98, 100, true, true));
-	EXPECT_FALSE(ShouldFollowConsole(97, 100, true, true));
-	EXPECT_FALSE(ShouldFollowConsole(100, 100, false, true));
-	EXPECT_FALSE(ShouldFollowConsole(100, 100, true, false));
 }

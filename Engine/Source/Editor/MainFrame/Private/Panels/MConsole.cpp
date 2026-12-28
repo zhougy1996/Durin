@@ -175,6 +175,16 @@ namespace Durin::MainFrame
 	{
 		auto View = std::make_shared<MConsole>();
 		View->Construct(Session);
+		Session->OnRecordsChanged.AddSP(View->shared_from_this(), &MConsole::RequestWidgetUpdate);
+		View->List->SetOnScrolled([Weak = std::weak_ptr(View)](FMonaTableScrollMetrics Metrics) {
+			if (auto Self = Weak.lock())
+			{
+				const bool AtEnd = Metrics.Offset >= Metrics.MaxOffset() - 2.f;
+				if (!AtEnd || Self->Away) Self->Following = AtEnd;
+				Self->Away = !AtEnd;
+				Self->UpdateFollow();
+			}
+		});
 		return View;
 	}
 
@@ -230,13 +240,10 @@ namespace Durin::MainFrame
 		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
 		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
 
-		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records", [Weak] {
-			if (auto S = Weak.lock())
-			{
-				if (S->bAutoScroll) S->bAutoScroll = false;
-				else S->RequestScrollToLatest();
-			}
-		});
+		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records",
+			[WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()))] {
+				if (auto View = WeakView.lock()) View->ToggleFollow();
+			});
 		Follow->SetCaption("Follow");
 		Follow->SetName("Console follow");
 		Tools->AddChild(Follow, {}, {.Padding = {2, 4, 6, 4}});
@@ -322,64 +329,74 @@ namespace Durin::MainFrame
 		Command->RequestFocus();
 	}
 
-	auto MConsole::Refresh() -> void
+	auto MConsole::ToggleFollow() -> void
+	{
+		Following = !Following;
+		if (Following)
+		{
+			Away = false;
+			const auto& Items = List->GetItemsSource()->GetItems();
+			if (!Items.empty()) List->RequestScrollIntoView(Items.back());
+		}
+		UpdateFollow();
+	}
+
+	auto MConsole::UpdateChildrenAfterLayout() -> void
+	{
+		const bool Narrow = GetArrangedGeometry().GetLocalSize().x < 600;
+		if (Compact == Narrow) return;
+		Compact = Narrow;
+		UpdateFollow();
+	}
+
+	auto MConsole::UpdateFollow() -> void
+	{
+		const auto& Items = List->GetItemsSource()->GetItems();
+		if (Following && !Items.empty()) LastSeen = Items.back().Value;
+		Follow->SetChecked(Following);
+		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
+			Following ? "Pause following new records" : "Follow new records");
+		if (!Away) return Follow->SetCaption("Follow", Compact);
+		const auto Pending = Items.end() - std::ranges::upper_bound(Items, LastSeen, {}, &FMonaListItemId::Value);
+		Follow->SetCaption(Pending ? std::format("{} new", Pending) : "Latest", Compact && !Pending);
+	}
+
+	auto MConsole::OnWidgetUpdate() -> void
 	{
 		const auto S = Owner.lock();
-		if (!S || !IsMounted()) return;
-		const bool Jump = S->ReadVisible();
-		const bool Changed = Revision != S->GetRevision();
+		if (!S) return;
 		const auto Before = List->GetScrollMetrics();
-		const bool AtEnd = Before.Offset >= Before.MaxOffset() - 2.f;
-		// Observe user scrolls before appending. The same position can be away from
-		// the end after an append even when the user has not moved.
-		if (Jump || (Away && AtEnd)) S->bAutoScroll = true;
-		else if (!AtEnd) S->bAutoScroll = false;
-		Away = !AtEnd && !Jump;
-		if (S->bAutoScroll && !S->GetRecords().empty()) LastSeen = S->GetRecords().back().Id;
-		const bool Compact = GetArrangedGeometry().GetLocalSize().x < 600;
-		Follow->SetChecked(S->bAutoScroll);
-		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
-			S->bAutoScroll ? "Pause following new records" : "Follow new records");
-		if (!Away) Follow->SetCaption("Follow", Compact);
-		if (!Changed && !Jump && !Away) return;
 		const auto Old = List->GetItemsSource();
 		const auto Index = List->GetLineAtOffset(Before.Offset);
 		const float Within = Before.Offset - List->GetLineOffset(Index);
-		if (Changed)
+		if (S->ReadVisible())
 		{
-			const auto& Visible = S->GetVisible();
-			const auto Issue = S->GetIssueFilter();
-			Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
-			Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
-			if (Issue == EConsoleIssue::None) Level->SetSelection(static_cast<size_t>(S->GetMinimum()));
-			else Level->SetSelection({}, Issue == EConsoleIssue::Warning ? "Warn" : "Error+");
-			Clear->SetEnabled(!S->GetRecords().empty());
-			std::vector<FMonaListItemId> Items;
-			Items.reserve(Visible.size());
-			for (auto I : Visible) Items.push_back({S->GetRecords()[I].Id});
-			List->RefreshItems(FMonaListItemsSource::Create(Items));
-			const auto Total = S->GetRecords().size();
-			Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
-				: std::format("{} of {}", Items.size(), Total));
-			Empty->SetText(S->GetRecords().empty() ? "No console records." : "No records match the current filters.");
-			Empty->SetCollapsed(!Items.empty());
-			Revision = S->GetRevision();
+			Following = true;
+			Away = false;
 		}
-		const auto Source = List->GetItemsSource();
-		const auto& Items = Source->GetItems();
+		const auto& Visible = S->GetVisible();
+		const auto Issue = S->GetIssueFilter();
+		Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
+		Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
+		if (Issue == EConsoleIssue::None) Level->SetSelection(static_cast<size_t>(S->GetMinimum()));
+		else Level->SetSelection({}, Issue == EConsoleIssue::Warning ? "Warn" : "Error+");
+		Clear->SetEnabled(!S->GetRecords().empty());
+		std::vector<FMonaListItemId> Items;
+		Items.reserve(Visible.size());
+		for (auto I : Visible) Items.push_back({S->GetRecords()[I].Id});
+		List->RefreshItems(FMonaListItemsSource::Create(Items));
+		const auto Total = S->GetRecords().size();
+		Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
+			: std::format("{} of {}", Items.size(), Total));
+		Empty->SetText(S->GetRecords().empty() ? "No console records." : "No records match the current filters.");
+		Empty->SetCollapsed(!Items.empty());
+		if (Items.empty()) Away = false;
+		UpdateFollow();
 		if (Items.empty()) return;
-		if (Away)
-		{
-			const auto New = std::ranges::upper_bound(Items, LastSeen, {}, &FMonaListItemId::Value);
-			const auto Pending = Items.end() - New;
-			Follow->SetCaption(Pending ? std::format("{} new", Pending) : "Latest", Compact && !Pending);
-		}
-		if (!Changed && !Jump) return;
-		if (Jump || ShouldFollowConsole(Before.Offset, Before.MaxOffset(), S->bAutoScroll, Changed))
-			List->RequestScrollIntoView(Items.back());
+		if (Following) List->RequestScrollIntoView(Items.back());
 		else if (static_cast<size_t>(Index) < Old->GetItems().size())
 		{
-			const auto Next = Source->FindIndex(Old->GetItems()[Index]);
+			const auto Next = List->GetItemsSource()->FindIndex(Old->GetItems()[Index]);
 			List->SetScrollOffset(Next ? List->GetLineOffset(*Next) + Within : 0.f);
 		}
 	}

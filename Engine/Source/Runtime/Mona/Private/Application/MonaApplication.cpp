@@ -132,6 +132,7 @@ namespace Durin::Mona
 
 		MWindow& Window; // Owned by Root.
 		FMonaWidgetRoot Root;
+		FPrepareSurfaceShaders Prepare = nullptr;
 		bool bNativePopups = false;
 		FPopupWindows Popups;
 
@@ -351,6 +352,19 @@ namespace Durin::Mona
 		return true;
 	}
 
+	auto FMonaApplication::AddWindowAsNativeChild(const std::shared_ptr<MWindow>& Window,
+		const std::shared_ptr<MWindow>& Parent, bool bShow) -> bool
+	{
+		auto It = Surfaces.find(Parent.get());
+		if (It == Surfaces.end() || std::ranges::contains(WindowDestroyQueue, Parent)) return false;
+		auto Owner = It->second;
+		if (!AddNativeWindow(Window, Owner->Prepare, false)) return false;
+		Parent->AddChildWindow(Window);
+		SetSurfaceStyleSource(Window, Owner->Root.GetStyleSource());
+		if (bShow) Window->ShowWindow();
+		return true;
+	}
+
 	auto FMonaApplication::AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
 	{
 		if (!Renderer || !Window || Window->GetParentWindow() || Surfaces.contains(Window.get())
@@ -373,6 +387,7 @@ namespace Durin::Mona
 			if (bRegister) RequestDestroyWindow(Window);
 			return false;
 		}
+		Surface->Prepare = Prepare;
 		Surface->bNativePopups = Renderer->SupportsNativePopups();
 		Surfaces.emplace(Window.get(), std::move(Surface));
 		return true;
@@ -856,8 +871,44 @@ namespace Durin::Mona
 		return Windows;
 	}
 
+	auto FMonaApplication::Defer(std::function<void()> Action) -> void
+	{
+		DeferredActions.push_back(std::move(Action));
+	}
+
+	auto FMonaApplication::DeferAfter(std::chrono::milliseconds Delay, std::function<void()> Action) -> FDelegateHandle
+	{
+		const auto Handle = FDelegateHandle::GenerateNewHandle();
+		const auto Deadline = std::chrono::steady_clock::now() + std::max(Delay, std::chrono::milliseconds::zero());
+		DelayedActions.emplace(Deadline, FDelayedAction{Handle, std::move(Action)});
+		return Handle;
+	}
+
+	auto FMonaApplication::CancelDeferred(FDelegateHandle Handle) -> void
+	{
+		if (!Handle.IsValid()) return;
+		const auto It = std::ranges::find_if(DelayedActions, [Handle](const auto& Entry) { return Entry.second.Handle == Handle; });
+		if (It != DelayedActions.end()) DelayedActions.erase(It);
+	}
+
 	auto FMonaApplication::ProcessDeferredEvents() -> void
 	{
+		if ((DeferredActions.empty() && DelayedActions.empty()) || bProcessingDeferredEvents || bModalEntryBlocked || !Modals.empty()) return;
+		const TGuardValue Processing(bProcessingDeferredEvents, true);
+		const auto Cutoff = DelayedActions.empty() ? std::chrono::steady_clock::time_point::min() : std::chrono::steady_clock::now();
+		// New requests belong to the next pump. Preserve the tail if an action opens a modal.
+		for (auto Count = DeferredActions.size(); Count && !IsEngineExitRequested() && Modals.empty(); --Count)
+		{
+			auto Action = std::move(DeferredActions.front());
+			DeferredActions.pop_front();
+			Action();
+		}
+		while (!DelayedActions.empty() && DelayedActions.begin()->first < Cutoff && !IsEngineExitRequested() && Modals.empty())
+		{
+			auto Action = std::move(DelayedActions.begin()->second.Execute);
+			DelayedActions.erase(DelayedActions.begin());
+			Action();
+		}
 	}
 
 	auto FMonaApplication::FindWidgetWindow(const std::shared_ptr<MWidget>& InWidget) -> std::shared_ptr<MWindow>
@@ -1048,6 +1099,13 @@ namespace Durin::Mona
 		}
 
 		return NewWindow;
+	}
+
+	auto FMonaApplication::OnWindowMaximized(const std::shared_ptr<FGenericWindow>& PlatformWindow, bool bMaximized) -> void
+	{
+		const TGuardValue Dispatching(bModalEntryBlocked, true);
+		if (auto Window = FMonaWindowHelper::FindWindowByPlatformWindow(Windows, PlatformWindow))
+			if (auto Handler = Window->MaximizedChangedHandler) Handler(bMaximized);
 	}
 
 	auto FMonaApplication::OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void

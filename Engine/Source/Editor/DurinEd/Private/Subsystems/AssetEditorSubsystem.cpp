@@ -95,7 +95,6 @@ namespace Durin
 		OnAssetRenamed().Remove(AssetRelocationHandle);
 		AssetRelocationHandle = {};
 		CloseAssetEditorsForShutdown();
-		ToolkitHostFactory = {};
 		Lifecycle.reset();
 		DispatchingDefinition.Reset();
 		RegisteredModes.clear();
@@ -229,22 +228,22 @@ namespace Durin
 	auto DAssetEditorSubsystem::CloseAllAssetEditors() -> bool
 	{
 		if (!CanCall()) return false;
-		bool bAllClosed = true;
 		auto ExternalEditors = GetAllOpenEditors();
 		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(this))
 		{
 			if (!CanCall()) return false;
 			std::erase(ExternalEditors, Toolkit->GetEditorInstance());
-			bAllClosed = Toolkit->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors) && bAllClosed;
+			if (!Toolkit->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors)) return false;
 		}
 		for (auto* Instance : ExternalEditors)
 		{
 			if (!CanCall()) return false;
-			if (HasEditor(Instance)) DispatchEditorCallback([&] {
-				bAllClosed = Instance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors) && bAllClosed;
-			});
+			if (!HasEditor(Instance)) continue;
+			bool Closed = false;
+			DispatchEditorCallback([&] { Closed = Instance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors); });
+			if (!Closed) return false;
 		}
-		return bAllClosed && CanCall() && OpenedEditors.empty();
+		return CanCall() && OpenedEditors.empty();
 	}
 
 	auto DAssetEditorSubsystem::NotifyAssetOpened(DObject* Asset, IAssetEditorInstance* Instance) -> void

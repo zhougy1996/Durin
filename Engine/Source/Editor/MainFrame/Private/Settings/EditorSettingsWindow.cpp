@@ -1,4 +1,5 @@
 #include "Settings/EditorSettingsWindow.h"
+#include "Application/MonaApplication.h"
 
 #include "Engine/Engine.h"
 #include "Misc/StringHelper.h"
@@ -40,7 +41,7 @@ namespace Durin::MainFrame
 			auto Save = [&Host](EEditorColorTheme Theme, float Scale) {
 				auto Next = Host;
 				Next.SetColorTheme(Theme);
-				Next.SetDisplaySettings(Host.GetWindowWidth(), Host.GetWindowHeight(), Scale);
+				Next.SetUIScale(Scale);
 				if (!Next.Save()) return false;
 				Host = Next;
 				ApplyAppearanceSettings(Host);
@@ -109,10 +110,11 @@ namespace Durin::MainFrame
 	{
 		if (!Root)
 		{
+			FEditorSettingsRegistry::Get().OnPagesChanged.AddSP(shared_from_this(), &FEditorSettingsWindow::RequestRebuild);
 			Root = std::make_shared<MVerticalBox>();
 			Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 			Search->SetOnTextChanged([Weak = weak_from_this()](std::string_view) {
-				if (auto Self = Weak.lock()) Self->Dirty = true;
+				if (auto Self = Weak.lock()) Self->RequestRebuild();
 			});
 			auto SearchLabel = std::make_shared<MLabel>("Search settings", &FMonaStyles::Heading);
 			SearchLabel->SetToolTipText("Separate alternatives with commas. Prefix exclusions with a minus sign.");
@@ -137,22 +139,22 @@ namespace Durin::MainFrame
 		return Root;
 	}
 
-	auto FEditorSettingsWindow::Refresh() -> void
+	auto FEditorSettingsWindow::RequestRebuild() -> void
 	{
-		const bool Changed = Revision != FEditorSettingsRegistry::Get().GetRevision();
-		if (Changed || Dirty || Editable != (!CanEdit || CanEdit()))
-		{
-			Rebuild(false);
-		}
+		if (RebuildPending) return;
+		RebuildPending = true;
+		// Invalidate callbacks immediately, but never replace controls inside a commit.
+		++Generation;
+		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+			if (auto Self = Weak.lock(); Self && Self->RebuildPending) Self->Rebuild(false);
+		});
 	}
 
 	auto FEditorSettingsWindow::Rebuild(bool OpenPage) -> void
 	{
 		auto& Registry = FEditorSettingsRegistry::Get();
-		Revision = Registry.GetRevision();
 		++Generation;
-		Dirty = false;
-		CanEdit = {};
+		RebuildPending = false;
 		auto Pages = Registry.GetPages();
 		Pages.insert(Pages.begin(), {Appearance(Host), Display(Host)});
 		std::erase_if(Pages, [&](const auto& Page) { return !Matches(Page, Search->GetCurrentText()); });
@@ -175,7 +177,7 @@ namespace Durin::MainFrame
 				Heading = false;
 				auto Button = MButton::Create(Page.Label, [Weak = weak_from_this(), Id = Page.Id, Token = Generation] {
 					if (auto Self = Weak.lock(); Self && Self->Generation == Token
-						&& Self->Revision == FEditorSettingsRegistry::Get().GetRevision() && Self->SelectedPage != Id)
+						&& Self->SelectedPage != Id)
 					{
 						Self->SelectedPage = Id;
 						Self->Rebuild(true);
@@ -186,32 +188,40 @@ namespace Durin::MainFrame
 			}
 		}
 		Categories->SetContent(List);
+		if (Active == Pages.end()) ActivePage.reset();
+		else
+		{
+			if (!ActivePage || ActivePage->RegistrationId != Active->RegistrationId) OpenPage = true;
+			ActivePage = std::move(*Active);
+			if (OpenPage && ActivePage->OnOpen) ActivePage->OnOpen();
+		}
+		if (OpenPage || !ActivePage) Error->SetText("");
+		RebuildFields();
+	}
+
+	auto FEditorSettingsWindow::RebuildFields() -> void
+	{
 		auto Scroll = std::make_shared<MScrollBox>();
 		Fields = std::make_shared<MVerticalBox>();
 		Buttons.reset();
 		Scroll->AddChild(Fields);
 		Content->SetContent(Scroll);
-		Editable = true;
-		if (!Pages.empty() && ActiveRegistration != Active->RegistrationId) OpenPage = true;
-		if (OpenPage || Pages.empty()) Error->SetText("");
-		if (Pages.empty()) return Note("No matching settings. Try another search.");
-		ActiveRegistration = Active->RegistrationId;
-		if (OpenPage && Active->OnOpen) Active->OnOpen();
-		CanEdit = Active->CanEdit;
-		Editable = !CanEdit || CanEdit();
-		Add(std::make_shared<MLabel>(Active->Label, &FMonaStyles::Heading));
-		Note(Active->Description);
-		Active->Describe(*this);
-		if (Active->Reset) Action("Restore page defaults", true, [Reset = Active->Reset](std::string&) { return Reset(); });
+		if (!ActivePage) return Note("No matching settings. Try another search.");
+		if (ActivePage->CanEdit)
+			Fields->SetEnabled(TAttribute<bool>::CreateLambda([Current = Guard()] { return bool(Current()); }));
+		Add(std::make_shared<MLabel>(ActivePage->Label, &FMonaStyles::Heading));
+		Note(ActivePage->Description);
+		ActivePage->Describe(*this);
+		if (ActivePage->Reset) Action("Restore page defaults", true, [Reset = ActivePage->Reset](std::string&) { return Reset(); });
 	}
 
 	auto FEditorSettingsWindow::Guard() -> std::function<std::shared_ptr<FEditorSettingsWindow>()>
 	{
 		// A menu or a deferred text commit may outlive the feature which supplied its operations.
-		return [Weak = weak_from_this(), Token = Generation]() -> std::shared_ptr<FEditorSettingsWindow> {
+		return [Weak = weak_from_this(), Form = std::weak_ptr(Fields)]() -> std::shared_ptr<FEditorSettingsWindow> {
 			auto Self = Weak.lock();
-			if (!Self || Token != Self->Generation || Self->Revision != FEditorSettingsRegistry::Get().GetRevision()
-				|| (Self->CanEdit && !Self->CanEdit())) return {};
+			if (!Self || Self->RebuildPending || Self->Fields != Form.lock() || !Self->ActivePage) return {};
+			if (Self->ActivePage->CanEdit && !Self->ActivePage->CanEdit()) return {};
 			return Self;
 		};
 	}
@@ -220,7 +230,11 @@ namespace Durin::MainFrame
 	{
 		if (!Accepted && Message.empty()) Message = "Could not save settings. Check the configuration directory.";
 		Error->SetText(std::move(Message));
-		Dirty = true;
+		// Describing a page can add dependent fields, but a commit never changes the category list.
+		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Form = std::weak_ptr(Fields)] {
+			if (auto Self = Weak.lock(); Self && !Self->RebuildPending && Self->Fields == Form.lock())
+				Self->RebuildFields();
+		});
 		return Accepted;
 	}
 

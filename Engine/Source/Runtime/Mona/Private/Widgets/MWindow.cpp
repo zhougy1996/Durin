@@ -257,12 +257,16 @@ namespace Durin
 
 	auto MWindow::SetCachedScreenPosition(const FVector2f& NewScreenPosition) -> void
 	{
+		if (ScreenPosition == NewScreenPosition) return;
 		ScreenPosition = NewScreenPosition;
+		if (GeometryChangedHandler) GeometryChangedHandler();
 	}
 
 	auto MWindow::SetCachedSize(const FVector2f& NewSize) -> void
 	{
+		if (Size == NewSize) return;
 		Size = NewSize;
+		if (GeometryChangedHandler) GeometryChangedHandler();
 	}
 
 	auto MWindow::SetCachedViewportSize(const FVector2f& NewViewportSize) -> void
@@ -308,7 +312,7 @@ namespace Durin
 
 	auto MWindow::IsMinimized() const -> bool
 	{
-		return NativeWindow->IsMinimized();
+		return NativeWindow && NativeWindow->IsMinimized();
 	}
 
 	auto MWindow::IsMaximized() const -> bool

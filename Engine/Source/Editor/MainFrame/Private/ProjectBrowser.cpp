@@ -1,4 +1,8 @@
 #include "ProjectBrowser.h"
+#include "Application/MonaApplication.h"
+#include "Dialogs/FileDialog.h"
+#include "Widgets/MWindow.h"
+#include "Window/GenericWindow.h"
 
 #include "Misc/Paths.h"
 #include "Project/Project.h"
@@ -51,17 +55,21 @@ namespace Durin::MainFrame
 			DURIN_WARN("{}", Saved.error().ToString());
 	}
 
-	auto FProjectBrowser::Create(bool CanReturn, std::string StartupError, FProjectHistory History)
+	auto FProjectBrowser::Create(std::function<void(std::string)> OnOpen, std::string StartupError,
+		std::function<void()> OnClose)
 		-> std::shared_ptr<FProjectBrowser>
 	{
-		auto View = std::make_shared<FProjectBrowser>(std::move(History));
-		View->AllowClose = CanReturn;
+		auto View = std::make_shared<FProjectBrowser>();
+		View->OpenProject = std::move(OnOpen);
+		View->Close = std::move(OnClose);
 		const std::weak_ptr<FProjectBrowser> Weak = View;
 		auto Header = std::make_shared<MHorizontalBox>();
 		Header->AddChild(std::make_shared<MLabel>("Recent Projects", &FMonaStyles::Heading), FMonaBoxSize::Fill(),
 			{.Vertical = EMonaAlign::Center});
 		Header->AddChild(MButton::Create("Open Other Project...", [Weak] {
-			if (auto V = Weak.lock()) V->Queue(EAction::Browse);
+			Mona::FMonaApplication::Get().Defer([Weak] {
+				if (auto V = Weak.lock(); V && V->IsMounted()) V->Browse();
+			});
 		}));
 		View->AddChild(Header, {}, {.Padding = {16, 16, 16, 8}});
 		if (!StartupError.empty())
@@ -78,14 +86,22 @@ namespace Durin::MainFrame
 		List->SetOnSelectionChanged([Weak](const FMonaListSelectionModel& Selection, EMonaSelectInfo) {
 			if (auto V = Weak.lock()) V->Select(Selection.GetSelectorItem().value_or(FMonaListItemId{}));
 		});
-		List->Activate = [Weak] {
-			if (auto V = Weak.lock(); V && V->Open->IsEnabled()) V->Queue(EAction::Open);
+		auto WithSelection = [Weak](auto Execute) {
+			return [Weak, Execute] {
+				if (auto V = Weak.lock(); V && !V->Selection.empty())
+					Mona::FMonaApplication::Get().Defer([Weak, Execute, Path = V->Selection] {
+						if (auto Owner = Weak.lock(); Owner && Owner->IsMounted()) std::invoke(Execute, *Owner, Path);
+					});
+			};
 		};
-		List->SetOnMouseButtonDoubleClick([Weak](FMonaListItemId Item) {
+		List->Activate = [Weak, Activate = WithSelection(&FProjectBrowser::OpenPath)] {
+			if (auto V = Weak.lock(); V && V->Open->IsEnabled()) Activate();
+		};
+		List->SetOnMouseButtonDoubleClick([Weak, Activate = List->Activate](FMonaListItemId Item) {
 			if (auto V = Weak.lock())
 			{
 				V->Select(Item);
-				if (V->Open->IsEnabled()) V->Queue(EAction::Open);
+				Activate();
 			}
 		});
 		View->Empty = std::make_shared<MLabel>("No recent projects. Open a .dproject file to get started.");
@@ -94,15 +110,13 @@ namespace Durin::MainFrame
 		View->Message = std::make_shared<MEllipsisLabel>("");
 		View->AddChild(View->Message, {}, {.Padding = {16, 6, 16, 6}});
 		auto Actions = std::make_shared<MHorizontalBox>();
-		View->Remove = MButton::Create("Remove from Recent", [Weak] {
-			if (auto V = Weak.lock()) V->Queue(EAction::Remove);
-		});
+		View->Remove = MButton::Create("Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
 		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
 		Actions->AddChild(View->Remove);
 		Actions->AddChild(std::make_shared<MLabel>(""), FMonaBoxSize::Fill());
-		if (CanReturn)
+		if (View->Close)
 			Actions->AddChild(MButton::Create("Back to Current Project", [Weak] {
-				if (auto V = Weak.lock()) V->Closing = true;
+				if (auto V = Weak.lock()) V->Close();
 			}), {}, {.Padding = {0, 0, 8, 0}});
 		View->Open = MButton::Create("Open", List->Activate);
 		View->Open->SetStyleRole(&FMonaStyles::Primary);
@@ -114,8 +128,8 @@ namespace Durin::MainFrame
 
 	auto FProjectBrowser::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (!AllowClose || Event.GetAction() != EMonaAction::Back) return {};
-		Closing = true;
+		if (!Close || Event.GetAction() != EMonaAction::Back) return {};
+		Close();
 		return {true};
 	}
 
@@ -156,48 +170,37 @@ namespace Durin::MainFrame
 		if (!Loaded) SetError(Loaded.error().ToString());
 	}
 
-	auto FProjectBrowser::Queue(EAction Action) -> void
+	auto FProjectBrowser::RemoveRecent(const std::string& Path) -> void
 	{
-		Pending = Action;
-		PendingPath = Selection;
+		// Another editor may have updated the shared history since this window opened.
+		auto Current = History;
+		if (auto Loaded = Current.Load(); !Loaded) return SetError(Loaded.error().ToString());
+		const auto Removed = Current.Remove(Path);
+		Load();
+		if (!Removed) SetError(Removed.error().ToString());
 	}
 
-	auto FProjectBrowser::Tick(void* Parent, const std::function<decltype(OpenFileDialog)>& Picker) -> std::optional<std::string>
+	auto FProjectBrowser::Browse() -> void
 	{
-		if (Closing || Pending == EAction::None) return {};
-		const auto Action = std::exchange(Pending, EAction::None);
-		auto Path = std::exchange(PendingPath, {});
-		if (Action == EAction::Remove)
-		{
-			// Another editor may have updated the shared history since this window opened.
-			auto Current = History;
-			if (auto Loaded = Current.Load(); !Loaded)
-			{
-				SetError(Loaded.error().ToString());
-				return {};
-			}
-			const auto Removed = Current.Remove(Path);
-			Load();
-			if (!Removed) SetError(Removed.error().ToString());
-			return {};
-		}
-		if (Action == EAction::Browse)
-		{
-			FFileDialogRequest Request;
-			Request.ParentWindowHandle = Parent;
-			Request.Title = "Open a Durin Project";
-			Request.Filters = {{"Durin Project", "*.dproject"}};
-			Request.InitialDirectory = FPaths::RootDir();
-			const auto Result = Picker(Request);
-			if (Result.Status == EFileDialogStatus::Error) SetError(Result.ErrorMessage);
-			if (Result.Status != EFileDialogStatus::Selected) return {};
-			Path = Result.FilePath;
-		}
-		if (Path.empty()) return {};
+		auto Window = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
+		if (!Window || !Window->GetNativeWindow()) return;
+		FFileDialogRequest Request;
+		Request.ParentWindowHandle = Window->GetNativeWindow()->GetOSNativeWindowHandle();
+		Request.Title = "Open a Durin Project";
+		Request.Filters = {{"Durin Project", "*.dproject"}};
+		Request.InitialDirectory = FPaths::RootDir();
+		const auto Result = OpenFileDialog(Request);
+		if (!IsMounted()) return;
+		if (Result.Status == EFileDialogStatus::Error) SetError(Result.ErrorMessage);
+		if (Result.Status == EFileDialogStatus::Selected) OpenPath(Result.FilePath);
+	}
+
+	auto FProjectBrowser::OpenPath(std::string Path) -> void
+	{
+		if (Path.empty()) return;
 		std::string Error;
-		if (FProjectDescriptor{}.Load(Path, Error)) return NormalizeProjectFile(Path);
+		if (FProjectDescriptor{}.Load(Path, Error)) return OpenProject(NormalizeProjectFile(Path));
 		Load(Path);
 		SetError(std::move(Error));
-		return {};
 	}
 }

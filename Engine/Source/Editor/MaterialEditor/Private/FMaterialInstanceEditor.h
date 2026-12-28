@@ -25,7 +25,6 @@ namespace Durin::MaterialEditor
 		~FMaterialInstanceEditor() override;
 		auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		auto GetLayoutVersion() const -> uint32 override;
-		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		auto OnOpenAsset(DObject& Object) -> bool override;
 		auto OnActivateAsset(DObject& Object) -> void override;
 		auto OnCloseAsset(DObject& Object) -> void override;

@@ -71,11 +71,16 @@ namespace Durin::ContentBrowser::Private
 		auto Hit(FVector2f Point) const -> FId;
 		auto Reveal(FId Item) -> void;
 		std::function<bool(const FContentBrowserItemKey&)> IsSelected;
-		auto Present(FContentBrowserThumbnailReferences& References, FId Cursor) -> void;
+		std::function<void()> OnVisibleRowsChanged;
+		auto RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void;
+		auto Present(const FContentBrowserThumbnailReferences& References, FId Cursor) -> void;
 		auto GetColumns() const -> size_t { return Columns; }
 		const FBrowserTileLayout Tile;
 
 	private:
+		auto UpdateChildrenAfterLayout() -> void override;
+		size_t FirstRow = 0, RowCount = 0;
+		bool RowsChanged = true;
 		auto GenerateCards(FId Row, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget>;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override;

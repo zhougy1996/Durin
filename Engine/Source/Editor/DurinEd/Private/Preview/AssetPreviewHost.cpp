@@ -129,13 +129,12 @@ namespace Durin
 			ViewportWidget = std::make_shared<MAssetPreviewViewport>();
 			ViewportWidget->PendingStudioLight = StudioLight;
 			SceneViewport = FSceneViewport::CreateOffscreen(
-				ViewportClient.get(), PreviewScene->GetRenderScene());
+				ViewportClient.get(), ViewportWidget, PreviewScene->GetRenderScene());
 			if (!SceneViewport)
 			{
 				Error = "The asset preview viewport could not be created.";
 				return;
 			}
-			ViewportWidget->SetDisplaySource(SceneViewport);
 			GEngine->RegisterAuxiliarySceneViewport(SceneViewport);
 			bViewportRegistered = true;
 			if (Config.bBeginPlay)

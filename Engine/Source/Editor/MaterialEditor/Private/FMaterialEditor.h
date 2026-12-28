@@ -37,7 +37,6 @@ namespace Durin::MaterialEditor
 	{
 	public:
 		MATERIALEDITOR_API auto RequestReload() -> void;
-		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		auto GetLayoutVersion() const -> uint32 override;
 		auto OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void override;
 		FMaterialEditor();
@@ -48,17 +47,12 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto OnOpenAsset(DObject& Object) -> bool override;
 		MATERIALEDITOR_API auto OnActivateAsset(DObject& Object) -> void override;
 		MATERIALEDITOR_API auto RequestDeactivate() -> bool override;
-		MATERIALEDITOR_API auto OnCloseAsset(DObject& Object) -> void override;
 		MATERIALEDITOR_API auto OnSaveAsset(DObject& Object) -> bool override;
 		MATERIALEDITOR_API auto OnDiscardAsset(DObject& Object) -> bool override;
 		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
-		auto OnRequestCloseAsset(DObject& Asset) -> bool override;
-		auto NeedsCloseConfirmation(const DObject& Asset) const -> bool override;
-		auto ApplyBeforeClose(DObject& Asset) -> bool override;
-		auto PrepareToDiscardDraft(DObject& Asset) -> bool override;
-		auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse override { return EAssetEditorCloseResponse::Apply; }
+		auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool override;
 		MATERIALEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		MATERIALEDITOR_API auto OnCanUndo() const -> bool override;
 		MATERIALEDITOR_API auto OnCanRedo() const -> bool override;
@@ -74,6 +68,7 @@ namespace Durin::MaterialEditor
 	private:
 		auto ResetSession(DObject& Source) -> bool;
 		auto ResetEditingSession(DMaterial& Source) -> bool;
+		auto ReleaseEditorSession() -> void;
 		auto ReleaseActiveSession() -> void;
 		auto GetActiveMaterial() const -> DMaterialInterface*;
 		auto HasUnappliedChanges() const -> bool;

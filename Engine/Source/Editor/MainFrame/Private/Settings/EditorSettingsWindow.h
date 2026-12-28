@@ -23,11 +23,11 @@ namespace Durin::MainFrame
 	public:
 		explicit FEditorSettingsWindow(FMainFrameSettings& Settings, PropertyEditor::FReferenceActions Actions = {});
 		auto Open(std::string Page, std::function<void()> Close) -> std::shared_ptr<MWidget>;
-		auto Refresh() -> void;
 
 	private:
-		friend struct FEditorSettingsWindowTestAccess;
+		auto RequestRebuild() -> void;
 		auto Rebuild(bool OpenPage) -> void;
+		auto RebuildFields() -> void;
 		auto Add(const std::shared_ptr<MWidget>& Widget) -> void;
 		auto Guard() -> std::function<std::shared_ptr<FEditorSettingsWindow>()>;
 		auto Finish(bool Accepted, std::string Message = {}) -> bool;
@@ -50,9 +50,8 @@ namespace Durin::MainFrame
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MLabel> Error;
 		std::string SelectedPage = "editor.appearance";
-		std::function<bool()> CanEdit;
-		uint64 Revision = 0, Generation = 0, ActiveRegistration = 0;
-		bool Editable = true;
-		bool Dirty = false;
+		std::optional<FEditorSettingsPage> ActivePage;
+		uint64 Generation = 0;
+		bool RebuildPending = false;
 	};
 }

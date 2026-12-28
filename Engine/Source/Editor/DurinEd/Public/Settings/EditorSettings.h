@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
+#include "Delegates/Delegate.h"
 
 namespace Durin
 {
@@ -60,17 +61,15 @@ namespace Durin
 	{
 	public:
 		static auto Get() -> FEditorSettingsRegistry&;
-		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetPages() const -> std::vector<FEditorSettingsPage> { return Pages; }
 		auto RequestOpen(std::string PageId = {}) -> void;
-		auto TakeOpenRequest() -> std::optional<std::string>;
+		TMulticastDelegate<void(std::string)> OnOpenRequested;
+		TMulticastDelegate<void()> OnPagesChanged;
 	private:
 		friend class FEditorSettingsPageRegistration;
 		auto Register(FEditorSettingsPage Page) -> uint64;
 		auto Unregister(uint64 Handle) -> void;
 		std::vector<FEditorSettingsPage> Pages;
 		uint64 NextHandle = 1;
-		uint64 Revision = 0;
-		std::optional<std::string> OpenRequest;
 	};
 }

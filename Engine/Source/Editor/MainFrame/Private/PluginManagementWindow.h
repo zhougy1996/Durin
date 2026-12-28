@@ -20,8 +20,7 @@ namespace Durin::MainFrame
         using FContext = std::function<bool(FPluginManagementContext&, std::string&)>;
         explicit FPluginManagementWindow(FContext InContext = MakePluginManagementContext)
             : GetContext(std::move(InContext)) {}
-        auto Open() -> std::shared_ptr<MWidget>;
-        auto TakeRestartRequest() -> std::optional<std::string>;
+        auto Open(std::function<void(std::string)> RequestRestart) -> std::shared_ptr<MWidget>;
         auto CheckRestartReady() -> std::optional<std::string>;
 
     private:
@@ -39,7 +38,6 @@ namespace Durin::MainFrame
         std::shared_ptr<MLabel> Summary, Empty, Status, Notice;
         std::shared_ptr<MButton> Save, Cancel, Restart, Copy;
         std::string Error, Diagnostic;
-        bool bRestartRequested = false;
         auto Reload() -> void;
         auto Update() -> void;
         auto ApplyFilter() -> void;

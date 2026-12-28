@@ -8630,8 +8630,7 @@ TEST_F(FPackageAssetTests, BatchFailureKeepsIndependentCommitsAndReportsEachPack
 	for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-#if DURIN_WITH_EDITOR
-TEST_F(FPackageAssetTests, SaveAllReturnsBeforeCaptureAndDrainsOnlySubmittedWorkOnCancel)
+TEST_F(FPackageAssetTests, CancellingABatchDrainsOnlySubmittedWrites)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -8645,18 +8644,17 @@ TEST_F(FPackageAssetTests, SaveAllReturnsBeforeCaptureAndDrainsOnlySubmittedWork
 		Asset->GetPackage()->MarkDirty();
 		Owners.emplace_back(Asset);
 	}
-	struct FReset { ~FReset() { FEditorFileUtils::SetSavePrompt({}); } } Reset;
-	FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
-	auto Batch = FEditorFileUtils::BeginSaveAll();
-	ASSERT_TRUE(Batch);
+	std::vector<DPackage*> Packages;
+	for (const auto& Asset : Owners) Packages.push_back(Asset->GetPackage());
+	FAssetSaveBatch Batch(Packages);
 	for (const auto& Asset : Owners) EXPECT_TRUE(Asset->GetPackage()->IsDirty());
-	ASSERT_FALSE(Batch->Tick());
+	ASSERT_FALSE(Batch.Tick());
 	const auto Submitted = std::ranges::count_if(Owners, [](const auto& Asset) { return !Asset->GetPackage()->IsDirty(); });
 	EXPECT_GT(Submitted, 0);
 	EXPECT_LT(Submitted, Owners.size());
-	Batch->Cancel();
-	const auto Report = Batch->Finish();
-	EXPECT_TRUE(Batch->IsCanceled());
+	Batch.Cancel();
+	const auto Report = Batch.Finish();
+	EXPECT_TRUE(Batch.IsCanceled());
 	ASSERT_EQ(Report.Outcomes.size(), Owners.size());
 	EXPECT_EQ(std::ranges::count_if(Report.Outcomes, [](const auto& Row) {
 		return IsPackageSaveCommitted(Row.Result);
@@ -8670,6 +8668,7 @@ TEST_F(FPackageAssetTests, SaveAllReturnsBeforeCaptureAndDrainsOnlySubmittedWork
 	}
 }
 
+#if DURIN_WITH_EDITOR
 TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
 {
 	using namespace Durin;
@@ -8694,13 +8693,10 @@ TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
 		if (Mode && std::string_view(Mode) == "tick")
 		{
 			for (auto* Package : Packages) Package->MarkDirty();
-			struct FReset { ~FReset() { FEditorFileUtils::SetSavePrompt({}); } } Reset;
-			FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
 			using Clock = std::chrono::steady_clock;
 			const auto Start = Clock::now();
-			auto Batch = FEditorFileUtils::BeginSaveAll();
-			ASSERT_TRUE(Batch);
-			ASSERT_EQ(Batch->NumPackages(), Packages.size());
+			FAssetSaveBatch Batch(Packages);
+			ASSERT_EQ(Batch.NumPackages(), Packages.size());
 			const double BeginMs = std::chrono::duration<double, std::milli>(Clock::now() - Start).count();
 			double MaxTickMs = 0;
 			bool Done = false;
@@ -8709,12 +8705,12 @@ TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
 				const auto Before = Clock::now();
 				ASSERT_LT(Before - Start, std::chrono::minutes(3));
 				ProcessThreadUntilIdle();
-				Done = Batch->Tick();
+				Done = Batch.Tick();
 				MaxTickMs = std::max(MaxTickMs, std::chrono::duration<double, std::milli>(Clock::now() - Before).count());
 				std::this_thread::yield();
 			}
-			ASSERT_TRUE(Batch->Finish());
-			std::printf("[AssetSaveAll] count=%d begin_ms=%.3f max_tick_ms=%.3f elapsed_ms=%.3f\n", Count, BeginMs,
+			ASSERT_TRUE(Batch.Finish());
+			std::printf("[AssetSaveBatch] count=%d begin_ms=%.3f max_tick_ms=%.3f elapsed_ms=%.3f\n", Count, BeginMs,
 				MaxTickMs, std::chrono::duration<double, std::milli>(Clock::now() - Start).count());
 			continue;
 		}

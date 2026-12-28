@@ -23,20 +23,22 @@ namespace Durin
 				.Mutation = ContentBrowser::EContentMutation::MutatesContent,
 				.IsApplicable = [this](const auto& Context) { return !ImportDialog && !Context.VirtualDirectory.empty(); },
 				.Invoke = [this](const auto& Invocation) {
-					Presentation.Bind(Invocation.Host);
 					ImportDialog = AssetForge::Builtins::ISceneImportWindow::Open(AssetForge::Builtins::ESceneSource::Gltf,
 						Invocation.Context.VirtualDirectory, ContentBrowser::MakeImportDialogCallbacks(Invocation, {}), {});
-				},
-				.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
-					Presentation.Draw(Host, [&] {
+					if (!ImportDialog) return;
+					Presentation.Bind(Invocation.Host, [this](const ContentBrowser::FExtensionHost& Host) {
 						auto Dialog = ImportDialog;
-						if (Dialog && !Dialog->Tick([&] {
-							return Allowed && !Host.IsExpired() && Dialog == ImportDialog && Host.CanMutateContent && Host.CanMutateContent();
-						}) && Dialog == ImportDialog) ImportDialog.reset();
-					}, [&] { ImportDialog.reset(); });
+						if (!Dialog->Tick([&] {
+							return !Host.IsExpired() && Dialog == ImportDialog && Host.CanMutateContent && Host.CanMutateContent();
+						}) && Dialog == ImportDialog)
+						{
+							Presentation.Reset();
+							ImportDialog.reset();
+						}
+					});
 				},
 				.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
-					Presentation.Stop(Lifetime, [&] { ImportDialog.reset(); });
+					if (Presentation.Stop(Lifetime)) ImportDialog.reset();
 				}}, Error);
 			require(ImportExtension.IsValid());
 
@@ -45,6 +47,7 @@ namespace Durin
 		auto ShutdownModule() -> void override
 		{
 			ImportExtension.Reset();
+			Presentation.Reset();
 			ImportDialog.reset();
 			ImportAdapter.reset();
 			SaveReadinessRegistration.Reset();

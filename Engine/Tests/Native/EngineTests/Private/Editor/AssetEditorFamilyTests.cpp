@@ -177,9 +177,9 @@ namespace
 		EXPECT_EQ(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
 		ASSERT_TRUE(Toolkit->Redo());
 		EXPECT_NE(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
-		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		ASSERT_TRUE(Toolkit->SaveCurrent());
 		Instance->MarkPackageDirty();
-		ASSERT_TRUE(Toolkit->DiscardAsset(*Instance)) << Toolkit->GetLastOperationError();
+		ASSERT_TRUE(Toolkit->DiscardAsset(*Instance));
 		auto* Reopened = Cast<DMaterialInstance>(Toolkit->GetActiveAsset());
 		ASSERT_TRUE(Reopened);
 		EXPECT_NE(Reopened->GetPropertyOverrides().bOverrideTwoSided, Original);
@@ -200,7 +200,7 @@ namespace
 			ASSERT_TRUE(EditorInstance->GetToolkit()->SaveCurrent());
 			if (Instance) ASSERT_TRUE(Instance->SetScalarParameterValue(Opacity, 0.75f));
 			Object->MarkPackageDirty();
-			ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Object)) << EditorInstance->GetToolkit()->GetLastOperationError();
+			ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Object));
 			Object = EditorInstance->GetEditingObjects().front();
 			if (Source == Fixtures.MaterialInstance)
 			{
@@ -249,7 +249,7 @@ namespace
 		ASSERT_EQ(1u, DraftChanges.size());
 		EXPECT_EQ(Source->GetName(), DraftChanges.front().Label);
 		EXPECT_EQ(Source->GetObjectPath(), DraftChanges.front().ResourcePath);
-		ASSERT_TRUE(Toolkit->SaveForExit());
+		ASSERT_TRUE(AssetEditorSubsystem->SaveAllEditedAssets());
 		EXPECT_EQ(Working->GetRootPosition(), Source->GetRootPosition());
 		EXPECT_FALSE(SourcePackage->IsDirty());
 
@@ -258,16 +258,14 @@ namespace
 		ASSERT_EQ(1u, SourceChanges.size());
 		EXPECT_EQ(Source->GetName(), SourceChanges.front().Label);
 		EXPECT_TRUE(std::ranges::contains(FEditorFileUtils::GetDirtyPackages(true, true), SourcePackage));
-		ASSERT_TRUE(Toolkit->SaveForExit());
+		ASSERT_TRUE(AssetEditorSubsystem->SaveAllEditedAssets());
 
 		const auto SavedPosition = Source->GetRootPosition();
 		Working->SetRootPosition(OriginalPosition.first, OriginalPosition.second);
 		EXPECT_FALSE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-		const auto Prompt = Toolkit->GetPendingClosePrompt();
-		ASSERT_TRUE(Prompt);
-		ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
-		FEditorEngineTestAccess::SetStartupState(*Host, EHostStartupState::Ready);
-		Host->Tick(0.0f, false);
+		EXPECT_TRUE(Toolkit->IsEditorOpen());
+		ASSERT_TRUE(Toolkit->DiscardAsset(*Source));
+		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_TRUE(Toolkit->GetUnsavedChanges().empty());
 		EXPECT_EQ(SavedPosition, Source->GetRootPosition());
@@ -410,7 +408,7 @@ namespace
 		Function->MarkPackageDirty();
 		EXPECT_TRUE(FunctionToolkit->IsAssetDirty(*Function));
 		EXPECT_EQ(FunctionToolkit->GetUnsavedChanges().size(), 1u);
-		ASSERT_TRUE(FunctionToolkit->SaveForExit());
+		ASSERT_TRUE(AssetEditorSubsystem->SaveAllEditedAssets());
 		EXPECT_FALSE(FunctionToolkit->IsAssetDirty(*Function));
 		ASSERT_TRUE(Open(*Material));
 		EXPECT_EQ(MaterialToolkit, AssetEditorSubsystem->GetActiveAssetToolkit());
@@ -486,21 +484,21 @@ namespace
 			return Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Second, SRGB))->SetValue(Value) == Durin::PropertyEditor::FPropertyAccess::Success;
 		};
 		ASSERT_TRUE(SetSRGB(!Original));
-		ASSERT_NE(Second->IsSRGB(), Original) << Toolkit->GetLastOperationError();
+		ASSERT_NE(Second->IsSRGB(), Original);
 		EXPECT_EQ(First->IsSRGB(), Unedited);
 		ASSERT_TRUE(Toolkit->Undo());
 		EXPECT_EQ(Second->IsSRGB(), Original);
 		ASSERT_TRUE(Toolkit->Redo());
 		EXPECT_NE(Second->IsSRGB(), Original);
 		ASSERT_TRUE(Second->FinishCachePlatformData());
-		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		ASSERT_TRUE(Toolkit->SaveCurrent());
 		EXPECT_FALSE(Second->GetPackage()->IsDirty());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		ASSERT_EQ(Toolkit->GetActiveAsset(), Second);
 		ASSERT_TRUE(SetSRGB(Original));
 		ASSERT_EQ(Second->IsSRGB(), Original);
 		ASSERT_TRUE(Second->FinishCachePlatformData());
-		ASSERT_TRUE(Toolkit->DiscardAsset(*Second)) << Toolkit->GetLastOperationError();
+		ASSERT_TRUE(Toolkit->DiscardAsset(*Second));
 		auto* Reloaded = Cast<DTexture2D>(Toolkit->GetActiveAsset());
 		ASSERT_TRUE(Reloaded && Reloaded != Second);
 		EXPECT_NE(Reloaded->IsSRGB(), Original);
@@ -563,7 +561,7 @@ namespace
 		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
 		EXPECT_TRUE(EditorInstance->GetToolkit()->IsAssetDirty(*Collection));
 		EXPECT_TRUE(WorldState->SetValue(*Collection, Declaration.Name, FVector4(8)));
-		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Collection)) << EditorInstance->GetToolkit()->GetLastOperationError();
+		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Collection));
 		const auto Objects = EditorInstance->GetEditingObjects();
 		ASSERT_EQ(1u, Objects.size());
 		EXPECT_NE(Collection, Objects.front());
@@ -697,7 +695,7 @@ namespace
 		EXPECT_EQ(Modal.Prompts, 0);
 		auto* Current = Toolkit->GetActiveAsset();
 		ASSERT_NE(nullptr, Current);
-		ASSERT_NE(Original, Current) << Toolkit->GetLastOperationError();
+		ASSERT_NE(Original, Current);
 		Current->GetPackage()->MarkDirty();
 		Toolkit->RequestReload();
 		ASSERT_EQ(Toolkit->GetActiveAsset(), Current);
@@ -706,7 +704,7 @@ namespace
 		Toolkit->RequestReload();
 		EXPECT_EQ(Modal.Prompts, 2);
 		ASSERT_NE(nullptr, Toolkit->GetActiveAsset());
-		ASSERT_NE(Current, Toolkit->GetActiveAsset()) << Toolkit->GetLastOperationError();
+		ASSERT_NE(Current, Toolkit->GetActiveAsset());
 		EXPECT_FALSE(Toolkit->GetActiveAsset()->GetPackage()->IsDirty());
 	}
 
@@ -740,14 +738,12 @@ namespace
 		Toolkit->RequestReload();
 		ASSERT_EQ(Toolkit->GetActiveAsset(), Original);
 		EXPECT_TRUE(Original->GetPackage()->IsDirty());
-		EXPECT_NE(Toolkit->GetLastOperationError().find("session changed"), std::string::npos);
 
 		Modal.AfterDecision = [&] { EXPECT_EQ(Toolkit->GetActiveAsset(), Original); };
 		Toolkit->RequestReload();
 		EXPECT_EQ(Modal.Prompts, 5);
-		EXPECT_TRUE(Toolkit->GetLastOperationError().empty());
 		ASSERT_NE(nullptr, Toolkit->GetActiveAsset());
-		ASSERT_NE(Toolkit->GetActiveAsset(), Original) << Toolkit->GetLastOperationError();
+		ASSERT_NE(Toolkit->GetActiveAsset(), Original);
 		EXPECT_FALSE(Toolkit->GetActiveAsset()->GetPackage()->IsDirty());
 	}
 
@@ -801,7 +797,7 @@ namespace
 		auto* View = Testing::FindReflectedEditor(AssetEditorSubsystem, Volume, EAssetOpenMethod::View);
 		ASSERT_NE(nullptr, View);
 		ASSERT_TRUE(SetSource(std::byte{39}));
-		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Volume)) << EditorInstance->GetToolkit()->GetLastOperationError();
+		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Volume));
 		auto* Replacement = EditorInstance->GetEditingObjects().front();
 		EXPECT_NE(Volume, Replacement);
 		EXPECT_EQ(View->GetEditingObjects(), std::vector<DObject*>{Replacement});

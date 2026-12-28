@@ -14,44 +14,72 @@ An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/
 
 ## Dock layout values
 
-[DockLayout](../../../Engine/Source/Runtime/MonaCore/Public/Docking/DockLayout.h) represents intent without widget pointers, platform handles or file access. Area zero uses the host's client size. Other areas store logical rectangles relative to a display work origin. A binary split stores the first child's share and derives the remainder. A stack holds ordered open keys and one selection. Hidden keys remain in the profile outside the visible tree. Closing forgets the key.
+[DockLayout](../../../Engine/Source/Runtime/MonaCore/Public/Docking/DockLayout.h) represents intent without widget pointers, platform handles or file access. Area zero uses the host's client size. Other areas store logical rectangles relative to a display work origin. A binary split stores the first child's share and derives the remainder. A stack holds ordered open keys and one selection. Closing a singleton panel keeps its key in the hidden list until it reopens. Closing a repeatable instance releases its key.
 
-[Dock::FTabManager](../../../Engine/Source/Runtime/MonaCore/Public/Docking/TabManager.h)
-owns the logical tree for one profile. `Apply` validates an edit and asks the
-host to present it. A rejected transfer leaves the previous layout active.
-Opening a key selects its tab. Split and float can open a registered panel
+[Dock::FTabManager](../../../Engine/Source/Runtime/Mona/Public/Docking/TabManager.h)
+owns the mounted areas for a profile. Create the manager with shared ownership.
+`Mount` takes a body resolver and optional tab caption factory. The manager
+creates each [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
+and binds it through a weak reference. Supply a parent window to enable floating. `OpenTab` activates an existing tab or opens it at
+the requested stack. `ActivateTab` and `MoveTab` require a live tab.
+`PlaceNode` splits the target stack on the requested side. `FloatTab`
+uses the parent window's display by default. An explicit display must still
+exist. Restoring a saved layout falls back to the primary display if needed.
+`FloatTabAt` uses the desktop drop point. All three paths use the same
+monitor-relative bounds and native window creation.
+`PersistLayout` gathers a snapshot for saving. `Unmount` collects the final
+state and disconnects the areas. Queued widget actions resolve their owner through the live area.
+Splitting and floating can open a registered panel
 directly at its destination. Moves use a surviving destination key and an
 insertion side. Removing the last tab collapses empty branches.
 
-Accepted changes request a deferred save through `SetOnPersistLayout`.
-The host calls `SavePersistentLayout` when due and on shutdown. A failed
-write leaves the live tree intact and schedules a retry.
+Each accepted change restarts the manager's delayed save. `SetOnPersistLayout`
+binds the storage callback. `SavePersistentLayout` cancels the delay and writes
+pending changes. `Unmount` flushes the final snapshot. A failed write keeps
+the live layout and reset intent available for retry.
 
-Mount [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
-directly in the host. Call `SetLayout` outside widget traversal with a validated
-node. Query the area for live tab membership and foreground state. Area ids
-survive edits and compaction within a session. Restore assigns fresh ids.
+`FMonaApplication::DeferAfter` schedules a one-shot callback on the UI thread
+using a monotonic clock. `CancelDeferred` removes a pending callback by handle.
+Due callbacks run after immediate actions outside modal pumps.
+
+Tab operations are synchronous. Input handlers use `FMonaApplication::Defer`
+to leave widget dispatch before moving bodies between windows.
+`ProcessDeferredEvents` drains the current batch in order outside modal pumps.
+The mounted host can supply `BeginEdit` to settle an edit before detaching
+live widgets. An empty guard rejects the transfer. The guard must still pass
+after attachment or Mona restores the original bodies. Foreground and close
+notifications follow successful publication.
+`AddWindowAsNativeChild` attaches a separate native surface to the Mona
+window hierarchy and shares the parent's shader preparation and style source.
+Platform popup ownership remains specific to popups. The host can decorate the area with menus and toolbars through
+`DecorateWindow`. The area holds the hidden window weakly. The manager shows it only after
+the transfer or full restore succeeds. Unbinding retires the window on
+rollback, reset, redock or shutdown. Embedded areas leave their host alone.
+A new split wraps the target stack. When a stack empties, its sibling replaces the parent
+splitter. An empty floating area releases its window.
 The [tab well](../../../Engine/Source/Runtime/Mona/Public/Docking/MTabWell.h)
 retains ordered tab widgets and switches foreground independently. A stack
-mounts only its selected body. Splitters read their resize targets from the
-current branches. Use `Dock::FitRoot` to fit the presentation without saving a
-window resize.
+mounts only its selected body. Splitters commit both shares on release and ask
+their manager to schedule a save. `GatherPersistentLayout` walks these branches and reads
+the committed splitter shares, ordered tabs and foreground selections.
 
-Use `MDockingArea::Transfer` to publish changes across areas together.
+Cross-area moves transfer the affected bodies as one operation.
 Only changed slots release their contents. A failed publication restores
 those slots and leaves tab order and selection intact. Retiring an area
 removes its callback targets.
 
-Tab drags keep capture on the source while the root under the pointer resolves insertion or an edge split. Only a desktop release can request a new floating area. Escape, a close request on the receiving surface or its destruction cancels the drag before a later release can publish a drop. Hosts recheck the destination window and geometry before committing.
+Tab drags keep capture on the source while the root under the pointer resolves insertion or an edge split. Only a desktop release can request a new floating area. Escape, a close request on the receiving surface or its destruction cancels the drag before a later release can publish a drop. The drag operation requires a common tab manager and rechecks the destination window and geometry before committing.
 
 `Dock::Placement` converts desktop pixels to monitor-relative logical bounds.
-`UpdateAreaPlacement` updates the floating area by id without reapplying the
-tab tree. `Redock` returns a floating area's panels to the primary.
+Window move and resize events update the area's last normal geometry and
+request a deferred save. The manager queries the host display environment
+once when gathering a floating layout. Minimized and maximized windows keep
+their previous normal bounds. `RedockArea` returns a floating area's panels to the primary.
 
 `RestoreFrom` checks structure and keys before pruning unavailable providers.
 It repairs selection and clamps floating windows to a connected display.
-An undersized floating area can collapse to one stack. Primary splits survive
-temporary fitting and reappear when the host grows. A new split must fit.
+Window resizing leaves the split tree intact. New splits, floating windows
+and explicit splitter edits must fit their destination area.
 
 ## Layout and publication
 
@@ -79,7 +107,13 @@ Use `MSplitterHandle` for a single boundary in a custom layout. The owner suppli
 
 Only two adjacent visible fractional panes can resize together. Splitter.HitWidth centers the hit region on the painted strip. The handle captures the pointer and previews from the press geometry. GetShare returns committed values. On release a bound `FOnResizeRequested` receives both indices and proposed shares. The owner applies accepted shares with `SetShare`. Unbound splitters commit on release. Loss of capture or a change to the visible tracks, bounds, scale or handle metrics discards the preview. Palette changes preserve capture.
 
-Native surface preparation calls `FMonaWidgetRoot::TickWidgets` before layout and paint. A widget opts in by overriding `CanTick` with a constant result and implementing `Tick`. The callback receives the previous arrangement (empty before first layout), monotonic time and the elapsed seconds since the previous tick pass. It may edit the tree. The root skips detached and collapsed branches. Clipping alone does not suppress updates. Layout, input and repeated `Update` calls never advance a widget. Headless hosts call `TickWidgets` explicitly when advancing a frame.
+Native surface preparation calls `FMonaWidgetRoot::TickWidgets` before layout and paint. A widget opts in by overriding `CanTick` with a constant result and implementing `Tick`. The callback receives the previous arrangement (empty before first layout), monotonic time and the elapsed seconds since the previous tick pass. It may edit the tree. The root skips detached and collapsed branches. Clipping alone does not suppress updates. Layout, input and repeated `Update` calls never advance widget ticks. Headless hosts call `TickWidgets` explicitly when advancing a frame.
+
+For discrete changes, `RequestWidgetUpdate` coalesces requests on the mounted root.
+The root invokes `OnWidgetUpdate` once before evaluating attributes, including
+for collapsed widgets that need to become visible. Requests made during that
+pass wait for the next update. `OnRootChanged` lets a widget schedule its initial
+update on attachment and release resources on detachment.
 
 ### Bound attributes
 
@@ -528,7 +562,7 @@ Mona compares native desktop positions before logical scaling. ApplicationCore s
 
 `GetFocusedDescendant` returns the current focus only inside the calling subtree. A temporary surface can retain it weakly and check membership again before requesting focus on dismissal.
 
-Pointer routing uses the latest arrangement. A captured pointer continues outside bounds. Key commands carry modifiers and repeat state. Committed Unicode scalars arrive separately at focus. SetFocus, navigation and pointer replies share a transition. The new path becomes current before the old target receives FocusLost. Pending removals can suppress FocusReceived. Events bubble along a pinned path until handled. Structural edits during dispatch are queued and validated when applied. A queued request can become invalid before it runs.
+Pointer routing uses the latest arrangement. A captured pointer continues outside bounds. Key commands carry modifiers and repeat state. Committed Unicode scalars arrive separately at focus. SetFocus, navigation and pointer replies share a transition. The root installs the new path and notifies each widget on either path once through `OnFocusChanging` before the old target receives FocusLost. Pending removals can suppress FocusReceived. Events bubble along a pinned path until handled. Structural edits during dispatch are queued and validated when applied. A queued request can become invalid before it runs.
 
 The [widget root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) stores weak paths for focus, capture, hover and the current drag target. Paths run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths must reach the main content. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
 

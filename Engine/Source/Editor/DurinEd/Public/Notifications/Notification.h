@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DurinEdAPI.h"
+#include "Delegates/Delegate.h"
 
 namespace Durin
 {
@@ -106,6 +107,8 @@ namespace Durin
 		DURINED_API auto SetHovered(FNotificationId Id, bool bHovered) -> void;
 		DURINED_API auto InvokeAction(FNotificationId Id) -> bool;
 		DURINED_API auto RequestCancel(FNotificationId Id) -> bool;
+		TMulticastDelegate<void()> OnToastsChanged;
+		TMulticastDelegate<void()> OnHistoryChanged;
 		auto GetNotifications() const -> const std::vector<FNotification>& { return Notifications; }
 		// Live progress only. History also contains copies of these entries.
 		DURINED_API auto GetActiveProgressCount() const -> size_t;
@@ -127,6 +130,7 @@ namespace Durin
 		auto FindStatus(FNotificationId Id) -> FNotification*;
 		auto FindHistory(FNotificationId Id) -> FNotification*;
 		auto FinishProgress(FNotificationId Id, ENotificationType Type, std::string Message) -> void;
+		auto Publish(FNotification Item, ENotificationPresentation Presentation, bool RecordHistory) -> void;
 		auto UpdateAll(FNotificationId Id, const std::function<void(FNotification&)>& Update) -> void;
 		static auto ResolveDuration(ENotificationType Type, float RequestedSeconds) -> std::optional<float>;
 

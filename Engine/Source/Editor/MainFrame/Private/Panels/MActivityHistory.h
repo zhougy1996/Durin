@@ -11,11 +11,12 @@ namespace Durin::MainFrame
 	class MActivityToasts final : public MVerticalBox
 	{
 	public:
-		explicit MActivityToasts(DEditorEngine& Editor);
+		static auto Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityToasts>;
 		static auto VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>;
-		auto Refresh() -> void;
 
 	private:
+		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
+		auto OnWidgetUpdate() -> void override;
 		TWeakObjectPtr<DEditorEngine> Host;
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
@@ -24,9 +25,10 @@ namespace Durin::MainFrame
 	{
 	public:
 		static auto Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityHistory>;
-		auto Refresh() -> void;
 
 	private:
+		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
+		auto OnWidgetUpdate() -> void override;
 		auto Construct(DEditorEngine& Editor) -> void;
 		TWeakObjectPtr<DEditorEngine> Host;
 		std::shared_ptr<MButton> Clear;

@@ -225,6 +225,8 @@ namespace Durin::ContentBrowser::Private
 	auto MBrowserGrid::ReleaseImages() -> void
 	{
 		Pressed = {};
+		RowsChanged = true;
+		RowCount = 0;
 		for (const auto& Row : GetChildren())
 			for (const auto& Card : static_cast<MCardRow&>(*Row).Cards) Card->ReleaseImage();
 	}
@@ -234,15 +236,32 @@ namespace Durin::ContentBrowser::Private
 		if (Item.Value && Item.Value <= Items.size()) RequestScrollIntoView({1 + (Item.Value - 1) / Columns});
 	}
 
-	auto MBrowserGrid::Present(FContentBrowserThumbnailReferences& References, FId Cursor) -> void
+	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
+	{
+		MListView::UpdateChildrenAfterLayout();
+		const auto Rows = GetRealizedRows();
+		const auto First = Rows.empty() ? 0 : static_cast<MCardRow&>(*Rows.front()).First / Columns;
+		const size_t Count = GetArrangedGeometry().IsArranged() ? Rows.size() : 0;
+		if (!RowsChanged && First == FirstRow && Count == RowCount) return;
+		RowsChanged = false;
+		FirstRow = First;
+		RowCount = Count;
+		if (OnVisibleRowsChanged) OnVisibleRowsChanged();
+	}
+
+	auto MBrowserGrid::RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void
+	{
+		References.BeginFrame();
+		References.RequestRows(Items, Columns, FirstRow, FirstRow + RowCount);
+		References.EndFrame();
+	}
+
+	auto MBrowserGrid::Present(const FContentBrowserThumbnailReferences& References, FId Cursor) -> void
 	{
 		Active = Cursor;
-		References.BeginFrame();
 		const auto Rows = GetRealizedRows();
-		if (!Rows.empty() && GetArrangedGeometry().IsArranged())
+		if (RowCount && !Rows.empty())
 		{
-			const auto First = static_cast<MCardRow&>(*Rows.front()).First / Columns;
-			References.RequestRows(Items, Columns, First, First + Rows.size());
 			for (const auto& Row : Rows)
 			{
 				auto& Line = static_cast<MCardRow&>(*Row);
@@ -253,7 +272,6 @@ namespace Durin::ContentBrowser::Private
 				}
 			}
 		}
-		References.EndFrame();
 	}
 
 	auto MBrowserGrid::Hit(FVector2f Point) const -> FId

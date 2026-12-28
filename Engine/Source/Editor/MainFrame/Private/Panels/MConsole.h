@@ -12,9 +12,7 @@ namespace Durin::MainFrame
 	{
 	public:
 		static auto Create(const std::shared_ptr<FConsoleSession>& Session) -> std::shared_ptr<MConsole>;
-		auto Refresh() -> void;
 		auto FocusInput() -> void;
-		auto GetList() const -> const std::shared_ptr<MListView>& { return List; }
 
 	private:
 		auto Construct(const std::shared_ptr<FConsoleSession>& Session) -> void;
@@ -24,7 +22,14 @@ namespace Durin::MainFrame
 		std::shared_ptr<MIconButton> Warnings, Errors, Follow, Clear;
 		std::shared_ptr<MListView> List;
 		std::shared_ptr<MLabel> Empty, Count;
-		uint64 Revision = 0;
+		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
+		auto OnWidgetUpdate() -> void override;
+		auto UpdateFollow() -> void;
+		auto ToggleFollow() -> void;
+		auto HasDynamicChildren() const -> bool override { return true; }
+		auto UpdateChildrenAfterLayout() -> void override;
+		bool Compact = false;
+		bool Following = true;
 		uint64 LastSeen = 0;
 		bool Away = false;
 	};

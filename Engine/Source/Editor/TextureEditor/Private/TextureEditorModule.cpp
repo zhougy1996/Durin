@@ -35,9 +35,11 @@ namespace Durin
 		FNotificationId ImportProgress = 0;
 		TWeakObjectPtr<DEditorEngine> ImportEditor;
 		std::optional<ContentBrowser::FExtensionHost> ImportHost;
+		ContentBrowser::FScopedHostPresentation Presentation;
 
 		auto StopImport() -> void
 		{
+			Presentation.Reset();
 			ImportHost.reset();
 			if (auto* Owner = ImportEditor.Get(); Owner && ImportProgress)
 				Owner->GetNotificationManager().CancelProgress(ImportProgress, "Texture import stopped.");
@@ -139,42 +141,38 @@ namespace Durin
 							if (auto Importer = Weak.lock()) Importer->Cancel();
 						},
 						.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
-			},
-			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
-				if (!Integration->ImportHost) return;
-				if (Integration->ImportHost->IsExpired() || !Integration->ImportEditor.IsValid()) return Integration->StopImport();
-				if (!Integration->ImportHost->Matches(Host.Lifetime) || !Integration->FileImport) return;
-				auto Batch = Integration->FileImport;
-				auto& Importer = *Batch;
-				const auto& Allow = Integration->ImportHost->CanMutateContent;
-				bAllowMutation = bAllowMutation && (!Allow || Allow());
-				Importer.Tick(bAllowMutation);
-				if (Integration->FileImport != Batch) return;
-				auto* Owner = Integration->ImportEditor.Get();
-				if (!Owner) return Integration->StopImport();
-				auto& Notifications = Owner->GetNotificationManager();
-				if (Importer.IsRunning())
-				{
-					Notifications.UpdateProgress(Integration->ImportProgress,
-						static_cast<float>(Importer.GetCompletedCount()) / Importer.GetTotalCount(),
-						bAllowMutation ? Importer.GetActivity() : "Texture import paused");
-					return;
-				}
-				const auto Summary = std::format("Textures: {} imported, {} failed, {} canceled.",
-					Importer.GetSavedCount(), Importer.GetFailedCount(), Importer.GetCanceledCount());
-				if (Importer.GetFailedCount()) Notifications.FailProgress(Integration->ImportProgress, Summary);
-				else if (Importer.GetCanceledCount()) Notifications.CancelProgress(Integration->ImportProgress, Summary);
-				else Notifications.CompleteProgress(Integration->ImportProgress, Summary);
-				Integration->ImportProgress = 0;
-				std::string Details;
-				for (const auto& Error : Importer.GetErrors()) Details += Error + "\n";
-				Details += Importer.GetTimingDetails();
-				FNotificationDesc Result{
-					.Type = Importer.GetFailedCount() ? ENotificationType::Warning
-						: Importer.GetCanceledCount() ? ENotificationType::Info : ENotificationType::Success,
-					.Message = Summary, .Details = std::move(Details)};
-				Integration->StopImport();
-				Notifications.Post(std::move(Result));
+				Integration->Presentation.Bind(Invocation.Host, [this](const ContentBrowser::FExtensionHost& Host) {
+					auto Batch = Integration->FileImport;
+					auto& Importer = *Batch;
+					const bool bAllowMutation = Host.CanMutateContent && Host.CanMutateContent();
+					Importer.Tick(bAllowMutation);
+					if (Integration->FileImport != Batch) return;
+					auto* Owner = Integration->ImportEditor.Get();
+					if (!Owner) return Integration->StopImport();
+					auto& Notifications = Owner->GetNotificationManager();
+					if (Importer.IsRunning())
+					{
+						Notifications.UpdateProgress(Integration->ImportProgress,
+							static_cast<float>(Importer.GetCompletedCount()) / Importer.GetTotalCount(),
+							bAllowMutation ? Importer.GetActivity() : "Texture import paused");
+						return;
+					}
+					const auto Summary = std::format("Textures: {} imported, {} failed, {} canceled.",
+						Importer.GetSavedCount(), Importer.GetFailedCount(), Importer.GetCanceledCount());
+					if (Importer.GetFailedCount()) Notifications.FailProgress(Integration->ImportProgress, Summary);
+					else if (Importer.GetCanceledCount()) Notifications.CancelProgress(Integration->ImportProgress, Summary);
+					else Notifications.CompleteProgress(Integration->ImportProgress, Summary);
+					Integration->ImportProgress = 0;
+					std::string Details;
+					for (const auto& Error : Importer.GetErrors()) Details += Error + "\n";
+					Details += Importer.GetTimingDetails();
+					FNotificationDesc Result{
+						.Type = Importer.GetFailedCount() ? ENotificationType::Warning
+							: Importer.GetCanceledCount() ? ENotificationType::Info : ENotificationType::Success,
+						.Message = Summary, .Details = std::move(Details)};
+					Integration->StopImport();
+					Notifications.Post(std::move(Result));
+				});
 			},
 			.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
 				if (Integration->ImportHost && Integration->ImportHost->Matches(Lifetime)) Integration->StopImport();

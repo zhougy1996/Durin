@@ -24,6 +24,7 @@ namespace Durin
 		virtual ~IRetainedWorkspace() = default;
 		virtual auto SetPanelOpener(FOpenPanel Open) -> void = 0;
 		virtual auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> = 0;
+		virtual auto BeginLayoutEdit(bool Detaching) -> std::function<bool()> = 0;
 		virtual auto FocusPanel(std::string_view Panel) -> void = 0;
 		virtual auto GetDialog() const -> std::shared_ptr<FWorkspaceDialog> = 0;
 	};

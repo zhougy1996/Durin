@@ -1,22 +1,20 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameExport.h"
+#include "TickableEditorObject.h"
 
 namespace Durin { class MWidget; }
 
 namespace Durin::MainFrame
 {
-	class FExportWindow final
+	class FExportWindow final : public FTickableEditorObject
 	{
 	public:
-		using FWorker = std::function<decltype(RunGameExportWorker)>;
-		explicit FExportWindow(FWorker InWorker = RunGameExportWorker) : RunWorker(std::move(InWorker)) {}
-		~FExportWindow();
+		FExportWindow(DEditorEngine& InEditor, std::function<bool()> InCanSave, std::function<bool()> InSaveAll)
+			: Editor(InEditor), CanSave(std::move(InCanSave)), SaveAll(std::move(InSaveAll)) {}
+		~FExportWindow() override;
 		auto Open() -> std::shared_ptr<MWidget>;
 		auto Close() -> void;
-		auto Tick(std::string_view ProjectFile, const std::function<bool()>& SaveAll) -> void;
-		auto Stop() -> void;
 
 	private:
 		struct FView;
@@ -32,10 +30,14 @@ namespace Durin::MainFrame
 
 		auto Start(bool Preview) -> void;
 		auto Run(const FOptions& Job, bool Preview, std::stop_token StopToken) -> void;
-		FWorker RunWorker;
+		auto GetTickableEditor() const -> DEditorEngine* override { return &Editor; }
+		auto IsTickable() const -> bool override { return Worker.joinable(); }
+		auto Tick(float) noexcept -> void override;
+		DEditorEngine& Editor;
+		std::function<bool()> CanSave, SaveAll;
 		std::jthread Worker;
 		std::mutex Mutex;
-		std::string Progress;
+		std::optional<std::string> Progress;
 		std::optional<std::string> Result;
 		std::string Status = "Ready";
 		std::string Message;

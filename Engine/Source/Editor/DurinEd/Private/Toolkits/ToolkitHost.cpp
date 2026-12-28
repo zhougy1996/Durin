@@ -27,41 +27,20 @@ namespace Durin
 			return !Existing || Existing.get() == &Toolkit;
 		});
 	}
-	auto FNonWindowToolkitHost::OnToolkitHostingFinished(FAssetEditorToolkit& Toolkit) -> void
-	{
-		const bool bResume = CloseState == ECloseState::Waiting && !Toolkits.empty()
-			&& Toolkits.front().lock().get() == &Toolkit;
-		IToolkitHost::OnToolkitHostingFinished(Toolkit);
-		if (bResume && CloseState == ECloseState::Waiting) ContinueClose();
-	}
-	auto FNonWindowToolkitHost::OnToolkitCloseAborted(FAssetEditorToolkit& Toolkit) -> void
-	{
-		if ((CloseState == ECloseState::Requesting || CloseState == ECloseState::Waiting)
-			&& !Toolkits.empty() && Toolkits.front().lock().get() == &Toolkit)
-			CloseState = ECloseState::Open;
-	}
 	auto FNonWindowToolkitHost::RequestClose() -> bool
 	{
-		if (CloseState == ECloseState::Open) ContinueClose();
-		return CloseState == ECloseState::Closed;
-	}
-	auto FNonWindowToolkitHost::ContinueClose() -> void
-	{
-		// Synchronous closes detach inside the request. A deferred close resumes from
-		// OnToolkitHostingFinished after the first remaining toolkit has detached.
+		if (CloseState != ECloseState::Open) return CloseState == ECloseState::Closed;
 		CloseState = ECloseState::Requesting;
-		while (CloseState == ECloseState::Requesting && !Toolkits.empty())
+		const auto Snapshot = Toolkits;
+		for (const auto& Weak : Snapshot)
 		{
-			const auto Toolkit = Toolkits.front().lock();
-			if (!Toolkit || Toolkit->IsClosed())
+			if (auto Toolkit = Weak.lock(); Toolkit && !Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed))
 			{
-				Toolkits.erase(Toolkits.begin());
-				continue;
+				CloseState = ECloseState::Open;
+				return false;
 			}
-			Toolkit->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
-			if (!Toolkit->IsClosed() && CloseState == ECloseState::Requesting)
-				CloseState = Toolkit->HasPendingWindowClose() ? ECloseState::Waiting : ECloseState::Open;
 		}
-		if (CloseState == ECloseState::Requesting) CloseState = ECloseState::Closed;
+		CloseState = ECloseState::Closed;
+		return true;
 	}
 }

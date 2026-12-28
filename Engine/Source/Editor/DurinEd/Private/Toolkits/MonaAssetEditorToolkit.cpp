@@ -102,7 +102,9 @@ namespace Durin
 			return Self && Self->IsActiveEditor() ? Self->GetHistoryCommands().Actions : nullptr;
 		});
 		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
-			if (auto Self = Weak.lock()) Self->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+			Mona::FMonaApplication::Get().Defer([Weak] {
+				if (auto Self = Weak.lock()) Self->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+			});
 		});
 		Panel->ShowWindow();
 		return true;

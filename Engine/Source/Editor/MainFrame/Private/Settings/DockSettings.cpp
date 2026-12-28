@@ -1,5 +1,6 @@
 #include "Workspace/DockSettings.h"
 
+#include "Docking/TabManager.h"
 #include "Logging/LogMacros.h"
 #include "Misc/FileHelper.h"
 #include "Workspace/LevelDockProfile.h"
@@ -124,12 +125,13 @@ namespace Durin::MainFrame
 	{
 		Dock::FProfile Profile{"Host", 1, {{LevelEditor::LevelRootKey, true}}, Dock::Stack({"Host", LevelEditor::LevelRootKey})};
 		Profile.Panels.push_back({"Content Browser"});
+		Profile.bAllowTabDrag = false;
 		return Profile;
 	}
 
-	auto LoadDockLayout(FFilePath File, FProfile Profile, const FEnvironment& Env) -> FTabManager
+	auto LoadDockLayout(FFilePath File, FProfile Profile, const FEnvironment& Env) -> std::shared_ptr<FTabManager>
 	{
-		FTabManager Manager(std::move(Profile), Env);
+		auto Manager = std::make_shared<FTabManager>(std::move(Profile), Env);
 		const auto Bytes = FFileHelper::LoadFileToArray(File, {.MaximumBytes = MaxBytes});
 		bool Protected = false;
 		if (Bytes)
@@ -137,13 +139,13 @@ namespace Durin::MainFrame
 			std::istringstream Input(std::string(reinterpret_cast<const char*>(Bytes->data()), Bytes->size()));
 			Input.imbue(std::locale::classic());
 			FLayout Saved;
-			Protected = !FReader{Input, Manager.GetProfile()}.Read(Saved) || !Manager.RestoreFrom(Env, std::move(Saved));
+			Protected = !FReader{Input, Manager->GetProfile()}.Read(Saved) || !Manager->RestoreFrom(Env, std::move(Saved));
 		}
 		else Protected = Bytes.error().NativeError != std::errc::no_such_file_or_directory;
 
 		if (Protected)
-			DURIN_WARN("Using default {} layout. Original dock file preserved until reset.", Manager.GetProfile().Scope);
-		Manager.SetOnPersistLayout([File = std::move(File), Protected](const FProfile& SchemaProfile,
+			DURIN_WARN("Using default {} layout. Original dock file preserved until reset.", Manager->GetProfile().Scope);
+		Manager->SetOnPersistLayout([File = std::move(File), Protected](const FProfile& SchemaProfile,
 			const FLayout& Layout, bool Reset) mutable {
 			if (Protected && !Reset) return true;
 			const auto Text = Encode(SchemaProfile, Layout);

@@ -85,27 +85,17 @@ namespace Durin::ContentBrowser
 		{ return !bHasLifetime || (!Lifetime.owner_before(Other) && !Other.owner_before(Lifetime)); }
 	};
 
-	// Weak ownership shared by invocation, drawing and host retirement. Never retains a browser.
+	// Only live, feature-owned operations participate in editor ticks.
 	class FScopedHostPresentation
 	{
 	public:
-		auto Bind(const FExtensionHost& InHost) -> void { Host = InHost; }
-		auto Reset() -> void { Host.reset(); }
-		auto IsExpired() const -> bool { return Host && Host->IsExpired(); }
-		auto Matches(const FExtensionHost& Other) const -> bool { return !Host || Host->Matches(Other.Lifetime); }
-		auto IsOwnedBy(const std::weak_ptr<void>& Other) const -> bool
-		{ return Host && Host->bHasLifetime && Host->Matches(Other); }
-		template<typename DrawCallback, typename StopCallback>
-		auto Draw(const FExtensionHost& Other, DrawCallback DrawUI, StopCallback StopUI) -> void
-		{
-			if (IsExpired()) { StopUI(); Reset(); return; }
-			if (Matches(Other)) DrawUI();
-		}
-		template<typename StopCallback>
-		auto Stop(const std::weak_ptr<void>& Other, StopCallback StopUI) -> void
-		{ if (IsOwnedBy(Other)) { StopUI(); Reset(); } }
+		CONTENTBROWSER_API auto Bind(const FExtensionHost& Host, std::function<void(const FExtensionHost&)> Tick) -> void;
+		auto Reset() -> void { Active.reset(); }
+		CONTENTBROWSER_API auto Stop(const std::weak_ptr<void>& Lifetime) -> bool;
+
 	private:
-		std::optional<FExtensionHost> Host;
+		class FActive;
+		std::shared_ptr<FActive> Active;
 	};
 
 	struct FExtensionInvocation
@@ -141,7 +131,6 @@ namespace Durin::ContentBrowser
 		std::function<void(const FExtensionInvocation&)> Invoke;
 		// Required instead of Invoke for Details contributions; details are always read-only.
 		FDetailsProvider Details;
-		std::function<void(const FExtensionHost&, bool)> PresentHost;
 		// Drains this request owner's dialogs/work before its browser and project retire.
 		std::function<void(const std::weak_ptr<void>&)> StopHostPresentation;
 		// Assigned by the registry; queued identities cannot bind to a replacement registration.
@@ -271,12 +260,7 @@ namespace Durin::ContentBrowser
 		-> FScopedExtensionRegistration;
 	CONTENTBROWSER_API auto CaptureExtensions(EExtensionCategory Category)
 		-> std::vector<FExtensionDescriptor>;
-	// Retain the immutable sorted snapshot while invoking its presenters. Reused until registration changes.
-	CONTENTBROWSER_API auto CaptureHostPresenters()
-		-> std::shared_ptr<const std::vector<FExtensionDescriptor>>;
 	CONTENTBROWSER_API auto InvokeExtension(
 		const FExtensionDescriptor& Descriptor,
 		const FExtensionInvocation& Invocation) -> bool;
-	CONTENTBROWSER_API auto DispatchHostPresentation(
-		const FExtensionDescriptor& Descriptor, bool bAllowAssetMutation, const FExtensionHost& Host = {}) -> bool;
 } // namespace Durin::ContentBrowser

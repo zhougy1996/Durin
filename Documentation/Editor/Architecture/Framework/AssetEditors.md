@@ -120,14 +120,12 @@ asset association indexes before broadcasting replacement associations.
 
 ## Methods, Close Policy, And Hosts
 
-The Toolkit tab close button calls `RequestCloseWindow` and continues while any
-confirmation is pending. `CloseWindow` reports whether the window is closed when
-the call returns. Both ask permission through `OnRequestClose`, whose default
-asks the Toolkit to close each edited asset. Dirty assets
-request Save, Discard, or Cancel when the Toolkit requires a package decision.
-Toolkits with private drafts and in-memory publication offer Apply and Close,
-Discard Draft, or Cancel. MainFrame uses `ShowEditorDecision` and resolves
-the response against the pending request ID. A veto or pending confirmation keeps the editor open.
+Mona dispatches close actions after input handling. `RequestCloseAsset` settles
+the active edit and removes one document. Closing the last document calls
+`CloseWindow`, just like closing the native window. `OnRequestClose` admits
+the entire window before any document is released. Material editors own the
+Apply, Discard Draft and Cancel decision for their private working copies.
+A veto or failed Apply leaves the window and its documents open.
 `FToolkitManager::CloseToolkit` commits closing in this order:
 
 1. Mark closed and invoke the Toolkit's asset and window close hooks.
@@ -153,28 +151,21 @@ no managed toolkit references them, after initialization and close callbacks set
 `EToolkitMode` selects that host relationship. Native asset editors mount
 independent windows. Opening an existing editor focuses its current window.
 Session restoration creates primary editors without restoring window geometry.
-The native-window close policy requests host closure and allows the native
-window to close once the host reports completion. A pending confirmation keeps
-the window open until the existing close flow resumes.
 Closing one world-centric toolkit preserves other attachments. A grouped editor
 has one root and internal asset tabs.
 
-A host-wide close requests closure of attached toolkits in order. The host stays
-available for presentation while it waits for confirmation and completes its
-close when the last toolkit detaches. Cancellation or rejection ends the host
-request and leaves the remaining toolkits and host available.
+A host requests closure of attached toolkits in order. A veto stops the
+request and keeps the remaining toolkits and host available.
 
-Each toolkit owns its pending close and validates the response against its request ID.
-The subsystem orders waiting toolkits by arrival. MainFrame presents the first
-request on the owning native window. Closing an ordinary
-texture tab leaves dirty packages available for the separate exit decision. A failed
-Save, Apply, or Discard retains the same request. Cancellation withdraws the
-request and cancels an enclosing MainFrame
-exit or restart. A confirmed window close resumes through the Toolkit on the
-next admitted Editor tick. Closing a grouped editor's last asset also retires
-the Toolkit. Approved application exit routes through the Toolkit's close
-policy after the workspace snapshot is saved. Forced host teardown releases
-pending requests and source references before renderer shutdown.
+Closing a document leaves unsaved package changes in memory.
+`DAssetEditorSubsystem::PromptToSaveChanges` gathers toolkit changes and dirty
+packages, including packages without open views. Exit and export use
+`SaveAllEditedAssets` to settle every toolkit before saving editor changes and
+remaining dirty packages. A failed save stops exit. Choosing Don't Save approves
+teardown only for the confirmed resources and leaves the live session intact
+until the restart target is validated and the workspace snapshot is saved.
+Approved exit invokes `OnRequestClose` with `EditorExit` without asking about
+individual drafts again.
 
 PreExit settles active asset edits and commits editor closes before releasing
 thumbnail previews and unloading rendering services. Feature `OnClose` releases
@@ -183,7 +174,7 @@ closing. Thumbnail resource release preserves renderer registrations for later
 editor instances; final manager shutdown removes them. Cleanup must not depend
 on a later GC pass.
 
-`DAssetEditorSubsystem::HandleTicker` resumes approved closes, then snapshots
+`DAssetEditorSubsystem::HandleTicker` snapshots
 registered toolkits. `UsesNativeWindow` selects independent window ownership
 even before a native handle exists. The subsystem ticks only independent toolkits.
 The workspace shell ticks the hosted Level toolkit after applying dock changes.
@@ -194,17 +185,12 @@ ownership changes. Native focus targets that window directly.
 
 A native window acquires activation, command and close handlers only after
 mount succeeds and the registered toolkit still accepts the attachment.
-A close that starts during mount retires the candidate window and keeps its
-original request. A failed mount leaves the document and panel tree with the
-toolkit. Explicit focus allows another attempt. Idle ticks do not retry.
+A close during mount retires the candidate window. A failed mount leaves
+the document and panel tree with the toolkit. Explicit focus allows another attempt.
+Idle ticks do not retry.
 Inactive windows can refresh previews, but commands, tab actions and edits
 target the active toolkit. After callbacks that can retire a host or replace a
 session, resolve the presented asset again before accessing document state.
-
-Before a project relaunch, Level Editor calls `PrepareForExit` on the current
-editor's toolkits after resolving the map request. An outstanding asset close
-or a draft that cannot settle blocks the switch. The user can resolve the
-operation and request the switch again.
 
 [MDocumentTabWell](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp)
 retains tabs by object key. Editing-object notifications reconcile membership
@@ -274,7 +260,7 @@ loaded owners once per second while idle, with immediate updates on local
 compile state transitions and explicit measurement. Inspector structure depends
 on the selected object, layout inputs and relevant data revisions.
 Window command lists guard the active document and reject edits in View mode.
-The asset editor subsystem owns activation and close decisions.
+The asset editor subsystem owns activation. Each toolkit owns its close policy.
 
 Runtime window identity belongs to each `WindowId`. Stable layout profiles use
 `GetLayoutName`, `GetLayoutVersion`, and Edit/View method, excluding host mode,
@@ -299,7 +285,7 @@ retain no editor. Requested precedes dispatch, Opened follows association
 publication, AssetRemoved follows index removal, and Closed follows committed
 closing. Subscriber snapshots permit withdrawal and closing other editors.
 
-MainFrame saves version-2 restoration data under
+The asset editor subsystem saves version-2 restoration data under
 `AssetEditorState/<project-path-hash>.yaml`, with an embedded project identity.
 `OpenAssets` is a flat list of asset paths and Edit/View methods. Only top-level
 assets present in the on-disk catalog are captured; unsaved assets are excluded,
@@ -309,11 +295,13 @@ names. The Recent list also stores only paths and resolves types on load.
 Repeated instances of the same asset and method collapse to one entry, retaining
 their most recent toolkit activation order. Restoration creates ordinary primary
 editors through current definition/host policy; it does not recreate groups,
-roles, secondary instances, or previous host modes. Unsupported
-session formats are ignored without restoring tabs. No pointers, live IDs, leases, or geometry are saved.
+roles, secondary instances, or previous host modes. No pointers, live IDs, leases, or geometry are saved.
 
-MainFrame requests restoration after workspace initialization and performs it once
-on its first admitted Tick. Restore uses `OpenAssets` and reports missing
+`DEditorEngine::Start` requests restoration after workspace initialization and
+the startup map attempt, before the first editor tick. The subsystem snapshots
+the same project's session before closing its toolkits. Unreadable, unsupported
+or foreign session files are left untouched. Shutdown during restoration also
+preserves the original file. Restore uses `OpenAssets` and reports missing
 assets/providers or rejected methods. The ordinary open path requests focus through the toolkit.
 Restoration never overrides focus on later ticks. Level opts out so configured startup-Level loading
 retains precedence. Interactive level activation submits a

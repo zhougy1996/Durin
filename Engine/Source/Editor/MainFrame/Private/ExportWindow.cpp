@@ -1,4 +1,7 @@
 #include "ExportWindow.h"
+#include "Application/MonaApplication.h"
+#include "GameExport.h"
+#include "Misc/Paths.h"
 
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
@@ -26,8 +29,6 @@ namespace Durin::MainFrame
 	{
 		explicit FView(FExportWindow& InOwner) : Owner(InOwner) {}
 		FExportWindow& Owner;
-		enum class EAction { None, Preview, Confirm, Export, Back };
-		EAction Action = EAction::None;
 		bool Confirming = false;
 		std::shared_ptr<MVerticalBox> Root;
 		std::shared_ptr<MHorizontalBox> Choices, Buttons, Consent;
@@ -37,11 +38,32 @@ namespace Durin::MainFrame
 		std::shared_ptr<MButton> Fresh, Cancel, Export;
 		std::shared_ptr<MLabel> Status, Message, Warning;
 
-		auto Button(const char* Label, EAction Request) -> std::shared_ptr<MButton>
+		auto Validate() -> bool
 		{
-			return MButton::Create(Label, [Weak = weak_from_this(), Request] {
-				if (auto V = Weak.lock()) V->Action = Request;
-			});
+			if (Owner.Worker.joinable()) return false;
+			Owner.Options.Project = FPaths::ProjectFile();
+			if (!Owner.Options.Project.empty() && FilePathFromUtf8(Owner.Options.Output).is_absolute()) return true;
+			Owner.Status = "Cannot export";
+			Owner.Message = Owner.Options.Project.empty() ? "Open a project first." : "Enter an absolute path for a new export directory.";
+			return false;
+		}
+
+		auto ExportAfterSave() -> void
+		{
+			if (!Confirming) return;
+			Confirming = false;
+			if (Validate() && Owner.CanSave())
+			{
+				const bool Saved = Owner.SaveAll();
+				if (Owner.View.get() != this) return;
+				if (Saved && Owner.CanSave()) Owner.Start(false);
+				else
+				{
+					Owner.Status = "Export not started";
+					Owner.Message = "Save could not finish. Resolve pending changes and retry.";
+				}
+			}
+			UpdateControls();
 		}
 
 		auto SetOption(auto& Option, const auto& Value) -> void
@@ -50,6 +72,7 @@ namespace Durin::MainFrame
 			Option = Value;
 			Owner.Status = "Ready";
 			Owner.Message.clear();
+			UpdateStatus();
 		}
 
 		auto Build() -> void
@@ -59,14 +82,27 @@ namespace Durin::MainFrame
 			Choices = std::make_shared<MHorizontalBox>();
 			Choices->AddChild(std::make_shared<MLabel>("Configuration"), {}, {.Vertical = EMonaAlign::Center});
 			Configuration = MComboBox::Create("", {"Debug", "Release"}, [Weak](size_t Index) {
-				if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Configuration, Index);
+				if (auto V = Weak.lock())
+				{
+					V->SetOption(V->Owner.Options.Configuration, Index);
+					V->Configuration->SetSelection(Index);
+				}
 			});
+			Configuration->SetSelection(Owner.Options.Configuration);
 			Choices->AddChild(Configuration, FMonaBoxSize::Fill(), {.Padding = {8, 0, 16, 0}});
 			Verify = MCheckBox::Create("Verify startup", Owner.Options.Verify, [Weak](bool Value) {
-				if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Verify, Value);
+				if (auto V = Weak.lock())
+				{
+					V->SetOption(V->Owner.Options.Verify, Value);
+					V->Verify->SetChecked(Value);
+				}
 			});
 			Archive = MCheckBox::Create("Create archive", Owner.Options.Archive, [Weak](bool Value) {
-				if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Archive, Value);
+				if (auto V = Weak.lock())
+				{
+					V->SetOption(V->Owner.Options.Archive, Value);
+					V->Archive->SetChecked(Value);
+				}
 			});
 			Choices->AddChild(Verify);
 			Choices->AddChild(Archive, {}, {.Padding = {10, 0, 0, 0}});
@@ -103,47 +139,78 @@ namespace Durin::MainFrame
 			Warning = std::make_shared<MWrappedLabel>("Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.");
 			Root->AddChild(Warning, {}, {.Padding = {12, 0, 12, 6}});
 			Buttons = std::make_shared<MHorizontalBox>();
-			Buttons->AddChild(Button("Preview", EAction::Preview));
-			Export = Button("Export...", EAction::Confirm);
+			Buttons->AddChild(MButton::Create("Preview", [Weak] {
+				if (auto V = Weak.lock(); V && !V->Confirming)
+				{
+					if (V->Validate()) V->Owner.Start(true);
+					V->UpdateControls();
+				}
+			}));
+			auto CanSave = TAttribute<bool>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && V->Owner.CanSave();
+			});
+			Export = MButton::Create("Export...", [Weak] {
+				if (auto V = Weak.lock())
+				{
+					V->Confirming = V->Validate() && V->Owner.CanSave();
+					V->UpdateControls();
+				}
+			});
+			Export->SetEnabled(CanSave);
 			Export->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Export, {}, {.Padding = {8, 0, 0, 0}});
 			Consent = std::make_shared<MHorizontalBox>();
-			auto Save = Button("Save All and Export", EAction::Export);
+			auto Save = MButton::Create("Save All and Export", [Weak] {
+				Mona::FMonaApplication::Get().Defer([Weak] {
+					if (auto V = Weak.lock()) V->ExportAfterSave();
+				});
+			});
+			Save->SetEnabled(CanSave);
 			Save->SetStyleRole(&FMonaStyles::Primary);
 			Consent->AddChild(Save);
-			Consent->AddChild(Button("Cancel export", EAction::Back), {}, {.Padding = {8, 0, 0, 0}});
+			Consent->AddChild(MButton::Create("Cancel export", [Weak] {
+				if (auto V = Weak.lock())
+				{
+					V->Confirming = false;
+					V->UpdateControls();
+				}
+			}), {}, {.Padding = {8, 0, 0, 0}});
 			Cancel = MButton::Create("Cancel", [Weak] {
-				if (auto V = Weak.lock()) V->Owner.Worker.request_stop();
+				if (auto V = Weak.lock())
+				{
+					V->Owner.Worker.request_stop();
+					V->UpdateControls();
+				}
 			});
 			for (const auto& Row : {Buttons, Consent})
 				Root->AddChild(Row, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});
 			Root->AddChild(Cancel, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});
 		}
 
-		auto Update(bool CanSave) -> void
+		auto UpdateControls() -> void
 		{
 			const bool Running = Owner.Worker.joinable();
 			const bool Cancelling = Running && Owner.Worker.get_stop_token().stop_requested();
-			if (!CanSave || Running) Confirming = false;
 			const bool Locked = Running || Confirming;
 			Choices->SetEnabled(!Locked);
 			Output->SetReadOnly(Locked);
 			Fresh->SetEnabled(!Locked);
-			Configuration->SetSelection(Owner.Options.Configuration);
-			Verify->SetChecked(Owner.Options.Verify);
-			Archive->SetChecked(Owner.Options.Archive);
 			Buttons->SetCollapsed(Locked);
-			Export->SetEnabled(CanSave);
 			Warning->SetCollapsed(!Confirming);
 			Consent->SetCollapsed(!Confirming);
 			Cancel->SetCollapsed(!Running);
 			Cancel->SetEnabled(!Cancelling);
+			UpdateStatus();
+		}
+
+		auto UpdateStatus() -> void
+		{
+			const bool Cancelling = Owner.Worker.joinable() && Owner.Worker.get_stop_token().stop_requested();
 			Status->SetText(Confirming ? "Confirm export" : Cancelling ? "Cancelling..." : Owner.Status);
 			Message->SetText(Owner.Message.empty() ? "Preview checks the configuration without building or writing files." : Owner.Message);
 		}
 	};
-
-	FExportWindow::~FExportWindow() { Stop(); }
 
 	auto FExportWindow::Open() -> std::shared_ptr<MWidget>
 	{
@@ -152,14 +219,14 @@ namespace Durin::MainFrame
 			if (Options.Output.empty()) Options.Output = NewDirectory();
 			View = std::make_shared<FView>(*this);
 			View->Build();
-			View->Update(false);
+			View->UpdateControls();
 		}
 		return View->Root;
 	}
 
 	auto FExportWindow::Close() -> void { View.reset(); }
 
-	auto FExportWindow::Stop() -> void
+	FExportWindow::~FExportWindow()
 	{
 		Close();
 		if (!Worker.joinable()) return;
@@ -167,67 +234,29 @@ namespace Durin::MainFrame
 		Worker.join();
 	}
 
-	auto FExportWindow::Tick(std::string_view ProjectFile, const std::function<bool()>& SaveAll) -> void
+	auto FExportWindow::Tick(float) noexcept -> void
 	{
-		if (Options.Project != ProjectFile)
+		std::optional<std::string> Completed;
 		{
-			if (Worker.joinable()) Worker.request_stop();
-			Options.Project = ProjectFile;
-			if (View)
-			{
-				View->Action = FView::EAction::None;
-				View->Confirming = false;
-			}
+			std::lock_guard Lock(Mutex);
+			if (!Progress) return;
+			Message = std::move(*Progress);
+			Progress.reset();
+			Completed = std::move(Result);
 		}
-		if (Worker.joinable())
+		if (Completed)
 		{
-			std::optional<std::string> Completed;
-			{
-				std::lock_guard Lock(Mutex);
-				Completed = Result;
-				Message = Progress;
-			}
-			if (Completed)
-			{
-				Worker.join();
-				Status = std::move(*Completed);
-			}
+			Worker.join();
+			Status = std::move(*Completed);
+			if (View) View->UpdateControls();
 		}
-		if (!View) return;
-		const bool CanSave = SaveAll && !ProjectFile.empty();
-		using EAction = FView::EAction;
-		const auto Action = std::exchange(View->Action, EAction::None);
-		if (!Worker.joinable() && Action != EAction::None)
-		{
-			if (Action == EAction::Back) View->Confirming = false;
-			else if (ProjectFile.empty() || !FilePathFromUtf8(Options.Output).is_absolute())
-			{
-				Status = "Cannot export";
-				Message = ProjectFile.empty() ? "Open a project first." : "Enter an absolute path for a new export directory.";
-			}
-			else if (Action == EAction::Preview && !View->Confirming) Start(true);
-			else if (Action == EAction::Confirm && CanSave) View->Confirming = true;
-			else if (Action == EAction::Export && View->Confirming && CanSave)
-			{
-				View->Confirming = false;
-				const auto Active = View;
-				const bool Saved = SaveAll();
-				if (View != Active) return;
-				if (Saved) Start(false);
-				else
-				{
-					Status = "Export not started";
-					Message = "Save could not finish. Resolve pending changes and retry.";
-				}
-			}
-		}
-		View->Update(CanSave);
+		else if (View) View->UpdateStatus();
 	}
 
 	auto FExportWindow::Start(bool Preview) -> void
 	{
 		Status = Preview ? "Checking configuration..." : "Exporting...";
-		Message = Progress = "Starting export worker...";
+		Message = "Starting export worker...";
 		Result.reset();
 		Worker = std::jthread([this, Job = Options, Preview](std::stop_token StopToken) {
 			try { Run(Job, Preview, StopToken); }
@@ -274,7 +303,7 @@ namespace Durin::MainFrame
 		R.SetChildValue("Preview", Preview);
 
 		std::string Phases, Terminal;
-		const auto Code = RunWorker(Path("Worker"), Request.ToString(EJsonFormat::Compact),
+		const auto Code = RunGameExportWorker(Path("Worker"), Request.ToString(EJsonFormat::Compact),
 			[StopToken] { return StopToken.stop_requested(); }, [&](std::string_view Line) {
 				FJsonDocument Event;
 				if (!Event.Parse(Line)) return;

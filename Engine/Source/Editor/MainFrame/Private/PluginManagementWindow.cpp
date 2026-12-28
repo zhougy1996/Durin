@@ -6,7 +6,7 @@
 
 namespace Durin::MainFrame
 {
-    auto FPluginManagementWindow::Open() -> std::shared_ptr<MWidget>
+    auto FPluginManagementWindow::Open(std::function<void(std::string)> RequestRestart) -> std::shared_ptr<MWidget>
     {
         const auto Weak = weak_from_this();
         auto Root = std::make_shared<MVerticalBox>();
@@ -60,8 +60,9 @@ namespace Durin::MainFrame
                 View->Update();
             }
         });
-        Restart = MButton::Create("Restart editor...", [Weak] {
-            if (auto View = Weak.lock()) View->bRestartRequested = true;
+        Restart = MButton::Create("Restart editor...", [Weak, RequestRestart = std::move(RequestRestart)] {
+            if (auto View = Weak.lock())
+                if (auto Project = View->CheckRestartReady()) RequestRestart(std::move(*Project));
         });
         Actions->AddChild(Save);
         Actions->AddChild(Cancel, {}, {.Padding = {6, 0, 6, 0}});
@@ -157,12 +158,6 @@ namespace Durin::MainFrame
         }
         Summary->SetText(std::format("{} {}  ·  {} selected", Rows.size(), Rows.size() == 1 ? "plugin" : "plugins", Selected));
         ApplyFilter();
-    }
-
-    auto FPluginManagementWindow::TakeRestartRequest() -> std::optional<std::string>
-    {
-        if (!std::exchange(bRestartRequested, false)) return {};
-        return CheckRestartReady();
     }
 
     auto FPluginManagementWindow::CheckRestartReady() -> std::optional<std::string>

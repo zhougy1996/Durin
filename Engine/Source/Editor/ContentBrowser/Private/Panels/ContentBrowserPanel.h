@@ -7,6 +7,7 @@
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "Panels/ContentBrowserModel.h"
 #include "ContentBrowserDataSubsystem.h"
+#include "TickableEditorObject.h"
 #include "Misc/Clipboard.h"
 #include "Settings/EditorSettings.h"
 
@@ -43,7 +44,7 @@ namespace Durin::ContentBrowser::Private
 
 	// One durable controller per tool. Presenters borrow it without owning discovery or selection.
 	class FContentBrowserPanel final
-		: public IContentBrowserTool
+		: public IContentBrowserTool, public FTickableEditorObject
 	{
 	public:
 		FContentBrowserPanel(FPresentationSettings InSettings,
@@ -63,8 +64,9 @@ namespace Durin::ContentBrowser::Private
 			return AdmissionState;
 		}
 
-		auto Tick() -> void override;
-		auto DispatchHostPresenters(bool bAllowAssetMutation) -> void override;
+		auto GetTickableEditor() const -> DEditorEngine* override;
+		auto IsTickable() const -> bool override;
+		auto Tick(float DeltaSeconds) noexcept -> void override;
 		auto CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) const -> bool;
 		auto Execute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) -> void;
 		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {},
@@ -95,7 +97,6 @@ namespace Durin::ContentBrowser::Private
 		auto ActionGuard() -> std::function<bool()>;
 		auto CanManageFolder(std::string_view Physical, std::string_view Virtual) const -> bool;
 		auto ChooseDestination(bool Duplicate) -> void;
-		auto SyncSearchText() -> void;
 		auto ShowDestinationPicker(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void;
 		auto CanMutateContent() const -> bool;
 		auto CanDeleteSelection() const -> bool;
@@ -118,7 +119,8 @@ namespace Durin::ContentBrowser::Private
 		FDelegateHandle ItemDataUpdatedHandle;
 		FDelegateHandle ItemDataRefreshedHandle;
 		auto RefreshItemsSnapshot() -> void;
-		auto RefreshMountSnapshot() -> void;
+		auto RequestViewUpdate() -> void;
+		auto PresentThumbnails() -> void;
 		auto PhysicalToVirtualDirectory(std::string_view PhysicalPath) const -> std::string;
 
 		auto MakeExtensionContext(const FContentBrowserItem* PrimaryItem = nullptr,
@@ -186,7 +188,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemKey RenameTarget;
 		FContentBrowserItemKey PendingReveal;
 		std::array<char, 256> RenameBuffer{};
-		bool bRefreshItemsOnFirstTick = true;
 		bool bSelectionRepairDeferred = false;
 		bool bResetContentScroll = false;
 		std::string ErrorMessage;

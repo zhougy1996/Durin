@@ -9,7 +9,6 @@ namespace Durin
 	class DWorld;
 	struct FSavePackageResult;
 	struct FAssetBatchSaveResult;
-	class FAssetSaveBatch;
 
 	// Editor loading and saving policy. Filtering an empty set succeeds; failures preserve prior committed files.
 	class DEditorLoadingAndSavingUtils
@@ -48,8 +47,6 @@ namespace Durin
 		using FSavePrompt = std::function<EPromptReturnCode(std::span<DPackage* const>, const FPromptForCheckoutAndSaveParams&)>;
 		enum class ESaveFailureAction { Retry, Continue, Cancel };
 		using FSaveFailurePrompt = std::function<ESaveFailureAction(std::string_view)>;
-		// The host ticks the returned owner and consumes its final report before exit.
-		DURINED_API static auto BeginSaveAll() -> std::unique_ptr<FAssetSaveBatch>;
 		DURINED_API static auto SetSavePrompt(FSavePrompt Prompt, FSaveFailurePrompt OnFailure = {}) -> void;
 		[[nodiscard]] DURINED_API static auto SaveDirtyPackages(bool bPromptUserToSave,
 			bool bSaveMapPackages, bool bSaveContentPackages) -> bool;

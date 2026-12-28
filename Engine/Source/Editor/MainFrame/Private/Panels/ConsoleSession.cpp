@@ -88,7 +88,7 @@ namespace Durin::MainFrame
 		return Prefix;
 	}
 	FConsoleSession::FConsoleSession(DEditorEngine& Editor)
-		: ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
+		: Host(Editor), ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
 	{
 		const std::weak_ptr<FConsoleSessionState> WeakState = State;
 		ClearCommandHandle = FConsoleCommandRegistry::Get().RegisterCommand({"clear", "Clears the editor console.", "clear", [WeakState](std::span<const std::string> Args) {
@@ -144,7 +144,7 @@ namespace Durin::MainFrame
 		State.reset();
 	}
 
-	auto FConsoleSession::Tick() -> void
+	auto FConsoleSession::Tick(float) noexcept -> void
 	{
 		for (auto& Result : ToolAdapter->Poll())
 		{
@@ -196,8 +196,8 @@ namespace Durin::MainFrame
 
 	auto FConsoleSession::MarkRecordsChanged() -> void
 	{
-		++Revision;
 		bVisibleRecordsDirty = true;
+		OnRecordsChanged.Broadcast();
 	}
 
 	auto FConsoleSession::RefreshVisibleRecords() -> void
@@ -232,8 +232,8 @@ namespace Durin::MainFrame
 		const FConsoleCommandResult Result = ToolAdapter->Execute(CommandLine);
 		ApplyPendingRequests();
 		if (!Result.Message.empty()) State->Records.AddText(Result.bSuccess ? EConsoleRecordType::Result : EConsoleRecordType::Error, Result.Message);
-		MarkRecordsChanged();
 		bScrollToLatest = true;
+		MarkRecordsChanged();
 	}
 
 	auto FConsoleSession::Clear() -> void
@@ -286,8 +286,8 @@ namespace Durin::MainFrame
 			for (const std::string& Match : Matches)
 				Text += " " + Match;
 			State->Records.AddText(EConsoleRecordType::Result, std::move(Text));
-			MarkRecordsChanged();
 			bScrollToLatest = true;
+			MarkRecordsChanged();
 		}
 		return Completion.size() > Input.size() ? Completion.substr(Input.size()) : "";
 	}

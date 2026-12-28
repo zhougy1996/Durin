@@ -188,12 +188,6 @@ namespace Durin
 		Shutdown();
 	}
 
-	auto FAssetCompatibilityAuditModel::RunCurrentProjectAudit() -> bool
-	{
-		return RunAudit(CaptureAssetCatalogSnapshot().Assets,
-			FReflectionCompatibilityCatalog::Capture());
-	}
-
 	auto FAssetCompatibilityAuditModel::RunAudit(
 		const std::unordered_map<FPackagePath, FPackageData>& Assets,
 		FReflectionCompatibilityCatalog Catalog) -> bool
@@ -219,8 +213,6 @@ namespace Durin
 		std::ranges::sort(Inputs, {}, [](const auto& Input) {
 			return Input.PackagePath.ToString();
 		});
-		InvalidatePresentation();
-
 		State = EAssetCompatibilityAuditState::Running;
 		Cancellation.emplace();
 
@@ -283,7 +275,7 @@ namespace Durin
 				}
 				InvalidatePresentation();
 			}, WorkerTask, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-
+		InvalidatePresentation();
 		return true;
 	}
 
@@ -329,24 +321,6 @@ namespace Durin
 		CancelAndDrain();
 	}
 
-	auto FAssetCompatibilityAuditModel::Tick() -> void
-	{
-		DrainMailbox();
-	}
-
-	auto FAssetCompatibilityAuditModel::ReconcileAssetCatalog(
-		const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void
-	{
-		Reconcile(Assets);
-	}
-
-	auto FAssetCompatibilityAuditModel::Tick(
-		const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void
-	{
-		Tick();
-		ReconcileAssetCatalog(Assets);
-	}
-
 	auto FAssetCompatibilityAuditModel::DrainMailbox() -> void
 	{
 		std::deque<FNotice> Notices;
@@ -366,10 +340,9 @@ namespace Durin
 			}
 		}
 		if (bPresentationChanged) InvalidatePresentation();
-
 	}
 
-	auto FAssetCompatibilityAuditModel::Reconcile(
+	auto FAssetCompatibilityAuditModel::ReconcileAssetCatalog(
 		const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void
 	{
 		bool bPresentationChanged = std::erase_if(
@@ -411,7 +384,7 @@ namespace Durin
 	auto FAssetCompatibilityAuditModel::GetPresentationRecords() const
 		-> const std::vector<FAssetPackageCompatibilityRecord>&
 	{
-		if (CachedPresentationRevision != PresentationRevision)
+		if (bPresentationDirty)
 		{
 			PresentationRecords.clear();
 			PresentationRecords.reserve(Records.size());
@@ -419,14 +392,15 @@ namespace Durin
 			std::ranges::sort(PresentationRecords, {}, [](const auto& Record) {
 				return Record.PackagePath.GetView();
 			});
-			CachedPresentationRevision = PresentationRevision;
+			bPresentationDirty = false;
 		}
 		return PresentationRecords;
 	}
 
 	auto FAssetCompatibilityAuditModel::InvalidatePresentation() -> void
 	{
-		++PresentationRevision;
+		bPresentationDirty = true;
+		OnPresentationChanged.Broadcast();
 	}
 
 	auto FAssetCompatibilityAuditModel::FindRecord(const FPackagePath& Path) const

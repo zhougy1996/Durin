@@ -7,6 +7,7 @@
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MViewport.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
@@ -100,12 +101,20 @@ namespace Durin
 		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output), Viewport.get());
 	}
 
-	auto FSceneViewport::QueryPresentation(uint64 Generation, const MWindow* CompositionWindow) const -> EScenePresentationState
+	auto FSceneViewport::FindPresentationWindow() const -> std::shared_ptr<MWindow>
+	{
+		if (IsWindowBacked()) return Window.lock();
+		const auto Widget = ViewportWidget.lock();
+		if (!Widget || !Widget->IsMounted() || Widget->IsEffectivelyCollapsed() || Widget->GetDisplaySource().get() != this) return {};
+		auto Host = Mona::FMonaApplication::FindWidgetWindow(Widget);
+		return Host && !Host->IsMinimized() ? Host : nullptr;
+	}
+
+	auto FSceneViewport::QueryPresentation(uint64 Generation) const -> EScenePresentationState
 	{
 		if (!Generation || Generation != SceneGeneration) return EScenePresentationState::Pending;
 		if (OutputReceipt->HasFailed()) return EScenePresentationState::Failed;
-		const auto OwnedWindow = Window.lock();
-		const auto* PresentingWindow = IsWindowBacked() ? OwnedWindow.get() : CompositionWindow;
+		const auto PresentingWindow = FindPresentationWindow();
 		if (!PresentingWindow || !Mona::FMonaApplication::IsInitialized()) return EScenePresentationState::Pending;
 		const auto* Renderer = Mona::FMonaApplication::Get().GetRenderer();
 		return Renderer && Renderer->IsOutputPresented(*PresentingWindow, *OutputReceipt, Generation)
@@ -119,11 +128,16 @@ namespace Durin
 		return std::shared_ptr<FSceneViewport>(new FSceneViewport(InViewportClient, InWindow));
 	}
 
-	auto FSceneViewport::CreateOffscreen(
-		FViewportClient* InViewportClient,
-		FSceneInterface* InRenderScene) -> std::shared_ptr<FSceneViewport>
+	auto FSceneViewport::CreateOffscreen(FViewportClient* Client, const std::shared_ptr<MViewport>& Widget,
+		FSceneInterface* Scene) -> std::shared_ptr<FSceneViewport>
 	{
-		return std::shared_ptr<FSceneViewport>(new FSceneViewport(InViewportClient, InRenderScene));
+		auto Viewport = std::shared_ptr<FSceneViewport>(new FSceneViewport(Client, Scene));
+		if (Widget)
+		{
+			Viewport->ViewportWidget = Widget;
+			Widget->SetDisplaySource(Viewport);
+		}
+		return Viewport;
 	}
 
 	FSceneViewport::FSceneViewport(FViewportClient* InViewportClient, const std::shared_ptr<MWindow>& InWindow)

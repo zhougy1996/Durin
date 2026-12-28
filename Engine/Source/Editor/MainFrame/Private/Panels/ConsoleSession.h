@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Panels/ConsoleRecordModel.h"
+#include "TickableEditorObject.h"
+#include "Delegates/Delegate.h"
 #include "Console/ConsoleCommand.h"
 
 namespace Durin { class DEditorEngine; }
@@ -15,14 +17,15 @@ namespace Durin::MainFrame
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string;
 
 	// One log consumer for the editor session, including while the Console is hidden.
-	class FConsoleSession final
+	class FConsoleSession final : public FTickableEditorObject
 	{
 	public:
 		explicit FConsoleSession(DEditorEngine& Editor);
-		~FConsoleSession();
-		auto Tick() -> void;
+		~FConsoleSession() override;
+		auto GetTickableEditor() const -> DEditorEngine* override { return &Host; }
+		auto Tick(float DeltaSeconds) noexcept -> void override;
+		TMulticastDelegate<void()> OnRecordsChanged;
 		auto GetUnreadImportantRecordCount() const -> uint32 { return UnreadImportantRecordCount; }
-		auto RequestScrollToLatest() -> void { bScrollToLatest = true; }
 		auto ExecuteCommand(std::string CommandLine) -> void;
 		auto Recall(bool Older) -> std::optional<std::string>;
 		auto Complete(std::string_view Input) -> std::string;
@@ -38,10 +41,8 @@ namespace Durin::MainFrame
 		auto GetErrorCount() -> size_t { RefreshVisibleRecords(); return Errors; }
 		auto GetFilter() const -> std::string_view { return SearchText.data(); }
 		auto GetMinimum() const -> ELogLevel { return MinimumLogLevel; }
-		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetVisible() -> const std::vector<size_t>& { RefreshVisibleRecords(); return VisibleRecordIndices; }
 		auto ReadVisible() -> bool;
-		bool bAutoScroll = true;
 		bool bShowTime = false;
 		bool bShowSource = false;
 		bool bWrapLines = true;
@@ -49,7 +50,7 @@ namespace Durin::MainFrame
 	private:
 		auto MarkRecordsChanged() -> void;
 		auto RefreshVisibleRecords() -> void;
-		uint64 Revision = 1;
+		DEditorEngine& Host;
 		std::unique_ptr<FConsoleToolAdapter> ToolAdapter;
 		std::shared_ptr<FConsoleSessionState> State;
 		FConsoleCommandHandle ClearCommandHandle = 0;

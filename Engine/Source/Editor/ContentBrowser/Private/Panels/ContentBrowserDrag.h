@@ -10,7 +10,7 @@ namespace Durin::ContentBrowser::Private
 		std::vector<FContentBrowserItem> Items;
 
 		// Never project a mixed selection onto a single-reference target.
-		auto MakeAssetOperation(std::function<bool()> Current) const -> std::shared_ptr<FMonaDragDropOperation>
+		auto MakeAssetOperation(std::function<bool()> Current) const -> std::shared_ptr<FMonaDecoratedDragDropOp>
 		{
 			std::vector<FTopLevelAssetPath> Paths;
 			for (const auto& Item : Items)

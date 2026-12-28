@@ -34,11 +34,11 @@ TEST_F(FAssetCompatibilityAuditTests, RemainsIdleUntilAnExplicitRunAndSortsPrese
 	for (const auto& Data : {MakeData("/AuditTests/Z"), MakeData("/AuditTests/A")})
 		Assets.emplace(Data.PackagePath, Data);
 
-	Model.Tick(Assets);
+	Model.DrainMailbox();
 	EXPECT_EQ(ProbeCount, 0u);
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Idle);
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	ASSERT_TRUE(WaitUntil([&] { Model.Tick(Assets); return Model.GetState() != Durin::EAssetCompatibilityAuditState::Running; }));
+	ASSERT_TRUE(WaitUntil([&] { Model.DrainMailbox(); return Model.GetState() != Durin::EAssetCompatibilityAuditState::Running; }));
 
 	EXPECT_EQ(ProbeCount, 2u);
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Completed);
@@ -73,7 +73,7 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationPublishesNoPartialRecordForThe
 	EXPECT_EQ(Record->Inspection, Durin::EAssetCompatibilityInspection::NotChecked);
 }
 
-TEST_F(FAssetCompatibilityAuditTests, IdleTickKeepsPresentationCacheStableUntilCatalogDataChanges)
+TEST_F(FAssetCompatibilityAuditTests, OnlyChangedCatalogDataInvalidatesResults)
 {
 	Durin::FAssetCompatibilityAuditModel Model;
 	const auto Data = MakeData("/AuditTests/Cached");
@@ -81,21 +81,16 @@ TEST_F(FAssetCompatibilityAuditTests, IdleTickKeepsPresentationCacheStableUntilC
 		{Data.PackagePath, Data}};
 	Model.ReconcileAssetCatalog(Assets);
 
-	const auto& FirstPresentation = Model.GetPresentationRecords();
-	ASSERT_EQ(FirstPresentation.size(), 1u);
-	const auto* FirstStorage = FirstPresentation.data();
-	const uint64 FirstRevision = Model.GetPresentationRevision();
-	Model.Tick();
+	bool ChangedEvent = false;
+	Model.OnPresentationChanged.AddLambda([&] { ChangedEvent = true; });
 	Model.ReconcileAssetCatalog(Assets);
-
-	EXPECT_EQ(Model.GetPresentationRevision(), FirstRevision);
-	EXPECT_EQ(Model.GetPresentationRecords().data(), FirstStorage);
+	EXPECT_FALSE(ChangedEvent);
 
 	auto Changed = Data;
 	++Changed.FileSize;
 	Model.ReconcileAssetCatalog({{Changed.PackagePath, Changed}});
 
-	EXPECT_GT(Model.GetPresentationRevision(), FirstRevision);
+	EXPECT_TRUE(ChangedEvent);
 	const auto& ChangedPresentation = Model.GetPresentationRecords();
 	ASSERT_EQ(ChangedPresentation.size(), 1u);
 	EXPECT_EQ(ChangedPresentation.front().Fingerprint.FileSize, Changed.FileSize);
@@ -110,13 +105,13 @@ TEST_F(FAssetCompatibilityAuditTests, ReconciliationIsPathKeyedAndMarksOnlyChang
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{
 		{Kept.PackagePath, Kept}, {Removed.PackagePath, Removed}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	ASSERT_TRUE(WaitUntil([&] { Model.Tick(Assets); return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed; }));
+	ASSERT_TRUE(WaitUntil([&] { Model.DrainMailbox(); return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed; }));
 
 	auto Changed = Kept;
 	Changed.FileSize = 11;
 	const auto Added = MakeData("/AuditTests/Added", 50, 60);
 	Assets = {{Changed.PackagePath, Changed}, {Added.PackagePath, Added}};
-	Model.Tick(Assets);
+	Model.ReconcileAssetCatalog(Assets);
 
 	EXPECT_EQ(Model.FindRecord(Removed.PackagePath), nullptr);
 	ASSERT_NE(Model.FindRecord(Kept.PackagePath), nullptr);
@@ -134,7 +129,7 @@ TEST_F(FAssetCompatibilityAuditTests, RerunAdvancesTheRequestSerialAndReplacesTh
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{First.PackagePath, First}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	const uint64 FirstSerial = Model.GetRequestSerial();
-	ASSERT_TRUE(WaitUntil([&] { Model.Tick(Assets); return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed; }));
+	ASSERT_TRUE(WaitUntil([&] { Model.DrainMailbox(); return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed; }));
 
 	Assets = {{Second.PackagePath, Second}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
@@ -273,12 +268,12 @@ TEST_F(FAssetCompatibilityAuditTests, StreamsProgressBeforeTypedTerminalPublicat
 
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	ASSERT_TRUE(SecondPackageStarted.WaitFor(1.0));
-	Model.Tick(Assets);
+	Model.DrainMailbox();
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Running, Model.GetState());
 	EXPECT_EQ(1u, Model.GetProgress().Completed);
 	ReleaseSecondPackage.Trigger();
 	ASSERT_TRUE(WaitUntil([&] {
-		Model.Tick(Assets);
+		Model.DrainMailbox();
 		return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed;
 	}));
 	EXPECT_EQ(2u, Model.GetProgress().Completed);

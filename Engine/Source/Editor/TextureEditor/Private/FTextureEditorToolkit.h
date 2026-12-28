@@ -23,7 +23,6 @@ namespace Durin::TextureEditor
 	class FTextureEditorToolkit final : public FMonaAssetEditorToolkit
 	{
 	public:
-		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		explicit FTextureEditorToolkit(ETextureEditorMode InMode = ETextureEditorMode::Texture2D);
 		TEXTUREEDITOR_API ~FTextureEditorToolkit() override;
 		TEXTUREEDITOR_API auto OnClose() -> void override;

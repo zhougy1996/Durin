@@ -174,6 +174,7 @@ namespace Durin
 			GEditor->GetTransactor()->Reset("LevelEditor shutdown");
 		FConsoleCommandRegistry::Get().UnregisterCommand(Integration->ApplyPlayChanges);
 		Integration->ContentBrowserExtensions.clear();
+		Integration->SceneHost.Reset();
 		Integration->SceneDialog.reset();
 		Integration->StaticMeshPlacement.Reset();
 		Integration->PIERegistration.Reset();
@@ -241,7 +242,6 @@ namespace Durin
 					auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry);
 					if (!Toolkit || !Toolkit->IsEditorOpen()) continue;
 					Integration->SceneOwner = Toolkit;
-					Integration->SceneHost.Bind(Invocation.Host);
 					using Window = AssetForge::Builtins::ISceneImportWindow;
 					auto Capture = [Weak = Integration->SceneOwner]() -> Window::FPlace {
 						auto Owner = Weak.lock();
@@ -255,22 +255,24 @@ namespace Durin
 					};
 					Integration->SceneDialog = Window::Open(AssetForge::Builtins::ESceneSource::Fbx,
 						Invocation.Context.VirtualDirectory, ContentBrowser::MakeImportDialogCallbacks(Invocation, {}), Capture);
+					if (!Integration->SceneDialog) return;
+					Integration->SceneHost.Bind(Invocation.Host, [this](const ContentBrowser::FExtensionHost& Host) {
+						auto Owner = Integration->SceneOwner.lock();
+						auto Dialog = Integration->SceneDialog;
+						if ((!Owner || !Owner->IsEditorOpen() || !Dialog->Tick([&] {
+							return !Host.IsExpired() && Dialog == Integration->SceneDialog && Owner->IsEditorOpen()
+								&& Host.CanMutateContent && Host.CanMutateContent();
+						})) && Dialog == Integration->SceneDialog)
+						{
+							Integration->SceneHost.Reset();
+							Integration->SceneDialog.reset();
+						}
+					});
 					break;
 				}
 			},
-			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
-				Integration->SceneHost.Draw(Host, [&] {
-					auto Owner = Integration->SceneOwner.lock();
-					auto Dialog = Integration->SceneDialog;
-					if (!Dialog) return;
-					if (!Owner || !Owner->IsEditorOpen() || !Dialog->Tick([&] {
-						return Allowed && !Host.IsExpired() && Dialog == Integration->SceneDialog && Owner->IsEditorOpen()
-							&& Host.CanMutateContent && Host.CanMutateContent();
-					})) Integration->SceneDialog.reset();
-				}, [&] { Integration->SceneDialog.reset(); });
-			},
 			.StopHostPresentation = [this](const auto& Lifetime) {
-				Integration->SceneHost.Stop(Lifetime, [&] { Integration->SceneDialog.reset(); });
+				if (Integration->SceneHost.Stop(Lifetime)) Integration->SceneDialog.reset();
 			},
 			}, Error);
 		if (!Handle.IsValid())

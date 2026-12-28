@@ -23,22 +23,4 @@ namespace Durin
 	private:
 		std::string Value;
 	};
-
-	// Selects how the host resolves a pending asset editor close.
-	enum class EAssetEditorCloseResponse : uint8
-	{
-		Save,
-		Discard,
-		Cancel,
-		Apply,
-	};
-
-	struct FAssetEditorClosePrompt
-	{
-		uint64 RequestId = 0;
-		std::string WindowId;
-		std::string Label;
-		std::string Error;
-	};
-
 }

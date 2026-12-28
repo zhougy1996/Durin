@@ -14,7 +14,8 @@ namespace Durin::MainFrame
         { return static_cast<FDurinPythonModule*>(FModuleManager::Get().GetModule("DurinPython")); }
         constexpr const char* States[] = {"Queued", "Running", "Succeeded", "Failed", "Cancelled"};
     }
-    FPythonScriptPanel::FPythonScriptPanel(DEditorEngine& InEditor) : Editor(InEditor)
+    FPythonScriptPanel::FPythonScriptPanel(DEditorEngine& InEditor, std::function<void()> InReveal)
+        : Editor(InEditor), Reveal(std::move(InReveal))
     {
         BrowserAction = ContentBrowser::RegisterExtension({
             .Id = "MainFrame.RunPythonScript",
@@ -39,20 +40,14 @@ namespace Durin::MainFrame
             },
         }, Message);
         if (!BrowserAction.IsValid()) DURIN_WARN("Python browser action registration failed: {}", Message);
-        ObserveStartupScript();
-    }
-    auto FPythonScriptPanel::ObserveStartupScript() -> void
-    {
-        if (bStartupScriptObserved) return;
+        // Editor subsystems submit the startup job before the frame is created.
         auto* Module = PythonModule();
         if (!Module || Module->GetStartupScript().empty()) return;
-        bStartupScriptObserved = true;
-        if (Job) return;
         Job = Module->GetStartupJob();
         Message = Module->GetStartupError();
         const auto Text = Module->GetStartupScript().u8string();
         Path.assign(Text.begin(), Text.end());
-        OpenRequested = true;
+        Reveal();
     }
 
     auto FPythonScriptPanel::IsBusy() const -> bool
@@ -61,7 +56,7 @@ namespace Durin::MainFrame
     }
 
     // Only the presenter owns this binding. Detached widgets retain no script authority.
-    struct FPythonScriptPanel::FView
+    struct FPythonScriptPanel::FView : std::enable_shared_from_this<FView>
     {
         explicit FView(FPythonScriptPanel& InOwner) : Owner(InOwner) {}
         FPythonScriptPanel& Owner;
@@ -72,25 +67,41 @@ namespace Durin::MainFrame
         std::shared_ptr<MListView> List;
         std::vector<std::string> Lines;
         size_t ErrorStart = 0;
-        uint64 Displayed = 0;
 
-        auto Refresh() -> void
+        auto Bind() -> void
         {
-            const bool Busy = Owner.IsBusy();
-            const bool Playing = Owner.Editor.IsPlaying();
-            Input->SetReadOnly(Busy);
-            Run->SetEnabled(!Busy && !Playing && !Input->GetCurrentText().empty());
-            Cancel->SetEnabled(Busy && !Owner.CancelRequested);
-            Notice->SetText(Playing ? "Stop Play before running a script." : Owner.Message);
-            Notice->SetCollapsed(Notice->GetText().empty());
-            const auto& Result = Owner.Result;
-            Status->SetText(Owner.CancelRequested && Busy ? "Cancelling" : Result
-                ? States[static_cast<size_t>(Result->State)] : Busy ? "Queued" : "Ready");
+            const auto Weak = weak_from_this();
+            Run->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
+                auto V = Weak.lock();
+                return V && !V->Owner.IsBusy() && !V->Owner.Editor.IsPlaying() && !V->Input->GetCurrentText().empty();
+            }));
+            Cancel->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
+                auto V = Weak.lock();
+                return V && V->Owner.IsBusy() && !V->Owner.CancelRequested;
+            }));
+            Notice->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
+                auto V = Weak.lock();
+                if (!V) return {};
+                return V->Owner.Editor.IsPlaying() ? "Stop Play before running a script." : V->Owner.Message;
+            }));
+            Notice->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
+                auto V = Weak.lock();
+                return !V || (!V->Owner.Editor.IsPlaying() && V->Owner.Message.empty());
+            }));
+            Status->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
+                auto V = Weak.lock();
+                if (!V) return {};
+                const auto& Panel = V->Owner;
+                if (Panel.CancelRequested && Panel.IsBusy()) return "Cancelling";
+                if (Panel.Result) return States[static_cast<size_t>(Panel.Result->State)];
+                return Panel.IsBusy() ? "Queued" : "Ready";
+            }));
+        }
 
-            // Terminal output is immutable and bounded by the runtime. Realize only visible lines.
-            const uint64 Completed = Busy ? 0 : Owner.Job;
-            if (Displayed == Completed) return;
-            Displayed = Completed;
+        auto SetOutput() -> void
+        {
+            Input->SetReadOnly(Owner.IsBusy());
+            const auto* Result = !Owner.IsBusy() && Owner.Result ? &*Owner.Result : nullptr;
             Lines.clear();
             auto Append = [this](std::string_view Text) {
                 while (!Text.empty())
@@ -152,7 +163,6 @@ namespace Durin::MainFrame
             if (!Text.empty() && !Text.ends_with('\n') && !Result.Error.empty()) Text += '\n';
             if (!Clipboard::Copy(Text + Result.Error)) Current->Owner.Message = "Could not copy script output.";
         });
-        View->Copy->SetEnabled(false);
         Header->AddChild(View->Copy);
         Root->AddChild(Header, {}, {.Padding = {10, 4, 10, 6}});
         View->List = std::make_shared<MListView>(26.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
@@ -163,13 +173,14 @@ namespace Durin::MainFrame
                 I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label);
         });
         Root->AddChild(MTableView::Create(View->List), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
-        View->Refresh();
+        View->Bind();
+        View->SetOutput();
         return Root;
     }
 
     auto FPythonScriptPanel::RunFile(const std::filesystem::path& Script) -> bool
     {
-        OpenRequested = true;
+        Reveal();
         if (IsBusy()) { Message = "A Python script is already running."; return false; }
         const auto Text = Script.u8string();
         Path.assign(Text.begin(), Text.end());
@@ -183,6 +194,7 @@ namespace Durin::MainFrame
         if (Editor.IsPlaying()) { Message = "Stop Play before running a script."; return false; }
         Job = 0;
         Result.reset();
+        if (View) View->SetOutput();
         CancelRequested = false;
         if (Path.empty() || Path.size() > 4096 || Path.find('\0') != std::string::npos)
         { Message = "The script path is empty, too long or contains NUL."; return false; }
@@ -191,6 +203,7 @@ namespace Durin::MainFrame
         auto Submitted = Module->RunFileForEditor(Editor, FilePathFromUtf8(Path));
         if (!Submitted) { Message = Submitted.error(); DURIN_WARN("Python script admission failed: {}", Message); return false; }
         Job = *Submitted;
+        if (View) View->Input->SetReadOnly(true);
         Message.clear();
         return true;
     }
@@ -203,24 +216,25 @@ namespace Durin::MainFrame
         CancelRequested = Module->GetRuntime().CancelJob(Job);
     }
 
-    auto FPythonScriptPanel::PollJob() -> void
+    auto FPythonScriptPanel::Tick(float) noexcept -> void
     {
         auto* Module = PythonModule();
-        if (!Module) { Message = "Python runtime is unavailable."; Job = 0; Result.reset(); return; }
-        auto Snapshot = Module->GetRuntime().GetJobResult(Job);
-        if (!Snapshot) { Message = Snapshot.error(); Job = 0; Result.reset(); return; }
-        Result = std::move(*Snapshot);
-        if (!IsBusy())
+        std::expected<FPythonJobResult, std::string> Snapshot = Module
+            ? Module->GetRuntime().GetJobResult(Job)
+            : std::unexpected(std::string("Python runtime is unavailable."));
+        if (!Snapshot)
         {
+            Message = Snapshot.error();
+            Job = 0;
+            Result.reset();
+        }
+        else
+        {
+            Result = std::move(*Snapshot);
+            if (IsBusy()) return;
             Message.clear();
             DURIN_INFO("Python job {}: {}\n{}\n{}", Job, States[static_cast<size_t>(Result->State)], Result->Output, Result->Error);
         }
-    }
-
-    auto FPythonScriptPanel::Tick() -> void
-    {
-        ObserveStartupScript();
-        if (IsBusy()) PollJob();
-        if (View) View->Refresh();
+        if (View) View->SetOutput();
     }
 }

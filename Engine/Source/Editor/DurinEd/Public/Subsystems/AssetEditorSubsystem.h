@@ -68,14 +68,13 @@ namespace Durin
 		DURINED_API auto GetRecentAssets() const -> std::vector<FAssetOpenTarget>;
 		DURINED_API auto CaptureEditorState() const -> std::vector<FAssetEditorRestoreEntry>;
 		DURINED_API auto RestoreEditorState(std::span<const FAssetEditorRestoreEntry> Entries) -> bool;
-		DURINED_API auto SaveEditorState(std::string FilePath = {}) const -> bool;
-		DURINED_API auto LoadEditorState(std::string FilePath = {}) -> bool;
 		DURINED_API auto FindEditorForAsset(DObject* Asset, bool bFocusIfOpen) -> IAssetEditorInstance*;
 		DURINED_API auto FindEditorsForAsset(DObject* Asset) -> std::vector<IAssetEditorInstance*>;
 		// Registers one participation set for the affected open Toolkits and transaction history.
 		DURINED_API auto GetAllEditedAssets() -> std::vector<DObject*>;
 		DURINED_API auto GetAllOpenEditors() -> std::vector<IAssetEditorInstance*>;
-		DURINED_API auto GetNextCloseToolkit() const -> std::shared_ptr<FAssetEditorToolkit>;
+		DURINED_API auto PromptToSaveChanges(std::string Message) -> bool;
+		DURINED_API auto SaveAllEditedAssets() -> bool;
 		DURINED_API auto CloseAllEditorsForAsset(DObject* Asset) -> int32;
 		DURINED_API auto CloseOtherEditors(DObject* Asset, IAssetEditorInstance* OnlyEditor) -> void;
 		DURINED_API auto CloseAllAssetEditors() -> bool;
@@ -85,8 +84,9 @@ namespace Durin
 	private:
 		friend class DAssetEditor;
 		friend class DEditorEngine;
+		auto RestorePreviouslyOpenAssets() -> bool;
+		auto SaveOpenAssetEditors() -> bool;
 		auto AddPackageReloadParticipants(FPackageReloadRequest& Request) -> bool;
-		friend class DEditorEngine;
 		friend class FAssetEditorToolkit;
 		friend class FToolkitManager;
 		friend struct MainFrame::FMainFrameContext;
@@ -94,8 +94,7 @@ namespace Durin
 		auto OwnsToolkit(const FAssetEditorToolkit& Toolkit) const -> bool;
 		// Internal admission and transaction context, not a reentrancy/lifetime guard.
 		DURINED_API auto DispatchEditorCallback(std::function<void()> Callback) -> void;
-		// EditorEngine alone advances once per admitted frame. Callbacks must not reenter
-		// the update; shutdown stops at completed refresh/close operation boundaries.
+		// EditorEngine advances independent windows once per admitted frame.
 		DURINED_API auto HandleTicker(float DeltaSeconds) -> void;
 		// Lifecycle owners only, after callbacks and exit/save policy have settled.
 		// Deinitialize and shell teardown share this to preserve UI/provider release order.
@@ -107,17 +106,7 @@ namespace Durin
 		auto RemoveAssetAssociation(const FObjectKey& Key, IAssetEditorInstance* Instance, std::vector<FAssetEditorEvent>* Events) -> void;
 		auto FinishToolkitClose(FAssetEditorToolkit& Toolkit, DAssetEditor* Editor,
 			IAssetEditorInstance* Instance) -> void;
-		struct FQueuedClose
-		{
-			uint64 RequestId;
-			std::weak_ptr<FAssetEditorToolkit> Toolkit;
-		};
-		auto QueueClose(FAssetEditorToolkit& Toolkit) -> uint64;
-		auto RemoveQueuedClose(uint64 RequestId) -> void;
-		auto ResumeReadyCloseRequests() -> void;
 		std::map<std::string, TWeakObjectPtr<DClass>, std::less<>> RegisteredModes;
-		std::deque<FQueuedClose> PendingCloses;
-		uint64 NextCloseRequest = 1;
 
 		auto OnAssetRelocated(const FAssetData& Asset, const FSoftObjectPath& Previous) -> void;
 		auto CanCall() const -> bool;

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Delegates/Delegate.h"
 #include "Editor/EditorSubsystem.h"
 #include "Notifications/Notification.h"
 #include "EditorNotificationSubsystem.gen.h"
@@ -22,6 +23,7 @@ namespace Durin
 	private:
 		auto RequestShutdown() noexcept -> void;
 		std::unique_ptr<FNotificationManager> Manager;
+		FDelegateHandle TransactionFinalized, Undo, Redo;
 		friend class DEditorEngine;
 	};
 }

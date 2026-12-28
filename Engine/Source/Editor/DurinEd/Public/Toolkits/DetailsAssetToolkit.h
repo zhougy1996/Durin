@@ -9,7 +9,6 @@ namespace Durin
 	class DURINED_API FDetailsAssetToolkit : public FMonaAssetEditorToolkit
 	{
 	public:
-		auto GetLastOperationError() const -> std::string override { return Error; }
 		auto GetUndoDescription() const -> std::string override { return Session.GetUndoDescription(); }
 		auto GetRedoDescription() const -> std::string override { return Session.GetRedoDescription(); }
 

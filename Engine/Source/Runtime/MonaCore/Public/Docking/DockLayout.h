@@ -24,6 +24,7 @@ namespace Durin::Dock
 		bool bRepeatable = false;
 		double MinWidth = 96;
 		double MinHeight = 64;
+		FVector2f FloatingSize{480, 640};
 
 		auto Accepts(const FKey& Key) const -> bool
 		{
@@ -50,6 +51,7 @@ namespace Durin::Dock
 		uint32 Version = 1;
 		std::vector<FPanel> Panels;
 		FNode DefaultRoot;
+		bool bAllowTabDrag = true;
 	};
 
 	struct FDisplay
@@ -79,10 +81,7 @@ namespace Durin::Dock
 	{
 		FNode Root;
 		FBounds Bounds;
-		// Window identity within a live layout. Restore assigns fresh ids. The
-		// serialized layout describes placement and contents only.
-		uint64 Id = 0;
-		auto operator==(const FArea& Other) const -> bool { return Root == Other.Root && Bounds == Other.Bounds; }
+		auto operator==(const FArea&) const -> bool = default;
 	};
 
 	struct FLayout
@@ -93,26 +92,12 @@ namespace Durin::Dock
 		auto operator==(const FLayout&) const -> bool = default;
 	};
 
-	enum class EAction { Open, Focus, Hide, Close, Move, Split, Float, Reset, Resize, Redock };
-
-	struct FEdit
-	{
-		EAction Action;
-		FKey Key;
-		// Locate the destination by a surviving tab, including for same-stack reordering.
-		FKey Target;
-		bool bBefore = false;
-		EKind Axis = EKind::Horizontal;
-		double Share = 0.5;
-		FBounds Bounds;
-	};
-
+	MONACORE_API auto PrepareRestore(const FProfile& Profile, const FEnvironment& Env, FLayout& Layout) -> bool;
+	// Returns the selected display in Env. Missing saved displays fall back to the primary.
+	MONACORE_API auto ClampPlacement(FBounds& Bounds, const FEnvironment& Env) -> const FDisplay*;
 	MONACORE_API auto Contains(const FNode& Node, const FKey& Key) -> bool;
 	// Convert between platform screen units and monitor-relative logical bounds.
 	MONACORE_API auto Placement(const FEnvironment& Env, FVector2d Origin, FVector2f ClientSize) -> std::optional<FBounds>;
 	MONACORE_API auto Stack(FKey Key) -> FNode;
 	MONACORE_API auto Split(EKind Axis, double First, FNode A, FNode B) -> FNode;
-	// Collapse a validated subtree for presentation without changing its persisted split ratios.
-	MONACORE_API auto FitRoot(const FProfile& Profile, const FNode& Root, double Width, double Height,
-		const FKey& Preferred = {}) -> FNode;
 }

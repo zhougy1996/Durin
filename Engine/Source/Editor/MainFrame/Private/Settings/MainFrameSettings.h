@@ -30,9 +30,16 @@ namespace Durin::MainFrame
 		auto IsVSyncEnabled() const -> bool { return bVSyncEnabled; }
 		auto SetVSyncEnabled(bool bEnabled) -> void { bVSyncEnabled = bEnabled; }
 
-		auto SetDisplaySettings(int32 Width, int32 Height, float Scale) -> void;
+		auto SetWindowSize(int32 Width, int32 Height) -> bool
+		{
+			if (Width <= 0 || Height <= 0 || (Width == WindowWidth && Height == WindowHeight)) return false;
+			WindowWidth = Width;
+			WindowHeight = Height;
+			return true;
+		}
+		auto SetUIScale(float Scale) -> void { UIScale = std::clamp(Scale, 0.75f, 2.0f); }
 		auto SetColorTheme(EEditorColorTheme Theme) -> void { ColorTheme = Theme; }
-		auto SetWindowMaximized(bool bMaximized) -> void { bWindowMaximized = bMaximized; }
+		auto SetWindowMaximized(bool bMaximized) -> bool { return std::exchange(bWindowMaximized, bMaximized) != bMaximized; }
 
 	private:
 		bool bWindowMaximized = true;
