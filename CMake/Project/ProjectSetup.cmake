@@ -25,10 +25,11 @@ set(_dht_descriptors
 	"${_dht_runtime_variant}"
 	"${_durin_build_dir}/durin_build/workspace.py")
 
-# Keep new DHT implementation files by default. Bootstrap and locking only
-# affect command execution.
+# Track new DHT files by default. Bootstrap, locking and CMake emitters
+# belong only to the full tool fingerprint.
 set(_dht_implementation ${_dht_sources})
 list(FILTER _dht_implementation EXCLUDE REGEX "/durin_header_tool/(__main__|io/output_lock)[.]py$")
+list(FILTER _dht_implementation EXCLUDE REGEX "/generators/(module|project)_cmake_file_generator[.]py$")
 
 # Cook tracks descriptor semantics but not the cache implementation.
 set(DURIN_DHT_GENERATION_INPUTS ${_dht_implementation} ${_dht_descriptors}
@@ -40,7 +41,6 @@ list(FILTER DURIN_DHT_GENERATION_INPUTS EXCLUDE REGEX "/durin_header_tool/cache/
 # Configured module inputs and dependency export digests capture graph changes.
 # Runtime variant definitions also feed the parser directly.
 set(_dht_cache_inputs ${_dht_implementation} "${_dht_runtime_variant}")
-list(FILTER _dht_cache_inputs EXCLUDE REGEX "/generators/(module|project)_cmake_file_generator[.]py$")
 
 set(DURIN_DHT_TOOL_INPUTS ${_dht_sources} ${_dht_schemas} ${_dht_descriptors}
 	"${_durin_build_dir}/durin_build/__init__.py"
@@ -112,7 +112,7 @@ function(add_durin_project project_name)
 		# Standalone test fixtures prepare their own metadata.
 		set(_manifest "${CMAKE_CURRENT_BINARY_DIR}/DHTDiscovery.json")
 		list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${_manifest}")
-		durin_watch_reflection("${_manifest}" ${DURIN_DHT_CONTEXT_ARGS} --project-file "${_durin_project_file}")
+		durin_watch_reflection("${_manifest}" ${DURIN_DHT_CONTEXT_ARGS})
 		execute_process(
 			COMMAND ${DHT_MAIN} prepare_project_build -p "${_durin_project_file}" ${DURIN_DHT_CONTEXT_ARGS}
 			RESULT_VARIABLE _durin_prepare_project_build_result

@@ -68,7 +68,7 @@ def check_discovery(args):
 
     if not args.discovery:
         raise ValueError("check_discovery requires --discovery")
-    check_manifest(args.discovery, args.project_file)
+    check_manifest(args.discovery)
 
 
 def prepare_project_build(args):

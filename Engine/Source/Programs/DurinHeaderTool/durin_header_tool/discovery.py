@@ -123,7 +123,7 @@ def discover(modules, manifest: Path | None = None):
         module.resolved_exports = None
 
 
-def check_manifest(manifest: Path, _project_files=()):
+def check_manifest(manifest: Path):
     """Let CMake recreate missing or obsolete configure inputs."""
     try:
         roots = json.loads(manifest.with_suffix(".inputs").read_bytes())["modules"]

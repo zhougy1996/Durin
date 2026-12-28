@@ -145,6 +145,8 @@ def test_dht_fingerprint_and_cook_compatibility_invalidate_independently(tmp_pat
     assert MARKER in run()
     initial = outputs()
     for path in (
+        DHT / "generators/module_cmake_file_generator.py",
+        DHT / "generators/project_cmake_file_generator.py",
         Path("requirements.txt"), SHARED / "deployment_paths.py", DHT / "__main__.py",
         DHT / "io/output_lock.py", DHT / "cache/phase_state.py", SCHEMAS / "durin-workspace.schema.json",
         SCHEMAS / "durin-plugin-build.schema.json", SCHEMAS / "durin-plugin-selection.schema.json",
@@ -158,7 +160,11 @@ def test_dht_fingerprint_and_cook_compatibility_invalidate_independently(tmp_pat
     edit(TOOL / "cook_compatibility.py", reconfigure=False, recompute=True)
     assert outputs() == initial
 
-    for path in (DHT / "parser/reflection_parser.py", SHARED / "module_config.py", SCHEMAS / "durin-module.schema.json"):
+    for path in (
+        DHT / "generators/module_export_file_generator.py",
+        DHT / "generators/module_reflection_files_generator.py",
+        DHT / "parser/reflection_parser.py", SHARED / "module_config.py", SCHEMAS / "durin-module.schema.json",
+    ):
         previous = digest.read_text()
         edit(path, reconfigure=True, recompute=True)
         assert digest.read_text() != previous

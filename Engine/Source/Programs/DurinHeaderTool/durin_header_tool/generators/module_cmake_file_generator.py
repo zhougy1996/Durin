@@ -57,7 +57,6 @@ def _append_export_dependencies_to_cmake_content(content: list[str], module_name
     for dependency_export_file in dependency_export_files:
         content.append(f"    \"{dependency_export_file.as_posix()}\"\n")
     content.append(")\n\n")
-    content.append("set(module_reflection_export_dependencies ${module_export_dependencies})\n\n")
 
 def _append_module_paths_to_cmake_content(content: list[str], module_config: configs.DurinModuleConfig) -> None:
     module_name = module_config.module_name

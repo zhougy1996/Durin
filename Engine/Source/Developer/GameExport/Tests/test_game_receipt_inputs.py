@@ -35,8 +35,10 @@ def test_macos_plan_keeps_link_only_targets_and_checks_redistribution(tmp_path):
         assemble(graph)
 
 
-@pytest.mark.skipif(not shutil.which("ninja") or not shutil.which("cmake"), reason="Requires CMake and Ninja")
-def test_game_receipt_incremental_publication(tmp_path):
+@pytest.fixture
+def receipt_project(tmp_path):
+    if not shutil.which("ninja") or not shutil.which("cmake"):
+        pytest.skip("Requires CMake and Ninja")
     workspace = tmp_path / "source tree"
     build = tmp_path / "build tree"
     engine = workspace / "Engine"
@@ -53,6 +55,13 @@ def test_game_receipt_incremental_publication(tmp_path):
     inline = engine / "Source/Runtime/Core/Private/Detail.inl"
     inline.parent.mkdir(parents=True)
     inline.write_text("// original")
+    (engine / "CMakeLists.txt").write_text("""
+durin_collect_native_sources(core_sources "${CMAKE_CURRENT_SOURCE_DIR}/Source/Runtime/Core/Private")
+# Exercise real target membership without invoking a compiler or archiver.
+set(CMAKE_CXX_CREATE_STATIC_LIBRARY "<CMAKE_COMMAND> -E touch <TARGET>")
+add_library(Headers STATIC ${core_sources})
+set_target_properties(Headers PROPERTIES LINKER_LANGUAGE CXX)
+""", encoding="utf-8")
     (workspace / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
 project(Probe NONE)
@@ -74,11 +83,7 @@ add_executable(DurinLauncher IMPORTED)
 set_target_properties(DurinLauncher PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/launcher.exe"
     DURIN_DYNAMIC_DEPENDENCIES Core)
 add_library(Core SHARED IMPORTED)
-durin_collect_native_sources(core_sources "${{CMAKE_SOURCE_DIR}}/Engine/Source/Runtime/Core/Private")
-# Exercise real target membership without invoking a compiler or archiver.
-set(CMAKE_CXX_CREATE_STATIC_LIBRARY "<CMAKE_COMMAND> -E touch <TARGET>")
-add_library(Headers STATIC ${{core_sources}})
-set_target_properties(Headers PROPERTIES LINKER_LANGUAGE CXX)
+add_subdirectory(Engine)
 set(module_name Core)
 durin_module_runtime_file("{engine.as_posix()}/extra file" "Data/extra file" RuntimeData MIT "vendor|package")
 set_target_properties(Core PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/Core.dll"
@@ -94,17 +99,74 @@ set_target_properties(Water PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/Wa
 durin_register_game_project(Sample "{engine.as_posix()}/Engine.dproject" "")
 durin_generate_game_receipts()
 """, encoding="utf-8")
-    subprocess.run(["cmake", "-G", "Ninja", "-S", workspace, "-B", build,
-                    "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+
+    def configure():
+        subprocess.run(["cmake", "-G", "Ninja", "-S", workspace, "-B", build,
+                        "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+
     receipt = build / "TargetReceipts/Sample/Debug/TargetReceipt.json"
-    assert not receipt.exists()
 
     def run():
         subprocess.run(["ninja", "-C", build, "SampleGameReceipt"], check=True)
         return json.loads(receipt.read_text(encoding="utf-8"))
 
+    return workspace, build, receipt, configure, run
+
+
+def test_generated_receipt_inputs_are_stable_across_reconfiguration(receipt_project):
+    workspace, build, receipt, configure, run = receipt_project
+    engine = workspace / "Engine"
+    # Mirror DHT's stamp, byproducts and target ordering in a subdirectory.
+    with (engine / "CMakeLists.txt").open("a", encoding="utf-8") as rules:
+        rules.write("""
+set(dir "${CMAKE_CURRENT_SOURCE_DIR}/Intermediate/DHT")
+set(outputs "${dir}/Item.gen.h" "${dir}/Item.gen.cpp")
+add_custom_command(OUTPUT "${dir}/reflection.stamp" BYPRODUCTS ${outputs}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+    COMMAND "${CMAKE_COMMAND}" -E touch ${outputs} "${dir}/reflection.stamp"
+    VERBATIM)
+add_custom_target(Headers_DHT DEPENDS "${dir}/reflection.stamp" ${outputs})
+add_dependencies(Headers Headers_DHT)
+set_source_files_properties(${outputs} PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(Headers PRIVATE ${outputs})
+""")
+    generated = [engine / "Intermediate/DHT" / name for name in ("Item.gen.h", "Item.gen.cpp")]
+    configure()
+    spec = receipt.with_name("Build.inputs")
+    clean = spec.read_bytes()
+    records = clean.decode().splitlines()
+    for path in generated:
+        assert not path.exists()
+        assert records.count(f"input\t{path.as_posix()}") == 1
+    first = run()
+    captured = {(item["Root"], item["Path"]) for item in first["Inputs"]}
+    for path in generated:
+        assert ("Engine", path.relative_to(engine).as_posix()) in captured
+    configure()
+    assert spec.read_bytes() == clean
+    receipt.unlink()  # Compare a fresh publication even if Ninja would reuse the receipt.
+    assert run()["InputFingerprint"] == first["InputFingerprint"]
+    generated[0].write_text("// updated")
+    assert run()["InputFingerprint"] != first["InputFingerprint"]
+    assert (build / "configured").read_text() == "xx"
+    generated[0].unlink()
+    assert run()["InputFingerprint"] == first["InputFingerprint"]
+    assert generated[0].is_file()
+    assert (build / "configured").read_text() == "xx"
+
+
+def test_game_receipt_incremental_publication(receipt_project):
+    workspace, build, receipt, configure, run = receipt_project
+    engine = workspace / "Engine"
+    inline = engine / "Source/Runtime/Core/Private/Detail.inl"
+    configure()
+    assert not receipt.exists()
     first = run()
     validator("target-receipt-v1.schema.json").validate(first)
+    shared = "Source/Programs/DurinBuild/durin_build/"
+    assert {item["Path"] for item in first["Inputs"] if item["Path"].startswith(shared)} == {
+        shared + "__init__.py", shared + "deployment_paths.py", shared + "build_depfile.py",
+    }
     assert first["Identity"]["Architecture"] == "x64"
     assert first["Prerequisites"]["MinimumVersion"] == "14.44.35207.0"
     assert {p["Destination"] for p in first["Products"]} == {

@@ -102,6 +102,7 @@ def _configure_ninja(tmp_path, workspace):
     public.mkdir(parents=True)
     header = public / "Item.h"
     header.write_text("// ordinary", encoding="utf-8")
+    (project / "Dependency.export").touch()
     (project / "Engine.dproject").write_text(json.dumps({
         "ProjectName": "Engine", "ModuleDirs": {"Fixture": "Fixture"},
     }), encoding="utf-8")
@@ -138,9 +139,10 @@ foreach(input durin_build/workspace.py durin_build/plugin_config.py durin_build/
 endforeach()
 set(DHT_MAIN "{Path(sys.executable).as_posix()}" "${{CMAKE_SOURCE_DIR}}/dht.py")
 set(manifest "${{CMAKE_BINARY_DIR}}/DHTDiscovery.json")
-list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}" --project-file "${{CMAKE_SOURCE_DIR}}/Engine.dproject")
+list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}")
 durin_watch_reflection("${{manifest}}" ${{DURIN_DHT_CONTEXT_ARGS}})
-execute_process(COMMAND ${{DHT_MAIN}} prepare_workspace_build ${{DURIN_DHT_CONTEXT_ARGS}} COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND ${{DHT_MAIN}} prepare_workspace_build ${{DURIN_DHT_CONTEXT_ARGS}}
+    --project-file "${{CMAKE_SOURCE_DIR}}/Engine.dproject" COMMAND_ERROR_IS_FATAL ANY)
 file(GLOB headers CONFIGURE_DEPENDS "Fixture/Public/*.h")
 include("{ROOT.parents[3].as_posix()}/CMake/Project/ProjectTargets.cmake")
 set(DURIN_DHT_LOG_LEVEL INFO)
@@ -153,6 +155,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/records" "${module_runtime_records}")
 file(WRITE "${CMAKE_BINARY_DIR}/runtime_sources" "${module_runtime_sources}")
 file(WRITE "${CMAKE_BINARY_DIR}/sources" "${module_generated_srcs}")
 if(module_generated_srcs)
+    list(APPEND module_export_dependencies "${CMAKE_SOURCE_DIR}/Dependency.export")
     durin_add_module_dht()
     add_custom_target(generate ALL DEPENDS Fixture_DHT)
 endif()
@@ -253,6 +256,11 @@ def test_ninja_refreshes_graph_in_one_build(tmp_path):
     assert (build / "sources").stat().st_mtime_ns == configured
     assert context.stat().st_mtime_ns == snapshot_time
     assert all(stamp.stat().st_mtime_ns > old for stamp, old in zip(stamps, before_edit))
+    # Both phases consume upstream exports even when the local export is unchanged.
+    (project / "Dependency.export").touch()
+    log = subprocess.check_output([ninja, "-C", build])
+    assert b"Generating export metadata" in log and b"Generating reflection files" in log
+    assert (build / "sources").stat().st_mtime_ns == configured
     idle = subprocess.run([ninja, "-C", build], check=True, stdout=subprocess.PIPE)
     assert b"[DHT]" not in idle.stdout
     header.write_text("// ordinary again", encoding="utf-8")

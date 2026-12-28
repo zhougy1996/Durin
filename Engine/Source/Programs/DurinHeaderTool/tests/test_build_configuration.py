@@ -305,7 +305,8 @@ class TestIntermediateLayout:
         output_path, content = generate_file.call_args.args
         expected_root = utils.get_project_intermediate_dir("Engine") / "Build" / "Win64" / "DurinEditor"
         assert output_path == expected_root / "Engine.project.cmake"
-        assert expected_root.as_posix() in content
+        assert f'set(DURIN_PROJECT_INTERMEDIATE_BUILD_DIR "{expected_root.as_posix()}")' in content
+        assert "DURIN_PROJECT_INTERMEDIATE_DIR" not in content
         assert 'set(DURIN_PROJECT_RUNTIME_VARIANT "DurinEditor")' in content
         assert "set(DURIN_WITH_EDITOR 1)" in content
         assert "set(DURIN_WITH_EDITORONLY_DATA 1)" in content
@@ -342,7 +343,7 @@ class TestIntermediateLayout:
         assert "module_private_srcs" not in content
         assert "module_definitions_header" not in content
         assert "module_export_dependencies" in content
-        assert "module_reflection_export_dependencies" in content
+        assert "module_reflection_export_dependencies" not in content
 
     @pytest.mark.parametrize("use_symlink", [False, True])
     def test_module_source_paths_follow_cmake_directory(self, tmp_path, use_symlink):
@@ -399,9 +400,9 @@ class TestIntermediateLayout:
         assert "DURIN_DHT_TOOL_FINGERPRINT_FILE" in project_setup
         assert "--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}" in project_setup
         commands = [part.split(")", 1)[0].split() for part in project_targets.split("add_custom_command(")[1:]]
-        for command, output, dependencies in (
-            ("generate_module_export_file", "${module_export_file}", "${module_export_dependencies}"),
-            ("generate_reflection_files", "${module_generated_srcs}", "${module_reflection_export_dependencies}"),
+        for command, output in (
+            ("generate_module_export_file", "${module_export_file}"),
+            ("generate_reflection_files", "${module_generated_srcs}"),
         ):
             block = next(tokens for tokens in commands if command in tokens)
             assert "JOB_POOL" not in block
@@ -409,9 +410,8 @@ class TestIntermediateLayout:
             assert "${DURIN_DHT_LOG_LEVEL}" in block
             assert block[block.index("BYPRODUCTS") + 1].strip('"') == output
             inputs = block[block.index("DEPENDS") + 1:]
-            assert dependencies in inputs
-            if command == "generate_reflection_files":
-                assert "${module_export_file}" in inputs
+            assert "${module_export_dependencies}" in inputs
+            assert ("${module_export_file}" in inputs) == (command == "generate_reflection_files")
         assert 'durin_collect_native_sources(module_public_srcs "${module_dir}/Public")' in project_targets
         assert 'durin_collect_native_sources(module_private_srcs "${module_dir}/Private")' in project_targets
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options

@@ -73,7 +73,7 @@ function(durin_add_module_dht)
 			--dep-target "${_durin_module_reflection_stamp}"
 		COMMAND ${CMAKE_COMMAND} -E touch "${_durin_module_reflection_stamp}"
 		DEPFILE "${module_dht_output_dir}/${module_name}.reflection.d"
-		DEPENDS "${_durin_module_cmake_file}" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${module_reflection_export_dependencies} ${module_export_file}
+		DEPENDS "${_durin_module_cmake_file}" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${module_export_dependencies} ${module_export_file}
 		COMMENT "[DHT] Generating reflection files for ${module_name}"
 		VERBATIM
 	)

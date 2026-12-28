@@ -56,7 +56,7 @@ in either `execute_process` or `add_custom_command`. In that file,
 (`MODULES`), DurinBuild modules (`SHARED`) and schema filenames (`SCHEMAS`).
 List the domain registration module and its implementation under `MODULES`
 without `.py`, for example `MODULES commands/cook cook_compatibility`.
-The `DEPFILE` option adds the shared writer.
+Commands that write depfiles include `build_depfile` under `SHARED`.
 Consumers track the resulting `DURIN_DBT_<name>_INPUTS` with
 `CMAKE_CONFIGURE_DEPENDS` for configure-time commands or `DEPENDS` for build rules.
 Build rules still declare their generated depfile with CMake's `DEPFILE` argument.
@@ -398,8 +398,8 @@ CMake tracks file membership at configure time. During the build,
 DBT's [`cook-compatibility`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/cook_compatibility.py)
 command hashes runtime/provider sources, plugin declarations, DHT generation
 code, descriptor logic and project/module/plugin schemas. Changes to tool
-requirements, output locks, cache bookkeeping, deployment paths or depfile
-formatting still invalidate the DHT fingerprint. They leave Cook compatibility
+requirements, output locks, CMake emitters, cache bookkeeping, deployment paths
+or depfile formatting still invalidate the DHT fingerprint. They leave Cook compatibility
 unchanged. DBT implementation changes can rerun the command. It updates the
 digest and generated header only when their contents change. A depfile
 tracks edits without making ordinary sources CMake configuration inputs.
