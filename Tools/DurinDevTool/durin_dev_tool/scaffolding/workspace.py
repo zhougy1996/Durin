@@ -12,10 +12,11 @@ from durin_build.json_contract import SCHEMA_DIR
 from ..workspace.descriptors import (
     ProjectDescriptor,
     WorkspaceDescriptors,
+    index_projects,
     read_project_descriptor,
     assemble_workspace_descriptors,
 )
-from ..workspace.manifest import read_workspace_manifest
+from ..workspace.manifest import read_workspace_index
 from ..errors import DevToolError
 
 
@@ -117,9 +118,10 @@ def discover_workspace_projects(
     check_balanced_cmake(cmake_content, root_cmake)
 
     if (workspace_root / "Durin.dworkspace").is_file():
+        index = read_workspace_index(workspace_root, descriptors)
         projects = [
             WorkspaceProject(project, project.path.parent, project.path.parent.relative_to(workspace_root).as_posix())
-            for project in read_workspace_manifest(workspace_root, descriptors)
+            for project in index.projects
         ]
     else:
         registrations = parse_cmake_values(ADD_SUBDIRECTORY_PATTERN, cmake_content)
@@ -134,7 +136,6 @@ def discover_workspace_projects(
         )
         projects: list[WorkspaceProject] = []
         seen_roots: set[str] = set()
-        seen_names: dict[str, Path] = {}
         errors: list[str] = []
         for descriptor_path in descriptor_paths:
             project_root = descriptor_path.parent.resolve()
@@ -144,14 +145,6 @@ def discover_workspace_projects(
                 continue
             seen_roots.add(root_key)
             project = read_project_descriptor(descriptors, descriptor_path)
-            previous_descriptor = seen_names.get(project.name.casefold())
-            if previous_descriptor is not None:
-                errors.append(
-                    f'Duplicate project name "{project.name}" in "{previous_descriptor}" '
-                    f'and "{project.path}".'
-                )
-                continue
-            seen_names[project.name.casefold()] = project.path
             matching = registrations_by_root.get(root_key, [])
             if len(matching) != 1:
                 errors.append(
@@ -164,14 +157,14 @@ def discover_workspace_projects(
         if errors:
             raise DevToolError("Workspace project discovery failed:\n- " + "\n- ".join(sorted(errors)))
 
+        index = index_projects(project.descriptor for project in projects)
+
     return WorkspaceDiscovery(
         workspace_root,
         root_cmake,
         tuple(projects),
         cmake_content,
-        assemble_workspace_descriptors(
-            workspace_root, tuple(project.descriptor for project in projects), descriptors=descriptors,
-        ),
+        assemble_workspace_descriptors(workspace_root, index, descriptors=descriptors),
     )
 
 

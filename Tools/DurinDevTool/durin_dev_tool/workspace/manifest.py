@@ -12,11 +12,11 @@ from ..errors import DevToolError
 def load_workspace_manifest(
     root: Path, *, schema_directory: Path = SCHEMA_DIR,
 ) -> tuple[ProjectDescriptor, ...]:
-    return read_workspace_manifest(root, DescriptorContext(schema_directory=schema_directory))
+    return read_workspace_index(root, DescriptorContext(schema_directory=schema_directory)).projects
 
 
-def read_workspace_manifest(root: Path, descriptors: DescriptorContext) -> tuple[ProjectDescriptor, ...]:
+def read_workspace_index(root: Path, descriptors: DescriptorContext) -> workspace.WorkspaceIndex:
     try:
-        return workspace.read_workspace_manifest(root, descriptors)
+        return workspace.read_workspace_index(root, descriptors)
     except (OSError, ValueError) as exc:
         raise DevToolError(str(exc)) from exc

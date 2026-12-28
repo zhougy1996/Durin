@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,28 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from durin_header_tool import config
-from durin_header_tool.discovery import check_manifest, discover
+from durin_header_tool.discovery import check_manifest, discover, write_depfile
+from durin_build import build_depfile
+
+
+def test_depfile_format_and_unchanged_discovery_timestamp(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    target = Path("build #$/output file.json")
+    files = ["src/z $.hpp", "src/a #.h"]
+    expected = r"build\ \#$$/output\ file.json: src/a\ \#.h src/z\ $$.hpp" + "\n"
+    write_depfile(target, iter(files))
+    discovery = target.with_suffix(".d")
+    published = Path("published.d")
+    build_depfile.write_depfile(published, target, map(Path, files))
+    assert discovery.read_text(encoding="utf-8") == expected
+    assert published.read_bytes() == discovery.read_bytes()
+
+    os.utime(discovery, (1_000_000_000, 1_000_000_000))
+    stamp = discovery.stat().st_mtime_ns
+    write_depfile(target, reversed(files))
+    assert discovery.stat().st_mtime_ns == stamp
+    write_depfile(target, [])
+    assert discovery.read_text(encoding="utf-8") == r"build\ \#$$/output\ file.json: " + "\n"
 
 
 def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
@@ -70,7 +92,7 @@ def test_check_uses_configured_roots_without_loading_projects(tmp_path, monkeypa
     assert "Nested/Type.hpp" in manifest.with_suffix(".d").read_text(encoding="utf-8")
 
 
-def test_ninja_refreshes_graph_in_one_build(tmp_path):
+def _configure_ninja(tmp_path, workspace):
     cmake, ninja = shutil.which("cmake"), shutil.which("ninja")
     if not cmake or not ninja:
         pytest.skip("This integration test requires CMake and Ninja")
@@ -90,10 +112,11 @@ def test_ninja_refreshes_graph_in_one_build(tmp_path):
                  License="MIT", Provenance="package|${literal}"),
         ],
     }), encoding="utf-8")
+    tool = workspace / "Engine/Source/Programs/DurinHeaderTool"
     (project / "dht.py").write_text(f"""
 from pathlib import Path
 import sys
-sys.path.insert(0, {str(ROOT)!r})
+sys.path.insert(0, {str(tool)!r})
 from durin_header_tool import config
 from durin_header_tool.cli.main import main
 config.environment.DURIN_ENGINE_PROJECT_DIR = Path(__file__).parent
@@ -102,12 +125,12 @@ main()
     (project / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
 project(Fixture NONE)
-set(DURIN_WORKSPACE_DIR "{ROOT.parents[3].as_posix()}")
+set(DURIN_WORKSPACE_DIR "{workspace.as_posix()}")
 set(DURIN_TARGET_PLATFORM Win64)
 set(DURIN_RUNTIME_VARIANT DurinEditor)
-include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectSetup.cmake")
-foreach(input durin_build/plugin_config.py durin_build/project_config.py durin_build/module_config.py
-              durin_build/descriptor_context.py durin_build/deployment_paths.py durin_build/identifiers.py
+include("{ROOT.parents[3].as_posix()}/CMake/Project/ProjectSetup.cmake")
+foreach(input durin_build/workspace.py durin_build/plugin_config.py durin_build/project_config.py durin_build/module_config.py
+              durin_build/build_depfile.py durin_build/descriptor_context.py durin_build/deployment_paths.py durin_build/identifiers.py
               durin_build/json_contract.py schemas/durin-project.schema.json schemas/durin-module.schema.json)
     if(NOT "${{DURIN_WORKSPACE_DIR}}/Engine/Source/Programs/DurinBuild/${{input}}" IN_LIST DURIN_DHT_TOOL_INPUTS)
         message(FATAL_ERROR "Missing DHT fingerprint input ${{input}}")
@@ -119,7 +142,7 @@ list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}" --project-file "$
 durin_watch_reflection("${{manifest}}" ${{DURIN_DHT_CONTEXT_ARGS}})
 execute_process(COMMAND ${{DHT_MAIN}} prepare_workspace_build ${{DURIN_DHT_CONTEXT_ARGS}} COMMAND_ERROR_IS_FATAL ANY)
 file(GLOB headers CONFIGURE_DEPENDS "Fixture/Public/*.h")
-include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectTargets.cmake")
+include("{ROOT.parents[3].as_posix()}/CMake/Project/ProjectTargets.cmake")
 set(DURIN_DHT_LOG_LEVEL INFO)
 add_subdirectory(Fixture)
 """, encoding="utf-8")
@@ -135,6 +158,53 @@ if(module_generated_srcs)
 endif()
 """, encoding="utf-8")
     subprocess.run([cmake, "-G", "Ninja", "-S", project, "-B", build], check=True)
+    return project, build, header, ninja
+
+
+def test_ninja_separates_tool_and_cache_fingerprints(tmp_path):
+    workspace = tmp_path / "workspace"
+    programs = workspace / "Engine/Source/Programs"
+    for package in ("DurinHeaderTool/durin_header_tool", "DurinBuild/durin_build", "DurinBuild/schemas"):
+        shutil.copytree(ROOT.parent / package, programs / package, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT.parents[3] / "requirements.txt", workspace / "requirements.txt")
+    project, build, header, ninja = _configure_ninja(tmp_path, workspace)
+    header.write_text("DSTRUCT() struct FItem { GENERATED_BODY() };", encoding="utf-8")
+    module = project / "Intermediate/Build/Win64/DurinEditor/Fixture"
+
+    def run():
+        log = subprocess.check_output([ninja, "-C", build])
+        assert b"Generating export metadata" in log and b"Generating reflection files" in log
+        tool = (build / "DHT.fingerprint").read_text().strip()
+        assert json.loads((build / "DHTContext.json").read_bytes())["Identity"]["Tool"] == tool
+        cache = json.loads((build / "DHTDiscovery.cache").read_bytes())["context"][0]
+        for phase in ("export", "reflection"):
+            state = module / "DHTState" / f"{phase}-state.json"
+            assert json.loads(state.read_bytes())["Payload"]["ToolFingerprint"] == cache
+        return tool, cache
+
+    dht = programs / "DurinHeaderTool/durin_header_tool"
+    shared = programs / "DurinBuild/durin_build"
+    tool, cache = run()
+    for path, invalidates_cache in (
+        (shared / "build_depfile.py", False),
+        (dht / "generators/module_cmake_file_generator.py", False),
+        (dht / "io/output_lock.py", False),
+        (workspace / "requirements.txt", False),
+        (dht / "parser/reflection_parser.py", True),
+        (dht / "cache/phase_inputs.py", True),
+        (shared / "runtime_variant_config.py", True),
+    ):
+        path.write_bytes(path.read_bytes() + b"\n")
+        previous_tool, previous_cache = tool, cache
+        tool, cache = run()
+        assert tool != previous_tool, path
+        assert (cache != previous_cache) == invalidates_cache, path
+    assert b"[DHT]" not in subprocess.check_output([ninja, "-C", build])
+
+
+def test_ninja_refreshes_graph_in_one_build(tmp_path):
+    project, build, header, ninja = _configure_ninja(tmp_path, ROOT.parents[3])
+    public = header.parent
 
     base = (project / "Fixture").resolve().as_posix()
     assert (build / "runtime_sources").read_text() == f"{base}/a file;{base}/LICENSE"

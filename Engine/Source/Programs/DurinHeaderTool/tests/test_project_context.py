@@ -99,7 +99,7 @@ namespace External
         cwd=ROOT, check=True,
     )
 
-    previous_projects = dict(configs.project_config.PROJECT_CONFIGS)
+    previous_workspace = configs.project_config.WORKSPACE
     previous_modules = dict(configs.module_config.MODULE_CONFIGS)
     previous_enabled_modules = dict(configs.module_config.ENABLED_MODULES)
     try:
@@ -116,9 +116,44 @@ namespace External
             assert "::External::Z_Construct_DStruct_FItem" in source
 
     finally:
-        configs.project_config.PROJECT_CONFIGS.clear()
-        configs.project_config.PROJECT_CONFIGS.update(previous_projects)
+        configs.project_config.WORKSPACE = previous_workspace
         configs.module_config.MODULE_CONFIGS.clear()
         configs.module_config.MODULE_CONFIGS.update(previous_modules)
         configs.module_config.ENABLED_MODULES.clear()
         configs.module_config.ENABLED_MODULES.update(previous_enabled_modules)
+
+
+def test_ordinary_module_lookup_is_lazy_and_checks_registration(tmp_path, monkeypatch):
+    engine = tmp_path / "Engine.dproject"
+    engine.write_text(json.dumps({
+        "ProjectName": "Engine", "BaseModules": [],
+        "ModuleDirs": {"Probe": "Source/Probe", "Unused": "Source/Unused"},
+    }))
+    monkeypatch.setattr(configs.environment, "DURIN_ENGINE_PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(configs.project_config, "WORKSPACE", configs.WorkspaceIndex(()))
+    monkeypatch.setattr(configs.module_config, "MODULE_CONFIGS", {})
+    monkeypatch.setattr(configs.module_config, "ENABLED_MODULES", {})
+    from durin_header_tool.config import plugin_build
+    monkeypatch.setattr(plugin_build, "BUILD_RESULTS", {})
+
+    configs.init_configs()
+    assert configs.find_module("Probe") == "Engine"
+    assert not configs.is_module_enabled_for_active_runtime_variant("Unknown")
+    assert not configs.is_module_enabled_for_active_runtime_variant("probe")
+    with pytest.raises(ValueError, match="not found"):
+        configs.get_module_config("Unknown")
+    assert configs.module_config.MODULE_CONFIGS == {}
+    path = tmp_path / "Source/Probe/Probe.dmodule"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"ModuleName":"Unused"}')
+    with pytest.raises(ValueError, match="ModuleName mismatch"):
+        configs.is_module_enabled_for_active_runtime_variant("Probe")
+    assert configs.module_config.MODULE_CONFIGS == {}
+    path.write_text('{"ModuleName":"Probe"}')
+    assert configs.get_module_config("Probe").owning_project == "Engine"
+    assert list(configs.module_config.MODULE_CONFIGS) == ["Probe"]
+
+    other = tmp_path / "Other.dproject"
+    other.write_text('{"ProjectName":"Other","ModuleDirs":{"unused":"Other"}}')
+    with pytest.raises(ValueError, match="Duplicate module name"):
+        configs.init_configs([other])

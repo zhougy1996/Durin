@@ -5,15 +5,10 @@ from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.model.generated_output import generated_output_names
 
-def _append_module_configs_to_cmake_content(content: list[str], module_name: str) -> None:
-    module_config: configs.DurinModuleConfig = configs.get_module_config(module_name)
 
+def _append_module_configs_to_cmake_content(content: list[str], module_config: configs.DurinModuleConfig) -> None:
     descriptor = module_config.descriptor
-
-    def _is_dependency_enabled(dep: str) -> bool:
-        return configs.is_module_enabled_for_active_runtime_variant(dep)
-
-    content.append('set(module_dynamic_dependencies ' + ' '.join(module_config.active_dynamic_dependencies()) + ')\n')
+    content.append('set(module_dynamic_dependencies ' + ' '.join(module_config.active_dependencies().dynamic) + ')\n')
     for item in descriptor.runtime_files:
         source = (module_config.module_dir / item['Source']).resolve()
         if not source.is_relative_to(module_config.module_dir.resolve()):
@@ -35,37 +30,20 @@ def _append_module_configs_to_cmake_content(content: list[str], module_name: str
             content.append(f"    \"{header_path}\"\n")
         content.append(")\n\n")
 
-    public_dependencies = [dep for dep in descriptor.public_dependencies if _is_dependency_enabled(dep)]
-    if len(public_dependencies) > 0:
-        content.append("# Public dependencies for this module\n")
-        content.append("set(module_public_dependencies\n")
-        for dep in public_dependencies:
-            content.append(f"    {dep}\n")
-        content.append(")\n\n")
+    for kind, dependencies in (
+        ("public", descriptor.public_dependencies),
+        ("optional_public", descriptor.optional_public_dependencies),
+        ("private", descriptor.private_dependencies),
+        ("optional_private", descriptor.optional_private_dependencies),
+    ):
+        enabled = [dep for dep in dependencies if configs.is_module_enabled_for_active_runtime_variant(dep)]
+        if enabled:
+            label = kind.replace("_", " ").capitalize()
+            content.append(f"# {label} dependencies for this module\n")
+            content.append(f"set(module_{kind}_dependencies\n")
+            content.extend(f"    {dep}\n" for dep in enabled)
+            content.append(")\n\n")
 
-    optional_public_dependencies = [dep for dep in descriptor.optional_public_dependencies if _is_dependency_enabled(dep)]
-    if len(optional_public_dependencies) > 0:
-        content.append("# Optional public dependencies for this module\n")
-        content.append("set(module_optional_public_dependencies\n")
-        for dep in optional_public_dependencies:
-            content.append(f"    {dep}\n")
-        content.append(")\n\n")
-
-    private_dependencies = [dep for dep in descriptor.private_dependencies if _is_dependency_enabled(dep)]
-    if len(private_dependencies) > 0:
-        content.append("# Private dependencies for this module\n")
-        content.append("set(module_private_dependencies\n")
-        for dep in private_dependencies:
-            content.append(f"    {dep}\n")
-        content.append(")\n\n")
-
-    optional_private_dependencies = [dep for dep in descriptor.optional_private_dependencies if _is_dependency_enabled(dep)]
-    if len(optional_private_dependencies) > 0:
-        content.append("# Optional private dependencies for this module\n")
-        content.append("set(module_optional_private_dependencies\n")
-        for dep in optional_private_dependencies:
-            content.append(f"    {dep}\n")
-        content.append(")\n\n")
 
 def _append_export_dependencies_to_cmake_content(content: list[str], module_name: str) -> None:
     module_export_file = utils.get_module_export_file_path(module_name)
@@ -81,8 +59,8 @@ def _append_export_dependencies_to_cmake_content(content: list[str], module_name
     content.append(")\n\n")
     content.append("set(module_reflection_export_dependencies ${module_export_dependencies})\n\n")
 
-def _append_module_paths_to_cmake_content(content: list[str], module_name: str) -> None:
-    module_config = configs.get_module_config(module_name)
+def _append_module_paths_to_cmake_content(content: list[str], module_config: configs.DurinModuleConfig) -> None:
+    module_name = module_config.module_name
     content.append("# Paths related to this module\n")
     # This metadata is included from the module's CMakeLists.txt. Let CMake
     # retain its source-directory spelling, including any workspace symlink.
@@ -93,8 +71,8 @@ def _append_module_paths_to_cmake_content(content: list[str], module_name: str) 
         content.append(f"set(module_export_file \"{utils.get_module_export_file_path(module_name).as_posix()}\")\n")
     content.append("\n")
 
-def _append_generated_sources(content: list[str], module_name: str) -> None:
-    module_config = configs.get_module_config(module_name)
+def _append_generated_sources(content: list[str], module_config: configs.DurinModuleConfig) -> None:
+    module_name = module_config.module_name
     if len(module_config.reflect_headers) == 0:
         return
     
@@ -106,8 +84,8 @@ def _append_generated_sources(content: list[str], module_name: str) -> None:
         content.append(f"    \"{(module_dht_output_dir / output_name).as_posix()}\"\n")
     content.append(")\n\n")
 
-def _make_module_cmake_file_content(module_name: str) -> str:
-    module_config = configs.get_module_config(module_name)
+def _make_module_cmake_file_content(module_config: configs.DurinModuleConfig) -> str:
+    module_name = module_config.module_name
     content = [f"# CMake file for module {module_name} of project {module_config.owning_project}\n# Auto-generated by DurinHeaderTool. Do not edit manually.\n\n"]
     content.append(f"set(module_name \"{module_name}\")\n")
     content.append(f"set(module_link_type \"{module_config.descriptor.link_type.upper()}\")\n\n")
@@ -116,21 +94,21 @@ def _make_module_cmake_file_content(module_name: str) -> str:
 
     content.append(f'set(module_plugin_owner "{module_config.owning_plugin}")\n')
     content.append(f'set(module_metadata_dir "{utils.get_module_intermediate_build_dir(module_name).as_posix()}")\n')
-    _append_module_paths_to_cmake_content(content, module_name)
-    _append_module_configs_to_cmake_content(content, module_name)
+    _append_module_paths_to_cmake_content(content, module_config)
+    _append_module_configs_to_cmake_content(content, module_config)
 
     if module_config.has_export_file():
         _append_export_dependencies_to_cmake_content(content, module_name)
 
-    _append_generated_sources(content, module_name)
+    _append_generated_sources(content, module_config)
     return "".join(content)
 
 
-def generate_module_cmake_file(module_name: str) -> None:
-    content = _make_module_cmake_file_content(module_name)
+def generate_module_cmake_file(module: configs.DurinModuleConfig) -> None:
+    module_name = module.module_name
+    content = _make_module_cmake_file_content(module)
     output_path = utils.get_module_cmake_file_path(module_name)
     utils.generate_file(output_path, content)
-    module = configs.get_module_config(module_name)
     if not module.has_export_file():
         # No reflection rule remains to retire the last outputs. Preparation
         # holds the module lock and DHT owns this generated directory.
@@ -157,4 +135,4 @@ def generate_all_module_cmake_files_for_project(project_name: str) -> None:
         module = configs.get_module_config(module_name)
         if module.has_export_file():
             module.resolved_exports = configs.collect_all_dependent_module_with_export_file(module_name)
-        generate_module_cmake_file(module_name)
+        generate_module_cmake_file(module)

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT / "Engine/Source/Programs/DurinBuildTool"))
 from durin_build_tool import export_component as component
 from durin_build_tool.cli import main
+from durin_build_tool.export_backend import generate_backend
 from durin_build_tool.export_component_inputs import plan
 
 
@@ -84,7 +85,19 @@ def test_component_inventory_binds_worker_tools_and_metadata(tmp_path):
 
 def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source(tmp_path, monkeypatch):
     engine, project, runtime, _ = fixture(tmp_path)
-    (engine / "BuiltinPlugins.json").write_text('{"Descriptors":[]}')
+    (engine / "BuiltinPlugins.json").write_text('{"Descriptors":["Built/Built.dplugin"]}')
+    for root, name in ((engine, "Built"), (project.parent, "Group/Extra")):
+        plugin = root / "Plugins" / name
+        (plugin / "Native").mkdir(parents=True)
+        (plugin / f"{plugin.name}.dplugin").write_text(json.dumps({
+            "SchemaVersion": 1, "Id": plugin.name,
+            "Modules": [{"Name": plugin.name, "Path": "Native", "Host": "Editor", "Phase": "EditorReady"}],
+        }))
+        (plugin / f"Native/{plugin.name}.dmodule").write_text("{}")
+        (plugin / "Native/Other.dmodule").touch()
+        (plugin / "Native/Nested.dplugin").touch()
+        (plugin / "Native/Secret.hpp").touch()
+    (engine / "Plugins/Unlisted.dplugin").touch()
     (project.parent / "Configs").mkdir()
     (project.parent / "Configs/Plugins.json").write_text('{"Plugins":{}}')
     product = engine / "Native.dll"
@@ -110,6 +123,11 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     assert not list(dest.rglob("*.cpp"))
     assert (dest / "Metadata/Engine/Source/Runtime/Native/Native.dmodule").exists()
     assert (dest / "Metadata/Engine/BuiltinPlugins.json").is_file()
+    for root, name in (("Engine", "Built"), ("Example", "Group/Extra")):
+        plugin = dest / "Metadata" / root / "Plugins" / name
+        assert (plugin / f"{plugin.name}.dplugin").is_file()
+        assert [p.name for p in (plugin / "Native").iterdir()] == [f"{plugin.name}.dmodule"]
+    assert not (dest / "Metadata/Engine/Plugins/Unlisted.dplugin").exists()
     assert (dest / "Metadata/Example/Configs/Plugins.json").is_file()
     assert (dest / "Metadata/Engine/Native.dll").read_bytes() == product.read_bytes()
     assert not (dest / "Cook/Logs").exists()
@@ -145,7 +163,7 @@ def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path)
         dict(name="CustomGame", inherits="base", binaryDir="${sourceDir}/Different/Products"),
         dict(name="MacGame", binaryDir="${sourceDir}/MacProducts", cacheVariables=dict(DURIN_RUNTIME_VARIANT="DurinGame", CMAKE_BUILD_TYPE="Debug", CMAKE_SYSTEM_NAME="Darwin"))])))
     path = tmp_path / "backend.json"
-    component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
+    generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
     games = json.loads(path.read_text())["Games"]
     assert [game["Project"] for game in games] == ["Engine", "Example", "Engine", "Example"]
     custom, mac = games[1::2]
@@ -154,11 +172,11 @@ def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path)
     assert mac["Platform"] == "MacOS" and mac["Configuration"] == "Debug"
 
     stamp = path.stat().st_mtime_ns
-    component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
+    generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
     assert path.stat().st_mtime_ns == stamp
     (example / "Example.dproject").write_text('{"ProjectName":"Mismatch"}')
     with pytest.raises(ValueError, match="Mismatch.dproject"):
-        component.generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
+        generate_backend(engine, tmp_path / "runtime", tmp_path / "cmake", path)
     assert path.stat().st_mtime_ns == stamp
 
 

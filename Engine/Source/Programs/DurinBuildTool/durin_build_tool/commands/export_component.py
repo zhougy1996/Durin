@@ -28,7 +28,7 @@ def register(commands) -> None:
 
 
 def _export_backend(args: argparse.Namespace) -> int:
-    from ..export_component import generate_backend
+    from ..export_backend import generate_backend
 
     generate_backend(args.engine.resolve(), args.runtime.resolve(), args.cmake.resolve(), args.output.resolve())
     return 0

@@ -31,6 +31,7 @@ def main():
         from durin_header_tool.model.reflection_info import TOOL_VERSION
         args.tool_fingerprint = TOOL_VERSION
     configs.TOOL_FINGERPRINT = args.tool_fingerprint
+    configs.CACHE_FINGERPRINT = args.cache_fingerprint
     init_logging(args.log, quiet=args.quiet)
     if args.function == "check_discovery":
         return args.execute(args)

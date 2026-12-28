@@ -9,7 +9,11 @@ def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_fil
     parser.add_argument("--runtime-variant", help="The workspace runtime variant.", default="DurinEditor")
     parser.add_argument(
         "--tool-fingerprint",
-        help="Fingerprint of the DHT implementation used to invalidate generated caches.",
+        help="Full tool identity for the configured workspace and default cache identity.",
+    )
+    parser.add_argument(
+        "--cache-fingerprint",
+        help="Implementation identity for discovery, export and reflection caches.",
     )
     parser.add_argument("-l", "--log", help="Set the logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).", default="INFO", required=False, choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
     parser.add_argument(
@@ -45,7 +49,7 @@ def _prepare_projects(project_files, operation, manifest):
 
     enabled = enabled_modules()
     discover(enabled, manifest)
-    projects = {project.path: project for project in configs.project_config.PROJECT_CONFIGS.values()}
+    projects = {project.path: project for project in configs.project_config.WORKSPACE.projects}
     for path in dict.fromkeys(path.resolve() for path in project_files):
         project = projects[path]
         with ExitStack() as locks:

@@ -146,6 +146,37 @@ def test_invalid_workspace_does_not_emit_partial_results(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="Requires CMake and Ninja")
+def test_empty_game_build_does_not_watch_unused_planners(tmp_path):
+    package = tmp_path / PACKAGE.relative_to(ROOT)
+    shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__"))
+    build = tmp_path / "build"
+    (tmp_path / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.24)
+project(EmptyGame NONE)
+set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
+set(DURIN_RUNTIME_VARIANT DurinGame)
+set(CMAKE_BUILD_TYPE Debug)
+set(WIN32 TRUE)
+include("{ROOT.as_posix()}/CMake/Deployment/PluginBuild.cmake")
+include("{ROOT.as_posix()}/CMake/Deployment/GameReceipt.cmake")
+include("{ROOT.as_posix()}/CMake/Deployment/ExportComponent.cmake")
+durin_generate_plugin_builds()
+durin_generate_game_receipts()
+durin_generate_export_component()
+file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
+""", encoding="utf-8")
+    subprocess.run(["cmake", "-G", "Ninja", "-S", tmp_path, "-B", build], check=True)
+    for module in ("plugin_inventory_inputs", "game_receipt_inputs", "build_identity",
+                   "export_backend", "export_component_inputs", "native_test_registry", "file_utils"):
+        (package / f"{module}.py").touch()
+    rules = tmp_path / "CMake"
+    rules.mkdir()
+    (rules / "unused.cmake").touch()
+    subprocess.run(["ninja", "-C", build], check=True)
+    assert (build / "configured").read_text() == "x"
+
+
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="Requires CMake and Ninja")
 def test_workspace_configures_without_devtool_and_tracks_membership(tmp_path):
     workspace = tmp_path / "workspace with spaces"
     files = _workspace(workspace)

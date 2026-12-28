@@ -121,8 +121,13 @@ def test_module_readers_agree_on_declared_and_platform_dependencies(tmp_path):
     assert module.descriptor == tool
     assert tool.owning_project == module.owning_project == "Game"
     assert tool.dependencies == ("A", "B", "C", "D", "E", "F", "G")
-    assert tool.dynamic_dependencies_for("Win64") == ("E", "F")
-    assert tool.dynamic_dependencies_for("MacOS") == ("E", "G")
+    win = tool.dependencies_for("Win64")
+    assert win.required == ("A", "B")
+    assert win.optional == ("C", "D")
+    assert win.dynamic == ("E", "F")
+    assert tool.dependencies_for("MacOS").dynamic == ("E", "G")
+    assert tool.dependencies_for("Other").dynamic == ("E",)
+    assert tool.dependencies_for(None).dynamic == ("E", "F", "G")
     assert tool.runtime_files == (runtime_file,)
 
 
@@ -164,12 +169,17 @@ def test_engine_water_plugin_is_explicitly_selected(tmp_path, variant, enabled):
     projects = [entry.path for entry in load_workspace_manifest(ROOT)]
     options = dict(runtime_variant=variant, project_files=projects)
     selection, locations = resolve_plugins(ROOT / "Engine", project, **options)
-    catalog, _ = enumerate_plugin_build(ROOT / "Engine", project, **options)
+    build = enumerate_plugin_build(ROOT / "Engine", project, **options)
+    catalog = build.to_catalog()
     expected = ["Water"] if enabled else []
     modules = ["Water", "WaterEditor"] if variant == "DurinEditor" else ["Water"]
     assert [item["Id"] for item in selection["Plugins"]] == expected
     assert [item["Name"] for item in selection["Modules"]] == (modules if enabled else [])
     assert [item["Name"] for item in catalog["Modules"]] == modules
+    assert [item.descriptor.name for item in build.modules] == modules
+    assert all(item.descriptor.owning_project == "Engine" for item in build.modules)
+    assert all(item.plugin == "Water" for item in build.modules)
+    assert not any(key.startswith("Startup/") for key in build.locations)
     assert locations["Plugin/Water"] == ROOT / "Engine/Plugins/Water/Water.dplugin"
     if enabled:
         assert selection["Modules"][0]["Host"] == "Runtime"

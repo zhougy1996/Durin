@@ -19,14 +19,14 @@ def validate_create_request(request: CreationRequest, workspace: WorkspaceDescri
     if isinstance(request, ProjectCreationRequest):
         if workspace.find_project(request.create_name) is not None:
             raise DevToolError(f'Project name "{request.create_name}" already exists.')
-        if workspace.find_module(request.create_name) is not None:
+        if workspace.module_name_taken(request.create_name):
             raise DevToolError(
                 f'Initial module name "{request.create_name}" already exists in the workspace.'
             )
         return
     if request.project_path is None:
         raise DevToolError("create module requires --project <descriptor>.")
-    if workspace.find_module(request.create_name) is not None:
+    if workspace.module_name_taken(request.create_name):
         raise DevToolError(f'Module name "{request.create_name}" already exists.')
     project_path = request.project_path
     if not project_path.is_absolute():
@@ -34,7 +34,8 @@ def validate_create_request(request: CreationRequest, workspace: WorkspaceDescri
     project_path = project_path.resolve()
     if project_path.suffix.casefold() != ".dproject":
         raise DevToolError(f'Project descriptor must use the .dproject extension: "{project_path}".')
-    if all(project.path != project_path for project in workspace.projects):
+    project = next((p for p in workspace.projects if p.path == project_path), None)
+    if project is None:
         raise DevToolError(f'Project descriptor is not registered in the workspace: "{project_path}".')
 
     dependencies = (
@@ -50,12 +51,7 @@ def validate_create_request(request: CreationRequest, workspace: WorkspaceDescri
                 f'Module "{request.create_name}" specifies dependency "{dependency}" more than once.'
             )
         seen_dependencies.add(dependency.casefold())
-        if dependency.casefold() == request.create_name.casefold():
-            raise DevToolError(f'Module "{request.create_name}" cannot depend on itself.')
-        if workspace.find_module(dependency) is None:
-            raise DevToolError(
-                f'Module "{request.create_name}" depends on missing module "{dependency}".'
-            )
+        workspace.validate_dependency(project.name, request.create_name, dependency)
     enablements = request.effective_enablements
     folded_enablements = [enablement.casefold() for enablement in enablements]
     if len(set(folded_enablements)) != len(folded_enablements):

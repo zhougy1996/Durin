@@ -27,10 +27,7 @@ from durin_header_tool.model.generated_output import (
     output_key,
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
-from durin_header_tool.model.reflection_info import (
-    ReflectedHeaderInfo,
-    TOOL_VERSION,
-)
+from durin_header_tool.model.reflection_info import ReflectedHeaderInfo
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION, parse_reflection_header, bind_reflection_header
@@ -72,7 +69,7 @@ def make_new_reflection_state(
         module=module_name,
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
-        tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
+        tool_fingerprint=configs.cache_fingerprint(),
         context_digest=_reflection_cache_context_digest(module_name),
         dependency_exports=collect_dependency_digests(module_name, include_self=True),
     )

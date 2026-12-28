@@ -2,8 +2,8 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 from durin_build.descriptor_context import DescriptorContext
-from durin_build.module_config import ModuleDescriptor
-from .project_config import get_project_config, find_module
+from durin_build.module_config import ModuleDependencies, ModuleDescriptor
+from .project_config import find_module_owner, get_project_config
 
 
 # Stores all loaded module configurations
@@ -36,12 +36,15 @@ class DurinModuleConfig:
     def from_file(cls, path: Path, owning_project: str = "", *, descriptors: DescriptorContext | None = None) -> "DurinModuleConfig":
         if descriptors is None:
             descriptors = DescriptorContext()
-        descriptor = descriptors.load_module(path, owning_project)
-        return cls(descriptor.name, descriptor.path.parent, owning_project, _descriptor=descriptor)
+        return cls.from_descriptor(descriptors.load_module(path, owning_project))
 
-    def active_dynamic_dependencies(self) -> tuple[str, ...]:
+    @classmethod
+    def from_descriptor(cls, descriptor: ModuleDescriptor) -> "DurinModuleConfig":
+        return cls(descriptor.name, descriptor.path.parent, descriptor.owning_project, _descriptor=descriptor)
+
+    def active_dependencies(self) -> ModuleDependencies:
         from durin_header_tool import config as configs
-        return self.descriptor.dynamic_dependencies_for(configs.ARCH)
+        return self.descriptor.dependencies_for(configs.ARCH)
 
     def has_export_file(self) -> bool:
         return len(self.reflect_headers) > 0
@@ -51,22 +54,27 @@ def _load_module_config_file(
     module_config_file_path: Path, owning_project: str, *, descriptors: DescriptorContext | None = None,
 ) -> DurinModuleConfig:
     module_config = DurinModuleConfig.from_file(module_config_file_path, owning_project, descriptors=descriptors)
+    if module_config.module_name != module_config_file_path.stem:
+        raise ValueError(f"{module_config_file_path}: ModuleName mismatch: {module_config_file_path.stem}")
     MODULE_CONFIGS[module_config.module_name] = module_config
     return module_config
 
-# Load the configuration for a module, optionally within a specific project, and caches it
-def _load_module_config(module_name: str) -> DurinModuleConfig:
-    owning_project_name = find_module(module_name)
-    project_config = get_project_config(owning_project_name)
-    module_config_path = project_config.module_path(module_name)
-    return _load_module_config_file(module_config_path, owning_project=owning_project_name)
+def _find_module_config(module_name: str) -> DurinModuleConfig | None:
+    module = MODULE_CONFIGS.get(module_name)
+    if module is not None:
+        return module
+    owner = find_module_owner(module_name)
+    if owner is None:
+        return None
+    return _load_module_config_file(owner.module_path(module_name), owner.name)
 
-# Retrieves the configuration for a module
+
 def get_module_config(module_name: str) -> DurinModuleConfig:
-    if module_name in MODULE_CONFIGS:
-        module_config = MODULE_CONFIGS[module_name]
-        return module_config
-    return _load_module_config(module_name)
+    module = _find_module_config(module_name)
+    if module is None:
+        raise ValueError(f"Module '{module_name}' not found in any project.")
+    return module
+
 
 def collect_all_dependent_modules(module_name: str, runtime_variant: str | None = None, visited=None) -> set[str]:
     if runtime_variant is None:
@@ -80,16 +88,15 @@ def collect_all_dependent_modules(module_name: str, runtime_variant: str | None 
         return set()  # Avoid circular dependencies
     
     visited.add(module_name)
-    descriptor = get_module_config(module_name).descriptor
-    all_deps = set(descriptor.private_dependencies + descriptor.public_dependencies)
+    dependencies = get_module_config(module_name).active_dependencies()
+    all_deps = set(dependencies.required)
 
     # Optional dependencies do not enable modules. Once enabled independently by
     # the active runtime variant, however, they are part of the module's real build graph
     # and DHT must parse and track their reflection exports like ordinary deps.
-    optional_deps = descriptor.optional_private_dependencies + descriptor.optional_public_dependencies
     all_deps.update(
         dep
-        for dep in optional_deps
+        for dep in dependencies.optional
         if is_module_enabled_for_active_runtime_variant(dep, runtime_variant)
     )
     
@@ -104,8 +111,14 @@ def collect_enabled_modules_for_project(project_name: str, runtime_variant: str)
     if cache_key in ENABLED_MODULES:
         return ENABLED_MODULES[cache_key]
 
+    from .project_config import WORKSPACE
     project_config = get_project_config(project_name)
-    enabled_modules: set[str] = set()
+    plugin_roots = [m.module_name for m in MODULE_CONFIGS.values()
+                    if m.owning_plugin and (runtime_variant == "DurinEditor" or m.plugin_host != "Editor")]
+    # Plugins can enable non-root modules in other projects. Otherwise only the
+    # requested project's roots determine its result, even across project edges.
+    root_projects = WORKSPACE.projects if plugin_roots else (project_config,)
+    enabled_by_project: dict[str, set[str]] = {project.name: set() for project in root_projects}
     visited_modules: set[str] = set()
 
     def _visit(module_name: str) -> None:
@@ -114,25 +127,22 @@ def collect_enabled_modules_for_project(project_name: str, runtime_variant: str)
         visited_modules.add(module_name)
 
         module_config = get_module_config(module_name)
-        if module_config.owning_project == project_name:
-            enabled_modules.add(module_name)
+        owner = module_config.owning_project
+        if owner in enabled_by_project:
+            enabled_by_project[owner].add(module_name)
 
-        descriptor = module_config.descriptor
-        for dep in descriptor.private_dependencies + descriptor.public_dependencies + module_config.active_dynamic_dependencies():
+        dependencies = module_config.active_dependencies()
+        for dep in dependencies.required + dependencies.dynamic:
             _visit(dep)
 
-    plugin_roots = [m.module_name for m in MODULE_CONFIGS.values()
-                    if m.owning_plugin and (runtime_variant == "DurinEditor" or m.plugin_host != "Editor")]
-    # A selected plugin can require an ordinary module that is not itself a
-    # project root. Compute its workspace build closure before filtering owners.
-    from .project_config import PROJECT_CONFIGS
-    root_projects = PROJECT_CONFIGS.values() if plugin_roots else [project_config]
     roots = [name for project in root_projects for name in project.get_enabled_root_modules(runtime_variant)]
     for root_module in roots + plugin_roots:
         _visit(root_module)
 
-    ENABLED_MODULES[cache_key] = enabled_modules
-    return enabled_modules
+    # Publish only complete results, including projects with no enabled modules.
+    for owner, enabled in enabled_by_project.items():
+        ENABLED_MODULES[owner, runtime_variant] = enabled
+    return ENABLED_MODULES[cache_key]
 
 
 def is_module_enabled_for_active_runtime_variant(
@@ -142,13 +152,11 @@ def is_module_enabled_for_active_runtime_variant(
     if runtime_variant is None:
         from durin_header_tool import config as configs
         runtime_variant = configs.RUNTIME_VARIANT
-    if module_name not in MODULE_CONFIGS:
-        try:
-            find_module(module_name)
-        except ValueError:
-            return False
-    owning_project = get_module_config(module_name).owning_project
-    return module_name in collect_enabled_modules_for_project(owning_project, runtime_variant)
+    module = _find_module_config(module_name)
+    return module is not None and module_name in collect_enabled_modules_for_project(
+        module.owning_project, runtime_variant
+    )
+
 
 # Collects all the dependencies of the module manifest file that have export files (self included).
 def collect_all_dependent_module_with_export_file(module_name: str, runtime_variant: str | None = None) -> list[str]:

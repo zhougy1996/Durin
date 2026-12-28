@@ -58,7 +58,7 @@ class TestModuleDependency:
         assert module.descriptor.pch == "Self"
         assert module.descriptor.dependencies == ()
         assert module.descriptor.runtime_files == ()
-        assert module.active_dynamic_dependencies() == ()
+        assert module.active_dependencies().dynamic == ()
 
     def test_config_files_use_explicit_fields_and_preserve_defaults(self, tmp_path: Path):
         module_path = tmp_path / "Fixture.dmodule"
@@ -265,11 +265,14 @@ class TestIntermediateLayout:
         )
 
     @pytest.mark.parametrize("command", ["generate_module_export_file", "generate_reflection_files"])
-    def test_cli_uses_only_the_tool_fingerprint(self, command):
+    def test_cli_accepts_an_optional_cache_fingerprint(self, command):
         parser = argparse.ArgumentParser()
         setup_parser(parser)
-        args = parser.parse_args([command, "-m", "Fixture", "--tool-fingerprint", "abc123"])
+        base = [command, "-m", "Fixture", "--tool-fingerprint", "abc123"]
+        assert parser.parse_args(base).cache_fingerprint is None
+        args = parser.parse_args([*base, "--cache-fingerprint", "def456"])
         assert args.tool_fingerprint == "abc123"
+        assert args.cache_fingerprint == "def456"
 
     def test_cli_quiet_mode_overrides_info_log_level(self):
         parser = argparse.ArgumentParser()
@@ -303,8 +306,10 @@ class TestIntermediateLayout:
         expected_root = utils.get_project_intermediate_dir("Engine") / "Build" / "Win64" / "DurinEditor"
         assert output_path == expected_root / "Engine.project.cmake"
         assert expected_root.as_posix() in content
+        assert 'set(DURIN_PROJECT_RUNTIME_VARIANT "DurinEditor")' in content
+        assert "set(DURIN_WITH_EDITOR 1)" in content
         assert "set(DURIN_WITH_EDITORONLY_DATA 1)" in content
-        assert "set(DURIN_PROJECT_RUNTIME_VARIANT_WITH_EDITORONLY_DATA ON)" in content
+        assert "DURIN_PROJECT_RUNTIME_VARIANT_WITH_EDITOR" not in content
         assert "DURIN_PROJECT_BINARY_DIR" not in content
         assert "DURIN_OUTPUT_CONFIG" not in content
         assert "DURIN_THIRDPARTY_OUTPUT_CONFIG" not in content
@@ -318,7 +323,8 @@ class TestIntermediateLayout:
         _, content = generate_file.call_args.args
         assert "set(DURIN_WITH_EDITOR 0)" in content
         assert "set(DURIN_WITH_EDITORONLY_DATA 0)" in content
-        assert "set(DURIN_PROJECT_RUNTIME_VARIANT_WITH_EDITORONLY_DATA OFF)" in content
+        assert 'set(DURIN_PROJECT_RUNTIME_VARIANT "DurinGame")' in content
+        assert "DURIN_PROJECT_RUNTIME_VARIANT_WITH_EDITOR" not in content
 
     def test_cmake_commands_forward_shared_dht_context(self):
         workspace_root = ROOT.parents[3]
@@ -329,7 +335,7 @@ class TestIntermediateLayout:
 
     def test_generated_module_metadata_leaves_source_discovery_to_cmake(self):
         with mock.patch.object(module_cmake_file_generator.utils, "generate_file") as generate_file:
-            module_cmake_file_generator.generate_module_cmake_file("Engine")
+            module_cmake_file_generator.generate_module_cmake_file(configs.get_module_config("Engine"))
 
         _, content = generate_file.call_args.args
         assert "module_public_srcs" not in content
@@ -367,8 +373,8 @@ class TestIntermediateLayout:
             mock.patch.object(utils, "get_module_export_file_path", return_value=tmp_path / "DHT/Fixture.export.json"),
         ):
             discover(["Fixture"])
-            module_cmake_file_generator._append_module_paths_to_cmake_content(content, "Fixture")
-            module_cmake_file_generator._append_module_configs_to_cmake_content(content, "Fixture")
+            module_cmake_file_generator._append_module_paths_to_cmake_content(content, module_config)
+            module_cmake_file_generator._append_module_configs_to_cmake_content(content, module_config)
         script = tmp_path / "check.cmake"
         result = tmp_path / "paths.txt"
         script.write_text(
@@ -406,8 +412,8 @@ class TestIntermediateLayout:
             assert dependencies in inputs
             if command == "generate_reflection_files":
                 assert "${module_export_file}" in inputs
-        assert "GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS" in project_targets
-        assert "GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS" in project_targets
+        assert 'durin_collect_native_sources(module_public_srcs "${module_dir}/Public")' in project_targets
+        assert 'durin_collect_native_sources(module_private_srcs "${module_dir}/Private")' in project_targets
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options
 
 
@@ -448,6 +454,28 @@ file(APPEND "${CMAKE_BINARY_DIR}/configured" "x")
         assert (build / "configured").read_text() == "xx"
 
 
+def test_link_dependency_groups_preserve_order_and_skip_disabled_modules(tmp_path, monkeypatch):
+    descriptor = tmp_path / "Fixture.dmodule"
+    descriptor.write_text(json.dumps({
+        "ModuleName": "Fixture",
+        "PublicDependencies": ["B", "A"],
+        "OptionalPublicDependencies": ["Missing", "C"],
+        "PrivateDependencies": ["D"],
+        "OptionalPrivateDependencies": ["E"],
+    }))
+    module = configs.DurinModuleConfig.from_file(descriptor)
+    monkeypatch.setattr(configs, "is_module_enabled_for_active_runtime_variant", lambda dep: dep != "Missing")
+    content = []
+    module_cmake_file_generator._append_module_configs_to_cmake_content(content, module)
+    assert "".join(content) == (
+        "set(module_dynamic_dependencies )\n"
+        "# Public dependencies for this module\nset(module_public_dependencies\n    B\n    A\n)\n\n"
+        "# Optional public dependencies for this module\nset(module_optional_public_dependencies\n    C\n)\n\n"
+        "# Private dependencies for this module\nset(module_private_dependencies\n    D\n)\n\n"
+        "# Optional private dependencies for this module\nset(module_optional_private_dependencies\n    E\n)\n\n"
+    )
+
+
 def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monkeypatch):
     from durin_header_tool.config.module_config import DurinModuleConfig
     descriptor=tmp_path/'Fixture.dmodule'
@@ -455,9 +483,8 @@ def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monke
         RuntimeFiles=[dict(Source='runtime.bin', Destination='Resources/runtime.bin', Kind='RuntimeData')])))
     module=DurinModuleConfig.from_file(descriptor)
     monkeypatch.setattr(configs, 'ARCH', 'Win64')
-    monkeypatch.setattr(configs, 'get_module_config', lambda _:module)
     content=[]
-    module_cmake_file_generator._append_module_configs_to_cmake_content(content, 'Fixture')
+    module_cmake_file_generator._append_module_configs_to_cmake_content(content, module)
     text=''.join(content)
     assert 'set(module_dynamic_dependencies Renderer VulkanRHI)' in text
     assert 'durin_module_runtime_file(' in text
@@ -465,25 +492,23 @@ def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monke
     assert 'module_private_dependencies' not in text and 'module_public_dependencies' not in text
 
 
-def test_runtime_file_source_cannot_escape_its_module(tmp_path, monkeypatch):
+def test_runtime_file_source_cannot_escape_its_module(tmp_path):
     from durin_header_tool.config.module_config import DurinModuleConfig
     descriptor=tmp_path/'Fixture.dmodule'
     descriptor.write_text(json.dumps(dict(ModuleName='Fixture', RuntimeFiles=[dict(Source='../outside', Destination='Resources/file', Kind='RuntimeData')])))
     module=DurinModuleConfig.from_file(descriptor)
-    monkeypatch.setattr(configs, 'get_module_config', lambda _:module)
     with pytest.raises(ValueError, match='escapes module'):
-        module_cmake_file_generator._append_module_configs_to_cmake_content([], 'Fixture')
+        module_cmake_file_generator._append_module_configs_to_cmake_content([], module)
 
 
 @pytest.mark.parametrize("destination", ["../outside", "/absolute", "C:/file", "Data\\file", "Data//file",
                                          "Data/./file", "Data/file.", "Data/a|b", "Data/a;b", "Data/a\tb"])
-def test_runtime_file_rejects_invalid_deployment_paths(tmp_path, monkeypatch, destination):
+def test_runtime_file_rejects_invalid_deployment_paths(tmp_path, destination):
     from durin_header_tool.config.module_config import DurinModuleConfig
 
     descriptor = tmp_path / "Fixture.dmodule"
     descriptor.write_text(json.dumps(dict(ModuleName="Fixture", RuntimeFiles=[
         dict(Source="runtime.bin", Destination=destination, Kind="RuntimeData")])))
     module = DurinModuleConfig.from_file(descriptor)
-    monkeypatch.setattr(configs, "get_module_config", lambda _: module)
     with pytest.raises(ValueError, match="Invalid deployment destination"):
-        module_cmake_file_generator._append_module_configs_to_cmake_content([], "Fixture")
+        module_cmake_file_generator._append_module_configs_to_cmake_content([], module)

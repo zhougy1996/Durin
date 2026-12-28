@@ -2,6 +2,19 @@
 
 include_guard(GLOBAL)
 
+# Module targets and the configuration-independent Cook contract share membership
+# rules. Only targets apply platform selection after discovery.
+function(durin_collect_native_sources out_var)
+	set(_patterns)
+	foreach(_root IN LISTS ARGN)
+		foreach(_extension IN ITEMS cpp cc cxx h hpp inl)
+			list(APPEND _patterns "${_root}/*.${_extension}")
+		endforeach()
+	endforeach()
+	file(GLOB_RECURSE _sources CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE ${_patterns})
+	set(${out_var} "${_sources}" PARENT_SCOPE)
+endfunction()
+
 function(durin_platform_source_directory out_var target_platform)
 	if("${target_platform}" STREQUAL "Win64")
 		set(_durin_platform_directory "Windows")

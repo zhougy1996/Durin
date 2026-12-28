@@ -57,7 +57,9 @@ def export_build(tmp_path):
     contracts.mkdir(parents=True)
     for policy in ("win64-system-v1.json", "macos-system-v1.json"):
         (contracts / policy).touch()
-    (tmp_path / "compat").write_text("a" * 64)
+    (tmp_path / "Engine/BuiltinPlugins.json").write_text('{"Descriptors":[]}')
+    (contracts.parent / "Public").mkdir()
+    (contracts.parent / "Public/Provider.hpp").write_text("// original")
     (contracts / "probe.schema.json").write_text("{}")
     (tmp_path / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
@@ -70,7 +72,10 @@ include("{rules.as_posix()}")
 set(DURIN_ENGINE_VERSION_STRING 1.0)
 file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
 set(DURIN_RUNTIME_VARIANT DurinEditor)
-set(DURIN_COOK_COMPATIBILITY_FILE "${{CMAKE_SOURCE_DIR}}/compat")
+include("{rules.parent.as_posix()}/CookCompatibility.cmake")
+add_library(Projects OBJECT CMakeLists.txt)
+set_target_properties(Projects PROPERTIES LINKER_LANGUAGE CXX)
+durin_add_cook_compatibility("${{CMAKE_SOURCE_DIR}}/Engine/Engine.dproject")
 if(APPLE)
     set(DURIN_TARGET_PLATFORM MacOS)
 else()
@@ -112,6 +117,12 @@ def test_export_tracks_optional_plugin_inventory(export_build):
     assert (build / "runtime/ExportComponent.json").is_file()
     assert not inventory.exists()
 
+    configured = build / "configured"
+    planner = build.parent / "Engine/Source/Programs/DurinBuildTool/durin_build_tool/plugin_inventory_inputs.py"
+    planner.touch()
+    subprocess.run(command, check=True)
+    assert configured.read_text() == "x"
+
     # A content-only plugin has no module roots but still needs an inventory.
     catalog = build.parent / "catalog.json"
     inputs = [{"Path": "Plugin/Content", "Hash": "0123456789abcdef"}]
@@ -120,6 +131,10 @@ def test_export_tracks_optional_plugin_inventory(export_build):
     manifest = json.loads(inventory.read_text())
     assert manifest["Inputs"] == inputs
     assert manifest["Binaries"] == []
+    assert configured.read_text() == "xx"
+    planner.touch()
+    subprocess.run(command, check=True)
+    assert configured.read_text() == "xxx"
 
     # Both hosts belong to the inventory. Only Runtime belongs in the export recipe.
     modules = [dict(Name=host + "Plugin", Owner="Content", Host=host) for host in ("Runtime", "Editor")]
@@ -134,6 +149,10 @@ def test_export_tracks_optional_plugin_inventory(export_build):
     catalog.write_text('{"Inputs":[],"Modules":[]}')
     subprocess.run(command, check=True)
     assert "RuntimePlugin" not in recipe.read_text()
+    before = configured.read_text()
+    planner.touch()
+    subprocess.run(command, check=True)
+    assert configured.read_text() == before
 
 
 def test_export_excludes_build_only_dependencies(tmp_path, export_build):
@@ -152,7 +171,13 @@ def test_export_excludes_build_only_dependencies(tmp_path, export_build):
     runtime = build / "runtime"
     component = runtime / "ExportComponent.json"
     assert (runtime / "Contracts/probe.schema.json").is_file()
-    assert json.loads(component.read_text())["EngineBuild"] == "source:" + "a" * 64
+    digest = build / "CookCompatibility.sha256"
+    original = digest.read_text().strip()
+    assert json.loads(component.read_text())["EngineBuild"] == "source:" + original
+    (tmp_path / "Engine/Source/Developer/GameExport/Public/Provider.hpp").write_text("// updated")
+    assert run()
+    assert digest.read_text().strip() != original
+    assert json.loads(component.read_text())["EngineBuild"] == "source:" + digest.read_text().strip()
     assert not run()
     (build / "BuildOnly").write_bytes(b"unrelated")
     assert not run()
@@ -167,18 +192,19 @@ def test_export_excludes_build_only_dependencies(tmp_path, export_build):
     stamp = backend.stat().st_mtime_ns
     template = build / "ExportComponent.inputs.in"
     template_stamp = template.stat().st_mtime_ns
-    for count, module in enumerate((package / "export_component_inputs.py", resolver,
-                                    resolver.with_name("workspace.py"),
-                                    resolver.parents[1] / "schemas/durin-project.schema.json"), start=2):
+    for module, reconfigure, publish in (
+        (package / "export_component_inputs.py", True, False),
+        (package / "export_backend.py", True, False),
+        (resolver, True, False),
+        (resolver.with_name("workspace.py"), True, False),
+        (resolver.parents[1] / "schemas/durin-project.schema.json", True, False),
+        (package / "export_component.py", False, True),
+        (package / "file_utils.py", True, True),
+    ):
+        before = configured.read_text()
         module.touch()
-        assert not run()
-        assert configured.read_text() == "x" * count
-        assert backend.stat().st_mtime_ns == stamp
-        assert template.stat().st_mtime_ns == template_stamp
-    for count, module in enumerate(("export_component.py", "file_utils.py"), start=6):
-        (package / module).touch()
-        assert run()
-        assert configured.read_text() == "x" * count
+        assert run() == publish, module
+        assert configured.read_text() == before + ("x" if reconfigure else ""), module
         assert backend.stat().st_mtime_ns == stamp
         assert template.stat().st_mtime_ns == template_stamp
         assert not run()

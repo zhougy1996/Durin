@@ -113,22 +113,8 @@ function(add_durin_module module_name)
 
 	# CMake owns ordinary source discovery so adding or removing a file updates
 	# the generated build graph without requiring a manual configure step.
-	file(GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
-		"${module_dir}/Public/*.cpp"
-		"${module_dir}/Public/*.cc"
-		"${module_dir}/Public/*.cxx"
-		"${module_dir}/Public/*.h"
-		"${module_dir}/Public/*.hpp"
-		"${module_dir}/Public/*.inl"
-	)
-	file(GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
-		"${module_dir}/Private/*.cpp"
-		"${module_dir}/Private/*.cc"
-		"${module_dir}/Private/*.cxx"
-		"${module_dir}/Private/*.h"
-		"${module_dir}/Private/*.hpp"
-		"${module_dir}/Private/*.inl"
-	)
+	durin_collect_native_sources(module_public_srcs "${module_dir}/Public")
+	durin_collect_native_sources(module_private_srcs "${module_dir}/Private")
 	durin_select_platform_sources(module_public_srcs _durin_foreign_public_headers
 		"${DURIN_TARGET_PLATFORM}" ${module_public_srcs})
 	durin_select_platform_sources(module_private_srcs _durin_foreign_private_headers

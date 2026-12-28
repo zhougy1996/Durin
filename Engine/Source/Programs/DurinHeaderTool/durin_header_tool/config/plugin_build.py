@@ -1,18 +1,14 @@
 """Bind selected project plugins to the existing module pipeline."""
 from . import environment, project_config, module_config
-from durin_build.plugin_config import enumerate_plugin_build, canonical
+from durin_build.plugin_config import PluginBuildResult, canonical, enumerate_plugin_build
 
-CATALOGS = {}
-LOCATIONS = {}
-DISCOVERY_DIRECTORIES = {}
+BUILD_RESULTS: dict[str, PluginBuildResult] = {}
 
 
 def load_plugin_build_context(descriptors):
     from durin_header_tool import config as configs
-    projects = list(project_config.PROJECT_CONFIGS.values())
-    CATALOGS.clear()
-    LOCATIONS.clear()
-    DISCOVERY_DIRECTORIES.clear()
+    projects = project_config.WORKSPACE.projects
+    BUILD_RESULTS.clear()
     engine_root = environment.DURIN_ENGINE_PROJECT_DIR
     if (not (engine_root / "BuiltinPlugins.json").exists()
             and not any(p.plugin_dependencies or
@@ -24,32 +20,28 @@ def load_plugin_build_context(descriptors):
         for name in project.module_dirs:
             module_config._load_module_config_file(project.module_path(name), project.name, descriptors=descriptors)
     files = [p.path for p in projects]
+    registered = {}
     for project in projects:
-        watched = set()
-        catalog, locations = enumerate_plugin_build(
+        result = enumerate_plugin_build(
             engine_root, project.path,
             platform=configs.ARCH, runtime_variant=configs.RUNTIME_VARIANT,
-            project_files=files, discovery_directories=watched, descriptor_context=descriptors)
-        CATALOGS[project.name] = catalog
-        LOCATIONS[project.name] = locations
-        DISCOVERY_DIRECTORIES[project.name] = watched
-        for entry in catalog["Modules"]:
-            name, owner = entry["Name"], entry["Owner"]
-            path = locations[f"Plugin/{owner}/{name}"]
-            plugin_file = locations[f"Plugin/{owner}"]
-            owning_project = next(p.name for p in projects
-                                  if plugin_file.is_relative_to(p.project_dir / "Plugins"))
-            existing = next((m for m in module_config.MODULE_CONFIGS.values()
-                             if m.module_name.casefold() == name.casefold()), None)
-            if existing:
-                if existing.descriptor.path != path or existing.owning_plugin != owner:
-                    raise ValueError(f"Conflicting workspace module {name}: {path}")
+            project_files=files, descriptor_context=descriptors)
+        BUILD_RESULTS[project.name] = result
+        for entry in result.modules:
+            descriptor = entry.descriptor
+            key = descriptor.name.casefold()
+            if key in registered:
+                # The same built-in plugin may appear in several project catalogs.
+                if registered[key] != entry:
+                    raise ValueError(f"Conflicting workspace module {descriptor.name}: {descriptor.path}")
                 continue
-            module = module_config._load_module_config_file(path, owning_project, descriptors=descriptors)
-            module.owning_plugin = owner
-            module.plugin_host = entry["Host"]
-            if module.descriptor.link_type != "Shared":
-                raise ValueError(f"{path}: native plugin modules require Shared linkage")
+            if descriptor.link_type != "Shared":
+                raise ValueError(f"{descriptor.path}: native plugin modules require Shared linkage")
+            registered[key] = entry
+            module = module_config.DurinModuleConfig.from_descriptor(descriptor)
+            module.owning_plugin = entry.plugin
+            module.plugin_host = entry.host
+            module_config.MODULE_CONFIGS[module.module_name] = module
 
 
 def append_plugin_cmake(content, project_name):
@@ -58,22 +50,25 @@ def append_plugin_cmake(content, project_name):
     if project_root != environment.DURIN_ENGINE_PROJECT_DIR:
         # Detect creation even when the project has no plugin catalog yet.
         content.append(f'file(GLOB _durin_plugin_entries CONFIGURE_DEPENDS "{project_root.as_posix()}/Plugins")\n')
-    for directory in sorted(DISCOVERY_DIRECTORIES.get(project_name, ())):
-        content.append(f'file(GLOB _durin_plugin_entries CONFIGURE_DEPENDS "{directory.as_posix()}/*")\n')
-    content.append('set(DURIN_PROJECT_PLUGIN_MODULES)\n')
-    catalog = CATALOGS.get(project_name)
-    if catalog is None:
+    result = BUILD_RESULTS.get(project_name)
+    if result is None:
         return
+    for directory in result.discovery_directories:
+        content.append(f'file(GLOB _durin_plugin_entries CONFIGURE_DEPENDS "{directory.as_posix()}/*")\n')
     catalog_path = utils.get_project_intermediate_build_dir(project_name) / "PluginCatalog.json"
-    utils.generate_file(catalog_path, canonical(catalog))
-    for path in LOCATIONS[project_name].values():
+    utils.generate_file(catalog_path, canonical(result.to_catalog()))
+    for path in result.locations.values():
         content.append(f'set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "{path.as_posix()}")\n')
-    content.append(f'durin_register_plugin_catalog("{project_name}" "{catalog_path.as_posix()}")\n')
-    for module in sorted(module_config.MODULE_CONFIGS.values(), key=lambda m: m.module_name):
-        if module.owning_project != project_name or not module.owning_plugin:
-            continue
-        path = utils.get_module_cmake_file_path(module.module_name)
-        content.append(f'list(APPEND DURIN_PROJECT_PLUGIN_MODULES {module.module_name})\n')
-        content.append(f'set(DURIN_MODULE_CMAKE_FILE_{module.module_name} "{path.as_posix()}")\n')
-        content.append(f'set(DURIN_PLUGIN_SOURCE_{module.module_name} "{module.module_dir.as_posix()}")\n')
-        content.append(f'set(DURIN_PLUGIN_BINARY_{module.module_name} "${{CMAKE_BINARY_DIR}}/Plugins/{project_name}/{module.owning_plugin}/{module.module_name}")\n')
+    for path in result.plugin_descriptors:
+        if path.is_relative_to(project_root):
+            content.append(f'set_property(GLOBAL APPEND PROPERTY DURIN_PLUGIN_DESCRIPTORS "{path.as_posix()}")\n')
+    content.append(f'durin_register_plugin_catalog("{project_name}" "{catalog_path.as_posix()}" '
+                   f'{int(result.has_plugins)})\n')
+    for entry in result.modules:
+        descriptor = entry.descriptor
+        paths = ""
+        if descriptor.owning_project == project_name:
+            metadata = utils.get_module_cmake_file_path(descriptor.name)
+            paths = f' "{descriptor.path.parent.as_posix()}" "{metadata.as_posix()}"'
+        content.append(f'durin_register_plugin_module("{project_name}" "{descriptor.name}" '
+                       f'"{entry.plugin}" "{entry.host}"{paths})\n')

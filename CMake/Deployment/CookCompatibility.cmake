@@ -1,40 +1,33 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../Project/PlatformSources.cmake")
 
 set(DURIN_COOK_COMPATIBILITY_FILE "${CMAKE_BINARY_DIR}/CookCompatibility.sha256")
 
 function(durin_add_cook_compatibility project_files)
     # Configuration-independent Cook schema/provider source contract. It excludes
     # authored content and project settings; those remain ordinary Cook inputs.
-    set(_cook_inputs ${DURIN_DHT_TOOL_INPUTS})
+    set(_source_roots)
     foreach(_project_file IN LISTS project_files)
         get_filename_component(_project_root "${_project_file}" DIRECTORY)
-        file(GLOB_RECURSE _runtime_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
-            "${_project_root}/Source/Runtime/*.h" "${_project_root}/Source/Runtime/*.cpp"
-            "${_project_root}/Source/Developer/*.h" "${_project_root}/Source/Developer/*.cpp")
-        list(APPEND _cook_inputs ${_runtime_inputs})
-        if(NOT _project_root STREQUAL "${CMAKE_SOURCE_DIR}/Engine")
-            file(GLOB_RECURSE _plugin_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
-                "${_project_root}/Plugins/*.h" "${_project_root}/Plugins/*.cpp" "${_project_root}/Plugins/*.dplugin")
-            list(APPEND _cook_inputs ${_plugin_inputs})
-        endif()
+        list(APPEND _source_roots "${_project_root}/Source/Runtime" "${_project_root}/Source/Developer")
     endforeach()
     set(_builtin_manifest "${CMAKE_SOURCE_DIR}/Engine/BuiltinPlugins.json")
-    list(APPEND _cook_inputs "${_builtin_manifest}")
+    set(_cook_inputs ${DURIN_DHT_GENERATION_INPUTS} "${_builtin_manifest}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_builtin_manifest}")
-    file(READ "${_builtin_manifest}" _builtin_plugins)
-    string(JSON _count LENGTH "${_builtin_plugins}" Descriptors)
-    if(_count GREATER 0)
-        math(EXPR _last "${_count} - 1")
-        foreach(_index RANGE ${_last})
-            string(JSON _relative GET "${_builtin_plugins}" Descriptors ${_index})
-            set(_descriptor "${CMAKE_SOURCE_DIR}/Engine/Plugins/${_relative}")
-            get_filename_component(_plugin_root "${_descriptor}" DIRECTORY)
-            file(GLOB_RECURSE _plugin_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
-                "${_plugin_root}/*.h" "${_plugin_root}/*.cpp")
-            list(APPEND _cook_inputs "${_descriptor}" ${_plugin_inputs})
-        endforeach()
-    endif()
+    # DHT supplies all declarations before platform/host selection. Module paths
+    # locate native sources, while only plugin declarations enter the digest.
+    get_property(_descriptors GLOBAL PROPERTY DURIN_PLUGIN_DESCRIPTORS)
+    foreach(_descriptor IN LISTS _descriptors)
+        if(_descriptor MATCHES "[.]dplugin$")
+            list(APPEND _cook_inputs "${_descriptor}")
+        else()
+            get_filename_component(_module "${_descriptor}" DIRECTORY)
+            list(APPEND _source_roots "${_module}/Public" "${_module}/Private")
+        endif()
+    endforeach()
+    durin_collect_native_sources(_native_inputs ${_source_roots})
+    list(APPEND _cook_inputs ${_native_inputs})
     list(REMOVE_DUPLICATES _cook_inputs)
     list(SORT _cook_inputs)
     # Configure owns membership. Track contents through a depfile so deleted

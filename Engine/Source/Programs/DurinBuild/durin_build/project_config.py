@@ -54,13 +54,22 @@ class ProjectDescriptor:
     def get_enabled_root_modules(self, runtime_variant: str) -> list[str]:
         extra = self.extra_modules.get(runtime_variant)
         roots = dict.fromkeys(self.base_modules + (extra.modules if extra else ()))
+        self._validate_roots(roots, runtime_variant)
+        return list(roots)
+
+    def validate_all_root_modules(self) -> None:
+        """Check every declaration, including projects with no runtime variants."""
+        self._validate_roots(self.base_modules)
+        for variant, extra in self.extra_modules.items():
+            self._validate_roots(extra.modules, variant)
+
+    def _validate_roots(self, roots: Iterable[str], runtime_variant: str | None = None) -> None:
         for name in roots:
             if name not in self.module_dirs:
+                context = "in BaseModules" if runtime_variant is None else f"for runtime variant '{runtime_variant}'"
                 raise ValueError(
-                    f"Project '{self.name}' does not define root module "
-                    f"'{name}' for runtime variant '{runtime_variant}'."
+                    f"Project '{self.name}' does not define root module '{name}' {context}."
                 )
-        return list(roots)
 
     @classmethod
     def from_data(cls, path: Path, data: dict, *, source_text: str = "") -> ProjectDescriptor:

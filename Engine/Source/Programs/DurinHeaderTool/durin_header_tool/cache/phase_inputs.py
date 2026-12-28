@@ -2,7 +2,7 @@
 
 from durin_header_tool import config as configs, io as utils
 from durin_header_tool.cache.phase_state import ExportPhaseState, ReflectionPhaseState, canonical_json_bytes, sha256_bytes
-from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME, TOOL_VERSION
+from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME
 from durin_header_tool.model.source import SOURCE_VERSION, SourceHeader
 from durin_header_tool.parser.preprocessor import parser_definitions
 
@@ -21,7 +21,7 @@ def export_context(module_name: str) -> ExportPhaseState:
         module=module_name,
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
-        tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
+        tool_fingerprint=configs.cache_fingerprint(),
         context_digest=source_context_digest(module_name),
     )
 

@@ -1,49 +1,15 @@
 """Publish/package the declared export tool component; never invoked by the worker."""
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
 
-from .file_utils import file_sha256, write_if_changed
+from .file_utils import file_sha256
 
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2), encoding="utf-8")
-
-
-def generate_backend(engine, runtime, cmake, output):
-    """Configure-time product sets; clients never reconstruct build output paths."""
-    from durin_build.cmake_presets import preset_build_directory, preset_cache_string, resolve_configure_presets
-    from durin_build.workspace import load_workspace_manifest
-
-    root = engine.parent
-    manifest = json.loads((root / "CMakePresets.json").read_text(encoding="utf-8"))
-    presets = resolve_configure_presets(manifest)
-    visible = {p["name"] for p in manifest["configurePresets"] if not p.get("hidden", False)}
-    projects = [entry.name for entry in load_workspace_manifest(root)]
-    games = []
-    for preset in presets.values():
-        cache = lambda key: preset_cache_string(preset, key, required=False)
-        configuration = cache("CMAKE_BUILD_TYPE")
-        if preset.name not in visible or cache("DURIN_RUNTIME_VARIANT") != "DurinGame" or configuration not in {"Debug", "Release"}:
-            continue
-        system = cache("CMAKE_SYSTEM_NAME")
-        hosts = preset.values.get("vendor", {}).get("microsoft.com/VisualStudioSettings/CMake/1.0", {}).get("hostOS", [])
-        platform = "MacOS" if system == "Darwin" or (not system and hosts == ["macOS"]) else "Win64" if system == "Windows" or (not system and hosts == ["Windows"]) else None
-        if platform is None:
-            raise ValueError("Game preset needs CMAKE_SYSTEM_NAME or an explicit hostOS: " + preset.name)
-        artifacts = preset_build_directory(preset, root=root)
-        for project in projects:
-            games.append(dict(Project=project, Platform=platform, Name=preset.name, Configuration=configuration,
-                              TargetReceipt=str(artifacts / "TargetReceipts" / project / configuration / "TargetReceipt.json"),
-                              ArtifactsRoot=str(artifacts), DependenciesRoot=str(engine / "External")))
-    backend = dict(SchemaVersion=1, Kind="source-stage", WorkingDirectory=str(root), CMake=str(cmake),
-                   AssetTool=str(runtime / ("DurinAssetTool.exe" if os.name == "nt" else "DurinAssetTool")), Games=games)
-    if os.name == "nt":
-        backend["Environment"] = {k: os.environ[k] for k in ("PATH", "INCLUDE", "LIB", "LIBPATH") if k in os.environ}
-    write_if_changed(output, json.dumps(backend, indent=2), newline=os.linesep)
 
 
 def mac_loader_name(source):
@@ -96,7 +62,9 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
 
 def bundle(component_file, project, receipt_file, destination, cook=None):
     """Build an isolated reuse-only component from explicit tool/product receipts."""
-    from durin_build.workspace import load_workspace_manifest
+    from durin_build.descriptor_context import DescriptorContext
+    from durin_build.plugin_config import workspace_plugin_descriptors
+    from durin_build.workspace import read_workspace_index
 
     if destination.exists():
         raise ValueError("Bundle destination must be new")
@@ -105,7 +73,8 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     engine = Path(component["EngineRoot"]).resolve()
     workspace = engine.parent
     project = project.resolve()
-    projects = load_workspace_manifest(workspace)
+    descriptors = DescriptorContext()
+    projects = read_workspace_index(workspace, descriptors).projects
     if not any(entry.path == project and entry.name == receipt["Identity"]["Project"] for entry in projects):
         raise ValueError(f"Project does not match the workspace and receipt: {project}")
     root = component_file.parent
@@ -126,8 +95,8 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
         plugins = entry.path.parent / "Configs/Plugins.json"
         if plugins.is_file():
             metadata.append(plugins)
-        for folder, pattern in [("Source", "*.dmodule"), ("Plugins", "*.dmodule"), ("Plugins", "*.dplugin")]:
-            metadata.extend((entry.path.parent / folder).rglob(pattern))
+        metadata.extend((entry.path.parent / "Source").rglob("*.dmodule"))
+    metadata.extend(path for path in workspace_plugin_descriptors(engine, projects, descriptors) if path.is_file())
     for source in metadata:
         target = destination / "Metadata" / source.relative_to(workspace)
         target.parent.mkdir(parents=True, exist_ok=True)

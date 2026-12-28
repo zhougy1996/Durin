@@ -29,7 +29,7 @@ def save_generation_context(manifest: Path, enabled) -> None:
     context = {
         "Identity": _identity(manifest.read_bytes()),
         "ProjectFiles": {p.name: p.path.as_posix()
-                         for p in config.project_config.PROJECT_CONFIGS.values()},
+                         for p in config.project_config.WORKSPACE.projects},
         "Modules": modules,
     }
     io.generate_file(manifest.with_name("DHTContext.json"), json.dumps(context, sort_keys=True, indent=2) + "\n")
@@ -47,6 +47,7 @@ def load_generation_context(manifest: Path, target: str) -> None:
             name: config.ProjectDescriptor(name=name, path=Path(project_file))
             for name, project_file in context["ProjectFiles"].items()
         }
+        workspace = config.WorkspaceIndex(projects.values())
         modules = {}
         for name, record in context["Modules"].items():
             owner = record["Project"]
@@ -64,5 +65,7 @@ def load_generation_context(manifest: Path, target: str) -> None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"Invalid DHT context {path}: {error}. Reconfigure the CMake tree.") from error
 
-    config.project_config.PROJECT_CONFIGS.update(projects)
+    config.project_config.WORKSPACE = workspace
+    config.module_config.ENABLED_MODULES.clear()
+    config.module_config.MODULE_CONFIGS.clear()
     config.module_config.MODULE_CONFIGS.update(modules)

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from durin_build.build_depfile import format_depfile
 from durin_header_tool import config, io
 from durin_header_tool.model.generated_output import generated_output_names
 from durin_header_tool.model.source import TYPE_MARKERS
@@ -51,8 +52,8 @@ def candidates(module_dir: Path):
 
 def enabled_modules():
     return sorted(set().union(*(
-        config.collect_enabled_modules_for_project(project, config.RUNTIME_VARIANT)
-        for project in config.project_config.PROJECT_CONFIGS
+        config.collect_enabled_modules_for_project(project.name, config.RUNTIME_VARIANT)
+        for project in config.project_config.WORKSPACE.projects
     )))
 
 
@@ -77,15 +78,11 @@ def _classify(entry: os.DirEntry, record) -> list:
 
 def write_depfile(target: Path, files):
     # Depfile inputs may disappear before CMake checks its source globs.
-    def escape(path):
-        return path.replace("$", "$$").replace(" ", "\\ ").replace("#", "\\#")
-
-    deps = " ".join(escape(path) for path in sorted(files))
-    io.generate_file(target.with_suffix(".d"), f"{escape(target.as_posix())}: {deps}\n")
+    io.generate_file(target.with_suffix(".d"), format_depfile(target, files))
 
 
 def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
-    context = [config.TOOL_FINGERPRINT, config.ARCH, config.RUNTIME_VARIANT, parser_definitions()]
+    context = [config.cache_fingerprint(), config.ARCH, config.RUNTIME_VARIANT, parser_definitions()]
     previous = _cached_files(manifest.with_suffix(".cache"), context) if manifest else {}
     files = {}
     result = {}

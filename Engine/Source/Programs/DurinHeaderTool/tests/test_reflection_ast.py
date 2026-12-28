@@ -38,23 +38,22 @@ class TestReflectionAstAndState:
         assert load_module_export_file(export_path) == self.export_info
 
 
-    def test_available_symbols_load_current_module_export_once(self):
+    @pytest.mark.parametrize("include_self", [False, True])
+    def test_symbol_loading_queries_exports_once_and_preserves_precedence(self, include_self):
         dependency_export = self.temp_root / "Dependency.export"
         current_export = self.temp_root / "Fixture.export"
         dependency_export.touch()
         current_export.touch()
         exports = {
-            dependency_export: mock.Mock(Symbols={"Dependency::Type": object()}),
-            current_export: mock.Mock(Symbols={"Fixture::Type": object()}),
+            dependency_export: mock.Mock(Symbols={"Durin::FVector2": mock.sentinel.dependency}),
+            current_export: mock.Mock(Symbols={"Durin::FVector2": mock.sentinel.current}),
         }
         with (
             mock.patch.object(
                 configs,
                 "collect_all_dependent_module_with_export_file",
-                return_value=["Dependency", "Fixture"],
-            ),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value={"Dependency"}),
-            mock.patch.object(configs, "get_module_config", return_value=self.module_config),
+                return_value=["Fixture", "Dependency"],
+            ) as query_exports,
             mock.patch.object(
                 utils,
                 "get_module_export_file_path",
@@ -69,14 +68,16 @@ class TestReflectionAstAndState:
                 side_effect=exports.__getitem__,
             ) as load_export,
         ):
-            symbols = load_available_symbols("Fixture")
+            load = load_available_symbols if include_self else reflection_resolver.load_dependency_symbols
+            symbols = load("Fixture")
 
-        assert load_export.call_args_list == [
-            mock.call(dependency_export),
-            mock.call(current_export),
-        ]
-        assert "Dependency::Type" in symbols
-        assert "Fixture::Type" in symbols
+        query_exports.assert_called_once_with("Fixture")
+        expected = [mock.call(dependency_export)]
+        if include_self:
+            expected.append(mock.call(current_export))
+        assert load_export.call_args_list == expected
+        assert symbols["Durin::FVector2"] is (mock.sentinel.current if include_self else mock.sentinel.dependency)
+        assert symbols["Durin::FVector2d"] is mock.sentinel.dependency
 
 
     def test_phase_state_records_generator_contract(self):

@@ -56,28 +56,32 @@ def _add_builtin_symbols(symbols: ExportedSymbols) -> None:
         symbols.setdefault(f"Durin::{alias_name}", symbols[f"Durin::{canonical_name}"])
 
 
-def load_dependency_symbols(module_name: str) -> ExportedSymbols:
+def _load_module_symbols(module_name: str) -> ExportedSymbols:
+    path = utils.get_module_export_file_path(module_name)
+    if not path.exists():
+        raise FileNotFoundError(f"Export file for module '{module_name}' not found at expected path: {path}")
+    return load_module_export_file(path).Symbols
+
+
+def _load_symbols(module_name: str, *, include_self: bool) -> ExportedSymbols:
+    exports = configs.collect_all_dependent_module_with_export_file(module_name)
+    dependencies = [name for name in exports if name != module_name]
+    logging.debug("[DHT] Export %s: loading exports from %d dependencies", module_name, len(dependencies))
     symbols: ExportedSymbols = {}
-    dep_modules = [name for name in configs.collect_all_dependent_module_with_export_file(module_name)
-                   if name != module_name]
-    logging.debug("[DHT] Export %s: loading exports from %d dependencies", module_name, len(dep_modules))
-    for dep_module in dep_modules:
-        export_file_path = utils.get_module_export_file_path(dep_module)
-        if not export_file_path.exists():
-            raise FileNotFoundError(f"Export file for module '{dep_module}' not found at expected path: {export_file_path}")
-        export_info = load_module_export_file(export_file_path)
-        symbols.update(export_info.Symbols)
+    for dependency in dependencies:
+        symbols.update(_load_module_symbols(dependency))
     _add_builtin_symbols(symbols)
+    if include_self and module_name in exports:
+        symbols.update(_load_module_symbols(module_name))
     return symbols
 
 
+def load_dependency_symbols(module_name: str) -> ExportedSymbols:
+    return _load_symbols(module_name, include_self=False)
+
+
 def load_available_symbols(module_name: str) -> ExportedSymbols:
-    symbols = load_dependency_symbols(module_name)
-    if module_name in configs.collect_all_dependent_module_with_export_file(module_name):
-        export_file_path = utils.get_module_export_file_path(module_name)
-        if not export_file_path.exists():
-            raise FileNotFoundError(f"Export file for module '{module_name}' not found at expected path: {export_file_path}")
-        symbols.update(load_module_export_file(export_file_path).Symbols)
+    symbols = _load_symbols(module_name, include_self=True)
     logging.debug("[DHT] Reflection %s: loaded %d reflected symbols", module_name, len(symbols))
     return symbols
 

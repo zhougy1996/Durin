@@ -1,8 +1,10 @@
 from durin_build.descriptor_context import DescriptorContext
+from durin_build.workspace import WorkspaceIndex
 
 from . import environment
 from .environment import (
     ARCH,
+    CACHE_FINGERPRINT,
     DHT_ROOT_DIR,
     DURIN_ENGINE_PROJECT_DIR,
     DURIN_ROOT_DIR,
@@ -24,18 +26,24 @@ from .project_config import (
     read_project_descriptor,
     find_module,
     get_project_config,
-    load_project_config_file,
 )
+
+
+def cache_fingerprint() -> str:
+    """Standalone callers can still supply just the tool fingerprint."""
+    from durin_header_tool.model.reflection_info import TOOL_VERSION
+    return CACHE_FINGERPRINT or TOOL_FINGERPRINT or TOOL_VERSION
+
 
 def init_configs(project_files=()):
     descriptors = DescriptorContext()
-    project_config.PROJECT_CONFIGS.clear()
-    module_config.MODULE_CONFIGS.clear()
-    module_config.ENABLED_MODULES.clear()
     engine_project_file = environment.DURIN_ENGINE_PROJECT_DIR / "Engine.dproject"
     files = (engine_project_file, *project_files)
-    for project_file in dict.fromkeys(path.resolve() for path in files):
-        load_project_config_file(project_file, descriptors=descriptors)
+    project_config.WORKSPACE = WorkspaceIndex(
+        descriptors.load_project(path) for path in dict.fromkeys(path.resolve() for path in files)
+    )
+    module_config.MODULE_CONFIGS.clear()
+    module_config.ENABLED_MODULES.clear()
 
     from .plugin_build import load_plugin_build_context
     load_plugin_build_context(descriptors)

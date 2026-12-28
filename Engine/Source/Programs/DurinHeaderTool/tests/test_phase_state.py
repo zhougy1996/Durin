@@ -450,6 +450,7 @@ def single_header_module(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("setting", "before", "after"), [
     ("TOOL_FINGERPRINT", "tool-a", "tool-b"),
+    ("CACHE_FINGERPRINT", "cache-a", "cache-b"),
     ("ARCH", "Win64", "MacOS"),
     ("RUNTIME_VARIANT", "DurinEditor", "DurinGame"),
 ])
@@ -467,6 +468,10 @@ def test_context_change_reparses_once_and_rebinds(single_header_module, monkeypa
         mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse,
     ):
         generate()
+        if setting == "CACHE_FINGERPRINT":
+            # A new command identity must still reuse the parsed source and binding.
+            monkeypatch.setattr(configs, "TOOL_FINGERPRINT", "different-tool")
+            generate()
         scan.assert_not_called()
         parse.assert_not_called()
         monkeypatch.setattr(configs, setting, after)

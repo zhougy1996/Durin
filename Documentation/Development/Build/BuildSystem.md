@@ -60,6 +60,10 @@ The `DEPFILE` option adds the shared writer.
 Consumers track the resulting `DURIN_DBT_<name>_INPUTS` with
 `CMAKE_CONFIGURE_DEPENDS` for configure-time commands or `DEPENDS` for build rules.
 Build rules still declare their generated depfile with CMake's `DEPFILE` argument.
+Register configure dependencies only when the command runs. Plugin and Game
+receipt planners need at least one registered project for their respective
+outputs. A content-only plugin qualifies. CMake continues watching registered
+catalogs so the first or last plugin can change the set of active commands.
 
 At configure time, CMake runs `workspace-projects --root <workspace>` to get
 the ordered absolute project paths as a UTF-8 CMake list. DurinBuild validates
@@ -192,7 +196,7 @@ bundle. Reflection reads its own module's source records on demand. Missing,
 stale or invalid records trigger a local read without writing Export state.
 Standalone Reflection still needs the public exports.
 
-- Reuse requires a matching tool fingerprint, schema, module, platform,
+- Reuse requires a matching cache fingerprint, schema, module, platform,
   runtime variant and phase context, including the API macro and active flags.
   Header size and timestamp guard content hashing. Touching identical bytes
   preserves source identity.
@@ -224,9 +228,13 @@ Project entry scripts such as `Engine/CMake/EngineSetup.cmake` and `Sandbox/CMak
 Selected source plugins use this same module pipeline with separate plugin and
 project ownership. CMake tracks descriptor discovery/enablement and publishes a
 configuration-specific native closure through `<Project>PluginBuild`.
-[`durin_register_plugin_catalog`](../../../CMake/Deployment/PluginBuild.cmake)
-watches each catalog for changes and records module names, owners and deployment
-roots before target creation. Game receipts and Editor exports use those roots.
+DHT passes plugin presence and ordered module declarations directly to
+[CMake registration](../../../CMake/Deployment/PluginBuild.cmake). Only the owning
+project supplies source and metadata paths. CMake assigns each module a build
+directory under `Plugins/<Project>/<Plugin>/<Module>` in the build tree.
+`durin_register_plugin_catalog` watches the catalog in both modes. Standalone
+callers supplying only a project and catalog path read registration data from
+the catalog. Game receipts and Editor exports use the registered runtime roots.
 Once workspace targets exist, CMake collects each module's link closure and
 target types. Export depends on the inventory targets registered at creation,
 including inventories for content-only plugins. Projects without plugin inputs
@@ -264,16 +272,28 @@ created.
 
 DHT and DevTool validate each `.dproject` against the schema and pass the result
 to DurinBuild's `ProjectDescriptor`. It resolves module paths, applies root module
-defaults and checks native test directories. DHT tracks project ownership per
-invocation. DevTool keeps the original text for scaffolding edits.
+defaults and checks native test directories. DevTool keeps the original text for
+scaffolding edits.
 The project parser owns `PluginDependencies` and preserves declaration order.
 The plugin resolver uses the same field reader. Both use DurinBuild's identifier
 checks, so workspace loading can validate projects without importing the resolver.
 
-Both tools parse schema-validated `.dmodule` data with DurinBuild's
-`ModuleDescriptor`. DevTool checks references across all declared platforms.
-DHT selects active dependencies, computes the module graph and scans reflection
-headers. Reflection commands can restore their inputs without loading descriptors.
+DurinBuild's `WorkspaceIndex` preserves project order and indexes ordinary module
+ownership from `ModuleDirs` alone. Project and module lookups ignore case within
+their respective namespaces. Conflicts report both paths. Module paths retain
+the registered spelling, which DHT requires for CMake target references.
+Building the index never reads a `.dmodule`. DHT loads ordinary modules on demand
+unless plugin enumeration needs the full graph. Plugin modules stay separate
+from ordinary project registrations.
+
+DurinBuild's `ModuleDescriptor.dependencies_for(platform)` groups required,
+optional and dynamic dependencies. Dynamic dependencies include `All` followed
+by the target platform. DevTool checks references across all declared platforms
+through `ModuleDescriptor.dependencies`. DHT follows required and dynamic edges
+to enable modules. Reflection follows required edges and independently enabled
+optional edges. Plugin resolution applies its own eligibility, host, phase and
+cycle checks to the same groups. Reflection commands can restore their inputs
+without loading descriptors.
 
 Each DHT configuration load shares one DurinBuild `DescriptorContext` across
 projects and plugin resolution. The context reads each resolved path once and
@@ -287,14 +307,22 @@ fresh one after scaffolding writes so final validation sees the updated files.
 DBT workspace membership loads only projects. Changes to the context invalidate
 membership, while module and plugin resolver changes leave it untouched.
 
-During configuration, CMake hashes the DHT Python package, DurinBuild descriptor context, schemas,
+During configuration, CMake hashes the DHT Python package, DurinBuild workspace
+index, descriptor context, schemas,
 shared JSON and identifier validators, package initializer, project and module parsers, plugin
 resolver, runtime variant definitions and `requirements.txt` into `DHT.fingerprint`.
-Those files are configure dependencies,
-and export/reflection build commands depend on the resulting fingerprint. The
-fingerprint is also passed into DHT's persistent phase bundles,
-so a tool implementation change invalidates both CMake's build edge and DHT's
-internal cache. Both phases use the same tool fingerprint.
+Those files are configure dependencies. Discovery, Export and Reflection
+commands depend on the full fingerprint. DHT also checks it when loading
+`DHTContext.json`.
+
+CMake derives `--cache-fingerprint` from the same file hashes. It covers DHT
+generation and cache code plus shared runtime variant definitions. Changes to
+bootstrap, output locking, CMake emitters, requirements or depfile formatting
+rerun the commands while allowing cached work to be reused. Configured module
+inputs and dependency export digests still govern reuse after graph changes.
+Discovery and both phase bundles use this narrower identity. The bundles
+retain the `ToolFingerprint` field. Standalone commands that omit the cache
+fingerprint use the tool fingerprint as before.
 
 ## Game deployment declarations and completed receipts
 
@@ -355,9 +383,24 @@ Planner changes trigger configuration. Publisher changes only rerun publication.
 The publisher hashes completed products, source/build inputs and the generated
 build specification. Inputs cover target source/header/generated files, descriptors,
 CMakeCache settings, imported artifacts and build rules; startup-only Plugins.json is excluded.
-CMake lists the CookCompatibility inputs at configure time. During the build,
+CMake discovers `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp` and `.inl` files for module
+targets and CookCompatibility. Game receipts follow the selected targets'
+sources, including explicitly added files. Cook covers every workspace
+project's Runtime and Developer trees across platforms and runtime variants.
+For plugins, DHT supplies the discovered declarations before host and platform
+selection. Cook includes each plugin descriptor and scans the declared module
+directories under Public and Private. Prebuilt component bundles use the same
+discovery rules to copy plugin and module descriptors without native sources.
+Engine plugins come from `BuiltinPlugins.json`. Project discovery stops at
+the first plugin descriptor in each directory branch.
+
+CMake tracks file membership at configure time. During the build,
 DBT's [`cook-compatibility`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/cook_compatibility.py)
-command hashes runtime/provider sources and DHT/schema inputs. It updates the
+command hashes runtime/provider sources, plugin declarations, DHT generation
+code, descriptor logic and project/module/plugin schemas. Changes to tool
+requirements, output locks, cache bookkeeping, deployment paths or depfile
+formatting still invalidate the DHT fingerprint. They leave Cook compatibility
+unchanged. DBT implementation changes can rerun the command. It updates the
 digest and generated header only when their contents change. A depfile
 tracks edits without making ordinary sources CMake configuration inputs.
 Only PluginCook.cpp includes the generated digest header. Completed receipts
@@ -378,8 +421,11 @@ See [Game deployment](../../Runtime/Application/GameDeployment.md#native-receipt
 for selection and publication. Other platforms/configurations do not gain receipt
 or export capabilities merely because they share the descriptor fields.
 
-The tool-host configure step runs DBT's `export-backend` command to generate
-`ExportBackend.json`. Both `export-backend` and `bundle-export-component` use
+The tool-host configure step runs DBT's
+[`export-backend`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/export_backend.py)
+to generate `ExportBackend.json`. The component publisher has a separate
+implementation so changing publication alone does not rerun configuration.
+Both `export-backend` and `bundle-export-component` use
 DurinBuild's [workspace reader](../../../Engine/Source/Programs/DurinBuild/durin_build/workspace.py)
 to validate project membership in declaration order. Bundling checks that
 the selected project descriptor matches the receipt before creating the

@@ -18,6 +18,10 @@ function(durin_generate_game_receipts)
     if(NOT CMAKE_BUILD_TYPE MATCHES "^(Debug|Release)$")
         return()
     endif()
+    get_property(_projects GLOBAL PROPERTY DURIN_GAME_PROJECTS)
+    if("${_projects}" STREQUAL "")
+        return()
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DBT_GAME_RECEIPT_PLAN_INPUTS})
     file(GLOB_RECURSE _build_rules CONFIGURE_DEPENDS
         "${DURIN_WORKSPACE_DIR}/CMake/*.cmake" "${DURIN_WORKSPACE_DIR}/Engine/CMake/*.cmake")
@@ -25,7 +29,6 @@ function(durin_generate_game_receipts)
         "${DURIN_WORKSPACE_DIR}/CMakePresets.json" "${CMAKE_BINARY_DIR}/CMakeCache.txt"
         "${DURIN_WORKSPACE_DIR}/Durin.dworkspace" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
         "${DURIN_WORKSPACE_DIR}/Engine/Engine.dproject" ${_build_rules})
-    get_property(_projects GLOBAL PROPERTY DURIN_GAME_PROJECTS)
     foreach(_project IN LISTS _projects)
         get_property(_descriptor GLOBAL PROPERTY "DURIN_GAME_DESCRIPTOR_${_project}")
         get_property(_roots GLOBAL PROPERTY "DURIN_GAME_ROOTS_${_project}")

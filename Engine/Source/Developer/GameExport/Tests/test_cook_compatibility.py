@@ -10,19 +10,29 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[5]
+PROGRAMS = Path("Engine/Source/Programs")
+TOOL = PROGRAMS / "DurinBuildTool/durin_build_tool"
+SHARED = PROGRAMS / "DurinBuild/durin_build"
+DHT = PROGRAMS / "DurinHeaderTool/durin_header_tool"
+SCHEMAS = PROGRAMS / "DurinBuild/schemas"
+MARKER = b"Computing CookCompatibility"
 
 
-def test_cook_compatibility_tracks_contents_without_reconfiguring(tmp_path):
+def _configure(tmp_path, *, with_dht=False):
     cmake, ninja = shutil.which("cmake"), shutil.which("ninja")
     if not cmake or not ninja:
         pytest.skip("Requires CMake and Ninja")
     workspace = tmp_path / "source tree"
     build = tmp_path / "build tree"
     engine = workspace / "Engine"
-    programs = Path("Engine/Source/Programs")
-    tool = programs / "DurinBuildTool/durin_build_tool"
-    shared = programs / "DurinBuild/durin_build"
-    for package in (tool, shared):
+    packages = [TOOL, SHARED]
+    setup = ""
+    if with_dht:
+        packages.extend([DHT, SCHEMAS])
+        workspace.mkdir()
+        shutil.copyfile(ROOT / "requirements.txt", workspace / "requirements.txt")
+        setup = f'include("{ROOT.as_posix()}/CMake/Project/ProjectSetup.cmake")'
+    for package in packages:
         shutil.copytree(ROOT / package, workspace / package, ignore=shutil.ignore_patterns("__pycache__"))
     builtin = engine / "BuiltinPlugins.json"
     builtin.write_text('{"Descriptors":[]}')
@@ -43,11 +53,17 @@ set(CMAKE_CXX_COMPILER_VERSION "2")
 set(CMAKE_SIZEOF_VOID_P 8)
 add_library(Projects OBJECT CMakeLists.txt)
 set_target_properties(Projects PROPERTIES LINKER_LANGUAGE CXX)
+{setup}
 include("{ROOT.as_posix()}/CMake/Deployment/CookCompatibility.cmake")
 durin_add_cook_compatibility("${{DURIN_WORKSPACE_PROJECT_FILES}}")
 file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
 """, encoding="utf-8")
     subprocess.run([cmake, "-G", "Ninja", "-S", workspace, "-B", build], check=True)
+    return workspace, build, ninja, source, header, builtin
+
+
+def test_cook_compatibility_tracks_contents_without_reconfiguring(tmp_path):
+    workspace, build, ninja, source, header, builtin = _configure(tmp_path)
     digest = build / "CookCompatibility.sha256"
     generated = build / "Generated/Cook/CookCompatibility.h"
     assert not digest.exists()
@@ -72,14 +88,27 @@ file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
     source.touch()
     run(source, header)
     assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]
-    marker = b"Computing CookCompatibility"
-    assert marker not in run(source, header)
-    for module in (tool / "cli.py", tool / "cook_compatibility.py", tool / "file_utils.py", shared / "build_depfile.py"):
+    assert MARKER not in run(source, header)
+    for module in (TOOL / "cli.py", TOOL / "cook_compatibility.py", TOOL / "file_utils.py", SHARED / "build_depfile.py"):
         (workspace / module).touch()
-        assert marker in run(source, header)
+        assert MARKER in run(source, header)
         assert stamps == [path.stat().st_mtime_ns for path in (digest, generated)]
-        assert marker not in run(source, header)
+        assert MARKER not in run(source, header)
     assert (build / "configured").read_text() == "x"
+    public = workspace / "Engine/Source/Developer/Example/Public"
+    public.mkdir(parents=True)
+    added = [public / f"Extra.{extension}" for extension in ("hpp", "inl", "cc", "cxx")]
+    for path in added:
+        path.write_text("// added")
+    assert MARKER in run(source, header, *added)
+    configured = (build / "configured").read_text()
+    for path in added:
+        path.write_text("// changed")
+        assert MARKER in run(source, header, *added)
+    assert (build / "configured").read_text() == configured
+    for path in added:
+        path.unlink()
+    assert MARKER in run(source, header)
     header = header.rename(header.with_name("Renamed.h"))
     run(source, header)
     header.unlink()
@@ -88,3 +117,59 @@ file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
     run(source)
     digest.unlink()
     run(source)
+
+
+def test_dht_fingerprint_and_cook_compatibility_invalidate_independently(tmp_path):
+    workspace, build, ninja, *_ = _configure(tmp_path, with_dht=True)
+    digest = build / "CookCompatibility.sha256"
+    generated = build / "Generated/Cook/CookCompatibility.h"
+    fingerprint = build / "DHT.fingerprint"
+    configured = build / "configured"
+
+    def run():
+        return subprocess.check_output([ninja, "-C", build, "CookCompatibility"])
+
+    def outputs():
+        return [(p.read_bytes(), p.stat().st_mtime_ns) for p in (digest, generated)]
+
+    def edit(path, *, reconfigure, recompute):
+        before = fingerprint.read_bytes()
+        count = configured.read_text()
+        source = workspace / path
+        source.write_bytes(source.read_bytes() + b"\n")
+        log = run()
+        assert configured.read_text() == count + ("x" if reconfigure else ""), path
+        assert (fingerprint.read_bytes() != before) == reconfigure, path
+        assert (MARKER in log) == recompute, path
+
+    assert MARKER in run()
+    initial = outputs()
+    for path in (
+        Path("requirements.txt"), SHARED / "deployment_paths.py", DHT / "__main__.py",
+        DHT / "io/output_lock.py", DHT / "cache/phase_state.py", SCHEMAS / "durin-workspace.schema.json",
+        SCHEMAS / "durin-plugin-build.schema.json", SCHEMAS / "durin-plugin-selection.schema.json",
+    ):
+        edit(path, reconfigure=True, recompute=False)
+        assert outputs() == initial, path
+
+    # The depfile writer belongs to both DHT and the DBT command.
+    edit(SHARED / "build_depfile.py", reconfigure=True, recompute=True)
+    assert outputs() == initial
+    edit(TOOL / "cook_compatibility.py", reconfigure=False, recompute=True)
+    assert outputs() == initial
+
+    for path in (DHT / "parser/reflection_parser.py", SHARED / "module_config.py", SCHEMAS / "durin-module.schema.json"):
+        previous = digest.read_text()
+        edit(path, reconfigure=True, recompute=True)
+        assert digest.read_text() != previous
+        assert f'"{digest.read_text().strip()}"' in generated.read_text()
+
+    previous = digest.read_text()
+    writer = workspace / DHT / "writers/new_writer.py"
+    writer.write_text("# new generator")
+    assert MARKER in run()
+    assert digest.read_text() != previous
+    writer.unlink()
+    assert MARKER in run()
+    assert digest.read_text() == previous
+    assert MARKER not in run()

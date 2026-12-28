@@ -5,8 +5,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from .identifiers import is_identifier
+
 
 MODULE_SCHEMA = "durin-module.schema.json"
+
+
+@dataclass(frozen=True)
+class ModuleDependencies:
+    required: tuple[str, ...] = ()
+    optional: tuple[str, ...] = ()
+    dynamic: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -25,16 +34,22 @@ class ModuleDescriptor:
 
     @property
     def dependencies(self) -> tuple[str, ...]:
-        return (
-            self.private_dependencies
-            + self.public_dependencies
-            + self.optional_private_dependencies
-            + self.optional_public_dependencies
-            + tuple(dict.fromkeys(dep for deps in self.dynamic_dependencies.values() for dep in deps))
-        )
+        """All declared references, including platforms other than the current host."""
+        deps = self.dependencies_for(None)
+        return deps.required + deps.optional + deps.dynamic
 
-    def dynamic_dependencies_for(self, platform: str) -> tuple[str, ...]:
+    def dynamic_dependencies_for(self, platform: str | None) -> tuple[str, ...]:
+        if platform is None:
+            return tuple(dict.fromkeys(dep for deps in self.dynamic_dependencies.values() for dep in deps))
         return self.dynamic_dependencies.get("All", ()) + self.dynamic_dependencies.get(platform, ())
+
+    def dependencies_for(self, platform: str | None) -> ModuleDependencies:
+        """Select All plus the target platform, or every declaration for validation with None."""
+        return ModuleDependencies(
+            required=self.private_dependencies + self.public_dependencies,
+            optional=self.optional_private_dependencies + self.optional_public_dependencies,
+            dynamic=self.dynamic_dependencies_for(platform),
+        )
 
     @classmethod
     def from_data(cls, path: Path, data: dict, owning_project: str) -> ModuleDescriptor:
@@ -42,6 +57,8 @@ class ModuleDescriptor:
             names = tuple(data.get(key, ()))
             seen = set()
             for name in names:
+                if not is_identifier(name):
+                    raise ValueError(f'Descriptor "{path}" field "{key}" contains invalid identifier "{name}".')
                 folded = name.casefold()
                 if folded in seen:
                     raise ValueError(f'Descriptor "{path}" field "{key}" contains duplicate "{name}".')

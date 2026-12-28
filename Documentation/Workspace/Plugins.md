@@ -269,10 +269,19 @@ fallback. Existing old exports retain their own binaries and behavior. See
 
 ## Source Build Integration
 
-DHT uses `durin_build.plugin_config.enumerate_plugin_build` for each workspace project.
-It reads the declared engine plugins and discovers plugins under that project,
-then builds every plugin
-compatible with the target platform and runtime variant, plus their dependencies.
+DHT calls `durin_build.plugin_config.enumerate_plugin_build` for each workspace
+project. The resolver discovers declared engine plugins and plugins under that
+project, then selects every compatible plugin and its dependencies. Both build
+enumeration and startup selection use `ProjectDescriptor.get_enabled_root_modules()`
+for the engine and target project.
+
+`PluginBuildResult` carries ordered module descriptors with their owning project,
+plugin, host and phase. DHT registers each module under its declared owner, even
+when several catalogs include the same engine plugin. It uses local descriptor
+locations and discovery directories for CMake watches. Only `to_catalog()` output
+is written to `PluginCatalog.json`, with the portable module records and input
+hashes. Project descriptors are watched but excluded from the build hashes.
+
 Disabled plugins are still compiled; Editor modules are excluded from Game.
 Neither DHT nor CMake reads `Configs/Plugins.json` to construct the build graph.
 Project `PluginDependencies` remain authored structural dependencies.

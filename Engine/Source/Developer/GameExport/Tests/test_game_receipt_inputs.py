@@ -50,6 +50,9 @@ def test_game_receipt_incremental_publication(tmp_path):
     (engine / "Water.dll").touch()
     (engine / "Water.dmodule").touch()
     (engine / "compat").write_text("0" * 64)
+    inline = engine / "Source/Runtime/Core/Private/Detail.inl"
+    inline.parent.mkdir(parents=True)
+    inline.write_text("// original")
     (workspace / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
 project(Probe NONE)
@@ -71,9 +74,15 @@ add_executable(DurinLauncher IMPORTED)
 set_target_properties(DurinLauncher PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/launcher.exe"
     DURIN_DYNAMIC_DEPENDENCIES Core)
 add_library(Core SHARED IMPORTED)
+durin_collect_native_sources(core_sources "${{CMAKE_SOURCE_DIR}}/Engine/Source/Runtime/Core/Private")
+# Exercise real target membership without invoking a compiler or archiver.
+set(CMAKE_CXX_CREATE_STATIC_LIBRARY "<CMAKE_COMMAND> -E touch <TARGET>")
+add_library(Headers STATIC ${{core_sources}})
+set_target_properties(Headers PROPERTIES LINKER_LANGUAGE CXX)
 set(module_name Core)
 durin_module_runtime_file("{engine.as_posix()}/extra file" "Data/extra file" RuntimeData MIT "vendor|package")
 set_target_properties(Core PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/Core.dll"
+    DURIN_DYNAMIC_DEPENDENCIES Headers
     DURIN_MODULE_DESCRIPTOR "{engine.as_posix()}/Core.dmodule"
     DURIN_MODULE_RUNTIME_SOURCES "${{module_runtime_sources}}"
     DURIN_MODULE_RUNTIME_RECORDS "${{module_runtime_records}}"
@@ -104,6 +113,10 @@ durin_generate_game_receipts()
     stamp = receipt.stat().st_mtime_ns
     run()
     assert receipt.stat().st_mtime_ns == stamp
+    inline.write_text("// changed")
+    assert run()["InputFingerprint"] != first["InputFingerprint"]
+    inline.write_text("// original")
+    assert run()["InputFingerprint"] == first["InputFingerprint"]
     (engine / "Core.dmodule").write_text("changed descriptor")
     assert run()["InputFingerprint"] != first["InputFingerprint"]
     (engine / "data.bin").write_bytes(b"changed data")

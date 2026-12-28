@@ -50,7 +50,7 @@ _durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES build_identity cmake_records
 # The completed receipt also fingerprints its planner.
 _durin_declare_dbt_inputs(GAME_RECEIPT MODULES build_identity cmake_records commands/game_receipt game_receipt_inputs target_receipt file_utils SHARED deployment_paths DEPFILE)
 _durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES commands/export_component export_component file_utils)
-_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component export_component file_utils
+_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component export_backend file_utils
     SHARED cmake_presets ${_dbt_workspace_inputs})
 _durin_declare_dbt_inputs(EXPORT_PLAN MODULES cmake_records commands/export_component export_component_inputs file_utils)
 _durin_declare_dbt_inputs(PLUGIN_PLAN MODULES build_identity cmake_records commands/plugin_inventory plugin_inventory_inputs file_utils)
