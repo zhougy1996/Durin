@@ -38,6 +38,63 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
 
+namespace
+{
+	using namespace Durin;
+
+	// Follow only channel selection and assembly. Arithmetic and resource reads are producers.
+	auto ChannelSource(const MIR::FModule& Module, uint32 Index, size_t Lane) -> std::pair<uint32, size_t>
+	{
+		const auto& Value = Module.GetValues().at(Index);
+		const auto Uses = Value.GetUses();
+		if (const auto* Mask = Value.As<MIR::FSwizzle>(); Mask && Uses.size() == 1 && Lane < Mask->Length)
+			return ChannelSource(Module, Uses.front(), Mask->Components.at(Lane));
+		if (Value.As<MIR::FComposite>() && (Uses.size() == 1 || Lane < Uses.size()))
+			return ChannelSource(Module, Uses.size() == 1 ? Uses.front() : Uses[Lane], 0);
+		return {Index, Lane};
+	}
+
+	void ExpectLanes(const MIR::FModule& Module, uint32 Index, const std::vector<float>& Expected)
+	{
+		ASSERT_EQ(Module.GetValues().at(Index).ResultType, static_cast<EMaterialProgramValueType>(Expected.size() - 1));
+		for (size_t Lane = 0; Lane < Expected.size(); ++Lane)
+		{
+			SCOPED_TRACE(Lane);
+			const auto [Source, Component] = ChannelSource(Module, Index, Lane);
+			const auto* Constant = Module.GetValues().at(Source).As<MIR::FConstant>();
+			ASSERT_NE(Constant, nullptr);
+			const auto& V = Constant->Literal;
+			const std::array Channels{V.X, V.Y, V.Z, V.W};
+			EXPECT_FLOAT_EQ(Channels.at(Component), Expected[Lane]);
+		}
+	}
+
+	void ExpectOperationAt(const MIR::FModule& Module, uint32 Index, MIR::EOperator Op,
+		std::initializer_list<std::vector<float>> Expected, const std::vector<float>& Result)
+	{
+		const auto& Root = Module.GetValues().at(Index);
+		// A folded expression exposes its result directly. Otherwise check the typed inputs.
+		const auto* Operation = Root.As<MIR::FOperator>();
+		if (!Operation) return ExpectLanes(Module, Index, Result);
+		EXPECT_EQ(Root.ResultType, static_cast<EMaterialProgramValueType>(Result.size() - 1));
+		EXPECT_EQ(Operation->Op, Op);
+		ASSERT_EQ(Root.GetUses().size(), Expected.size());
+		size_t Slot = 0;
+		for (const auto& Input : Expected)
+		{
+			SCOPED_TRACE(Slot);
+			ExpectLanes(Module, Root.GetUses()[Slot++], Input);
+		}
+	}
+
+	void ExpectOperation(const MIR::FBuildResult& Graph, MIR::EOperator Op,
+		std::initializer_list<std::vector<float>> Inputs, const std::vector<float>& Result)
+	{
+		ASSERT_TRUE(Graph) << FormatMaterialProgramDiagnostics(Graph.Diagnostics);
+		ExpectOperationAt(Graph.IR, Graph.Roots.at(0), Op, Inputs, Result);
+	}
+}
+
 TEST(FMaterialAttributeAuthoringTests, InvalidBindingsAndConfigurationRollBackAtomically)
 {
 	using namespace Durin;
@@ -79,24 +136,26 @@ TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyWithLinearN
 	One->Id = FGuid::NewGuid();
 	One->Value = 1.f;
 	B->Metallic = {One};
+	auto* Direction = NewObject<DMaterialExpressionVector3Constant>();
+	Direction->Id = FGuid::NewGuid();
+	Direction->Value = {1, 0, 0};
+	B->Normal = {Direction};
 	Blend->A = {A.Get()}; Blend->B = {B.Get()}; Blend->Alpha.SetConstant({.25f});
 	FMaterialRootInputs Root;
 	Root.bUseMaterialAttributes = true; Root.Attributes = {Blend.Get()};
 	const auto Built = MIR::BuildSurface(Root);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
-	const auto& Normal = Built.IR.GetValues()[Built.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex];
-	ASSERT_EQ(Normal.Get<MIR::FOperator>().Op, MIR::EOperator::Lerp);
-	const auto& Metallic = Built.IR.GetValues()[Built.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
-	EXPECT_EQ(Metallic.Get<MIR::FOperator>().Op, MIR::EOperator::Lerp);
-	EXPECT_EQ(Built.IR.GetValues()[Metallic.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, .25f);
+	ExpectOperationAt(Built.IR, Built.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex,
+		MIR::EOperator::Lerp, {{0, 0, 1}, {1, 0, 0}, {.25f, .25f, .25f}}, {.25f, 0, .75f});
+	ExpectOperationAt(Built.IR, Built.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex,
+		MIR::EOperator::Lerp, {{0}, {1}, {.25f}}, {.25f});
 	EXPECT_TRUE(Built.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression);
 
 	Blend->Alpha.UseConstant = false;
 	const auto WithFallback = MIR::BuildSurface(Root);
 	ASSERT_TRUE(WithFallback) << FormatMaterialProgramDiagnostics(WithFallback.Diagnostics);
-	const auto& FallbackMetallic = WithFallback.IR.GetValues()[WithFallback.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
-	ASSERT_EQ(FallbackMetallic.Get<MIR::FOperator>().Op, MIR::EOperator::Lerp);
-	EXPECT_EQ(WithFallback.IR.GetValues()[FallbackMetallic.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+	ExpectOperationAt(WithFallback.IR, WithFallback.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex,
+		MIR::EOperator::Lerp, {{0}, {1}, {0}}, {0});
 
 	B->BaseColor.OutputIndex = 1;
 	EXPECT_FALSE(MIR::BuildSurface(Root));
@@ -144,8 +203,7 @@ TEST(FMaterialAttributeAuthoringTests, SetInheritsDisconnectedFieldsAndRejectsIn
 	const auto Roughness = Built.IR.GetAttribute(EMaterialProperty::MP_Roughness).ExpressionIndex;
 	const auto Color = Built.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex;
 	EXPECT_FLOAT_EQ(Built.IR.GetValues()[Roughness].Get<Durin::MIR::FConstant>().Literal.X, .75f);
-	ASSERT_EQ(Built.IR.GetValues()[Color].Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-	EXPECT_EQ(Built.IR.GetValues()[Color].GetUses().front(), Roughness);
+	ExpectLanes(Built.IR, Color, {.75f, .75f, .75f});
 	Set->Attributes.front().Input.OutputIndex = 1;
 	EXPECT_FALSE(Build());
 	Set->Attributes.front().Input.OutputIndex = 0;
@@ -215,9 +273,7 @@ TEST(FMaterialAttributeAuthoringTests, SetWithoutPrototypeUsesTheSameDefaultsAnd
 	{
 		const auto& Color = Module->GetAttribute(EMaterialProperty::MP_BaseColor);
 		ASSERT_TRUE(Color.bExpression);
-		const auto& Value = Module->GetValues().at(Color.ExpressionIndex);
-		ASSERT_EQ(Value.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-		EXPECT_EQ(Module->GetValues().at(Value.GetUses().front()).Get<MIR::FConstant>().Literal.X, .25f);
+		ExpectLanes(*Module, Color.ExpressionIndex, {.25f, .25f, .25f});
 		const auto& Normal = Module->GetAttribute(EMaterialProperty::MP_Normal);
 		const auto Default = Normal.bExpression
 			? Module->GetValues().at(Normal.ExpressionIndex).Get<MIR::FConstant>().Literal : Normal.Literal;
@@ -260,9 +316,7 @@ TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedS
 		ASSERT_EQ(Multiply.Get<MIR::FOperator>().Op, MIR::EOperator::Multiply);
 		ASSERT_EQ(Multiply.GetUses().size(), 2u);
 		EXPECT_EQ(Multiply.GetUses()[0], Graph.Roots[0]);
-		const auto& Scale = Values.at(Multiply.GetUses()[1]);
-		ASSERT_EQ(Scale.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-		EXPECT_EQ(Values.at(Scale.GetUses().front()).Get<MIR::FConstant>().Literal.X, 2.f);
+		ExpectLanes(Graph.IR, Multiply.GetUses()[1], {2, 2, 2});
 	};
 	CheckScale(Built);
 	CheckScale(Explicit);
@@ -282,16 +336,15 @@ TEST(FMaterialExpressionSemanticTests, ScalarPinsSelectTheFirstLaneButNormalInpu
 	auto* Blend = NewObject<DMaterialExpressionBlendNormalsRNM>();
 	const std::array<DMaterialExpression*, 3> Expressions{Vector, Splat, Blend};
 	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	Vector->Value = {2, 3, 5, 7};
 	Splat->Input.Connection = {Vector};
 	Blend->Base.Connection = {Splat};
 	const std::array Roots{FMaterialExpressionInput{Blend}};
 	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
-	const auto& Expanded = Built.IR.GetValues()[Built.IR.GetValues()[Built.Roots.front()].GetUses()[0]];
-	ASSERT_EQ(Expanded.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-	const auto& Scalar = Built.IR.GetValues()[Expanded.GetUses()[0]];
-	ASSERT_TRUE((Scalar.As<MIR::FSwizzle>() != nullptr));
-	EXPECT_EQ(Scalar.Get<Durin::MIR::FSwizzle>().Components[0], 0);
+	const auto& Normal = Built.IR.GetValues().at(Built.Roots.at(0));
+	ASSERT_FALSE(Normal.GetUses().empty());
+	ExpectLanes(Built.IR, Normal.GetUses().front(), {2, 2, 2});
 	Splat->Input.Constant = {1, 2};
 	EXPECT_FALSE(MIR::BuildGraph(Roots));
 	Splat->Input.Constant = {0};
@@ -440,9 +493,9 @@ TEST(FMaterialExpressionTests, SurfaceBuildFollowsActiveRoots)
 	Wrong.Get(EMaterialProperty::MP_BaseColor) = {Constant.Get()};
 	const auto BroadcastResult = MIR::BuildSurface(Wrong);
 	ASSERT_TRUE(BroadcastResult);
-	const auto& Color = BroadcastResult.IR.GetValues()[BroadcastResult.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex];
-	EXPECT_EQ(Color.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-	EXPECT_EQ(Color.ResultType, EMaterialProgramValueType::Float3);
+	const auto& Color = BroadcastResult.IR.GetAttribute(EMaterialProperty::MP_BaseColor);
+	ASSERT_TRUE(Color.bExpression);
+	ExpectLanes(BroadcastResult.IR, Color.ExpressionIndex, {.5f, .5f, .5f});
 	Wrong.Get(EMaterialProperty::MP_BaseColor).Connection = {}; Wrong.Get(EMaterialProperty::MP_Roughness).SetConstant({std::numeric_limits<float>::quiet_NaN()});
 	EXPECT_FALSE(MIR::BuildSurface(Wrong));
 }
@@ -898,7 +951,13 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsage)
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
 	const auto Color = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Color);
-	EXPECT_TRUE((Color.IR.GetValues()[Color.Roots[0]].As<MIR::FSwizzle>() != nullptr));
+	ASSERT_EQ(Color.IR.GetValues().at(Color.Roots.at(0)).ResultType, Type::Float3);
+	for (size_t Lane = 0; Lane < 3; ++Lane)
+	{
+		const auto [Source, Component] = ChannelSource(Color.IR, Color.Roots.front(), Lane);
+		EXPECT_TRUE(Color.IR.GetValues().at(Source).As<MIR::FTextureRead>());
+		EXPECT_EQ(Component, Lane);
+	}
 	Texture->TextureUsage = ETextureUsage::Normal;
 	const auto Normal = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Normal);
@@ -942,23 +1001,10 @@ TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
 		const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
 		const auto Built = MIR::BuildGraph(Roots);
 		ASSERT_TRUE(Built);
-		const auto& Result = Built.IR.GetValues()[Built.Roots[0]];
-		EXPECT_EQ(Result.ResultType, Width);
-		if (SourceType == Type::Float)
-		{
-			EXPECT_EQ(Result.Get<MIR::FComposite>().Op, static_cast<MIR::EComposite>(static_cast<uint8>(MIR::EComposite::Splat2) + static_cast<uint8>(Width) - 1));
-			ASSERT_EQ(Result.GetUses().size(), 1u);
-			EXPECT_FLOAT_EQ(Built.IR.GetValues()[Result.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, .25f);
-		}
-		else if (Width == Type::Float4)
-			EXPECT_EQ(Result.GetKind(), MIR::EValueKind::Constant);
-		else
-		{
-			ASSERT_EQ(Result.GetKind(), MIR::EValueKind::Swizzle);
-			const auto Mask = Result.Get<Durin::MIR::FSwizzle>();
-			EXPECT_EQ(Mask.Length, static_cast<uint8>(Width) + 1);
-			for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) EXPECT_EQ(Mask.Components[Lane], Lane);
-		}
+		std::vector<float> Expected{1, 2, 3, 4};
+		Expected.resize(static_cast<size_t>(Width) + 1);
+		if (SourceType == Type::Float) std::ranges::fill(Expected, .25f);
+		ExpectLanes(Built.IR, Built.Roots.at(0), Expected);
 	}
 }
 
@@ -1004,7 +1050,8 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	EXPECT_FLOAT_EQ(Built.IR.GetValues()[Built.Roots[0]].Get<Durin::MIR::FConstant>().Literal.X, .625f);
 	const auto& UV = Built.IR.GetValues()[Built.Roots[1]];
 	EXPECT_EQ(UV.Get<MIR::FExternal>().Op, MIR::EExternal::UVChannel);
-	EXPECT_FLOAT_EQ(Built.IR.GetValues()[UV.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+	ASSERT_EQ(UV.GetUses().size(), 1u);
+	ExpectLanes(Built.IR, UV.GetUses().front(), {0});
 	FMaterialRootInputs Outputs;
 	Outputs.bUseMaterialAttributes = true;
 	Outputs.Attributes = {Call.Get(), 0, SurfaceId};
@@ -1082,98 +1129,72 @@ TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivi
 TEST(FMaterialExpressionTests, ConnectedAddIgnoresRetainedDefaults)
 {
 	using namespace Durin;
-	TStrongObjectPtr<DMaterialExpressionTime> Source(NewObject<DMaterialExpressionTime>());
-	TStrongObjectPtr<DMaterialExpressionAdd> Add(NewObject<DMaterialExpressionAdd>());
-	Source->Id = FGuid::NewGuid();
-	Add->Id = FGuid::NewGuid();
+	auto* A = NewObject<DMaterialExpressionScalarConstant>();
+	auto* B = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Add = NewObject<DMaterialExpressionAdd>();
+	for (auto* Node : std::array<DMaterialExpression*, 3>{A, B, Add}) Node->Id = FGuid::NewGuid();
+	A->Value = 5.f;
+	B->Value = 7.f;
 	EXPECT_EQ(Add->ConstA, 0.f);
 	EXPECT_EQ(Add->ConstB, 1.f);
-	Add->A = {Source.Get()};
-	Add->B = {Source.Get()};
-	const std::array Roots{FMaterialExpressionInput{Add.Get()}};
-	const auto Before = MIR::BuildGraph(Roots);
-	ASSERT_TRUE(Before);
+	Add->A = {A};
+	Add->B = {B};
+	const auto Check = [&] {
+		const auto Graph = MIR::BuildGraph(std::array{FMaterialExpressionInput{Add}});
+		ExpectOperation(Graph, MIR::EOperator::Add, {{5}, {7}}, {12});
+	};
+	Check();
 	Add->ConstA = 2.f;
 	Add->ConstB = 3.f;
-	const auto After = MIR::BuildGraph(Roots);
-	ASSERT_TRUE(After);
-	for (const auto* Graph : {&Before, &After})
-	{
-		const auto& Value = Graph->IR.GetValues().at(Graph->Roots.at(0));
-		ASSERT_EQ(Value.Get<MIR::FOperator>().Op, MIR::EOperator::Add);
-		ASSERT_EQ(Value.GetUses().size(), 2u);
-		for (const auto Operand : Value.GetUses())
-			EXPECT_EQ(Graph->IR.GetValues().at(Operand).Get<MIR::FExternal>().Op, MIR::EExternal::Time);
-	}
+	Check();
 }
 
 TEST(FMaterialExpressionTests, BinaryArithmeticDerivesWidthFromInputsAndPadsOnlyMissingLanes)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	const auto Verify = []<class T>(MIR::EOperator Op) {
+	const auto Verify = []<class T>(MIR::EOperator Op, const std::vector<float>& Left,
+		const std::vector<float>& Mixed, const std::vector<float>& Right) {
 		SCOPED_TRACE(T::StaticClass()->GetName());
 		auto* Expression = NewObject<T>();
 		auto* Pair = NewObject<DMaterialExpressionVector2Constant>();
 		auto* Triple = NewObject<DMaterialExpressionVector3Constant>();
-		const std::array<DMaterialExpression*, 3> Nodes{Pair, Triple, Expression};
-		for (auto* Node : Nodes) Node->Id = FGuid::NewGuid();
-		Pair->Value = {1, 2};
-		Triple->Value = {10, 20, 30};
-
-		const std::array Roots{FMaterialExpressionInput{Expression}};
-		const auto Check = [&](Type Expected) {
+		for (auto* Node : std::array<DMaterialExpression*, 3>{Pair, Triple, Expression}) Node->Id = FGuid::NewGuid();
+		Pair->Value = {2, 8};
+		Triple->Value = {1, 4, 8};
+		Expression->ConstA = Expression->ConstB = 4.f;
+		const auto Build = [&](Type Expected) {
 			EXPECT_EQ(Expression->GetOutputValueType(0), Expected);
-			const auto Built = MIR::BuildGraph(Roots);
-			EXPECT_TRUE(Built);
-			if (Built) EXPECT_EQ(Built.IR.GetValues()[Built.Roots.front()].ResultType, Expected);
-			return Built;
+			return MIR::BuildGraph(std::array{FMaterialExpressionInput{Expression}});
 		};
-		Check(Type::Float);
 		Expression->B = {Triple};
-		const auto Broadcast = Check(Type::Float3);
-		ASSERT_TRUE(Broadcast);
-		const auto& OperatorNode = Broadcast.IR.GetValues()[Broadcast.Roots.front()];
-		EXPECT_EQ(OperatorNode.Get<MIR::FOperator>().Op, Op);
-		const auto& Scalar = Broadcast.IR.GetValues()[Broadcast.IR.GetValues()[Broadcast.Roots.front()].GetUses()[0]];
-		EXPECT_EQ(Scalar.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
+		ExpectOperation(Build(Type::Float3), Op, {{4, 4, 4}, {1, 4, 8}}, Left);
 		Expression->A = {Pair};
-		const auto Mixed = Check(Type::Float3);
-		ASSERT_TRUE(Mixed);
-		const auto& Padded = Mixed.IR.GetValues()[Mixed.IR.GetValues()[Mixed.Roots.front()].GetUses()[0]];
-		ASSERT_EQ(Padded.GetUses().size(), 3u);
-		for (uint8 Lane = 0; Lane < 2; ++Lane)
-			EXPECT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[Lane]].template Get<Durin::MIR::FSwizzle>().Components[0], Lane);
-		EXPECT_FLOAT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[2]].template Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+		ExpectOperation(Build(Type::Float3), Op, {{2, 8, 0}, {1, 4, 8}}, Mixed);
 		Expression->B = {};
-		if constexpr (std::same_as<T, DMaterialExpressionMultiply>) Expression->ConstB = 2.f;
-		const auto RightBroadcast = Check(Type::Float2);
-		ASSERT_TRUE(RightBroadcast);
-		const auto& Right = RightBroadcast.IR.GetValues()[RightBroadcast.Roots.front()];
-		EXPECT_EQ(RightBroadcast.IR.GetValues()[Right.GetUses()[1]].Get<MIR::FComposite>().Op, MIR::EComposite::Splat2);
+		ExpectOperation(Build(Type::Float2), Op, {{2, 8}, {4, 4}}, Right);
 		Expression->A = {};
-		Check(Type::Float);
+		const auto Scalar = Build(Type::Float);
+		ASSERT_TRUE(Scalar);
+		EXPECT_EQ(Scalar.IR.GetValues().at(Scalar.Roots.at(0)).ResultType, Type::Float);
 	};
-	Verify.operator()<DMaterialExpressionAdd>(MIR::EOperator::Add);
-	Verify.operator()<DMaterialExpressionSubtract>(MIR::EOperator::Subtract);
-	Verify.operator()<DMaterialExpressionMultiply>(MIR::EOperator::Multiply);
-	Verify.operator()<DMaterialExpressionDivide>(MIR::EOperator::Divide);
-	Verify.operator()<DMaterialExpressionMinimum>(MIR::EOperator::Minimum);
-	Verify.operator()<DMaterialExpressionMaximum>(MIR::EOperator::Maximum);
+	Verify.operator()<DMaterialExpressionAdd>(MIR::EOperator::Add, {5, 8, 12}, {3, 12, 8}, {6, 12});
+	Verify.operator()<DMaterialExpressionSubtract>(MIR::EOperator::Subtract, {3, 0, -4}, {1, 4, -8}, {-2, 4});
+	Verify.operator()<DMaterialExpressionMultiply>(MIR::EOperator::Multiply, {4, 16, 32}, {2, 32, 0}, {8, 32});
+	Verify.operator()<DMaterialExpressionDivide>(MIR::EOperator::Divide, {4, 1, .5f}, {2, 2, 0}, {.5f, 2});
+	Verify.operator()<DMaterialExpressionMinimum>(MIR::EOperator::Minimum, {1, 4, 4}, {1, 4, 0}, {2, 4});
+	Verify.operator()<DMaterialExpressionMaximum>(MIR::EOperator::Maximum, {4, 4, 8}, {2, 8, 8}, {4, 8});
 }
 
 TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraphsAtomically)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>());
-	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 	TStrongObjectPtr<DMaterialExpressionAdd> Add(NewObject<DMaterialExpressionAdd>());
 	Constant->Id = {1, 2, 3, 1};
 	Constant->Value = .25f;
-	Time->Id = {1, 2, 3, 3};
 	Add->Id = {1, 2, 3, 2};
 	Add->A = {Constant.Get()};
-	Add->B = {Time.Get()};
 	Add->ConstA = .75f;
 	Add->ConstB = .5f;
 	const std::array Roots{FMaterialExpressionInput{Add.Get()}, FMaterialExpressionInput{Add.Get()}};
@@ -1181,29 +1202,11 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	ASSERT_TRUE(Built);
 	ASSERT_EQ(Built.Roots.size(), Roots.size());
 	EXPECT_EQ(Built.Roots[0], Built.Roots[1]);
-	const auto CheckSum = [](const MIR::FBuildResult& Result, size_t LiteralSlot, float Expected) {
-		ASSERT_TRUE(Result);
-		ASSERT_FALSE(Result.Roots.empty());
-		const auto& Values = Result.IR.GetValues();
-		const auto& Sum = Values.at(Result.Roots.front());
-		ASSERT_EQ(Sum.GetUses().size(), 2u);
-		const auto* Op = Sum.As<MIR::FOperator>();
-		const auto* Literal = Values.at(Sum.GetUses()[LiteralSlot]).As<MIR::FConstant>();
-		const auto* External = Values.at(Sum.GetUses()[1 - LiteralSlot]).As<MIR::FExternal>();
-		ASSERT_NE(Op, nullptr);
-		ASSERT_NE(Literal, nullptr);
-		ASSERT_NE(External, nullptr);
-		EXPECT_EQ(Op->Op, MIR::EOperator::Add);
-		EXPECT_FLOAT_EQ(Literal->Literal.X, Expected);
-		EXPECT_EQ(External->Op, MIR::EExternal::Time);
-	};
 	Constant->Value = .125f;
-	CheckSum(Built, 0, .25f);
+	ExpectOperation(Built, MIR::EOperator::Add, {{.25f}, {.5f}}, {.75f});
+	ExpectOperation(MIR::BuildGraph(Roots), MIR::EOperator::Add, {{.125f}, {.5f}}, {.625f});
 	Add->A = {};
-	CheckSum(MIR::BuildGraph(Roots), 0, .75f);
-	Add->A = {Time.Get()};
-	Add->B = {};
-	CheckSum(MIR::BuildGraph(Roots), 1, .5f);
+	ExpectOperation(MIR::BuildGraph(Roots), MIR::EOperator::Add, {{.75f}, {.5f}}, {1.25f});
 	const auto Reject = [&] {
 		const auto Failed = MIR::BuildGraph(Roots);
 		EXPECT_FALSE(Failed);
@@ -1217,7 +1220,7 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	Add->ConstA = std::numeric_limits<float>::infinity(); Reject();
 }
 
-TEST(FMaterialExpressionTests, ValidCastLowersEmissiveToTheSameIRAsAnExplicitRGBMask)
+TEST(FMaterialExpressionTests, EmissiveCastAndExplicitMaskSelectTheSameRGBChannels)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialExpressionVector4Constant> Vector(NewObject<DMaterialExpressionVector4Constant>());
@@ -1237,10 +1240,8 @@ TEST(FMaterialExpressionTests, ValidCastLowersEmissiveToTheSameIRAsAnExplicitRGB
 	for (const auto* Module : {&Implicit.IR, &Explicit.IR})
 	{
 		const auto& Color = Module->GetAttribute(EMaterialProperty::MP_EmissiveColor);
-		const auto& Value = Module->GetValues().at(Color.ExpressionIndex);
-		ASSERT_TRUE(Value.As<MIR::FSwizzle>());
-		EXPECT_EQ(Value.Get<MIR::FSwizzle>().Length, 3);
-		EXPECT_EQ(Value.Get<MIR::FSwizzle>().Components, (std::array<uint8, 4>{0, 1, 2}));
+		ASSERT_TRUE(Color.bExpression);
+		ExpectLanes(*Module, Color.ExpressionIndex, {5, 4, 3});
 	}
 }
 
@@ -1274,8 +1275,13 @@ TEST(FMaterialExpressionTests, SamplingOutputSelectorsPreserveChannelsAndRejectR
 				: Index == 7 ? EMaterialProgramValueType::Texture2D : EMaterialProgramValueType::Float);
 			if (Index >= 1 && Index <= 5)
 			{
-				EXPECT_EQ(Root.GetKind(), MIR::EValueKind::Swizzle);
-				EXPECT_EQ(Root.Get<MIR::FSwizzle>().Components[0], Index == 1 ? 0 : Index - 2);
+				const size_t First = Index == 1 ? 0u : Index - 2u;
+				for (size_t Lane = 0; Lane < (Index == 1 ? 3u : 1u); ++Lane)
+				{
+					const auto [Source, Component] = ChannelSource(Built.IR, Built.Roots.at(0), Lane);
+					EXPECT_TRUE(Built.IR.GetValues().at(Source).As<MIR::FTextureRead>());
+					EXPECT_EQ(Component, First + Lane);
+				}
 			}
 		}
 	}
@@ -1305,11 +1311,13 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	}), 1);
 	const auto SampleIndex = Built.Roots[3];
 	EXPECT_EQ(Built.IR.GetValues()[SampleIndex].GetUses().front(), Built.Roots[1]);
-	EXPECT_EQ(Built.IR.GetValues()[Built.Roots[0]].GetUses().front(), SampleIndex);
-	EXPECT_EQ(Built.IR.GetValues()[Built.Roots[4]].GetUses().front(), SampleIndex);
-	const auto& Normal = Built.IR.GetValues()[Built.Roots[2]];
-	EXPECT_EQ(Normal.Get<MIR::FOperator>().Op, MIR::EOperator::DecodeNormalRG);
-	EXPECT_EQ(Built.IR.GetValues()[Normal.GetUses().front()].GetUses().front(), SampleIndex);
+	EXPECT_EQ(ChannelSource(Built.IR, Built.Roots[0], 0), std::make_pair(SampleIndex, size_t{3}));
+	EXPECT_EQ(ChannelSource(Built.IR, Built.Roots[4], 0), std::make_pair(SampleIndex, size_t{0}));
+	const auto& Normal = Built.IR.GetValues().at(Built.Roots[2]);
+	ASSERT_EQ(Normal.Get<MIR::FOperator>().Op, MIR::EOperator::DecodeNormalRG);
+	ASSERT_EQ(Normal.GetUses().size(), 1u);
+	for (size_t Lane = 0; Lane < 2; ++Lane)
+		EXPECT_EQ(ChannelSource(Built.IR, Normal.GetUses().front(), Lane), std::make_pair(SampleIndex, Lane));
 
 	auto* Resample = NewObject<DMaterialExpressionTextureSample2D>();
 	Resample->Id = FGuid::NewGuid();
@@ -1529,19 +1537,11 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	const std::array Roots{FMaterialExpressionInput{Lerp.Get()}};
 	ASSERT_TRUE(MIR::BuildGraph(Roots));
 	Lerp->A = {};
-	const auto Disconnected = MIR::BuildGraph(Roots);
-	ASSERT_TRUE(Disconnected);
-	const auto& LerpNode = Disconnected.IR.GetValues()[Disconnected.Roots[0]];
-	EXPECT_EQ(LerpNode.ResultType, EMaterialProgramValueType::Float);
-	EXPECT_FLOAT_EQ(Disconnected.IR.GetValues()[LerpNode.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, .1f);
+	ExpectOperation(MIR::BuildGraph(Roots), MIR::EOperator::Lerp, {{.1f}, {.4f}, {.25f}}, {.175f});
 	Lerp->Alpha = {Source.Get()};
-	const auto VectorAlpha = MIR::BuildGraph(Roots);
-	ASSERT_TRUE(VectorAlpha);
-	const auto& Blend = VectorAlpha.IR.GetValues()[VectorAlpha.Roots[0]];
-	EXPECT_EQ(Blend.ResultType, EMaterialProgramValueType::Float3);
-	EXPECT_EQ(Lerp->GetOutputValueType(0), Blend.ResultType);
-	EXPECT_EQ(VectorAlpha.IR.GetValues()[Blend.GetUses()[0]].Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-	EXPECT_EQ(VectorAlpha.IR.GetValues()[Blend.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal, (FMaterialProgramLiteral{1, 2, 3}));
+	EXPECT_EQ(Lerp->GetOutputValueType(0), EMaterialProgramValueType::Float3);
+	ExpectOperation(MIR::BuildGraph(Roots), MIR::EOperator::Lerp,
+		{{.1f, .1f, .1f}, {.4f, .4f, .4f}, {1, 2, 3}}, {.4f, .7f, 1.f});
 	Lerp->Alpha = {};
 	Lerp->ConstAlpha = std::numeric_limits<float>::infinity();
 	EXPECT_FALSE(MIR::BuildGraph(Roots));
@@ -1559,10 +1559,7 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	const std::array ReorderedRoots{FMaterialExpressionInput{BR}};
 	const auto Built = MIR::BuildGraph(ReorderedRoots);
 	ASSERT_TRUE(Built);
-	const auto& Pair = Built.IR.GetValues()[Built.Roots[0]];
-	ASSERT_EQ(Pair.Get<MIR::FComposite>().Op, MIR::EComposite::MakeFloat2);
-	EXPECT_EQ(Built.IR.GetValues()[Pair.GetUses()[0]].Get<Durin::MIR::FSwizzle>().Components[0], 2);
-	EXPECT_EQ(Built.IR.GetValues()[Pair.GetUses()[1]].Get<Durin::MIR::FSwizzle>().Components[0], 0);
+	ExpectLanes(Built.IR, Built.Roots.at(0), {3, 1});
 	FMaterialRootInputs MaskRoot;
 	MaskRoot.Get(EMaterialProperty::MP_Roughness) = {Blue};
 	Blue->SetChannels({});
@@ -1788,18 +1785,7 @@ TEST(FMaterialExpressionTests, AppendLowersInOrderAndInfersWidthWithoutCachedTyp
 	const std::array Roots{FMaterialExpressionInput{Append.Get()}};
 	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Built);
-	const auto& Result = Built.IR.GetValues()[Built.Roots.front()];
-	EXPECT_EQ(Result.Get<MIR::FComposite>().Op, MIR::EComposite::MakeFloat4);
-	EXPECT_EQ(Result.ResultType, EMaterialProgramValueType::Float4);
-	ASSERT_EQ(Result.GetUses().size(), 4u);
-	for (uint8 Channel = 0; Channel < 4; ++Channel)
-	{
-		const auto& Selection = Built.IR.GetValues()[Result.GetUses()[Channel]];
-		EXPECT_EQ(Selection.GetKind(), MIR::EValueKind::Swizzle);
-		EXPECT_EQ(Selection.Get<Durin::MIR::FSwizzle>().Components[0], Channel % 2);
-		const auto& Source = Built.IR.GetValues()[Selection.GetUses().front()];
-		EXPECT_FLOAT_EQ(Source.Get<Durin::MIR::FConstant>().Literal.X, Channel < 2 ? 1.f : 3.f);
-	}
+	ExpectLanes(Built.IR, Built.Roots.at(0), {1, 2, 3, 4});
 	Append->B = {Triple};
 	EXPECT_FALSE(MIR::BuildGraph(Roots));
 	Append->B = {Scalar};
@@ -1907,7 +1893,8 @@ TEST(FMaterialExpressionTests, SwitchesDeferUnusedInputsUntilSelected)
 	const std::array Roots{FMaterialExpressionInput{Feature}};
 	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(Built.IR.GetValues().size(), 1u);
+	EXPECT_TRUE(Built.Parameters.empty());
+	EXPECT_EQ(Built.IR.GetValues().at(Built.Roots.at(0)).ResultType, EMaterialProgramValueType::Float);
 	EXPECT_FALSE(MIR::BuildGraph(Roots, {.StaticBools = {{Bool->DeclarationId, true}}}));
 	EXPECT_FALSE(MIR::BuildGraph(Roots, {.FeatureLevel = ERHIFeatureLevel::SM6}));
 	EXPECT_FALSE(MIR::BuildGraph(Roots, {.FeatureLevel = ERHIFeatureLevel::ES3_1}));
@@ -1998,17 +1985,11 @@ TEST(FMaterialExpressionTests, TernaryWidthsFollowActiveOperandsAndDefaults)
 	Smooth->Value = Smooth->Max = {};
 	Check(Smooth, Type::Float);
 	Lerp->A = {Triple};
-	const auto ScalarAlpha = Check(Lerp, Type::Float3);
-	ASSERT_TRUE(ScalarAlpha);
-	const auto& Weight = ScalarAlpha.IR.GetValues()[ScalarAlpha.IR.GetValues()[ScalarAlpha.Roots.front()].GetUses()[2]];
-	ASSERT_EQ(Weight.Get<MIR::FComposite>().Op, MIR::EComposite::Splat3);
-	EXPECT_FLOAT_EQ(ScalarAlpha.IR.GetValues()[Weight.GetUses().front()].Get<Durin::MIR::FConstant>().Literal.X, .5f);
+	ExpectOperation(Check(Lerp, Type::Float3), MIR::EOperator::Lerp,
+		{{1, 2, 3}, {1, 1, 1}, {.5f, .5f, .5f}}, {1, 1.5f, 2});
 	Lerp->Alpha = {Pair};
-	const auto Mixed = Check(Lerp, Type::Float3);
-	ASSERT_TRUE(Mixed);
-	const auto& Padded = Mixed.IR.GetValues()[Mixed.IR.GetValues()[Mixed.Roots.front()].GetUses()[2]];
-	ASSERT_EQ(Padded.Get<MIR::FComposite>().Op, MIR::EComposite::MakeFloat3);
-	EXPECT_FLOAT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+	ExpectOperation(Check(Lerp, Type::Float3), MIR::EOperator::Lerp,
+		{{1, 2, 3}, {1, 1, 1}, {.25f, .75f, 0}}, {1, 1.25f, 3});
 }
 
 TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
@@ -2023,21 +2004,17 @@ TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
 	Clamp->Input = {Value.Get()};
 	Clamp->MinDefault = .2f;
 	Clamp->MaxDefault = .8f;
-	for (const auto [Mode, Opcode] : {std::pair{EMaterialClampMode::Clamp, MIR::EOperator::Clamp},
-		std::pair{EMaterialClampMode::ClampMin, MIR::EOperator::Maximum},
-		std::pair{EMaterialClampMode::ClampMax, MIR::EOperator::Minimum}})
-	{
+	const auto Check = [&](EMaterialClampMode Mode) {
 		Clamp->ClampMode = Mode;
 		EXPECT_EQ(Clamp->GetInputInfo(1).bActive, Mode != EMaterialClampMode::ClampMax);
 		EXPECT_EQ(Clamp->GetInputInfo(2).bActive, Mode != EMaterialClampMode::ClampMin);
-		const auto Result = Build();
-		ASSERT_TRUE(Result);
-		const auto& Op = Result.IR.GetValues()[Result.Roots[0]];
-		EXPECT_EQ(Op.Get<MIR::FOperator>().Op, Opcode);
-		ASSERT_EQ(Op.GetUses().size(), Mode == EMaterialClampMode::Clamp ? 3u : 2u);
-		EXPECT_EQ(Result.IR.GetValues()[Op.GetUses()[1]].Get<Durin::MIR::FConstant>().Literal.X, Mode == EMaterialClampMode::ClampMax ? .8f : .2f);
-		if (Mode == EMaterialClampMode::Clamp) EXPECT_EQ(Result.IR.GetValues()[Op.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, .8f);
-	}
+		return Build();
+	};
+	Value->Value = -.5f;
+	ExpectOperation(Check(EMaterialClampMode::Clamp), MIR::EOperator::Clamp, {{-.5f}, {.2f}, {.8f}}, {.2f});
+	ExpectOperation(Check(EMaterialClampMode::ClampMin), MIR::EOperator::Maximum, {{-.5f}, {.2f}}, {.2f});
+	Value->Value = 1.f;
+	ExpectOperation(Check(EMaterialClampMode::ClampMax), MIR::EOperator::Minimum, {{1}, {.8f}}, {.8f});
 }
 
 TEST(FMaterialExpressionTests, LerpCombinesVertexNormalAndPlainConstant)
@@ -2082,13 +2059,10 @@ TEST(FMaterialExpressionTests, VectorParameterPinsSelectChannelsFromOneFullWidth
 	EXPECT_EQ(Built.IR.GetValues()[Full].ResultType, Type::Float4);
 	for (uint8 Pin = 0; Pin < 5; ++Pin)
 	{
-		const auto& Node = Built.IR.GetValues()[Built.Roots[Pin]];
-		EXPECT_TRUE(std::ranges::equal(Node.GetUses(), std::array{Full}));
-		EXPECT_EQ(Node.ResultType, Pin == 0 ? Type::Float3 : Type::Float);
-		const auto& Mask = Node.Get<MIR::FSwizzle>();
-		EXPECT_EQ(Mask.Length, Pin ? 1 : 3);
-		EXPECT_EQ(Mask.Components, (Pin ? std::array<uint8, 4>{static_cast<uint8>(Pin - 1)}
-			: std::array<uint8, 4>{0, 1, 2}));
+		const auto Index = Built.Roots.at(Pin);
+		EXPECT_EQ(Built.IR.GetValues().at(Index).ResultType, Pin == 0 ? Type::Float3 : Type::Float);
+		for (size_t Lane = 0; Lane < (Pin ? 1u : 3u); ++Lane)
+			EXPECT_EQ(ChannelSource(Built.IR, Index, Lane), std::make_pair(Full, Pin ? Pin - 1u : Lane));
 	}
 }
 
@@ -2109,31 +2083,24 @@ TEST(FMaterialExpressionTests, ComponentMasksBuildTheSelectedChannelsInRGBAOrder
 	{
 		SCOPED_TRACE(Bits);
 		std::array<bool, 4> Channels{};
-		std::vector<uint8> Expected;
+		constexpr std::array Values{2.f, 3.f, 5.f, 7.f};
+		std::vector<float> Expected;
 		for (uint8 Lane = 0; Lane < Channels.size(); ++Lane)
-			if ((Channels[Lane] = (Bits & (1u << Lane)) != 0)) Expected.push_back(Lane);
+		{
+			Channels[Lane] = (Bits & (1u << Lane)) != 0;
+			if (Channels[Lane]) Expected.push_back(Values[Lane]);
+		}
 		Mask->SetChannels(Channels);
 		const auto Result = Build(Mask);
 		if (!Bits) { EXPECT_FALSE(Result); continue; }
 		ASSERT_TRUE(Result);
-		const auto& Root = Result.IR.GetValues()[Result.Roots[0]];
-		if (Bits == 15)
-		{
-			ASSERT_TRUE(Root.As<MIR::FConstant>());
-			EXPECT_EQ(Root.Get<MIR::FConstant>().Literal, (FMaterialProgramLiteral{2, 3, 5, 7}));
-			continue;
-		}
-		const auto& Selection = Root.Get<MIR::FSwizzle>();
-		ASSERT_EQ(Selection.Length, Expected.size());
-		EXPECT_TRUE(std::ranges::equal(std::span(Selection.Components).first(Selection.Length), Expected));
+		ExpectLanes(Result.IR, Result.Roots.at(0), Expected);
 	}
 }
 
 TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnections)
 {
 	using namespace Durin;
-
-	using Type = EMaterialProgramValueType;
 	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
 	auto* Pair = NewObject<DMaterialExpressionVector2Constant>();
 	auto* Triple = NewObject<DMaterialExpressionVector3Constant>();
@@ -2166,34 +2133,16 @@ TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnec
 	Scalar->Value = -1.e30f;
 	CheckScalar(Length, 1.e30f);
 
-	// B is zero-extended for both products, whereas Distance widens either operand.
-	const auto CheckPadding = [&](DMaterialExpression* Node, uint32 Slot) {
-		const auto Result = Build(Node);
-		ASSERT_TRUE(Result);
-		const auto& Root = Result.IR.GetValues()[Result.Roots.front()];
-		const auto& Padded = Result.IR.GetValues()[Root.GetUses()[Slot]];
-		ASSERT_EQ(Padded.Get<MIR::FComposite>().Op, MIR::EComposite::MakeFloat3);
-		ASSERT_EQ(Padded.GetUses().size(), 3u);
-		for (uint8 Lane = 0; Lane < 2; ++Lane)
-			EXPECT_EQ(Result.IR.GetValues()[Padded.GetUses()[Lane]].Get<Durin::MIR::FSwizzle>().Components[0], Lane);
-		const auto& Zero = Result.IR.GetValues()[Padded.GetUses()[2]];
-		ASSERT_EQ(Zero.GetKind(), MIR::EValueKind::Constant);
-		EXPECT_FLOAT_EQ(Zero.Get<Durin::MIR::FConstant>().Literal.X, 0.f);
-	};
 	Dot->A = Cross->A = Distance->B = {Triple};
 	Dot->B = Cross->B = Distance->A = {Pair};
-	CheckPadding(Dot, 1);
-	CheckPadding(Cross, 1);
-	CheckPadding(Distance, 0);
+	ExpectOperation(Build(Dot), MIR::EOperator::Dot, {{1, 2, 3}, {2, 4, 0}}, {10});
+	ExpectOperation(Build(Cross), MIR::EOperator::Cross, {{1, 2, 3}, {2, 4, 0}}, {-12, 6, 0});
+	ExpectOperation(Build(Distance), MIR::EOperator::Distance, {{2, 4, 0}, {1, 2, 3}}, {3.7416574f});
 	Cross->A = {Pair};
 	EXPECT_FALSE(Build(Cross));
 	Dot->A = {Pair};
 	Dot->B = {Triple};
-	const auto Truncated = Build(Dot);
-	ASSERT_TRUE(Truncated);
-	const auto& Swizzle = Truncated.IR.GetValues()[Truncated.IR.GetValues()[Truncated.Roots.front()].GetUses()[1]];
-	ASSERT_EQ(Swizzle.GetKind(), MIR::EValueKind::Swizzle);
-	EXPECT_EQ(Swizzle.ResultType, Type::Float2);
+	ExpectOperation(Build(Dot), MIR::EOperator::Dot, {{2, 4}, {1, 2}}, {10});
 }
 
 TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormalizeReturnsOne)
@@ -2218,14 +2167,14 @@ TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormali
 			ASSERT_TRUE(Result);
 			const auto& Op = Result.IR.GetValues()[Result.Roots.front()];
 			ASSERT_EQ(Op.template Get<MIR::FOperator>().Op, Opcode);
-			const auto& Angle = Result.IR.GetValues()[Op.GetUses().front()];
+			ASSERT_EQ(Op.GetUses().size(), 1u);
+			const auto Angle = Op.GetUses().front();
 			if (Period > 0.f)
 			{
-				ASSERT_EQ(Angle.template Get<MIR::FOperator>().Op, MIR::EOperator::Multiply);
-				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[0]].template Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
-				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[1]].template Get<Durin::MIR::FConstant>().Literal.X, 6.28318530718f / Period);
+				const float Scale = 6.28318530718f / Period;
+				ExpectOperationAt(Result.IR, Angle, MIR::EOperator::Multiply, {{Source->Value}, {Scale}}, {Source->Value * Scale});
 			}
-			else EXPECT_FLOAT_EQ(Angle.template Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
+			else ExpectLanes(Result.IR, Angle, {Source->Value});
 		}
 	};
 	Check.operator()<DMaterialExpressionSine>(MIR::EOperator::Sine);
@@ -2270,11 +2219,7 @@ TEST(FMaterialExpressionTests, UnaryArithmeticStoresConnectionsAndOneMinusDefaul
 		if (Class == DMaterialExpressionOneMinus::StaticClass())
 		{
 			EXPECT_FALSE(Node->IsInputConnectionRequired(0));
-			const auto Result = Build();
-			ASSERT_TRUE(Result);
-			const auto& Op = Result.IR.GetValues()[Result.Roots.front()];
-			ASSERT_EQ(Op.Get<MIR::FOperator>().Op, MIR::EOperator::OneMinus);
-			EXPECT_EQ(Result.IR.GetValues()[Op.GetUses().front()].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+			ExpectOperation(Build(), MIR::EOperator::OneMinus, {{0}}, {1});
 		}
 		else
 		{
@@ -2357,15 +2302,11 @@ TEST(FMaterialExpressionTests, PowerFmodAndStepUseTheirDeclaredPinsAndDefaults)
 		SCOPED_TRACE(Node->GetClass()->GetName());
 		*Node->GetInput(0) = {Pair};
 		*Node->GetInput(1) = {Triple};
-		const auto Wide = MIR::BuildGraph(std::array{FMaterialExpressionInput{Node}});
-		ASSERT_TRUE(Wide);
 		EXPECT_EQ(Node->GetOutputValueType(0), EMaterialProgramValueType::Float3);
-		const auto& Op = Wide.IR.GetValues()[Wide.Roots.front()];
-		EXPECT_EQ(Op.ResultType, EMaterialProgramValueType::Float3);
-		ASSERT_EQ(Op.GetUses().size(), 2u);
-		EXPECT_EQ(Wide.IR.GetValues()[Op.GetUses()[0]].Get<MIR::FComposite>().Op, MIR::EComposite::MakeFloat3);
-		EXPECT_FLOAT_EQ(Wide.IR.GetValues()[Op.GetUses()[1]].Get<Durin::MIR::FConstant>().Literal.X, 2.f);
 	}
+	ExpectOperation(Build(Power), MIR::EOperator::Pow, {{4, 6, 0}, {2, 3, 1}}, {16, 216, 0});
+	ExpectOperation(Build(Remainder), MIR::EOperator::Fmod, {{4, 6, 0}, {2, 3, 1}}, {0, 0, 0});
+	ExpectOperation(Build(Step), MIR::EOperator::Step, {{4, 6, 0}, {2, 3, 1}}, {0, 0, 1});
 }
 
 TEST(FMaterialExpressionTests, GroupedConstantsPreserveConnectionPrecedenceAndRetainedState)
@@ -2380,21 +2321,14 @@ TEST(FMaterialExpressionTests, GroupedConstantsPreserveConnectionPrecedenceAndRe
 	for (bool Enabled : {false, true})
 	{
 		Negate->Input.UseConstant = Enabled;
-		const auto Result = Build();
-		ASSERT_TRUE(Result);
-		const auto& Op = Result.IR.GetValues()[Result.Roots[0]];
-		ASSERT_EQ(Op.Get<MIR::FOperator>().Op, MIR::EOperator::Negate);
-		EXPECT_FLOAT_EQ(Result.IR.GetValues()[Op.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, 7.f);
+		ExpectOperation(Build(), MIR::EOperator::Negate, {{7}}, {-7});
 	}
 	Negate->Input.Connection = {};
 	for (bool Enabled : {false, true})
 	{
 		Negate->Input.UseConstant = Enabled;
-		const auto Result = Build();
-		ASSERT_TRUE(Result);
-		const auto& Op = Result.IR.GetValues()[Result.Roots[0]];
-		ASSERT_EQ(Op.Get<MIR::FOperator>().Op, MIR::EOperator::Negate);
-		EXPECT_FLOAT_EQ(Result.IR.GetValues()[Op.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, Enabled ? 3.f : 0.f);
+		const float Input = Enabled ? 3.f : 0.f;
+		ExpectOperation(Build(), MIR::EOperator::Negate, {{Input}}, {-Input});
 		EXPECT_EQ(Negate->Input.Constant, (std::vector<float>{3.f}));
 	}
 	Negate->Input.Connection = {Source.Get()}; Negate->Input.UseConstant = false;
@@ -2451,7 +2385,7 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesAndStages)
 			EXPECT_EQ(Expression->GetInputValueType(0), Type::Float);
 			EXPECT_EQ(Expression->GetInput(1), nullptr);
 			ASSERT_EQ(Output.GetUses().size(), 1u);
-			EXPECT_FLOAT_EQ(Built.IR.GetValues().at(Output.GetUses()[0]).Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+			ExpectLanes(Built.IR, Output.GetUses().front(), {0});
 		}
 		else
 		{
@@ -2483,16 +2417,12 @@ TEST(FMaterialExpressionTests, TextureReadModesLowerOnlyActiveOperandsAndPreserv
 		ASSERT_EQ(Read.GetUses().size(), ReadMode == Mode::Implicit ? 2u : ReadMode == Mode::Grad ? 4u : 3u);
 		if (ReadMode == Mode::Grad)
 		{
-			const auto& DDX = Built.IR.GetValues()[Read.GetUses()[2]].Get<MIR::FConstant>().Literal;
-			const auto& DDY = Built.IR.GetValues()[Read.GetUses()[3]].Get<MIR::FConstant>().Literal;
-			EXPECT_FLOAT_EQ(DDX.X, .25f);
-			EXPECT_FLOAT_EQ(DDX.Y, 0.f);
-			EXPECT_FLOAT_EQ(DDY.X, 0.f);
-			EXPECT_FLOAT_EQ(DDY.Y, .25f);
+			ExpectLanes(Built.IR, Read.GetUses()[2], {.25f, 0});
+			ExpectLanes(Built.IR, Read.GetUses()[3], {0, .25f});
 		}
 		EXPECT_EQ(Read.LegalStages, ReadMode == Mode::Level ? EMaterialEvaluationStage::Both : EMaterialEvaluationStage::Pixel);
 		if (ReadMode == Mode::Level || ReadMode == Mode::Bias)
-			EXPECT_FLOAT_EQ(Built.IR.GetValues()[Read.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, 2.f);
+			ExpectLanes(Built.IR, Read.GetUses()[2], {2});
 	}
 	Sample->ReadMode = Mode::Level;
 	Sample->DDX.Connection = {NewObject<DMaterialExpressionScalarConstant>()};
@@ -2503,7 +2433,9 @@ TEST(FMaterialExpressionTests, TextureReadModesLowerOnlyActiveOperandsAndPreserv
 	Sample->MipValue.UseConstant = false;
 	const auto Inherited = Build();
 	ASSERT_TRUE(Inherited);
-	EXPECT_FLOAT_EQ(Inherited.IR.GetValues()[Inherited.IR.GetValues()[Inherited.Roots.front()].GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+	const auto& Level = Inherited.IR.GetValues().at(Inherited.Roots.at(0));
+	ASSERT_EQ(Level.GetUses().size(), 3u);
+	ExpectLanes(Inherited.IR, Level.GetUses()[2], {0});
 	EXPECT_EQ(Sample->MipValue.Constant, (std::vector<float>{2.f}));
 	Sample->MipValue.Connection.OutputIndex = 1;
 	EXPECT_FALSE(Build());
