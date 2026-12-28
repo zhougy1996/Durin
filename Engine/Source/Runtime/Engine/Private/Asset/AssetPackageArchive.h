@@ -14,11 +14,6 @@
 
 namespace Durin::AssetPrivate
 {
-	struct FAuthoredPackageSummary
-	{
-		std::vector<FPackagePath> Dependencies;
-	};
-
 	// Per-package sources shared by all object reads, for authored or cooked data.
 	// The loader owns dependency admission/lifetime and keeps these bindings alive
 	// during each read. Missing bindings fail instead of falling back to live state.
@@ -36,6 +31,10 @@ namespace Durin::AssetPrivate
 	class FPackageLoadContext
 	{
 	public:
+		ENGINE_API explicit FPackageLoadContext(const ObjectPackage::FLinkerTables& Tables, FArchiveState Options = {});
+		const ObjectPackage::FLinkerTables& Linker;
+		const FArchiveState State;
+		const FArchiveVersionContext Versions;
 		LinkerSchema::FLoadSchema Schema;
 		uint64 DiscardedFieldCount = 0;
 		auto IsError() const -> bool { return Failure.has_value(); }
@@ -51,16 +50,14 @@ namespace Durin::AssetPrivate
 		ENGINE_API auto SerializeExport(
 			DObject& Object,
 			std::span<const ObjectPackage::FPropertyTag> Fields,
-			const ObjectPackage::FLinkerTables& Linker,
 			std::span<DObject* const> Objects,
 			const FPackageLoadBindings& Bindings,
-			const FArchiveState& Context = {},
 			const FPackageOverrideRestore& OnValidatedValues = {}) -> void;
 
 		// Begin and finish retain the archive and override traversal on the owner.
 		auto BeginExport(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
-			const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
-			const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore)
+			std::span<DObject* const> Objects,
+			const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore)
 			-> std::shared_ptr<FPackageExportRead>;
 		auto SerializeValues(FPackageExportRead& Read) -> void;
 		auto FinishExport(FPackageExportRead& Read) -> void;

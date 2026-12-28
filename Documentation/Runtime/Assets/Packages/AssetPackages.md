@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Durin object assets are stored as versioned DAST packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -218,10 +218,11 @@ See [pump and backend limits](AssetStreaming.md#pump-and-backend-limits).
 
 Both request modes predict hard dependencies from the same catalog snapshot,
 including external redirect destinations. Predictions can overlap root
-preparation. Only required edges gate application. Ordinary application schedules
-resolved linker imports. Authored native serializers can consume top-level
-fields that have no reflected declaration, so available targets of retired
-tags can still load. Missing authored names absent from the catalog fail if
+preparation. Predictions alone never gate application. The linker selects
+[imports during admission](ObjectLoading.md#binding-ownership). The runtime
+resolves redirects once for both scheduling and binding. A top-level v18 tag
+can still schedule a target after the reflected field has been removed.
+Missing authored names absent from the catalog fail if
 the archive consumes the reference. A scheduled dependency's read or load
 failure still fails the request. Refresh the catalog after replacing files
 externally so the next request budgets the current generation.
@@ -302,24 +303,12 @@ Use `FStreamableManager` from `Engine/StreamableManager.h`; all managers reuse t
 package loader. `IsPackageLoading` continues to describe incomplete live object
 construction; handle completion also covers queued/reading requests.
 
-The internal DAST codec accepts dependency bindings for package and exact-object
-resolution. Ordinary loading supplies loader-only bindings and transfers
-completion to a scoped owner of incomplete packages. Explicit private policies
-retain their own cleanup callback and operation guarantees; the codec requires
-that callback when completion is not owned by the ordinary loader. Both bindings
-use the supplied source exclusively. Direct ordinary linker application discards
-its candidate on failure but retains independently completed dependencies.
-
-A policy can enable `bRejectImplicitLiveLoads`. During synchronous graph
-application on the calling thread, live package/object loads and non-null soft
-resolution/loading then fail with `InUse` before resident lookup or file access.
-This includes calls made by constructors, `PostLoad`, and policy callbacks.
-The rejection remains recorded in enclosing guarded loads, so ignoring its
-return value cannot publish a successful graph. Graph application checks the
-record after construction and before returning success and uses policy rollback
-on failure. Scope exit restores normal loading. This guard does not intercept
-raw object lookup, direct file I/O, or work dispatched to another thread; it does
-not pin provider code or establish a complete Cook input session.
+The DAST codec decodes tables without constructing objects. The package
+loader admits dependencies and binds exact imports before serialization.
+A missing binding cannot start another package load. A failed component
+releases its candidates and leaves independently completed dependencies
+resident. See [object loading](ObjectLoading.md#package-event-graph) for
+construction, validation and publication ordering.
 
 Editor tools can unload a batch of packages, explicitly discarding unsaved edits
 when requested. GC restores editing flags on surviving objects. The batch result,

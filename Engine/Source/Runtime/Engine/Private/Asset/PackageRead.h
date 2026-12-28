@@ -109,7 +109,7 @@ namespace Durin
 		std::shared_ptr<AssetPrivate::FLinkerEvents> Linker;
 		std::shared_ptr<FPackageApplication> Application;
 		std::vector<FPackagePath> Dependencies;
-		std::unordered_map<FSoftObjectPath, FSoftObjectPath> Imports;
+		std::vector<std::pair<FSoftObjectPath, FSoftObjectPath>> Imports;
 		std::optional<UnifiedError::FError> Failure;
 		std::vector<TStrongObjectPtr<DObject>> PublishedPins;
 		auto CanAdvance() const -> bool;

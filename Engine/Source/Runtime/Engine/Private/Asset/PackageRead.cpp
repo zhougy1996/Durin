@@ -131,7 +131,7 @@ namespace Durin
 			Tables = std::make_unique<ObjectPackage::FLinkerTables>();
 			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
 				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true, .bCooked = bCooked,
-				.MainDigest = Digest, .PhysicalPath = File};
+				.PhysicalPath = File};
 			if (auto Result = TaggedPackage::DecodeLinker(Context, *Tables); !Result) return Result;
 		}
 		if (Canceled.load()) return {};

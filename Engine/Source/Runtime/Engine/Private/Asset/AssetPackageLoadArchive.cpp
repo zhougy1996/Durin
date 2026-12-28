@@ -85,23 +85,12 @@ namespace Durin::AssetPrivate
 			FPackageLoadArchive(
 				DObject& InObject,
 				std::span<const ObjectPackage::FPropertyTag> InFields,
-				const ObjectPackage::FLinkerTables& InLinker,
 				std::span<DObject* const> InObjects,
 				const FPackageLoadBindings& InBindings,
-				const FArchiveState& Context, bool bCollectRestoration,
+				bool bCollectRestoration,
 				FPackageLoadContext& InLoadContext)
-				: FObjectArchive({EArchiveDirection::Load,
-					Context.bCooking ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
-					EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
-					| EArchiveCapability::ObjectReferences
-					| EArchiveCapability::SoftObjectReferences
-					| EArchiveCapability::RemainingPayload | EArchiveCapability::CustomVersions,
-					true, Context.bCooking, Context.bFilterEditorOnly,
-					EArchiveBulkDataPolicy::External, Context.Target},
-					FArchiveVersionContext{
-						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}},
-						InLinker.Metadata.CustomVersions})
-				, LoadContext(InLoadContext), Object(InObject), Fields(InFields), Linker(InLinker)
+				: FObjectArchive(InLoadContext.State, InLoadContext.Versions)
+				, LoadContext(InLoadContext), Object(InObject), Fields(InFields), Linker(InLoadContext.Linker)
 				, Objects(InObjects), Bindings(InBindings)
 			{
 				if (bCollectRestoration) PrepareOverriddenPropertyRestoration(Object);
@@ -617,6 +606,19 @@ namespace Durin::AssetPrivate
 
 	}
 
+	FPackageLoadContext::FPackageLoadContext(const ObjectPackage::FLinkerTables& Tables, FArchiveState Options)
+		: Linker(Tables),
+		  State{EArchiveDirection::Load,
+			Options.bCooking ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
+			EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+				| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences
+				| EArchiveCapability::RemainingPayload | EArchiveCapability::CustomVersions,
+			true, Options.bCooking, Options.bCooking || Options.bFilterEditorOnly,
+			EArchiveBulkDataPolicy::External, std::move(Options.Target)},
+		  Versions{{{FName("DAST"), ObjectPackage::DastFormatVersion}}, Tables.Metadata.CustomVersions}
+	{
+	}
+
 	auto FPackageLoadContext::Fail(UnifiedError::FError Error, std::string_view ObjectPath) -> void
 	{
 		if (IsError()) return;
@@ -629,11 +631,11 @@ namespace Durin::AssetPrivate
 	{
 	public:
 		FPackageExportRead(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
-			const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
-			const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore,
+			std::span<DObject* const> Objects,
+			const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore,
 			FPackageLoadContext& Load)
 			: Object(Object), Restore(std::move(Restore)),
-			  Archive(Object, Fields, Linker, Objects, Bindings, Context, bool(this->Restore), Load),
+			  Archive(Object, Fields, Objects, Bindings, bool(this->Restore), Load),
 			  Scope(Archive.EnterObject(Object)) {}
 
 		DObject& Object;
@@ -645,10 +647,8 @@ namespace Durin::AssetPrivate
 	auto FPackageLoadContext::SerializeExport(
 		DObject& Object,
 		std::span<const ObjectPackage::FPropertyTag> Fields,
-		const ObjectPackage::FLinkerTables& Linker,
 		std::span<DObject* const> Objects,
 		const FPackageLoadBindings& Bindings,
-		const FArchiveState& Context,
 		const FPackageOverrideRestore& OnValidatedValues) -> void
 	{
 		if (IsError()) return;
@@ -656,17 +656,17 @@ namespace Durin::AssetPrivate
 			&& !FLoadingObjectEvent::Allows(ELoadingOperation::Restore, Object.GetClass(), &Object))
 			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Export restore requires loading access."});
 		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
-		FPackageExportRead Read(Object, Fields, Linker, Objects, Bindings, Context, OnValidatedValues, *this);
+		FPackageExportRead Read(Object, Fields, Objects, Bindings, OnValidatedValues, *this);
 		SerializeValues(Read);
 		FinishExport(Read);
 	}
 
 	auto FPackageLoadContext::BeginExport(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
-		const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
-		const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore)
+		std::span<DObject* const> Objects,
+		const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore)
 		-> std::shared_ptr<FPackageExportRead>
 	{
-		return std::make_shared<FPackageExportRead>(Object, Fields, Linker, Objects, Bindings, Context,
+		return std::make_shared<FPackageExportRead>(Object, Fields, Objects, Bindings,
 			std::move(Restore), *this);
 	}
 

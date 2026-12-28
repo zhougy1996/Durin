@@ -1,6 +1,8 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "PackageLoadTransaction.h"
+#include "Serialization/Archive.h"
+#include "Hash/XxHash.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
@@ -11,12 +13,12 @@
 #include "DObject/PackageCapture.h"
 
 #include "AssetSubsystemFwd.h"
-#include "AssetPackageDependencyLoadPolicy.h"
 #include "AssetPackageCaptureOptions.h"
 #include "Asset/PackageResource.h"
 #include "Asset/Load.h"
 #include "Asset/PackageGraphPreparationError.h"
 #include "DObject/PackageFormat.h"
+#include "DObject/AssetPath.h"
 
 namespace Durin::AssetPrivate
 {
@@ -36,21 +38,19 @@ namespace Durin::AssetPrivate
 		int32 Priority;
 	};
 
-	struct FLinkerLoadOptions
+	struct FLinkerImports
 	{
-		std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)> OnSkeletonReady;
-		std::function<void(DPackage*)> OnSkeletonRollback;
-		FXxHash128 MainDigest{};
-		uint32 SourceFormatVersion = ObjectPackage::DastFormatVersion;
-		bool bCooked = false;
-		FArchiveTarget Target;
-		FPackageResourceHandle BulkResource;
-		std::string_view LooseBulkPath;
+		// A reflected use of the same path always wins over a possible native read.
+		enum class EUse { NativeCandidate, Required };
+		std::map<FSoftObjectPath, EUse> Objects;
+		std::vector<FPackagePath> HardPackages;
+	};
+
+	struct FExportDestination
+	{
+		DPackage& Package;
+		FXxHash128 MainDigest;
 		const FValidatedLoosePackage* ValidatedBulk = nullptr;
-		std::optional<FAssetPackageDependencyLoadPolicy> DependencyLoadPolicy;
-		// Keep capture objects out of public package/object lookup. Requires a closed load policy.
-		bool bPrivateGraph = false;
-		DPackage* ExistingPackage = nullptr;
 		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
 	};
 
@@ -132,23 +132,16 @@ namespace Durin::AssetPrivate
 	// work from CreateExports through publication or rollback.
 	struct FLinkerEvents;
 	using FLinkerResult = std::expected<void, UnifiedError::FError>;
-	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, const FLinkerLoadOptions& Options) -> FLinkerResult;
-	auto MakeLinkerEvents() -> std::shared_ptr<FLinkerEvents>;
-	auto GetLinkerTables(const FLinkerEvents& Events) -> const ObjectPackage::FLinkerTables&;
+	auto PrepareLinker(ObjectPackage::FLinkerTables&& Tables, FArchiveState Options, FLinkerImports& Imports)
+		-> std::expected<std::shared_ptr<FLinkerEvents>, UnifiedError::FError>;
 	using FBoundImports = std::unordered_map<FSoftObjectPath, DObject*>;
-	auto CreateExports(FLinkerEvents& Events, DPackage*& OutPackage, const FLinkerLoadOptions& Options,
+	auto CreateExports(FLinkerEvents& Events, const FExportDestination& Destination,
 		const FBoundImports& Imports, FExportLanes* Lanes) -> FLinkerResult;
 	auto HasPendingExports(const FLinkerEvents& Events) -> bool;
 	auto CanAdvanceExports(const FLinkerEvents& Events) -> bool;
 	auto TakeExportPins(FLinkerEvents& Events) -> std::vector<TStrongObjectPtr<DObject>>;
-	auto PreloadExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
-	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
-	auto PostLoadExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
+	auto PreloadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
+	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
+	auto PostLoadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult;
 	auto DeferredPostLoadExports(FLinkerEvents& Events) -> void;
-
-	auto ApplyLivePackageLinker(
-		ObjectPackage::FLinkerTables Linker,
-		const FPackagePath& PackagePath,
-		DPackage*& OutPackage,
-		const FLinkerLoadOptions& Options = {}) -> std::expected<void, Durin::UnifiedError::FError>;
 }

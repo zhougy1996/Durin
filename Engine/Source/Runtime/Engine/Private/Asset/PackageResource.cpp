@@ -1,4 +1,5 @@
 #include "HAL/PlatformFile.h"
+#include "Hash/XxHash.h"
 #include "Misc/PackageFilePath.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
@@ -280,7 +281,7 @@ namespace Durin
 					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
 			const auto Entries = AssetPrivate::TaggedPackage::CollectBulkEntries(Linker);
 			const auto& Summary = Linker.Metadata.Summary;
-			const auto Digest = Context.GetMainDigest();
+			const auto Digest = FXxHash128::HashBuffer(Main);
 			return Prepare(PackagePath, FSharedByteBuffer::Take(std::move(Main)), Digest,
 				{Summary.BulkDataSize, Summary.BulkDataHash}, Entries, MaximumRetainedBytes, IsCancelled);
 		}

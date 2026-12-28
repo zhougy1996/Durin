@@ -3,7 +3,7 @@
 Summary: Define object preload ownership and bindings, tag-based property resolution, override restoration ordering, and diagnostics.
 Modules: Engine, CoreDObject
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Binding ownership
 
@@ -15,11 +15,20 @@ route. Instance cursors own field consumption and container positions.
 Name fixup binds canonical types on the owner. Worker serializers use the
 package schema without consulting the global reflection registry.
 
-During admission the loader collects live authored hard dependencies and
-deprecated routes in one traversal. Removed subtrees contribute neither.
-Map keys and descendants of nested deprecated fields can still contribute
-dependencies without generating nested migration evidence. Cooked packages
-use their import table for dependencies. Audit evidence describes the package,
+At admission the load context binds the package tables, DAST and custom
+versions, purpose, capabilities, editor filtering and target. Owner and worker
+archives start from these same facts. Each export retains its own cursor.
+
+The linker collects exact authored imports and deprecated routes in one
+traversal. Removed nested fields contribute neither. A top-level v18 tag
+without a reflected declaration can still be consumed by native Serialize.
+Keep its possible imports without treating it as a live reflected property.
+A reflected use of the same path takes precedence. Private preparation may
+bind a candidate to a peer or resident package. Only established dependencies
+can authorize a new scoped external load. Map keys and descendants of nested
+deprecated fields can contribute dependencies without nested migration
+evidence. Cooked packages retain all imports and declared hard packages.
+Audit evidence describes the package,
 including reused exports. PostLoad sees the deprecated fields actually consumed
 by the object's archive.
 
@@ -68,8 +77,8 @@ pins and batch claim while suspended. A second request for the same revision
 can resume the same work. An active callback cannot reenter that application.
 Cyclic components require synchronous peer preload and partial packages
 retain existing live objects. Both finish on the owner in one event.
-Explicit private dependency policies and prepared batches keep their own
-admission and rollback rules.
+Private batch preparation admits its own sources and retains candidates
+without publishing them or running PostLoad.
 
 ## Private construction and restore
 
@@ -228,7 +237,7 @@ preload a peer. Serializers requiring that behavior stay on the owner.
 
 Foreign-object preloads dispatch directly to the recorded loader/export and
 preserve its first failure. The owning loader detaches its annotations before
-ordinary rollback callbacks and before private candidate retirement, including
+component rollback or private candidate retirement, including
 exception unwinding.
 Private preparation attaches every prepared loader before any export is read;
 its candidate graphs remain hidden from public asset lookup. Failed loaders do

@@ -43,25 +43,22 @@ namespace Durin::AssetPrivate
 
 	thread_local FAssetLiveLoadGuard* FAssetLiveLoadGuard::WorkerGuard = nullptr;
 
-	FAssetLiveLoadGuard::FAssetLiveLoadGuard(bool bInEnabled, bool bWorker)
-		: bWorker(bWorker), bEnabled(bInEnabled)
+	FAssetLiveLoadGuard::FAssetLiveLoadGuard(bool bWorker)
+		: bWorker(bWorker)
 	{
 		if (bWorker)
 		{
 			Previous = std::exchange(WorkerGuard, this);
 			return;
 		}
-		if (bEnabled)
-		{
-			InitialRejections = Rejections.load();
-			++ActiveCount;
-		}
+		InitialRejections = Rejections.load();
+		++ActiveCount;
 	}
 
 	FAssetLiveLoadGuard::~FAssetLiveLoadGuard()
 	{
 		if (bWorker) WorkerGuard = Previous;
-		else if (bEnabled) --ActiveCount;
+		else --ActiveCount;
 	}
 
 	auto FAssetLiveLoadGuard::Check() -> bool
@@ -79,7 +76,7 @@ namespace Durin::AssetPrivate
 	auto FAssetLiveLoadGuard::WasRejected() const -> bool
 	{
 		if (bWorker) return bRejected;
-		return bEnabled && Rejections.load() != InitialRejections;
+		return Rejections.load() != InitialRejections;
 	}
 
 	auto FAssetLiveLoadGuard::RejectionError(std::string_view Operation, std::string_view Path) -> UnifiedError::FError
@@ -463,33 +460,31 @@ namespace Durin
 			return Work.Result;
 		}
 		if (!Work.Tables) return Error(AssetLoadErrors::StaleData, "Prepared package was retired.");
-		const bool bCooked = RuntimeConfiguration.IsCooked();
+		const bool bCooked = Work.bCookedInput;
 		if (bCooked)
 			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, Work.Digest); !Valid) return Valid;
 		const auto& Metadata = Work.Tables->Metadata;
 		if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
 			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
-		auto Linker = MakeLinkerEvents();
-		const FLinkerLoadOptions Admission{
-			.bCooked = bCooked, .Target = bCooked ? CookedArchiveTarget(RuntimeConfiguration) : FArchiveTarget{}};
-		if (auto Result = PrepareLinker(*Linker, std::move(*Work.Tables), Admission); !Result) return Result;
+		FLinkerImports Imports;
+		auto Linker = PrepareLinker(std::move(*Work.Tables),
+			{.bCooking = bCooked, .Target = bCooked ? CookedArchiveTarget(RuntimeConfiguration) : FArchiveTarget{}}, Imports);
+		if (!Linker) return std::unexpected(std::move(Linker.error()));
 		Work.Tables.reset();
 
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ProcessDependencies");
 		FScopedObjectLoadPhase Timing(Path, EObjectLoadPhase::ResolveImports);
 		auto& Dependencies = Flight.Dependencies;
-		const auto& Tables = GetLinkerTables(*Linker);
-		if (bCooked) Dependencies.append_range(Tables.Metadata.HardPackageDependencies);
-		// Top-level native fields and retired reflected tags share the wire format.
-		// Schedule available imports, but diagnose missing authored targets on use.
-		for (const auto& Entry : Tables.Imports)
+		Dependencies = std::move(Imports.HardPackages);
+		Flight.Imports.reserve(Imports.Objects.size());
+		for (const auto& Entry : Imports.Objects)
 		{
-			const auto& Import = Entry.ObjectPath;
-			if (Flight.Imports.contains(Import)) continue;
+			const auto& Import = Entry.first;
 			const auto Resolution = ResolveAssetObjectPathForOperation(Import);
 			if (!Resolution && !(Resolution.State == EAssetPathResolveState::NotFound
 				&& FindResidentPackage(Import.GetPackagePath())))
 			{
+				// Authored archives report missing references at the consuming field.
 				if (!bCooked && Resolution.State == EAssetPathResolveState::NotFound) continue;
 				auto Result = ObjectPathResolutionError(Resolution);
 				Result.error().PushContext("dependency object", Import.ToString());
@@ -497,12 +492,12 @@ namespace Durin
 				return std::unexpected(std::move(Result.error()));
 			}
 			const auto& Target = Resolution ? Resolution.FinalPath : Import;
-			Flight.Imports.emplace(Import, Target);
+			Flight.Imports.emplace_back(Import, Target);
 			Dependencies.push_back(Target.GetPackagePath());
 		}
 		std::ranges::sort(Dependencies);
 		Dependencies.erase(std::ranges::unique(Dependencies).begin(), Dependencies.end());
-		Flight.Linker = std::move(Linker);
+		Flight.Linker = std::move(*Linker);
 		return {};
 	}
 
@@ -566,7 +561,6 @@ namespace Durin
 			Batch.SetSuspended(true);
 			return nullptr;
 		};
-		const bool bCooked = RuntimeConfiguration.IsCooked();
 		using EPhase = FPackageApplication::EPhase;
 		if (State.Phase == EPhase::CreateAndBind)
 		{
@@ -579,11 +573,12 @@ namespace Durin
 				if (bStarting)
 					if (auto Valid = Flight.Work->CheckGeneration(); !Valid)
 						return std::unexpected(std::move(Valid.error()));
-				FLinkerLoadOptions Options{
+				const FExportDestination Destination{
+					.Package = *Member.Package,
 					.MainDigest = Flight.Work->Digest,
 					.ValidatedBulk = Flight.Work->Bulk ? &*Flight.Work->Bulk : nullptr,
-					.ExistingPackage = Member.Existing, .ExistingObjects = Member.Existing ? &Member.ExistingObjects : nullptr};
-				if (auto Result = CreateExports(*Member.Linker, Member.Package, Options, Member.BoundImports, Slice); !Result)
+					.ExistingObjects = Member.Existing ? &Member.ExistingObjects : nullptr};
+				if (auto Result = CreateExports(*Member.Linker, Destination, Member.BoundImports, Slice); !Result)
 					return std::unexpected(std::move(Result.error()));
 				if (HasPendingExports(*Member.Linker)) return SuspendExports();
 				if (Group.size() > 1) Peers.emplace(Member.Vertex.Path, Member.Package);
@@ -605,7 +600,7 @@ namespace Durin
 						// Other request interests can disappear while an export is suspended.
 						if (Slice) Member.ImportPins.emplace_back(Object);
 					}
-					else if (bCooked)
+					else if (Member.Vertex.Flight->Work->bCookedInput)
 						return Error(AssetLoadErrors::MissingDependency, std::format("Missing cooked dependency '{}'.", Target.ToString()));
 				}
 			}

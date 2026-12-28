@@ -6,10 +6,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Load.h"
-#include "AssetObjectLoadTiming.h"
 #include "AssetPackageByteSource.h"
-#include "AssetPackageLinker.h"
-#include "CookedArchiveTarget.h"
 
 #include "AssetRegistry/Catalog.h"
 #include "DObject/PackageFormat.h"
@@ -315,41 +312,6 @@ namespace Durin::AssetPrivate::TaggedPackage
 			for (const auto& Property : Export.Properties)
 				CollectLoadBulkEntries(Property.Value, Entries);
 		return Entries;
-	}
-
-	auto Load(const FAssetPackageReadContext& Context, DPackage*& OutPackage,
-		const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>& OnSkeletonReady,
-		const std::function<void(DPackage*)>& OnSkeletonRollback) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		ObjectPackage::FLinkerTables Linker;
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.DecodePackage");
-			FScopedObjectLoadPhase Phase(Context.PackagePath, EObjectLoadPhase::DecodePackage);
-			if (auto Result = ReadLinker(Context, Linker); !Result)
-			{
-				if (Context.ExistingPackage)
-					return Error(AssetLoadErrors::StaleData, "Package closure changed. Reload the full package.");
-				return Result;
-			}
-		}
-		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ApplyPackage");
-		FScopedObjectLoadPhase Phase(Context.PackagePath, EObjectLoadPhase::LinkerLoad);
-		return ApplyLivePackageLinker(std::move(Linker), Context.PackagePath, OutPackage,
-			{.OnSkeletonReady = OnSkeletonReady,
-				.OnSkeletonRollback = OnSkeletonRollback,
-				.MainDigest = Context.GetMainDigest(),
-				.SourceFormatVersion = ObjectPackage::DastFormatVersion,
-				.bCooked = Context.bCooked,
-				.Target = Context.bCooked
-					? CookedArchiveTarget(GetAssetRuntimeConfiguration())
-					: FArchiveTarget{},
-				.BulkResource = Context.BulkResource,
-				.LooseBulkPath = Context.bResourceBackedBulk && Context.PhysicalBulkBytes && !Context.BulkResource
-					&& !Context.bPrivateGraph ? Context.PhysicalPath : std::string_view{},
-				.DependencyLoadPolicy = Context.DependencyLoadPolicy,
-				.bPrivateGraph = Context.bPrivateGraph,
-				.ExistingPackage = Context.ExistingPackage,
-				.ExistingObjects = Context.ExistingObjects});
 	}
 
 	auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,

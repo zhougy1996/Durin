@@ -12,7 +12,7 @@ namespace Durin::AssetPrivate
 	enum class EObjectLoadPhase : uint8
 	{
 		ObjectApplication, LoadPackage, ReadPackage, InspectBulk,
-		DecodePackage, LinkerLoad, ValidateSchema, CreateExports, ResolveImports,
+		ValidateSchema, CreateExports, ResolveImports,
 		Preload, InitDefaults, CreateClassDefaults, MatchDefaultSubobjects,
 		CopyDefaultProperties, SerializeExports, RestoreEditorState,
 		ResolveReferences, ValidateLoadedGraph, PostLoad, RestoreCustomVersions,
@@ -57,7 +57,7 @@ namespace Durin::AssetPrivate
 			if (!bLog || Elapsed < 16'000'000) return;
 			constexpr std::array<std::string_view, static_cast<size_t>(EObjectLoadPhase::Count)> Names{
 				"ObjectApplication", "LoadPackage", "ReadPackage", "InspectBulk",
-				"DecodePackage", "LinkerLoad", "ValidateSchema", "CreateExports", "ResolveImports",
+				"ValidateSchema", "CreateExports", "ResolveImports",
 				"Preload", "InitDefaults", "CreateClassDefaults", "MatchDefaultSubobjects",
 				"CopyDefaultProperties", "SerializeExports", "RestoreEditorState",
 				"ResolveReferences", "ValidateLoadedGraph", "PostLoad", "RestoreCustomVersions",

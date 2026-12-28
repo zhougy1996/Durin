@@ -10,7 +10,6 @@
 #include "EngineAPI.h"
 #include "AssetSubsystemFwd.h"
 #include "AssetPackageCaptureOptions.h"
-#include "AssetPackageDependencyLoadPolicy.h"
 #include "Asset/PackageSchema.h"
 #include "DObject/PackageFormat.h"
 #include "Asset/PackageBulkData.h"
@@ -35,20 +34,7 @@ namespace Durin::AssetPrivate
 		uint64 PhysicalBulkBytes = 0;
 		bool bResourceBackedBulk = false;
 		bool bCooked = false;
-		// Retained for all external bulk fields; loading never resolves it globally.
-		FPackageResourceHandle BulkResource;
-		std::optional<FAssetPackageDependencyLoadPolicy> DependencyLoadPolicy;
-		// Keep capture objects out of public package/object lookup. Requires a closed load policy.
-		bool bPrivateGraph = false;
-		DPackage* ExistingPackage = nullptr;
-		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
-		std::optional<FXxHash128> MainDigest;
 		std::string_view PhysicalPath;
-
-		auto GetMainDigest() const -> FXxHash128
-		{
-			return MainDigest ? *MainDigest : FXxHash128::HashBuffer(PackageBytes);
-		}
 	};
 
 	struct FAssetPackageEncodedClosure
@@ -82,9 +68,6 @@ namespace Durin::AssetPrivate
 			const FPackagePath& Path, const FReflectionSchemaCatalog& Catalog,
 			FPackageSchemaInspection& OutRecord, FPackageSchemaReadStats* OutStats,
 			bool bIncludeNestedMigrationEvidence, const FPackageReadCancellationCheck& IsCancelled) -> std::expected<void, Durin::UnifiedError::FError>;
-		ENGINE_API auto Load(const FAssetPackageReadContext& Context, DPackage*& OutPackage,
-			const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>& OnSkeletonReady,
-			const std::function<void(DPackage*)>& OnSkeletonRollback) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,
 			FAssetPackageEncodedClosure& OutClosure) -> ObjectPackage::FPackageWriterResult;
 

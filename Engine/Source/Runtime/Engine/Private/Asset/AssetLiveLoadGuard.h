@@ -11,7 +11,7 @@ namespace Durin::AssetPrivate
 	class FAssetLiveLoadGuard
 	{
 	public:
-		explicit FAssetLiveLoadGuard(bool bEnabled, bool bWorker = false);
+		explicit FAssetLiveLoadGuard(bool bWorker = false);
 		~FAssetLiveLoadGuard();
 		FAssetLiveLoadGuard(const FAssetLiveLoadGuard&) = delete;
 		auto operator=(const FAssetLiveLoadGuard&) -> FAssetLiveLoadGuard& = delete;
@@ -27,6 +27,5 @@ namespace Durin::AssetPrivate
 		static std::atomic_uint64_t ActiveCount;
 		static std::atomic_uint64_t Rejections;
 		uint64 InitialRejections = 0;
-		bool bEnabled = false;
 	};
 }
