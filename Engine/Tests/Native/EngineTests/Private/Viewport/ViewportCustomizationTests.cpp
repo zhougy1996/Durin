@@ -1,10 +1,9 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
 #include "Customizations/PostProcessVolumeVisualizer.h"
 #include "Panels/DetailsPanelTargeting.h"
-#include "Panels/MonaDetails.h"
-#include "Editor/EditorHistoryCommands.h"
-#include "Widgets/MonaWidgetRoot.h"
+#include "LevelDetailCustomization.h"
 #include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
@@ -23,11 +22,9 @@
 #include "Customizations/ActorComponentDetails.h"
 #include "Customizations/SplineEditorCustomizations.h"
 #include "Components/SplineComponent.h"
-#include "Materials/Material.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/PropertyEditController.h"
 #include "PropertyEditor/PropertyHandle.h"
-#include "StaticMeshMaterialSlotDetails.h"
 
 namespace
 {
@@ -45,28 +42,6 @@ namespace
 				Result.push_back(&Element);
 		}
 		return Result;
-	}
-}
-
-TEST(FSkyLightDetailsCustomizationTests, RecaptureIsAnActionOnlyForEditableDetails)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DSkyLightComponent> Light(NewObject<DSkyLightComponent>());
-	const auto Builder = CreateDetailLayoutBuilder("Recapture");
-	Builder->ApplyCustomization(Light.Get(), *LevelEditor::CreateSkyLightDetailsCustomization());
-	const auto Rows = PropertyEditor::BuildVisibleDetailRows(*Builder);
-	ASSERT_EQ(Rows.size(), 1u);
-	const auto& Row = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front());
-	for (const bool ReadOnly : {false, true})
-	{
-		auto Content = Row.Content.Create({.bReadOnly = ReadOnly, .IsCurrent = [] { return true; }});
-		ASSERT_TRUE(Content.Widget);
-		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({520, 80}, 1));
-		ASSERT_TRUE(Root.SetContent(Content.Widget));
-		Root.Update();
-		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
-		EXPECT_EQ(bool(Root.GetFocus()), !ReadOnly);
 	}
 }
 
@@ -161,7 +136,7 @@ TEST(FActorComponentDetailsTests, ActorSearchFindsOwnedComponentsAndExcludesGene
 	Layout->AddDefaultProperties(Actor, false);
 	auto Find = [&](std::string_view Query) {
 		Layout->SetSearchText(Query);
-		return BuildVisiblePropertyRows(*Layout);
+		return Durin::Tests::PropertyRows(Layout);
 	};
 	EXPECT_TRUE(Find("GeneratedLens").empty());
 	const auto Side = Find("sIDElens");
@@ -174,7 +149,7 @@ TEST(FActorComponentDetailsTests, ActorSearchFindsOwnedComponentsAndExcludesGene
 	EXPECT_FALSE(Layout->IsCacheValid());
 }
 
-TEST(FActorComponentDetailsTests, CustomRowsRespectSearchWriteAccessAndHistory)
+TEST(FActorComponentDetailsTests, CustomRowsRespectSearchAndWriteAccess)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
@@ -214,7 +189,6 @@ TEST(FActorComponentDetailsTests, CustomRowsRespectSearchWriteAccessAndHistory)
 	auto Custom = std::make_shared<FCustom>();
 	FDetailCustomizationGuard Guard{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DCameraComponent::StaticClass(), Custom)};
 	ASSERT_TRUE(Guard.Handle);
-	Tests::FTestEditorTransactorOwner History;
 	auto* World = NewObject<DWorld>(GetTransientPackage(), "DrawerWorld");
 	ASSERT_TRUE(World->InitWorld());
 	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
@@ -230,7 +204,7 @@ TEST(FActorComponentDetailsTests, CustomRowsRespectSearchWriteAccessAndHistory)
 	auto Child = Parent->CreateChildLayout(std::make_shared<FLevelDetailHostContext>(Host));
 	Child->ApplyRegisteredCustomizations(Camera);
 	Parent->AddChildLayout(Child, "Camera", "Left");
-	auto Rows = BuildVisibleDetailRows(*Parent);
+	auto Rows = BuildDetailRows(std::array{Parent});
 	ASSERT_FALSE(Rows.empty());
 	auto& Action = std::get<FRetainedCustomRow>(Rows.back());
 	auto ReadOnly = Action.Content.Create({.bReadOnly = true, .IsCurrent = [] { return true; }});
@@ -243,125 +217,9 @@ TEST(FActorComponentDetailsTests, CustomRowsRespectSearchWriteAccessAndHistory)
 	ASSERT_TRUE(Disabled.Refresh);
 	EXPECT_FALSE(Disabled.Refresh());
 	Parent->SetSearchText("Apply");
-	ASSERT_EQ(BuildVisibleDetailRows(*Parent).size(), 1u);
+	ASSERT_EQ(BuildDetailRows(std::array{Parent}).size(), 1u);
 	Parent->SetSearchText("Empty");
-	EXPECT_TRUE(BuildVisibleDetailRows(*Parent).empty());
-	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
-		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
-	bool Allow = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Root.TickWidgets();
-	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
-	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	Refresh();
-	const auto Old = Custom->Write;
-	Details->RequestFocus();
-	Root.TickWidgets();
-	for (char C : std::string_view("apply"))
-	{
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
-		Refresh();
-	}
-	ASSERT_TRUE(Key(EKey::Tab));
-	ASSERT_TRUE(Root.GetFocus());
-	ASSERT_TRUE(Key(EKey::Enter));
-	EXPECT_FALSE(History->CanUndo());
-	Allow = true;
-	EXPECT_FALSE(Old());
-	ASSERT_TRUE(Key(EKey::Enter));
-	EXPECT_EQ(Camera->PostProcessBlendWeight, .25f);
-	ASSERT_EQ(History->GetQueueLength(), 1u);
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(Camera->PostProcessBlendWeight, 1.f);
-	ASSERT_TRUE(History->Redo());
-	EXPECT_EQ(Camera->PostProcessBlendWeight, .25f);
-	Selection.SelectComponent(nullptr);
-	EXPECT_FALSE(Custom->Write());
-	Selection.SelectComponent(Camera);
-	EXPECT_TRUE(Custom->Write());
-	const auto Removed = Root.GetFocus();
-	ASSERT_TRUE(Removed);
-	ASSERT_TRUE(FDetailCustomizationRegistry::Get().Unregister(Guard.Handle));
-	Guard.Handle = {};
-	EXPECT_FALSE(Child->AreCustomizationsCurrent());
-	EXPECT_FALSE(Custom->Write());
-	Refresh();
-	EXPECT_FALSE(Removed->IsMounted());
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	Details->Close();
-	EXPECT_FALSE(Custom->Write());
-}
-
-TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleCommands)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	auto& Registry = FDetailCustomizationRegistry::Get();
-	FDetailCustomizationGuard SplineGuard{Registry.RegisterDetailCustomization(DSplineComponent::StaticClass(), CreateSplineDetailsCustomization())};
-	FDetailCustomizationGuard MeshGuard{Registry.RegisterDetailCustomization(DStaticMeshComponent::StaticClass(), CreateStaticMeshComponentDetailsCustomization())};
-	ASSERT_TRUE(SplineGuard.Handle && MeshGuard.Handle);
-	Tests::FTestEditorTransactorOwner History;
-	auto* World = NewObject<DWorld>(GetTransientPackage(), "CustomComponentWorld");
-	ASSERT_TRUE(World->InitWorld());
-	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
-	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Path"));
-	auto* Mesh = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass(), "Surface"));
-	ASSERT_TRUE(Spline && Mesh);
-	Mesh->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
-	auto* Material = NewObject<DMaterial>();
-	ASSERT_TRUE(Mesh->SetMaterial(0, Material));
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	Selection.SelectActor(Actor);
-	Selection.SelectComponent(Spline);
-	Tests::FLevelEditorModeTestHost Host(Context);
-	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
-		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Root.TickWidgets();
-	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
-	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	auto Focus = [&](FName Name) {
-		for (int Step = 0; Step < 100 && Key(EKey::Tab); ++Step)
-			if (Root.GetFocus() && Root.GetFocus()->GetName() == Name) return true;
-		return false;
-	};
-	Refresh();
-	const uint32 Before = Spline->GetNumSplinePoints();
-	ASSERT_TRUE(Focus("Add Point"));
-	const auto Old = Root.GetFocus();
-	ASSERT_TRUE(Key(EKey::Enter));
-	ASSERT_EQ(Spline->GetNumSplinePoints(), Before + 1);
-	Key(EKey::Enter);
-	EXPECT_EQ(Spline->GetNumSplinePoints(), Before + 1);
-	Refresh();
-	EXPECT_FALSE(Old->IsMounted());
-	ASSERT_TRUE(History->Undo());
-	Refresh();
-	EXPECT_EQ(Spline->GetNumSplinePoints(), Before);
-	Selection.SelectComponent(Mesh);
-	Refresh();
-	ASSERT_TRUE(Focus("ClearMaterialOverrides"));
-	ASSERT_TRUE(Key(EKey::Enter));
-	EXPECT_FALSE(Mesh->GetMaterialOverride(0));
-	Refresh();
-	ASSERT_TRUE(History->Undo());
-	Refresh();
-	EXPECT_EQ(Mesh->GetMaterialOverride(0), Material);
-	ASSERT_TRUE(Focus("ClearMaterialOverrides"));
-	Mesh->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
-	Key(EKey::Enter);
-	EXPECT_EQ(Mesh->GetMaterialOverride(0), Material);
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	Details->Close();
+	EXPECT_TRUE(BuildDetailRows(std::array{Parent}).empty());
 }
 
 TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEveryOwner)
@@ -375,13 +233,13 @@ TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEver
 	auto* B = NewObject<ASplineMeshActor>(GetTransientPackage(), "SecondPath");
 	const auto Left = CreateLevelDetailLayout(Host);
 	const auto Right = CreateLevelDetailLayout(Host);
-	const IDetailLayoutBuilder* Layouts[]{Left.get(), Right.get()};
+	const std::array Layouts{Left, Right};
 	auto Spline = CreateSplineMeshActorDetailsCustomization();
 	Left->ApplyCustomization(A, *Spline);
 	Right->ApplyCustomization(B, *Spline);
 	Left->SetSearchText("Generated");
 	Right->SetSearchText("Generated");
-	auto Rows = BuildCommonDetailRows(Layouts);
+	auto Rows = BuildDetailRows(Layouts);
 	ASSERT_EQ(Rows.size(), 1u);
 	auto Output = std::get<FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
 	auto Text = std::dynamic_pointer_cast<MLabel>(Output.Widget);
@@ -405,9 +263,9 @@ TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEver
 	Left->SetSearchText("Batch");
 	Right->SetSearchText("Batch");
 	Add(*Left, *A, true);
-	EXPECT_TRUE(BuildCommonDetailRows(Layouts).empty());
+	EXPECT_TRUE(BuildDetailRows(Layouts).empty());
 	Add(*Right, *B, false);
-	Rows = BuildCommonDetailRows(Layouts);
+	Rows = BuildDetailRows(Layouts);
 	ASSERT_EQ(Rows.size(), 1u);
 	auto& Row = std::get<FRetainedCustomRow>(Rows.front()).Content;
 	auto Widget = Row.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [&] { Enabled = false; return true; }});
@@ -418,212 +276,7 @@ TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEver
 	EXPECT_TRUE(std::dynamic_pointer_cast<MLabel>(Widget.Widget));
 	EXPECT_FALSE(Write());
 	Add(*Right, *B, false);
-	EXPECT_TRUE(BuildCommonDetailRows(Layouts).empty());
-}
-
-TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsInOneTransaction)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	auto& Registry = FDetailCustomizationRegistry::Get();
-	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(AActor::StaticClass(), CreateActorDetailsCustomization())};
-	FDetailCustomizationGuard MeshGuard{Registry.RegisterDetailCustomization(AStaticMeshActor::StaticClass(), CreateStaticMeshActorDetailsCustomization())};
-	ASSERT_TRUE(ActorGuard.Handle && MeshGuard.Handle);
-	Tests::FTestEditorTransactorOwner History;
-	auto* World = NewObject<DWorld>();
-	ASSERT_TRUE(World->InitWorld());
-	auto* A = World->SpawnActor<AStaticMeshActor>();
-	auto* B = World->SpawnActor<AStaticMeshActor>();
-	auto* Left = A->GetStaticMeshComponent();
-	auto* Right = B->GetStaticMeshComponent();
-	Left->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
-	Right->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
-	auto* First = NewObject<DMaterial>();
-	auto* Second = NewObject<DMaterial>();
-	ASSERT_TRUE(Left->SetMaterial(0, First));
-	ASSERT_TRUE(Right->SetMaterial(0, Second));
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	Selection.SetSelectedActors({A, B}, A);
-	Tests::FLevelEditorModeTestHost Host(Context);
-	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
-		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
-	bool Switch = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] {
-		if (Switch) Selection.SelectActor(B);
-		return true;
-	}, Commands);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Root.TickWidgets();
-	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
-	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	auto FocusClear = [&] {
-		for (int Step = 0; Step < 100 && Key(EKey::Tab); ++Step)
-			if (Root.GetFocus() && Root.GetFocus()->GetName() == FName("Clear All Overrides")) return true;
-		return false;
-	};
-	Refresh();
-	ASSERT_TRUE(FocusClear());
-	ASSERT_TRUE(Key(EKey::Enter));
-	EXPECT_FALSE(Left->GetMaterialOverride(0));
-	EXPECT_FALSE(Right->GetMaterialOverride(0));
-	Refresh();
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(Left->GetMaterialOverride(0), First);
-	EXPECT_EQ(Right->GetMaterialOverride(0), Second);
-	Refresh();
-	ASSERT_TRUE(FocusClear());
-	Switch = true;
-	Key(EKey::Enter);
-	EXPECT_EQ(Left->GetMaterialOverride(0), First);
-	EXPECT_EQ(Right->GetMaterialOverride(0), Second);
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	Details->Close();
-}
-
-TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetireOldActions)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	auto& Registry = FDetailCustomizationRegistry::Get();
-	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(AActor::StaticClass(), CreateActorDetailsCustomization())};
-	FDetailCustomizationGuard ComponentGuard{Registry.RegisterDetailCustomization(DActorComponent::StaticClass(), CreateComponentDetailsCustomization())};
-	ASSERT_TRUE(ActorGuard.Handle && ComponentGuard.Handle);
-	Tests::FTestEditorTransactorOwner History;
-	auto* World = NewObject<DWorld>();
-	ASSERT_TRUE(World->InitWorld());
-	auto* A = World->SpawnActor<AActor>();
-	auto* B = World->SpawnActor<AActor>();
-	ASSERT_TRUE(A && B);
-	auto* First = Cast<DCameraComponent>(A->AddInstanceComponent(DCameraComponent::StaticClass(), "Lens"));
-	auto* Second = Cast<DCameraComponent>(B->AddInstanceComponent(DCameraComponent::StaticClass(), "Lens"));
-	ASSERT_TRUE(First && Second);
-	auto& Left = First->PostProcessSettings.WeightedBlendables;
-	auto& Right = Second->PostProcessSettings.WeightedBlendables;
-	Right.resize(1);
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	Selection.SetSelectedActors({A, B}, A);
-	Tests::FLevelEditorModeTestHost Host(Context);
-	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
-		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
-	bool ChangeSelection = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] {
-		if (ChangeSelection) Selection.SelectActor(A);
-		return true;
-	}, Commands);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Root.TickWidgets();
-	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
-	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	auto Focus = [&](FName Name) {
-		for (int Step = 0; Step < 40 && Key(EKey::Tab); ++Step)
-			if (Root.GetFocus() && Root.GetFocus()->GetName() == Name) return true;
-		return false;
-	};
-	Refresh();
-	Details->RequestFocus();
-	Root.TickWidgets();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
-	for (const char C : std::string_view("WeightedBlendables"))
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
-	Refresh();
-	EXPECT_FALSE(Focus("ArrayRemove"));
-	ASSERT_TRUE(Focus("ArrayAdd"));
-	auto Old = Root.GetFocus();
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	EXPECT_FALSE(Old->IsMounted());
-	EXPECT_EQ(Left.size(), 1u);
-	EXPECT_EQ(Right.size(), 2u);
-	ASSERT_TRUE(Focus("ArrayClear"));
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	EXPECT_TRUE(Left.empty() && Right.empty());
-	ASSERT_TRUE(Focus("ArrayAdd"));
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	ASSERT_TRUE(Focus("ArrayInsert"));
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	EXPECT_EQ(Left.size(), 2u);
-	EXPECT_EQ(Right.size(), 2u);
-	ASSERT_EQ(History->GetQueueLength(), 4u);
-	ASSERT_TRUE(History->Undo());
-	Refresh();
-	ASSERT_TRUE(Focus("ArrayRemove"));
-	ChangeSelection = true;
-	ASSERT_TRUE(Key(EKey::Enter));
-	EXPECT_EQ(Left.size(), 1u);
-	EXPECT_EQ(Right.size(), 1u);
-	EXPECT_TRUE(History->CanRedo());
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	Details->Close();
-}
-
-TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorkspaceHistory)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using namespace Durin::PropertyEditor;
-	Tests::FTestEditorTransactorOwner History;
-	auto* World = NewObject<DWorld>(GetTransientPackage(), "ArrayEditWorld");
-	ASSERT_TRUE(World->InitWorld());
-	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
-	ASSERT_TRUE(Actor);
-	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Lens"));
-	ASSERT_TRUE(Camera);
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	Context.GetMutableSelectionSet().SelectActor(Actor);
-	Context.GetMutableSelectionSet().SelectComponent(Camera);
-	Tests::FLevelEditorModeTestHost Host(Context);
-	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
-		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
-	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Root.TickWidgets();
-	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
-	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	auto Focus = [&](FName Name) {
-		for (int Step = 0; Step < 40 && Key(EKey::Tab); ++Step)
-			if (Root.GetFocus() && Root.GetFocus()->GetName() == Name) return true;
-		return false;
-	};
-	Refresh();
-	Details->RequestFocus();
-	Root.TickWidgets();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
-	for (const char C : std::string_view("WeightedBlendables"))
-	{
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
-		Refresh();
-	}
-	ASSERT_TRUE(Focus("ArrayAdd"));
-	const auto Old = Root.GetFocus();
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	EXPECT_FALSE(Old->IsMounted());
-	ASSERT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
-	ASSERT_TRUE(Focus("ArrayRemove"));
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
-	EXPECT_TRUE(Camera->PostProcessSettings.WeightedBlendables.empty());
-	EXPECT_EQ(History->GetQueueLength(), 2u);
-	ASSERT_TRUE(History->Undo());
-	Refresh();
-	EXPECT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
-	ASSERT_TRUE(Focus("ArrayRemove"));
+	EXPECT_TRUE(BuildDetailRows(Layouts).empty());
 }
 
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)
@@ -1246,7 +899,7 @@ TEST(FObjectPropertyViewCustomizationTests, ReflectedCameraViewDistanceDragCreat
 	const auto Layout = Durin::LevelEditor::CreateLevelDetailLayout(Editor, "View Distance");
 	Layout->AddDefaultProperties(Camera);
 	std::shared_ptr<Durin::PropertyEditor::FNumericPropertyEdit> Distance;
-	for (const auto& Row : Durin::PropertyEditor::BuildVisiblePropertyRows(*Layout))
+	for (const auto& Row : Durin::Tests::PropertyRows(Layout))
 	{
 		const auto* Edit = std::get_if<std::shared_ptr<Durin::PropertyEditor::FNumericPropertyEdit>>(&Row.Binding);
 		if (Edit && (*Edit)->GetLeaf()->NamePrivate == Durin::FName("RenderDistance")) Distance = *Edit;

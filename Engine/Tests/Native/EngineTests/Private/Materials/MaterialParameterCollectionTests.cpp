@@ -4,7 +4,7 @@
 #include "DObject/Archive.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "MaterialGraph.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -456,12 +456,9 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	EXPECT_FALSE(CollectionExpression->GetOutput(1));
 	EXPECT_EQ(CollectionExpression->GetInput(0), nullptr);
 
-	const auto Rows = SearchCatalog("add", EMaterialProgramValueType::Float3);
-	const auto Add = std::ranges::find(Rows, DMaterialExpressionAdd::StaticClass(), &FMaterialGraphCatalogEntry::ExpressionClass);
-	ASSERT_NE(Add, Rows.end());
 	const auto* Reader = AuthoringGraph->FindNode(*Created);
 	ASSERT_NE(Reader, nullptr);
-	const auto Added = MakeCreationAction(*Add).PerformAction(*AuthoringGraph, 360, 80, Reader->GetOutputPin(0), false);
+	const auto Added = MakeCreationAction(DMaterialExpressionAdd::StaticClass()).PerformAction(*AuthoringGraph, 360, 80, Reader->GetOutputPin(0), false);
 	ASSERT_TRUE(Added);
 	EXPECT_EQ(Added->GetView().Inputs.front().Link, (FMaterialProgramLink{*Created}));
 	EXPECT_EQ(Added->GetView().Outputs.front().Type, EMaterialProgramValueType::Float3);

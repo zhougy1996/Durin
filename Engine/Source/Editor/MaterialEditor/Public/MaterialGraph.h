@@ -158,6 +158,7 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto CopySelection(std::span<const FGuid> NodeIds) const
 			-> std::optional<FMaterialGraphClipboardPayload>;
+		MATERIALEDITOR_API auto CanPaste(const FMaterialGraphClipboardPayload& Payload) const -> bool;
 		MATERIALEDITOR_API auto Paste(const FMaterialGraphClipboardPayload& Payload,
 			int32 X, int32 Y, bool bShouldTransact = true) -> std::vector<FGuid>;
 		MATERIALEDITOR_API auto DuplicateNodes(std::span<const FGuid> NodeIds,

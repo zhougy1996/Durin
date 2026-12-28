@@ -565,12 +565,11 @@ namespace Durin::LevelEditor
 	{
 		if (!MonaDetails)
 		{
-			MonaDetails = std::make_shared<FMonaDetails>(*this, *Context, PropertyEditor::BuildVisibleDetailRows,
-				[] { return true; },
+			MonaDetails = std::make_shared<FMonaDetails>(*this, *Context,
 				GetHistoryCommands(), PropertyEditor::FReferenceActions{
 					.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
 					.RevealAsset = ContentBrowserCallbacks.RevealAsset,
-					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } }, Commands);
+					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } }, *Commands);
 			const float Share = WorkspaceSettings.IsDetailsPaneAutoSized() ? 0 : WorkspaceSettings.GetDetailsPaneRatio();
 			MonaDetails->SetComponentLayout(Share, [this](float Value) {
 				WorkspaceSettings.SetDetailsPaneAutoSized(Value == 0);

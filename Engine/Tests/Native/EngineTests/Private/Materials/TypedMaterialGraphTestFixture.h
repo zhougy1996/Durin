@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MaterialExpressionTestFactory.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -57,28 +57,19 @@ namespace Durin::Testing
 		Constant->Value = Value;
 		return CreatedNodeId(Graph.CreateExpression(*Constant.Get(), X, Y, Mode));
 	}
-	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph, const MaterialEditor::FMaterialGraphCatalogEntry& Entry,
-		int32 X, int32 Y, FMaterialProgramLink Input, bool Mode = true)
+	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
+		const DClass* ExpressionClass,
+		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
 		-> std::optional<std::vector<FGuid>>
 	{
 		const auto* Source = Input.SourceNodeId.IsValid() ? Graph.FindOutputGraphPin(Input) : nullptr;
 		if (Input.SourceNodeId.IsValid() && !Source)
 			return std::nullopt;
 		std::vector<MaterialEditor::DMaterialGraphNode*> AuxiliaryNodes;
-		auto Created = MakeCreationAction(Entry).PerformAction(Graph, X, Y, Source, Mode, &AuxiliaryNodes);
+		auto Created = MaterialEditor::MakeCreationAction(ExpressionClass).PerformAction(Graph, X, Y, Source, Mode, &AuxiliaryNodes);
 		if (!Created) return std::nullopt;
 		std::vector<FGuid> Ids{GraphNodeId(Created)};
 		for (auto* Node : AuxiliaryNodes) Ids.push_back(GraphNodeId(Node));
 		return Ids;
-	}
-	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
-		const DClass* ExpressionClass,
-		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
-		-> std::optional<std::vector<FGuid>>
-	{
-		const auto Catalog = MaterialEditor::EnumerateCatalog();
-		const auto Entry = std::ranges::find(Catalog, ExpressionClass, &MaterialEditor::FMaterialGraphCatalogEntry::ExpressionClass);
-		if (Entry == Catalog.end()) return std::nullopt;
-		return CreateGraphCatalogNode(Graph, *Entry, X, Y, Input, Mode);
 	}
 }

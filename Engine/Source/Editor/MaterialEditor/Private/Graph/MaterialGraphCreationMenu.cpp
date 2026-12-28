@@ -22,9 +22,10 @@ namespace Durin::MaterialEditor
 					else if (Text.starts_with(Needle)) Match = std::min<uint8>(Match, 1);
 					else if (Text.find(Needle) != std::string::npos) Match = std::min<uint8>(Match, 2);
 				};
-				Test(Action.Name); Test(Action.Category); Test(Action.Keywords);
-				if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload))
-					for (const auto& Field : Entry->NormalizedSearchFields) Test(Field);
+				Test(Action.Name);
+				Test(Action.Category);
+				Test(Action.Description);
+				Test(Action.Keywords);
 			}
 			if (Match < 4) Results.push_back(Index);
 		}

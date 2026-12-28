@@ -3,6 +3,8 @@
 #include "Graph/MaterialEditingOperations.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
+#include "MaterialGraphSchema.h"
 
 namespace Durin::MaterialEditor
 {
@@ -118,9 +120,7 @@ namespace Durin::MaterialEditor
 	{
 		std::erase_if(ExpandedPinNodes, [&](const auto& Id) { return !EditorGraph->FindNode(Id); });
 		if (const auto* Link = std::get_if<FLinkingInteraction>(&Interaction);
-			Link && !Link->Source.Resolve(*EditorGraph)) ResetInteraction();
-		if (const auto* Reconnect = std::get_if<FReconnectingInputInteraction>(&Interaction);
-			Reconnect && !Reconnect->Destination.Resolve(*EditorGraph)) ResetInteraction();
+			Link && !Link->Pin.Resolve(*EditorGraph)) ResetInteraction();
 	}
 
 	auto FMaterialGraphCanvas::IsCollapsibleInput(const FMaterialGraphPinView& Pin) -> bool
@@ -250,23 +250,42 @@ namespace Durin::MaterialEditor
 		SetViewport(FrameZoom, CanvasSize * 0.5f - Center * FrameZoom);
 	}
 
-	auto FMaterialGraphCanvas::CopyNodes(std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::BreakPinLinks(const FMaterialGraphPin& Pin) -> void
 	{
-		if (auto Payload = EditorGraph->CopySelection(NodeIds)) GraphClipboard = std::move(Payload);
+		EditorGraph->GetSchema().BreakPinLinks(&Pin);
 	}
 
-	auto FMaterialGraphCanvas::CutNodes(std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::DropAsset(DObject& Asset, FVector2f Position) -> bool
 	{
-		auto Payload = EditorGraph->CutSelection(NodeIds);
+		auto* Node = EditorGraph->GetSchema().DroppedAssetOnGraph(*EditorGraph, Asset, int32(Position.x), int32(Position.y));
+		if (!Node) return false;
+		SelectionManager.SelectOnly(Node->GetView().Node.Id);
+		return true;
+	}
+
+	auto FMaterialGraphCanvas::SelectAll() -> void
+	{
+		SelectionManager.Replace(EditorGraph->GetNodes() | std::views::transform([this](const auto& Node) {
+			return SelectionKey(Node->GetView().Node.Id);
+		}));
+	}
+
+	auto FMaterialGraphCanvas::CopyNodes() -> void
+	{
+		if (auto Payload = EditorGraph->CopySelection(GetSelectedProgramNodes())) GraphClipboard = std::move(Payload);
+	}
+
+	auto FMaterialGraphCanvas::CutNodes() -> void
+	{
+		auto Payload = EditorGraph->CutSelection(GetSelectedProgramNodes());
 		if (!Payload) return;
 		GraphClipboard = std::move(Payload);
 		SelectionManager.Clear();
 	}
 
-	auto FMaterialGraphCanvas::DuplicateNodes(std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::DuplicateNodes() -> void
 	{
-		if (NodeIds.empty()) return;
-		const auto Duplicated = EditorGraph->DuplicateNodes(NodeIds, 40, 40);
+		const auto Duplicated = EditorGraph->DuplicateNodes(GetSelectedProgramNodes(), 40, 40);
 		if (Duplicated.empty()) return;
 		ReplaceNodeSelection(Duplicated);
 	}
@@ -283,30 +302,29 @@ namespace Durin::MaterialEditor
 		ReplaceNodeSelection(Pasted);
 	}
 
-	auto FMaterialGraphCanvas::RemoveNodes(std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::RemoveNodes() -> void
 	{
-		if (NodeIds.empty()) return;
-		const FMaterialGraphCommandResult Removed =
-			EditorGraph->RemoveNodes(NodeIds);
+		const auto Removed = EditorGraph->RemoveNodes(GetSelectedProgramNodes());
 		if (CheckCommand(Removed)) SelectionManager.Clear();
 	}
 
-	auto FMaterialGraphCanvas::HasClipboard() const -> bool
+	auto FMaterialGraphCanvas::CanPaste() const -> bool
 	{
-		return GraphClipboard.has_value();
+		return GraphClipboard && EditorGraph->CanPaste(*GraphClipboard);
 	}
 
-	auto FMaterialGraphCanvas::HitTest(const FVisualGraph& Graph, const FVector2f& Minimum,
-		const FVector2f& Maximum, const FVector2f& Mouse) const -> FPointerHit
+	auto FMaterialGraphCanvas::HitTest(FVector2f Size, FVector2f Mouse) -> FPointerHit
 	{
-		if (!Contains(Minimum, Maximum, Mouse)) return {};
+		auto& Graph = UpdateGraphGeometry();
+		ProjectGraphGeometry(Graph, {});
+		if (!Contains({}, Size, Mouse)) return {};
 		// Reverse paint order prevents pins on covered nodes from receiving a gesture.
 		for (auto It = Graph.Nodes.rbegin(); It != Graph.Nodes.rend(); ++It)
 		{
 			const auto& Visual = *It;
-			if (!Intersects(Visual.Minimum, Visual.Maximum, Minimum, Maximum)) continue;
+			if (!Intersects(Visual.Minimum, Visual.Maximum, {}, Size)) continue;
 			FPointerHit Hit;
-			if (Contains(Visual.Minimum, Visual.Maximum, Mouse)) Hit.Node = &Visual;
+			const bool Inside = Contains(Visual.Minimum, Visual.Maximum, Mouse);
 			if (DetailLevel != EMaterialGraphDetailLevel::Overview)
 			{
 				const auto FindNearestPin = [&](std::span<const FVector2f> Pins) -> std::optional<size_t> {
@@ -323,20 +341,20 @@ namespace Durin::MaterialEditor
 					}
 					return Nearest;
 				};
-				if (const auto Input = FindNearestPin(Visual.InputPins))
-					{ Hit.InputNode = &Visual; Hit.InputIndex = static_cast<uint32>(Visual.InputOrdinals[*Input]); }
-				if (const auto Output = FindNearestPin(Visual.OutputPins))
-					{ Hit.OutputNode = &Visual; Hit.OutputIndex = Visual.OutputOrdinals[*Output]; }
-			}
-			if (Hit.Node && !Hit.InputNode && !Hit.OutputNode
-				&& Visual.bCanExpand
-				&& DetailLevel != EMaterialGraphDetailLevel::Overview)
-			{
+				const auto Input = FindNearestPin(Visual.InputPins);
+				const auto Output = FindNearestPin(Visual.OutputPins);
+				if (!Inside && !Input && !Output) continue;
+				Hit.Node = EditorGraph->FindNode(Visual.View->Node.Id);
+				if (!Hit.Node) continue;
+				if (Input) Hit.Pin = Hit.Node->GetInputPin(int32(Visual.InputOrdinals[*Input]));
+				else if (Output) Hit.Pin = Hit.Node->GetOutputPin(int32(Visual.OutputOrdinals[*Output]));
+				if (Hit.Pin || !Visual.bCanExpand) return Hit;
 				const float CenterX = (Visual.Minimum.x + Visual.Maximum.x) * 0.5f;
 				Hit.bPinExpansion = Contains({CenterX - 16.0f * Zoom, Visual.Maximum.y - PinExpansionHeight * Zoom},
 					{CenterX + 16.0f * Zoom, Visual.Maximum.y}, Mouse);
 			}
-			if (Hit.Node || Hit.InputNode || Hit.OutputNode) return Hit;
+			else if (Inside) Hit.Node = EditorGraph->FindNode(Visual.View->Node.Id);
+			if (Hit.Node) return Hit;
 		}
 		return {};
 	}
@@ -358,9 +376,102 @@ namespace Durin::MaterialEditor
 		return Address ? EditorGraph->ResolveNode(*Address) : nullptr;
 	}
 
-	auto FMaterialGraphCanvas::RememberCreation(const FMaterialGraphCreationAction& Node) -> void
+	auto FMaterialGraphCanvas::ZoomAt(FVector2f Mouse, float Delta) -> void
 	{
-		const std::string Key = Node.Id;
+		const auto Anchor = ScreenToGraph(Mouse, {});
+		const float Next = std::clamp(Zoom * std::pow(1.15f, Delta), .25f, 2.f);
+		SetViewport(Next, Mouse - Anchor * Next);
+	}
+
+	auto FMaterialGraphCanvas::SelectNode(const DMaterialGraphNode& Node, bool Toggle) -> bool
+	{
+		auto Address = SelectionKey(Node.GetView().Node.Id);
+		if (Toggle) return SelectionManager.Toggle(Address);
+		if (!SelectionManager.Contains(Address)) SelectionManager.SelectOnly(Address);
+		return true;
+	}
+
+	auto FMaterialGraphCanvas::OpenNode(DMaterialGraphNode& Node) const -> bool
+	{
+		auto* Call = Cast<DMaterialExpressionFunctionCall>(Node.GetMaterialExpression());
+		if (!Call || !Call->Function || !Services.OpenFunction) return false;
+		Services.OpenFunction(Call->Function->GetObjectPath());
+		return true;
+	}
+
+	auto FMaterialGraphCanvas::BeginMarquee(FVector2f Mouse, bool Extend) -> void
+	{
+		if (!Extend) SelectionManager.Clear();
+		Interaction = FMarqueeInteraction{Mouse};
+	}
+
+	auto FMaterialGraphCanvas::FinishDrag(FVector2f Mouse, const FMaterialGraphPin* Target, bool Replace)
+		-> const FMaterialGraphPin*
+	{
+		if (std::holds_alternative<FMovingInteraction>(Interaction))
+		{
+			UpdateMove(Mouse, true);
+			return nullptr;
+		}
+		if (auto* Box = std::get_if<FMarqueeInteraction>(&Interaction))
+		{
+			const FVector2f Min{std::min(Box->Start.x, Mouse.x), std::min(Box->Start.y, Mouse.y)};
+			const FVector2f Max{std::max(Box->Start.x, Mouse.x), std::max(Box->Start.y, Mouse.y)};
+			for (const auto& Node : CachedVisualGraph.Nodes)
+				if (Node.Minimum.x < Max.x && Node.Maximum.x > Min.x && Node.Minimum.y < Max.y && Node.Maximum.y > Min.y)
+					SelectionManager.Add(SelectionKey(Node.View->Node.Id));
+		}
+		auto* Link = std::get_if<FLinkingInteraction>(&Interaction);
+		const auto* From = Link ? Link->Pin.Resolve(*EditorGraph) : nullptr;
+		ResetInteraction();
+		if (!From || !Target) return From;
+		if (From->Direction != Target->Direction
+			&& !EditorGraph->GetSchema().TryCreateConnection(From, Target, Replace || From->Direction == EMaterialGraphPinDirection::Input))
+			ReportError("Incompatible pins or occupied input. Shift allows replacing a link.");
+		return nullptr;
+	}
+
+	auto FMaterialGraphCanvas::BeginMove(FVector2f Mouse) -> void
+	{
+		FMovingInteraction Move{.StartMouse = Mouse, .SemanticRevision = GraphSemanticRevision(*EditorGraph->GetMaterialOrFunction())};
+		for (const auto& Node : CachedVisualGraph.Nodes)
+			if (IsNodeSelected(Node.View->Node.Id))
+				Move.StartPositions.push_back({SelectionKey(Node.View->Node.Id), Node.View->Presentation.X, Node.View->Presentation.Y});
+		Interaction = std::move(Move);
+	}
+
+	auto FMaterialGraphCanvas::UpdateMove(FVector2f Mouse, bool Released) -> void
+	{
+		auto* Move = std::get_if<FMovingInteraction>(&Interaction);
+		if (!Move) return;
+		const auto Delta = (Mouse - Move->StartMouse) / Zoom;
+		const int32 X = int32(std::round(Delta.x));
+		const int32 Y = int32(std::round(Delta.y));
+		Move->Draft = Move->StartPositions;
+		for (auto& Position : Move->Draft)
+		{
+			Position.X += X;
+			Position.Y += Y;
+		}
+		if (!Released) return;
+		auto Draft = std::move(Move->Draft);
+		ResetInteraction();
+		if (!X && !Y) return;
+		std::string Error;
+		if (!EditorGraph->MoveSelection(Draft, true, &Error)) ReportError(Error);
+	}
+
+	auto FMaterialGraphCanvas::CreateNode(const FMaterialGraphCreationAction& Action, FVector2f Position,
+		const FMaterialGraphPin* From) -> void
+	{
+		auto* Node = Action.PerformAction(*EditorGraph, int32(std::round(Position.x)), int32(std::round(Position.y)), From);
+		if (!Node)
+		{
+			ReportError("Unable to create " + Action.Name);
+			return;
+		}
+		SelectionManager.SelectOnly(Node->GetView().Node.Id);
+		const std::string Key = Action.Id;
 		std::erase(RecentCreationMenuEntries, Key);
 		RecentCreationMenuEntries.insert(RecentCreationMenuEntries.begin(), Key);
 		if (RecentCreationMenuEntries.size() > 8) RecentCreationMenuEntries.resize(8);

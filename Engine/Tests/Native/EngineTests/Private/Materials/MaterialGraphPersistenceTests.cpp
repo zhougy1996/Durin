@@ -5,7 +5,7 @@
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"
 #include "DObject/PackageFormat.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Graph/MaterialGraphInteraction.h"

@@ -8,6 +8,8 @@ namespace Durin { class MModalLayer; }
 
 namespace Durin::MaterialEditor
 {
+	struct FMaterialGraphCommands;
+
 	// The aliasing weak pointer expires with the draft, including after a package replacement.
 	class MMaterialGraph final : public MWidget
 	{
@@ -18,9 +20,9 @@ namespace Durin::MaterialEditor
 		auto Frame(bool Selection = true) -> void;
 		auto Refresh() -> void;
 		auto ReleasePreviews() -> void { VisibleTextures.clear(); Previews.clear(); }
-		auto WithMenu() -> std::shared_ptr<MWidget>;
-		auto OpenPalette() -> void;
-		auto Layout() -> void;
+		auto WithMenu(std::shared_ptr<const FMaterialGraphCommands> InCommands,
+			std::weak_ptr<const FMonaUICommandList> Parent) -> std::shared_ptr<MWidget>;
+		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override { return Actions; }
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
@@ -31,7 +33,10 @@ namespace Durin::MaterialEditor
 	private:
 		auto OpenMenu(FVector2f Anchor, FVector2f Position, const FMaterialGraphPin* Pin, bool Create) -> void;
 		std::shared_ptr<MModalLayer> Menu;
-		auto Shortcut(EKey Key) -> bool;
+		friend struct FMaterialGraphCommands;
+		std::shared_ptr<const FMaterialGraphCommands> Commands;
+		std::shared_ptr<FMonaUICommandList> Actions;
+		auto OpenPalette() -> void;
 		auto Repaint() -> void { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		struct FPreview
 		{
@@ -49,7 +54,6 @@ namespace Durin::MaterialEditor
 		bool ReadOnly;
 		bool Panning = false;
 		FVector2f Pointer{};
-		FVector2f LinkStart{};
 		uint64 Revision = 0;
 	};
 }

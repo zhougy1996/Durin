@@ -343,13 +343,6 @@ namespace Durin::PropertyEditor
 		return std::make_shared<FPropertyHandleBase>(std::move(ChildBinding));
 	}
 
-	auto FPropertyHandleBase::MakeStandalone() const -> std::shared_ptr<IPropertyHandle>
-	{
-		auto Node = GetPropertyNode();
-		if (!Node) return {};
-		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Node, Node->GetObjectRoot()});
-	}
-
 	auto FPropertyHandleBase::GetNodeBindings() const -> std::vector<FPropertyNodeBinding>
 	{
 		if (PerObject.empty()) return {PropertyValue.Binding};

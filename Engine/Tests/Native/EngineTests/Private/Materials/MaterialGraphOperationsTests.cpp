@@ -2,7 +2,7 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphEditInternals.h"
 #include "MaterialGraph.h"
@@ -395,10 +395,8 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		const auto Catalog = EnumerateCatalog();
 		const auto Create = [&](DClass* Opcode) {
-			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.ExpressionClass == Opcode; });
-			return Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 0, 0, {}, false);
+			return Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode);
 		};
 		const auto Vector = Create(Testing::GetConstantExpressionClass(Width));
 		const auto Scalar = Create(Testing::GetConstantExpressionClass(Type::Float));
@@ -449,10 +447,8 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Catalog = EnumerateCatalog();
 	const auto Create = [&](DClass* Opcode) {
-		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.ExpressionClass == Opcode; });
-		return Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 0, 0, {}, false);
+		return Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode);
 	};
 	const auto Scalar = Create(Testing::GetConstantExpressionClass(Type::Float));
 	const auto Vector = Create(Testing::GetConstantExpressionClass(Type::Float2));
@@ -1198,10 +1194,6 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 	{
 		const auto& View = Node->GetView();
 		ASSERT_TRUE(View.Node.ExpressionClass);
-		const auto Rows = SearchCatalog(View.PrimaryLabel);
-		const auto Row = std::ranges::find(Rows, View.Node.ExpressionClass, &FMaterialGraphCatalogEntry::ExpressionClass);
-		ASSERT_NE(Row, Rows.end());
-		EXPECT_EQ(Cast<DMaterialExpression>(Row->ExpressionClass->GetDefaultObject())->GetInputInfo(0).GetCatalogName(), "Attributes");
 		ASSERT_EQ(View.Inputs.size(), 1u);
 		EXPECT_EQ(View.Inputs[0].Name, "Material Attributes");
 		EXPECT_EQ(Node->GetMaterialExpression()->GetInputInfo(0).CatalogAlias, "Attributes");
@@ -1403,14 +1395,9 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
 	ASSERT_TRUE(Scalar);
-	const auto Catalog = EnumerateCatalog();
-	const auto Entry = std::ranges::find_if(Catalog, [](const auto& E) {
-		return (E.ExpressionClass == DMaterialExpressionAdd::StaticClass());
-	});
-	ASSERT_NE(Entry, Catalog.end());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Revision = Material->GetMaterialContentRevision();
-	const auto Action = MakeCreationAction(*Entry);
+	const auto Action = MakeCreationAction(DMaterialExpressionAdd::StaticClass());
 	EXPECT_TRUE(AuthoringGraph->GetSchema().CanCreate(*Material, Action, EMaterialProgramValueType::Float));
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreate(*Material, Action, EMaterialProgramValueType::MaterialAttributes));
 	const auto Created = Testing::CreatedNodeId(Action.PerformAction(*AuthoringGraph, 120, 240, Testing::ResolvePin(*AuthoringGraph, FMaterialProgramLink{Scalar.value()})));
@@ -1433,10 +1420,7 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	EXPECT_EQ(Roughness()->LinkedTo.front()->GetOwningNode(), Upstream);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Roughness()->LinkedTo.empty());
-	const auto Attributes = std::ranges::find(Catalog, DMaterialExpressionMakeMaterialAttributes::StaticClass(),
-		&FMaterialGraphCatalogEntry::ExpressionClass);
-	ASSERT_NE(Attributes, Catalog.end());
-	EXPECT_FALSE(MakeCreationAction(*Attributes).PerformAction(*AuthoringGraph, 0, 0, Roughness()));
+	EXPECT_FALSE(MakeCreationAction(DMaterialExpressionMakeMaterialAttributes::StaticClass()).PerformAction(*AuthoringGraph, 0, 0, Roughness()));
 	ASSERT_NE(AuthoringGraph->FindNode(Created.value()), nullptr);
 	EXPECT_EQ(AuthoringGraph->FindNode(Created.value())->GetView().Inputs.front().Link.SourceNodeId, Scalar.value());
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);

@@ -43,7 +43,6 @@ namespace Durin::PropertyEditor
 		auto GetPropertyValue() const -> const FPropertyValueImpl& { return PropertyValue; }
 		auto GetEditState() const -> EPropertyEditState override;
 		auto GetPropertyNode() const -> std::shared_ptr<FItemPropertyNode> { return PropertyValue.Binding.Pin(); }
-		auto MakeStandalone() const -> std::shared_ptr<IPropertyHandle>;
 		auto BindChild(FPropertyEditTarget Target) const -> std::shared_ptr<IPropertyHandle>;
 		auto GetStaticArrayElement(uint32 Index) const -> std::shared_ptr<IPropertyHandle>;
 		auto GetNodeBindings() const -> std::vector<FPropertyNodeBinding>;

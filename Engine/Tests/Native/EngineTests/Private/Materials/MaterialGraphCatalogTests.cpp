@@ -4,7 +4,7 @@
 #include "DObject/Package.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "MaterialGraph.h"
 #include "MaterialGraphPinTestSupport.h"
@@ -60,7 +60,6 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 
 	using Type = EMaterialProgramValueType;
 	using Mode = EMaterialTextureReadMode;
-	const auto SampleRows = SearchCatalog("texture sample");
 	for (const auto Opcode : {DMaterialExpressionTextureSample2D::StaticClass(), DMaterialExpressionTextureSampleCube::StaticClass(), DMaterialExpressionTextureSampleParameter2D::StaticClass(), DMaterialExpressionTextureSampleParameterCube::StaticClass()})
 	{
 		const bool bCube = (Opcode == DMaterialExpressionTextureSampleCube::StaticClass()) || (Opcode == DMaterialExpressionTextureSampleParameterCube::StaticClass());
@@ -86,8 +85,6 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		const auto Target = Surface->front();
 		const auto* Node = AuthoringGraph->FindNode(Id);
 		ASSERT_NE(Node, nullptr);
-		const auto Row = std::ranges::find(SampleRows, Opcode, &FMaterialGraphCatalogEntry::ExpressionClass);
-		ASSERT_NE(Row, SampleRows.end());
 		auto* Expression = Node->GetMaterialExpression();
 		const auto Duplicated = DuplicateObject(Expression, Durin::GetTransientPackage(), NAME_None);
 		ASSERT_TRUE(Duplicated);
@@ -101,7 +98,7 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		std::vector<std::string> ExpectedNames;
 		if (!bParameter) ExpectedNames.emplace_back("Texture");
 		ExpectedNames.insert(ExpectedNames.end(), {bCube ? "Direction" : "UV", "Mip Value", "DDX", "DDY"});
-		const auto* Default = Cast<DMaterialExpression>(Row->ExpressionClass->GetDefaultObject());
+		const auto* Default = Cast<DMaterialExpression>(Opcode->GetDefaultObject());
 		ASSERT_EQ(Default->GetAuthoredInputCount(), ExpectedNames.size());
 		for (int32 Index = 0; Index < static_cast<int32>(ExpectedNames.size()); ++Index)
 		{
@@ -188,13 +185,8 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_EQ(Description->ExpressionClass, Class);
 	EXPECT_EQ(Cast<DMaterialExpression>(Class->GetDefaultObject())->GetOutputValueType(0), Type::Float3);
 
-	const auto Rows = SearchCatalog("gerstner waves");
-	ASSERT_EQ(Rows.size(), 1u);
-	EXPECT_EQ(Rows.front().ExpressionClass, Class);
-	EXPECT_EQ(Rows.front().ExpressionClass, Description->ExpressionClass);
-	EXPECT_TRUE(SearchCatalog("gerstner waves", Type::Float).empty());
 	const auto Menu = Graph->GetSchema().GetGraphContextActions(*Graph);
-	const auto Id = MakeCreationAction(Rows.front()).Id;
+	const auto Id = MakeCreationAction(Class).Id;
 	const auto Action = std::ranges::find(Menu, Id, &FMaterialGraphCreationAction::Id);
 	ASSERT_NE(Action, Menu.end());
 	const auto Created = Action->PerformAction(*Graph, 0, 0, nullptr, false);
@@ -206,7 +198,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_EQ(Created->GetView().Node.ExpressionClass, Description->ExpressionClass);
 	ASSERT_EQ(Created->GetView().Outputs.size(), 2u);
 
-	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*Graph, Rows.front(), 0, 0, {WavesId}, false));
+	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*Graph, Class, {WavesId}));
 	const auto Add = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionAdd::StaticClass());
 	ASSERT_TRUE(Add);
 	const auto Target = Testing::ExpressionInput(Add->front(), 0);
@@ -241,18 +233,6 @@ TEST(FMaterialGraphOperationsTests,
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	const auto Catalog = EnumerateCatalog();
-	const auto Entry = std::ranges::find(Catalog,
-		DMaterialExpressionMakeMaterialAttributes::StaticClass(),
-		[](const FMaterialGraphCatalogEntry& Value) {
-			return Value.ExpressionClass;
-		});
-	ASSERT_NE(Entry, Catalog.end());
-	EXPECT_EQ(Cast<DMaterialExpression>(Entry->ExpressionClass->GetDefaultObject())->GetOutputValueType(0), EMaterialProgramValueType::MaterialAttributes);
-	EXPECT_TRUE(std::ranges::none_of(Catalog,
-		[](const FMaterialGraphCatalogEntry& Value) {
-			return Value.ExpressionClass == nullptr;
-		}));
 	auto AggregateGraph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	auto Surface = Testing::MakeGraphExpression<DMaterialExpressionMakeMaterialAttributes>();
 	const auto& Outputs = AggregateGraph.Outputs;
@@ -288,32 +268,6 @@ TEST(FMaterialGraphOperationsTests,
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, PaletteSearchFindsAliasesAndHonorsVisibility)
-{
-	const auto Rows = SearchCatalog("");
-	for (const auto& Row : Rows)
-	{
-		const auto* Description = FindMaterialExpressionDescription(Row.ExpressionClass);
-		ASSERT_NE(Description, nullptr);
-		EXPECT_EQ(MakeCreationAction(Row).Category, Description->Category) << Row.OperationName;
-	}
-	for (const auto* Class : {DMaterialExpressionPrimitiveCustomData::StaticClass(), DMaterialExpressionInstanceCustomData::StaticClass(),
-		DMaterialExpressionCollectionParameter::StaticClass(), DMaterialExpressionFunctionCall::StaticClass(),
-		DMaterialExpressionFunctionInput::StaticClass(), DMaterialExpressionFunctionOutput::StaticClass()})
-		EXPECT_FALSE(std::ranges::contains(Rows, Class, &FMaterialGraphCatalogEntry::ExpressionClass));
-
-	for (const auto Query : {"texture coordinates", "UV Channel", "UVChannel"})
-	{
-		const auto Matches = SearchCatalog(Query);
-		ASSERT_EQ(Matches.size(), 1u) << Query;
-		EXPECT_EQ(Matches.front().ExpressionClass, DMaterialExpressionTextureCoordinates::StaticClass());
-	}
-	const auto Matches = SearchCatalog("MuLtIpLy");
-	ASSERT_FALSE(Matches.empty());
-	EXPECT_EQ(Matches.front().OperationName, "Multiply");
-	EXPECT_EQ(MakeCreationAction(Matches.front()).Category, "Math");
-}
-
 TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptionalSwitchInputs)
 {
 
@@ -324,8 +278,8 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	const auto MenuEntry = [](const FMaterialGraphCreationAction& Action) -> DClass* {
-		const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload);
-		return Entry ? Entry->ExpressionClass : nullptr;
+		const auto* Entry = std::get_if<DClass*>(&Action.Payload);
+		return Entry ? *Entry : nullptr;
 	};
 	const auto MaterialMenu = MaterialGraph->GetSchema().GetGraphContextActions(*MaterialGraph);
 	const auto FunctionMenu = FunctionGraph->GetSchema().GetGraphContextActions(*FunctionGraph);
@@ -368,51 +322,6 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	}
 }
 
-TEST(FMaterialGraphOperationsTests, PaletteOffersOneActionPerCompatibleExpressionClass)
-{
-	using Type = EMaterialProgramValueType;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	const auto Catalog = EnumerateCatalog();
-	const FMaterialSchema Schema;
-	for (const auto Source : {std::optional<Type>{}, std::optional{Type::Float}, std::optional{Type::Float2},
-		std::optional{Type::Float3}, std::optional{Type::Float4}, std::optional{Type::Texture2D}, std::optional{Type::StaticBool}})
-	{
-		const auto Rows = SearchCatalog(Catalog, {}, Source);
-		for (const auto& Entry : Catalog)
-		{
-			if (!Entry.ExpressionClass->IsChildOf(DMaterialExpressionOperandArithmetic::StaticClass())) continue;
-			SCOPED_TRACE(Entry.OperationName);
-			bool bAllowed = !Source || *Source <= Type::Float4;
-			if (Entry.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()) bAllowed = !Source || Source == Type::StaticBool;
-			if (Entry.ExpressionClass == DMaterialExpressionReflect::StaticClass()) bAllowed = bAllowed && Source != Type::Float;
-			EXPECT_EQ(Schema.CanCreate(*Material, MakeCreationAction(Entry), Source), bAllowed);
-			EXPECT_EQ(std::ranges::count(Rows, Entry.ExpressionClass, &FMaterialGraphCatalogEntry::ExpressionClass), bAllowed ? 1 : 0);
-		}
-	}
-	const auto Rows = SearchCatalog(Catalog, {});
-	for (const auto Class : {DMaterialExpressionScalarParameter::StaticClass(), DMaterialExpressionVector4Parameter::StaticClass(),
-		DMaterialExpressionTextureParameter::StaticClass(), DMaterialExpressionAppendVector::StaticClass(),
-		DMaterialExpressionComponentMask::StaticClass()})
-		EXPECT_EQ(std::ranges::count(Rows, Class, &FMaterialGraphCatalogEntry::ExpressionClass), 1);
-	for (const auto Opcode : {DMaterialExpressionMakeVector2::StaticClass(), DMaterialExpressionMakeVector3::StaticClass(), DMaterialExpressionMakeVector4::StaticClass(), DMaterialExpressionSplat2::StaticClass(), DMaterialExpressionSplat3::StaticClass(), DMaterialExpressionSplat4::StaticClass()})
-	{
-		EXPECT_TRUE(std::ranges::contains(Catalog, Opcode, &FMaterialGraphCatalogEntry::ExpressionClass));
-		EXPECT_FALSE(std::ranges::contains(Rows, Opcode, &FMaterialGraphCatalogEntry::ExpressionClass));
-	}
-	for (const auto Query : {"component mask", "truncate"})
-	{
-		const auto Matches = SearchCatalog(Catalog, Query, Type::Float3);
-		ASSERT_EQ(Matches.size(), 1u) << Query;
-		EXPECT_EQ(Matches.front().ExpressionClass, DMaterialExpressionComponentMask::StaticClass());
-	}
-	const auto Channels = SearchCatalog(Catalog, "channels", Type::Texture2D);
-	EXPECT_FALSE(std::ranges::contains(Channels, DMaterialExpressionComponentMask::StaticClass(), &FMaterialGraphCatalogEntry::ExpressionClass));
-	const auto Samples = SearchCatalog(Catalog, "sample", Type::Texture2D);
-	const auto Sample = std::ranges::find(Samples, DMaterialExpressionTextureSample2D::StaticClass(), &FMaterialGraphCatalogEntry::ExpressionClass);
-	ASSERT_NE(Sample, Samples.end());
-	EXPECT_TRUE(Schema.CanCreate(*Material, MakeCreationAction(*Sample), Type::Texture2D));
-}
-
 TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveMath)
 {
 	using Type = EMaterialProgramValueType;
@@ -433,8 +342,8 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 			for (const auto Opcode : {DMaterialExpressionAdd::StaticClass(), DMaterialExpressionNormalize::StaticClass()})
 			{
 				const auto Matches = [&](const FMaterialGraphCreationAction& Action) {
-					const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload);
-					return Entry && Entry->ExpressionClass == Opcode;
+					const auto* Entry = std::get_if<DClass*>(&Action.Payload);
+					return Entry && *Entry == Opcode;
 				};
 				ASSERT_EQ(std::ranges::count_if(Actions, Matches), 1);
 				const auto Action = std::ranges::find_if(Actions, Matches);
@@ -458,7 +367,7 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 
 namespace
 {
-	void ExpectCatalogNodeView(const FMaterialGraphCatalogEntry& Entry, DMaterial& Material,
+	void ExpectCatalogNodeView(const FMaterialExpressionDescription& Entry, DMaterial& Material,
 		const DMaterialGraphNode& Node, DMaterialExpression& Created)
 	{
 		EXPECT_EQ(Created.GetClass(), Entry.ExpressionClass);
@@ -495,14 +404,10 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto Catalog = EnumerateCatalog();
-	ASSERT_TRUE(std::ranges::contains(Catalog, DMaterialExpressionVector3Constant::StaticClass(),
-		&FMaterialGraphCatalogEntry::ExpressionClass));
-	ASSERT_TRUE(std::ranges::contains(Catalog, DMaterialExpressionSingleLayerWaterOutput::StaticClass(),
-		&FMaterialGraphCatalogEntry::ExpressionClass));
-	for (const auto& Entry : Catalog)
+	for (const auto& Entry : GetMaterialExpressionDescriptions())
 	{
-		SCOPED_TRACE(Entry.OperationName);
+		if (!CanCreateMaterialExpressionDirectly(Entry)) continue;
+		SCOPED_TRACE(Entry.Name);
 		const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
 		const auto InputCount = Default->GetAuthoredInputCount();
 		const auto TypesForInput = [&](uint32 Index) { return Default->GetInputInfo(Index).GetAcceptedValueTypes(); };
@@ -517,7 +422,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 		const bool bWaterOutput = Entry.ExpressionClass == DMaterialExpressionSingleLayerWaterOutput::StaticClass();
 		if (bWaterOutput)
 		{
-			const auto Blank = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, {}, false);
+			const auto Blank = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry.ExpressionClass);
 			ASSERT_TRUE(Blank);
 			ASSERT_EQ(Blank->size(), 1u);
 			const auto* Node = AuthoringGraph->FindNode(Blank->front());
@@ -532,15 +437,13 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 		{
 			const auto Opcode = (bWaterOutput || bClamp) ? Testing::GetConstantExpressionClass(*FirstType)
 				: FirstType == Type::MaterialAttributes ? DMaterialExpressionMakeMaterialAttributes::StaticClass() : DMaterialExpressionTextureParameter::StaticClass();
-			const auto Found = std::ranges::find_if(Catalog, [&](const auto& Entry) { return Entry.ExpressionClass == Opcode; });
-			ASSERT_NE(Found, Catalog.end());
-			const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, *Found, 0, 0, {}, false);
+			const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode);
 			ASSERT_TRUE(Created);
 			if (FirstType == Type::TextureCube)
 				ASSERT_TRUE(AuthoringGraph->FindNode(Created->front())->SetTextureDimension(EMaterialTextureDimension::TextureCube, false));
 			Prerequisite = {Created->front()};
 		}
-		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, Prerequisite, false);
+		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry.ExpressionClass, Prerequisite);
 		ASSERT_TRUE(Created);
 		ASSERT_EQ(Created->size(), (Entry.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()) ? 2u : 1u);
 		const auto* Node = AuthoringGraph->FindNode(Created->front());
@@ -562,17 +465,9 @@ TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTrans
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	const std::vector<FMaterialGraphCatalogEntry> Catalog =
-		SearchCatalog("multiply", EMaterialProgramValueType::Float3);
-	const auto Multiply = std::ranges::find_if(Catalog,
-		[](const FMaterialGraphCatalogEntry& Entry) {
-			return Entry.ExpressionClass == DMaterialExpressionMultiply::StaticClass();
-		});
-	ASSERT_NE(Multiply, Catalog.end());
-
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	const auto Created = Testing::CreateGraphCatalogNode(*Graph, *Multiply, 400, 200, {});
+	const auto Created = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionMultiply::StaticClass(), {}, 400, 200, true);
 	ASSERT_TRUE(Created);
 	ASSERT_EQ(Created->size(), 1u);
 	const auto* Node = Graph->FindNode(Created->front());
@@ -598,16 +493,11 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto Catalog = EnumerateCatalog();
-	const auto Entry = std::ranges::find_if(Catalog, [](const auto& Candidate) {
-		return (Candidate.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass());
-	});
-	ASSERT_NE(Entry, Catalog.end());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	{
 		FScopedMaterialGraphChange Batch(*Material);
 		std::vector<DMaterialGraphNode*> Auxiliary;
-		const auto First = MakeCreationAction(*Entry).PerformAction(*AuthoringGraph, 400, 200, {}, true, &Auxiliary);
+		const auto First = MakeCreationAction(DMaterialExpressionStaticSwitch::StaticClass()).PerformAction(*AuthoringGraph, 400, 200, {}, true, &Auxiliary);
 		ASSERT_TRUE(First);
 		ASSERT_EQ(Auxiliary.size(), 1u);
 		EXPECT_EQ(First->GetView().Node.ExpressionClass, DMaterialExpressionStaticSwitch::StaticClass());
@@ -622,7 +512,7 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 		EXPECT_EQ(Switch->GetInput(0)->Expression.Get(), Declaration);
 		EXPECT_EQ(Switch->GetInput(0)->OutputIndex, 0);
 	}
-	const auto Second = Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 700, 200, {});
+	const auto Second = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionStaticSwitch::StaticClass(), {}, 700, 200, true);
 	ASSERT_TRUE(Second);
 	ASSERT_EQ(Second->size(), 2u);
 	std::vector<FName> DeclarationNames;
@@ -651,18 +541,12 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPreserveValidGraphs)
+TEST(FMaterialGraphOperationsTests, ConstantTypeChangesPreserveValidGraphs)
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	auto Entries = SearchCatalog("constant");
-	std::erase_if(Entries, [](const FMaterialGraphCatalogEntry& Entry) {
-		return Entry.ExpressionClass != DMaterialExpressionScalarConstant::StaticClass();
-	});
-	ASSERT_EQ(Entries.size(), 1u);
-	EXPECT_EQ(Entries.front().ExpressionClass, DMaterialExpressionScalarConstant::StaticClass());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Entries.front(), 0, 0, {});
+	const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), DMaterialExpressionScalarConstant::StaticClass(), {}, 0, 0, true);
 	ASSERT_TRUE(Created);
 	const auto NodeId = Created->front();
 	auto ResultType = EMaterialProgramValueType::Float;
@@ -740,10 +624,6 @@ TEST(FMaterialGraphOperationsTests, ClassActionsUseEditedMaskAndTextureOutputsFo
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Tests::FTestEditorTransactorOwner Transactions;
-	const auto Catalog = EnumerateCatalog();
-	for (auto* Class : {DMaterialExpressionComponentMask::StaticClass(), DMaterialExpressionTextureParameter::StaticClass()})
-		EXPECT_EQ(std::ranges::count(Catalog, Class, &FMaterialGraphCatalogEntry::ExpressionClass), 1);
-
 	const auto CheckOutput = [&](FGuid Id, Type Expected) {
 		auto* Node = Graph->FindNode(Id);
 		ASSERT_NE(Node, nullptr);
@@ -778,10 +658,6 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 	const auto Constant = Testing::CreateGraphConstant(*Graph, .5f);
 	ASSERT_TRUE(Constant);
 
-	const auto Catalog = EnumerateCatalog();
-	const auto Entry = std::ranges::find(Catalog, DMaterialExpressionMakeMaterialAttributes::StaticClass(),
-		&FMaterialGraphCatalogEntry::ExpressionClass);
-	ASSERT_NE(Entry, Catalog.end());
 	Tests::FTestEditorTransactorOwner History;
 	const auto Revision = Material->GetMaterialContentRevision();
 	const auto CheckUnchanged = [&] {
@@ -793,10 +669,7 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 		DMaterialExpressionCollectionParameter::StaticClass()})
 	{
 		SCOPED_TRACE(Class ? Class->GetName() : "null class");
-		auto Invalid = *Entry;
-		Invalid.ExpressionClass = Class;
-		const auto Rejected = Testing::CreateGraphCatalogNode(*Graph, Invalid, 40, 80, {});
-		ASSERT_FALSE(Rejected);
+		EXPECT_FALSE(MakeCreationAction(Class).PerformAction(*Graph, 40, 80));
 		CheckUnchanged();
 	}
 
@@ -806,7 +679,7 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 	ASSERT_FALSE(Rejected);
 	CheckUnchanged();
 
-	ASSERT_TRUE(MakeCreationAction(*Entry).PerformAction(*Graph, 40, 160));
+	ASSERT_TRUE(MakeCreationAction(DMaterialExpressionMakeMaterialAttributes::StaticClass()).PerformAction(*Graph, 40, 160));
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
 }

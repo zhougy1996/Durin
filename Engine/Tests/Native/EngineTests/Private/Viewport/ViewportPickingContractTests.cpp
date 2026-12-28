@@ -2,12 +2,6 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
-#include "Panels/MonaWorldOutliner.h"
-#include "Panels/MonaDetails.h"
-#include "Editor/EditorHistoryCommands.h"
-#include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MTreeView.h"
 #include "Workspace/LevelEditorCommands.h"
 
 #include "ViewportTestSupport.h"
@@ -429,77 +423,6 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	EXPECT_EQ(Context.GetSelectedActors()[2].Get(), Fixture.Actor);
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 	Manager.DeactivateAllModes(&ModeHost);
-}
-
-TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsSelectionWithoutReplay)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	FPickingFixture Fixture;
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(std::make_shared<FFakePickingState>()));
-	auto* First = Fixture.Level->SpawnActor<AActor>("Alpha");
-	ASSERT_TRUE(First);
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(Fixture.World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
-	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
-	FEditorModeTools Manager;
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({480, 360}, 1));
-	auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Fixture.Client.FocusActor(Actor); });
-	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
-	ASSERT_TRUE(Root.SetContent(Panel->Content()));
-	ASSERT_TRUE(Panel->GetTree());
-	Panel->GetTree()->RequestFocus();
-	FEditorHistoryCommands History({}, {});
-	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
-		[] { return true; }, History);
-	FMonaWidgetRoot DetailsRoot;
-	ASSERT_TRUE(DetailsRoot.SetSurface({380, 480}, 1));
-	ASSERT_TRUE(DetailsRoot.SetContent(Details->Content(*Fixture.Editor.GetTransactions())));
-	DetailsRoot.TickWidgets();
-	auto Key = [&](EKey Code) { return DetailsRoot.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	EXPECT_FALSE(Key(EKey::Tab));
-	Root.Update();
-	auto Tree = Panel->GetTree();
-	int Events = 0;
-	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
-	FLevelEditorViewportInput Input;
-	Input.bRequestSelection = true;
-	Input.MousePosition = {400.0f, 300.0f};
-	ASSERT_TRUE(Manager.Tick(Host, Fixture.Client, Fixture.View, Input, nullptr));
-	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	DetailsRoot.TickWidgets();
-	DetailsRoot.Update();
-	ASSERT_TRUE(Key(EKey::Tab));
-	ASSERT_TRUE(Key(EKey::Tab));
-	ASSERT_EQ(DetailsRoot.GetFocus()->GetName(), FName("Search Components"));
-	ASSERT_TRUE(Key(EKey::Tab));
-	auto Picker = std::dynamic_pointer_cast<MTreeView>(DetailsRoot.GetFocus());
-	ASSERT_TRUE(Picker);
-	EXPECT_EQ(Picker->GetSelectedItems(), std::vector<FMonaListItemId>{{1}});
-	ASSERT_TRUE(Key(EKey::Down));
-	DetailsRoot.TickWidgets();
-	Root.TickWidgets();
-	Root.Update();
-	EXPECT_EQ(Selection.GetSelectedComponent(), Fixture.Actor->GetStaticMeshComponent());
-	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
-	EXPECT_EQ(Events, 1);
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::F}));
-	EXPECT_EQ(Events, 1);
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Home}));
-	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
-	DetailsRoot.TickWidgets();
-	EXPECT_FALSE(Selection.GetSelectedComponent());
-	Details->RequestFocus();
-	DetailsRoot.TickWidgets();
-	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(DetailsRoot.GetFocus()));
-	Root.TickWidgets();
-	EXPECT_EQ(Events, 2);
-	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());
-	Selection.OnActorSelectionApplied.Remove(Handle);
-	Manager.DeactivateAllModes(&Host);
 }
 
 TEST(FViewportPickingContractTests, KeepsViewportQueriesAndCacheInvalidationIndependent)

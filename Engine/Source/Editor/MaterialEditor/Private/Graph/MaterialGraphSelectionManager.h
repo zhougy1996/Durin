@@ -9,6 +9,7 @@ namespace Durin::MaterialEditor
 	class FGraphSelectionManager
 	{
 	public:
+		auto operator==(const FGraphSelectionManager&) const -> bool = default;
 		auto IsEmpty() const -> bool { return Addresses.empty(); }
 		auto Contains(const FMaterialGraphNodeAddress& Address) const -> bool { return Addresses.contains(Address); }
 		auto GetAddresses() const { return std::ranges::subrange(Addresses); }

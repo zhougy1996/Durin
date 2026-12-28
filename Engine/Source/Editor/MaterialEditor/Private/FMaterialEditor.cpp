@@ -2,6 +2,8 @@
 #include "Materials/ObjectCacheContext.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MMaterialGraph.h"
+#include "Graph/MaterialGraphEditorCommands.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "Widgets/MaterialControls.h"
 #include "Widgets/MSplitter.h"
 #include "MaterialEditorUI.h"
@@ -589,7 +591,7 @@ namespace Durin::MaterialEditor
 		Diagnostics->SetText(Message);
 		Diagnostics->SetCollapsed(Message.empty());
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
-		auto* Node = Canvas->GetSingleSelectedNode();
+		auto* Node = Canvas->ResolveSingleSelectedNode();
 		auto Id = Node ? std::optional(Node->GetView().Node.Id) : std::nullopt;
 		const auto Output = IsFunctionEditor() ? GetFunctionSession()->Preview.GetOutput() : FGuid{};
 		const std::array Visibility{ProfileSettings->bDetailsVisible, ProfileSettings->bParametersVisible};
@@ -610,15 +612,19 @@ namespace Durin::MaterialEditor
 		GraphWidget->SetName("MaterialGraph");
 		auto Column = std::make_shared<MVerticalBox>();
 		auto Tools = std::make_shared<MHorizontalBox>();
-		auto Weak = std::weak_ptr(GraphWidget);
+		if (!GraphCommands) GraphCommands = std::make_shared<FMaterialGraphCommands>();
+		auto Graph = GraphWidget->WithMenu(GraphCommands, GetHistoryCommands().Actions);
+		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const FMonaUICommand& Command) {
+			Tools->AddChild(MButton::Create(Command->GetLabel(), [Actions, Command] { Actions->TryExecuteAction(Command); }));
+		};
 		if (!IsReadOnly())
 		{
-			Tools->AddChild(MButton::Create("Add node", [Weak] { if (auto View = Weak.lock()) View->OpenPalette(); }));
-			Tools->AddChild(MButton::Create("Layout", [Weak] { if (auto View = Weak.lock()) View->Layout(); }));
+			AddTool(GraphCommands->AddNode);
+			AddTool(GraphCommands->Layout);
 		}
-		Tools->AddChild(MButton::Create("Frame", [Weak] { if (auto View = Weak.lock()) View->Frame(); }));
+		AddTool(GraphCommands->Frame);
 		Column->AddChild(Tools);
-		Column->AddChild(GraphWidget->WithMenu(), FMonaBoxSize::Fill());
+		Column->AddChild(Graph, FMonaBoxSize::Fill());
 		GraphSlot->SetContent(Column);
 	}
 }

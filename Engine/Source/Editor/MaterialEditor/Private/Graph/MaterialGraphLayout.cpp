@@ -1,4 +1,4 @@
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "MaterialGraphEditInternals.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Materials/MaterialExpressionInputs.h"

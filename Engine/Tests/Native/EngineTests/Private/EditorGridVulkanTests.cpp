@@ -26,10 +26,6 @@
 #include "Rendering/MonaRHIRenderingPolicy.h"
 #include "Rendering/MonaArtworkAtlas.h"
 #include "EditorStyle.h"
-#include "Components/SceneComponent.h"
-#include "DObject/StrongObjectPtr.h"
-#include "PropertyEditor/DetailLayoutBuilder.h"
-#include "PropertyEditor/MonaDetailsView.h"
 #include "Widgets/MControls.h"
 #endif
 #include "DynamicRHI.h"
@@ -561,121 +557,6 @@ namespace Durin
 		FConsumedViewportOutputs Outputs;
 		ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
-	}
-
-	TEST_F(FEditorGridVulkanTests, MonaMiddleDetailsExpansionMatchesFullLayoutBatchesAndPixels)
-	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
-		ASSERT_TRUE(Resources);
-		FEditorStyle Publisher;
-		ASSERT_TRUE(Publisher.Publish({}));
-		Mona::FMonaApplication::Create();
-		struct FShutdown
-		{
-			~FShutdown() { Mona::FMonaApplication::Shutdown(); }
-		} Shutdown;
-		for (const float Scale : {1.f, 1.25f, 1.5f, 2.f})
-		{
-			SCOPED_TRACE(Scale);
-			TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
-			auto View = CreateDetailView({.Project = [](const IDetailLayoutBuilder& Layout) {
-				std::vector<PropertyEditor::FRetainedDetailRow> Rows;
-				for (const auto& Name : {"First", "Middle", "Last"})
-				{
-					FDetailWidgetRow Content;
-					Content.WholeRowContent([Name](const FDetailWidgetContext&) {
-						auto Box = std::make_shared<MBox>(FVector2f{100, 32}, 0x807733aa);
-						Box->SetName(Name);
-						return FDetailWidgetContent{Box};
-					});
-					Rows.emplace_back(PropertyEditor::FRetainedCustomRow{Layout.GetObject(),
-						{{Name, Name, std::string_view(Name) == "Middle"}}, std::move(Content)});
-				}
-				return Rows;
-			}});
-			View->SetObject(Component.Get());
-			FMonaWidgetRoot Root;
-			const FVector2f Logical{400, 480};
-			const auto Pixels = Logical * Scale;
-			Root.SetStyleSource(Publisher.GetSource());
-			Root.SetSurface(Logical, Scale);
-			ASSERT_TRUE(Root.SetContent(View->AsWidget()));
-			View->Tick();
-			Mona::FMonaElementBatcher Batcher;
-			auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0, 1.0), Logical, Pixels, &Root); };
-			auto FindRow = [&](FName Name) -> std::shared_ptr<MWidget> {
-				for (int Y = 0; Y < int(Pixels.y); Y += 4)
-					if (auto Hit = Root.Pick({80, float(Y)}); Hit && Hit->GetName() == Name) return Hit;
-				return {};
-			};
-			Submit();
-			auto Last = FindRow("Last");
-			ASSERT_TRUE(Last);
-			const auto Before = Last->GetArrangedGeometry().Bounds;
-			ASSERT_FALSE(FindRow("Middle"));
-			int Groups = 0;
-			for (int I = 0; I < 16 && Groups < 2; ++I)
-			{
-				ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-				if (auto Focus = Root.GetFocus(); Focus && Focus->GetName() == FName("DetailsGroup")) ++Groups;
-			}
-			ASSERT_EQ(Groups, 2);
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-			auto Expanded = Submit();
-			auto Middle = std::dynamic_pointer_cast<MBox>(FindRow("Middle"));
-			ASSERT_TRUE(Middle);
-			const auto Moved = Last->GetArrangedGeometry().Bounds;
-			EXPECT_GT(Moved.Min.y, Before.Min.y);
-			const auto Center = (Moved.Min + Moved.Max) * (Scale * 0.5f);
-			EXPECT_EQ(Root.Pick(Center), Last);
-
-			auto Compare = [&](Mona::FMonaSurfaceSubmission& Actual) {
-				const auto Bounds = Middle->GetArrangedGeometry().Bounds;
-				Root.RequestFullRebuild();
-				auto Full = Mona::FMonaElementBatcher::AddElements(*Root.Update(0, 1.0), Logical, Pixels);
-				EXPECT_EQ(Middle->GetArrangedGeometry().Bounds, Bounds);
-				EXPECT_EQ(Last->GetArrangedGeometry().Bounds, Moved);
-				EXPECT_EQ(Root.Pick(Center), Last);
-				EXPECT_EQ(FindRow("Middle"), Middle);
-				ASSERT_EQ(Actual.BatchData.Batches.size(), Full.BatchData.Batches.size());
-				for (size_t I = 0; I < Actual.BatchData.Batches.size(); ++I)
-				{
-					const auto& A = Actual.BatchData.Batches[I];
-					const auto& B = Full.BatchData.Batches[I];
-					EXPECT_EQ(A.First, B.First);
-					EXPECT_EQ(A.Count, B.Count);
-					EXPECT_EQ(A.Scissor, B.Scissor);
-					EXPECT_EQ(A.Image, B.Image);
-					EXPECT_EQ(A.Mask, B.Mask);
-				}
-				FByteBuffer PixelsA, PixelsB;
-				EnqueueRenderCommand("MonaDetailsReadback", [&](FRHICommandListImmediate& Cmd) {
-					FValidationFrame Frame(Cmd);
-					ReadMonaSurface(Cmd, *Resources, Actual, PixelsA);
-					ReadMonaSurface(Cmd, *Resources, Full, PixelsB);
-				});
-				FlushRenderingCommands();
-				ASSERT_EQ(PixelsA.size(), size_t(Pixels.x * Pixels.y) * 4);
-				EXPECT_EQ(PixelsA, PixelsB);
-			};
-			Compare(Expanded);
-			Submit();
-			auto Warm = Submit();
-			EXPECT_EQ(Warm.CompiledInstances, 0u);
-			EXPECT_EQ(Root.GetLastPaintStats().Painted, 0u);
-			Compare(Warm);
-			Submit();
-			Middle->SetColor(0x80aa3377);
-			auto Changed = Submit();
-			EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
-			EXPECT_EQ(Changed.CompiledInstances, 1u);
-			EXPECT_GT(Changed.ReusedRanges, 0u);
-			Compare(Changed);
-			View->Close();
-		}
 	}
 
 	TEST_F(FEditorGridVulkanTests, MonaInheritedClipMatchesBoundedSiblings)

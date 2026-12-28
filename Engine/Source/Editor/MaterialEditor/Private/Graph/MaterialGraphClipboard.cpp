@@ -68,20 +68,22 @@ namespace Durin::MaterialEditor
 		return Payload;
 	}
 
+	auto DMaterialGraph::CanPaste(const FMaterialGraphClipboardPayload& Payload) const -> bool
+	{
+		if (!Owner.IsValid() || Payload.Nodes.empty() || Payload.Nodes.size() > MaterialProgramMaxNodeCount) return false;
+		if (FMaterialExpressionEditing::GetExpressions(*Owner.Get()).size() + Payload.Nodes.size() > MaterialProgramMaxNodeCount)
+			return false;
+		return std::ranges::all_of(Payload.Nodes, [&](const auto& Node) {
+			return Node.Expression.IsValid() && Node.Expression->IsAllowedIn(Owner.Get());
+		});
+	}
+
 	auto DMaterialGraph::Paste(const FMaterialGraphClipboardPayload& Payload,
 		int32 X, int32 Y, bool bShouldTransact) -> std::vector<FGuid>
 	{
-		if (!CanApplyEditorEdit()) return {};
-		if (!Owner.IsValid()) return {};
+		if (!CanApplyEditorEdit() || !CanPaste(Payload)) return {};
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
-		if (Payload.Nodes.empty() || Payload.Nodes.size() > MaterialProgramMaxNodeCount
-			|| Candidate.Expressions.size() + Payload.Nodes.size() > MaterialProgramMaxNodeCount)
-			return {};
 		const bool bSameRoot = Payload.SourceRoot.Get() == Owner.Get();
-		if (std::ranges::any_of(Payload.Nodes, [&](const auto& Node) {
-			return Node.Expression.IsValid() && !Node.Expression->IsAllowedIn(Owner.Get());
-		}))
-			return {};
 		std::unordered_set<FGuid> ClipboardIds;
 		std::unordered_set<DMaterialExpression*> ExternalSources;
 		std::unordered_set<FGuid> UsedIds;

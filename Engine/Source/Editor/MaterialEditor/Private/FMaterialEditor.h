@@ -26,6 +26,7 @@ namespace Durin::MaterialEditor
 	class FMaterialPreview;
 	class FMaterialParameterPreview;
 	class FMaterialGraphCanvas;
+	struct FMaterialGraphCommands;
 	class FMaterialEditorProfileSettings;
 	class FMaterialEditingSession;
 	struct FMaterialFunctionEditingSession;
@@ -93,6 +94,7 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MLabel> Status;
 		std::weak_ptr<FMaterialPreview> MountedPreview;
 		std::shared_ptr<MSizeBox> GraphSlot;
+		std::shared_ptr<FMaterialGraphCommands> GraphCommands;
 		std::shared_ptr<class MMaterialGraph> GraphWidget;
 		std::weak_ptr<FMaterialGraphCanvas> MountedCanvas;
 		std::shared_ptr<MMaterialStatistics> Statistics;

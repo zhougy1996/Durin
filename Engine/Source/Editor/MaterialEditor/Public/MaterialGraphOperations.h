@@ -86,19 +86,6 @@ namespace Durin::MaterialEditor
 		FMaterialFunctionValueConstraint Constraint;
 	};
 
-	// One direct creation action per reflected expression class.
-	struct FMaterialGraphCatalogEntry
-	{
-		std::string OperationName;
-		std::string Category;
-		std::string Description;
-		DClass* ExpressionClass = nullptr;
-		// Prepared once with the catalog so repeated palette searches do not
-		// allocate and normalize every searchable field.
-		std::array<std::string, 4> NormalizedSearchFields;
-
-	};
-
 	struct FMaterialGraphPortCreation
 	{
 		bool bOutput = false;
@@ -114,14 +101,14 @@ namespace Durin::MaterialEditor
 	struct FMaterialGraphCreationAction
 	{
 		std::string Id, Name, Category, Keywords, Description;
-		std::variant<FMaterialGraphCatalogEntry, std::string,
+		std::variant<DClass*, std::string,
 			FMaterialGraphPortCreation,
 			FMaterialGraphCollectionParameterCreation> Payload;
 		MATERIALEDITOR_API auto PerformAction(DMaterialGraph& Graph, int32 X, int32 Y,
 			const FMaterialGraphPin* Source = nullptr, bool bShouldTransact = true,
 			std::vector<DMaterialGraphNode*>* AuxiliaryNodes = nullptr) const -> DMaterialGraphNode*;
 	};
-	MATERIALEDITOR_API auto MakeCreationAction(const FMaterialGraphCatalogEntry& Entry) -> FMaterialGraphCreationAction;
+	MATERIALEDITOR_API auto MakeCreationAction(const DClass* ExpressionClass) -> FMaterialGraphCreationAction;
 	MATERIALEDITOR_API auto MakeFunctionCreationAction(std::string Path) -> FMaterialGraphCreationAction;
 	MATERIALEDITOR_API auto MakeCollectionParameterCreationAction(
 		std::string Path, FGuid ParameterId, std::string ParameterName)

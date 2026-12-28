@@ -35,6 +35,7 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) const -> void;
 		MATERIALEDITOR_API virtual auto GetGraphContextActions(const DMaterialGraph& Graph,
 			const FMaterialGraphPin* Source = nullptr) const -> std::vector<FMaterialGraphCreationAction>;
+		MATERIALEDITOR_API auto DroppedAssetOnGraph(DMaterialGraph& Graph, DObject& Asset, int32 X, int32 Y) const -> DMaterialGraphNode*;
 		virtual auto HasFunctionPorts() const -> bool = 0;
 		virtual auto CanOwnParameters() const -> bool = 0;
 		MATERIALEDITOR_API auto CanCreate(const DObject& Owner, const FMaterialGraphCreationAction& Action,

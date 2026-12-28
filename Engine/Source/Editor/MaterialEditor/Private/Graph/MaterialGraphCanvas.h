@@ -23,6 +23,7 @@ namespace Durin::MaterialEditor
 	{
 	public:
 		friend class MMaterialGraph;
+		friend struct FMaterialGraphCommands;
 		friend class FMaterialEditor;
 		// One immutable document binding for the canvas lifetime; never rebound on tab activation.
 		explicit FMaterialGraphCanvas(DMaterialGraph& Graph, FMaterialGraphEditorServices Services = {});
@@ -44,7 +45,6 @@ namespace Durin::MaterialEditor
 		auto HasSelection() const -> bool { return !SelectionManager.IsEmpty(); }
 		auto IsNodeSelected(const FGuid& NodeId) const -> bool { return SelectionManager.Contains(SelectionKey(NodeId)); }
 		auto IsMaterialRootSelected() const -> bool { return SelectionManager.Contains(EMaterialGraphEndpoint::MaterialRoot); }
-		auto GetSingleSelectedNode() const -> const DMaterialGraphNode* { return ResolveSingleSelectedNode(); }
 		auto RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void;
 
 	private:
@@ -88,18 +88,20 @@ namespace Durin::MaterialEditor
 		};
 		struct FPointerHit
 		{
-			const FVisualNode* Node = nullptr;
-			const FVisualNode* InputNode = nullptr;
-			const FVisualNode* OutputNode = nullptr;
-			uint32 InputIndex = 0;
-			size_t OutputIndex = 0;
+			DMaterialGraphNode* Node = nullptr;
+			const FMaterialGraphPin* Pin = nullptr;
 			bool bPinExpansion = false;
 		};
 
 		auto GraphToScreen(const FVector2f& GraphPosition, const FVector2f& CanvasMinimum) const -> FVector2f;
 		auto ScreenToGraph(const FVector2f& ScreenPosition, const FVector2f& CanvasMinimum) const -> FVector2f;
-		auto HitTest(const FVisualGraph& VisualGraph, const FVector2f& Minimum,
-			const FVector2f& Maximum, const FVector2f& Mouse) const -> FPointerHit;
+		auto HitTest(FVector2f Size, FVector2f Mouse) -> FPointerHit;
+		auto SelectNode(const DMaterialGraphNode& Node, bool Toggle = false) -> bool;
+		auto OpenNode(DMaterialGraphNode& Node) const -> bool;
+		auto BeginMarquee(FVector2f Mouse, bool Extend) -> void;
+		auto FinishDrag(FVector2f Mouse, const FMaterialGraphPin* Target, bool Replace) -> const FMaterialGraphPin*;
+		auto ZoomAt(FVector2f Mouse, float Delta) -> void;
+		auto PanBy(FVector2f Delta) -> void { Pan = Pan + Delta; }
 
 		struct FIdleInteraction {};
 		struct FMovingInteraction
@@ -121,18 +123,12 @@ namespace Durin::MaterialEditor
 			}
 			auto operator==(const FPinHandle& Other) const -> bool { return PinId == Other.PinId && Node.Get() == Other.Node.Get(); }
 		};
-		struct FLinkingInteraction { FPinHandle Source; };
-		struct FReconnectingInputInteraction
-		{
-			FPinHandle Destination;
-		};
-
+		struct FLinkingInteraction { FPinHandle Pin; FVector2f Start; };
 		struct FMarqueeInteraction { FVector2f Start{}; };
 		using FInteraction = std::variant<
 			FIdleInteraction,
 			FMovingInteraction,
 			FLinkingInteraction,
-			FReconnectingInputInteraction,
 			FMarqueeInteraction>;
 
 		auto UpdateGraphGeometry() -> FVisualGraph&;
@@ -141,15 +137,28 @@ namespace Durin::MaterialEditor
 		auto GetSelectedProgramNodes() const -> std::vector<FGuid>;
 		auto ReplaceNodeSelection(std::span<const FGuid> NodeIds) -> void;
 		auto FrameNodes(const FVector2f& CanvasSize, EFrameScope Scope) -> void;
-		auto CopyNodes(std::span<const FGuid> NodeIds) -> void;
-		auto CutNodes(std::span<const FGuid> NodeIds) -> void;
-		auto DuplicateNodes(std::span<const FGuid> NodeIds) -> void;
+		auto HasSelectedExpressions() const -> bool
+		{
+			return std::ranges::any_of(SelectionManager.GetAddresses(), [](const auto& Address) {
+				return std::holds_alternative<FGuid>(Address);
+			});
+		}
+		auto SelectAll() -> void;
+		auto CopyNodes() -> void;
+		auto CutNodes() -> void;
+		auto DuplicateNodes() -> void;
 		auto PasteNodes(const FVector2f& GraphPosition) -> void;
-		auto RemoveNodes(std::span<const FGuid> NodeIds) -> void;
-		auto RememberCreation(const FMaterialGraphCreationAction& Node) -> void;
-		auto HasClipboard() const -> bool;
+		auto RemoveNodes() -> void;
+		auto CreateNode(const FMaterialGraphCreationAction& Action, FVector2f Position, const FMaterialGraphPin* From = nullptr) -> void;
+		auto BeginMove(FVector2f Mouse) -> void;
+		auto UpdateMove(FVector2f Mouse, bool Released) -> void;
+		auto CanPaste() const -> bool;
+		auto IsIdle() const -> bool { return std::holds_alternative<FIdleInteraction>(Interaction); }
+		auto BeginLink(const FMaterialGraphPin& Pin, FVector2f Mouse) -> void { Interaction = FLinkingInteraction{FPinHandle(Pin), Mouse}; }
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
+		auto BreakPinLinks(const FMaterialGraphPin& Pin) -> void;
+		auto DropAsset(DObject& Asset, FVector2f Position) -> bool;
 		auto ValidateInteraction() -> void;
 		auto ResolveSingleSelectedNode() const -> DMaterialGraphNode*;
 

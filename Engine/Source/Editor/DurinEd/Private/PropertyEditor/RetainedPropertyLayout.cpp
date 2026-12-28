@@ -1,7 +1,6 @@
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailTreeTraversal.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
-#include "PropertyEditor/ObjectPropertyNode.h"
 
 #include "Engine/Actor.h"
 #include "PropertyEditor/PropertyReference.h"
@@ -150,23 +149,12 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	FRetainedPropertyRow::FRetainedPropertyRow(std::string_view InGroup, std::string_view InLabel, FBinding InBinding)
-		: Label(InLabel), Binding(std::move(InBinding))
+	FRetainedPropertyRow::FRetainedPropertyRow(DObject& InOwner, const std::vector<FDetailGroup>& InGroups,
+		std::string_view InLabel, FBinding InBinding)
+		: Groups(InGroups), Label(InLabel), Binding(std::move(InBinding)), Owner(&InOwner)
 	{
-		if (!InGroup.empty()) Groups.push_back({std::string(InGroup), std::string(InGroup)});
 		if (const auto* Leaf = std::visit([](const auto& Edit) { return Edit->GetLeaf(); }, Binding))
 			ToolTip = Leaf->GetTypedMetadata().ToolTip;
-	}
-
-	auto FRetainedPropertyRow::GroupPath() const -> std::string
-	{
-		std::string Path;
-		for (const auto& Group : Groups)
-		{
-			if (!Path.empty()) Path += '|';
-			Path += Group.Label;
-		}
-		return Path;
 	}
 
 	namespace
@@ -208,9 +196,7 @@ namespace Durin::PropertyEditor
 			if (!Root || Root->GetProperty() != &Property) return;
 			std::vector<FDetailGroup> Path(Groups.begin(), Groups.end());
 			auto Append = [&](std::string_view Name, FRetainedPropertyRow::FBinding Binding) {
-				Rows.emplace_back("", Name, std::move(Binding));
-				Rows.back().Owner = &Owner;
-				Rows.back().Groups = Path;
+				Rows.emplace_back(Owner, Path, Name, std::move(Binding));
 			};
 			auto Walk = [&](const auto& Recurse, const std::shared_ptr<IPropertyHandle>& Handle,
 				std::string_view Name, std::string_view Remaining, size_t Depth) -> void {
@@ -308,12 +294,6 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	auto BuildVisibleDetailRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedDetailRow>
-	{
-		const IDetailLayoutBuilder* Layouts[]{&Layout};
-		return BuildCommonDetailRows(Layouts);
-	}
-
 	template<typename FieldVisitor, typename CustomVisitor>
 	static auto VisitDetailRows(const IDetailLayoutBuilder& Layout, FieldVisitor Visit, CustomVisitor VisitCustom) -> void
 	{
@@ -334,9 +314,9 @@ namespace Durin::PropertyEditor
 		});
 	}
 
-	static auto ProjectDetailRows(std::span<const IDetailLayoutBuilder* const> Layouts, bool bStandalone) -> std::vector<FRetainedDetailRow>
+	auto BuildDetailRows(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> std::vector<FRetainedDetailRow>
 	{
-		if (Layouts.empty() || std::ranges::find(Layouts, nullptr) != Layouts.end()) return {};
+		if (Layouts.empty() || std::ranges::any_of(Layouts, [](const auto& Layout) { return !Layout; })) return {};
 		const bool Multiple = Layouts.size() > 1;
 		using FKey = std::tuple<const FProperty*, uint32, std::string_view, bool, std::vector<std::string>>;
 		auto Key = [](const IDetailLayoutBuilder& Layout, DObject& Owner, std::span<const FDetailGroup> Groups,
@@ -375,7 +355,6 @@ namespace Durin::PropertyEditor
 			auto Handle = Row.GetPropertyHandle();
 			const auto* Property = Handle->GetProperty();
 			if (!Property) return;
-			if (bStandalone) Handle = static_cast<FPropertyHandleBase&>(*Handle).MakeStandalone();
 			if (Multiple)
 			{
 				const auto& Handles = Properties.at(Key(First, Owner, Groups, Property, Row.GetArrayIndex(), {}));
@@ -400,52 +379,6 @@ namespace Durin::PropertyEditor
 		});
 		Flush();
 		return Rows;
-	}
-
-	auto BuildCommonDetailRows(std::span<const IDetailLayoutBuilder* const> Layouts) -> std::vector<FRetainedDetailRow>
-	{
-		return ProjectDetailRows(Layouts, false);
-	}
-
-	auto BuildVisiblePropertyRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>
-	{
-		std::vector<FRetainedPropertyRow> Rows;
-		const IDetailLayoutBuilder* Layouts[]{&Layout};
-		for (auto& Row : ProjectDetailRows(Layouts, true))
-			if (auto* Property = std::get_if<FRetainedPropertyRow>(&Row)) Rows.push_back(std::move(*Property));
-		return Rows;
-	}
-
-	auto BuildRetainedPropertyRows(DObject& Owner, std::vector<FRetainedPropertyRow> Custom)
-		-> std::vector<FRetainedPropertyRow>
-	{
-		struct FGroup
-		{
-			std::string Path;
-			std::vector<FRetainedPropertyRow> Rows;
-		};
-		std::vector<FGroup> Groups;
-		auto Root = std::make_shared<FObjectPropertyNode>(&Owner);
-		Owner.GetClass()->ForEachProperty([&](FProperty* Property) {
-			if (!IDetailLayoutBuilder::IsDefaultProperty(*Property, false)) return;
-			if (std::ranges::any_of(Custom, [&](const auto& Row) { return Row.GetMemberProperty() == Property; })) return;
-			const auto& Meta = Property->GetTypedMetadata();
-			const std::string_view Path = Meta.Category.empty() ? std::string_view("General") : Meta.Category;
-			auto Group = std::ranges::find(Groups, Path, &FGroup::Path);
-			if (Group == Groups.end())
-			{
-				Groups.push_back({std::string(Path), {}});
-				Group = std::prev(Groups.end());
-			}
-			const FDetailGroup Category{Group->Path, Group->Path};
-			auto Handle = std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Root->FindPropertyNode(Property->NamePrivate, {}), Root});
-			AppendPropertyRows(Group->Rows, Owner, *Property, Handle, MakeMemberLabel(*Property), {&Category, 1});
-			// Unsupported members must not reserve an earlier category position.
-			if (Group->Rows.empty()) Groups.pop_back();
-		});
-		for (auto& Group : Groups)
-			for (auto& Row : Group.Rows) Custom.push_back(std::move(Row));
-		return Custom;
 	}
 
 	auto FRetainedPropertyRefresh::Clear() -> void

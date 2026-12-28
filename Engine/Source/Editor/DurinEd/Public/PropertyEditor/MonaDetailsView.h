@@ -12,8 +12,6 @@ namespace Durin
 	class DTransactor;
 	class IDetailHostContext;
 
-	using FDetailsProjection = std::vector<PropertyEditor::FRetainedDetailRow> (*)(const IDetailLayoutBuilder&);
-
 	struct FDetailsViewHeader
 	{
 		TObjectKey<AActor> ContextActor;
@@ -26,7 +24,6 @@ namespace Durin
 		bool bShowFunctions = true;
 		// View-specific additions follow class customizations and precede default rows.
 		std::function<void(IDetailLayoutBuilder&)> CustomizeLayout;
-		FDetailsProjection Project = PropertyEditor::BuildVisibleDetailRows;
 		std::function<bool()> IsReadOnly;
 		std::function<bool()> IsCurrent;
 		std::function<bool()> PrepareWrite;

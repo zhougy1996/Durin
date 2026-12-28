@@ -36,9 +36,9 @@ namespace Durin::LevelEditor
 	class FMonaDetails final : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		FMonaDetails(ILevelEditor& InEditor, FLevelEditorContext& InContext, FDetailsProjection InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
-			PropertyEditor::FReferenceActions InActions = {}, std::shared_ptr<FLevelEditorCommands> InWorkspace = {})
-			: Editor(InEditor), Context(InContext), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)), Workspace(std::move(InWorkspace)) {}
+		FMonaDetails(ILevelEditor& InEditor, FLevelEditorContext& InContext, const FEditorHistoryCommands& InCommands,
+			PropertyEditor::FReferenceActions InActions, FLevelEditorCommands& InWorkspace)
+			: Editor(InEditor), Context(InContext), Commands(InCommands), Actions(std::move(InActions)), Workspace(InWorkspace) {}
 		~FMonaDetails();
 		// A zero share follows the visible rows. Only completed gestures update the workspace.
 		auto SetComponentLayout(float Share, std::function<void(float)> Save) -> void
@@ -61,17 +61,15 @@ namespace Durin::LevelEditor
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
 		ILevelEditor& Editor;
 		FLevelEditorContext& Context;
-		FDetailsProjection Layout;
 		std::shared_ptr<IMonaDetailsView> View;
 		std::weak_ptr<MVerticalBox> CurrentHeader;
 		std::shared_ptr<MSurface> Surface;
 		std::shared_ptr<MModalLayer> ComponentLayer;
 		std::weak_ptr<MComponentMenu> ActiveMenu;
 		std::weak_ptr<MWidget> AddButton;
-		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
 		PropertyEditor::FReferenceActions Actions;
-		std::shared_ptr<FLevelEditorCommands> Workspace;
+		FLevelEditorCommands& Workspace;
 		std::optional<DetailsPanelTargeting::FTarget> Locked;
 		DetailsPanelTargeting::FTarget Selection;
 		struct FComponentOption

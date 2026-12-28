@@ -155,10 +155,8 @@ namespace Durin::LevelEditor
 			});
 			View = CreateDetailView({
 				.bIncludeTransient = false,
-				.Project = Layout,
 				.IsReadOnly = [Weak] { auto Self = Weak.lock(); return !Self || Self->Selection.bReadOnly; },
 				.IsCurrent = [Weak] { auto Self = Weak.lock(); return Self && Self->IsSelectionCurrent(); },
-				.PrepareWrite = [Weak] { auto Self = Weak.lock(); return Self && Self->Prepare(); },
 				.ReportError = [Weak](std::string Error) {
 					if (auto Self = Weak.lock()) Self->Editor.ReportEditError(std::move(Error));
 				},
@@ -345,7 +343,7 @@ namespace Durin::LevelEditor
 		using EGesture = FMonaTreeSelection::EGesture;
 		const auto Previous = Selection;
 		const auto Header = CurrentHeader.lock();
-		if (!Header || !IsSelectionCurrent() || !IsHeaderCurrent() || !Settle(false) || !Prepare()
+		if (!Header || !IsSelectionCurrent() || !IsHeaderCurrent() || !Settle(false)
 			|| Header != CurrentHeader.lock() || Selected() != Previous || !IsHeaderCurrent()) return false;
 		auto KeyOf = [&](FMonaListItemId Item) { return Item.Value < 2 ? FPart{} : Components.at(Item.Value - 2).Key; };
 		auto Key = KeyOf(Id);
@@ -436,7 +434,7 @@ namespace Durin::LevelEditor
 				|| !Self->CanEditComponents() || !Self->IsHeaderCurrent()
 				|| Field->Target.CurrentName(Self->Context) != Field->Original) return false;
 			const auto Previous = Self->UndoId();
-			auto Error = Self->Workspace->CommitRename(Self->Context, Field->Target, Text, Creation.get());
+			auto Error = Self->Workspace.CommitRename(Self->Context, Field->Target, Text, Creation.get());
 			if (!Error.empty())
 			{
 				Field->SetToolTipText(Error);
@@ -649,11 +647,8 @@ namespace Durin::LevelEditor
 		auto Row = std::make_shared<MComponentTree>();
 		Row->Tree = Tree;
 		ComponentTree = Tree;
-		if (Workspace)
-		{
-			Tree->SetSelectAllCommand(Workspace->ComponentSelectAll);
-			Row->Commands = BindPartCommands(Selection.Component, Tree);
-		}
+		Tree->SetSelectAllCommand(Workspace.ComponentSelectAll);
+		Row->Commands = BindPartCommands(Selection.Component, Tree);
 		Row->Share = ComponentShare;
 		Row->CommitShare = [Weak](float Share) {
 			auto Self = Weak.lock();
@@ -714,14 +709,14 @@ namespace Durin::LevelEditor
 		Bar->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Actor)), {},
 			{.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
 		const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor};
-		if (!Selection.bMultiple && !Selection.bReadOnly && Workspace && Target.CurrentName(Context))
+		if (!Selection.bMultiple && !Selection.bReadOnly && Target.CurrentName(Context))
 		{
 			auto Name = std::make_shared<MEditableText>(ActorLabel,
 				[Weak, Parent = CurrentHeader, Target](const std::string& Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
 						|| !Self->IsSelectionCurrent() || !Self->IsHeaderCurrent()) return false;
-					auto Error = Self->Workspace->CommitRename(Self->Context, Target, Text);
+					auto Error = Self->Workspace.CommitRename(Self->Context, Target, Text);
 					if (Error.empty()) return true;
 					Self->Editor.ReportEditError(std::move(Error));
 					return false;

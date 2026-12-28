@@ -137,12 +137,11 @@ namespace Durin::PropertyEditor
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
 			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
 			std::shared_ptr<FNamePropertyEdit>, std::shared_ptr<FStringPropertyEdit>, std::shared_ptr<FCollectionPropertyEdit>>;
-		DURINED_API FRetainedPropertyRow(std::string_view InGroup, std::string_view InLabel, FBinding InBinding);
+		FRetainedPropertyRow(DObject& InOwner, const std::vector<FDetailGroup>& InGroups, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetMemberProperty(); }, Binding);
 		}
-		DURINED_API auto GroupPath() const -> std::string;
 		auto GetHandle() const -> std::shared_ptr<IPropertyHandle>
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetHandle(); }, Binding);
@@ -163,16 +162,8 @@ namespace Durin::PropertyEditor
 		FDetailWidgetRow Content;
 	};
 	using FRetainedDetailRow = std::variant<FRetainedPropertyRow, FRetainedCustomRow>;
-	DURINED_API auto BuildVisibleDetailRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedDetailRow>;
-
-	// Intersect customized layouts by reflected identity and placement, never by caption.
-	DURINED_API auto BuildCommonDetailRows(std::span<const IDetailLayoutBuilder* const> Layouts) -> std::vector<FRetainedDetailRow>;
-
-	DURINED_API auto BuildVisiblePropertyRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>;
-
-	// Custom rows stay first and claim their members before default grouping.
-	DURINED_API auto BuildRetainedPropertyRows(DObject& Owner, std::vector<FRetainedPropertyRow> Custom = {})
-		-> std::vector<FRetainedPropertyRow>;
+	// Rows borrow their layout handles. Multiple layouts intersect by reflected identity and placement.
+	DURINED_API auto BuildDetailRows(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> std::vector<FRetainedDetailRow>;
 
 	// Rows live until the form is rebuilt. An object can expose several leaves of one member.
 	class FRetainedPropertyRefresh

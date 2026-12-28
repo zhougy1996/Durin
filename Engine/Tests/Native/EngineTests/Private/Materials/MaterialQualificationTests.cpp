@@ -13,7 +13,6 @@
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "DObject/Package.h"
-#include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"

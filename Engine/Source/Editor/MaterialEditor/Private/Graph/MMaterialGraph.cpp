@@ -3,15 +3,13 @@
 #include "MaterialGraphSchema.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialGraphCreationShortcuts.h"
+#include "Graph/MaterialGraphEditorCommands.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialExpressionTextureSample.h"
 #include "Asset/MAssetDragDrop.h"
 #include "Asset/Load.h"
 #include "Texture/Texture2D.h"
 #include "Rendering/StaticTextureDisplaySource.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
 #include "Widgets/MControls.h"
 #include "Graph/MaterialGraphValueTypes.h"
 
@@ -145,17 +143,11 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto MMaterialGraph::Layout() -> void
+	auto MMaterialGraph::WithMenu(std::shared_ptr<const FMaterialGraphCommands> InCommands,
+		std::weak_ptr<const FMonaUICommandList> Parent) -> std::shared_ptr<MWidget>
 	{
-		auto C = Canvas.lock();
-		if (!C || ReadOnly) return;
-		std::string Error;
-		if (!C->EditorGraph->Layout(C->GetSelectedProgramNodes(), true, &Error)) C->ReportError(Error);
-		else Frame(false);
-	}
-
-	auto MMaterialGraph::WithMenu() -> std::shared_ptr<MWidget>
-	{
+		Commands = std::move(InCommands);
+		Actions = Commands->Bind(std::static_pointer_cast<MMaterialGraph>(shared_from_this()), std::move(Parent));
 		auto Overlay = std::make_shared<MOverlay>();
 		Overlay->AddChild(shared_from_this(), 0);
 		Menu = std::make_shared<MModalLayer>();
@@ -168,7 +160,8 @@ namespace Durin::MaterialEditor
 		auto C = Canvas.lock();
 		if (!C || ReadOnly) return;
 		const auto& Geometry = GetArrangedGeometry();
-		auto Center = Geometry.GetLocalSize() * .5f;
+		const auto Center = Geometry.GetLocalSize() * .5f;
+		Pointer = Center;
 		OpenMenu(Geometry.LocalToSurface(Center), C->ScreenToGraph(Center, {}), nullptr, true);
 	}
 
@@ -181,12 +174,12 @@ namespace Durin::MaterialEditor
 		std::optional<FCanvas::FPinHandle> Handle;
 		if (Pin) Handle.emplace(*Pin);
 		auto Run = [Weak = std::weak_ptr(std::static_pointer_cast<MMaterialGraph>(shared_from_this())),
-			Handle, Version = C->Revision](auto Command) {
+			Handle, Version = C->Revision, Selection = std::make_shared<const FGraphSelectionManager>(C->SelectionManager)](auto Command) {
 			auto View = Weak.lock();
 			if (!View || View->Menu->IsCollapsed()) return;
 			View->Menu->Close();
 			auto Current = View->Canvas.lock();
-			if (!Current || Current->Revision != Version) return;
+			if (!Current || Current->Revision != Version || Current->SelectionManager != *Selection) return;
 			auto* Live = Handle ? Handle->Resolve(*Current->EditorGraph) : nullptr;
 			if (Handle && !Live) return;
 			Command(*Current, Live);
@@ -199,6 +192,12 @@ namespace Durin::MaterialEditor
 			if (!Focus) Focus = Row;
 			Box->AddChild(Row);
 		};
+		auto CommandButton = [&](const FMonaUICommand& Command) {
+			if (!Actions->CanExecuteAction(Command)) return;
+			Button(Command->GetLabel(), [List = Actions, Command](FCanvas&, auto*) {
+				List->TryExecuteAction(Command);
+			});
+		};
 		if (Create)
 		{
 			auto Search = std::make_shared<MActionSearch>();
@@ -206,21 +205,14 @@ namespace Durin::MaterialEditor
 			Search->Actions = Graph.GetSchema().GetGraphContextActions(Graph, Pin);
 			Search->Choose = [Run, Position, Weak = std::weak_ptr(Search)](size_t I) {
 				if (auto Field = Weak.lock()) Run([&](FCanvas& Canvas, const FMaterialGraphPin* From) {
-					const auto& Action = Field->Actions[I];
-					if (auto* Node = Action.PerformAction(*Canvas.EditorGraph, int32(std::round(Position.x)), int32(std::round(Position.y)), From))
-					{
-						Canvas.SelectionManager.SelectOnly(Node->GetView().Node.Id);
-						Canvas.RememberCreation(Action);
-					}
-					else Canvas.ReportError("Unable to create " + Action.Name);
+					Canvas.CreateNode(Field->Actions[I], Position, From);
 				});
 			};
 			Search->Filter({});
 			Focus = Search;
 			Box->AddChild(std::make_shared<MLabel>(Pin ? "Find a compatible node" : "Find a node"));
 			Box->AddChild(Search);
-			if (!Pin && C->HasClipboard())
-				Button("Paste here", [Position](FCanvas& Canvas, auto*) { Canvas.PasteNodes(Position); });
+			if (!Pin) CommandButton(Commands->Paste);
 			Box->AddChild(Search->Results, FMonaBoxSize::Fill());
 		}
 		else
@@ -228,7 +220,7 @@ namespace Durin::MaterialEditor
 			if (Pin && !ReadOnly)
 			{
 				if (!Pin->LinkedTo.empty())
-					Button("Break links", [](FCanvas& Canvas, auto* Live) { Canvas.EditorGraph->GetSchema().BreakPinLinks(Live); });
+					Button("Break links", [](FCanvas& Canvas, auto* Live) { Canvas.BreakPinLinks(*Live); });
 				if (Pin->Direction == EMaterialGraphPinDirection::Input)
 				{
 					const auto& Input = Pin->GetOwningNode()->GetView().Inputs[Pin->DisplayIndex];
@@ -250,56 +242,29 @@ namespace Durin::MaterialEditor
 						});
 				}
 			}
-			const auto Ids = C->GetSelectedProgramNodes();
-			if (!Ids.empty() && !std::ranges::contains(Ids, C->OutputNodeId))
+			CommandButton(Commands->Copy);
+			if (auto* Selected = C->ResolveSingleSelectedNode(); !Pin && !ReadOnly && Selected && Selected->GetView().Node.IsConstant())
 			{
-				Button("Copy", [Ids](FCanvas& Canvas, auto*) { Canvas.CopyNodes(Ids); });
-				if (!ReadOnly)
-				{
-					if (!Pin && Ids.size() == 1 && Graph.FindNode(Ids.front())->GetView().Node.IsConstant())
-					{
-						const auto& Node = Graph.FindNode(Ids.front())->GetView().Node;
-						for (auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
-							EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
-							if (Node.ResultType != Type)
-								Button(std::string("Change to ") + GetProgramTypeName(Type), [Id = Node.Id, Type](FCanvas& Canvas, auto*) {
-									auto* Target = Canvas.EditorGraph->FindNode(Id);
-									Canvas.CheckCommand(Target->SetConstantValue(MakeParameterValue(Type, Target->GetView().Node.GetConstantLiteral())));
-								});
-						if (Graph.GetSchema().CanOwnParameters())
-							Button("Convert to parameter", [Id = Node.Id](FCanvas& Canvas, auto*) { Canvas.ConvertConstant(Id); });
-					}
-					Button("Duplicate", [Ids](FCanvas& Canvas, auto*) { Canvas.DuplicateNodes(Ids); });
-					Button("Cut", [Ids](FCanvas& Canvas, auto*) { Canvas.CutNodes(Ids); });
-					Button("Delete", [Ids](FCanvas& Canvas, auto*) { Canvas.RemoveNodes(Ids); });
-				}
+				const auto& Node = Selected->GetView().Node;
+				for (auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
+					EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
+					if (Node.ResultType != Type)
+						Button(std::string("Change to ") + GetProgramTypeName(Type), [Id = Node.Id, Type](FCanvas& Canvas, auto*) {
+							auto* Target = Canvas.EditorGraph->FindNode(Id);
+							Canvas.CheckCommand(Target->SetConstantValue(MakeParameterValue(Type, Target->GetView().Node.GetConstantLiteral())));
+						});
+				if (Graph.GetSchema().CanOwnParameters())
+					Button("Convert to parameter", [Id = Node.Id](FCanvas& Canvas, auto*) { Canvas.ConvertConstant(Id); });
 			}
-			Button("Frame selection", [Weak = weak_from_this()](FCanvas&, auto*) {
-				if (auto View = Weak.lock()) std::static_pointer_cast<MMaterialGraph>(View)->Frame();
-			});
+			CommandButton(Commands->Duplicate);
+			CommandButton(Commands->Cut);
+			CommandButton(Commands->Delete);
+			CommandButton(Commands->Frame);
 		}
 		auto Size = std::make_shared<MSizeBox>();
 		Size->SetConstraints({.Override = Create ? 380.f : 220.f}, {.Override = Create ? std::optional(360.f) : std::nullopt});
 		Size->SetContent(Box);
 		Menu->Open(Size, Focus, shared_from_this(), shared_from_this(), Anchor);
-	}
-
-	auto MMaterialGraph::Shortcut(EKey Key) -> bool
-	{
-		auto C = Canvas.lock();
-		if (!C || ReadOnly) return false;
-		for (const auto& Shortcut : MaterialGraphCreationShortcuts)
-		{
-			if (Shortcut.Key != Key) continue;
-			const auto Catalog = EnumerateCatalog();
-			auto Entry = std::ranges::find(Catalog, Shortcut.GetExpressionClass(), &FMaterialGraphCatalogEntry::ExpressionClass);
-			if (Entry == Catalog.end()) return false;
-			auto Position = C->ScreenToGraph(Pointer, {});
-			if (auto* Created = MakeCreationAction(*Entry).PerformAction(*C->EditorGraph, int32(Position.x), int32(Position.y)))
-				C->SelectionManager.SelectOnly(Created->GetView().Node.Id);
-			return true;
-		}
-		return false;
 	}
 
 	auto MMaterialGraph::OnDragOver(const FMonaDragDropEvent& Event) -> bool
@@ -317,27 +282,7 @@ namespace Durin::MaterialEditor
 		const auto Position = C->ScreenToGraph(Event.Pointer.Geometry.SurfaceToLocal(Event.Pointer.Position), {});
 		auto* Asset = LoadObject<DObject>(Op->Path);
 		if (!Asset || !Op->IsCurrent() || !IsMounted()) return false;
-		auto& Graph = *C->EditorGraph;
-		DMaterialGraphNode* Node = nullptr;
-		if (Cast<DMaterialFunctionInterface>(Asset))
-			Node = MakeFunctionCreationAction(Op->Path.ToString()).PerformAction(Graph, int32(Position.x), int32(Position.y));
-		else if (auto* Texture = Cast<DTexture2D>(Asset))
-		{
-			auto* Base = Cast<DMaterial>(Graph.GetMaterialOrFunction());
-			if (!Base) return false;
-			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample(NewObject<DMaterialExpressionTextureSampleParameter2D>());
-			Sample->Metadata.Id = FGuid::NewGuid();
-			Sample->Metadata.Name = FName(Texture->GetName());
-			for (int I = 1; Base->FindParameterDefinition(Sample->Metadata.Name); ++I)
-				Sample->Metadata.Name = FName(std::format("{}{}", Texture->GetName(), I));
-			Sample->Metadata.DisplayName = Sample->Metadata.Name.ToString();
-			Sample->DefaultValue.Texture = Texture;
-			Sample->TextureUsage = Texture->GetUsage();
-			if (Texture->GetUsage() == ETextureUsage::Normal) Sample->DefaultValue.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
-			Node = Graph.CreateExpression(*Sample, int32(Position.x), int32(Position.y));
-		}
-		if (!Node) return false;
-		C->SelectionManager.SelectOnly(Node->GetView().Node.Id);
+		if (!C->DropAsset(*Asset, Position)) return false;
 		Repaint();
 		return true;
 	}
@@ -346,12 +291,7 @@ namespace Durin::MaterialEditor
 	{
 		auto C = Canvas.lock();
 		if (!C) return {};
-		auto& Graph = *C->EditorGraph;
-		auto& Gesture = C->Interaction;
-		auto& Selection = C->SelectionManager;
 		const auto Type = Event.Type;
-		const bool Shift = Event.Has(EKeyModFlags::Shift);
-		const bool Command = Event.Has(EKeyModFlags::Control | EKeyModFlags::Super);
 		if (Type == EMonaInput::CaptureLost || Type == EMonaInput::FocusLost || Event.IsCancel())
 		{
 			Panning = false;
@@ -359,37 +299,13 @@ namespace Durin::MaterialEditor
 			Repaint();
 			return {.bHandled = Event.IsCancel(), .bRelease = true};
 		}
-		if (Type == EMonaInput::KeyDown)
-		{
-			if (Panning || !std::holds_alternative<FCanvas::FIdleInteraction>(Gesture)) return {};
-			const auto Ids = C->GetSelectedProgramNodes();
-			if (Event.Key == EKey::F) Frame();
-			else if (Command && Event.Key == EKey::A)
-				for (const auto& Node : Graph.GetNodes()) Selection.Add(C->SelectionKey(Node->GetView().Node.Id));
-			else if (Command && Event.Key == EKey::C) C->CopyNodes(Ids);
-			else if (ReadOnly) return {};
-			else if (!Command && !Shift && !Event.Has(EKeyModFlags::Alt) && !Event.bRepeat && Shortcut(Event.Key))
-			{
-				Repaint();
-				return {.bHandled = true};
-			}
-			else if (Command && Event.Key == EKey::X) C->CutNodes(Ids);
-			else if (Command && Event.Key == EKey::D) C->DuplicateNodes(Ids);
-			else if (Command && Event.Key == EKey::V) C->PasteNodes(C->ScreenToGraph(Pointer, {}));
-			else if (Event.Key == EKey::Delete || Event.Key == EKey::Backspace) C->RemoveNodes(Ids);
-			else return {};
-			Repaint();
-			return {.bHandled = true};
-		}
 		auto Local = Event.GetLocalPosition();
 		if (!Local) return {};
 		const FVector2f Mouse = *Local;
 		const auto Previous = std::exchange(Pointer, Mouse);
 		if (Type == EMonaInput::Wheel)
 		{
-			auto Anchor = C->ScreenToGraph(Mouse, {});
-			float Zoom = std::clamp(C->Zoom * std::pow(1.15f, Event.WheelDelta), .25f, 2.f);
-			C->SetViewport(Zoom, {Mouse.x - Anchor.x * Zoom, Mouse.y - Anchor.y * Zoom});
+			C->ZoomAt(Mouse, Event.WheelDelta);
 			Repaint();
 			return {.bHandled = true};
 		}
@@ -400,123 +316,59 @@ namespace Durin::MaterialEditor
 		}
 		if (Panning)
 		{
-			C->Pan.x += Mouse.x - Previous.x;
-			C->Pan.y += Mouse.y - Previous.y;
+			C->PanBy(Mouse - Previous);
 			Panning = Type != EMonaInput::MiddleUp;
 			Repaint();
 			return {.bHandled = true, .bRelease = !Panning};
 		}
-		if (Type == EMonaInput::Move && std::holds_alternative<FCanvas::FIdleInteraction>(Gesture)) return {};
-		auto& Visual = C->UpdateGraphGeometry();
-		C->ProjectGraphGeometry(Visual, {});
-		auto Hit = C->HitTest(Visual, {}, GetArrangedGeometry().GetLocalSize(), Mouse);
-		const auto* Input = Hit.InputNode ? Graph.FindNode(Hit.InputNode->View->Node.Id)->FindInputPin(Hit.InputNode->View->Inputs[Hit.InputIndex]) : nullptr;
-		const auto* Output = Hit.OutputNode ? Graph.FindNode(Hit.OutputNode->View->Node.Id)->GetOutputPin(int32(Hit.OutputIndex)) : nullptr;
+		if (Type == EMonaInput::Move)
+		{
+			if (C->IsIdle()) return {};
+			C->UpdateMove(Mouse, false);
+			Repaint();
+			return {.bHandled = true};
+		}
+		if (Type != EMonaInput::ContextMenu && Type != EMonaInput::Down && Type != EMonaInput::Up) return {};
+		const auto Hit = C->HitTest(GetArrangedGeometry().GetLocalSize(), Mouse);
+		const bool Shift = Event.Has(EKeyModFlags::Shift);
 		if (Type == EMonaInput::ContextMenu)
 		{
-			if (!std::holds_alternative<FCanvas::FIdleInteraction>(Gesture))
+			if (!C->IsIdle())
 			{
 				C->ResetInteraction();
 				Repaint();
 				return {.bHandled = true, .bRelease = true};
 			}
-			const auto* Pin = Input ? Input : Output;
-			if (Pin || Hit.Node)
-			{
-				auto Key = C->SelectionKey(Pin ? Pin->GetOwningNode()->GetView().Node.Id : Hit.Node->View->Node.Id);
-				if (!Selection.Contains(Key)) Selection.SelectOnly(Key);
-			}
-			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), Pin, !Pin && !Hit.Node);
-			Repaint();
-			return {.bHandled = true};
-		}
-		if (Type == EMonaInput::Down && Event.Has(EKeyModFlags::Alt))
-		{
-			if (!ReadOnly && (Input || Output)) Graph.GetSchema().BreakPinLinks(Input ? Input : Output);
+			if (Hit.Node) C->SelectNode(*Hit.Node);
+			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), Hit.Pin, !Hit.Node);
 			Repaint();
 			return {.bHandled = true};
 		}
 		if (Type == EMonaInput::Down)
 		{
-			LinkStart = Mouse;
-			if (Hit.bPinExpansion) C->ToggleNodePins(Hit.Node->View->Node.Id);
-			else if (!ReadOnly && Output) Gesture = FCanvas::FLinkingInteraction{FCanvas::FPinHandle(*Output)};
-			else if (!ReadOnly && Input) Gesture = FCanvas::FReconnectingInputInteraction{FCanvas::FPinHandle(*Input)};
+			if (Event.Has(EKeyModFlags::Alt))
+			{
+				if (!ReadOnly && Hit.Pin) C->BreakPinLinks(*Hit.Pin);
+				Repaint();
+				return {.bHandled = true};
+			}
+			if (Hit.bPinExpansion) C->ToggleNodePins(Hit.Node->GetView().Node.Id);
+			else if (!ReadOnly && Hit.Pin) C->BeginLink(*Hit.Pin, Mouse);
 			else if (Hit.Node)
 			{
-				auto Address = C->SelectionKey(Hit.Node->View->Node.Id);
-				if (Event.bDoubleClick && C->Services.OpenFunction)
-				{
-					auto* Call = Cast<DMaterialExpressionFunctionCall>(Graph.ResolveNode(Address)->GetMaterialExpression());
-					if (Call && Call->Function)
-					{
-						C->Services.OpenFunction(Call->Function->GetObjectPath());
-						return {.bHandled = true};
-					}
-				}
-				if (Command || Shift) Selection.Toggle(Address);
-				else if (!Selection.Contains(Address)) Selection.SelectOnly(Address);
-				if (!ReadOnly && Selection.Contains(Address))
-				{
-					auto* Owner = Graph.GetMaterialOrFunction();
-					auto* Base = Cast<DMaterial>(Owner);
-					FCanvas::FMovingInteraction Move{.StartMouse = Mouse,
-						.SemanticRevision = Base ? Base->GetMaterialContentRevision() : Cast<DMaterialFunction>(Owner)->GetFunctionRevision()};
-					for (const auto& Node : Visual.Nodes)
-						if (C->IsNodeSelected(Node.View->Node.Id))
-							Move.StartPositions.push_back({C->SelectionKey(Node.View->Node.Id), Node.View->Presentation.X, Node.View->Presentation.Y});
-					Gesture = std::move(Move);
-				}
+				if (Event.bDoubleClick && C->OpenNode(*Hit.Node)) return {.bHandled = true};
+				const bool Toggle = Shift || Event.Has(EKeyModFlags::Control | EKeyModFlags::Super);
+				if (C->SelectNode(*Hit.Node, Toggle) && !ReadOnly) C->BeginMove(Mouse);
 			}
-			else
-			{
-				if (!Shift) Selection.Clear();
-				Gesture = FCanvas::FMarqueeInteraction{Mouse};
-			}
+			else C->BeginMarquee(Mouse, Shift);
 			Repaint();
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
-		if (Type != EMonaInput::Move && Type != EMonaInput::Up) return {};
-		const bool Released = Type == EMonaInput::Up;
-		if (auto* Move = std::get_if<FCanvas::FMovingInteraction>(&Gesture))
-		{
-			Move->Draft = Move->StartPositions;
-			for (auto& Position : Move->Draft)
-			{
-				Position.X += int32(std::round((Mouse.x - Move->StartMouse.x) / C->Zoom));
-				Position.Y += int32(std::round((Mouse.y - Move->StartMouse.y) / C->Zoom));
-			}
-			if (Released && (Mouse.x != Move->StartMouse.x || Mouse.y != Move->StartMouse.y))
-			{
-				auto Draft = std::move(Move->Draft);
-				C->ResetInteraction();
-				std::string Error;
-				if (!Graph.MoveSelection(Draft, true, &Error)) C->ReportError(Error);
-			}
-		}
-		if (Released)
-		{
-			if (auto* Box = std::get_if<FCanvas::FMarqueeInteraction>(&Gesture))
-			{
-				auto Area = Rect(Box->Start, Mouse);
-				for (const auto& Node : Visual.Nodes)
-					if (Node.Minimum.x < Area.Max.x && Node.Maximum.x > Area.Min.x && Node.Minimum.y < Area.Max.y && Node.Maximum.y > Area.Min.y)
-						Selection.Add(C->SelectionKey(Node.View->Node.Id));
-			}
-			const bool Blank = !Input && !Output && !Hit.Node && !Event.bPointerOccluded
-				&& Event.Geometry.Clip.Contains(Event.Position);
-			const bool Reconnect = std::holds_alternative<FCanvas::FReconnectingInputInteraction>(Gesture);
-			if (auto* Link = std::get_if<FCanvas::FLinkingInteraction>(&Gesture)) Output = Link->Source.Resolve(Graph);
-			else if (auto* Link = std::get_if<FCanvas::FReconnectingInputInteraction>(&Gesture)) Input = Link->Destination.Resolve(Graph);
-			else Input = nullptr;
-			C->ResetInteraction();
-			if (Blank && (Input || Output))
-				OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), Input ? Input : Output, true);
-			else if (Input && Output && !Graph.GetSchema().TryCreateConnection(Input, Output, Reconnect || Shift))
-				C->ReportError("Incompatible pins or occupied input. Shift allows replacing a link.");
-		}
+		const auto* From = C->FinishDrag(Mouse, Hit.Pin, Shift);
+		if (From && !Hit.Node && !Event.bPointerOccluded && Event.Geometry.Clip.Contains(Event.Position))
+			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), From, true);
 		Repaint();
-		return {.bHandled = true, .bRelease = Released};
+		return {.bHandled = true, .bRelease = true};
 	}
 
 	auto MMaterialGraph::PaintPreview(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
@@ -626,8 +478,7 @@ namespace Durin::MaterialEditor
 		auto Surface = [&](FVector2f P) { return FVector2f{Bounds.Min.x + P.x, Bounds.Min.y + P.y}; };
 		if (auto* Box = std::get_if<FCanvas::FMarqueeInteraction>(&C->Interaction))
 			Out.push_back({Rect(Surface(Box->Start), Surface(Pointer)), Clip, 0x606699ff});
-		if (std::holds_alternative<FCanvas::FLinkingInteraction>(C->Interaction)
-			|| std::holds_alternative<FCanvas::FReconnectingInputInteraction>(C->Interaction))
-			Wire(Surface(LinkStart), Surface(Pointer));
+		if (auto* Link = std::get_if<FCanvas::FLinkingInteraction>(&C->Interaction))
+			Wire(Surface(Link->Start), Surface(Pointer));
 	}
 }

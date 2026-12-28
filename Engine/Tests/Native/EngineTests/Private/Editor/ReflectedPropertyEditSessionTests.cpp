@@ -1,3 +1,4 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
@@ -132,11 +133,6 @@ TEST(FReflectedPropertyEditSessionTests, DiscreteHandlesAndDoubleUseTypedHistory
 	auto Force = MakePropertyHandle(*Source.Get(), "bForce2D");
 	auto State = MakePropertyHandle(*Source.Get(), "TargetState");
 	auto Radius = MakePropertyHandle(*Source.Get(), "Radius");
-	const auto Rows = BuildRetainedPropertyRows(*Source.Get());
-	ASSERT_EQ(Rows.size(), 5u);
-	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FBoolPropertyEdit>>(Rows[1].Binding));
-	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FNumericPropertyEdit>>(Rows[2].Binding));
-	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FEnumPropertyEdit>>(Rows[3].Binding));
 	bool Flag = true;
 	ASSERT_EQ(Force->GetValue(Flag), FPropertyAccess::Success);
 	EXPECT_FALSE(Flag);
@@ -300,7 +296,9 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	Camera->SetRelativeLocation({1, 2, 3});
-	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Camera.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Location = MakePropertyHandle(*Camera.Get(), "RelativeLocation");
 	auto Projection = MakePropertyHandle(*Camera.Get(), "ProjectionSettings");
 	EXPECT_FALSE(Location->GetChildHandle("FieldOfViewDegrees"));
@@ -405,7 +403,9 @@ TEST(FReflectedPropertyEditSessionTests, RotationRowsPreviewAcrossPolesAndFollow
 	using namespace Durin::PropertyEditor;
 	FTestTransactorOwner History;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Camera.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Find = [&](FName Name) -> std::shared_ptr<FNumericPropertyEdit> {
 		for (const auto& Row : Rows)
 			if (Row.GetMemberProperty()->NamePrivate == "RelativeRotation" && Row.GetHandle()->GetProperty()->NamePrivate == Name)
@@ -465,7 +465,9 @@ TEST(FReflectedPropertyEditSessionTests, IntrinsicColorChannelsRespectHiddenAlph
 	using namespace Durin::PropertyEditor;
 	FTestTransactorOwner History;
 	TStrongObjectPtr<DPointLightComponent> Light(NewObject<DPointLightComponent>());
-	const auto Rows = BuildRetainedPropertyRows(*Light.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Light.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	std::shared_ptr<IPropertyHandle> Red;
 	int Channels = 0;
 	for (const auto& Row : Rows)
@@ -493,7 +495,9 @@ TEST(FReflectedPropertyEditSessionTests, StructLeavesUseTypedWritesResetAndIndep
 	using namespace Durin::PropertyEditor;
 	FTestTransactorOwner History;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Camera.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Find = [&](FName Member, FName Leaf) -> const FRetainedPropertyRow* {
 		for (const auto& Row : Rows)
 			if (Row.GetMemberProperty()->NamePrivate == Member && Row.GetHandle()->GetProperty()->NamePrivate == Leaf)

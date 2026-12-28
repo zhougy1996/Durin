@@ -444,7 +444,7 @@ durin_add_native_test(MaterialEditorInteractionTests
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp
 		${_durin_material_editor_private}/Graph/MMaterialGraph.cpp
-		${_durin_material_editor_private}/Widgets/MaterialNodeDetails.cpp
+		${_durin_material_editor_private}/Graph/MaterialGraphEditorCommands.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphCreationMenu.cpp
 		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp

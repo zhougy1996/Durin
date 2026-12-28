@@ -136,7 +136,7 @@ namespace
 		auto* Texture = Create<DTexture2D>("Diagnostic");
 		auto Layout = CreateDetailLayoutBuilder();
 		Layout->ApplyCustomization(Texture, Diagnostics);
-		const auto Rows = PropertyEditor::BuildVisibleDetailRows(*Layout);
+		const auto Rows = PropertyEditor::BuildDetailRows(std::array{Layout});
 		ASSERT_EQ(Rows.size(), 1u);
 		auto Content = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
 		auto Body = std::make_shared<MVerticalBox>();

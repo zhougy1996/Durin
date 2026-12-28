@@ -3,7 +3,7 @@
 #include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "MaterialGraph.h"
@@ -155,20 +155,14 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto Entries = EnumerateCatalog();
-	const auto IsParameter = [](const FMaterialGraphCatalogEntry& Entry) {
-		return (Entry.ExpressionClass == DMaterialExpressionScalarParameter::StaticClass() || Entry.ExpressionClass == DMaterialExpressionVector4Parameter::StaticClass())
-			|| (Entry.ExpressionClass == DMaterialExpressionTextureParameter::StaticClass());
-	};
-	std::erase_if(Entries, [&](const auto& Entry) { return !IsParameter(Entry); });
-	ASSERT_EQ(Entries.size(), 3u);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	for (const auto& Entry : Entries)
+	for (auto* Class : {DMaterialExpressionScalarParameter::StaticClass(), DMaterialExpressionVector4Parameter::StaticClass(),
+		DMaterialExpressionTextureParameter::StaticClass()})
 	{
-		ASSERT_NE(Entry.ExpressionClass, nullptr);
-		EXPECT_TRUE(Entry.ExpressionClass->IsChildOf(DMaterialExpressionParameter::StaticClass()));
+		ASSERT_NE(Class, nullptr);
+		EXPECT_TRUE(Class->IsChildOf(DMaterialExpressionParameter::StaticClass()));
 		const auto DefinitionCount = Material->GetParameterDefinitions().size();
-		const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Entry, 400, 200, {});
+		const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Class, {}, 400, 200, true);
 		ASSERT_TRUE(Created);
 		ASSERT_EQ(Created->size(), 1u);
 
@@ -182,7 +176,7 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 		EXPECT_EQ(Parameter->GetInput(0), nullptr);
 		const auto FirstId = Parameter->Metadata.Id;
 		EXPECT_TRUE(FirstId.IsValid());
-		EXPECT_EQ(Parameter->GetClass(), Entry.ExpressionClass);
+		EXPECT_EQ(Parameter->GetClass(), Class);
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_EQ(Material->FindParameterDefinition(FirstId), nullptr);
 		EXPECT_EQ(Material->GetParameterDefinitions().size(), DefinitionCount);
@@ -191,7 +185,7 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 		ASSERT_NE(Restored, nullptr);
 		EXPECT_EQ(Restored->Metadata.Id, FirstId);
 
-		const auto Second = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Entry, 0, 0, {});
+		const auto Second = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Class, {}, 0, 0, true);
 		ASSERT_TRUE(Second);
 		ASSERT_EQ(Second->size(), 1u);
 		const auto* SecondParameter = FindExpression<DMaterialExpressionParameter>(*Material, Second->front());

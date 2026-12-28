@@ -1,3 +1,4 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "Editor/PropertyViewTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
@@ -284,7 +285,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesUseNamedChannelsAndPublishIn
 	using namespace PropertyEditor;
 	const auto Layout = CreateDetailLayoutBuilder("Camera");
 	Layout->AddDefaultProperties(Component);
-	const auto Rows = BuildVisiblePropertyRows(*Layout);
+	const auto Rows = Durin::Tests::PropertyRows(Layout);
 	std::shared_ptr<FCollectionPropertyEdit> Count;
 	std::shared_ptr<FEnumPropertyEdit> Slot;
 	for (const auto& Row : Rows)
@@ -514,7 +515,9 @@ TEST(FReflectedPropertyViewTests, NumericMetadataRetainsExactWidthsAndVectorAxis
 	using namespace Durin::PropertyEditor;
 	FPropertyViewTestTransactorOwner History;
 	TStrongObjectPtr<DNumericMetadataObject> Object(NewObject<DNumericMetadataObject>());
-	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Object.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Find = [&](FName Member, FName Leaf) -> std::shared_ptr<FNumericPropertyEdit> {
 		for (const auto& Row : Rows)
 			if (Row.GetMemberProperty()->NamePrivate == Member && Row.GetHandle()->GetProperty()->NamePrivate == Leaf)
@@ -583,48 +586,6 @@ TEST(FReflectedPropertyViewTests, NumericMetadataRetainsExactWidthsAndVectorAxis
 	EXPECT_EQ(Object->Group.Direction.x, 0.f);
 }
 
-TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFieldsByIdentity)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
-	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
-	const auto Again = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 21u);
-	ASSERT_EQ(Again.size(), Rows.size());
-	// Fixed arrays have a count and typed slots. Empty dynamic collections keep their add actions.
-	std::vector<const FProperty*> Collections;
-	for (const auto& Row : Rows)
-		if (std::holds_alternative<std::shared_ptr<FCollectionPropertyEdit>>(Row.Binding))
-			Collections.push_back(Row.GetMemberProperty());
-	const auto& Reflection = GetPropertyViewHostTestReflection();
-	EXPECT_EQ(Collections, (std::vector<const FProperty*>{Reflection.SoftProperty, Reflection.ArrayProperty,
-		Reflection.MapProperty, Reflection.WeakProperty, Object->GetClass()->FindPropertyByName("Choices"),
-		Object->GetClass()->FindPropertyByName("Array")}));
-	std::vector<FRetainedPropertyRow> Numbers;
-	for (size_t I = 0; I < Rows.size(); ++I)
-	{
-		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
-		if (std::holds_alternative<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)) Numbers.push_back(Rows[I]);
-	}
-	constexpr std::array Groups{"Numbers", "General", "A|Shared", "A|Shared", "B|Shared", "Empty|Same", "Empty|Same"};
-	constexpr std::array Values{5, 4, 1, 3, 2, 6, 7};
-	ASSERT_EQ(Numbers.size(), Values.size());
-	for (size_t I = 0; I < Values.size(); ++I)
-	{
-		EXPECT_EQ(Numbers[I].GroupPath(), Groups[I]);
-		EXPECT_EQ(std::get<std::shared_ptr<FNumericPropertyEdit>>(Numbers[I].Binding)->Read(), Values[I]);
-	}
-	EXPECT_EQ(Rows.front().GetMemberProperty(), GetPropertyViewHostTestReflection().Property);
-	EXPECT_EQ(Numbers[2].Label, Numbers[4].Label);
-	EXPECT_EQ(Numbers[1].Label, "Fallback");
-	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Numbers[4].Binding)->IsEditable());
-	const auto Replaced = BuildRetainedPropertyRows(*Object.Get(), {{"Custom", "Override", Numbers[4].Binding}});
-	ASSERT_EQ(Replaced.size(), Rows.size());
-	EXPECT_EQ(Replaced.front().Label, "Override");
-	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.GroupPath() == "B|Shared"; }));
-}
-
 TEST(FReflectedPropertyViewTests, CommonLayoutsRespectSuppressedSlotsAndKeepFixedIndices)
 {
 	using namespace Durin;
@@ -652,9 +613,9 @@ TEST(FReflectedPropertyViewTests, CommonLayoutsRespectSuppressedSlotsAndKeepFixe
 	Second->HideProperty(MakePropertyHandle(*B.Get(), "Array", 0));
 	First->AddDefaultProperties(A.Get(), false);
 	Second->AddDefaultProperties(B.Get(), false);
-	const IDetailLayoutBuilder* Layouts[]{First.get(), Second.get()};
+	const std::array Layouts{First, Second};
 	size_t Found = 0;
-	for (const auto& Entry : BuildCommonDetailRows(Layouts))
+	for (const auto& Entry : BuildDetailRows(Layouts))
 	{
 		const auto* Row = std::get_if<FRetainedPropertyRow>(&Entry);
 		ASSERT_TRUE(Row);
@@ -747,7 +708,9 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	using namespace Durin::PropertyEditor;
 	FPropertyViewTestTransactorOwner History;
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
-	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Object.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Find = [&](FName Name) -> std::shared_ptr<FObjectPropertyEdit> {
 		const auto Field = Object->GetClass()->FindPropertyByName(Name);
 		const auto It = std::ranges::find(Rows, Field, &FRetainedPropertyRow::GetMemberProperty);
@@ -759,7 +722,7 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	ASSERT_TRUE(Soft && Weak);
 	const auto Layout = CreateDetailLayoutBuilder("Weak");
 	Layout->AddDefaultProperties(Object.Get(), false);
-	const auto Filtered = BuildVisiblePropertyRows(*Layout);
+	const auto Filtered = Durin::Tests::PropertyRows(Layout);
 	ASSERT_EQ(Filtered.size(), 4u);
 	EXPECT_EQ(std::ranges::count(Filtered, Weak->GetMemberProperty(), &FRetainedPropertyRow::GetMemberProperty), 1);
 	EXPECT_EQ(std::ranges::count(Filtered, GetPropertyViewHostTestReflection().WeakProperty,
@@ -849,7 +812,9 @@ TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcro
 	using namespace Durin::PropertyEditor;
 	FPropertyViewTestTransactorOwner History;
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
-	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Object.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	const auto Choice = std::ranges::find(Rows, Object->GetClass()->FindPropertyByName("Choice"), &FRetainedPropertyRow::GetMemberProperty);
 	ASSERT_NE(Choice, Rows.end());
 	const auto& Binding = std::get<std::shared_ptr<FEnumPropertyEdit>>(Choice->Binding);
@@ -897,11 +862,6 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	EXPECT_EQ(Object->Value, 9);
 	ASSERT_TRUE(Binding->Finish(false, Error));
 	EXPECT_EQ(Object->Value, 5);
-	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 10u);
-	EXPECT_EQ(Rows[0].Label, "Bounded Value");
-	EXPECT_EQ(Rows[0].GroupPath(), "Numbers");
-	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
 	ASSERT_TRUE(Binding->Begin(Error));
 	ASSERT_TRUE(Binding->Preview(6, Error));
 	Object->SetEditable(false);
@@ -914,9 +874,6 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Object->Value, 5);
-	const auto Locked = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Locked.size(), Rows.size());
-	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Locked.front().Binding)->IsEditable());
 	EXPECT_EQ(Binding->Read(), 5);
 	EXPECT_FALSE(Binding->Begin(Error));
 	FRetainedPropertyRefresh Refresh;

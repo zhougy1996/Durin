@@ -3,19 +3,27 @@
 
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Asset/AssetPicker.h"
-#include "Misc/StringHelper.h"
 #include "MaterialGraphExpressionRegistry.h"
 
 namespace Durin::MaterialEditor
 {
-	auto MakeCreationAction(const FMaterialGraphCatalogEntry& Entry) -> FMaterialGraphCreationAction
+	auto MakeCreationAction(const DClass* ExpressionClass) -> FMaterialGraphCreationAction
 	{
-		auto Id = std::format("expression:{}", Entry.ExpressionClass ? Entry.ExpressionClass->GetName() : std::string{});
-		return {.Id = std::move(Id),
-			.Name = Entry.OperationName, .Category = Entry.Category,
-			.Keywords = Entry.NormalizedSearchFields.back() + " " + Entry.Description,
-			.Description = Entry.Description, .Payload = Entry};
+		const auto* Description = FindMaterialExpressionDescription(ExpressionClass);
+		if (!Description || !CanCreateMaterialExpressionDirectly(*Description)) return {};
+		const auto* Default = Cast<DMaterialExpression>(ExpressionClass->GetDefaultObject());
+		std::string Keywords(Description->SearchKeywords);
+		for (int32 Index = 0; const auto Output = Default->GetOutput(Index); ++Index)
+		{
+			if (!Keywords.empty()) Keywords += ' ';
+			Keywords += GetProgramTypeName(Output->Type);
+		}
+		return {.Id = "expression:" + ExpressionClass->GetName(),
+			.Name = std::string(Description->Name), .Category = std::string(Description->Category),
+			.Keywords = std::move(Keywords), .Description = std::string(Description->Description),
+			.Payload = Description->ExpressionClass};
 	}
+
 	auto MakeFunctionCreationAction(std::string Path) -> FMaterialGraphCreationAction
 	{
 		return {.Id = "function:" + Path,
@@ -46,54 +54,6 @@ namespace Durin::MaterialEditor
 			.Category = "Functions", .Keywords = "function port",
 			.Payload = FMaterialGraphPortCreation{bOutput, Type}};
 	}
-	namespace
-	{
-		auto MakeCatalogEntry(const FMaterialExpressionDescription& Description) -> FMaterialGraphCatalogEntry
-		{
-			FMaterialGraphCatalogEntry Entry;
-			Entry.ExpressionClass = Description.ExpressionClass;
-			Entry.OperationName = Description.Name;
-			Entry.Category = Description.Category;
-			Entry.Description = Description.Description;
-			return Entry;
-		}
-
-		auto NormalizeSearchText(std::string_view Value) -> std::string
-		{
-			return StringUtils::FoldAscii(Value);
-		}
-
-		auto GetDescriptionSearchField(const FMaterialGraphCatalogEntry& Entry) -> std::string
-		{
-			const auto* Descriptor = FindMaterialExpressionDescription(Entry.ExpressionClass);
-			const auto Keywords = Descriptor ? Descriptor->SearchKeywords : std::string_view{};
-			return NormalizeSearchText(Keywords.empty() ? Entry.Description : Entry.Description + " " + std::string(Keywords));
-		}
-
-		auto GetOutputSearchField(const FMaterialGraphCatalogEntry& Entry) -> std::string
-		{
-			const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
-			std::string Types;
-			for (int32 Index = 0; const auto Output = Default->GetOutput(Index); ++Index)
-			{
-				if (!Types.empty()) Types += ' ';
-				Types += GetProgramTypeName(Output->Type);
-			}
-			return NormalizeSearchText(Types);
-		}
-
-		auto PrepareSearchFields(FMaterialGraphCatalogEntry& Entry) -> void
-		{
-			Entry.NormalizedSearchFields = {
-				NormalizeSearchText(Entry.OperationName),
-				NormalizeSearchText(Entry.Category),
-				GetDescriptionSearchField(Entry),
-				GetOutputSearchField(Entry),
-			};
-		}
-
-	}
-
 	auto FMaterialGraphNodeDescriptor::GetConstantLiteral() const -> FMaterialProgramLiteral
 	{
 		const auto* Value = std::get_if<FMaterialParameterValue>(&Data);
@@ -104,106 +64,5 @@ namespace Durin::MaterialEditor
 	{
 		return {.NodeId = Node.Id, .X = Node.bMaterialOutput ? 1280 : static_cast<int32>(Ordinal % 4) * 320,
 			.Y = Node.bMaterialOutput ? 0 : static_cast<int32>(Ordinal / 4) * 240};
-	}
-
-	auto EnumerateCatalog()
-		-> std::vector<FMaterialGraphCatalogEntry>
-	{
-		std::vector<FMaterialGraphCatalogEntry> Result;
-		for (const auto& Description : GetMaterialExpressionDescriptions())
-		{
-			if (!CanCreateMaterialExpressionDirectly(Description)) continue;
-			Result.push_back(MakeCatalogEntry(Description));
-		}
-		std::ranges::stable_sort(Result, {}, &FMaterialGraphCatalogEntry::OperationName);
-		for (FMaterialGraphCatalogEntry& Entry : Result) PrepareSearchFields(Entry);
-		return Result;
-	}
-
-	auto SearchCatalog(
-		std::string_view Query,
-		std::optional<EMaterialProgramValueType> SourceType)
-		-> std::vector<FMaterialGraphCatalogEntry>
-	{
-		return SearchCatalog(EnumerateCatalog(), Query, SourceType);
-	}
-
-	auto SearchCatalog(
-		std::span<const FMaterialGraphCatalogEntry> Catalog,
-		std::string_view Query,
-		std::optional<EMaterialProgramValueType> SourceType)
-		-> std::vector<FMaterialGraphCatalogEntry>
-	{
-		const std::vector<size_t> Indices = SearchCatalogIndices(
-			Catalog, Query, SourceType);
-		std::vector<FMaterialGraphCatalogEntry> Result;
-		Result.reserve(Indices.size());
-		for (const size_t Index : Indices) Result.push_back(Catalog[Index]);
-		return Result;
-	}
-
-	auto SearchCatalogIndices(
-		std::span<const FMaterialGraphCatalogEntry> Catalog,
-		std::string_view Query,
-		std::optional<EMaterialProgramValueType> SourceType)
-		-> std::vector<size_t>
-	{
-		const std::string Needle = NormalizeSearchText(Query);
-		struct FRankedEntry
-		{
-			size_t Index = 0;
-			uint8 Match = 3;
-			size_t Ordinal = 0;
-		};
-		std::vector<FRankedEntry> Ranked;
-		for (size_t Ordinal = 0; Ordinal < Catalog.size(); ++Ordinal)
-		{
-			const FMaterialGraphCatalogEntry& Entry = Catalog[Ordinal];
-			const auto* Description = FindMaterialExpressionDescription(Entry.ExpressionClass);
-			if (!Description || !CanCreateMaterialExpressionDirectly(*Description) || !Description->bShowInPalette) continue;
-			if (SourceType)
-			{
-				const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
-				if (!AcceptsCreationSource(*Default, *SourceType)) continue;
-			}
-			uint8 Match = Needle.empty() ? 3 : 4;
-			std::array<std::string, 4> FallbackSearchFields;
-			const std::array<std::string, 4>* SearchFields =
-				&Entry.NormalizedSearchFields;
-			if (std::ranges::all_of(*SearchFields,
-				[](const std::string& Field) { return Field.empty(); }))
-			{
-				FallbackSearchFields = {
-					NormalizeSearchText(Entry.OperationName),
-					NormalizeSearchText(Entry.Category),
-					GetDescriptionSearchField(Entry),
-					GetOutputSearchField(Entry),
-				};
-				SearchFields = &FallbackSearchFields;
-			}
-			for (const std::string& Haystack : *SearchFields)
-			{
-				if (Haystack == Needle) Match = std::min<uint8>(Match, 0);
-				else if (Haystack.starts_with(Needle)) Match = std::min<uint8>(Match, 1);
-				else if (Haystack.find(Needle) != std::string::npos)
-					Match = std::min<uint8>(Match, 2);
-			}
-			if (Match < 4) Ranked.push_back({Ordinal, Match, Ordinal});
-		}
-		std::ranges::sort(Ranked, [Catalog](const FRankedEntry& A,
-			const FRankedEntry& B) {
-			if (A.Match != B.Match) return A.Match < B.Match;
-			const FMaterialGraphCatalogEntry& EntryA = Catalog[A.Index];
-			const FMaterialGraphCatalogEntry& EntryB = Catalog[B.Index];
-			if (EntryA.Category != EntryB.Category)
-				return EntryA.Category < EntryB.Category;
-			if (EntryA.OperationName != EntryB.OperationName)
-				return EntryA.OperationName < EntryB.OperationName;
-			return A.Ordinal < B.Ordinal;
-		});
-		std::vector<size_t> Result;
-		Result.reserve(Ranked.size());
-		for (const FRankedEntry& Entry : Ranked) Result.push_back(Entry.Index);
-		return Result;
 	}
 }

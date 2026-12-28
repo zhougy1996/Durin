@@ -734,15 +734,13 @@ namespace Durin
 		const auto Version = ++RowGeneration;
 		auto Results = std::make_shared<MDetailsRows>();
 		const FDetailMenuHost Menu{Form, Form->Menu, Form->Search->GetInput()};
-		std::vector<const IDetailLayoutBuilder*> Layouts;
 		for (const auto& Layout : DetailLayouts)
 		{
 			Layout->SetSearchText(Filter);
 			Layout->RefreshSearchData();
-			Layouts.push_back(Layout.get());
 		}
-		const auto Fields = Layouts.size() > 1 ? PropertyEditor::BuildCommonDetailRows(Layouts) : Args.Project(*Layouts.front());
-		std::vector<std::string> Path{Layouts.front()->GetObject()->GetClass()->GetQualifiedName().ToString()};
+		const auto Fields = PropertyEditor::BuildDetailRows(DetailLayouts);
+		std::vector<std::string> Path{DetailLayouts.front()->GetObject()->GetClass()->GetQualifiedName().ToString()};
 		std::vector<std::shared_ptr<MDetailsGroup>> Branch;
 		for (const auto& Field : Fields)
 		{

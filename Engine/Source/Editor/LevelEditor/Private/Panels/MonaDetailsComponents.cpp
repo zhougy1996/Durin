@@ -168,22 +168,22 @@ namespace Durin::LevelEditor
 						&& *Parts == Self->SelectedParts && Self->CanRunPart(Action, Part);
 				}});
 		};
-		Bind(Workspace->ComponentAdd, EPartAction::Add);
-		Bind(Workspace->ComponentRename, EPartAction::Rename);
-		Bind(Workspace->Copy, EPartAction::Copy);
-		Bind(Workspace->Paste, EPartAction::Paste);
-		Bind(Workspace->Duplicate, EPartAction::Duplicate);
-		Bind(Workspace->DeleteSelection, EPartAction::Delete);
-		Bind(Workspace->ComponentBackspace, EPartAction::Delete);
-		Bind(Workspace->ComponentDetach, EPartAction::Reparent);
-		Bind(Workspace->ComponentMakeRoot, EPartAction::MakeRoot);
+		Bind(Workspace.ComponentAdd, EPartAction::Add);
+		Bind(Workspace.ComponentRename, EPartAction::Rename);
+		Bind(Workspace.Copy, EPartAction::Copy);
+		Bind(Workspace.Paste, EPartAction::Paste);
+		Bind(Workspace.Duplicate, EPartAction::Duplicate);
+		Bind(Workspace.DeleteSelection, EPartAction::Delete);
+		Bind(Workspace.ComponentBackspace, EPartAction::Delete);
+		Bind(Workspace.ComponentDetach, EPartAction::Reparent);
+		Bind(Workspace.ComponentMakeRoot, EPartAction::MakeRoot);
 		return List;
 	}
 
 	auto FMonaDetails::EditPart(EPartAction Action, FPart Part, FPart Parent, TObjectKey<DClass> Type) -> bool
 	{
 		auto Header = CurrentHeader.lock();
-		if (!Header || !CanEditComponents() || !IsHeaderCurrent() || !Settle(false) || !Prepare()
+		if (!Header || !CanEditComponents() || !IsHeaderCurrent() || !Settle(false)
 			|| Header != CurrentHeader.lock() || !CanEditComponents() || !IsHeaderCurrent()) return false;
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		auto* Component = Part.ResolveObjectPtr();
@@ -247,7 +247,7 @@ namespace Durin::LevelEditor
 		{
 			// Rebuilding the tree replaces the focused widget even when its selection is unchanged.
 			FocusTree = true;
-			if (Creation && Workspace) PendingRename = {FPart(Next), std::move(Creation)};
+			if (Creation) PendingRename = {FPart(Next), std::move(Creation)};
 			if (!Created.empty()) SelectParts(std::move(Created));
 			else if (Action == EPartAction::Delete)
 			{
@@ -331,7 +331,6 @@ namespace Durin::LevelEditor
 		}
 		else
 		{
-			if (!Workspace) return;
 			const auto Count = PartTargets(Part).size();
 			auto Actions = BindPartCommands(Part, Restore, Point);
 			auto Command = [&](const FMonaUICommand& Handle, bool ShowCount = false) {
@@ -346,19 +345,19 @@ namespace Durin::LevelEditor
 				Line->AddChild(Hint, 1, {.Padding = {0, 0, 10, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 				List->AddChild(Line);
 			};
-			Command(Workspace->ComponentAdd);
-			if (Count == 1) Command(Workspace->ComponentRename);
-			if (Component) Command(Workspace->Copy, true);
-			Command(Workspace->Paste);
+			Command(Workspace.ComponentAdd);
+			if (Count == 1) Command(Workspace.ComponentRename);
+			if (Component) Command(Workspace.Copy, true);
+			Command(Workspace.Paste);
 			if (Component)
 			{
-				Command(Workspace->Duplicate, true);
+				Command(Workspace.Duplicate, true);
 				if (Cast<DSceneComponent>(Component) && Component != Actor->GetRootComponent())
 				{
-					if (Count == 1) Command(Workspace->ComponentMakeRoot);
-					Command(Workspace->ComponentDetach);
+					if (Count == 1) Command(Workspace.ComponentMakeRoot);
+					Command(Workspace.ComponentDetach);
 				}
-				Command(Workspace->DeleteSelection, true);
+				Command(Workspace.DeleteSelection, true);
 			}
 		}
 		Menu->AddChild(List, FMonaBoxSize::Fill());

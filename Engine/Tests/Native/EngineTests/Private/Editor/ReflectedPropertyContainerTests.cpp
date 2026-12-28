@@ -1,3 +1,4 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "TransactionRecordTestSupport.h"
@@ -163,7 +164,9 @@ TEST(FReflectedPropertyEditSessionTests, ActorTagElementsUseNameHandlesAndJoinAn
 		ASSERT_TRUE(Tags->MoveElementTo(1, 0).value_or(false));
 	}
 	EXPECT_EQ(History->GetQueueLength(), 1u);
-	const auto Rows = BuildRetainedPropertyRows(*Actor.Get());
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Actor.Get(), false);
+	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	std::vector<FName> Names;
 	for (const auto& Row : Rows)
 		if (Row.GetMemberProperty()->NamePrivate == "Tags")
@@ -261,25 +264,21 @@ TEST(FReflectedPropertyEditSessionTests, ArrayRowsUseTypedValidationAndRebuildAf
 	auto& Entries = Camera->PostProcessSettings.WeightedBlendables;
 	Entries.resize(2);
 	Entries[0].Weight = .25f;
-	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
-	std::shared_ptr<FNumericPropertyEdit> Weight;
-	std::shared_ptr<FObjectPropertyEdit> Material;
-	std::shared_ptr<FCollectionPropertyEdit> First;
+	auto Field = MakePropertyHandle(*Camera.Get(), "PostProcessSettings")->GetChildHandle("WeightedBlendables");
+	auto Array = Field->AsArray();
+	ASSERT_TRUE(Array);
+	auto Item = Array->GetElement(0);
+	ASSERT_TRUE(Item);
+	auto Weight = FNumericPropertyEdit::BindScalar(Item->GetChildHandle("Weight"));
+	ASSERT_TRUE(Weight);
+	auto Object = Item->GetChildHandle("Object");
+	ASSERT_TRUE(Object);
+	FObjectPropertyEdit Material(Object, *Object->GetProperty());
+	auto First = std::make_shared<FCollectionPropertyEdit>(Field, Array, Array->GetSize().value(), 0);
 	FRetainedPropertyRefresh Refresh;
-	for (const auto& Row : Rows)
-	{
-		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding))
-		{
-			Refresh.Add(*Camera.Get(), *Item, (*Item)->Read(), [](FCollectionSize) {});
-			if ((*Item)->GetIndex() == 0) First = *Item;
-		}
-		if (!Row.GroupPath().ends_with("Post Process Materials|[0]")) continue;
-		if (Row.Label == "Weight") Weight = std::get<std::shared_ptr<FNumericPropertyEdit>>(Row.Binding);
-		if (Row.Label == "Material") Material = std::get<std::shared_ptr<FObjectPropertyEdit>>(Row.Binding);
-	}
-	ASSERT_TRUE(Weight && Material && First);
+	Refresh.Add(*Camera.Get(), First, First->Read(), [](FCollectionSize) {});
 	std::string Error;
-	EXPECT_FALSE(Material->Submit(FObjectKey(Camera.Get()), Error));
+	EXPECT_FALSE(Material.Submit(FObjectKey(Camera.Get()), Error));
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 	ASSERT_TRUE(Weight->Begin(Error)) << Error;
 	EXPECT_FALSE(Weight->Preview(2., Error));
@@ -703,10 +702,10 @@ TEST(FReflectedPropertyEditSessionTests, CommonMapKeysKeepOwnerValuesAndRejectPa
 	Second->ApplyRegisteredCustomizations(B.Get());
 	First->AddDefaultProperties(A.Get(), false);
 	Second->AddDefaultProperties(B.Get(), false);
-	const IDetailLayoutBuilder* Layouts[]{First.get(), Second.get()};
+	const std::array Layouts{First, Second};
 	std::shared_ptr<FCollectionPropertyEdit> Entry;
 	std::shared_ptr<FNumericPropertyEdit> NumberEdit;
-	for (const auto& Field : BuildCommonDetailRows(Layouts))
+	for (const auto& Field : BuildDetailRows(Layouts))
 	{
 		const auto* Row = std::get_if<FRetainedPropertyRow>(&Field);
 		if (!Row || Row->GetMemberProperty()->NamePrivate != "Values") continue;
@@ -831,7 +830,9 @@ TEST(FReflectedPropertyEditSessionTests, RetainedMapRowsUseTypedChildrenAndRetir
 	std::shared_ptr<FCollectionPropertyEdit> Entry;
 	std::shared_ptr<FStringPropertyEdit> Key;
 	std::shared_ptr<FNumericPropertyEdit> Value;
-	for (const auto& Row : BuildRetainedPropertyRows(*Object.Get()))
+	const auto DefaultLayout = CreateDetailLayoutBuilder();
+	DefaultLayout->AddDefaultProperties(Object.Get(), false);
+	for (const auto& Row : Durin::Tests::PropertyRows(DefaultLayout))
 	{
 		if (Row.GetMemberProperty()->NamePrivate != "Values") continue;
 		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding))

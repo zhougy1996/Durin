@@ -1,3 +1,4 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "PropertyEditor/DetailCustomization.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/PropertyHandle.h"
@@ -376,7 +377,7 @@ TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditI
 	ASSERT_EQ(Nested->GetChildren().size(), 1u);
 	EXPECT_NE(Nested->GetChildren().front()->GetWidgetRow(), nullptr);
 	Layout->SetSearchText({});
-	const auto Fields = BuildVisibleDetailRows(*Layout);
+	const auto Fields = BuildDetailRows(std::array{Layout});
 	ASSERT_EQ(Nested->GetChildren().size(), 2u);
 	EXPECT_EQ(Nested->GetChildren().front(), Item);
 	EXPECT_EQ(Item->GetRow()->GetPropertyHandle(), Member);
@@ -384,13 +385,13 @@ TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditI
 	EXPECT_EQ(NodeOf(std::get<FRetainedPropertyRow>(Fields.back()).GetHandle()), NodeOf(Slot));
 }
 
-TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsButIndependentRowsSurviveViewReplacement)
+TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsAndRetireHandlesTogether)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DFixedArrayDetailsTarget> Owner(NewObject<DFixedArrayDetailsTarget>());
 	FAssetDetails Customization;
-	std::shared_ptr<IPropertyHandle> ViewHandle, RowHandle, Independent;
+	std::shared_ptr<IPropertyHandle> ViewHandle, RowHandle;
 	{
 		const auto Parent = CreateDetailLayoutBuilder();
 		Parent->ApplyCustomization(Owner.Get(), Customization);
@@ -400,19 +401,14 @@ TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsButIndepende
 		ViewHandle = Parent->GetProperty("Values", 1);
 		EXPECT_EQ(NodeOf(ViewHandle), NodeOf(Child->GetProperty("Values", 1)));
 		Parent->AddChildLayout(std::move(Child), "Child");
-		auto Fields = BuildVisibleDetailRows(*Parent);
+		auto Fields = BuildDetailRows(std::array{Parent});
 		ASSERT_EQ(Fields.size(), 4u);
 		RowHandle = std::get<FRetainedPropertyRow>(Fields[2]).GetHandle();
 		EXPECT_EQ(NodeOf(RowHandle), NodeOf(ViewHandle));
-		auto Rows = BuildVisiblePropertyRows(*Parent);
-		ASSERT_EQ(Rows.size(), 4u);
-		Independent = Rows[2].GetHandle();
 	}
 	int32 Value = 0;
 	EXPECT_EQ(ViewHandle->GetValue(Value), FPropertyAccess::Fail);
 	EXPECT_EQ(RowHandle->SetValue(99), FPropertyAccess::Fail);
-	ASSERT_EQ(Independent->GetValue(Value), FPropertyAccess::Success);
-	EXPECT_EQ(Value, 20);
 }
 
 TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAndArrayIndex)
@@ -438,7 +434,7 @@ TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAnd
 	IndexedSearch->AddProperty(First.Get(), Values, 0, {.Label = "First Slot"});
 	IndexedSearch->AddProperty(First.Get(), Values, 1, {.Label = "Second Slot"}, "Edge Blend");
 	EXPECT_EQ(IndexedSearch->GetVisibleRowCount(), 1u);
-	const auto Selected = PropertyEditor::BuildVisiblePropertyRows(*IndexedSearch);
+	const auto Selected = Durin::Tests::PropertyRows(IndexedSearch);
 	ASSERT_EQ(Selected.size(), 2u);
 	EXPECT_EQ(Selected[1].Label, "Second Slot");
 	EXPECT_EQ(Selected[1].GetHandle()->GetIndexInArray(), 1u);
@@ -483,7 +479,7 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	Elements->SetSearchText("Values");
 	EXPECT_EQ(Elements->GetVisibleRowCount(), 2u);
 	using namespace PropertyEditor;
-	const auto Placed = BuildVisiblePropertyRows(*Elements);
+	const auto Placed = Durin::Tests::PropertyRows(Elements);
 	ASSERT_EQ(Placed.size(), 4u);
 	EXPECT_EQ(Placed[1].GetHandle()->GetIndexInArray(), 0u);
 	EXPECT_EQ(NodeOf(Placed[1].GetHandle()), NodeOf(FirstElement));
@@ -504,7 +500,7 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	Moved->AddDefaultProperties(First.Get());
 	Moved->SetSearchText("Values");
 	EXPECT_EQ(Moved->GetVisibleRowCount(), 3u);
-	const auto Group = BuildVisiblePropertyRows(*Moved);
+	const auto Group = Durin::Tests::PropertyRows(Moved);
 	ASSERT_EQ(Group.size(), 4u);
 	const auto Count = std::get<std::shared_ptr<FCollectionPropertyEdit>>(Group.front().Binding);
 	EXPECT_EQ(Count->Read(), (Durin::PropertyEditor::FCollectionSize{3, 3}));

@@ -1,3 +1,4 @@
+#include "Editor/DetailRowTestSupport.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Application/MonaInputBindingManager.h"
@@ -45,12 +46,12 @@ namespace
 {
 	using namespace Durin;
 
-	auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<PropertyEditor::FRetainedPropertyRow>
+	auto BuildComponentLayout(DSceneComponent& Component)
 	{
 		const auto Layout = CreateDetailLayoutBuilder();
 		Layout->ApplyRegisteredCustomizations(&Component);
 		Layout->AddDefaultProperties(&Component, false);
-		return PropertyEditor::BuildVisiblePropertyRows(*Layout);
+		return Layout;
 	}
 }
 
@@ -276,7 +277,8 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	auto Measure = [&](DSceneComponent& Owner, const char* Name) {
 		using Clock = std::chrono::steady_clock;
 		using Us = std::chrono::duration<double, std::micro>;
-		const auto Fields = BuildComponentPropertyRows(Owner);
+		const auto Layout = BuildComponentLayout(Owner);
+		const auto Fields = Durin::Tests::PropertyRows(Layout);
 		FRetainedPropertyRefresh Rows;
 		int Published = 0;
 		for (const auto& Row : Fields)
@@ -291,7 +293,8 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 			ASSERT_TRUE(Valid);
 			if (!Path) continue;
 			const auto BeginBuild = Clock::now();
-			const auto Fresh = BuildComponentPropertyRows(Owner);
+			const auto FreshLayout = BuildComponentLayout(Owner);
+			const auto Fresh = Durin::Tests::PropertyRows(FreshLayout);
 			const auto EndBuild = Clock::now();
 			ASSERT_EQ(Fresh.size(), Fields.size());
 			Out << Name << ',' << Frame << ',' << Fields.size() << ',' << Us(EndBuild - BeginBuild).count()
@@ -365,7 +368,8 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceRejectsInvalidTargetsAndSupport
 	ASSERT_TRUE(Sky);
 	TStrongObjectPtr<DTextureCube> First(NewObject<DTextureCube>());
 	TStrongObjectPtr<DTextureCube> Second(NewObject<DTextureCube>());
-	auto Fields = BuildComponentPropertyRows(*Sky);
+	const auto Layout = BuildComponentLayout(*Sky);
+	auto Fields = Durin::Tests::PropertyRows(Layout);
 	const auto It = std::ranges::find(Fields, Sky->GetClass()->FindPropertyByName("TextureCube"), &FRetainedPropertyRow::GetMemberProperty);
 	ASSERT_NE(It, Fields.end());
 	auto Binding = std::get<std::shared_ptr<FObjectPropertyEdit>>(It->Binding);
@@ -530,7 +534,7 @@ TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
 	auto HasDiagnostic = [&](bool IncludeTransient) {
 		auto Layout = CreateDetailLayoutBuilder();
 		Layout->AddDefaultProperties(Light.Get(), IncludeTransient);
-		return std::ranges::any_of(PropertyEditor::BuildVisiblePropertyRows(*Layout),
+		return std::ranges::any_of(Durin::Tests::PropertyRows(Layout),
 			[Field](const auto& Row) { return Row.GetMemberProperty() == Field; });
 	};
 	EXPECT_TRUE(HasDiagnostic(true));

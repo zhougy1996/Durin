@@ -1,5 +1,5 @@
 #include "MaterialExpressionParameters.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionNumeric.h"
@@ -17,6 +17,9 @@
 #include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "MaterialGraph.h"
+#include "MaterialGraphSchema.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Texture/Texture2D.h"
 #include "MaterialGraphEditInternals.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "MaterialGraphExpressionRegistry.h"
@@ -34,6 +37,16 @@ namespace Durin::MaterialEditor
 
 	namespace
 	{
+		auto InitializeParameter(DMaterialExpressionParameter& Parameter, const DMaterial& Material, std::string_view BaseName) -> void
+		{
+			auto& Metadata = Parameter.Metadata;
+			Metadata.Id = FGuid::NewGuid();
+			Metadata.Name = FName(BaseName);
+			for (uint32 Suffix = 1; Material.FindParameterDefinition(Metadata.Name); ++Suffix)
+				Metadata.Name = FName(std::format("{}{}", BaseName, Suffix));
+			Metadata.DisplayName = Metadata.Name.ToString();
+		}
+
 		auto LoadCreationFunction(const std::string& Name) -> DMaterialFunctionInterface*
 		{
 			FTopLevelAssetPath Path;
@@ -95,6 +108,25 @@ namespace Durin::MaterialEditor
 				Root ? &*Root : nullptr, std::move(Links), std::move(Outputs)).DidChange();
 		}
 	}
+	auto FMaterialGraphSchema::DroppedAssetOnGraph(DMaterialGraph& Graph, DObject& Asset, int32 X, int32 Y) const -> DMaterialGraphNode*
+	{
+		if (auto* Function = Cast<DMaterialFunctionInterface>(&Asset))
+			return Graph.InsertFunctionCall(*Function, X, Y);
+
+		auto* Texture = Cast<DTexture2D>(&Asset);
+		auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
+		if (!Texture || !Material || !CanOwnParameters()) return nullptr;
+		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample(
+			NewRegisteredMaterialExpression<DMaterialExpressionTextureSampleParameter2D>());
+		if (!Sample) return nullptr;
+		InitializeParameter(*Sample, *Material, Texture->GetName());
+		Sample->DefaultValue.Texture = Texture;
+		Sample->TextureUsage = Texture->GetUsage();
+		if (Sample->TextureUsage == ETextureUsage::Normal)
+			Sample->DefaultValue.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
+		return Graph.CreateExpression(*Sample, X, Y);
+	}
+
 	auto FMaterialGraphSchema::GetGraphContextActions(const DMaterialGraph& Graph,
 		const FMaterialGraphPin* Source) const -> std::vector<FMaterialGraphCreationAction>
 	{
@@ -110,10 +142,13 @@ namespace Durin::MaterialEditor
 				Destination = &View.Inputs[Source->DisplayIndex];
 			else Type = View.Outputs[Source->DisplayIndex].Type;
 		}
-		const auto Catalog = EnumerateCatalog();
 		std::vector<FMaterialGraphCreationAction> Actions;
-		for (const auto Index : SearchCatalogIndices(Catalog, "", Type))
-			Actions.push_back(MakeCreationAction(Catalog[Index]));
+		for (const auto& Description : GetMaterialExpressionDescriptions())
+			if (Description.bShowInPalette && CanCreateMaterialExpressionDirectly(Description))
+				Actions.push_back(MakeCreationAction(Description.ExpressionClass));
+		std::ranges::stable_sort(Actions, [](const auto& A, const auto& B) {
+			return std::tie(A.Category, A.Name) < std::tie(B.Category, B.Name);
+		});
 		for (bool Output : {false, true})
 			Actions.push_back(MakePortCreationAction(Output, Destination ? Destination->SourceType : Type.value_or(EMaterialProgramValueType::Float)));
 		std::vector<std::string> Paths;
@@ -149,8 +184,8 @@ namespace Durin::MaterialEditor
 		std::erase_if(Actions, [&](const auto& Action) {
 			if (!CanCreate(*Owner, Action, Type)) return true;
 			if (!Destination) return false;
-			if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload))
-				return !FirstCompatibleOutput(*Cast<DMaterialExpression>(Entry->ExpressionClass->GetDefaultObject()), *Destination);
+			if (const auto* ExpressionClass = std::get_if<DClass*>(&Action.Payload))
+				return !FirstCompatibleOutput(*Cast<DMaterialExpression>((*ExpressionClass)->GetDefaultObject()), *Destination);
 			if (const auto* Port = std::get_if<FMaterialGraphPortCreation>(&Action.Payload))
 				return Port->bOutput || !IsConnectionTypeCompatible(*Destination, Port->Type);
 			if (const auto* Path = std::get_if<std::string>(&Action.Payload))
@@ -176,9 +211,9 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphSchema::AllowsCreation(const DObject& Owner, const FMaterialGraphCreationAction& Action,
 		std::optional<EMaterialProgramValueType> Source) const -> bool
 	{
-		if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload))
+		if (const auto* ExpressionClass = std::get_if<DClass*>(&Action.Payload))
 		{
-			const auto* Class = Entry->ExpressionClass;
+			const auto* Class = *ExpressionClass;
 			if (!Class || !Class->IsChildOf(DMaterialExpression::StaticClass())) return false;
 			const auto* Default = Cast<DMaterialExpression>(Class->GetDefaultObject());
 			if (!Default || !Default->IsAllowedIn(&Owner)) return false;
@@ -223,8 +258,8 @@ namespace Durin::MaterialEditor
 		}
 		if (!Graph.GetSchema().AllowsCreation(*Owner, *this, SourceType))
 			return nullptr;
-		if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Payload))
-			return Graph.CreateCatalogNode(Entry->ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
+		if (const auto* ExpressionClass = std::get_if<DClass*>(&Payload))
+			return Graph.CreateCatalogNode(*ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
 		auto CreateUpstream = [&](DMaterialExpression& Expression) -> DMaterialGraphNode* {
 			if (!Expression.IsAllowedIn(Owner)) return nullptr;
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
@@ -429,14 +464,12 @@ namespace Durin::MaterialEditor
 		std::string DisplayName;
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
 		{
-			Parameter->Metadata.Id = FGuid::NewGuid();
-			const std::string BaseName = Cast<DMaterialExpressionTextureParameter>(Parameter) ? "TextureParameter"
+			const std::string_view BaseName = Cast<DMaterialExpressionTextureParameter>(Parameter) ? "TextureParameter"
 				: Parameter->GetParameterDefinition().Type == EMaterialParameterType::Vector4 ? "Float4Parameter" : "FloatParameter";
-			Parameter->Metadata.Name = FName(BaseName);
-			const auto* Material = Cast<DMaterial>(Owner.Get());
-			for (uint32 Suffix = 1; Material->FindParameterDefinition(Parameter->Metadata.Name); ++Suffix)
-				Parameter->Metadata.Name = FName(std::format("{}{}", BaseName, Suffix));
-			DisplayName = Parameter->Metadata.DisplayName = Parameter->Metadata.Name.ToString();
+			auto* Material = Cast<DMaterial>(Owner.Get());
+			if (!Material) return nullptr;
+			InitializeParameter(*Parameter, *Material, BaseName);
+			DisplayName = Parameter->Metadata.DisplayName;
 		}
 		bool bMissingRequiredInput = false;
 		if (auto* Blend = Cast<DMaterialExpressionBlendMaterialAttributes>(Expression.Get())) Blend->B = FirstInput;

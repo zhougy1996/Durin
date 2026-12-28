@@ -4,6 +4,7 @@
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "Graph/MMaterialGraph.h"
+#include "Graph/MaterialGraphEditorCommands.h"
 #include "Preview/OrbitAssetPreview.h"
 #include "SceneView.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -11,7 +12,7 @@
 #include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialGraphInteraction.h"
-#include "Graph/MaterialGraphCatalog.h"
+#include "MaterialGraphOperations.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -43,13 +44,12 @@ TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingEx
 	FMaterialGraphCanvas Canvas(*Replacement);
 	Canvas.RestoreSelectionFrom(Original);
 	EXPECT_TRUE(Canvas.IsNodeSelected(*Expression));
-	EXPECT_EQ(Canvas.GetSingleSelectedNode(), Replacement->FindNode(*Expression));
 	ASSERT_TRUE(Replacement->RemoveNodes(std::array{*Expression}, false));
 	EXPECT_FALSE(Canvas.IsNodeSelected(*Expression));
 	EXPECT_FALSE(Canvas.HasSelection());
 	ASSERT_TRUE(Original.SelectAndFrame(Graph->GetRootNode()->GetView().Node.Id));
 	Canvas.RestoreSelectionFrom(Original);
-	EXPECT_EQ(Canvas.GetSingleSelectedNode(), Replacement->GetRootNode());
+	EXPECT_TRUE(Canvas.IsMaterialRootSelected());
 }
 
 TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopiedNodePositions)
@@ -303,6 +303,7 @@ protected:
 	TStrongObjectPtr<DMaterialGraph> Graph;
 	std::shared_ptr<FMaterialGraphCanvas> Canvas;
 	std::shared_ptr<MMaterialGraph> Widget;
+	std::shared_ptr<FMaterialGraphCommands> Commands = std::make_shared<FMaterialGraphCommands>();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMonaWidgetRoot Root;
 	FGuid Id, Target;
@@ -329,7 +330,7 @@ protected:
 			.ReportError = [](std::string Message) { ADD_FAILURE() << Message; }});
 		Widget = std::make_shared<MMaterialGraph>(Canvas, false);
 		ASSERT_TRUE(Root.SetSurface({1100, 700}, 1));
-		ASSERT_TRUE(Root.SetContent(Widget->WithMenu()));
+		ASSERT_TRUE(Root.SetContent(Widget->WithMenu(Commands, {})));
 		Root.Update();
 		Input = {390, 40 + GraphNodePinOffset(Second->GetView())};
 		Output = {40 + GraphNodeWidth(First->GetView()), 40 + GraphNodePinOffset(First->GetView())};
@@ -346,6 +347,26 @@ protected:
 };
 
 INSTANTIATE_TEST_SUITE_P(MaterialAndFunction, FMonaMaterialGraphTests, ::testing::Bool());
+
+TEST_P(FMonaMaterialGraphTests, GraphCommandsFollowTheMountedDocumentAndRespectReadOnly)
+{
+	ASSERT_TRUE(Canvas->SelectAndFrame(Id));
+	const auto Editable = Widget->GetCommandList();
+	ASSERT_TRUE(Editable->CanExecuteAction(Commands->Delete));
+	auto ReadOnly = std::make_shared<MMaterialGraph>(Canvas, true);
+	auto Parent = std::make_shared<FMonaUICommandList>();
+	bool FellThrough = false;
+	ASSERT_TRUE(Parent->MapAction(Commands->Delete, {[&] { FellThrough = true; }}));
+	ASSERT_TRUE(Root.SetContent(ReadOnly->WithMenu(Commands, Parent)));
+	EXPECT_FALSE(Editable->TryExecuteAction(Commands->Delete));
+	const auto Actions = ReadOnly->GetCommandList();
+	EXPECT_TRUE(Actions->CanExecuteAction(Commands->Copy));
+	EXPECT_EQ(Actions->DispatchChord(Commands->Delete->ActiveChord, false), EMonaCommandResult::Blocked);
+	EXPECT_FALSE(FellThrough);
+	EXPECT_FALSE(Actions->CanExecuteAction(Commands->Cut));
+	EXPECT_FALSE(Actions->CanExecuteAction(Commands->Duplicate));
+	EXPECT_TRUE(Graph->FindNode(Id));
+}
 
 TEST_P(FMonaMaterialGraphTests, LosingCaptureCancelsMarqueeSelectionMove)
 {

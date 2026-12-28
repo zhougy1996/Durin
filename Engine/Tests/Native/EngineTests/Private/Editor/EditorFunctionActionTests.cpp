@@ -370,7 +370,7 @@ TEST(FEditorFunctionTests, DetailsActionChecksWriteAccessAndRequestsRefresh)
 	const auto Layout = CreateDetailLayoutBuilder();
 	Layout->ApplyRegisteredCustomizations(Target.Get());
 	Layout->AddFunction(*Target->GetClass()->FindFunctionByName("Run"));
-	const auto Rows = PropertyEditor::BuildVisibleDetailRows(*Layout);
+	const auto Rows = PropertyEditor::BuildDetailRows(std::array{Layout});
 	ASSERT_EQ(1u, Rows.size());
 	bool Allow = false;
 	int Refreshes = 0;

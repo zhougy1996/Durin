@@ -1,6 +1,5 @@
 #include "DObject/Class.h"
 #include "MaterialGraphPinTestSupport.h"
-#include "Graph/MaterialGraphCatalog.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "MaterialGraph.h"

@@ -143,7 +143,7 @@ TEST(FSplineDetailsCustomizationTests, BuildsPointControlsAndInvalidatesThemWhen
 	Builder->ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
 	using namespace Durin::PropertyEditor;
-	const auto Rows = BuildVisibleDetailRows(*Builder);
+	const auto Rows = BuildDetailRows(std::array{Builder});
 	ASSERT_EQ(Rows.size(), 1u);
 	const auto* Row = std::get_if<FRetainedCustomRow>(&Rows.front());
 	ASSERT_NE(Row, nullptr);
