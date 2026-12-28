@@ -6,6 +6,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/Mutex.h"
 #include "Threading/ParkingLot.h"
+#include "Threading/Private/EventCount.h"
 #include "Threading/Private/QueuedWorkNode.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
@@ -280,6 +281,54 @@ namespace Durin
 		EXPECT_EQ(ParkingLot::WakeAll(&Key), 1u);
 		Waiter.join();
 		EXPECT_TRUE(Result.bDidWake);
+	}
+
+	TEST(FTaskTests, EventCountPreservesNotificationsAndExpiresOnlyTheWaitingToken)
+	{
+		Private::FEventCount Event;
+		const uint64 Token = Event.PrepareWait();
+		EXPECT_FALSE(Event.WaitFor(Token, 0.001));
+		Event.Notify();
+		EXPECT_TRUE(Event.WaitFor(Token, 0));
+		EXPECT_FALSE(Event.WaitFor(Event.PrepareWait(), 0));
+	}
+
+	TEST(FTaskTests, EventCountRechecksItsGenerationAfterAnAddressWake)
+	{
+		Private::FEventCount Event;
+		const uint64 Token = Event.PrepareWait();
+		bool Changed = true;
+		std::thread Waiter([&] { Changed = Event.WaitFor(Token, 0.1); });
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		bool Woken = false;
+		while (!(Woken = ParkingLot::WakeOne(&Event).bDidWake) && std::chrono::steady_clock::now() < Deadline)
+			std::this_thread::yield();
+		Waiter.join();
+		EXPECT_TRUE(Woken);
+		EXPECT_FALSE(Changed);
+		Event.Notify();
+		EXPECT_TRUE(Event.WaitFor(Token, 0));
+	}
+
+	TEST(FTaskTests, EventCountBroadcastsOnlyToWaitersAtItsAddress)
+	{
+		std::array<Private::FEventCount, 128> Events;
+		// More live addresses than buckets exercise shared buckets as well.
+		std::array<bool, 128> Results{};
+		std::barrier Ready(static_cast<std::ptrdiff_t>(Results.size() + 1));
+		std::vector<std::thread> Threads;
+		for (size_t Index = 0; Index < Results.size(); ++Index)
+		{
+			Threads.emplace_back([&, Index] {
+				const uint64 Token = Events[Index].PrepareWait();
+				Ready.arrive_and_wait();
+				Results[Index] = Events[Index].WaitFor(Token, Index % 2 == 0 ? 5.0 : 0.02);
+			});
+		}
+		Ready.arrive_and_wait();
+		for (size_t Index = 0; Index < Events.size(); Index += 2) Events[Index].Notify();
+		for (auto& Thread : Threads) Thread.join();
+		for (size_t Index = 0; Index < Results.size(); ++Index) EXPECT_EQ(Index % 2 == 0, Results[Index]);
 	}
 
 	TEST(FMutexTests, SupportsInitialOwnershipTryLockAndStandardGuards)

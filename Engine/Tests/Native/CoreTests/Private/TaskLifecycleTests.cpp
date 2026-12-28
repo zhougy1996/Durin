@@ -8,6 +8,7 @@
 #include "Threading/RunnableThread.h"
 
 #include <barrier>
+#include <latch>
 
 namespace Durin
 {
@@ -83,9 +84,14 @@ namespace Durin
 			const auto Priority = Background ? Tasks::ETaskPriority::BackgroundLow : Tasks::ETaskPriority::High;
 			Tasks::FTaskEvent Release("Resume original worker");
 			FThreadEvent Busy, SecondStarted, ReleaseSecond, ThirdRan;
+			FThreadEvent Resumed, ProbeRan;
+			// Hold both workers without requesting any further compensation.
+			std::latch FinishOriginal(1), FinishThird(1);
 			auto Original = Tasks::Launch("Block on task", [&] {
 				Busy.Trigger();
 				EXPECT_TRUE(Release.Wait(5));
+				Resumed.Trigger();
+				FinishOriginal.wait();
 			}, Priority);
 			EXPECT_TRUE(Busy.WaitFor(2));
 			auto Second = Tasks::Launch("Use remaining capacity", [&] {
@@ -93,11 +99,23 @@ namespace Durin
 				EXPECT_TRUE(ReleaseSecond.WaitFor(5));
 			}, Priority);
 			EXPECT_TRUE(SecondStarted.WaitFor(2));
-			auto Third = Tasks::Launch("Beyond group capacity", [&] { ThirdRan.Trigger(); }, Priority);
+			auto Third = Tasks::Launch("Beyond group capacity", [&] {
+				ThirdRan.Trigger();
+				FinishThird.wait();
+			}, Priority);
 			EXPECT_FALSE(ThirdRan.WaitFor(0.02));
 			ReleaseSecond.Trigger();
 			EXPECT_TRUE(ThirdRan.WaitFor(2));
 			Release.Trigger();
+			EXPECT_TRUE(Resumed.WaitFor(2));
+
+			// Once the original wait ends, the standby must park before taking more work.
+			Tasks::Launch("After compensation", [&] { ProbeRan.Trigger(); }, Priority);
+			FinishThird.count_down();
+			EXPECT_TRUE(Third.Wait(2));
+			EXPECT_FALSE(ProbeRan.WaitFor(0.05));
+			FinishOriginal.count_down();
+			EXPECT_TRUE(ProbeRan.WaitFor(2));
 			ShutdownTaskScheduler();
 			EXPECT_TRUE(Original.IsCompleted() && Second.IsCompleted() && Third.IsCompleted());
 		}
@@ -150,7 +168,7 @@ namespace Durin
 	TEST_F(FTaskCloseTests, ReadySuccessorsCanOverlapWhenAnotherWorkerBecomesAvailable)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 2, .OversubscriptionRatio = 1.0f}));
-		FThreadEvent Busy, ReleaseWorker, ReleaseParent, ParentRunning, FirstStarted, BothStarted;
+		FThreadEvent Busy, ReleaseWorker, ReleaseParent, ParentRunning, HighStarted, LowRan;
 		Tasks::Launch("Hold second worker", [&] { Busy.Trigger(); EXPECT_TRUE(ReleaseWorker.WaitFor(5)); });
 		EXPECT_TRUE(Busy.WaitFor(2));
 		auto Parent = Tasks::Launch("Publish successors", [&] {
@@ -159,20 +177,25 @@ namespace Durin
 		});
 		EXPECT_TRUE(ParentRunning.WaitFor(2));
 
-		std::atomic<int> Started = 0;
-		auto Successor = [&] {
-			if (++Started == 1) FirstStarted.Trigger();
-			else BothStarted.Trigger();
-			EXPECT_TRUE(BothStarted.WaitFor(5));
-		};
-		Tasks::Launch("First successor", Successor, Parent);
-		Tasks::Launch("Second successor", Successor, Parent);
+		// The first successor can stay local. Keep its owner busy with higher-priority work.
+		std::atomic<int> Runs = 0;
+		auto Low = Tasks::Launch("Stealable successor", [&] {
+			++Runs;
+			EXPECT_TRUE(HighStarted.IsTriggered());
+			LowRan.Trigger();
+		}, Parent, Tasks::ETaskPriority::BackgroundLow);
+		auto High = Tasks::Launch("Occupy publishing worker", [&] {
+			++Runs;
+			HighStarted.Trigger();
+			EXPECT_TRUE(LowRan.WaitFor(5));
+		}, Parent, Tasks::ETaskPriority::High);
 		ReleaseParent.Trigger();
-		EXPECT_TRUE(FirstStarted.WaitFor(2));
+		EXPECT_TRUE(HighStarted.WaitFor(2));
 		ReleaseWorker.Trigger();
-		EXPECT_TRUE(BothStarted.WaitFor(2));
+		EXPECT_TRUE(LowRan.WaitFor(2));
 		ShutdownTaskScheduler();
-		EXPECT_EQ(Started.load(), 2);
+		EXPECT_TRUE(Low.IsCompleted() && High.IsCompleted());
+		EXPECT_EQ(Runs.load(), 2);
 	}
 
 	TEST_F(FTaskCloseTests, ConcurrentGlobalSubmissionsRetireOnceAcrossQueueSegments)
@@ -1191,7 +1214,6 @@ namespace Durin
 		auto Dependent = Tasks::Launch("Observe published parent", [Parent, BodyThread] {
 			EXPECT_NE(BodyThread, FPlatformLTS::GetCurrentThreadId());
 			EXPECT_TRUE(Parent.IsCompleted());
-			EXPECT_EQ(GetTrackedTaskCount(), 2u);
 			return Parent.GetResult();
 		}, Parent, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 

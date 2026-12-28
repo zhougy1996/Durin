@@ -1,10 +1,12 @@
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/QueuedWorkPriority.h"
+#include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 #include "Tasks/Pipe.h"
 #include "Tasks/TaskScheduler.h"
 
 #include <barrier>
+#include <latch>
 
 namespace Durin
 {
@@ -39,11 +41,16 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, WorkerCanDrainPipeWithOneBaseWorker)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		// Allow a second standby so the capacity limit cannot hide duplicate compensation.
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 3.0f}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("Start pipe after waiter");
-		FThreadEvent Waiting, Drained;
-		auto Item = Pipe.Launch("Delayed pipe work", [] {}, Gate);
+		FThreadEvent Waiting, InPipe, ProbeRan, Drained;
+		std::latch FinishItem(1);
+		auto Item = Pipe.Launch("Delayed pipe work", [&] {
+			InPipe.Trigger();
+			FinishItem.wait();
+		}, Gate);
 		auto Waiter = Tasks::Launch("Drain pipe", [&] {
 			Waiting.Trigger();
 			EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
@@ -52,8 +59,12 @@ namespace Durin
 		});
 		EXPECT_TRUE(Waiting.WaitFor(2));
 		Gate.Trigger();
-		// Let the scheduler make progress before the test thread can help.
+		EXPECT_TRUE(InPipe.WaitFor(2));
+		Tasks::Launch("Probe extra compensation", [&] { ProbeRan.Trigger(); });
+		EXPECT_FALSE(ProbeRan.WaitFor(0.05));
+		FinishItem.count_down();
 		EXPECT_TRUE(Drained.WaitFor(2));
+		EXPECT_TRUE(ProbeRan.WaitFor(2));
 		ShutdownTaskScheduler();
 		EXPECT_TRUE(Waiter.IsCompleted());
 		EXPECT_FALSE(Pipe.HasWork());

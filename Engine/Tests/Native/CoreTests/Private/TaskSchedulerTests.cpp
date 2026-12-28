@@ -1,9 +1,9 @@
 #include "NativeTaskEnvironment.h"
 #include "TaskLifecycleTestSupport.h"
-#include "Threading/ParkingLot.h"
 #include <gtest/gtest.h>
 
 #include <barrier>
+#include <latch>
 
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/Private/EventCount.h"
@@ -486,54 +486,6 @@ namespace Durin
 		Gate.Trigger();
 		ASSERT_TRUE(Dependent.IsCompleted());
 		EXPECT_EQ(7, Dependent.GetResult());
-	}
-
-	TEST(FTaskTests, EventCountPreservesNotificationsAndExpiresOnlyTheWaitingToken)
-	{
-		Private::FEventCount Event;
-		const uint64 Token = Event.PrepareWait();
-		EXPECT_FALSE(Event.WaitFor(Token, 0.001));
-		Event.Notify();
-		EXPECT_TRUE(Event.WaitFor(Token, 0));
-		EXPECT_FALSE(Event.WaitFor(Event.PrepareWait(), 0));
-	}
-
-	TEST(FTaskTests, EventCountRechecksItsGenerationAfterAnAddressWake)
-	{
-		Private::FEventCount Event;
-		const uint64 Token = Event.PrepareWait();
-		bool Changed = true;
-		std::thread Waiter([&] { Changed = Event.WaitFor(Token, 0.1); });
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-		bool Woken = false;
-		while (!(Woken = ParkingLot::WakeOne(&Event).bDidWake) && std::chrono::steady_clock::now() < Deadline)
-			std::this_thread::yield();
-		Waiter.join();
-		EXPECT_TRUE(Woken);
-		EXPECT_FALSE(Changed);
-		Event.Notify();
-		EXPECT_TRUE(Event.WaitFor(Token, 0));
-	}
-
-	TEST(FTaskTests, EventCountBroadcastsOnlyToWaitersAtItsAddress)
-	{
-		std::array<Private::FEventCount, 128> Events;
-		// More live addresses than buckets exercise shared buckets as well.
-		std::array<bool, 128> Results{};
-		std::barrier Ready(static_cast<std::ptrdiff_t>(Results.size() + 1));
-		std::vector<std::thread> Threads;
-		for (size_t Index = 0; Index < Results.size(); ++Index)
-		{
-			Threads.emplace_back([&, Index] {
-				const uint64 Token = Events[Index].PrepareWait();
-				Ready.arrive_and_wait();
-				Results[Index] = Events[Index].WaitFor(Token, Index % 2 == 0 ? 5.0 : 0.02);
-			});
-		}
-		Ready.arrive_and_wait();
-		for (size_t Index = 0; Index < Events.size(); Index += 2) Events[Index].Notify();
-		for (auto& Thread : Threads) Thread.join();
-		for (size_t Index = 0; Index < Results.size(); ++Index) EXPECT_EQ(Index % 2 == 0, Results[Index]);
 	}
 
 	TEST_F(FSingleWorkerTaskTests, MultipleWaitersObserveTheSameOutcome)
@@ -1116,6 +1068,34 @@ namespace Durin
 		ShutdownTaskSystem();
 		EXPECT_TRUE(Worker.IsCompleted());
 		EXPECT_EQ(0u, GetTrackedTaskCount());
+	}
+
+	TEST(FTaskDiagnosticsTests, WorkerQueueDepthIncludesDeliveriesClaimedByWaiters)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		FThreadEvent Busy;
+		std::latch Resume(1);
+		Tasks::Launch("Hold worker", [&] { Busy.Trigger(); Resume.wait(); });
+		EXPECT_TRUE(Busy.WaitFor(2));
+		EXPECT_EQ(GetWorkerQueueDepth(), 0u);
+
+		std::array<Tasks::FTask, 8> Batch;
+		std::atomic<uint32> Runs = 0;
+		for (auto& Task : Batch)
+			Task = Tasks::Launch("Counted delivery", [&] { ++Runs; });
+		EXPECT_EQ(GetWorkerQueueDepth(), Batch.size());
+
+		// Waiting can execute a body, but only the worker removes its queue entry.
+		for (size_t Index = 0; Index < Batch.size() / 2; ++Index)
+			EXPECT_TRUE(Batch[Index].Wait(2));
+		EXPECT_EQ(Runs.load(), Batch.size() / 2);
+		EXPECT_EQ(GetWorkerQueueDepth(), Batch.size());
+
+		Resume.count_down();
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Runs.load(), Batch.size());
+		EXPECT_EQ(GetWorkerQueueDepth(), 0u);
 	}
 
 	TEST(FTaskDiagnosticsTests, ReportsLiveCountersAcrossShutdownAndRestart)
