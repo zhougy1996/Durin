@@ -2,9 +2,7 @@
 
 include_guard(GLOBAL)
 
-include("${CMAKE_CURRENT_LIST_DIR}/TargetDependencyClosure.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PlatformSources.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NativeTestDeclaration.cmake")
 
 function(durin_module_log project_name module_name)
 	message(STATUS "[${project_name}] Module: ${module_name}")

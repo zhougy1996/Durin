@@ -73,7 +73,7 @@ set_tests_properties(Durin.MonaModuleBoundary PROPERTIES
 	TIMEOUT 30
 )
 
-durin_validate_native_test_source_ownership("${CMAKE_CURRENT_LIST_DIR}")
+durin_record_native_test_inventory("${CMAKE_CURRENT_LIST_DIR}")
 
 # Explicit cross-preset qualification. Ordinary builds and CTest runs need only their own preset.
 if(WIN32 AND DURIN_WITH_EDITOR AND CMAKE_BUILD_TYPE STREQUAL "Debug")

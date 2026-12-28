@@ -251,13 +251,17 @@ test-linkable. A small module-owned test target may compile the specific
 private implementation it exercises when exporting a DLL symbol or inventing
 a production component would distort the production architecture.
 
-CMake writes `<BuildDir>/DurinNativeTestRegistry.json` for DevTool selection
-and listing. Schema 10 identifies the source directory, binary directory and
+During configuration, CMake passes the enabled test declarations to Python
+in one batch. Python validates the kind, normalizes and checks the domains,
+modules and backends, then atomically publishes
+`<BuildDir>/DurinNativeTestRegistry.json` for DevTool selection and listing.
+Schema 10 identifies the source directory, binary directory and
 preset. Each target records its name, effective kind, domains, modules,
 backends, resource locks and private source owner. DevTool rejects a missing,
 unsupported or mismatched registry.
 
-CMake checks source ownership and explicit exclusions during configuration.
+CMake watches the native source tree for membership changes. During configuration,
+Python checks source ownership and explicit exclusions before publishing the registry.
 Source paths, project descriptors and exclusion lists stay out of the registry.
 CMake resolves the execution host when registering tests with CTest.
 
@@ -324,7 +328,7 @@ measurement policy into engine shutdown or weaken validation to reduce memory.
 Case-level parallel safety is the default for explicit case diagnostic mode. If
 a target cannot run cases concurrently, add `SERIAL` to its registration. Explicit
 shared resources must come from the lock registry in
-[NativeTestRegistration.cmake](../../../CMake/Project/NativeTestRegistration.cmake).
+[NativeTestRegistration.cmake](../../../CMake/Testing/NativeTestRegistration.cmake).
 
 - `durin-gpu`: exclusive ownership of the physical GPU/device lifecycle.
 - `durin-rhi-lifecycle`: exclusive ownership of real RHI backend startup,

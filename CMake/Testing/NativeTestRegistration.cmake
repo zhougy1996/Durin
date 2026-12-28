@@ -1,8 +1,6 @@
 # CTest execution hosts, scheduling and GoogleTest discovery.
 include(GoogleTest)
 
-set(DURIN_NATIVE_TEST_KINDS ordinary qualification characterization)
-
 function(durin_configure_macos_native_test_application_layout target_name)
 	set(_durin_application_artifact_configuration "${CMAKE_BUILD_TYPE}")
 	if(NOT _durin_application_artifact_configuration)
@@ -81,9 +79,6 @@ endfunction()
 
 function(durin_resolve_native_test_execution_policy
 	out_case_labels out_target_labels target_name kind)
-	if(NOT kind IN_LIST DURIN_NATIVE_TEST_KINDS)
-		message(FATAL_ERROR "${target_name} KIND '${kind}' is invalid.")
-	endif()
 	set(_durin_labels native-test "${target_name}" "kind-${kind}")
 	set(_durin_case_labels)
 	if(NOT kind STREQUAL "qualification")

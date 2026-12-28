@@ -1,4 +1,5 @@
 # Public declaration and executable setup. Only the declaration parses TEST_* arguments.
+include("${CMAKE_CURRENT_LIST_DIR}/NativeTestDeployment.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistration.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistry.cmake")
 
@@ -90,24 +91,14 @@ function(durin_add_native_test target_name)
 	durin_resolve_native_test_resource_locks(_locks "${target_name}"
 		"${TEST_SERIAL}" "${TEST_RESOURCE_LOCKS}")
 
-	durin_validate_native_test_metadata_value(_kind kind "${TEST_KIND}")
-	foreach(_dimension IN LISTS _dimensions)
-		string(TOLOWER "${_dimension}" _name)
-		durin_normalize_native_test_metadata_list(TEST_${_dimension} "${_name}" ${TEST_${_dimension}})
-		set_property(TARGET ${target_name} PROPERTY DURIN_TEST_${_dimension} "${TEST_${_dimension}}")
-	endforeach()
-	_durin_validate_native_test_private_sources("${target_name}" "${TEST_PRIVATE_SOURCE_OWNER}")
-	set_target_properties(${target_name} PROPERTIES
-		DURIN_TEST_KIND "${_kind}"
-		DURIN_TEST_DISCOVERY_RESOURCE_LOCKS "${_locks}"
-		DURIN_TEST_PRIVATE_SOURCE_OWNER "${TEST_PRIVATE_SOURCE_OWNER}"
-	)
+	string(TOLOWER "${TEST_KIND}" _kind)
+	durin_record_native_test("${target_name}" "${_kind}" "${TEST_DOMAINS}" "${TEST_MODULES}"
+		"${TEST_BACKENDS}" "${_locks}" "${TEST_PRIVATE_SOURCE_OWNER}")
 
 	durin_resolve_native_test_execution_policy(_case_labels _target_labels "${target_name}" "${_kind}")
 	durin_test_register_runtime_dependency_closure("${target_name}" ${TEST_RUNTIME_ONLY_TARGETS})
 	_durin_discover_native_test("${target_name}" "${_host}" "${_locks}"
 		"${_case_labels}" "${_target_labels}" "${TEST_TIMEOUT}" "${TEST_PROCESSORS}")
-	set_property(GLOBAL APPEND PROPERTY DURIN_NATIVE_TEST_TARGETS "${target_name}")
 endfunction()
 
 function(add_durin_test target_name)
@@ -140,8 +131,6 @@ function(add_durin_test target_name)
 	target_link_libraries(${target_name} PRIVATE NativeTestSupport)
 
 	durin_target_apply_common_definitions(${target_name} ${target_name})
-
-	_durin_record_native_test_sources("${target_name}" ${ARGN})
 
 	target_compile_definitions(${target_name} PRIVATE
 		DURIN_TEST_DATA_DIR="$<TARGET_GENEX_EVAL:${target_name},$<TARGET_PROPERTY:${target_name},DURIN_TEST_DATA_DIR>>"

@@ -1,0 +1,97 @@
+"""Exercise Game receipt planning and incremental publication without compiling the engine."""
+import json
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from test_contracts import validator
+
+
+ROOT = Path(__file__).resolve().parents[5]
+SCRIPTS = ROOT / "Engine/Scripts/Build"
+assemble = runpy.run_path(str(SCRIPTS / "game_receipt_inputs.py"))["assemble"]
+
+
+def test_macos_plan_keeps_link_only_targets_and_checks_redistribution(tmp_path):
+    graph = tmp_path / "Targets.tsv"
+    facts = (
+        "1.0\tMacOS\tarm64\tRelease\tDurinGame\tabi\tSample\tclang\t\tcompat\n"
+        "target\tDurinLauncher\tEXECUTABLE\t\t\tSDK::Headers\tRenderer\tlauncher\tlauncher\t\t\n"
+        "target\tSDK::Headers\tINTERFACE_LIBRARY\t\t\t\t\tunused\tunused\t\t\n"
+        "target\tRenderer\tMODULE_LIBRARY\tPlugin\t\t\t\tlib.dylib\tlib.dylib\tMIT\tvendor\n"
+    )
+    graph.write_text(facts, encoding="utf-8")
+    plan = assemble(graph)
+    assert "module\tDurinLauncher\tEngine\tSDK__Headers\tRenderer\n" in plan
+    assert "module\tSDK__Headers\tEngine" in plan and "unused" not in plan
+    assert "Binaries/MacOS/Sample\t" in plan and "crt\t" not in plan
+    assert "NativeLibrary\tlib.dylib\tBinaries/MacOS/lib.dylib\tMIT\tvendor" in plan
+    graph.write_text(facts.replace("MIT\tvendor", "\t"), encoding="utf-8")
+    with pytest.raises(ValueError, match="Renderer needs license"):
+        assemble(graph)
+
+
+@pytest.mark.skipif(not shutil.which("ninja") or not shutil.which("cmake"), reason="Requires CMake and Ninja")
+def test_game_receipt_incremental_publication(tmp_path):
+    workspace = tmp_path / "source tree"
+    build = tmp_path / "build tree"
+    engine = workspace / "Engine"
+    scripts = engine / "Scripts/Build"
+    scripts.mkdir(parents=True)
+    for script in ("game_receipt_inputs.py", "target_receipt.py", "build_depfile.py"):
+        shutil.copyfile(SCRIPTS / script, scripts / script)
+    for path in ("CMakePresets.json", "Durin.dworkspace", "Engine/Engine.dproject",
+                 "Engine/Core.dmodule", "Engine/launcher.exe", "Engine/Core.dll", "Engine/data.bin"):
+        (workspace / path).touch()
+    (engine / "catalog.json").write_text('{"Modules":[],"Inputs":[]}')
+    (engine / "compat").write_text("0" * 64)
+    (workspace / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.24)
+project(Probe NONE)
+include("{ROOT.as_posix()}/CMake/Deployment/GameReceipt.cmake")
+set(Python_EXECUTABLE "{Path(sys.executable).as_posix()}")
+set(DURIN_WORKSPACE_DIR "${{CMAKE_SOURCE_DIR}}")
+set(DURIN_ENGINE_VERSION_STRING 1.0)
+set(DURIN_RUNTIME_VARIANT DurinGame)
+set(DURIN_TARGET_PLATFORM Win64)
+set(WIN32 TRUE)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
+set(CMAKE_CXX_COMPILER "VS/MSVC/14.44.35207/bin/cl.exe")
+set(CMAKE_EXECUTABLE_SUFFIX ".exe")
+set(DURIN_COOK_COMPATIBILITY_FILE "{engine.as_posix()}/compat")
+add_executable(DurinLauncher IMPORTED)
+set_target_properties(DurinLauncher PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/launcher.exe"
+    DURIN_DYNAMIC_DEPENDENCIES Core)
+add_library(Core SHARED IMPORTED)
+set_target_properties(Core PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/Core.dll"
+    DURIN_MODULE_DESCRIPTOR "{engine.as_posix()}/Core.dmodule"
+    DURIN_DECLARED_RUNTIME_FILES "{engine.as_posix()}/data.bin|Data/data.bin|RuntimeData||")
+set_property(GLOBAL PROPERTY DURIN_PLUGIN_CATALOG_Sample "{engine.as_posix()}/catalog.json")
+durin_register_game_project(Sample "{engine.as_posix()}/Engine.dproject" "")
+durin_generate_game_receipts()
+""", encoding="utf-8")
+    subprocess.run(["cmake", "-G", "Ninja", "-S", workspace, "-B", build,
+                    "-DCMAKE_BUILD_TYPE=Debug"], check=True)
+    receipt = build / "TargetReceipts/Sample/Debug/TargetReceipt.json"
+    assert not receipt.exists()
+
+    def run():
+        subprocess.run(["ninja", "-C", build, "SampleGameReceipt"], check=True)
+        return json.loads(receipt.read_text(encoding="utf-8"))
+
+    first = run()
+    validator("target-receipt-v1.schema.json").validate(first)
+    assert first["Prerequisites"]["MinimumVersion"] == "14.44.35207.0"
+    assert {p["Destination"] for p in first["Products"]} == {
+        "Binaries/Win64/Sample.exe", "Binaries/Win64/Core.dll", "Data/data.bin"}
+    stamp = receipt.stat().st_mtime_ns
+    run()
+    assert receipt.stat().st_mtime_ns == stamp
+    (engine / "Core.dmodule").write_text("changed descriptor")
+    assert run()["InputFingerprint"] != first["InputFingerprint"]
+    (engine / "data.bin").write_bytes(b"changed data")
+    assert run()["Products"] != first["Products"]

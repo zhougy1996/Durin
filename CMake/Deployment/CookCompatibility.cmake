@@ -2,11 +2,11 @@ include_guard(GLOBAL)
 
 set(DURIN_COOK_COMPATIBILITY_FILE "${CMAKE_BINARY_DIR}/CookCompatibility.sha256")
 
-function(durin_add_cook_compatibility)
+function(durin_add_cook_compatibility project_files)
     # Configuration-independent Cook schema/provider source contract. It excludes
     # authored content and project settings; those remain ordinary Cook inputs.
     set(_cook_inputs ${DURIN_DHT_TOOL_INPUTS})
-    foreach(_project_file IN LISTS DURIN_WORKSPACE_PROJECT_FILES)
+    foreach(_project_file IN LISTS project_files)
         get_filename_component(_project_root "${_project_file}" DIRECTORY)
         file(GLOB_RECURSE _runtime_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
             "${_project_root}/Source/Runtime/*.h" "${_project_root}/Source/Runtime/*.cpp"

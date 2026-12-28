@@ -1,8 +1,6 @@
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/CookCompatibility.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/ExportComponent.cmake")
 
-function(add_durin_workspace)
+function(add_durin_workspace out_project_files)
 
 	set(_workspace_dir "${CMAKE_SOURCE_DIR}/Tools/DurinDevTool/durin_dev_tool/workspace")
 	set(_loader "${_workspace_dir}/manifest.py")
@@ -41,8 +39,5 @@ function(add_durin_workspace)
 	file(GENERATE OUTPUT "${_core_dir}/Generated/Modules/ModulePaths.gen.h"
 		CONTENT "#pragma once\nnamespace Durin { inline constexpr const char* GModulePaths[][2] = {\n${_module_paths}}; }\n")
 
-    durin_add_cook_compatibility()
-	durin_generate_plugin_builds()
-	durin_generate_game_receipts()
-    durin_generate_export_component()
+	set(${out_project_files} "${DURIN_WORKSPACE_PROJECT_FILES}" PARENT_SCOPE)
 endfunction()

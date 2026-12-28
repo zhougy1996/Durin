@@ -32,7 +32,23 @@ include(CTest)
 set(DURIN_CMAKE_DIR "${PROJECT_SOURCE_DIR}/CMake")
 include("${DURIN_CMAKE_DIR}/DurinWorkspaceSetup.cmake")
 
-add_durin_workspace()
+if(BUILD_TESTING)
+	include("${DURIN_CMAKE_DIR}/Testing/NativeTestDeclaration.cmake")
+endif()
+
+# Generated project metadata registers plugin catalogs and Game roots during setup.
+include("${DURIN_CMAKE_DIR}/Deployment/RuntimeFiles.cmake")
+include("${DURIN_CMAKE_DIR}/Deployment/PluginBuild.cmake")
+include("${DURIN_CMAKE_DIR}/Deployment/GameReceipt.cmake")
+add_durin_workspace(_project_files)
+
+# Resolve deployment products only after all workspace targets exist.
+include("${DURIN_CMAKE_DIR}/Deployment/CookCompatibility.cmake")
+include("${DURIN_CMAKE_DIR}/Deployment/ExportComponent.cmake")
+durin_add_cook_compatibility("${_project_files}")
+durin_generate_plugin_builds()
+durin_generate_game_receipts()
+durin_generate_export_component()
 
 # Runtime values and generic storage are allowed below authoring modules;
 # source translators and offline build tools may not flow in the opposite direction.

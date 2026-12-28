@@ -9,7 +9,7 @@ if(NOT DEFINED DURIN_CLOSURE_PROBE)
 	set(DURIN_CLOSURE_PROBE success)
 endif()
 
-include("${DURIN_WORKSPACE_DIR}/CMake/Project/ProjectOutputs.cmake")
+include("${DURIN_WORKSPACE_DIR}/CMake/Testing/NativeTestDeployment.cmake")
 
 set(_durin_empty_source "${CMAKE_CURRENT_BINARY_DIR}/empty.cpp")
 file(WRITE "${_durin_empty_source}" "int DurinRuntimeClosureFixture = 0;\n")

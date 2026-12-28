@@ -1,3 +1,5 @@
+include("${DURIN_WORKSPACE_DIR}/CMake/Deployment/RuntimeDependencies.cmake")
+
 durin_add_native_test(EngineFrameTimingTests
 	DOMAINS launch
 	MODULES engine launch
@@ -63,25 +65,12 @@ function(_durin_collect_launch_startup_dependencies out_var)
 		endif()
 	endforeach()
 
-	# The child runs from the launcher output directory. Build the providers
-	# there by following dynamic declarations throughout its linked modules.
-	set(_pending ${_dependencies})
-	set(_visited)
-	while(_pending)
-		list(POP_FRONT _pending _target)
-		durin_normalize_target_alias(_target "${_target}")
-		if(_target IN_LIST _visited)
-			continue()
-		endif()
-		list(APPEND _visited "${_target}")
-		durin_get_target_link_dependencies(_linked "${_target}")
-		list(APPEND _pending ${_linked})
-		get_target_property(_dynamic "${_target}" DURIN_DYNAMIC_DEPENDENCIES)
-		if(_dynamic)
-			list(APPEND _pending ${_dynamic})
-			list(APPEND _dependencies ${_dynamic})
-		endif()
-	endwhile()
+	# Linked libraries build transitively. The child also needs dynamic providers
+	# from anywhere in the launcher's dependency graph.
+	durin_collect_deployment_targets(_modules LINKED_FIRST ${_dependencies})
+	foreach(_target IN LISTS _modules)
+		list(APPEND _dependencies ${_modules_DYNAMIC_${_target}})
+	endforeach()
 	list(REMOVE_DUPLICATES _dependencies)
 	set(${out_var} "${_dependencies}" PARENT_SCOPE)
 endfunction()

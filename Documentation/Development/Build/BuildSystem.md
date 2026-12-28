@@ -18,12 +18,22 @@ The main build entrypoints are:
 - `CMake/Project/ProjectSetup.cmake`
 - `CMake/Project/ProjectTargets.cmake`
 
-[NativeTestDeclaration.cmake](../../../CMake/Project/NativeTestDeclaration.cmake)
+The root loads test declarations only when `BUILD_TESTING` is enabled.
+[NativeTestDeployment.cmake](../../../CMake/Testing/NativeTestDeployment.cmake)
+collects runtime dependencies and populates test sandboxes.
+The root loads runtime file helpers and project registration functions from
+`CMake/Deployment/` before adding projects. Once all targets exist, it uses
+the returned project list for Cook compatibility and generates plugin inventories,
+Game receipts and the Editor export component for the applicable variant.
+
+[NativeTestDeclaration.cmake](../../../CMake/Testing/NativeTestDeclaration.cmake)
 creates test executables and normalizes declaration arguments.
-[NativeTestRegistration.cmake](../../../CMake/Project/NativeTestRegistration.cmake)
+[NativeTestRegistration.cmake](../../../CMake/Testing/NativeTestRegistration.cmake)
 owns execution hosts, resource locks and CTest registration.
-[NativeTestRegistry.cmake](../../../CMake/Project/NativeTestRegistry.cmake)
-checks source ownership and emits the target inventory used by DevTool.
+[NativeTestRegistry.cmake](../../../CMake/Testing/NativeTestRegistry.cmake)
+collects configured test declarations, source inventories and exclusions.
+[native_test_registry.py](../../../Engine/Scripts/Build/native_test_registry.py)
+validates source ownership, test kinds and metadata lists in one batch and publishes the DevTool registry.
 
 ## Build Configurations
 
@@ -249,7 +259,11 @@ For Win64 MSVC and macOS arm64 Debug/Release Game builds, `<Project>GameReceipt`
 ordinary and available plugin closure, then publishes
 `Build/<preset>/TargetReceipts/<Project>/<Configuration>/TargetReceipt.json`.
 It participates in `all`; an individual library build does not publish a complete
-receipt. Configure emits only Build.inputs, never a success receipt.
+receipt. During configuration CMake records target properties and graph edges
+in a per-project `Targets.tsv`. [game_receipt_inputs.py](../../../Engine/Scripts/Build/game_receipt_inputs.py)
+classifies products, validates redistribution metadata and assembles the
+receipt specification. CMake resolves target paths into `Build.inputs` and
+tracks build dependencies. Only the build publishes a success receipt.
 
 ```powershell
 .\DevTool.bat build SandboxGameReceipt --preset Win64-Debug-DurinGame

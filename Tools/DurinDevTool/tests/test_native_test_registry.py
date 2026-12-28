@@ -1,5 +1,7 @@
 
 import json
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,6 +144,34 @@ def test_registry_loader_rejects_wrong_preset_identity(tmp_path: Path) -> None:
 def test_registry_loader_reads_selection_and_listing_metadata(tmp_path):
     registry = load_registry(tmp_path)
     assert registry.targets == (target("ProbeTests", domains=("probe",), modules=()),)
+
+
+def test_published_registry_survives_invalid_batch(tmp_path):
+    records = tmp_path / "declarations.tsv"
+    output = tmp_path / "DurinNativeTestRegistry.json"
+    command = [sys.executable, REPOSITORY_ROOT / "Engine/Scripts/Build/native_test_registry.py",
+               records, output, tmp_path, tmp_path, "debug"]
+    valid = (
+        f"target\tWorldTests\tordinary\tWorld;Core\tEngine\tVulkan\tdurin-gpu\tRenderCore\t{tmp_path}\t\t\tWorld.cpp\n"
+        f"target\tCoreTests\tqualification\tCore\t\t\t\t\t{tmp_path}\t\t\tCore.mm\n"
+        f"inventory\t{tmp_path}\tWorld.cpp;Core.mm\n"
+    )
+    records.write_text(valid, encoding="utf-8")
+    subprocess.run(command, check=True)
+    context = SimpleNamespace(preset=SimpleNamespace(name="debug"), repository=SimpleNamespace(root=tmp_path))
+    with mock.patch("durin_dev_tool.build.native_test_registry.preset_build_directory", return_value=tmp_path):
+        assert load_native_test_registry(context).targets == (
+            target("CoreTests", kind="qualification", domains=("core",), modules=()),
+            replace(target("WorldTests", domains=("core", "world"), backends=("vulkan",)),
+                    resource_locks=("durin-gpu",), private_source_owner="RenderCore"),
+        )
+    previous = output.read_bytes()
+    for modules, error in (("Engine;ENGINE", "duplicate value 'engine'"), ("Engine", "assigned to both")):
+        duplicate = f"target\tBadTests\tordinary\tCore\t{modules}\t\t\t\t{tmp_path}\t\t\t./Core.mm\n"
+        records.write_text(valid + duplicate, encoding="utf-8")
+        result = subprocess.run(command, capture_output=True, text=True)
+        assert result.returncode != 0 and error in result.stderr
+        assert output.read_bytes() == previous
 
 
 def test_registry_loader_rejects_old_schema(tmp_path):
