@@ -9,7 +9,7 @@ from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, setup, toolchain_selection
 from durin_dev_tool.bootstrap.models import BootstrapError
-from durin_dev_tool.build import models, settings
+from durin_dev_tool.build import config_io, models, selection, settings
 from durin_dev_tool.context import CommandIO, RepositoryContext
 from durin_dev_tool import python_environment
 from durin_dev_tool.registry import CommandRegistry
@@ -120,85 +120,43 @@ class TestVSCodeConfigLifecycle:
             setup.ensure_vscode_configuration(root)
         assert not (root / '.vscode').exists()
 
-    def test_launch_configuration_covers_registered_windows_presets(self) -> None:
+    @pytest.mark.parametrize('profile_name', ['windows-msvc-x64', 'macos-xcode-arm64'])
+    def test_launch_configuration_matches_registered_presets(self, profile_name: str) -> None:
+        paths = settings.BuildPaths.from_repository(REPOSITORY)
+        profile = config_io.load_profiles(paths.profile_file)[profile_name]
+        presets = config_io.load_configure_presets(paths.preset_file)
         with mock.patch.object(setup, 'load_local_config', return_value=models.LocalConfig()):
             launch = setup.generate_vscode_launch_configuration(
-                REPOSITORY_ROOT,
-                current_host='windows',
-                environment={},
+                REPOSITORY_ROOT, current_host=profile.host, environment={},
             )
-        configurations = {
-            item['name']: item
-            for item in launch['configurations']
-        }
-        assert tuple(configurations) == (
-            'Win64-Debug-DurinEditor',
-            'Win64-Release-DurinEditor',
-            'Win64-Debug-DurinGame',
-            'Win64-Release-DurinGame',
-            'Win64-Shipping-DurinGame',
-        )
-        assert 'Win64-Debug-DurinEditor-FastConfigure' not in configurations
-        assert configurations['Win64-Release-DurinEditor']['program'] == (
-            '${workspaceFolder}/Engine/Binaries/Win64/Release/'
-            'Runtime/DurinEditor/DurinEditor.exe'
-        )
-        assert configurations['Win64-Shipping-DurinGame']['program'] == (
-            '${workspaceFolder}/Engine/Binaries/Win64/Shipping/'
-            'Runtime/DurinGame/DurinGame.exe'
-        )
+        configurations = launch['configurations']
+        assert tuple(item['name'] for item in configurations) == profile.presets
+        for item in configurations:
+            preset = presets[item['name']]
+            variant = selection.preset_cache_string(preset, 'DURIN_RUNTIME_VARIANT')
+            build_type = selection.preset_cache_string(preset, 'CMAKE_BUILD_TYPE')
+            binary = variant + ('.exe' if profile.host == 'windows' else '')
+            assert item['program'] == (
+                '${workspaceFolder}/Engine/Binaries/'
+                f'{profile.platform}/{build_type}/Runtime/{variant}/{binary}'
+            )
+            assert item['request'] == 'launch'
+            assert item['cwd'] == '${workspaceFolder}'
+            assert item['stopAtEntry'] is False
+            assert item['console'] == 'integratedTerminal'
+            if profile.host == 'macos':
+                assert item['type'] == 'cppdbg'
+                assert item['MIMode'] == 'lldb'
+            else:
+                assert item['type'] == 'cppvsdbg'
+            if variant == 'DurinGame':
+                assert item['args'] == [
+                    '--source-game', '--engine-root=${workspaceFolder}/Engine',
+                    '--project=${workspaceFolder}/' + REPOSITORY.config.paths.default_game_project.as_posix(),
+                ]
+            else:
+                assert 'args' not in item
 
-    def test_launch_configuration_uses_lldb_for_macos_profile(self) -> None:
-        with mock.patch.object(setup, 'load_local_config', return_value=models.LocalConfig()):
-            launch = setup.generate_vscode_launch_configuration(
-                REPOSITORY_ROOT,
-                current_host='macos',
-                environment={},
-            )
-        assert launch['configurations'] == [
-            {
-                'name': 'MacOS-arm64-Debug-DurinEditor',
-                'type': 'cppdbg',
-                'request': 'launch',
-                'program': '${workspaceFolder}/Engine/Binaries/MacOS/Debug/Runtime/DurinEditor/DurinEditor',
-                'cwd': '${workspaceFolder}',
-                'stopAtEntry': False,
-                'console': 'integratedTerminal',
-                'MIMode': 'lldb',
-            },
-            {
-                'name': 'MacOS-arm64-Release-DurinEditor',
-                'type': 'cppdbg',
-                'request': 'launch',
-                'program': '${workspaceFolder}/Engine/Binaries/MacOS/Release/Runtime/DurinEditor/DurinEditor',
-                'cwd': '${workspaceFolder}',
-                'stopAtEntry': False,
-                'console': 'integratedTerminal',
-                'MIMode': 'lldb',
-            },
-            {
-                'name': 'MacOS-arm64-Debug-DurinGame',
-                'type': 'cppdbg',
-                'request': 'launch',
-                'program': '${workspaceFolder}/Engine/Binaries/MacOS/Debug/Runtime/DurinGame/DurinGame',
-                'args': ['--source-game', '--engine-root=${workspaceFolder}/Engine', '--project=${workspaceFolder}/Sandbox/Sandbox.dproject'],
-                'cwd': '${workspaceFolder}',
-                'stopAtEntry': False,
-                'console': 'integratedTerminal',
-                'MIMode': 'lldb',
-            },
-            {
-                'name': 'MacOS-arm64-Release-DurinGame',
-                'type': 'cppdbg',
-                'request': 'launch',
-                'program': '${workspaceFolder}/Engine/Binaries/MacOS/Release/Runtime/DurinGame/DurinGame',
-                'args': ['--source-game', '--engine-root=${workspaceFolder}/Engine', '--project=${workspaceFolder}/Sandbox/Sandbox.dproject'],
-                'cwd': '${workspaceFolder}',
-                'stopAtEntry': False,
-                'console': 'integratedTerminal',
-                'MIMode': 'lldb',
-            },
-        ]
 
 class TestBootstrapRegistry:
 

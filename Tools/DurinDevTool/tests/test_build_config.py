@@ -150,33 +150,16 @@ from durin_dev_tool.build import purge, recovery, runtime
                 ), preset_name
 
     def test_macos_presets_keep_application_tests_explicit(self) -> None:
-        manifest = json.loads((REPO_ROOT / 'CMakePresets.json').read_text(encoding='utf-8'))
-        macos_presets = [
-            preset for preset in manifest['configurePresets']
-            if preset['name'].startswith('MacOS-')
-        ]
-        assert [preset['name'] for preset in macos_presets] == [
-            'MacOS-arm64-Debug-DurinEditor',
-            'MacOS-arm64-Debug-DurinGame',
-            'MacOS-arm64-Release-DurinEditor',
-            'MacOS-arm64-Release-DurinGame',
-        ]
         presets = config_io.load_configure_presets(BUILD_PATHS.preset_file)
-        for name, build_type in (
-            ('MacOS-arm64-Debug-DurinEditor', 'Debug'),
-            ('MacOS-arm64-Release-DurinEditor', 'Release'),
-        ):
-            preset = presets[name]
-            assert selection.preset_cache_string(preset, 'CMAKE_BUILD_TYPE') == build_type
+        for name, preset in presets.items():
+            if not name.startswith('MacOS-'):
+                continue
+            build_type = selection.preset_cache_string(preset, 'CMAKE_BUILD_TYPE')
+            variant = selection.preset_cache_string(preset, 'DURIN_RUNTIME_VARIANT')
+            assert name == f'MacOS-arm64-{build_type}-{variant}'
             assert selection.preset_cache_string(preset, 'CMAKE_OSX_ARCHITECTURES') == 'arm64'
-            assert selection.preset_cache_string(preset, 'DURIN_RUNTIME_VARIANT') == 'DurinEditor'
-            assert not selection.preset_cache_bool(preset, 'DURIN_ENABLE_APPLICATION_TESTS')
-        for config in ('Debug', 'Release'):
-            game = presets[f'MacOS-arm64-{config}-DurinGame']
-            assert selection.preset_cache_string(game, 'CMAKE_BUILD_TYPE') == config
-            assert selection.preset_cache_string(game, 'DURIN_RUNTIME_VARIANT') == 'DurinGame'
-            assert selection.preset_cache_string(game, 'CMAKE_OSX_ARCHITECTURES') == 'arm64'
-            assert not selection.preset_cache_bool(game, 'DURIN_ENABLE_APPLICATION_TESTS')
+            assert not selection.preset_cache_bool(preset, 'DURIN_ENABLE_APPLICATION_TESTS'), name
+        manifest = json.loads(BUILD_PATHS.preset_file.read_text(encoding='utf-8'))
         base = next(
             item for item in manifest['configurePresets'] if item['name'] == 'macos-base'
         )

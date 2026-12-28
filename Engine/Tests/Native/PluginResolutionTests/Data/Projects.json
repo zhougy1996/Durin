@@ -27,7 +27,7 @@
     },
     {
       "Name": "VariantRoots",
-      "Source": "{\"ProjectName\":\"Fixture\",\"ModuleDirs\":{\"Runtime\":\"Source/Runtime\",\"Editor\":\"Source/Editor\"},\"BaseModules\":[\"Runtime\"],\"ExtraModules\":{\"DurinEditor\":{\"Modules\":[\"Editor\"]}}}",
+      "Source": "{\"ProjectName\":\"Fixture\",\"ModuleDirs\":{\"Runtime\":\"Source/Runtime\",\"Editor\":\"Source/Editor\"},\"BaseModules\":[\"Runtime\"],\"ExtraModules\":{\"DurinEditor\":{\"Modules\":[\"Editor\",\"Runtime\"]}}}",
       "Valid": true,
       "Game": [
         "Runtime"
@@ -46,7 +46,7 @@
     },
     {
       "Name": "PluginOverrides",
-      "Source": "{\"ProjectName\":\"Fixture\",\"PluginDependencies\":[\"Water\"]}",
+      "Source": "{\"ProjectName\":\"Fixture\",\"PluginDependencies\":[\"Water\",\"Tools\"]}",
       "Valid": true,
       "Game": [],
       "Editor": []

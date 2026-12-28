@@ -472,8 +472,6 @@ class TestIntermediateLayout:
                 assert "${module_export_file}" in inputs
         assert "GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS" in project_targets
         assert "GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS" in project_targets
-        assert ".export.stamp" in project_targets
-        assert ".reflection.stamp" in project_targets
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options
 
 

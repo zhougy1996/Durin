@@ -23,6 +23,7 @@ if str(DEV_TOOL_ROOT) not in sys.path:
     sys.path.insert(0, str(DEV_TOOL_ROOT))
 
 from durin_dev_tool.errors import DevToolError
+from durin_dev_tool.workspace.manifest import load_workspace_manifest
 from durin_dev_tool.workspace.descriptors import load_module_descriptor, load_project_descriptor
 
 
@@ -38,20 +39,18 @@ def test_descriptor_schema_is_valid_draft_2020_12(schema_name: str):
 
 
 def test_all_tracked_descriptors_match_their_schema():
-    project_paths = sorted(
-        [WORKSPACE_ROOT / "Engine" / "Engine.dproject", WORKSPACE_ROOT / "Sandbox" / "Sandbox.dproject"]
-    )
+    projects = load_workspace_manifest(WORKSPACE_ROOT)
+    patterns = [f"{project.path.parent.relative_to(WORKSPACE_ROOT).as_posix()}/**/*.dmodule" for project in projects]
     tracked = subprocess.run(
         ["git", "-c", f"safe.directory={WORKSPACE_ROOT.as_posix()}", "-C", str(WORKSPACE_ROOT),
-         "ls-files", "--", "Engine/**/*.dmodule", "Sandbox/**/*.dmodule"],
+         "ls-files", "--", *patterns],
         check=True, capture_output=True, text=True,
     )
     module_paths = sorted(WORKSPACE_ROOT / path for path in tracked.stdout.splitlines())
 
-    assert len(project_paths) == 2
     assert module_paths
-    for path in project_paths:
-        load_json_descriptor(path, PROJECT_SCHEMA)
+    for project in projects:
+        load_json_descriptor(project.path, PROJECT_SCHEMA)
     for path in module_paths:
         load_json_descriptor(path, MODULE_SCHEMA)
 

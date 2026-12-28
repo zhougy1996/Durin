@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "Tools/DurinDevTool"))
 from durin_header_tool.config.plugin_config import canonical, resolve_plugins
 from durin_header_tool.config.project_config import DurinProjectConfig
 from durin_dev_tool.workspace.descriptors import load_project_descriptor
+from durin_dev_tool.workspace.manifest import load_workspace_manifest
 from durin_dev_tool.workspace.plugins import resolve_plugins as resolve_devtool
 
 CASES = json.loads((ROOT / "Engine/Tests/Native/PluginResolutionTests/Data/Cases.json").read_text(encoding="utf-8"))["Cases"]
@@ -43,27 +44,19 @@ def test_shared_native_and_python_contract(case, tmp_path):
         Draft202012Validator(schema).validate(manifest)
 
 
-@pytest.mark.parametrize("project,roots,editor", [
-    ("Engine", ["DurinLauncher"],
-     ["GameplayAbilities", "GameplayActions", "GameplayTags", "AssetTools", "DurinEd", "EditorStyle",
-      "MainFrame", "ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser", "LevelEditor", "MaterialEditor",
-      "TextureEditor", "StaticMeshEditor", "AssetForgeBuiltins", "MeshBuilder", "DerivedDataCache",
-      "TextureCompressor", "AssetMaintenance", "GameExport", "ShaderBuild", "TargetPlatform", "DurinMCP"]),
-    ("Sandbox", ["Sandbox"], []),
-])
-def test_existing_project_roots_are_preserved(project, roots, editor):
-    path = ROOT / project / (project + ".dproject")
-    devtool = load_project_descriptor(path, schema_directory=SCHEMAS)
-    dht = DurinProjectConfig.from_file(path)
-    assert list(devtool.base_modules) == roots
-    assert dht.get_enabled_root_modules("DurinGame") == roots
-    assert dht.get_enabled_root_modules("DurinEditor") == roots + editor
-    assert list(devtool.plugin_dependencies) == dht.plugin_dependencies == []
-    for variant in ("DurinEditor", "DurinGame"):
-        result, _ = resolve_plugins(ROOT / "Engine", path, runtime_variant=variant,
-                                    project_files=[ROOT / name / (name + ".dproject")
-                                                   for name in ("Engine", "Sandbox")])
-        assert isinstance(result["Plugins"], list) and isinstance(result["Modules"], list)
+def test_workspace_project_readers_agree():
+    projects = load_workspace_manifest(ROOT)
+    paths = [project.path for project in projects]
+    for project in projects:
+        dht = DurinProjectConfig.from_file(project.path)
+        assert list(project.base_modules) == dht.base_modules, project.name
+        assert list(project.plugin_dependencies) == dht.plugin_dependencies, project.name
+        for variant in ("DurinEditor", "DurinGame"):
+            extra = project.extra_modules.get(variant)
+            expected = set(project.base_modules).union(extra.modules if extra else ())
+            assert set(dht.get_enabled_root_modules(variant)) == expected, (project.name, variant)
+            result, _ = resolve_plugins(ROOT / "Engine", project.path, runtime_variant=variant, project_files=paths)
+            assert isinstance(result["Plugins"], list) and isinstance(result["Modules"], list)
 
 
 @pytest.mark.parametrize("variant", ["DurinEditor", "DurinGame"])
@@ -77,7 +70,7 @@ def test_engine_water_plugin_is_explicitly_selected(tmp_path, variant, enabled):
         (tmp_path / "Configs").mkdir()
         (tmp_path / "Configs/Plugins.json").write_text(json.dumps({"Plugins": {"Water": enabled}}))
     project.write_text(json.dumps(descriptor), encoding="utf-8")
-    projects = [ROOT / name / (name + ".dproject") for name in ("Engine", "Sandbox")]
+    projects = [entry.path for entry in load_workspace_manifest(ROOT)]
     options = dict(runtime_variant=variant, project_files=projects)
     selection, locations = resolve_plugins(ROOT / "Engine", project, **options)
     catalog, _ = enumerate_plugin_build(ROOT / "Engine", project, **options)
@@ -93,28 +86,6 @@ def test_engine_water_plugin_is_explicitly_selected(tmp_path, variant, enabled):
         assert locations["Plugin/Water/Water"].name == "Water.dmodule"
     else:
         assert "Plugin/Water/Water" not in locations
-
-
-@pytest.mark.parametrize("value", [[], ["Water", "Tools"]])
-def test_project_readers_preserve_overrides_without_activating_modules(tmp_path, value):
-    path = tmp_path / "Project.dproject"
-    path.write_text(json.dumps(dict(ProjectName="Project", PluginDependencies=value)))
-    assert list(load_project_descriptor(path, schema_directory=SCHEMAS).plugin_dependencies) == value
-    assert DurinProjectConfig.from_file(path).plugin_dependencies == value
-
-
-@pytest.mark.parametrize('explicit', [False, True])
-def test_project_readers_distinguish_omitted_and_empty_base_modules(tmp_path, explicit):
-    path = tmp_path / 'Project.dproject'
-    data = dict(ProjectName='Project', ModuleDirs={'Runtime': 'Source/Runtime'})
-    if explicit:
-        data['BaseModules'] = []
-    path.write_text(json.dumps(data))
-    expected = [] if explicit else ['Runtime']
-    assert list(load_project_descriptor(path, schema_directory=SCHEMAS).base_modules) == expected
-    dht = DurinProjectConfig.from_file(path)
-    assert dht.get_enabled_root_modules('DurinGame') == expected
-    assert dht.get_enabled_root_modules('DurinEditor') == expected
 
 
 @pytest.mark.parametrize("name", ["durin-plugin.schema.json", "durin-plugin-selection.schema.json", "durin-plugin-build.schema.json"])
@@ -133,11 +104,13 @@ def test_shared_project_descriptor_contract(case, tmp_path):
         with pytest.raises(DevToolError):
             load_project_descriptor(path, schema_directory=SCHEMAS)
     else:
-        project=DurinProjectConfig.from_file(path)
-        tool=load_project_descriptor(path, schema_directory=SCHEMAS)
-        assert project.get_enabled_root_modules('DurinGame')==case['Game']
-        assert project.get_enabled_root_modules('DurinEditor')==case['Editor']
-        assert list(tool.plugin_dependencies)==project.plugin_dependencies
+        project = DurinProjectConfig.from_file(path)
+        tool = load_project_descriptor(path, schema_directory=SCHEMAS)
+        assert project.get_enabled_root_modules("DurinGame") == case["Game"]
+        assert project.get_enabled_root_modules("DurinEditor") == case["Editor"]
+        source = json.loads(case["Source"])
+        assert list(tool.base_modules) == source.get("BaseModules", list(source.get("ModuleDirs", {})))
+        assert list(tool.plugin_dependencies) == project.plugin_dependencies == source.get("PluginDependencies", [])
 
 
 def test_project_module_ownership_is_one_way():
