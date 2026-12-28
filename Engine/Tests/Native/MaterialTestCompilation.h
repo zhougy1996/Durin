@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include "../../Source/Runtime/Engine/Private/Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialPreshader.h"
 #include "../../Source/Runtime/Engine/Private/Materials/MaterialTranslation.h"
 #include "../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
 
@@ -56,6 +57,20 @@ namespace Durin::Testing
 		auto Selection = SelectMaterialRequest(Input, Environment);
 		const auto Id = BuildAuthoredShaderMapId(Environment, *Selection);
 		return MaterialBuildPrivate::TranslateValidatedMaterialGraph(Input, Environment, std::move(Selection), Id);
+	}
+
+	inline auto FindUniformOutput(const MIR::FCompilerInput& Input, EMaterialProperty Property)
+		-> std::optional<FPreshaderRange>
+	{
+		const auto Translation = TranslateMaterial(Input);
+		if (!Translation)
+		{
+			ADD_FAILURE() << FormatMaterialProgramDiagnostics(Translation.Diagnostics);
+			return {};
+		}
+		const auto& Root = Translation.IR.GetAttribute(Property);
+		if (!Root.bExpression) return {};
+		return Translation.Evaluation.Outputs.at(Root.ExpressionIndex);
 	}
 
 	inline auto InspectMaterialSource(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult

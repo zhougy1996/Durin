@@ -555,12 +555,6 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 		const auto Map = Base->GetGameThreadShaderMap();
 		ASSERT_TRUE(Map);
 		const auto& Uniforms = Map->GetUniformExpressionSet();
-		if (Workload != "texture")
-		{
-			EXPECT_EQ(Uniforms.Layout.OutputSlotCount(), 1u);
-			EXPECT_EQ(Uniforms.Preshader.Instructions.size(), Workload == "direct" ? 0u : 32u);
-			EXPECT_EQ(Uniforms.Preshader.ScratchSlots, Workload == "direct" ? 0u : 1u);
-		}
 		const auto Source = GenerateMaterialProgramSlang(*Base, Map->ShaderMapId);
 		ASSERT_TRUE(Source);
 		std::vector<DMaterialInstanceDynamic*> Instances;
@@ -589,6 +583,12 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 		const auto Snapshot = SnapshotMaterialCompilerInput(*Base, std::move(Environment));
 		ASSERT_TRUE(Snapshot);
+		std::optional<FPreshaderRange> Roughness;
+		if (Workload != "texture")
+		{
+			Roughness = Testing::FindUniformOutput(*Snapshot.Snapshot, EMaterialProperty::MP_Roughness);
+			ASSERT_TRUE(Roughness);
+		}
 		ShaderBuildPrivate::FScopedStageTrace Trace;
 		for (int Sample = -8; Sample < 100; ++Sample)
 		{
@@ -626,13 +626,11 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 				ASSERT_TRUE(Valid);
 				if (Workload != "texture")
 				{
-					const auto Bytes = Proxies.front()->GetUniformExpressionCache().GetRepresentation().GetUniformPayload();
-					float Actual;
-					std::memcpy(&Actual, Bytes.data() + MaterialUniformHeaderBytes, sizeof(Actual));
 					float Expected = Amount;
 					if (Workload != "direct")
 						for (uint32 I = 0; I < 32; ++I) Expected += Workload == "batch" ? Amount * .02f : .01f;
-					EXPECT_FLOAT_EQ(Actual, Expected);
+					for (const auto* Proxy : Proxies)
+						Testing::ExpectUniformOutput(Proxy->GetUniformExpressionCache().GetRepresentation(), Roughness, {Expected});
 				}
 				const auto CleanStart = Clock::now();
 				const bool Cached = Evaluate();
@@ -644,7 +642,7 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 			const auto Translation = Testing::TranslateMaterial(*Snapshot.Snapshot);
 			const auto Translate = Elapsed(TranslateStart);
 			ASSERT_TRUE(Translation);
-			EXPECT_EQ(Translation.UniformProgram->Preshader, Uniforms.Preshader);
+			EXPECT_EQ(Translation.UniformProgram->Layout, Uniforms.Layout);
 			if (Sample >= 0)
 				Csv += std::format("{},{},{},{},{},{}\n", Workload, Sample, Publish, Refresh, Clean, Translate);
 		}

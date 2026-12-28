@@ -314,9 +314,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash >> Draw));
 		EXPECT_EQ(Testing::DescribeDrawBindings(*Map), Draw);
 		EXPECT_EQ(Map->ShaderMapId.ToString(), Id);
-		const auto& Program = Map->GetUniformExpressionSet().Preshader;
-		ASSERT_EQ(Program.Loads.size(), 1u);
-		EXPECT_TRUE(std::ranges::contains(Program.Instructions, EPreshaderOpcode::Add, &FPreshaderInstruction::Op));
+		const auto Input = Map->FindParameterInput({.Name = "HalfRoughness"});
+		ASSERT_TRUE(Input);
+		EXPECT_EQ(Input->Type, EMaterialParameterType::Scalar);
 		ASSERT_NO_FATAL_FAILURE(Precache(*Material, EMaterialQualityLevel::High));
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
 		FMaterialShaders Selected;

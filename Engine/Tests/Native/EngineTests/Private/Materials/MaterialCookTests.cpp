@@ -9,6 +9,7 @@
 #include "Misc/Paths.h"
 #include "Plugins/PluginResources.h"
 #include "../../../MaterialTestCompilation.h"
+#include "MaterialUniformTestSupport.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
@@ -229,9 +230,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			const auto Result = Testing::CompileMaterial(*Snapshot.Snapshot);
 			ASSERT_TRUE(Result);
 			const auto& Map = *Result;
-			const auto& Program = Map.GetUniformExpressionSet().Preshader;
-			ASSERT_EQ(Program.Loads.size(), 1u);
-			EXPECT_TRUE(std::ranges::contains(Program.Instructions, EPreshaderOpcode::Add, &FPreshaderInstruction::Op));
+			const auto Input = Map.FindParameterInput(HalfRoughness.GetParameterInfo());
+			ASSERT_TRUE(Input);
+			EXPECT_EQ(Input->Type, EMaterialParameterType::Scalar);
+			const auto RoughnessOutput = Testing::FindUniformOutput(*Snapshot.Snapshot, EMaterialProperty::MP_Roughness);
+			ASSERT_TRUE(RoughnessOutput);
+			FMaterialRenderRepresentation Evaluated;
+			for (const float HalfValue : {.125f, .375f})
+			{
+				ASSERT_TRUE(Testing::EvaluateTestUniforms(Map.GetUniformProgram(), Evaluated, {{Input->Id, HalfValue}}));
+				Testing::ExpectUniformOutput(Evaluated, RoughnessOutput, {2.f * HalfValue});
+			}
 			if (HighStages)
 				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.GetCodeHash());
 			Expected += Map.ShaderMapId.ToString() + " ";
