@@ -10,7 +10,6 @@
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "Renderers/DisplayMapping.h"
 #include "Renderers/SceneViewPreparation.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ShadowMapLayout.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -47,13 +46,15 @@ namespace Durin
 		View.ViewLocation = FVector3{1099511627776.0, -1099511627776.0, 1099511627776.0};
 
 		const FDirectionalLightSceneProxy Light(FLightComponentId{}, {});
-		FPreparedDirectionalShadowView Shadow;
-		Shadow.bEnabled = true;
-		Shadow.CascadeCount = 1;
+		FDirectionalShadow Shadow;
+		Shadow.Light = &Light;
+		Shadow.Cascades.resize(1);
 		Shadow.ViewDepthTransform = FVector4{1, 0, 0, -View.ViewLocation.x};
 		Shadow.Cascades[0].WorldToShadowMatrix = Math::TranslationMatrix(-View.ViewLocation);
-		const auto Uniform = BuildViewLightingUniform(&Light, View, Shadow,
-			FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.CascadeCount, 8192));
+		Shadow.Target.Layout = FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.NumCascades(), 8192);
+		const auto Uniform = BuildViewLightingUniform(View, Shadow);
+		EXPECT_FLOAT_EQ(Uniform.DirectionalShadow.Control.z, 0.0f);
+		EXPECT_FLOAT_EQ(Uniform.DirectionalShadow.Control.w, 0.0f);
 		const FVector4f Relative{12.125f, -3.25f, 0.0625f, 1.0f};
 		EXPECT_EQ(glm::transpose(Uniform.DirectionalShadow.Cascades[0].WorldToShadow) * Relative, Relative);
 		EXPECT_FLOAT_EQ(Math::Dot(Uniform.DirectionalShadow.ViewDepthTransform, Relative), 12.125f);
@@ -63,17 +64,18 @@ namespace Durin
 	{
 		const FSceneView View;
 		const FDirectionalLightSceneProxy Light(FLightComponentId{}, {});
-		FPreparedDirectionalShadowView Shadow;
-		Shadow.bEnabled = true;
-		Shadow.CascadeCount = 3;
+		FDirectionalShadow Shadow;
+		Shadow.Light = &Light;
+		Shadow.Cascades.resize(3);
 		Shadow.Resolution = 512;
 		Shadow.Cascades[0].Filter.GuardTexels = 2;
-		auto Layout = FDirectionalShadowMapLayout::MakeAtlas(512, 3, 1024);
+		auto& Layout = Shadow.Target.Layout;
+		Layout = FDirectionalShadowMapLayout::MakeAtlas(512, 3, 1024);
 		std::swap(Layout.Regions[0], Layout.Regions[1]);
-		ASSERT_TRUE(Layout.IsValidFor(Shadow));
-		const auto Uniform = BuildViewLightingUniform(&Light, View, Shadow, Layout);
+		ASSERT_TRUE(Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
+		const auto Uniform = BuildViewLightingUniform(View, Shadow);
 		ASSERT_EQ(Uniform.DirectionalShadow.Control.x, 1.0f);
-		for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+		for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 		{
 			const auto& Tile = Layout.Regions[Index];
 			const auto& Packed = Uniform.DirectionalShadow.Cascades[Index];
@@ -87,26 +89,26 @@ namespace Durin
 		EXPECT_FLOAT_EQ(First.ValidRegion.x, 514.0f / 1024);
 		EXPECT_FLOAT_EQ(First.ValidRegion.w, 510.0f / 1024);
 		Layout.Regions[0].X++;
-		EXPECT_EQ(BuildViewLightingUniform(&Light, View, Shadow, Layout).DirectionalShadow.Control.x, 0.0f);
+		EXPECT_EQ(BuildViewLightingUniform(View, Shadow).DirectionalShadow.Control.x, 0.0f);
 		Layout.Regions[0].X--;
-		EXPECT_TRUE(Layout.IsValidFor(Shadow));
+		EXPECT_TRUE(Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
 		--Layout.Regions[0].X;
-		EXPECT_FALSE(Layout.IsValidFor(Shadow));
+		EXPECT_FALSE(Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
 	}
 
 	TEST(FRendererSceneViewTests, ShadowAtlasWrapsWithoutOverlapping)
 	{
-		FPreparedDirectionalShadowView Shadow;
-		Shadow.CascadeCount = 3;
+		FDirectionalShadow Shadow;
+		Shadow.Cascades.resize(3);
 		Shadow.Resolution = 512;
 		auto Layout = FDirectionalShadowMapLayout::MakeAtlas(512, 3, 1024);
 		EXPECT_EQ(Layout.Width, 1024u);
 		EXPECT_EQ(Layout.Height, 1024u);
 		EXPECT_EQ(Layout.Regions[2], (FSceneViewRect{0, 512, 512, 512}));
-		EXPECT_FALSE(FDirectionalShadowMapLayout::MakeAtlas(512, 3, 1023).IsValidFor(Shadow));
-		ASSERT_TRUE(Layout.IsValidFor(Shadow));
+		EXPECT_FALSE(FDirectionalShadowMapLayout::MakeAtlas(512, 3, 1023).IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
+		ASSERT_TRUE(Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
 		--Layout.Regions[2].Y;
-		EXPECT_FALSE(Layout.IsValidFor(Shadow));
+		EXPECT_FALSE(Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()));
 	}
 
 	TEST(FRendererSceneViewTests, TranslatedHistoryProjectionIncludesOriginMotionBeforeNarrowing)
@@ -557,18 +559,16 @@ namespace Durin
 		{
 			View.Settings.DirectionalShadow.MaxCascadeCount = Count;
 			View.MaterialTimeSeconds = 12.5;
-			FPreparedDirectionalShadowView Shadow;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(
-				View, FLightComponentId(9), Light, Shadow));
-			EXPECT_TRUE(Shadow.bEnabled);
-			ASSERT_EQ(Shadow.CascadeCount, Count);
+			FDirectionalShadow Shadow;
+			const FDirectionalLightSceneProxy Proxy(FLightComponentId(9), Light);
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
+			ASSERT_EQ(Shadow.NumCascades(), Count);
 			for (uint32 Corner = 4; Corner < 8; ++Corner)
 				EXPECT_NEAR(Shadow.Cascades[Count - 1].ReceiverCorners[Corner].x, 256.0, 1.0e-8);
 			for (uint32 CascadeIndex = 0;
-				CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
+				CascadeIndex < Shadow.NumCascades(); ++CascadeIndex)
 			{
 				const auto& Cascade = Shadow.Cascades[CascadeIndex];
-				EXPECT_TRUE(Cascade.bEnabled);
 				EXPECT_EQ(Cascade.CasterView.MaterialTimeSeconds, View.MaterialTimeSeconds);
 				EXPECT_GT(Cascade.FarDepth, Cascade.NearDepth);
 			}
@@ -587,12 +587,11 @@ namespace Durin
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
 		Light.Intensity = 1.0f;
-		FPreparedDirectionalShadowView Shadow;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(7), Light, Shadow));
-		EXPECT_TRUE(Shadow.bEnabled);
-		EXPECT_EQ(Shadow.LightId.Value, 7u);
-		ASSERT_EQ(Shadow.CascadeCount, 1u);
+		FDirectionalShadow Shadow;
+		const FDirectionalLightSceneProxy Proxy(FLightComponentId(7), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
+		EXPECT_EQ(Shadow.Light->GetDesc().Id.Value, 7u);
+		ASSERT_EQ(Shadow.NumCascades(), 1u);
 		const auto& Cascade = Shadow.Cascades[0];
 		EXPECT_EQ(Cascade.CasterView.ViewRect.Width, FSceneViewDirectionalShadowSettings::DefaultResolution);
 		EXPECT_EQ(Cascade.CasterView.Settings.Mode.RasterMode, ERasterMode::Solid);
@@ -626,9 +625,9 @@ namespace Durin
 		FDirectionalLightSceneData Light;
 		Light.Direction = {-0.5, -0.5, -1.0};
 		Light.Intensity = 1.0f;
-		FPreparedDirectionalShadowView Shadow;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Shadow));
+		FDirectionalShadow Shadow;
+		const FDirectionalLightSceneProxy Proxy(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
 		for (uint32 Corner = 0; Corner < 4; ++Corner)
 		{
 			EXPECT_NEAR(Math::Length(Shadow.Cascades[0].ReceiverCorners[Corner + 4]
@@ -636,13 +635,12 @@ namespace Durin
 				DirectionalShadow::DefaultDistance - 1.0, 1.0e-8);
 		}
 		Light.bCastShadows = false;
-		EXPECT_FALSE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Shadow));
+		const FDirectionalLightSceneProxy Disabled(FLightComponentId(1), Light);
+		EXPECT_FALSE(TryPrepareDirectionalShadowView(View, Disabled, Shadow));
 		Light.bCastShadows = true;
 		View.ViewProjectionMatrix[0][0] =
 			std::numeric_limits<double>::quiet_NaN();
-		EXPECT_FALSE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Shadow));
+		EXPECT_FALSE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
 	}
 
 	TEST(FRendererSceneViewTests, DirectionalShadowSamplerUsesFrozenComparisonTier)
@@ -668,10 +666,10 @@ namespace Durin
 		View.Settings.DirectionalShadow.MaxCascadeCount = 3u;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
-		FPreparedDirectionalShadowView Shadow;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(9), Light, Shadow));
-		ASSERT_EQ(Shadow.CascadeCount, MaxDirectionalShadowCascades);
+		FDirectionalShadow Shadow;
+		const FDirectionalLightSceneProxy Proxy(FLightComponentId(9), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
+		ASSERT_EQ(Shadow.NumCascades(), MaxDirectionalShadowCascades);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths[0], 1.0);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths[3], DirectionalShadow::DefaultDistance);
 		for (uint32 Boundary = 1; Boundary < 3; ++Boundary)
@@ -706,7 +704,6 @@ namespace Durin
 			CascadeIndex < MaxDirectionalShadowCascades; ++CascadeIndex)
 		{
 			const auto& Cascade = Shadow.Cascades[CascadeIndex];
-			EXPECT_TRUE(Cascade.bEnabled);
 			EXPECT_EQ(Cascade.CasterView.ViewProjectionMatrix,
 				Cascade.CasterView.ProjectionMatrix * Cascade.CasterView.ViewMatrix);
 			EXPECT_GT(Cascade.TexelWorldSize.x, 0.0);
@@ -722,7 +719,8 @@ namespace Durin
 			Light.CascadeCount = Count;
 			Light.CascadeDistributionExponent = Ratio;
 			Light.CascadeTransitionFraction = Fraction;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, FLightComponentId(9), Light, Shadow));
+			const FDirectionalLightSceneProxy Current(FLightComponentId(9), Light);
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Current, Shadow));
 			for (uint32 Index = 1; Index < Count; ++Index)
 			{
 				const auto& Previous = Shadow.Cascades[Index - 1];
@@ -743,25 +741,26 @@ namespace Durin
 		FDirectionalLightSceneData Light;
 		Light.CascadeCount = 0;
 		Light.Direction = {0.0, -1.0, -1.0};
-		FPreparedDirectionalShadowView Single;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(11), Light, Single));
-		EXPECT_EQ(Single.CascadeCount, 1u);
+		FDirectionalShadow Single;
+		const FDirectionalLightSceneProxy SingleLight(FLightComponentId(11), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, SingleLight, Single));
+		EXPECT_EQ(Single.NumCascades(), 1u);
 
 		EXPECT_DOUBLE_EQ(Single.SplitDepths[1], 256.0);
 		Light.CascadeCount = 2;
-		FPreparedDirectionalShadowView Pair;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, FLightComponentId(11), Light, Pair, 2048));
-		ASSERT_EQ(Pair.CascadeCount, 2u);
+		FDirectionalShadow Pair;
+		const FDirectionalLightSceneProxy PairLight(FLightComponentId(11), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, PairLight, Pair, 2048));
+		ASSERT_EQ(Pair.NumCascades(), 2u);
 		EXPECT_EQ(Pair.Resolution, 1024u);
 		EXPECT_DOUBLE_EQ(Pair.SplitDepths[1], 128.5);
 		EXPECT_DOUBLE_EQ(Pair.SplitDepths[2], 256.0);
 
 		Light.CascadeCount = 255;
-		FPreparedDirectionalShadowView Cascaded;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(11), Light, Cascaded));
-		ASSERT_EQ(Cascaded.CascadeCount, 3u);
+		FDirectionalShadow Cascaded;
+		const FDirectionalLightSceneProxy CascadeLight(FLightComponentId(11), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, CascadeLight, Cascaded));
+		ASSERT_EQ(Cascaded.NumCascades(), 3u);
 		EXPECT_DOUBLE_EQ(Cascaded.SplitDepths[0], 1.0);
 		EXPECT_DOUBLE_EQ(Cascaded.SplitDepths[1], 86.0);
 		EXPECT_DOUBLE_EQ(Cascaded.SplitDepths[2], 171.0);
@@ -783,14 +782,14 @@ namespace Durin
 			const FDirectionalLightSceneProxy Light(FLightComponentId(11),
 				{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
 
-			FPreparedDirectionalShadowView Shadow;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Shadow));
+			FDirectionalShadow Shadow;
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light, Shadow));
 			EXPECT_EQ(Shadow.Resolution, 1024u);
-			EXPECT_EQ(Shadow.CascadeCount, 3u);
+			EXPECT_EQ(Shadow.NumCascades(), 3u);
 			EXPECT_DOUBLE_EQ(Shadow.SplitDepths.back(), 64.0);
-			const auto Uniform = BuildViewLightingUniform(&Light, View, Shadow,
-				FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.CascadeCount, 8192));
-			for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+			Shadow.Target.Layout = FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.NumCascades(), 8192);
+			const auto Uniform = BuildViewLightingUniform(View, Shadow);
+			for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 			{
 				const auto& Cascade = Shadow.Cascades[Index];
 				EXPECT_EQ(Cascade.CasterView.ViewRect.Width, 1024u);
@@ -800,16 +799,16 @@ namespace Durin
 					(1024.0f * Index + 2.0f) / 3072.0f);
 			}
 			View.Settings.DirectionalShadow.Resolution = 2048;
-			FPreparedDirectionalShadowView Limited;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Limited, 2048));
+			FDirectionalShadow Limited;
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light, Limited, 2048));
 			EXPECT_EQ(Limited.Resolution, 1024u);
 			EXPECT_EQ(Limited.Cascades[0].WorldToShadowMatrix, Shadow.Cascades[0].WorldToShadowMatrix);
-			FPreparedDirectionalShadowView Larger;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Larger));
+			FDirectionalShadow Larger;
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light, Larger));
 			EXPECT_EQ(Shadow.SplitDepths, Larger.SplitDepths);
 			EXPECT_GT(Shadow.Cascades[0].TexelWorldSize.x, Larger.Cascades[0].TexelWorldSize.x);
 			View.Settings.DirectionalShadow.DistanceScale = 2.0f;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Larger));
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light, Larger));
 			EXPECT_NEAR(Larger.SplitDepths.back(), 300.0, 1.0e-8);
 		}
 	}
@@ -821,24 +820,27 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
-		FPreparedDirectionalShadowView Shadow;
+		FDirectionalShadow Shadow;
 		for (double Distance : {0.0, -1.0, std::numeric_limits<double>::infinity(),
 			std::numeric_limits<double>::quiet_NaN()})
 		{
 			View.Settings.DirectionalShadow.Resolution = 0;
 			Light.ShadowDistance = Distance;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, FLightComponentId(11), Light, Shadow));
+			const FDirectionalLightSceneProxy Invalid(FLightComponentId(11), Light);
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Invalid, Shadow));
 			EXPECT_EQ(Shadow.Resolution, 2048u);
 			EXPECT_DOUBLE_EQ(Shadow.SplitDepths.back(), 256.0);
 		}
 		View.Settings.DirectionalShadow.Resolution = 1;
 		Light.ShadowDistance = 0.5;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, FLightComponentId(11), Light, Shadow));
+		const FDirectionalLightSceneProxy Near(FLightComponentId(11), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Near, Shadow));
 		EXPECT_EQ(Shadow.Resolution, FSceneViewDirectionalShadowSettings::MinimumResolution);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths.back(), DirectionalShadow::MinDistance);
 		View.Settings.DirectionalShadow.Resolution = std::numeric_limits<uint32>::max();
 		Light.ShadowDistance = 1.0e20;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, FLightComponentId(11), Light, Shadow));
+		const FDirectionalLightSceneProxy Far(FLightComponentId(11), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Far, Shadow));
 		EXPECT_EQ(Shadow.Resolution, FSceneViewDirectionalShadowSettings::MaximumResolution);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths.back(), DirectionalShadow::MaxDistance);
 	}
@@ -878,7 +880,7 @@ namespace Durin
 	}
 
 	TEST(FRendererSceneViewTests,
-		ForwardLightingPublishesShadowOnlyForMatchingSelectedLight)
+		ForwardLightingKeepsLightWhenShadowAtlasDoesNotFit)
 	{
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
@@ -889,12 +891,11 @@ namespace Durin
 		const FDirectionalLightSceneProxy Light(FLightComponentId(4),
 			{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
 
-		FPreparedDirectionalShadowView Shadow;
+		FDirectionalShadow Shadow;
 		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, Light.GetDesc().Id, Light.GetData(), Shadow));
-		const FViewLightingUniform Enabled = BuildViewLightingUniform(
-			&Light, View, Shadow,
-			FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.CascadeCount, 8192));
+			View, Light, Shadow));
+		Shadow.Target.Layout = FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.NumCascades(), 8192);
+		const auto Enabled = BuildViewLightingUniform(View, Shadow);
 		EXPECT_FLOAT_EQ(Enabled.DirectionalShadow.Control.x, 1.0f);
 		EXPECT_FLOAT_EQ(Enabled.DirectionalShadow.Cascades[0].TexelBias.z,
 			Shadow.Cascades[0].Bias.ComparisonDepth);
@@ -908,11 +909,11 @@ namespace Durin
 		EXPECT_FLOAT_EQ(Enabled.DirectionalShadow.Cascades[0].ValidRegion.x,
 			2.0f / static_cast<float>(3 * FSceneViewDirectionalShadowSettings::DefaultResolution));
 
-		Shadow.LightId = FLightComponentId(5);
-		const FViewLightingUniform Mismatch = BuildViewLightingUniform(
-			&Light, View, Shadow,
-			FDirectionalShadowMapLayout::MakeAtlas(Shadow.Resolution, Shadow.CascadeCount, 8192));
-		EXPECT_FLOAT_EQ(Mismatch.DirectionalShadow.Control.x, 0.0f);
+		Shadow.Target.Layout = FDirectionalShadowMapLayout::MakeAtlas(
+			Shadow.Resolution, Shadow.NumCascades(), Shadow.Resolution);
+		const auto Unavailable = BuildViewLightingUniform(View, Shadow);
+		EXPECT_FLOAT_EQ(Unavailable.DirectionalShadow.Control.x, 0.0f);
+		EXPECT_EQ(Unavailable.HasDirectionalLight, 1u);
 		const FViewLightingUniform Disabled = BuildViewLightingUniform(
 			&Light, View);
 		EXPECT_FLOAT_EQ(Disabled.DirectionalShadow.Control.x, 0.0f);
@@ -928,17 +929,17 @@ namespace Durin
 
 		const FDirectionalLightSceneProxy Light(FLightComponentId(4),
 			{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
-		FPreparedDirectionalShadowView Baseline;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Baseline));
+		FDirectionalShadow Baseline;
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light, Baseline));
 		auto TunedData = Light.GetData();
 		TunedData.ShadowBias = {0.5f, 0.25f, 0.5f};
 		const FDirectionalLightSceneProxy TunedLight(Light.GetDesc(), TunedData);
 
-		FPreparedDirectionalShadowView Tuned;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, TunedLight.GetDesc().Id, TunedLight.GetData(), Tuned));
-		const auto Uniform = BuildViewLightingUniform(&TunedLight, View, Tuned,
-			FDirectionalShadowMapLayout::MakeAtlas(Tuned.Resolution, Tuned.CascadeCount, 8192));
-		for (uint32 Index = 0; Index < Tuned.CascadeCount; ++Index)
+		FDirectionalShadow Tuned;
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, TunedLight, Tuned));
+		Tuned.Target.Layout = FDirectionalShadowMapLayout::MakeAtlas(Tuned.Resolution, Tuned.NumCascades(), 8192);
+		const auto Uniform = BuildViewLightingUniform(View, Tuned);
+		for (uint32 Index = 0; Index < Tuned.NumCascades(); ++Index)
 		{
 			const auto& Bias = Tuned.Cascades[Index].Bias;
 			const auto& Cascade = Baseline.Cascades[Index];
@@ -1006,25 +1007,23 @@ namespace Durin
 		View.ViewRect.Height = 64;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
-		FPreparedDirectionalShadowView First;
+		FDirectionalShadow First;
 		View.Settings.DirectionalShadow.DiagnosticMode =
 			EDirectionalShadowDiagnosticMode::ReceiverBiased;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, First));
-		FPreparedDirectionalShadowView Second;
+		const FDirectionalLightSceneProxy Proxy(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, First));
+		FDirectionalShadow Second;
 		View.Settings.DirectionalShadow.DiagnosticMode =
 			EDirectionalShadowDiagnosticMode::TexelGrid;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Second));
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Second));
 		EXPECT_EQ(First.DiagnosticMode,
 			EDirectionalShadowDiagnosticMode::ReceiverBiased);
 		EXPECT_EQ(Second.DiagnosticMode,
 			EDirectionalShadowDiagnosticMode::TexelGrid);
-		FPreparedDirectionalShadowView Invalid;
+		FDirectionalShadow Invalid;
 		View.Settings.DirectionalShadow.DiagnosticMode =
 			static_cast<EDirectionalShadowDiagnosticMode>(255);
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Invalid));
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Invalid));
 		EXPECT_EQ(Invalid.DiagnosticMode,
 			EDirectionalShadowDiagnosticMode::Lit);
 	}
@@ -1042,19 +1041,17 @@ namespace Durin
 
 		View.Settings.DirectionalShadow.FilterQuality =
 			EDirectionalShadowFilterQuality::High;
-		FPreparedDirectionalShadowView High;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, High));
+		FDirectionalShadow High;
+		const FDirectionalLightSceneProxy Proxy(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, High));
 		View.Settings.DirectionalShadow.FilterQuality =
 			EDirectionalShadowFilterQuality::Low;
-		FPreparedDirectionalShadowView Low;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Low));
+		FDirectionalShadow Low;
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Low));
 		View.Settings.DirectionalShadow.FilterQuality =
 			static_cast<EDirectionalShadowFilterQuality>(255);
-		FPreparedDirectionalShadowView Invalid;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, FLightComponentId(1), Light, Invalid));
+		FDirectionalShadow Invalid;
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Invalid));
 
 		EXPECT_EQ(High.Cascades[0].Filter.Quality,
 			EDirectionalShadowFilterQuality::High);
@@ -1332,10 +1329,10 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		auto& Quality = View.Settings.DirectionalShadow;
 		FDirectionalLightSceneData Light;
-		FPreparedDirectionalShadowView Shadow;
-		auto Prepare = [&] { return TryPrepareDirectionalShadowView(View, FLightComponentId(1), Light, Shadow); };
-		ASSERT_TRUE(Prepare());
-		EXPECT_EQ(Shadow.CascadeCount, 3u);
+		FDirectionalShadow Shadow;
+		const FDirectionalLightSceneProxy DefaultLight(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, DefaultLight, Shadow));
+		EXPECT_EQ(Shadow.NumCascades(), 3u);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths[3], 256.0);
 		EXPECT_FLOAT_EQ(Shadow.ContactShadowLength, 0.0f);
 
@@ -1344,18 +1341,20 @@ namespace Durin
 		Quality.MaxCascadeCount = 2;
 		Quality.DistanceScale = 0.5f;
 		Quality.DiagnosticMode = EDirectionalShadowDiagnosticMode::ContactShadowContribution;
-		ASSERT_TRUE(Prepare());
-		EXPECT_EQ(Shadow.CascadeCount, 2u);
+		const FDirectionalLightSceneProxy PairLight(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, PairLight, Shadow));
+		EXPECT_EQ(Shadow.NumCascades(), 2u);
 		EXPECT_DOUBLE_EQ(Shadow.SplitDepths[2], 60.0);
 		EXPECT_EQ(Shadow.DiagnosticMode, EDirectionalShadowDiagnosticMode::Lit);
 		EXPECT_FLOAT_EQ(Shadow.ContactShadowLength, 0.35f);
 
 		Light.CascadeCount = 1;
 		Quality.bAllowContactShadows = false;
-		ASSERT_TRUE(Prepare());
-		EXPECT_EQ(Shadow.CascadeCount, 1u);
+		const FDirectionalLightSceneProxy SingleLight(FLightComponentId(1), Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, SingleLight, Shadow));
+		EXPECT_EQ(Shadow.NumCascades(), 1u);
 		EXPECT_FLOAT_EQ(Shadow.ContactShadowLength, 0.0f);
 		Quality.bEnabled = false;
-		EXPECT_FALSE(Prepare());
+		EXPECT_FALSE(TryPrepareDirectionalShadowView(View, SingleLight, Shadow));
 	}
 } // namespace Durin

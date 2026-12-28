@@ -15,7 +15,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	struct FPreparedContactShadow;
 	struct FGBufferGraphOutput;
-	struct FPreparedDirectionalShadow;
+	struct FDirectionalShadow;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
@@ -90,7 +90,7 @@ namespace Durin
 	struct FContactShadowFeatureInputs final
 	{
 		const FSceneView& View;
-		const FPreparedDirectionalShadow& Shadow;
+		const FDirectionalShadow& Shadow;
 		const std::shared_ptr<const FPreparedContactShadow>& Prepared;
 		FSceneRenderTelemetry& Telemetry;
 		FRendererRDGAllocator& Allocator;

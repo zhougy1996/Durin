@@ -754,14 +754,14 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			if (Result.ExpectedDynamicRows)
 			{
 				Reads.InspectView = [&](const FViewInfo& Snapshot) {
-					const auto& Resolved = Snapshot.Resolved.Scene;
 					ASSERT_EQ(Snapshot.NumVisibleLocalLights, 1u);
-					EXPECT_TRUE(Resolved.Receiver.LitMeshPassMask & MeshPassMask(RendererPrivate::EMeshPipelinePass::GBuffer));
-					const auto& Receiver = Resolved.Receiver.GPUSceneView;
+					EXPECT_TRUE(Snapshot.MeshPasses.LitMeshPassMask & MeshPassMask(RendererPrivate::EMeshPipelinePass::GBuffer));
+					const auto& Receiver = Snapshot.MeshPasses.GPUSceneView;
 					EXPECT_EQ(Receiver.NumDynamicInstances, Result.ExpectedDynamicRows);
-					ASSERT_FALSE(Resolved.DirectionalShadows.empty());
-					ASSERT_FALSE(Resolved.DirectionalShadows.front().Cascades.empty());
-					const auto& Shadow = Resolved.DirectionalShadows.front().Cascades.front().Passes.GPUSceneView;
+					const auto It = std::ranges::find(Snapshot.DirectionalShadows, Snapshot.GetMainDirectionalLight(), &FDirectionalShadow::Light);
+					ASSERT_NE(It, Snapshot.DirectionalShadows.end());
+					ASSERT_FALSE(It->Cascades.empty());
+					const auto& Shadow = It->Cascades.front().Passes.GPUSceneView;
 					EXPECT_EQ(Shadow.NumDynamicInstances, Result.ExpectedDynamicRows);
 					EXPECT_TRUE(Receiver.FirstDynamicInstance + Receiver.NumDynamicInstances <= Shadow.FirstDynamicInstance
 						|| Shadow.FirstDynamicInstance + Shadow.NumDynamicInstances <= Receiver.FirstDynamicInstance);

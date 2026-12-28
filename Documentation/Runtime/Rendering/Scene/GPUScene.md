@@ -819,7 +819,7 @@ freezes visibility observation during setup. Observed batches allow copies
 from both the indirect argument and visible ID buffers. GBuffer observation
 reads only arguments. The Vulkan dispatch test submits cached visible commands
 through mesh pass setup and reads back both IDs and indexed arguments. Its
-[large replay](../../../Plans/UE58RendererFrameFlow.md#stage-7-large-dispatch-replay)
+large dispatch replay (recorded in `2ca325e4a:Documentation/Plans/UE58RendererFrameFlow.md`)
 uses native device limits and compares an explicit phase split with one
 merged phase. Input generation and pass setup finish before timing begins.
 Each cascade uses its own context with visibility tests disabled. The existing

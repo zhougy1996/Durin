@@ -671,12 +671,12 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SelectsPublishedAndGatheredSecti
 		std::vector<FViewInfo> Family(2);
 		Family[1].Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
 		FVisibilityTaskData Tasks;
-		Tasks.LaunchVisibilityTasks(*Scene, Family, true);
+		Tasks.LaunchVisibilityTasks(*Scene, Family, {});
 		ASSERT_TRUE(Tasks.FinishLightVisibility());
 		for (const size_t Index : {1u, 0u})
 		{
 			ASSERT_TRUE(Tasks.ProcessRenderThreadTasks(Index));
-			const auto& Visible = Family[Index].Logical.Visibility;
+			const auto& Visible = Family[Index].Visibility;
 			const auto& Item = Visible.PrimitiveViewRelevanceMap.at(Info.GetIndex());
 			EXPECT_TRUE(Item.Flags.bStaticRelevance);
 			EXPECT_EQ(Item.Flags.bDynamicRelevance, Index == 1);
@@ -817,7 +817,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 			const auto Gather = [&](FViewInfo& Eye) {
 				Eye.Settings.Mode = View.Settings.Mode;
 				FVisibilityTaskData Tasks;
-				Tasks.LaunchVisibilityTasks(*Scene, {&Eye, 1}, true);
+				Tasks.LaunchVisibilityTasks(*Scene, {&Eye, 1}, {});
 				ASSERT_TRUE(Tasks.FinishLightVisibility());
 				ASSERT_TRUE(Tasks.ProcessRenderThreadTasks(0));
 			};
@@ -826,7 +826,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 			{
 				Gather(Stale);
 				OldShadow.AddPrimitive(Info, Stale, {}, true);
-				EXPECT_EQ(OldShadow.Members, 1u);
 			}
 			else if (Expected.size() == 3)
 			{
@@ -834,14 +833,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 				FSceneVisibilityResult OldSelection;
 				EXPECT_FALSE(OldShadow.AppendToSelection(Stale, OldSelection));
 				FMeshDrawCommandPassSet Rejected;
-				Stale.Logical.Visibility.NumDynamicPrimitives = 1;
-				EXPECT_FALSE(Stale.Logical.Visibility.AppendStaticCommands(*Scene, Submission, Rejected));
+				EXPECT_FALSE(Stale.Visibility.AppendStaticCommands(*Scene, Submission, Rejected));
 				EXPECT_FALSE(Rejected.GPUSceneView.Context);
 			}
 			FViewInfo Eye;
 			Gather(Eye);
-			auto& Output = Eye.Resolved.Scene.Receiver;
-			ASSERT_TRUE(Eye.Logical.Visibility.AppendStaticCommands(*Scene, Submission, Output));
+			auto& Output = Eye.MeshPasses;
+			ASSERT_TRUE(Eye.Visibility.AppendStaticCommands(*Scene, Submission, Output));
 			EXPECT_EQ(Output.Observations.PersistentCommandMisses, 0u);
 			auto& Pass = Output.Get(EMeshPipelinePass::Forward);
 			std::vector<uint32> Actual;
@@ -1032,10 +1030,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		FViewInfo Eye;
 		static_cast<FSceneView&>(Eye) = View;
 		FVisibilityTaskData Work;
-		Work.LaunchVisibilityTasks(Scene, {&Eye, 1}, false);
+		Work.LaunchVisibilityTasks(Scene, {&Eye, 1}, {}, false);
 		ASSERT_TRUE(Work.FinishLightVisibility());
 		ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
-		const auto& Visible = Eye.Logical.Visibility;
+		const auto& Visible = Eye.Visibility;
 		ASSERT_EQ(Visible.BuildRequests.size(), 2u);
 		EXPECT_EQ(Visible.Counts.VisiblePrimitives, 2u);
 		EXPECT_EQ(Visible.Counts.DrawRelevantPrimitives, 2u);
@@ -2454,7 +2452,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		EXPECT_FALSE(Reader.IsCompleted());
 		std::vector<FViewInfo> Views(2);
 		FVisibilityTaskData Visibility(Task);
-		Visibility.LaunchVisibilityTasks(*Scene, Views);
+		Visibility.LaunchVisibilityTasks(*Scene, Views, {});
 		EXPECT_TRUE(Visibility.FinishLightVisibility());
 		EXPECT_FALSE(Task.IsCompleted());
 		EXPECT_FALSE(Reader.IsCompleted());
@@ -2467,7 +2465,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		for (size_t Index : {1u, 0u})
 		{
 			EXPECT_TRUE(Visibility.ProcessRenderThreadTasks(Index));
-			EXPECT_EQ(Views[Index].Logical.Visibility.Counts.HiddenPrimitives, 1u);
+			EXPECT_EQ(Views[Index].Visibility.Counts.HiddenPrimitives, 1u);
 		}
 		ASSERT_TRUE(Reader.Wait());
 		EXPECT_TRUE(Task.IsCompleted());
@@ -2490,10 +2488,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				static_cast<FSceneView&>(Eye) = View;
 				Eye.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 				FVisibilityTaskData Work;
-				Work.LaunchVisibilityTasks(*Scene, {&Eye, 1}, false);
+				Work.LaunchVisibilityTasks(*Scene, {&Eye, 1}, {}, false);
 				ASSERT_TRUE(Work.FinishLightVisibility());
 				ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
-				const auto& Visible = Eye.Logical.Visibility;
+				const auto& Visible = Eye.Visibility;
 				ASSERT_EQ(Visible.PrimitiveViewRelevanceMap.size(), 1u);
 				ASSERT_TRUE(Visible.PrimitiveViewRelevanceMap.front().ViewFact.LOD);
 				EXPECT_EQ(Visible.PrimitiveViewRelevanceMap.front().ViewFact.LOD->Selected, LOD);
@@ -2512,18 +2510,18 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			std::vector<FViewInfo> Family(2);
 			for (auto& Eye : Family) Eye.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
 			FVisibilityTaskData Work;
-			Work.LaunchVisibilityTasks(*Scene, Family, Parallel);
+			Work.LaunchVisibilityTasks(*Scene, Family, {}, Parallel);
 			ASSERT_TRUE(Work.FinishLightVisibility());
 			const FMeshDrawCommand* Previous = nullptr;
 			for (const size_t Index : {1u, 0u})
 			{
 				ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
 				auto& Eye = Family[Index];
-				auto& Visible = Eye.Logical.Visibility;
+				auto& Visible = Eye.Visibility;
 				ASSERT_TRUE(Visible.BuildRequests.empty());
 				ASSERT_TRUE(Visible.PrimitiveViewRelevanceMap.at(Owner->GetIndex()).ViewFact.LOD);
 				EXPECT_EQ(Visible.PrimitiveViewRelevanceMap.at(Owner->GetIndex()).ViewFact.LOD->Selected, 0u);
-				auto& Output = Eye.Resolved.Scene.Receiver;
+				auto& Output = Eye.MeshPasses;
 				FGPUSceneDynamicContext Submission(Scene->GPUScene);
 				ASSERT_TRUE(Visible.AppendStaticCommands(*Scene, Submission, Output));
 				EXPECT_EQ(Output.Observations.SelectedSections, 1u);

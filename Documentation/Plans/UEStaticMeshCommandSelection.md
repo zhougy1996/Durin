@@ -2,21 +2,21 @@
 
 Summary: Qualify static command reuse, split-view and water costs and preserve historical receiver evidence.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Implementation superseded on 2026-12-23 by [frame flow replacement](UE58RendererFrameFlow.md).
+Implementation moved to frame flow on 2026-12-23 and then to
+[view ownership](UE58RendererViewOwnership.md) on 2026-12-28.
 This plan remains active for qualification only. The original design, ordering,
 switches and preparation structures below describe earlier revisions. They
 impose no implementation requirements on the replacement. Do not revive
 removed probes or preparation paths to reproduce a baseline.
 
-Stage 2 Metal coverage moves to replacement Stage 7. Stage 5 hit cleanup and
-documentation move to Stages 1–7 there. The replacement owns split-view,
+The view ownership plan covers changed Metal paths, hit proxies, split views,
 reload, water and mixed-provider correctness. This plan retains Stage 4
 water recording attribution and Stage 5 reload profiling, frozen performance
 budgets and evidence reconciliation. Close only after matching receipts or
@@ -81,8 +81,8 @@ or obsolete measurements and the reason for each change of metric.
 
 ## Selected design
 
-Historical reference only. The [replacement](UE58RendererFrameFlow.md#selected-design)
-governs new implementation and removal of the earlier storage assumptions.
+Historical reference only. [View ownership](UE58RendererViewOwnership.md#selected-design)
+governs current implementation and removal of earlier storage assumptions.
 
 Use UE 5.8 `Engine/Source/Runtime/Renderer/Private` as a behavioral reference.
 Keep Durin's existing scene storage, processor registrations and pass owners.
@@ -724,7 +724,7 @@ The fifth RGBA8 attachment costs four bytes per pixel on capable devices.
   ClearCoat and ordinary rendering, and the five-target capability boundary.
 
 Metal creation, encoding and fifth-target readback in both execution modes
-transferred to [Stage 7](UE58RendererFrameFlow.md#stage-7-verify-the-final-frame-and-close-the-migration).
+were recorded in `2ca325e4a:Documentation/Plans/UE58RendererFrameFlow.md` under Stage 7.
 
 Win64 Release Editor on `3a7c34619` plus the fixed-layout changes,
 2026-12-19, Tracy off. All 417 cases in 16 threaded targets passed

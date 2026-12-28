@@ -49,20 +49,17 @@ namespace Durin
 	}
 
 	auto BuildViewLightingUniform(
-		const FDirectionalLightSceneProxy* MainDirectionalLight,
 		const FSceneView& View,
-		const FPreparedDirectionalShadowView& Shadow,
-		const FDirectionalShadowMapLayout& Layout) -> FViewLightingUniform
+		const FDirectionalShadow& Shadow) -> FViewLightingUniform
 	{
-		auto Result = BuildViewLightingUniform(MainDirectionalLight, View);
-		if (Shadow.bEnabled && Layout.IsValidFor(Shadow)
-			&& MainDirectionalLight
-			&& Shadow.LightId == MainDirectionalLight->GetDesc().Id)
+		auto Result = BuildViewLightingUniform(Shadow.Light, View);
+		const auto& Layout = Shadow.Target.Layout;
+		if (Shadow.Light && Layout.IsValidFor(Shadow.Resolution, Shadow.NumCascades()))
 		{
 			Result.DirectionalShadow.Control = {
 				1.0f, static_cast<float>(Shadow.DiagnosticMode),
-				static_cast<float>(Shadow.Cascades[1].TransitionStartDepth),
-				static_cast<float>(Shadow.Cascades[2].TransitionStartDepth)};
+				Shadow.NumCascades() > 1 ? static_cast<float>(Shadow.Cascades[1].TransitionStartDepth) : 0.0f,
+				Shadow.NumCascades() > 2 ? static_cast<float>(Shadow.Cascades[2].TransitionStartDepth) : 0.0f};
 			Result.DirectionalShadow.ViewDepthTransform = FVector4f(
 				FVector4(FVector3(Shadow.ViewDepthTransform),
 					Shadow.ViewDepthTransform.w + Math::Dot(FVector3(Shadow.ViewDepthTransform), View.ViewLocation)));
@@ -75,9 +72,9 @@ namespace Durin
 				static_cast<float>(Shadow.LightDirection.x),
 				static_cast<float>(Shadow.LightDirection.y),
 				static_cast<float>(Shadow.LightDirection.z),
-				static_cast<float>(Shadow.CascadeCount)};
+				static_cast<float>(Shadow.NumCascades())};
 			for (uint32 CascadeIndex = 0;
-				CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
+				CascadeIndex < Shadow.NumCascades(); ++CascadeIndex)
 			{
 				const auto& Cascade = Shadow.Cascades[CascadeIndex];
 				auto& Packed = Result.DirectionalShadow.Cascades[CascadeIndex];
@@ -139,7 +136,7 @@ namespace Durin
 	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-		if (!View.Resolved.Scene.Lighting.NumGridLights)
+		if (!View.SceneResources.Lighting.NumGridLights)
 		{
 			// Lit permutations still bind a descriptor when the runtime light count is zero.
 			const auto& Empty = SharedResources.EmptyLocalLights;

@@ -7,7 +7,6 @@
 
 #include "PipelineStateCache.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/StaticMeshRenderer.h"
@@ -21,14 +20,14 @@ namespace Durin
 {
 	struct FDirectionalShadowRenderer::FSlot
 	{
-		size_t LightIndex;
+		FLightComponentId LightId;
 		uint32 Resolution;
 		uint32 CascadeCount;
 		std::optional<FDirectionalShadowTarget> Target;
 
-		bool Matches(size_t Index, const FPreparedDirectionalShadowView& View) const
+		bool Matches(const FDirectionalShadow& Shadow) const
 		{
-			return LightIndex == Index && Resolution == View.Resolution && CascadeCount == View.CascadeCount;
+			return LightId == Shadow.Light->GetDesc().Id && Resolution == Shadow.Resolution && CascadeCount == Shadow.NumCascades();
 		}
 	};
 
@@ -41,22 +40,20 @@ namespace Durin
 		check(IsInRenderingThread());
 		std::erase_if(Slots, [&](const FSlot& Slot) {
 			return std::ranges::none_of(Views, [&](const FViewInfo& View) {
-				const auto& Plan = View.Logical.PreparedView;
-				return Plan && Slot.LightIndex < Plan->DirectionalShadows.size()
-					&& Slot.Matches(Slot.LightIndex, Plan->DirectionalShadows[Slot.LightIndex].View);
+				return std::ranges::any_of(View.DirectionalShadows, [&](const auto& Shadow) { return Slot.Matches(Shadow); });
 			});
 		});
 	}
 
-	static auto CreateShadowTarget(FRHICommandListImmediate& CommandList, const FPreparedDirectionalShadowView& View)
+	static auto CreateShadowTarget(FRHICommandListImmediate& CommandList, const FDirectionalShadow& View)
 		-> std::optional<FDirectionalShadowTarget>
 	{
 		FDirectionalShadowTarget Candidate;
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-		Candidate.Layout = FDirectionalShadowMapLayout::MakeAtlas(View.Resolution, View.CascadeCount,
+		Candidate.Layout = FDirectionalShadowMapLayout::MakeAtlas(View.Resolution, View.NumCascades(),
 			Caps ? Caps->MaxTextureDimension2D : 0u);
 		const auto& Layout = Candidate.Layout;
-		if (!Layout.IsValidFor(View)) return {};
+		if (!Layout.IsValidFor(View.Resolution, View.NumCascades())) return {};
 		FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D(
 			"DirectionalShadowDepthAtlas", Layout.Width, Layout.Height, EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable
@@ -78,7 +75,7 @@ namespace Durin
 	}
 
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
-		size_t LightIndex, const FPreparedDirectionalShadow& Shadow, FResolvedDirectionalShadow& ResolvedShadow,
+		FDirectionalShadow& Shadow,
 		FViewRenderTelemetry& Telemetry) -> void
 	{
 		check(IsInRenderingThread());
@@ -99,16 +96,14 @@ namespace Durin
 			}
 		} PreparationTimingScope{
 			PreparationStart, Telemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds};
-		ResolvedShadow.Target = {};
-		if (!Shadow.View.bEnabled) return;
-		const uint32 Resolution = Shadow.View.Resolution;
-		const uint32 CascadeCount = Shadow.View.CascadeCount;
-		auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(LightIndex, Shadow.View); });
+		const uint32 Resolution = Shadow.Resolution;
+		const uint32 CascadeCount = Shadow.NumCascades();
+		auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(Shadow); });
 		if (It == Slots.end())
 		{
 			// Cache an unavailable atlas until manual retry or eviction.
-			auto& Slot = Slots.emplace_back(FSlot{LightIndex, Resolution, CascadeCount});
-			Slot.Target = CreateShadowTarget(CommandList, Shadow.View);
+			auto& Slot = Slots.emplace_back(FSlot{Shadow.Light->GetDesc().Id, Resolution, CascadeCount});
+			Slot.Target = CreateShadowTarget(CommandList, Shadow);
 			if (!Slot.Target) DURIN_ERROR("Failed to create directional shadow atlas (resolution={}, cascades={}).", Resolution, CascadeCount);
 			It = std::prev(Slots.end());
 		}
@@ -119,7 +114,7 @@ namespace Durin
 		Telemetry.DirectionalShadow.ShadowTargetBackendBytes += static_cast<size_t>(
 			Resources->Depth->GetBackendAllocationBytes());
 
-		ResolvedShadow.Target = *Resources;
+		Shadow.Target = *Resources;
 	}
 
 	auto FDirectionalShadowRenderer::ReleaseResources_RenderThread() -> void

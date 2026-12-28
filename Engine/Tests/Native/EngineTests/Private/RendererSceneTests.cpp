@@ -32,7 +32,6 @@
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "SceneInfo.h"
 #include "LightSceneInfo.h"
@@ -146,9 +145,9 @@ static void GatherVisibilityForTest(const Durin::FScene& Scene, Durin::FViewInfo
 {
 	using namespace Durin;
 	EnqueueRenderCommand("GatherVisibilityForTest", [&](FRHICommandListImmediate&) {
-		View.Logical.MainViewCulling = ResolveMainViewCullingPolicy(View);
+		View.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		FVisibilityTaskData Work;
-		Work.LaunchVisibilityTasks(Scene, {&View, 1});
+		Work.LaunchVisibilityTasks(Scene, {&View, 1}, {});
 		ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
 	});
 	FlushRenderingCommands();
@@ -157,7 +156,7 @@ static void GatherVisibilityForTest(const Durin::FScene& Scene, Durin::FViewInfo
 static auto VisiblePrimitiveIds(const Durin::FScene& Scene, const Durin::FViewInfo& View)
 {
 	std::vector<Durin::FPrimitiveComponentId> Ids;
-	const auto& Mask = View.Logical.Visibility.PrimitiveVisibilityMap;
+	const auto& Mask = View.Visibility.PrimitiveVisibilityMap;
 	for (const auto* Info : Scene.GetPrimitiveSceneInfos())
 	{
 		const auto Index = Info->GetIndex();
@@ -170,7 +169,7 @@ static auto VisiblePrimitiveIds(const Durin::FScene& Scene, const Durin::FViewIn
 static auto GatherLightsForTest(Durin::FScene& Scene, Durin::FViewInfo& View) -> Durin::FSortedLightSetSceneInfo
 {
 	using namespace Durin;
-	View.Logical.MainViewCulling = ResolveMainViewCullingPolicy(View);
+	View.MainViewCulling = ResolveMainViewCullingPolicy(View);
 	const auto& Lights = Scene.GetLightSceneInfos();
 	View.ComputeLightVisibility(Lights);
 	FSortedLightSetSceneInfo Result;
@@ -293,14 +292,14 @@ struct FBoundsCasterProxy final : Durin::FStaticMeshSceneProxy
 	void DrawStaticElements(Durin::FStaticPrimitiveDrawInterface*) const override {}
 };
 
-static auto CollectCasters(Durin::FResolvedDirectionalShadow::FCascade& Cascade, const Durin::FSceneView& View)
+static auto CollectCasters(Durin::FProjectedShadowInfo& Cascade)
 {
 	using namespace Durin;
 	std::vector<const FPrimitiveSceneInfo*> Result;
 	EnqueueRenderCommand("CollectCasters", [&](FRHICommandListImmediate&) {
 		FSceneVisibilityResult Selection;
 		for (auto& Packet : Cascade.Casters)
-			ASSERT_TRUE(Packet.AppendToSelection(View, Selection));
+			ASSERT_TRUE(Packet.AppendToSelection(Cascade.CasterView, Selection));
 		for (const auto& Request : Selection.BuildRequests) Result.push_back(Request.Info);
 	});
 	FlushRenderingCommands();
@@ -336,18 +335,15 @@ TEST_F(FRendererSceneTests, DirectionalShadowCandidatesStartFromSceneAndKeepRele
 	Durin::FDirectionalLightSceneData Light;
 	Light.Direction = {0.0, 0.0, -1.0};
 	Light.Intensity = 1.0f;
-	Durin::FPreparedDirectionalShadow Sun;
-	auto& Shadow = Sun.View;
+	Durin::FDirectionalLightSceneProxy Proxy(Durin::FLightComponentId(8), Light);
+	Durin::FDirectionalShadow Shadow;
 	View.FeatureLevel = Durin::ERHIFeatureLevel::ES3_1;
-	ASSERT_TRUE(Durin::TryPrepareDirectionalShadowView(
-		View, Durin::FLightComponentId(8), Light, Shadow
-	));
+	ASSERT_TRUE(Durin::TryPrepareDirectionalShadowView(View, Proxy, Shadow));
 	EXPECT_EQ(Shadow.Cascades[0].CasterView.GetFeatureLevel(), View.GetFeatureLevel());
-	std::vector<Durin::FResolvedDirectionalShadow> Resolved;
 	Durin::FDirectionalShadowRenderTelemetry Stats;
 	ASSERT_TRUE(Durin::GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
-		Scene.GetPrimitiveFlagsCompact(), {&Sun, 1}, Resolved, Stats, true).GetResult());
-	const auto Casters = CollectCasters(Resolved.at(0).Cascades.at(0), Shadow.Cascades[0].CasterView);
+		Scene.GetPrimitiveFlagsCompact(), {&Shadow, 1}, Stats, true).GetResult());
+	const auto Casters = CollectCasters(Shadow.Cascades[0]);
 	ASSERT_EQ(Casters.size(), 3u);
 	EXPECT_EQ(Casters[0]->GetId().Value, 1u);
 	EXPECT_EQ(Casters[1]->GetId().Value, 2u);
@@ -386,13 +382,11 @@ TEST_F(FRendererSceneTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBoundPro
 	}
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), Count);
-	FPreparedDirectionalShadow Sun;
-	auto& Shadow = Sun.View;
-	Shadow.CascadeCount = MaxDirectionalShadowCascades;
-	for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+	FDirectionalShadow Shadow;
+	Shadow.Cascades.resize(MaxDirectionalShadowCascades);
+	for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 	{
 		auto& Cascade = Shadow.Cascades[Index];
-		Cascade.bEnabled = Index != 1;
 		auto& Volume = Cascade.CasterVolume;
 		Volume.Right = {1.0, 0.0, 0.0};
 		Volume.Up = {0.0, 1.0, 0.0};
@@ -400,26 +394,25 @@ TEST_F(FRendererSceneTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBoundPro
 		Volume.MinimumXY = FVector2(-1.0);
 		Volume.Maximum = FVector3(Index + 0.5);
 	}
-	std::vector<FResolvedDirectionalShadow> Resolved;
 	FDirectionalShadowRenderTelemetry Stats;
 	ASSERT_TRUE(GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
-		Scene.GetPrimitiveFlagsCompact(), {&Sun, 1}, Resolved, Stats, true).GetResult());
+		Scene.GetPrimitiveFlagsCompact(), {&Shadow, 1}, Stats, true).GetResult());
 	const size_t Submitted = Count - Count / 7;
 	const size_t Hidden = Count / 5 - Count / 35;
 	EXPECT_EQ(Stats.ShadowUniqueSubmittedCasters, Submitted);
 	EXPECT_EQ(Stats.ShadowUniqueHiddenCasters, Hidden);
 	size_t Membership = 0;
-	for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+	for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 	{
 		std::vector<const FPrimitiveSceneInfo*> Expected;
 		for (const auto* Info : Scene.GetPrimitiveSceneInfos())
 		{
 			const auto Id = Info->GetId().Value;
-			if (Index == 1 || !(Id % 7) || !(Id % 5) || Id % 4 > Index) continue;
+			if (!(Id % 7) || !(Id % 5) || Id % 4 > Index) continue;
 			Expected.push_back(Info);
 		}
-		EXPECT_EQ(CollectCasters(Resolved.at(0).Cascades.at(Index), Shadow.Cascades[Index].CasterView), Expected);
-		if (Index != 1) EXPECT_EQ(Stats.ShadowCascades[Index].CulledCasters, Submitted - Hidden - Expected.size());
+		EXPECT_EQ(CollectCasters(Shadow.Cascades[Index]), Expected);
+		EXPECT_EQ(Stats.ShadowCascades[Index].CulledCasters, Submitted - Hidden - Expected.size());
 		Membership += Expected.size();
 	}
 	EXPECT_EQ(Stats.ShadowMembershipPopcount, Membership);
@@ -444,15 +437,13 @@ TEST_F(FRendererSceneTests, ShadowGatherSeparatesLightsAndCascades)
 	}
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
-	std::array<Durin::FPreparedDirectionalShadow, 2> Lights{};
-	auto& Shadow = Lights.front().View;
-	Shadow.bEnabled = true;
-	Shadow.CascadeCount = Durin::MaxDirectionalShadowCascades;
+	std::array<Durin::FDirectionalShadow, 2> Lights{};
+	auto& Shadow = Lights.front();
+	Shadow.Cascades.resize(Durin::MaxDirectionalShadowCascades);
 	for (uint32 CascadeIndex = 0;
-		 CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
+		 CascadeIndex < Shadow.NumCascades(); ++CascadeIndex)
 	{
 		auto& Cascade = Shadow.Cascades[CascadeIndex];
-		Cascade.bEnabled = true;
 		Cascade.CasterVolume.Right = {1.0, 0.0, 0.0};
 		Cascade.CasterVolume.Up = {0.0, 1.0, 0.0};
 		Cascade.CasterVolume.Forward = {0.0, 0.0, 1.0};
@@ -460,20 +451,18 @@ TEST_F(FRendererSceneTests, ShadowGatherSeparatesLightsAndCascades)
 		Cascade.CasterVolume.MinimumXY = {-Extent, -Extent};
 		Cascade.CasterVolume.Maximum = {Extent, Extent, Extent};
 	}
-	std::vector<Durin::FResolvedDirectionalShadow> Resolved;
 	Durin::FDirectionalShadowRenderTelemetry Stats;
-	auto& Other = Lights.back().View;
-	Other.CascadeCount = 1;
-	Other.Cascades[0] = Shadow.Cascades[0];
+	auto& Other = Lights.back();
+	Other.Cascades.emplace_back().CasterVolume = Shadow.Cascades[0].CasterVolume;
 	Other.Cascades[0].CasterVolume.MinimumXY.x = 9.0;
 	Other.Cascades[0].CasterVolume.Maximum.x = 11.0;
 	ASSERT_TRUE(Durin::GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
-		Scene.GetPrimitiveFlagsCompact(), Lights, Resolved, Stats, true).GetResult());
+		Scene.GetPrimitiveFlagsCompact(), Lights, Stats, true).GetResult());
 	EXPECT_EQ(Stats.ShadowUniqueSubmittedCasters, 4u);
 	std::array<uint8, 4> Masks{};
-	for (uint32 Index = 0; Index < Shadow.GetProjections().size(); ++Index)
+	for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 	{
-		for (const auto* Info : CollectCasters(Resolved.at(0).Cascades.at(Index), Shadow.Cascades[Index].CasterView))
+		for (const auto* Info : CollectCasters(Shadow.Cascades[Index]))
 		{
 			ASSERT_NE(Info, nullptr);
 			const auto Id = Info->GetId().Value;
@@ -487,7 +476,7 @@ TEST_F(FRendererSceneTests, ShadowGatherSeparatesLightsAndCascades)
 	EXPECT_EQ(Masks[2], 0b100u);
 	EXPECT_EQ(Masks[3], 0u);
 	EXPECT_EQ(Stats.ShadowMembershipPopcount, 7u);
-	const auto Single = CollectCasters(Resolved.at(1).Cascades.at(0), Other.Cascades[0].CasterView);
+	const auto Single = CollectCasters(Other.Cascades[0]);
 	ASSERT_EQ(Single.size(), 1u);
 	EXPECT_EQ(Single.front()->GetId(), Durin::FPrimitiveComponentId(4));
 }
@@ -574,28 +563,23 @@ TEST_F(FRendererSceneTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
 	View.ProjectionMatrix = MakePerspectiveProjection();
 	View.ViewProjectionMatrix = View.ProjectionMatrix;
 	GatherVisibilityForTest(Scene, View);
-	const auto& Visibility = View.Logical.Visibility;
+	const auto& Visibility = View.Visibility;
 	EXPECT_EQ(Visibility.Counts.SubmittedPrimitives, 4u);
 	EXPECT_EQ(Visibility.Counts.HiddenPrimitives, 1u);
 	EXPECT_EQ(Visibility.Counts.FrustumCulledPrimitives, 1u);
 	EXPECT_EQ(Visibility.Counts.InvalidBoundsFallbacks, 1u);
 
-	Durin::FProjectedShadowInfo Projection;
-	Projection.bEnabled = true;
+	Durin::FDirectionalShadow Shadow;
+	auto& Projection = Shadow.Cascades.emplace_back();
 	Projection.CasterVolume.Right = {1, 0, 0};
 	Projection.CasterVolume.Up = {0, 1, 0};
 	Projection.CasterVolume.Forward = {0, 0, 1};
 	Projection.CasterVolume.MinimumXY = {-4, -4};
 	Projection.CasterVolume.Maximum = {4, 4, 4};
-	Durin::FPreparedDirectionalShadow Sun;
-	auto& Fit = Sun.View;
-	std::vector<Durin::FResolvedDirectionalShadow> Resolved;
 	Durin::FDirectionalShadowRenderTelemetry Stats;
-	Fit.CascadeCount = 1;
-	Fit.Cascades[0] = Projection;
 	ASSERT_TRUE(Durin::GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
-		Scene.GetPrimitiveFlagsCompact(), {&Sun, 1}, Resolved, Stats, true).GetResult());
-	const auto Casters = CollectCasters(Resolved.at(0).Cascades.at(0), Projection.CasterView);
+		Scene.GetPrimitiveFlagsCompact(), {&Shadow, 1}, Stats, true).GetResult());
+	const auto Casters = CollectCasters(Projection);
 	ASSERT_EQ(Casters.size(), 2u);
 	EXPECT_EQ(Casters[0]->GetId().Value, 1u);
 	EXPECT_EQ(Casters[1]->GetId().Value, 4u);
@@ -608,7 +592,7 @@ TEST_F(FRendererSceneTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
 	View.Settings.Mode.VisibilityMode =
 		Durin::EViewVisibilityMode::FrustumCullingDisabled;
 	GatherVisibilityForTest(Scene, View);
-	const auto& Disabled = View.Logical.Visibility;
+	const auto& Disabled = View.Visibility;
 	EXPECT_EQ(Disabled.Counts.HiddenPrimitives, 1u);
 	EXPECT_EQ(Disabled.Counts.FrustumCulledPrimitives, 0u);
 	EXPECT_EQ(Disabled.Counts.VisiblePrimitives, 3u);
@@ -617,7 +601,7 @@ TEST_F(FRendererSceneTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
 	View.ProjectionMatrix[0][0] =
 		std::numeric_limits<double>::quiet_NaN();
 	GatherVisibilityForTest(Scene, View);
-	const auto& InvalidView = View.Logical.Visibility;
+	const auto& InvalidView = View.Visibility;
 	EXPECT_EQ(InvalidView.Counts.HiddenPrimitives, 1u);
 	EXPECT_EQ(InvalidView.Counts.InvalidViewFallbacks, 3u);
 	EXPECT_EQ(InvalidView.Counts.VisiblePrimitives, 3u);
@@ -666,7 +650,7 @@ TEST_F(FRendererSceneTests, MainPassRelevanceFollowsProxyReplacementAndViewReuse
 	auto& Scene = *Mesh.Owner;
 	FViewInfo View;
 	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-	const auto& Result = View.Logical.Visibility;
+	const auto& Result = View.Visibility;
 	const auto Replace = [&](bool Main, bool Shadow) {
 		auto Proxy = std::make_unique<FStaticMeshSceneProxy>(&Mesh.RenderData, std::vector<FMaterialRenderProxy*>{});
 		Proxy->SetRenderParticipation({.bCastShadow = Shadow, .bRenderInMainPass = Main});
@@ -696,10 +680,10 @@ TEST_F(FRendererSceneTests, VisibilityPreservesPackedOrderAcrossViewsAndRemoval)
 	Main.ProjectionMatrix = MakePerspectiveProjection();
 	Main.ViewProjectionMatrix = Main.ProjectionMatrix;
 	Auxiliary.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-	auto& Visible = Main.Logical.Visibility;
+	auto& Visible = Main.Visibility;
 	{
 		FVisibilityTaskData Empty;
-		Empty.LaunchVisibilityTasks(Scene, std::span(&Main, 1));
+		Empty.LaunchVisibilityTasks(Scene, std::span(&Main, 1), {});
 		ASSERT_TRUE(Empty.ProcessRenderThreadTasks(0));
 		EXPECT_EQ(Visible.Counts.VisiblePrimitives, 0u);
 	}
@@ -739,10 +723,10 @@ TEST_F(FRendererSceneTests, VisibilityPreservesPackedOrderAcrossViewsAndRemoval)
 		std::vector<FViewInfo> Views(2);
 		Views[0].ViewLightingChannelMask = 1;
 		Views[1].ViewLightingChannelMask = 2;
-		Views[0].Logical.MainViewCulling = ResolveMainViewCullingPolicy(Main);
-		Views[1].Logical.MainViewCulling = ResolveMainViewCullingPolicy(Auxiliary);
+		Views[0].MainViewCulling = ResolveMainViewCullingPolicy(Main);
+		Views[1].MainViewCulling = ResolveMainViewCullingPolicy(Auxiliary);
 		FVisibilityTaskData Work;
-		Work.LaunchVisibilityTasks(Scene, Views, bTasks);
+		Work.LaunchVisibilityTasks(Scene, Views, {}, bTasks);
 		ASSERT_TRUE(Work.FinishLightVisibility());
 		ASSERT_EQ(Views[0].VisibleLightInfos.size(), 1u);
 		ASSERT_EQ(Views[1].VisibleLightInfos.size(), 1u);
@@ -751,8 +735,8 @@ TEST_F(FRendererSceneTests, VisibilityPreservesPackedOrderAcrossViewsAndRemoval)
 		for (const size_t Index : {1u, 0u})
 		{
 			ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
-			const auto& Expected = Index ? Auxiliary.Logical.Visibility : Visible;
-			const auto& Actual = Views[Index].Logical.Visibility;
+			const auto& Expected = Index ? Auxiliary.Visibility : Visible;
+			const auto& Actual = Views[Index].Visibility;
 			EXPECT_EQ(VisiblePrimitiveIds(Scene, Views[Index]), VisiblePrimitiveIds(Scene, Index ? Auxiliary : Main));
 			EXPECT_EQ(Actual.Counts.VisiblePrimitives, Expected.Counts.VisiblePrimitives);
 			EXPECT_EQ(Actual.Counts.HiddenPrimitives, Expected.Counts.HiddenPrimitives);
@@ -761,7 +745,7 @@ TEST_F(FRendererSceneTests, VisibilityPreservesPackedOrderAcrossViewsAndRemoval)
 		Work.Finish();
 		// Destruction must retire readers before the scene is modified below.
 		FVisibilityTaskData Abandoned;
-		Abandoned.LaunchVisibilityTasks(Scene, Views, bTasks);
+		Abandoned.LaunchVisibilityTasks(Scene, Views, {}, bTasks);
 	};
 	EnqueueRenderCommand("CheckFamilyRelevance", [&](FRHICommandListImmediate&) {
 		CheckFamily(false);
@@ -811,28 +795,25 @@ TEST_F(FRendererSceneTests, ShadowGatherDependsOnPublicationAndSkipsNonCastersBe
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_TRUE(IsTaskSchedulerRunning());
 	FViewInfo View;
-	FPreparedDirectionalShadow Sun;
-	auto& Fit = Sun.View;
-	std::vector<FResolvedDirectionalShadow> Resolved;
+	FDirectionalShadow Shadow;
 	FDirectionalShadowRenderTelemetry Stats;
-	Fit.CascadeCount = 2;
-	for (uint32 Index = 0; Index < Fit.CascadeCount; ++Index)
+	Shadow.Cascades.resize(2);
+	for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 	{
-		auto& Cascade = Fit.Cascades[Index];
-		Cascade.bEnabled = true;
+		auto& Cascade = Shadow.Cascades[Index];
 		Cascade.CasterVolume = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-8, -8}, {8, 8, 8}};
 	}
-	Fit.Cascades[0].CasterView.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
-	auto& Far = Fit.Cascades[1].CasterView;
+	Shadow.Cascades[0].CasterView.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
+	auto& Far = Shadow.Cascades[1].CasterView;
 	Far.ViewRect.Width = 1920;
 	Far.ViewRect.Height = 1080;
 	Far.ProjectionMatrix = MakePerspectiveProjection();
 	Far.ViewProjectionMatrix = Far.ProjectionMatrix;
 	FVisibilityTaskData Visibility;
-	Visibility.LaunchVisibilityTasks(Scene, {&View, 1});
+	Visibility.LaunchVisibilityTasks(Scene, {&View, 1}, {});
 	ASSERT_TRUE(Visibility.FinishLightVisibility());
 	auto Gather = GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
-		Scene.GetPrimitiveFlagsCompact(), {&Sun, 1}, Resolved, Stats, true, Gate);
+		Scene.GetPrimitiveFlagsCompact(), {&Shadow, 1}, Stats, true, Gate);
 	EXPECT_TRUE(Visibility.ProcessRenderThreadTasks(0));
 	EXPECT_EQ(ReceiverOnly->Visits.load(), 1u);
 	EXPECT_FALSE(Gather.IsCompleted());
@@ -878,14 +859,14 @@ TEST_F(FRendererSceneTests, VisibilityCollectsParallelAndRenderThreadProvidersOn
 	ASSERT_TRUE(IsTaskSchedulerRunning());
 	FViewInfo View;
 	FVisibilityTaskData Work;
-	Work.LaunchVisibilityTasks(Scene, std::span(&View, 1));
+	Work.LaunchVisibilityTasks(Scene, std::span(&View, 1), {});
 	EnqueueRenderCommand("FinishReceiverRanges", [&](FRHICommandListImmediate&) {
 		ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
 	});
 	FlushRenderingCommands();
 	EXPECT_EQ(OwnerVisits, 1u);
 	EXPECT_EQ(ParallelVisits.load(), 1u);
-	const auto& Visible = View.Logical.Visibility;
+	const auto& Visible = View.Visibility;
 	EXPECT_EQ(Visible.Counts.VisiblePrimitives, 2u);
 	EXPECT_EQ(Visible.Counts.DrawRelevantPrimitives, 2u);
 }

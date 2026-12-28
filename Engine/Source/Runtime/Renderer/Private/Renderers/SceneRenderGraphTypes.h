@@ -3,9 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDGParameters.h"
-#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshPassTypes.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
@@ -60,8 +58,6 @@ namespace Durin
 		std::optional<FPreparedWaterReflection> WaterReflection;
 		std::shared_ptr<const FReflectionCaptureList> Reflections;
 		FViewLightingUniform Lighting{};
-		FMeshDrawCommandPassSet Receiver;
-		std::vector<FResolvedDirectionalShadow> DirectionalShadows;
 		std::optional<FResolvedVolumetricCloud> VolumetricCloud;
 	};
 

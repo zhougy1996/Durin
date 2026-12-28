@@ -196,7 +196,7 @@ namespace Durin::DeferredLighting
 	{
 		return SceneTextures.Color && SceneTextures.Depth && View.ViewRect.Width && View.ViewRect.Height
 			&& HasValidInputs(View.DeferredLightingInputs)
-			&& (!View.Resolved.Scene.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
+			&& (!View.SceneResources.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
 	}
 
 	template<typename VertexShader, typename PixelShader>
@@ -263,7 +263,7 @@ namespace Durin::DeferredLighting
 						if (!bHasLights) End(Cmd);
 					});
 			};
-			if (const auto& Captures = View.Resolved.Scene.Reflections)
+			if (const auto& Captures = View.SceneResources.Reflections)
 			{
 				struct FSphere { FVector4f CenterRadius, SlotBrightness; };
 				struct FUniform

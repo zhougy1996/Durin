@@ -167,15 +167,16 @@ namespace Durin
 	}
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-		FResolvedSceneResources& Resolved,
+		FViewInfo& View,
 		bool bEnableReflections) -> bool
 	{
-		const auto& Meshes = Resolved.Receiver;
+		const auto& Meshes = View.MeshPasses;
+		auto& Resolved = View.SceneResources;
 		if (!Meshes.Get(EMeshPipelinePass::SingleLayerWater).GetMaxNumDraws()
 			&& !Meshes.Get(EMeshPipelinePass::SingleLayerWaterDepth).GetMaxNumDraws())
 			return true;
 		if (!PrepareWaterSnapshot_RenderThread(Commands, Geometry, Resolved.WaterSnapshot.emplace())) return false;
-		if (bEnableReflections && Resolved.Receiver.Environment)
+		if (bEnableReflections && Meshes.Environment)
 			Resolved.WaterReflection = PrepareWaterReflection_RenderThread(Geometry);
 		return true;
 	}
@@ -185,13 +186,13 @@ namespace Durin
 	{
 		using namespace RendererPrivate;
 		const auto& Base = View.SceneColorOutput;
-		auto& Resolved = View.Resolved.Scene;
+		auto& Resolved = View.SceneResources;
 		const auto& Shared = View.GraphResources;
 		if (!Resolved.WaterSnapshot) return true;
 
 		// Either water pass needs the full attachment chain.
-		auto* DepthDraws = Resolved.Receiver.Find(EMeshPipelinePass::SingleLayerWaterDepth);
-		auto* Draws = Resolved.Receiver.Find(EMeshPipelinePass::SingleLayerWater);
+		auto* DepthDraws = View.MeshPasses.Find(EMeshPipelinePass::SingleLayerWaterDepth);
+		auto* Draws = View.MeshPasses.Find(EMeshPipelinePass::SingleLayerWater);
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
 		if (DepthDraws && !DepthDraws->BuildRenderingCommands(Graph, Depth->InstanceCulling)) return false;

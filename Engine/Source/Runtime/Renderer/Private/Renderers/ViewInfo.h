@@ -9,14 +9,15 @@
 #include "RendererAPI.h"
 #include "RHIResources.h"
 #include "SceneView.h"
-#include "Tasks/Task.h"
 
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/CloudShadowProjection.h"
 #include "Renderers/DeferredLighting.h"
+#include "Renderers/DirectionalShadowView.h"
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "Renderers/MeshDrawCommandStats.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/SceneRenderPlan.h"
@@ -32,25 +33,8 @@ namespace Durin
 	class FSceneViewState;
 	class FRHIDrawCounter;
 
-	// Owns all submission-local state and keeps policy, resources, transaction,
-	// and observation lifetimes distinct.
 	struct FViewInfo final : FSceneView
 	{
-		struct FLogical final
-		{
-			FMainViewCullingPolicy MainViewCulling;
-			bool bAllowInstanceRanges = true;
-			FSceneVisibilityResult Visibility;
-			std::optional<FSceneRenderPlan> PreparedView;
-			Tasks::TTask<bool> ShadowGather;
-			RendererEditorAssistance::FPrepared EditorAssistance;
-		};
-
-		struct FResolved final
-		{
-			FResolvedSceneResources Scene;
-		};
-
 		struct FTransaction final
 		{
 			FSceneViewTemporalContext Temporal;
@@ -127,8 +111,13 @@ namespace Durin
 		FViewUniformBufferRef ViewUniformBuffer;
 		auto GetShaderParameters() const -> FViewUniformBufferRef { return ViewUniformBuffer; }
 
-		FLogical Logical;
-		FResolved Resolved;
+		FMainViewCullingPolicy MainViewCulling;
+		FSceneVisibilityResult Visibility;
+		FMeshDrawCommandPassSet MeshPasses;
+		std::vector<FDirectionalShadow> DirectionalShadows;
+		std::optional<FSceneRenderPlan> PreparedView;
+		FResolvedSceneResources SceneResources;
+		RendererEditorAssistance::FPrepared EditorAssistance;
 		FPerViewPipelineState PipelineState;
 		FTransaction Transaction;
 		FObservation Observation;

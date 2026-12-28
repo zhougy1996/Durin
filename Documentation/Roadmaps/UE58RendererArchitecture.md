@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -36,10 +36,10 @@ verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
 remain costly. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 covered the earlier cascade and auxiliary paths. Recheck changed consumers.
-[Frame flow replacement](../Plans/UE58RendererFrameFlow.md) completed
-receiver consumption and moved recording publication to its consumers.
-P7 and P8 remain open for the outstanding platform and workload checks.
-The two original plans retain separate qualification.
+The earlier frame flow work delivered P5 and consumer-side recording publication.
+On 2026-12-28 [view ownership](../Plans/UE58RendererViewOwnership.md)
+replaced the withdrawn frame flow plan. P7 starts with view ownership.
+P8 remains open for integration, quiet-lane timing and independent qualifications.
 Stage 0 used UE 5.8.0 CL 53629095. Earlier 5.8.2 CL 56702186 evidence
 remains scoped to its recorded inputs.
 
@@ -115,7 +115,7 @@ and migrate callers together when existing APIs force earlier waits.
   Bounds classification can overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
-- [x] P5: [Receiver command consumption](../Plans/UE58RendererFrameFlow.md).
+- [x] P5: Receiver command consumption (frame flow history at `2ca325e4a`).
   After P4, select commands during relevance and consume scene instance ranges
   directly. Exit when no warm receiver enters generic geometry preparation.
 - [x] P6: [Shadow and Remaining Mesh Passes](../Plans/Archive/2026-12/ShadowPreparationOptimization.md).
@@ -123,12 +123,12 @@ and migrate callers together when existing APIs force earlier waits.
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,
   including verified caster reuse, hit proxies and resource recovery.
-- [ ] P7: [Frame integration](../Plans/UE58RendererFrameFlow.md). After P5,
-  requalify P6 consumers, delete shared geometry preparation and replace fixed
-  recording joins with dependencies. Exit when output and failure decisions
-  observe completion at their consumers.
-- [ ] P8: After P7, verify the workspace deletion and behavior audit in
-  [frame flow acceptance](../Plans/UE58RendererFrameFlow.md#stage-7-verify-the-final-frame-and-close-the-migration).
+- [ ] P7: [View ownership and frame integration](../Plans/UE58RendererViewOwnership.md).
+  After P5 and P6, remove duplicate view preparation and resolution storage.
+  Exit when each feature owns its work through consumption, changed paths
+  preserve output and failures drain borrowed work safely.
+- [ ] P8: After P7, verify the [workspace audit](../Plans/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+  and quiet-lane timings with scheduler states and bounded application frames.
   Close the roadmap when independent qualification gates also pass.
 
 ## Acceptance across plans

@@ -11,6 +11,7 @@
 #include "Renderers/SceneVisibility.h"
 #include "IRendererModule.h"
 #include "RDG/RDGDefinitions.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -42,9 +43,11 @@ namespace Durin
 		auto LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool;
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
-		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;
+		struct FInitViewTasks;
+		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+			FInitViewTasks& InitTasks) -> ERenderViewResult;
 		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-			FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
+			FInstanceCullingManager& InstanceCullingManager, FInitViewTasks& InitTasks) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
@@ -53,7 +56,7 @@ namespace Durin
 		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult;
-		void LaunchShadowGather(FViewInfo& ViewInfo, const Tasks::FTask& Publication);
+		auto LaunchShadowGather(FViewInfo& ViewInfo, const Tasks::FTask& Publication) -> Tasks::TTask<bool>;
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo

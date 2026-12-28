@@ -11,7 +11,7 @@
 namespace Durin
 {
 	namespace RendererPrivate { class FMeshDrawCommandStatsManager; }
-	struct FResolvedSceneResources;
+	struct FMeshDrawCommandPassSet;
 	struct FViewInfo;
 	struct FSceneRenderTelemetry;
 
@@ -33,7 +33,7 @@ namespace Durin
 	struct FGBufferFeatureInputs final
 	{
 		const FViewInfo& View;
-		FResolvedSceneResources& Resolved;
+		FMeshDrawCommandPassSet& MeshPasses;
 		FSceneRenderTelemetry& Telemetry;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;
 		const FSceneTextures& SceneTextures;

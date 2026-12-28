@@ -119,7 +119,8 @@ namespace Durin
 		FVisibilityTaskData(const FVisibilityTaskData&) = delete;
 		auto operator=(const FVisibilityTaskData&) -> FVisibilityTaskData& = delete;
 
-		RENDERER_API void LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks = true);
+		RENDERER_API void LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views,
+			const FSceneViewRenderOptions& Options, bool bAllowTasks = true);
 		RENDERER_API auto FinishLightVisibility() -> bool;
 		RENDERER_API auto ProcessRenderThreadTasks(size_t ViewIndex) -> bool;
 		RENDERER_API void Finish();

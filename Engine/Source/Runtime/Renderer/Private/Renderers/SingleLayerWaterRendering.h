@@ -9,7 +9,6 @@ namespace Durin
 {
 	struct FViewInfo;
 	class FFullscreenGeometryResources;
-	struct FResolvedSceneResources;
 	class FWaterSnapshotFragmentShader;
 	class FWaterReflectionFragmentShader;
 
@@ -17,7 +16,7 @@ namespace Durin
 	using FPreparedWaterReflection = RendererPrivate::TPreparedFullscreenPass<FWaterReflectionFragmentShader>;
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-		FResolvedSceneResources& Resolved,
+		FViewInfo& View,
 		bool bEnableReflections) -> bool;
 
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,

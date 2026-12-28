@@ -4,7 +4,7 @@ Summary: Describes per-light depth atlases, cascade fitting, receiver filtering 
 
 Modules: RenderCore, Renderer, Engine, VulkanRHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Ownership and selection
 
@@ -14,20 +14,23 @@ use the main light. Render code reads detached light data. Missing, invalid
 or disabled shadow data leaves that light unshadowed. Optional
 [contact shadows](ContactShadows.md) add short-range visibility in deferred lighting.
 
-Each `FProjectedShadowInfo` describes a receiver slice, its local UV transform,
-caster volume and caster view. Caster collection visits the scene once for
-the light's active projections. The resolved target owns a
-`FDirectionalShadowMapLayout` mapping each projection to a pixel rectangle
-in the light's atlas. The viewport, scissor and receiver uniforms use that
-same mapping. Rectangles can share edges but cannot overlap.
+Each view owns one `FDirectionalShadow` per fitted light. It identifies the
+light by its scene proxy and retains the atlas, view cache and comparison
+sampler. Each active cascade is an `FProjectedShadowInfo` with its receiver
+slice, caster volume, caster view, temporary caster packets, mesh passes and
+depth pass handle. The view finishes fitting all lights before launching
+one shared traversal of the scene. The collection stays stable until the
+workers finish. Mesh setup consumes the packets.
 
-One `FDirectionalShadowRenderer` manages a flat pool of depth targets.
-A slot matches a shadow ordinal within a view, resolution and cascade count.
-Views can reuse a matching slot in graph order. A family with mixed resolutions
-or cascade counts keeps separate targets for those layouts. Preparation and
-draw submissions trim unused slots after collecting the family. Each
-`FResolvedDirectionalShadow` retains its target, view cache and comparison
-sampler through graph setup. The depth pass registers that target directly.
+Forward shading matches the selected main light by identity. Deferred
+shading visits all lights with usable atlases. The atlas layout maps each
+projection to a pixel rectangle shared by the viewport, scissor and receiver
+uniforms. Rectangles can share edges but cannot overlap.
+
+`FDirectionalShadowRenderer` pools depth targets by light ID, resolution
+and cascade count. Views can reuse a matching slot in graph order while
+keeping their fitted projections separate. Preparation and draw submissions
+trim unused slots after collecting the family.
 
 Each slot owns a D32 `Texture2D` atlas with a sampled 2D view,
 one 2D depth attachment and a linear clamp-to-border opaque-white

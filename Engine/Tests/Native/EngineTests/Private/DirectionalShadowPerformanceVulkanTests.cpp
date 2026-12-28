@@ -380,7 +380,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						Durin::Tests::FPassCapture Capture;
 						std::chrono::steady_clock::time_point Start;
 						if (Frame >= 0) Capture.InspectView = [&](const FViewInfo& Snapshot) {
-							const auto& Plan = *Snapshot.Logical.PreparedView;
+							const auto& Plan = *Snapshot.PreparedView;
 							auto& Row = Rows[Frame];
 							Row.Prepare = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 							Row.Feedback = Plan.OcclusionFeedback;

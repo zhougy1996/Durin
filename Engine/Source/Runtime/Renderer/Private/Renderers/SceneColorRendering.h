@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FStaticMeshRenderer;
+	struct FMeshDrawCommandPassSet;
 	struct FSceneRenderTelemetry;
 
 	BEGIN_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API)
@@ -26,7 +27,7 @@ namespace Durin
 		FSceneGeometryRecordInputs Record;
 		const FSceneColorGraphOutput& BaseScene;
 		FStaticMeshRenderer& StaticMeshes;
-		FResolvedSceneResources& Resolved;
+		FMeshDrawCommandPassSet& MeshPasses;
 		FSceneRenderTelemetry& Telemetry;
 		bool bDeferredSceneColor;
 	};

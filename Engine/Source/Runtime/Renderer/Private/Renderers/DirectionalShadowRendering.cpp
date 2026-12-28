@@ -8,8 +8,7 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
-#include "Renderers/SceneRenderPlan.h"
-#include "Renderers/DirectionalShadowResources.h"
+#include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/RendererProfilingSamples.h"
 
@@ -31,17 +30,15 @@ namespace Durin
 
 	auto AddDirectionalShadowPasses(FRDGBuilder& Graph, const FDirectionalShadowFeatureInputs& Inputs) -> FRDGTextureRef
 	{
-		const auto& Shadow = Inputs.ShadowRecord.View;
-		auto& Resolved = Inputs.Shadow;
-		if (!Resolved.IsEnabled()) return nullptr;
-		const auto Count = Shadow.CascadeCount;
-		const auto& Layout = Resolved.Target.Layout;
+		auto& Shadow = Inputs.Shadow;
+		const auto Count = Shadow.NumCascades();
+		const auto& Layout = Shadow.Target.Layout;
 
-		auto* Target = Resolved.Target.Depth.GetReference();
+		auto* Target = Shadow.Target.Depth.GetReference();
 		check(Target->GetDimension() == ETextureDimension::Texture2D && Layout.Width == Target->GetSizeX()
 			&& Layout.Height == Target->GetSizeY());
 		const auto Atlas = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
-			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Shadow.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
 		std::array<FDirectionalShadowPassResources*, MaxDirectionalShadowCascades> Parameters{};
@@ -60,7 +57,7 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
-			if (auto* Depth = Resolved.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
+			if (auto* Depth = Shadow.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
 				Depth && !Depth->BuildRenderingCommands(Graph, P->InstanceCulling)) return nullptr;
 		}
 		const auto TimingSink = RendererSamples::ShadowDepth.Get();
@@ -78,14 +75,14 @@ namespace Durin
 			auto& P = Parameters[Cascade];
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Rect = Layout.Regions[Cascade],
-				&Meshes = Resolved.Cascades[Cascade].Passes](FRHICommandList& Cmd, const FDirectionalShadowPassResources& Params) {
+				&Meshes = Shadow.Cascades[Cascade].Passes](FRHICommandList& Cmd, const FDirectionalShadowPassResources& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params.InstanceCulling);
 			};
 			LastCascade = Policy == "immediate" || Query
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd, const auto& Params) { Record(Cmd, Params); })
 				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial", .bAsyncRecording = Policy != "serial"});
-			Resolved.Cascades[Cascade].DepthPass = LastCascade;
+			Shadow.Cascades[Cascade].DepthPass = LastCascade;
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
 		}
 		if (Query)

@@ -230,7 +230,7 @@ TEST(FWaterZoneTests, SharedTilesMatchWorldQueriesAtFixedTime)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 		Reads->InspectView = [&](const FViewInfo& Snapshot) {
 			LodDraws.fill(0);
-			for (const auto& Item : Snapshot.Logical.Visibility.PrimitiveViewRelevanceMap)
+			for (const auto& Item : Snapshot.Visibility.PrimitiveViewRelevanceMap)
 				if (Item.Flags.bStaticRelevance && Item.ViewFact.LOD && Item.ViewFact.LOD->Selected < LodDraws.size())
 					++LodDraws[Item.ViewFact.LOD->Selected];
 		};

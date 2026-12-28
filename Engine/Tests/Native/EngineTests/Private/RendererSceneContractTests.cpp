@@ -61,7 +61,6 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneRenderPlan.h"
 #include "SceneViewExtension.h"
 #include "SceneInfo.h"
 #include "LightSceneInfo.h"
@@ -972,15 +971,14 @@ TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesC
 TEST_F(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
 	using namespace Durin;
-	FSceneRenderPlan Prepared;
 	FViewInfo RenderView;
-	auto& Resolved = RenderView.Resolved.Scene;
-	Resolved.Receiver.Observations.PreparedLocalPrimitives = 3;
-	Resolved.Receiver.Observations.PreparedSplinePrimitives = 1;
-	Resolved.Receiver.Observations.SelectedTriangles = 17;
-	Resolved.Receiver.Observations.PreparedSplineTriangles = 5;
-	Resolved.Receiver.Observations.NativeDrawSubmissions = 4;
-	Resolved.Receiver.Observations.RejectedDraws = 2;
+	auto& Draws = RenderView.MeshPasses.Observations;
+	Draws.PreparedLocalPrimitives = 3;
+	Draws.PreparedSplinePrimitives = 1;
+	Draws.SelectedTriangles = 17;
+	Draws.PreparedSplineTriangles = 5;
+	Draws.NativeDrawSubmissions = 4;
+	Draws.RejectedDraws = 2;
 
 	for (const bool bStatistics : {false, true})
 		for (const bool bDetailed : {false, true})
@@ -991,7 +989,7 @@ TEST_F(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 			std::vector<FViewRenderTelemetry> Snapshots;
 			GObservedViewTelemetrySnapshots = &Snapshots;
 			SetViewRenderTelemetrySink(bDetailed ? ObserveViewTelemetrySnapshot : nullptr);
-			Telemetry.Publish(Prepared, RenderView, {}, bStatistics ? &Statistics : nullptr);
+			Telemetry.Publish(RenderView, {}, bStatistics ? &Statistics : nullptr);
 			SetViewRenderTelemetrySink(nullptr);
 			GObservedViewTelemetrySnapshots = nullptr;
 
@@ -1084,21 +1082,20 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 {
 	Durin::FSceneRenderTelemetry SceneTelemetry;
 	auto& Telemetry = SceneTelemetry.View;
-	Durin::FSceneRenderPlan Prepared;
 	Durin::FViewInfo RenderView;
-	auto& Resolved = RenderView.Resolved.Scene;
+	auto& Draws = RenderView.MeshPasses.Observations;
 	Telemetry.Visibility.SubmittedPrimitives = 13;
 	Telemetry.Visibility.FrustumVisiblePrimitives = 11;
 	Telemetry.Visibility.OcclusionCulledPrimitives = 3;
 	Telemetry.Visibility.DrawRelevantPrimitives = 7;
 	Telemetry.Visibility.VisiblePrimitives = 8;
-	Resolved.Receiver.Observations.PreparedLocalPrimitives = 4;
-	Resolved.Receiver.Observations.PreparedSplinePrimitives = 1;
-	Resolved.Receiver.Observations.SelectedTriangles = 120;
-	Resolved.Receiver.Observations.PreparedSplineTriangles = 20;
+	Draws.PreparedLocalPrimitives = 4;
+	Draws.PreparedSplinePrimitives = 1;
+	Draws.SelectedTriangles = 120;
+	Draws.PreparedSplineTriangles = 20;
 	Telemetry.DirectionalShadow.ShadowPreparedTriangles = 500;
 	Telemetry.StaticMesh.StaticMeshSuccessfulDraws = 64;
-	Resolved.Receiver.Observations.NativeDrawSubmissions = 2;
+	Draws.NativeDrawSubmissions = 2;
 	Telemetry.GBuffer.GBufferStaticMeshSuccessfulDraws = 3;
 	Telemetry.GBuffer.GBufferSplineMeshSuccessfulDraws = 1;
 	Telemetry.DirectionalShadow.ShadowSuccessfulDraws = 192;
@@ -1130,7 +1127,7 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.VolumetricCloud.VolumetricCloudRouteReasons[static_cast<size_t>(Durin::FVolumetricCloudSpatialRenderer::ERouteReason::Compute)] = 1;
 
 	Durin::FSceneViewStatistics Statistics;
-	SceneTelemetry.Publish(Prepared, RenderView, Lights, &Statistics);
+	SceneTelemetry.Publish(RenderView, Lights, &Statistics);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
 	EXPECT_EQ(Statistics.Visibility, Telemetry.Visibility);
@@ -1167,7 +1164,7 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.ContactShadow.ContactShadowDispatches = 0;
 	Telemetry.ContactShadow.ContactShadowDraws = 1;
 	Durin::FSceneViewStatistics FragmentStatistics;
-	SceneTelemetry.Publish(Prepared, RenderView, Lights, &FragmentStatistics);
+	SceneTelemetry.Publish(RenderView, Lights, &FragmentStatistics);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
@@ -1376,12 +1373,11 @@ TEST_F(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecor
 	EXPECT_TRUE(Clustered.GetStandardDeferredLights(Lights).empty());
 	EXPECT_EQ(Clustered.GetVisibleLocalLights(Lights).front().LightSceneInfo, &OtherChannel);
 	FSceneRenderTelemetry Telemetry;
-	FSceneRenderPlan Prepared;
 	FSceneViewStatistics Statistics;
-	Telemetry.Publish(Prepared, Mixed, Lights, &Statistics);
+	Telemetry.Publish(Mixed, Lights, &Statistics);
 	EXPECT_EQ(Statistics.Lights.Point, 2u);
 	EXPECT_EQ(Statistics.Lights.Spot, 2u);
-	Telemetry.Publish(Prepared, Clustered, Lights, &Statistics);
+	Telemetry.Publish(Clustered, Lights, &Statistics);
 	EXPECT_EQ(Statistics.Lights.Point, 1u);
 	EXPECT_EQ(Statistics.Lights.Spot, 0u);
 
@@ -1492,7 +1488,7 @@ TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHono
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum).BufferBytes, Minimum);
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, UINT32_MAX).Upload, Grid.Upload);
 
-	auto& Frustum = View.Logical.MainViewCulling.Frustum.emplace();
+	auto& Frustum = View.MainViewCulling.Frustum.emplace();
 	Frustum.Planes.fill(FVector4(0, 0, 0, 1));
 	Frustum.Planes[0] = FVector4(-1, 0, 0, 10);
 	View.ComputeLightVisibility(SceneLights);

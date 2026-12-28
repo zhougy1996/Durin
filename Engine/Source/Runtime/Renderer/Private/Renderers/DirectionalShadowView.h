@@ -6,14 +6,15 @@
 #include "PrimitiveBounds.h"
 
 #include "Rendering/LightSceneProxy.h"
-#include "Rendering/LightComponentId.h"
+#include "Renderers/DirectionalShadowResources.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
+#include "Renderers/SceneVisibility.h"
+#include "RDG/RDGDefinitions.h"
 #include "SceneView.h"
 #include "Tasks/Task.h"
 
 namespace Durin
 {
-	class FDirectionalLightSceneProxy;
-	struct FResolvedDirectionalShadow;
 	struct FDirectionalShadowRenderTelemetry;
 	struct FRHISamplerDesc;
 	class FPrimitiveSceneInfo;
@@ -59,10 +60,9 @@ namespace Durin
 		bool bUsedInvalidQualityFallback = false;
 	};
 
-	// Owns one independently fitted receiver slice and its caster-view contract.
+	// One fitted cascade owns its caster input and depth work through recording.
 	struct FProjectedShadowInfo
 	{
-		bool bEnabled = false;
 		double NearDepth = 0.0;
 		double FarDepth = 0.0;
 		double TransitionStartDepth = 0.0;
@@ -73,14 +73,15 @@ namespace Durin
 		FDirectionalShadowBias Bias;
 		FDirectionalShadowFilter Filter;
 		FSceneView CasterView;
+		std::vector<FShadowCasterPacket> Casters;
+		FRDGPassHandle DepthPass;
+		FMeshDrawCommandPassSet Passes;
 	};
 
-	// Value-only result for one selected light and one immutable cascade candidate.
-	struct FPreparedDirectionalShadowView
+	// The view owns one atlas and its projections per shadow-casting light.
+	struct FDirectionalShadow
 	{
-		FLightComponentId LightId = InvalidLightComponentId;
-		bool bEnabled = false;
-		uint32 CascadeCount = 0;
+		const FDirectionalLightSceneProxy* Light = nullptr;
 		float ContactShadowLength = 0.0f;
 		uint32 Resolution = FSceneViewDirectionalShadowSettings::DefaultResolution;
 		std::array<double, MaxDirectionalShadowCascades + 1> SplitDepths{};
@@ -88,35 +89,23 @@ namespace Durin
 		FVector3 LightDirection{0.0, 0.0, -1.0};
 		EDirectionalShadowDiagnosticMode DiagnosticMode =
 			EDirectionalShadowDiagnosticMode::Lit;
-		std::array<FProjectedShadowInfo,
-			MaxDirectionalShadowCascades> Cascades{};
+		FDirectionalShadowTarget Target;
+		std::vector<FProjectedShadowInfo> Cascades;
 
-		auto GetProjections() const -> std::span<const FProjectedShadowInfo>
-		{
-			check(CascadeCount <= Cascades.size());
-			return std::span(Cascades).first(CascadeCount);
-		}
-	};
-
-	// Light and projection state. Each cascade writes to its resolved pass.
-	struct FPreparedDirectionalShadow
-	{
-		const FDirectionalLightSceneProxy* Light = nullptr;
-		bool bMainLight = false;
-		FPreparedDirectionalShadowView View;
+		auto NumCascades() const -> uint32 { return static_cast<uint32>(Cascades.size()); }
+		bool HasAtlas() const { return Target.Depth != nullptr; }
 	};
 
 	RENDERER_API auto TryPrepareDirectionalShadowView(
 		const FSceneView& View,
-		FLightComponentId LightId,
-		const FDirectionalLightSceneData& Light,
-		FPreparedDirectionalShadowView& OutShadow,
+		const FDirectionalLightSceneProxy& Light,
+		FDirectionalShadow& OutShadow,
 		uint32 MaxTextureDimension = std::numeric_limits<uint32>::max()) -> bool;
 
 	// All fitted directional lights in this view share a single traversal.
 	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
 		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
-		std::span<const FPreparedDirectionalShadow> Lights, std::vector<FResolvedDirectionalShadow>& Resolved,
+		std::span<FDirectionalShadow> Lights,
 		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication = {}) -> Tasks::TTask<bool>;
 
 	RENDERER_API auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc;

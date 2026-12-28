@@ -175,7 +175,7 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComputeLightVisibility");
 		const bool bLit = Settings.Mode.RenderMode == ERenderMode::Lit;
-		const auto& Frustum = Logical.MainViewCulling.Frustum;
+		const auto& Frustum = MainViewCulling.Frustum;
 		VisibleLightInfos.resize(Lights.size());
 		for (const auto* Light : Lights)
 		{
@@ -801,7 +801,8 @@ namespace Durin
 		: Publication(std::move(InPublication)) {}
 	FVisibilityTaskData::~FVisibilityTaskData() { Finish(); }
 
-	void FVisibilityTaskData::LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks)
+	void FVisibilityTaskData::LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views,
+		const FSceneViewRenderOptions& Options, bool bAllowTasks)
 	{
 		check(!Packets);
 		Packets = std::make_unique<FViewPacket[]>(Views.size());
@@ -831,8 +832,8 @@ namespace Durin
 			auto& View = Views[Index];
 			Packet.Frustum.View = &View;
 			Packet.Frustum.Publication = Publication;
-			Packet.Frustum.bAllowInstanceRanges = View.Logical.bAllowInstanceRanges;
-			Packet.Frustum.InitView(Scene, View.Logical.MainViewCulling, View.Logical.Visibility);
+			Packet.Frustum.bAllowInstanceRanges = Options.bEnableInstanceRanges;
+			Packet.Frustum.InitView(Scene, View.MainViewCulling, View.Visibility);
 			if (bParallel) Packet.Frustum.Launch(true);
 		}
 	}

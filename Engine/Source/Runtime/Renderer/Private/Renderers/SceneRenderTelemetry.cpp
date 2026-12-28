@@ -3,7 +3,6 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/SceneRenderPlan.h"
 
 namespace Durin
 {
@@ -35,7 +34,6 @@ namespace Durin
 		const FSortedLightSetSceneInfo& SortedLightSet
 	) -> FSceneViewStatistics
 	{
-		const auto& Resolved = RenderView.Resolved.Scene;
 		FSceneViewStatistics Result;
 		Result.Visibility = Telemetry.Visibility;
 		Result.StaticMesh.Primitives = Prepared.PreparedLocalPrimitives;
@@ -50,7 +48,7 @@ namespace Durin
 		Result.Shadow.Triangles = Telemetry.DirectionalShadow.ShadowPreparedTriangles;
 
 		// Receiver native submissions already include GBuffer and forward/translucent draws.
-		Result.StaticMesh.DrawCalls = Resolved.Receiver.Observations.NativeDrawSubmissions;
+		Result.StaticMesh.DrawCalls = Prepared.NativeDrawSubmissions;
 		Result.Shadow.DrawCalls = Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions;
 		Result.Lights.Directional = static_cast<uint32>(RenderView.VisibleDirectionalLights.size());
 		for (const auto& Light : RenderView.GetVisibleLocalLights(SortedLightSet))
@@ -148,45 +146,18 @@ namespace Durin
 		Telemetry.StaticMesh.PersistentCommandMisses = StaticMeshes.PersistentCommandMisses;
 	}
 
-	static auto ReduceShadowTelemetry(std::span<const FResolvedDirectionalShadow::FCascade> Cascades,
-		FViewRenderTelemetry& Telemetry, bool bDetailed) -> void
-	{
-		for (uint32 CascadeIndex = 0; CascadeIndex < Cascades.size(); ++CascadeIndex)
-		{
-			const auto& Observations = Cascades[CascadeIndex].Passes.Observations;
-			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
-			Telemetry.ShadowDepth.GPUCullingIndirectDraws += Observations.IndirectSubmissions;
-			if (!bDetailed) continue;
-			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
-			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
-			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];
-			CascadeTelemetry.AttemptedDraws += Observations.AttemptedDraws;
-			CascadeTelemetry.SuccessfulDraws += Observations.SuccessfulDraws;
-			CascadeTelemetry.RejectedDraws += Observations.RejectedDraws;
-			Telemetry.DirectionalShadow.ShadowAttemptedDraws += Observations.AttemptedDraws;
-			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += Observations.SuccessfulDraws;
-		}
-		if (!bDetailed) return;
-		Telemetry.DirectionalShadow.ShadowRejectedDraws =
-			Telemetry.DirectionalShadow.ShadowAttemptedDraws
-				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
-	}
-
-	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, FViewInfo& RenderView,
+	auto FSceneRenderTelemetry::Publish(const FViewInfo& RenderView,
 		const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void
 	{
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
 
 		if (!Sink && !OutStatistics) return;
-		auto& Resolved = RenderView.Resolved.Scene;
 		if (!RenderView.Settings.Mode.UsesDeferredSceneColor())
-			View.Forward.GPUCullingIndirectDraws = Resolved.Receiver.Observations.IndirectSubmissions;
-		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
+			View.Forward.GPUCullingIndirectDraws = RenderView.MeshPasses.Observations.IndirectSubmissions;
+		auto& Stats = View.DirectionalShadow;
+		for (const auto& Shadow : RenderView.DirectionalShadows)
 		{
-			auto& Shadow = Resolved.DirectionalShadows[I];
-			const auto& Plan = Prepared.DirectionalShadows[I];
-			auto& Stats = View.DirectionalShadow;
-			for (uint32 Index = 0; Index < Plan.View.CascadeCount; ++Index)
+			for (uint32 Index = 0; Index < Shadow.NumCascades(); ++Index)
 			{
 				const auto& Meshes = Shadow.Cascades[Index].Passes.Observations;
 				Stats.ShadowDynamicBuilds += Meshes.DynamicBuilds;
@@ -197,18 +168,27 @@ namespace Durin
 				Stats.ShadowPreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
 				Stats.ShadowPreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
 				Stats.ShadowPreparedTriangles += Meshes.SelectedTriangles;
+				if (!Shadow.HasAtlas()) continue;
+				Stats.ShadowNativeDrawSubmissions += Meshes.NativeDrawSubmissions;
+				View.ShadowDepth.GPUCullingIndirectDraws += Meshes.IndirectSubmissions;
+				if (!Sink) continue;
+				Stats.ShadowPersistentCommandHits += Meshes.PersistentCommandHits;
+				Stats.ShadowPersistentCommandMisses += Meshes.PersistentCommandMisses;
+				Cascade.AttemptedDraws += Meshes.AttemptedDraws;
+				Cascade.SuccessfulDraws += Meshes.SuccessfulDraws;
+				Cascade.RejectedDraws += Meshes.RejectedDraws;
+				Stats.ShadowAttemptedDraws += Meshes.AttemptedDraws;
+				Stats.ShadowSuccessfulDraws += Meshes.SuccessfulDraws;
 			}
-			if (Shadow.IsEnabled())
-				ReduceShadowTelemetry(Shadow.Cascades,
-					View, Sink != nullptr);
 		}
 		if (Sink)
 		{
-			View.LocalRecordUploadBytes = Resolved.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
-			ReduceDetailedStaticMeshTelemetry(Resolved.Receiver.Observations, View);
+			Stats.ShadowRejectedDraws = Stats.ShadowAttemptedDraws - Stats.ShadowSuccessfulDraws;
+			View.LocalRecordUploadBytes = RenderView.SceneResources.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
+			ReduceDetailedStaticMeshTelemetry(RenderView.MeshPasses.Observations, View);
 			Sink(View);
 		}
 		if (OutStatistics)
-			*OutStatistics = BuildSceneViewStatistics(View, Resolved.Receiver.Observations, RenderView, SortedLightSet);
+			*OutStatistics = BuildSceneViewStatistics(View, RenderView.MeshPasses.Observations, RenderView, SortedLightSet);
 	}
 } // namespace Durin

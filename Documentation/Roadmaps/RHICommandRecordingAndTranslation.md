@@ -2,7 +2,7 @@
 
 Summary: Align RDG recording, RHI translation and ordered backend submission with UE 5.8 by making resource dependencies explicit.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -16,7 +16,7 @@ before that replay release. P18 remains the last completed milestone.
 
 P0–P14 are complete. [P15 attribution](../Plans/Archive/2026-12/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
-only. P15 closed without adopting optional tuning. [Frame flow replacement](../Plans/UE58RendererFrameFlow.md)
+only. P15 closed without adopting optional tuning. [Renderer view ownership](../Plans/UE58RendererViewOwnership.md)
 owns remaining P21 integration. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
 replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and

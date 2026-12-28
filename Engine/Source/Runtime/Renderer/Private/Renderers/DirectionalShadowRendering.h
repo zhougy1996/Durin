@@ -9,8 +9,7 @@
 namespace Durin
 {
 	struct FGPUSceneResourceParameters;
-	struct FResolvedDirectionalShadow;
-	struct FPreparedDirectionalShadow;
+	struct FDirectionalShadow;
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
@@ -20,9 +19,8 @@ namespace Durin
 
 	struct FDirectionalShadowFeatureInputs final
 	{
-		const FPreparedDirectionalShadow& ShadowRecord;
 		FViewUniformBufferRef View;
-		FResolvedDirectionalShadow& Shadow;
+		FDirectionalShadow& Shadow;
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 	};
 

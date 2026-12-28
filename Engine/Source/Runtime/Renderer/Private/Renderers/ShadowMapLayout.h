@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "Renderers/DirectionalShadowView.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -12,7 +11,7 @@ namespace Durin
 	{
 		uint32 Width = 0;
 		uint32 Height = 0;
-		std::array<FSceneViewRect, MaxDirectionalShadowCascades> Regions{};
+		std::array<FSceneViewRect, DirectionalShadow::MaxCascades> Regions{};
 
 		static auto MaxProjectionSize(uint32 MaxDimension, uint32 Count) -> uint32
 		{
@@ -24,7 +23,7 @@ namespace Durin
 		// only when the device cannot address the full strip.
 		static auto MakeAtlas(uint32 Resolution, uint32 Count, uint32 MaxDimension) -> FDirectionalShadowMapLayout
 		{
-			if (!Resolution || !Count || Count > MaxDirectionalShadowCascades) return {};
+			if (!Resolution || !Count || Count > DirectionalShadow::MaxCascades) return {};
 			const uint32 Capacity = MaxDimension / Resolution;
 			if (!Capacity) return {};
 			const uint32 Columns = std::min(Count, Capacity);
@@ -37,12 +36,11 @@ namespace Durin
 			return Layout;
 		}
 
-		auto IsValidFor(const FPreparedDirectionalShadowView& Shadow) const -> bool
+		auto IsValidFor(uint32 Size, uint32 Count) const -> bool
 		{
-			const uint32 Size = Shadow.Resolution;
-			if (!Size || Width < Size || Height < Size || !Shadow.CascadeCount
-				|| Shadow.CascadeCount > Regions.size()) return false;
-			for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+			if (!Size || Width < Size || Height < Size || !Count
+				|| Count > Regions.size()) return false;
+			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				const auto& Rect = Regions[Index];
 				if (Rect.Width != Size || Rect.Height != Size

@@ -10,8 +10,7 @@
 
 namespace Durin
 {
-	struct FPreparedDirectionalShadowView;
-	struct FDirectionalShadowMapLayout;
+	struct FDirectionalShadow;
 	struct FSceneView;
 	struct FViewInfo;
 
@@ -102,9 +101,7 @@ namespace Durin
 		const FSceneView& View) -> FViewLightingUniform;
 
 	RENDERER_API auto BuildViewLightingUniform(
-		const FDirectionalLightSceneProxy* MainDirectionalLight,
 		const FSceneView& View,
-		const FPreparedDirectionalShadowView& Shadow,
-		const FDirectionalShadowMapLayout& Layout)
+		const FDirectionalShadow& Shadow)
 		-> FViewLightingUniform;
 }

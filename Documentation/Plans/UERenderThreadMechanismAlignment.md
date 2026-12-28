@@ -1,15 +1,15 @@
 # UE Render Thread Mechanism Alignment Plan
 
-Summary: Qualify CPU costs, occlusion, backend behavior and ordered submission after frame flow replacement.
+Summary: Qualify CPU costs, occlusion, backend behavior and ordered submission across Renderer ownership changes.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-28
 Status: Active
 Completed:
 
 ## Current Status
 
-[Frame flow replacement](UE58RendererFrameFlow.md) owns preparation, dependency
-changes and the remaining Stage 4 recording implementation. This plan retains
+[Renderer view ownership](UE58RendererViewOwnership.md) owns preparation,
+dependencies and remaining Stage 4 recording implementation. This plan retains
 Stages 0–3 measurements, P17 controls, native backend qualification and Stage 5
 integration budgets. Use the final producer and consumer boundaries. Do not
 preserve a join, cache or instrumentation API for comparison. Shared correctness
@@ -117,8 +117,8 @@ Use Stage 0 attribution and Stage 3 visibility cases for qualification.
   Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.
 - [x] Keep Metal on the default serial capability in DynamicRHI.h.
   Native qualification remains subject to Stage 5 for changed contracts.
-The recording switch, delayed recording proof, ordered output and failure
-drains move to [frame flow replacement](UE58RendererFrameFlow.md), Stages 6–7.
+The [frame integration audit](UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+owns delayed recording, ordered output and failure drains.
 
 - [ ] Recheck affected P17 controls, capture scopes, indirect fallback,
   translucent continuation and queue pressure. Measure critical-path waits

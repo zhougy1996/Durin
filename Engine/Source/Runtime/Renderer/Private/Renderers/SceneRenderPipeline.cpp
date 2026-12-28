@@ -32,6 +32,18 @@
 
 namespace Durin
 {
+	struct FSceneRenderer::FInitViewTasks
+	{
+		std::vector<Tasks::TTask<bool>> ShadowGathers;
+
+		~FInitViewTasks()
+		{
+			// An early return can leave caster readers borrowing scene and view storage.
+			for (auto& Gather : ShadowGathers)
+				if (!Gather.IsCompleted()) require(Gather.Wait());
+		}
+	};
+
 	auto RendererPrivate::GetLastMeshWorkSample() -> const FMeshWorkSample*
 	{
 		check(IsInRenderingThread());
@@ -62,7 +74,7 @@ namespace Durin
 		Timings.Next("PrepareView");
 		const auto Preparation = PrepareView_RenderThread(CommandList, ViewInfo);
 		if (Preparation != ERenderViewResult::Success) return Preparation;
-		FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
+		FSceneRenderPlan& PreparedView = *ViewInfo.PreparedView;
 		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
 		if (FamilyPipelineState.UsesDeferredSceneColor() ? !Settings.bHybrid : !Settings.bForward)
@@ -89,8 +101,6 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
-		auto& ViewPlan = *ViewInfo.Logical.PreparedView;
-		auto& SceneResources = ViewInfo.Resolved.Scene;
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto Buffer = SceneUniforms.GetBuffer(Graph);
 		const auto Count = Buffer.operator->() ? Buffer->GPUSceneNumAllocatedInstances : 0;
@@ -116,19 +126,14 @@ namespace Durin
 		};
 		const auto ReceiverPass = FamilyPipelineState.GetReceiverPass();
 		auto& Stats = ReceiverPass == P::Forward ? Telemetry.View.Forward : Telemetry.View.GBuffer;
-		if (!Schedule(SceneResources.Receiver, ReceiverPass, ViewInfo, Stats, ViewInfo.Logical.MainViewCulling.Frustum))
+		if (!Schedule(ViewInfo.MeshPasses, ReceiverPass, ViewInfo, Stats, ViewInfo.MainViewCulling.Frustum))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		for (size_t I = 0; I < ViewPlan.DirectionalShadows.size(); ++I)
+		for (auto& Shadow : ViewInfo.DirectionalShadows)
 		{
-			auto& Shadow = ViewPlan.DirectionalShadows[I];
-			auto& Resolved = ViewInfo.Resolved.Scene.DirectionalShadows[I];
-			if (!Resolved.IsEnabled()) continue;
-			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
-			{
-				auto& Depth = Resolved.Cascades[Cascade];
-				if (!Schedule(Depth.Passes, P::ShadowDepth, Shadow.View.Cascades[Cascade].CasterView, Telemetry.View.ShadowDepth))
+			if (!Shadow.HasAtlas()) continue;
+			for (auto& Projection : Shadow.Cascades)
+				if (!Schedule(Projection.Passes, P::ShadowDepth, Projection.CasterView, Telemetry.View.ShadowDepth))
 					return ERenderViewResult::RendererResourcesUnavailable;
-			}
 		}
 		return ERenderViewResult::Success;
 	}
@@ -143,18 +148,18 @@ namespace Durin
 				View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
 				View.Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
 			}
-			View.Logical.MainViewCulling = ResolveMainViewCullingPolicy(View);
+			View.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		}
 		if (!Scene) return true;
 		// HZB eligibility shares packed flag bytes with frustum readers.
 		for (auto& View : Views)
 		{
-			auto& History = View.Logical.Visibility.Occlusion;
+			auto& History = View.Visibility.Occlusion;
 			History.reset();
 			auto* State = View.Transaction.ViewState;
 			if (!State) continue;
 			if (!Family.Options.bEnableOcclusionHistory || !View.Settings.Mode.bEnableOcclusionCulling
-				|| !View.Logical.MainViewCulling.Frustum)
+				|| !View.MainViewCulling.Frustum)
 			{
 				State->HZBOcclusionTester.Invalidate();
 				continue;
@@ -163,7 +168,7 @@ namespace Durin
 			History = State->HZBOcclusionTester.BeginView(View, *Scene,
 				Output.GetSizeX(), Output.GetSizeY(), GRenderFrameCounterRenderThread, FTime::Seconds());
 		}
-		Visibility.LaunchVisibilityTasks(*Scene, Views);
+		Visibility.LaunchVisibilityTasks(*Scene, Views, Family.Options);
 		const auto GatherSample = RendererSamples::LocalLightGather.Get();
 		const auto Start = GatherSample ? FTime::Nanoseconds() : 0;
 		if (!Visibility.FinishLightVisibility()) return false;
@@ -202,7 +207,8 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult
+	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+		FInitViewTasks& InitTasks) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
@@ -216,8 +222,7 @@ namespace Durin
 		for (auto& ViewInfo : Views)
 		{
 			BeginViewSubmission_RenderThread(ViewInfo);
-			ViewInfo.Logical.bAllowInstanceRanges = Family.Options.bEnableInstanceRanges;
-			auto& PreparedView = ViewInfo.Logical.PreparedView.emplace();
+			auto& PreparedView = ViewInfo.PreparedView.emplace();
 			PreparedView.PreparationConfig = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
 			if (!PreparedView.PreparationConfig.Version
 				|| (ViewInfo.Settings.Mode.RasterMode == ERasterMode::Wireframe
@@ -230,7 +235,8 @@ namespace Durin
 		}
 		FVisibilityTaskData Visibility(Publication);
 		if (!LaunchVisibilityAndPrepareLights(Visibility)) return ERenderViewResult::RendererResourcesUnavailable;
-		for (auto& View : Views) LaunchShadowGather(View, Publication);
+		InitTasks.ShadowGathers.reserve(Views.size());
+		for (auto& View : Views) InitTasks.ShadowGathers.push_back(LaunchShadowGather(View, Publication));
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -246,7 +252,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderer::EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
+		FInstanceCullingManager& InstanceCullingManager, FInitViewTasks& InitTasks) -> ERenderViewResult
 	{
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
@@ -259,38 +265,32 @@ namespace Durin
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		for (auto& View : Views)
 		{
-			auto& Receiver = View.Resolved.Scene.Receiver;
-			if (!SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, View, View.Logical.Visibility,
-				GPUSceneDynamicContext, Receiver, ERenderPreparationMode::Full))
+			if (!SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, View, View.Visibility,
+				GPUSceneDynamicContext, View.MeshPasses, ERenderPreparationMode::Full))
 				return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		// All receivers have dispatched setup. Join only the view being consumed.
-		for (auto& View : Views)
+		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
-			auto& Gather = View.Logical.ShadowGather;
+			auto& View = Views[Index];
+			auto& Gather = InitTasks.ShadowGathers[Index];
 			if (!Gather.IsValid()) continue;
 			if (!Gather.GetResult()) return ERenderViewResult::RendererResourcesUnavailable;
-			Gather = {};
-			auto& PreparedView = *View.Logical.PreparedView;
-			auto& ResolvedSceneResources = View.Resolved.Scene;
-			for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
+			for (auto& Shadow : View.DirectionalShadows)
 			{
-				auto& Shadow = PreparedView.DirectionalShadows[I];
-				for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
+				for (auto& Projection : Shadow.Cascades)
 				{
-					auto& Resolved = ResolvedSceneResources.DirectionalShadows[I].Cascades[Cascade];
 					const auto Start = FTime::Nanoseconds();
-					const auto& Projection = Shadow.View.Cascades[Cascade];
-					auto Packets = std::move(Resolved.Casters);
+					auto Packets = std::move(Projection.Casters);
 					FSceneVisibilityResult Selection;
-					Selection.PersistentRevision = View.Logical.Visibility.PersistentRevision;
+					Selection.PersistentRevision = View.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
 						if (!Packet.AppendToSelection(Projection.CasterView, Selection))
 							return ERenderViewResult::RendererResourcesUnavailable;
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, Projection.CasterView,
-						Selection, GPUSceneDynamicContext, Resolved.Passes, ERenderPreparationMode::ShadowDepth,
+						Selection, GPUSceneDynamicContext, Projection.Passes, ERenderPreparationMode::ShadowDepth,
 						std::array{Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp});
 					auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;
 					const auto Duration = FTime::Nanoseconds() - Start;
@@ -314,12 +314,10 @@ namespace Durin
 			auto& View = Views[Index];
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, View, InstanceCullingManager);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
-			auto& ResolvedScene = View.Resolved.Scene;
 			if (FamilyPipelineState.UsesDeferredSceneColor() && !PrepareSingleLayerWaterResources(Commands,
-				SharedResources.FullscreenGeometry, ResolvedScene,
-				Family.Options.bEnableWaterReflections))
+				SharedResources.FullscreenGeometry, View, Family.Options.bEnableWaterReflections))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.Environment || ResolvedScene.Reflections;
+			if (Index == 0) Result.bPrimaryViewHasEnvironment = View.MeshPasses.Environment || View.SceneResources.Reflections;
 			BeginTemporalState_RenderThread(View);
 		}
 
@@ -340,9 +338,6 @@ namespace Durin
 			{
 				for (auto& View : ActiveViews)
 				{
-					// An aborted launch can still own caster readers.
-					auto& Gather = View.Logical.ShadowGather;
-					if (!Gather.IsCompleted()) require(Gather.Wait());
 					if (auto* State = std::exchange(View.Transaction.ViewState, nullptr))
 						State->EndSubmission();
 				}
@@ -357,11 +352,15 @@ namespace Durin
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-		auto Initialized = BeginInitViews(Graph, Commands, Result);
-		// Successful relevance and caster readers already depend on publication.
-		if (Scene && Initialized != ERenderViewResult::Success) Scene->WaitForCacheMeshDrawCommandsTask();
-		if (Initialized == ERenderViewResult::Success)
-			Initialized = EndInitViews(Graph, Commands, Result, InstanceCullingManager);
+		ERenderViewResult Initialized;
+		{
+			FInitViewTasks InitTasks;
+			Initialized = BeginInitViews(Graph, Commands, Result, InitTasks);
+			// Successful relevance and caster readers already depend on publication.
+			if (Scene && Initialized != ERenderViewResult::Success) Scene->WaitForCacheMeshDrawCommandsTask();
+			if (Initialized == ERenderViewResult::Success)
+				Initialized = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
+		}
 		if (InitViewsTimingSink)
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		Result.Result = Initialized;
@@ -399,15 +398,14 @@ namespace Durin
 			auto& View = Views[Index];
 			// Graph dispatch and GPUScene retirement need no CPU draw totals.
 			// Publish this view only when its recording results are consumed.
-			const auto& SceneResources = View.Resolved.Scene;
-			if (const auto Base = SceneResources.Receiver.Observations.GBufferPass)
+			if (const auto Base = View.MeshPasses.Observations.GBufferPass)
 				Graph.WaitForPassRecording(Base);
-			for (const auto& Shadow : SceneResources.DirectionalShadows)
+			for (const auto& Shadow : View.DirectionalShadows)
 				for (const auto& Cascade : Shadow.Cascades)
 					if (Cascade.DepthPass) Graph.WaitForPassRecording(Cascade.DepthPass);
 			if (Result.Result != ERenderViewResult::Success || View.SceneResult != ERenderViewResult::Success) continue;
 			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
-			View.Observation.Telemetry.Publish(*View.Logical.PreparedView, View, SortedLights, Statistics);
+			View.Observation.Telemetry.Publish(View, SortedLights, Statistics);
 			if (Statistics && View.Observation.DrawCounter)
 				Statistics->Summary.DrawCalls = View.Observation.DrawCounter->GetDrawCount();
 		}
@@ -423,7 +421,7 @@ namespace Durin
 		if (Result.GraphCapture && Views.front().SceneResult == ERenderViewResult::Success)
 		{
 			const auto& Primary = Views.front();
-			const auto& Draws = Primary.Resolved.Scene.Receiver.Observations;
+			const auto& Draws = Primary.MeshPasses.Observations;
 			Result.InstanceCulling.LocalDirectDraws = Draws.GBufferLocalDirectSubmissions;
 			Result.InstanceCulling.IndirectDraws = Draws.IndirectSubmissions;
 			if (auto Query = Primary.Observation.Telemetry.View.GBuffer.GPUCullingVisibility)
@@ -480,16 +478,16 @@ namespace Durin
 
 	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
 	{
-		auto& PreparedView = *ViewInfo.Logical.PreparedView;
+		auto& PreparedView = *ViewInfo.PreparedView;
 		const auto& FeaturePlan = ViewInfo.PipelineState;
-		auto& ResolvedSceneResources = ViewInfo.Resolved.Scene;
+		auto& ResolvedSceneResources = ViewInfo.SceneResources;
 		auto& EditorAssistanceRenderer = SharedResources.EditorAssistanceRenderer;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
 			const RendererEditorAssistance::FRequest EditorAssistanceRequest =
 				FEditorAssistanceRenderer::AnalyzeRequest(ViewInfo, Output.GetFormat());
 			RendererEditorAssistance::FPrepared& PreparedEditorAssistance =
-				ViewInfo.Logical.EditorAssistance;
+				ViewInfo.EditorAssistance;
 			if (!EditorAssistanceRequest.IsEmpty())
 				PreparedEditorAssistance = EditorAssistanceRenderer.Prepare_RenderThread(
 					CommandList, ViewInfo, EditorAssistanceRequest);

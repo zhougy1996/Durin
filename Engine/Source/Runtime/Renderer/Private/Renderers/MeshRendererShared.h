@@ -9,7 +9,6 @@
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/ViewPreparationMath.h"
-#include "Renderers/DirectionalShadowView.h"
 
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/EnvironmentLightingResources.h"

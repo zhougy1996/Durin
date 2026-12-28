@@ -2,7 +2,7 @@
 
 Summary: Extend scene-owned mesh draw commands to stable ISM, spline and picking draws while keeping view selection and instance addressing outside the cache.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -40,8 +40,8 @@ The bucket implementation in `58a8d03b4` supersedes that audit's account
 of unbucketed merging. The [current grouping contract](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
 requires a valid per-pass bucket. Keep that boundary.
 
-The [frame flow plan](UE58RendererFrameFlow.md#stage-7-verify-the-final-frame-and-close-the-migration)
-owns whole-frame scheduling and platform qualification. This plan owns
+The [view ownership plan](UE58RendererViewOwnership.md)
+owns frame integration and changed consumer checks. This plan owns
 cache eligibility, publication, selection, invalidation and the resulting
 changes in command construction and submission counts. Preserve historical
 measurements at their original revisions.

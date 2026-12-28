@@ -14,7 +14,7 @@
 namespace Durin
 {
 	struct FViewInfo;
-	struct FResolvedSceneResources;
+	struct FMeshDrawCommandPassSet;
 	class FStaticMeshRenderer;
 
 	struct FSceneGeometryRecordInputs final
@@ -42,7 +42,7 @@ namespace Durin
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		FStaticMeshRenderer& StaticMeshes;
-		FResolvedSceneResources& Resolved;
+		FMeshDrawCommandPassSet& MeshPasses;
 		bool bDeferredSceneColor = false;
 	};
 

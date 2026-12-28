@@ -176,7 +176,7 @@ static auto QualifyWaterBodiesDemo(Durin::FRendererModule& Renderer, bool bCooke
 		};
 		if (RiverSeamLODs)
 			Reads->InspectView = [&](const FViewInfo& Snapshot) {
-				const auto& Map = Snapshot.Logical.Visibility.PrimitiveViewRelevanceMap;
+				const auto& Map = Snapshot.Visibility.PrimitiveViewRelevanceMap;
 				for (const auto* Info : Scene->GetPrimitiveSceneInfos())
 				{
 					const auto& Item = Map[Info->GetIndex()];

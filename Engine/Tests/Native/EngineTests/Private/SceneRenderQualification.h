@@ -1008,7 +1008,10 @@ namespace Durin
 			Primary->SetCastShadows(false);
 			Primary->SetCastCloudShadows(false);
 			Component->SetEnabled(true);
-			RenderOffscreen(false, false);
+		RenderOffscreen(false, false);
+		EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.MainLightCascadeCount, 0u);
+		EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowValidReceiverViews, 1u);
+		EXPECT_GT(GSceneCloudTelemetry.DirectionalShadow.TotalShadowProjections, 0u);
 			EXPECT_GT(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowSamples, 0u);
 			Component->SetEnabled(false);
 			Primary->SetCastShadows(true);

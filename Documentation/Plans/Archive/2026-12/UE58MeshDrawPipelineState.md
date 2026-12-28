@@ -59,7 +59,7 @@ variant changes front face. After removing the probes, the full
 `RendererSceneContractTests` (181/181) and `StaticMeshRenderPreparationVulkanTests`
 (13/13, GTX 1060 6GB) passed. See `Build/MDPS0/clean.raw` and `clean.xml`.
 
-The [frame flow plan](../../UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration)
+The former frame flow plan (`2ca325e4a:Documentation/Plans/UE58RendererFrameFlow.md`)
 selected borrowed pointers to avoid table resolution at submission and to
 preserve cross-table matching. Since then, the scene has acquired per-pass
 storage and primitives now store only destination indices. This plan supersedes
@@ -458,7 +458,7 @@ temporary compatibility layer.
   recording caches, concurrent access and retirement. Document each remaining
   difference, why Durin needs it and the evidence covering its behavior.
 - [x] Update the owning runtime contracts and reconcile the earlier
-  [frame flow ownership decision](../../UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration).
+  frame flow ownership decision recorded at `2ca325e4a` under Stage 7, pipeline ID ownership and migration.
   Retain historical measurements with their original revisions.
 
 Exit when both storage paths use the same command type, the alignment audit

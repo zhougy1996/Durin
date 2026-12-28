@@ -9,7 +9,6 @@
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "SceneInfo.h"
-#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
@@ -268,9 +267,8 @@ namespace Durin
 			double NearDepth,
 			double FarDepth,
 			double TransitionStartDepth,
-			FProjectedShadowInfo& OutCascade) -> bool
+			FProjectedShadowInfo& Candidate) -> bool
 		{
-			FProjectedShadowInfo Candidate;
 			Candidate.NearDepth = NearDepth;
 			Candidate.FarDepth = FarDepth;
 			Candidate.TransitionStartDepth = TransitionStartDepth;
@@ -346,27 +344,25 @@ namespace Durin
 			Candidate.CasterView.ViewRect.Width = Resolution;
 			Candidate.CasterView.ViewRect.Height = Resolution;
 			Candidate.CasterView.Settings.Mode.RasterMode = ERasterMode::Solid;
-			Candidate.bEnabled = true;
-			OutCascade = Candidate;
 			return true;
 		}
 	}
 
 	auto TryPrepareDirectionalShadowView(
 		const FSceneView& View,
-		FLightComponentId LightId,
-		const FDirectionalLightSceneData& Light,
-		FPreparedDirectionalShadowView& OutShadow, uint32 MaxTextureDimension) -> bool
+		const FDirectionalLightSceneProxy& Proxy,
+		FDirectionalShadow& OutShadow, uint32 MaxTextureDimension) -> bool
 	{
-		FPreparedDirectionalShadowView Candidate;
+		const auto& Light = Proxy.GetData();
+		FDirectionalShadow Candidate;
 		using FSettings = FSceneViewDirectionalShadowSettings;
 		const auto& Settings = View.Settings.DirectionalShadow;
 		if (!Settings.bEnabled || !Light.bCastShadows) return false;
-		Candidate.CascadeCount = DirectionalShadow::ClampCascades(std::min(Light.CascadeCount, Settings.MaxCascadeCount));
+		const uint32 Count = DirectionalShadow::ClampCascades(std::min(Light.CascadeCount, Settings.MaxCascadeCount));
 		Candidate.ContactShadowLength = Settings.bAllowContactShadows
 			? DirectionalShadow::NormalizeContactLength(Light.ContactShadowLength) : 0.0f;
 		const uint32 MaxResolution = FDirectionalShadowMapLayout::MaxProjectionSize(
-			MaxTextureDimension, Candidate.CascadeCount);
+			MaxTextureDimension, Count);
 		if (MaxResolution < FSettings::MinimumResolution) return false;
 		Candidate.Resolution = std::clamp(Settings.Resolution ? Settings.Resolution : FSettings::DefaultResolution,
 			FSettings::MinimumResolution, std::min(MaxResolution, FSettings::MaximumResolution));
@@ -374,13 +370,13 @@ namespace Durin
 			? std::min(Settings.DistanceScale, 2.0f) : 1.0f;
 		const double MaxDistance = DirectionalShadow::NormalizeDistance(Light.ShadowDistance) * Scale;
 		FReceiverFrustum ReceiverFrustum;
-		if (LightId == InvalidLightComponentId
+		if (Proxy.GetDesc().Id == InvalidLightComponentId
 			|| !Math::IsFinite(Light.Direction)
 			|| Math::LengthSquared(Light.Direction) <= MatrixEpsilon * MatrixEpsilon)
 			return false;
 		if (!TryBuildReceiverFrustum(View, MaxDistance, ReceiverFrustum)) return false;
 
-		Candidate.LightId = LightId;
+		Candidate.Light = &Proxy;
 		Candidate.ViewDepthTransform = ReceiverFrustum.DepthTransform;
 		const FDirectionalShadowFilter Filter = PrepareDirectionalShadowFilter(
 			View.Settings.DirectionalShadow.FilterQuality);
@@ -397,22 +393,22 @@ namespace Durin
 		Candidate.LightDirection = Forward;
 		Candidate.DiagnosticMode = Settings.GetMapDiagnostic();
 		Candidate.SplitDepths[0] = ReceiverFrustum.NearDepth;
-		Candidate.SplitDepths[Candidate.CascadeCount] = ReceiverFrustum.FarDepth;
+		Candidate.SplitDepths[Count] = ReceiverFrustum.FarDepth;
 		// Geometric interval lengths keep the distribution independent of the near clip.
 		const double Ratio = ReceiverFrustum.bPerspective
 			? DirectionalShadow::NormalizeDistribution(Light.CascadeDistributionExponent) : 1.0;
 		double TotalWeight = 1.0;
-		for (uint32 Index = 1; Index < Candidate.CascadeCount; ++Index)
+		for (uint32 Index = 1; Index < Count; ++Index)
 			TotalWeight = TotalWeight * Ratio + 1.0;
 		double Interval = (ReceiverFrustum.FarDepth - ReceiverFrustum.NearDepth) / TotalWeight;
-		for (uint32 Boundary = 1; Boundary < Candidate.CascadeCount; ++Boundary)
+		for (uint32 Boundary = 1; Boundary < Count; ++Boundary)
 		{
 			Candidate.SplitDepths[Boundary] = Candidate.SplitDepths[Boundary - 1] + Interval;
 			Interval *= Ratio;
 		}
 		const double Transition = DirectionalShadow::NormalizeTransition(Light.CascadeTransitionFraction);
-		for (uint32 CascadeIndex = 0;
-			CascadeIndex < Candidate.CascadeCount; ++CascadeIndex)
+		Candidate.Cascades.resize(Count);
+		for (uint32 CascadeIndex = 0; CascadeIndex < Count; ++CascadeIndex)
 		{
 			const double NearDepth = Candidate.SplitDepths[CascadeIndex];
 			const double FarDepth = Candidate.SplitDepths[CascadeIndex + 1];
@@ -429,9 +425,7 @@ namespace Durin
 			Candidate.Cascades[CascadeIndex].CasterView.FeatureLevel = View.GetFeatureLevel();
 			Candidate.Cascades[CascadeIndex].CasterView.ViewLocation = View.ViewLocation;
 		}
-		Candidate.bEnabled = true;
-
-		OutShadow = Candidate;
+		OutShadow = std::move(Candidate);
 		return true;
 	}
 
@@ -521,45 +515,38 @@ namespace Durin
 
 	auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
 		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
-		std::span<const FPreparedDirectionalShadow> Lights, std::vector<FResolvedDirectionalShadow>& Resolved,
+		std::span<FDirectionalShadow> Lights,
 		FDirectionalShadowRenderTelemetry& Stats, bool bAllowInstanceRanges, const Tasks::FTask& Publication) -> Tasks::TTask<bool>
 	{
 		if (Lights.empty()) return {};
-		auto Gather = [Primitives, Bounds, Flags, Lights, &Resolved, &Stats, bAllowInstanceRanges] {
+		auto Gather = [Primitives, Bounds, Flags, Lights, &Stats, bAllowInstanceRanges] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherShadowPrimitives");
 			const auto Start = FTime::Nanoseconds();
 			check(Primitives.size() == Bounds.size() && Bounds.size() == Flags.size());
 			const size_t Count = (Primitives.size() + ShadowPrimitivesPerPacket - 1) / ShadowPrimitivesPerPacket;
 			struct FProjection
 			{
-				const FProjectedShadowInfo& Shadow;
+				FProjectedShadowInfo& Shadow;
 				FBoxScreenSizeProjection ScreenSize;
-				std::vector<FShadowCasterPacket>& Packets;
 				uint32 Cascade;
 				size_t Basis;
 			};
 			std::vector<FProjection> Projections;
 			std::vector<FCasterProjectionBasis> Bases;
-			Resolved.resize(Lights.size());
 			Projections.reserve(Lights.size() * MaxDirectionalShadowCascades);
-			for (size_t I = 0; I < Lights.size(); ++I)
+			for (auto& Light : Lights)
 			{
-				const auto Fit = Lights[I].View.GetProjections();
-				auto& Cascades = Resolved[I].Cascades;
-				Cascades.resize(Fit.size());
-				for (uint32 C = 0; C < Fit.size(); ++C)
+				for (uint32 C = 0; C < Light.NumCascades(); ++C)
 				{
-					const auto& Shadow = Fit[C];
-					if (!Shadow.bEnabled) continue;
+					auto& Shadow = Light.Cascades[C];
 					const auto& Volume = Shadow.CasterVolume;
 					size_t Basis = 0;
 					for (; Basis < Bases.size(); ++Basis)
 						if (Bases[Basis].Right == Volume.Right && Bases[Basis].Up == Volume.Up
 							&& Bases[Basis].Forward == Volume.Forward) break;
 					if (Basis == Bases.size()) Bases.push_back(MakeCasterProjectionBasis(Volume));
-					auto& Packets = Cascades[C].Casters;
-					Packets.resize(Count);
-					Projections.push_back({Shadow, FBoxScreenSizeProjection(Shadow.CasterView), Packets, C, Basis});
+					Shadow.Casters.resize(Count);
+					Projections.push_back({Shadow, FBoxScreenSizeProjection(Shadow.CasterView), C, Basis});
 				}
 			}
 
@@ -588,7 +575,7 @@ namespace Durin
 						size_t LastBasis = Bases.size();
 						for (const auto& P : Projections)
 						{
-							auto& Packet = P.Packets[Range];
+							auto& Packet = P.Shadow.Casters[Range];
 							if (LastBasis != P.Basis)
 							{
 								LastBasis = P.Basis;
@@ -624,7 +611,7 @@ namespace Durin
 			for (const auto& P : Projections)
 			{
 				size_t Members = 0, Invalid = 0;
-				for (const auto& Packet : P.Packets)
+				for (const auto& Packet : P.Shadow.Casters)
 				{
 					Members += Packet.Members;
 					Invalid += Packet.InvalidBoundsFallbacks;

@@ -1,7 +1,6 @@
 #include "CoreMinimal.h"
 #include "NativeTaskEnvironment.h"
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/DirectionalShadowResources.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "SceneInfo.h"
@@ -29,23 +28,19 @@ namespace Durin
 		std::array<const FPrimitiveSceneInfo*, 1> Primitives{&Info};
 		std::array<FPrimitiveBounds, 1> Bounds{FPrimitiveBounds{FBoxSphereBounds(Info.GetWorldBounds())}};
 		std::array<FPrimitiveFlagsCompact, 1> Flags{FPrimitiveFlagsCompact{.bVisible = true, .bCastShadow = true}};
-		FPreparedDirectionalShadow Light;
-		std::vector<FResolvedDirectionalShadow> Resolved;
+		FDirectionalShadow Light;
 		FDirectionalShadowRenderTelemetry Stats;
 
 		void SetUp() override
 		{
-			auto& Fit = Light.View;
-			Fit.CascadeCount = 1;
-			Fit.Cascades[0].bEnabled = true;
-			Fit.Cascades[0].CasterVolume = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-2, -2}, {2, 2, 2}};
+			Light.Cascades.emplace_back().CasterVolume = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-2, -2}, {2, 2, 2}};
 		}
 	};
 
 	TEST_F(FShadowGatherTests, FallsBackInlineWithoutScheduler)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Resolved, Stats, true);
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Stats, true);
 		EXPECT_TRUE(Gather.IsCompleted());
 		ASSERT_TRUE(Gather.GetResult());
 		EXPECT_EQ(Proxy->Visits.load(), 1u);
@@ -62,7 +57,7 @@ namespace Durin
 			while (IsTaskSchedulerRunning()) std::this_thread::yield();
 		});
 		Started.Wait();
-		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Resolved, Stats, true, Blocker);
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, {&Light, 1}, Stats, true, Blocker);
 		EXPECT_TRUE(Gather.IsValid());
 		EXPECT_FALSE(Gather.IsCompleted());
 		Scheduler.reset();

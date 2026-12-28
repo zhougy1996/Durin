@@ -6,7 +6,6 @@
 
 namespace Durin
 {
-	struct FSceneRenderPlan;
 	struct FViewInfo;
 	struct FSortedLightSetSceneInfo;
 
@@ -17,7 +16,7 @@ namespace Durin
 	{
 		FViewRenderTelemetry View;
 
-		RENDERER_API auto Publish(const FSceneRenderPlan& Prepared, FViewInfo& RenderView,
+		RENDERER_API auto Publish(const FViewInfo& RenderView,
 			const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void;
 	};
 

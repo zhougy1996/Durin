@@ -31,8 +31,8 @@ namespace Durin
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
 		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
-		Parameters->InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
-		if (auto* Translucency = Inputs.Resolved.Receiver.Find(RendererPrivate::EMeshPipelinePass::SortedTranslucency);
+		Parameters->InstanceCulling.Scene = Inputs.Record.View.SceneResources.SceneUniformBuffer;
+		if (auto* Translucency = Inputs.MeshPasses.Find(RendererPrivate::EMeshPipelinePass::SortedTranslucency);
 			Translucency && !Translucency->BuildRenderingCommands(Graph, Parameters->InstanceCulling)) return false;
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,
@@ -55,7 +55,7 @@ namespace Durin
 		}
 		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
 			[&View = Inputs.Record.View, &StaticMeshRenderer = Inputs.StaticMeshes,
-			 &Meshes = Inputs.Resolved.Receiver, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
+			 &Meshes = Inputs.MeshPasses, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 					|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
 					return;

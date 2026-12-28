@@ -45,6 +45,8 @@ command slots after publication. It places visible cached commands in
 range-local pass lists. Primitives recovered from
 provisional culling use the same selection logic. An unavailable eligible
 slot stays pending until publication supplies it.
+`FViewInfo` owns the visibility result and receiver mesh passes directly.
+Visibility and shadow launch read instance range policy from the family.
 `Finish` releases the visibility packets after collection has transferred
 the inputs to view-owned work. A failed submission also drains outstanding
 readers on scope exit. One event covers reduction and the outstanding
@@ -57,7 +59,9 @@ reserved for cleanup after an incomplete launch. Small single views defer inline
 primitives once per view across all fitted lights and cascades. After
 receiver collection, `EndInitViews` dispatches receiver pass setup for all
 views before joining each shadow gather at its first cascade. Render-thread
-callbacks run during packet handoff. Early exits drain outstanding readers.
+callbacks run during packet handoff. Initialization retains gather handles
+across both calls and drains unfinished readers on early exit before releasing
+graph storage or ending the view-state submission.
 
 Visibility may read immutable LOD ranges
 during collection. Relevance readers need the completed task before using

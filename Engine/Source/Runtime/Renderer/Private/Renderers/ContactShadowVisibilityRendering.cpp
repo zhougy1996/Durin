@@ -8,7 +8,7 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGParameterStruct.h"
 #include "GBufferGraphOutput.h"
-#include "Renderers/SceneRenderPlan.h"
+#include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -105,7 +105,7 @@ namespace Durin
 
 
 		auto CreateContactVisibilityUniformBuffer(FRHICommandListImmediate& CommandList,
-			const FSceneView& View, const FPreparedDirectionalShadowView& Shadow) -> FRHIUniformBufferRange
+			const FSceneView& View, const FDirectionalShadow& Shadow) -> FRHIUniformBufferRange
 		{
 			FMatrix InverseViewProjection;
 			if (!Math::TryInverse(View.GetTranslatedWorldToClip(), InverseViewProjection, 1.0e-8))
@@ -293,7 +293,7 @@ namespace Durin
 		using ERoute = ContactShadow::ERoute;
 		using EReason = ContactShadow::ERouteReason;
 		const auto& Prepared = Inputs.Prepared;
-		if (!Prepared || Inputs.Shadow.View.ContactShadowLength <= 0.0f || !Inputs.GBuffer.bHasDrawCommands) return {};
+		if (!Prepared || Inputs.Shadow.ContactShadowLength <= 0.0f || !Inputs.GBuffer.bHasDrawCommands) return {};
 
 		const auto PreparedContactRoute = Prepared->Decision;
 		const auto Route = PreparedContactRoute.Route;
@@ -304,7 +304,7 @@ namespace Durin
 		const bool bHasInputs = Textures && GBuffer.Depth
 			&& std::ranges::all_of(Textures->Colors, [](auto Color) { return Color != nullptr; });
 		const auto UniformBuffer = Route != ERoute::FactorOne && bHasInputs
-			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow.View)
+			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow)
 			: FRHIUniformBufferRange{};
 		std::optional<EReason> Failure;
 		if (Route == ERoute::FactorOne)
