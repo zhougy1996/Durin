@@ -105,12 +105,12 @@ namespace
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
 			ASSERT_TRUE(Root.SetContent(Native->GetWorkspaceContent()));
-			Native->RefreshWorkspace();
+			Native->Tick(0.f);
 			Root.Update();
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {560, 440}}));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {560, 440}}));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Num1}));
-			Native->RefreshWorkspace();
+			Native->Tick(0.f);
 			Root.Update();
 			ASSERT_TRUE(Toolkit->IsAssetDirty(*Source));
 			ASSERT_FALSE(Source->GetPackage()->IsDirty());

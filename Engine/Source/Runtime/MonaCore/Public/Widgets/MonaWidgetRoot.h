@@ -72,6 +72,8 @@ namespace Durin
 			SetStyleSource(Value ? std::make_shared<FMonaStyleSource>(std::move(Value)) : nullptr);
 		}
 		auto SetStyleSource(std::shared_ptr<const FMonaStyleSource> Source) -> void { StyleSource = std::move(Source); }
+		// A frame can require several layout/paint updates but only one widget tick.
+		MONACORE_API auto TickWidgets() -> void;
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaWindowElementList>;
 		// TimeSeconds shares the monotonic clock used by Dispatch. DeltaSeconds drives drag scrolling.
 		MONACORE_API auto Update(float DeltaSeconds, std::optional<double> TimeSeconds = {}) -> std::shared_ptr<const FMonaWindowElementList>;
@@ -261,6 +263,9 @@ namespace Durin
 			auto Cell(FVector2f Position) const -> size_t;
 		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
+		std::vector<std::shared_ptr<MWidget>> TickableWidgets;
+		std::optional<double> LastTick;
+		bool bTicking = false;
 		FMonaCachedElementData CachedElements;
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;

@@ -115,11 +115,12 @@ namespace Durin
 			break;
 		}
 
-		// A clipped leaf can still change its parent's desired size.
 		if (!Widget || !Widgets.Find(*Widget))
 		{
-			if (Reason != Volatility) Fallback();
-			return;
+			if (Reason == Volatility) return;
+			// Expansion rebuilds a collapsed branch. A clipped leaf still affects layout.
+			if (Widget && (Reason == Paint || Reason == MeasureLeaf) && Widget->IsEffectivelyCollapsed()) return;
+			return Fallback();
 		}
 		const auto Index = Widget->ArrangementIndex;
 		auto& Proxy = Widgets.Proxies[Index.Value];

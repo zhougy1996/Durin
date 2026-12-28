@@ -24,12 +24,7 @@ namespace Durin::MainFrame
 		auto Command = [&](const char* Context, const char* Id) -> FEditorToolAction {
 			auto Handle = Actions->FindCommand(Context, Id);
 			return {
-				[Actions, Handle] {
-					if (!Handle) return FMonaMenuEntry{"Unavailable", {}, false};
-					const bool Checked = Actions->IsActionChecked(Handle);
-					return FMonaMenuEntry{Handle->GetLabel(Checked), Handle->ActiveChord.ToString(),
-						Actions->CanExecuteAction(Handle), Checked};
-				},
+				[Actions, Handle] { return FEditorToolAction::QueryCommand(Actions.get(), Handle); },
 				[Weak, Actions, Handle] {
 					auto Self = Weak.lock();
 					if (!Self || !Self->Activate()) return;
@@ -142,6 +137,7 @@ namespace Durin::MainFrame
 			const auto Width = Host->GetWindowGeometryInScreen().GetLogicalSize().x;
 			Commands->RefreshMenus();
 			Toolbar->SetCollapsed(Width < 330);
+			if (Toolbar->IsCollapsed()) return;
 			for (auto& Button : Buttons) Button->Refresh(Width < 620);
 		};
 		Area.RefreshBars();

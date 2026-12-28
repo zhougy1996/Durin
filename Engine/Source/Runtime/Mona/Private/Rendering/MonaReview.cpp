@@ -81,10 +81,12 @@ namespace Durin::Mona::Review
 		Outputs.PresentationSerial = std::shared_ptr<uint64>(Pass, &Pass->PresentationSerial);
 	}
 
-	auto AddPanelTime(double Milliseconds, double Details) -> void
+	FPanelScope::~FPanelScope()
 	{
-		PanelMilliseconds += Milliseconds;
-		DetailsMilliseconds += Details;
+		if (!CaptureSurfaces) return;
+		const double Elapsed = Now() - Start;
+		PanelMilliseconds += Elapsed;
+		if (Panel == EPanel::Details) DetailsMilliseconds += Elapsed;
 	}
 
 	auto Append(FSample Sample) -> void

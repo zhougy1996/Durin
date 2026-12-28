@@ -10,6 +10,7 @@ namespace Durin::TextureEditor
 {
 	auto FTextureEditorWorkspace::ResetPan() -> void
 	{
+		bPreviewDirty = true;
 		if (Viewport) Viewport->ResetPan();
 	}
 
@@ -71,29 +72,42 @@ namespace Durin::TextureEditor
 		return {Root, Preview, Status};
 	}
 
-	auto FTextureEditorWorkspace::Refresh(FTextureEditorToolkit& Editor, DTexture* Texture) -> void
+	auto FTextureEditorWorkspace::ObserveBuild(FTextureEditorToolkit& Editor, DTexture& Texture) -> void
 	{
-		if (Target != FObjectKey(Texture)) Bind(*Texture);
-		const bool Pending = !Texture->IsAsyncCacheComplete();
+		if (Target != FObjectKey(&Texture)) Bind(Texture);
+		const bool Pending = !Texture.IsAsyncCacheComplete();
 		const bool Editable = !Editor.IsReadOnly();
-		Save->SetEnabled(Editable && !Pending);
-		Reload->SetCollapsed(Pending);
-		Reload->SetEnabled(Editable && !Pending);
-		Cancel->SetCollapsed(!Pending);
-		Cancel->SetEnabled(Editable);
-		const bool Built = Texture->HasPlatformData();
-		Reload->SetText(!Pending && !Built && Texture->GetSource().IsValid() ? "Retry Build" : "Refresh");
-		if (auto* Image = Cast<DTexture2D>(Texture))
+		const bool Built = Texture.HasPlatformData();
+		const FBuildState State{Pending, Editable, Built, !Pending && !Built && Texture.GetSource().IsValid()};
+		if (Build != State)
 		{
-			SourceMenu->SetEnabled(Editable && !Pending);
-			SourceMenu->RefreshMenu();
-			UpdatePreview(Editor, Image);
+			Build = State;
+			Save->SetEnabled(Editable && !Pending);
+			Reload->SetCollapsed(Pending);
+			Reload->SetEnabled(Editable && !Pending);
+			Cancel->SetCollapsed(!Pending);
+			Cancel->SetEnabled(Editable);
+			Reload->SetText(State.CanRetry ? "Retry Build" : "Refresh");
+			if (SourceMenu) SourceMenu->SetEnabled(Editable && !Pending);
+			const char* Text = Pending ? "Building..." : Built ? "Built" : "Not built";
+			Status->SetText(Editable ? Text : std::format("Read only   {}", Text));
 		}
-		else UpdatePreview(Editor, Cast<DVolumeTexture>(Texture));
-		const char* State = Pending ? "Building..." : Built ? "Built" : "Not built";
-		Status->SetText(Editable ? State : std::format("Read only   {}", State));
-		const bool Failed = Editor.ErrorTarget.Get() == Texture && !Editor.ErrorMessage.empty();
-		Error->SetText(Failed ? "Error: " + Editor.ErrorMessage : "");
+		if (SourceMenu && SourceMenu->IsOpen()) SourceMenu->RefreshMenu();
+		const bool Failed = Editor.ErrorTarget.Get() == &Texture && !Editor.ErrorMessage.empty();
+		if (Failed) Error->SetText("Error: " + Editor.ErrorMessage);
 		Error->SetCollapsed(!Failed);
+
+		// Compilation can publish or drop platform data without editing the source.
+		auto* Image = Cast<DTexture2D>(&Texture);
+		auto* Volume = Cast<DVolumeTexture>(&Texture);
+		const std::shared_ptr<const void> Data = Image ? std::shared_ptr<const void>(Image->GetPlatformDataShared())
+			: Volume->GetPlatformDataShared();
+		if (!bPreviewDirty && BuildRevision == Texture.GetAuthoredBuildRevision()
+			&& !Platform.owner_before(Data) && !Data.owner_before(Platform)) return;
+		bPreviewDirty = false;
+		BuildRevision = Texture.GetAuthoredBuildRevision();
+		Platform = Data;
+		if (Image) UpdatePreview(Editor, Image);
+		else UpdatePreview(Editor, Volume);
 	}
 }

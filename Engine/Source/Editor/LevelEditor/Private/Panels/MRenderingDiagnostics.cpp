@@ -107,11 +107,9 @@ namespace Durin::LevelEditor
 		}
 	};
 
-	auto FMonaRenderingDiagnostics::Build() -> std::shared_ptr<MWidget>
+	auto FMonaRenderingDiagnostics::Build(MVerticalBox& Root) -> void
 	{
-		if (Root) return Root;
-		Root = std::make_shared<MVerticalBox>();
-		Root->SetName("RenderingDiagnostics");
+		Root.SetName("RenderingDiagnostics");
 		const auto Weak = weak_from_this();
 		auto Bar = std::make_shared<MHorizontalBox>();
 		Capture = MButton::Create("Capture next frame", [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; });
@@ -119,9 +117,9 @@ namespace Durin::LevelEditor
 		Bar->AddChild(Capture);
 		Settings = MButton::Create("Display Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); });
 		Bar->AddChild(Settings, {}, {.Padding = {4, 0, 0, 0}});
-		Root->AddChild(Bar, {}, {.Padding = {4, 4, 4, 0}});
+		Root.AddChild(Bar, {}, {.Padding = {4, 4, 4, 0}});
 		Status = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
-		Root->AddChild(Status, {}, {.Padding = {4, 2, 4, 2}});
+		Root.AddChild(Status, {}, {.Padding = {4, 2, 4, 2}});
 		auto Pages = std::make_shared<MHorizontalBox>();
 		for (std::string_view Title : {"Overview", "Scene", "Render Graph"})
 		{
@@ -132,12 +130,12 @@ namespace Durin::LevelEditor
 			Tabs.push_back(Tab);
 			Pages->AddChild(Tab, FMonaBoxSize::Fill(Title == "Render Graph" ? 1.4f : 1.f));
 		}
-		Root->AddChild(Pages, {}, {.Padding = {4, 0, 4, 4}});
+		Root.AddChild(Pages, {}, {.Padding = {4, 0, 4, 4}});
 		Metrics = std::make_shared<MSizeBox>();
-		Root->AddChild(Metrics, FMonaBoxSize::Fill());
+		Root.AddChild(Metrics, FMonaBoxSize::Fill());
 		GraphBody = std::make_shared<MVerticalBox>();
 		GraphBody->SetCollapsed(true);
-		Root->AddChild(GraphBody, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 4}});
+		Root.AddChild(GraphBody, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 4}});
 		Counts = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
 		GraphBody->AddChild(Counts);
 		auto Find = std::make_shared<MHorizontalBox>();
@@ -161,12 +159,6 @@ namespace Durin::LevelEditor
 		Inspector = std::make_shared<MSizeBox>();
 		GraphBody->AddChild(MSplitter::Create(EMonaOrientation::Vertical,
 			{{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}), FMonaBoxSize::Fill());
-		return Root;
-	}
-
-	auto FMonaRenderingDiagnostics::IsVisible() const -> bool
-	{
-		return Root && Root->IsMounted() && Root->GetArrangedGeometry().IsArranged();
 	}
 
 	auto FMonaRenderingDiagnostics::Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,

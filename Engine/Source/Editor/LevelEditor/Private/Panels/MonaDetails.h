@@ -47,12 +47,13 @@ namespace Durin::LevelEditor
 			SaveComponentShare = std::move(Save);
 		}
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
-		auto Focus() -> void;
-		auto Refresh() -> void;
+		auto RequestFocus() -> void;
 		auto Settle(bool bCommit) -> bool;
 		auto Close() -> void;
 
 	private:
+		struct MSurface;
+		auto UpdateSelection() -> void;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
 		auto ChooseComponent(MTreeView& Tree, FMonaListItemId Id, FMonaTreeSelection::EGesture Gesture) -> bool;
 		auto IsSelectionCurrent() const -> bool { return Selection == Selected(); }
@@ -63,7 +64,7 @@ namespace Durin::LevelEditor
 		FDetailsProjection Layout;
 		std::shared_ptr<IMonaDetailsView> View;
 		std::weak_ptr<MVerticalBox> CurrentHeader;
-		std::shared_ptr<MOverlay> Surface;
+		std::shared_ptr<MSurface> Surface;
 		std::shared_ptr<MModalLayer> ComponentLayer;
 		std::weak_ptr<MComponentMenu> ActiveMenu;
 		std::weak_ptr<MWidget> AddButton;

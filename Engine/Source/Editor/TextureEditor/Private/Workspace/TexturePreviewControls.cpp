@@ -11,12 +11,15 @@ namespace Durin::TextureEditor
 	{
 		auto Editor = Owner.lock();
 		auto* Texture = Key.ResolveObjectPtr();
-		return Editor && Editor->IsActiveEditor() && Texture && Editor->GetActiveTexture() == Texture ? Editor : nullptr;
+		if (!Editor || !Editor->IsActiveEditor() || !Texture || Editor->GetActiveTexture() != Texture) return {};
+		Editor->WorkspaceView->bPreviewDirty = true;
+		return Editor;
 	}
 
 	auto FTextureEditorWorkspace::Bind(DTexture& Texture) -> void
 	{
 		Target = FObjectKey(&Texture);
+		bPreviewDirty = true;
 		Viewport->ResetPan();
 		const auto Active = CapturePreviewTarget();
 		auto Zoom = [Active](float Value) {

@@ -65,7 +65,7 @@ namespace Durin::TextureEditor
 		{
 			auto& Toolkit = static_cast<FTextureEditorToolkit&>(Base);
 			auto& Workspace = *Toolkit.WorkspaceView;
-			Toolkit.RefreshWorkspace();
+			Base.Tick(0.f);
 			Root.Update();
 			EXPECT_EQ(&Object, Workspace.Target.ResolveObjectPtr());
 			EXPECT_TRUE(Workspace.Viewport->IsMounted());
@@ -341,12 +341,13 @@ namespace
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
 			ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
-			Toolkit->RefreshWorkspace();
+			EXPECT_FALSE(Toolkit->GetDetailsView());
+			Toolkit->Tick(0.f);
 			Root.Update();
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {550, 425}}));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {550, 425}}));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Num1}));
-			Toolkit->RefreshWorkspace();
+			Toolkit->Tick(0.f);
 			Root.Update();
 			EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 			EXPECT_EQ(Count(), Before);
@@ -379,7 +380,7 @@ namespace
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
 		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
-		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		auto Refresh = [&] { Toolkit->Tick(0.f); Root.Update(); };
 		Refresh();
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {550, 425}}));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {550, 425}}));
@@ -427,7 +428,7 @@ namespace
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
 		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
-		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		auto Refresh = [&] { Toolkit->Tick(0.f); Root.Update(); };
 		Refresh();
 		const bool Original = Instance->GetPropertyOverrides().bOverrideTwoSided;
 		const FName Target("Override Two sided");
@@ -743,7 +744,7 @@ namespace
 		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
 		auto Activate = [&](DObject* Object) {
 			ASSERT_TRUE(Toolkit->ActivateAsset(*Object));
-			Toolkit->RefreshWorkspace();
+			Toolkit->Tick(0.f);
 			Root.Update();
 			EXPECT_TRUE(Toolkit->GetDetailsView()->AsWidget()->IsMounted());
 		};
@@ -763,6 +764,9 @@ namespace
 		EXPECT_TRUE(Stats->IsChecked());
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		// Input updates the current document before another toolkit tick or tab change.
+		EXPECT_TRUE(Toggle->IsChecked());
+		EXPECT_FALSE(Stats->IsChecked());
 		Activate(Second);
 		EXPECT_TRUE(Stats->IsChecked());
 		EXPECT_FALSE(Toggle->IsChecked());
@@ -771,7 +775,7 @@ namespace
 		EXPECT_TRUE(Toggle->IsChecked());
 		ASSERT_TRUE(Root.SetSurface({720, 420}, 1.5f));
 		Toolkit->ResetLayout();
-		Toolkit->RefreshWorkspace();
+		Toolkit->Tick(0.f);
 		Root.Update();
 		EXPECT_TRUE(Stats->IsChecked());
 		EXPECT_TRUE(Toggle->IsChecked());
@@ -803,7 +807,7 @@ namespace
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({420, 420}, 1.5f));
 		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
-		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		auto Refresh = [&] { Toolkit->Tick(0.f); Root.Update(); };
 		Refresh();
 		Refresh();
 		auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -1010,11 +1014,18 @@ namespace
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({840, 620}, 1));
 		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
-		Toolkit->RefreshWorkspace();
+		Toolkit->Tick(0.f);
 		Root.Update();
 		ASSERT_TRUE(Toolkit->GetDetailsView()->AsWidget()->IsMounted());
+		ASSERT_TRUE(Root.SetFocus(nullptr));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		const auto Tab = Root.GetFocus();
+		ASSERT_TRUE(Tab && Tab->GetName() == FName("ActiveDocument"));
 		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
 		EXPECT_TRUE(EditorInstance->GetToolkit()->IsAssetDirty(*Collection));
+		Toolkit->Tick(0.f);
+		Root.Update();
+		EXPECT_EQ(Root.GetFocus(), Tab);
 		EXPECT_TRUE(WorldState->SetValue(*Collection, Declaration.Name, FVector4(8)));
 		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Collection)) << EditorInstance->GetToolkit()->GetLastOperationError();
 		const auto Objects = EditorInstance->GetEditingObjects();
@@ -1022,7 +1033,7 @@ namespace
 		EXPECT_NE(Collection, Objects.front());
 		EXPECT_EQ(EditorInstance, AssetEditorSubsystem->FindEditorForAsset(Objects.front(), false));
 		EXPECT_TRUE(AssetEditorSubsystem->FindEditorsForAsset(Collection).empty());
-		Toolkit->RefreshWorkspace();
+		Toolkit->Tick(0.f);
 		Root.Update();
 		EXPECT_EQ(Toolkit->GetActiveAsset(), Objects.front());
 		auto* Replacement = Cast<DMaterialParameterCollection>(Objects.front());

@@ -51,8 +51,12 @@ namespace Durin
 	auto FAssetEditorToolkit::GetEditingObjects() const -> std::vector<DObject*>
 	{
 		if (bClosed) return {};
-		if (auto Owned = GetOwnedEditingObjects()) return std::move(*Owned);
 		std::vector<DObject*> Result;
+		if (auto Source = GetSessionAsset())
+		{
+			if (*Source) Result.push_back(*Source);
+			return Result;
+		}
 		for (const auto& Asset : EditingAssets)
 			if (auto* Object = Asset.Get(); IsValid(Object)) Result.push_back(Object);
 		return Result;
@@ -197,15 +201,19 @@ namespace Durin
 
 	auto FAssetEditorToolkit::GetActiveAsset() const -> DObject*
 	{
-		const auto Assets = GetEditingObjects();
-		if (Assets.empty()) return nullptr;
-		auto* Active = ActiveAsset.ResolveObjectPtr();
-		return std::ranges::contains(Assets, Active) ? Active : Assets.front();
+		if (bClosed) return nullptr;
+		if (auto Source = GetSessionAsset()) return *Source;
+		if (auto* Active = ActiveAsset.ResolveObjectPtr(); IsValid(Active)) return Active;
+		for (const auto& Entry : EditingAssets)
+			if (auto* Asset = Entry.Get(); IsValid(Asset)) return Asset;
+		return nullptr;
 	}
 
 	auto FAssetEditorToolkit::HasEditingObject(const DObject& Object) const -> bool
 	{
-		return std::ranges::contains(GetEditingObjects(), &Object);
+		if (bClosed || !IsValid(&Object)) return false;
+		if (auto Source = GetSessionAsset()) return *Source == &Object;
+		return std::ranges::any_of(EditingAssets, [&](const auto& Entry) { return Entry.Get() == &Object; });
 	}
 
 	auto FAssetEditorToolkit::ActivateAsset(DObject& Asset) -> bool
@@ -449,7 +457,7 @@ namespace Durin
 		DefinitionProvider = std::move(Provider);
 		if (!InitialHost || !InitialHost->IsAvailable() || InitialHost->GetToolkitMode() != Args.OpenArgs.ToolkitMode) return false;
 		PostInitAssetEditor();
-		const bool bOwnsSessionSources = GetOwnedEditingObjects().has_value();
+		const bool bOwnsSessionSources = GetSessionAsset().has_value();
 		std::unordered_set<DObject*> Seen;
 		for (auto* Asset : Args.Assets)
 		{

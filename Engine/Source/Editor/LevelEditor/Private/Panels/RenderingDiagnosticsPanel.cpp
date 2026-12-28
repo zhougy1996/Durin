@@ -5,28 +5,29 @@
 #include "RDG/RDGDiagnostics.h"
 #include "Viewport/ViewportPresentation.h"
 #include "Panels/MRenderingDiagnostics.h"
+#include "Rendering/MonaReview.h"
 
 namespace Durin::LevelEditor
 {
-	FRenderingDiagnosticsPanel::FRenderingDiagnosticsPanel(
-		FSceneViewportPanel& InViewportPanel)
-		: ViewportPanel(InViewportPanel)
+	auto MRenderingDiagnosticsPanel::Create(const std::shared_ptr<FSceneViewportPanel>& Viewport)
+		-> std::shared_ptr<MRenderingDiagnosticsPanel>
 	{
+		auto Panel = std::make_shared<MRenderingDiagnosticsPanel>();
+		Panel->ViewportPanel = Viewport;
+		Panel->View = std::make_shared<FMonaRenderingDiagnostics>();
+		Panel->View->Build(*Panel);
+		return Panel;
 	}
 
-	auto FRenderingDiagnosticsPanel::Content() -> std::shared_ptr<MWidget>
+	auto MRenderingDiagnosticsPanel::Tick(const FMonaGeometry& Geometry, double, float) -> void
 	{
-		if (!View) View = std::make_shared<FMonaRenderingDiagnostics>();
-		return View->Build();
-	}
-
-	auto FRenderingDiagnosticsPanel::Refresh() -> void
-	{
-		if (!View || !View->IsVisible()) return;
-		const auto Graph = ViewportPanel.GetRenderGraphSnapshot();
+		auto Viewport = ViewportPanel.lock();
+		if (!Viewport || !Geometry.IsArranged()) return;
+		const Mona::Review::FPanelScope Timing;
+		const auto Graph = Viewport->GetRenderGraphSnapshot();
 		if (State.Update(Graph.Revision, Graph.bAvailable, View->TakeCaptureRequest()))
-			ViewportPanel.RequestRenderGraphCapture();
-		View->Refresh(ViewportPanel.RequestRenderStatisticsSnapshot(), GetStableEditorFrameTiming(),
-			Graph, State.Pending, ViewportPanel.IsRendering());
+			Viewport->RequestRenderGraphCapture();
+		View->Refresh(Viewport->RequestRenderStatisticsSnapshot(), GetStableEditorFrameTiming(),
+			Graph, State.Pending, Viewport->IsRendering());
 	}
-} // namespace Durin::LevelEditor
+}

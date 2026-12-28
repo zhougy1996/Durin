@@ -3,11 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Panels/RenderingDiagnostics.h"
-
-namespace Durin
-{
-	class MWidget;
-}
+#include "Widgets/MWidget.h"
 
 namespace Durin::LevelEditor
 {
@@ -15,17 +11,17 @@ namespace Durin::LevelEditor
 	class FMonaRenderingDiagnostics;
 
 	// Presents bounded viewport telemetry and explicit frame-graph captures.
-	class FRenderingDiagnosticsPanel final
+	class MRenderingDiagnosticsPanel final : public MVerticalBox
 	{
 	public:
-		explicit FRenderingDiagnosticsPanel(FSceneViewportPanel& InViewportPanel);
-
-		auto Content() -> std::shared_ptr<MWidget>;
-		auto Refresh() -> void;
+		static auto Create(const std::shared_ptr<FSceneViewportPanel>& Viewport) -> std::shared_ptr<MRenderingDiagnosticsPanel>;
 
 	private:
-		FSceneViewportPanel& ViewportPanel;
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry& Geometry, double, float) -> void override;
+
+		std::weak_ptr<FSceneViewportPanel> ViewportPanel;
 		Diagnostics::FCaptureState State;
 		std::shared_ptr<FMonaRenderingDiagnostics> View;
 	};
-} // namespace Durin::LevelEditor
+}

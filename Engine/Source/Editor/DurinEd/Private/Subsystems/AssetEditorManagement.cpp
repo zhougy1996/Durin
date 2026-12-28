@@ -132,7 +132,7 @@ namespace Durin
 		FallbackHosts.clear();
 	}
 
-	auto DAssetEditorSubsystem::HandleTicker(float /*DeltaSeconds*/) -> void
+	auto DAssetEditorSubsystem::HandleTicker(float DeltaSeconds) -> void
 	{
 		if (!CanCall()) return;
 		DispatchEditorCallback([&] {
@@ -143,7 +143,7 @@ namespace Durin
 				if (!CanCall()) return;
 				if (!Toolkit->IsEditorOpen() || !Toolkit->UsesNativeWindow()) continue;
 				const auto KeepAlive = Toolkit->OwningAssetEditor;
-				Toolkit->OnTickToolkit(Toolkit == GetActiveAssetToolkit());
+				Toolkit->Tick(DeltaSeconds);
 			}
 			if (CanCall())
 			{

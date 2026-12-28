@@ -18,9 +18,11 @@
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
+#include "Rendering/MonaReview.h"
 #include "Transactions/Transactor.h"
 #include "EditorIcons.h"
 #include "Widgets/MTreeRow.h"
+#include "Widgets/MWidget.h"
 
 namespace Durin::LevelEditor
 {
@@ -115,9 +117,28 @@ namespace Durin::LevelEditor
 
 	FMonaDetails::~FMonaDetails() { Close(); }
 
-	auto FMonaDetails::Focus() -> void
+	struct FMonaDetails::MSurface final : MOverlay
 	{
-		if (View) View->FocusSearch();
+		explicit MSurface(std::weak_ptr<FMonaDetails> InOwner) : Owner(std::move(InOwner)) {}
+		std::weak_ptr<FMonaDetails> Owner;
+		bool bFocusSearch = false;
+
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry&, double, float) -> void override
+		{
+			auto Panel = Owner.lock();
+			if (!Panel || Panel->Surface.get() != this) return;
+			const Mona::Review::FPanelScope Timing(Mona::Review::FPanelScope::EPanel::Details);
+			Panel->UpdateSelection();
+			// Selection changes can replace the form, including its search field.
+			if (std::exchange(bFocusSearch, false) && IsMounted() && Panel->Surface.get() == this && Panel->View)
+				Panel->View->FocusSearch();
+		}
+	};
+
+	auto FMonaDetails::RequestFocus() -> void
+	{
+		if (Surface && Surface->IsMounted()) Surface->bFocusSearch = true;
 	}
 
 	auto FMonaDetails::Content(DTransactor& History) -> std::shared_ptr<MWidget>
@@ -152,7 +173,7 @@ namespace Durin::LevelEditor
 				.History = &History,
 				.Commands = &Commands
 			});
-			Surface = std::make_shared<MOverlay>();
+			Surface = std::make_shared<MSurface>(Weak);
 			ComponentLayer = std::make_shared<MModalLayer>();
 			Surface->AddChild(View->AsWidget());
 			Surface->AddChild(ComponentLayer, 1);
@@ -202,7 +223,7 @@ namespace Durin::LevelEditor
 		else ReplayScroll = Edit.Scroll;
 	}
 
-	auto FMonaDetails::Refresh() -> void
+	auto FMonaDetails::UpdateSelection() -> void
 	{
 		auto Current = View;
 		if (!Current) return;

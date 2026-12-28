@@ -4,9 +4,9 @@
 
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "StaticMeshEditorAPI.h"
+#include "StaticMesh/StaticMesh.h"
+#include "DObject/ObjectKey.h"
 #include "Widgets/StaticMeshPreview.h"
-
-namespace Durin { class DStaticMesh; }
 
 namespace Durin::StaticMeshEditor
 {
@@ -22,8 +22,7 @@ namespace Durin::StaticMeshEditor
 		STATICMESHEDITOR_API auto OnOpenAsset(DObject& Object) -> bool override;
 		STATICMESHEDITOR_API auto OnCloseAsset(DObject& Object) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
-		auto UpdatePanels(DObject& Asset) -> void override;
-		auto SuspendPreview() -> void override;
+		auto Tick(float DeltaSeconds) -> void override;
 		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override;
 		STATICMESHEDITOR_API auto ResetLayout() -> void override;
 	protected:
@@ -39,6 +38,9 @@ namespace Durin::StaticMeshEditor
 		};
 
 		auto CurrentState() -> FMeshPreviewState*;
+		auto UpdateStatistics(FMeshPreviewState& State, const DStaticMesh& Mesh) -> void;
+		FObjectKey PresentedMesh;
+		FStaticMeshRenderResourceStatus PresentedResources;
 		std::unordered_map<std::string, FMeshPreviewState> MeshPreviews;
 		std::weak_ptr<FStaticMeshPreview> VisiblePreview;
 		std::shared_ptr<MBorder> Canvas, LODPicker;

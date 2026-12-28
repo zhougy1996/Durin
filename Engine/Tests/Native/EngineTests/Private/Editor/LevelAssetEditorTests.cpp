@@ -1975,11 +1975,11 @@ namespace
 		{
 			const auto Action = Actions->FindCommand("LevelEditor", Id);
 			ASSERT_TRUE(Action);
-			const bool Initial = Actions->IsActionChecked(Action);
+			const bool Initial = Actions->QueryActionState(Action).bChecked;
 			ASSERT_TRUE(Actions->TryExecuteAction(Action));
-			EXPECT_NE(Initial, Actions->IsActionChecked(Action));
+			EXPECT_NE(Initial, Actions->QueryActionState(Action).bChecked);
 			ASSERT_TRUE(Actions->TryExecuteAction(Action));
-			EXPECT_EQ(Initial, Actions->IsActionChecked(Action));
+			EXPECT_EQ(Initial, Actions->QueryActionState(Action).bChecked);
 		}
 		const auto EditMode = Actions->FindCommand("LevelEditor", "EditMode");
 		ASSERT_TRUE(EditMode);
@@ -1987,7 +1987,7 @@ namespace
 		ASSERT_TRUE(Session.GetDialog());
 		EXPECT_EQ(Session.GetDialog()->Title, "Viewport Editing Mode");
 		Session.GetDialog()->bCancelled = true;
-		Session.UpdatePanels();
+		Toolkit->Tick(0.f);
 		const auto GameMode = Actions->FindCommand("LevelEditor", "RootGameMode");
 		ASSERT_TRUE(GameMode);
 		ASSERT_TRUE(Actions->TryExecuteAction(GameMode));
@@ -2000,7 +2000,7 @@ namespace
 		EXPECT_FALSE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Session.GetDialog(), Dialog);
 		Dialog->bCancelled = true;
-		Session.UpdatePanels();
+		Toolkit->Tick(0.f);
 		EXPECT_FALSE(Session.GetDialog());
 		EXPECT_TRUE(Actions->CanExecuteAction(GameMode));
 		EXPECT_EQ(Host->GetEditorWorld(), World);
@@ -2017,8 +2017,11 @@ namespace
 		FMonaWidgetRoot Surface;
 		ASSERT_TRUE(Surface.SetSurface({480, 520}, 1));
 		ASSERT_TRUE(Surface.SetContent(Session.PanelContent({LevelEditor::Workspace::RootKey, "Details"})));
-		Session.UpdatePanels();
+		Session.FocusPanel("Details");
+		Surface.TickWidgets();
 		Surface.Update();
+		ASSERT_TRUE(Surface.GetFocus());
+		EXPECT_EQ(Surface.GetFocus()->GetName(), FName("Search Details"));
 		// F2 belongs to the component tree. Other header controls can precede it.
 		const FName Tree("DetailsComponents");
 		for (int Step = 0; Step < 16; ++Step)
@@ -2029,7 +2032,7 @@ namespace
 		ASSERT_TRUE(Surface.GetFocus());
 		ASSERT_EQ(Surface.GetFocus()->GetName(), Tree);
 		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
-		Session.UpdatePanels();
+		Surface.TickWidgets();
 		Surface.Update();
 		ASSERT_FALSE(Session.GetDialog());
 		auto Entry = std::dynamic_pointer_cast<MTextEntry>(Surface.GetFocus());
@@ -2037,7 +2040,7 @@ namespace
 		EXPECT_EQ(Entry->GetDraft(), Component->GetName());
 		ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'X'}));
 		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-		Session.UpdatePanels();
+		Surface.TickWidgets();
 		Surface.Update();
 		ASSERT_TRUE(Surface.GetFocus());
 		EXPECT_EQ(Surface.GetFocus()->GetName(), Tree);
@@ -2081,7 +2084,7 @@ namespace
 		ASSERT_TRUE(Cancel);
 		EXPECT_EQ(Cancel->GetCaption(), "Cancel");
 		Key(EKey::Escape);
-		Session.UpdatePanels();
+		Toolkit->Tick(0.f);
 		EXPECT_FALSE(Session.GetDialog());
 		EXPECT_EQ(Host->GetEditorWorld(), Draft);
 		Layer->Close();
@@ -2095,7 +2098,7 @@ namespace
 		ASSERT_TRUE(Save);
 		ASSERT_EQ(Save->GetCaption(), "Save");
 		Key(EKey::Enter);
-		Session.UpdatePanels();
+		Toolkit->Tick(0.f);
 		Layer->Close();
 		ASSERT_NO_FATAL_FAILURE(Present());
 		auto Field = std::dynamic_pointer_cast<MEditableText>(Surface.GetFocus());
@@ -2106,7 +2109,7 @@ namespace
 			for (char C : Path)
 				ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
 			Key(EKey::Enter);
-			Session.UpdatePanels();
+			Toolkit->Tick(0.f);
 			Surface.Update();
 		};
 		for (const auto& Path : {std::string("bad path"), Target.AssetPath.GetPackagePath().ToString()})
@@ -2123,7 +2126,7 @@ namespace
 		EXPECT_EQ(nullptr, Host->GetEditorWorld());
 		Layer->Close();
 		ASSERT_TRUE(FEditorFileUtils::LoadMap("/LevelDiskReload/NativeSaved"));
-		Session.UpdatePanels();
+		Toolkit->Tick(0.f);
 		ASSERT_TRUE(Host->GetEditorWorld()->GetCurrentLevel());
 		EXPECT_NE(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("DraftActor"));
 	}

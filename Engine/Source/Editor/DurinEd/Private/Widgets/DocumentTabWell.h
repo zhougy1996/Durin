@@ -17,13 +17,12 @@ namespace Durin
 		struct FDocument
 		{
 			FObjectKey Key;
-			std::string Name;
-			bool Dirty;
+			FName Name;
 			auto operator==(const FDocument&) const -> bool = default;
 		};
 		std::shared_ptr<const std::vector<FDocument>> Documents;
 		FObjectKey Selected;
-		size_t Visible = 0;
+		std::vector<std::shared_ptr<MLabel>> DirtyMarkers;
 		bool ReadOnly = false;
 		std::shared_ptr<MSizeBox> Track;
 		std::shared_ptr<MMenuAnchor> Menu;

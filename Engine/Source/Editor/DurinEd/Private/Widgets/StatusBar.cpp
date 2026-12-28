@@ -113,12 +113,12 @@ namespace Durin
 			auto List = Self ? Self->Actions.lock() : nullptr;
 			if (!State || !List || !((*State).*Member)) return {"Unavailable", {}, false};
 			const auto& Command = (*State).*Member;
-			std::string Label = "Browser";
-			if (Member == &FStatusBarState::Console)
-				Label = State->Unread ? std::format("Console ({})", State->Unread) : "Console";
-			else if (Member == &FStatusBarState::Activity)
-				Label = State->ActiveTasks ? std::format("Activity ({})", State->ActiveTasks) : "Activity";
-			return {std::move(Label), Command->ActiveChord.ToString(), List->CanExecuteAction(Command), List->IsActionChecked(Command)};
+			auto Entry = FEditorToolAction::QueryCommand(List.get(), Command);
+			if (Member == &FStatusBarState::Console && State->Unread)
+				Entry.Label = std::format("{} ({})", Entry.Label, State->Unread);
+			else if (Member == &FStatusBarState::Activity && State->ActiveTasks)
+				Entry.Label = std::format("{} ({})", Entry.Label, State->ActiveTasks);
+			return Entry;
 		};
 		auto Run = [Weak](auto Member) {
 			if (auto Self = Weak.lock())
@@ -194,10 +194,16 @@ namespace Durin
 			return;
 		}
 		Content->Refresh(Width < 300, true, "Open Content Browser");
-		Console->Refresh(false);
-		Activity->Refresh(false, true, "Activity History");
-		if (Compact && State->Unread) Badge->SetText(std::format("({})", State->Unread));
-		Overflow->RefreshMenu();
+		if (Compact)
+		{
+			if (State->Unread) Badge->SetText(std::format("({})", State->Unread));
+			Overflow->RefreshMenu();
+		}
+		else
+		{
+			Console->Refresh(false);
+			Activity->Refresh(false, true, "Activity History");
+		}
 		if (!Message) return;
 		Message->SetText(State->Message);
 		Message->SetStyleRole(State->StatusType ? &FMonaStyles::Status : &FMonaStyles::Caption);

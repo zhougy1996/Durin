@@ -19,7 +19,7 @@ namespace Durin::TextureEditor
 	public:
 		explicit FTextureEditorWorkspace(std::weak_ptr<FTextureEditorToolkit> InOwner) : Owner(std::move(InOwner)) {}
 		auto BuildContent(FTextureEditorToolkit& Editor) -> FAssetEditorPanels;
-		auto Refresh(FTextureEditorToolkit& Editor, DTexture* Texture) -> void;
+		auto ObserveBuild(FTextureEditorToolkit& Editor, DTexture& Texture) -> void;
 		auto ResetPan() -> void;
 
 	private:
@@ -46,6 +46,15 @@ namespace Durin::TextureEditor
 		std::shared_ptr<MComboBox> Channel, Source, Interpretation, Axis;
 		std::shared_ptr<MCheckBox> Checker;
 		FObjectKey Target;
+		std::weak_ptr<const void> Platform;
+		uint64 BuildRevision = 0;
+		bool bPreviewDirty = true;
+		struct FBuildState
+		{
+			bool Pending, Editable, Built, CanRetry;
+			auto operator==(const FBuildState&) const -> bool = default;
+		};
+		std::optional<FBuildState> Build;
 		uint32 MipLimit = 0, SliceLimit = 0;
 	};
 }

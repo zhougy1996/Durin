@@ -56,7 +56,39 @@ namespace Durin::MaterialEditor
 		Group->EntryIndices.push_back(EntryIndex);
 	}
 
-	auto FMaterialStatisticsView::Describe(const DMaterialInterface& Material) -> std::string
+	auto MMaterialStatistics::Create(std::weak_ptr<FAssetEditorToolkit> Owner) -> std::shared_ptr<MMaterialStatistics>
+	{
+		auto View = std::make_shared<MMaterialStatistics>();
+		View->Summary = std::make_shared<MWrappedLabel>("");
+		View->AddChild(View->Summary);
+		View->AddChild(MButton::Create("Measure source size", [Owner, Weak = std::weak_ptr(View)] {
+			auto Editor = Owner.lock();
+			if (auto Self = Weak.lock(); Self && Editor && Editor->IsActiveEditor()) Self->bMeasure = true;
+		}));
+		return View;
+	}
+
+	auto MMaterialStatistics::Observe(DMaterialInterface* Material, float DeltaSeconds) -> void
+	{
+		SetCollapsed(!Material);
+		if (!Material)
+		{
+			UntilSample = 0;
+			bMeasure = false;
+			return;
+		}
+		const auto Current = Material->GetMaterialResourceStatus().State;
+		// Other loaded owners may change independently. Sample those totals at most once
+		// per second while idle, but report local compile transitions immediately.
+		UntilSample -= DeltaSeconds;
+		if (UntilSample > 0 && !bMeasure && Target == FObjectKey(Material) && State == Current) return;
+		Target = FObjectKey(Material);
+		State = Current;
+		UntilSample = 1.f;
+		Summary->SetText(Describe(*Material));
+	}
+
+	auto MMaterialStatistics::Describe(const DMaterialInterface& Material) -> std::string
 	{
 		const auto Debug = Material.GetMaterialCompileDebugInfo();
 		const auto Stats = GetMaterialProgramStatistics(Material);

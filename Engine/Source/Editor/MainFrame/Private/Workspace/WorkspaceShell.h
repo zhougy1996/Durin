@@ -45,11 +45,9 @@ namespace Durin::MainFrame
 		auto IsBrowserDocked() const -> bool;
 		auto IsBrowsing() const -> bool { return ShowsBrowserDrawer() || IsBrowserDocked(); }
 		auto Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
-		auto GetWorkspace() const -> std::shared_ptr<IRetainedWorkspace> { return Workspace.lock(); }
 		auto Request(Dock::FEdit Edit) -> void;
 		auto BeginFrame(const std::function<Dock::FEnvironment()>& Environment) -> void;
-		auto PollDialog() -> void;
-		auto Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void;
+		auto Tick(float DeltaSeconds) -> void;
 		auto HasDialog() const -> bool { return Dialog != nullptr; }
 
 	private:

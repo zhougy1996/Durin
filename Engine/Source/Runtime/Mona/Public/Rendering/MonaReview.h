@@ -78,10 +78,22 @@ namespace Durin::Mona::Review
 	// Apply once before host paint, even when popup preparation queries the root again.
 	MONA_API extern const bool ForceRebuild;
 	MONA_API extern const bool CapturePasses;
-	// Game thread only. Accumulate panel updates until the frame sample is submitted.
-	MONA_API auto AddPanelTime(double Milliseconds, double DetailsMilliseconds) -> void;
 	MONA_API auto Append(FSample Sample) -> void;
 	MONA_API auto Save() -> void;
 
 	inline auto Now() -> double { return CaptureSurfaces ? FTime::Seconds() * 1000.0 : 0; }
+
+	// Game thread only. Panel ticks contribute to the current frame across surfaces.
+	class FPanelScope
+	{
+	public:
+		enum class EPanel { General, Details };
+		explicit FPanelScope(EPanel InPanel = EPanel::General) : Panel(InPanel) {}
+		DURIN_NONCOPYABLE(FPanelScope)
+		MONA_API ~FPanelScope();
+
+	private:
+		const EPanel Panel;
+		const double Start = Now();
+	};
 }

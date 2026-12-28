@@ -548,9 +548,10 @@ namespace Durin
 		auto Panel = std::make_shared<FMonaRenderingDiagnostics>();
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({360, 620}, 1));
-		ASSERT_TRUE(Root.SetContent(Panel->Build()));
+		auto Body = std::make_shared<MVerticalBox>();
+		Panel->Build(*Body);
+		ASSERT_TRUE(Root.SetContent(Body));
 		Root.Update();
-		ASSERT_TRUE(Panel->IsVisible());
 		FSceneViewportStatisticsSnapshot Stats{.bAvailable = true};
 		auto Capture = std::make_shared<FRDGCapture>();
 		Capture->Passes = {{.Name = "GBuffer"}, {.Name = "Lighting", .DeclarationIndex = 1}};

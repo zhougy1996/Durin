@@ -33,7 +33,7 @@ namespace Durin::LevelEditor
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
 	class FSceneViewportPanel;
-	class FRenderingDiagnosticsPanel;
+	class MRenderingDiagnosticsPanel;
 	class FMonaDetails;
 	class FMonaWorldOutliner;
 	struct FLevelEditorContext;
@@ -45,6 +45,7 @@ namespace Durin::LevelEditor
 		FLevelEditorToolkit(std::shared_ptr<FLevelEditorWorkspaceSettings> InWorkspaceSettings,
 			FContentBrowserCallbacks InContentBrowserCallbacks,
 			std::function<void()> InOpenProjectBrowser, DEditorEngine& EditorHost);
+		auto Tick(float DeltaSeconds) -> void override;
 		LEVELEDITOR_API auto OnClose() -> void override;
 		LEVELEDITOR_API ~FLevelEditorToolkit() override;
 		auto GetSelectionSet() const -> const FLevelEditorSelectionSet* override;
@@ -63,7 +64,7 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		LEVELEDITOR_API auto GetEditorDisplayName() const -> std::string override;
 		auto GetLastOperationError() const -> std::string override { return EditorError; }
-		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
+		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		LEVELEDITOR_API auto RequestDeactivate() -> bool override;
 		auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool override;
 		auto PrepareForExit() -> bool override;
@@ -149,7 +150,6 @@ namespace Durin::LevelEditor
 		auto SetPanelOpener(FOpenPanel Open) -> void override { OpenPanel = std::move(Open); }
 		auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> override;
 		auto FocusPanel(std::string_view Panel) -> void override;
-		auto UpdatePanels() -> void override;
 		auto SetError(std::string Message) -> void;
 
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
@@ -166,8 +166,8 @@ namespace Durin::LevelEditor
 		std::optional<FPendingLevelRequest> PendingLevelRequest;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::shared_ptr<FLevelEditorCommands> Commands;
-		std::unique_ptr<FSceneViewportPanel> SceneViewportPanel;
-		std::unique_ptr<FRenderingDiagnosticsPanel> RenderingDiagnosticsPanel;
+		std::shared_ptr<FSceneViewportPanel> SceneViewportPanel;
+		std::shared_ptr<MRenderingDiagnosticsPanel> RenderingDiagnosticsPanel;
 		std::shared_ptr<FWorkspaceDialog> ChoiceDialog;
 		std::shared_ptr<FMonaDetails> MonaDetails;
 		std::shared_ptr<FMonaWorldOutliner> MonaOutliner;

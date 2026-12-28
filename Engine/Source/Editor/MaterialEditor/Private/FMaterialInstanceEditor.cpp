@@ -84,10 +84,10 @@ namespace Durin::MaterialEditor
 			[this](std::string Message) { SetError(std::move(Message)); });
 	}
 
-	auto FMaterialInstanceEditor::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
+	auto FMaterialInstanceEditor::GetSessionAsset() const -> std::optional<DObject*>
 	{
 		auto* Instance = Source.Get();
-		return IsValid(Instance) ? std::vector<DObject*>{Instance} : std::vector<DObject*>{};
+		return IsValid(Instance) ? Instance : nullptr;
 	}
 
 	class FMaterialInstanceEditor::FReloadParticipant final : public IObjectReplacementParticipant
@@ -148,7 +148,6 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialInstanceEditor::PostInitAssetEditor() -> void
 	{
-		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		if (auto* Editors = GetAssetEditorSubsystem()) EditorSession.BindEditor(Editors->GetEditor());
 		ProfileSettings->SelectStorage("MaterialEditor/Profiles/" + FXxHash128::HashBuffer(GetLayoutProfileKey()).ToString() + ".yaml");
 		SettingsPage = FEditorSettingsPageRegistration({
@@ -212,10 +211,7 @@ namespace Durin::MaterialEditor
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
-		Measure = MButton::Create("Measure source size", [Weak] {
-			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Statistics.RequestSourceSize();
-		});
-		Scroll->AddChild(Measure);
+		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
 		Scroll->AddChild(InspectorSlot = std::make_shared<MSizeBox>());
 		auto Bar = Controls::Toolbar(Weak);
 		Bar->AddChild(MButton::Create("Compile", [Weak] {
@@ -233,15 +229,20 @@ namespace Durin::MaterialEditor
 		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
 	}
 
-	auto FMaterialInstanceEditor::SuspendPreview() -> void
+	auto FMaterialInstanceEditor::Tick(float DeltaSeconds) -> void
 	{
-		if (Preview) Preview->SetVisible(false);
-	}
-
-	auto FMaterialInstanceEditor::UpdatePanels(DObject& Asset) -> void
-	{
+		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
+		auto* Asset = GetPresentedAsset();
 		auto* Instance = Source.Get();
-		if (!Instance || Instance != &Asset) return;
+		if (!Instance || Instance != Asset)
+		{
+			if (Preview) Preview->SetVisible(false);
+			return;
+		}
+		if (!Parameters || Parameters->GetInstance() != Instance || Parameters->NeedsRefresh()
+			|| ContentRevision != Instance->GetMaterialContentRevision()) BuildInspector(Instance);
+		Details->SetCollapsed(!ProfileSettings->bDetailsVisible);
+		ParameterList->SetCollapsed(!ProfileSettings->bParametersVisible);
 		if (ProfileSettings->bPreviewVisible && !Preview)
 		{
 			Preview = std::make_shared<FMaterialPreview>(GetWindowId());
@@ -249,18 +250,19 @@ namespace Durin::MaterialEditor
 		}
 		PreviewSlot->SetCollapsed(!ProfileSettings->bPreviewVisible);
 		if (ProfileSettings->bPreviewVisible) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Instance) : Instance);
-		else SuspendPreview();
+		else if (Preview) Preview->SetVisible(false);
 		std::string Message;
-		Measure->SetCollapsed(!ProfileSettings->bDiagnosticsVisible);
-		if (ProfileSettings->bDiagnosticsVisible) Message = Statistics.Describe(*Instance);
-		for (auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += "\n" + Diagnostic.Message;
+		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Instance : nullptr, DeltaSeconds);
+		for (const auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += Diagnostic.Message + "\n";
 		Diagnostics->SetText(Message);
 		Diagnostics->SetCollapsed(Message.empty());
-		std::string State = OnIsAssetDirty(Asset) ? "Unsaved changes" : "Saved";
+		std::string State = OnIsAssetDirty(*Asset) ? "Unsaved changes" : "Saved";
 		if (Instance->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Instance->HasScheduledEdits()) State += "   Compiling";
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
-		if (ShownPreferences == ProfileSettings->Preferences() && Parameters && !Parameters->NeedsRefresh() && ContentRevision == Instance->GetMaterialContentRevision()) return;
-		ShownPreferences = ProfileSettings->Preferences();
+	}
+
+	auto FMaterialInstanceEditor::BuildInspector(DMaterialInstance* Instance) -> void
+	{
 		ContentRevision = Instance->GetMaterialContentRevision();
 		if (!Parameters || Parameters->GetInstance() != Instance) Parameters = std::make_shared<FMaterialParameterPanelModel>(Instance);
 		else Parameters->Refresh();
@@ -275,7 +277,7 @@ namespace Durin::MaterialEditor
 		};
 		auto Body = std::make_shared<MVerticalBox>();
 		auto Panel = std::make_shared<MVerticalBox>();
-		Panel->SetCollapsed(!ProfileSettings->bDetailsVisible);
+		Details = Panel;
 		Body->AddChild(Panel);
 		auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
 		Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance->GetParent(), [Current](DObject* Parent) {
@@ -338,7 +340,7 @@ namespace Durin::MaterialEditor
 		Add(4, "Depth write", &O::bOverrideDepthWritePolicy, &V::DepthWritePolicy, {"Automatic", "Enabled", "Disabled"});
 
 		Panel = std::make_shared<MVerticalBox>();
-		Panel->SetCollapsed(!ProfileSettings->bParametersVisible);
+		ParameterList = Panel;
 		Body->AddChild(Panel);
 		Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
 		const auto& Entries = Parameters->GetEntries();

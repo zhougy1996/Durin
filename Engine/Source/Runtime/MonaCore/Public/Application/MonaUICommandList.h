@@ -12,6 +12,12 @@ namespace Durin
 		std::function<bool()> IsChecked;
 	};
 
+	struct FMonaUIActionState
+	{
+		bool bEnabled = false;
+		bool bChecked = false;
+	};
+
 	enum class EMonaCommandResult { Absent, Blocked, Executed };
 
 	// Each list has one fixed enclosing scope. Only absence continues to the parent.
@@ -54,14 +60,20 @@ namespace Durin
 			return Resolve(Command, false, Current).has_value();
 		}
 
-		// A disabled command can still be checked. Never run a stale target's query.
-		auto IsActionChecked(const FMonaUICommand& Command) const -> bool
+		// Read both properties from the same binding, even when execution is disabled.
+		auto QueryActionState(const FMonaUICommand& Command) const -> FMonaUIActionState
 		{
 			const auto Guard = CaptureTarget();
-			if (Guard && !Guard()) return false;
+			if (Guard && !Guard()) return {};
 			auto Binding = Find(Command);
-			return Binding && Binding->Action.IsChecked && Binding->Action.IsChecked()
-				&& Binding->bMapped && Command->bRegistered && (!Guard || Guard());
+			if (!Binding) return {};
+			const bool Enabled = Binding->CanExecute();
+			if (!Binding->IsCurrent(Guard)) return {};
+			const auto& Checked = Binding->Action.IsChecked;
+			if (!Checked) return {Enabled, false};
+			const bool Selected = Checked();
+			if (!Binding->IsCurrent(Guard)) return {};
+			return {Enabled, Selected};
 		}
 
 		auto CaptureTarget() const -> FGuard
@@ -107,6 +119,12 @@ namespace Durin
 			FMonaUICommand Command;
 			FMonaUIAction Action;
 			bool bMapped = true;
+
+			auto CanExecute() const -> bool { return !Action.CanExecute || Action.CanExecute(); }
+			auto IsCurrent(const FGuard& Guard, const FGuard& Current = {}) const -> bool
+			{
+				return bMapped && Command->bRegistered && (!Current || Current()) && (!Guard || Guard());
+			}
 		};
 		std::weak_ptr<const FMonaUICommandList> Parent;
 		FCapture Capture;
@@ -142,15 +160,13 @@ namespace Durin
 		{
 			using enum EMonaCommandResult;
 			const auto Guard = CaptureTarget();
-			const auto Valid = [&] { return (!Current || Current()) && (!Guard || Guard()); };
-			if (!Valid()) return std::unexpected(Blocked);
+			if ((Current && !Current()) || (Guard && !Guard())) return std::unexpected(Blocked);
 			auto Binding = Find(Key);
 			if (!Binding) return std::unexpected(Absent);
 
 			// Pin callbacks, but never execute a removed binding or a stale target.
-			const auto& Action = Binding->Action;
-			if ((bRepeat && !Action.bRepeat) || (Action.CanExecute && !Action.CanExecute())
-				|| !Binding->Command->bRegistered || !Binding->bMapped || !Valid()) return std::unexpected(Blocked);
+			if ((bRepeat && !Binding->Action.bRepeat) || !Binding->CanExecute()
+				|| !Binding->IsCurrent(Guard, Current)) return std::unexpected(Blocked);
 			if constexpr (std::is_same_v<T, FMonaInputChord>)
 				if (Binding->Command->ActiveChord != Key) return std::unexpected(Blocked);
 			return Binding;

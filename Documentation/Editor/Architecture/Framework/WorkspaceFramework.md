@@ -158,6 +158,11 @@ project or failed startup opens the Project Browser. Asset editors and
 utility windows own separate native surfaces.
 
 `TickMainFrame` consumes queued workspace requests before rendering.
+The shell forwards modal cancellation, ticks the hosted toolkit and presents its current dialog.
+The Level toolkit advances map operations, the active world, embedded play and viewport input.
+Outliner, Details and rendering diagnostics advance with their own [mounted widgets](../../../Runtime/Application/MonaWidgets.md#layout-and-publication).
+A hidden dock tab has no mounted body. A minimized surface skips widget ticks.
+The scene viewport releases input and navigation on suspension even when its tab has detached.
 MainFrame presents pending asset close and exit decisions on its tick through
 Mona's `AddModalWindow`. Cancel has initial focus. The exit policy owns Save All,
 discard and cancellation, including exit for a plugin restart.

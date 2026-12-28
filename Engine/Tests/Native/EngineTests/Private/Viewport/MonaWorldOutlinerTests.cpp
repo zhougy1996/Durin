@@ -85,9 +85,9 @@ namespace Durin::LevelEditor
 
 			auto Tick() -> void
 			{
-				Panel->Refresh();
+				Root.TickWidgets();
 				Root.Update();
-				Panel->Refresh();
+				Root.TickWidgets();
 				Root.Update();
 			}
 
@@ -1211,7 +1211,6 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(App.GetFocusedWindow(), Native);
 			EXPECT_EQ(App.GetActiveTopLevelWindow(), Companion);
 			ASSERT_TRUE(Window->SetContent(Panel->Content()));
-			Panel->Refresh();
 			auto Tree = Panel->GetTree();
 			auto Search = Panel->GetSearch();
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Window, Tree));
@@ -1240,13 +1239,11 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Search->GetDraft(), "f");
 			EXPECT_FALSE(Focused);
 			Key(EKey::Escape);
-			Panel->Refresh();
 			App.PrepareSurfaces();
 			ASSERT_TRUE(Tree->HasFocus());
 			Key(EKey::F, EKeyModFlags::Control);
 			Input->OnKeyChar(Native, 'T');
 			Key(EKey::Enter);
-			Panel->Refresh();
 			App.PrepareSurfaces();
 			EXPECT_EQ(Search->GetText(), "T");
 			ASSERT_TRUE(Tree->HasFocus());
@@ -1333,7 +1330,7 @@ namespace Durin::LevelEditor
 			auto& Selection = Context.GetMutableSelectionSet();
 			Selection.SetSelectedActors({A, B}, B);
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
-			Panel->Refresh();
+			Root.TickWidgets();
 			auto Tree = Panel->GetTree();
 			Root.Update();
 			ASSERT_EQ(Tree->GetSelectedItems().size(), 2u);
@@ -1342,14 +1339,14 @@ namespace Durin::LevelEditor
 			auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
 			ASSERT_TRUE(Editor.GetActorEditor()->DestroyActors(*Level, {&B, 1}, {false}));
 			Context.SynchronizeActiveWorld();
-			Panel->Refresh();
+			Root.TickWidgets();
 			Root.Update();
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
 			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);
 			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{First});
 			ASSERT_TRUE(Editor.GetTransactions()->Undo());
 			Context.SynchronizeActiveWorld();
-			Panel->Refresh();
+			Root.TickWidgets();
 			Root.Update();
 			EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 3u);
 			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{First});

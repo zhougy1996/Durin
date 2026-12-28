@@ -513,7 +513,7 @@ namespace Durin::MainFrame
 		}
 
 		auto TickWorkspace(FMainFrameContext& Context, FMainFrameViewState& ViewState, DEditorEngine& Editor,
-			DAssetEditorSubsystem& Editors) -> void
+			DAssetEditorSubsystem& Editors, float DeltaSeconds) -> void
 		{
 			Editor.SetSceneCompositionWindow({});
 			if (Context.Shell) Context.Shell->BeginFrame([&] { return DockEnvironment(*Context.Windows.Primary); });
@@ -588,12 +588,9 @@ namespace Durin::MainFrame
 			}
 			if (Context.HistoryWindow.IsOpen()) Context.ActivityHistory->Refresh();
 			const auto Closing = Editors.GetNextCloseToolkit();
-			auto Session = Context.Shell ? Context.Shell->GetWorkspace() : nullptr;
-			if (Context.Shell) Context.Shell->PollDialog();
-			if (Session) Session->UpdatePanels();
-			auto Next = Session ? Session->GetDialog() : nullptr;
-			if (std::exchange(ViewState.bSaveAllRequested, false) && !Closing && !Next) BeginSaveAll(Context, Editor);
-			if (Context.Shell) Context.Shell->Refresh(std::move(Next));
+			if (Context.Shell) Context.Shell->Tick(DeltaSeconds);
+			if (std::exchange(ViewState.bSaveAllRequested, false) && !Closing && (!Context.Shell || !Context.Shell->HasDialog()))
+				BeginSaveAll(Context, Editor);
 		}
 
 		auto InitializeEditorWorkspaces(
@@ -1065,7 +1062,7 @@ namespace Durin
 		{
 			Context->StatusBar->Update(Editor->GetNotificationManager(), FFeedbackContext::Get(), Context->Console->GetUnreadImportantRecordCount());
 			TickProjectBrowser(*Context, *Editor, *Editors);
-			TickWorkspace(*Context, *Context->View, *Editor, *Editors);
+			TickWorkspace(*Context, *Context->View, *Editor, *Editors, DeltaSeconds);
 			if (Context->ContentBrowserTool && !Editor->IsShutdownRequested())
 				Context->ContentBrowserTool->DispatchHostPresenters(CanEditContent());
 			if (Editor->IsShutdownRequested()) return;

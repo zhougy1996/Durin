@@ -82,7 +82,7 @@ TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	Durin::FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({1280, 720}, 1));
 	ASSERT_TRUE(Root.SetContent(Native->GetWorkspaceContent()));
-	Native->RefreshWorkspace();
+	Native->Tick(0.f);
 	Root.Update();
 	ASSERT_EQ(Harness.GetPreviewWorlds().size(), 1u);
 

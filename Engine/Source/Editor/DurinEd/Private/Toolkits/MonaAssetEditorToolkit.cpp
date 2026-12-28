@@ -13,7 +13,7 @@
 
 namespace Durin
 {
-	auto FMonaAssetEditorToolkit::PostInitAssetEditor() -> void
+	auto FMonaAssetEditorToolkit::CreateInspector() -> void
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMonaAssetEditorToolkit>(shared_from_this()));
 		DetailsView = CreateDetailView({
@@ -31,6 +31,7 @@ namespace Durin
 			},
 			.Commands = &GetHistoryCommands()
 		});
+		DetailsView->SetObject(GetActiveAsset());
 	}
 
 	auto FMonaAssetEditorToolkit::OnActivateAsset(DObject& Object) -> void
@@ -98,15 +99,30 @@ namespace Durin
 		return true;
 	}
 
-	auto FMonaAssetEditorToolkit::OnTickToolkit(bool bActive) -> void
+	auto FMonaAssetEditorToolkit::Tick(float /*DeltaSeconds*/) -> void
 	{
-		if (!bActive) FinishActivePropertyEdit(false);
-		if (!Mona::FMonaApplication::IsInitialized()) return;
-		if (!Window && !TryOpenWorkspace([](const auto& Panel, const auto& Content) {
-			return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
-		})) return;
-		if (Window && !Window->IsMinimized()) RefreshWorkspace();
-		else SuspendPreview();
+		if (!IsEditorOpen()) return;
+		if (!Window && (!Root || !Root->IsMounted()))
+		{
+			if (!Mona::FMonaApplication::IsInitialized() || bOpenFailed) return;
+			if (!TryOpenWorkspace([](const auto& Panel, const auto& Content) {
+				return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
+			})) return;
+		}
+		auto* Asset = GetPresentedAsset();
+		if (!Asset) return;
+		const auto Width = Window ? Window->GetWindowGeometryInScreen().GetLogicalSize().x
+			: Root->GetArrangedGeometry().GetLocalSize().x;
+		if (Tabs->Refresh(*this, *Asset, Width) && Window) Window->SetTitle(GetEditorDisplayName());
+		if (StatusBar) StatusBar->Refresh(Width);
+		if (auto View = DetailsView) View->Tick();
+	}
+
+	auto FMonaAssetEditorToolkit::GetPresentedAsset() const -> DObject*
+	{
+		if (!IsEditorOpen() || !Root || !Root->IsMounted() || Root->IsEffectivelyCollapsed()
+			|| (Window && Window->IsMinimized())) return nullptr;
+		return GetActiveAsset();
 	}
 
 	auto FMonaAssetEditorToolkit::OnClose() -> void
@@ -180,7 +196,12 @@ namespace Durin
 	{
 		if (Root || !IsEditorOpen()) return Root;
 		auto Panels = CreatePanels();
-		auto Inspector = Panels.Inspector ? Panels.Inspector : DetailsView->AsWidget();
+		auto Inspector = Panels.Inspector;
+		if (!Inspector)
+		{
+			CreateInspector();
+			Inspector = DetailsView->AsWidget();
+		}
 		Root = std::make_shared<MVerticalBox>();
 		Root->AddChild(Tabs = std::make_shared<MDocumentTabWell>());
 		if (Panels.Toolbar)
@@ -204,18 +225,5 @@ namespace Durin
 			Root->AddChild(StatusBar->AsWidget());
 		}
 		return Root;
-	}
-
-	auto FMonaAssetEditorToolkit::RefreshWorkspace() -> void
-	{
-		auto* Asset = GetActiveAsset();
-		if (!Asset || !Root || !Root->IsMounted()) return SuspendPreview();
-		const auto Width = Window ? Window->GetWindowGeometryInScreen().GetLogicalSize().x
-			: Root->GetArrangedGeometry().GetLocalSize().x;
-		if (Tabs->Refresh(*this, *Asset, Width) && Window) Window->SetTitle(GetEditorDisplayName());
-		UpdatePanels(*Asset);
-		if (!IsEditorOpen()) return;
-		if (StatusBar) StatusBar->Refresh(Width);
-		DetailsView->Tick();
 	}
 }

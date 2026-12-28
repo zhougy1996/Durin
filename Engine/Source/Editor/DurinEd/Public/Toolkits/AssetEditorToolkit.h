@@ -38,8 +38,8 @@ namespace Durin
 		DURINED_API auto GetWindowId() const -> std::string_view;
 		auto GetInstanceId() const -> std::string_view override { return GetWindowId(); }
 		DURINED_API auto GetEditingObjects() const -> std::vector<DObject*>;
-		// A concrete session may own its source directly. Otherwise this Toolkit owns the asset list.
-		virtual auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> { return std::nullopt; }
+		// nullopt uses the toolkit document list. A session-owned source can be null while opening or closing.
+		virtual auto GetSessionAsset() const -> std::optional<DObject*> { return std::nullopt; }
 		DURINED_API auto SupportsRestore() const -> bool;
 		DURINED_API auto GetEditorName() const -> FName override;
 		DURINED_API auto IsPrimaryEditor() const -> bool override;
@@ -81,6 +81,7 @@ namespace Durin
 		DURINED_API auto IsEditorOpen() const -> bool;
 		DURINED_API auto IsActiveEditor() const -> bool;
 		virtual auto GetNativeHandle() const -> void* { return nullptr; }
+		virtual auto Tick(float /*DeltaSeconds*/) -> void {}
 		virtual auto UsesNativeWindow() const -> bool { return false; }
 		virtual auto GetLayoutVersion() const -> uint32 { return 1; }
 		virtual auto GetLayoutName() const -> std::string_view { return GetToolkitId().GetValue(); }
@@ -105,7 +106,6 @@ namespace Durin
 		DURINED_API auto NotifyEditingObjectsChanged() -> void;
 		virtual auto FocusEditorView() -> void {}
 		virtual auto PostInitAssetEditor() -> void {}
-		virtual auto OnTickToolkit(bool) -> void {}
 		virtual auto OnOpenAsset(DObject&) -> bool { return true; }
 		virtual auto OnActivateAsset(DObject&) -> void {}
 		// Check close admission and settle active edits before querying confirmation policy.

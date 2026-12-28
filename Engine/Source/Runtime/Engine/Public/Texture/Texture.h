@@ -69,6 +69,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
 		auto GetSource() const -> const FTextureSource& { return Source; }
+		// Authored inputs only. Async publication can replace platform data at the same revision.
+		auto GetAuthoredBuildRevision() const -> uint64 { return AuthoredBuildRevision; }
 		// GameThread only. Adopts prepared source compatible with this texture family,
 		// binds ownership and invalidates authored builds, CPU data and GPU publication; does not read payloads.
 		ENGINE_API auto SetSource(FTextureSource Value) -> void;
@@ -113,7 +115,6 @@ namespace Durin
 		ENGINE_API explicit DTexture(const FObjectInitializer& ObjectInitializer);
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto InvalidateAuthoredBuild(bool bKeepPreview = false) -> void;
-		auto GetAuthoredBuildRevision() const -> uint64 { return AuthoredBuildRevision; }
 		// Family source commit only, after prior compilation has retired.
 		ENGINE_API auto AdoptBuildSource(FTextureSource Value) -> void;
 #endif

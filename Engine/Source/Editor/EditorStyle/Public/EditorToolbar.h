@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Application/MonaUICommandList.h"
 #include "EditorIcons.h"
 #include "Widgets/MIconButton.h"
 
@@ -48,6 +49,13 @@ namespace Durin
 	{
 		std::function<FMonaMenuEntry()> Query;
 		std::function<void()> Execute;
+
+		static auto QueryCommand(const FMonaUICommandList* List, const FMonaUICommand& Command) -> FMonaMenuEntry
+		{
+			if (!Command) return {"Unavailable", {}, false};
+			const auto State = List ? List->QueryActionState(Command) : FMonaUIActionState{};
+			return {Command->GetLabel(State.bChecked), Command->ActiveChord.ToString(), State.bEnabled, State.bChecked};
+		}
 	};
 
 	class MEditorTool final : public MIconButton

@@ -118,7 +118,7 @@ namespace Durin::MaterialEditor
 		const FGuid Fallback = First == Signature.Outputs.end() ? FGuid{} : First->Id;
 		if (Fallback == Output) return;
 		Output = Fallback;
-		RequestRefresh();
+		Configuration.reset();
 	}
 
 	auto FMaterialFunctionPreviewController::RequestRefresh() -> void
@@ -130,13 +130,12 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionPreviewController::Refresh() -> void
 	{
-		const TStrongObjectPtr<DMaterialFunction> Function(Working.Get());
-		if (!Function) return;
-		ReconcileOutput(Function->GetFunctionSignature());
-		const bool bRefresh = Invalidation.ConsumeRefreshRequest();
-		if (!Output.IsValid()) return;
-		if (bRefresh)
+		if (Invalidation.ConsumeRefreshRequest())
 		{
+			const TStrongObjectPtr<DMaterialFunction> Function(Working.Get());
+			if (!Function) return;
+			ReconcileOutput(Function->GetFunctionSignature());
+			if (!Output.IsValid()) return;
 			const auto Selected = Output;
 			auto Result = BuildMaterialFunctionPreview(*Function, Selected, *Material);
 			if (Working.Get() != Function.Get() || Output != Selected) return;

@@ -50,7 +50,7 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto OnCloseAsset(DObject& Object) -> void override;
 		MATERIALEDITOR_API auto OnSaveAsset(DObject& Object) -> bool override;
 		MATERIALEDITOR_API auto OnDiscardAsset(DObject& Object) -> bool override;
-		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
+		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
 		auto OnRequestCloseAsset(DObject& Asset) -> bool override;
@@ -84,10 +84,9 @@ namespace Durin::MaterialEditor
 		auto EndCanvasInteraction() -> bool;
 		auto SetError(std::string Message) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
-		auto UpdatePanels(DObject& Asset) -> void override;
+		auto Tick(float DeltaSeconds) -> void override;
 		auto OnAssetReloaded(DObject& Asset) -> void override;
-		auto SuspendPreview() -> void override;
-		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+		auto SuspendPreview() -> void;
 		std::shared_ptr<MSizeBox> PreviewSlot;
 		std::shared_ptr<FMaterialParameterPreview> ParameterPreview;
 		std::shared_ptr<MSizeBox> InspectorSlot;
@@ -96,15 +95,15 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MSizeBox> GraphSlot;
 		std::shared_ptr<class MMaterialGraph> GraphWidget;
 		std::weak_ptr<FMaterialGraphCanvas> MountedCanvas;
-		FMaterialStatisticsView Statistics;
-		std::shared_ptr<MButton> Measure;
+		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<MSizeBox> DiagnosticLinks;
 		std::vector<FMaterialProgramDiagnostic> ShownDiagnostics;
 		uint64 ShownRevision = 0;
 		std::optional<FGuid> ShownNode;
 		FGuid ShownOutput;
-		std::array<bool, 5> ShownPreferences{};
+		std::array<bool, 2> InspectorVisibility{};
+		auto AttachGraph(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void;
 		auto BuildInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void;
 		auto GetOrCreateCanvas()
 			-> FMaterialGraphCanvas&;

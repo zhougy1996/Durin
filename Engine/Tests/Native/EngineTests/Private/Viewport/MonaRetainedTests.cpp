@@ -329,6 +329,66 @@ TEST_F(FMonaRetainedTests, GeometryFollowsClippedPathsAndSurvivesInvalidationDur
 	EXPECT_TRUE(Sibling->GetArrangedGeometry().IsArranged());
 }
 
+TEST_F(FMonaRetainedTests, WidgetTickFollowsMountedBranchAndDoesNotRunDuringLayout)
+{
+	struct FCounter final : MBox
+	{
+		using MBox::MBox;
+		int Frames = 0;
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry&, double, float) -> void override { SetColor(++Frames); }
+	};
+	FMonaWidgetRoot Root, Other;
+	auto Branch = std::make_shared<MVerticalBox>();
+	auto Counter = std::make_shared<FCounter>(FVector2f{20, 20}, 0);
+	ASSERT_TRUE(Branch->AddChild(Counter));
+	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(Branch));
+	Root.TickWidgets();
+	const auto First = Root.Update();
+	ASSERT_EQ(First->size(), 1u);
+	EXPECT_EQ(First->front().Color, 1u);
+	Root.RequestFullRebuild();
+	Root.Update();
+	ASSERT_TRUE(Branch->SetCollapsed(true));
+	Root.TickWidgets();
+	EXPECT_EQ(Counter->Frames, 1);
+	ASSERT_TRUE(Root.SetContent(nullptr));
+	ASSERT_TRUE(Other.SetContent(Branch));
+	ASSERT_TRUE(Branch->SetCollapsed(false));
+	Root.TickWidgets();
+	EXPECT_EQ(Counter->Frames, 1);
+	Other.TickWidgets();
+	EXPECT_EQ(Counter->Frames, 2);
+}
+
+TEST_F(FMonaRetainedTests, WidgetTickCanReplaceContentWithoutTickingRetiredChildren)
+{
+	struct FTickPanel final : MPanel
+	{
+		std::function<void()> Advance;
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry&, double, float) -> void override { Advance(); }
+	};
+	FMonaWidgetRoot Root;
+	auto Parent = std::make_shared<FTickPanel>();
+	auto Child = std::make_shared<FTickPanel>();
+	auto Next = std::make_shared<FTickPanel>();
+	int Frames = 0;
+	Parent->Advance = [&] {
+		ASSERT_TRUE(Root.SetContent(Next));
+		Root.TickWidgets();
+	};
+	Child->Advance = [] { ADD_FAILURE(); };
+	Next->Advance = [&] { ++Frames; };
+	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	Root.TickWidgets();
+	EXPECT_EQ(Frames, 0);
+	Root.TickWidgets();
+	EXPECT_EQ(Frames, 1);
+}
+
 TEST_F(FMonaRetainedTests, VolatilePaintFollowsArrangedMembershipAndLeavesStaticDescendantsCached)
 {
 	struct FPulse final : MPanel
@@ -1869,6 +1929,26 @@ TEST_F(FMonaRetainedTests, UnchangedLeafSizeReusesArrangementAndTreeEditsDiscard
 	EXPECT_TRUE(Root.Update()->empty());
 }
 
+TEST_F(FMonaRetainedTests, CollapsedBranchPublishesLatestLeafStateWhenShown)
+{
+	FMonaWidgetRoot Root;
+	auto Branch = std::make_shared<MVerticalBox>();
+	auto Leaf = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
+	ASSERT_TRUE(Branch->AddChild(Leaf));
+	ASSERT_TRUE(Branch->SetCollapsed(true));
+	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(Branch));
+	const auto Hidden = Root.Update();
+	Leaf->SetColor(2);
+	Leaf->Remeasure();
+	EXPECT_EQ(Root.Update(), Hidden);
+	ASSERT_TRUE(Branch->SetCollapsed(false));
+	const auto Shown = Root.Update();
+	ASSERT_EQ(Shown->size(), 1u);
+	EXPECT_EQ(Shown->front().Color, 2u);
+	EXPECT_EQ(Branch->GetCachedDesiredSize(), FVector2f(30, 20));
+}
+
 TEST_F(FMonaRetainedTests, LeafRequestsCoalesceInArrangementOrderAndSurviveInputOnlyLayout)
 {
 	struct FLeaf final : MBox
@@ -2954,19 +3034,36 @@ TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
 	ASSERT_TRUE(Outer->MapAction(Toggle, {[] { ADD_FAILURE(); }, [] { return false; }, false,
 		[&] { ++Queries; return true; }}));
 	EXPECT_EQ(Toggle->GetLabel(), "Play");
-	EXPECT_FALSE(List.CanExecuteAction(Toggle));
-	EXPECT_EQ(Toggle->GetLabel(List.IsActionChecked(Toggle)), "Stop");
+	const auto State = List.QueryActionState(Toggle);
+	EXPECT_FALSE(State.bEnabled);
+	EXPECT_EQ(Toggle->GetLabel(State.bChecked), "Stop");
 	EXPECT_EQ(Toggle->ActiveChord.ToString(), "F5");
 	ASSERT_TRUE(Manager.SetActiveChord(Toggle, {EKey::Space, EKeyModFlags::Control}));
 	EXPECT_EQ(Toggle->ActiveChord.ToString(), "Ctrl+Space");
 	ASSERT_TRUE(Manager.SetActiveChord(Toggle, {}));
 	EXPECT_TRUE(Toggle->ActiveChord.ToString().empty());
 	Current = false;
-	EXPECT_FALSE(List.IsActionChecked(Toggle));
+	EXPECT_FALSE(List.QueryActionState(Toggle).bChecked);
 	Current = true;
 	ASSERT_TRUE(Manager.UnregisterContext("Workspace"));
-	EXPECT_FALSE(List.IsActionChecked(Toggle));
+	EXPECT_FALSE(List.QueryActionState(Toggle).bChecked);
 	EXPECT_EQ(Queries, 1);
+}
+
+TEST_F(FMonaRetainedTests, CommandStateDiscardsBindingRetiredDuringQuery)
+{
+	using namespace Durin;
+	FMonaInputBindingManager Manager;
+	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
+	auto Toggle = Manager.RegisterCommand("Workspace", "Toggle");
+	FMonaUICommandList List;
+	ASSERT_TRUE(List.MapAction(Toggle, {[] {}, {}, false, [&] {
+		List.UnmapAction(Toggle);
+		return true;
+	}}));
+	const auto State = List.QueryActionState(Toggle);
+	EXPECT_FALSE(State.bEnabled);
+	EXPECT_FALSE(State.bChecked);
 }
 
 TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)

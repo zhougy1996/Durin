@@ -45,11 +45,7 @@ namespace Durin::LevelEditor
 				auto Add = [&](FMonaUICommand Command, EEditorIcon Icon, std::weak_ptr<const FMonaUICommandList> List) {
 					const auto Weak = std::weak_ptr(Scene);
 					auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{
-						[List, Command] {
-							auto Actions = List.lock();
-							const bool Checked = Actions && Actions->IsActionChecked(Command);
-							return FMonaMenuEntry{Command->GetLabel(Checked), Command->ActiveChord.ToString(), Actions && Actions->CanExecuteAction(Command), Checked};
-						},
+						[List, Command] { return FEditorToolAction::QueryCommand(List.lock().get(), Command); },
 						[List, Command, Weak] {
 							auto View = Weak.lock();
 							auto Actions = List.lock();

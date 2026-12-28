@@ -1,6 +1,7 @@
 #include "Widgets/MonaWidgetRoot.h"
 #include "MonaEventRouter.h"
 #include "Misc/Time.h"
+#include "Templates/GuardValue.h"
 #include "Application/MonaUICommandList.h"
 
 namespace Durin
@@ -532,6 +533,22 @@ namespace Durin
 						Menus.DismissFrom(*this, I);
 						break;
 					}
+		}
+	}
+
+	auto FMonaWidgetRoot::TickWidgets() -> void
+	{
+		if (bTicking || bDispatch || bTraversing || TickableWidgets.empty()) return;
+		const TGuardValue Ticking(bTicking, true);
+		const double Now = FTime::Seconds();
+		const float Delta = static_cast<float>(Now - LastTick.value_or(Now));
+		LastTick = Now;
+		// Callbacks may remove siblings or mount new widgets. New entries wait for the next frame.
+		const auto Widgets = TickableWidgets;
+		for (const auto& Widget : Widgets)
+		{
+			if (Widget->Root == this && !Widget->IsEffectivelyCollapsed())
+				Widget->Tick(Widget->GetArrangedGeometry(), Now, Delta);
 		}
 	}
 

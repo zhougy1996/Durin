@@ -22,7 +22,6 @@ namespace Durin::LevelEditor
 			: Context(InContext), BeforeSelection(std::move(Before)), Commands(std::move(InCommands)) {}
 		~FMonaWorldOutliner();
 		auto Content() -> std::shared_ptr<MWidget>;
-		auto Refresh() -> void;
 		auto Close() -> void;
 		auto GetTree() const -> std::shared_ptr<MTreeView>;
 		auto GetSearch() const -> std::shared_ptr<MEditableText>;

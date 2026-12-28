@@ -613,14 +613,14 @@ namespace Durin::MainFrame
 		bFocusAfterRefresh = Edit && Edit->Action != EAction::Resize && Edit->Action != EAction::Hide;
 	}
 
-	auto FWorkspaceShell::PollDialog() -> void
+	auto FWorkspaceShell::Tick(float DeltaSeconds) -> void
 	{
 		// Outside clicks dismiss the layer before the next toolkit update.
 		if (Dialog && Modal->IsCollapsed()) Dialog->bCancelled = true;
-	}
-
-	auto FWorkspaceShell::Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void
-	{
+		auto Owner = Toolkit.lock();
+		if (Owner && Owner->IsEditorOpen()) Owner->Tick(DeltaSeconds);
+		auto Session = Workspace.lock();
+		auto Next = Session ? Session->GetDialog() : nullptr;
 		if (Next != Dialog)
 		{
 			if (Dialog && !Modal->IsCollapsed()) Modal->Close();
@@ -633,7 +633,7 @@ namespace Durin::MainFrame
 			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, Dialog ? Dialog->InitialFocus : FileMenu);
 			if (Dialog) Windows.Primary->GetNativeWindow()->Focus();
 		}
-		if (auto Owner = Toolkit.lock(); Owner && HostDock.LevelTitle)
+		if (Owner && HostDock.LevelTitle)
 			HostDock.LevelTitle->SetText(Owner->GetEditorDisplayName());
 		for (auto& Area : Areas) Area.RefreshBars();
 		StatusBar->Refresh(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().x);

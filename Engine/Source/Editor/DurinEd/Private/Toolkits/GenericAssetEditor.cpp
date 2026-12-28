@@ -27,7 +27,6 @@ namespace Durin
 
 	auto FDetailsAssetToolkit::PostInitAssetEditor() -> void
 	{
-		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		Session.BindEditor(GetAssetEditorSubsystem()->GetEditor());
 	}
 
@@ -68,17 +67,17 @@ namespace Durin
 			if (auto Self = Weak.lock(); Self && Self->CanSaveCurrent()) Self->SaveCurrent();
 		});
 		Tools->AddChild(Save, {}, {.Padding = {8, 4, 8, 4}});
-		Description = std::make_shared<MWrappedLabel>("");
-		Tools->AddChild(Description, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
 		return {.Toolbar = Tools, .DocumentStatus = Issue};
 	}
 
-	auto FDetailsAssetToolkit::UpdatePanels(DObject& Asset) -> void
+	auto FDetailsAssetToolkit::Tick(float DeltaSeconds) -> void
 	{
+		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
+		if (!GetPresentedAsset()) return;
 		Save->SetEnabled(CanSaveCurrent());
-		Description->SetText(DescribeAsset(Asset));
-		Issue->SetText(!Error.empty() ? Error : IsReadOnly() ? "Read-only" : "");
+		const std::string_view Text = !Error.empty() ? std::string_view(Error) : IsReadOnly() ? "Read-only" : "";
+		if (Issue->GetText() != Text) Issue->SetText(std::string(Text));
 	}
 
 	DGenericAssetEditor::DGenericAssetEditor(const FObjectInitializer& Initializer) : Super(Initializer) {}

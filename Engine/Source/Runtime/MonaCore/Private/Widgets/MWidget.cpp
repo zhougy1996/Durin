@@ -21,11 +21,12 @@ namespace Durin
 
 	auto MWidget::SetRoot(FMonaWidgetRoot* Owner) -> void
 	{
-		if (HasDynamicChildren())
-		{
-			if (Root) std::erase(Root->DynamicParents, shared_from_this());
-			if (Owner) Owner->DynamicParents.push_back(shared_from_this());
-		}
+		auto Transfer = [&](auto Member) {
+			if (Root) std::erase(Root->*Member, shared_from_this());
+			if (Owner) (Owner->*Member).push_back(shared_from_this());
+		};
+		if (HasDynamicChildren()) Transfer(&FMonaWidgetRoot::DynamicParents);
+		if (CanTick()) Transfer(&FMonaWidgetRoot::TickableWidgets);
 		const auto* Previous = GetStyleSet();
 		if (Root && !Root->DeferredInvalidations.empty())
 			std::erase_if(Root->DeferredInvalidations, [this](const auto& Request) { return Request.Widget.lock().get() == this; });
@@ -159,6 +160,14 @@ namespace Durin
 		for (auto Node = GetParent(); Node; Node = Node->GetParent())
 			if (!Node->IsEnabled()) return false;
 		return true;
+	}
+
+	auto MWidget::IsEffectivelyCollapsed() const -> bool
+	{
+		if (bCollapsed) return true;
+		for (auto Node = GetParent(); Node; Node = Node->GetParent())
+			if (Node->IsCollapsed()) return true;
+		return false;
 	}
 
 	auto MWidget::ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool

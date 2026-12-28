@@ -490,8 +490,10 @@ namespace Durin::Mona
 				continue;
 			}
 			Surface->SyncGeometry();
-			const double Start = Review::Now();
 			auto& Root = Surface->Root;
+			Root.TickWidgets();
+			if (!Surfaces.contains(Window.get())) continue;
+			const double Start = Review::Now();
 			Root.SetPopupWorkArea(Surface->PopupWorkArea());
 			const auto Now = FTime::Seconds();
 			if (Review::ForceRebuild) Root.RequestFullRebuild();

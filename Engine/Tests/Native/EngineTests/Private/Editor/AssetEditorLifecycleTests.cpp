@@ -41,7 +41,7 @@ namespace Durin
 		bool Native = false;
 		int ActiveTicks = 0;
 		auto UsesNativeWindow() const -> bool override { return Native; }
-		auto OnTickToolkit(bool Active) -> void override { if (Active) ++ActiveTicks; }
+		auto Tick(float) -> void override { if (IsActiveEditor()) ++ActiveTicks; }
 		auto ResetLayout() -> void override {}
 		auto RequestDeactivate() -> bool override { return Deactivate ? Deactivate() : bCanDeactivate; }
 		auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool override
@@ -1680,8 +1680,6 @@ namespace
 			++Builds;
 			return {.Preview = std::make_shared<MVerticalBox>()};
 		}
-		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
-		auto UpdatePanels(DObject&) -> void override { if (Preview) Preview(); }
 		auto SetError(std::string) -> void override { ++Errors; }
 		auto NeedsCloseConfirmation(const DObject&) const -> bool override { return Dirty; }
 		auto OnIsAssetDirty(const DObject&) const -> bool override { return Dirty; }
@@ -1690,7 +1688,6 @@ namespace
 		auto OnDiscardAsset(DObject&) -> bool override { ++Discards; Dirty = false; return true; }
 		FAssetEditorToolkitId Type{"RetainedTest"};
 		std::shared_ptr<MWindow> Panel;
-		std::function<void()> Preview;
 		int Builds = 0, Errors = 0, Saves = 0, Discards = 0;
 		bool Dirty = false;
 	};
@@ -1772,20 +1769,6 @@ namespace
 		TickHost();
 		EXPECT_EQ(1, Toolkit->Discards);
 		EXPECT_TRUE(Toolkit->IsClosed());
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, RetainedPreviewCanRetireItsHostDuringRefresh)
-	{
-		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
-		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
-		ASSERT_TRUE(Open({Asset("PreviewShutdown")}, EAssetOpenMethod::View));
-		FMonaWidgetRoot Surface;
-		ASSERT_TRUE(Toolkit->Attach(Surface));
-		Toolkit->Preview = [&] { Host->PreExit(); };
-		Toolkit->RefreshWorkspace();
-		EXPECT_TRUE(Toolkit->IsClosed());
-		EXPECT_FALSE(Toolkit->Panel->GetCommandList());
-		EXPECT_FALSE(Toolkit->Attach(Surface));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, NativeToolkitTicksAndResumesClose)

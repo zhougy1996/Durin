@@ -29,7 +29,6 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		Session.BindEditor(GetAssetEditorSubsystem()->GetEditor());
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FTextureEditorToolkit>(shared_from_this()));
 		WorkspaceView = std::make_shared<FTextureEditorWorkspace>(Weak);
@@ -166,9 +165,11 @@ namespace Durin::TextureEditor
 		return WorkspaceView->BuildContent(*this);
 	}
 
-	auto FTextureEditorToolkit::UpdatePanels(DObject& Asset) -> void
+	auto FTextureEditorToolkit::Tick(float DeltaSeconds) -> void
 	{
-		WorkspaceView->Refresh(*this, Cast<DTexture>(&Asset));
+		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
+		if (auto* Texture = Cast<DTexture>(GetPresentedAsset()))
+			WorkspaceView->ObserveBuild(*this, *Texture);
 	}
 
 	auto FTextureEditorToolkit::ResetLayout() -> void

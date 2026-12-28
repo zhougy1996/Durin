@@ -46,7 +46,7 @@ namespace Durin::LevelEditor
 		~FSceneViewportPanel();
 
 		auto Content() -> std::shared_ptr<MWidget>;
-		auto Refresh(FLevelEditorContext& Context) -> void;
+		auto Tick(FLevelEditorContext& Context) -> void;
 		auto Focus() -> void;
 
 		auto CaptureCameraState(DLevel* Level, FLevelViewportCameraState& OutState) const -> bool;
@@ -61,7 +61,7 @@ namespace Durin::LevelEditor
 		auto SetGridVisible(bool bVisible) -> void;
 		auto GetCameraMovementSpeed() const -> float;
 		auto SetCameraMovementSpeed(float Speed) -> void;
-		auto IsRendering() const -> bool { return !DisplayWindow.expired(); }
+		auto IsRendering() const -> bool { return DisplayWindow && !DisplayWindow->expired(); }
 		auto IsStatisticsVisible() const -> bool { return bShowStatistics; }
 		auto SetStatisticsVisible(bool bVisible) -> void { bShowStatistics = bVisible; }
 		auto SetOpenRenderingDiagnostics(std::function<void()> Callback) -> void
@@ -90,7 +90,8 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MLevelViewport> ViewportWidget;
 		std::shared_ptr<MLevelViewportPane> Pane;
 		std::shared_ptr<FViewportRenderOptions> RenderOptionsView;
-		std::weak_ptr<MWindow> DisplayWindow;
+		// An expired host still needs one suspension pass. Empty means already suspended.
+		std::optional<std::weak_ptr<MWindow>> DisplayWindow;
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		std::unique_ptr<FCameraPreviewViewportClient> CameraPreviewViewportClient;
 		std::shared_ptr<MCameraPreview> CameraPreviewViewportWidget;

@@ -384,14 +384,17 @@ namespace Durin::LevelEditor
 		if (ViewportWidget->IsMounted()) ViewportWidget->RequestFocus();
 	}
 
-	auto FSceneViewportPanel::Refresh(FLevelEditorContext& Context) -> void
+	auto FSceneViewportPanel::Tick(FLevelEditorContext& Context) -> void
 	{
 		auto* Editor = Context.EditorHost;
-		if (!Editor) return;
+		if (!Editor || !Pane) return;
 		std::shared_ptr<MWidget> Parent = ViewportWidget;
 		while (Parent && !Parent->IsWindow()) Parent = Parent->GetParent();
 		auto Window = std::dynamic_pointer_cast<MWindow>(Parent);
-		const bool Visible = Window && ViewportWidget->IsMounted() && !Window->IsMinimized() && Context.GetLevel();
+		const bool Presented = Window && ViewportWidget->IsMounted() && !Window->IsMinimized()
+			&& !ViewportWidget->IsEffectivelyCollapsed();
+		if (!Presented && !DisplayWindow) return;
+		const bool Visible = Presented && Context.GetLevel();
 		if (auto Drop = ViewportWidget->TakePlacement(Visible && !Context.IsReadOnly() ? Editor->GetSceneGeneration() : 0))
 		{
 			std::vector<FAssetData> Assets;
@@ -409,27 +412,21 @@ namespace Durin::LevelEditor
 			}
 			PlaceAssets(Context, std::move(Assets), Drop->Size, Drop->Position);
 		}
-		if (Pane)
+		Pane->ContextMenu.Refresh(Context, Visible && !Editor->IsPlaying());
+		if (Pane->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
+		if (Pane->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
+		if (Pane->ShowStatistics(Visible && bShowStatistics))
 		{
-			Pane->ContextMenu.Refresh(Context, Visible && !Editor->IsPlaying());
-			if (Pane->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
-			if (Pane->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
-			if (Pane->ShowStatistics(Visible && bShowStatistics))
-			{
-				const auto Snapshot = RequestRenderStatisticsSnapshot();
-				Pane->UpdateStatistics(Snapshot.bAvailable ? &Snapshot.Statistics : nullptr, GetStableEditorFrameTimeMilliseconds());
-			}
+			const auto Snapshot = RequestRenderStatisticsSnapshot();
+			Pane->UpdateStatistics(Snapshot.bAvailable ? &Snapshot.Statistics : nullptr, GetStableEditorFrameTimeMilliseconds());
 		}
 		if (!Visible)
 		{
-			if (Pane)
-			{
-				Pane->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing", 0, false);
-				Pane->SetCamera({}, 0);
-				Pane->GetBuffers().SetCollapsed(true);
-			}
+			Pane->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing", 0, false);
+			Pane->SetCamera({}, 0);
+			Pane->GetBuffers().SetCollapsed(true);
 			ViewportWidget->SetPlayState(MLevelViewport::EPlayState::Editing);
-			if (!DisplayWindow.expired()) CancelTransform();
+			if (DisplayWindow) CancelTransform();
 			DisplayWindow.reset();
 			ViewportWidget->Reset();
 			ViewportClient->ResetNavigation();
@@ -437,7 +434,7 @@ namespace Durin::LevelEditor
 			if (!Editor->IsPlayingInNewWindow()) Editor->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
 			return;
 		}
-		if (DisplayWindow.lock() != Window)
+		if (!DisplayWindow || DisplayWindow->lock() != Window)
 		{
 			// A late present from the previous host must not admit this placement,
 			// even if the user drags back before a new frame has been published.

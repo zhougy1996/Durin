@@ -2,6 +2,7 @@
 #include "Workspace/LevelEditorCommands.h"
 
 #include "EditorIcons.h"
+#include "Rendering/MonaReview.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
@@ -14,6 +15,7 @@
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MTreeRow.h"
+#include "Widgets/MWidget.h"
 
 namespace Durin::LevelEditor
 {
@@ -118,6 +120,26 @@ namespace Durin::LevelEditor
 
 	struct FMonaWorldOutliner::FView : std::enable_shared_from_this<FView>
 	{
+		struct MSurface final : MOverlay
+		{
+			MSurface(std::weak_ptr<FView> InView, FMonaWorldOutliner& Owner)
+				: View(std::move(InView)), Commands(Owner.Commands), Context(Owner.Context) {}
+
+			auto CanTick() const -> bool override { return true; }
+			auto Tick(const FMonaGeometry&, double, float) -> void override
+			{
+				auto Panel = View.lock();
+				auto Set = Commands.lock();
+				if (!Panel || !Set) return;
+				const Mona::Review::FPanelScope Timing;
+				Panel->Refresh(Context, *Set);
+			}
+
+			std::weak_ptr<FView> View;
+			std::weak_ptr<const FLevelEditorCommands> Commands;
+			FLevelEditorContext& Context;
+		};
+
 		FWorldOutlinerHierarchy Hierarchy;
 		std::shared_ptr<FWorldOutlinerTreeSelection> Selection;
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
@@ -448,7 +470,7 @@ namespace Durin::LevelEditor
 			ToggleVisibility->SetStyleRole(&FMonaStyles::Tool);
 			Footer->AddChild(ToggleVisibility, {}, {.Padding = {4, 0, 0, 0}});
 			Root->AddChild(Footer, {}, {.Padding = {6, 2, 6, 2}});
-			auto Overlay = std::make_shared<MOverlay>();
+			auto Overlay = std::make_shared<MSurface>(Weak, Owner);
 			Overlay->AddChild(Root);
 			Overlay->AddChild(Menu, 1);
 			return Overlay;
@@ -493,8 +515,11 @@ namespace Durin::LevelEditor
 			RulesEditable = Editable;
 			Options->RefreshMenu();
 			ToggleVisibility->SetCollapsed(Context.GetSelectedActors().empty() || Entry->IsMounted());
-			ToggleVisibility->SetEnabled(Commands.Outliner.CanExecuteAction(Commands.ToggleVisibility));
-			ToggleVisibility->SetText(Commands.IsSelectionHidden(Context) ? "Show selected" : "Hide selected");
+			if (!ToggleVisibility->IsCollapsed())
+			{
+				ToggleVisibility->SetEnabled(Commands.Outliner.CanExecuteAction(Commands.ToggleVisibility));
+				ToggleVisibility->SetText(Commands.IsSelectionHidden(Context) ? "Show selected" : "Hide selected");
+			}
 			if (Entry->IsMounted()) Status->SetText(RenameError.empty() ? Entry->Target.Title() : RenameError);
 			else Status->SetText(std::format("{}{} actors · {} selected", Editable ? "" : "Read only · ",
 				Level ? Level->GetActors().size() : 0, Context.GetSelectedActors().size()));
@@ -511,15 +536,6 @@ namespace Durin::LevelEditor
 		View = std::make_shared<FView>();
 		Body = View->Build(*this, *Set);
 		return Body;
-	}
-
-	auto FMonaWorldOutliner::Refresh() -> void
-	{
-		if (!View) return;
-		auto Set = Commands.lock();
-		if (!Set) return Close();
-		if (!Body->IsMounted()) return;
-		View->Refresh(Context, *Set);
 	}
 
 	auto FMonaWorldOutliner::Close() -> void

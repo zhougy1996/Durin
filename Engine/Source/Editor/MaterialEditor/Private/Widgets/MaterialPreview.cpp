@@ -114,16 +114,10 @@ namespace Durin::MaterialEditor
 
 		auto SetMaterial(DMaterialInterface* Material) -> void
 		{
+			const bool WasWater = bWaterInput;
 			if (Error.empty()) UpdateScene(Material);
 			if (!Message) return;
-			const auto& Settings = ViewportClient->GetViewSettings().PostProcess;
-			Bloom->SetChecked(Settings.bEnableBloom);
-			MeshPicker->SetEnabled(!bWaterInput);
-			MeshPicker->SetSelection(bWaterInput || Shape == EMaterialPreviewShape::Box ? 1 : 0);
-			QualityPicker->SetSelection(PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1);
-			FeaturePicker->SetSelection(std::ranges::find(Levels, PreviewFeatureLevel) - Levels.begin());
-			Resolution->SetEnabled(Settings.bEnableBloom);
-			Resolution->SetSelection(Settings.BloomResolution == EBloomResolution::Quarter ? 1 : 0);
+			if (WasWater != bWaterInput) UpdateControls();
 			std::string Text = Error.empty() ? SceneStatus : Error;
 			if (Material && bPostProcessInput) AppendWarnings(*Material, Text);
 			Message->SetText(Text);
@@ -142,6 +136,7 @@ namespace Durin::MaterialEditor
 					Self->Shape = Index ? EMaterialPreviewShape::Box : EMaterialPreviewShape::Sphere;
 					Self->bProxyDirty = true;
 					Self->bFrameMesh = true;
+					Self->UpdateControls();
 				}
 			});
 			Row->AddChild(MeshPicker, FMonaBoxSize::Fill());
@@ -155,6 +150,7 @@ namespace Durin::MaterialEditor
 					auto View = Self->ViewportClient->GetViewSettings();
 					View.PostProcess.bEnableBloom = Enabled;
 					Self->ViewportClient->SetViewSettings(View);
+					Self->UpdateControls();
 				}
 			}));
 			Panel->AddChild(Row);
@@ -182,6 +178,7 @@ namespace Durin::MaterialEditor
 					auto View = Self->ViewportClient->GetViewSettings();
 					View.PostProcess.BloomResolution = Index ? EBloomResolution::Quarter : EBloomResolution::Half;
 					Self->ViewportClient->SetViewSettings(View);
+					Self->UpdateControls();
 				}
 			});
 			Row->AddChild(Resolution, FMonaBoxSize::Fill());
@@ -191,6 +188,7 @@ namespace Durin::MaterialEditor
 			Viewport = std::make_shared<MSizeBox>();
 			MountViewport();
 			Panel->AddChild(Viewport, FMonaBoxSize::Fill());
+			UpdateControls();
 			return Panel;
 		}
 
@@ -200,6 +198,18 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MCheckBox> Bloom;
 		std::vector<ERHIFeatureLevel> Levels;
 		std::shared_ptr<MSizeBox> Viewport;
+		auto UpdateControls() -> void
+		{
+			const auto& Settings = ViewportClient->GetViewSettings().PostProcess;
+			Bloom->SetChecked(Settings.bEnableBloom);
+			MeshPicker->SetEnabled(!bWaterInput);
+			MeshPicker->SetSelection(bWaterInput || Shape == EMaterialPreviewShape::Box ? 1 : 0);
+			QualityPicker->SetSelection(PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1);
+			FeaturePicker->SetSelection(std::ranges::find(Levels, PreviewFeatureLevel) - Levels.begin());
+			Resolution->SetEnabled(Settings.bEnableBloom);
+			Resolution->SetSelection(Settings.BloomResolution == EBloomResolution::Quarter ? 1 : 0);
+		}
+
 		auto MountViewport() -> void
 		{
 			Viewport->SetContent(Host->GetViewportWidget([Weak = weak_from_this()](const FAssetPreviewViewportInput& Input) {
@@ -239,6 +249,7 @@ namespace Durin::MaterialEditor
 			MountViewport();
 			PreviewFeatureLevel = Level;
 			PreviewQuality = Quality;
+			UpdateControls();
 			PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
 				DStaticMeshComponent::StaticClass(), "PreviewMesh"));
 			WaterBed = nullptr;

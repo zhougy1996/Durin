@@ -9,30 +9,38 @@ namespace Durin
 {
 	auto MDocumentTabWell::Refresh(FAssetEditorToolkit& Owner, DObject& Active, float Width) -> bool
 	{
-		std::vector<FDocument> Next;
-		for (auto* Asset : Owner.GetEditingObjects())
-			Next.push_back({FObjectKey(Asset), Asset->GetName(), Owner.IsAssetDirty(*Asset)});
+		const auto Assets = Owner.GetEditingObjects();
+		const auto It = std::ranges::find(Assets, &Active);
+		if (It == Assets.end()) return false;
+		const auto Index = size_t(It - Assets.begin());
 		const FObjectKey Key(&Active);
-		const auto It = std::ranges::find(Next, Key, &FDocument::Key);
-		if (It == Next.end()) return false;
-		const auto Index = size_t(It - Next.begin());
+		const auto Document = [](DObject* Asset) {
+			return FDocument{FObjectKey(Asset), Asset->GetFName()};
+		};
 		constexpr float MinTab = 164.f, MaxTab = 228.f;
 		const float MenuWidth = Overflow ? Overflow->GetCachedDesiredSize().x : 116.f;
 		const auto Available = std::max(1.f, Width - MenuWidth);
-		const auto Count = std::clamp(size_t(Available / MinTab), size_t(1), Next.size());
+		const auto Count = std::clamp(size_t(Available / MinTab), size_t(1), Assets.size());
+		const auto First = std::min(Index / Count * Count, Assets.size() - Count);
 		const bool Locked = Owner.IsReadOnly();
 		if (!Track) Track = std::make_shared<MSizeBox>();
 		Track->SetConstraints({.Override = std::min(Available, MaxTab * Count)}, {});
-		if (Documents && Next == *Documents && Selected == Key && Visible == Count && Locked == ReadOnly)
+		if (Documents && Selected == Key && DirtyMarkers.size() == Count && Locked == ReadOnly
+			&& std::ranges::equal(Assets, *Documents, {}, Document))
 		{
-			Menu->RefreshMenu();
+			for (size_t I = 0; I < Count; ++I)
+				DirtyMarkers[I]->SetCollapsed(!Owner.IsAssetDirty(*Assets[First + I]));
+			if (Menu->IsOpen()) Menu->RefreshMenu();
 			return false;
 		}
 
 		const bool Restore = HasFocusWithin();
 		Selected = Key;
-		Documents = std::make_shared<const std::vector<FDocument>>(std::move(Next));
-		Visible = Count;
+		auto Next = std::make_shared<std::vector<FDocument>>();
+		Next->reserve(Assets.size());
+		for (auto* Asset : Assets) Next->push_back(Document(Asset));
+		Documents = std::move(Next);
+		DirtyMarkers.clear();
 		ReadOnly = Locked;
 		const auto Weak = Owner.weak_from_this();
 		auto Select = [Weak](FObjectKey Target) {
@@ -40,7 +48,6 @@ namespace Durin
 				if (auto* Object = Target.ResolveObjectPtr()) Editor->ActivateAsset(*Object);
 		};
 		auto Tabs = std::make_shared<MHorizontalBox>();
-		const auto First = std::min(Index / Count * Count, Documents->size() - Count);
 		std::shared_ptr<MTabButton> Foreground;
 		for (size_t I = First; I < First + Count; ++I)
 		{
@@ -49,9 +56,12 @@ namespace Durin
 			auto Tab = std::make_shared<MTabButton>(Current, [Select, Target = Item.Key] { Select(Target); });
 			Tab->SetName(Current ? "ActiveDocument" : "Document");
 			auto Label = std::make_shared<MHorizontalBox>();
-			if (Item.Dirty) Label->AddChild(std::make_shared<MLabel>("*", &FMonaStyles::Alert));
+			auto Marker = std::make_shared<MLabel>("*", &FMonaStyles::Alert);
+			Marker->SetCollapsed(!Owner.IsAssetDirty(*Assets[I]));
+			Label->AddChild(Marker);
+			DirtyMarkers.push_back(std::move(Marker));
 			if (Current && Locked) Label->AddChild(std::make_shared<MLabel>("Read-only", &FMonaStyles::Caption));
-			Label->AddChild(std::make_shared<MEllipsisLabel>(Item.Name), FMonaBoxSize::Fill());
+			Label->AddChild(std::make_shared<MEllipsisLabel>(Item.Name.ToString()), FMonaBoxSize::Fill());
 			Tab->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
 			Tabs->AddChild(Tab, FMonaBoxSize::Fill());
 			if (Current) Foreground = Tab;
@@ -66,11 +76,12 @@ namespace Durin
 		// Resolve paths only while disclosing the complete document list.
 		const auto Snapshot = Documents;
 		Menu = MMenuAnchor::CreateMenu("Documents", Snapshot->size() + 1,
-			[Snapshot, Key](size_t I) {
+			[Snapshot, Key, Weak](size_t I) {
 				if (I == Snapshot->size()) return FMonaMenuEntry{"Copy active path", {}, Key.ResolveObjectPtr() != nullptr};
 				const auto& Entry = Snapshot->at(I);
 				auto* Object = Entry.Key.ResolveObjectPtr();
-				return FMonaMenuEntry{(Entry.Dirty ? "* " : "") + Entry.Name,
+				auto Editor = Weak.lock();
+				return FMonaMenuEntry{(Editor && Object && Editor->IsAssetDirty(*Object) ? "* " : "") + Entry.Name.ToString(),
 					Object ? Object->GetObjectPath() : "", Object != nullptr, Entry.Key == Key};
 			}, [Snapshot, Select, Key](size_t I) {
 				if (I < Snapshot->size()) Select(Snapshot->at(I).Key);

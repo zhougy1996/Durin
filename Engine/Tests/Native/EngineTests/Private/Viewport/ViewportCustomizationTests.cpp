@@ -294,8 +294,8 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
@@ -439,13 +439,14 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
 	EXPECT_GE(Custom->Refreshed, 2);
 	const auto Old = Custom->Write;
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	for (char C : std::string_view("apply"))
 	{
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
@@ -513,8 +514,8 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {
 		for (int Step = 0; Step < 100 && Key(EKey::Tab); ++Step)
@@ -645,8 +646,8 @@ TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsIn
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto FocusClear = [&] {
 		for (int Step = 0; Step < 100 && Key(EKey::Tab); ++Step)
@@ -708,8 +709,8 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {
 		for (int Step = 0; Step < 40 && Key(EKey::Tab); ++Step)
@@ -717,7 +718,8 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 		return false;
 	};
 	Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (const char C : std::string_view("WeightedBlendables"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
@@ -778,8 +780,8 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {
 		for (int Step = 0; Step < 40 && Key(EKey::Tab); ++Step)
@@ -787,7 +789,8 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 		return false;
 	};
 	Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (const char C : std::string_view("WeightedBlendables"))
 	{

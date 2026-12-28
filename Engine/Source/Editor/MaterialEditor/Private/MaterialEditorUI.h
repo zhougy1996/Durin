@@ -2,9 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "Shader/MaterialShaderIdentity.h"
+#include "DObject/ObjectKey.h"
+#include "Widgets/MControls.h"
 
 namespace Durin
 {
+	enum class EMaterialResourceState : uint8;
 	class ISettingsForm;
 	class DMaterial;
 	class DMaterialInterface;
@@ -29,13 +32,18 @@ namespace Durin::MaterialEditor
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
 		std::function<void(bool)> OnCompileChanged = {}) -> void;
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool;
-	class FMaterialStatisticsView
+	class MMaterialStatistics final : public MVerticalBox
 	{
 	public:
-		auto RequestSourceSize() -> void { bMeasure = true; }
-		auto Describe(const DMaterialInterface& Material) -> std::string;
+		static auto Create(std::weak_ptr<FAssetEditorToolkit> Owner) -> std::shared_ptr<MMaterialStatistics>;
+		auto Observe(DMaterialInterface* Material, float DeltaSeconds) -> void;
 
 	private:
+		auto Describe(const DMaterialInterface& Material) -> std::string;
+		std::shared_ptr<MWrappedLabel> Summary;
+		FObjectKey Target;
+		EMaterialResourceState State{};
+		float UntilSample = 0;
 		FMaterialShaderMapId Displayed;
 		bool bMeasure = false;
 		std::string Measurement;

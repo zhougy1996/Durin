@@ -265,7 +265,7 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	FEditorStyle Theme;
 	ASSERT_TRUE(Theme.Publish({}));
 	Root.SetStyleSource(Theme.GetSource());
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); return FocusComponentTree(Root); };
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); return FocusComponentTree(Root); };
 	Selection.SelectComponent(Leaf);
 	auto Tree = Refresh();
 	ASSERT_TRUE(Tree);
@@ -287,7 +287,7 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	ASSERT_TRUE(Search);
 	auto Filter = [&](std::string Text) {
 		Search->SetText(std::move(Text));
-		Details->Refresh();
+		Root.TickWidgets();
 		Root.Update();
 	};
 	Filter("lEaF");
@@ -422,7 +422,7 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	FEditorStyle Theme;
 	ASSERT_TRUE(Theme.Publish({}));
 	Root.SetStyleSource(Theme.GetSource());
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
 	const auto BeforeAdd = History.GetQueueLength();
@@ -684,7 +684,7 @@ TEST(FDetailsPanelTargetingTests, LockedHeaderEditsCapturedActorAndTracksSceneAt
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({460, 640}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*Editor.GetTransactions())));
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
 	ASSERT_TRUE(ClickDetailsButton(Root, "LockDetails"));
@@ -765,7 +765,7 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({520, 480}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*Editor.GetTransactions())));
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
 		Root.Dispatch({EMonaInput::KeyDown, {}, Code, 0, Mods});
 		Root.Dispatch({EMonaInput::KeyUp, {}, Code});
@@ -868,10 +868,10 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRevalidatesOwnershipAndHandoffWit
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 480}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Inspect = [&] { return DetailsPanelTargeting::ResolveTarget(&Selection, false).InspectedObject(); };
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	Refresh();
 	EXPECT_EQ(Inspect(), Actor);
 	ASSERT_TRUE(Key(EKey::Tab));
@@ -1294,11 +1294,12 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	for (char Ch : std::string_view("TextureCube"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	Refresh();
@@ -1418,10 +1419,11 @@ TEST(FDetailsPanelTargetingTests, OneVectorResetAndAxisContextActionRespectWrite
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(TabToField(Root));
 	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X);
@@ -1441,19 +1443,19 @@ TEST(FDetailsPanelTargetingTests, OneVectorResetAndAxisContextActionRespectWrite
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 	Allow = true;
 	ASSERT_TRUE(Key(EKey::Enter));
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
 	EXPECT_EQ(X->GetArrangedGeometry().GetLocalSize().x, FieldWidth);
 	EXPECT_EQ(Camera->GetRelativeLocation(), Initial);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(42, 17, 3));
 	ASSERT_TRUE(History->Redo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Camera->GetRelativeLocation(), Initial);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
 	const auto Bounds = X->GetArrangedGeometry().Bounds;
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, (Bounds.Min + Bounds.Max) * 0.5f}));
@@ -1462,7 +1464,7 @@ TEST(FDetailsPanelTargetingTests, OneVectorResetAndAxisContextActionRespectWrite
 	ASSERT_TRUE(Action);
 	EXPECT_EQ(Action->GetCaption(), "Reset X to Default");
 	ASSERT_TRUE(Key(EKey::Enter));
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
 	EXPECT_EQ(Root.GetFocus(), X);
 	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(Initial.x, 17, 3));
@@ -1585,15 +1587,16 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 480}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Type = [&](std::string_view Text) {
 		for (char Ch : Text) ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	};
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	Type("Blend Weight");
-	Details->Refresh();
+	Root.TickWidgets();
 	ASSERT_TRUE(TabToField(Root));
 	ASSERT_TRUE(std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus()));
 	ASSERT_TRUE(Key(EKey::Enter));
@@ -1603,15 +1606,15 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	EXPECT_EQ(B->BlendWeight, 0.f);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(B->BlendWeight, 1.f);
 	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	Type("Enabled");
-	Details->Refresh();
+	Root.TickWidgets();
 	ASSERT_TRUE(TabToField(Root));
 	auto MixedCheck = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
 	ASSERT_TRUE(MixedCheck);
@@ -1622,11 +1625,11 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	ASSERT_TRUE(History->Undo());
 	EXPECT_TRUE(A->bEnabled);
 	EXPECT_FALSE(B->bEnabled);
-	Details->Refresh();
+	Root.TickWidgets();
 	Switch = true;
 	ASSERT_TRUE(Key(EKey::Space));
 	EXPECT_FALSE(B->bEnabled);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_TRUE(History->CanRedo());
 	ASSERT_TRUE(Root.SetContent(nullptr));
 	Details->Close();
@@ -1976,12 +1979,12 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	Root.SetStyleSource(ThemePublisher.GetSource());
 	auto Body = Details->Content(*History.Get());
 	ASSERT_TRUE(Root.SetContent(Body));
-	Details->Refresh();
+	Root.TickWidgets();
 	ASSERT_TRUE(Root.SetContent(nullptr));
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Body, Details->Content(*History.Get()));
 	ASSERT_TRUE(Root.SetContent(Body));
-	Details->Refresh();
+	Root.TickWidgets();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	const auto Fields = BuildComponentPropertyRows(*Sky);
 	auto Enable = MakePropertyHandle(*Sky, "bEnabled");
@@ -1992,7 +1995,8 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	{
 		EXPECT_NE(Row.Label, "bMeasureGPUTime");
 	}
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	std::shared_ptr<MCheckBox> Check;
 	std::shared_ptr<MComboBox> Combo;
 	for (const auto& Row : Fields)
@@ -2004,16 +2008,16 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 			ASSERT_TRUE(Check);
 			EXPECT_TRUE(Check->IsChecked());
 			ASSERT_TRUE(Key(EKey::Space));
-			Details->Refresh();
+			Root.TickWidgets();
 			bool Enabled = true;
 			ASSERT_EQ(Enable->GetValue(Enabled), FPropertyAccess::Success);
 			EXPECT_FALSE(Enabled);
 			EXPECT_FALSE(Check->IsChecked());
 			ASSERT_TRUE(History->Undo());
-			Details->Refresh();
+			Root.TickWidgets();
 			EXPECT_TRUE(Check->IsChecked());
 			ASSERT_TRUE(History->Redo());
-			Details->Refresh();
+			Root.TickWidgets();
 			EXPECT_FALSE(Check->IsChecked());
 		}
 		Combo = std::dynamic_pointer_cast<MComboBox>(Root.GetFocus());
@@ -2060,9 +2064,10 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
 	// Each source mode transition changes the interval's permission and rebuilds the form.
 	auto RefreshMode = [&](bool IntervalEditable) -> bool {
-		Details->Refresh();
+		Root.TickWidgets();
 		Root.Update();
-		Details->Focus();
+		Details->RequestFocus();
+		Root.TickWidgets();
 		Check.reset();
 		Combo.reset();
 		for (size_t I = 0; I < Fields.size(); ++I)
@@ -2085,17 +2090,18 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(RefreshMode(true));
 	EXPECT_EQ(Combo->GetSelection(), 1u);
 	Sky->SetEnabled(true);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_TRUE(Check->IsChecked());
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Up));
 	Selection.SelectComponent(Cloud);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Combo->IsOpen());
 	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::CapturedSky);
 	const auto Distance = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud, "MaximumDistance"));
 	ASSERT_TRUE(Distance);
 	std::shared_ptr<MNumericDrag> Drag;
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	for (const auto& Row : BuildComponentPropertyRows(*Cloud))
 	{
 		ASSERT_TRUE(TabToField(Root));
@@ -2132,7 +2138,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	EXPECT_GT(Cloud->GetMaximumDistance(), Before);
 	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Drag->GetNumber(), Before);
 	ASSERT_TRUE(Key(EKey::Enter));
 	for (char Ch : std::string_view("12345.000000123"))
@@ -2142,21 +2148,21 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	EXPECT_EQ(Cloud->GetMaximumDistance(), Before);
 	ASSERT_TRUE(Key(EKey::Tab));
 	EXPECT_NE(Root.GetFocus(), Drag);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
 	EXPECT_NE(Drag->GetNumber(), Before);
 	ASSERT_EQ(History->GetQueueLength(), 3u);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Drag->GetNumber(), Before);
 	ASSERT_TRUE(History->Redo());
-	Details->Refresh();
+	Root.TickWidgets();
 	const auto Accepted = Cloud->GetMaximumDistance();
 	ASSERT_TRUE(Root.SetFocus(Drag));
 	ASSERT_TRUE(Key(EKey::Enter));
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '9'}));
 	Selection.SelectComponent(Sky);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Drag->IsEditingText());
 	EXPECT_EQ(Cloud->GetMaximumDistance(), Accepted);
 	EXPECT_EQ(History->GetQueueLength(), 3u);
@@ -2190,10 +2196,11 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	ASSERT_TRUE(ThemePublisher.Publish({}));
 	Root.SetStyleSource(ThemePublisher.GetSource());
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
-		Details->Focus();
+		Details->RequestFocus();
+		Root.TickWidgets();
 		const auto Field = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
 		for (const auto& Row : BuildComponentPropertyRows(Owner))
 		{
@@ -2234,7 +2241,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.95f);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Weight->GetNumber(), 1);
 	ASSERT_TRUE(Drag(Weight, -20));
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.75f);
@@ -2255,11 +2262,11 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
 	EXPECT_EQ(Camera->PostProcessBlendWeight, 1.f);
 	Camera->PostProcessBlendWeight = 0.5f;
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Weight->GetNumber(), 0.5);
 	ASSERT_TRUE(Drag(Weight, -20));
 	Selection.SelectComponent(Cloud);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Camera->PostProcessBlendWeight, 0.5f);
 	EXPECT_FALSE(Root.GetCapture());
 	auto Priority = Focus(*Cloud, "Priority", "Activation");
@@ -2269,13 +2276,13 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	EXPECT_EQ(Cloud->GetPriority(), -5);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Priority->GetNumber(), 0);
 	ASSERT_TRUE(History->Redo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Priority->GetNumber(), -5);
 	Cloud->SetPriority(999);
-	Details->Refresh();
+	Root.TickWidgets();
 	ASSERT_TRUE(Drag(Priority, 20));
 	EXPECT_EQ(Priority->GetNumber(), 1000);
 	Root.CancelInteraction();
@@ -2300,13 +2307,14 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	};
 	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, LockedLayout, [] { return true; }, Commands);
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(TabToField(Root));
 	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
 	ASSERT_TRUE(Button);
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
 	EXPECT_EQ(Root.GetFocus(), Button);
 	for (int Y = 0; Y < 160; ++Y)
@@ -2344,9 +2352,10 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	ASSERT_TRUE(ThemePublisher.Publish({}));
 	Root.SetStyleSource(ThemePublisher.GetSource());
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	Root.Update();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	std::array<std::shared_ptr<MNumericDrag>, 3> Axes;
 	for (auto& Axis : Axes)
 	{
@@ -2384,7 +2393,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 		EXPECT_GE(Rotation->GetArrangedGeometry().GetLocalSize().x, Rotation->GetCachedDesiredSize().x);
 	}
 	auto CheckLocation = [&](FVector3 Expected) {
-		Details->Refresh();
+		Root.TickWidgets();
 		EXPECT_EQ(Component->GetRelativeLocation(), Expected);
 		for (int Axis = 0; Axis < 3; ++Axis)
 			EXPECT_DOUBLE_EQ(Axes[Axis]->GetNumber(), Expected[Axis]);
@@ -2426,7 +2435,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	ASSERT_EQ(Root.GetCapture(), Axes[0]);
 	auto Replay = [&](EKey Key) {
 		Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0, EKeyModFlags::Control});
-		Details->Refresh();
+		Root.TickWidgets();
 		Root.Update();
 	};
 	Replay(EKey::Z);
@@ -2434,7 +2443,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	for (float Delta : {4.f, 8.f, 12.f})
 	{
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, Start + FVector2f(Delta, 0)}));
-		Details->Refresh();
+		Root.TickWidgets();
 		EXPECT_DOUBLE_EQ(Axes[0]->GetNumber(), Component->GetRelativeLocation().x);
 	}
 	Replay(EKey::Z);
@@ -2478,11 +2487,12 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	Root.TickWidgets();
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	auto Search = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Tab));
 	auto Parent = Root.GetFocus();
@@ -2684,12 +2694,13 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	ASSERT_TRUE(ThemePublisher.Publish({}));
 	Root.SetStyleSource(ThemePublisher.GetSource());
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
+	Root.TickWidgets();
 	auto Initial = Root.Update();
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Root.Update(), Initial);
 	auto Tab = [&] { return TabToField(Root); };
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(Tab());
 	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X);
@@ -2704,15 +2715,15 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	auto Y = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(Y);
 	Y->SetNumber(42);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Y->GetNumber(), 42);
 	ASSERT_TRUE(History.Get()->Undo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(X->GetNumber(), 0);
 	EXPECT_EQ(Y->GetNumber(), 0);
 	Y->SetNumber(42);
 	ASSERT_TRUE(History.Get()->Redo());
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Y->GetNumber(), 0);
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
 	// A preview from a second editor must reach X through the notification alone.
@@ -2723,18 +2734,18 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	ASSERT_TRUE(External->Begin(Error)) << Error;
 	Y->SetNumber(42);
 	ASSERT_TRUE(External->Preview(3.25, Error)) << Error;
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 3.25);
 	EXPECT_EQ(Y->GetNumber(), 42);
 	ASSERT_TRUE(External->Finish(false, Error)) << Error;
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
 	auto OtherView = PropertyEditor::MakePropertyHandle(*Camera, "RelativeLocation");
 	for (double Value : {-2.125, 0.1})
 	{
 		ASSERT_EQ(OtherView->SetValue(FVector3(Value, 0, 0), PropertyEditor::EPropertyValueSetFlags::NotTransactable),
 			PropertyEditor::FPropertyAccess::Success);
-		Details->Refresh();
+		Root.TickWidgets();
 		EXPECT_DOUBLE_EQ(X->GetNumber(), Value);
 		EXPECT_EQ(Y->GetNumber(), 0);
 	}
@@ -2753,10 +2764,10 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	auto Fov = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(Fov);
 	Camera->SetFieldOfViewDegrees(Original - 5.f);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original - 5.f);
 	Camera->SetFieldOfViewDegrees(Original);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
@@ -2771,10 +2782,10 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Z, 0, Ctrl}));
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Y, 0, Ctrl}));
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FLOAT_EQ(Fov->GetNumber(), Original + 0.1f);
 
 	auto StartDrag = [&] {
@@ -2794,7 +2805,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 		if (Escape) Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
 		else Root.CancelInteraction();
 		Root.Dispatch({EMonaInput::Up, {50, 20}});
-		Details->Refresh();
+		Root.TickWidgets();
 		EXPECT_FALSE(Root.GetCapture());
 		EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 		EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
@@ -2806,14 +2817,14 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectComponent(Replacement);
 	Root.Dispatch({EMonaInput::Up, {90, 20}});
 	EXPECT_EQ(Replacement->GetRelativeLocation(), FVector3(0));
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 	Root.Dispatch({EMonaInput::Up, {80, 20}});
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Selection.SelectComponent(Camera);
-	Details->Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
@@ -2824,23 +2835,24 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	ASSERT_TRUE(Root.SetContent(Details->Content(*History.Get())));
-	Details->Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(true));
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	// The document can detach while a drag still owns capture.
 	Context.SynchronizeWorld(nullptr);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_FALSE(Tab());
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
@@ -2849,15 +2861,15 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Context.SynchronizeWorld(World);
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
-	Details->Refresh();
-	Details->Focus();
+	Details->RequestFocus();
+	Root.TickWidgets();
 	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(false));
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Camera));
 	Selection.SelectComponent(nullptr);
-	Details->Refresh();
+	Root.TickWidgets();
 	EXPECT_FALSE(Root.GetCapture());
 	ASSERT_TRUE(Tab() && Tab());
 	ASSERT_EQ(Root.GetFocus()->GetName(), FName("Search Components"));

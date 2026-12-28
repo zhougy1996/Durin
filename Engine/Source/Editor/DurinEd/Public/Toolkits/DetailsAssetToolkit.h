@@ -14,12 +14,10 @@ namespace Durin
 		auto GetRedoDescription() const -> std::string override { return Session.GetRedoDescription(); }
 
 	protected:
-		virtual auto DescribeAsset(DObject&) -> std::string { return {}; }
 		auto PostInitAssetEditor() -> void override;
 		auto CanEditAssets() const -> bool override;
 		auto CreatePanels() -> FAssetEditorPanels override;
-		auto UpdatePanels(DObject& Asset) -> void override;
-		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+		auto Tick(float DeltaSeconds) -> void override;
 		auto SetError(std::string Message) -> void override { Error = std::move(Message); }
 		auto OnActivateAsset(DObject& Object) -> void override;
 		auto OnSaveAsset(DObject& Object) -> bool override;
@@ -34,7 +32,7 @@ namespace Durin
 	private:
 		FAssetEditorSession Session;
 		std::shared_ptr<MButton> Save;
-		std::shared_ptr<MWrappedLabel> Description, Issue;
+		std::shared_ptr<MWrappedLabel> Issue;
 		std::string Error;
 	};
 }

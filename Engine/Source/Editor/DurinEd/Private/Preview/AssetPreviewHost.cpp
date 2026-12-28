@@ -22,9 +22,19 @@ namespace Durin
 		{
 		public:
 			std::function<void(const FAssetPreviewViewportInput&)> Input;
+			TObjectPtr<DSkyLightComponent> PendingStudioLight;
 			auto SupportsKeyboardFocus() const -> bool override { return true; }
 
 		private:
+			auto CanTick() const -> bool override { return true; }
+			auto Tick(const FMonaGeometry&, double, float) -> void override
+			{
+				// The initial proxy may predate the studio cube's asynchronous upload.
+				if (!PendingStudioLight || !PendingStudioLight->GetTextureCube()->GetTextureReferenceRHI()) return;
+				PendingStudioLight->Recapture();
+				PendingStudioLight = nullptr;
+			}
+
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override
 			{
 				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost) Drag.reset();
@@ -102,7 +112,7 @@ namespace Durin
 			}
 
 			PreviewScene->GetRenderScene()->SetMaterialQualityOverride(Config.MaterialQuality);
-			PendingStudioLight = AddStudioSkyLight(*PreviewScene->GetWorld()->GetCurrentLevel());
+			auto* StudioLight = AddStudioSkyLight(*PreviewScene->GetWorld()->GetCurrentLevel());
 			ContentActor = PreviewScene->GetWorld()->SpawnActor<AActor>(Config.ContentActorName);
 			AActor* LightActor = PreviewScene->GetWorld()->SpawnActor<AActor>(Config.LightActorName);
 			Light = LightActor
@@ -117,6 +127,7 @@ namespace Durin
 			Light->SetWorldRotation(RotationFromForward(FVector3(-2.6, 2.6, -2.4)));
 
 			ViewportWidget = std::make_shared<MAssetPreviewViewport>();
+			ViewportWidget->PendingStudioLight = StudioLight;
 			SceneViewport = FSceneViewport::CreateOffscreen(
 				ViewportClient.get(), PreviewScene->GetRenderScene());
 			if (!SceneViewport)
@@ -140,7 +151,11 @@ namespace Durin
 			if (bPlayBegun && PreviewScene) PreviewScene->EndPlay();
 			if (bViewportRegistered && GEngine)
 				GEngine->UnregisterAuxiliarySceneViewport(SceneViewport.get());
-			if (ViewportWidget) ViewportWidget->Input = {};
+			if (ViewportWidget)
+			{
+				ViewportWidget->Input = {};
+				ViewportWidget->PendingStudioLight = nullptr;
+			}
 			SceneViewport.reset();
 			ViewportWidget.reset();
 			ViewportClient.reset();
@@ -154,7 +169,6 @@ namespace Durin
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		TObjectPtr<AActor> ContentActor;
 		TObjectPtr<DDirectionalLightComponent> Light;
-		TObjectPtr<DSkyLightComponent> PendingStudioLight;
 		std::string Error;
 		bool bViewportRegistered = false;
 		bool bPlayBegun = false;
@@ -199,13 +213,6 @@ namespace Durin
 	auto FAssetPreviewHost::SetVisible(bool bVisible) -> void
 	{
 		if (Impl->ViewportClient) Impl->ViewportClient->SetPreviewEnabled(bVisible);
-		if (bVisible && Impl->PendingStudioLight
-			&& Impl->PendingStudioLight->GetTextureCube()->GetTextureReferenceRHI())
-		{
-			// Republish once the cube is ready so an early proxy can become eligible.
-			Impl->PendingStudioLight->Recapture();
-			Impl->PendingStudioLight = nullptr;
-		}
 	}
 	auto FAssetPreviewHost::Tick(float DeltaSeconds) -> void
 	{

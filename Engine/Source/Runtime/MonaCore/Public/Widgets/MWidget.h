@@ -306,6 +306,7 @@ namespace Durin
 		MONACORE_API auto GetArrangedGeometry() const -> FMonaGeometry;
 		auto IsMounted() const -> bool { return Root != nullptr; }
 		auto IsCollapsed() const -> bool { return bCollapsed; }
+		MONACORE_API auto IsEffectivelyCollapsed() const -> bool;
 		MONACORE_API auto SetCollapsed(bool Value) -> bool;
 
 	protected:
@@ -368,6 +369,9 @@ namespace Durin
 		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
 		MONACORE_API virtual auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void;
+		// Opt in for the lifetime of the widget. Tick may edit the tree before layout.
+		virtual auto CanTick() const -> bool { return false; }
+		virtual auto Tick(const FMonaGeometry&, double /*CurrentTime*/, float /*DeltaSeconds*/) -> void {}
 		virtual auto HasDynamicChildren() const -> bool { return false; }
 		// Runs outside traversal with an empty clip for hidden widgets.
 		virtual auto UpdateChildrenAfterLayout() -> void {}
@@ -478,7 +482,7 @@ namespace Durin
 		static auto Align(const MWidget& Child, FMonaRect Bounds) -> FMonaRect { return Child.AlignIn(Bounds); }
 	};
 
-	class MOverlay final : public TMonaPanel<int32>
+	class MOverlay : public TMonaPanel<int32>
 	{
 	protected:
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;

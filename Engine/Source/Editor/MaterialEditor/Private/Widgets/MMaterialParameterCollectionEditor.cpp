@@ -14,13 +14,32 @@ namespace Durin::MaterialEditor
 		return Cast<DMaterialParameterCollection>(&Object) != nullptr;
 	}
 
-	auto MMaterialParameterCollectionEditor::DescribeAsset(DObject& Asset) -> std::string
+	auto MMaterialParameterCollectionEditor::CreatePanels() -> FAssetEditorPanels
 	{
-		auto& Collection = *Cast<DMaterialParameterCollection>(&Asset);
+		auto Panels = FDetailsAssetToolkit::CreatePanels();
+		auto Row = std::make_shared<MHorizontalBox>();
+		Row->AddChild(Panels.Toolbar);
+		Description = std::make_shared<MWrappedLabel>("");
+		Row->AddChild(Description, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Panels.Toolbar = Row;
+		return Panels;
+	}
+
+	auto MMaterialParameterCollectionEditor::Tick(float DeltaSeconds) -> void
+	{
+		FDetailsAssetToolkit::Tick(DeltaSeconds);
+		auto* Asset = GetPresentedAsset();
+		if (!Asset) return;
+		auto& Collection = *Cast<DMaterialParameterCollection>(Asset);
+		if (Target == FObjectKey(Asset) && Schema == Collection.GetSchemaRevision()
+			&& Defaults == Collection.GetDefaultsRevision()) return;
+		Target = FObjectKey(Asset);
+		Schema = Collection.GetSchemaRevision();
+		Defaults = Collection.GetDefaultsRevision();
 		const auto Layout = Collection.BuildLayout();
-		if (!Layout) return Layout.error().Message;
-		return std::format("{} / {} declarations (unique names, ignoring case)    {} uniform bytes    Schema {}    Defaults {}",
+		if (!Layout) return Description->SetText(Layout.error().Message);
+		Description->SetText(std::format("{} / {} declarations (unique names, ignoring case)    {} uniform bytes    Schema {}    Defaults {}",
 			Collection.GetDeclarations().size(), MaterialParameterCollectionMaxDeclarationCount,
-			Layout->UniformLayout.UniformPayloadSize, Collection.GetSchemaRevision(), Collection.GetDefaultsRevision());
+			Layout->UniformLayout.UniformPayloadSize, Schema, Defaults));
 	}
 }

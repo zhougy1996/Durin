@@ -51,7 +51,7 @@ namespace Durin::TextureEditor
 		auto OnAssetReloaded(DObject& Asset) -> void override;
 		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
-		auto UpdatePanels(DObject& Asset) -> void override;
+		auto Tick(float DeltaSeconds) -> void override;
 		auto GetActiveTexture() const -> DTexture*;
 		auto CancelUnobservedCompilation(DTexture* Texture) -> void;
 		auto ReimportCompletion(DTexture2D& Texture) -> std::function<void(FReimportResult)>;

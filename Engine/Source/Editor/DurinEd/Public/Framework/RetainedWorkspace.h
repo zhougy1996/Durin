@@ -16,8 +16,7 @@ namespace Durin
 		bool bCancelled = false;
 	};
 
-	// The toolkit owns the session. The host owns placement and calls UpdatePanels
-	// once per frame before refreshing the workspace dialog.
+	// The toolkit owns the session. The host owns placement and dialog presentation.
 	class IRetainedWorkspace
 	{
 	public:
@@ -27,6 +26,5 @@ namespace Durin
 		virtual auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> = 0;
 		virtual auto FocusPanel(std::string_view Panel) -> void = 0;
 		virtual auto GetDialog() const -> std::shared_ptr<FWorkspaceDialog> = 0;
-		virtual auto UpdatePanels() -> void = 0;
 	};
 }

@@ -185,9 +185,12 @@ on a later GC pass.
 
 `DAssetEditorSubsystem::HandleTicker` resumes approved closes, then snapshots
 registered toolkits. `UsesNativeWindow` selects independent window ownership
-even before a native handle exists. `FMonaAssetEditorToolkit::OnTickToolkit`
-mounts and refreshes the workspace or suspends a minimized preview. Native focus
-targets that window directly.
+even before a native handle exists. The subsystem ticks only independent toolkits.
+The workspace shell ticks the hosted Level toolkit after applying dock changes.
+`FMonaAssetEditorToolkit::Tick` mounts the native window and maintains its document
+tabs, status bar and default inspector. Editors that supply an inspector never
+create the default Details view. Activation and deactivation settle edits when
+ownership changes. Native focus targets that window directly.
 
 A native window acquires activation, command and close handlers only after
 mount succeeds and the registered toolkit still accepts the attachment.
@@ -195,8 +198,8 @@ A close that starts during mount retires the candidate window and keeps its
 original request. A failed mount leaves the document and panel tree with the
 toolkit. Explicit focus allows another attempt. Idle ticks do not retry.
 Inactive windows can refresh previews, but commands, tab actions and edits
-target the active toolkit. A preview callback can retire the host, so refresh
-checks ownership again before updating status and Details.
+target the active toolkit. After callbacks that can retire a host or replace a
+session, resolve the presented asset again before accessing document state.
 
 Before a project relaunch, Level Editor calls `PrepareForExit` on the current
 editor's toolkits after resolving the map request. An outstanding asset close
@@ -247,8 +250,18 @@ chain returns. See the [subsystem host contract](EditorSubsystems.md).
 
 ## Native Panels And Layout Profiles
 
-Concrete asset editors supply their panels through `CreatePanels`. The native
-toolkit mounts them in its own window and refreshes them during toolkit ticks.
+Concrete asset editors supply their panels through `CreatePanels`. A toolkit
+that needs to observe asynchronous work overrides `Tick`, calls the base first
+and queries `GetPresentedAsset`. Detached and minimized workspaces have no
+presented asset. The native host never iterates panels to refresh them.
+
+Texture controls invalidate the preview on input. Authored build revisions and
+platform data replacement cover asynchronous changes. Mesh controls apply
+changes directly and resource readiness drives preview attachment. Material
+function edits invalidate output configuration. Material statistics sample
+loaded owners once per second while idle, with immediate updates on local
+compile state transitions and explicit measurement. Inspector structure depends
+on the selected object, layout inputs and relevant data revisions.
 Window command lists guard the active document and reject edits in View mode.
 The asset editor subsystem owns activation and close decisions.
 

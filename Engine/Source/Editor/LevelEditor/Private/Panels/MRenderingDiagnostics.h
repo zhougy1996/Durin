@@ -11,8 +11,7 @@ namespace Durin::LevelEditor
 	class FMonaRenderingDiagnostics : public std::enable_shared_from_this<FMonaRenderingDiagnostics>
 	{
 	public:
-		auto Build() -> std::shared_ptr<MWidget>;
-		auto IsVisible() const -> bool;
+		auto Build(MVerticalBox& Root) -> void;
 		auto TakeCaptureRequest() -> bool { return std::exchange(Requested, false); }
 		auto Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
 			const FSceneViewportRenderGraphSnapshot& Graph, bool Pending, bool Rendering) -> void;
@@ -26,7 +25,6 @@ namespace Durin::LevelEditor
 
 		EPage Page = EPage::Overview;
 		bool Requested = false, Focus = true, Resources = false;
-		std::shared_ptr<MVerticalBox> Root;
 		std::vector<std::shared_ptr<MButton>> Tabs;
 		std::shared_ptr<MButton> Capture, Settings;
 		std::shared_ptr<MWrappedLabel> Status, Counts;

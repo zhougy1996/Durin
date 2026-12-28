@@ -92,12 +92,12 @@ namespace Durin::MaterialEditor
 		}
 		auto CanRetire() const -> bool override { return bCommitted; }
 	};
-	auto FMaterialEditor::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
+	auto FMaterialEditor::GetSessionAsset() const -> std::optional<DObject*>
 	{
 		auto* Source = std::visit([](const auto& Draft) -> DObject* {
 			return Draft ? Draft->GetSource() : nullptr;
 		}, ActiveSession);
-		return IsValid(Source) ? std::vector<DObject*>{Source} : std::vector<DObject*>{};
+		return IsValid(Source) ? Source : nullptr;
 	}
 
 	auto FMaterialEditor::CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant>
@@ -435,7 +435,6 @@ namespace Durin::MaterialEditor
 	{ return IsFunctionEditor() ? Workspace::FunctionLayoutVersion : Workspace::LayoutVersion; }
 	auto FMaterialEditor::PostInitAssetEditor() -> void
 	{
-		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		EditorSession.BindEditor(GetAssetEditorSubsystem()->GetEditor());
 		if (const auto* Owner = GetOwningAssetEditor())
 			ProfileSettings->SelectStorage("MaterialEditor/Profiles/" + FXxHash128::HashBuffer(GetLayoutProfileKey()).ToString() + ".yaml");
@@ -507,10 +506,7 @@ namespace Durin::MaterialEditor
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Diagnostics);
 		Scroll->AddChild(DiagnosticLinks = std::make_shared<MSizeBox>());
-		Measure = MButton::Create("Measure source size", [Weak] {
-			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Statistics.RequestSourceSize();
-		});
-		Scroll->AddChild(Measure);
+		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
 		Scroll->AddChild(InspectorSlot);
 		auto Side = MSplitter::Create(EMonaOrientation::Vertical, {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}});
 		return {Bar, GraphSlot, Status = std::make_shared<MLabel>(""), Side};
@@ -521,9 +517,11 @@ namespace Durin::MaterialEditor
 		if (auto Visible = MountedPreview.lock()) Visible->SetVisible(false);
 	}
 
-	auto FMaterialEditor::UpdatePanels(DObject& Asset) -> void
+	auto FMaterialEditor::Tick(float DeltaSeconds) -> void
 	{
-		if (!GetWorkingObject()) return;
+		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
+		auto* Asset = GetPresentedAsset();
+		if (!Asset || !GetWorkingObject()) return SuspendPreview();
 		std::shared_ptr<FMaterialPreview> Preview;
 		DMaterial* Material = nullptr;
 		std::string Message;
@@ -531,7 +529,7 @@ namespace Durin::MaterialEditor
 		{
 			auto Draft = GetFunctionSession();
 			Draft->Preview.Refresh();
-			if (Draft != GetFunctionSession()) return;
+			if (Draft != GetFunctionSession() || GetPresentedAsset() != Asset) return;
 			Material = Draft->Preview.GetMaterial();
 			Preview = Draft->Preview.GetViewport();
 			if (auto* Result = Draft->Preview.GetConfiguration(); Result && !*Result)
@@ -547,24 +545,7 @@ namespace Durin::MaterialEditor
 		}
 		auto Canvas = std::visit([](const auto& Draft) { return std::shared_ptr<FMaterialGraphCanvas>(Draft, Draft->Canvas.get()); }, ActiveSession);
 		const bool Changed = MountedCanvas.lock() != Canvas;
-		if (Changed)
-		{
-			MountedCanvas = Canvas;
-			GraphWidget = std::make_shared<MMaterialGraph>(Canvas, IsReadOnly());
-			GraphWidget->SetName("MaterialGraph");
-			auto Column = std::make_shared<MVerticalBox>();
-			auto Tools = std::make_shared<MHorizontalBox>();
-			auto Weak = std::weak_ptr(GraphWidget);
-			if (!IsReadOnly())
-			{
-				Tools->AddChild(MButton::Create("Add node", [Weak] { if (auto View = Weak.lock()) View->OpenPalette(); }));
-				Tools->AddChild(MButton::Create("Layout", [Weak] { if (auto View = Weak.lock()) View->Layout(); }));
-			}
-			Tools->AddChild(MButton::Create("Frame", [Weak] { if (auto View = Weak.lock()) View->Frame(); }));
-			Column->AddChild(Tools);
-			Column->AddChild(GraphWidget->WithMenu(), FMonaBoxSize::Fill());
-			GraphSlot->SetContent(Column);
-		}
+		if (Changed) AttachGraph(Canvas);
 		GraphWidget->Refresh();
 		if (!ProfileSettings->bPreviewVisible) Preview.reset();
 		if (Changed || MountedPreview.lock() != Preview)
@@ -575,16 +556,15 @@ namespace Durin::MaterialEditor
 			else PreviewSlot->SetContent(std::make_shared<MLabel>(ProfileSettings->bPreviewVisible ? "No preview output" : "Preview hidden"));
 		}
 		if (Preview) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Material) : Material);
-		Measure->SetCollapsed(!Material || !ProfileSettings->bDiagnosticsVisible);
-		if (Material && ProfileSettings->bDiagnosticsVisible) Message += Statistics.Describe(*Material) + "\n";
-		std::string State = HasUnappliedChanges() ? "Draft needs Apply" : (EditorSession.IsDirty(&Asset) ? "Unsaved changes" : "Saved");
+		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Material : nullptr, DeltaSeconds);
+		std::string State = HasUnappliedChanges() ? "Draft needs Apply" : (EditorSession.IsDirty(Asset) ? "Unsaved changes" : "Saved");
 		std::span<const FMaterialProgramDiagnostic> Issues;
 		if (Material)
 		{
 			if (Material->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Material->HasScheduledEdits()) State += "   Compiling";
 			Issues = Material->GetMaterialResourceDiagnostics();
 			for (const auto& Diagnostic : Issues) Message += Diagnostic.Message + "\n";
-			if (auto* Source = Cast<DMaterial>(&Asset))
+			if (auto* Source = Cast<DMaterial>(Asset))
 				for (const auto& Diagnostic : Source->GetMaterialResourceDiagnostics()) Message += "Scene: " + Diagnostic.Message + "\n";
 		}
 		if (Changed || !std::ranges::equal(ShownDiagnostics, Issues))
@@ -612,13 +592,33 @@ namespace Durin::MaterialEditor
 		auto* Node = Canvas->GetSingleSelectedNode();
 		auto Id = Node ? std::optional(Node->GetView().Node.Id) : std::nullopt;
 		const auto Output = IsFunctionEditor() ? GetFunctionSession()->Preview.GetOutput() : FGuid{};
-		if (Changed || ShownOutput != Output || ShownRevision != Canvas->Revision || ShownNode != Id || ShownPreferences != ProfileSettings->Preferences())
+		const std::array Visibility{ProfileSettings->bDetailsVisible, ProfileSettings->bParametersVisible};
+		if (Changed || ShownOutput != Output || ShownRevision != Canvas->Revision || ShownNode != Id || InspectorVisibility != Visibility)
 		{
 			ShownRevision = Canvas->Revision;
 			ShownNode = Id;
 			ShownOutput = Output;
-			ShownPreferences = ProfileSettings->Preferences();
+			InspectorVisibility = Visibility;
 			BuildInspector(Canvas);
 		}
+	}
+
+	auto FMaterialEditor::AttachGraph(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void
+	{
+		MountedCanvas = Canvas;
+		GraphWidget = std::make_shared<MMaterialGraph>(Canvas, IsReadOnly());
+		GraphWidget->SetName("MaterialGraph");
+		auto Column = std::make_shared<MVerticalBox>();
+		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Weak = std::weak_ptr(GraphWidget);
+		if (!IsReadOnly())
+		{
+			Tools->AddChild(MButton::Create("Add node", [Weak] { if (auto View = Weak.lock()) View->OpenPalette(); }));
+			Tools->AddChild(MButton::Create("Layout", [Weak] { if (auto View = Weak.lock()) View->Layout(); }));
+		}
+		Tools->AddChild(MButton::Create("Frame", [Weak] { if (auto View = Weak.lock()) View->Frame(); }));
+		Column->AddChild(Tools);
+		Column->AddChild(GraphWidget->WithMenu(), FMonaBoxSize::Fill());
+		GraphSlot->SetContent(Column);
 	}
 }

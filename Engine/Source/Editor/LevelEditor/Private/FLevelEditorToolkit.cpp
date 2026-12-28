@@ -163,9 +163,8 @@ namespace Durin::LevelEditor
 		auto FocusActor = [this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); };
 		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor, [this] { return RequestDeactivate(); },
 			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); });
-		SceneViewportPanel = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
+		SceneViewportPanel = std::make_shared<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
-		RenderingDiagnosticsPanel = std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
 		SceneViewportPanel->SetOpenRenderingDiagnostics([this] {
 			if (OpenPanel) OpenPanel(DiagnosticsPanel);
 		});
@@ -347,10 +346,9 @@ namespace Durin::LevelEditor
 		return World ? World->GetName() : "Untitled";
 	}
 
-	auto FLevelEditorToolkit::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
+	auto FLevelEditorToolkit::GetSessionAsset() const -> std::optional<DObject*>
 	{
-		auto* World = GetCurrentLevelAsset();
-		return World ? std::vector<DObject*>{World} : std::vector<DObject*>{};
+		return GetCurrentLevelAsset();
 	}
 
 	auto FLevelEditorToolkit::GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange>
@@ -588,7 +586,11 @@ namespace Durin::LevelEditor
 	{
 		if (bReleased || !Context || Key.Scope != Workspace::RootKey || !Key.Instance.empty()) return {};
 		if (Key.Panel == "Viewport") return SceneViewportPanel->Content();
-		if (Key.Panel == DiagnosticsPanel) return RenderingDiagnosticsPanel->Content();
+		if (Key.Panel == DiagnosticsPanel)
+		{
+			if (!RenderingDiagnosticsPanel) RenderingDiagnosticsPanel = MRenderingDiagnosticsPanel::Create(SceneViewportPanel);
+			return RenderingDiagnosticsPanel;
+		}
 		if (Key.Panel == "Outliner") return EnsureOutliner().Content();
 		if (Key.Panel == "Details" && Context->EditorHost)
 			if (auto* History = Context->EditorHost->GetTransactor()) return EnsureDetails().Content(*History);
@@ -600,7 +602,7 @@ namespace Durin::LevelEditor
 		if (Panel == "Viewport") SceneViewportPanel->Focus();
 		if (Panel == "Outliner" && MonaOutliner)
 			if (auto Tree = MonaOutliner->GetTree()) Tree->RequestFocus();
-		if (Panel == "Details" && MonaDetails) MonaDetails->Focus();
+		if (Panel == "Details" && MonaDetails) MonaDetails->RequestFocus();
 	}
 
 	auto FLevelEditorToolkit::HasPendingOperation() const -> bool
@@ -615,7 +617,7 @@ namespace Durin::LevelEditor
 		return Context ? Context->RenameDialog : nullptr;
 	}
 
-	auto FLevelEditorToolkit::UpdatePanels() -> void
+	auto FLevelEditorToolkit::Tick(float /*DeltaSeconds*/) -> void
 	{
 		if (bReleased || !Context) return;
 		if (ChoiceDialog && ChoiceDialog->bCancelled) ChoiceDialog.reset();
@@ -625,26 +627,13 @@ namespace Durin::LevelEditor
 			UpdateSaveDialog();
 		}
 		else if (Commands) FEditorRenameDialog::Update(*Context, *Commands);
-		if (bReleased || !Context) return;
-		if (!OpenPanel && !MonaDetails && !MonaOutliner) return;
-		const double Start = Mona::Review::Now();
+		if (bReleased || !Context || !OpenPanel) return;
+		const Mona::Review::FPanelScope Timing;
 		Context->SynchronizeActiveWorld();
-		if (OpenPanel)
-		{
-			const auto* Editor = Context->EditorHost;
-			const bool Playing = Editor && Editor->IsPlaying() && !Editor->IsPlayingInNewWindow();
-			if (std::exchange(bEmbeddedPlay, Playing) != Playing) OpenPanel("Viewport");
-			SceneViewportPanel->Refresh(*Context);
-			RenderingDiagnosticsPanel->Refresh();
-		}
-		if (MonaOutliner) MonaOutliner->Refresh();
-		const double DetailsStart = Mona::Review::Now();
-		if (MonaDetails) MonaDetails->Refresh();
-		if (Mona::Review::CaptureSurfaces)
-		{
-			const double End = Mona::Review::Now();
-			Mona::Review::AddPanelTime(End - Start, MonaDetails ? End - DetailsStart : 0.);
-		}
+		const auto* Editor = Context->EditorHost;
+		const bool Playing = Editor && Editor->IsPlaying() && !Editor->IsPlayingInNewWindow();
+		if (std::exchange(bEmbeddedPlay, Playing) != Playing) OpenPanel("Viewport");
+		SceneViewportPanel->Tick(*Context);
 	}
 
 	auto FLevelEditorToolkit::SetError(std::string Message) -> void

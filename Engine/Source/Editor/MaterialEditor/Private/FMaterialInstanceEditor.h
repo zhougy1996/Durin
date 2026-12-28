@@ -31,7 +31,7 @@ namespace Durin::MaterialEditor
 		auto OnActivateAsset(DObject& Object) -> void override;
 		auto RequestDeactivate() -> bool override;
 		auto OnCloseAsset(DObject& Object) -> void override;
-		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
+		auto GetSessionAsset() const -> std::optional<DObject*> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		auto OnClose() -> void override;
 		auto GetUndoDescription() const -> std::string override { return EditorSession.GetUndoDescription(); }
@@ -54,10 +54,8 @@ namespace Durin::MaterialEditor
 		auto MakePropertyViewContext() -> FPropertyViewContext;
 		auto SetError(std::string Message) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
-		auto UpdatePanels(DObject& Asset) -> void override;
+		auto Tick(float DeltaSeconds) -> void override;
 		auto OnAssetReloaded(DObject& Asset) -> void override;
-		auto SuspendPreview() -> void override;
-		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
 		std::shared_ptr<MSizeBox> PreviewSlot;
 		std::shared_ptr<FMaterialParameterPreview> ParameterPreview;
 		std::shared_ptr<MSizeBox> InspectorSlot;
@@ -71,9 +69,9 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
 		uint64 RowRevision = 0;
 		uint64 ContentRevision = 0;
-		std::array<bool, 5> ShownPreferences{};
-		FMaterialStatisticsView Statistics;
-		std::shared_ptr<MButton> Measure;
+		std::shared_ptr<MVerticalBox> Details, ParameterList;
+		auto BuildInspector(DMaterialInstance* Instance) -> void;
+		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<FMaterialPreview> Preview;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;

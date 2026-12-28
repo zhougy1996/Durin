@@ -458,7 +458,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	FMonaWidgetRoot DetailsRoot;
 	ASSERT_TRUE(DetailsRoot.SetSurface({380, 480}, 1));
 	ASSERT_TRUE(DetailsRoot.SetContent(Details->Content(*Fixture.Editor.GetTransactions())));
-	Details->Refresh();
+	DetailsRoot.TickWidgets();
 	auto Key = [&](EKey Code) { return DetailsRoot.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	EXPECT_FALSE(Key(EKey::Tab));
 	Root.Update();
@@ -470,7 +470,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(Host, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	Details->Refresh();
+	DetailsRoot.TickWidgets();
 	DetailsRoot.Update();
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_TRUE(Key(EKey::Tab));
@@ -480,8 +480,8 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	ASSERT_TRUE(Picker);
 	EXPECT_EQ(Picker->GetSelectedItems(), std::vector<FMonaListItemId>{{1}});
 	ASSERT_TRUE(Key(EKey::Down));
-	Details->Refresh();
-	Panel->Refresh();
+	DetailsRoot.TickWidgets();
+	Root.TickWidgets();
 	Root.Update();
 	EXPECT_EQ(Selection.GetSelectedComponent(), Fixture.Actor->GetStaticMeshComponent());
 	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
@@ -490,11 +490,12 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	EXPECT_EQ(Events, 1);
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Home}));
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
-	Details->Refresh();
+	DetailsRoot.TickWidgets();
 	EXPECT_FALSE(Selection.GetSelectedComponent());
-	Details->Focus();
+	Details->RequestFocus();
+	DetailsRoot.TickWidgets();
 	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(DetailsRoot.GetFocus()));
-	Panel->Refresh();
+	Root.TickWidgets();
 	EXPECT_EQ(Events, 2);
 	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());
 	Selection.OnActorSelectionApplied.Remove(Handle);
