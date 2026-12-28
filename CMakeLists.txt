@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(DURIN_ENGINE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Build/Build.version")
+set(DURIN_ENGINE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Engine.version")
 file(READ "${DURIN_ENGINE_VERSION_FILE}" _durin_engine_version_json)
 string(JSON DURIN_ENGINE_VERSION_MAJOR GET "${_durin_engine_version_json}" Major)
 string(JSON DURIN_ENGINE_VERSION_MINOR GET "${_durin_engine_version_json}" Minor)

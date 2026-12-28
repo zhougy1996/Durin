@@ -6,7 +6,7 @@ Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
 Last reviewed: 2026-12-20
 
-Durin's engine release version is defined once in `Engine/Build/Build.version`.
+Durin's engine release version is defined once in `Engine/Engine.version`.
 CMake validates that file, exposes the numeric core as the workspace project
 version, and generates the header consumed by Core's public version API.
 Runtime code uses `GetEngineVersion()` and `GetEngineVersionString()` rather
