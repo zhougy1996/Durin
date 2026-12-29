@@ -28,6 +28,22 @@ namespace Durin
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
+	inline constexpr FMonaMargin PanelToolbarPadding{6, 3, 6, 3};
+
+	class MEditorDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
+	{
+	public:
+		MEditorDivider() { InitializeStyle({}); }
+
+	private:
+		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		{
+			auto Divider = Style;
+			Divider.ScaleTintOpacity(.5f);
+			SetBrush(Divider);
+		}
+	};
+
 	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:

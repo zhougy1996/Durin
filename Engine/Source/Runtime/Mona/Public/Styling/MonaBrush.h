@@ -40,6 +40,12 @@ namespace Durin
 		FMonaBoxShape Shape{};
 		std::shared_ptr<const FMonaIconResource> IconSource;
 
+		auto ScaleTintOpacity(float Factor) -> void
+		{
+			const auto Alpha = static_cast<uint32>((Tint >> 24) * std::clamp(Factor, 0.f, 1.f));
+			Tint = (Tint & 0x00ffffff) | (Alpha << 24);
+		}
+
 		static auto Icon(std::shared_ptr<const FMonaIconResource> Resource, uint32 Color) -> FMonaBrush
 		{
 			if (!Resource) return {};

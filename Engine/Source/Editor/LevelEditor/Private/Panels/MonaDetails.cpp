@@ -20,6 +20,7 @@
 #include "Mona.h"
 #include "Transactions/Transactor.h"
 #include "EditorIcons.h"
+#include "EditorToolbar.h"
 #include "Widgets/MTreeRow.h"
 #include "Widgets/MWidget.h"
 
@@ -735,7 +736,7 @@ namespace Durin::LevelEditor
 		Lock->SetToolTipText(Locked ? "Unlock and follow selection" : "Lock Details to this selection");
 		Bar->AddChild(Lock, {}, {.Padding = {4, 0, 0, 0}});
 		if (CanEditComponents()) AddComponentButton(*Bar);
-		Header->AddChild(Bar, {}, {.Padding = {6, 4, 4, 3}});
+		Header->AddChild(Bar, {}, {.Padding = PanelToolbarPadding});
 		if (!Selection.bMultiple) BuildTree(*Actor, Header);
 		ReplayScroll.reset();
 		RevealPart = false;

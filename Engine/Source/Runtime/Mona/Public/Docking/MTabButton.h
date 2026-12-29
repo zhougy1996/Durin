@@ -48,7 +48,11 @@ namespace Durin
 			else if (Owner)
 			{
 				auto Mark = Active;
-				if (!Owner->HasFocusWithin()) Mark.Tint = FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground;
+				if (!Owner->HasFocusWithin())
+				{
+					Mark.Tint = FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground;
+					Mark.ScaleTintOpacity(.65f);
+				}
 				Bounds.Min.x += 3;
 				Bounds.Min.y += 7;
 				Bounds.Max.y -= 7;

@@ -3,6 +3,7 @@
 
 #include "DObject/WeakObjectPtr.h"
 #include "EditorIcons.h"
+#include "EditorToolbar.h"
 #include "Widgets/MonaAttribute.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -455,7 +456,7 @@ namespace Durin::LevelEditor
 			auto Options = BuildOptions(Commands);
 			Options->SetToolTipText("Expansion, visibility and drag rules");
 			Filter->AddChild(Options, {}, {.Padding = {4, 0, 0, 0}});
-			Root->AddChild(Filter, {}, {.Padding = {6, 3, 6, 3}});
+			Root->AddChild(Filter, {}, {.Padding = PanelToolbarPadding});
 			Root->AddChild(Empty, {}, {.Padding = {8, 0, 8, 0}});
 			Root->AddChild(MNew<MTableView>({.Body = Tree}), FMonaBoxSize::Fill());
 			auto Footer = std::make_shared<MHorizontalBox>();

@@ -61,9 +61,9 @@ The [tab well](../../../Engine/Source/Runtime/Mona/Public/Docking/MTabWell.h)
 retains ordered tab widgets and switches foreground independently. Mounting with
 `bDocumentTabs` gives the foreground tab a persistent top marker and uses the menu
 surface behind the documents. Panel tabs use a leading marker that follows stack
-focus. A positive `Dock.Well.Size.y` paints a bottom rule of that height instead
-of filling the header. A stack
-mounts only its selected body. Splitters commit both shares on release and ask
+focus. A positive `Dock.Well.Size.y` paints a bottom rule of that height at half
+opacity with a six-unit inset on both ends. Otherwise the brush fills the header.
+A stack mounts only its selected body. Splitters commit both shares on release and ask
 their manager to schedule a save. `GatherPersistentLayout` walks these branches and reads
 the committed splitter shares, ordered tabs and foreground selections.
 

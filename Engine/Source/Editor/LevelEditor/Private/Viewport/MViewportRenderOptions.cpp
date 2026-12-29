@@ -280,7 +280,7 @@ namespace Durin::LevelEditor
 		}});
 		Button->SetName("RenderOptions");
 		Button->SetStyleRole(&FMonaStyles::Tool);
-		Bar->AddChild(Button, {}, {.Padding = {2, 2, 2, 2}});
+		Bar->AddChild(Button, {}, {.Padding = {0, 0, 2, 0}});
 		Stack->AddChild(Layer, 2);
 	}
 

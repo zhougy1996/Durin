@@ -260,8 +260,16 @@ namespace Durin
 					return;
 				}
 				Style.Body.Paint(Out, Bounds, Clip);
-				const auto Header = Well->GetArrangedGeometry().Bounds;
-				if (Style.Well.Size.y > 0) Style.Well.PaintBottom(Out, Header, Clip);
+				auto Header = Well->GetArrangedGeometry().Bounds;
+				if (Style.Well.Size.y > 0)
+				{
+					Header.Min.x += 6;
+					Header.Max.x -= 6;
+					if (Header.Max.x <= Header.Min.x) return;
+					auto Rule = Style.Well;
+					Rule.ScaleTintOpacity(.5f);
+					Rule.PaintBottom(Out, Header, Clip);
+				}
 				else Style.Well.Paint(Out, Header, Clip);
 			}
 			auto ResolveDrop(const FMonaDragDropEvent& Event, bool Commit) -> bool

@@ -7,21 +7,6 @@
 
 namespace Durin
 {
-	class MStatusDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
-	{
-	public:
-		MStatusDivider() { InitializeStyle({}); }
-
-	private:
-		auto ApplyStyle(const FMonaBrush& Style) -> void override
-		{
-			auto Divider = Style;
-			const auto Alpha = (Style.Tint >> 24) / 2;
-			Divider.Tint = (Style.Tint & 0x00ffffff) | (Alpha << 24);
-			SetBrush(Divider);
-		}
-	};
-
 	class MStatusIndicator final : public TMonaStyled<MImage, &FMonaStyles::SuccessMark>
 	{
 	public:
@@ -274,7 +259,7 @@ namespace Durin
 		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
 		if (Document)
 		{
-			Row->AddChild(std::make_shared<MStatusDivider>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			Row->AddChild(std::make_shared<MEditorDivider>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 			Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
 		}
 		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill(),

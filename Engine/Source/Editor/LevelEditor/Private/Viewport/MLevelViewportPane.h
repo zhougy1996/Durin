@@ -37,7 +37,7 @@ namespace Durin::LevelEditor
 		{
 			Scene = Image;
 			Preview = Camera;
-			auto Bar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Bar = std::make_shared<MHorizontalBox>();
 			auto Stack = std::make_shared<MOverlay>();
 			RenderOptions = Options;
 			Options->Attach(Bar, Stack, Scene);
@@ -58,14 +58,14 @@ namespace Durin::LevelEditor
 						return true;
 					});
 					auto Tool = MNew<MEditorTool>({Entry, Icon}, Args);
-					Tools->AddCommand(Tool, {.Padding = {2, 2, 0, 2}});
+					Tools->AddCommand(Tool, {.Padding = {2, 0, 0, 0}});
 					Entry.IsRegistered = [Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; };
 					Overflow.emplace_back(Tool, std::move(Entry));
 				};
 				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
 				Add(Commands->Rotate, EEditorIcon::Rotate, Gizmo);
 				Add(Commands->Scale, EEditorIcon::Scale, Gizmo);
-				Tools->AddCommand(std::make_shared<MSeparator>(), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+				Tools->AddCommand(std::make_shared<MEditorDivider>(), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 				Add(Commands->FocusSelection, EEditorIcon::Frame,
 					std::shared_ptr<const FMonaUICommandList>(Commands, &Commands->Viewport));
 			}
@@ -84,8 +84,8 @@ namespace Durin::LevelEditor
 			FrameRate->SetStyleRole(&FMonaStyles::Tool);
 			FrameRate->SetName("ViewportStatistics");
 			FrameRate->SetToolTipText("Toggle frame summary");
-			Readouts->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}}, {.Padding = {0, 0, 4, 0},
-				.Vertical = EMonaAlign::Center});
+			Readouts->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}},
+				{.Vertical = EMonaAlign::Center});
 			Tools->AddCommand(Readouts);
 			Overflow.emplace_back(Readouts, FMonaMenuEntry{
 				.Label = TAttribute<std::string>::CreateLambda([Rate = Rate] { return Rate->GetText(); }),
@@ -94,7 +94,7 @@ namespace Durin::LevelEditor
 			More->SetName("ViewportOverflow");
 			More->SetToolTipText("More viewport actions");
 			Tools->SetOverflow(More, true);
-			AddChild(Bar);
+			AddChild(Bar, {}, {.Padding = PanelToolbarPadding});
 
 			Stack->AddChild(Scene);
 			Stack->AddChild(Buffers, 1);
