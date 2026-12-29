@@ -22,17 +22,6 @@ namespace Durin::LevelEditor::Diagnostics
 		return "Unknown";
 	}
 
-	auto UseLabel(ERDGUse Use) -> const char*
-	{
-		switch (Use)
-		{
-		case ERDGUse::Read: return "Read";
-		case ERDGUse::Write: return "Write";
-		case ERDGUse::ReadWrite: return "Read / Write";
-		}
-		return "Unknown";
-	}
-
 	auto DescribeUse(const FRDGParameterCapture& Use, const FRDGResourceCapture& Resource) -> std::string
 	{
 		std::string Role;
@@ -92,6 +81,78 @@ namespace Durin::LevelEditor::Diagnostics
 				Rows[I] = Passes.size();
 				Passes.push_back(I);
 			}
+
+		// Edges carry names only. Match the same captured resource at both ends.
+		std::vector<std::vector<const FRDGParameterCapture*>> Uses(Count);
+		for (const auto& Field : Capture.Parameters)
+		{
+			const auto Pass = Find(Field.PassDeclarationIndex);
+			if (Pass < Count && Field.bPresent && Field.ResourceId < Capture.Resources.size())
+				Uses[Pass].push_back(&Field);
+		}
+		std::map<std::pair<size_t, size_t>, FLink> Grouped;
+		for (const auto& Edge : Capture.Dependencies)
+		{
+			const auto A = Find(Edge.BeforePass), B = Find(Edge.AfterPass);
+			if (A >= Count || B >= Count || !Visible[A] || !Visible[B]) continue;
+			auto& Link = Grouped[{Rows[A], Rows[B]}];
+			auto Kind = ELinkKind::Other;
+			bool Load = false;
+			for (const auto* Use : Uses[B])
+			{
+				if (Capture.Resources[Use->ResourceId].Name != Edge.ResourceName) continue;
+				if (!std::ranges::any_of(Uses[A], [&](const auto* Before) {
+					return Before->ResourceId == Use->ResourceId && Before->Use != ERDGUse::Read;
+				})) continue;
+
+				// Attachment Load preserves previous pixels even for disjoint atlas tiles.
+				const bool Attachment = Use->Access == ERHIAccess::ColorAttachmentReadWrite
+					|| Use->Access == ERHIAccess::DepthStencilReadWrite;
+				if (Use->Use == ERDGUse::Read || (Use->Use == ERDGUse::ReadWrite && !Attachment))
+				{
+					Kind = ELinkKind::Data;
+					break;
+				}
+				Kind = ELinkKind::WriteOrder;
+				Load |= Attachment && Use->LoadAction == ERHIRenderTargetLoadAction::Load;
+			}
+			Link.Kind = std::max(Link.Kind, Kind);
+			if (!Link.Reasons.empty()) Link.Reasons += "\n";
+			if (Kind == ELinkKind::Data) Link.Reasons += "Data · ";
+			if (Kind == ELinkKind::WriteOrder) Link.Reasons += Load ? "Write order (Load) · " : "Write order · ";
+			Link.Reasons += Edge.ResourceName.value_or("Explicit dependency");
+		}
+
+		// Longest predecessor path, independent of the capture's declaration order.
+		const auto N = Passes.size();
+		std::vector<std::vector<size_t>> Next(N);
+		std::vector<size_t> Incoming(N), Ready;
+		for (auto& [Pair, Link] : Grouped)
+		{
+			const auto [From, To] = Pair;
+			Link.From = From;
+			Link.To = To;
+			Links.push_back(std::move(Link));
+			Next[From].push_back(To);
+			++Incoming[To];
+		}
+		Columns.resize(N);
+		for (size_t I = 0; I < N; ++I)
+			if (!Incoming[I]) Ready.push_back(I);
+		for (size_t I = 0; I < Ready.size(); ++I)
+		{
+			const auto From = Ready[I];
+			for (auto To : Next[From])
+			{
+				Columns[To] = std::max(Columns[To], Columns[From] + 1);
+				if (!--Incoming[To]) Ready.push_back(To);
+			}
+		}
+		for (auto Column : Columns)
+		{
+			if (Column >= ColumnSizes.size()) ColumnSizes.resize(Column + 1);
+			Lanes.push_back(ColumnSizes[Column]++);
+		}
 	}
 
 	auto FPassFilter::Find(uint32 Declaration) const -> size_t

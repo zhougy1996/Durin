@@ -167,6 +167,7 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Viewport/MViewportRenderOptions.cpp
 	${_durin_level_editor_private}/Panels/RenderingDiagnostics.cpp
 	${_durin_level_editor_private}/Panels/MRenderingDiagnostics.cpp
+	${_durin_level_editor_private}/Panels/MPassDiagram.cpp
 	${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
 	${_durin_level_editor_private}/Customizations/CameraEditorCustomizations.cpp

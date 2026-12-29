@@ -30,18 +30,23 @@ namespace Durin::LevelEditor
 
 	private:
 		enum class EPage { Overview, Scene, Graph };
+		enum class EGraphView { Neighbors, Graph, List };
 		auto ShowMetrics(const Diagnostics::FMetrics& Rows) -> void;
 		auto SelectPage(EPage Target) -> void;
 		auto ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void;
 		auto RebuildPasses() -> void;
+		auto ShowPasses(EGraphView Target) -> void;
+		auto Navigate(size_t Row) -> std::function<void()>;
 		auto Inspect() -> void;
 
 		double NextUpdate = 0;
 		EPage Page = EPage::Overview;
-		bool Requested = false, Focus = true, Resources = false;
+		EGraphView GraphView = EGraphView::Neighbors;
+		bool Requested = false, Resources = false;
 		std::vector<std::shared_ptr<MButton>> Tabs;
-		std::shared_ptr<MButton> Capture, Settings;
-		std::shared_ptr<MWrappedLabel> Status, Counts;
+		std::shared_ptr<MButton> Capture, Settings, Fit;
+		std::vector<std::shared_ptr<MButton>> ViewButtons;
+		std::shared_ptr<MEllipsisLabel> Status, Counts;
 		std::shared_ptr<MWidgetSwitcher> Switcher;
 		struct FMetricPage
 		{
@@ -57,10 +62,13 @@ namespace Durin::LevelEditor
 			std::unordered_set<std::string> Collapsed;
 		};
 		FMetricPage OverviewPage, ScenePage;
+		std::shared_ptr<MHorizontalBox> Legend;
 		std::shared_ptr<MSizeBox> DiagramSlot, Inspector;
 		std::shared_ptr<MVerticalBox> GraphBody;
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MPassDiagram> Diagram;
+		std::shared_ptr<MScrollBox> PassList;
+		std::vector<std::shared_ptr<MButton>> PassButtons;
 		std::shared_ptr<const FRDGCapture> DisplayedCapture;
 	};
 }

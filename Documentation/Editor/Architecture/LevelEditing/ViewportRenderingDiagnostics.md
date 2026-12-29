@@ -183,15 +183,44 @@ sample every frame. Scene owns feature breakdowns, and Render Graph provides
 pass filtering, pass and resource inspection, and dependency visualization.
 
 The [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp)
-shows matching passes and their direct neighbors. A new filter selects the
-first match. An empty result clears pass details. Hover temporarily focuses
-the incoming and outgoing edges of a pass. Leaving it restores the selection.
-Disable **Focus dependencies** to see all edges. Tooltips identify resources
-and explicit dependencies.
+opens **Neighbors** on the pass with the most direct connections. Its left
+column shows upstream passes in blue and its right column shows downstream
+passes in green. **Full graph** and **List** share the selection. The list
+uses declaration order. Filtering keeps matches and their direct neighbors
+and selects the first match. An empty result clears pass details.
 
-Select a pass to inspect bindings and ranges. **Resources** shows texture
-dimensions, buffer sizes and allocation outcomes. Selection changes preserve
-the resource view.
+In **Full graph**, the [pass canvas](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MPassDiagram.cpp)
+places each pass one column beyond its rightmost visible predecessor. Independent
+passes can share a column. Columns describe dependencies, not GPU timing or
+concurrency. Blue node accents mark graphics, purple marks compute and green
+marks copy. Arrows point downstream. Hover a pass to highlight its connections
+or a wire to see all reasons for that dependency.
+
+Both diagrams use the same line styles. The editor matches the captured
+resource name and shared resource ID against each pass's declared accesses.
+
+- **Data** (solid) connects a writer to a reader, including shader read-write access.
+- **Write order** (dashed) connects successive writes. This includes writable
+  attachments that load existing contents. The inspector marks these as
+  **Write order (Load)**. A load can preserve or use previous pixels.
+- **Other** (dotted) covers explicit dependencies and unclassified accesses.
+
+When several resources connect the same pair, data takes precedence over
+write order, then other. Hover the wire for the individual reasons. Line
+styles describe declared accesses and cannot prove which pixels a shader uses.
+
+Scroll to zoom at the pointer. Drag empty space or use the middle mouse button
+to pan. Click or drag the overview strip to navigate wide graphs. Double-click
+a pass to open **Neighbors**. **Fit** frames the current diagram. Zooming out
+can shorten names to declaration numbers or hide labels at overview scale.
+
+The inspector groups bindings and ranges by input, output and read-write access.
+**From** and **To** show the first dependency reason and navigate between
+passes. Hover for all reasons. For example, successive directional shadow
+cascades preserve and write the same depth atlas subresource, so their
+rectangular viewports still share an ordering dependency.
+**Resources** shows texture dimensions, buffer sizes and allocation outcomes.
+Selection changes preserve the resource view.
 
 Opening the panel without a capture requests the next frame once. If the
 viewport is hidden, show it to let the request complete. Later captures

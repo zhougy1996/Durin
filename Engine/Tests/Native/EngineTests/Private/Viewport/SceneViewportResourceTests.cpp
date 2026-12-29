@@ -19,6 +19,7 @@
 #include "Viewport/ViewportContextMenu.h"
 #include "Viewport/MLevelViewportPane.h"
 #include "Panels/MRenderingDiagnostics.h"
+#include "Panels/MPassDiagram.h"
 #include "Engine/EngineGlobals.h"
 #include "EditorStyle.h"
 #include "Misc/Paths.h"
@@ -400,6 +401,117 @@ namespace Durin
 		EXPECT_TRUE(LevelEditor::Diagnostics::FPassFilter(Graph, "missing").Passes.empty());
 	}
 
+	TEST(FLevelViewportTests, DiagnosticsLayerPassesByDependencyAndGroupParallelLinks)
+	{
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "Composite", .DeclarationIndex = 7}, {.Name = "Shadow", .DeclarationIndex = 9},
+			{.Name = "Depth", .DeclarationIndex = 2}, {.Name = "Color", .DeclarationIndex = 5}};
+		Graph.Dependencies = {{9, 7}, {2, 5, "Depth"}, {5, 7, "Color"}, {5, 7, "Normals"}, {2, 9}};
+		const LevelEditor::Diagnostics::FPassFilter Layout(Graph, "");
+		EXPECT_EQ(Layout.Columns, (std::vector<size_t>{2, 1, 0, 1}));
+		EXPECT_NE(Layout.Lanes[1], Layout.Lanes[3]);
+		ASSERT_EQ(Layout.Links.size(), 4u);
+		EXPECT_EQ(Layout.Links.back().Reasons, "Color\nNormals");
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsDistinguishAtlasLoadsFromReadsAndMixedLinks)
+	{
+		using namespace LevelEditor::Diagnostics;
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "First"}, {.Name = "Second", .DeclarationIndex = 1},
+			{.Name = "Lighting", .DeclarationIndex = 2}};
+		Graph.Resources = {{.Name = "Atlas"}, {.ResourceId = 1, .Name = "Color"}};
+		Graph.Parameters = {
+			{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0,
+				.Use = ERDGUse::ReadWrite, .Access = ERHIAccess::DepthStencilReadWrite},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write}};
+		Graph.Dependencies = {{0, 1, "Atlas"}, {0, 2}, {1, 2, "Atlas"}, {1, 2, "Color"}};
+		const FPassFilter Layout(Graph, "");
+		ASSERT_EQ(Layout.Links.size(), 3u);
+		EXPECT_EQ(Layout.Links[0].Kind, ELinkKind::WriteOrder);
+		EXPECT_TRUE(Layout.Links[0].Reasons.contains("Load"));
+		EXPECT_EQ(Layout.Links[1].Kind, ELinkKind::Other);
+		EXPECT_EQ(Layout.Links[2].Kind, ELinkKind::Data);
+		EXPECT_TRUE(Layout.Links[2].Reasons.contains("Write order"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsCanvasNavigatesPassesAndWires)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		Graph->Passes = {{.Name = "Depth"}, {.Name = "Lighting", .DeclarationIndex = 1}};
+		Graph->Dependencies = {{0, 1, "SceneDepth"}};
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
+		Root.SetStyleSource(Publisher.GetSource());
+		ASSERT_TRUE(Root.SetSurface({600, 240}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		auto ExpectLabels = [&] {
+			auto Paint = Root.Update();
+			EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
+				return Element.GetText() && Element.GetText()->Mask;
+			}), 4);
+		};
+		ExpectLabels();
+		auto Hover = [&](float X, std::string_view Name) {
+			for (float Y = 8; Y < 240; Y += 4)
+			{
+				Root.Dispatch({EMonaInput::Move, {X, Y}});
+				if (auto Tip = Canvas->GetToolTip(); Tip && Tip->Text.contains(Name)) return Y;
+			}
+			return -1.f;
+		};
+		EXPECT_GT(Hover(300, "SceneDepth"), 0);
+		const float Y = Hover(465, "Lighting");
+		ASSERT_GT(Y, 0);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {465, Y}, .bDoubleClick = true}));
+		Root.Dispatch({EMonaInput::Up, {465, Y}});
+		EXPECT_EQ(Canvas->Selection(), 1u);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {465, Y}, .WheelDelta = 2}));
+		EXPECT_GT(Hover(465, "Lighting"), 0);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::MiddleDown, {465, Y}}));
+		Root.Dispatch({EMonaInput::Move, {70, Y}});
+		Root.Dispatch({EMonaInput::MiddleUp, {70, Y}});
+		EXPECT_LT(Hover(465, "Lighting"), 0);
+		Canvas->Fit();
+		ExpectLabels();
+		EXPECT_GT(Hover(465, "Lighting"), 0);
+		Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "light");
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Root.Update();
+		Root.Dispatch({EMonaInput::Move, {300, 120}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Lighting"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsMapNavigatesLongGraphsWithoutChangingSelection)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		for (uint32 I = 0; I < 16; ++I)
+		{
+			Graph->Passes.push_back({.Name = std::format("Pass {}", I), .DeclarationIndex = I});
+			if (I) Graph->Dependencies.push_back({I - 1, I});
+		}
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({900, 600}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Root.Update();
+		const auto Selected = Canvas->Selection();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {16, 558}}));
+		Root.Dispatch({EMonaInput::Move, {882, 558}});
+		Root.Dispatch({EMonaInput::Up, {882, 558}});
+		Root.Update();
+		EXPECT_EQ(Canvas->Selection(), Selected);
+		Root.Dispatch({EMonaInput::Move, {800, 258}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Pass 15"));
+	}
+
 	TEST(FLevelViewportTests, ButtonHoverFollowsPointerTransitions)
 	{
 		std::vector<bool> Changes;
@@ -456,7 +568,7 @@ namespace Durin
 		};
 		auto Click = [&](FName Name) {
 			for (float Y = 4; Y < 240; Y += 6)
-				for (float X = 6; X < 360; X += 24)
+				for (float X = 6; X < 1280; X += 16)
 					for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 						if (Hit->GetName() == Name)
 						{
@@ -483,12 +595,30 @@ namespace Durin
 		EXPECT_FALSE(TimingVisible());
 		ASSERT_TRUE(Click("Scene"));
 		ASSERT_TRUE(Click("Visibility"));
+		ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
+		Update();
 		ASSERT_TRUE(Click("Render Graph"));
 		EXPECT_FALSE(Panel->NeedsMetrics(10));
+		ASSERT_TRUE(Click("FitGraph"));
+		ASSERT_TRUE(Click("PassList"));
 		auto Pass = FindTip("GBuffer");
 		ASSERT_FALSE(Pass.expired());
 		Update();
 		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
+		auto Jump = FindTip("To  Lighting", 990).lock();
+		ASSERT_TRUE(Jump);
+		const auto Bounds = Jump->GetArrangedGeometry().Bounds;
+		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+		Root.Dispatch({EMonaInput::Down, Point});
+		Root.Dispatch({EMonaInput::Up, Point});
+		Update();
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassList"));
+		Pass = FindTip("GBuffer");
+		ASSERT_FALSE(Pass.expired());
 		ASSERT_TRUE(Click("PassFilter"));
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'z'}));
 		Root.Update();
@@ -503,6 +633,8 @@ namespace Durin
 		Update();
 		EXPECT_TRUE(Previous.expired());
 		EXPECT_FALSE(Click("PassFilter"));
+		ASSERT_TRUE(Root.SetSurface({360, 620}, 1));
+		Update();
 		ASSERT_TRUE(Click("Overview"));
 		EXPECT_FALSE(TimingVisible());
 		ASSERT_TRUE(Click("Frame timing (ms)"));

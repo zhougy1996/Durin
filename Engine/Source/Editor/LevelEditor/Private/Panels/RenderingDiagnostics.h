@@ -5,7 +5,6 @@
 namespace Durin
 {
 	enum class ERDGPassType : uint8;
-	enum class ERDGUse : uint8;
 	struct FRDGCapture;
 	struct FRDGParameterCapture;
 	struct FRDGResourceCapture;
@@ -30,6 +29,9 @@ namespace Durin::LevelEditor::Diagnostics
 		float FramesPerSecond, const FRDGCapture* Capture) -> FMetrics;
 	auto Scene(const FSceneViewportStatisticsSnapshot& Snapshot) -> FMetrics;
 
+	// Data takes precedence when multiple reasons share a wire.
+	enum class ELinkKind { Other, WriteOrder, Data };
+
 	// Declaration indices need not be contiguous or in execution order.
 	struct FPassFilter
 	{
@@ -38,6 +40,16 @@ namespace Durin::LevelEditor::Diagnostics
 		std::unordered_map<uint32, size_t> Indices;
 		std::vector<bool> Matches, Visible;
 		std::vector<size_t> Passes, Rows;
+
+		// Links and positions use visible row indices, shared by the list and canvas.
+		struct FLink
+		{
+			size_t From, To;
+			std::string Reasons;
+			ELinkKind Kind = ELinkKind::Other;
+		};
+		std::vector<FLink> Links;
+		std::vector<size_t> Columns, Lanes, ColumnSizes;
 	};
 
 	struct FCaptureState
@@ -59,6 +71,5 @@ namespace Durin::LevelEditor::Diagnostics
 	};
 
 	auto PassTypeLabel(ERDGPassType Type) -> const char*;
-	auto UseLabel(ERDGUse Use) -> const char*;
 	auto DescribeUse(const FRDGParameterCapture& Use, const FRDGResourceCapture& Resource) -> std::string;
 }

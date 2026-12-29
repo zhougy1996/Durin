@@ -1,6 +1,9 @@
 #include "Panels/MRenderingDiagnostics.h"
 
 #include "Client/SceneViewport.h"
+#include "EditorIcons.h"
+#include "Widgets/MSearchBox.h"
+#include "Panels/MPassDiagram.h"
 #include "RDG/RDGDiagnostics.h"
 #include "Settings/EditorSettings.h"
 #include "Widgets/MSplitter.h"
@@ -26,113 +29,6 @@ namespace Durin::LevelEditor
 		}
 	}
 
-	// Each pass owns one row. Keep dependency lines in a separate gutter so the
-	// diagram remains readable in a narrow dock as well as a floating window.
-	struct FPassPlacement
-	{
-		size_t Index;
-		ERDGPassType Type;
-	};
-
-	class MPassDiagram final : public TMonaSlotPanel<FPassPlacement>
-	{
-	public:
-		static constexpr float Step = 50, Gutter = 48;
-		struct FEdge { size_t From, To; bool Explicit; };
-		std::vector<FEdge> Edges;
-		auto PassIndex(size_t Row) const -> size_t { return SlotAt(Row).Value.Index; }
-		auto ButtonAt(size_t Row) const -> MButton& { return static_cast<MButton&>(*SlotAt(Row).Content); }
-
-		std::optional<size_t> Selected;
-		std::function<void()> OnSelectionChanged;
-
-		auto Add(size_t Index, ERDGPassType Type) -> std::shared_ptr<MButton>
-		{
-			const auto Row = SlotCount();
-			std::weak_ptr<MPassDiagram> Weak = std::static_pointer_cast<MPassDiagram>(shared_from_this());
-			auto Button = MNew<MButton>({
-				.OnClick = [Weak, Row] { if (auto Self = Weak.lock()) Self->Select(Row); },
-				.OnHoverChanged = [Weak, Row](bool Inside) {
-					if (auto Self = Weak.lock())
-					{
-						if (Inside) Self->Hovered = Row;
-						else if (Self->Hovered == Row) Self->Hovered.reset();
-						Self->UpdateHighlight();
-					}
-				}});
-			AddSlot({Button, {Index, Type}});
-			return Button;
-		}
-
-		auto Select(size_t Row) -> void
-		{
-			if (Selected == Row) return;
-			if (Selected) ButtonAt(*Selected).SetStyleRole(&FMonaStyles::Tool);
-			Selected = Row;
-			ButtonAt(Row).SetStyleRole(&FMonaStyles::CheckedTool);
-			UpdateHighlight();
-			if (OnSelectionChanged) OnSelectionChanged();
-		}
-
-		auto SetFocusDependencies(bool On) -> void
-		{
-			Focus = On;
-			UpdateHighlight();
-		}
-
-	private:
-		bool Focus = true;
-		std::optional<size_t> Hovered, Active;
-
-		auto UpdateHighlight() -> void
-		{
-			const auto Next = Focus ? (Hovered ? Hovered : Selected) : std::nullopt;
-			if (std::exchange(Active, Next) != Next) Invalidate(EMonaInvalidateWidgetReason::Paint);
-		}
-
-		auto ComputeDesiredSize() const -> FVector2f override
-		{
-			return {Gutter + 180, Step * SlotCount()};
-		}
-
-		auto NodeBounds(FMonaRect Bounds, size_t Row) const -> FMonaRect
-		{
-			const float Width = std::max(0.f, Bounds.Max.x - Bounds.Min.x - Gutter - 6);
-			const bool Wide = Width >= 660;
-			const float Span = Wide ? Width / 3 : Width;
-			const auto Type = SlotAt(Row).Value.Type;
-			const int Lane = !Wide || Type == ERDGPassType::Graphics ? 0 : (Type == ERDGPassType::Compute ? 1 : 2);
-			const float Left = Bounds.Min.x + Gutter + Lane * Span;
-			const float Top = Bounds.Min.y + Step * Row;
-			return {{Left, Top + 2}, {Left + Span, Top + Step - 2}};
-		}
-
-		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
-		{
-			for (size_t I = 0; I < SlotCount(); ++I) Arrange(ButtonAt(I), NodeBounds(Bounds, I));
-		}
-
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
-			for (const auto& [From, To, Explicit] : Edges)
-			{
-				if (Active && *Active != From && *Active != To) continue;
-				const float A = Bounds.Min.y + Step * (From + .64f);
-				const float B = Bounds.Min.y + Step * (To + .36f);
-				if (std::max(A, B) < Clip.Min.y || std::min(A, B) > Clip.Max.y) continue;
-				const float Start = NodeBounds(Bounds, From).Min.x;
-				const float End = NodeBounds(Bounds, To).Min.x;
-				const float X = Bounds.Min.x + Gutter - 10 - 4 * ((From + 3 * To) % 9);
-				const uint32 Color = Explicit ? Style.Alert.Text.Foreground : Style.Caption.Text.Foreground;
-				Out.push_back({{{X, A}, {Start, A + 1}}, Clip, Color});
-				Out.push_back({{{X, std::min(A, B)}, {X + 1, std::max(A, B)}}, Clip, Color});
-				Out.push_back({{{X, B}, {End, B + 1}}, Clip, Color});
-				Out.push_back({{{End - 5, B - 2}, {End, B + 3}}, Clip, Color});
-			}
-		}
-	};
-
 	auto FMonaRenderingDiagnostics::Build(MVerticalBox& Root) -> void
 	{
 		Root.SetName("RenderingDiagnostics");
@@ -140,12 +36,14 @@ namespace Durin::LevelEditor
 		auto Bar = std::make_shared<MHorizontalBox>();
 		Capture = MNew<MButton>({.Caption = "Capture next frame", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; }});
 		Capture->SetName("CaptureNextFrame");
+		Capture->SetStyleRole(&FMonaStyles::Primary);
 		Bar->AddChild(Capture);
 		Settings = MNew<MButton>({.Caption = "Display Settings...", .OnClick = [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); }});
 		Bar->AddChild(Settings, {}, {.Padding = {4, 0, 0, 0}});
-		Root.AddChild(Bar, {}, {.Padding = {4, 4, 4, 0}});
-		Status = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
-		Root.AddChild(Status, {}, {.Padding = {4, 2, 4, 2}});
+		Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+		Counts = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+		Bar->AddChild(Counts, FMonaBoxSize::Fill(), {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+		Root.AddChild(Bar, {}, {.Padding = {6, 5, 6, 0}});
 		auto Pages = std::make_shared<MHorizontalBox>();
 		for (std::string_view Title : {"Overview", "Scene", "Render Graph"})
 		{
@@ -154,34 +52,62 @@ namespace Durin::LevelEditor
 			}});
 			Tab->SetName(FName(Title));
 			Tabs.push_back(Tab);
-			Pages->AddChild(Tab, FMonaBoxSize::Fill(Title == "Render Graph" ? 1.4f : 1.f));
+			Pages->AddChild(Tab, {}, {.Padding = {0, 0, 6, 0}});
 		}
-		Root.AddChild(Pages, {}, {.Padding = {4, 0, 4, 4}});
+		Pages->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		Root.AddChild(Pages, {}, {.Padding = {6, 5, 6, 6}});
 		GraphBody = std::make_shared<MVerticalBox>();
 		GraphBody->SetCollapsed(true);
 		Switcher = MNew<MWidgetSwitcher>({.Slots = {
 			{OverviewPage.Body}, {ScenePage.Body}, {GraphBody, {.Padding = {4, 0, 4, 4}}}
 		}});
 		Root.AddChild(Switcher, FMonaBoxSize::Fill());
-		Counts = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
-		GraphBody->AddChild(Counts);
-		auto Find = std::make_shared<MHorizontalBox>();
-		Find->AddChild(std::make_shared<MLabel>("Filter passes"));
-		Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-		Search->SetOnTextChanged([Weak](std::string_view) {
-			if (auto Self = Weak.lock()) Self->RebuildPasses();
-		});
+		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Mode = [&](const char* Name, const char* Id, EGraphView Target) {
+			auto Button = MNew<MButton>({.Caption = Name, .OnClick = [Weak, Target] {
+				if (auto Self = Weak.lock()) Self->ShowPasses(Target);
+			}});
+			Button->SetName(Id);
+			Tools->AddChild(Button, {}, {.Padding = {0, 0, 4, 0}});
+			ViewButtons.push_back(Button);
+		};
+		Mode("Neighbors", "PassNeighbors", EGraphView::Neighbors);
+		Mode("Full graph", "PassGraph", EGraphView::Graph);
+		Mode("List", "PassList", EGraphView::List);
+		auto Find = MNew<MSearchBox>(MSearchBox::FArguments{}
+			.SearchIcon(EditorIcon(EEditorIcon::Search))
+			.ClearIcon(EditorIcon(EEditorIcon::Close))
+			.HintText("Filter passes")
+			.OnTextChanged([Weak](std::string_view) {
+				if (auto Self = Weak.lock()) Self->RebuildPasses();
+			}));
+		Search = Find->GetInput();
 		Search->SetName("PassFilter");
-		Find->AddChild(Search, FMonaBoxSize::Fill());
-		GraphBody->AddChild(Find);
+		Tools->AddChild(Find, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
+		Legend = std::make_shared<MHorizontalBox>();
+		auto Key = [&](ELinkKind Kind, const char* Label) {
+			Legend->AddChild(std::make_shared<MWireSample>(Kind));
+			Legend->AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Caption),
+				{}, {.Padding = {5, 0, 14, 0}, .Vertical = EMonaAlign::Center});
+		};
+		Key(ELinkKind::Data, "Data");
+		Key(ELinkKind::WriteOrder, "Write order");
+		Key(ELinkKind::Other, "Other");
+		Legend->SetToolTipText("Data includes shader reads. Write order includes attachment loads. Other covers explicit and unclassified dependencies.");
+		Tools->AddChild(Legend);
+		Fit = MNew<MButton>({.Caption = "Fit", .OnClick = [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->Diagram) Self->Diagram->Fit();
+		}});
+		Fit->SetName("FitGraph");
+		Fit->SetToolTipText("Fit all visible passes. Scroll to zoom, drag the background to pan, double-click a pass to frame its neighbors.");
+		Tools->AddChild(Fit);
+		auto Canvas = std::make_shared<MVerticalBox>();
+		Canvas->AddChild(Tools, {}, {.Padding = {0, 0, 6, 6}});
+		DiagramSlot = std::make_shared<MSizeBox>();
+		Canvas->AddChild(DiagramSlot, FMonaBoxSize::Fill());
+		auto Side = std::make_shared<MVerticalBox>();
 		auto Options = std::make_shared<MHorizontalBox>();
-		Options->AddChild(MCheckBox::Create("Focus dependencies", true, [Weak](bool On) {
-			if (auto Self = Weak.lock())
-			{
-				Self->Focus = On;
-				if (Self->Diagram) Self->Diagram->SetFocusDependencies(On);
-			}
-		}));
+		Options->AddChild(std::make_shared<MLabel>("Inspector", &FMonaStyles::Heading), FMonaBoxSize::Fill());
 		Options->AddChild(MCheckBox::Create("Resources", false, [Weak](bool On) {
 			if (auto Self = Weak.lock())
 			{
@@ -189,10 +115,11 @@ namespace Durin::LevelEditor
 				Self->Inspect();
 			}
 		}));
-		GraphBody->AddChild(Options);
-		DiagramSlot = std::make_shared<MSizeBox>();
+		Side->AddChild(Options, {}, {.Padding = {6, 0, 6, 6}});
 		Inspector = std::make_shared<MSizeBox>();
-		GraphBody->AddChild(MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}}), FMonaBoxSize::Fill());
+		Side->AddChild(Inspector, FMonaBoxSize::Fill(), {.Padding = {6, 0, 4, 0}});
+		GraphBody->AddChild(MNew<MSplitter>(EMonaOrientation::Horizontal,
+			{.Panes = {{Canvas, .72f, 240}, {Side, .28f, 160}}}), FMonaBoxSize::Fill());
 		SelectPage(Page);
 	}
 
@@ -202,6 +129,7 @@ namespace Durin::LevelEditor
 		Page = Target;
 		NextUpdate = 0;
 		Settings->SetCollapsed(Page != EPage::Overview);
+		Counts->SetCollapsed(Page != EPage::Graph);
 		for (size_t I = 0; I < Tabs.size(); ++I)
 			Tabs[I]->SetStyleRole(I == size_t(Page) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 	}
@@ -215,7 +143,10 @@ namespace Durin::LevelEditor
 		if (DisplayedCapture && DisplayedCapture.get() != Data)
 		{
 			DisplayedCapture.reset();
+			Counts->SetText("");
 			Diagram.reset();
+			PassList.reset();
+			PassButtons.clear();
 			DiagramSlot->SetContent({});
 			Inspector->SetContent({});
 			GraphBody->SetCollapsed(true);
@@ -311,7 +242,8 @@ namespace Durin::LevelEditor
 					Widget.Bar->SetToolTipText("Fraction of the frame interval, capped at 100%. These ranges cover only part of the frame.");
 					Line->AddChild(Widget.Bar, FMonaBoxSize::Fill(.8f), {.Vertical = EMonaAlign::Center});
 				}
-				Widget.Value = std::make_shared<MWrappedLabel>("");
+				if (Widget.Bar) Widget.Value = std::make_shared<MLabel>("");
+				else Widget.Value = std::make_shared<MWrappedLabel>("");
 				Line->AddChild(Widget.Value, FMonaBoxSize::Fill(Widget.Bar ? .5f : 1.f),
 					{.Padding = {6, 0, 0, 0}, .Horizontal = EMonaAlign::End});
 				Group->AddChild(Line, {}, {.Padding = {8, 2, 8, 2}});
@@ -340,53 +272,78 @@ namespace Durin::LevelEditor
 	auto FMonaRenderingDiagnostics::RebuildPasses() -> void
 	{
 		if (!DisplayedCapture) return;
-		const auto& Graph = *DisplayedCapture;
-		const FPassFilter Projection(Graph, Search->GetCurrentText());
-		Diagram = std::make_shared<MPassDiagram>();
-		std::vector<std::string> Tips(Projection.Passes.size());
-		for (const auto& Edge : Graph.Dependencies)
-		{
-			const auto A = Projection.Find(Edge.BeforePass), B = Projection.Find(Edge.AfterPass);
-			if (A >= Graph.Passes.size() || B >= Graph.Passes.size() || !Projection.Visible[A] || !Projection.Visible[B]) continue;
-			const auto From = Projection.Rows[A], To = Projection.Rows[B];
-			Diagram->Edges.push_back({From, To, !Edge.ResourceName});
-			const auto Name = Edge.ResourceName.value_or("Explicit dependency");
-			Tips[From] += std::format("\nTo {} | {}", Graph.Passes[B].Name, Name);
-			Tips[To] += std::format("\nFrom {} | {}", Graph.Passes[A].Name, Name);
-		}
-		Diagram->SetFocusDependencies(Focus);
-		if (Projection.Passes.empty())
-		{
-			DiagramSlot->SetContent(std::make_shared<MLabel>("No passes match the filter."));
-			Inspect();
-			return;
-		}
-		for (size_t Index : Projection.Passes)
-		{
-			const auto Row = Projection.Rows[Index];
-			const auto& Pass = Graph.Passes[Index];
-			auto Node = Diagram->Add(Index, Pass.Type);
-			auto Body = MNew<MVerticalBox>({.Slots = {
-				{std::make_shared<MEllipsisLabel>(Pass.Name, Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption)},
-				{std::make_shared<MEllipsisLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption)}
-			}});
-			Node->SetContent(Body, {.Padding = {6, 0, 2, 0}, .Vertical = EMonaAlign::Center});
-			Node->SetStyleRole(&FMonaStyles::Tool);
-			Node->SetToolTipText(Pass.Name + Tips[Row]);
-			if (!Diagram->Selected && Projection.Matches[Index]) Diagram->Select(Row);
-		}
+		Diagram = std::make_shared<MPassDiagram>(DisplayedCapture, Search->GetCurrentText());
+		Diagram->OnFocusRequested = [Weak = weak_from_this(), Source = std::weak_ptr(Diagram)] {
+			if (auto Self = Weak.lock(); Self && Self->Diagram == Source.lock()) Self->ShowPasses(EGraphView::Neighbors);
+		};
 		Diagram->OnSelectionChanged = [Weak = weak_from_this(), Source = std::weak_ptr(Diagram)] {
 			if (auto Self = Weak.lock(); Self && Self->Diagram == Source.lock() && !Self->Resources) Self->Inspect();
 		};
-		DiagramSlot->SetContent(Scroll(Diagram));
+		ShowPasses(GraphView);
 		Inspect();
+	}
+
+	auto FMonaRenderingDiagnostics::ShowPasses(EGraphView Target) -> void
+	{
+		GraphView = Target;
+		PassList.reset();
+		PassButtons.clear();
+		for (size_t I = 0; I < ViewButtons.size(); ++I)
+			ViewButtons[I]->SetStyleRole(I == size_t(Target) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+		Legend->SetCollapsed(Target == EGraphView::List);
+		Fit->SetEnabled(Target != EGraphView::List && Diagram && Diagram->Selection().has_value());
+		if (!Diagram || !Diagram->Selection())
+		{
+			DiagramSlot->SetContent(std::make_shared<MLabel>("No passes match the filter."));
+			return;
+		}
+		if (Target != EGraphView::List)
+		{
+			Diagram->SetFocusDependencies(Target == EGraphView::Neighbors);
+			DiagramSlot->SetContent(Diagram);
+			return;
+		}
+		PassList = std::make_shared<MScrollBox>();
+		const auto& Projection = Diagram->Projection;
+		for (auto Index : Projection.Passes)
+		{
+			const auto Row = Projection.Rows[Index];
+			const auto& Pass = DisplayedCapture->Passes[Index];
+			auto Line = std::make_shared<MHorizontalBox>();
+			Line->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
+				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption), FMonaBoxSize::Fill());
+			Line->AddChild(std::make_shared<MLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption));
+			auto Button = MNew<MButton>({.OnClick = Navigate(Row), .Content = Line, .Layout = {.Padding = {6, 2, 6, 2}}});
+			Button->SetStyleRole(Diagram->Selection() == Row ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			Button->SetToolTipText(Diagram->Tips[Row]);
+			PassButtons.push_back(Button);
+			PassList->AddChild(Button);
+		}
+		PassList->RevealRow(*Diagram->Selection());
+		DiagramSlot->SetContent(PassList);
+	}
+
+	auto FMonaRenderingDiagnostics::Navigate(size_t Row) -> std::function<void()>
+	{
+		return [Weak = weak_from_this(), Source = std::weak_ptr(Diagram), Row] {
+			auto Canvas = Source.lock();
+			auto Self = Weak.lock();
+			if (!Canvas || !Self || Self->Diagram != Canvas) return;
+			if (Self->PassList)
+			{
+				Self->PassButtons[*Canvas->Selection()]->SetStyleRole(&FMonaStyles::Tool);
+				Self->PassButtons[Row]->SetStyleRole(&FMonaStyles::CheckedTool);
+				Self->PassList->RevealRow(Row);
+			}
+			Canvas->Select(Row, true);
+		};
 	}
 
 	auto FMonaRenderingDiagnostics::Inspect() -> void
 	{
 		if (!DisplayedCapture) return;
 		const auto& Graph = *DisplayedCapture;
-		const auto Selected = Diagram->Selected;
+		const auto Selected = Diagram->Selection();
 		auto Body = std::make_shared<MVerticalBox>();
 		if (Resources)
 		{
@@ -405,13 +362,40 @@ namespace Durin::LevelEditor
 			const auto& Pass = Graph.Passes[Diagram->PassIndex(*Selected)];
 			Text(Body, Pass.Name, true);
 			Text(Body, std::format("Declaration {} | {}", Pass.DeclarationIndex, PassTypeLabel(Pass.Type)));
-			for (const auto& Field : Graph.Parameters)
+			for (const auto& Edge : Diagram->Projection.Links)
 			{
-				if (Field.PassDeclarationIndex != Pass.DeclarationIndex || !Field.bPresent || Field.ResourceId >= Graph.Resources.size()) continue;
-				const auto& Resource = Graph.Resources[Field.ResourceId];
-				Text(Body, std::format("{} | {}", UseLabel(Field.Use), Resource.Name), true);
-				Text(Body, DescribeUse(Field, Resource));
-				if (!Field.FieldPath.empty()) Text(Body, Field.FieldPath);
+				const bool Incoming = Edge.To == Selected;
+				if (!Incoming && Edge.From != Selected) continue;
+				const auto Row = Incoming ? Edge.From : Edge.To;
+				const auto& Neighbor = Graph.Passes[Diagram->PassIndex(Row)];
+				auto Name = std::format("{}  {}", Incoming ? "From" : "To", Neighbor.Name);
+				auto Label = std::make_shared<MVerticalBox>();
+				Label->AddChild(std::make_shared<MEllipsisLabel>(Name));
+				const auto First = Edge.Reasons.find('\n');
+				auto Reason = Edge.Reasons.substr(0, First);
+				if (First != std::string::npos) Reason += " …";
+				Label->AddChild(std::make_shared<MEllipsisLabel>(Reason, &FMonaStyles::Caption),
+					{}, {.Padding = {16, 0, 0, 0}});
+				auto Link = MNew<MButton>({.OnClick = Navigate(Row), .Content = Label,
+					.Layout = {.Padding = {4, 2, 4, 2}}});
+				Link->SetStyleRole(&FMonaStyles::Tool);
+				Link->SetToolTipText(Name + "\n" + Edge.Reasons);
+				Body->AddChild(Link);
+			}
+			for (const auto Use : {ERDGUse::Read, ERDGUse::ReadWrite, ERDGUse::Write})
+			{
+				bool Heading = true;
+				for (const auto& Field : Graph.Parameters)
+				{
+					if (Field.PassDeclarationIndex != Pass.DeclarationIndex || Field.Use != Use ||
+						!Field.bPresent || Field.ResourceId >= Graph.Resources.size()) continue;
+					if (Heading) Text(Body, Use == ERDGUse::Read ? "Inputs" : Use == ERDGUse::Write ? "Outputs" : "Inputs / Outputs", true);
+					Heading = false;
+					const auto& Resource = Graph.Resources[Field.ResourceId];
+					Text(Body, Resource.Name, true);
+					Text(Body, DescribeUse(Field, Resource));
+					if (!Field.FieldPath.empty()) Text(Body, Field.FieldPath);
+				}
 			}
 		}
 		Inspector->SetContent(Scroll(Body));
