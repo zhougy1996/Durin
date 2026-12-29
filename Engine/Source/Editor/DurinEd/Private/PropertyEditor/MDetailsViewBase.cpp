@@ -6,6 +6,8 @@
 #include "DObject/PropertyChange.h"
 #include "Engine/Actor.h"
 #include "EditorIcons.h"
+#include "EditorToolbar.h"
+#include "Widgets/MResponsiveRow.h"
 #include "Editor/EditorHistoryCommands.h"
 #include "DObject/TransactionObjectEvent.h"
 #include "Mona.h"
@@ -19,7 +21,14 @@ namespace Durin
 		explicit MDetailsForm(const FEditorHistoryCommands* Commands) { if (Commands) History = Commands->Actions; }
 		auto DisableHistory() -> void { History.reset(); }
 		std::shared_ptr<MSearchBox> Search;
-		std::shared_ptr<MButton> Options;
+		std::shared_ptr<MMenuAnchor> Options;
+		bool FiltersActive = false;
+		auto OnStyleChanged() -> void override
+		{
+			if (!Options) return;
+			if (FiltersActive) Options->SetFrameStyle(FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool.Frame);
+			else Options->ClearFrameStyle();
+		}
 		std::shared_ptr<MSizeBox> ResultsSlot = std::make_shared<MSizeBox>();
 		using FToggle = bool PropertyEditor::FDetailFilters::*;
 		std::vector<std::pair<std::shared_ptr<MButton>, FToggle>> Toggles;
@@ -257,6 +266,7 @@ namespace Durin
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
 				.InitialText(Filter)
+				.HintText("Search Properties")
 				.OnTextChanged([Weak = WeakView(), Host = std::weak_ptr(Form)](std::string_view Text) {
 					if (auto Self = Weak.lock(); Self && Self->Form == Host.lock())
 					{
@@ -266,14 +276,6 @@ namespace Durin
 				}));
 			Form->Search->GetInput()->SetName("Search Details");
 			Form->Search->GetInput()->SetToolTipText("Search properties and categories");
-			// Put results first in keyboard traversal while placing the switches above them.
-			auto Area = std::make_shared<MGridPanel>();
-			Area->SetColumnFill(0, 1);
-			Area->SetRowFill(2, 1);
-			// Reserve the options hit target without letting spanning rows widen its track.
-			Area->AddChild(Form->Search, {}, {.Padding = {6, 5, 34, 3}});
-			Area->AddChild(Form->ResultsSlot, {0, 2});
-			auto Tools = std::make_shared<MHorizontalBox>();
 			using FFilters = PropertyEditor::FDetailFilters;
 			auto Switch = [Weak = WeakView(), Host = std::weak_ptr(Form)](MDetailsForm::FToggle Flag) {
 				auto Self = Weak.lock();
@@ -282,44 +284,46 @@ namespace Durin
 				State.*Flag = !(State.*Flag);
 				State.Dirty = true;
 			};
-			auto Toggle = [&](const char* Label, const char* Hint, MDetailsForm::FToggle Flag) {
-				auto Button = MNew<MButton>({.Caption = Label, .OnClick = [Switch, Flag] { Switch(Flag); }});
+			auto Menu = [Weak = WeakView(), Host = std::weak_ptr(Form), Switch] {
+				FMonaMenu Items;
+				auto Self = Weak.lock();
+				auto Panel = Host.lock();
+				if (!Self || !Panel || Self->Form != Panel || !Self->IsCurrent()) return Items;
+				auto Add = [&](const char* Label, MDetailsForm::FToggle Flag) {
+					Items.push_back({Label, {.Execute = [Switch, Flag] { Switch(Flag); }, .IsChecked = [Weak, Flag] {
+						auto View = Weak.lock();
+						return View && View->Filters.*Flag;
+					}}});
+				};
+				Add("Favorites", &FFilters::Favorites);
+				Add("Modified", &FFilters::Modified);
+				Add("Advanced", &FFilters::Advanced);
+				for (auto& Item : Panel->Results->CategoryActions())
+					Items.push_back({std::move(Item.Label), {std::move(Item.Execute)}});
+				return Items;
+			};
+			auto Tools = std::make_shared<MHorizontalBox>();
+			auto Toggle = [&](const char* Label, const char* Hint, EEditorIcon Icon, MDetailsForm::FToggle Flag) {
+				auto Button = MNew<MButton>({.OnClick = [Switch, Flag] { Switch(Flag); }});
+				Button->SetContent(std::make_shared<MEditorIcon>(Icon), {.Padding = {5, 5, 5, 5}});
 				Button->SetName(Label);
 				Button->SetToolTipText(Hint);
 				Form->Toggles.emplace_back(Button, Flag);
-				Tools->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {1, 0, 1, 0}});
+				Tools->AddChild(Button);
 			};
-			Toggle("Favorites", "Show only favorites. Right-click a property to add it.", &FFilters::Favorites);
-			Toggle("Modified", "Show only properties different from their defaults", &FFilters::Modified);
-			Toggle("Advanced", "Show all advanced properties", &FFilters::Advanced);
-			Area->AddChild(Tools, {0, 1}, {.Padding = {4, 0, 4, 1}});
-			Form->Options = MNew<MButton>({.Caption = "", .OnClick = [Weak = WeakView(), Host = std::weak_ptr(Form), Switch] {
-				auto Self = Weak.lock();
-				auto Panel = Host.lock();
-				if (!Self || !Panel || Self->Form != Panel || !Self->IsCurrent()) return;
-				std::vector<PropertyEditor::FDetailMenuItem> Items;
-				auto Add = [&](std::string Label, MDetailsForm::FToggle Flag) {
-					Items.push_back({(Self->Filters.*Flag ? "✓  " : "    ") + Label, [Switch, Flag] { Switch(Flag); }});
-				};
-				Add("Show Only Favorites", &FFilters::Favorites);
-				Add("Show Only Modified Properties", &FFilters::Modified);
-				Add("Show All Advanced Properties", &FFilters::Advanced);
-				auto Categories = Panel->Results->CategoryActions();
-				if (!Categories.empty())
-				{
-					Items.emplace_back();
-					Items.insert(Items.end(), Categories.begin(), Categories.end());
-				}
-				const auto Bounds = Panel->Options->GetArrangedGeometry().Bounds;
-				const PropertyEditor::FDetailMenuHost Menu{Panel, Panel->Menu, Panel->Search->GetInput()};
-				Menu.Open({Bounds.Min.x, Bounds.Max.y}, Panel->Options, std::move(Items));
-			}});
+			Toggle("Favorites", "Show only favorites. Right-click a property to add it.", EEditorIcon::Favorite, &FFilters::Favorites);
+			Toggle("Modified", "Show only properties different from their defaults", EEditorIcon::Modified, &FFilters::Modified);
+			Toggle("Advanced", "Show all advanced properties", EEditorIcon::Advanced, &FFilters::Advanced);
+			auto FullOptions = MMenuAnchor::CreateMenu("…", Menu);
+			FullOptions->SetToolTipText("View Options");
+			Tools->AddChild(FullOptions);
+			Form->Options = MMenuAnchor::CreateMenu("…", std::move(Menu));
 			Form->Options->SetName("DetailsViewOptions");
 			Form->Options->SetToolTipText("View Options");
-			Form->Options->SetStyleRole(&FMonaStyles::Tool);
-			Form->Options->SetContent(std::make_shared<MImage>(EditorIcon(EEditorIcon::More)), {.Padding = {5, 4, 5, 4}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
-			Area->AddChild(Form->Options, {}, {.Padding = {0, 5, 4, 3}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
-			Form->AddChild(Area, FMonaBoxSize::Fill());
+			Form->AddChild(MNew<MResponsiveRow>({.Field = Form->Search,
+				.Choices = {{Tools, 96, FullOptions}, {Form->Options, MSearchBox::MinWidth}}}),
+				{}, {.Padding = {6, 3, 6, 3}});
+			Form->AddChild(Form->ResultsSlot, FMonaBoxSize::Fill());
 			ShowRows();
 		}
 		auto Overlay = std::make_shared<MOverlay>();
@@ -353,8 +357,10 @@ namespace Durin
 	auto MDetailsViewBase::ShowRows() -> void
 	{
 		Filters.BeginProjection();
+		const bool Filtered = Filters.RestrictsRows() || Filters.Advanced;
+		if (std::exchange(Form->FiltersActive, Filtered) != Filtered) Form->OnStyleChanged();
 		for (const auto& [Button, Flag] : Form->Toggles)
-			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Button);
+			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 		const auto Weak = WeakView();
 		const auto Version = RowGeneration;
 		for (const auto& Layout : DetailLayouts)

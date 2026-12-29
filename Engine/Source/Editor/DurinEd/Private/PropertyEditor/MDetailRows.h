@@ -28,6 +28,12 @@ namespace Durin::PropertyEditor
 	private:
 		bool bFavorite = false;
 		std::function<void(bool)> Save;
+		auto OnStyleChanged() -> void override;
+		auto UpdateCaption() -> void;
+		// Widget visibility changes are deferred while input is dispatched.
+		bool bExpanded = true;
+		bool bNested = false;
+		std::shared_ptr<MEllipsisLabel> Caption;
 		std::shared_ptr<MImage> Arrow;
 		std::shared_ptr<MDetailRowBox> Body = std::make_shared<MDetailRowBox>();
 		std::shared_ptr<MDetailColumns> Components;

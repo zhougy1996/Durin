@@ -39,6 +39,12 @@ namespace Durin::PropertyEditor
 		auto Share(float Width) const -> float { return Size->Clamp(Size->NameShare, Available(Width)); }
 
 	private:
+		auto OnStyleChanged() -> void override
+		{
+			auto Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
+			Style.Normal.ScaleTintOpacity(.35f);
+			SetStyle(std::move(Style));
+		}
 		auto GetRange() const -> FRange override
 		{
 			const float Width = Available(GetParent()->GetArrangedGeometry().GetLocalSize().x);
@@ -53,7 +59,6 @@ namespace Durin::PropertyEditor
 	class MDetailRow : public MCompoundWidget
 	{
 	public:
-		explicit MDetailRow(bool Category = false) : bCategory(Category) {}
 		using MCompoundWidget::ReplaceContent;
 		std::function<void(FVector2f)> Open;
 
@@ -70,12 +75,12 @@ namespace Durin::PropertyEditor
 			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
 			auto Rule = Bounds;
 			Rule.Min.y = Bounds.Max.y - 1;
-			Styles.Splitter.Normal.Paint(Out, Rule, Clip);
+			auto Line = Styles.Splitter.Normal;
+			Line.ScaleTintOpacity(.25f);
+			Line.Paint(Out, Rule, Clip);
 			Bounds.Max.y = Rule.Min.y;
-			if (bCategory) FMonaBrush::Solid(Styles.Button.Frame.Background.Tint).Paint(Out, Bounds, Clip);
-			else if (IsHovered()) Styles.Tool.Frame.Hovered.Paint(Out, Bounds, Clip);
+			if (IsHovered()) Styles.Tool.Frame.Hovered.Paint(Out, Bounds, Clip);
 		}
-		bool bCategory;
 	};
 
 	// Custom whole-row groups that participate in the surrounding view's column layout.

@@ -27,7 +27,8 @@ namespace Durin
 			std::shared_ptr<MEditableText> Input;
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
-				if (!Input->HasFocus()) MLabel::OnPaint(Out, Bounds, Clip);
+				if (!Input->HasFocus() && Bounds.Max.x - Bounds.Min.x >= GetCachedDesiredSize().x)
+					MLabel::OnPaint(Out, Bounds, Clip);
 			}
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 		};
@@ -51,7 +52,8 @@ namespace Durin
 
 	auto MSearchBox::Construct(const FArguments& Args) -> bool
 	{
-		AddChild(std::make_shared<MSearchIcon>(Args._SearchIcon), {},
+		Magnifier = std::make_shared<MSearchIcon>(Args._SearchIcon);
+		AddChild(Magnifier, {},
 			{.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
 		auto Field = std::make_shared<MOverlay>();
 		Input = std::make_shared<MEditableText>(Args._InitialText, MEditableText::FCommit{});
@@ -64,17 +66,32 @@ namespace Durin
 		Clear->SetName("Clear filter");
 		Clear->SetToolTipText("Clear search");
 		Clear->SetContent(std::make_shared<MSearchIcon>(Args._ClearIcon), {.Padding = {5, 5, 5, 5}});
+		ClearButton = Clear;
 		AddChild(Clear);
 		Hint->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return !Input->GetCurrentText().empty(); }));
-		Clear->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return Input->GetCurrentText().empty(); }));
+		Clear->SetCollapsed(Args._InitialText.empty());
 		Input->SetOnTextChanged(Args._OnTextChanged);
 		Input->SetOnEditFinished(Args._OnEditFinished);
 		OnStyleChanged();
 		return true;
 	}
 
+	auto MSearchBox::UpdateChildrenAfterLayout() -> void
+	{
+		// Reclaim the magnifier's space for the draft and clear button.
+		const bool Editing = Input->HasFocus() || !Input->GetCurrentText().empty();
+		const float Width = GetArrangedGeometry().GetLocalSize().x;
+		Magnifier->SetCollapsed(Editing && Width < 96);
+		ClearButton->SetCollapsed(Input->GetCurrentText().empty() || Width < MinWidth + 26);
+	}
+
 	auto MSearchBox::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
+		if (Event.Type == EMonaInput::Down)
+		{
+			Input->RequestFocus();
+			return {.bHandled = true};
+		}
 		// The field handles reverting a draft first. An empty search lets its host handle Escape.
 		if (!Event.IsCancel() || !Input->HasFocus() || Input->GetCurrentText().empty()) return {};
 		Input->ResetText("");

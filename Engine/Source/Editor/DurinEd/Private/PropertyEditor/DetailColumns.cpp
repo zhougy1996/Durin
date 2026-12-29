@@ -55,11 +55,10 @@ namespace Durin::PropertyEditor
 		bool Reflow = false;
 		if (Line)
 		{
-			float Cell = 88.f;
-			for (const auto& Value : Values)
-				Cell = std::max(Cell, Value->GetCachedDesiredSize().x + 2 * SidePadding);
+			// Keep equal-length vectors aligned as signs, units and edit drafts change.
+			constexpr float Cell = 88.f;
+			constexpr float Name = 100.f;
 			const float Required = Cell * Values.size() + ResetWidth;
-			const float Name = std::max(100.f, Title->GetCachedDesiredSize().x);
 			const bool Inline = Width >= Name + Required;
 			Line->SetColumnFill(0, Inline ? Name : 1.f);
 			Line->SetColumnFill(1, Inline ? Width - Name : 1.f);

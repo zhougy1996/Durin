@@ -333,7 +333,7 @@ TEST(FReflectedPropertyHandleTests, ComponentRowsDescribeBoundLeavesWithoutWidge
 	const auto Fov = Angle->GetParameters();
 	EXPECT_NEAR(Fov.Step.AsDouble(), 0.1, 1.e-7);
 	EXPECT_EQ(Fov.Precision, 1);
-	EXPECT_EQ(Fov.Units, "deg");
+	EXPECT_EQ(Fov.Units, "°");
 	EXPECT_EQ(Fov.Minimum, 1);
 	EXPECT_EQ(Fov.Maximum, 170);
 	ASSERT_TRUE(Find(Projection, "NearClip"));
@@ -416,7 +416,7 @@ TEST(FReflectedPropertyHandleTests, RotationRowsPreviewAcrossPolesAndFollowExter
 	};
 	const auto Pitch = Find("Pitch"), Yaw = Find("Yaw"), Roll = Find("Roll");
 	ASSERT_TRUE(Pitch && Yaw && Roll);
-	EXPECT_EQ(Pitch->GetParameters().Units, "deg");
+	EXPECT_EQ(Pitch->GetParameters().Units, "°");
 	EXPECT_EQ(Pitch->GetParameters().Step, 0.25);
 	Camera->SetRelativeRotation(Math::MakeQuaternionFromEulerDegrees({13., 17., -32.}));
 	const auto Start = Camera->GetRelativeRotation();

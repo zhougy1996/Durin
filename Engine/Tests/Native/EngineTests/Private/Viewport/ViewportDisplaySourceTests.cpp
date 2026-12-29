@@ -7,6 +7,7 @@
 #include "MonaTestRenderer.h"
 #include "MonaPublicationChecks.h"
 #include "Widgets/MResponsiveToolbar.h"
+#include "Widgets/MResponsiveRow.h"
 #include "Application/MonaPopupWindows.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -3909,6 +3910,49 @@ TEST(FMonaControls, BoundCaptionAndCheckStateFollowTheModelWithoutPublishingInpu
 	Root.Update();
 	EXPECT_TRUE(Check->IsChecked());
 	EXPECT_EQ(Button->GetCaption(), "Disable");
+}
+
+TEST(FMonaControls, ResponsiveRowKeepsDraftAndRetiresHiddenMenus)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Search = MNew<MSearchBox>({});
+	auto Options = MMenuAnchor::CreateMenu("Options", FMonaMenu{{"Action", {[] {}}}});
+	auto More = MMenuAnchor::CreateMenu("…", FMonaMenu{{"Action", {[] {}}}});
+	auto Row = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 120}, {More, 48}}});
+	ASSERT_TRUE(Root.SetSurface({360, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Search->GetInput()));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'a'}));
+	ASSERT_TRUE(Root.SetSurface({100, 80}, 1));
+	Root.Update();
+	EXPECT_TRUE(Search->GetInput()->HasFocus());
+	EXPECT_EQ(Search->GetInput()->GetCurrentText(), "a");
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_TRUE(More->HasFocus());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	ASSERT_TRUE(More->IsOpen());
+	ASSERT_TRUE(Root.SetSurface({360, 80}, 1));
+	Root.Update();
+	EXPECT_FALSE(More->IsOpen());
+	EXPECT_TRUE(Options->HasFocus());
+}
+
+TEST(FMonaControls, ShortcutRowReturnsAfterResizing)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Column = std::make_shared<MVerticalBox>();
+	auto Button = MNew<MButton>({.Caption = "Advanced"});
+	Column->AddChild(MNew<MResponsiveRow>({.Choices = {{Button}}}));
+	ASSERT_TRUE(Root.SetSurface({20, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Column));
+	Root.Update();
+	EXPECT_FALSE(Button->GetArrangedGeometry().IsArranged());
+	ASSERT_TRUE(Root.SetSurface({360, 80}, 1));
+	Root.Update();
+	EXPECT_TRUE(Button->GetArrangedGeometry().IsArranged());
 }
 
 TEST(FMonaControls, SearchReportsOnlyChangesToVisibleText)

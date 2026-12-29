@@ -230,7 +230,7 @@ namespace Durin
 		Styles.Numeric.Field = Styles.Editable;
 		Styles.Numeric.Range = FMonaBrush::Solid(Theme.Focus, {0, 2});
 		Styles.Numeric.Field.Label = Label(Theme.Numeric, (Theme.ControlHeight - Theme.Numeric.LineHeight) * 0.5f, Theme.Foreground);
-		Styles.Numeric.Field.Label.HorizontalPadding = Styles.Button.Label.HorizontalPadding;
+		Styles.Numeric.Field.Label.HorizontalPadding = Theme.Spacing;
 		Styles.Splitter.Normal = Styles.MenuBar;
 		Styles.Splitter.Hovered = FMonaBrush::Solid(Theme.Handle);
 		Styles.Splitter.Active = FMonaBrush::Solid(Theme.Focus);

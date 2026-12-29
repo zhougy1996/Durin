@@ -130,7 +130,7 @@ namespace Durin::PropertyEditor
 		const auto Depth = Path.size() - 2;
 		bool Expanded = true;
 		std::function<void(bool)> Save;
-		if (!Args.Filtering())
+		if (!Args.Filtering() && (!Group->bInlineComponents || Group->bInitiallyCollapsed))
 		{
 			const auto It = Args.Expansion.find(Path);
 			Expanded = It == Args.Expansion.end() ? !Group->bInitiallyCollapsed : It->second;

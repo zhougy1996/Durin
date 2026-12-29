@@ -9,6 +9,7 @@ namespace Durin
 	class MSearchBox final : public MHorizontalBox
 	{
 	public:
+		static constexpr float MinWidth = 22;
 		struct FArguments
 		{
 			MONA_ARGUMENT(FMonaBrush, SearchIcon)
@@ -24,9 +25,12 @@ namespace Durin
 		friend struct FMonaBuilder;
 		MSearchBox() = default;
 		MONA_API auto Construct(const FArguments& Args) -> bool;
+		auto HasDynamicChildren() const -> bool override { return true; }
+		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		MONA_API auto OnStyleChanged() -> void override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		std::shared_ptr<MEditableText> Input;
+		std::shared_ptr<MWidget> Magnifier, ClearButton;
 	};
 }

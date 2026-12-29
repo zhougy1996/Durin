@@ -50,11 +50,17 @@ namespace Durin
 			const float Width = Bounds.Max.x - Bounds.Min.x;
 			const float Tail = ColumnWidth > 0 ? (Width >= 360 ? ColumnWidth : 0.f)
 				: Caption->GetText().empty() ? 0.f : Caption->GetCachedDesiredSize().x + 6;
-			if (Leading) Cell(*Leading, 26);
-			Cell(*Expander, Expander->GetCachedDesiredSize().x);
-			Cell(*Mark, 24);
-			Cell(*NameCell, std::max(0.f, Bounds.Max.x - Bounds.Min.x - Tail));
-			if (Tail) Cell(*Caption, Tail);
+			// Give up optional columns before compressing the tree indent or losing the name.
+			constexpr float MinName = 36, MinArrow = 16;
+			if (Leading && Width >= 26 + MinArrow + MinName) Cell(*Leading, 26);
+			const float Remaining = Bounds.Max.x - Bounds.Min.x;
+			const float Indent = std::min(Expander->GetCachedDesiredSize().x, std::max(MinArrow, Remaining - MinName));
+			Cell(*Expander, Indent);
+			if (Remaining - Indent >= 24 + MinName) Cell(*Mark, 24);
+			const float Available = Bounds.Max.x - Bounds.Min.x;
+			const bool ShowTail = Tail > 0 && Available >= Tail + MinName;
+			Cell(*NameCell, ShowTail ? Available - Tail : Available);
+			if (ShowTail) Cell(*Caption, Tail);
 		}
 	};
 
@@ -109,9 +115,17 @@ namespace Durin
 
 	auto MTreeRow::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (Event.Type != EMonaInput::ContextMenu || !OpenMenu) return MTableRow::OnInput(Event);
-		if (auto Id = GetItemId()) OpenMenu(*Id, Event.Position);
-		return {true};
+		if (Event.Type == EMonaInput::ContextMenu && OpenMenu)
+		{
+			if (auto Id = GetItemId()) OpenMenu(*Id, Event.Position);
+			return {true};
+		}
+		auto Reply = MTableRow::OnInput(Event);
+		// Reveal only after release, so a drag starts at the original row position.
+		if (Event.Type == EMonaInput::Up && Reply.bHandled && IsHovered() && IsItemSelected())
+			if (auto List = GetOwnerList())
+				if (auto Id = GetItemId()) List->RequestScrollIntoView(*Id);
+		return Reply;
 	}
 
 	auto MTreeRow::OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
@@ -133,6 +147,7 @@ namespace Durin
 			if (Run) Run();
 		}});
 		Button->SetStyleRole(&FMonaStyles::Tool);
+		Button->SetToolTipText(Button->GetCaption());
 		Button->SetEnabled(Enabled);
 		if (!Initial && Enabled) Initial = Button;
 		Entries.push_back(Button);

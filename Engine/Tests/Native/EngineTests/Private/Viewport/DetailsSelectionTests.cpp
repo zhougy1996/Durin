@@ -430,6 +430,52 @@ TEST(FDetailsPanelTargetingTests, CategoryExpansionSurvivesDetailsRebuild)
 	View->Close();
 }
 
+TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueChanges)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSceneComponent> Scene(NewObject<DSceneComponent>());
+	Scene->SetRelativeLocationAndRotation({0, 12, 0}, Math::MakeQuaternionFromEulerDegrees({0, -45, 0}));
+	Scene->SetRelativeScale3D({1, 2, 1});
+	auto View = CreateDetailView({});
+	View->SetObject(Scene.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({410, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	Root.TickWidgets();
+	Root.Update();
+	auto FindAxis = [&](double Value) {
+		return FindControl<MNumericDrag>(Root, [Value](auto& Field) { return std::abs(Field.GetNumber() - Value) < .001; });
+	};
+	auto Location = FindAxis(12);
+	auto Rotation = FindAxis(-45);
+	auto Scale = FindAxis(2);
+	ASSERT_TRUE(Location);
+	ASSERT_TRUE(Rotation);
+	ASSERT_TRUE(Scale);
+	auto Left = [](const auto& Field) { return Field->GetArrangedGeometry().Bounds.Min.x; };
+	const auto Initial = Left(Location);
+	Scene->SetRelativeLocation({-123456.75, 12, 0});
+	Root.TickWidgets();
+	Root.Update();
+	auto X = FindAxis(-123456.75);
+	ASSERT_TRUE(X);
+	for (float Width : {410.f, 310.f, 240.f, 410.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({Width, 900}, 1));
+		Root.TickWidgets();
+		Root.Update();
+		for (const auto& Field : {X, Location, Rotation, Scale})
+			ASSERT_TRUE(Field->GetArrangedGeometry().IsArranged());
+		EXPECT_FLOAT_EQ(Left(Location), Left(Rotation));
+		EXPECT_FLOAT_EQ(Left(Location), Left(Scale));
+		if (Width == 240) EXPECT_FLOAT_EQ(Left(Location), Left(X));
+		else EXPECT_GT(Left(Location), Left(X));
+		if (Width == 310) EXPECT_LT(Left(Location), Initial);
+		if (Width == 410) EXPECT_FLOAT_EQ(Left(Location), Initial);
+	}
+	View->Close();
+}
+
 TEST(FDetailsPanelTargetingTests, MixedAxisReusesTheMountedFieldAcrossCommitAndUndo)
 {
 	using namespace Durin;
