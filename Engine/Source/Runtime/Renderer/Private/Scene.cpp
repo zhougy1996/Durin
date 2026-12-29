@@ -298,7 +298,6 @@ namespace Durin
 	auto FScene::InvalidateCollectionBindings(FGuid CollectionId) -> void
 	{
 		WaitForCacheMeshDrawCommandsTask();
-		FRDGBuilder::WaitForAsyncExecuteTask();
 		const auto UsesCollection = [CollectionId](const FMaterial* Material) {
 			if (!Material) return false;
 			const auto& Map = Material->GetRenderingThreadShaderMap();
@@ -545,7 +544,6 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (Materials.empty()) return;
-		FRDGBuilder::WaitForAsyncExecuteTask();
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial);
@@ -1163,11 +1161,5 @@ namespace Durin
 		if (Info == nullptr) return false;
 		OutCloud.Desc = Info->GetProxy().GetDesc();
 		return true;
-	}
-
-	auto FScene::GetVolumetricCloudCount_RenderThread() const -> size_t
-	{
-		CheckRenderingThread();
-		return VolumetricClouds->Num();
 	}
 } // namespace Durin

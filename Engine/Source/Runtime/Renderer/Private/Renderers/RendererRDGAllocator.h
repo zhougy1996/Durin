@@ -26,16 +26,18 @@ namespace Durin
 		~FRendererRDGAllocator();
 		auto SupportsAsyncCompute() const -> bool override { return true; }
 
-		auto PrefersOrderedPoolReuse(std::span<const FRDGAllocationRequest* const> Chain) const -> bool override;
 		auto GetObservedRetainedBytes_RenderThread(
 			ERDGAllocationObservation Observation) const -> uint64;
 		auto Release_RenderThread() -> void;
-		auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override;
+		auto Acquire(const FRDGAllocationRequest& Request,
+			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> void override;
+		auto TryAcquireTransient(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool override;
 		auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void override;
 
-
 	private:
+		auto BorrowStorage(const FRDGAllocationRequest& Request, bool bAliasable,
+			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

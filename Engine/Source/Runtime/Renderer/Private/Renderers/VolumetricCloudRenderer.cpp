@@ -718,7 +718,7 @@ namespace Durin
 		{
 			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), ERDGPassType::Graphics, Parameters,
 				[PublishHistory](FRHICommandListImmediate&) { PublishHistory(nullptr, false); });
-			Graph.MarkPassRoot(Pass, "cloud-view-history");
+			Graph.MarkPassRoot(Pass);
 			return {Spatial, ECloudHistoryStatus::Rejected};
 		}
 
@@ -753,7 +753,7 @@ namespace Durin
 				Timing.Commit();
 				PublishHistory(Output, bAccepted);
 			}, CloudRasterOptions());
-		Graph.MarkPassRoot(Pass, "cloud-view-history");
+		Graph.MarkPassRoot(Pass);
 		return {Candidate, bAccepted ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected};
 	}
 

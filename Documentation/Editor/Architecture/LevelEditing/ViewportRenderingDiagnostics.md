@@ -164,20 +164,19 @@ measurement. No frame-interval-minus-wait remainder is displayed.
 
 The separate `Render sync wait` metric measures the end-of-frame sync call, a
 pacing boundary that may include render-thread, RHI, GPU, Present, or VSync
-backlog; it is not presented as pure VSync time. Overview also reports
-graph-budget values. All frame-timing values publish one synchronized
+backlog; it is not presented as pure VSync time. For captured graphs, Overview reports retained and declared pass counts,
+resource and dependency counts, and compile and execution CPU times. All frame-timing values publish one synchronized
 snapshot every half second while their underlying accumulators continue to
 sample every frame. Scene owns feature breakdowns, and Render Graph provides
-pass filtering, pass/resource inspection, dependency visualization, resource
-lifetimes, and transition counts. Pass filtering compacts the graph to matches
+pass filtering, pass and resource inspection, and dependency visualization. Pass filtering compacts the graph to matches
 plus their direct dependency context. Hovering or selecting a pass focuses its
 incoming and outgoing edges by default, with an opt-out for whole-graph
 inspection. Dependency tooltips show the originating resource name or identify
 an explicit pass dependency. In the [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp),
 wide diagrams separate graphics, compute and copy passes into lanes. Narrow
 diagrams label each pass in one column. Select a pass to inspect bindings
-and ranges below the splitter. Toggle **Resources** to see preparation and
-lifetimes. GPU visibility readback is polled only on the graph page.
+and ranges below the splitter. Toggle **Resources** to see texture dimensions,
+buffer sizes and allocation outcomes. GPU visibility readback is polled only on the graph page.
 
 Opening the panel without a capture requests the next frame once. If the
 viewport is hidden, show it to let the request complete. Later captures

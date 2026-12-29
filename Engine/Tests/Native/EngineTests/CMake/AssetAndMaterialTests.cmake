@@ -275,7 +275,6 @@ durin_add_native_test(MaterialCompilerTests
 		Private/MaterialCompilerTests/TestEnvironment.cpp
 		Private/Materials/MaterialCompilerTests.cpp Private/Materials/MaterialExpressionTests.cpp
 	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Developer/ShaderBuild/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public

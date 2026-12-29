@@ -96,7 +96,7 @@ namespace Durin
 		uint32 MaxTextureDimension = std::numeric_limits<uint32>::max()) -> bool;
 
 	// All fitted directional lights in this view share a single traversal.
-	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
+	auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
 		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags,
 		std::span<FDirectionalShadow> Lights,
 		bool bAllowInstanceRanges, const Tasks::FTask& Publication = {}) -> Tasks::TTask<bool>;

@@ -11,6 +11,9 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHICommandListFence;
 
+	// Service local render dependencies without running later main-queue commands.
+	RENDERCORE_API void WaitForRenderTask(const Tasks::FTask& Task);
+
 	enum class ERenderCommandFenceMode : uint8
 	{
 		RenderThread,

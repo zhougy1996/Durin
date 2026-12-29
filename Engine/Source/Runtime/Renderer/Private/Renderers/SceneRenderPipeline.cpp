@@ -410,7 +410,6 @@ namespace Durin
 		// Hand its closed prefix to RHI before later view/UI work is recorded.
 		if (CommandList.IsRHIThreadEnabled() && CommandList.CanDispatchToRHIThread())
 			CommandList.DispatchToRHIThread();
-		PublishSceneRenderGraphDiagnostics(
-			Graph, OutRenderGraphCapture);
+		if (OutRenderGraphCapture) *OutRenderGraphCapture = Graph.Capture();
 	}
 } // namespace Durin

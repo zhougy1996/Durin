@@ -72,11 +72,10 @@ namespace Durin::RendererPrivate
 		typename PixelShaderType::FParameters* Parameters,
 		const FFullscreenGeometryResources& Geometry,
 		const TPreparedFullscreenPass<PixelShaderType, VertexShaderType>& Draw,
-		const FSceneViewRect& OutputRect, FRDGRasterPassOptions Options = {})
+		const FSceneViewRect& OutputRect, const FRDGRasterPassOptions& Options = {})
 		-> FRDGPassHandle
 	{
 		ClearUnusedGraphResources(Draw.FragmentShader, Parameters);
-		Options.Workload = 1;
 		return Graph.AddRasterPass(Name, Parameters,
 			[Vertices = Geometry.GetVertexBuffer_RenderThread(), Indices = Geometry.GetIndexBuffer_RenderThread(),
 			 Draw, OutputRect](FRHICommandList& Commands, const typename PixelShaderType::FParameters& P) {

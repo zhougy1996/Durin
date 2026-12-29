@@ -48,7 +48,7 @@ namespace Durin
 				}
 				Copy(Commands, std::as_const(Resolved));
 			});
-		Graph.MarkPassRoot(Pass, "Texture readback");
+		Graph.MarkPassRoot(Pass);
 		return Pass;
 	}
 

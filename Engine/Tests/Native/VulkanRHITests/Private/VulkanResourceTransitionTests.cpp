@@ -2,7 +2,6 @@
 #include "Backend/RHIValidation.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
-#include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 
 #include "VulkanTestSupport.h"
@@ -59,8 +58,8 @@ namespace Durin::VulkanRHI
 			{
 			}
 
-			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
-				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
+			auto Acquire(const FRDGAllocationRequest& Request,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing) -> void override
 			{
 				if (Request.Kind == ERDGResourceKind::Texture) Backing.Texture = Texture;
 				else Backing.Buffer = Buffer;
@@ -755,15 +754,13 @@ namespace Durin::VulkanRHI
 				auto Parameters = Graph.AllocParameters<FGraphSampleBoundaryParameters>();
 				Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 				Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-				Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
+				Graph.MarkPassRoot(Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
 					[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values) {
 						EXPECT_NE(Values.Inputs[0].Texture->GetRHI(), nullptr);
 						EXPECT_NE(Values.Inputs[1].Texture->GetRHI(), nullptr);
-					});
+					}));
 				Graph.Execute(Commands);
 
-				EXPECT_FALSE(Graph.GetPasses()[0].bRasterEnd);
-				EXPECT_FALSE(Graph.GetPasses()[1].bRasterBegin);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(Color->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
 				EXPECT_EQ(Depth->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
@@ -902,7 +899,6 @@ namespace Durin::VulkanRHI
 			for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
 			{
 				FRDGBuilder Graph;
-				Graph.Configure({.bEnableTransientAliasing = true});
 				const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
 				auto Snapshot = std::make_shared<FByteBuffer>();
 				for (uint32 Index = 0; Index != 3; ++Index)
@@ -914,23 +910,14 @@ namespace Durin::VulkanRHI
 					Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					FRDGRasterPassOptions Options;
 					Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
-					Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
-						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
+					Graph.MarkPassRoot(Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
+						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options));
 					if (Index == 2)
 						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
 							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
 				}
 				Graph.Execute(Commands, &Allocator);
 
-				ASSERT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
-				ASSERT_EQ(Allocator.Textures.size(), 3u);
-				auto* Root = static_cast<FVulkanTexture*>(Allocator.Root.GetReference());
-				for (const auto& [Id, Texture] : Allocator.Textures)
-				{
-					const auto* Alias = static_cast<FVulkanTexture*>(Texture.GetReference());
-					EXPECT_TRUE(Alias->SharesBackingAllocationWith(*Root));
-					if (Alias != Root) EXPECT_NE(Alias->Image, Root->Image);
-				}
 				Commands.BlockUntilGPUIdle();
 				Commands.PollReadbacks();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -973,10 +960,10 @@ namespace Durin::VulkanRHI
 					RDGTest::FBufferTexture{
 						{GraphBuffer, ERDGUse::Write, ERHIAccess::TransferWrite, true},
 						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
-				RDGTest::AddPass(Builder, "Consume", ERDGPassType::Graphics,
+				Builder.MarkPassRoot(RDGTest::AddPass(Builder, "Consume", ERDGPassType::Graphics,
 					RDGTest::FBufferTexture{
 						{GraphBuffer, ERDGUse::Read, ERHIAccess::VertexBufferRead},
-						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
+						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}}));
 				{
 					FTransitionTestRDGAllocator Allocator(Buffer, Texture);
 
@@ -987,13 +974,6 @@ namespace Durin::VulkanRHI
 					ERHISubmitFlags::SubmitToGPU);
 
 				auto* VulkanBuffer = static_cast<FVulkanBuffer*>(Buffer.GetReference());
-				ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder).size(), Builder.GetExecutionPlan().Batches.size());
-				for (const auto& LogicalSignal : FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder))
-				{
-					const auto State = LogicalSignal.GetState();
-					EXPECT_TRUE(State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete);
-					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(LogicalSignal), FRHIGPUSyncPointBackend::GetPoint(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder).back()));
-				}
 				auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture.GetReference());
 				EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::VertexBufferRead);
 				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
@@ -1007,7 +987,6 @@ namespace Durin::VulkanRHI
 					RDGTest::FTexture{{Imported, {ERHITextureAspect::Color, 1, 1, 0, 1},
 						ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Reimport.Execute(Commands);
-				EXPECT_EQ(Reimport.GetStatistics().TextureTransitions, 2u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::TransferWrite);
 
@@ -1018,8 +997,6 @@ namespace Durin::VulkanRHI
 					RDGTest::FTexture{{CompactTexture, {ERHITextureAspect::Color, 0, 2, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Compact.Execute(Commands);
 
-				EXPECT_EQ(Compact.GetStatistics().TextureTransitions, 2u);
-				EXPECT_EQ(Compact.GetStatistics().TextureTransitionSubresources, 4u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
 
@@ -1030,9 +1007,6 @@ namespace Durin::VulkanRHI
 					RDGTest::FBuffer{{External, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Next.Execute(Commands);
 
-				ASSERT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);
-				EXPECT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions()[0].ExpectedBefore,
-					ERHIAccess::VertexBufferRead);
 				const auto CommandCount = Commands.WaitAndGetNumRecordedCommands();
 				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), CommandCount);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,

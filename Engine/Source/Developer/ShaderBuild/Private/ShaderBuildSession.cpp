@@ -2,7 +2,6 @@
 
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"
-#include "ShaderBuildTrace.h"
 #include "SlangModuleCache.h"
 #include "DerivedDataBuildExecution.h"
 #include "Shader/ShaderCompiledOutput.h"
@@ -246,8 +245,6 @@ namespace Durin
 					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerResult::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
 				if (Context.IsCanceled()) return;
-				ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::BackendCompile,
-					Options->Value.EntryPoints, Options->Value.Frequencies);
 				auto Product = Options->Generated
 					? Compiler->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value,
 						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? &Compiler->MaterialModules : nullptr)

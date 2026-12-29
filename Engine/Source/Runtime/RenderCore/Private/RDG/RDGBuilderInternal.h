@@ -6,23 +6,8 @@
 
 #include "RDGInternal.h"
 
-// The builder transfers the entire graph state to the delete task after asynchronous recording.
 namespace Durin
 {
-	// Recording completion protects graph storage. RHI consumes lists in insertion order.
-	struct FRDGPassRecording
-	{
-		uint32 DeclarationIndex = UINT32_MAX;
-		std::vector<Tasks::FTask> Readers;
-		std::vector<TMoveOnlyFunction<void()>> Publications;
-		FRDGPassRecording() = default;
-		FRDGPassRecording(FRDGPassRecording&&) noexcept = default;
-		auto operator=(FRDGPassRecording&&) noexcept -> FRDGPassRecording& = default;
-		~FRDGPassRecording() { Drain(); }
-		void Drain();
-		void Publish();
-	};
-
 	struct FRDGBuilder::FState
 	{
 		auto ResolveRasterPassInfo(uint32 Index) const -> FRHIRenderPassInfo;
@@ -35,8 +20,6 @@ namespace Durin
 			};
 			std::vector<FBarrierMask> Lowered;
 			std::vector<FRDGResourceBacking> Backings;
-			std::vector<FRDGPassRecording> Recordings;
-			FRDGAllocationStatistics AllocationStatistics;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
 			uint64 Microseconds = 0;
 		};
@@ -65,11 +48,17 @@ namespace Durin
 		{
 			return Name.empty() || NameScope.empty() ? std::string(Name) : std::format("{}/{}", NameScope, Name);
 		}
-		FRDGBuilderOptions Options;
+		bool bMeasureTime = false;
 		uint64 CompileMicroseconds = 0;
 		uint64 Owner = 0;
+		struct FViewState
+		{
+			uint32 LastPass = UINT32_MAX;
+			FRHIView* Native = nullptr;
+			bool bPrepared = false;
+		};
+		std::vector<FViewState> Views;
 		std::vector<RDGPrivate::FGraphResource> Resources;
-		uint32 CreatedViews = 0;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		RDGPrivate::TRDGArray<RDGPrivate::FPassPtr> Passes{Root.GetArrayAllocator()};
 
@@ -78,8 +67,10 @@ namespace Durin
 		auto AllocView(Args&&... Values) -> T*
 		{
 			static_assert(std::is_trivially_destructible_v<T>);
+			require(Views.size() < UINT32_MAX);
 			auto* View = ::new (Root.Alloc(sizeof(T), alignof(T))) T(std::forward<Args>(Values)...);
-			++CreatedViews;
+			View->Index = static_cast<uint32>(Views.size());
+			Views.emplace_back();
 			return View;
 		}
 
@@ -87,6 +78,7 @@ namespace Durin
 
 		auto AddResource(RDGPrivate::FGraphResource Resource) -> void
 		{
+			requiref(Resources.size() < UINT32_MAX, "RDG resource index overflow");
 			checkf(!Resource.Name.empty(), "resource name empty");
 			requiref(!Resource.bExternal || Resource.Texture || Resource.Buffer, "physical resource missing: {}", Resource.Name);
 			requiref(!Resource.bExternal || Resource.DeclaredFinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
@@ -101,24 +93,16 @@ namespace Durin
 		std::vector<Tasks::FTask> ExecuteSetupTasks;
 		// Declarations precede consumers, so a single forward walk resolves all projections and checks.
 		std::vector<TMoveOnlyFunction<void()>> BufferFinalizers;
-		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
 		std::unique_ptr<const FCompiledState> Compiled;
-		bool bParallelExecute = false;
-		Tasks::FTask AsyncExecute;
 		// Destroy blackboard entries before the graph storage they may reference.
 		FRDGBlackboard Blackboard;
 	};
 
-	struct FRDGBuilder::FDiagnostics final
-	{
-		std::vector<FRDGResourceCapture> Resources;
-		std::vector<FRDGParameterCapture> Parameters;
-		std::unordered_map<uint32, std::string> RootReasons;
-	};
-
 	namespace RDGPrivate
 	{
+		enum class EQueueMode : uint8 { GraphicsOnly, Independent, IndependentSharedReads };
+
 		// Freeze only the values used by compilation and recording. No device or allocator borrow.
 		struct FQueuePolicy
 		{
@@ -129,10 +113,9 @@ namespace Durin
 			bool bExecutionTransitions = false;
 
 			bool IsAsync() const { return Mode != EQueueMode::GraphicsOnly; }
-			auto QueueInfo(ERDGQueueAssignment Queue) const -> FRDGPassQueueInfo
+			auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
 			{
-				const bool Independent = IsAsync() && Queue == ERDGQueueAssignment::AsyncCompute;
-				return {Queue, Independent, Independent ? std::optional{Compute} : Graphics};
+				return IsAsync() && Queue == ERDGQueueAssignment::AsyncCompute ? Compute : *Graphics;
 			}
 			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
 			bool UsesResourceBatch(const FRDGResourceTransitionBatch& Batch) const;
@@ -141,39 +124,23 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
-		// Frozen callback and resource access information for one scheduled pass.
-		struct FCompiledPassRuntime final
-		{
-			// Graph declarations and the compiled export stay frozen until the last reader finishes.
-			const FRDGPass& Declaration;
-			// Exclusive end on the first pass of each independent command list.
-			uint32 ParallelPassSetEnd = 0;
-			// Keep native alias barriers outside independently recorded pass sets.
-			bool bBeginsAliasLifetime = false;
-			bool bBeginsOrderedReuse = false;
-		};
-
 		uint64 Owner = 0;
 		// Borrows declarations from the enclosing graph state.
 		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
-		std::vector<FCompiledPassRuntime> RuntimePasses;
+		RDGPrivate::FGraphPassView Declarations;
 		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
-		uint32 DependencyCount = 0;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
-		RDGPrivate::FRDGSentinelPass ExportPass;
+		FRDGPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
 		RDGPrivate::FQueuePolicy Queues;
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;
-		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations,
-			std::span<const uint32> DeclarationToPass,
-			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
-		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission,
-			bool bEnableTransientAliasing, uint32 MinAliasBufferBytes, const FRDGResourceAllocator* Allocator) -> void;
-		auto PrepareRecording(std::span<const FRDGSubmissionId> PassToSubmission) -> void;
+		auto GetPass(uint32 Index) const -> const FRDGPass& { return Declarations[Passes[Index].DeclarationIndex]; }
+		auto PrepareBarriers(std::span<const uint32> DeclarationToPass) -> std::vector<FRDGSubmissionId>;
+		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission) -> void;
 	};
 
 }

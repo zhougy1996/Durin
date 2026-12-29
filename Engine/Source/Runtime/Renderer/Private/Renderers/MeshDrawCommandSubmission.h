@@ -17,7 +17,6 @@ namespace Durin::RendererPrivate
 		uint32 MinDrawsPerCommandList = 64;
 	};
 
-	// Open passes join locally. Complete RDG passes transfer recording to the graph.
 	class FParallelCommandListSet : public FMeshDrawRecordingPolicy
 	{
 	public:
@@ -25,21 +24,18 @@ namespace Durin::RendererPrivate
 		RENDERER_API ~FParallelCommandListSet();
 		FParallelCommandListSet(const FParallelCommandListSet&) = delete;
 		auto operator=(const FParallelCommandListSet&) -> FParallelCommandListSet& = delete;
-		// Prepare runs on the caller before the worker starts. The set owns and joins both list and task.
-		RENDERER_API auto NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
-			TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare = {}) -> Tasks::FTask;
-		RENDERER_API auto Dispatch() -> bool;
 		auto GetParentCommandList() const -> FRHICommandList& { return Parent; }
 		auto SetViewportAndScissor(FRHICommandList& Commands) const -> void;
 		auto GetCompletePass() const -> const FRHIParallelRenderPassRef& { return CompletePass; }
 		float MinDepth = 0.0f, MaxDepth = 1.0f;
 	private:
 		friend struct FParallelMeshDrawCommandPass;
-		auto InsertRecordingPass() -> void;
+		auto NewParallelCommandList(TMoveOnlyFunction<bool(FRHISubCommandList&)> Record) -> void;
+		auto Dispatch() -> bool;
 		struct FRecording
 		{
 			std::unique_ptr<FRHISubCommandList> Commands;
-			Tasks::FTask Completion;
+			Tasks::TTask<bool> Completion;
 		};
 		FRHICommandList& Parent;
 		FRHIParallelRenderPassRef CompletePass;

@@ -20,14 +20,13 @@ namespace Durin
 
 	class FBarrierRecordingContext : public IRHICommandContext, public IRHICommandSubmission
 	{
+		std::vector<FRHITransitionInfo> Transitions;
+
 	public:
-		std::vector<std::string> BarrierOperations;
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override
 		{ ADD_FAILURE() << "Unexpected render pass"; }
 		auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override
 		{ ADD_FAILURE() << "Unexpected vertex buffer binding"; }
-		std::vector<std::vector<FRHITransitionInfo>> BufferBatches;
-		std::vector<std::vector<FRHITransitionInfo>> TextureBatches;
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
@@ -71,26 +70,22 @@ namespace Durin
 		}
 		void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 		{
-			std::vector<FRHITransitionInfo> Buffers, Textures;
-			for (const auto& Info : Infos) (Info.Buffer ? Buffers : Textures).push_back(Info);
-			if (!Buffers.empty())
-			{
-				BarrierOperations.emplace_back("FullBuffer");
-				BufferBatches.emplace_back(std::move(Buffers));
-			}
-			if (!Textures.empty())
-			{
-				BarrierOperations.emplace_back("FullTexture");
-				TextureBatches.emplace_back(std::move(Textures));
-			}
+			Transitions.insert(Transitions.end(), Infos.begin(), Infos.end());
 		}
-		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void override
-		{ BarrierOperations.emplace_back("BeginSplit"); }
-		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
+		void RHIBeginTransition(const std::shared_ptr<FRHITransition>&) override {}
+		void RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) override
 		{
-			BarrierOperations.emplace_back("EndSplit");
 			IRHICommandContext::RHIEndTransition(Transition);
 		}
+
+		// Query a single subresource at replay, independent of barrier grouping.
+		auto LastAccess(const FRHIResourceRange& Range) const -> ERHIAccess
+		{
+			for (auto It = Transitions.rbegin(); It != Transitions.rend(); ++It)
+				if (It->Overlaps(Range)) return It->RequiredAfter;
+			return ERHIAccess::None;
+		}
+
 		auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination, std::span<const FRHIBufferCopyRegion> Regions) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHICopyBuffer"; }
 		auto RHICopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination, std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override

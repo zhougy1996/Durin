@@ -32,10 +32,9 @@ namespace Durin
 	{
 	public:
 		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, FInstanceCullingResources& InResources);
-		auto BeginDeferredCulling(bool bAllowAsyncCompute) -> void
+		auto BeginDeferredCulling() -> void
 		{
 			DeferredContext = nullptr;
-			bAsyncCompute = bAllowAsyncCompute;
 		}
 
 	private:
@@ -46,7 +45,6 @@ namespace Durin
 		auto DeclareBatch(FInstanceCullingMergedContext& Merged, RendererPrivate::EMeshPipelinePass Phase) -> void;
 		FSceneUniformBuffer& SceneUniforms;
 		FInstanceCullingMergedContext* DeferredContext = nullptr;
-		bool bAsyncCompute = false;
 		bool bSupportsIndirectDraw = false;
 		FRDGBuilder& Graph;
 		uint32 MaxStorageBytes = UINT32_MAX;

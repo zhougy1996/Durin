@@ -8,7 +8,7 @@ namespace Durin
 	{
 		RequireBuilding();
 		requiref(State->Passes.empty() && !Diagnostics, "BeginCapture must be called once before the first RDG pass.");
-		Diagnostics = std::make_unique<FDiagnostics>();
+		Diagnostics = std::make_unique<FRDGCapture>();
 	}
 
 	// Capture and validation errors need declaration order and paths, including absent array slots.
@@ -50,12 +50,20 @@ namespace Durin
 		return Result;
 	}
 
-	void FRDGBuilder::CollectDiagnostics()
+	void FRDGBuilder::CollectDiagnostics(const std::vector<bool>& Retained)
 	{
-		auto* Result = Diagnostics.get();
+		auto& Result = *Diagnostics;
+		Result.DeclaredPasses = static_cast<uint32>(State->Passes.size());
 		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
 			const auto& Pass = *State->Passes[Index];
+			if (Retained[Index])
+			{
+				Result.Passes.push_back({std::string(Pass.Name), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName});
+				for (const auto& Producer : Pass.Producers)
+					Result.Dependencies.push_back({Producer.PassIndex, Index,
+						Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
+			}
 			EnumerateDiagnosticFields(Pass.GetParameters(),
 				[&](const auto& Member, uint32 Slot, const void* Data, const std::string& Path) {
 					FAttachmentAccess Uses;
@@ -81,7 +89,7 @@ namespace Durin
 						if (Use.BufferView) BindingType = Use.BufferView->GetBindingType();
 						else if (Member.Kind == ERDGParameterMemberKind::TextureSRV) BindingType = ERHIBindingType::Texture;
 						else if (Member.Kind == ERDGParameterMemberKind::TextureUAV) BindingType = ERHIBindingType::StorageImage;
-						Result->Parameters.push_back({
+						Result.Parameters.push_back({
 							.PassDeclarationIndex = Index,
 							.FieldPath = std::move(FieldPath),
 							.Kind = Member.Kind,
@@ -107,12 +115,12 @@ namespace Durin
 						Capture(Uses.Secondary, Path + (Uses.Secondary.ColorSlot == UINT32_MAX ? ".Stencil" : ".Resolve"));
 				});
 		}
-		for (uint32 Index = 0; Index < State->Compiled->Resources.size(); ++Index)
+		for (uint32 Index = 0; Index < State->Resources.size(); ++Index)
 		{
-			const auto& Resource = State->Compiled->Resources[Index];
+			const auto& Resource = State->Resources[Index];
 			const auto& Lifetime = State->Compiled->ResourceLifetimes[Index];
-			Result->Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal, "unused"});
-			auto& Capture = Result->Resources.back();
+			Result.Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal});
+			auto& Capture = Result.Resources.back();
 			if (Resource.GraphTexture)
 			{
 				Capture.TextureFormat = Resource.GraphTexture->Desc.Format;
@@ -125,137 +133,22 @@ namespace Durin
 				Capture.BufferSize = Resource.GraphBuffer->GetDesc().Size;
 				Capture.BufferStride = Resource.GraphBuffer->GetDesc().Stride;
 			}
-			Capture.Preparation = Lifetime.IsCulled() ? "culled"
-				: Resource.bExternal ? "external"
-				: "requested";
 			Capture.AllocationDisposition = Lifetime.IsCulled() ? "culled"
 				: Resource.bExternal ? "external"
 				: "pending";
 		}
-
 	}
 
-	auto FRDGBuilder::GetPasses() const
-		-> const std::vector<FRDGCompiledPass>& { return State->Compiled->Passes; }
-
-	auto FRDGBuilder::GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>
+	auto FRDGBuilder::GetTiming() const -> FRDGTiming
 	{
-		if (State->Lifecycle != ERDGBuilderState::Recorded || Pass.Owner != State->Owner
-			|| Pass.Index >= State->Passes.size()) return std::nullopt;
-		const auto Scheduled = State->Compiled->ScheduledQueues[Pass.Index];
-		if (!Scheduled) return std::nullopt;
-		return State->Compiled->Queues.QueueInfo(*Scheduled);
-	}
-
-	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&
-	{ return State->Compiled->FinalBarriers; }
-	auto FRDGBuilder::GetExecutionPlan() const -> const FRDGExecutionPlan&
-	{ return State->Compiled->ExecutionPlan; }
-
-	auto FRDGBuilder::GetSubmissionSyncPoints() const -> const std::vector<FRHIGPUSyncPointRef>&
-	{ return State->Execution.SubmissionSyncPoints; }
-
-	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics
-	{
-		FRDGStatistics Result;
-		Result.DeclaredPasses = static_cast<uint32>(State->Compiled->ScheduledQueues.size());
-		Result.CreatedViews = State->CreatedViews;
-		Result.ScheduledPasses = static_cast<uint32>(State->Compiled->Passes.size());
-		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
-		Result.Dependencies = State->Compiled->DependencyCount;
-		Result.BufferTransitions = static_cast<uint32>(
-			State->Compiled->FinalBarriers.GetBufferTransitions().size());
-		Result.TextureTransitions = static_cast<uint32>(
-			State->Compiled->FinalBarriers.GetTextureTransitions().size());
-		auto CountSubresources = [&](const FRDGBarrierBatch& Batch) {
-			for (const auto& Transition : Batch.GetTextureTransitions())
-				Result.TextureTransitionSubresources += Transition.Range.NumMips * Transition.Range.NumArrayLayers;
-		};
-		CountSubresources(State->Compiled->FinalBarriers);
-		for (const auto& Pass : State->Compiled->Passes)
-		{
-			CountSubresources(Pass.Barriers);
-			Result.BufferTransitions += static_cast<uint32>(Pass.Barriers.GetBufferTransitions().size());
-			Result.TextureTransitions += static_cast<uint32>(Pass.Barriers.GetTextureTransitions().size());
-		}
-		Result.CompileMicroseconds = State->CompileMicroseconds;
-		Result.ExecuteMicroseconds =
-			State->Execution.Microseconds;
-		return Result;
+		return {State->CompileMicroseconds, State->Execution.Microseconds};
 	}
 
 	auto FRDGBuilder::Capture() const -> FRDGCapture
 	{
 		requiref(Diagnostics, "RDG capture was not enabled. Call BeginCapture before declaring passes.");
-		FRDGCapture Result;
-		Result.bCompiled = State->bCompiled;
-		Result.Budget = State->Options.Budget;
-		Result.Statistics = GetStatistics();
-		Result.AllocationStatistics = State->Execution.AllocationStatistics;
-		Result.Resources = Diagnostics->Resources;
-		Result.Parameters = Diagnostics->Parameters;
-		// Each handoff indexes the final executable batch after raster placement.
-		const auto& Plan = State->Compiled->ExecutionPlan;
-		for (const auto& Handoff : Plan.Handoffs)
-		{
-			const bool bFinal = Handoff.ConsumerPass == State->Compiled->Passes.size();
-			const auto& Batch = bFinal ? State->Compiled->FinalBarriers : State->Compiled->Passes[Handoff.ConsumerPass].Barriers;
-			FRDGTransition Event{.ResourceId = Handoff.ResourceId,
-				.PassIndex = bFinal ? UINT32_MAX : Handoff.ConsumerPass, .bFinal = bFinal,
-				.SrcPipelines = Plan.SourcePipelines(Handoff),
-				.DstPipelines = Handoff.BatchIndex ? Plan.ResourceTransitions[*Handoff.BatchIndex].Ends.Pipelines()
-					: RDGLogicalPipeline(Plan.Batches[Handoff.Consumer.Index].Queue),
-				.BatchIndex = Handoff.BatchIndex};
-			if (Handoff.bTexture)
-			{
-				const auto& Barrier = Batch.GetTextureTransitions()[Handoff.TransitionIndex];
-				Event.TextureRange = Barrier.Range;
-				Event.Before = Barrier.ExpectedBefore;
-				Event.After = Barrier.RequiredAfter;
-				Event.bDiscardTextureContents = Barrier.bDiscardContents;
-			}
-			else
-			{
-				const auto& Barrier = Batch.GetBufferTransitions()[Handoff.TransitionIndex];
-				Event.Before = Barrier.ExpectedBefore;
-				Event.After = Barrier.RequiredAfter;
-			}
-			Result.Transitions.push_back(Event);
-		}
-		std::ranges::stable_sort(Result.Transitions, {}, &FRDGTransition::PassIndex);
-		Result.Dependencies.reserve(State->Compiled->DependencyCount);
-		Result.Passes.reserve(State->Compiled->Passes.size());
-		for (size_t Index = 0; Index < State->Compiled->Passes.size(); ++Index)
-		{
-			const auto& Pass = State->Compiled->Passes[Index];
-			const auto& Declaration = State->Compiled->RuntimePasses[Index].Declaration;
-			for (const auto& Producer : Declaration.Producers)
-				Result.Dependencies.push_back({Producer.PassIndex, Pass.DeclarationIndex,
-					Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
-			Result.Passes.push_back({std::string(Pass.Name), Pass.Type, Pass.DeclarationIndex,
-				Declaration.IsSentinel() ? "" : Declaration.GetParameters().GetMetadata()->StructName,
-				static_cast<uint32>(Pass.Barriers.GetBufferTransitions().size()),
-				static_cast<uint32>(Pass.Barriers.GetTextureTransitions().size()),
-				Pass.bRaster, Pass.bRasterBegin, Pass.bRasterEnd});
-		}
-		std::ranges::sort(Result.Dependencies, [](const auto& A, const auto& B) {
-			return std::tie(A.BeforePass, A.AfterPass) < std::tie(B.BeforePass, B.AfterPass);
-		});
-		Result.ResourceLifetimes = State->Compiled->ResourceLifetimes;
-		Result.CullingDecisions.reserve(State->Compiled->ScheduledQueues.size());
-		for (uint32 Index = 0; Index < State->Compiled->ScheduledQueues.size(); ++Index)
-		{
-			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &State->Compiled->ExportPass);
-			const bool bCulled = !State->Compiled->ScheduledQueues[Index].has_value();
-			auto& Decision = Result.CullingDecisions.emplace_back(std::string(Pass.Name), bCulled);
-			if (bCulled) Decision.Reason = "unreachable from a root";
-			else if (!Pass.bRoot) Decision.Reason = "producer dependency";
-			else if (Pass.IsSentinel()) Decision.Reason = "graph output";
-			else if (const auto It = Diagnostics->RootReasons.find(Index); It != Diagnostics->RootReasons.end())
-				Decision.Reason = It->second;
-			else Decision.Reason = "external write";
-		}
-		Result.ExecutionPlan = State->Compiled->ExecutionPlan;
+		auto Result = *Diagnostics;
+		Result.Timing = GetTiming();
 		return Result;
 	}
 }

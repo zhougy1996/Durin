@@ -72,8 +72,6 @@ namespace Durin
 	auto FRendererResources::ReleaseDeviceResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
-		FRDGBuilder::WaitForAsyncExecuteTask();
-		FRDGBuilder::WaitForAsyncDeleteTask();
 		EmptyLocalLights = nullptr;
 		BlackSkyIrradianceSH = nullptr;
 		EmptyWaterData = nullptr;

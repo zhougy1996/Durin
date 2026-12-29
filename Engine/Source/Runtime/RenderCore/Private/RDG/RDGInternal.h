@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDG.h"
+#include "RDGExecutionPlan.h"
+#include "RDGPass.h"
+#include "RDGResourceState.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
@@ -11,6 +14,31 @@
 
 namespace Durin
 {
+	// Reports the retained scheduled interval of one declared resource.
+	struct FRDGResourceLifetime final
+	{
+		uint32 FirstPass = UINT32_MAX;
+		uint32 LastPass = 0;
+		uint32 AliasSourceId = UINT32_MAX;
+		uint32 AliasConsumerPass = UINT32_MAX;
+
+		auto IsCulled() const -> bool { return FirstPass == UINT32_MAX; }
+	};
+
+	// Records one exact pointer-free transition at a pass or graph boundary.
+	struct FRDGTransition final
+	{
+		uint32 ResourceId = 0;
+		uint32 PassIndex = std::numeric_limits<uint32>::max();
+		ERHIAccess Before = ERHIAccess::None;
+		ERHIAccess After = ERHIAccess::None;
+		FRHITextureSubresourceRange TextureRange{};
+		bool bFinal = false;
+		bool bDiscardTextureContents = false;
+		ERHIPipeline SrcPipelines = ERHIPipeline::Graphics;
+		ERHIPipeline DstPipelines = ERHIPipeline::Graphics;
+	};
+
 	class FRDGPassResources;
 	struct FRDGBufferTransfer final
 	{
@@ -134,29 +162,19 @@ namespace Durin::RDGPrivate
 		std::shared_ptr<FRHITextureViewCache> ExternalViewCache;
 		FBufferRHIRef Buffer;
 		uint32 ObservationTag = 0;
-		auto GetTrackingStates() const -> std::span<FSubresourceTrackingState>
-		{
-			if (GraphTexture) return GraphTexture->TrackingStates.AsSpan();
-			check(GraphBuffer);
-			return {&GraphBuffer->TrackingStates, 1};
-		}
+		uint32 LastDeclaredPass = UINT32_MAX;
+		uint32 PassStateIndex = 0;
+		std::span<FSubresourceTrackingState> TrackingStates;
+
 		auto GetTrackingState(size_t SubresourceIndex) const -> FSubresourceTrackingState&
 		{
-			const auto States = GetTrackingStates();
-			check(SubresourceIndex < States.size());
-			return States[SubresourceIndex];
-		}
-		void InitTrackingStates(FRDGAllocator& Arena, uint32 Count);
-		auto GetDeclaredSubresourceCount() const -> uint32
-		{
-			if (GraphTexture)
-				return GraphTexture->LastDeclaredPass != UINT32_MAX ? GraphTexture->GetSubresourceCount() : 0;
-			return GraphBuffer && GraphBuffer->LastDeclaredPass != UINT32_MAX ? 1u : 0u;
+			check(SubresourceIndex < TrackingStates.size());
+			return TrackingStates[SubresourceIndex];
 		}
 		auto GetTextureRange(size_t Index) const -> FRHITextureSubresourceRange
 		{
-			check(Index < GetTrackingStates().size());
-			if (GraphTexture) return GraphTexture->GetSubresourceRange(static_cast<uint32>(Index));
+			check(Index < TrackingStates.size());
+			if (GraphTexture) return FTextureLayout(*GraphTexture).Range(static_cast<uint32>(Index));
 			check(GraphBuffer);
 			return {};
 		}
@@ -186,18 +204,6 @@ namespace Durin::RDGPrivate
 		{
 			return bExternal && InitialAccess != ERHIAccess::None
 				&& !EnumHasAnyFlags(InitialAccess, ERHIAccess::Discard);
-		}
-	};
-
-	struct FRDGSentinelPass final : FRDGPass
-	{
-		FRDGSentinelPass() : FRDGPass({"RDG.Export", ERDGPassType::Graphics, {}, std::nullopt}, EMode::Sentinel)
-		{
-			bRoot = true;
-		}
-		void Execute(FRHICommandList&) const override
-		{
-			require(false);
 		}
 	};
 
@@ -282,6 +288,7 @@ namespace Durin::RDGPrivate
 		auto AllocArray(size_t Count) -> T*
 		{
 			static_assert(std::is_trivially_destructible_v<T>);
+			require(Count <= std::numeric_limits<size_t>::max() / sizeof(T));
 			auto* Values = static_cast<T*>(Alloc(sizeof(T) * Count, alignof(T)));
 			std::uninitialized_value_construct_n(Values, Count);
 			return Values;
@@ -316,8 +323,6 @@ namespace Durin::RDGPrivate
 	// Resource final states and graph topology are validated separately.
 	auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool;
 
-	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit) -> std::string;
-
 	using FSubresourceState = FRDGPass::FSubresourceState;
 
 	// Coalesce layers before mips. Both the resource index and the compact
@@ -326,12 +331,12 @@ namespace Durin::RDGPrivate
 	bool EnumerateBarrierSubresources(const FRDGTexture& Texture,
 		const FRHITextureSubresourceRange& Range, F&& Visit)
 	{
-		const auto Layout = Texture.GetSubresourceLayout();
+		const FTextureLayout Layout(Texture);
 		uint32 PlaneBase = 0;
 		for (auto Bits = static_cast<uint32>(Range.Aspects); Bits; Bits &= Bits - 1)
 		{
 			const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Bits));
-			const uint32 First = Texture.GetSubresourceIndex(Aspect, Range.FirstMip, Range.FirstArrayLayer);
+			const uint32 First = Layout.Index(Aspect, Range.FirstMip, Range.FirstArrayLayer);
 			for (uint32 Mip = 0; Mip < Range.NumMips; ++Mip)
 				for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer)
 					if (!Visit(First + Mip + Layer * Layout.NumMips,
@@ -346,7 +351,7 @@ namespace Durin::RDGPrivate
 	bool EnumeratePassSubresources(const FRDGPass::FTextureState& Entry, FBegin&& Begin)
 	{
 		const auto& State = Entry.State;
-		if (Entry.Texture->GetSubresourceCount() == 1)
+		if (FTextureLayout(*Entry.Texture).Count() == 1)
 		{
 			auto Visit = Begin(Entry, 1);
 			return Visit(0, 0, State, true);
@@ -397,15 +402,15 @@ namespace Durin::RDGPrivate
 	template <typename FTransitionVisitor, typename FUseBeginVisitor>
 	auto TraverseExecutionStates(std::span<FGraphResource> Resources, const FGraphPassView& Passes,
 		std::span<const FRDGCompiledPass> ScheduledPasses,
-		std::span<const FRDGResourceLifetime> Lifetimes, bool bAsyncEnabled,
+		std::span<const FRDGResourceLifetime> Lifetimes,
 		FTransitionVisitor&& OnTransition,
-		FUseBeginVisitor&& OnUseBegin) -> bool
+		FUseBeginVisitor&& OnUseBegin) -> void
 	{
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
 			if (Lifetimes[Id].IsCulled()) continue;
 			auto& Resource = Resources[Id];
-			for (auto& State : Resource.GetTrackingStates())
+			for (auto& State : Resource.TrackingStates)
 				std::construct_at(&State.Barrier, FBarrierState{.Access = Resource.InitialAccess});
 		}
 
@@ -413,9 +418,8 @@ namespace Durin::RDGPrivate
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
 			const auto& Pass = Passes[DeclarationIndex];
-			const auto Queue = bAsyncEnabled && Pass.bAsyncComputeEligible
-				? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
-			if (!VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
+			const auto Queue = Pass.GetLogicalQueue();
+			VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 				bool bFirstSubresource, const FMergeState* MergeState) {
 					auto& Resource = Resources[Use.ResourceIndex];
 					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
@@ -423,7 +427,7 @@ namespace Durin::RDGPrivate
 					const auto* Local = MergeState->Local;
 					const auto* Interval = Local ? Local->Interval : nullptr;
 					if (Interval && Interval->bRejected) Interval = nullptr;
-					if (bFirstSubresource && !OnUseBegin(DeclarationIndex)) return false;
+					if (bFirstSubresource) OnUseBegin();
 					// Consume the whole interval once. Later declarations remain visible
 					// for hazards, lifetimes and capture, but cannot transfer ownership.
 					if (Interval && PassIndex != std::min(Interval->First[0], Interval->First[1])) return true;
@@ -433,9 +437,9 @@ namespace Durin::RDGPrivate
 					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Pipelines != Pipelines)
 					{
 						const auto Range = Resource.GetTextureRange(SubresourceIndex);
-						if (!OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
+						OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
 							Range, false, Use.bDiscard && History.Access != ERHIAccess::Tracked,
-							History.Pipelines, Pipelines}, History.LastUsers, Interval)) return false;
+							History.Pipelines, Pipelines}, History.LastUsers, Interval);
 					}
 					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
 					if (Interval) History.LastUsers = Interval->Last;
@@ -447,7 +451,7 @@ namespace Durin::RDGPrivate
 					History.Pipelines = Pipelines;
 					History.bUsed = true;
 					return true;
-				})) return false;
+				});
 		}
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
@@ -460,7 +464,7 @@ namespace Durin::RDGPrivate
 			if (Resource.bExternal && FinalAccess == ERHIAccess::None)
 			{
 				// Reuse a legal final use rather than imposing SRV usage on copy-only images.
-				for (const auto& State : Resource.GetTrackingStates())
+				for (const auto& State : Resource.TrackingStates)
 					if (State.Barrier.bUsed)
 					{
 						FinalAccess = State.Barrier.Access;
@@ -470,23 +474,21 @@ namespace Durin::RDGPrivate
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;
 				if (History.Pipelines == ERHIPipeline::Graphics
-					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return true;
+					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return;
 				const auto Range = Resource.GetTextureRange(I);
-				return OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
+				OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
 					Range, true, false,
 					History.Pipelines, ERHIPipeline::Graphics}, History.LastUsers, nullptr);
 			};
-			if (Resource.GraphTexture && Resource.GetTrackingStates().size() > 1)
+			if (Resource.GraphTexture && Resource.TrackingStates.size() > 1)
 			{
 				const auto& Texture = *Resource.GraphTexture;
-				if (!EnumerateBarrierSubresources(Texture, Texture.GetSubresourceRange(),
-					[&](uint32 Index, uint32) { return EmitFinal(Index); })) return false;
+				EnumerateBarrierSubresources(Texture, FTextureLayout(Texture).Whole(),
+					[&](uint32 Index, uint32) { EmitFinal(Index); return true; });
 			}
-			else if (!EmitFinal(0)) return false;
+			else EmitFinal(0);
 		}
-		return true;
 	}
-
 
 }

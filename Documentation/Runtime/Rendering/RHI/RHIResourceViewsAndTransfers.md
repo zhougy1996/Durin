@@ -107,7 +107,7 @@ device budget across automatic and placement pages, including idle capacity.
 | Mode | Private allocation and admission |
 | --- | --- |
 | `pool` | Automatic pages for requests through 4 MiB. Metal chooses disjoint ranges. Query native size and alignment and check the largest aligned free block before trying an existing page. Oversized and refused requests use dedicated allocations. |
-| `placement` | Also permit RDG alias chains on the direct queue when the graph explicitly enables transient aliasing. Distinct handles in a chain occupy one aligned interval on a tracked heap. Reject multisample textures and CPU-visible buffers. Optional buffer roots below 16 KiB stay in the ordinary pool. Explicit required creation still honors placement. |
+| `placement` | Also permit RDG alias chains on the direct queue. Distinct handles in a chain occupy one aligned interval on a tracked heap. Reject multisample textures and CPU-visible buffers. Optional buffer roots below 16 KiB stay in the ordinary pool. Explicit required creation still honors placement. |
 
 Use a 64 KiB automatic page for small requests, 1 MiB for intermediate
 requests and the native size above 1 MiB. Placement pages start at

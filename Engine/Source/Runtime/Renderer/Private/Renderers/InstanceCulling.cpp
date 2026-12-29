@@ -631,7 +631,7 @@ namespace Durin
 					Commands.Dispatch((*Groups)[0], (*Groups)[1], (*Groups)[2]);
 					Timing.Commit();
 				});
-			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Pass);
+			Graph.SetPassAsyncComputeEligible(Pass);
 		};
 
 		// Declare both producers before setup chooses the bin for each draw.

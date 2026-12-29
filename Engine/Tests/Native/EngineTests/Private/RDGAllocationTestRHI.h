@@ -37,15 +37,12 @@ namespace Durin::Tests
 			EXPECT_EQ(LiveBytes, 0u);
 			GDynamicRHI = Previous;
 		}
-		uint64 LiveBytes = 0, PeakBytes = 0;
-		uint32 Creates = 0, Collections = 0;
+		uint64 LiveBytes = 0;
 		bool bSupportAliasing = false;
 		bool bRejectRoot = false;
-		uint32 RootAttempts = 0;
 		auto RHITryCreateTransientTextureRoot(FRHICommandListBase& Commands,
 			const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 		{
-			++RootAttempts;
 			if (bRejectRoot) return {};
 			auto Root = FDynamicRHI::RHITryCreateTransientTextureRoot(Commands, Desc);
 #if ENABLE_RHI_VALIDATION
@@ -56,7 +53,6 @@ namespace Durin::Tests
 		auto RHITryCreateTransientBufferRoot(FRHICommandListImmediate& Commands,
 			const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 		{
-			++RootAttempts;
 			if (bRejectRoot) return {};
 			auto Root = FDynamicRHI::RHITryCreateTransientBufferRoot(Commands, Desc);
 #if ENABLE_RHI_VALIDATION
@@ -66,7 +62,6 @@ namespace Durin::Tests
 		}
 		FRHIQueueCapabilities Queues;
 		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
-		uint32 AliasCreates = 0;
 		auto RHISupportsTransientAliasing() const -> bool override { return bSupportAliasing; }
 		template<typename Resource> class TAlias final : public Resource
 		{
@@ -77,7 +72,6 @@ namespace Durin::Tests
 		};
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
 		{
-			++AliasCreates;
 			auto Alias = MakeRefCount<TAlias<FRHITexture>>(Desc, Source);
 #if ENABLE_RHI_VALIDATION
 			Alias->GetValidationState().InitTransient(&Source->GetValidationState());
@@ -86,7 +80,6 @@ namespace Durin::Tests
 		}
 		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override
 		{
-			++AliasCreates;
 			auto Alias = MakeRefCount<TAlias<FRHIBuffer>>(Desc, Source);
 #if ENABLE_RHI_VALIDATION
 			Alias->GetValidationState().InitTransient(&Source->GetValidationState());
@@ -108,23 +101,18 @@ namespace Durin::Tests
 		auto RHICreateShader(const FShaderCode&) noexcept -> FShaderRHIRef override { return {}; }
 		auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 		{
-			++Creates;
 			auto Resource = MakeRefCount<TAccountedRDGResource<FRHITexture>>(
 				Desc, uint64(Desc.Extent.x) * Desc.Extent.y * 4, LiveBytes);
-			PeakBytes = std::max(PeakBytes, LiveBytes);
 			return Resource;
 		}
 		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 		{
-			++Creates;
 			auto Resource = MakeRefCount<TAccountedRDGResource<FRHIBuffer>>(
 				Desc, Desc.Size, LiveBytes);
-			PeakBytes = std::max(PeakBytes, LiveBytes);
 			return Resource;
 		}
 		auto RHICollectCompletedResources() -> void override
 		{
-			++Collections;
 			RHIFlushDeferredResources();
 		}
 	private:

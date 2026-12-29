@@ -136,11 +136,11 @@ TEST_F(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmitt
 		void SetupViewFamily(FSceneViewRenderOptions& Options) override
 		{
 			++Families;
-			Options.bEnableAsyncCompute = true;
+			Options.bEnableGPUCulling = true;
 		}
 		void SetupView(const FSceneViewFamily& Family, FSceneView&) override
 		{
-			EXPECT_TRUE(Family.Options.bEnableAsyncCompute);
+			EXPECT_TRUE(Family.Options.bEnableGPUCulling);
 			++Views;
 		}
 	};
@@ -177,7 +177,7 @@ TEST_F(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmitt
 		FSceneViewFamily Capture;
 		FSceneViewExtensions::SetupViewExtensions(Capture);
 		EXPECT_TRUE(Capture.GetViewExtensions().empty());
-		EXPECT_FALSE(Capture.Options.bEnableAsyncCompute);
+		EXPECT_FALSE(Capture.Options.bEnableGPUCulling);
 	}
 	EXPECT_TRUE(Pending.expired());
 }

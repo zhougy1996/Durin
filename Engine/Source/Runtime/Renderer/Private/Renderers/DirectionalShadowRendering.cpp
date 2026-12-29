@@ -39,8 +39,6 @@ namespace Durin
 			&& Layout.Height == Target->GetSizeY());
 		const auto Atlas = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Shadow.Target.Views);
-		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
-		const std::string_view Policy = Setting ? Setting : "auto";
 		std::array<FDirectionalShadowPassResources*, MaxDirectionalShadowCascades> Parameters{};
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
@@ -79,9 +77,9 @@ namespace Durin
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params.InstanceCulling);
 			};
-			LastCascade = Policy == "immediate" || Query
+			LastCascade = Query
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd, const auto& Params) { Record(Cmd, Params); })
-				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial"});
+				: Graph.AddRasterPass(Name, P, Record);
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
 		}
 		if (Query)
@@ -92,7 +90,7 @@ namespace Durin
 					TimingSink(Query);
 				});
 			Graph.AddPassDependency(LastCascade, EndTiming);
-			Graph.MarkPassRoot(EndTiming, "Directional shadow GPU timing");
+			Graph.MarkPassRoot(EndTiming);
 		}
 		return Atlas;
 	}

@@ -3,7 +3,6 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "MaterialPreshaderValidation.h"
 #include "RenderingThread.h"
-#include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "UniformBuffer.h"
 
@@ -42,7 +41,6 @@ namespace Durin
 			return;
 		}
 		EnqueueRenderCommand("UpdateCollectionDefault", [Entry = std::move(Entry)](FRHICommandListImmediate& Commands) mutable {
-			FRDGBuilder::WaitForAsyncExecuteTask();
 			const auto Id = Entry.Layout.CollectionId;
 			const auto Previous = CollectionDefaults.find(Id);
 			if (Previous == CollectionDefaults.end() || Previous->second.Uniform != Entry.Uniform
@@ -85,7 +83,6 @@ namespace Durin
 			};
 			if (!IsRenderingThreadRunning()) Remove();
 			else EnqueueRenderCommand("RemoveCollectionDefault", [Remove = std::move(Remove)](FRHICommandListImmediate&) {
-				FRDGBuilder::WaitForAsyncExecuteTask();
 				Remove();
 			});
 		}

@@ -8,7 +8,6 @@
 #include "VulkanTestSupport.h"
 
 #include "Backend/RHICompletionBackend.h"
-#include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
@@ -148,7 +147,6 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Complete);
 					EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(Join).Value, FRHIGPUSyncPointBackend::GetPoint(Release).Value);
 					FRDGBuilder Graph;
-					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Imported = Graph.RegisterExternalTexture(Texture, "Imported",
 						ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 					for (uint32 Index = 0; Index < 3; ++Index)
@@ -164,34 +162,15 @@ namespace Durin::VulkanRHI
 								List.BeginDiagnosticRegion("RDGOwnershipRead");
 								List.EndDiagnosticRegion();
 							});
+						Graph.MarkPassRoot(Pass);
 						if (bCompute) Graph.SetPassAsyncComputeEligible(Pass);
 					}
 					Graph.Execute(Commands);
 
 					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-					ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).size(), 4u);
-					for (uint32 Index = 0; Index < 4; ++Index)
-					{
-						EXPECT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph)[Index].GetState(), ERHIGPUSubmissionState::Pending);
-						EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph)[Index]).Queue,
-							Index % 2 == 0 ? Queues.Compute : Queues.Graphics);
-					}
 					Actual.clear();
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
 					EXPECT_EQ(Actual, (FByteBuffer(Bytes.begin(), Bytes.end())));
-					// Readback waits for its graphics copy. The compute interrupt
-					// may publish later even though the join has executed on the GPU.
-					for (const auto& LogicalSignal : FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph))
-					{
-						const auto State = LogicalSignal.GetState();
-						if (FRHIGPUSyncPointBackend::GetPoint(LogicalSignal).Queue == Queues.Graphics)
-							EXPECT_EQ(State, ERHIGPUSubmissionState::Complete);
-						else
-						{
-							EXPECT_TRUE(State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete);
-							EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(LogicalSignal, 1'000'000'000), ERHIGPUWaitResult::Complete);
-						}
-					}
 					return;
 				}
 				if (TransferSync2)
@@ -1100,8 +1079,8 @@ namespace Durin::VulkanRHI
 			Commands.BeginGPUTimingQuery(Timing);
 			EXPECT_FALSE(Commands.CanDispatchToRHIThread());
 			FRDGBuilder Graph;
-			RDGTest::AddPass(Graph, "TimedPass", ERDGPassType::Copy, RDGTest::FEmpty{},
-				[](FRHICommandListImmediate&) {});
+			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "TimedPass", ERDGPassType::Copy, RDGTest::FEmpty{},
+				[](FRHICommandListImmediate&) {}));
 			Graph.Execute(Commands);
 			Commands.EndGPUTimingQuery(Timing);
 			EXPECT_TRUE(Commands.CanDispatchToRHIThread());
@@ -1110,31 +1089,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanThreadedCompletionTests, RDGDispatchesBeforeLaterPassRecordingCompletes)
-	{
-		RunVulkanTestFrame([&] {
-			std::atomic<bool> bReplayed = false;
-			bool bOverlapped = false;
-			FRDGBuilder Graph;
-			RDGTest::AddPass(Graph, "Early", ERDGPassType::Copy, RDGTest::FEmpty{},
-				[&](FRHICommandListImmediate& Commands) {
-					Commands.EnqueueLambda([&] { bReplayed.store(true, std::memory_order_release); });
-				});
-			RDGTest::AddPass(Graph, "Later", ERDGPassType::Copy, RDGTest::FEmpty{},
-				[&](FRHICommandListImmediate&) {
-					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-					while (!bReplayed.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < Deadline)
-						std::this_thread::yield();
-					bOverlapped = bReplayed.load(std::memory_order_acquire);
-				});
-			auto& Commands = FRHICommandListImmediate::Get();
-			Graph.Execute(Commands);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_TRUE(bOverlapped);
-		});
-	}
-
-	TEST(FVulkanCompletionIntegrationTests, RDGEmptyEdgesKeepUnrelatedGraphicsOutsideTheFinalJoin)
+	TEST(FVulkanCompletionIntegrationTests, GraphCompletionWaitsForBlockedComputeWithOrWithoutAConsumer)
 	{
 		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
 		Testing::FScopedEnvironmentVariable Events("DURIN_VULKAN_SPLIT_BARRIERS", "0");
@@ -1148,31 +1103,23 @@ namespace Durin::VulkanRHI
 				for (bool WithConsumer : {false, true})
 				RunVulkanComputeGateForTesting([&](const auto& Release) {
 					FRDGBuilder Graph;
-					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto A = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Graphics, RDGTest::FEmpty{});
 					const auto B = RDGTest::AddPass(Graph, "BlockedCompute", ERDGPassType::Compute, RDGTest::FEmpty{});
+					Graph.MarkPassRoot(B);
 					Graph.SetPassAsyncComputeEligible(B);
 					Graph.AddPassDependency(A, B);
-					RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{});
+					Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
 					if (WithConsumer)
 					{
 						const auto C = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Graphics, RDGTest::FEmpty{});
+						Graph.MarkPassRoot(C);
 						Graph.AddPassDependency(B, C);
 					}
 					Graph.Execute(Commands);
 					SubmitAndWaitForDriver(Commands.GetExecutor());
-					const auto& Points = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
-					ASSERT_EQ(Points.size(), WithConsumer ? 5u : 4u);
-					ASSERT_EQ(Graph.GetGPUCompletion(), Points.back());
-					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Points.back()).Queue, Queues.Graphics);
-					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Points[1]).Queue, Queues.Compute);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[2], 1'000'000'000), ERHIGPUWaitResult::Complete);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[1], 0), ERHIGPUWaitResult::Timeout);
-					if (WithConsumer) EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[3], 0), ERHIGPUWaitResult::Timeout);
 					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graph.GetGPUCompletion(), 0), ERHIGPUWaitResult::Timeout);
 					Release();
 					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graph.GetGPUCompletion(), 1'000'000'000), ERHIGPUWaitResult::Complete);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[1], 1'000'000'000), ERHIGPUWaitResult::Complete);
 				});
 			});
 		}

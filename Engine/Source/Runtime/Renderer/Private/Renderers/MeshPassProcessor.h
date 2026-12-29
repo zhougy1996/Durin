@@ -144,16 +144,10 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
 		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
-		// Notify the caller after all child command lists finish recording.
-		RENDERER_API auto Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs,
-			TMoveOnlyFunction<void(bool)> Publish = {}) const -> void;
 		// Explicit ranges index the final list. A null set selects serial recording.
 		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
 			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {}) const -> bool;
 	private:
-		auto RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex, uint32 NumMeshDrawCommands, uint32 NumTasks,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs, bool bTrackCompletion) const;
 		friend class FDynamicPassMeshDrawListContext;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		Tasks::FTask SetupTask;

@@ -6,7 +6,6 @@
 
 namespace Durin
 {
-	struct FRDGStatistics;
 	class FRHICommandListImmediate;
 
 	// Recording workers snapshot the callback. Finish submitted work before releasing its destination.
@@ -50,7 +49,6 @@ namespace Durin
 
 	using FGPUQuerySample = void (*)(const FGPUTimingQueryRHIRef&);
 	using FCPUTimingSample = void (*)(uint64 Nanoseconds);
-	using FGraphStatisticsSample = void (*)(const FRDGStatistics&, uint32 SubmissionBatches);
 
 	// One scene color interval per view, including sky and optional deferred lighting.
 	class FSceneColorTiming final
@@ -85,6 +83,5 @@ namespace Durin
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> SceneInitViews;
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> LocalLightGather;
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> LocalLightPack;
-		extern RENDERER_API TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 }

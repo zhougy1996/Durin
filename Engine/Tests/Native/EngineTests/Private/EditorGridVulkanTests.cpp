@@ -1199,94 +1199,44 @@ namespace Durin
 		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
 	}
 
-	TEST_F(FEditorGridVulkanTests, RDGAllocatorDetachesExportsAndReusesTransientDescriptors)
+	TEST_F(FEditorGridVulkanTests, ExportedResourcesSurviveSubsequentAllocationsAndPoolRelease)
 	{
-		auto Captures = std::make_shared<std::array<FRDGCapture, 7>>();
-		EnqueueRenderCommand("RDGDescriptorReuseContract",
-			[Captures](FRHICommandListImmediate& CommandList) {
-				FRendererResourceCoordinator Coordinator;
-				FRendererRDGAllocator Allocator;
-				FTextureRHIRef ExportedTexture;
-				FBufferRHIRef ExportedBuffer;
-				const std::array<std::string_view, 7> Names{
-					"Diagnostic.First", "Diagnostic.Export",
-					"Diagnostic.AfterExport", "Diagnostic.Renamed",
-					"Diagnostic.ManualRetry", "Diagnostic.ShaderReload",
-					"Diagnostic.Released"};
-				for (size_t Index = 0; Index < Names.size(); ++Index)
+		EnqueueRenderCommand("RDGExportLifetime", [](FRHICommandListImmediate& Commands) {
+			FRendererRDGAllocator Allocator;
+			FTextureRHIRef ExportedTexture;
+			FBufferRHIRef ExportedBuffer;
+			auto Run = [&](bool bExport) {
+				FRDGBuilder Graph;
+				const auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+					"Color", 32, 16, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)}, "Color");
+				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(
+					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
+				const auto Draw = RDGTest::AddPass(Graph, "Write", ERDGPassType::Graphics,
+					RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}),
+					[&](FRHICommandListImmediate&) { EXPECT_NE(Texture->GetRHI(), ExportedTexture.GetReference()); });
+				const auto Compute = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute,
+					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
+					[&](FRHICommandListImmediate&) { EXPECT_NE(Buffer->GetRHI(), ExportedBuffer.GetReference()); });
+				if (bExport)
 				{
-					if (Index == 4)
-						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry);
-					if (Index == 5)
-						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ShaderChanged);
-					if (Index == 6) Allocator.Release_RenderThread();
-					FRDGBuilder Builder;
-					Builder.BeginCapture();
-					const auto Texture = Builder.CreateTexture(
-						FRDGTextureDesc{.Texture =
-							FRHITextureCreateDesc::Create2D(Names[Index].data(), 32, 16,
-								EPixelFormat::RGBA8_UNORM)
-								.SetFlags(ETextureCreateFlags::RenderTargetable)},
-						Names[Index]);
-					RDGTest::AddPass(Builder, "Write", ERDGPassType::Graphics,
-						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}));
-					const auto Buffer = Builder.CreateBuffer(
-						FRDGBufferDesc{.Buffer = FRHIBufferDesc(
-							64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-					const auto Compute = RDGTest::AddPass(Builder, "Compute", ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-					if (Index == 1)
-					{
-						Builder.QueueTextureExtraction(Texture, &ExportedTexture,
-							ERHIAccess::ColorAttachmentReadWrite);
-						Builder.QueueBufferExtraction(Buffer, &ExportedBuffer,
-							ERHIAccess::ComputeShaderReadWrite);
-					}
-
-					Builder.Execute(CommandList, &Allocator);
-
-					(*Captures)[Index] = Builder.Capture();
+					Graph.QueueTextureExtraction(Texture, &ExportedTexture, ERHIAccess::ColorAttachmentReadWrite);
+					Graph.QueueBufferExtraction(Buffer, &ExportedBuffer, ERHIAccess::ComputeShaderReadWrite);
 				}
-				Allocator.Release_RenderThread();
-			});
+				else
+				{
+					Graph.MarkPassRoot(Draw);
+					Graph.MarkPassRoot(Compute);
+				}
+				Graph.Execute(Commands, &Allocator);
+			};
+			Run(true);
+			ASSERT_TRUE(ExportedTexture && ExportedBuffer);
+			Run(false);
+			Allocator.Release_RenderThread();
+			EXPECT_EQ(ExportedTexture->GetSizeX(), 32u);
+			EXPECT_EQ(ExportedBuffer->GetDesc().Size, 64u);
+		});
 		FlushRenderingCommands();
-		for (const auto& Capture : *Captures)
-		{
-			ASSERT_EQ(Capture.Resources.size(), 2u);
-			EXPECT_NE(Capture.Resources[0].PhysicalAllocationId, 0u);
-		}
-		EXPECT_EQ((*Captures)[0].Resources[0].AllocationDisposition, "reuse-miss");
-		EXPECT_EQ((*Captures)[1].Resources[0].AllocationDisposition, "reuse-hit");
-		EXPECT_EQ((*Captures)[0].Resources[0].PhysicalAllocationId,
-			(*Captures)[1].Resources[0].PhysicalAllocationId);
-
-		EXPECT_EQ((*Captures)[1].AllocationStatistics.RetainedResources, 0u);
-		EXPECT_EQ((*Captures)[1].AllocationStatistics.RetainedBytes, 0u);
-		for (size_t Resource = 0; Resource < 2; ++Resource)
-		{
-			EXPECT_EQ((*Captures)[0].Resources[Resource].PhysicalAllocationId,
-				(*Captures)[1].Resources[Resource].PhysicalAllocationId);
-			EXPECT_NE((*Captures)[1].Resources[Resource].PhysicalAllocationId,
-				(*Captures)[2].Resources[Resource].PhysicalAllocationId);
-			EXPECT_EQ((*Captures)[2].Resources[Resource].AllocationDisposition, "reuse-miss");
-			EXPECT_EQ((*Captures)[3].Resources[Resource].AllocationDisposition, "reuse-hit");
-			EXPECT_EQ((*Captures)[2].Resources[Resource].PhysicalAllocationId,
-				(*Captures)[3].Resources[Resource].PhysicalAllocationId);
-			for (size_t Index : {4u, 5u})
-			{
-				EXPECT_EQ((*Captures)[Index].Resources[Resource].AllocationDisposition,
-					"reuse-hit");
-				EXPECT_EQ((*Captures)[Index].Resources[Resource].PhysicalAllocationId,
-					(*Captures)[Index - 1].Resources[Resource].PhysicalAllocationId);
-			}
-			EXPECT_EQ(Captures->back().Resources[Resource].AllocationDisposition, "reuse-miss");
-		}
-		for (size_t Index = 2; Index < Captures->size(); ++Index)
-		{
-			EXPECT_EQ((*Captures)[Index].AllocationStatistics.RetainedResources, 2u);
-			EXPECT_EQ((*Captures)[Index].AllocationStatistics.RetainedBytes,
-				(*Captures)[0].AllocationStatistics.RetainedBytes);
-		}
 	}
 
 	TEST_F(FEditorGridVulkanTests, GBufferPipelinesResolveAcrossInvalidation)

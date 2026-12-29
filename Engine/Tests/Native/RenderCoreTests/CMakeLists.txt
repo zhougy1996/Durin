@@ -166,7 +166,6 @@ durin_add_native_test(RenderContractTests
 		Private/TextureReferenceTests.cpp
 		Private/TextureResourceLifetimeContractTests.cpp
 	LIBRARIES Core RHI RenderCore Engine
-	INCLUDE_DIRECTORIES "${_durin_render_core_private_dir}"
 )
 
 durin_add_native_test(RDGQualificationTests
@@ -175,5 +174,4 @@ durin_add_native_test(RDGQualificationTests
 	MODULES rendercore rhi
 	SOURCES Private/RDGQualificationTests.cpp
 	LIBRARIES Core RHI RenderCore
-	INCLUDE_DIRECTORIES "${_durin_render_core_private_dir}"
 )

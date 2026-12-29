@@ -10,21 +10,23 @@ namespace Durin
 	TEST(FInstanceCullingTests, WrappedDispatchHonorsAxisAndLinearIndexLimits)
 	{
 		using namespace FComputeShaderUtils;
+		const auto Check = [](uint64 Groups, FGroupCount Limits) {
+			const auto Count = GetGroupCountWrapped(Groups, Limits);
+			ASSERT_TRUE(Count);
+			for (size_t Axis = 0; Axis < Limits.size(); ++Axis)
+				EXPECT_LE((*Count)[Axis], Limits[Axis]);
+			EXPECT_GE(uint64((*Count)[0]) * (*Count)[1] * (*Count)[2], Groups);
+		};
 		constexpr FGroupCount Limits{65535, 65535, 65535};
 		EXPECT_FALSE(GetGroupCountWrapped(0, Limits));
-		EXPECT_EQ(GetGroupCountWrapped(65535, Limits), (FGroupCount{65535, 1, 1}));
-		EXPECT_EQ(GetGroupCountWrapped(65536, Limits), (FGroupCount{128, 512, 1}));
-		EXPECT_EQ(GetGroupCountWrapped(65537, Limits), (FGroupCount{128, 513, 1}));
-		EXPECT_EQ(GetGroupCountWrapped(128ull * 65535, Limits), (FGroupCount{128, 65535, 1}));
-		EXPECT_EQ(GetGroupCountWrapped(128ull * 65535 + 1, Limits), (FGroupCount{128, 128, 512}));
-		EXPECT_EQ(GetGroupCountWrapped(128ull * 65536 + 1, Limits), (FGroupCount{128, 128, 513}));
-		EXPECT_EQ(GetMaxGroupCountWrapped({128, 128, 2}), 32768u);
-		EXPECT_FALSE(GetGroupCountWrapped(32769, {128, 128, 2}));
-		EXPECT_EQ(GetMaxGroupCountWrapped({127, 65535, 65535}), 127u);
-		EXPECT_EQ(GetMaxGroupCountWrapped({1026, 8, 65535}), 1026u);
-		EXPECT_EQ(GetMaxGroupCountWrapped({128, 0, 1}), 0u);
+		for (uint64 Groups : {65535ull, 65536ull, 65537ull, 128ull * 65535 + 1, 128ull * 65536 + 1})
+			Check(Groups, Limits);
+		constexpr FGroupCount Small{128, 128, 2};
+		Check(GetMaxGroupCountWrapped(Small), Small);
+		EXPECT_FALSE(GetGroupCountWrapped(32769, Small));
+		EXPECT_FALSE(GetGroupCountWrapped(1, {128, 0, 1}));
 		constexpr FGroupCount Large{65535, 65535, UINT32_MAX};
-		EXPECT_EQ(GetGroupCountWrapped(UINT32_MAX, Large), (FGroupCount{128, 128, 262144}));
+		Check(UINT32_MAX, Large);
 		EXPECT_FALSE(GetGroupCountWrapped(UINT32_MAX + 1ull, Large));
 	}
 

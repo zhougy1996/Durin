@@ -256,9 +256,9 @@ namespace Durin
                     Sky && !Sky->BuildRenderingCommands(Graph, Face.Parameters->InstanceCulling)) return {};
             }
             if (Query)
-                Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
+                Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
                     Graph.AllocParameters<FSkyCaptureTimingParameters>(),
-                    [Query](FRHICommandListImmediate& Cmd) { Cmd.BeginGPUTimingQuery(Query); });
+                    [Query](FRHICommandListImmediate& Cmd) { Cmd.BeginGPUTimingQuery(Query); }));
 
             FRDGRasterPassOptions Raster;
             Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);

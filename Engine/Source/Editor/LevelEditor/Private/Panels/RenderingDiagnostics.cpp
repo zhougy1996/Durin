@@ -131,12 +131,6 @@ namespace Durin::LevelEditor::Diagnostics
 
 			auto CountRow(const char* Label, uint64 Count) -> void { Row(Label, std::to_string(Count)); }
 
-			auto BudgetRow(const char* Label, uint64 Actual, uint64 Limit) -> void
-			{
-				if (Limit == std::numeric_limits<uint32>::max()) CountRow(Label, Actual);
-				else Row(Label, std::format("{}  /  safety {}", Actual, Limit));
-			}
-
 			auto VisibilityRows(const FSceneViewVisibilityStatistics& Visibility) -> void
 			{
 				CountRow("Submitted primitives", Visibility.SubmittedPrimitives);
@@ -206,25 +200,11 @@ namespace Durin::LevelEditor::Diagnostics
 
 			auto Graph(const FRDGCapture& Capture) -> void
 			{
-				const auto& Statistics = Capture.Statistics;
-				Row("Passes", std::format("{} scheduled / {} declared",
-					Statistics.ScheduledPasses, Statistics.DeclaredPasses));
-				CountRow("Culled passes", Statistics.CulledPasses);
-				CountRow("Dependencies", Statistics.Dependencies);
-				CountRow("Texture transitions", Statistics.TextureTransitions);
-				CountRow("Texture subresource transitions", Statistics.TextureTransitionSubresources);
-				CountRow("Buffer transitions", Statistics.BufferTransitions);
-				Row("Compile CPU", std::format("{} us",
-					Statistics.CompileMicroseconds));
-				Row("Execute CPU", std::format("{} us",
-					Statistics.ExecuteMicroseconds));
-				Row("Structural budgets", {});
-				const FRDGBudget& Budget = Capture.Budget;
-				BudgetRow("Passes", Statistics.DeclaredPasses, Budget.MaxPasses);
-				BudgetRow("Dependencies", Statistics.Dependencies, Budget.MaxDependencies);
-				BudgetRow("Texture transitions", Statistics.TextureTransitions,
-					Budget.MaxTextureTransitions);
-				BudgetRow("Buffer transitions", Statistics.BufferTransitions, Budget.MaxBufferTransitions);
+				Row("Passes", std::format("{} retained / {} declared", Capture.Passes.size(), Capture.DeclaredPasses));
+				CountRow("Resources", Capture.Resources.size());
+				CountRow("Dependencies", Capture.Dependencies.size());
+				Row("Compile CPU", std::format("{} us", Capture.Timing.CompileMicroseconds));
+				Row("Execute CPU", std::format("{} us", Capture.Timing.ExecuteMicroseconds));
 			}
 
 			auto Features(const FSceneViewStatistics& Statistics) -> void

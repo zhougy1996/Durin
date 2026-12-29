@@ -36,7 +36,6 @@ namespace Durin
 		auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager,
 			FInstanceCullingCapture* Capture) -> bool;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
-		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			size_t ViewIndex, FInstanceCullingCapture* Capture) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,

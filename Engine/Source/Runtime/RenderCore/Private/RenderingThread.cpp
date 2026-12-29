@@ -13,17 +13,23 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RenderResource.h"
-#include "RDG/RDG.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin
 {
+	void WaitForRenderTask(const Tasks::FTask& Task)
+	{
+		if (IsInRenderingThread())
+			require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task,
+				std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
+		else require(Task.Wait());
+	}
+
 	namespace
 	{
 		std::map<FRHISamplerDesc, FSamplerRHIRef> TextureSamplers;
 		auto CheckRenderingThreadShutdown() -> void
 		{
-			FRDGBuilder::WaitForAsyncDeleteTask();
 			TextureSamplers.clear();
 			FRHITextureReference::DefaultTexture = nullptr;
 			const bool bResourcesReleased =

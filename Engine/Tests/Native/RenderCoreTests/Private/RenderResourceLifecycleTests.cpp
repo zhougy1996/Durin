@@ -4,7 +4,6 @@
 
 #include "CoreGlobals.h"
 #include "NativeTaskEnvironment.h"
-#include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "RHIThread.h"
 #include "RenderResource.h"
@@ -414,7 +413,7 @@ namespace Durin
 				LaterCommandFinished.Trigger();
 			});
 			StartLocalTask.Trigger();
-			FRDGBuilder::WaitForParallelRecording(Worker);
+			WaitForRenderTask(Worker);
 			RenderOrder.push_back(3);
 		});
 		EXPECT_TRUE(LaterCommandFinished.WaitFor(10.0));

@@ -130,8 +130,15 @@ namespace Durin
 		require(EnumHasAllFlags(Source->GetUsage(), EBufferUsageFlags::SourceCopy));
 		require(EnumHasAllFlags(Destination->GetUsage(), EBufferUsageFlags::DestinationCopy));
 		if (Source == Destination)
+		{
 			requiref(std::max(SourceOffset, DestinationOffset) - std::min(SourceOffset, DestinationOffset) >= NumBytes,
 				"buffer copy ranges overlap");
+			// The RHI tracks a single transfer access for the entire buffer.
+			const auto Scratch = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(NumBytes, 1,
+				EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy)}, "CopyScratch");
+			AddCopyBufferPass(Graph, "CopyToScratch", Scratch, 0, Source, SourceOffset, NumBytes);
+			return AddCopyBufferPass(Graph, Name, Destination, DestinationOffset, Scratch, 0, NumBytes);
+		}
 		auto Validate = [=] {
 			requiref((FRDGBufferInterval{SourceOffset, NumBytes}.Fits(Source->GetDesc().Size)
 				&& FRDGBufferInterval{DestinationOffset, NumBytes}.Fits(Destination->GetDesc().Size)), "buffer copy range invalid");
@@ -248,24 +255,6 @@ namespace Durin
 		const auto& Execution = State->Execution;
 		if (State->Lifecycle != ERDGBuilderState::Recorded || Execution.SubmissionSyncPoints.empty()) return {};
 		return Execution.SubmissionSyncPoints.back();
-	}
-
-	auto FRDGBuilder::HasCompiledPlan() const -> bool
-	{ return State->bCompiled; }
-
-	auto FRDGBuilder::CompileForTesting(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator)
-		-> std::expected<RDGPrivate::EQueueMode, std::string>
-	{
-		if (State->Lifecycle != ERDGBuilderState::Building)
-			return std::unexpected("builder consumed");
-		State->Lifecycle = ERDGBuilderState::Compiling;
-		if (auto Result = Compile(Queues, Allocator); !Result)
-		{
-			WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
-			return std::unexpected(Result.error());
-		}
-		State->Lifecycle = ERDGBuilderState::Preparing;
-		return State->Compiled->Queues.Mode;
 	}
 
 	auto FRDGBuilder::AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*
@@ -712,21 +701,30 @@ namespace Durin
 			FGraphExtraction{.FinalAccess = FinalAccess, .BufferDestination = Destination});
 	}
 
-	FRDGPass::FRDGPass(const FInitializer& Init, EMode InMode)
-		: Name(Init.Name), Type(Init.Type), Mode(InMode),
-		  TextureStates(Init.Allocator), BufferStates(Init.Allocator), TextureViews(Init.Allocator),
-		  BufferViews(Init.Allocator), UniformBuffers(Init.Allocator), Producers(Init.Allocator),
-		  CrossPipelineConsumers(Init.Allocator), Parameters(Init.Parameters)
+	FRDGPass::FRDGPass()
+		: Name("RDG.Export"), Type(ERDGPassType::Graphics), Mode(EMode::Sentinel), bRoot(true)
+	{}
+
+	FRDGPass::FRDGPass(std::string_view InName, ERDGPassType InType, FRDGArrayAllocator Allocator,
+		FRDGParameterStruct InParameters, FPassRecorder InRecorder)
+		: Name(InName), Type(InType), Mode(InRecorder.bOwnedList ? EMode::Owned : EMode::Immediate),
+		  TextureStates(Allocator), BufferStates(Allocator), TextureViews(Allocator),
+		  BufferViews(Allocator), UniformBuffers(Allocator), Producers(Allocator),
+		  CrossPipelineConsumers(Allocator), Parameters(InParameters), Recorder(InRecorder)
 	{
 		checkf(!Name.empty(), "pass name empty");
-		check(IsSentinel() == !Parameters.has_value());
 	}
 
-	FRDGPass::~FRDGPass() = default;
+	void FRDGPass::Execute(FRHICommandList& Commands) const
+	{
+		require(!IsSentinel());
+		const FRHIDrawCounter::FScope CountDraws(DrawCounter, Commands);
+		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents());
+	}
 
-	auto FRDGBuilder::PreparePass(FRDGEventName Event, ERDGPassType Type, const void* Parameters,
-		const FRDGParameterLayout& Layout,
-		size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer
+	auto FRDGBuilder::AddParameterizedPass(FRDGEventName Event, ERDGPassType Type, const void* Parameters,
+		const FRDGParameterLayout& Layout, FPassRecorder Recorder, const FRDGRasterPassOptions* Raster,
+		const FRDGBufferTransfer* Transfer) -> FRDGPassHandle
 	{
 		RequireBuilding();
 		auto Name = Event.GetName();
@@ -734,12 +732,11 @@ namespace Durin
 		const auto& Scope = State->NameScope;
 		const bool bCopyName = !Name.empty() && (!Event.IsStatic() || !Scope.empty());
 		const size_t NameSize = bCopyName ? Name.size() + (Scope.empty() ? 0 : Scope.size() + 1) : 0;
-		require(NameSize <= SIZE_MAX - PassSize);
-		// Copy dynamic names immediately after the concrete pass and its inline lambda.
-		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(PassSize + NameSize, PassAlignment));
+		require(NameSize <= SIZE_MAX - sizeof(FRDGPass));
+		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(sizeof(FRDGPass) + NameSize, alignof(FRDGPass)));
 		if (bCopyName)
 		{
-			auto* Text = reinterpret_cast<char*>(Storage + PassSize);
+			auto* Text = reinterpret_cast<char*>(Storage + sizeof(FRDGPass));
 			auto* Out = Text;
 			if (!Scope.empty())
 			{
@@ -749,18 +746,18 @@ namespace Durin
 			std::copy(Name.begin(), Name.end(), Out);
 			Name = {Text, NameSize};
 		}
-		return {Name, Type, State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Storage};
-	}
-
-	auto FRDGBuilder::AddParameterizedPass(FRDGPass* NewPass) -> FRDGPassHandle
-	{
-		FPassPtr Owner(NewPass);
-		auto& Pass = *NewPass;
+		FPassPtr Owner(std::construct_at(reinterpret_cast<FRDGPass*>(Storage), Name, Type,
+			State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Recorder));
+		auto& Pass = *Owner;
+		if (Raster) Pass.Raster = *Raster;
+		Pass.BufferTransfer = Transfer;
+		// Leave room for an export pass and the graph epilogue.
+		requiref(State->Passes.size() < UINT32_MAX - 2, "RDG pass index overflow");
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
 		Pass.DrawCounter = State->DrawCounter;
 		State->SetupPassResources(Index, Pass);
 		State->Passes.push_back(std::move(Owner));
-		if (!State->TextureCaptures.empty() && !State->bInCapturePass) VisualizePassOutputs(Pass);
+		if (!State->TextureCaptures.empty() && !State->bInCapturePass) VisualizePassOutputs(Index);
 		return {State->Owner, Index};
 	}
 
@@ -773,8 +770,9 @@ namespace Durin
 		State->TextureCaptures.push_back({std::move(Request)});
 	}
 
-	auto FRDGBuilder::VisualizePassOutputs(const FRDGPass& Pass) -> void
+	auto FRDGBuilder::VisualizePassOutputs(uint32 PassIndex) -> void
 	{
+		const auto& Pass = *State->Passes[PassIndex];
 		TGuardValue<bool> Guard(State->bInCapturePass, true);
 		const auto CaptureOutput = [&](const FLoweredParameter& Use) {
 			if (!IsWriteUse(Use.Use) || !Use.bStore) return;
@@ -793,24 +791,13 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::MarkPassRoot(FRDGPassHandle Pass,
-		std::string_view Reason) -> void
+	auto FRDGBuilder::MarkPassRoot(FRDGPassHandle Pass) -> void
 	{
 		RequireBuilding();
 		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
 			"root handle invalid: index={}",
 			Pass.Index);
 		State->Passes[Pass.Index]->bRoot = true;
-		if (Diagnostics) Diagnostics->RootReasons[Pass.Index] = Reason;
-	}
-
-	auto FRDGBuilder::AddDispatchHint(FRDGPassHandle Pass) -> void
-	{
-		RequireBuilding();
-		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
-			"pass handle invalid: index={}",
-			Pass.Index);
-		State->Passes[Pass.Index]->bDispatchAfter = true;
 	}
 
 	auto FRDGBuilder::SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible) -> void
@@ -823,10 +810,10 @@ namespace Durin
 		State->Passes[Pass.Index]->bAsyncComputeEligible = bEligible;
 	}
 
-	auto FRDGBuilder::Configure(const FRDGBuilderOptions& Options) -> void
+	void FRDGBuilder::BeginTiming()
 	{
 		RequireBuilding();
-		State->Options = Options;
+		State->bMeasureTime = true;
 	}
 
 	auto FRDGBuilder::AddPassDependency(FRDGPassHandle Producer,

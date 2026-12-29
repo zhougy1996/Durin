@@ -111,8 +111,8 @@ requires; do not read unrelated topics or scan an entire directory.
 | Learning how RDG shared reads, RHI replay and Vulkan retirement fit together | [Async compute walkthrough](Learning/AsyncComputeAndVulkanSubmission.md) |
 | Following a frame from game input through Render, RHI and Submission threads to GPU presentation and pacing | [Frame pipeline walkthrough](Learning/FramePipeline.md) |
 | Render Graph, RDG, pass declarations, dependencies, barriers, or graph captures | [Render Graph](Runtime/Rendering/Pipeline/RenderGraph.md) |
-| Render graph compilation order, dependency kinds, barrier batches, submission batching, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |
-| Render graph validation, capture contents, structural budgets, or compile timing | [Render graph diagnostics](Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md) |
+| Render graph dependencies, barriers, recording lifetime, retirement, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |
+| Render graph validation, capture contents, or compile timing | [Render graph diagnostics](Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md) |
 | RHI public API stability, experimental headers, backend-only interfaces, deprecation, or compatibility | [RHI public API stability](Runtime/Rendering/RHI/RHIPublicAPIStability.md) |
 | RHI command recording, replay lifetime, or parallel translation evolution | [RHI command recording and translation roadmap](Roadmaps/RHICommandRecordingAndTranslation.md) |
 | Production frame preparation, feature ordering, transient allocation, or output transactions | [Renderer frame preparation](Runtime/Rendering/Pipeline/RendererFramePreparation.md) |

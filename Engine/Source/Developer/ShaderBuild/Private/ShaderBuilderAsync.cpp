@@ -2,7 +2,6 @@
 #include "DerivedDataBuildExecution.h"
 
 #include "ShaderBuilder.h"
-#include "ShaderBuildTrace.h"
 #include "Threading/RunnableThread.h"
 #include "MetalLibraryBuild.h"
 #include "MetalShaderFormat.h"
@@ -11,40 +10,6 @@
 #include "Shader/ShaderCompiledOutput.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
-
-namespace Durin::ShaderBuildPrivate
-{
-	static std::mutex TraceMutex;
-	static std::atomic<FScopedStageTrace*> Trace;
-
-	FScopedStageTrace::FScopedStageTrace()
-	{
-		std::lock_guard Lock(TraceMutex);
-		check(!Trace.load());
-		Trace.store(this);
-	}
-
-	FScopedStageTrace::~FScopedStageTrace()
-	{
-		std::lock_guard Lock(TraceMutex);
-		Trace.store(nullptr);
-	}
-
-	auto FScopedStageTrace::Drain() -> std::vector<FStageEvent>
-	{
-		std::lock_guard Lock(TraceMutex);
-		return std::exchange(Events, {});
-	}
-
-	auto FScopedStageTrace::Record(EStageEvent Kind, std::span<const std::string> Entries, std::span<const EShaderFrequency> Frequencies) -> void
-	{
-		if (!Trace.load(std::memory_order_relaxed)) return;
-		std::lock_guard Lock(TraceMutex);
-		if (auto* Active = Trace.load())
-			for (size_t Index = 0; Index < std::min(Entries.size(), Frequencies.size()); ++Index)
-				Active->Events.push_back({Kind, Frequencies[Index], Entries[Index]});
-	}
-}
 
 namespace Durin
 {
@@ -209,19 +174,13 @@ namespace Durin
 				if (!Producer) return Subscriber->Finish(FShaderCompilerResult::Failure(Producer.error()));
 				Subscriber->NativeProducer = *Producer;
 			}
-			const auto& Input = *Subscriber->Request;
-			ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::Request, Input.EntryPoints, Input.Frequencies);
 			auto Prepared = Builder->PrepareBuild(Subscriber->Request, Subscriber->SourceKind);
 			if (!Prepared) return Subscriber->Finish(FShaderCompilerResult::Failure(Prepared.error()));
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
 			if (!Subscriber->Request->bForceRecompile)
 			{
 				auto Retained = Builder->OutputCache.Find(Prepared->OutputKey, std::min(ShaderCompiledOutput::MaximumValueBytes, Subscriber->Request->MaximumOutputBytes));
-				if (Retained)
-				{
-					ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::MemoryHit, Input.EntryPoints, Input.Frequencies);
-					return Subscriber->Finish(std::move(*Retained));
-				}
+				if (Retained) return Subscriber->Finish(std::move(*Retained));
 			}
 			std::shared_ptr<FFlight> Flight;
 			std::unique_ptr<DerivedData::FRequestBarrier> AdmissionBarrier;
@@ -317,9 +276,6 @@ namespace Durin
 							{
 								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
 									return Self->Complete(Flight, FShaderCompilerResult::Failure("Shader output exceeds the request output budget."));
-								if (Flight->CachedProduct)
-									ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::DerivedDataHit,
-										Flight->Recipe->Options.EntryPoints, Flight->Recipe->Options.Frequencies);
 								Output = Flight->CachedProduct ? std::move(*Flight->CachedProduct)
 									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
 								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);

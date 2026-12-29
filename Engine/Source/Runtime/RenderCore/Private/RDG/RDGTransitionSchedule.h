@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RDG/RDGExecution.h"
+#include "RDGExecutionPlan.h"
 #include "RHICommandList.h"
 #include "RHITransition.h"
 

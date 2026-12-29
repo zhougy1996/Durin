@@ -37,8 +37,8 @@ with a smaller worker pool provides no timing baseline.
 
 | Target | Workload and authority | Primary observations |
 | --- | --- | --- |
-| `RDGQualificationTests` | Backend-free synthetic and production-shaped graph compilation; diagnostic on every host | declaration/compile median and p95, dependency and transition counts, per-name culling decisions |
-| `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, graph transitions and batches |
+| `RDGQualificationTests` | Synthetic and production-shaped graph execution with CPU-backed resources | compile median and p95 |
+| `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, native submission counts |
 | `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Material graph layout and loading, dynamic instance updates and object queries | Layout median/p95, load time, individual and batched edits, fresh and reused query contexts |
@@ -109,8 +109,8 @@ A missing queue topology or device timeline leaves that comparison open.
 
 A graphics clear produces one RGBA8 texture. Compute then raster read it into
 separate outputs. Each pixel runs the same 1024 dependent integer steps. Check
-both outputs byte for byte and against CPU probes outside timing. Capture one
-plan before sampling. The four variants use the same declarations except for
+both outputs byte for byte and against CPU probes outside timing.
+The four variants use the same declarations except for
 async policy and the explicit edge in Ordered.
 
 | Variant | Placement | Question |
@@ -145,8 +145,7 @@ For a submission policy comparison, run the same non-shipping executable
 twice under the same conditions. Set `DURIN_VULKAN_MINIMAL_SUBMITS=off` for
 the reference and `on` for grouping. Verify `[AsyncRDG.Policy]` and preserve
 each full log and JUnit file before the next run. The historical `payloads`
-field in `[AsyncRDG.Counts]` counts native submit infos. Sum the inspected
-command buffer counts separately to check that grouping preserved work.
+field in `[AsyncRDG.Counts]` counts native submit infos.
 The reference may contain numerically covered waits. Grouping checks that
 none remain in this single-call-per-leg fixture.
 
@@ -154,22 +153,10 @@ To isolate transition recording, keep `DURIN_VULKAN_MINIMAL_SUBMITS=on`
 and vary `DURIN_VULKAN_BATCH_TRANSITIONS=off` and `on` in separate
 non-shipping processes. Check `batch_transitions` in the policy log.
 The default groups acquire prefixes and release suffixes inside explicit
-GPU submissions. Command buffer counts may change here. Compare the end
-query points with the logical batch signals and check the raster reader's
-actual wait before interpreting submission counts.
-
-The same async compute qualification attaches a device-local observer for
-the headless graphics and compute queues. In the inspection frame,
-`[AsyncRDG.Submit]` lists each accepted submit info with its native call
-number, queue, timeline value, command buffer count, opposite queue wait
-value and hexadecimal destination stage mask. `[AsyncRDG.Signal]` maps
-RDG batch IDs to queue values. `[AsyncRDG.Readers]` locates each reader's
-end timestamp in a payload. The fixture checks actual wait placement
-against the dependency plan and the final graphics join. Check the call
-containing the reader end as well. The compute reader launches in the
-second call. Independent raster work can launch in the first graphics
-call. Raster work that waits for compute launches in the return call.
-Compare individual submit infos even when calls are shared.
+GPU submissions. Command buffer counts may change here. Compare reader
+timestamps and verify both output images across configurations. Use
+submission counts to explain timing changes. The compiler can change
+which native submission carries a particular reader.
 
 Each `[AsyncRDG.Schedule]` tuple gives the number of ready physical queue
 groups, their original payload count and total host scheduling time in

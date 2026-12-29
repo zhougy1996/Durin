@@ -81,7 +81,6 @@ namespace Durin
 		FGPUSceneDynamicContext(const FGPUSceneDynamicContext&) = delete;
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
 		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
-		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate.UploadRanges; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 

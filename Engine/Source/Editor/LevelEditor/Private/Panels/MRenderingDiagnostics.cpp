@@ -263,8 +263,7 @@ namespace Durin::LevelEditor
 			auto Body = std::make_shared<MVerticalBox>();
 			Body->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
 				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption));
-			Body->AddChild(std::make_shared<MEllipsisLabel>(std::format("{}  |  T {}  B {}",
-				PassTypeLabel(Pass.Type), Pass.TextureTransitions, Pass.BufferTransitions), &FMonaStyles::Caption));
+			Body->AddChild(std::make_shared<MEllipsisLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption));
 			Node->SetContent(Body, {.Padding = {6, 0, 2, 0}, .Vertical = EMonaAlign::Center});
 			Node->SetStyleRole(&FMonaStyles::Tool);
 			Node->SetToolTipText(Pass.Name + Tips[Row]);
@@ -280,16 +279,14 @@ namespace Durin::LevelEditor
 		auto Body = std::make_shared<MVerticalBox>();
 		if (Resources)
 		{
-			Text(Body, "Resources and lifetimes", true);
-			for (size_t I = 0; I < Graph.Resources.size(); ++I)
+			Text(Body, "Resources", true);
+			for (const auto& Resource : Graph.Resources)
 			{
-				const auto& Resource = Graph.Resources[I];
 				Text(Body, Resource.Name, true);
-				auto Range = I < Graph.ResourceLifetimes.size()
-					? std::format("{} - {}", Graph.ResourceLifetimes[I].FirstPass, Graph.ResourceLifetimes[I].LastPass)
-					: "Unavailable";
-				Text(Body, std::format("{}  |  {}  |  {}", Resource.Kind == ERDGResourceKind::Texture ? "Texture" : "Buffer",
-					Range, Resource.Preparation));
+				auto Shape = Resource.Kind == ERDGResourceKind::Texture
+					? std::format("Texture {} x {}", Resource.TextureExtent.x, Resource.TextureExtent.y)
+					: std::format("Buffer {} bytes", Resource.BufferSize);
+				Text(Body, std::format("{}  |  {}", Shape, Resource.AllocationDisposition));
 			}
 		}
 		else if (Selected)

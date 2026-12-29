@@ -9,16 +9,13 @@ durin_add_native_test(RendererSceneContractTests
 )
 
 durin_add_native_test(RendererSceneTests
-	DOMAINS renderer volumetric-cloud
+	DOMAINS renderer
 	MODULES engine renderer ${_native_backend}-rhi
 	BACKENDS ${_native_backend}
 	TIMEOUT 600
-	SOURCES
-		Private/RendererSceneTests.cpp
-		Private/CloudSceneTests.cpp
+	SOURCES Private/RendererSceneTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
 	RUNTIME_ONLY_TARGETS ${_native_rhi}
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 

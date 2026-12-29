@@ -93,10 +93,9 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId,
 			FSplineMeshRenderDynamicData DynamicData
 		) -> void override;
-		RENDERER_API auto GetActiveVolumetricCloud_RenderThread(
+		auto GetActiveVolumetricCloud_RenderThread(
 			FVolumetricCloudSceneSnapshot& OutCloud
 		) const -> bool;
-		RENDERER_API auto GetVolumetricCloudCount_RenderThread() const -> size_t;
 
 		auto GetOcclusionRevision_RenderThread() const -> uint64 { return OcclusionRevision; }
 		auto InvalidateOcclusionHistory_RenderThread() -> void override;

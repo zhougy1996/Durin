@@ -36,6 +36,7 @@ namespace Durin
 		friend struct FGraphUniformBuffer;
 		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIView*;
 		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHIView*;
+		auto GetDeclaredParentTexture(const FRDGTextureView* View) const -> FRHITexture*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
 		auto GetDeclaredUniformBuffer(const FGraphUniformBuffer* Uniform) const -> FRHIUniformBuffer*;
@@ -79,7 +80,6 @@ namespace Durin
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,
 			ERDGPassType InPassType);
 
-		struct FRDGPassRecording* Recording = nullptr;
 		const FRDGRecordingScope* Previous;
 		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;

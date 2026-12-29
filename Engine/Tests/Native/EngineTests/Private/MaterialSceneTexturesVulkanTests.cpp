@@ -397,7 +397,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 						.Type=Binding->Type, .Offset=Range.Offset, .Size=Range.Size});
 				}
 				Cmd.SetGraphicsPipelineState(*Pipeline); Cmd.SetViewport(0,0,0,4,4,1); Cmd.SetScissor(0,0,4,4); Cmd.SetShaderParameters(Fragment,Bindings); Cmd.BindVertexBuffer(0,Geometry.GetVertexBuffer_RenderThread(),0); Cmd.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(),0); Cmd.DrawIndexed(3,0,0);
-			}); Graph.MarkPassRoot(Pass,"pixel-proof");
+			}); Graph.MarkPassRoot(Pass);
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
 			Graph.Execute(Commands, &Allocator);
 			if (MaterialMode == 0 && !Clear)

@@ -70,7 +70,7 @@ namespace Durin
 				});
 			Graph.AddPassDependency(*BeginTiming, Translucency);
 			Graph.AddPassDependency(Translucency, EndTiming);
-			Graph.MarkPassRoot(EndTiming, "Sorted translucency timing");
+			Graph.MarkPassRoot(EndTiming);
 		}
 		return true;
 	}

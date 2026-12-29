@@ -2,46 +2,17 @@
 
 #include "CoreMinimal.h"
 
+#include "RDG/RDG.h"
 #include "RDG/RDGParameters.h"
-#include "RHICommandList.h"
+#include "RDGExecutionPlan.h"
 #include "RHIDrawCounter.h"
 
 #include <memory_resource>
 
-namespace Durin
-{
-	struct FGraphUniformBuffer;
-	struct FRDGBufferTransfer;
-
-	// Dynamic inputs are borrowed only until AddPass copies them into graph storage.
-	class FRDGEventName final
-	{
-	public:
-		template<typename T>
-		requires std::convertible_to<const T&, std::string_view>
-		constexpr FRDGEventName(const T& Value) : Text(Value) {}
-
-		static consteval auto Static(std::string_view Value) -> FRDGEventName
-		{
-			FRDGEventName Name(Value);
-			Name.bStatic = true;
-			return Name;
-		}
-
-		auto GetName() const -> std::string_view { return Text; }
-		auto IsStatic() const -> bool { return bStatic; }
-
-	private:
-		std::string_view Text;
-		bool bStatic = false;
-	};
-}
-
-#define RDG_EVENT_NAME(Name) ::Durin::FRDGEventName::Static(Name)
-
 namespace Durin::RDGPrivate
 {
 	struct FLoweredParameter;
+	struct FGraphResource;
 	using FRDGArrayAllocator = std::pmr::polymorphic_allocator<>;
 
 	template<typename T>
@@ -72,18 +43,10 @@ namespace Durin::RDGPrivate
 
 namespace Durin
 {
-	class FRDGPass
+	class FRDGPass final
 	{
 	public:
 		enum class EMode : uint8 { Immediate, Owned, Sentinel };
-		struct FInitializer
-		{
-			std::string_view Name;
-			ERDGPassType Type;
-			RDGPrivate::FRDGArrayAllocator Allocator;
-			std::optional<FRDGParameterStruct> Parameters;
-			std::byte* Storage = nullptr;
-		};
 
 		// One resolved access per tracked subresource. A uniform texture range
 		// shares a single state until distinct ranges require separate subresource states.
@@ -137,9 +100,16 @@ namespace Durin
 			bool bDirectAccess = false;
 		};
 
-		RENDERCORE_API virtual ~FRDGPass();
+		FRDGPass();
+		FRDGPass(std::string_view Name, ERDGPassType Type, RDGPrivate::FRDGArrayAllocator Allocator,
+			FRDGParameterStruct Parameters, RDGPrivate::FPassRecorder Recorder);
 		FRDGPass(const FRDGPass&) = delete;
 		auto operator=(const FRDGPass&) -> FRDGPass& = delete;
+
+		auto GetLogicalQueue() const -> ERDGQueueAssignment
+		{
+			return bAsyncComputeEligible ? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
+		}
 
 		auto RecordsOwnedList() const -> bool { return Mode == EMode::Owned; }
 		auto IsSentinel() const -> bool { return Mode == EMode::Sentinel; }
@@ -154,9 +124,9 @@ namespace Durin
 		void EnumerateResources(F&& Visit) const
 		{
 			for (const auto& State : TextureStates)
-				Visit(State.Texture->Index, ERDGResourceKind::Texture, State.ReferenceCount);
+				Visit(State.State.ResourceIndex, ERDGResourceKind::Texture, State.ReferenceCount);
 			for (const auto& State : BufferStates)
-				Visit(State.Buffer->Index, ERDGResourceKind::Buffer, State.ReferenceCount);
+				Visit(State.State.ResourceIndex, ERDGResourceKind::Buffer, State.ReferenceCount);
 		}
 
 		const std::string_view Name;
@@ -186,40 +156,14 @@ namespace Durin
 		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
 		const FRDGBufferTransfer* BufferTransfer = nullptr;
 		bool bRoot = false;
-		bool bDispatchAfter = false;
 
-	protected:
 		FRHIDrawCounter* DrawCounter = nullptr;
-		RENDERCORE_API FRDGPass(const FInitializer& Init, EMode InMode);
 
 	private:
 		friend class FRDGBuilder;
 		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource) -> uint32;
 		const std::optional<FRDGParameterStruct> Parameters;
-		virtual void Execute(FRHICommandList& Commands) const = 0;
+		RDGPrivate::FPassRecorder Recorder{};
+		void Execute(FRHICommandList& Commands) const;
 	};
-
-	template<typename ParameterStruct, typename ExecuteLambdaType, FRDGPass::EMode TaskMode>
-	class TRDGLambdaPass final : public FRDGPass
-	{
-	public:
-		template<typename F>
-		TRDGLambdaPass(const FInitializer& Init, F&& Callback)
-			: FRDGPass(Init, TaskMode), ExecuteLambda(std::forward<F>(Callback)) {}
-
-	private:
-		void Execute(FRHICommandList& Commands) const override
-		{
-			using FList = std::conditional_t<TaskMode == EMode::Owned, FRHICommandList, FRHICommandListImmediate>;
-			auto& List = static_cast<FList&>(Commands);
-			const FRHIDrawCounter::FScope CountDraws(DrawCounter, Commands);
-			const auto& Values = *static_cast<const ParameterStruct*>(GetParameters().GetContents());
-			if constexpr (std::invocable<ExecuteLambdaType&, FList&, const ParameterStruct&>)
-				std::invoke(ExecuteLambda, List, Values);
-			else
-				std::invoke(ExecuteLambda, List);
-		}
-
-		mutable ExecuteLambdaType ExecuteLambda;
-	};
-}
+} // namespace Durin

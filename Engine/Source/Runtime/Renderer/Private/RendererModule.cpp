@@ -14,7 +14,6 @@
 #include "RHICommandList.h"
 #include "SceneView.h"
 #include "Renderers/SceneRenderer.h"
-#include "RDG/RDGDiagnostics.h"
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "RHI.h"

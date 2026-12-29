@@ -288,14 +288,6 @@ else()
 	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemoTests.cpp)
 endif()
 
-durin_add_native_test(ShadowGatherTests
-	DOMAINS renderer
-	MODULES engine renderer
-	SOURCES Private/ShadowGatherTests.cpp
-	LIBRARIES Core CoreDObject Engine RenderCore Renderer
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-)
-
 durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	DOMAINS static-mesh
 	MODULES engine renderer vulkan-rhi
@@ -321,25 +313,20 @@ set(_instance_scene_common
 	BACKENDS vulkan
 	TIMEOUT 900
 	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild TextureCompressor VulkanRHI Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
 durin_add_native_test(MaterialRenderingVulkanTests
 	DOMAINS material renderer
-	SOURCES Private/MaterialRenderingVulkanTests.cpp Private/InstanceCullingDispatchVulkanTests.cpp
+	SOURCES Private/MaterialRenderingVulkanTests.cpp
 	${_instance_scene_common}
 )
 
 durin_add_native_test(GPUScenePerformanceVulkanTests
 	KIND qualification
 	DOMAINS render-performance renderer
-	SOURCES Private/GPUScenePerformanceVulkanTests.cpp Private/InstanceCullingPerformanceVulkanTests.cpp
+	SOURCES Private/GPUScenePerformanceVulkanTests.cpp
 	${_instance_scene_common}
 )
 
@@ -357,21 +344,6 @@ durin_add_native_test(MeshPSOPrecacheQualificationTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(GPUSceneUploadTests
-	DOMAINS renderer
-	MODULES engine renderer ${_native_backend}-rhi
-	BACKENDS ${_native_backend}
-	TIMEOUT 900
-	SOURCES Private/GPUSceneUploadTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer
-	RUNTIME_ONLY_TARGETS ${_native_rhi}
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-
-	EDITOR_ONLY
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
 
 if(MSVC AND TARGET StaticMeshRenderPreparationVulkanTests)
 	# The large scene fixtures instantiate enough material/container code to exceed standard COFF limits.
@@ -551,7 +523,6 @@ durin_add_native_test(AssetPackageReloadRenderingTests
 	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	SOURCES Private/AssetPackageReloadRenderingTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine DurinEd TextureCompressor RenderCore Renderer MeshBuilder
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )

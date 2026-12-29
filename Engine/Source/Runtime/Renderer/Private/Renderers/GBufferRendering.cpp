@@ -35,42 +35,33 @@ namespace Durin
 				CommandList, GBufferTimingSink
 			);
 			const auto& Pass = MeshPasses.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
-			auto Publish = [&Pass, Feedback](bool bComplete) {
-				if (!bComplete) return;
-				const auto& Draws = Pass.GetMeshDrawCommands();
-				Feedback->bDrawsComplete = !Draws.empty();
-				if (Feedback->Capture)
-				{
-					const auto& Culling = Pass.GetInstanceCullingContext();
-					Feedback->Capture->IndirectDraws = Culling.GetIndirectArgs().size();
-					Feedback->Capture->LocalDirectDraws = std::ranges::count_if(Draws,
-						[&Culling](const auto& Draw) { return !Draw.bSpline && !Culling.IsIndirect(Draw); });
-				}
-			};
+			bool bComplete;
 			if (CompletePass)
 			{
 				RendererPrivate::FParallelCommandListSet Set(RenderView, CommandList, std::move(CompletePass));
-				if (Feedback) Pass.Dispatch(Set, CommandList, OverrideArgs, std::move(Publish));
-				else Pass.Dispatch(Set, CommandList, OverrideArgs);
+				bComplete = Pass.DispatchDraw(&Set, CommandList, 0,
+					static_cast<uint32>(Pass.GetMeshDrawCommands().size()), OverrideArgs);
 			}
 			else
 			{
 				RendererPrivate::SetViewportAndScissor(CommandList, RenderView.ViewRect);
-				const bool bComplete = Pass.Draw(CommandList, OverrideArgs);
-				if (Feedback) Publish(bComplete);
+				bComplete = Pass.Draw(CommandList, OverrideArgs);
 			}
 			GBufferTiming.Commit();
+			if (!Feedback || !bComplete) return;
+			const auto& Draws = Pass.GetMeshDrawCommands();
+			Feedback->bDrawsComplete = !Draws.empty();
+			if (Feedback->Capture)
+			{
+				const auto& Culling = Pass.GetInstanceCullingContext();
+				Feedback->Capture->IndirectDraws = Culling.GetIndirectArgs().size();
+				Feedback->Capture->LocalDirectDraws = std::ranges::count_if(Draws,
+					[&Culling](const auto& Draw) { return !Draw.bSpline && !Culling.IsIndirect(Draw); });
+			}
 		}
 	}
 
 	DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
-
-	auto FGBufferFeedback::CanPublish(FRDGBuilder& Graph) const -> bool
-	{
-		if (!Pass) return false;
-		Graph.WaitForPassRecording(Pass);
-		return bDrawsComplete;
-	}
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures
 	{
@@ -132,20 +123,19 @@ namespace Durin
 					Commands, View, MeshPasses, Feedback,
 					Commands.IsInsideRenderPass() ? nullptr : FRDGBuilder::GetRenderPassInfo(Commands), OverrideArgs);
 			}, Raster);
-		if (Feedback) Feedback->Pass = GBufferPass;
 		if (bReadVisibility && DrawParams.DrawIndirectArgsBuffer)
 		{
 			auto Query = std::make_shared<FInstanceCullingReadback>();
 			auto* Readback = Graph.AllocParameters<FRDGBufferReadbackParameters>();
 			Readback->Source = RDGCopySource(DrawParams.DrawIndirectArgsBuffer);
 			const auto CopyPass = Graph.AddPass(RDG_EVENT_NAME("GBuffer.InstanceVisibility"), ERDGPassType::Copy, Readback,
-				[Query, &Graph, &Culling, &DrawParams, Feedback](
+				[Query, &Culling, &DrawParams, Feedback](
 					FRHICommandListImmediate& Commands, const FRDGBufferReadbackParameters& Params) {
-					if (!Feedback->CanPublish(Graph)) return Query->Cancel();
+					if (!Feedback->bDrawsComplete) return Query->Cancel();
 					Query->Enqueue(Commands, Params.Source, Culling, DrawParams.Result.IndirectArgs);
 				});
 			Graph.AddPassDependency(GBufferPass, CopyPass);
-			Graph.MarkPassRoot(CopyPass, "Capture GBuffer instance visibility");
+			Graph.MarkPassRoot(CopyPass);
 			Feedback->Capture->PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) { return Query->Poll(Counts); };
 		}
 		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};

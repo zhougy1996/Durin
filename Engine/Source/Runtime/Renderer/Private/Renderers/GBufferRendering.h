@@ -21,13 +21,10 @@ namespace Durin
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
-	// Only readbacks need the final result of parallel GBuffer recording.
 	struct FGBufferFeedback
 	{
 		FInstanceCullingCapture* Capture = nullptr;
-		FRDGPassHandle Pass;
 		bool bDrawsComplete = false;
-		auto CanPublish(FRDGBuilder& Graph) const -> bool;
 	};
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures;

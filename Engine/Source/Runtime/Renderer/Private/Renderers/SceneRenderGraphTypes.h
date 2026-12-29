@@ -14,14 +14,12 @@ namespace Durin
 		return Mode.UsesDeferredSceneColor() ? ESceneColorRoute::Deferred : ESceneColorRoute::Forward;
 	}
 
-	// Output routing and RDG policy shared by the entire view family.
+	// Output routing shared by the entire view family.
 	struct FFamilyPipelineState final
 	{
 		std::optional<ESceneColorRoute> SceneColorRoute;
 		bool bFamilyOutput = false;
 		bool bPresentOutput = false;
-		bool bEnableAsyncCompute = false;
-		bool bEnableTransientAliasing = false;
 
 		auto UsesDeferredSceneColor() const -> bool { return SceneColorRoute == ESceneColorRoute::Deferred; }
 		auto GetReceiverPass() const -> RendererPrivate::EMeshPipelinePass

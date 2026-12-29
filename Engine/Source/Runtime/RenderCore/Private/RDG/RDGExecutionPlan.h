@@ -1,71 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-
-#include "RDG/RDGResourceAllocator.h"
-#include "RDG/RDGParameters.h"
-#include "RHICompletion.h"
+#include "RDG/RDGDefinitions.h"
 #include "RHIDefinitions.h"
 
 namespace Durin
 {
+	// Logical scheduling role, independent of physical backend topology.
+	enum class ERDGQueueAssignment : uint8 { Graphics, AsyncCompute };
 
 	constexpr auto RDGLogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
 	{
 		return Queue == ERDGQueueAssignment::AsyncCompute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 	}
-
-	// Records one exact pointer-free transition at a pass or graph boundary.
-	struct FRDGTransition final
-	{
-		uint32 ResourceId = 0;
-		uint32 PassIndex = std::numeric_limits<uint32>::max();
-		ERHIAccess Before = ERHIAccess::None;
-		ERHIAccess After = ERHIAccess::None;
-		FRHITextureSubresourceRange TextureRange{};
-		bool bFinal = false;
-		bool bDiscardTextureContents = false;
-		ERHIPipeline SrcPipelines = ERHIPipeline::Graphics;
-		ERHIPipeline DstPipelines = ERHIPipeline::Graphics;
-		// Index into the captured plan for exact submission locations.
-		std::optional<uint32> BatchIndex;
-	};
-
-	struct FRDGPassQueueInfo final
-	{
-		ERDGQueueAssignment Scheduled;
-		bool bUsesIndependentCompute;
-		// Implicit graphics submissions do not expose a physical queue ID.
-		std::optional<FRHIQueueId> PhysicalQueue;
-	};
-
-	// Records one immutable dependency edge in compiler diagnostics.
-	struct FRDGDependency final
-	{
-		uint32 BeforePass = 0;
-		uint32 AfterPass = 0;
-		// Explicit pass dependencies have no originating resource.
-		std::optional<std::string> ResourceName;
-
-		auto operator==(const FRDGDependency&) const -> bool = default;
-	};
-
-	// Hard limits on graph size and compiler scratch storage.
-	struct FRDGBudget final
-	{
-		uint32 MaxPasses = std::numeric_limits<uint32>::max();
-		// Counts unique declared edges before culling.
-		uint32 MaxDependencies = std::numeric_limits<uint32>::max();
-		uint32 MaxBufferTransitions = std::numeric_limits<uint32>::max();
-		// Bounds generated texture transitions after per-use coalescing.
-		uint32 MaxTextureTransitions = std::numeric_limits<uint32>::max();
-		// Bound scratch allocation before culling, including exports.
-		uint32 MaxResources = 65'536;
-		uint32 MaxUses = 1'048'576;
-		// One tracked state per texture subresource, including unused subresources of
-		// a referenced texture.
-		uint32 MaxSubresources = 262'144;
-	};
 
 	// Graph-local submission identity, independent of native queues and GPU values.
 	struct FRDGSubmissionId final
@@ -135,7 +82,6 @@ namespace Durin
 		uint32 FirstPass = 0;
 		uint32 NumPasses = 0;
 		ERDGSubmissionBatchType Type = ERDGSubmissionBatchType::Ordinary;
-		bool bDispatchAfter = false;
 		// Predecessors remain the reachability proof for allocation and aliasing.
 		std::vector<FRDGSubmissionId> Predecessors;
 		std::vector<FRDGExecutionEdge> Transitions;
@@ -180,14 +126,6 @@ namespace Durin
 		auto operator==(const FRDGResourceHandoff&) const -> bool = default;
 	};
 
-	struct FRDGAliasingHandoff final
-	{
-		uint32 BeforeResource = 0;
-		uint32 AfterResource = 0;
-		uint32 ConsumerPass = 0;
-		auto operator==(const FRDGAliasingHandoff&) const -> bool = default;
-	};
-
 	// Graph-local resource IDs acquired for a pass and returned after recording it.
 	struct FRDGPassResourceEvents final
 	{
@@ -204,21 +142,9 @@ namespace Durin
 		std::vector<FRDGResourceHandoff> Handoffs;
 		std::vector<FRDGResourceTransitionBatch> ResourceTransitions;
 		FRDGTransitionSchedule Preamble;
-		std::vector<FRDGAliasingHandoff> AliasingHandoffs;
 		std::vector<FRDGPassResourceEvents> PassResourceEvents;
 		std::vector<uint32> EpilogueReleases;
-		auto SourcePipelines(const FRDGResourceHandoff& Range) const -> ERHIPipeline
-		{
-			if (Range.BatchIndex) return ResourceTransitions[*Range.BatchIndex].Begins.Pipelines();
-			return RDGLogicalPipeline(Batches[Range.Consumer.Index].Queue);
-		}
 		auto operator==(const FRDGExecutionPlan&) const -> bool = default;
-	};
-
-	// Thread-confined, single-use graph lifecycle.
-	enum class ERDGBuilderState : uint8
-	{
-		Building, Compiling, Preparing, Recording, Recorded
 	};
 
 	// A graph-local buffer handoff; physical backing is resolved only for recording.

@@ -50,9 +50,7 @@ namespace Durin
 				}))
 					SceneColorRoute = FirstRoute;
 			}
-			return {.SceneColorRoute = SceneColorRoute, .bFamilyOutput = bFamilyOutput, .bPresentOutput = Family.bPresentOutput,
-				.bEnableAsyncCompute = Family.Options.bEnableAsyncCompute,
-				.bEnableTransientAliasing = Family.Options.bEnableTransientAliasing};
+			return {.SceneColorRoute = SceneColorRoute, .bFamilyOutput = bFamilyOutput, .bPresentOutput = Family.bPresentOutput};
 		}
 	}
 
@@ -71,33 +69,6 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph) const -> void
-	{
-		const uint64 AttributeRanges = GPUSceneDynamicContext.GetAttributeUploadRanges();
-		const auto ViewCount = Views.size();
-		const auto Limit = [ViewCount](uint32 PerView) -> uint32 {
-			constexpr auto Max = std::numeric_limits<uint32>::max();
-			return ViewCount > Max / PerView ? Max : uint32(ViewCount) * PerView;
-		};
-		// Sparse updates author one transfer pass per range. Each drawing pass can read all ranges.
-		const auto WithUploads = [AttributeRanges](uint32 Base, uint32 PerRange) -> uint32 {
-			constexpr auto Max = std::numeric_limits<uint32>::max();
-			return AttributeRanges > (Max - Base) / std::max(1u, PerRange) ? Max : Base + uint32(AttributeRanges) * PerRange;
-		};
-		Graph.Configure({
-			.bEnablePassCulling = true,
-			.bEnableAsyncCompute = FamilyPipelineState.bEnableAsyncCompute,
-			.bEnableTransientAliasing = FamilyPipelineState.bEnableTransientAliasing,
-			.bMeasureTime = RendererSamples::SceneGraphStatistics.Get() != nullptr,
-			.Budget = {
-				.MaxPasses = WithUploads(Limit(256), 1),
-				.MaxDependencies = WithUploads(Limit(4096), Limit(256)),
-				.MaxBufferTransitions = WithUploads(Limit(4096), Limit(256)),
-				.MaxTextureTransitions = Limit(4096),
-			},
-		});
-	}
-
 	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager,
 		FInstanceCullingCapture* Capture) -> bool
 	{
@@ -105,7 +76,6 @@ namespace Durin
 		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
-		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !PostProcess::AddFamilyClearPass(Graph, Commands, SharedResources.FullscreenGeometry, Views, SceneTextures.Color, SceneTextures.Depth))
 			return false;
@@ -134,7 +104,7 @@ namespace Durin
 			Graph.SetDrawCounter(Views[Index].DrawCounter);
 		};
 
-		InstanceCullingManager.BeginDeferredCulling(Family.Options.bEnableAsyncCompute);
+		InstanceCullingManager.BeginDeferredCulling();
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -150,7 +120,7 @@ namespace Durin
 		}
 
 		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
-		InstanceCullingManager.BeginDeferredCulling(Family.Options.bEnableAsyncCompute);
+		InstanceCullingManager.BeginDeferredCulling();
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];

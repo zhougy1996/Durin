@@ -327,11 +327,10 @@ namespace Durin
 		auto Copy = Graph.AllocParameters<P>();
 		Copy->Source = RDGCopySource(Results);
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
-			[Feedback, &GBufferFeedback, &Graph, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
-				if (GBufferFeedback.CanPublish(Graph))
+			[Feedback, &GBufferFeedback, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
+				if (GBufferFeedback.bDrawsComplete)
 					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback, 0, ResultBytes);
 			});
-		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");
-		Graph.AddDispatchHint(Pass);
+		Graph.MarkPassRoot(Pass);
 	}
 }

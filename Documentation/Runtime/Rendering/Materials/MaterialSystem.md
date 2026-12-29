@@ -889,7 +889,7 @@ Each entry owns a single proxy through `FMaterialRenderProxyOwner`.
 Standalone fixtures use the same scoped owner. Destroying the owner on
 GT hands retirement to RT while rendering runs. Before owner retirement,
 component removal waits for scene cache readers and withdraws cached
-commands. Device release waits for recording readers. Scene slot counts and viewport
+commands. Recording must finish before device release. Scene slot counts and viewport
 demand govern notifications and compilation only. They cannot delay
 deletion. A CPU-only proxy cancels pending Uniform work directly.
 Initialized proxies cancel through `ReleaseRHI`. RenderCore's deferred
@@ -903,7 +903,7 @@ table, through recording. The RHI command list retains bound resources for
 replay. Cached scene commands are withdrawn before the proxy releases its
 device data. See [static mesh publication](../Scene/StaticMeshBatchPublication.md).
 
-The deferred update waits for recording readers and preserves compatible
+The deferred update preserves compatible
 logical buffers and retained draw commands. Each field publishes a stable
 texture reference and a counted sampler together. The renderer copies this
 pair into the Uniform resource table. It uses a linear repeat sampler for

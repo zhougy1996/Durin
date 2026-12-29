@@ -224,12 +224,6 @@ namespace Durin
 
 	struct FSceneViewRenderOptions
 	{
-		// Explicit per-view opt-in for production async-compute scheduling.
-		// Eligible passes still fall back to the graphics queue when the backend
-		// or execution allocator cannot provide an independent compute queue.
-		bool bEnableAsyncCompute = false;
-		// Opt in to dependency-proven transient backing aliasing on capable backends.
-		bool bEnableTransientAliasing = false;
 		// Instance transport is independent of automatic merging and GPU visibility.
 		bool bEnableInstanceRanges = true;
 		bool bEnableIndirectDraws = true;

@@ -7,7 +7,6 @@
 #include "Materials/MaterialInterface.h"
 
 #include "RenderingThread.h"
-#include "RDG/RDG.h"
 #include "Rendering/SceneInterface.h"
 #include "Threading/RunnableThread.h"
 
@@ -40,7 +39,6 @@ namespace Durin
 		for (const auto Level : SupportedMaterialFeatureLevels)
 			if (auto* Default = GetDefaultMaterial_RenderThread(Level)) Default->RequestUniformExpressions();
 		if (DeferredUniformExpressions.empty()) return;
-		FRDGBuilder::WaitForAsyncExecuteTask();
 		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
 		{
 			const auto& Material = Proxy->MaterialResource;
@@ -86,7 +84,6 @@ namespace Durin
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
 	{
 		CancelCacheUniformExpressions();
-		FRDGBuilder::WaitForAsyncExecuteTask();
 		bHasValidatedOpaqueDepth = false;
 		NotifyScenes_RenderThread(true);
 		UniformExpressionCache.ReleaseRHI();
@@ -320,7 +317,6 @@ namespace Durin
 	void FMaterialRenderProxy::InvalidateParameters_RenderThread(EParameterChange Change)
 	{
 		CheckRenderingThread();
-		FRDGBuilder::WaitForAsyncExecuteTask();
 		if (Change == EParameterChange::Resources) UniformExpressionCache.InvalidateResources();
 		else UniformExpressionCache.InvalidateUniformExpressionCache();
 		if (bUniformsRequested) DeferredUniformExpressions.insert(this);

@@ -1,5 +1,4 @@
 #include "Renderers/SceneRendererProfiling.h"
-#include "RDG/RDG.h"
 #include "DynamicRHI.h"
 
 namespace Durin
@@ -22,7 +21,6 @@ namespace Durin
 		TRendererSampleChannel<FCPUTimingSample> SceneInitViews;
 		TRendererSampleChannel<FCPUTimingSample> LocalLightGather;
 		TRendererSampleChannel<FCPUTimingSample> LocalLightPack;
-		TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 
 	void FSceneColorTiming::Setup(bool bDeferred)
@@ -56,14 +54,6 @@ namespace Durin
 			Cmd.EndGPUTimingQuery(SceneQuery);
 			SceneSink(SceneQuery);
 		}
-	}
-
-	auto PublishSceneRenderGraphDiagnostics(
-		const FRDGBuilder& Graph, FRDGCapture* OutCapture) -> void
-	{
-		if (const auto Statistics = RendererSamples::SceneGraphStatistics.Get())
-			Statistics(Graph.GetStatistics(), static_cast<uint32>(Graph.GetExecutionPlan().Batches.size()));
-		if (OutCapture) *OutCapture = Graph.Capture();
 	}
 
 } // namespace Durin

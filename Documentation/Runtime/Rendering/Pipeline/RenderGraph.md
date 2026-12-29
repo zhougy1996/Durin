@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Reading and Calling the Graph
 
@@ -16,34 +16,28 @@ The authoring sequence follows the same setup/execute separation as
    declare graph-owned textures and buffers.
 2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then pass
    the pointer to `AddPass` or `AddRasterPass`. Repeat in
-   producer-before-consumer order. Callbacks run later during execution.
+   producer-before-consumer order. Callbacks of retained passes run during execution.
 3. Queue extractions for resources needed outside the graph, or mark passes with
    external effects as roots. Call `Execute(CommandList, Allocator)` once before using extracted outputs.
-4. Read `GetStatistics()` on any graph. For a graph that opted in, use
+4. Read `GetTiming()` on any graph. For a graph that opted in, use
    `Capture()` to copy the recorded diagnostics.
 
-`AddPass` selects the command list from the callback signature. A callback accepting
-`FRHICommandList&` records into an owned list and must be safe to run concurrently with
-independent callbacks. A callback
-requiring `FRHICommandListImmediate&` runs on the immediate list. Both borrow graph-owned parameters and derive resource dependencies from
-their fields. Raster callbacks can take just the immediate command list when they only need the bound attachments. CPU parallel recording and async-compute queue eligibility
-are separate declarations.
+A callback accepting `FRHICommandList&` permits concurrent recording.
+Use `FRHICommandListImmediate&` when the operation requires the immediate
+context. Both signatures borrow graph-owned parameters and derive resource
+dependencies from their fields. Raster callbacks may omit the parameter
+argument when they only need the bound attachments. RDG chooses how to
+group and dispatch work independently of compute queue eligibility.
 
-The builder constructs each `TRDGLambdaPass` in the graph arena with its
-concrete callback inline. The registry owns stable `FRDGPass` pointers and
-destroys captures even when a pass is culled or the graph never executes.
-Immediate, owned-list and parallel raster callbacks use the same registry.
-Scheduled passes borrow parameters finalized before recording. The internal `FRDGSentinelPass`
-processes export barriers and releases without a user callback or parameters.
+The graph owns callback captures and submitted parameter storage through
+recording. Captures are destroyed even if culling removes the pass or the
+builder is abandoned. A callback may run concurrently with another recorder
+even when their commands must replay in order.
 
 Use `RDG_EVENT_NAME("Scene.Lighting")` for literals and other compile-time
 names. The graph borrows these strings when no scope is active. Ordinary
 name arguments must remain valid through submission. The builder copies
 dynamic names and scoped paths into the arena before returning from `AddPass`.
-
-Include `RDG/RDG.h` for graph authoring; `RDGBuilder.inl` adapts typed callbacks.
-`RDGCompile.cpp` builds the immutable logical plan. `RDGExecution.cpp` acquires transient resources at their recording boundaries and publishes
-extractions only after success. These are internal stages, not caller APIs.
 
 ## Ownership Boundary
 
@@ -55,22 +49,21 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
   resolution, typed resource views, and layout validation.
 - `RDG/RDGBlackboard.h` for typed state shared by graph authors.
 - `RDG/RDGResourceAllocator.h` for allocation requests, backing publication and retirement.
-- `RDG/RDGExecution.h` for execution state, budgets, dependencies, barriers, and the logical execution plan.
-- `RDG/RDGDiagnostics.h` for owning captures and observational statistics.
+- `RDG/RDGDiagnostics.h` for owning captures and CPU timing.
 
 `RDG/RDG.h` includes these contracts, preserving the complete
-graph-authoring entry point. Narrower headers do not include `RDG/RDG.h`.
+graph-authoring entry point. Pass objects, access history, subresource indexing,
+queue dependencies and compilation state are private to RenderCore.
 
 Include `RDG/RDGShaderParameters.h` separately for `ClearUnusedGraphResources`
 and the `SetShaderParameters` overloads that bind graph parameters alone or
 alongside draw parameters.
 
-`FRDGBuilder` authors one graph. Graph storage owns declarations, parameters,
-callbacks, compiled records and retained references. Texture, buffer and
-view pointers stay stable through the last recording. Pass handles belong
-to the originating builder. Frozen declarations outlive the compiled records
-that borrow them. Backings and allocation observations live in a separate
-execution table in the same storage.
+`FRDGBuilder` authors one graph. Pass handles belong to their originating
+builder. Texture, buffer and view pointers stay stable through their last
+recording. The graph keeps frozen declarations alive for every recorder
+that borrows them.
+
 Authors can use `GraphBuilder.GetBlackboard().GetOrCreate<T>()` to share typed
 construction state in one builder. Entries are destroyed before the graph
 storage they may reference. `GraphBuilder.AllocObject<T>()` constructs an object
@@ -88,35 +81,27 @@ the resource table. Shader-visible SRVs and samplers consume table indices in
 declaration order. Samplers require no transition. A single uniform constant
 block supplies the constant bytes. CPU-only fields need no binding.
 
-Compiled passes and the final epilogue own `FRDGBarrierBatch` records.
-`FRDGBufferTransition` carries the graph-local buffer ID and the access
-handoff for the whole buffer. `FRDGTextureTransition` also carries the
-subresource range and discard intent. Both records use logical IDs only.
-`GetPasses()` and `GetFinalBarriers()` expose the same logical plan before and
-after preparation and recording. Each recording boundary resolves live
-backings into reusable temporary RHI batches; command recording copies those
-payloads without modifying the compiled plan.
+RDG resolves logical texture and buffer accesses against their live backings
+when recording commands. The recorded RHI commands own the transition data
+they need after graph destruction.
 
 Graph-created textures and buffers use description-first `CreateTexture`/`CreateBuffer` declarations. `GetTextureDesc` returns an owned description snapshot for a texture in this builder; null or foreign graph references return absence, without exporting backing pointers or borrowing declaration storage.
 
-Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, and publishes extraction outputs. The optional
-`FRDGResourceAllocator*` supplies resource allocation; omitting it is valid only when no
-retained logical RHI resource requires allocation. The allocator acquires each retained resource into its graph-local backing at first use.
-The builder returns pool slots at the compiled last use. A merged raster
-pass or parallel pass set acquires its inputs before recording begins. Queue
-transfers, alias handoffs and epilogue barriers extend the physical lifetime as needed.
+`Execute(CommandList, Allocator)` compiles the graph, records work and
+publishes extraction outputs. Supply an `FRDGResourceAllocator` whenever
+a retained resource requires backing. Its lifetime must cover all allocator
+calls during execution. See [allocation and retirement](RenderGraphExecution.md#allocation-and-retirement).
 
 The thread-confined lifecycle is Building -> Compiling -> Preparing -> Recording
--> Recorded. `Execute` returns after queueing lists, awaiting synchronous
-callbacks and publishing extractions. [Async raster readers](#dispatched-raster-recording)
-can still be active.
+-> Recorded. When `Execute` returns, graph recording and requested resource
+extractions are complete.
 GPU completion is tracked separately. Reentrant or repeated execution is a
 release-enabled contract violation. An exception from user recording code
 terminates the process.
 
 All declaration and mutation methods require Building through release-enabled
 `requiref`, including parameter submission and allocation, resource
-creation, extraction, uses, dependencies, roots, culling, and budget edits.
+creation, extraction, uses, dependencies, roots and diagnostic requests.
 Callbacks and allocators cannot reopen authoring. The state gate does not make
 concurrent calls thread-safe. External initial access must match the actual ordered entrance
 state; a fresh builder cannot discover unrelated external uses or infer the
@@ -144,7 +129,7 @@ relevance task that consumes either must depend on the same completion
 handle. Independent batch collection can use immutable section ranges.
 The graph retains scheduled tasks even when callers discard every handle.
 Destruction joins outstanding setup before releasing the blackboard and arena,
-including on early return, failed compilation and compile-only inspection.
+including when the caller abandons a graph before execution.
 
 With a false condition or stopped scheduler, registration waits for prerequisites,
 invokes the callback on the caller outside any supplied pipe and returns an
@@ -169,24 +154,16 @@ explicit dependency direction, and physical resource availability. Debug and Rel
 also check authoring contracts such as nonempty names, pass/access compatibility,
 overlapping declarations, and callback access to declared resources. Shipping trusts
 these contracts. Resource and pass names may repeat. Graph-local handles identify declarations.
-Compilation validates resource producers and graph-wide budgets. The renderer can still defer optional
-work during view preparation before it submits a graph.
+Compilation validates resource producers. Graph authors declare work without
+predicting the number of dependencies or barriers. The renderer can defer
+optional work during view preparation before it submits a graph.
 
-`Capture()` provides an owning snapshot of compiler records and statistics for
-inspection. Native compiler tests can seal a builder and inspect its plan
-without allocating or recording commands.
+`Capture()` provides an owning snapshot of retained passes, declared resources and timing for
+inspection. The builder exposes compilation through `Execute` only.
 
-The graph declares and schedules resource uses. Recording resolves physical
-backings and emits `FRHITransitionInfo` through `TransitionInternal`.
-`FRHITrackedAccessInfo` publishes final access separately, including
-unchanged states. Compilation selects the declared or extracted access.
-Tracked imports have one published access and pipeline mask. Adjacent
-ranges with identical handoffs may coalesce before ordered resolution.
-An external resource without a requested final access uses a compatible
-last use. The graphics epilogue reconciles unused aspects, mips and layers
-without defining their contents. Publication retains the full resource
-before release. Pool-only lifetimes ending in discard return ownership
-without publishing stale state. Compilation never mutates a command list.
+Declare valid entrance and final access for imported resources.
+Use [graph execution](RenderGraphExecution.md#transition-and-execution-contract)
+to distinguish content validity, access publication and GPU completion.
 
 ## Resource Contract
 
@@ -204,11 +181,12 @@ or a prefix capped by the storage descriptor limit. A cap never truncates
 an explicitly sized view. Uploads own their payloads and validate their
 operation bounds once capacity and data are available.
 
-`CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Resolution validates the RHI view interpretation and alignment (structured stride or four bytes for byte-address storage). RDG prepares a native buffer view once for the first retained use. Shader bindings and uniform buffers consume the same view and range. The RHI binding retains the typed view. Read declarations select SRVs. Write and read/write declarations select UAVs and keep distinct dependency semantics. Extraction publishes the parent and final access. For fixed-function commands, declare the buffer and pass offsets to the command.
+`CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. Storage-buffer views select a byte offset and nonempty byte count. Resolution validates the RHI view interpretation and alignment (structured stride or four bytes for byte-address storage). RDG prepares a native buffer view once for the first retained use. Shader bindings and uniform buffers consume the same view and range. The RHI binding retains the typed view. Read declarations select SRVs. Write and read/write declarations select UAVs and keep distinct dependency semantics. Extraction publishes the parent and final access. For fixed-function commands, declare the buffer and pass offsets to the command.
 
 `AddCopyBufferPass` takes destination and source buffers, their offsets and one byte count.
-RDG synchronizes the entire source and destination buffers. The native copy uses
-the submitted offsets and length, preserving bytes outside the destination range.
+RDG synchronizes whole buffers and preserves bytes outside the destination range.
+Copies within one buffer require disjoint intervals and a graph allocator for
+temporary storage. The RHI requires distinct transfer read and write states.
 For GPU buffer readback, declare the source with `RDGCopySource` and record
 `EnqueueRDGBufferReadback` with that field, an offset and a byte count. The RHI readback request
 owns staging and reports readiness or cancellation independently of graph execution.
@@ -235,24 +213,17 @@ the caller has already populated the pass parameters. Register or extract physic
   producer before any read or load, and default to no final state (`ERHIAccess::None`). Renderer frame-local
   targets use that default; consumers declare their next access on the pass.
   Explicit final states remain for external boundaries and extraction.
-- `QueueTextureExtraction` and `QueueBufferExtraction` make a resource an
-  explicit terminal consumer (`RDG.Export`) of its complete byte or
-  aspect/mip/layer range. This node requires valid stored texture contents in every
-  subresource, retains the final producers through ordinary value dependencies,
-  extends allocation lifetimes through export, and applies the requested final
-  access. It appears in scheduled passes, captures, and structural budgets;
-  an output-free graph has no export node. External resources with discarded
-  initial contents also require a stored producer. A counted reference is
-  published after CPU recording, the epilogue and all extracted allocation releases
-  succeed. Until then every destination retains its previous value. Abandoning
-  the builder or failing execution leaves the entire group unpublished. GPU
-  consumers on independent timelines still need the graph's completion point.
-  Each resource can be extracted once and requires a distinct destination.
-- Buffer accesses cover the entire resource. Texture accesses select an
-aspect/mip/layer range. Texture tracking uses mip-contiguous indices within
-  each plane and array slice. Distinct subresources remain independent. Every buffer,
-  including an indirect argument buffer, uses one dependency and barrier state.
-  View descriptors and transfer commands own byte offsets and sizes.
+- `QueueTextureExtraction` and `QueueBufferExtraction` retain the producers
+  needed for the complete resource and request its final access. Every
+  extracted texture subresource needs valid stored contents. Each resource
+  can be extracted once and needs a distinct destination. Keep destinations
+  alive through execution. Successful execution publishes counted references
+  together. Abandonment or failure leaves the previous values in place.
+  Consumers on independent timelines still need GPU ordering.
+- Declare texture aspects, mips and array layers precisely. Nonoverlapping
+  subresources can have different producers. Buffer uses synchronize the
+  whole buffer, including indirect argument buffers. Views and transfers
+  select their actual byte intervals.
   A read or extraction requires an earlier producer or valid imported contents.
   A partial write produces the buffer. The caller must ensure that the bytes
   actually consumed contain valid data. A sibling write cannot satisfy an
@@ -264,44 +235,28 @@ aspect/mip/layer range. Texture tracking uses mip-contiguous indices within
 
 ### Transient Backing Aliasing
 
-`FRDGBuilderOptions::bEnableTransientAliasing` opts a builder into alias planning and defaults to
-false. Renderer forwards `FSceneViewRenderOptions::bEnableTransientAliasing`, also
-false by default. Compatible texture or device-local buffer descriptions are
-bucketed deterministically. Execution supplies the device's
-`MinTransientBufferAliasingBytes` to compilation. Smaller buffers never
-enter the candidate buckets. They keep their original release passes
-and recording boundaries, so the ordinary pool can reuse them at last use.
-Each candidate must follow every prior user on both
-logical queues, including epilogue transitions; first/last scalar positions are
-only an additional same-submission ordering check. A resource used by
-a graphics preamble transition may head an alias chain but cannot follow
-another occupant. Planning adds no waits to
-force reuse. External, extracted, explicitly finalized, CPU-accessible resources
-and acquisitions inside merged raster passes are excluded.
+RDG may share storage between compatible transient resources when the
+device and allocator support it. Either can decline a candidate. Correctness
+must hold with ordinary pooling or independent allocations.
 
-Before extending any lifetime on a single native queue, RDG asks the allocator
-whether the full ordered chain should use ordinary pooling. Renderer prefers
-one matching object for identical buffer or texture keys. Different active
-texture clears require separate objects. If every such key already has an
-idle ordinary entry, reuse those entries. This cache snapshot reserves
-nothing. Acquisition checks availability again and may allocate on a miss.
-Ordered chains keep their original release events and publish no alias
-handoffs. Independent queues and allocators without this policy retain the
-explicit plan.
+Every use of the prior occupant must precede the successor, including
+accesses on other queues and the transfers needed to release ownership.
+RDG proves this ordering before offering shared storage. Ordinary allocators
+only implement `Acquire`. An allocator may decline `TryAcquireTransient` when
+the source is null, leaving the output untouched. RDG then uses ordinary
+allocations for the affected resources.
 
-`ExecutionPlan.AliasingHandoffs` and allocation requests preserve the logical
-proof. Capable allocators return distinct resource objects sharing one allocation
-ID and explicitly identify `AliasSourceId`; independent allocation remains the
-fallback. Execution validates this relation when acquiring the successor. Recording acquires
-reused pooled backing at its first use and emits memory handoffs before alias
-pass bodies, alongside the required queue acquires and initial transitions.
-The last physical owner is discarded at the compiled release boundary.
-Read back transient data through a graph pass before discard. Keeping
-a reference to the native object cannot extend that logical lifetime.
-Texture layouts and buffer state remain per resource.
-Native resource owners and existing retirement proofs keep backing alive through
-all GPU uses; a planned handoff is never a CPU recycling/completion proof.
-Captures distinguish planned handoffs from actual `AliasSourceId` publication.
+Accepting the offer commits the allocator to create a distinct native object
+on the same physical allocation whenever RDG supplies a source backing.
+RDG validates physical identity, records the actual source for diagnostics
+and establishes a memory handoff before use.
+Each logical resource retains its own state. External and extracted
+resources must keep their contents for the owning caller.
+
+Read back transient data before discard or extract the resource to keep
+its contents. A native reference alone cannot extend the logical lifetime.
+See [RHI transient ownership](../RHI/RHIResourceTransitions.md#transient-ownership-and-reuse)
+and [renderer pool retention](RendererFramePreparation.md#resource-lifetime-classes).
 
 ## Typed Pass Parameters
 
@@ -337,19 +292,13 @@ Compilation resolves exact accesses from immutable resource declarations.
 A dynamic read cannot write or discard, and write/read-write requires write
 access. All builds validate resource category, handle ownership and texture ranges
 even for culled passes. Debug and Release also validate the pass domain. Dynamic access has no managed exit
-state. Fixed arrays follow the same traversal as static wrappers.
+state. The same checks apply to each element of a fixed array.
 
 `MakeRDGIndirectArgumentMetadata` fixes one buffer member to read-only
 `IndirectArgumentRead`. It is legal in graphics and compute passes, cannot be
 decorated as a reflected shader binding, and leaves the record offset to the
 command. Dependencies, barriers, extraction and
-queue handoffs use the whole buffer. It uses one inline tracking state.
-
-The first typed use in each module builds an immutable `FRDGParameterLayout`.
-Textures, buffers and uniform references use separate lists of member offsets.
-Each array has one entry. Inline structures contribute offsets relative to the
-owning block. Uniform references keep their own layouts. A single offset locates
-the render target slots. Layout construction rejects malformed metadata.
+queue handoffs use the whole buffer.
 
 Declare every resource, attachment, nested resource structure and shader binding
 in metadata. Typed field declarations bind the C++ field and its description
@@ -369,34 +318,19 @@ does not capture a later update. Resource discovery, culling and scheduling
 must never depend on such a field.
 
 Further passes may reuse the same object. Shader helpers that clear unused fields require a fresh
-mutable block. `FRDGPass::GetParameters()` returns a borrowed `FRDGParameterStruct`
-for an authored pass. The view holds the data address and its immutable layout.
-The graph registers each uniform block with its own view. During setup, the
-pass validates uniform references against the graph registry and visits each
-distinct bound block once. Recording uses graph storage without borrowing the
-builder object.
+mutable block. Recording callbacks that accept parameters receive a const
+reference to the submitted object.
+Uniform references must belong to the same graph.
 
-`SetupPassResources` enumerates texture and buffer declarations by category
-and registers attachments directly from the slots. Each access updates
-`FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
-The pass also holds its texture views, buffer views and resource uniform buffers.
-Each texture and buffer state counts references and tracks direct access
-separately from access through declared views. A resource's `PassStateIndex`
-is local to its category and valid only when `LastDeclaredPass` matches the current
-declaration. Lifetime and alias analysis visit each distinct resource once.
-A pass stores a uniform texture range inline and expands distinct ranges
-into pass-local subresource entries. Each buffer stores one combined access mask.
 Explicit capture reads the frozen resource declarations for field paths and ranges.
 Submission validates handles and texture ranges immediately. Deferred buffer
 views and transfers validate against final capacity before allocation.
 Debug and Release additionally diagnose incompatible access and overlapping fields. Production and test passes submit
 a complete parameter object and a typed callback through `AddPass`. Passes with
 no resource dependencies use an empty parameter structure.
-Dependency analysis and barrier planning share the resolved resource states.
 
 The graph's CPU arena owns pass parameters and other graph objects. Callers
-must stop using pointers at builder destruction. Parallel recording may defer
-teardown to the graph delete task. The arena destroys nontrivial objects in reverse
+must stop using pointers at builder destruction. The arena destroys nontrivial objects in reverse
 construction order before releasing storage. Culling and early execution
 returns preserve parameter storage.
 Raster options are available at initial setup. Color slots are contiguous
@@ -411,9 +345,9 @@ an RDG uniform buffer additionally require the exact declared logical view or un
 buffer. Their `GetRHI()` returns null when the declaration is absent. Check optional
 references before dereferencing them. A view declaration authorizes that view. For the parent texture, use the declared view's `GetParentRHI()`; direct access through the texture reference requires a separate texture declaration.
 
-RenderCore installs the current recording scope on each command list and restores it
-after recording. Parallel children inherit their parent's declarations and static
-uniform-buffer bindings. Shader submission validates the frozen parameter allocation.
+RenderCore installs the recording scope on the command list passed to the
+callback and restores the previous scope on return. Delegated draws receive
+native resources from their caller. Shader submission validates the frozen parameter allocation.
 Readback requires a declared transfer read and checks the operation against buffer capacity.
 
 Capture and validation errors walk metadata on demand to create paths such
@@ -454,33 +388,22 @@ attachment access. RDG emits transitions for subsequent sampling, copies
 and presentation. Framebuffer extent follows the selected view mip. Metal
 selects the declared mip level and array slice.
 
-`AddRasterPass` owns native Begin/End boundaries around the recording callback. Raster parameters use
+By default, RDG manages the native render pass for `AddRasterPass`. Raster parameters use
 `FRenderTargetBindingSlots` directly or as a nested `RenderTargets` member. Shader parameter structs declare it with
 `RENDER_TARGET_BINDING_SLOTS()`. Each active color array index selects the corresponding shader output slot.
 Active indices must be contiguous from zero and can be assigned in any order.
-`RenderTargets.DepthStencil` selects the exact depth slice. Resource tracking, native binding, and merge
-compatibility use the same immutable parameters. Native binding and merge comparison visit
-color slots in order, followed by the optional depth slot. Raster options provide clear values and `bAllowMerge`.
-Choose whether to add a raster pass during graph construction so downstream passes declare the selected attachments.
+`RenderTargets.DepthStencil` selects the exact depth slice. Choose whether
+to add a raster pass during graph construction so later passes declare
+the selected attachments.
 
-Recording retains attachment textures and copies their subresource ranges. Consecutive
-compatible passes merge within one submission only: exact attachment identities,
-ranges and accesses must agree, intermediate stores must preserve contents and
-subsequent loads must be `Load` on every selected plane. A pass declaring
-a resolve keeps its own native boundary so the destination is available at
-the end of that pass. A texture transition for a first graphics shader read can move
-to the first pass of the group if no earlier group member used the affected subresources.
-Compilation fixes the first and last pass of each merged interval before emitting native
-barriers and their handoffs. The group acquires resources at its first pass and releases
-them at its last, subject to epilogue and extraction lifetimes. Diagnostics use the same
-interval for barrier placement and keep the parameter declaration at its logical consumer.
-A read-only buffer barrier can move to the group prologue when the buffer has
-no earlier user in the group. For ordinary buffers, a write followed by a read of the
-same buffer keeps the pass boundary.
-A raster pass that writes any non-attachment texture or buffer forms its own group,
-even when later passes never read that resource. Managed transitions and queue/submission frontiers still prevent merging. The first load/clear
-and final store remain native operations; internal attachment ordering is captured
-as `RasterOrdered`, excluded from executable barrier counts.
+`FRDGRasterPassOptions` supplies color and depth/stencil clear values and
+indicates whether the callback manages the native render pass. RDG can
+share a native scope across compatible managed passes or record them
+separately. Both paths must preserve the
+attachment identity, selected planes, clear values, load and store effects,
+resolve contents and dependencies of each logical pass. A consumer must see
+the resolved image before reading it. A manual scope remains under caller
+control.
 
 GBuffer, Contact Shadow fragment, water shading, forward, hybrid bootstrap and sorted translucency use graph-owned raster boundaries. Production deferred uses the same graph-owned raster boundaries.
 The forward and deferred paths validate required base-scene inputs while building
@@ -513,68 +436,21 @@ references on the render thread and records with `FRHICommandList&`. A callback
 requiring live render-thread state or a timing interval spanning passes
 uses `FRHICommandListImmediate&`.
 
-RDG selects transition edges for queue handoffs and local splits
-before launching recording tasks. Each owned raster pass records its
-remaining transitions, static bindings and render pass boundaries on its
-set's list. The parent queues lists in pass order and retains aliasing,
-queue handoffs, split operations and final publication. Adjacent sets can
-record concurrently across submissions. A single set stays within its
-submission. See [recording rules](RenderGraphExecution.md#transition-and-execution-contract) for grouping.
+For ordering, declare resource uses or add a pass dependency. See
+[queue policy](RenderGraphExecution.md#execution-plan-and-queue-policy).
 
-With explicit GPU submissions and an RHI thread, RDG dispatches queued owned
-lists and parallel raster work at the next safe closed batch boundary before
-recording more work or joining tasks. A trailing epilogue with no tasks to
-join shares the final dispatch. First, final, hinted and batch-limit
-dispatches still apply. Dispatch allows translation to start while the CPU
-submission stays open.
+### Caller-owned raster recording
 
-### Dispatched raster recording
+Use `AddRasterPass` with `bManualRenderPass` when the callback owns the
+native attachment scope. Obtain resolved attachments from
+`GetRenderPassInfo` and preserve the declared load and store actions even
+when there are no draws.
 
-An immediate pass can transfer child recordings to RDG through
-`FRDGBuilder::LaunchParallelRecording`. RDG rejects nested launches from
-owned lists and child scopes because only the immediate pass can register
-their completion dependencies. An unrelated native parent has no RDG scope
-and its children inherit no graph bindings. For a complete attachment scope,
-use `AddRasterPass` with `bManualRenderPass`. RDG disables merging and
-`GetRenderPassInfo` supplies the resolved attachments. The caller inserts
-the children in draw order and owns the native begin and end. Each writer
-finishes recording as its last list operation. Its prerequisites must be
-independent of RHI replay.
-
-`AddDispatchCompletion` associates CPU observations with the current pass.
-A pass publishes its callbacks in registration order after its readers finish.
-An early `WaitForPassRecording` publishes that pass on the calling thread.
-For async recordings still pending at the end of graph recording, RDG schedules
-publication as a continuation of the pass readers. Independent passes can
-publish concurrently. Each callback must own its inputs or refer to storage
-that survives its completion. Wait on the producing pass before consuming
-its CPU results or releasing external state.
-
-The default recording lifetime ends at `Execute`. A raster pass with
-`bAsyncRecording` may run after both `Execute` and builder destruction.
-Capture graph allocations by pointer or own the data. Never capture the
-builder or depend on progress on its thread. Extraction transfers RHI
-references in graph order independently of CPU recording and GPU completion.
-
-`GetAsyncExecuteTask` returns the completion of previously submitted async
-readers and their publication tasks. Each graph can record independently.
-At builder destruction a parallel graph transfers its storage to a deletion
-task. It depends on that graph's execution and the prior deletion. It releases
-the graph inside the task body, before signaling completion. Passes, parameters,
-native references, barrier masks, blackboard and arena all follow that lifetime.
-`GetAsyncDeleteTask` returns the latest deletion. Resource teardown calls
-`WaitForAsyncDeleteTask` before releasing device state. Parallel
-graphs use the same deletion chain when all passes have already finished. Inline graphs with no async reader
-release storage directly. Abandoned graphs still join their setup tasks.
-
-RDG dispatch drains and mesh draw joins (including early exit) use
-`FRDGBuilder::WaitForParallelRecording`. On the dedicated render thread this
-wait can service Render local tasks needed by a recorder while leaving ordered
-main commands queued. If the local queue is already processing, the wait can
-only help the target graph. Other threads use ordinary [task waits](../../Core/TaskSystem.md).
-
-Render-thread material and collection mutations use `WaitForAsyncExecuteTask`
-to finish outstanding CPU readers before replacing shared state. CPU completion leaves command replay and GPU retirement to the RHI.
+A callback that delegates draws owns the lifetime of those recordings.
+Resolve graph resources in the callback and pass native bindings to the
+recorders. Finish using borrowed inputs before returning. Publish any CPU
+result needed by a later immediate callback and declare the dependency.
+RHI replay and GPU completion can follow later.
 
 ### Shader binding and resource trimming
 
@@ -588,8 +464,7 @@ Call `ClearUnusedGraphResources(Shader, Parameters)` before registration only
 when one shader permutation accounts for all shader views in its own
 `FParameters`. Fullscreen passes use the fragment shader. Registered graph
 bindings follow increasing absolute member offsets, independent of reflection
-order. Texture and buffer fields each advance their own cursor through those
-bindings. Unbound views are cleared, including all elements of an unused nested
+order. Unbound views are cleared, including all elements of an unused nested
 array. Uniform references and fixed-function dependencies stay declared.
 Pass culling sees only the remaining dependencies.
 
@@ -629,24 +504,27 @@ and descriptor type of a static shader binding. See [capture interpretation](Ren
 Use the [authoring sequence](#reading-and-calling-the-graph),
 [typed parameters](#typed-pass-parameters) and
 [composed shader binding](#reflected-shader-composition) contracts above.
-Declare exact cross-pass access, explicit external-effect roots and graph budgets.
+Declare exact cross-pass access and explicit external-effect roots.
 Prepare resources before callbacks and preserve graph-owned transitions. Do not add hidden inter-pass resources, mutable string blackboards or
 observer-controlled execution.
 
-Compiler semantics belong in `RenderContractTests`; production wiring belongs
-in the owning renderer's graph/output test. Retain backend equivalence checks
-when access or transition behavior changes, rather than copying metadata tables.
+Use `RenderContractTests` for graph semantics and the owning renderer's
+output tests for production wiring. Retain backend equivalence checks
+when access or transition behavior changes.
 
 ### Native Test Fixtures
 
 `RDGTestParameters.h` provides typed fixtures for compiler and backend tests.
 Its helper copies the fixture into builder-owned storage and calls the public
 `AddPass`. Invalid handles, ranges and access combinations are checked at
-submission. Tests can use `RDGTestAccess.h` to compile without executing and
-inspect diagnostics or synchronization evidence.
+submission. Exercise graph-wide validation through `Execute`. Use pass callbacks,
+extraction results, and readbacks to verify observable work. Use `GetGPUCompletion`
+for graph retirement. Batch boundaries, intermediate signals, and the choice
+among legal schedules are internal to RDG. For example, check the access
+of each affected subresource when the consumer runs. A change in the
+number of transition records alone should leave that test passing.
 
 ## Related Contracts
 
-- [Render graph execution](RenderGraphExecution.md) owns compilation order, dependency
-  kinds, barrier batches, submission batching and queue policy.
-- [Render graph diagnostics](RenderGraphDiagnostics.md) owns capture contents, structural budgets and CPU timing.
+- [Render graph execution](RenderGraphExecution.md) owns dependency ordering, access, retirement and queue policy.
+- [Render graph diagnostics](RenderGraphDiagnostics.md) owns capture contents, validation and CPU timing.

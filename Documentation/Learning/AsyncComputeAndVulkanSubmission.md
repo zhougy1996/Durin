@@ -81,8 +81,8 @@ each queue**.
 
 1. Resolve the physical queues. A logical async pass may execute on graphics.
    Check device capabilities, the allocator and imported buffer restrictions.
-   The scene setting `FSceneViewRenderOptions::bEnableAsyncCompute` defaults
-   to false. A graph can opt in and still fall back to graphics.
+   A pass marked with `SetPassAsyncComputeEligible` must also work on
+   graphics when independent execution is unavailable.
 2. Check the whole proposed access union and ownership domain. Two sampled
    reads can share a compatible shader-read state. A write, incompatible
    state or exclusive transfer across queue families ends that interval.

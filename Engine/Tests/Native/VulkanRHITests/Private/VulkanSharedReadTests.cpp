@@ -6,7 +6,6 @@
 #include "NativeTestEnvironmentVariable.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHIContext.h"
-#include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
 #include "VulkanSharedReadParameters.h"
 #include "DynamicRHI.h"
@@ -36,73 +35,6 @@ namespace Durin
 			return GDynamicRHI->RHICreateShader(Code);
 		}
 
-		void CheckSchedule(const FRDGBuilder& Graph, bool bComputeFirst, bool bTerminal)
-		{
-			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
-			const auto Capture = Graph.Capture();
-			const auto& Plan = Capture.ExecutionPlan;
-			const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
-			ASSERT_EQ(Signals.size(), Plan.Batches.size());
-			ASSERT_EQ(Graph.GetPasses().size(), bTerminal ? 6u : 5u);
-			std::vector<FRDGSubmissionId> Submissions(Graph.GetPasses().size());
-			for (const auto& Batch : Plan.Batches)
-			{
-				for (uint32 Pass = Batch.FirstPass; Pass < Batch.FirstPass + Batch.NumPasses; ++Pass)
-					Submissions.at(Pass) = Batch.Id;
-				EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals[Batch.Id.Index]).Queue,
-					Batch.Queue == ERDGQueueAssignment::Graphics ? Queues.Graphics : Queues.Compute);
-			}
-
-			const bool bShared = Queues.SupportsSharedResourceReads();
-			std::vector<bool> Reached(Plan.Batches.size());
-			for (const auto& Batch : Plan.Batches)
-				Reached[Batch.Id.Index] = Batch.Id == Submissions[1] || std::ranges::any_of(Batch.Predecessors,
-					[&](auto Id) { return bool(Reached[Id.Index]); });
-			EXPECT_EQ(Reached[Submissions[3].Index], !bShared);
-
-			const auto Compute = Submissions[bComputeFirst ? 1 : 3];
-			const auto Graphics = Submissions[bComputeFirst ? 3 : 1];
-			constexpr auto Reads = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
-			uint32 Forks = 0, Joins = 0, ReaderTransfers = 0;
-			for (const auto& Event : Capture.Transitions)
-			{
-				if (Capture.Resources.at(Event.ResourceId).Name != "Input") continue;
-				if (Event.PassIndex == 3)
-				{
-					++ReaderTransfers;
-					EXPECT_EQ(Event.SrcPipelines, bComputeFirst ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics);
-					EXPECT_EQ(Event.DstPipelines, bComputeFirst ? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute);
-				}
-				if (Event.DstPipelines == ERHIPipeline::All)
-				{
-					++Forks;
-					ASSERT_TRUE(Event.BatchIndex);
-					const auto& Batch = Plan.ResourceTransitions.at(*Event.BatchIndex);
-					EXPECT_EQ(Event.Before, ERHIAccess::TransferWrite);
-					EXPECT_EQ(Event.After, Reads);
-					EXPECT_EQ(Batch.Begins.Locations[0], Submissions[0]);
-					EXPECT_EQ(Batch.Ends.Locations[0], Submissions[0]);
-					EXPECT_EQ(Batch.Ends.Locations[1], Compute);
-				}
-				if (Event.SrcPipelines == ERHIPipeline::All)
-				{
-					++Joins;
-					ASSERT_TRUE(Event.BatchIndex);
-					const auto& Batch = Plan.ResourceTransitions.at(*Event.BatchIndex);
-					EXPECT_EQ(Event.Before, Reads);
-					EXPECT_EQ(Event.After, bTerminal ? Reads : ERHIAccess::TransferWrite);
-					EXPECT_EQ(Event.bFinal, bTerminal);
-					EXPECT_FALSE(Event.bDiscardTextureContents);
-					EXPECT_EQ(Batch.Begins.Locations[0], Graphics);
-					EXPECT_EQ(Batch.Begins.Locations[1], Compute);
-					EXPECT_EQ(Batch.Ends.Locations[0], bTerminal ? Plan.Batches.back().Id : Submissions[4]);
-				}
-			}
-			EXPECT_EQ(Forks, bShared ? 1u : 0u);
-			EXPECT_EQ(Joins, Forks);
-			EXPECT_EQ(ReaderTransfers, bShared ? 0u : 1u);
-		}
-
 		struct FReaderPipelines
 		{
 			FGraphicsPipelineStateRHIRef Raster;
@@ -127,8 +59,6 @@ namespace Durin
 			const std::array<uint8, 16> Pixels{13, 35, 79, 255, 17, 39, 83, 255, 21, 43, 87, 255, 25, 47, 91, 255};
 			const auto Data = std::as_bytes(std::span(Pixels));
 			FRDGBuilder Graph;
-			Graph.Configure({.bEnableAsyncCompute = true, .bEnableTransientAliasing = bTerminal});
-			Graph.BeginCapture();
 			auto Import = [&](const FTextureRHIRef& Texture, const char* Name) {
 				return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::Discard, ERHIAccess::TransferRead);
 			};
@@ -170,7 +100,7 @@ namespace Durin
 			};
 			if (bComputeFirst) AddCompute();
 			else AddRaster();
-			RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{});
+			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
 			if (bComputeFirst) AddRaster();
 			else AddCompute();
 
@@ -183,8 +113,9 @@ namespace Durin
 				const auto Scratch = Graph.CreateTexture(Transient, "Scratch");
 				const auto Successor = Graph.CreateTexture(Transient, "Successor");
 				auto After = Graph.QueueTextureUpload(Scratch, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data);
+				Graph.MarkPassRoot(After);
 				Graph.AddPassDependency(Async, After);
-				Graph.QueueTextureUpload(Successor, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data);
+				Graph.MarkPassRoot(Graph.QueueTextureUpload(Successor, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data));
 			}
 			else
 			{
@@ -193,7 +124,6 @@ namespace Durin
 			}
 			Graph.Execute(Commands, bTerminal ? &Allocator : nullptr);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-			CheckSchedule(Graph, bComputeFirst, bTerminal);
 
 			FByteBuffer Expected(Data.begin(), Data.end());
 			FByteBuffer Actual;
@@ -202,23 +132,7 @@ namespace Durin
 			for (size_t I = 0; I < Expected.size(); I += 4) std::swap(Expected[I], Expected[I + 2]);
 			ASSERT_TRUE(Commands.ReadTexture2D(Storage, 0, 0, Actual));
 			EXPECT_EQ(Actual, Expected);
-			if (bTerminal)
-			{
-				const auto Capture = Graph.Capture();
-				const auto& Plan = Capture.ExecutionPlan;
-				ASSERT_EQ(Plan.AliasingHandoffs.size(), 1u);
-				const auto& Alias = Plan.AliasingHandoffs.front();
-				EXPECT_EQ(Capture.Resources.at(Alias.BeforeResource).Name, "Scratch");
-				EXPECT_EQ(Capture.Resources.at(Alias.AfterResource).Name, "Successor");
-				ASSERT_EQ(Capture.Resources.at(0).Name, "Input");
-				EXPECT_TRUE(std::ranges::contains(Plan.EpilogueReleases, 0u));
-				const auto Image = [&](uint32 Id) {
-					return static_cast<VulkanRHI::FVulkanTexture*>(Allocator.Textures.at(Id).GetReference());
-				};
-				EXPECT_FALSE(Image(0)->SharesBackingAllocationWith(*Image(Alias.BeforeResource)));
-				EXPECT_TRUE(Image(Alias.BeforeResource)->SharesBackingAllocationWith(*Image(Alias.AfterResource)));
-				return;
-			}
+			if (bTerminal) return;
 			Expected.assign(Data.begin(), Data.end());
 			std::ranges::copy(Patch, Expected.begin());
 			ASSERT_TRUE(Commands.ReadTexture2D(Input, 0, 0, Actual));

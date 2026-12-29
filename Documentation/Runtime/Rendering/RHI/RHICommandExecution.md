@@ -116,39 +116,14 @@ types always use the same typed command representation:
   make `FinishRecording()` its last access. The parent executes native results
   in insertion order even when later children publish first.
 
-Renderer mesh passes partition work through `FParallelCommandListSet` when eligible. A null set, unavailable scheduler or small
-draw range uses `Draw`. GBuffer chooses RDG pass ownership at declaration.
-Full-pass dispatch partitions the finalized command list. Pending instance
-setup joins during culling resource resolution, before recording starts.
-Logical feedback still counts every admitted source. A manual pass that
-drops below two tasks records inline, including attachment loads and clears
-for zero commands. Each recorder
-sets its viewport/scissor and owns a fresh draw-state cache and optional local
-statistics. `NewParallelCommandList` prepares the child on the calling thread and
-schedules recording through RDG. A child of the executing RDG
-command list receives the pass declarations and static uniform-buffer defaults.
-RDG installs the declared `View`, `Scene`, `BasePass` and `SingleLayerWater` uniform
-buffers on each recording list. Mesh draws preserve the pass's `View` binding.
-The mesh shader bindings map these slots to stage-specific descriptors.
-Each child starts with zero draw offsets. A child of a native parent records outside
-RDG even if created inside a graph callback. The rendering thread can service
-render-local tasks while joining recorders. For a complete GBuffer pass,
-`Dispatch` inserts pending children in visible-range order. RDG owns the
-[recording borrow and observation boundary](../Pipeline/RenderGraph.md#dispatched-raster-recording).
-The synchronous `DispatchDraw` path returns merged results to its caller. RHI uses the group recording result to decide
-whether the pass can translate in parallel. Actual recorded commands,
-including canonical shader bindings and cold pipeline validation, determine whether
-the whole pass qualifies. Draw submission requests required pipelines at bind
-time without a separate render-thread traversal of the visible list. Serial replay and native child submission both consume
-the original child order. Inside an already open pass, the set joins all children
-before insertion and discards the group if any child failed to finish.
-GBuffer and opaque/masked forward paths use this mechanism;
-sorted translucency retains serial ordered submission. Native RHI translation
-and submission retain the existing executor policy.
-`DURIN_MESH_DRAW_RECORDING=serial|parallel|auto` selects the diagnostic recording
-policy before tasks launch. Auto uses up to eight recorders, bounded by the
-scheduler's worker count, with UE's 64-command default target grain; parallel
-permits smaller ranges, while a singleton remains serial.
+Renderer supplies mesh recorders with native bindings, including the
+parent's static uniform buffers. Each recorder establishes its own viewport,
+scissor and draw state. Preserve visible draw order and attachment actions
+across serial and parallel paths, including empty passes. The caller owns
+[delegated draws](../Pipeline/RenderGraph.md#caller-owned-raster-recording)
+and reports incomplete draws to consumers of mesh feedback.
+RHI determines whether the recorded group supports parallel translation.
+Serial replay and native child submission consume the original child order.
 
 For a pending child, call `AcquireWriter()` before launching the producer
 and transferring the child to the parent. The writer preserves the child's
@@ -557,8 +532,7 @@ transitions, split and alias barriers, diagnostic and timing scopes, readbacks, 
 bindings stay serial. Serial Graphics lists record directly into the default
 context. A finite list has its own active pipeline, while native binding state
 belongs to the shared encoder. Each list must establish the bindings it needs.
-[RDG](../Pipeline/RenderGraph.md) can queue adjacent owned raster lists
-after a common prologue. Barrier placement remains an RDG decision.
+[RDG](../Pipeline/RenderGraph.md) owns barrier placement for graph work.
 Translation joins before the next serial segment. In the
 [RenderTracing fixture](../../../Development/Build/Profiling.md#rendertracing),
 distinguish the previous replay dependency from a mutation fence. The
@@ -1155,7 +1129,7 @@ A signal later than the last transition need not cover every read.
 Consequently a previous wait never grants permission to omit a resource
 participant. A shared reader must begin its join after its final read.
 Only [RDG coverage](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
-can omit an empty edge, using both ordered streams before recording.
+can omit an empty edge after proving the ordering across both streams.
 The proof also applies with validation disabled.
 
 Submission End records a status reference before the backend can detach

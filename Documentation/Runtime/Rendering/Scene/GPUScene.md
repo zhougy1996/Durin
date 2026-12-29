@@ -162,9 +162,8 @@ instance table or reserve dynamic slots for published rows.
 
 Currently `FSceneRenderer` owns one `FGPUSceneDynamicContext` for the family.
 Every receiver and shadow cascade collects into it before one attribute upload.
-The renderer accounts for upload ranges once in the graph budget and finalizes
-the transaction once on success or abandonment. Mesh passes declare the pending
-scene buffers during setup.
+The renderer finalizes the transaction once on success or abandonment.
+Mesh passes declare the pending scene buffers during setup.
 RDG orders attribute and instance ID writes before their
 graphics and compute readers. Views sharing a scene reuse its attribute update.
 The renderer publishes persistent buffers and acknowledges dirty records after
@@ -186,10 +185,9 @@ selection uses metadata scope. Instance-ID replacement retains its accepted loca
 returns that graph's active update parameters, or registers the last committed
 buffers, counts and generation outside the update. Another graph never receives
 pending handles or uncommitted CPU counts. The graph retains the attribute
-update. A weak builder lifetime token expires on builder destruction, even if
-the async delete task still holds the graph storage. A builder at a reused
-address cannot adopt an earlier transaction. Worker cleanup never mutates
-the transaction's completion flag. Each raster consumer declares its own
+update. A weak builder lifetime token expires on builder destruction.
+A builder at a reused address cannot adopt an earlier transaction.
+Each raster consumer declares its own
 instance ID range in its graph parameters.
 `FGPUScene` owns the committed attribute buffers. Each graph obtains its three
 SRVs from `FGPUScene::GetShaderParameters`. The updating graph sees its pending
@@ -872,8 +870,8 @@ the same stream layout with the IDs expanded on the CPU.
 The context keeps the initial indirect arguments. Compute passes consume
 the merged buffers and group counts without writing back to contexts.
 Visibility candidate count is the Generic instance count when culling is
-enabled and zero otherwise. The GBuffer copy pass waits for draw recording
-and copies expected arguments from the context into the query.
+enabled and zero otherwise. The copy pass depends on GBuffer. It copies expected
+arguments from the context into the query only after successful draws.
 Once recorded, the query may outlive the graph and the view. Only the RHI
 readback and query data are needed to resolve counts.
 Setup validates scene IDs and uses the same bucket boundaries as CPU

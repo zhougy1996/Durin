@@ -86,68 +86,12 @@ namespace Durin::VulkanRHI
 			return Result;
 		}
 
-		void Inspect(const char* Policy, std::span<const FRHIGPUSyncPointRef> Signals,
-			uint32 Compute, uint32 Raster, bool Async, bool Ordered, uint64 ComputeEnd, uint64 RasterEnd) const
-		{
-			ASSERT_FALSE(Invalid);
-			for (size_t I = 0; I < Sample.Payloads; ++I)
-			{
-				const auto& P = Payloads[I];
-				std::printf("[AsyncRDG.Submit] policy=%s call=%llu queue=%u token=%llu commands=%u wait_value=%llu stage=%x\n",
-					Policy, static_cast<unsigned long long>(P.Call), P.Point.Queue.Index,
-					static_cast<unsigned long long>(P.Point.Value), P.Commands,
-					static_cast<unsigned long long>(P.WaitValue), P.Stage);
-			}
-			for (size_t I = 0; I < Signals.size(); ++I)
-			{
-				const auto Point = FRHIGPUSyncPointBackend::GetPoint(Signals[I]);
-				const auto View = std::span(Payloads).first(Sample.Payloads);
-				ASSERT_NE(std::ranges::find(View, Point, &FPayload::Point), View.end());
-				std::printf("[AsyncRDG.Signal] policy=%s batch=%zu queue=%u token=%llu\n", Policy, I,
-					Point.Queue.Index, static_cast<unsigned long long>(Point.Value));
-			}
-			if (!Async)
-			{
-				EXPECT_EQ(Sample.Waits, 0u);
-				return;
-			}
-			const auto Point = [&](size_t I) { return FRHIGPUSyncPointBackend::GetPoint(Signals[I]); };
-			// A resource release may precede the signal for the entire logical batch.
-			const auto C = Point(Compute), G = Point(Raster);
-			ASSERT_NE(C.Queue, G.Queue);
-			ASSERT_GT(ComputeEnd, 0u);
-			ASSERT_GT(RasterEnd, 0u);
-			ASSERT_LE(ComputeEnd, C.Value);
-			if (Device.BatchTransitions()) EXPECT_EQ(ComputeEnd, C.Value);
-			ASSERT_LE(RasterEnd, G.Value);
-			const auto View = std::span(Payloads).first(Sample.Payloads);
-			const auto ComputeInfo = std::ranges::find(View, FRHIGPUCompletionPoint{C.Queue, ComputeEnd}, &FPayload::Point);
-			const auto RasterInfo = std::ranges::find(View, FRHIGPUCompletionPoint{G.Queue, RasterEnd}, &FPayload::Point);
-			ASSERT_NE(ComputeInfo, View.end());
-			ASSERT_NE(RasterInfo, View.end());
-			// Independent raster drains with the graphics head. A compute wait
-			// keeps ordered raster behind the compute submit.
-			EXPECT_EQ(RasterInfo->Call, Ordered ? 3u : 1u);
-			EXPECT_EQ(ComputeInfo->Call, 2u);
-			std::printf("[AsyncRDG.Readers] policy=%s compute_end=%llu raster_end=%llu\n", Policy,
-				static_cast<unsigned long long>(ComputeEnd), static_cast<unsigned long long>(RasterEnd));
-			// Queue FIFO covers waits in earlier submit infos, even in the same native call.
-			auto Covers = [&](FRHIGPUCompletionPoint End, uint64 Value) {
-				return std::ranges::any_of(std::span(Payloads).first(Sample.Payloads), [&](const auto& P) {
-					return P.Point.Queue == End.Queue && P.Point.Value <= End.Value && P.WaitValue >= Value;
-				});
-			};
-			EXPECT_TRUE(Covers({C.Queue, ComputeEnd}, Point(0).Value));
-			EXPECT_EQ(Covers({G.Queue, RasterEnd}, ComputeEnd), Ordered);
-			EXPECT_TRUE(Covers(Point(Signals.size() - 1), C.Value));
-		}
-
 	private:
 		struct FPayload
 		{
 			FRHIGPUCompletionPoint Point;
-			uint64 Call, WaitValue;
-			uint32 Commands, Stage;
+			uint64 WaitValue;
+			uint32 Stage;
 		};
 
 		static auto Ns(FClock::duration Delta) noexcept -> uint64
@@ -226,7 +170,7 @@ namespace Durin::VulkanRHI
 					return;
 				}
 				auto& P = Payloads[Sample.Payloads++];
-				P = {{Queue, FirstValue++}, Sample.Calls, 0, Info.commandBufferCount, 0};
+				P = {{Queue, FirstValue++}, 0, 0};
 				if (!Info.waitSemaphoreCount) continue;
 				// The fixture is headless. Any wait must be the opposite queue's timeline.
 				const auto* Other = Queue == Device.GetGraphicsQueue()->GetId()

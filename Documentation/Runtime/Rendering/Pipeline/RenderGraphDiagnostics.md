@@ -1,10 +1,10 @@
 # Render Graph Diagnostics
 
-Summary: Define render graph validation, capture contents, structural budgets and CPU timing.
+Summary: Define render graph validation, capture contents and CPU timing.
 
 Modules: RenderCore, LevelEditor
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-28
 
 ## Validation and Capture
 
@@ -16,21 +16,16 @@ A normally returning graph has published its
 extractions. Resource retirement follows the GPU completion signal.
 
 Call `BeginCapture()` once before the first pass to enable detailed collection.
-`Capture()` requires this opt-in. The compiler counts retained dependencies
-even when capture is off. Snapshot creation builds and sorts the named edges
-from retained producers. Each lifetime indexes the parallel resource table
-for its name and external status. An invalid first pass indicates a culled resource.
-`Capture()` copies pointer-free pass, resource, parameter and executable transition
-records, dependencies, lifetimes, culling decisions, allocation observations
-and CPU timings. The editor can inspect this snapshot after builder destruction.
-Compiled passes borrow their declaration names until the builder is destroyed.
-Snapshots own the names and read parameter struct names from declaration metadata.
-The export sentinel has an empty parameter struct name. With capture enabled,
-`MarkPassRoot` copies the latest explicit reason. Snapshot creation derives
-automatic reasons from the compiled graph, including external writes and graph
-outputs. Culling decisions remain empty until compilation succeeds.
-Compilation records authored parameter fields when capture is enabled.
-Allocation updates physical resource observations. Snapshots identify textures and buffers by graph-local compiler indices.
+`Capture()` requires this opt-in. It returns an owning snapshot that survives
+builder destruction. Before compilation the graph tables are empty. Once
+compiled, `DeclaredPasses` counts authored passes and `Passes` lists retained
+ones by declaration index. The dependency edges use those same indices.
+Internal export operations, scheduling intervals, barrier batches and
+culling explanations are private to the compiler.
+
+The editor shows the logical graph, resource dimensions, allocation outcomes
+and CPU timings. An allocation can still be pending during execution.
+Later allocations leave earlier snapshots unchanged.
 
 Capture records the declared view name and infers its role from the member kind
 and buffer format. An absent buffer view has no exact descriptor type. This
@@ -42,7 +37,7 @@ storage view can select bytes [0, 64). Direct buffer fields including
 the actual operation interval when available.
 
 The Level Editor's selected pass shows one row per present declaration, including
-its field path and byte or texture range. The internal export node has no authored parameter fields. Authored passes with empty parameters retain their
+its field path and byte or texture range. Authored passes with empty parameters retain their
 parameter structure name. Logical dependencies have no GPU range.
 Treat these rows as graph declarations. A callback can skip a draw or choose a
 shader slot at recording time, and capture does not trace submitted descriptors.
@@ -87,10 +82,8 @@ and lifetime rules apply. Register `bReadback` before graph texture creation
 to add source-copy and CPU readback usage. Imported resources keep their
 owner's usage flags. Texture observation is independent of `BeginCapture()`.
 
-## Budgets and Timing
+## Resource Observations and Timing
 
-`AllocationStatistics` records the high-water live resource count and bytes during this graph,
-current pool retention, allocator peak live bytes, cumulative reuse hits/misses, and evictions.
 Allocated resource records carry the allocator's stable, nonzero pointer-free
 allocation ID and hit/miss disposition. External resources carry the external
 disposition with allocation ID zero; culled resources also use ID
@@ -114,44 +107,29 @@ Capture walks the original metadata in declaration order, preserving gaps
 from absent optionals and uniform buffers. The snapshot owns the generated
 field paths and shader binding names.
 
-`Transitions` contains the executable barriers after range compaction and
-raster placement. Each handoff indexes its buffer or texture transition in
-the compiled pass or epilogue batch. For managed transitions, inspect
-`bPassManagedTransition` and `ResultAccess` on the declared parameter.
+For managed transitions, inspect `bPassManagedTransition` and `ResultAccess`
+on the declared parameter. Check native execution with RHI validation and
+readback tests.
 
-`FRDGBudget` defines structural safety limits.
-`TextureTransitions` counts executable entries after per-use coalescing;
-`TextureTransitionSubresources` counts the per-subresource barrier events behind
-them, including repeated transitions. Coalescing runs where a transition is
-generated: consecutive layers first, then whole-mip ranges, only for the same
-resource, aspect, access, discard intent, source queue and producer submissions.
-`MaxTextureTransitions` bounds coalesced entries.
-`MaxSubresources` bounds one tracked state per subresource, including unused
-subresources of referenced textures.
-The `Max*` structural limits are deliberately broad deterministic compile gates
-that protect graph construction from catastrophic growth. Errors name the
-exceeded dimension and include actual and limit values. Qualification tests compare graph counts
-and elapsed times against workload-specific expectations.
+Graph size is subject to index representation and available memory.
+The builder checks index and allocation arithmetic. The renderer owns
+physical resource pool retention independently of graph compilation.
 
-Capture or `FRDGBuilderOptions::bMeasureTime` enables monotonic CPU timing.
-Otherwise both durations are zero. `CompileMicroseconds` covers compilation.
+Call `BeginTiming()` or `BeginCapture()` to collect monotonic CPU timing.
+Read `GetTiming()` directly on the builder or inspect `Timing` in a snapshot.
+With both options off, both durations are zero. `CompileMicroseconds` covers compilation.
 `ExecuteMicroseconds` covers preparation, recording and extraction publication.
 Both exclude graph authoring and GPU completion. Use CPU profiler zones for
 phase-level analysis. Execution samples include preparation and should be
 compared only with samples covering the same work.
 
-The scene CPU timing sink reads statistics and submission counts without enabling
-capture. `RDGQualificationTests` also separates timed compiles from captured
-graphs used to compare execution plans. A synthetic 128-pass
-same-range hazard chain gates compile cost under 250 milliseconds in Debug. A
-production-shaped frame graph fixes the declared and scheduled pass counts,
-dependency count, transition counts and per-name culling decisions, so
-a plan rewrite cannot silently change the shape of a real frame. Neither workload
-freezes a device-independent threshold; measured values and their comparison
-protocol belong to the
+`RDGQualificationTests` measures compilation inside normal graph execution
+with CPU-backed test resources. It reports a synthetic 128-pass hazard chain
+and a production-shaped graph. The latter checks output extraction.
+Both report compile time without collecting a snapshot. See the
 [rendering performance baseline](../../../Development/Build/RenderingPerformanceBaseline.md).
 
 ## Related Contracts
 
 - [Render graph authoring](RenderGraph.md) owns declarations, parameters and the failure channels.
-- [Render graph execution](RenderGraphExecution.md) owns compilation order, barriers, batching and queue policy.
+- [Render graph execution](RenderGraphExecution.md) owns dependency ordering, access, retirement and queue policy.

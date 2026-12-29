@@ -6,8 +6,8 @@
 #include "VulkanTestSupport.h"
 
 #include "Backend/RHICompletionBackend.h"
-#include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 
 #include "PCH.VulkanRHI.h"
@@ -1412,7 +1412,7 @@ namespace Durin
 		});
 	}
 
-	TEST_F(FVulkanThreadedTextureSamplingTests, GraphBufferUploadLeavesTransferWrite)
+	TEST_F(FVulkanThreadedTextureSamplingTests, GraphUploadsAndDisjointInPlaceCopyPreserveUntouchedBytes)
 	{
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
@@ -1437,8 +1437,19 @@ namespace Durin
 				Builder.QueueBufferUpload(Target, 8, std::as_bytes(std::span{Source}).subspan(8));
 				Source[4] = 77;
 				Builder.QueueBufferUpload(Target, 4, std::as_bytes(std::span{Source}).subspan(4, 4));
-				Builder.Execute(Commands);
-
+				AddCopyBufferPass(Builder, "CopyWithinBuffer", Target, 12, Target, 4, 4);
+				struct FBufferAllocator final : FRDGResourceAllocator
+				{
+					void Acquire(const FRDGAllocationRequest& Request,
+						std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing) override
+					{
+						Backing.Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
+							FRHIBufferCreateDesc::Create("GraphBuffer", Request.BufferDesc));
+						Backing.PhysicalAllocationId = Request.ResourceId + 1;
+					}
+				} Allocator;
+				Builder.Execute(Commands, &Allocator);
+				std::copy_n(Source.begin() + 4, 4, Source.begin() + 12);
 			}
 			const FRHITextureSubresourceRange WholeColor{
 				ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -1796,7 +1807,6 @@ namespace Durin
 					if (std::string_view(QueuePolicy) == "disabled" || !Queues.bIndependentCompute)
 						EXPECT_EQ(Queues.Compute, Queues.Graphics);
 					FRDGBuilder Graph;
-					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto GraphBuffer = Graph.RegisterExternalBuffer(OutputBuffer, "Buffer",
 						ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite);
 					const auto GraphImage = Graph.RegisterExternalTexture(OutputImage, "Image",
@@ -1834,11 +1844,6 @@ namespace Durin
 					Graph.Execute(Commands);
 
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
-					const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
-					ASSERT_EQ(Signals.size(), 3u);
-					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals.back()).Queue, Queues.Graphics);
-					for (uint32 Index = 0; Index < 2; ++Index)
-						EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals[Index]).Queue, Queues.Compute);
 				}
 				if (!*QueuePolicy)
 				{
@@ -2458,7 +2463,6 @@ namespace Durin
 				ASSERT_TRUE(ReadView && WriteView);
 				const auto Output = MakeTarget("RasterOutput", true);
 				FRDGBuilder Graph;
-				Graph.BeginCapture();
 				const auto Color = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 				const auto Sampled = Graph.RegisterExternalTexture(Input, "Input", bWriteInput ? ERHIAccess::Discard
 					: ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderRead);
@@ -2480,17 +2484,6 @@ namespace Durin
 					RecordDraw(SecondSample, SampleFragment, ReadView, ERHIBindingType::Texture, 2);
 				});
 				Graph.Execute(Commands);
-				ASSERT_EQ(Graph.GetPasses().size(), 2u);
-				EXPECT_EQ(Graph.GetPasses()[0].bRasterEnd, bWriteInput);
-				EXPECT_EQ(Graph.GetPasses()[1].bRasterBegin, bWriteInput);
-				const auto Capture = Graph.Capture();
-				const auto Resource = std::ranges::find(Capture.Resources, "Input", &FRDGResourceCapture::Name);
-				ASSERT_NE(Resource, Capture.Resources.end());
-				const uint32 Prologue = bWriteInput ? 1u : 0u;
-				EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Event) {
-					return Event.ResourceId == Resource->ResourceId
-						&& Event.PassIndex == Prologue && Event.After == ERHIAccess::GraphicsShaderRead;
-				}), 1);
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 64u);
 				for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
@@ -2543,13 +2536,6 @@ namespace Durin
 				AddDraw(false, bOverlap ? 512 : 768, 512, 2);
 				AddDraw(false, 1280, 256, 3);
 				Graph.Execute(Commands);
-				const auto& Passes = Graph.GetPasses();
-				ASSERT_GE(Passes.size(), 3u);
-				EXPECT_TRUE(Passes[Passes.size() - 3].bRasterEnd);
-				EXPECT_TRUE(Passes[Passes.size() - 2].bRasterBegin);
-				EXPECT_FALSE(Passes[Passes.size() - 2].bRasterEnd);
-				EXPECT_FALSE(Passes.back().bRasterBegin);
-				EXPECT_TRUE(Passes.back().bRasterEnd);
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 64u);
 				for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)

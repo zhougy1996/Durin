@@ -14,7 +14,6 @@
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/Shader.h"
 #include "RDG/RDG.h"
-#include "../../RDGTestAccess.h"
 #include "VulkanDeviceTestSupport.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanSubmissionProbe.h"
@@ -83,12 +82,10 @@ namespace Durin::VulkanRHI
 				}
 			}
 
-			void Record(const FReaders& Readers, const FVariant& Variant, FVulkanSubmissionProbe& Probe, bool bInspect)
+			void Record(const FReaders& Readers, const FVariant& Variant, FVulkanSubmissionProbe& Probe)
 			{
 				auto& Commands = FRHICommandListImmediate::Get();
 				FRDGBuilder Graph;
-				Graph.Configure({.bEnableAsyncCompute = Variant.bAsync});
-				if (bInspect) Graph.BeginCapture();
 				auto Import = [&](const FTextureRHIRef& Texture, const char* Name) {
 					return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::Discard, ERHIAccess::TransferRead);
 				};
@@ -116,7 +113,7 @@ namespace Durin::VulkanRHI
 						List.Dispatch(Size / 8, Size / 8, 1);
 						List.EndGPUTimingQuery(Compute);
 					});
-				Graph.SetPassAsyncComputeEligible(Dispatch);
+				if (Variant.bAsync) Graph.SetPassAsyncComputeEligible(Dispatch);
 				auto PS = Graph.AllocParameters<FSharedRasterParameters>();
 				PS->Input = View;
 				PS->RenderTargets[0] = {Import(Color, "Color"), Whole, ERHIRenderTargetLoadAction::Clear};
@@ -146,45 +143,6 @@ namespace Durin::VulkanRHI
 				Commands.GetExecutor().SubmitEndFrame();
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				if (bInspect)
-				{
-					const auto Capture = Graph.Capture();
-					const auto& Batches = Capture.ExecutionPlan.Batches;
-					const bool Shared = GDynamicRHI->RHIGetQueueCapabilities().SupportsSharedResourceReads() && Variant.bAsync;
-					ASSERT_EQ(Graph.GetPasses().size(), 3u);
-					const auto FindBatch = [&](uint32 Pass) {
-						return std::ranges::find_if(Batches, [Pass](const auto& Batch) {
-							return Batch.FirstPass <= Pass && Pass < Batch.FirstPass + Batch.NumPasses;
-						});
-					};
-					const auto ComputeBatch = FindBatch(1), RasterBatch = FindBatch(2);
-					ASSERT_NE(ComputeBatch, Batches.end());
-					ASSERT_NE(RasterBatch, Batches.end());
-					std::vector<bool> Reached(Batches.size());
-					for (const auto& Batch : Batches)
-						Reached[Batch.Id.Index] = Batch.Id == ComputeBatch->Id || std::ranges::any_of(Batch.Predecessors,
-							[&](auto Id) { return bool(Reached[Id.Index]); });
-					const bool Ordered = Reached[RasterBatch->Id.Index];
-					EXPECT_EQ(Ordered, Variant.bOrdered || !Shared);
-					const auto& Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
-					ASSERT_EQ(Signals.size(), Batches.size());
-					const auto C = Read(Compute), G = Read(Raster);
-					if (Read(Start))
-					{
-						ASSERT_TRUE(C && G);
-						Probe.Inspect(Variant.Name, Signals, ComputeBatch->Id.Index, RasterBatch->Id.Index,
-							Variant.bAsync, Ordered, C->EndSubmissionValue, G->EndSubmissionValue);
-					}
-					const auto Forks = std::ranges::count_if(Capture.Transitions,
-						[](const auto& Event) { return Event.DstPipelines == ERHIPipeline::All; });
-					const auto Joins = std::ranges::count_if(Capture.Transitions,
-						[](const auto& Event) { return Event.SrcPipelines == ERHIPipeline::All; });
-					EXPECT_EQ(Forks, Shared ? 1 : 0);
-					EXPECT_EQ(Joins, Forks);
-					std::printf("[AsyncRDG.Plan] policy=%s ordered=%d size=%u batches=%zu transitions=%zu forks=%lld joins=%lld\n",
-						Variant.Name, Ordered, Size, Batches.size(), Capture.Transitions.size(),
-						static_cast<long long>(Forks), static_cast<long long>(Joins));
-				}
 			}
 
 			void CheckPixels()
@@ -431,7 +389,7 @@ namespace Durin::VulkanRHI
 			{
 				FFrame Frame;
 				ASSERT_NO_FATAL_FAILURE(Frame.Initialize(Size));
-				ASSERT_NO_FATAL_FAILURE(Frame.Record(Readers, Variant, Probe, true));
+				ASSERT_NO_FATAL_FAILURE(Frame.Record(Readers, Variant, Probe));
 				ASSERT_NO_FATAL_FAILURE(Frame.CheckPixels());
 				ASSERT_EQ(Frame.Start->GetResult().State, ERHIGPUTimingResultState::Ready);
 				if (!Read(Frame.Start)) GTEST_SKIP() << "No calibrated device timeline";
@@ -441,7 +399,7 @@ namespace Durin::VulkanRHI
 					Frames.reserve(Samples);
 					for (uint32 I = 0; I < Warmup + Samples; ++I)
 					{
-						Frame.Record(Readers, Variant, Probe, false);
+						Frame.Record(Readers, Variant, Probe);
 						const auto Start = Read(Frame.Start), Finish = Read(Frame.Finish);
 						const auto Draw = Read(Frame.Raster), DispatchTime = Read(Frame.Compute);
 						ASSERT_TRUE(Start && Finish && Draw && DispatchTime);

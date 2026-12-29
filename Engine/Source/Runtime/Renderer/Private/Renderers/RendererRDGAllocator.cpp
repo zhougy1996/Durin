@@ -186,13 +186,6 @@ namespace Durin
 				AllocationIndices.clear();
 			}
 
-			auto HasIdle(const Descriptor& Key) const -> bool
-			{
-				const auto Bucket = Buckets.find(Key);
-				return Bucket != Buckets.end() && std::ranges::any_of(Bucket->second.Physical,
-					[&](size_t Index) { return Entries[Index].IsIdle(); });
-			}
-
 			auto IndexEntry(size_t Index) -> void
 			{
 				const auto& Entry = Entries[Index];
@@ -231,15 +224,8 @@ namespace Durin
 		TPool<FTextureDescriptorKey, FTextureEntry> Textures;
 		TPool<FBufferDescriptorKey, TEntry<FBufferDescriptorKey, FBufferRHIRef>> Buffers;
 		uint64 NextSequence = 0;
-		uint64 ActiveBytes = 0;
-		uint32 ActiveResources = 0;
-		uint64 PeakActiveBytes = 0;
-		uint64 ReuseHits = 0;
-		uint64 ReuseMisses = 0;
-		uint64 Evictions = 0;
 		bool bOverBudget = false;
 		uint64 RetainedBytes = 0;
-		uint32 RetainedResources = 0;
 	};
 
 	FRendererRDGAllocator::FRendererRDGAllocator()
@@ -273,56 +259,52 @@ namespace Durin
 		State->bOverBudget = false;
 		State->NextSequence = 0;
 		State->RetainedBytes = 0;
-		State->RetainedResources = 0;
 	}
 
-	auto FRendererRDGAllocator::PrefersOrderedPoolReuse(std::span<const FRDGAllocationRequest* const> Chain) const -> bool
+	auto FRendererRDGAllocator::Acquire(const FRDGAllocationRequest& Request,
+		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> void
 	{
 		check(IsInRenderingThread());
-		// Storage compatibility already requires identical buffer keys. For
-		// textures the active clear binding also participates in object identity.
-		if (Chain.front()->Kind == ERDGResourceKind::Buffer) return true;
-		const auto Root = MakeDescriptorKey(Chain.front()->TextureDesc);
-		bool bSameObject = true;
-		bool bAllCached = true;
-		for (const auto* Request : Chain)
+		const bool bAcquired = BorrowStorage(Request, false, std::move(Retirement), Backing);
+		require(bAcquired);
+	}
+
+	auto FRendererRDGAllocator::TryAcquireTransient(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool
+	{
+		check(IsInRenderingThread());
+		if (!Source)
+			return GDynamicRHI->RHISupportsTransientAliasing() && BorrowStorage(Request, true, std::move(Retirement), Backing);
+
+		Backing.PhysicalAllocationId = Source->PhysicalAllocationId;
+		Backing.AllocationDisposition = "transient-alias";
+		if (Request.Kind == ERDGResourceKind::Texture)
 		{
-			const auto Key = MakeDescriptorKey(Request->TextureDesc);
-			bSameObject &= Key == Root;
-			bAllCached = bAllCached && State->Textures.HasIdle(Key);
+			auto Desc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
+			static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
+			Desc.Aliasing = ERHITransientAliasing::Enabled;
+			Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
+			++State->Textures.Find(Backing.PhysicalAllocationId)->Borrowers;
 		}
-		return bSameObject || bAllCached;
+		else
+		{
+			auto Desc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
+			Desc.Aliasing = ERHITransientAliasing::Enabled;
+			Backing.Buffer = GDynamicRHI->RHICreateAliasedBuffer(Desc, Source->Buffer);
+			++State->Buffers.Find(Backing.PhysicalAllocationId)->Borrowers;
+		}
+		return true;
 	}
 
-	auto FRendererRDGAllocator::Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
-		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void
+	auto FRendererRDGAllocator::BorrowStorage(const FRDGAllocationRequest& Request, bool bAliasable,
+		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool
 	{
-		check(IsInRenderingThread());
-		// A declined root is sticky: a later member cannot acquire an ordinary
-		// predecessor or restart the chain halfway through its lifetime.
-		bool bAliasable = AliasSource
-			? AliasSource->bAliasRoot || AliasSource->AliasSourceId != UINT32_MAX
-			: Request.bHasAliasSuccessor && GDynamicRHI->RHISupportsTransientAliasing();
 		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
 		static_cast<FRHITextureDesc&>(TextureDesc) = Request.TextureDesc;
 		auto BufferDesc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
 		TextureDesc.Aliasing = BufferDesc.Aliasing = bAliasable ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
 		const bool bTexture = Request.Kind == ERDGResourceKind::Texture;
 		const uint64 Bytes = bTexture ? GetLogicalTextureBytes(TextureDesc) : Request.BufferDesc.Size;
-		// A busy serial root can force ordinary fallback. Once the ordinary
-		// path takes over, drop its redundant root only after GPU completion.
-		if (bTexture && Request.bPooledChainRoot)
-		{
-			const auto Root = MakeDescriptorKey(TextureDesc, true);
-			if (State->Textures.HasIdle(Root))
-				State->Textures.EraseIf([&](const auto& Entry) {
-					if (Entry.Key != Root || !Entry.Retirement || !Entry.Retirement->IsAliasOnly() || !Entry.IsIdle()) return false;
-					State->RetainedBytes -= Entry.LogicalBytes;
-					--State->RetainedResources;
-					++State->Evictions;
-					return true;
-				});
-		}
 		auto MakeRoom = [&] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Allocator.MakeRoom");
 			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} retained={}", Bytes, State->RetainedBytes));
@@ -341,8 +323,6 @@ namespace Durin
 				auto Select = [&](const auto& Entry) {
 					Evicted.insert(Entry.Sequence);
 					State->RetainedBytes -= Entry.LogicalBytes;
-					--State->RetainedResources;
-					++State->Evictions;
 				};
 				if (BufferIndex == State->Buffers.size() || (TextureIndex < State->Textures.size()
 					&& State->Textures[TextureIndex].Sequence < State->Buffers[BufferIndex].Sequence))
@@ -360,131 +340,85 @@ namespace Durin
 				State->Buffers.EraseIf(Remove);
 			}
 		};
-		if (AliasSource && bAliasable)
-		{
-			Backing.PhysicalAllocationId = AliasSource->PhysicalAllocationId;
-			Backing.AliasSourceId = Request.AliasSourceId;
-			Backing.AllocationDisposition = "transient-alias";
-			if (bTexture)
+		auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
+			typename std::remove_reference_t<decltype(Pool)>::FEntry* Entry = nullptr;
+			bool bPriorRootPending = false;
+			const auto Bucket = Pool.Buckets.find(Key);
+			if (Bucket != Pool.Buckets.end())
+				for (size_t Index : Bucket->second.Physical)
+				{
+					auto& Available = Pool[Index];
+					if (Available.Borrowers) continue;
+					if (Available.Retirement && !Available.Retirement->IsReusable())
+					{
+						bPriorRootPending |= Available.Retirement != Retirement;
+						continue;
+					}
+					Entry = &Available;
+					break;
+				}
+			if (Entry)
 			{
-				Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(TextureDesc, AliasSource->Texture);
-				++State->Textures.Find(Backing.PhysicalAllocationId)->Borrowers;
+				Backing.AllocationDisposition = "reuse-hit";
 			}
 			else
 			{
-				Backing.Buffer = GDynamicRHI->RHICreateAliasedBuffer(BufferDesc, AliasSource->Buffer);
-				++State->Buffers.Find(Backing.PhysicalAllocationId)->Borrowers;
+				// Avoid growing the transient cache for every frame in flight.
+				if (bAliasable && bPriorRootPending) return false;
+				MakeRoom();
+				typename std::remove_reference_t<decltype(Pool)>::FEntry Fresh;
+				Fresh.Key = Key;
+				Fresh.Physical = Create();
+				if (!Fresh.Physical && bAliasable) return false;
+				requiref(Fresh.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, Bytes);
+				Backing.AllocationDisposition = "reuse-miss";
+				Fresh.Sequence = State->NextSequence++;
+				Fresh.LogicalBytes = Bytes;
+				Entry = Pool.Add(std::move(Fresh));
+				State->RetainedBytes = AddSaturated(State->RetainedBytes, Bytes);
 			}
-		}
-		else
-		{
-			auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
-				typename std::remove_reference_t<decltype(Pool)>::FEntry* Entry = nullptr;
-				bool bPriorRootPending = false;
-				const auto Bucket = Pool.Buckets.find(Key);
-				if (Bucket != Pool.Buckets.end())
-					for (size_t Index : Bucket->second.Physical)
-					{
-						auto& Available = Pool[Index];
-						if (Available.Borrowers) continue;
-						if (Available.Retirement && !Available.Retirement->IsReusable())
-						{
-							bPriorRootPending |= Available.Retirement != Retirement;
-							continue;
-						}
-						Entry = &Available;
-						break;
-					}
-				if (Entry)
-				{
-					++State->ReuseHits;
-					Backing.AllocationDisposition = "reuse-hit";
-				}
-				else
-				{
-					// Do not grow a serial placement cache with each frame in
-					// flight. An ordinary backing remains ordered on this queue.
-					if (bAliasable && bPriorRootPending && Retirement && Retirement->IsAliasOnly()) return false;
-					MakeRoom();
-					++State->ReuseMisses;
-					Backing.AllocationDisposition = "reuse-miss";
-					typename std::remove_reference_t<decltype(Pool)>::FEntry Fresh;
-					Fresh.Key = Key;
-					Fresh.Physical = Create();
-					if (!Fresh.Physical && bAliasable) return false;
-					requiref(Fresh.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, Bytes);
-					Fresh.Sequence = State->NextSequence++;
-					Fresh.LogicalBytes = Bytes;
-					Entry = Pool.Add(std::move(Fresh));
-					State->RetainedBytes = AddSaturated(State->RetainedBytes, Bytes);
-					++State->RetainedResources;
-				}
-				++Entry->Borrowers;
-				Entry->ObservationTag = Request.ObservationTag;
-				if (!bAliasable && Retirement && Retirement->IsAliasOnly()) Retirement.reset();
-				Entry->Retirement = std::move(Retirement);
-				Backing.PhysicalAllocationId = Entry->Sequence + 1;
-				Bind(*Entry);
-				if (Request.bExtracted)
-				{
-					const auto Id = Backing.PhysicalAllocationId;
-					Pool.EraseIf([Id](const auto& Item) { return Item.Sequence + 1 == Id; });
-					State->RetainedBytes -= Bytes;
-					--State->RetainedResources;
-				}
-				return true;
-			};
-			auto& Commands = FRHICommandListImmediate::Get();
-			auto AcquireRoot = [&]() {
-				if (bTexture)
-					return Borrow(State->Textures, MakeDescriptorKey(TextureDesc, bAliasable),
-						[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientTextureRoot(Commands, TextureDesc)
-							: GDynamicRHI->RHICreateTexture(Commands, TextureDesc); },
-						[&](const auto& Entry) { Backing.Texture = Entry.Physical; Backing.TextureViews = Entry.Views; });
-				return Borrow(State->Buffers, FBufferDescriptorKey{BufferDesc.Size, BufferDesc.Stride, BufferDesc.Usage, bAliasable},
-					[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, BufferDesc)
-						: GDynamicRHI->RHICreateBuffer(Commands, BufferDesc); },
-					[&](const auto& Entry) { Backing.Buffer = Entry.Physical; });
-			};
-			if (!AcquireRoot())
+			++Entry->Borrowers;
+			Entry->ObservationTag = Request.ObservationTag;
+			Entry->Retirement = std::move(Retirement);
+			Backing.PhysicalAllocationId = Entry->Sequence + 1;
+			Bind(*Entry);
+			if (Request.bExtracted)
 			{
-				bAliasable = false;
-				TextureDesc.Aliasing = BufferDesc.Aliasing = ERHITransientAliasing::Disabled;
-				AcquireRoot();
+				const auto Id = Backing.PhysicalAllocationId;
+				Pool.EraseIf([Id](const auto& Item) { return Item.Sequence + 1 == Id; });
+				State->RetainedBytes -= Bytes;
 			}
-			Backing.bAliasRoot = bAliasable;
-			Backing.bPooled = !bAliasable && (bTexture || !EnumHasAnyFlags(BufferDesc.Usage,
-				EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible));
-			State->ActiveBytes = AddSaturated(State->ActiveBytes, Bytes);
-		}
-		++State->ActiveResources;
-		Statistics.ActiveResources = std::max(Statistics.ActiveResources, State->ActiveResources);
-		Statistics.ActiveBytes = std::max(Statistics.ActiveBytes, State->ActiveBytes);
-		State->PeakActiveBytes = std::max(State->PeakActiveBytes, Statistics.ActiveBytes);
+			return true;
+		};
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto AcquireRoot = [&]() {
+			if (bTexture)
+				return Borrow(State->Textures, MakeDescriptorKey(TextureDesc, bAliasable),
+					[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientTextureRoot(Commands, TextureDesc)
+						: GDynamicRHI->RHICreateTexture(Commands, TextureDesc); },
+					[&](const auto& Entry) { Backing.Texture = Entry.Physical; Backing.TextureViews = Entry.Views; });
+			return Borrow(State->Buffers, FBufferDescriptorKey{BufferDesc.Size, BufferDesc.Stride, BufferDesc.Usage, bAliasable},
+				[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, BufferDesc)
+					: GDynamicRHI->RHICreateBuffer(Commands, BufferDesc); },
+				[&](const auto& Entry) { Backing.Buffer = Entry.Physical; });
+		};
+		if (!AcquireRoot()) return false;
+		Backing.bPooled = !bAliasable && (bTexture || !EnumHasAnyFlags(BufferDesc.Usage,
+			EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible));
 		const bool bOverBudget = State->RetainedBytes > RetainedPoolBudget;
 		if (bOverBudget && !State->bOverBudget)
 			DURIN_WARN("RDG pool exceeds its {} byte budget ({} retained).", RetainedPoolBudget, State->RetainedBytes);
 		State->bOverBudget = bOverBudget;
-		Statistics.RetainedResources = State->RetainedResources;
-		Statistics.RetainedBytes = State->RetainedBytes;
-		Statistics.PeakActiveBytes = State->PeakActiveBytes;
-		Statistics.ReuseHits = State->ReuseHits;
-		Statistics.ReuseMisses = State->ReuseMisses;
-		Statistics.Evictions = State->Evictions;
+		return true;
 	}
 
 	auto FRendererRDGAllocator::Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void
 	{
-		--State->ActiveResources;
-		if (Request.bExtracted)
-		{
-			State->ActiveBytes -= Backing.Texture ? GetLogicalTextureBytes(Request.TextureDesc) : Request.BufferDesc.Size;
-			return;
-		}
+		if (Request.bExtracted) return;
 		auto Return = [&](auto& Pool) {
 			auto* Entry = Pool.Find(Backing.PhysicalAllocationId);
 			check(Entry && Entry->Borrowers);
-			if (--Entry->Borrowers == 0) State->ActiveBytes -= Entry->LogicalBytes;
+			--Entry->Borrowers;
 		};
 		if (Backing.Texture) Return(State->Textures);
 		else Return(State->Buffers);

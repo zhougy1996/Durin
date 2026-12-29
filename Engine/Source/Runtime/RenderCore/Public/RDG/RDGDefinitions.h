@@ -9,8 +9,6 @@ namespace Durin
 {
 	class FRHICommandListImmediate;
 	class FRDGBuilder;
-	class FRDGBuilderTestAccessor;
-	class FRDGPass;
 
 	// Selects the command domain used by a declared graph pass.
 	enum class ERDGPassType : uint8
@@ -20,9 +18,6 @@ namespace Durin
 		Copy,
 	};
 
-	// Logical scheduling role, independent of physical backend topology.
-	enum class ERDGQueueAssignment : uint8 { Graphics, AsyncCompute };
-
 	// Clear values are indexed by native color slot.
 	struct FRDGRasterPassOptions final
 	{
@@ -30,12 +25,6 @@ namespace Durin
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
 		// The immediate callback owns attachment begin/end, including complete child lists.
 		bool bManualRenderPass = false;
-		bool bAllowMerge = true;
-		bool bAllowParallelRecording = true;
-		// Capture graph-owned or owned data. External readers must finish before their inputs expire.
-		bool bAsyncRecording = false;
-		// Estimated draw count for CPU recording. Zero keeps an unknown workload on its own list.
-		uint8 Workload = 0;
 	};
 
 	// Describes whether a pass observes or replaces one declared resource range.
@@ -101,130 +90,6 @@ namespace Durin
 		uint32 ObservationTag = 0;
 	};
 
-	struct FRDGTextureSubresource
-	{
-		uint8 MipIndex = 0;
-		uint8 PlaneSlice = 0;
-		uint16 ArraySlice = 0;
-
-		FRDGTextureSubresource() = default;
-		FRDGTextureSubresource(uint32 Mip, uint32 Layer, uint32 Plane)
-			: MipIndex(static_cast<uint8>(Mip)), PlaneSlice(static_cast<uint8>(Plane)),
-			  ArraySlice(static_cast<uint16>(Layer))
-		{
-			check(MipIndex == Mip && ArraySlice == Layer && PlaneSlice == Plane);
-		}
-
-		auto operator==(const FRDGTextureSubresource&) const -> bool = default;
-	};
-
-	// Storage is mip-contiguous, independent of transition batching order.
-	struct FRDGTextureSubresourceLayout
-	{
-		uint8 NumMips = 0;
-		uint8 NumPlaneSlices = 0;
-		uint16 NumArraySlices = 0;
-
-		FRDGTextureSubresourceLayout() = default;
-		FRDGTextureSubresourceLayout(uint32 Mips, uint32 Layers, uint32 Planes)
-			: NumMips(static_cast<uint8>(Mips)), NumPlaneSlices(static_cast<uint8>(Planes)),
-			  NumArraySlices(static_cast<uint16>(Layers))
-		{
-			check(NumMips == Mips && NumArraySlices == Layers && NumPlaneSlices == Planes);
-		}
-
-		// Durin's RHI already counts cube faces in ArraySize.
-		explicit FRDGTextureSubresourceLayout(const FRHITextureDesc& Desc)
-			: FRDGTextureSubresourceLayout(Desc.NumMips, Desc.ArraySize,
-				std::popcount(static_cast<uint32>(GetTextureAspects(Desc.Format)))) {}
-
-		auto GetSubresourceCount() const -> uint32
-		{
-			return uint32(NumMips) * NumArraySlices * NumPlaneSlices;
-		}
-
-		auto GetSubresourceIndex(FRDGTextureSubresource Subresource) const -> uint32
-		{
-			check(Subresource.MipIndex < NumMips && Subresource.ArraySlice < NumArraySlices
-				&& Subresource.PlaneSlice < NumPlaneSlices);
-			return Subresource.MipIndex + NumMips * (Subresource.ArraySlice + uint32(NumArraySlices) * Subresource.PlaneSlice);
-		}
-
-		auto GetSubresource(uint32 Index) const -> FRDGTextureSubresource
-		{
-			check(Index < GetSubresourceCount());
-			const uint32 Slice = Index / NumMips;
-			return {Index % NumMips, Slice % NumArraySlices, Slice / NumArraySlices};
-		}
-
-		auto GetMaxSubresource() const -> FRDGTextureSubresource { return {NumMips, NumArraySlices, NumPlaneSlices}; }
-		auto operator==(const FRDGTextureSubresourceLayout&) const -> bool = default;
-	};
-
-	// Access history for one logical pipeline, in declaration order.
-	struct FRDGProducerState
-	{
-		uint32 Pass = UINT32_MAX;
-		uint32 PassIfReadAccess = UINT32_MAX;
-	};
-
-	namespace RDGPrivate
-	{
-		struct FGraphResource;
-		struct FMergeState;
-
-		struct FDependencyState final
-		{
-			std::array<FRDGProducerState, 2> LastProducers{};
-			ERDGQueueAssignment LastWritePipeline = ERDGQueueAssignment::Graphics;
-			bool bProduced = false;
-
-			// Imported contents can be readable before either pipeline has written them.
-			auto GetValueProducer() const -> uint32
-			{
-				return bProduced ? LastProducers[static_cast<size_t>(LastWritePipeline)].Pass : UINT32_MAX;
-			}
-		};
-
-		// Fresh access history for each traversal of retained passes.
-		struct FBarrierState final
-		{
-			ERHIAccess Access = ERHIAccess::Discard;
-			ERHIPipeline Pipelines = ERHIPipeline::Graphics;
-			bool bUsed = false;
-			std::array<uint32, 2> LastUsers{UINT32_MAX, UINT32_MAX};
-		};
-
-		struct FSubresourceTrackingState
-		{
-			// Dependency analysis finishes before barrier traversal starts.
-			union
-			{
-				FDependencyState Dependency;
-				FBarrierState Barrier;
-			};
-			FMergeState* ActiveMerge = nullptr;
-			FSubresourceTrackingState() : Dependency{} {}
-		};
-
-		// Only multi-subresource textures need an array from the graph arena.
-		struct FTextureTrackingStates
-		{
-			union
-			{
-				FSubresourceTrackingState Single;
-				FSubresourceTrackingState* Multiple;
-			};
-			uint32 Count = 1;
-
-			FTextureTrackingStates() : Single{} {}
-			auto AsSpan() -> std::span<FSubresourceTrackingState>
-			{
-				return {Count == 1 ? &Single : Multiple, Count};
-			}
-		};
-	}
-
 	namespace RDGPrivate
 	{
 		struct FTextureDescription
@@ -263,62 +128,6 @@ namespace Durin
 	public:
 		using FDesc = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITextureDesc, FRHIBufferDesc>;
 		using FNative = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITexture, FRHIBuffer>;
-		auto GetSubresourceLayout() const -> FRDGTextureSubresourceLayout requires (Kind == ERDGResourceKind::Texture)
-		{
-			return {this->Desc.NumMips, this->Desc.ArraySize, static_cast<uint32>(std::popcount(static_cast<uint32>(Aspects)))};
-		}
-
-		auto GetSubresourceCount() const -> uint32 requires (Kind == ERDGResourceKind::Texture)
-		{
-			return GetSubresourceLayout().GetSubresourceCount();
-		}
-
-		auto GetSubresourceIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> uint32
-			requires (Kind == ERDGResourceKind::Texture)
-		{
-			const auto Bit = static_cast<uint32>(Aspect);
-			check(std::has_single_bit(Bit) && EnumHasAllFlags(Aspects, Aspect));
-			const uint32 Plane = std::popcount(static_cast<uint32>(Aspects) & (Bit - 1));
-			return GetSubresourceLayout().GetSubresourceIndex({Mip, Layer, Plane});
-		}
-
-		auto GetSubresource(uint32 Index) const -> FRDGTextureSubresource requires (Kind == ERDGResourceKind::Texture)
-		{
-			return GetSubresourceLayout().GetSubresource(Index);
-		}
-
-		auto GetSubresourceRange() const -> FRHITextureSubresourceRange requires (Kind == ERDGResourceKind::Texture)
-		{
-			return {Aspects, 0, this->Desc.NumMips, 0, this->Desc.ArraySize};
-		}
-
-		auto GetSubresourceRange(uint32 Index) const -> FRHITextureSubresourceRange requires (Kind == ERDGResourceKind::Texture)
-		{
-			const auto Subresource = GetSubresource(Index);
-			auto Planes = static_cast<uint32>(Aspects);
-			for (uint32 I = 0; I < Subresource.PlaneSlice; ++I) Planes &= Planes - 1;
-			const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Planes));
-			return {Aspect, Subresource.MipIndex, 1, Subresource.ArraySlice, 1};
-		}
-
-		template<typename F>
-		bool EnumerateSubresources(const FRHITextureSubresourceRange& Range, F&& Visit) const
-			requires (Kind == ERDGResourceKind::Texture)
-		{
-			check(Range.NumMips && Range.FirstMip < this->Desc.NumMips && Range.NumMips <= this->Desc.NumMips - Range.FirstMip);
-			check(Range.NumArrayLayers && Range.FirstArrayLayer < this->Desc.ArraySize
-				&& Range.NumArrayLayers <= this->Desc.ArraySize - Range.FirstArrayLayer);
-			for (auto Bits = static_cast<uint32>(Range.Aspects); Bits; Bits &= Bits - 1)
-			{
-				const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Bits));
-				auto First = GetSubresourceIndex(Aspect, Range.FirstMip, Range.FirstArrayLayer);
-				for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer, First += this->Desc.NumMips)
-					for (uint32 Mip = 0; Mip < Range.NumMips; ++Mip)
-						if (!Visit(First + Mip)) return false;
-			}
-			return true;
-		}
-
 		RENDERCORE_API auto GetRHI() const -> FNative*;
 		TRDGResource(const TRDGResource&) = delete;
 		auto operator=(const TRDGResource&) -> TRDGResource& = delete;
@@ -327,23 +136,11 @@ namespace Durin
 		friend class FRDGBuilder;
 		friend struct RDGPrivate::FLoweredParameter;
 		friend class FRDGPassResources;
-		friend class FRDGPass;
-		friend struct RDGPrivate::FGraphResource;
-		friend class FRDGTextureView;
-		// PassStateIndex addresses the current declaration pass's texture or buffer states.
-		uint32 LastDeclaredPass = UINT32_MAX;
-		uint32 PassStateIndex = 0;
-		std::conditional_t<Kind == ERDGResourceKind::Texture,
-			RDGPrivate::FTextureTrackingStates, RDGPrivate::FSubresourceTrackingState> TrackingStates;
-		FNative* Native = nullptr;
 		TRDGResource(uint64 InOwner, uint32 InIndex, const FDesc& InDesc)
 			: RDGPrivate::TResourceDescription<Kind>{InDesc}, Owner(InOwner), Index(InIndex)
-		{
-			if constexpr (Kind == ERDGResourceKind::Texture) Aspects = GetTextureAspects(this->Desc.Format);
-		}
+		{}
 		uint64 Owner;
 		uint32 Index;
-		ERHITextureAspect Aspects = ERHITextureAspect::None;
 	};
 
 	using FRDGTexture = TRDGResource<ERDGResourceKind::Texture>;
@@ -367,11 +164,7 @@ namespace Durin
 		FRDGTextureView(FRDGTextureRef InTexture, const FRHITextureSubresourceRange& InRange, ERHITextureViewUsage InUsage)
 			: Texture(InTexture), Range(InRange), Usage(InUsage) {}
 		const ERHITextureViewUsage Usage;
-		friend class FRDGPass;
-		mutable uint32 LastPass = UINT32_MAX;
-		// Owned by the backing's cache throughout all recording uses.
-		mutable FRHIView* Native = nullptr;
-		mutable bool bPrepared = false;
+		uint32 Index = 0;
 	};
 
 	template<ERDGParameterMemberKind Kind>
@@ -447,9 +240,7 @@ namespace Durin
 		friend class FRDGBuilder;
 		template<ERDGParameterMemberKind> friend struct TRDGBufferView;
 		friend class FRDGPassResources;
-		mutable FRHIView* Native = nullptr;
-		friend class FRDGPass;
-		mutable uint32 LastPass = UINT32_MAX;
+		uint32 Index = 0;
 		const ERDGParameterMemberKind ViewKind;
 		const FRDGBufferViewDesc Desc;
 		FRDGBufferView(FRDGBufferViewDesc InDesc, ERDGParameterMemberKind InKind, EPixelFormat InFormat);

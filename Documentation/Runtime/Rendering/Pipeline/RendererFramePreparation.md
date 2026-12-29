@@ -317,33 +317,23 @@ LODs. Deferred recording retains the RHI buffer directly. Same-layout
 uploads copy their bytes onto the ordered RHI command stream. A later
 upload cannot change a captured binding's resource identity.
 
-GBuffer recording can schedule from the admitted draw count before setup
-finishes. Recording tasks depend on pass setup and partition the compacted
-list in order. Forward ranges require finalized base pass boundaries.
 The family selects Forward or GBuffer once for receiver submission. Instance
 Culling builds that pass's rendering commands before raster graph authoring.
 Sky uses its own direct IDs and never rebases Forward's instance offsets.
-Each child owns independent state and statistics. A split
-GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
-view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
-The execution thread reduces results in range order. `CanPublishGBufferFeedback`
-waits only for that GBuffer recording before evaluating occlusion and indirect argument readbacks.
-GBuffer and shadow workers borrow view-owned mesh passes. Their default RDG
-recording lifetime ends inside `Execute`, including when statistics are off.
-RHI can dispatch ordered prefixes while recording continues. GPUScene
-registration follows recording. A failed registration skips publication. Setup and authoring
-failures also finalize the upload. `FinishViews` needs no pass handles or waits.
-Forward `DispatchDraw` joins inside its open pass. Small ranges and sorted translucency remain
-serial. The list ownership, prerequisite and comparison-policy contract lives in
-[RHI command execution](../RHI/RHICommandExecution.md#command-list-roles).
+
+Renderer owns mesh recording and keeps the resolved view and finalized draws
+alive through their last use. GBuffer and Forward preserve visible draw order
+and pass bindings across [command lists](../RHI/RHICommandExecution.md#command-list-roles).
+The GBuffer callback publishes draw success for dependent occlusion and
+instance visibility readbacks. See [GBuffer feedback](GBuffer.md#diagnostics-and-qualification).
+GPUScene registration follows recording. A failed registration skips
+publication. Setup and authoring failures also finalize the upload.
 
 Each shadow cascade owns its mesh passes and writes one array layer.
 Recording writes draw counts only to that cascade. Workers do not access
 renderer caches or publish global telemetry. Independent cascades can record
 concurrently when the scheduler is running. After recording, `FinishViews`
 builds the requested view statistics on the render thread without a graph pass.
-`DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths.
-The serial path records owned command lists inline.
 An active GPU timing query brackets all cascades on the immediate path.
 
 PSO collection and draw preparation share the vertex factory type and
@@ -358,7 +348,7 @@ supplies the declaration and draw resources. Material bindings and uniform owner
 | --- | --- | --- |
 | External | Caller/asset/shared owner and graph | Register counted physical resources with exact entrance/final access. |
 | Persistent | Feature, service or view state | Ordered generation invalidation/release; committed history is outside the transient pool. |
-| Frame-transient | `FRendererRDGAllocator` | Acquire at first use and return at the last recorded use or extraction. |
+| Frame-transient | `FRendererRDGAllocator` | Cover all recorded uses and handoffs, then return or extract the resource. |
 
 The pool keys textures and buffers by compatible descriptor. Disjoint ordered uses
 can borrow the same physical object. Overlapping ordinary uses require distinct
@@ -371,8 +361,9 @@ queue, normally drained at frame end. Live allocation bytes may temporarily
 exceed retained pool bytes. Extractions transfer counted ownership out of the
 pool. Physical allocation IDs remain stable across reuse.
 
-Compiler-selected alias handoffs and backend alias support remain authoritative;
-the allocator does not infer synchronization. Aliased backing is counted once.
+RDG owns lifetime analysis and synchronization. Renderer decides whether
+it can supply transient storage for the current request using backend support
+and pool availability. Aliased backing is counted once.
 Missing backing terminates execution at acquisition. Transient
 release precedes coordinator shutdown; generation invalidation reconstructs demanded
 resources. See [resource recovery](RendererResourceRecovery.md).
@@ -483,13 +474,13 @@ data. Subscribing does not enable a feature or change lighting demand.
 Rendering units own their pass identity, metadata, authoring, callbacks and recording.
 The scene renderer wires narrow typed outputs; features receive only the services,
 immutable decisions and upstream capabilities they need. Routes are selected before
-parameter publication. Managed raster merging, transient aliasing and async compute
-follow graph/backend contracts; aliasing and async compute remain explicit opt-ins.
+parameter publication. Pass authors declare observable effects and compute eligibility. RDG owns
+retention, queue selection and transient storage decisions.
 
-## Scene Budgets and Capture
+## Scene Graph Capture
 
-The scene graph uses structural safety budgets and observational CPU timing
-budgets. Pass, dependency, and transition counts are available in captures.
+Captures report retained passes, declared resources, logical dependencies
+and CPU timing.
 In Rendering Diagnostics, use **Capture next frame** and open **Render Graph**
 to inspect individual passes. See [graph diagnostics](RenderGraphDiagnostics.md#render-graph-diagnostics).
 

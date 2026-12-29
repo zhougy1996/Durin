@@ -5,18 +5,43 @@
 #include "RDG/RDGResourceAllocator.h"
 #include "RDG/RDGBlackboard.h"
 #include "RDG/RDGDiagnostics.h"
-#include "RDG/RDGExecution.h"
 #include "RDG/RDGParameters.h"
-#include "RDG/RDGPass.h"
+#include "RHICommandList.h"
+#include "RHIDrawCounter.h"
+#include "RHICompletion.h"
 #include "Tasks/Task.h"
 
 namespace Durin
 {
-	namespace RDGPrivate
+	// Dynamic inputs are borrowed only until AddPass copies them into graph storage.
+	class FRDGEventName final
 	{
-		enum class EQueueMode : uint8 { GraphicsOnly, Independent, IndependentSharedReads };
-	}
+	public:
+		template<typename T>
+		requires std::convertible_to<const T&, std::string_view>
+		constexpr FRDGEventName(const T& Value) : Text(Value) {}
 
+		static consteval auto Static(std::string_view Value) -> FRDGEventName
+		{
+			FRDGEventName Name(Value);
+			Name.bStatic = true;
+			return Name;
+		}
+
+		auto GetName() const -> std::string_view { return Text; }
+		auto IsStatic() const -> bool { return bStatic; }
+
+	private:
+		std::string_view Text;
+		bool bStatic = false;
+	};
+}
+
+#define RDG_EVENT_NAME(Name) ::Durin::FRDGEventName::Static(Name)
+
+namespace Durin
+{
+	struct FRDGBufferTransfer;
 	class FRHICommandList;
 	class FRHIParallelRenderPassInfo;
 	class FRHIBufferUploadData;
@@ -37,17 +62,22 @@ namespace Durin
 		Execute  // Independent of compilation, required before resource preparation.
 	};
 
-	struct FRDGBuilderOptions final
+	// Thread-confined, single-use graph lifecycle.
+	enum class ERDGBuilderState : uint8
 	{
-		bool bEnablePassCulling = false;
-		bool bEnableAsyncCompute = false;
-		bool bEnableTransientAliasing = false;
-		bool bMeasureTime = false;
-		FRDGBudget Budget{};
+		Building, Compiling, Preparing, Recording, Recorded
 	};
 
 	namespace RDGPrivate
 	{
+		// The graph owns the concrete callable. Only its typed invocation depends on the caller.
+		struct FPassRecorder
+		{
+			void* Callback;
+			void (*Invoke)(void*, FRHICommandList&, const void*);
+			bool bOwnedList;
+		};
+
 		template<class Function, class... Args>
 		concept CPassRecorder = std::invocable<Function&, FRHICommandList&, Args...>
 			|| std::invocable<Function&, FRHICommandListImmediate&, Args...>;
@@ -61,19 +91,6 @@ namespace Durin
 		RENDERCORE_API FRDGBuilder();
 		RENDERCORE_API ~FRDGBuilder();
 
-		RENDERCORE_API static auto LaunchParallelRecording(const char* Name, const FRHICommandListBase& Parent,
-			FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
-			std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask;
-		RENDERCORE_API static void WaitForParallelRecording(const Tasks::FTask& Task);
-		RENDERCORE_API static auto GetAsyncExecuteTask() -> Tasks::FTask;
-		RENDERCORE_API static auto GetAsyncDeleteTask() -> Tasks::FTask;
-		RENDERCORE_API static void WaitForAsyncExecuteTask();
-		RENDERCORE_API static void WaitForAsyncDeleteTask();
-
-		// An immediate callback can publish observations once its own child recordings finish.
-		RENDERCORE_API static void AddDispatchCompletion(FRHICommandListImmediate& Parent, TMoveOnlyFunction<void()> Publish);
-		// Publish only this pass. Async raster callbacks may still be recording after Execute.
-		RENDERCORE_API void WaitForPassRecording(FRDGPassHandle Pass);
 		RENDERCORE_API static auto GetRenderPassInfo(FRHICommandListImmediate& Commands)
 			-> std::shared_ptr<const FRHIParallelRenderPassInfo>;
 
@@ -83,9 +100,6 @@ namespace Durin
 		FRDGBuilder(FRDGBuilder&&) = delete;
 		auto operator=(FRDGBuilder&&)
 			-> FRDGBuilder& = delete;
-
-		// Replaces all graph-wide policies while building. Omitted fields take their defaults.
-		RENDERCORE_API auto Configure(const FRDGBuilderOptions& Options) -> void;
 
 		// CPU setup may fill private outputs but cannot author graph declarations.
 		// Inline work waits for prerequisites and returns an empty (completed) handle.
@@ -237,7 +251,7 @@ namespace Durin
 		auto AddPass(FRDGEventName Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
-		// The graph opens/closes the native raster pass on the callback's list. Only immediate passes can merge.
+		// RDG provides the attachment scope unless the callback requests manual control.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
 			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
@@ -249,12 +263,8 @@ namespace Durin
 		// Consumer retains Producer. Independent CPU recording callbacks may overlap.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
 			FRDGPassHandle Consumer) -> void;
-		RENDERCORE_API auto MarkPassRoot(FRDGPassHandle Pass,
-			std::string_view Reason = "side-effect") -> void;
-		// Prefer dispatch after this pass closes its submission batch.
-		RENDERCORE_API auto AddDispatchHint(FRDGPassHandle Pass) -> void;
-		// Eligibility is an author declaration; enabling the policy does not imply
-		// that an independent physical queue is available during execution.
+		RENDERCORE_API auto MarkPassRoot(FRDGPassHandle Pass) -> void;
+		// Declares that this compute pass can run independently of the graphics queue.
 		RENDERCORE_API auto SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible = true) -> void;
 
 		// 3. Compile, prepare, record, and publish outputs in one execution.
@@ -265,13 +275,8 @@ namespace Durin
 		// Successful terminal join of every using queue; absent before success.
 		// Persistent external-resource owners use it to retire logical allocations.
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
-		RENDERCORE_API auto HasCompiledPlan() const -> bool;
-		RENDERCORE_API auto GetPasses() const -> const std::vector<FRDGCompiledPass>&;
-		// Available after recording for retained passes belonging to this graph.
-		RENDERCORE_API auto GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>;
-		RENDERCORE_API auto GetFinalBarriers() const -> const FRDGBarrierBatch&;
-		RENDERCORE_API auto GetExecutionPlan() const -> const FRDGExecutionPlan&;
-		RENDERCORE_API auto GetStatistics() const -> FRDGStatistics;
+		RENDERCORE_API void BeginTiming();
+		RENDERCORE_API auto GetTiming() const -> FRDGTiming;
 		// Owning pointer-free snapshots survive builder destruction.
 		// Opt in before declaring passes. Capture only copies data collected by this graph.
 		RENDERCORE_API void BeginCapture();
@@ -290,36 +295,27 @@ namespace Durin
 			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
 		auto QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload,
 			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve = {}) -> FRDGPassHandle;
-		friend class FRDGBuilderTestAccessor;
 		friend class FRDGPassResources;
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
-		// Test-only runtime evidence in logical batch order, never a graph-success proof.
-		RENDERCORE_API auto GetSubmissionSyncPoints() const -> const std::vector<FRHIGPUSyncPointRef>&;
-		auto Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator,
-			uint32 MinAliasBufferBytes = 0) -> std::expected<void, std::string>;
-		void CollectDiagnostics();
-		RENDERCORE_API auto CompileForTesting(const FRHIQueueCapabilities* Queues,
-			const FRDGResourceAllocator* Allocator) -> std::expected<RDGPrivate::EQueueMode, std::string>;
+		auto Compile(const FRDGResourceAllocator* Allocator) -> std::expected<void, std::string>;
+		void CollectDiagnostics(const std::vector<bool>& Retained);
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;
 		RENDERCORE_API auto AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
-		void FinishAsyncRecording();
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
 		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
-		auto PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void;
 		auto PrepareExecution(FExecutionContext& Context,
 			FRDGResourceAllocator* Allocator) -> void;
 		auto RecordPasses(FRHICommandListImmediate& CommandList,
 			FExecutionContext& Context) -> void;
 		auto PublishExtractions(FExecutionContext& Context) -> void;
 		struct FCompiledState;
-		struct FDiagnostics;
-		std::unique_ptr<FDiagnostics> Diagnostics;
+		std::unique_ptr<FRDGCapture> Diagnostics;
 
 		RENDERCORE_API auto BeginStorageConstruction() -> void;
 		RENDERCORE_API auto EndStorageConstruction() -> void;
@@ -336,11 +332,10 @@ namespace Durin
 		auto AddPassInternal(FRDGEventName Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
 			const FRDGRasterPassOptions* Raster = nullptr, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
-		RENDERCORE_API auto PreparePass(FRDGEventName Name, ERDGPassType Type, const void* Parameters,
-			const FRDGParameterLayout& Layout,
-			size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer;
-		auto VisualizePassOutputs(const FRDGPass& Pass) -> void;
-		RENDERCORE_API auto AddParameterizedPass(FRDGPass* Pass) -> FRDGPassHandle;
+		RENDERCORE_API auto AddParameterizedPass(FRDGEventName Name, ERDGPassType Type,
+			const void* Parameters, const FRDGParameterLayout& Layout, RDGPrivate::FPassRecorder Recorder,
+			const FRDGRasterPassOptions* Raster, const FRDGBufferTransfer* Transfer) -> FRDGPassHandle;
+		auto VisualizePassOutputs(uint32 PassIndex) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 

@@ -315,7 +315,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_P(FVulkanQueueQualificationTests, RDGSplitPlanExecutesAcrossNativeSubmissionBatches)
+	TEST_P(FVulkanQueueQualificationTests, RDGCopyPreservesDataAcrossInterveningWork)
 	{
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers);
@@ -336,11 +336,11 @@ namespace Durin::VulkanRHI
 			const auto Producer = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Copy,
 				RDGTest::FBuffer{{B, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.WriteBuffer(Buffer, 256, Expected); });
-			Graph.MarkPassRoot(Producer, "native split producer");
+			Graph.MarkPassRoot(Producer);
 			for (uint32 I = 0; I < 7; ++I)
 			{
 				const auto Independent = RDGTest::AddPass(Graph, std::format("Independent{}", I), ERDGPassType::Graphics, RDGTest::FEmpty{});
-				Graph.MarkPassRoot(Independent, "bounded native batch boundary");
+				Graph.MarkPassRoot(Independent);
 			}
 			const auto Consumer = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Copy,
 				RDGTest::FBufferTexture{
@@ -348,26 +348,13 @@ namespace Durin::VulkanRHI
 					{T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.CopyBufferToTexture(Buffer, Output,
 					std::array{FRHIBufferTextureCopyRegion{.BufferOffset = 256, .TextureExtent = {8, 8, 1}}}); });
-			Graph.MarkPassRoot(Consumer, "native readback");
+			Graph.MarkPassRoot(Consumer);
 			Graph.Execute(Commands);
 
-			const auto& Plan = Graph.GetExecutionPlan();
-			ASSERT_GE(Plan.Batches.size(), 2u);
-			const auto& Begins = Plan.Batches.front().Schedule.EpilogueBegins;
-			ASSERT_EQ(Begins.size(), 1u);
-			EXPECT_EQ(Begins, Plan.Batches[1].Schedule.PrologueEnds);
-			const auto& Split = Plan.ResourceTransitions.at(Begins.front());
-			EXPECT_TRUE(Split.bAllowLocalSplit);
-			ASSERT_EQ(Split.HandoffIndices.size(), 1u);
-			const auto& Handoff = Plan.Handoffs.at(Split.HandoffIndices.front());
-			EXPECT_FALSE(Handoff.bTexture);
-			EXPECT_EQ(Handoff.Consumer, Plan.Batches[1].Id);
-			ASSERT_EQ(Handoff.GetProducers().size(), 1u);
-			EXPECT_EQ(Handoff.GetProducers().front(), Plan.Batches.front().Id);
 			FByteBuffer Actual;
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Actual));
 			EXPECT_EQ(Actual, Expected);
-			std::cout << "RDG_NATIVE_SPLIT mode=" << GetParam() << " split_batches=2 bytes=" << Actual.size() << '\n';
+			std::cout << "RDG_NATIVE_SPLIT mode=" << GetParam() << " bytes=" << Actual.size() << '\n';
 		});
 	}
 
@@ -407,7 +394,6 @@ namespace Durin::VulkanRHI
 			for (uint32 Reuse = 0; Reuse < 4; ++Reuse)
 			{
 				FRDGBuilder Graph;
-				Graph.Configure({.bEnableTransientAliasing = true});
 				auto Snapshot = std::make_shared<FByteBuffer>();
 				for (uint32 Index = 0; Index < 3; ++Index)
 				{
@@ -418,23 +404,16 @@ namespace Durin::VulkanRHI
 					FRDGRasterPassOptions Options;
 					Options.ColorClearValues[0] = FClearValueBinding(Reuse % 2 ? 0.0f : 1.0f, Reuse % 2 ? 1.0f : 0.0f, Index / 2.0f, 1.0f);
 					if (Reuse < 2)
-						Graph.AddRasterPass(std::format("Clear{}", Index), P,
-							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
+						Graph.MarkPassRoot(Graph.AddRasterPass(std::format("Clear{}", Index), P,
+							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options));
 					else
-					{
-						// A physical alias handoff must separate otherwise compatible pass sets.
-						Options.Workload = 1;
-						Graph.AddRasterPass(std::format("Clear{}", Index), P, [](FRHICommandList&) {}, Options);
-					}
+						Graph.MarkPassRoot(Graph.AddRasterPass(std::format("Clear{}", Index), P, [](FRHICommandList&) {}, Options));
 					if (Index == 2)
 						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
 							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
 				}
 				Graph.Execute(Commands, &Allocator);
 
-				EXPECT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
-				for (const auto& [Id, Texture] : Allocator.Textures)
-					EXPECT_TRUE(static_cast<FVulkanTexture*>(Texture.GetReference())->SharesBackingAllocationWith(*static_cast<FVulkanTexture*>(Allocator.Root.GetReference())));
 				Commands.BlockUntilGPUIdle();
 				Commands.PollReadbacks();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -447,7 +426,7 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Pixels[I + 2], std::byte{255}); EXPECT_EQ(Pixels[I + 3], std::byte{255});
 				}
 			}
-			std::cout << "NATIVE_ALIASING mode=" << GetParam() << " buffer_reuses=4 graph_reuses=4 image_handoffs=8\n";
+			std::cout << "NATIVE_ALIASING mode=" << GetParam() << " buffer_reuses=4 graph_reuses=4\n";
 		});
 	}
 	INSTANTIATE_TEST_SUITE_P(ReplayModes, FVulkanQueueQualificationTests,

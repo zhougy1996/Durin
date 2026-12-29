@@ -71,10 +71,9 @@ without source or discard fields. Repeated resources and empty pipeline
 masks are invalid. A patch alone cannot publish partial state. Reconcile
 the whole resource before publishing. Empty batches are
 no-ops. Nonempty batches require an active pipeline outside a render pass.
-RDG compiles one final access for each published resource. The graphics
-epilogue reconciles unused texture subresources too, then publishes whole
-resources even when the last use needed no further barrier. Pending
-publication keeps its physical backing until the command takes ownership.
+RDG reconciles the entire published resource, including unused texture
+subresources, even when the last use already has the requested access.
+Pending publication keeps its physical backing until the command takes ownership.
 A transient lifetime ending in discard has no publication. RDG texture
 uploads consume the graph barrier directly. Standalone uploads publish
 using the queue context pipeline even when the list has no active pipeline.
@@ -194,12 +193,10 @@ This also applies before the first mapped write. Discarding the entire
 buffer while a range is in transition still violates the access rule.
 
 [RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
-groups dependencies with identical producer and consumer boundaries.
-Cross-queue transitions carry initial releases, exact handoff ranges
-or execution alone, including the terminal graphics join. On one queue
-RDG can select native split barriers for an unambiguous producer and
-consumer on distinct batches. Other local barriers remain full.
-Participants execute outside render passes.
+can use full or split transitions subject to these rules. Cross-queue
+handoffs must cover the affected resources. An execution-only dependency
+may order work without transferring ownership. Record transition
+participants outside render passes.
 
 The Vulkan backend implements native split lowering with matching
 `vkCmdSetEvent2` and `vkCmdWaitEvents2` dependency descriptions. It publishes
@@ -212,7 +209,7 @@ Support is not inferred from multi-queue availability.
 On Win64, `VulkanQueueQualificationTests` requires event support, checks native
 `VkEvent` creation and retention after caller/replay references are released,
 and compares compute-written buffer ranges and images against full barriers in
-inline and threaded modes. Its RDG case spans native submission batches.
+inline and threaded modes.
 macOS runs the Metal transition and scene suites independently.
 
 ## Validation identity and subresources
@@ -479,7 +476,7 @@ must match its physical queue. Put the handoff ranges on the transition
 that orders the work. A separate queue-ID release or acquire is unnecessary.
 A pending producer remains eligible for targeted submission. No CPU
 wait is inserted. [RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
-uses graphics by default. Async compute requires graph opt-in, a distinct
+uses graphics by default. Async compute requires an eligible pass, a distinct
 provisioned queue and a multi-queue-aware allocator when the graph requests
 transient storage.
 

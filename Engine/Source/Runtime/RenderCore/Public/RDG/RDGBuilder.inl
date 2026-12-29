@@ -33,13 +33,18 @@ namespace Durin
 		constexpr bool bOwnedList = bWithParameters
 			? std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&>
 			: std::invocable<ExecuteFunction&, FRHICommandList&>;
-		constexpr auto Mode = bOwnedList ? FRDGPass::EMode::Owned : FRDGPass::EMode::Immediate;
-		using FPass = TRDGLambdaPass<ParameterStruct, std::decay_t<ExecuteFunction>, Mode>;
-		FRDGPass::FInitializer Init = PreparePass(Name, Type, Parameters, *GetRDGParameterLayout<ParameterStruct>(),
-			sizeof(FPass), alignof(FPass));
-		auto* Pass = std::construct_at(reinterpret_cast<FPass*>(Init.Storage), Init, std::forward<ExecuteFunction>(Callback));
-		if (Raster) Pass->Raster = *Raster;
-		Pass->BufferTransfer = Transfer;
-		return AddParameterizedPass(Pass);
+		using FCallback = std::decay_t<ExecuteFunction>;
+		using FList = std::conditional_t<bOwnedList, FRHICommandList, FRHICommandListImmediate>;
+		auto Invoke = [](void* Storage, FRHICommandList& Commands, const void* Values) {
+			auto& Record = *static_cast<FCallback*>(Storage);
+			auto& List = static_cast<FList&>(Commands);
+			if constexpr (bWithParameters)
+				std::invoke(Record, List, *static_cast<const ParameterStruct*>(Values));
+			else
+				std::invoke(Record, List);
+		};
+		auto* Record = AllocObject<FCallback>(std::forward<ExecuteFunction>(Callback));
+		return AddParameterizedPass(Name, Type, Parameters, *GetRDGParameterLayout<ParameterStruct>(),
+			{Record, Invoke, bOwnedList}, Raster, Transfer);
 	}
 } // namespace Durin

@@ -8,10 +8,8 @@
 #include "Materials/MaterialFunctionTypes.h"
 #include "Serialization/Archive.h"
 #include "Misc/TargetIdentity.h"
-#include "ShaderBuildTrace.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Modules/ModuleManager.h"
-#include "Misc/Paths.h"
 #include "MaterialUniformTestSupport.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialValueBuilder.h"
@@ -793,106 +791,11 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 	EXPECT_FALSE(ValidateMaterialStaticProperties(Input.StaticProperties));
 }
 
-TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmitAtomically)
+TEST(FMaterialShaderStageTests, GameVariantsRespectSelectedVertexFactories)
 {
 	using namespace Durin;
-	struct FCacheScope
-	{
-		std::string Previous = FPaths::DerivedDataCacheDir();
-		~FCacheScope() { FPaths::SetDerivedDataCacheDir(Previous); }
-	};
-	std::optional<FCacheScope> Cache;
-	if (const auto* Root = std::getenv("DURIN_MATERIAL_STAGE_DDC"))
-	{
-		Cache.emplace();
-		FPaths::SetDerivedDataCacheDir(Root);
-	}
 	MIR::FCompilerInput Input;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	Input.Environment.BaseMaterialId = FGuid{0x58A0, 0, 0, 1};
-	ShaderBuildPrivate::FScopedStageTrace Trace;
-	const auto Cold = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Cold);
-	std::set<FXxHash128> UniqueCode;
-	EXPECT_LT(Cold->CompiledShaders.size(), Cold->RequiredEntries.size());
-	size_t InstanceCount = 0;
-	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.GetCodeHash());
-	EXPECT_EQ(UniqueCode.size(), Cold->CompiledShaders.size());
-	const auto FirstEvents = Trace.Drain();
-	const auto Warm = Testing::CompileMaterial(Input);
-	ASSERT_EQ(Warm, Cold);
-	EXPECT_TRUE(Trace.Drain().empty());
-	Input.Environment.BaseMaterialId = FGuid{0x58A0, 0, 0, 2};
-	MIR::FModuleRoots PixelRoots;
-	PixelRoots.Attribute(EMaterialProperty::MP_Roughness).Literal.X = 0.4876123f;
-	Input.IR = MIR::FModuleBuilder{}.Freeze(PixelRoots);
-	const auto Pixel = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Pixel);
-	EXPECT_NE(Cold->ShaderMapId, Pixel->ShaderMapId);
-	const auto Events = Trace.Drain();
-	using ShaderBuildPrivate::EStageEvent;
-	const auto Report = [](std::string_view Phase, const auto& Samples) {
-		for (const auto& Event : Samples)
-			std::cout << "[MaterialStage] " << Phase << ' ' << Event.Entry << ' '
-				<< std::array{"request", "memory", "ddc", "backend"}[static_cast<size_t>(Event.Kind)] << '\n';
-	};
-	EXPECT_EQ(std::ranges::count(FirstEvents, EStageEvent::Request, &ShaderBuildPrivate::FStageEvent::Kind),
-		Cold->CompiledShaders.size());
-	Report("first", FirstEvents);
-	Report("pixel", Events);
-	FMaterialShaderMap::ClearCache();
-	const auto Replay = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Replay);
-	const auto ReplayEvents = Trace.Drain();
-	Report("replay", ReplayEvents);
-	EXPECT_EQ(std::ranges::count(ReplayEvents, EStageEvent::MemoryHit, &ShaderBuildPrivate::FStageEvent::Kind), Replay->CompiledShaders.size());
-	ASSERT_EQ(std::ranges::count(Events, EStageEvent::Request, &ShaderBuildPrivate::FStageEvent::Kind), Pixel->CompiledShaders.size());
-	for (const auto& Event : Events)
-		if (Event.Frequency == EShaderFrequency::Vertex)
-			EXPECT_NE(Event.Kind, EStageEvent::BackendCompile) << Event.Entry;
-	for (const auto& Entry : Cold->GetCompilationOutput().Entries)
-	{
-		if (Entry.Shader.Frequency != EShaderFrequency::Vertex) continue;
-		const auto* Reused = Pixel->FindCompiledShader(Entry.GetVariant());
-		ASSERT_NE(Reused, nullptr);
-		EXPECT_EQ(Cold->CompiledShaders.at(Entry.ResourceIndex).GetCodeHash(), Reused->GetCodeHash());
-		EXPECT_TRUE(std::ranges::any_of(Events, [&](const auto& Event) {
-			return Event.Entry == Entry.Shader.EntryPoint &&
-				(Event.Kind == EStageEvent::MemoryHit || Event.Kind == EStageEvent::DerivedDataHit);
-		}));
-	}
-	const auto Original = Testing::TranslateMaterial(Input);
-	const auto CheckVertexChange = [](const auto& Entry, const auto& A, const auto& B) {
-		if (Entry.Shader.Frequency == EShaderFrequency::Vertex) EXPECT_NE(A.VirtualPath, B.VirtualPath);
-	};
-	auto SpecularChange = Input;
-	auto SpecularRoots = PixelRoots;
-	SpecularRoots.Attribute(EMaterialProperty::MP_Specular).Literal.X = .25f;
-	SpecularChange.IR = MIR::FModuleBuilder{}.Freeze(SpecularRoots);
-	ExpectOnlyReadersToChange(Original, Testing::TranslateMaterial(SpecularChange), EMaterialProperty::MP_Specular);
-	auto VertexChange = Input;
-	auto VertexRoots = PixelRoots;
-	VertexRoots.Attribute(EMaterialProperty::MP_WorldPositionOffset).Literal.X = 0.125f;
-	VertexChange.IR = MIR::FModuleBuilder{}.Freeze(VertexRoots);
-	ExpectOnlyReadersToChange(Original, Testing::TranslateMaterial(VertexChange), EMaterialProperty::MP_WorldPositionOffset);
-	auto InterfaceChange = Input;
-	Testing::FDetachedGraph InterfaceGraph;
-	InterfaceGraph.Roots = PixelRoots;
-	InterfaceGraph.Append(MIR::FCustomDataRead{EMaterialProgramValueType::Float3, 3, MIR::ECustomData::InstanceCustomData});
-	auto& Emissive = InterfaceGraph.Roots.Attribute(EMaterialProperty::MP_EmissiveColor);
-	Emissive.bExpression = true; Emissive.ExpressionIndex = 0;
-	InterfaceChange.IR = InterfaceGraph.Freeze();
-	CompareStageRequests(Original, Testing::TranslateMaterial(InterfaceChange), CheckVertexChange);
-	auto LayoutChange = Input;
-	const std::string ParameterId = "layoutchange";
-	LayoutChange.Parameters.push_back({ParameterId, EMaterialParameterType::Scalar});
-	Testing::FDetachedGraph LayoutGraph;
-	LayoutGraph.Roots = PixelRoots;
-	LayoutGraph.Append(MIR::FParameter{EMaterialProgramValueType::Float, MIR::EParameter::Parameter, ParameterId});
-	auto& ParameterRoot = LayoutGraph.Roots.Attribute(EMaterialProperty::MP_Roughness);
-	ParameterRoot.bExpression = true; ParameterRoot.ExpressionIndex = 0;
-	LayoutChange.IR = LayoutGraph.Freeze();
-	CompareStageRequests(Original, Testing::TranslateMaterial(LayoutChange), CheckVertexChange);
 	Input.Environment.bIncludeEditorPasses = false;
 	const auto Game = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Game);
@@ -912,40 +815,16 @@ TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmit
 	FMaterialShaderTypes Query;
 	Query.AddShaderType(*Fragment);
 	FMaterialShaders Stages;
-	ASSERT_TRUE(Cold->TryGetShaders(Query, Local->VertexFactory, Stages));
-	const auto* DefaultMap = Stages.GetShader(EShaderFrequency::Fragment)->GetShaderMap();
-	ASSERT_TRUE(DefaultMap && DefaultMap->GetResource());
-	ASSERT_EQ(DefaultMap->GetResource()->GetNumShaders(), Cold->CompiledShaders.size());
-	EXPECT_EQ(DefaultMap->GetContent(nullptr)->GetNumShaders(), 0u);
 	for (const auto* Factory : {Local->VertexFactory, Spline->VertexFactory})
 	{
-		const auto* Content = DefaultMap->GetContent(Factory);
-		ASSERT_TRUE(Content);
-		InstanceCount += Content->GetNumShaders();
+		ASSERT_TRUE(Game->TryGetShaders(Query, Factory, Stages));
+		EXPECT_NE(Stages.GetShader(EShaderFrequency::Fragment), nullptr);
 	}
-	EXPECT_EQ(Cold->RequiredEntries.size(), InstanceCount);
-	for (const auto& Entry : Cold->GetCompilationOutput().Entries)
-	{
-		const auto Variant = Entry.GetVariant();
-		const auto Type = std::ranges::find(Types, Variant.ShaderType, &FShaderType::GetName);
-		ASSERT_NE(Type, Types.end());
-		const auto Descriptor = ResolveMaterialShaderEntry(Variant);
-		ASSERT_TRUE(Descriptor && Descriptor->VertexFactory);
-		EXPECT_EQ(Cold->FindShaderIndex(**Type, Descriptor->VertexFactory, Variant.PermutationId), Entry.ResourceIndex);
-	}
-	EXPECT_EQ(Cold->FindShaderIndex(**Fragment, Local->VertexFactory, 0),
-		Cold->FindShaderIndex(**Fragment, Spline->VertexFactory, 0));
 	EXPECT_FALSE(Selected->TryGetShaders(Query, Spline->VertexFactory, Stages));
 	EXPECT_FALSE(Stages);
 	ASSERT_TRUE(Selected->TryGetShaders(Query, Local->VertexFactory, Stages));
-	const auto* Owner = Stages.GetShader(EShaderFrequency::Fragment)->GetShaderMap();
-	EXPECT_EQ(Owner->GetContent(Spline->VertexFactory), nullptr);
-	EXPECT_EQ(Owner->GetContent(nullptr)->GetNumShaders(), 0u);
-	EXPECT_EQ(Owner->GetContent(Local->VertexFactory)->GetNumShaders(), 2u);
-	EXPECT_EQ(FindCompiledMaterialStage(*Selected, "FragmentMain").GetCodeHash(), FindCompiledMaterialStage(*Pixel, "FragmentMain").GetCodeHash());
-	EXPECT_EQ(FindCompiledMaterialStage(*Selected, "VertexMain").GetCodeHash(), FindCompiledMaterialStage(*Pixel, "VertexMain").GetCodeHash());
+	EXPECT_NE(Stages.GetShader(EShaderFrequency::Fragment), nullptr);
 	EXPECT_TRUE(Selected->IsComplete(Selected->RequiredEntries));
-
 }
 
 TEST(FMaterialProgramCompilerTests, DiagnosticSummaryPreservesOrderAndBoundsPresentation)
@@ -3173,7 +3052,7 @@ TEST(FMaterialProgramCompilerTests, SampleReadsOneComputedOutputAndKeepsOnlyGpuA
 	Check({-1, 0, 1, 2}, {-1.5f, .25f, 4.5f, 10.25f});
 }
 
-TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
+TEST(FMaterialProgramCompilerTests, UniformEvaluationFollowsOperatorChanges)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -3186,7 +3065,6 @@ TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
 	const FMaterialParameterDefinition Right{.Id = FGuid::NewGuid(), .Name = "Right",
 		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.25f)};
 	const std::array Definitions{Left, Right};
-	ShaderBuildPrivate::FScopedStageTrace Trace;
 	const auto Compile = [&](MIR::EOperator Op, std::optional<FPreshaderRange>& Output) -> std::shared_ptr<const FMaterialShaderMap> {
 		Testing::FTestMaterialExpressionGraph Graph;
 		auto& A = Graph.Add(MIR::EParameter::Parameter, Type::Float, {}, Left.Id, {}, Definitions);
@@ -3203,20 +3081,11 @@ TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
 	std::optional<FPreshaderRange> SumOutput, ProductOutput;
 	const auto Sum = Compile(MIR::EOperator::Add, SumOutput);
 	ASSERT_TRUE(Sum);
-	ASSERT_FALSE(Trace.Drain().empty());
 	const auto Product = Compile(MIR::EOperator::Multiply, ProductOutput);
 	ASSERT_TRUE(Product);
-	ASSERT_NE(Sum->ShaderMapId, Product->ShaderMapId);
-	EXPECT_EQ(Sum->GetUniformExpressionSet().Layout, Product->GetUniformExpressionSet().Layout);
-	using ShaderBuildPrivate::EStageEvent;
-	const auto Events = Trace.Drain();
-	ASSERT_FALSE(Product->RequiredEntries.empty());
-	EXPECT_EQ(std::ranges::count(Events, EStageEvent::MemoryHit, &ShaderBuildPrivate::FStageEvent::Kind),
-		Product->CompiledShaders.size());
 
 	FUniformExpressionCache Cache;
-	for (const auto& Map : {Sum, Product, Sum})
-	{
+	const auto Check = [&](const auto& Map, const auto& Output, float Expected) {
 		FMaterialUniformInputs Inputs(Map->GetUniformProgram());
 		for (const auto& Definition : Definitions)
 		{
@@ -3225,11 +3094,11 @@ TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
 			ASSERT_TRUE(Inputs.SetParameter(*Input, Definition.Value));
 		}
 		ASSERT_TRUE(Cache.Evaluate(Map, Inputs));
-		Testing::ExpectUniformOutput(Cache.GetRepresentation(), Map == Sum ? SumOutput : ProductOutput,
-			{Map == Sum ? .75f : .125f});
-		EXPECT_EQ(Cache.GetRepresentation().GetProgram(), Map->GetUniformProgram().get());
-	}
-	EXPECT_TRUE(Trace.Drain().empty());
+		Testing::ExpectUniformOutput(Cache.GetRepresentation(), Output, {Expected});
+	};
+	Check(Sum, SumOutput, .75f);
+	Check(Product, ProductOutput, .125f);
+	Check(Sum, SumOutput, .75f);
 }
 
 TEST(FMaterialProgramCompilerTests, FourScalarOutputsPackDeterministicallyAndRespectTheByteLimit)

@@ -6,6 +6,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "RHICommandList.h"
 #include "RDG/RDG.h"
+#include "RenderingThread.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
@@ -40,7 +41,7 @@ namespace Durin::RendererPrivate
 	{
 		// Dispatch clears joined handles. Drain outstanding recordings on early exit.
 		for (auto& Recording : Recordings)
-			if (Recording.Completion.IsValid()) FRDGBuilder::WaitForParallelRecording(Recording.Completion);
+			if (Recording.Completion.IsValid()) WaitForRenderTask(Recording.Completion);
 	}
 
 	auto FParallelCommandListSet::SetViewportAndScissor(FRHICommandList& Commands) const -> void
@@ -49,29 +50,28 @@ namespace Durin::RendererPrivate
 		Commands.SetScissor(ViewRect[0], ViewRect[1], ViewRect[2], ViewRect[3]);
 	}
 
-	auto FParallelCommandListSet::NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
-		TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare) -> Tasks::FTask
+	auto FParallelCommandListSet::NewParallelCommandList(TMoveOnlyFunction<bool(FRHISubCommandList&)> Record) -> void
 	{
 		require(!bDispatched);
 		auto Commands = std::make_unique<FRHISubCommandList>(CompletePass ? CompletePass : Parent.GetActiveRenderPass());
 		DURIN_RENDER_TRACE(RDGPasses, RenderTracing::LinkChild(Parent, *Commands));
 		SetViewportAndScissor(*Commands);
-		if (Prepare) Prepare(*Commands);
-		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});
-		Entry.Completion = FRDGBuilder::LaunchParallelRecording(TaskName, Parent, *Entry.Commands, std::move(Record), {});
-		return Entry.Completion;
-	}
-
-	auto FParallelCommandListSet::InsertRecordingPass() -> void
-	{
-		require(CompletePass && !bDispatched);
-		bDispatched = true;
-		FRHICommandList::FChildren Children;
-		Children.reserve(Recordings.size());
-		for (auto& Recording : Recordings) Children.push_back(std::move(Recording.Commands));
-		Parent.InsertParallelRenderPass(CompletePass, std::move(Children));
-		// LaunchParallelRecording registered these same handles with the executing RDG pass.
-		Recordings.clear();
+		// Resolve pass bindings on the caller. Workers only consume native RHI state.
+		for (size_t Index = 0; Index < static_cast<size_t>(ERHIUniformBufferStaticSlot::Count); ++Index)
+		{
+			const auto Slot = static_cast<ERHIUniformBufferStaticSlot>(Index);
+			Commands->SetStaticUniformBuffer(Slot, Parent.GetStaticUniformBuffer(Slot));
+		}
+		auto& Entry = Recordings.emplace_back();
+		Entry.Commands = std::move(Commands);
+		Entry.Completion = Tasks::Launch("Renderer.DrawVisibleMeshCommands",
+			[Writer = Entry.Commands->AcquireWriter(), Record = std::move(Record)]() mutable {
+				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
+				auto& Child = Writer.Get();
+				const bool bComplete = Record(Child);
+				Child.FinishRecording();
+				return bComplete;
+			});
 	}
 
 	auto FParallelCommandListSet::Dispatch() -> bool
@@ -82,10 +82,12 @@ namespace Durin::RendererPrivate
 		FRHICommandList::FChildren Commands;
 		Commands.reserve(Recordings.size());
 		bool AllRecorded = true;
+		bool AllDrawsComplete = true;
 		for (auto& Recording : Recordings)
 		{
 			require(Recording.Completion.IsValid());
-			FRDGBuilder::WaitForParallelRecording(Recording.Completion);
+			WaitForRenderTask(Recording.Completion);
+			AllDrawsComplete &= Recording.Completion.GetResult();
 			Recording.Completion = {};
 			AllRecorded &= Recording.Commands->IsFinished();
 			Commands.push_back(std::move(Recording.Commands));
@@ -100,51 +102,7 @@ namespace Durin::RendererPrivate
 			// Keep attachment load/store actions even when worker recording rejects the draw group.
 			Parent.InsertParallelRenderPass(CompletePass, {});
 		}
-		return AllRecorded;
-	}
-
-	auto FParallelMeshDrawCommandPass::RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex,
-		uint32 NumMeshDrawCommands, uint32 NumTasks, const FMeshDrawCommandOverrideArgs& OverrideArgs, bool bTrackCompletion) const
-	{
-		// Only failed ranges write the flag. The task join precedes the final read.
-		auto Complete = bTrackCompletion ? std::make_shared<std::atomic<bool>>(true) : nullptr;
-		for (uint32 TaskIndex = 0; TaskIndex < NumTasks; ++TaskIndex)
-		{
-			Set.NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
-				[this, StartIndex, NumMeshDrawCommands, NumTasks, TaskIndex, OverrideArgs, Complete](FRHISubCommandList& Child) {
-					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
-					const uint32 First = static_cast<uint32>(uint64(NumMeshDrawCommands) * TaskIndex / NumTasks);
-					const uint32 End = static_cast<uint32>(uint64(NumMeshDrawCommands) * (TaskIndex + 1) / NumTasks);
-					if (!Draw(Child, StartIndex + First, End - First, OverrideArgs) && Complete)
-						Complete->store(false, std::memory_order_relaxed);
-					Child.FinishRecording();
-				});
-		}
-		return Complete;
-	}
-
-	auto FParallelMeshDrawCommandPass::Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
-		const FMeshDrawCommandOverrideArgs& OverrideArgs,
-		TMoveOnlyFunction<void(bool)> Publish) const -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
-		require(Set.GetCompletePass() && &Set.GetParentCommandList() == &Commands);
-		const auto Count = static_cast<uint32>(GetMeshDrawCommands().size());
-		const auto NumTasks = Set.GetTaskCount(Count);
-		if (NumTasks < 2)
-		{
-			const bool bComplete = DispatchDraw(&Set, Commands, 0, Count, OverrideArgs);
-			if (Publish) Publish(bComplete);
-			return;
-		}
-		auto Complete = RecordRanges(Set, 0, Count, NumTasks, OverrideArgs, static_cast<bool>(Publish));
-		if (Publish)
-		{
-			FRDGBuilder::AddDispatchCompletion(Commands, [Complete = std::move(Complete), Publish = std::move(Publish)]() mutable {
-				Publish(Complete->load(std::memory_order_relaxed));
-			});
-		}
-		Set.InsertRecordingPass();
+		return AllRecorded && AllDrawsComplete;
 	}
 
 	auto FParallelMeshDrawCommandPass::DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
@@ -170,8 +128,16 @@ namespace Durin::RendererPrivate
 			return Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs);
 		}
 		require(&ParallelCommandListSet->GetParentCommandList() == &Commands);
-		const auto Complete = RecordRanges(*ParallelCommandListSet, StartIndex, NumMeshDrawCommands, NumTasks, OverrideArgs, true);
-		return ParallelCommandListSet->Dispatch() && Complete->load(std::memory_order_relaxed);
+		for (uint32 TaskIndex = 0; TaskIndex < NumTasks; ++TaskIndex)
+		{
+			const uint32 First = static_cast<uint32>(uint64(NumMeshDrawCommands) * TaskIndex / NumTasks);
+			const uint32 End = static_cast<uint32>(uint64(NumMeshDrawCommands) * (TaskIndex + 1) / NumTasks);
+			ParallelCommandListSet->NewParallelCommandList(
+				[this, StartIndex, First, End, OverrideArgs](FRHISubCommandList& Child) {
+					return Draw(Child, StartIndex + First, End - First, OverrideArgs);
+				});
+		}
+		return ParallelCommandListSet->Dispatch();
 	}
 
 	auto FParallelMeshDrawCommandPass::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool

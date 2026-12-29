@@ -5,7 +5,6 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
-#include "RDG/RDGDiagnostics.h"
 #include "RHIResources.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -55,7 +54,4 @@ namespace Durin
 		bool bCommitted = false;
 	};
 
-	RENDERER_API auto PublishSceneRenderGraphDiagnostics(
-		const FRDGBuilder& Graph,
-		FRDGCapture* OutCapture = nullptr) -> void;
 }

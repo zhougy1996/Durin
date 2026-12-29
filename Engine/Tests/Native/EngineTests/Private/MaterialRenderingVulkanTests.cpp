@@ -260,6 +260,24 @@ TEST_F(FMaterialCustomDataVulkanTests, InstanceTintChangesAndRestoresTheImage)
 	EXPECT_EQ(Original, Restored);
 }
 
+TEST_F(FMaterialCustomDataVulkanTests, RemovingAndRestoringInstancesUpdatesTheImage)
+{
+	using namespace Durin;
+	const auto Instances = Mesh->ExportRenderInstances();
+	ASSERT_FALSE(Instances.empty());
+	FByteBuffer Original, Reduced, Empty, Restored;
+	ASSERT_NO_FATAL_FAILURE(Capture(Original));
+	ASSERT_TRUE(Mesh->RemoveRenderInstance(Instances.front().Id));
+	ASSERT_NO_FATAL_FAILURE(Capture(Reduced));
+	EXPECT_NE(Reduced, Original);
+	Mesh->ClearRenderInstances();
+	ASSERT_NO_FATAL_FAILURE(Capture(Empty));
+	EXPECT_NE(Empty, Reduced);
+	ASSERT_TRUE(Mesh->SetRenderInstances(Instances));
+	ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+	EXPECT_EQ(Restored, Original);
+}
+
 TEST_F(FMaterialParameterCollectionVulkanTests,
 	WorldParametersDriveMaterialColorsAndMasking)
 {
