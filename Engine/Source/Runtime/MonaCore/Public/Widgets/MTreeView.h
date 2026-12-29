@@ -144,7 +144,7 @@ namespace Durin
 		// Only the tree projection can publish the inherited list's display order.
 		auto RefreshItems(FSource) -> bool override { return false; }
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		auto PublishVisibleItems(FMonaListItemId OpenSubtree = {}) -> bool;
+		auto PublishVisibleItems() -> void;
 		auto NotifyExpansion(std::span<const FMonaListItemId> Changed, bool Expand) -> void;
 		auto ChangeExpansion(std::span<const FMonaListItemId> Items, bool Expand) -> bool;
 		FTreeSource Tree;

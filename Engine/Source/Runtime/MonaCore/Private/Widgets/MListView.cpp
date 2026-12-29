@@ -470,6 +470,8 @@ namespace Durin
 		auto Old = Reset ? std::move(BoundSource) : nullptr;
 		// Detach before rebinding so capture/focus loss reaches the previous item.
 		std::vector<std::shared_ptr<MWidget>> Pool;
+		if (Old) Pool.swap(SpareRows);
+		auto Detached = [](const auto& Row) { return !Row->IsMounted() && !Row->GetParent(); };
 		auto Release = [&](std::shared_ptr<MWidget> Row) {
 			RemoveRow(Row);
 			if (auto* TableRow = dynamic_cast<MTableRowBase*>(Row.get()); TableRow && !TableRow->Owner.expired())
@@ -486,16 +488,12 @@ namespace Durin
 			// A cancellation callback may have replaced the data source.
 			if (IsPendingRefresh()) return false;
 			std::shared_ptr<MWidget> Row;
+			// A release callback may have attached a row to another host.
+			while (!Pool.empty() && !Detached(Pool.back())) Pool.pop_back();
 			if (!Pool.empty())
 			{
 				Row = std::move(Pool.back());
 				Pool.pop_back();
-			}
-			while (!Row && !SpareRows.empty())
-			{
-				// A detached row may have been adopted by another host.
-				if (SpareRows.back().use_count() == 1) Row = std::move(SpareRows.back());
-				SpareRows.pop_back();
 			}
 			Row = GenerateRow(Index, std::move(Row));
 			return !IsPendingRefresh() && InsertRow(Edge, std::move(Row));
@@ -537,12 +535,9 @@ namespace Durin
 				Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			}
 			BoundSource = Source;
-			// Keep only surplus table rows after a stable-ID refresh. Preserve LIFO
-			// order so reopening a branch can reuse the same label layouts.
-			constexpr size_t MaxSpareRows = 32;
-			const size_t Keep = std::min(Pool.size(), MaxSpareRows - SpareRows.size());
-			for (auto& Row : std::span(Pool).last(Keep))
-				if (dynamic_cast<MTableRowBase*>(Row.get())) SpareRows.push_back(std::move(Row));
+			// Retain a bounded set of table rows for reopening collapsed branches.
+			for (auto& Row : std::span(Pool).last(std::min<size_t>(Pool.size(), 32)))
+				if (Detached(Row) && dynamic_cast<MTableRowBase*>(Row.get())) SpareRows.push_back(std::move(Row));
 			return;
 		}
 

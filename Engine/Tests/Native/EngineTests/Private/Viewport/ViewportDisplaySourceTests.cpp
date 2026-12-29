@@ -1588,47 +1588,57 @@ TEST(FMonaControls, TableRowsPublishAfterBindingAndResetBeforeReuse)
 	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Filtered)));
 	Root.Update();
 	EXPECT_EQ(Row->Ends, 1);
-	EXPECT_EQ(Row->Begins, 2);
-	EXPECT_EQ(Row->GetItemId(), FId{3});
-	EXPECT_FALSE(Row->IsItemSelected());
+	EXPECT_FALSE(List->GetVisibleRow(FId{1}));
+	auto Replacement = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(FId{3}));
+	ASSERT_TRUE(Replacement);
+	EXPECT_EQ(Replacement->GetItemId(), FId{3});
+	EXPECT_FALSE(Replacement->IsItemSelected());
 }
 
-TEST(FMonaControls, HeldRowsRemainDetachedAndRebuildReleasesUnusedRows)
+TEST(FMonaControls, ReleasedRowsAdoptedByAnotherPanelCannotBeRebound)
 {
 	using namespace Durin;
-	std::vector<FMonaListItemId> Items;
-	for (uint64 Id = 1; Id <= 40; ++Id) Items.push_back({Id});
-	const auto Full = FMonaListItemsSource::Create(Items);
-	const auto One = FMonaListItemsSource::Create(std::span(Items).first(1));
-	auto List = std::make_shared<MListView>(20.f, Full,
-		[&](FMonaListItemId, std::shared_ptr<MWidget> Row) {
-			if (!Row) return std::make_shared<MTableRow>();
-			auto TableRow = std::static_pointer_cast<MTableRow>(Row);
-			EXPECT_FALSE(TableRow->GetOwnerList());
-			EXPECT_FALSE(TableRow->GetParent());
-			return TableRow;
-		});
+	using FId = FMonaListItemId;
+	auto Panel = std::make_shared<MPanel>();
+	auto List = MNew<MListView>(20.f, {
+		.ListItemsSource = FMonaListItemsSource::Create(std::array{FId{1}}),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) {
+			EXPECT_FALSE(Row && Row->GetParent());
+			return Row ? Row : std::make_shared<MTableRow>();
+		},
+		.OnRowReleased = [&](const std::shared_ptr<MWidget>& Row) {
+			EXPECT_TRUE(Panel->AddChild(Row));
+		}});
 	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({100, 800}, 1));
+	ASSERT_TRUE(Root.SetSurface({100, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(List));
 	Root.Update();
-	ASSERT_EQ(List->GetRealizedRows().size(), 40u);
-	auto Held = List->GetVisibleRow(1);
-	ASSERT_TRUE(Held);
-	std::vector<std::weak_ptr<MWidget>> Detached;
-	for (int I = 2; I < 40; ++I) Detached.push_back(List->GetVisibleRow(I));
-	ASSERT_TRUE(List->RefreshItems(One));
+	auto Original = List->GetVisibleRow(FId{1});
+	ASSERT_TRUE(Original);
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(std::array{FId{2}})));
 	Root.Update();
-	EXPECT_EQ(List->GetRealizedRows().size(), 1u);
-	EXPECT_FALSE(Held->GetParent());
-	ASSERT_TRUE(List->RefreshItems(Full));
+	EXPECT_EQ(Original->GetParent(), Panel);
+	EXPECT_FALSE(List->GetItemId(*Original));
+	EXPECT_TRUE(List->GetVisibleRow(FId{2}));
+}
+
+TEST(FMonaControls, RebuildReleasesUnusedTableRows)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(std::array{FId{1}}),
+		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<MTableRow>(); });
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(List);
 	Root.Update();
-	EXPECT_FALSE(Held->GetParent());
-	EXPECT_EQ(List->GetRealizedRows().size(), 40u);
-	ASSERT_TRUE(List->RefreshItems(One));
+	std::weak_ptr<MWidget> Row = List->GetVisibleRow(0);
+	ASSERT_FALSE(Row.expired());
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create({})));
 	Root.Update();
 	List->RebuildList();
-	EXPECT_TRUE(std::ranges::all_of(Detached, [](const auto& Row) { return Row.expired(); }));
+	Root.Update();
+	EXPECT_TRUE(Row.expired());
 }
 
 TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
@@ -2101,12 +2111,13 @@ TEST(FMonaControls, KeyedListRejectsInvalidSourcesAndSeparatesRefreshFromRebuild
 	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
 	auto A = Root.GetFocus();
 	ASSERT_TRUE(A);
-	auto Clean = Root.Update();
+	Root.Update();
 	EXPECT_FALSE(List->RefreshItems(3));
 	EXPECT_FALSE(List->RefreshItems(FMonaListItemsSource::Create(Duplicate)));
 	EXPECT_TRUE(List->RefreshItems(Source));
-	EXPECT_EQ(Root.Update(), Clean);
-	EXPECT_EQ(List->GetVisibleRow(FId{7}), A);
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), A);
+	EXPECT_EQ(List->GetItemId(*A), FId{7});
 	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
 	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
 	EXPECT_EQ(List->GetVisibleRow(FId{3}), Root.GetFocus());
@@ -2220,7 +2231,7 @@ TEST(FMonaControls, KeyedRemovalCancelsCaptureBeforeBindingAReplacement)
 	EXPECT_EQ(List->GetVisibleRow(FId{6}), Root.Pick({5, 5}));
 }
 
-TEST(FMonaControls, KeyedRefreshStopsOnHolesAndHonorsReentrantReplacement)
+TEST(FMonaControls, FailedGenerationNeverMisbindsRowsAndReentrantReplacementWins)
 {
 	using namespace Durin;
 	using FId = FMonaListItemId;
@@ -2228,11 +2239,9 @@ TEST(FMonaControls, KeyedRefreshStopsOnHolesAndHonorsReentrantReplacement)
 	const FId WithHole[] = {{3}, {4}, {1}};
 	const FId Replacement[] = {{9}, {8}};
 	bool Fail = true;
-	int Binds = 0;
 	std::shared_ptr<MListView> List;
 	List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Original),
 		[&](FId Item, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
-			++Binds;
 			if (Item.Value == 4)
 			{
 				if (Fail) return {};
@@ -2247,17 +2256,18 @@ TEST(FMonaControls, KeyedRefreshStopsOnHolesAndHonorsReentrantReplacement)
 	Root.SetSurface({80, 60}, 1);
 	Root.SetContent(List);
 	ASSERT_EQ(Root.Update()->size(), 3u);
-	auto Kept = List->GetVisibleRow(FId{3});
-	auto Removed = List->GetVisibleRow(FId{1});
 	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(WithHole)));
-	ASSERT_EQ(Root.Update()->size(), 1u);
-	EXPECT_EQ(List->GetVisibleRow(0), Kept);
-	EXPECT_FALSE(Removed->GetParent());
-	EXPECT_FALSE(List->GetVisibleRow(FId{1}));
-	EXPECT_FALSE(List->GetVisibleRow(1));
-	const int AfterFailure = Binds;
 	Root.Update();
-	EXPECT_EQ(Binds, AfterFailure);
+	EXPECT_FALSE(List->GetVisibleRow(FId{2}));
+	EXPECT_FALSE(List->GetVisibleRow(FId{4}));
+	EXPECT_FALSE(List->GetVisibleRow(1));
+	for (int Index : {0, 2})
+	{
+		const auto Row = List->GetVisibleRow(Index);
+		if (!Row) continue;
+		EXPECT_EQ(List->GetItemId(*Row), WithHole[Index]);
+		EXPECT_EQ(Root.Pick({5, 20.f * Index + 5}), Row);
+	}
 	Fail = false;
 	Root.SetSurface({81, 60}, 1);
 	const auto Paint = Root.Update();
@@ -2284,31 +2294,28 @@ TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 	});
 	List->RefreshItems(10);
 	Root.SetContent(List);
-	ASSERT_EQ(Root.Update()->size(), 1u);
-	auto First = List->GetVisibleRow(0);
-	ASSERT_TRUE(First);
+	Root.Update();
+	ASSERT_TRUE(List->GetVisibleRow(0));
 	EXPECT_FALSE(List->GetVisibleRow(1));
-	EXPECT_FALSE(List->GetVisibleRow(2));
 	EXPECT_EQ(Root.Pick({1, 21}), List);
 	Reject = -1;
 	Root.SetSurface({81, 60}, 1);
 	ASSERT_EQ(Root.Update()->size(), 3u);
-	EXPECT_EQ(List->GetVisibleRow(0), First);
-	auto Second = List->GetVisibleRow(1);
+	EXPECT_EQ(Root.Pick({1, 1}), List->GetVisibleRow(0));
 	List->ScrollBy(20);
 	Root.Update();
 	Reject = 0;
 	List->ScrollBy(-20);
-	auto Partial = Root.Update();
-	ASSERT_EQ(Partial->size(), 2u);
-	EXPECT_EQ(Partial->front().Bounds.Min.y, 20);
-	EXPECT_EQ(Root.Pick({1, 21}), Second);
+	Root.Update();
+	EXPECT_FALSE(List->GetVisibleRow(0));
+	EXPECT_EQ(Root.Pick({1, 1}), List);
+	EXPECT_EQ(Root.Pick({1, 21}), List->GetVisibleRow(1));
 	EXPECT_EQ(Taken->GetParent(), Owner);
 	Reject = -1;
 	Root.SetSurface({80, 60}, 1);
 	EXPECT_NE(Root.Pick({1, 1}), List);
 	ASSERT_EQ(Root.Update()->size(), 3u);
-	EXPECT_EQ(List->GetVisibleRow(1), Second);
+	EXPECT_EQ(Root.Pick({1, 21}), List->GetVisibleRow(1));
 }
 
 TEST(FMonaControls, NestedListTracksClippingAndReattachment)

@@ -251,30 +251,21 @@ namespace Durin
 		return VisibleRows[*Index];
 	}
 
-	auto MTreeView::PublishVisibleItems(FId OpenSubtree) -> bool
+	auto MTreeView::PublishVisibleItems() -> void
 	{
-		std::vector<FId> Visible, Excluded, Opened;
+		std::vector<FId> Visible, Excluded;
 		VisibleRows.clear();
 		if (Tree->IsBound())
 		{
-			// A recursive expand of a visible branch can discover and project its descendants in one walk.
-			int32 OpenDepth = -1;
 			const bool Complete = WalkModel(*Tree, Tree->GetRoots(), [&](const auto& Info, int32 Depth) {
 				const auto Id = Info.Id;
 				Visible.push_back(Id);
 				VisibleRows.push_back({Depth, Info.bHasChildren});
 				if (!Info.bSelectable) Excluded.push_back(Id);
-				if (OpenDepth >= Depth) OpenDepth = -1;
-				if (Id == OpenSubtree) OpenDepth = Depth;
-				if (!Info.bHasChildren) return false;
-				if (IsItemExpanded(Id)) return true;
-				if (OpenDepth < 0) return false;
-				Opened.push_back(Id);
-				return true;
+				return IsItemExpanded(Id);
 			});
 			if (!Complete)
 			{
-				Opened.clear();
 				Visible.clear();
 				Excluded.clear();
 				VisibleRows.clear();
@@ -286,28 +277,23 @@ namespace Durin
 			return !Node.Children.empty() && IsItemExpanded(Id);
 		});
 		// Hidden edits and depth-only moves need fresh expander geometry, but no new list index.
+		const auto Before = Tree;
 		if (const auto Current = GetItemsSource(); Current && std::ranges::equal(Current->GetItems(), Visible)
 			&& Current->Excluded.size() == Excluded.size()
 			&& std::ranges::all_of(Excluded, [&](FId Id) { return Current->Excluded.contains(Id.Value); }))
-		{
 			Invalidate(EMonaInvalidateWidgetReason::Arrange);
-			if (auto Callback = OnItemsProjected) Callback();
-			return false;
-		}
-		auto Order = FMonaListItemsSource::Create(Visible, Excluded);
-		if (!Order)
+		else
 		{
-			Opened.clear();
-			VisibleRows.clear();
-			Order = FMonaListItemsSource::Create({});
+			auto Order = FMonaListItemsSource::Create(Visible, Excluded);
+			if (!Order)
+			{
+				VisibleRows.clear();
+				Order = FMonaListItemsSource::Create({});
+			}
+			MListView::RefreshItems(std::move(Order));
 		}
-		const auto Before = Tree;
-		for (auto Id : Opened) Expanded.insert(Id.Value);
-		MListView::RefreshItems(std::move(Order));
 		if (Tree == Before)
 			if (auto Callback = OnItemsProjected) Callback();
-		if (Tree == Before) NotifyExpansion(Opened, true);
-		return !Opened.empty();
 	}
 
 	auto MTreeView::SetOnExpansionChanged(FOnExpansionChanged Callback, FCanExpand AllowInput) -> void
@@ -358,7 +344,6 @@ namespace Durin
 		std::vector<FId> Branches;
 		if (Tree->IsBound())
 		{
-			if (Expand && GetItemsSource()->FindIndex(Item)) return PublishVisibleItems(Item);
 			if (!WalkModel(*Tree, std::span(&Item, 1), [&](const auto& Info, int32) {
 				if (Info.bHasChildren) Branches.push_back(Info.Id);
 				return true;
