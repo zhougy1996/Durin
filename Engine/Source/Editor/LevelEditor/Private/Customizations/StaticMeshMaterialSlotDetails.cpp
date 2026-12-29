@@ -4,8 +4,9 @@
 #include "Components/StaticMeshComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "Asset/AssetPicker.h"
+#include "EditorIcons.h"
 #include "LevelEditorCustomizations.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AssertionMacros.h"
 #include "PropertyEditor/PropertyHandle.h"
@@ -52,6 +53,44 @@ namespace Durin::LevelEditor
 			auto* Mesh = Component->GetStaticMesh();
 			return {FObjectKey(Mesh), Mesh ? Mesh->GetMaterialSlotsRevision() : 0, Component->GetMaterialOverridesRevision()};
 		}
+
+		class MMaterialsHeader final : public MHorizontalBox
+		{
+		public:
+			static auto Create(std::string Title) -> std::shared_ptr<MMaterialsHeader>
+			{
+				auto Header = std::make_shared<MMaterialsHeader>();
+				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+				return Header;
+			}
+
+			auto AddReset(std::function<void()> Execute) -> std::shared_ptr<MButton>
+			{
+				auto Content = std::make_shared<MHorizontalBox>();
+				Content->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Reset)), {}, {.Vertical = EMonaAlign::Center});
+				Caption = std::make_shared<MLabel>("Reset All", &FMonaStyles::Caption);
+				Content->AddChild(Caption, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+				auto Button = MNew<MButton>({.OnClick = std::move(Execute), .Content = Content,
+					.Layout = {.Padding = {4, 1, 4, 1}}, .OnHoverChanged = [Label = Caption](bool Hovered) {
+						Label->SetStyleRole(Hovered ? &FMonaStyles::Status : &FMonaStyles::Caption);
+					}});
+				Button->SetStyleRole(&FMonaStyles::Tool);
+				Button->SetName("ClearMaterialOverrides");
+				Button->SetToolTipText("Clear All Material Overrides");
+				AddChild(Button, {}, {.Vertical = EMonaAlign::Center});
+				return Button;
+			}
+
+		private:
+			auto HasDynamicChildren() const -> bool override { return bool(Caption); }
+			auto UpdateChildrenAfterLayout() -> void override
+			{
+				const bool Compact = GetArrangedGeometry().GetLocalSize().x < 220.f;
+				if (Caption && Caption->IsCollapsed() != Compact) Caption->SetCollapsed(Compact);
+			}
+
+			std::shared_ptr<MLabel> Caption;
+		};
 
 		// Adds resolved material-slot editing to static-mesh component details.
 		class FStaticMeshComponentDetailsCustomization final : public IDetailCustomization
@@ -127,11 +166,14 @@ namespace Durin::LevelEditor
 						Box->SetContent(std::make_shared<MLabel>("No material overrides"));
 						return;
 					}
-					auto Guarded = Context;
-					Guarded.bReadOnly |= !Handle->IsEditable();
-					Box->SetContent(Guarded.Button("Clear All Overrides", [Array, Error = Context.ReportError] {
-						if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
-					}));
+					auto Header = MMaterialsHeader::Create("Materials");
+					if (!Context.bReadOnly && Handle->IsEditable())
+						Header->AddReset([Array, Prepare = Context.PrepareWrite, Error = Context.ReportError] {
+							if (!Prepare || !Prepare()) return;
+							if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
+						});
+					else Header->AddChild(std::make_shared<MLabel>("Overrides (read only)", &FMonaStyles::Caption));
+					Box->SetContent(Header);
 				});
 				return Host;
 			}
@@ -140,7 +182,7 @@ namespace Durin::LevelEditor
 			{
 				struct FRow
 				{
-					std::shared_ptr<MEllipsisLabel> Label;
+					std::shared_ptr<MEllipsisLabel> ReadOnlyLabel;
 					std::shared_ptr<PropertyEditor::MObjectReference> Picker;
 				};
 				std::vector<FRow> Rows;
@@ -162,7 +204,8 @@ namespace Durin::LevelEditor
 						Clear.reset();
 						Displayed = std::make_shared<FMaterialInputs>(Inputs);
 						auto Box = std::make_shared<MVerticalBox>();
-						Box->AddChild(std::make_shared<MLabel>(std::format("Materials ({})", Entries.size())));
+						auto Header = MMaterialsHeader::Create(std::format("Materials ({})", Entries.size()));
+						Box->AddChild(Header);
 						if (Entries.empty())
 							Box->AddChild(std::make_shared<MLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
 								: "Assign a static mesh to edit its material slots."));
@@ -179,9 +222,18 @@ namespace Durin::LevelEditor
 						for (const auto& Entry : Entries)
 						{
 							auto& Row = Rows.emplace_back();
-							Row.Label = std::make_shared<MEllipsisLabel>("");
-							Box->AddChild(Row.Label);
-							if (Context.bReadOnly) continue;
+							if (Entry.SlotIndex != 0)
+								Box->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+							const FName Slot = Component.GetStaticMesh()->GetMaterialSlot(Entry.SlotIndex)->Name;
+							auto Caption = Slot.IsNone() || Slot == FName("GenericMaterial")
+								? std::format("Slot {}", Entry.SlotIndex) : Slot.ToString();
+							if (Context.bReadOnly)
+							{
+								Row.ReadOnlyLabel = std::make_shared<MEllipsisLabel>("");
+								Box->AddChild(Row.ReadOnlyLabel);
+								Box->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption));
+								continue;
+							}
 							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},
 								[Submit, Index = Entry.SlotIndex](FReferenceValue Next) {
 									const auto* Key = std::get_if<FObjectKey>(&Next);
@@ -191,16 +243,15 @@ namespace Durin::LevelEditor
 										if (Key->IsNull()) return Live.ResetOverride(Report, Slot);
 										return Live.AssignMaterial(Report, Slot, Cast<DMaterialInterface>(Key->ResolveObjectPtr()));
 									});
-								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions);
-							Box->AddChild(Row.Picker);
+								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions, {},
+								{.Caption = std::move(Caption), .ResetLabel = "Reset Override"});
+							Box->AddChild(Row.Picker, {}, {.Padding = {2, 3, 2, 3}});
 						}
 						if (!Context.bReadOnly)
 						{
-							Clear = MNew<MButton>({.Caption = "Clear All Overrides", .OnClick = [Submit] {
+							Clear = Header->AddReset([Submit] {
 								Submit([](const auto& Live, const auto& Report) { return Live.ClearOverrides(Report); });
-							}});
-							Clear->SetName("ClearMaterialOverrides");
-							Box->AddChild(Clear);
+							});
 						}
 						Host.SetContent(Box);
 					}
@@ -208,10 +259,16 @@ namespace Durin::LevelEditor
 					for (const auto& Entry : Entries)
 					{
 						auto& Row = Rows[Entry.SlotIndex];
-						const auto Label = std::format("{} ({})", Entry.Label, Model.GetSourceLabel(Entry.Source));
-						const auto Value = AssetPicker::GetAssetPathOrNone(Entry.Material, Entry.Material ? Entry.Material->GetName() : "None");
-						Row.Label->SetText(Row.Picker ? Label : Label + "  " + Value);
-						if (Row.Picker) Row.Picker->Display({FObjectKey(Entry.Material), Value, false, Entry.bHasOverride});
+						const auto Hint = std::format("{} · {}", Entry.Label, Model.GetSourceLabel(Entry.Source));
+						// Show the renderer fallback without creating a component override.
+						auto* Material = Entry.Material ? Entry.Material : DMaterial::GetDefaultMaterial();
+						const auto Name = Material ? Material->GetName() : "Unavailable";
+						if (Row.Picker) Row.Picker->Display({FObjectKey(Material), Name, false, Entry.bHasOverride}, Hint);
+						else
+						{
+							Row.ReadOnlyLabel->SetText(Name);
+							Row.ReadOnlyLabel->SetToolTipText(Hint);
+						}
 					}
 					if (Clear) Clear->SetCollapsed(!Model.HasStoredOverrides());
 				}
@@ -238,7 +295,8 @@ namespace Durin::LevelEditor
 					: Slot.DefaultMaterial ? EStaticMeshMaterialSource::MeshDefault : EStaticMeshMaterialSource::EngineDefault;
 				const std::string Label = std::format("[{}] {}", Index, Slot.Name);
 				CurrentEntries.push_back({Index, Label,
-					bBuildSearchKeywords ? std::format("Materials Material Slot {} {} {}", Index, Slot.Name, GetSourceLabel(Source)) : std::string{},
+					bBuildSearchKeywords ? std::format("Materials Material Slot {} {} {} {}", Index, Slot.Name, GetSourceLabel(Source),
+						Source == EStaticMeshMaterialSource::EngineDefault ? DMaterial::DefaultMaterialPackagePath : "") : std::string{},
 					Resolved, Source, Override != nullptr});
 				++Index;
 			}
@@ -251,7 +309,7 @@ namespace Durin::LevelEditor
 		{
 		case EStaticMeshMaterialSource::ComponentOverride: return "Component Override";
 		case EStaticMeshMaterialSource::MeshDefault: return "Mesh Default";
-		case EStaticMeshMaterialSource::EngineDefault: return "Engine Default (/Engine/Materials/DefaultMaterial)";
+		case EStaticMeshMaterialSource::EngineDefault: return "Engine Default";
 		}
 		return "Unknown";
 	}

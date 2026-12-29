@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Asset/AssetPicker.h"
 #include "Delegates/Delegate.h"
 #include "PropertyEditor/ReferenceActions.h"
@@ -29,7 +30,13 @@ namespace Durin::PropertyEditor
 			FReferenceAssetFilter Filter = {}, std::function<void()> OnChanged = {});
 		~FReferencePicker();
 		auto Update(std::string_view Text) -> bool;
-		auto Labels() const -> std::vector<std::string>;
+		struct FChoice
+		{
+			std::string Name, Path;
+			auto operator==(const FChoice&) const -> bool = default;
+		};
+		auto Choices() const -> std::vector<FChoice>;
+		static auto ObjectPath(const FReferenceValue& Value) -> std::string;
 		auto IsActorPicker() const -> bool { return bActors; }
 		auto IsTruncated() const -> bool { return Assets ? Assets->IsTruncated() : bTruncated; }
 		auto Clear(FReferenceAssignment& Request) const -> bool;
@@ -42,7 +49,7 @@ namespace Durin::PropertyEditor
 		struct FActorChoice
 		{
 			TObjectKey<AActor> Actor;
-			std::string Label;
+			FChoice Display;
 			auto operator==(const FActorChoice&) const -> bool = default;
 		};
 		auto ResolveActor(AActor* Actor, DWorld* World, FSoftObjectPtr& Soft) const -> bool;

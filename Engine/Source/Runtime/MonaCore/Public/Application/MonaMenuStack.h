@@ -36,6 +36,7 @@ namespace Durin
 			std::weak_ptr<MWidget> Anchor;
 			std::shared_ptr<MWidget> Content;
 			uint64 Id = 0;
+			bool bFocusable = false;
 			size_t Start = 0;
 			FMonaPopupLayer Layer;
 			std::optional<double> HoverOpenedAt;
@@ -58,7 +59,7 @@ namespace Durin
 		auto Find(const MWidget* Anchor) const -> size_t;
 		auto IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool;
 		auto InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>;
-		auto Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor, const std::shared_ptr<MWidget>& Content) -> void;
+		auto Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor, const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus) -> void;
 		auto DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void;
 		auto DismissAll(FMonaWidgetRoot& Root) -> void { DismissFrom(Root, 0); }
 	};

@@ -107,11 +107,12 @@ namespace Durin
 			}
 			else Path.push_back({Node, Node->GetArrangedGeometry()});
 		}
-		// Popups form a separate pointer tree. The keyboard stays on the anchor.
+		// Only popups opened with an initial focus target accept keyboard focus.
 		if (!Path.empty() && Path.back().Widget != Content)
 		{
-			if (Purpose == EPathPurpose::Focus ||
-				!std::ranges::contains(MenuEntries(), Path.back().Widget, &FMonaMenuStack::FMenu::Content)) return {};
+			const auto MenusHere = MenuEntries();
+			const auto Menu = std::ranges::find(MenusHere, Path.back().Widget, &FMonaMenuStack::FMenu::Content);
+			if (Menu == MenusHere.end() || (Purpose == EPathPurpose::Focus && !Menu->bFocusable)) return {};
 		}
 		return Path;
 	}

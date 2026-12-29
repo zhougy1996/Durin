@@ -289,7 +289,14 @@ keys, rechecks world membership on confirmation and requires a valid
 soft path for soft Actor properties. Picking a target leaves editor selection
 unchanged. A rejected choice leaves the picker open for correction.
 
-The Mona reference menu accepts the primary selected Actor or the first
+The [reference popup](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MReferencePopup.cpp)
+owns the search session and its results outside the property layout. It
+focuses search on open. Arrow keys move the highlight, Enter or a click
+commits one result, and Escape cancels. Visible asset previews use the
+[shared thumbnail pool](../Assets/AssetThumbnails.md). The display name
+and path are separate from the identity used for assignment.
+
+The Mona reference field accepts the primary selected Actor or the first
 compatible selected Content Browser asset in display order. Drops accept a
 single Actor or asset. Hover checks eligibility without loading. Selection,
 paste and drop use the same picker checks and typed property handle as search.

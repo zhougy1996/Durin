@@ -666,7 +666,7 @@ Preview runs from root to target through `OnPreviewInput`. Unhandled input reach
 
 Pointer routing uses the latest arrangement. A captured pointer continues outside bounds. Key commands carry modifiers and repeat state. Committed Unicode scalars arrive separately at focus. SetFocus, navigation and pointer replies share a transition. The root installs the new path and notifies each widget on either path once through `OnFocusChanging` before the old target receives FocusLost. Pending removals can suppress FocusReceived. Events bubble along a pinned path until handled. Structural edits during dispatch are queued and validated when applied. A queued request can become invalid before it runs.
 
-The [widget root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) stores weak paths for focus, capture, hover and the current drag target. Paths run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths must reach the main content. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
+The [widget root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) stores weak paths for focus, capture, hover and the current drag target. Paths run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths reach the main content or a top-level popup opened with an initial focus target. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
 
 The [event router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.h) returns the first handler for input, navigation boundaries, drag-over and drop. Hover and drag transitions notify only the branches outside their shared ancestors, first leaving and then entering in leaf-first order. Focus and capture loss go directly to the previous owner. Deferred edits can revoke a reply before its requested capture or focus takes effect.
 
@@ -757,6 +757,11 @@ for both native and inline presentation. Another root can dismiss it with
 an outside press. Native close targets a menu ID and removes that branch only.
 The desktop user's tooltip target follows the pointer across hosts and clears
 when a menu opens.
+By default the anchor keeps keyboard focus. A top-level anchor can pass
+a focusable descendant of the popup to `ShowPopup` for controls such as
+search fields. The root transfers focus after mounting the popup. Focus
+can move within that subtree. Leaving it closes the popup. The caller
+can request focus on the anchor when confirming or cancelling.
 A row inside a mounted menu can push a child without acquiring focus.
 Pushing a sibling replaces the old branch. Dismissal removes descendants
 before their parents. Deferred dismissals target the original popup instance.

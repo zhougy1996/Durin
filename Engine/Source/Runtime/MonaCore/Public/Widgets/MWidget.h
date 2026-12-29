@@ -478,7 +478,7 @@ namespace Durin
 		// Only registered peers of the active menu can bypass outside-press dismissal.
 		virtual auto GetMenuOwner() const -> std::shared_ptr<MWidget> { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.
-		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content) -> bool;
+		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus = {}) -> bool;
 		MONACORE_API auto DismissPopup() -> void;
 		MONACORE_API auto GetOpenPopup() const -> std::shared_ptr<MWidget>;
 		// Menu rows request a single hover transition. The stack owns its lifetime.
