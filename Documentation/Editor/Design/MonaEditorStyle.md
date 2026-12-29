@@ -120,16 +120,22 @@ Details category headers keep three units of space above a transparent row.
 A one-unit rule at half opacity separates the title from its fields. The whole
 row toggles the group. Hover brightens only the disclosure arrow and text.
 Keyboard focus adds a leading mark. Filtered categories stay open without a
-disclosure arrow. Property names and standalone messages share a nine-unit left inset.
-Editors have two units on each side, one above and two below including the
-quarter-opacity grid line. [Details row margins](../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailRowLayout.h)
-also apply to custom rows. Material titles align with names and their pickers
-align with stacked fields. Rows with their own property columns provide
+disclosure arrow. In two-column layouts, property names reserve the disclosure
+arrow space and align with the category title. Each nested group adds 16 logical
+units to its children’s names. The value column and reset slot stay fixed.
+Stacked property names and standalone messages keep a nine-unit left inset.
+Two-column editors have two units on each side. When the label moves above
+the value, the field and its reset slot share a nine-unit inset on both sides.
+Array rows and whole-row controls use the same inset. Editors keep one unit
+above and two below including the quarter-opacity grid line.
+[Details row margins](../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailRowLayout.h)
+apply once around custom content, including material pickers and separators.
+Rows with their own property columns provide
 these insets only once. The column divider uses 35 percent opacity at rest and full feedback during hover and drag. Hover spans the label and value. Use the workspace toolbar or keyboard shortcuts for Undo and Redo.
 
 Scalar and read-only text rows share a draggable divider. The initial split is equal, with at least 96 units for the name and 156 for the value. Resettable fields keep a 26-unit slot even when the arrow is hidden. Labels omit a repeated category prefix and keep the full name in search and help. Below 280 logical units the label moves above the value. Vector and rotation axes stay visible while their parent group is open,
 unless a property explicitly requests a collapsed default. Each vector or
-rotation has one 26-unit reset slot after the last field. Reserve 88 logical units per axis and 100 for the inline title. Vector and rotation rows with the same axis count switch layouts together regardless of signs, units or draft length. Numeric fields use one spacing unit of horizontal padding and display degrees as °. Keep the title on the same line when the title, axes and reset slot fit. Otherwise move the title above the fields, then stack the fields in traversal order if needed. Red, green and blue supplement X, Y and Z. Mixed axis values display Mixed. Reflow waits for pointer capture to end. Array and map headers show the count. Resizable collections provide Add.
+rotation has one 26-unit reset slot after the last field. Inline titles follow the shared column split, reserving at least 100 logical units for the title and 88 per axis. When the title moves above the axes, include the extra outer insets before deciding whether all axes fit. Vector and rotation rows with the same axis count switch layouts together regardless of signs, units or draft length. Numeric fields use one spacing unit of horizontal padding and display degrees as °. Keep the title on the same line when the title, axes and reset slot fit. Otherwise move the title above the fields, then stack the fields in traversal order if needed. Red, green and blue supplement X, Y and Z. Mixed axis values display Mixed. Reflow waits for pointer capture to end. Array and map headers show the count. Resizable collections provide Add.
 Dynamic arrays keep Add in place when the Clear All menu is hidden. Scalar
 array elements share a line with their index and any available actions.
 Fixed arrays preserve named slots. Maps group each key and value with an

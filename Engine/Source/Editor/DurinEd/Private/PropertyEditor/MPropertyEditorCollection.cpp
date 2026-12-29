@@ -10,9 +10,11 @@ namespace Durin::PropertyEditor
 	{
 		auto Line = std::make_shared<MHorizontalBox>();
 		Line->AddChild(std::make_shared<MEllipsisLabel>(Label, &FMonaStyles::SecondaryText),
-			{.Limits = {32, 72}}, {.Padding = {DetailTextPadding.Left, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Line->AddChild(Value ? Value : std::make_shared<MSizeBox>(), FMonaBoxSize::Fill(), {.Padding = {0, 1, 0, 1}});
-		if (!Binding || Context.bReadOnly || !Binding->IsEditable()) return Line;
+			{.Limits = {32, 72}}, {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		const bool ShowActions = Binding && !Context.bReadOnly && Binding->IsEditable();
+		Line->AddChild(Value ? Value : std::make_shared<MSizeBox>(), FMonaBoxSize::Fill(),
+			{.Padding = {0, 1, ShowActions ? 0.f : DetailContentInset, 1}});
+		if (!ShowActions) return Line;
 
 		const auto Index = *Binding->GetIndex();
 		FMonaMenu Items;
@@ -26,7 +28,7 @@ namespace Durin::PropertyEditor
 		auto Actions = MMenuAnchor::CreateMenu("…", std::move(Items));
 		Actions->SetName("ArrayElementActions");
 		Actions->SetToolTipText("Element actions " + Label);
-		Line->AddChild(Actions, {}, {.Vertical = EMonaAlign::Center});
+		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
 		return Line;
 	}
 

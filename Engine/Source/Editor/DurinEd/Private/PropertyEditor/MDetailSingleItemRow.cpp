@@ -42,7 +42,7 @@ namespace Durin::PropertyEditor
 
 	auto MDetailSingleItemRow::Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,
 		const FPropertyEditorFactory& Factory, const FDetailMenuHost& Menu,
-		const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup) -> FItem
+		const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup, size_t Depth) -> FItem
 	{
 		const auto& Context = Factory.Context;
 		const auto Axis = InlineGroup ? AxisCaption(Property.Label) : std::string{};
@@ -86,7 +86,7 @@ namespace Durin::PropertyEditor
 		auto Label = std::make_shared<MEllipsisLabel>(Caption);
 		Label->SetToolTipText(Tip);
 		auto Columns = std::make_shared<MDetailColumns>(Size);
-		Columns->SetCells(Label, Content);
+		Columns->SetCells(Label, Content, Depth);
 		Surface->ReplaceContent(Columns);
 		return {Control, Surface};
 	}

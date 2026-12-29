@@ -7,6 +7,7 @@
 #include "Widgets/MControls.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "Actors/SceneOutlinerDragDrop.h"
@@ -503,7 +504,7 @@ TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueCh
 	Root.Update();
 	auto X = FindAxis(-123456.75);
 	ASSERT_TRUE(X);
-	for (float Width : {410.f, 310.f, 240.f, 410.f})
+	for (float Width : {410.f, 310.f, 300.f, 240.f, 310.f, 410.f})
 	{
 		ASSERT_TRUE(Root.SetSurface({Width, 900}, 1));
 		Root.TickWidgets();
@@ -512,8 +513,9 @@ TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueCh
 			ASSERT_TRUE(Field->GetArrangedGeometry().IsArranged());
 		EXPECT_FLOAT_EQ(Left(Location), Left(Rotation));
 		EXPECT_FLOAT_EQ(Left(Location), Left(Scale));
-		if (Width == 240) EXPECT_FLOAT_EQ(Left(Location), Left(X));
+		if (Width <= 300) EXPECT_FLOAT_EQ(Left(Location), Left(X));
 		else EXPECT_GT(Left(Location), Left(X));
+		if (Width <= 310) EXPECT_FLOAT_EQ(Left(X->GetParent()), PropertyEditor::DetailContentInset);
 		if (Width == 310) EXPECT_LT(Left(Location), Initial);
 		if (Width == 410) EXPECT_FLOAT_EQ(Left(Location), Initial);
 	}

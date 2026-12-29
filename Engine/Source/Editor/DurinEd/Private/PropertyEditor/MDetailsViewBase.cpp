@@ -261,7 +261,7 @@ namespace Durin
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
-				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption), {}, {.Padding = PropertyEditor::DetailTextPadding});
+				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption), {}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
 			}
 			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))

@@ -20,7 +20,7 @@ namespace Durin::PropertyEditor
 			auto Empty = std::make_shared<MSizeBox>();
 			Empty->SetContent(std::make_shared<MWrappedLabel>(!Args.Filtering() ? "No properties."
 				: Args.Filters.Favorites && !Args.Searching && !Args.Filters.Modified ? "No favorites yet."
-				: "No matches.", &FMonaStyles::Caption), {.Padding = DetailTextPadding});
+				: "No matches.", &FMonaStyles::Caption), {.Padding = DetailSingleColumnPadding});
 			Context.Order.push_back(Empty);
 		}
 		Args.Rows.FinishRefresh();

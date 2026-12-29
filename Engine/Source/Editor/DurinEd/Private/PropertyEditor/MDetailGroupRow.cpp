@@ -1,4 +1,5 @@
 #include "PropertyEditor/MDetailRows.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "EditorIcons.h"
 #include "Mona.h"
 
@@ -55,20 +56,22 @@ namespace Durin::PropertyEditor
 		if (Title && bool(Save) == bool(InSave) && bFavorite == Favorite) return;
 		bFavorite = Favorite;
 		Save = std::move(InSave);
-		bNested = Depth != 0;
+		GroupDepth = Depth;
+		Wide.reset();
 		bExpanded = Expanded;
 		Body->SetCollapsed(!bExpanded);
 		if (!Group.bInlineComponents) Band->Open = {};
-		auto Header = std::make_shared<MHorizontalBox>();
+		Header = std::make_shared<MHorizontalBox>();
 		Caption = std::make_shared<MEllipsisLabel>(Favorite ? "★ " + Group.Label : Group.Label,
 			Depth ? &FMonaStyles::Label : &FMonaStyles::Heading);
-		const auto Indent = Favorite ? 0.f : 4 + 8.f * std::min<size_t>(Depth, 4);
+		// Keep the distinguishing suffix when vector labels share a long prefix.
+		if (Group.bInlineComponents) Caption->SetMiddleEllipsis(true);
 		Title = Header;
 		Arrow.reset();
 		if (Save)
 		{
 			Arrow = std::make_shared<MImage>();
-			Header->AddChild(Arrow, {}, {.Padding = {Indent, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+			Header->AddChild(Arrow);
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
 					Self->Expand(!Self->bExpanded);
@@ -80,7 +83,7 @@ namespace Durin::PropertyEditor
 			});
 			Title = Button;
 		}
-		Header->AddChild(Caption, FMonaBoxSize::Fill(), {.Padding = {.Left = Save ? 0.f : Indent}});
+		Header->AddChild(Caption, FMonaBoxSize::Fill());
 		OnStyleChanged();
 		if (Group.bInlineComponents) Band->ReplaceContent(Title);
 		else if (Depth)
@@ -88,10 +91,22 @@ namespace Durin::PropertyEditor
 			auto Line = std::make_shared<MHorizontalBox>();
 			Line->AddChild(Title, FMonaBoxSize::Fill());
 			ActionSlot = std::make_shared<MSizeBox>();
-			Line->AddChild(ActionSlot);
+			Line->AddChild(ActionSlot, {}, {.Padding = {.Right = DetailContentInset}});
 			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
 		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
+	}
+
+	auto MDetailGroupRow::UpdateChildrenAfterLayout() -> void
+	{
+		const bool IsWide = GetArrangedGeometry().GetLocalSize().x >= DetailTwoColumnWidth;
+		if (Wide == IsWide) return;
+		Wide = IsWide;
+		const float Inset = IsWide ? DetailNameInset(DetailGroupLevel(GroupDepth), bool(Arrow))
+			: DetailCompactInset(GroupDepth, bool(Arrow), bFavorite);
+		if (Arrow)
+			Header->SetSlot(Arrow, {}, {.Padding = {Inset, 0, DetailArrowGap, 0}, .Vertical = EMonaAlign::Center});
+		else Header->SetSlot(Caption, FMonaBoxSize::Fill(), {.Padding = {.Left = Inset}});
 	}
 
 	auto MDetailGroupRow::OnStyleChanged() -> void
@@ -109,7 +124,7 @@ namespace Durin::PropertyEditor
 	{
 		if (!Arrow) return;
 		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-		auto Text = bNested ? Styles.Label : Styles.Heading;
+		auto Text = GroupDepth ? Styles.Label : Styles.Heading;
 		const bool Hovered = Title->IsHovered();
 		if (!Hovered) Text.Text.Foreground = Styles.SecondaryText.Text.Foreground;
 		Caption->SetStyle(Text);

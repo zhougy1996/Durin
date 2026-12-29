@@ -61,7 +61,7 @@ namespace Durin::LevelEditor
 			static auto Create(std::string Title) -> std::shared_ptr<MMaterialsHeader>
 			{
 				auto Header = std::make_shared<MMaterialsHeader>();
-				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Padding = PropertyEditor::DetailInnerTextPadding, .Vertical = EMonaAlign::Center});
+				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				return Header;
 			}
 
@@ -164,7 +164,7 @@ namespace Durin::LevelEditor
 				}), [Box = Host.get(), Array, Handle, Context](std::optional<bool> Any) {
 					if (!*Any)
 					{
-						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"), {.Padding = PropertyEditor::DetailInnerTextPadding});
+						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"));
 						return;
 					}
 					auto Header = MMaterialsHeader::Create("Materials");
@@ -207,9 +207,11 @@ namespace Durin::LevelEditor
 						auto Box = std::make_shared<MVerticalBox>();
 						auto Header = MMaterialsHeader::Create(std::format("Materials ({})", Entries.size()));
 						Box->AddChild(Header);
+						auto Slots = std::make_shared<MVerticalBox>();
+						Box->AddChild(Slots);
 						if (Entries.empty())
-							Box->AddChild(std::make_shared<MWrappedLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
-								: "Assign a static mesh to edit its material slots."), {}, {.Padding = DetailInnerTextPadding});
+							Slots->AddChild(std::make_shared<MWrappedLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
+								: "Assign a static mesh to edit its material slots."));
 						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
 						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
 							auto Snapshot = State.lock();
@@ -224,15 +226,15 @@ namespace Durin::LevelEditor
 						{
 							auto& Row = Rows.emplace_back();
 							if (Entry.SlotIndex != 0)
-								Box->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+								Slots->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
 							const FName Slot = Component.GetStaticMesh()->GetMaterialSlot(Entry.SlotIndex)->Name;
 							auto Caption = Slot.IsNone() || Slot == FName("GenericMaterial")
 								? std::format("Slot {}", Entry.SlotIndex) : Slot.ToString();
 							if (Context.bReadOnly)
 							{
 								Row.ReadOnlyLabel = std::make_shared<MEllipsisLabel>("");
-								Box->AddChild(Row.ReadOnlyLabel, {}, {.Padding = DetailInnerTextPadding});
-								Box->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption), {}, {.Padding = DetailInnerTextPadding});
+								Slots->AddChild(Row.ReadOnlyLabel);
+								Slots->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption));
 								continue;
 							}
 							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},
@@ -246,7 +248,7 @@ namespace Durin::LevelEditor
 									});
 								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions, {},
 								{.Caption = std::move(Caption), .ResetLabel = "Reset Override"});
-							Box->AddChild(Row.Picker, {}, {.Padding = {0, 3, 0, 3}});
+							Slots->AddChild(Row.Picker, {}, {.Padding = DetailListItemPadding});
 						}
 						if (!Context.bReadOnly)
 						{

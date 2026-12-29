@@ -80,7 +80,7 @@ namespace Durin
 			};
 			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group, ElementActions};
 			Instance->Item = MDetailSingleItemRow::Create(*Editor, Target, Starred, Factory, Args.Menu, Args.ColumnSize,
-				Inline ? Context.Section.get() : nullptr);
+				Inline ? Context.Section.get() : nullptr, Context.Depth);
 			Widget = Instance;
 		}
 		Context.AddItem(Instance, bCollectionHeader);
@@ -101,12 +101,13 @@ namespace Durin
 			if (auto Columns = std::dynamic_pointer_cast<MDetailColumnGroup>(Control))
 			{
 				Columns->ColumnSize = Args.ColumnSize;
+				Columns->GroupDepth = Context.Depth;
 				Columns->Menu = Args.Menu;
 			}
 			else
 			{
 				auto Row = std::make_shared<MSizeBox>();
-				Row->SetContent(Control, {.Padding = std::dynamic_pointer_cast<MLabel>(Control) ? DetailTextPadding : DetailControlPadding});
+				Row->SetContent(Control, {.Padding = DetailSingleColumnPadding});
 				Instance->Item.Widget = Row;
 			}
 			Context.Mount();
@@ -134,7 +135,6 @@ namespace Durin::PropertyEditor
 		if (!Parent || Mounted) return;
 		Mounted = true;
 		Parent->Mount();
-		const auto Depth = Path.size() - 2;
 		bool Expanded = true;
 		std::function<void(bool)> Save;
 		if (!Args.Filtering() && (!Group->bInlineComponents || Group->bInitiallyCollapsed))

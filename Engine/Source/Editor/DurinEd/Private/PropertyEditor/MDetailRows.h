@@ -32,7 +32,11 @@ namespace Durin::PropertyEditor
 		auto UpdateCaption() -> void;
 		// Widget visibility changes are deferred while input is dispatched.
 		bool bExpanded = true;
-		bool bNested = false;
+		auto HasDynamicChildren() const -> bool override { return true; }
+		auto UpdateChildrenAfterLayout() -> void override;
+		size_t GroupDepth = 0;
+		std::optional<bool> Wide;
+		std::shared_ptr<MHorizontalBox> Header;
 		std::shared_ptr<MEllipsisLabel> Caption;
 		std::shared_ptr<MImage> Arrow;
 		std::shared_ptr<MSizeBox> ActionSlot;
@@ -62,7 +66,7 @@ namespace Durin::PropertyEditor
 
 		static auto Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,
 			const FPropertyEditorFactory& Factory, const FDetailMenuHost& Menu,
-			const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup) -> FItem;
+			const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup, size_t Depth) -> FItem;
 	};
 
 	struct FDetailRowInstance

@@ -731,7 +731,7 @@ namespace Durin::LevelEditor
 		if (!Actor)
 		{
 			Header->AddChild(std::make_shared<MWrappedLabel>("Select an actor to inspect.", &FMonaStyles::Caption),
-				{}, {.Padding = PropertyEditor::DetailTextPadding});
+				{}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
 			return {};
 		}
 
