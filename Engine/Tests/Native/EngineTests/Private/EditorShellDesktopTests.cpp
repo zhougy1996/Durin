@@ -1,5 +1,6 @@
 #include "Application/GenericApplication.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Docking/MDockingArea.h"
@@ -113,7 +114,10 @@ namespace Durin
 		Key(EKey::Up);
 		const auto End = Highlight();
 		ASSERT_TRUE(End);
-		EXPECT_NEAR(End->Max.y, 1.f, .01f);
+		// The inline list scrolls to its own bottom, which can be above the client edge.
+		const float Height = Geometry.GetLogicalSize().y;
+		const float Bottom = std::min(Height, Arranged.Bounds.Max.y + .8f * Height);
+		EXPECT_NEAR(End->Max.y, 2.f * Bottom / Height - 1.f, .01f);
 		Key(EKey::Enter);
 		EXPECT_EQ(Calls, (std::vector<size_t>{2, 23}));
 		Key(EKey::Enter);
@@ -121,6 +125,81 @@ namespace Durin
 		EXPECT_FALSE(Menu->IsOpen());
 		EXPECT_TRUE(Menu->HasFocus());
 		EXPECT_EQ(Calls.size(), 2u);
+		App.RequestDestroyWindow(Window);
+	}
+
+	TEST_F(FEditorShellDesktopTests, PointMenusReplaceInlineAndNativeBranchesAtTheClientEdge)
+	{
+		struct FPopupRenderer final : Mona::FMonaNullRenderer
+		{
+			auto SupportsNativePopups() const -> bool override { return true; }
+		};
+		auto& App = Mona::FSlateApplication::Get();
+		App.InitializeRenderer(std::make_unique<FPopupRenderer>());
+		auto Window = std::make_shared<MWindow>();
+		Window->SetTitle("Durin point menu test");
+		Window->ReshapeWindow({100, 100}, {360, 190});
+		auto Owner = MNew<MButton>({.Caption = "Invoker"});
+		ASSERT_TRUE(Window->SetContent(Owner));
+		ASSERT_TRUE(App.AddNativeWindow(Window, false));
+		Window->ShowWindow();
+		auto* Input = App.GetMessageHandler();
+		const auto Native = Window->GetNativeWindow();
+		Input->OnWindowFocus(Native, true);
+		App.PrepareSurfaces();
+		Owner->RequestFocus();
+		const auto Geometry = Window->GetWindowGeometryInScreen();
+		const auto Point = Geometry.ClientToDesktop(FVector2d(Geometry.ClientSize) - FVector2d{3, 3});
+		int Calls = 0;
+		FMenuBuilder Builder(true, {});
+		Builder.AddMenuEntry("Run", {}, {}, {[&] { ++Calls; }});
+		std::shared_ptr<IMenu> Previous;
+		for (auto Method : {EPopupMethod::UseCurrentWindow, EPopupMethod::CreateNewWindow, EPopupMethod::UseCurrentWindow})
+		{
+			auto Content = Builder.MakeWidget();
+			auto Menu = App.PushMenu(Owner, {}, Content, Point, FPopupTransitionEffect::ContextMenu, true, {}, Method);
+			ASSERT_TRUE(Menu);
+			App.PrepareSurfaces();
+			if (Previous) Previous->Dismiss();
+			EXPECT_TRUE(Content->HasFocus());
+			EXPECT_EQ(Menu->GetParentWindow(), Window);
+#if defined(_WIN32)
+			const bool External = Method == EPopupMethod::CreateNewWindow;
+#else
+			// Cocoa currently falls back to the owner client for menu presentation.
+			const bool External = false;
+#endif
+			if (External)
+			{
+				EXPECT_EQ(Menu->GetPopupMethod(), EPopupMethod::CreateNewWindow);
+				auto Child = Menu->GetOwnedWindow();
+				ASSERT_TRUE(Child && Child->GetNativeWindow());
+				EXPECT_EQ(Child->GetParentWindow(), Window);
+				EXPECT_TRUE(Child->GetNativeWindow()->IsVisible());
+			}
+			else
+			{
+				EXPECT_EQ(Menu->GetPopupMethod(), EPopupMethod::UseCurrentWindow);
+				EXPECT_FALSE(Menu->GetOwnedWindow());
+				const auto Bounds = Content->GetArrangedGeometry().Bounds;
+				EXPECT_LE(Bounds.Max.x, Geometry.GetLogicalSize().x);
+				EXPECT_LE(Bounds.Max.y, Geometry.GetLogicalSize().y);
+				EXPECT_LT(Bounds.Min.y, Bounds.Max.y);
+			}
+			Previous = Menu;
+		}
+		Input->OnKeyDown(Native, EKey::Enter, EKeyModFlags::None, false);
+		Input->OnKeyUp(Native, EKey::Enter, EKeyModFlags::None);
+		App.PrepareSurfaces();
+		EXPECT_EQ(Calls, 1);
+		EXPECT_TRUE(Owner->HasFocus());
+		auto Menu = App.PushMenu(Owner, {}, Builder.MakeWidget(), Point, FPopupTransitionEffect::ContextMenu);
+		ASSERT_TRUE(Menu);
+		App.PrepareSurfaces();
+		Input->OnWindowFocus(Native, false);
+		App.PrepareSurfaces();
+		EXPECT_FALSE(Menu->GetContent()->IsMounted());
+		EXPECT_EQ(Calls, 1);
 		App.RequestDestroyWindow(Window);
 	}
 
