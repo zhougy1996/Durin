@@ -33,7 +33,7 @@ namespace Durin::LevelEditor
 	public:
 		using FResolve = std::function<FViewportRenderTarget()>;
 		explicit FViewportRenderOptions(FResolve InResolve) : Resolve(std::move(InResolve)) {}
-		auto Attach(const std::shared_ptr<MHorizontalBox>& Bar, const std::shared_ptr<MOverlay>& Stack,
+		auto Attach(const std::shared_ptr<MHorizontalBox>& Bar,
 			const std::shared_ptr<MWidget>& Scene) -> void;
 		auto Refresh(bool Visible, bool Compact) -> void;
 
@@ -41,7 +41,7 @@ namespace Durin::LevelEditor
 		auto Open() -> void;
 		FResolve Resolve;
 		std::shared_ptr<MButton> Button;
-		std::shared_ptr<MModalLayer> Layer = std::make_shared<MModalLayer>();
+		std::weak_ptr<IMenu> Menu;
 		std::weak_ptr<MWidget> View;
 		FViewportRenderTarget Opened;
 		std::function<void(const FViewportRenderTarget&)> UpdateCapture;

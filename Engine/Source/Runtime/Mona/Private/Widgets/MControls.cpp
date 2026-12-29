@@ -10,15 +10,6 @@ namespace Durin
 {
 	namespace
 	{
-		// The menu owns a fixed surface. Only its entries respond to hover and focus.
-		class MMenuCard final : public MBorder
-		{
-			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-			{
-				FMonaStyleSet::Resolve(GetStyleSet()).Border.Background.Paint(Out, Bounds, Clip);
-			}
-		};
-
 		auto PaintControl(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const FMonaFrameStyle& Style, const MWidget& Widget, bool PressedInside) -> void
 		{
@@ -28,13 +19,11 @@ namespace Durin
 	}
 
 	auto MModalLayer::Open(const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus,
-		const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus,
-		std::optional<FVector2f> Anchor) -> void
+		const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus) -> void
 	{
 		if (!Content || !Background || !InitialFocus || !ReturnFocus) return;
-		auto Card = Anchor ? std::make_shared<MMenuCard>() : std::make_shared<MBorder>();
+		auto Card = std::make_shared<MBorder>();
 		if (!Card->SetContent(Content, {.Padding = {8, 8, 8, 8}}) || !ReplaceContent(Card)) return;
-		Position = Anchor;
 		PendingFocus = InitialFocus;
 		ReturnTarget = FMonaFocusReturn(ReturnFocus);
 		if (Background->IsEnabled())
@@ -63,9 +52,7 @@ namespace Durin
 		auto Size = Card.GetCachedDesiredSize();
 		Size.x = std::min(Size.x, Bounds.Max.x - Bounds.Min.x);
 		Size.y = std::min(Size.y, Bounds.Max.y - Bounds.Min.y);
-		auto Min = Position.value_or((Bounds.Min + Bounds.Max - Size) * 0.5f);
-		Min.x = std::clamp(Min.x, Bounds.Min.x, Bounds.Max.x - Size.x);
-		Min.y = std::clamp(Min.y, Bounds.Min.y, Bounds.Max.y - Size.y);
+		const auto Min = (Bounds.Min + Bounds.Max - Size) * 0.5f;
 		Arrange(Card, {Min, Min + Size});
 	}
 
@@ -511,6 +498,7 @@ namespace Durin
 	public:
 		using MWidget::DismissPopup;
 		using MWidget::ShowPopup;
+		auto GetOpenPopupEffect() const -> FPopupTransitionEffect override { return FPopupTransitionEffect::SubMenu; }
 		auto Child() const -> std::shared_ptr<SMenuPanel> { return std::dynamic_pointer_cast<SMenuPanel>(GetOpenPopup()); }
 
 		FMenuEntryBlock Entry;
@@ -793,7 +781,7 @@ namespace Durin
 				if (!Select) Entry.Execute(Current);
 				else if (Index != Selected) Select(Index);
 			};
-			if (Row->Entry.bCloseAfterSelection) FinishMenuAction(Row->Entry.bCloseSelfOnly, std::move(Run));
+			if (Row->Entry.bCloseAfterSelection) FinishMenuAction(Select || Row->Entry.bCloseSelfOnly, std::move(Run));
 			else Run();
 		}
 	}

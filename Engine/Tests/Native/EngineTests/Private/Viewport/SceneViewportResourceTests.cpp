@@ -777,9 +777,11 @@ namespace Durin
 		ASSERT_TRUE(Root.GetFocus());
 		EXPECT_EQ(Root.GetFocus()->GetName(), FName("Shading"));
 		ASSERT_TRUE(Click("Shading"));
+		ASSERT_EQ(Root.GetMenuCount(), 2u);
 		Key(EKey::Down);
 		Key(EKey::Enter);
 		Update();
+		EXPECT_EQ(Root.GetMenuCount(), 1u);
 		EXPECT_EQ(Editor.GetViewSettings().Mode.RenderMode, ERenderMode::Unlit);
 		ASSERT_TRUE(Click("Rasterization"));
 		Key(EKey::Down);
@@ -813,37 +815,45 @@ namespace Durin
 		ASSERT_TRUE(Click("Return to Scene"));
 		Update();
 		EXPECT_FALSE(Editor.GetViewSettings().bVisualizeBuffer);
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {96, 235}, .WheelDelta = -40}));
-		Update();
+		ASSERT_EQ(Root.GetMenuCount(), 1u);
+		auto ScrollToAndClick = [&](FName Name) {
+			for (int Step = 0; Step < 40; ++Step)
+			{
+				if (Click(Name)) return true;
+				if (!Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {96, 235}, .WheelDelta = -1})) break;
+				Update();
+			}
+			return false;
+		};
 		const auto Near = Editor.GetNearClip();
 		Editor.SetClipDistances(Near * 2.f, Editor.GetFarClip());
 		ASSERT_NE(Editor.GetNearClip(), Near);
-		ASSERT_TRUE(Click("Restore View Defaults"));
+		ASSERT_TRUE(ScrollToAndClick("Restore View Defaults"));
 		Update();
 		EXPECT_EQ(Editor.GetNearClip(), Near);
 		const bool Snapping = Editor.GetTransformGizmo().GetSnapSettings().bEnabled;
-		ASSERT_TRUE(Click("Snapping"));
+		ASSERT_TRUE(ScrollToAndClick("Snapping"));
 		Update();
 		EXPECT_NE(Editor.GetTransformGizmo().GetSnapSettings().bEnabled, Snapping);
-		ASSERT_TRUE(Click("Transform Space"));
+		ASSERT_TRUE(ScrollToAndClick("Transform Space"));
 		Key(EKey::Down);
 		Key(EKey::Enter);
 		Update();
 		EXPECT_EQ(Editor.GetTransformGizmo().GetSpace(), ETransformGizmoSpace::Local);
 		const bool Grid = Editor.IsGridVisible();
-		ASSERT_TRUE(Click("World Grid"));
+		ASSERT_TRUE(ScrollToAndClick("World Grid"));
 		Update();
 		EXPECT_NE(Editor.IsGridVisible(), Grid);
 		EXPECT_FALSE(Editor.IsFullCameraFrustumVisible());
-		ASSERT_TRUE(Click("Full Camera Frustum"));
+		ASSERT_TRUE(ScrollToAndClick("Full Camera Frustum"));
 		Update();
 		EXPECT_TRUE(Editor.IsFullCameraFrustumVisible());
-		ASSERT_TRUE(Click("Shadow"));
+		ASSERT_TRUE(ScrollToAndClick("Shadow"));
 		Key(EKey::Down);
 		Key(EKey::Enter);
 		Update();
 		EXPECT_EQ(Editor.GetViewSettings().DirectionalShadow.DiagnosticMode, EDirectionalShadowDiagnosticMode::ContactShadowContribution);
-		ASSERT_TRUE(Click("Reset Debug Views"));
+		ASSERT_TRUE(ScrollToAndClick("Reset Debug Views"));
 		Update();
 		EXPECT_EQ(Editor.GetViewSettings().DirectionalShadow.DiagnosticMode, EDirectionalShadowDiagnosticMode::Lit);
 		Key(EKey::Escape);

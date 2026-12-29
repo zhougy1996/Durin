@@ -63,7 +63,9 @@ Grid, gizmos and other renderer assistance stay out of the selected output.
 The leftmost Mona toolbar button displays the current shading or buffer
 and, when space permits, rasterization. It opens a scrollable
 [Render Options panel](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MViewportRenderOptions.cpp)
-over the image. Changes apply immediately. Closing the panel returns focus
+over the image through the application menu stack. Changes apply immediately.
+Each combo opens a nested list. Choosing a value keeps the settings panel
+open. Escape closes the innermost level. Closing the panel returns focus
 to the scene. Expanding Buffer Visualization loads the material catalog
 on demand. See the [viewport guide](../../Guides/BufferVisualization.md).
 

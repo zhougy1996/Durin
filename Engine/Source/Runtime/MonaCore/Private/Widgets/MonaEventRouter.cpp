@@ -301,6 +301,11 @@ namespace Durin
 				return Reply.bHandled;
 			});
 		}
+		if (!Target && Event.IsCancel() && Root.GetMenuCount())
+		{
+			Root.Menus.Stack.back()->Dismiss();
+			Reply.bHandled = true;
+		}
 		Path.clear();
 		if (Down)
 		{

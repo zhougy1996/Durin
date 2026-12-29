@@ -9,7 +9,14 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Stage 4 has passed browser integration tests. Stage 5 consumers have migrated. Continue Stage 6 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+Stages 0–5 are implemented against UE 5.8.4 Release. Stage 6 cleanup, build and non-interactive checks passed. The remaining acceptance gate is native desktop replay on macOS and Win64. See the [migration record](#stage-0-migration-record) for the original inventory and baseline.
+
+### Stage 6 evidence
+
+- Tested `d5c49ffd3` plus the Stage 6 changes in this commit on `MacOS-arm64-Debug-DurinEditor`. The last anchored modal card was Render Options. It now uses a popup with nested combo lists. Selection closes only the list, Escape closes the current level and returning to the scene restores focus. Modal layers now center blocking dialogs.
+- The all build passed after the shared control header change. The same 12 targets as Stage 2 passed 989 cases. MonaViewportTests passed 147 cases outside the sandbox. Reports and build log are `Build/MenuStage1/stage6owners.xml`, `stage6viewport.xml` and `stage6build.log`. Test output is under `Build/MenuStage6/`. The shared input and menu changes are covered by these targets. Provider contracts were unchanged.
+- Final searches in Engine and Sandbox source and test roots found no retired application, menu, command or binding names, obsolete public includes or menu-only modal cards. The diff check against dev passed.
+- Simulated surfaces cover point and anchor placement, inline and external layers, negative origins, scale changes, branch flips, stale closes, hover and key transitions, focus loss and actions opening new UI. The configured preset has no EditorShellDesktopTests, PlayWindowDesktopTests, EditorGridVulkanTests, MonaTextInputTests or PythonScriptPanelTests. The desktop menu fixture calls `ShowWindow()`. The current session excludes OS popups and has no Win64 desktop. Replay the Stage 6 matrix in isolated desktop sessions on both platforms before closing this plan.
 
 ### Stage 5 evidence
 
@@ -25,13 +32,13 @@ Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-
 ### Stage 3 evidence
 
 - The router tracks a weak press target per pointer. Tests cover retained modifiers, release once, move-away-and-back, wheel, capture loss, cancellation, tree recycling, Shift+F10 and a second right-click outside a live popup. The viewport owns its raw camera press and release.
-- macOS arm64 Debug ViewportTests, EditorHierarchyTests, EditorPropertyTests, MaterialEditorInteractionTests, ContentBrowserWorkflowTests, EditorShellTests and MonaViewportTests passed. See `Build/MenuStage1/stage3.xml` and `stage3viewport.xml`. Exercise list and tile selection with the integrated browser and search focus with the graph. Native replay remains pending.
+- macOS arm64 Debug ViewportTests, EditorHierarchyTests, EditorPropertyTests, MaterialEditorInteractionTests, ContentBrowserWorkflowTests, EditorShellTests and MonaViewportTests passed. See `Build/MenuStage1/stage3.xml` and `stage3viewport.xml`. Stages 4 and 5 cover list and tile selection and graph search focus. Native replay remains pending.
 
 ### Stage 2 evidence
 
 - Shared command handles, input bindings, builders and anchors migrated across Engine and Sandbox. The main frame builds its bar from command sections. Named menus live in DurinEd. The editor context surfaces migrate in Stages 4 and 5.
 - On macOS arm64 Debug, EditorShellTests, EditorPropertyTests, EditorHierarchyTests, MaterialEditorInteractionTests, AssetEditorFamilyTests, SandboxGameplayTests, MonaCoreBoundaryTests, MonaHeadlessTests, ViewportTests, EditorHostToolTests, EditorOperationTests and ContentBrowserWorkflowTests passed together. MonaViewportTests passed separately outside the sandbox. Reports are under `Build/MenuStage1/stage2{all,viewport}.xml`.
-- New EditorStyle tests exercise per-open targets, revoked registrations, deferred submenus, keep-open checks, command-created replacement menus and programmatic close with focus return. Repeat the all build after the remaining shared header edits.
+- New EditorStyle tests exercise per-open targets, revoked registrations, deferred submenus, keep-open checks, command-created replacement menus and programmatic close with focus return. Stage 6 repeats the all build.
 
 ### Stage 1 evidence
 
@@ -39,7 +46,7 @@ Working tree over `ff8bcf706`, macOS arm64 Debug DurinEditor. Public names and h
 
 - The application ABI and widely included widget header changed. The all build passed. MonaViewportTests filter `*Menu*:*Popup*:*Combo*` passed 22 cases, including new desktop-coordinate, focus, hosted-content and dismissal coverage. Simulated work areas cover negative origins and scale changes.
 - MonaCoreBoundaryTests, MonaHeadlessTests, ViewportTests, EditorHostToolTests, EditorOperationTests, ContentBrowserWorkflowTests, EditorShellTests and SandboxGameplayTests passed. Reports under `Build/MenuStage1/`. Revalidate after further shared API changes.
-- Native macOS and Win64 interactive replay remains outstanding. No new desktop windows or permission prompts are authorized. Keep the final platform gate open. Rebased onto local dev at `03d4cfbb6` after the baseline. Recheck Details consumers with Stage 2.
+- Native macOS and Win64 interactive replay remains outstanding. No new desktop windows or permission prompts are authorized. Keep the final platform gate open. Rebased onto local dev at `03d4cfbb6` after the baseline. Details consumers passed after the rebase.
 
 ## Goal
 
@@ -164,9 +171,9 @@ Exit when each consumer opens through the shared stack and its command, cancel a
 
 Depends on Stages 1–5.
 
-- [ ] Remove superseded menu-only cards, row builders, old names and adapters after workspace-wide consumer searches. Leave one owner for positioning, dismissal, shortcut display and gesture arbitration. Review the final diff against [code quality](../Development/Standards/CodeQuality.md#review-the-diff).
-- [ ] Validate affected owners and consumers using the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows. Include Engine and Sandbox. Expand to an all build if shared application or command header changes prevent bounded coverage. Decide test scope independently. Reuse passing evidence against unchanged inputs.
+- [x] Remove superseded menu-only cards, row builders, old names and adapters after workspace-wide consumer searches. Leave one owner for positioning, dismissal, shortcut display and gesture arbitration. Review the final diff against [code quality](../Development/Standards/CodeQuality.md#review-the-diff).
+- [x] Validate affected owners and consumers using the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows. Include Engine and Sandbox. Expand to an all build if shared application or command header changes prevent bounded coverage. Decide test scope independently. Reuse passing evidence against unchanged inputs.
 - [ ] Replay native desktop and current-window modes with edge placement, mixed DPI, small docks, rapid menu switching, keyboard-only operation, focus loss and menu-triggered dialogs. Cover macOS and Win64 native window behavior. Record tested revisions, targets, settings, artifact locations and remaining gaps here. Keep raw samples and screenshots under ignored build output.
-- [ ] Reconcile transitional text with implemented runtime and editor contracts. Validate the plan and documentation. Close only evidence-backed checks.
+- [x] Reconcile transitional text with implemented runtime and editor contracts. Validate the plan and documentation. Close only evidence-backed checks.
 
 Exit when consumer searches show no obsolete menu path, acceptance evidence covers the final relevant inputs and no required platform or interaction gate remains open.

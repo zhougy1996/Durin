@@ -15,7 +15,6 @@ namespace Durin
 	class DTransactor;
 	class FComponentCreation;
 	class MOverlay;
-	class MModalLayer;
 	class MSearchBox;
 	class MTreeView;
 	class MTreeRow;

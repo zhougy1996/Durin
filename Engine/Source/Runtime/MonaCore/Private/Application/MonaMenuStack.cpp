@@ -297,11 +297,7 @@ namespace Durin
 		Menu->bFocusable = bool(InitialFocus);
 		Menu->HoverOpenedAt = HoverOpenTime;
 		Menu->ParentWindow = Depth && Parent->GetOwnedWindow() ? Parent->GetOwnedWindow() : Root.HostWindow.lock();
-		if (Depth)
-		{
-			Menu->RequestedMethod = Stack.front()->RequestedMethod;
-			if (Anchored) Menu->Effect = FPopupTransitionEffect::SubMenu;
-		}
+		if (Depth) Menu->RequestedMethod = Stack.front()->RequestedMethod;
 		if (Menu->bHosted) Menu->RequestedMethod = EPopupMethod::UseCurrentWindow;
 		Menu->Method = Menu->RequestedMethod.value_or(Root.PopupWorkArea ? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow);
 		Stack.push_back(Menu);

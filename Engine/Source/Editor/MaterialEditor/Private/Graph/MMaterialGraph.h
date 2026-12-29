@@ -4,7 +4,6 @@
 #include "Widgets/MWidget.h"
 #include "Thumbnail/AssetThumbnail.h"
 
-namespace Durin { class MModalLayer; }
 
 namespace Durin::MaterialEditor
 {

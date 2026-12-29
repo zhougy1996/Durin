@@ -40,7 +40,7 @@ namespace Durin::LevelEditor
 			auto Bar = std::make_shared<MHorizontalBox>();
 			auto Stack = std::make_shared<MOverlay>();
 			RenderOptions = Options;
-			Options->Attach(Bar, Stack, Scene);
+			Options->Attach(Bar, Scene);
 			auto Tools = std::make_shared<MClippingHorizontalBox>();
 			Bar->AddChild(Tools, FMonaBoxSize::Fill());
 			FMultiBoxBuilder::FOverflowItems Overflow;

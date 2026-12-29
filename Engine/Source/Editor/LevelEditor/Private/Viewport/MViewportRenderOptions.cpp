@@ -271,7 +271,7 @@ namespace Durin::LevelEditor
 		};
 	}
 
-	auto FViewportRenderOptions::Attach(const std::shared_ptr<MHorizontalBox>& Bar, const std::shared_ptr<MOverlay>& Stack,
+	auto FViewportRenderOptions::Attach(const std::shared_ptr<MHorizontalBox>& Bar,
 		const std::shared_ptr<MWidget>& Scene) -> void
 	{
 		View = Scene;
@@ -281,7 +281,6 @@ namespace Durin::LevelEditor
 		Button->SetName("RenderOptions");
 		Button->SetStyleRole(&FMonaStyles::Tool);
 		Bar->AddChild(Button, {}, {.Padding = {0, 0, 2, 0}});
-		Stack->AddChild(Layer, 2);
 	}
 
 	auto FViewportRenderOptions::Refresh(bool Visible, bool Compact) -> void
@@ -301,14 +300,14 @@ namespace Durin::LevelEditor
 					T.Editor->GetBufferCaptureStatus()));
 			else Button->SetToolTipText(Title);
 		}
-		if (!Layer->IsCollapsed() && T != Opened) Layer->Close();
-		if (Layer->IsCollapsed()) UpdateCapture = {};
+		if (auto Active = Menu.lock(); Active && T != Opened) Active->Dismiss();
+		if (Menu.expired()) UpdateCapture = {};
 		else if (UpdateCapture) UpdateCapture(T);
 	}
 
 	auto FViewportRenderOptions::Open() -> void
 	{
-		if (!Layer->IsCollapsed()) return Layer->Close();
+		if (auto Active = Menu.lock()) return Active->Dismiss();
 		auto Scene = View.lock();
 		const auto T = Resolve();
 		if (!Scene || !Scene->IsMounted() || !T.Client || !T.Access.bCanEditRenderSettings) return;
@@ -316,7 +315,7 @@ namespace Durin::LevelEditor
 		UpdateCapture = {};
 		FForm Form{[Weak = weak_from_this(), T] {
 			auto Self = Weak.lock();
-			return Self && Self->Layer->IsMounted() && !Self->Layer->IsCollapsed() && Self->Resolve() == T ? T : Target{};
+			return Self && !Self->Menu.expired() && Self->Resolve() == T ? T : Target{};
 		}, UpdateCapture};
 		auto Shading = Form.Choice("Shading", [](auto& S) -> auto& { return S.Mode.RenderMode; }, RenderModeOptions);
 		Form.Choice("Rasterization", [](auto& S) -> auto& { return S.Mode.RasterMode; }, RasterModeOptions);
@@ -403,17 +402,21 @@ namespace Durin::LevelEditor
 		Form.Action("Reset Debug Views", EditSettings(ResetDebugViews));
 		if (UpdateCapture) UpdateCapture(T);
 		auto Content = std::make_shared<MVerticalBox>();
-		auto Header = std::make_shared<MHorizontalBox>();
-		Header->AddChild(std::make_shared<MLabel>(T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
-			&FMonaStyles::Heading), FMonaBoxSize::Fill());
-		Header->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [Weak = std::weak_ptr(Layer)] { if (auto Menu = Weak.lock()) Menu->Close(); }}));
-		Content->AddChild(Header);
+		Content->AddChild(std::make_shared<MLabel>(T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
+			&FMonaStyles::Heading));
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Form.Rows);
 		Content->AddChild(Scroll, FMonaBoxSize::Fill());
+		Content->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
+			if (auto Self = Weak.lock())
+				if (auto Active = Self->Menu.lock()) Active->Dismiss();
+		}}));
 		auto Box = std::make_shared<MSizeBox>();
 		Box->SetConstraints({.Override = 416.f}, {.Override = 520.f});
 		Box->SetContent(Content);
-		Layer->Open(Box, Shading, Scene, Scene, Scene->GetArrangedGeometry().Bounds.Min);
+		auto Panel = std::make_shared<MBorder>();
+		Panel->SetContent(Box, {.Padding = {8, 8, 8, 8}});
+		Scene->RequestFocus();
+		Menu = Scene->PushMenu(Panel, Scene->GetArrangedGeometry().Bounds.Min, FPopupTransitionEffect::TypeInPopup);
 	}
 }

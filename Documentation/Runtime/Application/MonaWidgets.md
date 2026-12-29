@@ -717,7 +717,7 @@ The native adapter sends `RightDown` and `RightUp`. An unclaimed release on the 
 
 Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation.
 
-For a blocking card, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
+For a blocking card, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. The layer centers the card within its bounds. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
 
 MNumericDrag::Create builds a horizontal box with Auto caption and units and a Fill value. Supply unpadded strings in FMonaNumber. The field switches between its label and editor and exposes one Tab stop. The editor requests focus after the tree edits take effect. Enter and Escape return focus to the field. Tab leaves focus on the next control. Each label passes its own UTF-8 run to DirectWrite for shaping, measurement and system font fallback. Install Chinese fonts for Chinese text. Each label retains its current immutable layout, bounded to 4096 by 1024 logical pixels. The font service has no caption, digit-column or complete-string cache.
 
@@ -744,7 +744,7 @@ Editable controls use `MWidget::AssignAttribute` when local input and the model 
 
 For short fixed option lists, `MComboBox::SetFitOptions(true)` reserves the widest option in the desired width alongside the caption, padding and arrow. The control caches that width until font metrics or surface scale change. A parent may still constrain the allocation. The default measures the displayed value only.
 
-MComboBox keeps focus while its temporary MScrollBox is open. The root hosts one popup separately from content measurement, arranges it after the anchor and tests it first. Mona chooses the side with room and limits the menu to the surface. Opening creates one row per option. Scrolling arranges the visible range. Moving the highlight never publishes a choice. Escape, an outside press, loss of focus, clipping out the anchor or removing it dismisses the menu. The outside press is consumed.
+`MComboBox` keeps focus while its list is open. The root measures the menu independently and tests it before the background. A combo inside a popup opens another menu level. Choosing a value closes only the combo list. Opening creates one row per option. Scrolling arranges the visible range. Moving the highlight never publishes a choice. Escape, an outside press, loss of focus, clipping out the anchor or removing it dismisses the menu. The outside primary press is consumed.
 
 In a non-Shipping Windows build, set `DURIN_MONA_SAMPLE=controls` to open **Mona Settings**. Launch owns the [settings tree](../../../Engine/Source/Runtime/Launch/Private/MonaSettings.cpp). The in-memory tests compile that same builder independently of the native host. A vertical splitter separates the scrolling form from its preview. A two-column grid keeps captions and numeric controls aligned. Drag the divider, adjust size and opacity, cancel a numeric drag, reset, then shrink the window to check scrolling and focus reveal. The preview is local to this sample. Its window follows approved host destruction and can be closed independently.
 
@@ -883,7 +883,7 @@ present the returned popup layer separately. Its bounds are owner-relative
 and its immutable elements use popup-local coordinates. Removing the work
 area restores inline painting. Use `GetMenuCount()` and `GetPopupLayer(Depth)`
 to present the active chain in parent-first order. Depth zero is the root menu.
-The entire chain shares the work area selected at the top-level anchor.
+The entire chain shares the work area selected at the root summon point or anchor.
 
 ### Menu stack
 
@@ -903,8 +903,8 @@ owner retires its handle. `IMenu::Dismiss` targets that instance and broadcasts
 `GetOnMenuDismissed` once. `PushHostedMenu` returns the content for an
 `IMenuHost` to mount and paint. The host removes it on dismissal.
 
-The anchored `ShowPopup` path requires a focused first anchor or a peer
-transfer. Its root arranges and paints the chain
+An interactive `ShowPopup` starts at a focused anchor or transfers between peers.
+Programmatic `SetIsOpen` can request focus for a specific user. Its root arranges and paints the chain
 for both native and inline presentation. Another root can dismiss it with
 an outside press. Native close targets a menu ID and removes that branch only.
 The desktop user's tooltip target follows the pointer across hosts and clears
@@ -918,7 +918,7 @@ A row inside a mounted menu can push a child without acquiring focus.
 Pushing a sibling replaces the old branch. Dismissal removes descendants
 before their parents. Deferred dismissals target the original popup instance.
 Submenus prefer the right edge of the row and flip left when space is limited.
-An outside press dismisses the chain and consumes the press.
+An outside primary press dismisses the chain and consumes the press. A right press can start a fresh gesture after dismissal.
 
 Build levels with `FMenuBuilder` and headings with `FMenuBarBuilder`. Use
 `BeginSection` and `EndSection` for groups. `MakeWidget` creates an
