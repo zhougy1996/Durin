@@ -130,10 +130,21 @@ investigation machinery out of permanent production interfaces.
 
 ## Test observable behavior
 
-Test the contract at the boundary that owns it. Include meaningful failure
-cases and verify what remains observable after failure. For the instance
-example, test rejection of duplicate IDs, preservation of the last valid
-snapshot on rejection when promised, and safe execution after unregistration.
+Apply these admission rules only to tests and support code kept in the repository.
+Temporary checks during development are unrestricted by these rules.
+
+1. Check existing coverage first. Prefer reusing, updating, or merging tests.
+2. Add a test only for a distinct uncovered behavior introduced by a feature,
+   exposed by a bug, or missing from existing coverage. Pure refactoring
+   normally needs no new tests.
+3. Verify observable outcomes, including what remains true after failure.
+   Avoid assertions about private state, call order, or implementation structure.
+4. Test each guarantee at the lowest practical boundary that owns it. Combine
+   similar cases and reserve higher layers for distinct integration risks.
+5. Reuse targets and fixtures. Require a concrete need for new targets, shared
+   infrastructure, production test hooks, or privileged access.
+6. Remove obsolete, redundant, or implementation-bound checks as behavior and
+   implementations evolve. Preserve coverage for every surviving guarantee.
 
 Apply the implementation replacement test. If a different implementation meets
 every supported caller requirement, including format, lifetime, concurrency
@@ -146,7 +157,6 @@ Keep checks of private call order, helper counts or storage layout with the
 algorithm they exercise. Replace or retire those tests with the algorithm.
 Prefer an existing public operation or a narrow internal test fixture over
 exposing mutable production state.
-When simplifying a contract, retain coverage for every guarantee that survives.
 
 ## Review the diff
 

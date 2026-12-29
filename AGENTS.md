@@ -38,6 +38,10 @@ when it changes or needed context is unavailable.
 
 ## Validation Strategy
 
+- Protect required behavior with minimal maintenance cost. Existing tests can
+  fully validate a change. Use temporary tests freely during development.
+  Apply the [test admission rules](Documentation/Development/Standards/CodeQuality.md#test-observable-behavior)
+  only to tests and support code retained in the repository.
 - Choose the smallest target set covering the changed behavior and consumers.
   Combine compatible targets per preset in one `build A B` or `test ATests BTests`
   invocation. Tests build their dependencies. Build only uncovered artifacts

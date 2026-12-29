@@ -8,6 +8,11 @@ Honor explicit acceptance gates and report validation performed or omitted.
 Documentation-only changes need document validation and diff review, without
 native builds or tests unless executable behavior or an explicit gate requires them.
 
+Use temporary tests, reproducers, and diagnostics as needed during development.
+Remove your temporary changes before handoff. Apply the
+[test admission rules](../Development/Standards/CodeQuality.md#test-observable-behavior)
+to anything you keep as permanent test coverage or infrastructure.
+
 Choose the smallest selection covering the changed behavior and its consumers.
 Use `test list` to inspect a domain before running it.
 
