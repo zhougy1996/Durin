@@ -1,5 +1,3 @@
-#include "Framework/WorkspaceDialogForm.h"
-#include "Widgets/MControls.h"
 #include "KeepSimulationChanges.h"
 #include "FLevelEditorToolkit.h"
 #include "Workspace/LevelEditorCommands.h"
@@ -471,86 +469,6 @@ namespace Durin::LevelEditor
 		const auto Result = KeepSimulationChanges(*Editor,
 			SelectedOnly ? EKeepSimulationScope::SelectedActors : EKeepSimulationScope::AllActors, Actors);
 		if (!Result) SetError(Result.error());
-	}
-
-	auto FLevelEditorToolkit::ShowChoices(EChoice Choice) -> void
-	{
-		if (!RequestDeactivate() || HasPendingOperation()) return;
-		auto* World = Context->EditorHost->GetEditorWorld();
-		if (!World) return;
-		ChoiceDialog = std::make_shared<FWorkspaceDialog>();
-		switch (Choice)
-		{
-		case EChoice::Level: ChoiceDialog->Title = "Edit Level"; break;
-		case EChoice::GameMode: ChoiceDialog->Title = "Root Map Game Mode"; break;
-		case EChoice::EditMode: ChoiceDialog->Title = "Viewport Editing Mode"; break;
-		}
-		auto Form = MWorkspaceDialogForm::Create(ChoiceDialog, 480.f, 320.f);
-		auto Scroll = std::make_shared<MScrollBox>();
-		auto Rows = std::make_shared<MVerticalBox>();
-		auto Add = [&](std::string Label, bool Current, std::function<void()> Select) {
-			auto Row = MNew<MButton>({.Caption = std::move(Label), .OnClick = [this, Weak = weak_from_this(), Dialog = std::weak_ptr(ChoiceDialog),
-				Target = TWeakObjectPtr<DWorld>(World), Select = std::move(Select)] {
-				auto Owner = Weak.lock();
-				if (!Owner || !ChoiceDialog || ChoiceDialog->bCancelled || Dialog.lock() != ChoiceDialog) return;
-				ChoiceDialog.reset();
-				if (Target.Get() && Target.Get() == Context->EditorHost->GetEditorWorld()
-					&& CanEditCurrentLevel() && !HasPendingOperation()) Select();
-			}});
-			if (Current) Row->SetStyleRole(&FMonaStyles::Primary);
-			Rows->AddChild(Row, {}, {.Padding = {0, 0, 0, 4}});
-		};
-		if (Choice == EChoice::EditMode)
-		{
-			const auto Active = SceneViewportPanel->GetEditModeManager().GetActiveModeId();
-			for (const auto* Mode : GetAssetEditorSubsystem()->GetAvailableModes(*this))
-			{
-				const auto& Info = Mode->GetModeInfo();
-				Add(Info.DisplayName, Active == Info.Id, [this, Id = Info.Id] {
-					if (!ActivateViewportEditMode(Id)) SetError("The editing mode is no longer available.");
-				});
-			}
-		}
-		else if (Choice == EChoice::GameMode)
-		{
-			auto Mode = [&](std::string Label, DClass* Class, bool Current) {
-				Add(std::move(Label), Current, [this, Class] {
-					if (!SetRootGameMode(Class)) SetError("Could not change the root map's Game Mode.");
-				});
-			};
-			bool Found = World->DefaultGameMode.IsNone();
-			Mode("Inherit Project Default", nullptr, Found);
-			for (auto* Class : GetDerivedClasses(AGameMode::StaticClass(), true))
-			{
-				if (!CanConstructObjectOfClass(Class, AGameMode::StaticClass())) continue;
-				const auto Name = Class->GetQualifiedName();
-				Found |= Name == World->DefaultGameMode;
-				Mode(Name.ToString(), Class, Name == World->DefaultGameMode);
-			}
-			if (!Found) Rows->AddChild(std::make_shared<MLabel>("Unavailable: " + World->DefaultGameMode.ToString()));
-		}
-		else
-		{
-			auto Level = [&](std::string Label, DLevelStreaming* Entry, bool Current) {
-				Add(std::move(Label), Current, [this, Target = TWeakObjectPtr<DLevelStreaming>(Entry), Persistent = !Entry] {
-					if (!Persistent && !Target.Get()) return;
-					std::string Error;
-					if (Context->EditorHost->MakeLevelCurrent(Target.Get(), Error)) ActivateCurrentLevel();
-					else SetError(std::move(Error));
-				});
-			};
-			Level("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetPersistentLevel());
-			for (const auto& Entry : World->GetStreamingLevels())
-				if (Entry && !Cast<DWorldPartitionCell>(Entry.Get()))
-					Level(std::format("{} ({})", Entry->GetName(), Entry->GetWorldAsset().ToSoftObjectPath().ToString()),
-						Entry.Get(), Entry->GetLoadedLevel() == World->GetCurrentLevel());
-		}
-		Scroll->AddChild(Rows);
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-		ChoiceDialog->InitialFocus = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(ChoiceDialog)] {
-			if (auto Dialog = Weak.lock()) Dialog->bCancelled = true;
-		}});
-		Form->AddChild(ChoiceDialog->InitialFocus, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
 	}
 
 	auto FLevelEditorToolkit::EnsureOutliner() -> FMonaWorldOutliner&

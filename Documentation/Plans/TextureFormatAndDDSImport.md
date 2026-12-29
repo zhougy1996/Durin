@@ -2,16 +2,50 @@
 
 Summary: Import legacy and DX10 DDS textures through checked format, source, build and cook boundaries, including headless FBX references and verified reuse of compatible BC blocks.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
 
-Stages 0 through 7 complete. Stage 8 remains open for native macOS Metal
-qualification. No UI change or new UI dependency. Windows receipts below
-use Win64-Debug-DurinEditor with Vulkan under `Build/.agent-state/logs/`.
+Stages 0 through 8 complete. The DDS parser and import helpers have no UI
+dependency. The final change extends only the existing Metal test and this plan.
+
+### Stage 8 acceptance
+
+On 2026-12-30, `3ddd402a7` plus the sampling assertions passed on Apple M4
+with native BC support (`Build/DDS-device.log`), MacOS-arm64-Debug-DurinEditor
+and `DURIN_RHI_VALIDATION=on`. Reports below are relative to `Build/`.
+
+- `DDS-metal.xml` and `DDS-metal-cases.log` record 69 passing
+  MetalRHIHeadlessTests cases. Inline and threaded compute sampled a 4×4
+  R16 UNORM field (0x4000) and a BC3 block (RGB565 endpoint 0x8000).
+  Expected red bytes were 64, 132 linear and 59 sRGB, within one unit.
+  Transfer coverage includes R16 bytes, pitched BC3 rows, cube faces,
+  mip tails and rejected usages.
+- `DDS-final.xml` records passes for ImageCodecTests, RHITransferValidationTests,
+  TargetPlatformTests, TextureTests, TextureCompressionQualificationTests,
+  DerivedDataTextureQualificationTests, TextureImportWorkflowTests,
+  AssetImportTests, SceneImportTests and SceneImportRenderingTests.
+  Its Metal run failed during fixture development. The final run above
+  supersedes it after correcting upload state and synchronizing repeated
+  writes to the sample buffer. No other target consumed the changed test.
+- The [Win64 formatter verification](Archive/2026-12/ArchiveFormatterComposition.md#verification-for-stages-34)
+  at `b9823b989` passed all 136 ordinary Debug Editor targets after the
+  archive and bulk integrity changes, including TextureCookIntegrationTests
+  and VulkanRHIIntegrationTests. Reported skips were unrelated to DDS.
+  Compared with that revision, DDS fixtures, cooked texture serialization,
+  the sliced DDS cook case, Vulkan texture upload and sampling tests are
+  unchanged. Later tracing edits affect event labels and profiling. The
+  debug triangle helper moved in a separate material draw case. Current
+  scene rendering and import coverage passed on Mac as recorded above.
+  This reuses Windows evidence. No Windows rerun was performed on Mac.
+
+### Earlier Windows evidence
+
+Windows receipts below use Win64-Debug-DurinEditor with Vulkan under
+`Build/.agent-state/logs/`.
 
 Import simplification on `2a4d6bb05` plus this change
 
@@ -64,9 +98,6 @@ Initial Stage 6 and 7 implementation on `dcd746934` through `2a4d6bb05`
   decoder and compression scratch, runtime and test overhead for this case.
   It is not an allocator-only measurement. Layout-only probes straddle both
   512 MiB limits. Compilation and cook estimates include retained storage.
-- Run `MetalRHIHeadlessTests` on a macOS host with BC support. The extended
-  BC3 block-row and mip-tail tests and R16 UNORM transfer test have not been
-  built or run on Windows. Verify native sampling and transfer before closure.
 
 Stage 5 validated on Win64-Debug-DurinEditor against `d3409dd50` plus this
 stage's changes. Local receipts under `Build/.agent-state/logs/`
@@ -92,7 +123,7 @@ Stage 5 decisions
   authored source or cooked payload schemas.
 - The Vulkan cook test changes only the tail, reimports, removes the files,
   reloads cold and samples 42 face locations and eight Z slices across mips.
-  Metal remains a separate Stage 8 host gate.
+  Stage 8 covers Metal separately.
 
 Stage 4 validated on 2026-12-26 against `2a70a7b45` plus this stage's
 changes on Win64-Debug-DurinEditor, MSVC 14.44 outside the sandbox.
@@ -139,8 +170,7 @@ Stage 4 decisions on 2026-12-26
   Volume recipe revision 4 invalidates affected derived data. Stage 4 did
   not yet enable volume DDS import. Existing source and payload schemas are unchanged.
 - Windows Vulkan is the supported Stage 4 sampling backend. Metal translation
-  and BC capability checks changed, but native Mac validation remains due
-  in Stage 8. See [Texture System](../Runtime/Assets/Families/TextureSystem.md)
+  and BC capability checks were validated in Stage 8. See [Texture System](../Runtime/Assets/Families/TextureSystem.md)
   for the active import and recipe contract.
 
 Stage 3 boundary revision: keep cancellation in asset tasks and
@@ -587,7 +617,7 @@ Depends on Stages 5 through 7. Close only with reproducible evidence.
   blocks, captured bytes, scratch and output separately. Measure peak live
   bytes against the current 1 GiB 2D recipe admission estimate. Adjust
   admission before enabling any path that exceeds its reservation.
-- [ ] Run headless regressions for existing texture families and scene formats,
+- [x] Run headless regressions for existing texture families and scene formats,
   editor-free cooked loading, supported backend uploads and unsupported
   profile diagnostics. Verify no UI dependencies were introduced.
 - [x] Publish implemented contracts in [Core](../Runtime/Core/ImageCodec.md),
@@ -596,7 +626,7 @@ Depends on Stages 5 through 7. Close only with reproducible evidence.
   [volumes](../Runtime/Assets/Families/VolumeTextures.md) and
   [import](../Editor/Architecture/Assets/AssetImportFramework.md).
   Update RHI and module ownership documentation for changed boundaries.
-- [ ] Record tested revisions, configurations, fixtures, target selections,
+- [x] Record tested revisions, configurations, fixtures, target selections,
   raw evidence locations, remaining platform gaps and applicability to final
   inputs in Current Status. Validate documentation and close the plan only
   once required gates have passed.

@@ -28,16 +28,36 @@ namespace Durin
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
+	inline constexpr FMonaMargin PanelToolbarPadding{6, 3, 6, 3};
+
+	class MEditorDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
+	{
+	public:
+		MEditorDivider() { InitializeStyle({}); }
+
+	private:
+		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		{
+			auto Divider = Style;
+			Divider.ScaleTintOpacity(.5f);
+			SetBrush(Divider);
+		}
+	};
+
 	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:
-		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role) { SetStyleRole(Role); }
+		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role, bool SquareCorners = false)
+			: bSquareCorners(SquareCorners) { SetStyleRole(Role); }
 	private:
+		bool bSquareCorners;
 		FMonaBrush Brush;
 		auto ApplyStyle(const FMonaBrush& Value) -> void override
 		{
-			if (Brush == Value) return;
-			Brush = Value;
+			auto Next = Value;
+			if (bSquareCorners) Next.Shape.Radius = 0;
+			if (Brush == Next) return;
+			Brush = std::move(Next);
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -54,6 +74,7 @@ namespace Durin
 			MONA_ARGUMENT(EEditorIcon, CheckedIcon, EEditorIcon::Count)
 			MONA_ARGUMENT(std::string, Hint)
 			MONA_ARGUMENT(std::string, CheckedHint)
+			MONA_ARGUMENT(bool, TabIndicator, false)
 			MONA_ATTRIBUTE(bool, Compact)
 			MONA_ATTRIBUTE(bool, IsEnabled, true)
 			MONA_ATTRIBUTE(bool, IsVisible, true)
@@ -75,6 +96,7 @@ namespace Durin
 		auto Construct(const FArguments& Args) -> bool
 		{
 			CheckedIcon = Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon;
+			bTabIndicator = Args._TabIndicator;
 			Hint = Args._Hint;
 			CheckedHint = Args._CheckedHint;
 			Initialize(Args._LabelStyle, Args._Gap);
@@ -106,9 +128,10 @@ namespace Durin
 			auto Apply = [this](const FMonaUIActionState& Value) {
 				SetCollapsed(!Value.bVisible);
 				SetEnabled(Value.bEnabled);
-				SetChecked(Value.bChecked);
+				if (!bTabIndicator) SetChecked(Value.bChecked);
 				const auto Id = Value.bChecked ? CheckedIcon : Icon;
-				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id));
+				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id),
+					Id == EEditorIcon::Play ? &FMonaStyles::SuccessMark : nullptr);
 				UpdateText();
 			};
 			if (Entry.HasDynamicState() || Args._IsEnabled.IsBound() || Args._IsVisible.IsBound())
@@ -122,6 +145,16 @@ namespace Durin
 				Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
 					[this](FMonaInputChord) { UpdateHint(); });
 			else Shortcut.Assign(*this, Entry.Shortcut, [this](const std::string&) { UpdateHint(); });
+		}
+
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (!bTabIndicator || !State.Get().bChecked) return MIconButton::OnPaint(Out, Bounds, Clip);
+			const auto& Dock = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
+			Dock.Foreground.Background.Paint(Out, Bounds, Clip);
+			MIconButton::OnPaint(Out, Bounds, Clip);
+			Bounds.Max.y = std::min(Bounds.Max.y, Bounds.Min.y + 2.f);
+			Dock.Active.Paint(Out, Bounds, Clip);
 		}
 
 		auto UpdateText() -> void
@@ -141,6 +174,7 @@ namespace Durin
 
 		FMonaMenuEntry Entry;
 		EEditorIcon Icon, CheckedIcon;
+		bool bTabIndicator = false;
 		std::string Hint, CheckedHint;
 		TMonaAttribute<FMonaUIActionState> State;
 		TMonaAttribute<bool> Compact;

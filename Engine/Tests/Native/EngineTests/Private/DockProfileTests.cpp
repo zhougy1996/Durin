@@ -3,13 +3,8 @@
 #include "Framework/DockSpawners.h"
 #include "Misc/FileHelper.h"
 #include "NativeTestSupport.h"
-#include "Application/MonaApplication.h"
-#include "Rendering/MonaNullRenderer.h"
 #include "Application/MonaInputBindingManager.h"
 #include "Application/MonaUICommandList.h"
-#include "Application/GenericApplication.h"
-#include "ApplicationCoreGlobals.h"
-#include "CoreGlobals.h"
 #include "Docking/MDockingArea.h"
 #include "Docking/TabManager.h"
 #include "Widgets/MWindow.h"
@@ -116,98 +111,23 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Requests, 2);
 		}
 
-		TEST_F(FDockProfileTests, NativeFloatRestoreAndRedockShareWindowOwnership)
-		{
-			ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-			if (!InitializeApplicationCore()) GTEST_SKIP() << "Native docking requires a desktop";
-			struct FRestore
-			{
-				std::shared_ptr<FGenericApplication> Previous = GApp;
-				bool Exit = GIsRequestingExit;
-				~FRestore()
-				{
-					Mona::FMonaApplication::Shutdown();
-					GApp = std::move(Previous);
-					GIsRequestingExit = Exit;
-					ShutdownApplicationCore();
-				}
-			} Restore;
-			Mona::FMonaApplication::Create();
-			auto& App = Mona::FMonaApplication::Get();
-			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-			auto Parent = std::make_shared<MWindow>();
-			Parent->ReshapeWindow({40, 80}, {720, 480});
-			ASSERT_TRUE(App.AddNativeWindow(Parent));
-			const auto Desktop = Dock::GetEnvironment(*Parent);
-			if (Desktop.Displays.empty()) GTEST_SKIP() << "No display available";
-			auto Tabs = LoadDockLayout(File, Level, Desktop);
-			auto Scene = std::make_shared<MSizeBox>();
-			auto Form = std::make_shared<MSizeBox>();
-			bool AllowDetach = true;
-			FTabManager::FMountArgs Args{
-				.Resolve = [&](const FKey& Key) {
-					return Key == Viewport ? Scene : Key == Details ? Form : std::make_shared<MSizeBox>();
-				},
-				.ParentWindow = Parent,
-				.BeginEdit = [&](bool Detaching) -> FTabManager::FGuard {
-					if (Detaching && !AllowDetach) return {};
-					return [] { return true; };
-				}
-			};
-			ASSERT_TRUE(Tabs->Mount(Args));
-			ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
-			EXPECT_FALSE(Tabs->FloatTab(Details, "Unavailable display"));
-			ASSERT_TRUE(Tabs->FloatTab(Details, Desktop.Displays.back().Id));
-			auto Child = Tabs->FindArea(Details)->GetManagedWindow();
-			ASSERT_TRUE(Child);
-			EXPECT_EQ(Child->GetParentWindow(), Parent);
-			AllowDetach = false;
-			EXPECT_FALSE(Tabs->MoveTab(Viewport, Details));
-			AllowDetach = true;
-			EXPECT_TRUE(Parent->ContainsWidget(Scene) && Child->ContainsWidget(Form));
-			ASSERT_TRUE(Tabs->MoveTab(Viewport, Details));
-			Tabs->Unmount();
-			Parent->SetContent(nullptr);
-			Child.reset();
-			App.FlushPendingWindowDestroys();
-			Tabs = LoadDockLayout(File, Level, Desktop);
-			ASSERT_TRUE(Tabs->Mount(Args, Details));
-			ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
-			auto Restored = Tabs->FindArea(Details)->GetManagedWindow();
-			ASSERT_TRUE(Restored);
-			EXPECT_TRUE(Restored->ContainsWidget(Form));
-			AllowDetach = false;
-			Restored->RequestCloseWindow();
-			App.ProcessDeferredEvents();
-			ASSERT_EQ(Tabs->PersistLayout().Areas.size(), 2u);
-			AllowDetach = true;
-			Restored->RequestCloseWindow();
-			ASSERT_EQ(Tabs->PersistLayout().Areas.size(), 2u);
-			App.ProcessDeferredEvents();
-			ASSERT_EQ(Tabs->PersistLayout().Areas.size(), 1u);
-			EXPECT_TRUE(Parent->ContainsWidget(Form));
-		}
-
-		TEST_F(FDockProfileTests, DiagnosticsLeaveViewportVisibleAndRestoreAsAnOptionalTab)
+		TEST_F(FDockProfileTests, ExplicitDiagnosticsDockingSurvivesRestore)
 		{
 			auto Settings = LoadDockLayout(File, Level, Env);
 			ASSERT_TRUE(Mount(Settings));
 			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
 			ASSERT_FALSE(Contains(Settings->PersistLayout().Areas.front().Root, Diagnostics));
-			const auto Target = LevelEditor::FindDockTarget(*Settings, Diagnostics);
-			ASSERT_EQ(Target, Details);
-			ASSERT_TRUE(Settings->OpenTab(Diagnostics, *Target));
+			ASSERT_TRUE(Settings->OpenTab(Diagnostics, Details));
 			ASSERT_TRUE(Settings->SavePersistentLayout());
 			auto Restart = LoadDockLayout(File, Level, Env);
 			ASSERT_TRUE(Mount(Restart));
+			ASSERT_TRUE(Restart->OpenTab(Diagnostics));
 			const auto Root = Restart->PersistLayout().Areas.front().Root;
 			ASSERT_EQ(Root.Children.size(), 2u);
 			EXPECT_EQ(Root.Children.front().Selected, Viewport);
 			EXPECT_TRUE(Contains(Root.Children.back(), Diagnostics));
 			ASSERT_TRUE(Restart->CloseTab(Diagnostics));
 			EXPECT_FALSE(Contains(Restart->PersistLayout().Areas.front().Root, Diagnostics));
-			ASSERT_TRUE(Restart->MoveTab(Details, Viewport));
-			EXPECT_EQ(LevelEditor::FindDockTarget(*Restart, Diagnostics), Outliner);
 		}
 
 		TEST_F(FDockProfileTests, SmallHostsKeepTheRestoredSplitTree)

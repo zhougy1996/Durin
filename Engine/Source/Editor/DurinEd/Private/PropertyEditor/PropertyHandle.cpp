@@ -122,7 +122,8 @@ namespace Durin::PropertyEditor
 				|| (RequireEditable && Target.GetEditState() != EPropertyEditState::Editable)) return {};
 			const auto* Field = Target.LeafProperty;
 			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array || Field->GetKind() == Kind::Map
-				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field) && !IsVectorStruct(GetChildStruct(*Field)))) return {};
+				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field)
+					&& !MatchesValueType<FLinearColor>(Field) && !IsVectorStruct(GetChildStruct(*Field)))) return {};
 			const DObject* Root = Target.Object;
 			if (const auto* Component = Cast<DActorComponent>(Root); Component && Component->GetOwner()
 				&& Component->GetCreationMethod() == EComponentCreationMethod::Native)

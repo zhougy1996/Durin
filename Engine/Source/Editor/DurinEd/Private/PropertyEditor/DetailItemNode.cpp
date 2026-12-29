@@ -34,6 +34,9 @@ namespace Durin
 				Binding = std::make_shared<FStringPropertyEdit>(Handle, *Property);
 			else if (Property->GetKind() == EPropertyGenFlags::Name)
 				Binding = std::make_shared<FNamePropertyEdit>(Handle, *Property);
+			// Multi-selection keeps per-channel editing so distinct alpha values survive RGB changes.
+			else if (GetChildStruct(*Property) == Z_Construct_DStruct_FLinearColor() && Handle->GetNumPerObjectValues() == 1)
+				Binding = std::make_shared<FColorPropertyEdit>(Handle, *Property);
 			else if (auto Numeric = FNumericPropertyEdit::BindScalar(Handle))
 				Binding = std::move(Numeric);
 			else return {};
@@ -137,12 +140,12 @@ namespace Durin
 		const bool SameSelection = std::ranges::equal(Generated->Matches, Generation.Matches);
 		if (SameSelection && Generated->Filter != ChildFilter && !Generated->Rebuild && Branch)
 		{
-			if (const auto* Type = GetChildStruct(*Branch->Handle->GetProperty()); Type && !PropertyGroup.bInlineComponents
-				&& Type != Z_Construct_DStruct_FLinearColor() && Branch->Handle->GetProperty()->GetArrayDim() == 1)
+			if (GetChildStruct(*Branch->Handle->GetProperty()) && !PropertyGroup.bInlineComponents
+				&& Branch->Handle->GetProperty()->GetArrayDim() == 1)
 			{
 				Generation.FlushFixed();
 				Generated->Filter = Branch->Filter = ChildFilter;
-				GenerateStructChildren(Type);
+				GenerateStructChildren();
 				return;
 			}
 		}
@@ -206,9 +209,11 @@ namespace Durin
 			if (!Fixed) return;
 			const auto Size = Fixed->GetSize();
 			if (!Size) return;
-			PropertyGroup = {"Fixed:" + Field->NamePrivate.ToString(), MakeMemberLabel(*Field),
+			PropertyGroup = {"Fixed:" + Field->NamePrivate.ToString(), std::format("{} ({})", MakeMemberLabel(*Field), Size->Minimum),
 				Field->GetMetaData("DefaultCollapsed") == "true"};
-			AddChild().Editor.emplace(Owner, "Elements", std::make_shared<FCollectionPropertyEdit>(Handle, Fixed, *Size));
+			auto& Summary = AddChild();
+			Summary.bCollectionHeader = true;
+			Summary.Editor.emplace(Owner, "Elements", std::make_shared<FCollectionPropertyEdit>(Handle, Fixed, *Size));
 			if (!Placement)
 			{
 				for (uint64 Index = 0; Index < Size->Minimum; ++Index)
@@ -253,29 +258,52 @@ namespace Durin
 			PropertyGroup = {(IsMap ? "Map:" : "Array:") + Field->NamePrivate.ToString(), std::string(Label), Collapsed};
 			auto Count = std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size);
 			Branch = std::make_unique<FBranch>(FBranch{&Owner, Handle, std::string(Label), std::string(Filter), Depth, Count});
-			AddChild().Editor.emplace(Owner, IsMap && Handle->GetNumPerObjectValues() > 1 ? "Common keys" : "Elements", Count);
+			auto& Summary = AddChild();
+			Summary.bCollectionHeader = true;
+			const bool CommonKeys = IsMap && Handle->GetNumPerObjectValues() > 1;
+			PropertyGroup.Label += Size->IsMixed() ? std::format(" ({}–{}, mixed)", Size->Minimum, Size->Maximum)
+				: CommonKeys ? std::format(" ({} common keys)", Size->Minimum) : std::format(" ({})", Size->Minimum);
+			Summary.Editor.emplace(Owner, CommonKeys ? "Common keys" : "Elements", Count);
 			const uint64 CommonCount = Size->IsMixed() ? 0 : Size->Minimum;
 			for (uint64 Index = 0; Index < CommonCount; ++Index)
 			{
 				const auto Element = Collection->GetElement(Index);
 				if (!Element) continue;
 				const auto Item = std::format("[{}]", Index);
-				AddChild().Editor.emplace(Owner, Item, std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size, Index));
-				if (IsMap) AddPropertyChild(Owner, Element->GetKeyHandle(), Item + " Key", {}, Depth + 1);
-				AddPropertyChild(Owner, Element, IsMap ? Item + " Value" : Item, Filter, Depth + 1);
+				auto Actions = std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size, Index);
+				auto& Row = AddChild();
+				if (IsMap)
+				{
+					Row.PropertyGroup = {"Entry:" + Item, Item};
+					auto& Menu = Row.AddChild();
+					Menu.bCollectionHeader = true;
+					Menu.Editor.emplace(Owner, Item, std::move(Actions));
+					Row.AddPropertyChild(Owner, Element->GetKeyHandle(), "Key", {}, Depth + 1);
+					Row.AddPropertyChild(Owner, Element, "Value", Filter, Depth + 1);
+				}
+				else if (auto Binding = BindScalar(Element))
+				{
+					Row.Editor.emplace(Owner, Item, std::move(*Binding));
+					Row.ElementActions = std::move(Actions);
+				}
+				else
+				{
+					Row.Editor.emplace(Owner, Item, std::move(Actions));
+					AddPropertyChild(Owner, Element, Item, Filter, Depth + 1);
+				}
 			}
 		}
+		else if (auto Binding = BindScalar(Handle)) Editor.emplace(Owner, Label, std::move(*Binding));
 		else if (const auto* Type = GetChildStruct(*Field))
 		{
 			PropertyGroup = {"Member:" + Field->NamePrivate.ToString() + ":" + std::string(Label),
 				std::string(Label), Collapsed, IsVectorStruct(Type) || Type == FPropertyRotation::StaticStruct()};
 			Branch = std::make_unique<FBranch>(FBranch{&Owner, Handle, std::string(Label), std::string(Filter), Depth});
-			GenerateStructChildren(Type);
+			GenerateStructChildren();
 		}
-		else if (auto Binding = BindScalar(Handle)) Editor.emplace(Owner, Label, std::move(*Binding));
 	}
 
-	auto FDetailItemNode::GenerateStructChildren(const DStruct* Type) const -> void
+	auto FDetailItemNode::GenerateStructChildren() const -> void
 	{
 		const auto& Handle = Branch->Handle;
 		auto* Owner = Branch->Owner.Get();
@@ -289,7 +317,6 @@ namespace Durin
 		}
 		ChildNodes.clear();
 		Children.clear();
-		bool Color = Type == Z_Construct_DStruct_FLinearColor();
 		VisitStructChildren(*Handle->GetProperty(), Branch->Filter, [&](const FProperty& Child, std::string_view Query) {
 			const auto It = Previous.find(&Child);
 			if (It != Previous.end())
@@ -304,10 +331,9 @@ namespace Durin
 				}
 			}
 			auto* Channel = AddPropertyChild(*Owner, Handle->GetChildHandle(Child.NamePrivate), MakeMemberLabel(Child), Query, Branch->Depth + 1);
-			if (Channel && Channel->Editor && (PropertyGroup.bInlineComponents || Color))
+			if (Channel && Channel->Editor && PropertyGroup.bInlineComponents)
 			{
 				Channel->Editor->StructHandle = Handle;
-				Color = false;
 			}
 			return false;
 		});

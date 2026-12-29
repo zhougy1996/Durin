@@ -1,6 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "PropertyEditor/DetailRowMenu.h"
-#include "PropertyEditor/MPropertyEditorColor.h"
+#include "Widgets/MColorPicker.h"
 #include "EditorIcons.h"
 #include "Styling/MonaBrush.h"
 
@@ -20,6 +20,8 @@ namespace Durin::PropertyEditor
 				if (!Params.Units.empty()) Text += std::format(" {}", Params.Units);
 				return Text;
 			}
+			else if constexpr (std::is_same_v<T, FColorPropertyEdit>)
+				return MColorPicker::FormatHex(Current, Binding.ShowAlpha());
 			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) return Current ? "On" : "Off";
 			else if constexpr (std::is_same_v<T, FStringPropertyEdit>) return Current;
 			else if constexpr (std::is_same_v<T, FNamePropertyEdit>) return Current.ToString();
@@ -70,14 +72,13 @@ namespace Durin::PropertyEditor
 					Reset = MakeReset(Context, Handle, Axis.empty() ? Row.Label : ParentGroup->Label + " (all axes)");
 				const TEditor<T> Editor{Binding, std::move(Initial), {Reset, Handle}};
 				if constexpr (std::is_same_v<T, FNumericPropertyEdit>) return MakeNumeric(Editor, Axis);
+				else if constexpr (std::is_same_v<T, FColorPropertyEdit>) return MakeColor(Editor);
 				else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) return MakeBool(Editor);
 				else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) return MakeEnum(Editor);
 				else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) return MakeObject(Editor);
 				else return MakeText(Editor);
 			}
 		}, Row.Binding);
-		if (Axis.empty() && Row.StructHandle)
-			Result.Supplement = MakeColorEditor(Row.StructHandle, Context, Rows);
 		return Result;
 	}
 }

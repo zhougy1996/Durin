@@ -190,8 +190,7 @@ namespace Durin
 	{
 		SetName("StatusBar");
 		auto Row = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-		AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-		AddChild(Row);
+		AddChild(Row, {.Limits = {26.f}});
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusBar>(shared_from_this()));
 		auto Badge = std::make_shared<MLabel>("", &FMonaStyles::Status);
 		Counts.Assign(*this, TAttribute<FCounts>::CreateLambda([this] {
@@ -227,25 +226,21 @@ namespace Durin
 		};
 		auto Add = [&](auto Member, EEditorIcon Icon) {
 			const bool Drawer = Member == &FStatusBarSource::ContentDrawer;
-			auto Args = MEditorTool::FArguments{}.LabelStyle(&FMonaStyles::Status).Gap(5)
+			auto Args = MEditorTool::FArguments{}.LabelStyle(&FMonaStyles::Caption).Gap(5).TabIndicator(true)
 				.IsVisible_Lambda([Weak, Drawer] {
 					auto Self = Weak.lock();
 					return Self && Self->IsBound() && (Drawer || !Self->IsCompact());
 				});
 			if (Drawer)
-				Args.Hint("Open Content Browser").Compact_Lambda([Weak] {
+				Args.Hint("Open Content Browser").CheckedHint("Close Content Browser").Compact_Lambda([Weak] {
 					auto Self = Weak.lock();
-					return Self && Self->GetSurfaceSize().x < 300;
+					return Self && Self->GetSurfaceSize().x < 340;
 				});
-			else if (Member == &FStatusBarSource::Activity) Args.Hint("Activity History");
 			auto Button = MNew<MEditorTool>({Entry(Member), Icon}, Args);
-			Row->AddChild(Button, {}, {.Padding = {4, 2, 4, 1}, .Vertical = EMonaAlign::Center});
+			Row->AddChild(Button, {}, {.Padding = {4, 0, 4, 0}});
 		};
 		Add(&FStatusBarSource::ContentDrawer, EEditorIcon::Folder);
 		Add(&FStatusBarSource::Console, EEditorIcon::Terminal);
-		Row->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-		if (Document) Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
-		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill());
 		Add(&FStatusBarSource::Activity, EEditorIcon::Activity);
 		Badge->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
@@ -261,6 +256,13 @@ namespace Durin
 			auto Self = Weak.lock();
 			return !Self || !Self->IsBound() || !Self->IsCompact();
 		}));
-		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddChild(Overflow, {}, {.Padding = {3, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+		if (Document)
+		{
+			Row->AddChild(std::make_shared<MEditorDivider>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
+		}
+		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill(),
+			{.Padding = {8, 0, 4, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 	}
 }

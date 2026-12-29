@@ -43,6 +43,7 @@ namespace Durin
 		auto GetAssetClassPath() const -> std::string override;
 		auto GetAssetDisplayName() const -> std::string override { return "Level"; }
 		auto GetAssetIcon() const -> std::string override;
+		auto GetAssetColor() const -> std::array<float, 4> override { return {0.86f, 0.55f, 0.09f, 1.f}; }
 		auto GetAssetCategories() const -> std::vector<std::vector<std::string>> override { return {{"Level"}}; }
 		auto DefersActivationToOpen() const -> bool override { return true; }
 		auto PrepareToActivateAssets(const FAssetActivateArgs& Args) const -> std::vector<FAssetOpenTarget> override;

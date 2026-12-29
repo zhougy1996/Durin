@@ -68,11 +68,10 @@ namespace Durin::PropertyEditor
 					auto* Actor = Entry.Get();
 					FSoftObjectPtr Soft;
 					if (!ResolveActor(Actor, World, Soft)) continue;
-					auto Label = std::format("{} ({})", Actor->GetActorLabel(),
-						Soft.IsNull() ? Actor->GetObjectPath() : Soft.ToSoftObjectPath().ToString());
-					if (!StringUtils::ContainsInsensitive(Label, Text)) continue;
+					FChoice Display{Actor->GetActorLabel(), Soft.IsNull() ? Actor->GetObjectPath() : Soft.ToSoftObjectPath().ToString()};
+					if (!StringUtils::ContainsInsensitive(Display.Name, Text) && !StringUtils::ContainsInsensitive(Display.Path, Text)) continue;
 					if (Next.size() == Config.MaxSearchResults) { Truncated = true; break; }
-					Next.push_back({TObjectKey<AActor>(Actor), std::move(Label)});
+					Next.push_back({TObjectKey<AActor>(Actor), std::move(Display)});
 				}
 				if (Truncated) break;
 			}
@@ -84,14 +83,14 @@ namespace Durin::PropertyEditor
 		return true;
 	}
 
-	auto FReferencePicker::Labels() const -> std::vector<std::string>
+	auto FReferencePicker::Choices() const -> std::vector<FChoice>
 	{
-		std::vector<std::string> Result;
+		std::vector<FChoice> Result;
 		if (Assets)
 		{
-			for (const auto& Path : Assets->Matches()) Result.push_back(Path.ToString());
+			for (const auto& Path : Assets->Matches()) Result.push_back({std::string(Path.GetAssetName()), Path.ToString()});
 		}
-		else for (const auto& Choice : Actors) Result.push_back(Choice.Label);
+		else for (const auto& Choice : Actors) Result.push_back(Choice.Display);
 		return Result;
 	}
 
@@ -168,6 +167,20 @@ namespace Durin::PropertyEditor
 		return Actor && Actor->GetLevel() == Actors->Level.ResolveObjectPtr() && SelectActor(Actor, Request);
 	}
 
+	static auto ObjectKey(const FReferenceValue& Value) -> FObjectKey
+	{
+		if (const auto* Weak = std::get_if<FWeakObjectPtr>(&Value)) return Weak->GetKey();
+		return std::get<FObjectKey>(Value);
+	}
+
+	auto FReferencePicker::ObjectPath(const FReferenceValue& Value) -> std::string
+	{
+		if (const auto* Soft = std::get_if<FSoftObjectPath>(&Value)) return Soft->IsValid() ? Soft->ToString() : "None";
+		const auto Key = ObjectKey(Value);
+		if (auto* Object = Key.ResolveObjectPtr()) return Object->GetObjectPath();
+		return Key.IsNull() ? "None" : "";
+	}
+
 	auto FReferencePicker::Execute(EReferenceAction Action, const FReferenceActions& Host,
 		const FReferenceValue& Current, FReferenceAssignment& Request) const -> bool
 	{
@@ -191,17 +204,7 @@ namespace Durin::PropertyEditor
 			return false;
 		}
 
-		DObject* Object = nullptr;
-		std::string Text;
-		if (const auto* Soft = std::get_if<FSoftObjectPath>(&Current))
-			Text = Soft->IsValid() ? Soft->ToString() : "None";
-		else
-		{
-			const auto Key = bWeak ? std::get<FWeakObjectPtr>(Current).GetKey() : std::get<FObjectKey>(Current);
-			Object = Key.ResolveObjectPtr();
-			if (Object) Text = Object->GetObjectPath();
-			else if (Key.IsNull()) Text = "None";
-		}
+		const auto Text = ObjectPath(Current);
 		if (Action == EReferenceAction::Copy)
 		{
 			if (!Text.empty() && Host.Copy && Host.Copy(Text)) return true;
@@ -210,7 +213,7 @@ namespace Durin::PropertyEditor
 		}
 		if (bActors)
 		{
-			auto* Actor = Object ? Cast<AActor>(Object) : FindActor(Text);
+			auto* Actor = std::holds_alternative<FSoftObjectPath>(Current) ? FindActor(Text) : Cast<AActor>(ObjectKey(Current).ResolveObjectPtr());
 			if (Host.FocusActor && SelectActor(Actor, nullptr))
 			{
 				Host.FocusActor(Actor);

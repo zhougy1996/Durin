@@ -1,5 +1,6 @@
 #include "Customizations/PlayerStartEditorCustomizations.h"
 
+#include "Customizations/VisualizationArrow.h"
 #include "Actors/PlayerStart.h"
 #include "Components/SceneComponent.h"
 #include "Math/Operations.h"
@@ -91,13 +92,7 @@ namespace Durin::LevelEditor
 				constexpr double ArrowLength = 0.75;
 				constexpr double HeadLength = 0.2;
 				constexpr double HeadRadius = 0.12;
-				const FVector3 ArrowTip = ArrowStart + Forward * ArrowLength;
-				const FVector3 HeadBase = ArrowTip - Forward * HeadLength;
-				AddLine(ArrowStart, ArrowTip);
-				AddLine(ArrowTip, HeadBase + Right * HeadRadius);
-				AddLine(ArrowTip, HeadBase - Right * HeadRadius);
-				AddLine(ArrowTip, HeadBase + Up * HeadRadius);
-				AddLine(ArrowTip, HeadBase - Up * HeadRadius);
+				DrawVisualizationArrow(ArrowStart, Forward, Right, Up, ArrowLength, HeadLength, HeadRadius, AddLine);
 			}
 		};
 	} // namespace

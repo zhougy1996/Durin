@@ -180,8 +180,10 @@ namespace Durin::MainFrame
 			if (Exit.IsProjectSwitch()) Message = "Save changes before opening " + Exit.GetRestartProject() + "?";
 			if (!Editors || !Editors->PromptToSaveChanges(std::move(Message))) return Exit.Cancel();
 
+			if (PluginView && !PluginView->ConfirmLeave()) return Exit.Cancel();
 			if (Exit.IsRestart() && !Exit.IsProjectSwitch() && (!PluginView ||
 				PluginView->CheckRestartReady() != Exit.GetRestartProject())) return Exit.Cancel();
+			if (SettingsView && !SettingsView->ConfirmLeave()) return Exit.Cancel();
 			if (auto Error = Exit.Approve(); !Error.empty())
 			{
 				if (ProjectBrowser) ProjectBrowser->SetError(Error);
@@ -265,7 +267,9 @@ namespace Durin::MainFrame
 							.SelectedAssets = [Host = Owner.get()] { return Host->SelectedAssets(); },
 							.RevealAsset = [Host = Owner.get()](std::string_view Path) { return Host->RevealAsset(Path); }});
 				auto Body = Owner->SettingsView->Open(Page, [Host = Owner.get()] { Host->SettingsWindow.RequestClose(); });
-				if (!Owner->SettingsWindow.Open("Durin - Settings", Body)) Owner->OpenFailed("Settings");
+				if (!Body) return;
+				const char* Title = Owner->SettingsView->IsProject() ? "Durin - Project Settings" : "Durin - Editor Preferences";
+				if (!Owner->SettingsWindow.Open(Title, Body, {900, 560}, {620, 320})) Owner->OpenFailed("Settings");
 			});
 		}
 
@@ -292,9 +296,9 @@ namespace Durin::MainFrame
 			auto* Owner = Editor.Get();
 			if (!Owner || Owner->IsShutdownRequested()) return;
 			if (!ActivityHistory) ActivityHistory = MActivityHistory::Create(*Owner);
-			if (!HistoryWindow.Open("Durin - Activity History", ActivityHistory))
+			if (!HistoryWindow.Open("Durin - Activity Log", ActivityHistory))
 				Owner->GetNotificationManager().Post({.Type = ENotificationType::Warning,
-					.Message = "Could not open Activity History.", .bRecordInHistory = false});
+					.Message = "Could not open Activity Log.", .bRecordInHistory = false});
 		}
 
 		auto RevealBrowser() -> void
@@ -614,7 +618,7 @@ namespace Durin::MainFrame
 						return Owner && Owner->Shell && std::invoke(IsShown, *Owner->Shell);
 					});
 				};
-				AddTool("ContentDrawer", "Browser", &FWorkspaceShell::ToggleBrowserDrawer, &FWorkspaceShell::ShowsBrowserDrawer,
+				AddTool("ContentDrawer", "Content Browser", &FWorkspaceShell::ToggleBrowserDrawer, &FWorkspaceShell::ShowsBrowserDrawer,
 					{EKey::Space, EKeyModFlags::Control});
 				AddTool("ConsoleDrawer", "Console", &FWorkspaceShell::ToggleConsoleDrawer, &FWorkspaceShell::ShowsConsoleDrawer);
 				auto Toggle = [&](const char* Id, const char* Label, auto Window, auto Open) {
@@ -633,7 +637,7 @@ namespace Durin::MainFrame
 							[&Owner] { return Owner.CanWriteContent(); }, [&Owner] {
 								return Owner.AssetEditors.Get()->SaveAllEditedAssets();
 							});
-					if (!Owner.ExportHost.Open("Durin - Export Game", Owner.ExportWindow->Open())) Owner.OpenFailed("Export Game");
+					if (!Owner.ExportHost.Open("Durin - Export Game", Owner.ExportWindow->Open(), {780, 520}, {600, 390})) Owner.OpenFailed("Export Game");
 				});
 				Add("SaveAll", "Save All Packages", FrameAction(Host, [](FMainFrameContext& Owner) {
 					if (Owner.CanWriteContent()) Owner.Editor.Get()->SaveAllPackages();
@@ -644,7 +648,7 @@ namespace Durin::MainFrame
 				Toggle("Plugins", "Plugins...", &FMainFrameContext::PluginWindow, [](FMainFrameContext& Owner) {
 					Owner.PluginView = std::make_shared<FPluginManagementWindow>();
 					auto Body = Owner.PluginView->Open([&Owner](std::string Project) { Owner.RequestExit(std::move(Project)); });
-					if (!Owner.PluginWindow.Open("Durin - Plugins", Body)) Owner.OpenFailed("Plugins");
+					if (!Owner.PluginWindow.Open("Durin - Plugins", Body, {940, 560}, {700, 360})) Owner.OpenFailed("Plugins");
 				});
 				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
 				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
@@ -660,7 +664,7 @@ namespace Durin::MainFrame
 				AddTool("Browser", "Content Browser", &FWorkspaceShell::ToggleBrowserDock, &FWorkspaceShell::IsBrowserDocked);
 				AddTool("Console", "Console", &FWorkspaceShell::OpenConsoleWindow, &FWorkspaceShell::ShowsConsoleWindow);
 				Toggle("Python", "Python Scripts", &FMainFrameContext::PythonWindow, &FMainFrameContext::OpenPython);
-				Add("Activity", "Activity History", FrameAction(Host, &FMainFrameContext::OpenActivityHistory));
+				Add("Activity", "Activity Log", FrameAction(Host, &FMainFrameContext::OpenActivityHistory));
 				auto& Status = *Context->StatusBar;
 				Status.ContentDrawer = Command("ContentDrawer");
 				Status.Console = Command("ConsoleDrawer");
@@ -675,7 +679,7 @@ namespace Durin::MainFrame
 					auto Console = Weak.lock();
 					return Console ? Console->GetUnreadCount() : 0u;
 				});
-				Add("ResetHost", "Reset Editor Layout", FrameAction(Host, [](FMainFrameContext& Owner) {
+				Add("ResetHost", "Main Workspace", FrameAction(Host, [](FMainFrameContext& Owner) {
 					if (Owner.Shell) Owner.Shell->ResetHostLayout();
 				}));
 				Add("About", "About Durin...", FrameAction(Host, [](FMainFrameContext& Owner) {
@@ -764,7 +768,9 @@ namespace Durin
 		Context.PythonScripts = std::make_unique<FPythonScriptPanel>(Editor,
 			FrameAction(MainFrameContext, &FMainFrameContext::OpenPython));
 		Context.UpgradeWindow.OnClosed = [&Context] { Context.Upgrade->Close(); };
+		Context.PluginWindow.CanClose = [&Context] { return !Context.PluginView || Context.PluginView->ConfirmLeave(); };
 		Context.PluginWindow.OnClosed = [&Context] { Context.PluginView.reset(); };
+		Context.SettingsWindow.CanClose = [&Context] { return !Context.SettingsView || Context.SettingsView->ConfirmLeave(); };
 		Context.SettingsWindow.OnClosed = [&Context] { Context.SettingsView.reset(); };
 		Context.ProjectWindow.OnClosed = [&Context] { Context.ProjectBrowser.reset(); };
 		Context.ExportHost.OnClosed = [&Context] { Context.ExportWindow->Close(); };

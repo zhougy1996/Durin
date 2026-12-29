@@ -11,13 +11,35 @@ namespace Durin
 		std::shared_ptr<MTabButton> Button;
 		size_t Index = 0;
 
+		auto SetForeground(bool Value) -> void
+		{
+			Button->SetForeground(Value);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
+		}
+
 	protected:
 		auto SetButtons(std::shared_ptr<MTabButton> Select, const std::shared_ptr<MTabCloseButton>& Close,
 			FMonaBoxSize Size = {}) -> void
 		{
 			Button = std::move(Select);
 			AddChild(Button, Size);
-			if (Close) AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+			if (Close)
+			{
+				Close->Tab = Button;
+				AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+			}
+		}
+
+	private:
+		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (!Button->IsForeground() || !Button->Stack.expired()) return;
+			// Join the full document tab, including its close target, to the toolbar.
+			const auto& Fill = FMonaStyleSet::Resolve(GetStyleSet()).ToolBar;
+			Clip.Max.y = std::min(Clip.Max.y, Bounds.Max.y);
+			Bounds.Max.y += Fill.Shape.Radius;
+			Fill.Paint(Out, Bounds, Clip);
 		}
 	};
 
@@ -81,9 +103,9 @@ namespace Durin
 		auto BringTabToFront(FTab Next) -> void
 		{
 			if (Next == Foreground) return;
-			if (Foreground) Foreground->Button->SetForeground(false);
+			if (Foreground) Foreground->SetForeground(false);
 			Foreground = std::move(Next);
-			if (Foreground) Foreground->Button->SetForeground(true);
+			if (Foreground) Foreground->SetForeground(true);
 		}
 
 	protected:

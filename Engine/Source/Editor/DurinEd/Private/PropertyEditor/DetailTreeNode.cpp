@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailTreeNode.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/DetailLayoutNode.h"
 #include "PropertyEditor/MDetailsRows.h"
 #include "Engine/Actor.h"
@@ -22,9 +23,9 @@ namespace Durin
 			Child.Section.reset();
 		Child.Path.push_back(Group.Id);
 		for (auto* Node : GetChildren()) Node->GenerateWidgetForTableView(Child);
-		if (!Child.Order.empty())
+		if (Child.HeaderActions || !Child.Order.empty())
 		{
-			Child.Section->SetRows(std::move(Child.Order));
+			Child.Section->SetRows(std::move(Child.Order), Child.HeaderActions);
 			Context.Order.push_back(Child.Section);
 			GroupWidget = Child.Section;
 		}
@@ -77,12 +78,12 @@ namespace Durin
 				(const auto& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 				return Submit(Weak, Binding, Phase, Value);
 			};
-			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group};
+			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group, ElementActions};
 			Instance->Item = MDetailSingleItemRow::Create(*Editor, Target, Starred, Factory, Args.Menu, Args.ColumnSize,
-				Inline ? Context.Section.get() : nullptr);
+				Inline ? Context.Section.get() : nullptr, Context.Depth);
 			Widget = Instance;
 		}
-		Context.AddItem(Instance);
+		Context.AddItem(Instance, bCollectionHeader);
 	}
 
 	auto FDetailItemNode::GenerateCustomWidget(FDetailRowContext& Context) const -> void
@@ -96,14 +97,21 @@ namespace Durin
 			Instance = std::make_shared<FDetailRowInstance>();
 			auto Control = CustomWidget->Create(Args.WidgetContext(*Object, Instance));
 			if (!Control) return;
+			Instance->Item = {Control, Control};
 			if (auto Columns = std::dynamic_pointer_cast<MDetailColumnGroup>(Control))
 			{
 				Columns->ColumnSize = Args.ColumnSize;
+				Columns->GroupDepth = Context.Depth;
 				Columns->Menu = Args.Menu;
+			}
+			else
+			{
+				auto Row = std::make_shared<MSizeBox>();
+				Row->SetContent(Control, {.Padding = DetailSingleColumnPadding});
+				Instance->Item.Widget = Row;
 			}
 			Context.Mount();
 			Instance->Parent = Context.Section;
-			Instance->Item = {Control, Control};
 			Widget = Instance;
 		}
 		else Context.Mount();
@@ -113,13 +121,13 @@ namespace Durin
 
 namespace Durin::PropertyEditor
 {
-	auto FDetailRowContext::AddItem(const std::shared_ptr<FDetailRowInstance>& Instance) -> void
+	auto FDetailRowContext::AddItem(const std::shared_ptr<FDetailRowInstance>& Instance, bool Header) -> void
 	{
 		Instance->Bindings.Current = true;
 		List.Items.push_back(Instance);
 		Args.Rows.Include(Instance->Bindings);
-		if (Instance->Item.Supplement) Order.push_back(Instance->Item.Supplement);
-		Order.push_back(Instance->Item.Widget);
+		if (Header) HeaderActions = Instance->Item.Widget;
+		else Order.push_back(Instance->Item.Widget);
 	}
 
 	auto FDetailRowContext::Mount(bool Starred) -> void
@@ -127,10 +135,9 @@ namespace Durin::PropertyEditor
 		if (!Parent || Mounted) return;
 		Mounted = true;
 		Parent->Mount();
-		const auto Depth = Path.size() - 2;
 		bool Expanded = true;
 		std::function<void(bool)> Save;
-		if (!Args.Filtering())
+		if (!Args.Filtering() && (!Group->bInlineComponents || Group->bInitiallyCollapsed))
 		{
 			const auto It = Args.Expansion.find(Path);
 			Expanded = It == Args.Expansion.end() ? !Group->bInitiallyCollapsed : It->second;

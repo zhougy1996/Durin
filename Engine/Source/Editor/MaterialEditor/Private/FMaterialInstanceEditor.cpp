@@ -158,7 +158,7 @@ namespace Durin::MaterialEditor
 			},
 			.Reset = [Weak = weak_from_this()] {
 				const auto Toolkit = std::dynamic_pointer_cast<FMaterialInstanceEditor>(Weak.lock());
-				return Toolkit && Toolkit->IsEditorOpen() && ResetMaterialEditorPreferences(*Toolkit->ProfileSettings);
+				return Toolkit && Toolkit->IsEditorOpen() && ResetMaterialEditorPreferences(*Toolkit->ProfileSettings, false);
 			}});
 	}
 

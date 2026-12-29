@@ -583,6 +583,13 @@ namespace Durin
 			}
 			return Size;
 		}
+		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+		{
+			// Keep the action readable when its shortcut cannot fit beside it.
+			if (Hint && !Hint->IsCollapsed() && GetCachedDesiredSize().x > Bounds.Max.x - Bounds.Min.x)
+				return Arrange(*Label, Align(*Label, Bounds));
+			MHorizontalBox::OnArrangeChildren(Bounds, Arrange);
+		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			if (auto Combo = Owner.lock())

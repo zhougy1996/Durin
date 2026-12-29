@@ -13,12 +13,13 @@ namespace Durin::LevelEditor
 		const std::weak_ptr<FLevelSaveDialog> Weak = View;
 		const bool SaveAs = UnsavedMessage.empty();
 		View->Title = SaveAs ? "Save Level As" : "Unsaved Level";
-		auto Form = MWorkspaceDialogForm::Create(View, 480.f, 224.f);
+		auto Form = MWorkspaceDialogForm::Create(View, 480.f, SaveAs ? 224.f : 196.f, SaveAs
+			? MWorkspaceDialogForm::EKind::Edit : MWorkspaceDialogForm::EKind::Warning);
 		auto Scroll = std::make_shared<MScrollBox>();
 		auto Details = std::make_shared<MVerticalBox>();
 		if (SaveAs)
 		{
-			Form->AddChild(std::make_shared<MLabel>("Package path  ·  /Game/Maps/Level"), {}, {.Padding = {12, 0, 12, 4}});
+			Form->AddChild(std::make_shared<MLabel>("Package path  ·  /Game/Maps/Level", &FMonaStyles::Caption), {}, {.Padding = {16, 0, 16, 4}});
 			View->Field = std::make_shared<MEditableText>("", [Weak](const std::string&, EMonaTextCommit Reason) {
 				if (auto V = Weak.lock(); V && Reason != EMonaTextCommit::FocusTransfer) V->Decision = EDecision::Save;
 				return true;
@@ -27,28 +28,21 @@ namespace Durin::LevelEditor
 				if (auto V = Weak.lock()) V->Error->SetText("");
 			});
 			View->Field->SetBubbleUnchangedEscape(true);
-			Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});
+			Form->AddChild(View->Field, {}, {.Padding = {16, 0, 16, 8}});
 		}
 		else Details->AddChild(std::make_shared<MWrappedLabel>(std::move(UnsavedMessage)));
 		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
 		Details->AddChild(View->Error, {}, {.Padding = {0, 4, 0, 0}});
 		Scroll->AddChild(Details);
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 
-		auto Buttons = std::make_shared<MHorizontalBox>();
-		auto Button = [&](const char* Text, EDecision Choice) {
-			auto Action = MNew<MButton>({.Caption = Text, .OnClick = [Weak, Choice] {
+		auto Action = [Weak](const char* Text, EDecision Choice) {
+			return MNew<MButton>({.Caption = Text, .OnClick = [Weak, Choice] {
 				if (auto V = Weak.lock()) V->Decision = Choice;
 			}});
-			Buttons->AddChild(Action, {}, {.Padding = {8, 0, 0, 0}});
-			return Action;
 		};
-		if (!SaveAs) Button("Discard", EDecision::Discard);
-		auto Cancel = Button("Cancel", EDecision::Cancel);
-		Button("Save", EDecision::Save)->SetStyleRole(&FMonaStyles::Primary);
-		Form->AddChild(Buttons, {}, {.Padding = {4, 0, 12, 8}, .Horizontal = EMonaAlign::End});
-		View->InitialFocus = Cancel;
-		if (SaveAs) View->InitialFocus = View->Field;
+		View->InitialFocus = View->Field;
+		Form->AddActions(Action("Save", EDecision::Save), SaveAs ? nullptr : Action("Discard", EDecision::Discard));
 		return View;
 	}
 

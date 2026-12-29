@@ -1,0 +1,571 @@
+#include "Panels/MPassDiagram.h"
+
+#include "Fonts/MonaTextMetrics.h"
+#include "Math/Vector.h"
+#include "RDG/RDGDiagnostics.h"
+#include "Rendering/MonaDrawContext.h"
+#include "Widgets/MControls.h"
+
+namespace Durin::LevelEditor
+{
+	namespace
+	{
+		constexpr float MapInset = 10;
+
+		// Preserve the identifying suffix at overview scale. Prefer identifier boundaries
+		// before falling back to Mona's cluster-aware wrapping.
+		auto BreakIdentifier(std::string_view Name) -> std::string
+		{
+			std::string Result;
+			for (size_t I = 0; I < Name.size(); ++I)
+			{
+				if (I && Name[I] >= 'A' && Name[I] <= 'Z' && Name[I-1] >= 'a' && Name[I-1] <= 'z')
+					Result += '\n';
+				Result += Name[I];
+			}
+			return Result;
+		}
+
+		auto PassColor(ERDGPassType Type) -> uint32
+		{
+			switch (Type)
+			{
+			case ERDGPassType::Graphics: return 0xffed9948u;
+			case ERDGPassType::Compute: return 0xffed8cb7u;
+			case ERDGPassType::Copy: return 0xff8fc24du;
+			}
+			return 0xffaaaaaau;
+		}
+
+		auto Wire(FVector2f A, FVector2f B, std::optional<float> Bypass, float Gap) -> std::vector<FVector2f>
+		{
+			std::vector<FVector2f> Points{A};
+			auto Curve = [&](FVector2f End, float Lead) {
+				const auto Start = Points.back();
+				for (int I = 1; I <= 16; ++I)
+				{
+					const float T = I / 16.f, S = 1 - T;
+					Points.push_back(Start + (End - Start) * (T*T*(3 - 2*T))
+						+ FVector2f{3*S*T*(S - T)*Lead, 0});
+				}
+			};
+			// Bypass intermediate columns instead of drawing through their nodes.
+			if (Bypass)
+			{
+				Curve({A.x + Gap * .8f, *Bypass}, Gap * .45f);
+				Points.push_back({B.x - Gap * .8f, *Bypass});
+				Curve(B, Gap * .45f);
+			}
+			else Curve(B, Gap * .5f);
+			return Points;
+		}
+
+		// Carry dash phase across curve segments in screen space, independent of zoom.
+		auto Stroke(FMonaDrawContext& Draw, int Layer, std::vector<FVector2f> Points,
+			Diagnostics::ELinkKind Kind, uint32 Color, float Width) -> void
+		{
+			if (Kind == Diagnostics::ELinkKind::Data)
+			{
+				Draw.MakeLines(Layer, std::move(Points), Color, Width);
+				return;
+			}
+			const float Dash = Kind == Diagnostics::ELinkKind::WriteOrder ? 9.f : 2.f;
+			const float Period = Dash + 5;
+			float Phase = 0;
+			for (size_t I = 1; I < Points.size(); ++I)
+			{
+				const auto Start = Points[I - 1], Delta = Points[I] - Start;
+				const float Length = Math::Length(Delta);
+				if (Length <= 0) continue;
+				for (float D = -Phase; D < Length; D += Period)
+				{
+					if (D + Dash <= 0) continue;
+					const auto A = Start + Delta * (std::max(0.f, D) / Length);
+					const auto B = Start + Delta * (std::min(Length, D + Dash) / Length);
+					Draw.MakeLines(Layer, {A, B}, Color, Width);
+				}
+				Phase = std::fmod(Phase + Length, Period);
+			}
+		}
+
+		auto DistanceSquared(FVector2f P, FVector2f A, FVector2f B) -> float
+		{
+			auto Dot = [](FVector2f U, FVector2f V) { return U.x * V.x + U.y * V.y; };
+			const auto D = B - A;
+			const float T = std::clamp(Dot(P - A, D) / std::max(.001f, Dot(D, D)), 0.f, 1.f);
+			const auto Delta = P - A - D * T;
+			return Dot(Delta, Delta);
+		}
+	}
+
+	auto GraphTip(std::string Text) -> std::shared_ptr<const FMonaToolTip>
+	{
+		auto Tip = std::make_shared<FMonaToolTip>();
+		Tip->Text = Text;
+		Tip->MakeContent = [Text = std::move(Text)] {
+			auto Body = std::make_shared<MVerticalBox>();
+			const auto Split = Text.find('\n');
+			Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(0, Split), &FMonaStyles::Heading));
+			if (Split != std::string::npos)
+				Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(Split + 1)), {}, {.Padding = {0, 4, 0, 0}});
+			return Body;
+		};
+		return Tip;
+	}
+
+	auto MWireSample::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
+		FMonaDrawContext Draw(Out, Clip);
+		Stroke(Draw, 0, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y}}, Kind,
+			FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground, 2);
+	}
+
+	MPassDiagram::MPassDiagram(std::shared_ptr<const FRDGCapture> Data, std::string_view Filter, bool OnlyData)
+		: Projection(*Data, Filter, OnlyData), Capture(std::move(Data))
+	{
+		SetName("PassCanvas");
+		if (Projection.Passes.empty()) return;
+		struct FCounts { size_t Inputs = 0, Outputs = 0, Upstream = 0, Downstream = 0; };
+		std::vector<FCounts> Counts(Projection.Passes.size());
+		Access.resize(Counts.size());
+		for (const auto& Users : Projection.ResourceUsers)
+			for (const auto& [Index, Role] : Users)
+			{
+				if (!Projection.Visible[Index]) continue;
+				auto& Count = Counts[Projection.Rows[Index]];
+				Count.Inputs += Role != ERDGUse::Write;
+				Count.Outputs += Role != ERDGUse::Read;
+			}
+		for (const auto& Edge : Projection.Links)
+		{
+			++Counts[Edge.From].Downstream;
+			++Counts[Edge.To].Upstream;
+		}
+		size_t Best = 0;
+		for (auto Index : Projection.Passes)
+		{
+			const auto& Pass = Capture->Passes[Index];
+			const auto Row = Projection.Rows[Index];
+			const auto& C = Counts[Row];
+			Tips.push_back(std::format("{}\n{}  ·  #{}\nInputs {}    Outputs {}\nUpstream {}    Downstream {}",
+				Pass.Name, Diagnostics::PassTypeLabel(Pass.Type), Pass.DeclarationIndex, C.Inputs, C.Outputs, C.Upstream, C.Downstream));
+			const auto Degree = C.Upstream + C.Downstream;
+			if (Projection.Matches[Index] && (!Selected || (Filter.empty() && Degree > Best)))
+			{
+				Selected = Row;
+				Best = Degree;
+			}
+		}
+		LayoutPasses();
+		if (!Filter.empty() || Projection.ColumnSizes.size() > 3) Manual = FCamera{Centers[*Selected], Filter.empty() ? .8f : 1.f};
+	}
+
+	auto MPassDiagram::LayoutPasses() -> void
+	{
+		VisibleRows.clear();
+		Centers.resize(Projection.Passes.size());
+		Paths.clear();
+		TopEdge = 0;
+		if (!Selected) return;
+		// Wide graphs need room for multi-line labels even when many columns fit on screen.
+		const bool Wide = !Focus && Projection.ColumnSizes.size() > 3;
+		Half = Wide ? FVector2f{96, 58} : FVector2f{116, 32};
+		const auto Step = Wide ? FVector2f{244, 196} : FVector2f{310, 84};
+		if (Focus)
+		{
+			std::vector<size_t> Inputs, Outputs;
+			for (const auto& Edge : Projection.Links)
+			{
+				if (Edge.To == Selected) Inputs.push_back(Edge.From);
+				if (Edge.From == Selected) Outputs.push_back(Edge.To);
+			}
+			const auto Rows = std::max({size_t(1), Inputs.size(), Outputs.size()});
+			Extent = {2 * (Half.x + Step.x), 2 * Half.y + Step.y * (Rows - 1)};
+			Centers[*Selected] = Extent * .5f;
+			VisibleRows.push_back(*Selected);
+			auto Place = [&](const std::vector<size_t>& Side, float X) {
+				float Y = (Extent.y + Step.y * (1.f - Side.size())) * .5f;
+				for (auto Row : Side)
+				{
+					VisibleRows.push_back(Row);
+					Centers[Row] = {X, Y};
+					Y += Step.y;
+				}
+			};
+			Place(Inputs, Half.x);
+			Place(Outputs, Extent.x - Half.x);
+		}
+		else
+		{
+			Extent = {Step.x * (Projection.ColumnSizes.size() - 1) + Half.x * 2,
+				Step.y * (*std::ranges::max_element(Projection.ColumnSizes) - 1) + Half.y * 2};
+			for (size_t Row = 0; Row < Centers.size(); ++Row)
+			{
+				const auto Column = Projection.Columns[Row];
+				const float Top = (Extent.y - Step.y * (Projection.ColumnSizes[Column] - 1)) * .5f;
+				Centers[Row] = {Half.x + Step.x * Column, Top + Step.y * Projection.Lanes[Row]};
+				VisibleRows.push_back(Row);
+			}
+		}
+		BottomEdge = Extent.y;
+		const FVector2f Port{Half.x, 0};
+		Paths.resize(Projection.Links.size());
+		for (size_t I = 0; I < Paths.size(); ++I)
+		{
+			const auto& Edge = Projection.Links[I];
+			if (Focus && Edge.From != Selected && Edge.To != Selected) continue;
+			const auto Left = Projection.Columns[Edge.From], Right = Projection.Columns[Edge.To];
+			std::optional<float> Bypass;
+			if (!Focus && Right > Left + 1)
+			{
+				// Route around only the intervening stacks, on the nearer side.
+				const auto& Counts = Projection.ColumnSizes;
+				const size_t Tallest = *std::max_element(Counts.begin() + Left + 1, Counts.begin() + Right);
+				const float Offset = (Tallest - 1) * Step.y * .5f + Half.y + 24 + 18 * (I % 6);
+				const bool Above = Centers[Edge.From].y + Centers[Edge.To].y < Extent.y;
+				Bypass = Extent.y * .5f + (Above ? -Offset : Offset);
+				TopEdge = std::min(TopEdge, *Bypass);
+				BottomEdge = std::max(BottomEdge, *Bypass);
+			}
+			Paths[I] = Wire(Centers[Edge.From] + Port, Centers[Edge.To] - Port, Bypass, Step.x - 2 * Half.x);
+		}
+	}
+
+	auto MPassDiagram::MapHeight(FVector2f Size) const -> float
+	{
+		return !Focus && Size.y >= 260 && Size.x >= 360 && Extent.x > Size.x ? 84.f : 0.f;
+	}
+
+	auto MPassDiagram::AccessColor(ERDGUse Use) -> uint32
+	{
+		return Use == ERDGUse::Write ? 0xff429bffu : Use == ERDGUse::Read ? 0xffed9948u : 0xffee87bdu;
+	}
+
+	auto MPassDiagram::SetResource(std::optional<uint32> Id, bool Frame) -> void
+	{
+		Resource = Id;
+		std::ranges::fill(Access, std::nullopt);
+		if (Id)
+			for (const auto& [Index, Role] : Projection.ResourceUsers[*Id])
+				if (Projection.Visible[Index]) Access[Projection.Rows[Index]] = Role;
+		Hover({}, {});
+		if (Frame)
+		{
+			Fit();
+			for (auto Row : VisibleRows)
+			{
+				if (!Access[Row]) continue;
+				const auto P = Centers[Row];
+				if (!Framed) Framed = FMonaRect{P - Half, P + Half};
+				Framed->Min = glm::min(Framed->Min, P - Half);
+				Framed->Max = glm::max(Framed->Max, P + Half);
+			}
+		}
+		Repaint();
+	}
+
+	auto MPassDiagram::Camera(FVector2f Size) const -> FCamera
+	{
+		if (Manual) return *Manual;
+		if (Centers.empty()) return {{}, 1};
+		const auto Min = Framed ? Framed->Min : FVector2f{0, TopEdge};
+		const auto Span = Framed ? Framed->Max - Min : FVector2f{Extent.x, BottomEdge - TopEdge};
+		const float Scale = std::min((Size.x - 32) / Span.x, (Size.y - 32) / Span.y);
+		return {Min + Span * .5f, std::clamp(Scale, Framed ? .30f : .001f, 1.2f)};
+	}
+
+	auto MPassDiagram::Fit() -> void
+	{
+		Manual.reset();
+		Framed.reset();
+		Hover({}, {});
+		Repaint();
+	}
+
+	auto MPassDiagram::SetFocusDependencies(bool On) -> void
+	{
+		if (Focus == On) return;
+		Focus = On;
+		LayoutPasses();
+		Fit();
+		if (!Focus && Selected && Projection.ColumnSizes.size() > 3)
+			Manual = FCamera{Centers[*Selected], .8f};
+	}
+
+	auto MPassDiagram::Select(size_t Row, bool Center) -> void
+	{
+		const bool Changed = std::exchange(Selected, Row) != Row;
+		if (Focus && Changed)
+		{
+			LayoutPasses();
+			Fit();
+		}
+		else if (Center)
+		{
+			Manual = FCamera{Centers[Row], 1};
+			Hover({}, {});
+		}
+		Repaint();
+		if (OnPassSelected) OnPassSelected();
+	}
+
+	auto MPassDiagram::Hover(std::optional<size_t> Row, std::optional<size_t> Link) -> void
+	{
+		if (Hovered == Row && HoveredLink == Link) return;
+		Hovered = Row;
+		HoveredLink = Link;
+		if (Link)
+		{
+			const auto& Edge = Projection.Links[*Link];
+			SetToolTip(GraphTip(std::format("{} → {}\n{}", Capture->Passes[PassIndex(Edge.From)].Name,
+				Capture->Passes[PassIndex(Edge.To)].Name, Edge.Reasons)));
+		}
+		else if (Row && Access[*Row])
+		{
+			const auto Use = *Access[*Row];
+			const auto Role = Use == ERDGUse::Write ? "Writes" : Use == ERDGUse::Read ? "Reads" : "Reads and writes";
+			SetToolTip(GraphTip(std::format("{}\n{}  {}", Tips[*Row], Role, Capture->Resources[*Resource].Name)));
+		}
+		else SetToolTip(Row ? GraphTip(Tips[*Row]) : nullptr);
+		Repaint();
+	}
+
+	auto MPassDiagram::OnHoverChanged(bool Inside) -> void
+	{
+		if (!Inside) Hover({}, {});
+	}
+
+	auto MPassDiagram::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		const auto Type = Event.Type;
+		if (Type == EMonaInput::CaptureLost || Type == EMonaInput::FocusLost || Event.IsCancel())
+		{
+			Panning = MapDrag = false;
+			BackgroundClick.reset();
+			Hover({}, {});
+			return {.bRelease = true};
+		}
+		const auto Local = Event.GetLocalPosition();
+		if (!Local) return {};
+		const auto Bounds = GetArrangedBounds();
+		auto Size = Bounds.Max - Bounds.Min;
+		const float Strip = MapHeight(Size);
+		Size.y -= Strip;
+		const auto View = Camera(Size);
+		if (!Panning && Strip && (MapDrag || Local->y >= Size.y))
+		{
+			Hover({}, {});
+			if (Type == EMonaInput::Down || MapDrag)
+			{
+				const auto X = std::clamp((Local->x - MapInset) / (Size.x - 2 * MapInset), 0.f, 1.f);
+				const auto Y = std::clamp((Local->y - Size.y - MapInset) / (Strip - 2 * MapInset), 0.f, 1.f);
+				const float Zoom = std::max(1.f, View.Zoom);
+				auto Center = [Zoom](float Position, float Span, float Screen) {
+					const float Margin = std::min(Span, (Screen - 36) / Zoom) * .5f;
+					return std::clamp(Position * Span, Margin, Span - Margin);
+				};
+				Manual = FCamera{{Center(X, Extent.x, Size.x), Center(Y, Extent.y, Size.y)}, Zoom};
+				MapDrag = Type != EMonaInput::Up;
+				Repaint();
+				return {.bHandled = true, .bCapture = Type == EMonaInput::Down, .bRelease = !MapDrag};
+			}
+			return {.bHandled = true};
+		}
+		const auto Delta = *Local - Size * .5f;
+		const auto World = View.Center + Delta / View.Zoom;
+		const auto Previous = std::exchange(Pointer, *Local);
+		if (Type == EMonaInput::Wheel && !Centers.empty())
+		{
+			const float Minimum = std::min({.25f, Size.x / Extent.x, Size.y / (BottomEdge - TopEdge)});
+			const float Zoom = std::clamp(View.Zoom * std::pow(1.2f, Event.WheelDelta), Minimum * .5f, 2.f);
+			Manual = FCamera{World - Delta / Zoom, Zoom};
+			Hover({}, {});
+			Repaint();
+			return {.bHandled = true};
+		}
+		if (Panning && (Type == EMonaInput::Move || Type == EMonaInput::MiddleUp || Type == EMonaInput::Up))
+		{
+			Manual = FCamera{View.Center - (*Local - Previous) / View.Zoom, View.Zoom};
+			if (BackgroundClick && glm::distance(*Local, *BackgroundClick) > 3) BackgroundClick.reset();
+			Panning = Type == EMonaInput::Move;
+			if (!Panning && BackgroundClick && Resource && OnPassSelected) OnPassSelected();
+			Repaint();
+			return {.bHandled = true, .bRelease = !Panning};
+		}
+		if (Type != EMonaInput::Down && Type != EMonaInput::MiddleDown && Type != EMonaInput::Move) return {};
+		if (Type != EMonaInput::MiddleDown)
+		{
+			for (auto I : VisibleRows)
+			{
+				const auto P = Centers[I];
+				if (!FMonaRect{P - Half, P + Half}.Contains(World)) continue;
+				Hover(I, {});
+				if (Type == EMonaInput::Down)
+				{
+					Select(I);
+					if (Event.bDoubleClick)
+					{
+						if (!Focus && OnFocusRequested) OnFocusRequested();
+						Fit();
+					}
+				}
+				return {.bHandled = true, .bFocus = Type == EMonaInput::Down};
+			}
+		}
+		std::optional<size_t> Nearest;
+		float Best = 25.f / (View.Zoom * View.Zoom);
+		for (size_t I = 0; I < Paths.size(); ++I)
+			for (size_t J = 1; J < Paths[I].size(); ++J)
+			{
+				const float D = DistanceSquared(World, Paths[I][J-1], Paths[I][J]);
+				if (D < Best)
+				{
+					Best = D;
+					Nearest = I;
+				}
+			}
+		if (Type != EMonaInput::Move)
+		{
+			Panning = true;
+			BackgroundClick = Type == EMonaInput::Down && !Nearest ? Local : std::nullopt;
+			Hover({}, {});
+			return {.bHandled = true, .bFocus = true, .bCapture = true};
+		}
+		Hover({}, Nearest);
+		return {.bHandled = true};
+	}
+
+	auto MPassDiagram::PaintMap(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, FCamera View) const -> void
+	{
+		const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
+		const float Strip = MapHeight(Bounds.Max - Bounds.Min);
+		const FVector2f End{Bounds.Max.x, Bounds.Max.y - Strip};
+		const auto HalfView = (End - Bounds.Min) / (2 * View.Zoom);
+		Bounds.Min.y = End.y;
+		FMonaDrawContext Draw(Out, Clip);
+		Draw.MakeBox(0, Bounds, Style.ToolBar.Tint);
+		const FVector2f Padding{MapInset, MapInset};
+		const auto Size = Bounds.Max - Bounds.Min - Padding * 2.f;
+		const FVector2f Scale{Size.x / Extent.x, Size.y / Extent.y};
+		auto Map = [&](FVector2f P) {
+			return Bounds.Min + Padding + FVector2f{P.x * Scale.x, P.y * Scale.y};
+		};
+		Draw.PushClip(Bounds);
+		for (auto Row : VisibleRows)
+		{
+			const auto P = Centers[Row];
+			Draw.MakeBox(1, {Map(P - Half), Map(P + Half)},
+				Access[Row] ? AccessColor(*Access[Row]) : Resource ? 0xff514842u :
+				Selected == Row ? Style.Label.Text.Foreground : PassColor(Capture->Passes[PassIndex(Row)].Type), {1});
+		}
+		Draw.MakeBox(2, {Map(View.Center - HalfView), Map(View.Center + HalfView)},
+			(Style.InfoMark.Tint & 0xffffff) | 0x33000000, {3, 1.5f, Style.InfoMark.Tint});
+		Draw.PopClip();
+	}
+
+	auto MPassDiagram::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
+		const float Strip = MapHeight(Bounds.Max - Bounds.Min);
+		const auto View = Camera(Bounds.Max - Bounds.Min - FVector2f{0, Strip});
+		if (Strip)
+		{
+			PaintMap(Out, Bounds, Clip, View);
+			Bounds.Max.y -= Strip;
+			Clip.Max.y = std::min(Clip.Max.y, Bounds.Max.y);
+		}
+		FMonaDrawContext Draw(Out, Clip);
+		Draw.MakeBox(-3, Bounds, Style.MenuBar.Tint);
+		const auto Origin = (Bounds.Min + Bounds.Max) * .5f - View.Center * View.Zoom;
+		auto Project = [&](FVector2f Point) { return Origin + Point * View.Zoom; };
+		const auto Active = Resource ? std::nullopt : (Hovered ? Hovered : Selected);
+
+		for (size_t I = 0; I < Paths.size(); ++I)
+		{
+			const auto& Edge = Projection.Links[I];
+			const bool Related = Resource && std::ranges::find(Edge.Resources, *Resource) != Edge.Resources.end();
+			const bool Bright = Related || (HoveredLink ? HoveredLink == I : Active == Edge.From || Active == Edge.To);
+			const auto& Path = Paths[I];
+			if (Path.empty()) continue;
+			const auto A = Project(Path.front()), B = Project(Path.back());
+			if (A.x > Clip.Max.x || B.x < Clip.Min.x) continue;
+			std::vector<FVector2f> Points;
+			Points.reserve(Path.size());
+			for (auto P : Path) Points.push_back(Project(P));
+			const uint32 Color = Related ? AccessColor(*Access[Edge.To]) : Bright ? (Edge.To == Active ? Style.InfoMark.Tint : Style.SuccessMark.Tint)
+				: (Style.Caption.Text.Foreground & 0xffffff) | (Resource ? 0x18000000 : 0x38000000);
+			const int Layer = Bright ? -1 : -2;
+			Stroke(Draw, Layer, std::move(Points), Edge.Kind, Color, Bright ? 2.f : 1.f);
+			const float Arrow = std::min(7.f, 12.f * View.Zoom);
+			Draw.MakeLines(Layer, {B - FVector2f{Arrow, Arrow*.65f}, B, B - FVector2f{Arrow, -Arrow*.65f}}, Color, 2);
+		}
+		for (auto I : VisibleRows)
+		{
+			const auto P = Project(Centers[I]), Radius = Half * View.Zoom;
+			const FMonaRect Box{P - Radius, P + Radius};
+			if (Box.Min.x > Clip.Max.x || Box.Max.x < Clip.Min.x || Box.Min.y > Clip.Max.y || Box.Max.y < Clip.Min.y) continue;
+			const auto& Pass = Capture->Passes[PassIndex(I)];
+			const bool Chosen = !Resource && Selected == I;
+			const bool Dim = Resource && !Access[I] && Hovered != I;
+			const uint32 Accent = Access[I] ? AccessColor(*Access[I]) : Dim ? Style.Separator.Tint : PassColor(Pass.Type);
+			const uint32 Outline = Chosen ? Style.TableRow.Selector.Tint : Access[I] || Hovered == I ? Accent : Style.Separator.Tint;
+			const float Z = View.Zoom;
+			const auto Fill = Chosen || Hovered == I ? Style.TableRow.Inactive.Tint : Style.ToolBar.Tint;
+			Draw.MakeBox(0, Box, Dim ? Style.MenuBar.Tint : Fill,
+				{6 * Z, std::min(Radius.y, Chosen || Access[I] ? 2.f : 1.f), Outline});
+			Draw.MakeBox(1, {Box.Min + FVector2f{5, 7} * Z,
+				{Box.Min.x + 9 * Z, Box.Max.y - 7 * Z}}, Accent, {2 * Z});
+			if (Z < .15f) continue;
+			const float Width = (2 * Half.x - 24) * Z;
+			const float Height = (2 * Half.y - 10) * Z;
+			const float Scale = GetSurfaceScale();
+			auto Face = Style.Label.Text;
+			Face.FontSize = std::max(Z < .35f ? 9.f : 11.f, 14 * Z);
+			Face.LineHeight = Face.Baseline = 0;
+			Face.Weight = 600;
+			std::string_view Name = Pass.Name;
+			if (Name.starts_with("Scene.")) Name.remove_prefix(6);
+			const auto Split = Name.rfind('.');
+			const std::string Leaf(Name.substr(Split + 1));
+			const auto Number = std::format("#{}", Pass.DeclarationIndex);
+			Mona::FTextLayout Title;
+			Title.Reflow(Leaf, Face, Scale);
+			if (Title.Size.x > Width)
+			{
+				Title.Reflow(BreakIdentifier(Leaf), Face, Scale, Width);
+				if (Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale, Width);
+			}
+			else if (Split != Name.npos && Z >= .7f)
+			{
+				Title.Reflow(std::string(Name), Face, Scale);
+				if (Title.Size.x > Width)
+					Title.Reflow(std::string(Name.substr(0, Split)) + "\n" + Leaf, Face, Scale);
+				if (Title.Size.x > Width || Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale);
+			}
+			const bool NumberOnly = Title.Size.y > Height || Title.Size.x > Width;
+			if (NumberOnly)
+			{
+				Face.FontSize = std::max(8.f, std::min(10.f, Height * .75f));
+				Title.Reflow(Number, Face, Scale);
+			}
+
+			Face.Weight = 400;
+			Face.FontSize = std::max(9.f, 12 * Z);
+			const auto Detail = std::format("{}  {}", Diagnostics::PassTypeLabel(Pass.Type), Number);
+			const auto Meta = MTextBlock::ShapeText(Detail, Face, Scale);
+			const float Gap = 5 * Z;
+			const bool ShowMeta = !NumberOnly && Meta && Meta->Size.x <= Width && Title.Size.y + Gap + Meta->Size.y <= Height;
+			const float Top = P.y - (Title.Size.y + (ShowMeta ? Gap + Meta->Size.y : 0.f)) * .5f;
+			Draw.PushClip(Box);
+			auto DrawLine = [&](const std::shared_ptr<const FMonaTextLayout>& Run, float Y, uint32 Color) {
+				if (!Run) return;
+				const float X = P.x + 4 * Z - Run->Size.x * .5f;
+				Draw.MakeText(2, {X, Y}, Run, Dim ? (Color & 0xffffff) | 0x65000000 : Color);
+			};
+			for (const auto& Line : Title.Lines) DrawLine(Line.Run, Top + Line.Top, Style.Label.Text.Foreground);
+			if (ShowMeta) DrawLine(Meta, Top + Title.Size.y + Gap, Style.Caption.Text.Foreground);
+			Draw.PopClip();
+		}
+	}
+}

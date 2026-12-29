@@ -258,6 +258,8 @@ TEST(FMonaHeadlessTests, PreeditReplacesTheSelectionWithoutPublishingUntilAccept
 	EXPECT_EQ(Changes, 0);
 	Field->SetMarkedText("zh", {2}, FTextInputRange{1, 2});
 	Field->CommitText("中文");
+	Field->CommitText("\b");
+	Field->CommitText("\x7f");
 	Field->CancelComposition();
 	EXPECT_EQ(Field->GetCurrentText(), "A中文B");
 	EXPECT_EQ(Changes, 1);

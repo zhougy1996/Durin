@@ -77,6 +77,12 @@ Application-hosted tests are never implicit validation. Leave
 `DURIN_ENABLE_APPLICATION_TESTS` off unless the user, selected plan gate, or
 active CI job requires that coverage. When required, first read
 [application-host execution](../Development/Build/NativeTests.md#application-hosted-tests).
+On macOS, keep routine `ViewportTests` and `EditorShellTests` in the sandbox.
+Use `EditorShellDesktopTests` for native menus, monitor transfers and floating
+windows under the application-host policy above. If application test
+discovery reports `-10827`, follow the
+[LaunchServices checks](../Development/Build/NativeTests.md#macos-launchservices-error--10827)
+before changing the host bundle or retrying in a desktop session.
 
 Run GPU qualification only for changed GPU behavior or explicit user, plan, or
 CI requirements. CPU-only fixture changes may need

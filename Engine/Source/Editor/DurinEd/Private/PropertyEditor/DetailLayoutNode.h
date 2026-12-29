@@ -185,9 +185,11 @@ namespace Durin
 		mutable std::unique_ptr<FGeneration> Generated;
 		auto ResolveHandle() const -> std::shared_ptr<PropertyEditor::IPropertyHandle>;
 		auto ClearChildren() const -> void;
-		auto GenerateStructChildren(const DStruct* Type) const -> void;
+		auto GenerateStructChildren() const -> void;
 		mutable std::weak_ptr<PropertyEditor::FDetailRowInstance> Widget;
 		mutable FDetailGroup PropertyGroup;
+		bool bCollectionHeader = false;
+		std::shared_ptr<PropertyEditor::FCollectionPropertyEdit> ElementActions;
 		mutable std::optional<PropertyEditor::FRetainedPropertyRow> Editor;
 		mutable std::unique_ptr<FDetailWidgetRow> CustomWidget;
 		mutable std::vector<std::unique_ptr<FDetailItemNode>> Children;

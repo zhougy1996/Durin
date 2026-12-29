@@ -43,28 +43,21 @@ namespace Durin
 		const bool Reload = Action == EAction::Reload;
 		auto Dialog = std::make_shared<FPrompt>();
 		Dialog->Title = Reload ? "Reload Packages" : "Delete Content";
-		auto Form = MWorkspaceDialogForm::Create(Dialog, 480.f, 280.f);
+		auto Form = MWorkspaceDialogForm::Create(Dialog, 480.f, 280.f, MWorkspaceDialogForm::EKind::Warning);
 		Form->AddChild(std::make_shared<MWrappedLabel>(Reload
 			? "Discard unsaved changes and reload from disk?"
-			: "Permanently delete the selected content? This cannot be undone.", &FMonaStyles::Alert),
-			{}, {.Padding = {12, 0, 12, 8}});
+			: "Delete the selected content?\nThis action cannot be undone.", &FMonaStyles::Alert),
+			{}, {.Padding = {16, 0, 16, 8}});
 		auto Scroll = std::make_shared<MScrollBox>();
 		auto Body = std::make_shared<MVerticalBox>();
 		for (auto& Detail : Details)
 			Body->AddChild(std::make_shared<MWrappedLabel>(std::move(Detail)), {}, {.Padding = {0, 0, 0, 4}});
 		Scroll->AddChild(Body);
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-		auto Buttons = std::make_shared<MHorizontalBox>();
-		Dialog->InitialFocus = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(Dialog)] {
-			if (auto Prompt = Weak.lock()) Prompt->bCancelled = true;
-		}});
-		Buttons->AddChild(Dialog->InitialFocus);
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 		auto Accept = MNew<MButton>({.Caption = Reload ? "Reload" : "Delete", .OnClick = [Weak = std::weak_ptr(Dialog)] {
 			if (auto Prompt = Weak.lock()) Prompt->bAccepted = true;
 		}});
-		Accept->SetStyleRole(&FMonaStyles::Primary);
-		Buttons->AddChild(Accept, {}, {.Padding = {8, 0, 0, 0}});
-		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+		Form->AddActions(Accept);
 		return Present(Dialog);
 	}
 }

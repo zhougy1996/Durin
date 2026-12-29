@@ -1,10 +1,12 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Project/ProjectHistory.h"
 #include "Widgets/MListView.h"
 
 namespace Durin
 {
+	class MEditableText;
 	class MLabel;
 	class MButton;
 }
@@ -22,13 +24,16 @@ namespace Durin::MainFrame
 
 	private:
 		auto Load(std::string Selected = {}) -> void;
+		auto Filter(std::string_view Selected) -> void;
 		auto Select(FMonaListItemId Item) -> void;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 		FProjectHistory History = MakeDefaultProjectHistory();
 		std::shared_ptr<MListView> List;
 		std::shared_ptr<MButton> Open, Remove;
-		std::shared_ptr<MLabel> Message, Empty;
+		std::shared_ptr<MEditableText> Search;
+		std::shared_ptr<MLabel> Message, Count, EmptyTitle, EmptyHint;
+		std::shared_ptr<MWidget> Empty;
 		std::string Selection;
 		std::function<void(std::string)> OpenProject;
 		std::function<void()> Close;

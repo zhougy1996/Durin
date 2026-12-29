@@ -94,6 +94,8 @@ namespace Durin::LevelEditor
 		auto GetPartitionLabel() const -> const std::string& { return PartitionPreview.Label; }
 		auto IsGridVisible() const -> bool { return bShowGrid; }
 		auto SetGridVisible(bool bVisible) -> void;
+		auto IsFullCameraFrustumVisible() const -> bool { return bShowFullCameraFrustum; }
+		auto SetFullCameraFrustumVisible(bool bVisible) -> void;
 		auto GetNearClip() const -> float { return NearClip; }
 		auto GetFarClip() const -> float { return FarClip; }
 		auto GetViewFadeStart() const -> float { return ViewFadeStart; }
@@ -135,6 +137,7 @@ namespace Durin::LevelEditor
 		FVector3 FlyMovementVelocity{0.0};
 		bool bGPUInstanceCulling = false;
 		bool bShowGrid = true;
+		bool bShowFullCameraFrustum = false;
 		FWorldPartitionPreview PartitionPreview;
 		std::optional<uint64> PreviewTransaction;
 		bool bRightMouseNavigation = false;

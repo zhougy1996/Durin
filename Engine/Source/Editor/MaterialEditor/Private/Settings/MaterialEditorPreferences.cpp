@@ -62,17 +62,24 @@ namespace Durin::MaterialEditor
 				return true;
 			});
 		};
-		Toggle("Automatically compile preview", &FMaterialEditorProfileSettings::bAutoCompile);
+		if (OnCompileChanged)
+		{
+			Form.Section("Compilation");
+			Toggle("Automatically compile preview", &FMaterialEditorProfileSettings::bAutoCompile);
+		}
+		Form.Section("Panels");
 		Toggle("Show preview", &FMaterialEditorProfileSettings::bPreviewVisible);
 		Toggle("Show details", &FMaterialEditorProfileSettings::bDetailsVisible);
 		Toggle("Show parameters", &FMaterialEditorProfileSettings::bParametersVisible);
 		Toggle("Show diagnostics", &FMaterialEditorProfileSettings::bDiagnosticsVisible);
 	}
 
-	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool
+	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, bool ResetCompilation) -> bool
 	{
 		const auto Previous = Capture(Settings);
-		Apply(Settings, FMaterialPreferences{});
+		FMaterialPreferences Defaults;
+		if (!ResetCompilation) Defaults.bAutoCompile = Previous.bAutoCompile;
+		Apply(Settings, Defaults);
 		if (!Settings.Save(true)) { Apply(Settings, Previous); return false; }
 		return true;
 	}
@@ -84,7 +91,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::ResetPreferences() -> bool
 	{
-		if (!ResetMaterialEditorPreferences(*ProfileSettings)) return false;
+		if (!ResetMaterialEditorPreferences(*ProfileSettings, true)) return false;
 		SetAutoCompile(true);
 		return true;
 	}

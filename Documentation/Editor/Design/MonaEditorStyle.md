@@ -105,25 +105,57 @@ Combo and tree disclosure are indicators within their named controls. Standalone
 
 Outliner rows reserve a 26-unit visibility gutter even on folders and the level root. The depth-aware expander precedes the centered 16-unit class icon and body label. At 360 units of inner width the muted type column takes 148 units at the right edge. Narrower rows return that space to the name. Both labels use end ellipsis. A hidden Actor retains a selectable row and shows a crossed eye and dimmed text. See [visibility commands](../Architecture/LevelEditing/ViewportEditing.md#outliner-visibility).
 
-Outliner, Details, Content Browser and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. The clear button adds no Tab stop.
+Outliner, Details, Content Browser and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced beside property search.
+Active icons use the checked tool style. Narrow panels move these switches
+into View Options and mark the menu when a filter is active. The Actor
+title shows its input frame only during rename. Component search, Lock
+and Add use toolbar icons and share an actions menu on narrow panels.
+Outliner shortens Options
+to an ellipsis. Its footer switches to compact counts and a visibility icon,
+then leaves the count and moves the visibility action into Options. The clear button adds no Tab stop.
 
 Content Browser uses `MResponsiveToolbar` to keep navigation and actions on opposite ends. Search takes up to 320 logical units on a single row. When the middle group wraps, search fills the second row beside `MFilterButton`. The filter uses the checked tool style for active types and keeps the type in its tooltip when the caption is hidden.
 
-Details uses a full-width raised category band with three units above it and a one-unit grid line below. Nested groups use a transparent tool button. Filtered categories stay open without a disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the grid line. Hover spans the label and value. History tools appear together when available.
+Details category headers keep three units of space above a transparent row.
+A one-unit rule at half opacity separates the title from its fields. The whole
+row toggles the group. Hover brightens only the disclosure arrow and text.
+Keyboard focus adds a leading mark. Filtered categories stay open without a
+disclosure arrow. In two-column layouts, property names reserve the disclosure
+arrow space and align with the category title. Each nested group adds 16 logical
+units to its children’s names. The value column and reset slot stay fixed.
+Stacked property names and standalone messages keep a nine-unit left inset.
+Two-column editors have two units on each side. When the label moves above
+the value, the field and its reset slot share a nine-unit inset on both sides.
+Array rows and whole-row controls use the same inset. Editors keep one unit
+above and two below including the quarter-opacity grid line.
+[Details row margins](../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailRowLayout.h)
+apply once around custom content, including material pickers and separators.
+Rows with their own property columns provide
+these insets only once. The column divider uses 35 percent opacity at rest and full feedback during hover and drag. Hover spans the label and value. Use the workspace toolbar or keyboard shortcuts for Undo and Redo.
 
-Scalar and read-only text rows share a draggable divider. The initial split is equal, with at least 96 units for the name and 156 for the value. Resettable fields keep a 26-unit slot even when the arrow is hidden. Labels omit a repeated category prefix and keep the full name in search and help. Below 280 logical units the label moves above the value. Each vector or rotation has one 26-unit reset slot after the last field. Equal cells need at least 88 logical units each and must fit the widest measured field including its axis marker, padding and units. Keep the title on the same line when at least 100 units and its measured width remain. Otherwise move the title above the fields, then stack the fields in traversal order if needed. Red, green and blue supplement X, Y and Z. Mixed axis values display Mixed. Reflow waits for pointer capture to end. Collection actions occupy at most two columns. The reset arrow has a 26-unit target. See [Details ownership and history](../Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot).
+Scalar and read-only text rows share a draggable divider. The initial split is equal, with at least 96 units for the name and 156 for the value. Resettable fields keep a 26-unit slot even when the arrow is hidden. Labels omit a repeated category prefix and keep the full name in search and help. Below 280 logical units the label moves above the value. Vector and rotation axes stay visible while their parent group is open,
+unless a property explicitly requests a collapsed default. Each vector or
+rotation has one 26-unit reset slot after the last field. Inline titles follow the shared column split, reserving at least 100 logical units for the title and 88 per axis. When the title moves above the axes, include the extra outer insets before deciding whether all axes fit. Vector and rotation rows with the same axis count switch layouts together regardless of signs, units or draft length. Numeric fields use one spacing unit of horizontal padding and display degrees as °. Keep the title on the same line when the title, axes and reset slot fit. Otherwise move the title above the fields, then stack the fields in traversal order if needed. Red, green and blue supplement X, Y and Z. Mixed axis values display Mixed. Reflow waits for pointer capture to end. Array and map headers show the count. Resizable collections provide Add.
+Dynamic arrays keep Add in place when the Clear All menu is hidden. Scalar
+array elements share a line with their index and any available actions.
+Fixed arrays preserve named slots. Maps group each key and value with an
+entry menu for removal. The reset arrow has a 26-unit target. See [Details ownership and history](../Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot).
 
-The [Level viewport](../Architecture/Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime) shares [editor strip and tool widgets](../../../Engine/Source/Editor/EditorStyle/Public/EditorToolbar.h) with MainFrame. Move, Rotate and Scale identify the active mode. Frame sits across a divider. Below 420 logical units the buttons retain their names and show only artwork. The status yields space to a fixed 76-unit [FPS readout](../Architecture/LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection) at the right edge. The camera preview uses a 24-unit title and a lower-right margin of 12. It retains the camera aspect ratio and hides if the image and title cannot fit. A two-unit outline uses Running during play and Warning during pause.
+The [Level viewport](../Architecture/Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime) shares [editor strip and tool widgets](../../../Engine/Source/Editor/EditorStyle/Public/EditorToolbar.h) with MainFrame. Move, Rotate and Scale identify the active mode. Frame sits across a divider. Below 580 logical units the buttons retain their names and show only artwork. The viewport overflow menu lists clipped commands and the frame rate when needed. The status yields space to a fixed 76-unit [FPS readout](../Architecture/LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection) at the right edge. The camera preview uses a 24-unit title and a lower-right margin of 12. It retains the camera aspect ratio and hides if the image and title cannot fit. A two-unit outline uses Running during play and Warning during pause.
 
 ## Workspace and docking
 
-The menu strip uses Input. The tool strip uses Popup. A separator divides save and history from play controls. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
+The primary window keeps five rows in order. The menu and document well share the Input background. The document well aligns with the left edge of the editor toolbar. The toolbar uses square corners so the active tab joins its Panel background without a notch. A five-unit gap separates that toolbar from the docked panels. The panel frame owns the outer corners. Viewport, Outliner and Details place
+their first toolbar directly on the Panel surface with six units of horizontal
+padding and three units of vertical padding. The one-unit rule below the tab
+well is inset six units at each end and uses half the brush opacity.
+The Viewport tool divider matches the muted status bar divider. Floating areas omit the document row. Play uses the Success icon tint. Checked tools use a subdued fill and a selection outline. A separator divides save and history from play controls. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
 
 Use Status for high-contrast caption-sized feedback, Alert for warnings and errors and OverlayText for preview information. Errors include a text prefix. Use Heading for section labels. Texture source actions share a menu beside Save. Keep the build action visible. Use passive overlay captions for mesh statistics and texture dimensions. Apply the same roles to both asset toolkits so a theme publication reaches open windows.
 
-The tab well uses Input and the body uses Panel. A raised tab identifies the foreground body in every stack. The stack containing keyboard focus adds an accent underline. Keyboard focus on a tab or close control adds its own ring. Optional tabs use the original Close glyph and a panel-specific action name.
+A short leading mark identifies the foreground panel in each stack. It uses the caption color at 65% opacity until focus enters the stack, then changes to Focus. Keyboard focus on a tab or close control adds its own ring. Optional tabs reserve their close target at all times. The glyph appears on the foreground tab, a hovered tab or a focused close target.
 
-[Document tabs](../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) reuse the dock tab button and close control. The current document keeps its underline when focus moves to Details. A separate asterisk and read-only label precede the ellipsized title. The Documents menu exposes the path for same-name documents and copies the current path without truncation. Use Tab to reach the menu, Enter to open it, the arrow keys to select an entry and Escape to dismiss it.
+[Document tabs](../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) reuse the dock tab button and close control. The current document keeps its inset top accent when focus moves to Details. A separate asterisk and read-only label precede the ellipsized title. The Documents menu exposes the path for same-name documents and copies the current path without truncation. Use Tab to reach the menu, Enter to open it, the arrow keys to select an entry and Escape to dismiss it.
 
 A three-unit insertion line identifies the target tab edge. A translucent area with a focus outline shows the intended stack or split. A warning outline indicates an invalid target such as the source tab itself. The preview disappears on cancellation. Drop recomputes the proposal and the workspace rechecks the target before publication.
 
@@ -142,11 +174,17 @@ wrapped line adds 18 units. Level labels use weight 600. Fatal uses weight
 
 ## Status bar
 
-The footer uses the menu surface and a one-unit top rule. Browser, Console
-and Activity use 16-unit catalog icons with Status text and a five-unit gap.
-The command frame supplies hover, focus, pressed and checked states. A vertical
-divider separates drawer commands from the center message. Ready uses muted
-Caption text and SuccessMark. Task and notification messages use Status text.
+The footer uses the menu surface without a top rule. The primary workspace
+meets the footer directly so its controls sit midway between the panels and
+the window edge. Floating workspaces retain a five-unit bottom margin.
+Content Browser, Console
+and Activity Log sit on the left with muted Caption text, matching 16-unit
+catalog icons and a five-unit gap. The command frame supplies hover, focus,
+pressed and checked states. A short accent marks the active drawer.
+The primary bar aligns messages and task actions to the right. A document
+bar separates its status from the commands with a vertical divider at half
+the theme separator opacity. Ready uses muted Caption text and SuccessMark.
+Task and notification messages use Status text.
 Progress and informational messages share InfoMark. Success, warning and error
 notifications use SuccessMark, WarningMark and ErrorMark respectively.
 Keep progress, warning and error information in the message

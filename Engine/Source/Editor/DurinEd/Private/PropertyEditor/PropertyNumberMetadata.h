@@ -17,7 +17,7 @@ namespace Durin::PropertyEditor
 		switch (Unit)
 		{
 		case EPropertyUnit::Percent: return "%";
-		case EPropertyUnit::Degrees: return "deg";
+		case EPropertyUnit::Degrees: return "°";
 		case EPropertyUnit::Radians: return "rad";
 		case EPropertyUnit::Seconds: return "s";
 		case EPropertyUnit::Milliseconds: return "ms";

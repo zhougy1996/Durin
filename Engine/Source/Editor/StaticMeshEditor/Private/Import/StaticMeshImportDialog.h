@@ -44,7 +44,6 @@ namespace Durin::StaticMeshEditor
 		std::shared_ptr<MWidget> Form;
 		std::shared_ptr<MLabel> Status;
 		std::shared_ptr<MButton> BrowseButton;
-		std::shared_ptr<MScrollBox> Scroll;
 		std::shared_ptr<MEditableText> Path;
 		std::shared_ptr<MButton> Submit;
 		std::shared_ptr<MButton> Cancel;

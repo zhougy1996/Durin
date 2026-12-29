@@ -526,6 +526,19 @@ durin_add_native_test(EditorShellTests
 	EDITOR_ONLY
 )
 
+if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
+	durin_add_native_test(EditorShellDesktopTests
+		EDITOR_ONLY
+		EXECUTION_HOST application
+		DOMAINS editor-shell
+		MODULES application-core editor-style level-editor main-frame mona
+		SOURCES Private/EditorShellDesktopTests.cpp
+		LIBRARIES Core ApplicationCore MonaCore Mona EditorStyle LevelEditor MainFrame
+	)
+else()
+	durin_exclude_native_test_sources(Private/EditorShellDesktopTests.cpp)
+endif()
+
 durin_add_native_test(MCPCodecTests
 	DOMAINS mcp
 	MODULES durin-mcp durin-ed

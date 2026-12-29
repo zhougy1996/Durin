@@ -16,10 +16,11 @@ namespace Durin
 			Commands.push_back(Child);
 			return true;
 		}
-		auto SetOverflow(const std::shared_ptr<MMenuAnchor>& Menu) -> bool
+		auto SetOverflow(const std::shared_ptr<MMenuAnchor>& Menu, bool StretchLastCommand = false) -> bool
 		{
 			if (!Menu || !AddCommand(Menu, {.Vertical = EMonaAlign::Center})) return false;
 			Overflow = Menu;
+			bStretchLast = StretchLastCommand;
 			return true;
 		}
 
@@ -45,7 +46,7 @@ namespace Durin
 			{
 				const auto End = Bounds.Min.x + Slots[I]->GetCachedDesiredSize().x;
 				if (Clipped && End > Limit) break;
-				Bounds.Max.x = End;
+				Bounds.Max.x = !Clipped && bStretchLast && I + 2 == Slots.size() ? Limit : End;
 				Arrange(*Slots[I], Bounds);
 				Bounds.Min.x = End;
 			}
@@ -61,18 +62,23 @@ namespace Durin
 			// Sequential navigation includes offscreen scroll content. Gate the
 			// unarranged wrappers without changing command state or measurement.
 			bool Restore = false;
+			bool Changed = false;
 			std::shared_ptr<MWidget> Destination;
 			for (size_t I = 0; I < Commands.size(); ++I)
 			{
 				auto& Slot = GetChildren()[I];
 				const bool Visible = Slot->GetArrangedGeometry().IsArranged();
+				Changed |= Slot->IsEnabled() != Visible;
 				Restore |= !Visible && Slot->HasFocusWithin();
 				Slot->SetEnabled(Visible);
 				if (Visible && Commands[I]->IsEnabled() && !Commands[I]->IsCollapsed()) Destination = Commands[I];
 			}
+			// An open overflow menu is a snapshot of the previous visible prefix.
+			if (Changed && Overflow) Overflow->DismissPopup();
 			if (Restore && Destination) Destination->RequestFocus();
 		}
 		std::vector<std::shared_ptr<MWidget>> Commands;
 		std::shared_ptr<MMenuAnchor> Overflow;
+		bool bStretchLast = false;
 	};
 }

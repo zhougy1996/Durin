@@ -18,9 +18,8 @@ namespace Durin
 			auto Button = std::make_shared<MIconButton>(std::move(OnClick));
 			Button->SetName(FName(Name));
 			Button->SetToolTipText(Name);
-			Button->TintRole = Tint;
 			Button->Initialize();
-			Button->SetIcon(std::move(Icon));
+			Button->SetIcon(std::move(Icon), Tint);
 			Button->SetCaption("");
 			return Button;
 		}
@@ -57,8 +56,9 @@ namespace Durin
 			Row->AddSlot({.Content = Label, .Binding = std::move(CaptionSlot)});
 			InitializeStyle({});
 		}
-		auto SetIcon(FMonaBrush Value) -> void
+		auto SetIcon(FMonaBrush Value, FTint Tint = nullptr) -> void
 		{
+			TintRole = Tint;
 			Icon = std::move(Value);
 			Image->SetCollapsed(Icon.Draw == EMonaBrushDraw::None);
 			OnStyleChanged();

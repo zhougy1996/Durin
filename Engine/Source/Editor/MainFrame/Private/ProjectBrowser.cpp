@@ -1,5 +1,8 @@
 #include "ProjectBrowser.h"
-#include "Widgets/MListView.h"
+#include "EditorToolbar.h"
+#include "MainFrameButtons.h"
+#include "Misc/StringHelper.h"
+#include "Widgets/MSearchBox.h"
 #include "Application/MonaApplication.h"
 #include "Dialogs/FileDialog.h"
 #include "Widgets/MWindow.h"
@@ -32,16 +35,24 @@ namespace Durin::MainFrame
 		auto ProjectRow(const FRecentProjectInfo& Entry) -> std::shared_ptr<MWidget>
 		{
 			auto Row = std::make_shared<MTableRow>();
+			auto Content = std::make_shared<MHorizontalBox>();
+			const bool Available = Entry.Status == ERecentProjectStatus::Available;
+			auto Icon = std::make_shared<MEditorIcon>(Available ? EEditorIcon::Folder : EEditorIcon::Warning);
+			if (!Available) Icon->SetStyleRole(&FMonaStyles::Alert);
+			Content->AddChild(Icon, {}, {.Padding = {2, 0, 12, 0}, .Vertical = EMonaAlign::Center});
 			auto Text = std::make_shared<MVerticalBox>();
 			auto Title = std::make_shared<MHorizontalBox>();
-			Title->AddChild(std::make_shared<MEllipsisLabel>(Entry.Name), FMonaBoxSize::Fill());
-			if (Entry.Status != ERecentProjectStatus::Available)
+			Title->AddChild(std::make_shared<MEllipsisLabel>(Entry.Name, &FMonaStyles::Heading), FMonaBoxSize::Fill());
+			if (!Available)
 				Title->AddChild(std::make_shared<MLabel>(Entry.Status == ERecentProjectStatus::Missing ? "Missing" : "Invalid",
 					&FMonaStyles::Alert));
 			Text->AddChild(Title);
-			Text->AddChild(std::make_shared<MEllipsisLabel>(Entry.ProjectFile, &FMonaStyles::Status));
+			auto Path = std::make_shared<MEllipsisLabel>(Entry.ProjectFile, &FMonaStyles::Caption);
+			Path->SetMiddleEllipsis(true, '/');
+			Text->AddChild(Path);
+			Content->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 			Row->SetToolTipText(Entry.Error.empty() ? Entry.ProjectFile : Entry.ProjectFile + "\n" + Entry.Error);
-			Row->SetContent(Text, {.Padding = {10, 4, 10, 4}, .Vertical = EMonaAlign::Center});
+			Row->SetContent(Content, {.Padding = {12, 4, 12, 4}});
 			return Row;
 		}
 	}
@@ -65,18 +76,34 @@ namespace Durin::MainFrame
 		View->Close = std::move(OnClose);
 		const std::weak_ptr<FProjectBrowser> Weak = View;
 		auto Header = std::make_shared<MHorizontalBox>();
-		Header->AddChild(std::make_shared<MLabel>("Recent Projects", &FMonaStyles::Heading), FMonaBoxSize::Fill(),
+		Header->AddChild(std::make_shared<MLabel>("Recent Projects", &FMonaStyles::Heading), {},
 			{.Vertical = EMonaAlign::Center});
-		Header->AddChild(MNew<MButton>({.Caption = "Open Other Project...", .OnClick = [Weak] {
+		View->Count = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		Header->AddChild(View->Count, {}, {.Padding = {4, 0, 16, 0}, .Vertical = EMonaAlign::Center});
+		auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
+			.SearchIcon(EditorIcon(EEditorIcon::Search))
+			.ClearIcon(EditorIcon(EEditorIcon::Close))
+			.HintText("Search by name or path")
+			.OnTextChanged([Weak](std::string_view) {
+				if (auto V = Weak.lock()) V->Filter(V->Selection);
+			})
+			.OnEditFinished([Weak] {
+				if (auto V = Weak.lock()) V->FocusList();
+			}));
+		View->Search = SearchBox->GetInput();
+		View->Search->SetName("Search recent projects");
+		View->Search->SetKeepDraftOnFocusLoss(true);
+		Header->AddChild(SearchBox, FMonaBoxSize::Fill(), {.Padding = {0, 0, 12, 0}});
+		Header->AddChild(MakeActionButton(EEditorIcon::DirectoryOpen, "Browse...", [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto V = Weak.lock(); V && V->IsMounted()) V->Browse();
 			});
-		}}));
-		View->AddChild(Header, {}, {.Padding = {16, 16, 16, 8}});
+		}));
+		View->AddChild(Header, {}, {.Padding = {20, 18, 20, 14}});
 		if (!StartupError.empty())
-			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::ErrorText), {}, {.Padding = {16, 0, 16, 8}});
+			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::ErrorText), {}, {.Padding = {20, 0, 20, 8}});
 
-		auto List = MNew<MProjectList>(56.f, {.OnGenerateRow =
+		auto List = MNew<MProjectList>(64.f, {.OnGenerateRow =
 			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || !Id.Value || Id.Value > V->History.GetEntries().size()) return {};
@@ -105,24 +132,38 @@ namespace Durin::MainFrame
 				Activate();
 			}
 		});
-		View->Empty = std::make_shared<MLabel>("No recent projects. Open a .dproject file to get started.");
-		View->AddChild(View->Empty, {}, {.Padding = {16, 12, 16, 0}});
-		View->AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 0}});
+		auto Empty = std::make_shared<MVerticalBox>();
+		View->Empty = Empty;
+		View->EmptyTitle = std::make_shared<MLabel>("", &FMonaStyles::Heading);
+		View->EmptyHint = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		Empty->AddChild(View->EmptyTitle, {}, {.Horizontal = EMonaAlign::Center});
+		Empty->AddChild(View->EmptyHint, {}, {.Horizontal = EMonaAlign::Center});
+		auto Results = std::make_shared<MOverlay>();
+		Results->AddChild(MNew<MTableView>({.Body = List}));
+		Results->AddChild(Empty, 1, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+		auto Panel = std::make_shared<MBorder>();
+		Panel->SetContent(Results);
+		View->AddChild(Panel, FMonaBoxSize::Fill(), {.Padding = {20, 0, 20, 0}});
 		View->Message = std::make_shared<MEllipsisLabel>("");
-		View->AddChild(View->Message, {}, {.Padding = {16, 6, 16, 6}});
-		auto Actions = std::make_shared<MHorizontalBox>();
-		View->Remove = MNew<MButton>({.Caption = "Remove from Recent", .OnClick = WithSelection(&FProjectBrowser::RemoveRecent)});
+		View->AddChild(View->Message, {}, {.Padding = {20, 6, 20, 6}});
+		auto Actions = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+		View->Remove = MakeActionButton(EEditorIcon::Close, "Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
 		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
-		Actions->AddChild(View->Remove);
+		View->Remove->SetStyleRole(&FMonaStyles::Tool);
+		Actions->AddChild(View->Remove, {}, {.Padding = {10, 10, 0, 10}, .Vertical = EMonaAlign::Center});
 		Actions->AddChild(std::make_shared<MLabel>(""), FMonaBoxSize::Fill());
 		if (View->Close)
-			Actions->AddChild(MNew<MButton>({.Caption = "Back to Current Project", .OnClick = [Weak] {
+		{
+			auto Back = MakeActionButton(EEditorIcon::Back, "Back", [Weak] {
 				if (auto V = Weak.lock()) V->Close();
-			}}), {}, {.Padding = {0, 0, 8, 0}});
-		View->Open = MNew<MButton>({.Caption = "Open", .OnClick = List->Activate});
+			});
+			Back->SetToolTipText("Return to the current project (Esc)");
+			Actions->AddChild(Back, {}, {.Padding = {0, 10, 10, 10}});
+		}
+		View->Open = MakeActionButton(EEditorIcon::Forward, "Open Project", List->Activate);
 		View->Open->SetStyleRole(&FMonaStyles::Primary);
-		Actions->AddChild(View->Open);
-		View->AddChild(Actions, {}, {.Padding = {16, 0, 16, 16}});
+		Actions->AddChild(View->Open, {}, {.Padding = {0, 10, 20, 10}});
+		View->AddChild(Actions);
 		View->Load();
 		return View;
 	}
@@ -136,6 +177,7 @@ namespace Durin::MainFrame
 
 	auto FProjectBrowser::SetError(std::string Text) -> void
 	{
+		Message->SetStyleRole(&FMonaStyles::ErrorText);
 		Message->SetToolTipText(Text);
 		Message->SetText(std::move(Text));
 	}
@@ -147,28 +189,47 @@ namespace Durin::MainFrame
 		Selection = Entry ? Entry->ProjectFile : "";
 		Remove->SetEnabled(Entry != nullptr);
 		Open->SetEnabled(Entry && Entry->Status == ERecentProjectStatus::Available);
-		SetError(Entry && !Entry->Error.empty() ? Entry->Error : "Double-click a project or press Enter to open it.");
+		if (Entry && !Entry->Error.empty()) return SetError(Entry->Error);
+		Message->SetStyleRole(&FMonaStyles::Caption);
+		Message->SetToolTipText("");
+		Message->SetText(Entry ? "Double-click a project or press Enter in the list to open it." : "");
 	}
 
 	auto FProjectBrowser::Load(std::string Selected) -> void
 	{
 		auto Loaded = History.Load();
+		Filter(Selected);
+		if (!Loaded) SetError(Loaded.error().ToString());
+	}
+
+	auto FProjectBrowser::Filter(std::string_view Selected) -> void
+	{
+		const auto Query = Search->GetCurrentText();
 		const auto& Entries = History.GetEntries();
 		std::vector<FMonaListItemId> Items;
 		FMonaListItemId Target;
-		for (const auto& Entry : Entries)
+		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
-			Items.push_back({Items.size() + 1});
+			const auto& Entry = Entries[Index];
+			if (!StringUtils::ContainsInsensitive(Entry.Name, Query) &&
+				!StringUtils::ContainsInsensitive(Entry.ProjectFile, Query)) continue;
+			Items.push_back({Index + 1});
 			if (Entry.ProjectFile == Selected) Target = Items.back();
 		}
-		Empty->SetCollapsed(!Entries.empty());
+		Count->SetText(std::format("({})", Items.size()));
+		Empty->SetCollapsed(!Items.empty());
+		EmptyTitle->SetText(Entries.empty() ? "No recent projects" : "No matching projects");
+		EmptyHint->SetText(Entries.empty() ? "Choose Browse to open a .dproject file." : "Try another name or path, or clear the search.");
 		List->ClearSelection();
 		List->RefreshItems(FMonaListItemsSource::Create(Items));
 		List->RebuildList();
 		if (!Target.Value && !Items.empty()) Target = Items.front();
-		if (Target.Value) List->SetSelection(Target);
-		Select(Target);
-		if (!Loaded) SetError(Loaded.error().ToString());
+		if (Target.Value)
+		{
+			List->SetSelection(Target);
+			List->RequestScrollIntoView(Target);
+		}
+		else Select({});
 	}
 
 	auto FProjectBrowser::RemoveRecent(const std::string& Path) -> void

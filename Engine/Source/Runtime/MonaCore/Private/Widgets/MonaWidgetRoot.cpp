@@ -471,7 +471,12 @@ namespace Durin
 			PreviousPath[I].Widget->OnFocusChanging(Previous, Next);
 		for (const auto& Entry : NextPath) Entry.Widget->OnFocusChanging(Previous, Next);
 		Invalidation.RequestFullPaint();
-		if (Previous && Previous == GetPopupAnchor()) Previous->DismissPopup();
+		if (auto Anchor = GetPopupAnchor(); Anchor && Previous)
+		{
+			const auto& Menu = MenuEntries().front();
+			if ((Previous == Anchor || Menu.Content->ContainsWidget(Previous)) && !Menu.Content->ContainsWidget(Next))
+				Anchor->DismissPopup();
+		}
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,
 			.Geometry = Previous->GetArrangedGeometry(), .Id = ActiveId});
 		if (!Next) return true;

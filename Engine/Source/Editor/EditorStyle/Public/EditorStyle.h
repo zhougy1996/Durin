@@ -51,8 +51,8 @@ namespace Durin
 		uint32 Hover = 0xff29231e;
 		uint32 Pressed = 0xff401d05;
 		uint32 InactiveSelection = 0xff26201b;
-		uint32 Folder = 0xffe08d47;
-		uint32 SharedFolder = 0xffb79576;
+		uint32 Folder = 0xff6a503c;
+		uint32 SharedFolder = 0xff524033;
 		uint32 TreeGuide = 0xff221d1a;
 		uint32 TreeSelection = 0xff321c0c;
 		uint32 Handle = 0xff3a332e;

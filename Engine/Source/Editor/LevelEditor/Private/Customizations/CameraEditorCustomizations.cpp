@@ -1,10 +1,11 @@
 #include "Customizations/CameraEditorCustomizations.h"
 
+#include "Customizations/VisualizationArrow.h"
 #include "Engine/Actor.h"
 #include "Components/CameraComponent.h"
 #include "Math/Operations.h"
 #include "EditorStyle.h"
-#include "SceneViewProjection.h"
+#include "Viewport/EditorPrimitiveDrawing.h"
 
 namespace Durin::LevelEditor
 {
@@ -51,35 +52,63 @@ namespace Durin::LevelEditor
 					Math::DegreesToRadians(static_cast<double>(Camera->GetFieldOfViewDegrees())) * 0.5);
 				const double ViewportAspectRatio = static_cast<double>(Context.View.ViewRect.Width) / Context.View.ViewRect.Height;
 				const double AspectRatio = Camera->ResolveAspectRatio(static_cast<float>(ViewportAspectRatio));
-				const double SafeAspectRatio = std::max(AspectRatio, 0.001);
-				auto MakePlaneCorners = [&](double PlaneDistance) {
-					const double HalfHeight = HalfFovTangent * PlaneDistance;
-					const double HalfWidth = HalfHeight * SafeAspectRatio;
-					const FVector3 Center = Origin + Forward * PlaneDistance;
-					return std::array<FVector3, 4>{
-						Center + Right * HalfWidth + Up * HalfHeight,
-						Center - Right * HalfWidth + Up * HalfHeight,
-						Center - Right * HalfWidth - Up * HalfHeight,
-						Center + Right * HalfWidth - Up * HalfHeight,
-					};
-				};
-				const std::array<FVector3, 4> NearCorners = MakePlaneCorners(NearDistance);
-				const std::array<FVector3, 4> FarCorners = MakePlaneCorners(FarDistance);
-				const float Width = 2.5f;
+				// The framing guide has a fixed depth in world space, independent of editor zoom.
+				constexpr double GuideDepth = 3.0;
+				const bool bFull = Context.bShowFullCameraFrustum;
+				const double FrameDepth = bFull ? FarDistance : std::min(GuideDepth, FarDistance);
+				const double RenderDistance = Camera->GetViewRenderDistance();
+				const FVector3 Vertical = Up * HalfFovTangent;
+				const FVector3 Horizontal = Right * (HalfFovTangent * AspectRatio);
+				const std::array<FVector3, 4> Rays{
+					Forward + Vertical + Horizontal, Forward + Vertical - Horizontal,
+					Forward - Vertical - Horizontal, Forward - Vertical + Horizontal};
 
-				auto AddLine = [&](const FVector3& Start, const FVector3& End, ESimpleElementLinePattern Pattern = ESimpleElementLinePattern::Solid, int32 Priority = 10) {
-					Collector.AddLine({Start, End, Color, Width, 7.0f, Priority, Actor, Camera, Pattern, 12.0f});
+				auto EdgeColor = Color;
+				EdgeColor.a *= 0.55f;
+				const float HitTolerance = Style.Pixels(5.0f);
+				auto AddEdge = [&](const FVector3& Start, const FVector3& End) {
+					Collector.AddLine({Start, End, EdgeColor, Style.Pixels(1.25f), HitTolerance, 10, Actor, Camera});
 				};
-				for (size_t Index = 0; Index < NearCorners.size(); ++Index)
+				auto AddFrameLine = [&](const FVector3& Start, const FVector3& End) {
+					Collector.AddLine({Start, End, Color, Style.Pixels(2.0f), HitTolerance, 10, Actor, Camera});
+				};
+				for (size_t Index = 0; Index < Rays.size(); ++Index)
 				{
-					const size_t Next = (Index + 1) % NearCorners.size();
-					AddLine(NearCorners[Index], NearCorners[Next]);
-					AddLine(NearCorners[Index], FarCorners[Index]);
-					AddLine(FarCorners[Index], FarCorners[Next]);
+					const FVector3& A = Rays[Index];
+					const FVector3& B = Rays[(Index + 1) % Rays.size()];
+					const FVector3 Corner = Origin + A * FrameDepth;
+					AddFrameLine(Corner, Origin + B * FrameDepth);
+					if (!bFull)
+					{
+						AddEdge(Origin, Corner);
+						continue;
+					}
+
+					const FVector3 NearCorner = Origin + A * NearDistance;
+					AddEdge(NearCorner, Origin + B * NearDistance);
+					AddEdge(NearCorner, Corner);
+					if (RenderDistance > NearDistance && RenderDistance < FarDistance)
+					{
+						Collector.AddLine({.Start = Origin + A * RenderDistance, .End = Origin + B * RenderDistance,
+							.Color = Style.Info, .WidthPixels = Style.Pixels(1.5f), .Actor = Actor, .Component = Camera,
+							.Pattern = ESimpleElementLinePattern::Dashed, .bHitTest = false});
+					}
 				}
-				// Keep the orientation cue stable in world space instead of tying it to the editor view distance.
-				const double DirectionLength = std::max(NearDistance, FarDistance * 0.1);
-				Collector.AddLine({Origin, Origin + Forward * DirectionLength, Style.AxisX, 3.0f, 7.0f, 20, Actor, Camera});
+
+				const FVector3 Top = Origin + (Forward + Vertical) * FrameDepth;
+				const double MarkerSize = FrameDepth * HalfFovTangent * std::min(AspectRatio, 1.0) * 0.22;
+				const FVector3 Apex = Top + Up * MarkerSize;
+				AddFrameLine(Top - Right * MarkerSize, Apex);
+				AddFrameLine(Top + Right * MarkerSize, Apex);
+
+				// Wide lenses flatten the cone, but the facing cue must still clear the camera icon.
+				const double PixelScale = WorldUnitsPerPixel(Context.View, Origin);
+				if (PixelScale == 0.0) return;
+				const double Length = std::min(FrameDepth * 0.75, PixelScale * Style.Pixels(90.0f));
+				DrawVisualizationArrow(Origin, Forward, Right, Up, Length, Length * 0.22, Length * 0.1,
+					[&](const FVector3& Start, const FVector3& End) {
+						Collector.AddLine({Start, End, Color, Style.Pixels(2.0f), HitTolerance, 20, Actor, Camera});
+					});
 			}
 		};
 

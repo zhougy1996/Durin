@@ -1,4 +1,5 @@
 #include "PropertyEditor/MDetailRows.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "EditorIcons.h"
 #include "Mona.h"
 
@@ -16,10 +17,27 @@ namespace Durin::PropertyEditor
 		SetChildOrder(std::move(Order));
 	}
 
+	class MDetailHeader final : public MDetailRow
+	{
+	public:
+		explicit MDetailHeader(bool Inline) : bInline(Inline) {}
+
+	private:
+		bool bInline;
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (bInline) return;
+			auto Rule = FMonaStyleSet::Resolve(GetStyleSet()).Splitter.Normal;
+			Rule.ScaleTintOpacity(.5f);
+			Bounds.Min.y = Bounds.Max.y - 1;
+			Rule.Paint(Out, Bounds, Clip);
+		}
+	};
+
 	auto MDetailGroupRow::Initialize(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> InSave,
 		bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void
 	{
-		Band = std::make_shared<MDetailRow>(!Depth && !Group.bInlineComponents);
+		Band = std::make_shared<MDetailHeader>(Group.bInlineComponents);
 		UpdateHeader(Group, Depth, Expanded, std::move(InSave), Favorite);
 		if (Group.bInlineComponents)
 		{
@@ -38,42 +56,89 @@ namespace Durin::PropertyEditor
 		if (Title && bool(Save) == bool(InSave) && bFavorite == Favorite) return;
 		bFavorite = Favorite;
 		Save = std::move(InSave);
-		Arrow = std::make_shared<MImage>();
-		Body->SetCollapsed(!Expanded);
+		GroupDepth = Depth;
+		Wide.reset();
+		bExpanded = Expanded;
+		Body->SetCollapsed(!bExpanded);
 		if (!Group.bInlineComponents) Band->Open = {};
-		auto Header = std::make_shared<MHorizontalBox>();
-		Arrow->SetCollapsed(!Save);
-		const auto Indent = Favorite ? 0.f : 4 + 8.f * std::min<size_t>(Depth, 4);
-		Header->AddChild(Arrow, {}, {.Padding = {Indent, 0, 2, 0},
-			.Vertical = EMonaAlign::Center});
-		Header->AddChild(std::make_shared<MEllipsisLabel>(Favorite ? "★ " + Group.Label : Group.Label, Depth ? &FMonaStyles::Label : &FMonaStyles::Heading),
-			FMonaBoxSize::Fill(), {.Padding = {.Left = Save ? 0.f : 8.f}});
+		Header = std::make_shared<MHorizontalBox>();
+		Caption = std::make_shared<MEllipsisLabel>(Favorite ? "★ " + Group.Label : Group.Label,
+			Depth ? &FMonaStyles::Label : &FMonaStyles::Heading);
+		// Keep the distinguishing suffix when vector labels share a long prefix.
+		if (Group.bInlineComponents) Caption->SetMiddleEllipsis(true);
 		Title = Header;
+		Arrow.reset();
 		if (Save)
 		{
+			Arrow = std::make_shared<MImage>();
+			Header->AddChild(Arrow);
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
-				{
-					const bool Open = Self->Body->IsCollapsed();
-					Self->Expand(Open);
-				}
+					Self->Expand(!Self->bExpanded);
 			}});
 			Button->SetName("DetailsGroup");
 			Button->SetContent(Header);
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetOnHoverChanged([Weak = weak_from_this()](bool) {
+				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock())) Self->UpdateCaption();
+			});
 			Title = Button;
 		}
-		Arrow->SetBrush(EditorIcon(Expanded ? EEditorIcon::Collapse : EEditorIcon::Expand));
+		Header->AddChild(Caption, FMonaBoxSize::Fill());
+		OnStyleChanged();
 		if (Group.bInlineComponents) Band->ReplaceContent(Title);
+		else if (Depth)
+		{
+			auto Line = std::make_shared<MHorizontalBox>();
+			Line->AddChild(Title, FMonaBoxSize::Fill());
+			ActionSlot = std::make_shared<MSizeBox>();
+			Line->AddChild(ActionSlot, {}, {.Padding = {.Right = DetailContentInset}});
+			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
+		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
+	}
+
+	auto MDetailGroupRow::UpdateChildrenAfterLayout() -> void
+	{
+		const bool IsWide = GetArrangedGeometry().GetLocalSize().x >= DetailTwoColumnWidth;
+		if (Wide == IsWide) return;
+		Wide = IsWide;
+		const float Inset = IsWide ? DetailNameInset(DetailGroupLevel(GroupDepth), bool(Arrow))
+			: DetailCompactInset(GroupDepth, bool(Arrow), bFavorite);
+		if (Arrow)
+			Header->SetSlot(Arrow, {}, {.Padding = {Inset, 0, DetailArrowGap, 0}, .Vertical = EMonaAlign::Center});
+		else Header->SetSlot(Caption, FMonaBoxSize::Fill(), {.Padding = {.Left = Inset}});
+	}
+
+	auto MDetailGroupRow::OnStyleChanged() -> void
+	{
+		if (!Save) return;
+		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		auto Style = Styles.Tool;
+		Style.Frame.Background = Style.Frame.Hovered = Style.Frame.Pressed = Style.Frame.Disabled = FMonaBrush::Solid(0);
+		Style.Frame.Focus = FMonaBrush::Solid(Styles.Dock.Active.Tint, {2, 2});
+		std::static_pointer_cast<MButton>(Title)->SetStyle(Style);
+		UpdateCaption();
+	}
+
+	auto MDetailGroupRow::UpdateCaption() -> void
+	{
+		if (!Arrow) return;
+		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		auto Text = GroupDepth ? Styles.Label : Styles.Heading;
+		const bool Hovered = Title->IsHovered();
+		if (!Hovered) Text.Text.Foreground = Styles.SecondaryText.Text.Foreground;
+		Caption->SetStyle(Text);
+		Arrow->SetBrush(EditorIcon(bExpanded ? EEditorIcon::Collapse : EEditorIcon::Expand,
+			Hovered ? Text.Text.Foreground : Styles.Caption.Text.Foreground));
 	}
 
 	auto MDetailGroupRow::Expand(bool Open) -> void
 	{
-		if (!Save || Body->IsCollapsed() == !Open) return;
-		Body->SetCollapsed(!Open);
+		if (!Save || bExpanded == Open) return;
+		bExpanded = Open;
+		Body->SetCollapsed(!bExpanded);
 		Save(Open);
-		Arrow->SetBrush(EditorIcon(Open ? EEditorIcon::Collapse : EEditorIcon::Expand));
+		UpdateCaption();
 	}
 
 	auto MDetailCategoryTableRow::SetMenu(FDetailMenuHost Menu, std::function<std::vector<FDetailMenuItem>()> Actions) -> void
@@ -83,8 +148,9 @@ namespace Durin::PropertyEditor
 		};
 	}
 
-	auto MDetailGroupRow::SetRows(std::vector<std::shared_ptr<MWidget>> Order) -> void
+	auto MDetailGroupRow::SetRows(std::vector<std::shared_ptr<MWidget>> Order, const std::shared_ptr<MWidget>& Actions) -> void
 	{
+		if (ActionSlot) ActionSlot->SetContent(Actions);
 		if (!Components) return Body->Reconcile(std::move(Order));
 		for (const auto& Cell : Order)
 			if (!Cell->GetParent()) Components->AddComponent(Cell, Reset);

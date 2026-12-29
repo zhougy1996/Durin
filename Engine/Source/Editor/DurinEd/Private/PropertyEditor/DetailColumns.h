@@ -8,6 +8,8 @@
 
 namespace Durin::PropertyEditor
 {
+	auto DetailNameInset(size_t Level, bool HasArrow = false) -> float;
+
 	// One preference per inspector. A narrow host constrains the visible split without
 	// overwriting the user's choice when the dock grows again.
 	struct FDetailColumnSizeData
@@ -39,6 +41,12 @@ namespace Durin::PropertyEditor
 		auto Share(float Width) const -> float { return Size->Clamp(Size->NameShare, Available(Width)); }
 
 	private:
+		auto OnStyleChanged() -> void override
+		{
+			auto Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
+			Style.Normal.ScaleTintOpacity(.35f);
+			SetStyle(std::move(Style));
+		}
 		auto GetRange() const -> FRange override
 		{
 			const float Width = Available(GetParent()->GetArrangedGeometry().GetLocalSize().x);
@@ -53,7 +61,6 @@ namespace Durin::PropertyEditor
 	class MDetailRow : public MCompoundWidget
 	{
 	public:
-		explicit MDetailRow(bool Category = false) : bCategory(Category) {}
 		using MCompoundWidget::ReplaceContent;
 		std::function<void(FVector2f)> Open;
 
@@ -70,12 +77,12 @@ namespace Durin::PropertyEditor
 			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
 			auto Rule = Bounds;
 			Rule.Min.y = Bounds.Max.y - 1;
-			Styles.Splitter.Normal.Paint(Out, Rule, Clip);
+			auto Line = Styles.Splitter.Normal;
+			Line.ScaleTintOpacity(.25f);
+			Line.Paint(Out, Rule, Clip);
 			Bounds.Max.y = Rule.Min.y;
-			if (bCategory) FMonaBrush::Solid(Styles.Button.Frame.Background.Tint).Paint(Out, Bounds, Clip);
-			else if (IsHovered()) Styles.Tool.Frame.Hovered.Paint(Out, Bounds, Clip);
+			if (IsHovered()) Styles.Tool.Frame.Hovered.Paint(Out, Bounds, Clip);
 		}
-		bool bCategory;
 	};
 
 	// Custom whole-row groups that participate in the surrounding view's column layout.
@@ -83,6 +90,7 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		std::shared_ptr<FDetailColumnSizeData> ColumnSize;
+		size_t GroupDepth = 0;
 		FDetailMenuHost Menu;
 	};
 
@@ -90,7 +98,7 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		explicit MDetailColumns(std::shared_ptr<FDetailColumnSizeData> InSize) : Size(std::move(InSize)) {}
-		auto SetCells(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<MWidget>& Value) -> void;
+		auto SetCells(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<MWidget>& Value, size_t Depth) -> void;
 		auto SetComponents(const std::shared_ptr<MWidget>& Header, const std::shared_ptr<MVerticalBox>& Body) -> void;
 		auto AddComponent(const std::shared_ptr<MWidget>& Control, const std::shared_ptr<MButton>& Reset) -> void;
 		static auto WithResetSlot(const std::shared_ptr<MWidget>& Value, const std::shared_ptr<MButton>& Reset)
@@ -109,6 +117,7 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<MWidget> Title;
 		std::shared_ptr<MVerticalBox> Fields;
 		std::optional<bool> InlineTitle;
+		float NameInset = 0;
 		std::shared_ptr<MWidget> Label;
 		std::shared_ptr<MDetailColumnHandle> Handle;
 		std::optional<bool> Stacked;

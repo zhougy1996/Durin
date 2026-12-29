@@ -1,11 +1,9 @@
 #include "../MonaTestDrag.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "SceneViewportResourceFixture.h"
 #include "AssetRegistry/Scan.h"
 #include "BufferVisualizationData.h"
 #include <gtest/gtest.h>
-#include "RHITransition.h"
 #include "Backend/RHIValidation.h"
-#include "Tasks/TaskScheduler.h"
 
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
@@ -21,6 +19,7 @@
 #include "Viewport/ViewportContextMenu.h"
 #include "Viewport/MLevelViewportPane.h"
 #include "Panels/MRenderingDiagnostics.h"
+#include "Panels/MPassDiagram.h"
 #include "Engine/EngineGlobals.h"
 #include "EditorStyle.h"
 #include "Misc/Paths.h"
@@ -32,7 +31,6 @@
 #include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "RDG/RDGDiagnostics.h"
 #include "RHI.h"
 #include "RHIContext.h"
@@ -52,155 +50,10 @@ namespace Durin
 {
 	namespace
 	{
-		class FViewportTestTexture final : public FRHITexture
-		{
-		public:
-			explicit FViewportTestTexture(const FRHITextureDesc& Desc) : FRHITexture(Desc) {}
-		};
-
 		class FViewportTestBuffer final : public FRHIBuffer
 		{
 		public:
 			FViewportTestBuffer() : FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("ViewportTestUpload", 4)) {}
-		};
-
-		class FPresentationTestViewport final : public FRHIViewport
-		{
-		public:
-			auto GetBackBuffer(FRHICommandListImmediate&) -> FTextureRHIRef override { return {}; }
-			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
-			auto RequestPresentationPolicy(EViewportPresentationPolicy) -> void override { ++PolicyRequests; }
-			uint32 PolicyRequests = 0;
-			uint32* ReleaseCount = nullptr;
-			auto ReleasePresentationTarget() -> void override { if (ReleaseCount) ++*ReleaseCount; }
-		};
-
-		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext, public IRHICommandSubmission
-		{
-		public:
-			auto Init(ERHIInitializationMode) -> void override {}
-			auto Shutdown() -> void override {}
-			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-			auto RHIEndFrame() -> void override {}
-			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-			auto Submit(FBatches) -> void override {}
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
-			bool bAllowWindow = false;
-			uint32 ViewportsCreated = 0;
-			uint32 ViewportsReleased = 0;
-			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
-			{
-				if (!bAllowWindow) return {};
-				auto Target = MakeRefCount<FPresentationTestViewport>();
-				++ViewportsCreated;
-				Target->ReleaseCount = &ViewportsReleased;
-				return Target;
-			}
-			auto RHIResizeViewport(FRHIViewport*, uint32 Width, uint32 Height, bool) -> void override
-			{
-				++ResizeCount;
-				LastResize = {static_cast<int32>(Width), static_cast<int32>(Height)};
-				if (OnResize) OnResize();
-			}
-			auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
-			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override { return {}; }
-			auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
-			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return true; }
-			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
-			{
-				// Count viewport targets independently of rendering-thread startup textures.
-				if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable))
-				{
-					++CreationCount;
-					bCreatedOnRenderThread &= IsInRenderingThread();
-				}
-				// Exercise the same immediate-list lock guard as Vulkan creation.
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {});
-				return FTextureRHIRef(new FViewportTestTexture(Desc));
-			}
-			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-			auto RHICreateShader(const FShaderCode&) noexcept -> FShaderRHIRef override { return {}; }
-			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
-			{
-				return {};
-			}
-			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
-			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
-			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override {}
-			auto RHIEndRenderPass() -> void override {}
-			auto RHIBeginDrawingViewport(FRHIViewport*, FRHITexture*) -> void override {}
-			auto RHIEndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool) -> void override
-			{
-				if (bPresent && bPresentSucceeds) Viewport->RecordSuccessfulPresentation();
-			}
-			bool bPresentSucceeds = true;
-			auto RHISetViewport(float, float, float, float, float, float) -> void override {}
-			auto RHISetScissor(float, float, float, float) -> void override {}
-			auto RHISetDepthBias(float, float, float) -> void override {}
-			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override {}
-			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override {}
-			auto RHIBindIndexBuffer(FRHIBuffer*, uint32) -> void override {}
-			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
-			{
-				for (const auto& Info : Transitions)
-				{
-					if (Info.Texture && EnumHasAnyFlags(Info.Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)) ++TransitionCount;
-				}
-			}
-			auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion>) -> void override {}
-			auto RHICopyBufferToTexture(FRHIBuffer*, FRHITexture*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
-			auto RHICopyTextureToBuffer(FRHITexture*, FRHIBuffer*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
-			auto RHICopyTexture(FRHITexture*, FRHITexture*, std::span<const FRHITextureCopyRegion>) -> void override {}
-			auto RHIWriteBuffer(FRHIBuffer*, uint32, const Durin::FRHIBufferUploadData&) -> void override { ++UploadCount; }
-			auto RHIInitializeTexture(FRHITexture*) -> void override {}
-			auto RHIUpdateTexture(FRHITexture&, const Durin::FRHITextureUploadData&) -> void override {}
-			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&) -> bool override { return false; }
-
-			auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleCount; }
-			auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
-			auto RHIDraw(const FRHIDrawArguments&) -> void override {}
-			auto RHIDrawIndexed(const FRHIDrawIndexedArguments&) -> void override {}
-
-			uint32 CreationCount = 0;
-			uint32 TransitionCount = 0;
-			uint32 UploadCount = 0;
-			uint32 GPUIdleCount = 0;
-			uint32 ResizeCount = 0;
-			FIntPoint LastResize{};
-			std::function<void()> OnResize;
-			bool bCreatedOnRenderThread = true;
-		};
-
-		class FSceneViewportResourceTests : public testing::Test
-		{
-		protected:
-			auto SetUp() -> void override
-			{
-				ASSERT_EQ(GDynamicRHI, nullptr);
-				if (!IsFNameInitialized()) FNameInit();
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
-				GDynamicRHI = &RHI;
-				ASSERT_TRUE(IsTaskSchedulerRunning());
-				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
-				RenderQueue.emplace();
-			}
-			auto TearDown() -> void override
-			{
-				if (!RenderQueue) return;
-				FlushRenderingCommands();
-				RenderQueue.reset();
-				auto& Commands = FRHICommandListImmediate::Get();
-				Commands.SwitchPipeline(ERHIPipeline::None);
-				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-				GDynamicRHI = nullptr;
-			}
-			FViewportTestRHI RHI;
-			std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		};
 	}
 
@@ -459,6 +312,13 @@ namespace Durin
 			Tool("Rotate", Scale);
 			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), Mode);
 			Tool("Frame", Scale);
+			ASSERT_TRUE(Root.SetSurface({Left + 128, 360}, Scale));
+			Root.Update();
+			Root.Update();
+			Tool("ViewportOverflow", Scale);
+			ASSERT_TRUE(Root.GetPopupAnchor());
+			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+			EXPECT_TRUE(Pane->TakeStatisticsToggle());
 			ASSERT_TRUE(Host->SetContent(nullptr));
 			Root.Update();
 			EXPECT_FALSE(Scene->IsMounted());
@@ -541,6 +401,197 @@ namespace Durin
 		EXPECT_TRUE(LevelEditor::Diagnostics::FPassFilter(Graph, "missing").Passes.empty());
 	}
 
+	TEST(FLevelViewportTests, DiagnosticsLayerPassesByDependencyAndGroupParallelLinks)
+	{
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "Composite", .DeclarationIndex = 7}, {.Name = "Shadow", .DeclarationIndex = 9},
+			{.Name = "Depth", .DeclarationIndex = 2}, {.Name = "Color", .DeclarationIndex = 5}};
+		Graph.Dependencies = {{9, 7}, {2, 5, "Depth"}, {5, 7, "Color"}, {5, 7, "Normals"}, {2, 9}};
+		const LevelEditor::Diagnostics::FPassFilter Layout(Graph, "");
+		EXPECT_EQ(Layout.Columns, (std::vector<size_t>{2, 1, 0, 1}));
+		EXPECT_NE(Layout.Lanes[1], Layout.Lanes[3]);
+		ASSERT_EQ(Layout.Links.size(), 4u);
+		EXPECT_EQ(Layout.Links.back().Reasons, "Color\nNormals");
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsAlignParallelPassChainsAcrossColumns)
+	{
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "Depth"}, {.Name = "Color", .DeclarationIndex = 1},
+			{.Name = "ResolveColor", .DeclarationIndex = 2}, {.Name = "ResolveDepth", .DeclarationIndex = 3}};
+		Graph.Dependencies = {{1, 2}, {0, 3}};
+		const LevelEditor::Diagnostics::FPassFilter Layout(Graph, "");
+		EXPECT_EQ(Layout.Lanes[0], Layout.Lanes[3]);
+		EXPECT_EQ(Layout.Lanes[1], Layout.Lanes[2]);
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsDistinguishAtlasLoadsFromReadsAndMixedLinks)
+	{
+		using namespace LevelEditor::Diagnostics;
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "First"}, {.Name = "Second", .DeclarationIndex = 1},
+			{.Name = "Lighting", .DeclarationIndex = 2}};
+		Graph.Resources = {{.Name = "Atlas"}, {.ResourceId = 1, .Name = "Color"}};
+		Graph.Parameters = {
+			{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0,
+				.Use = ERDGUse::ReadWrite, .Access = ERHIAccess::DepthStencilReadWrite},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write}};
+		Graph.Dependencies = {{0, 1, "Atlas"}, {0, 2}, {1, 2, "Atlas"}, {1, 2, "Color"}};
+		const FPassFilter Layout(Graph, "");
+		ASSERT_EQ(Layout.Links.size(), 3u);
+		EXPECT_EQ(Layout.Links[0].Kind, ELinkKind::WriteOrder);
+		EXPECT_TRUE(Layout.Links[0].Reasons.contains("Load"));
+		EXPECT_EQ(Layout.Links[1].Kind, ELinkKind::Other);
+		EXPECT_EQ(Layout.Links[2].Kind, ELinkKind::Data);
+		EXPECT_TRUE(Layout.Links[2].Reasons.contains("Write order"));
+
+		const FPassFilter Data(Graph, "", true);
+		EXPECT_EQ(Data.Passes, Layout.Passes);
+		EXPECT_EQ(Data.Columns, (std::vector<size_t>{0, 0, 1}));
+		ASSERT_EQ(Data.Links.size(), 1u);
+		EXPECT_EQ(Data.Links.front().Reasons, "Data · Atlas");
+		EXPECT_EQ(Data.Links.front().Resources, (std::vector<uint32>{0}));
+		EXPECT_EQ(Data.ResourceUsers, Layout.ResourceUsers);
+		EXPECT_EQ(Data.ResourceUsers[0].at(0), ERDGUse::Write);
+		EXPECT_EQ(Data.ResourceUsers[0].at(1), ERDGUse::ReadWrite);
+		EXPECT_EQ(Data.ResourceUsers[0].at(2), ERDGUse::Read);
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsCanvasNavigatesPassesAndWires)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		Graph->Passes = {{.Name = "Depth"}, {.Name = "Lighting", .DeclarationIndex = 1}};
+		Graph->Dependencies = {{0, 1, "SceneDepth"}};
+		Graph->Resources = {{.Name = "SceneDepth"}};
+		Graph->Parameters = {{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read}};
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
+		Root.SetStyleSource(Publisher.GetSource());
+		ASSERT_TRUE(Root.SetSurface({600, 240}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		auto ExpectLabels = [&] {
+			auto Paint = Root.Update();
+			EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
+				return Element.GetText() && Element.GetText()->Mask;
+			}), 4);
+		};
+		ExpectLabels();
+		auto Hover = [&](float X, std::string_view Name) {
+			for (float Y = 8; Y < 240; Y += 4)
+			{
+				Root.Dispatch({EMonaInput::Move, {X, Y}});
+				if (auto Tip = Canvas->GetToolTip(); Tip && Tip->Text.contains(Name)) return Y;
+			}
+			return -1.f;
+		};
+		EXPECT_GT(Hover(300, "Data · SceneDepth"), 0);
+		Canvas->SetResource(0, true);
+		EXPECT_GT(Hover(465, "Reads  SceneDepth"), 0);
+		EXPECT_GT(Hover(135, "Writes  SceneDepth"), 0);
+		EXPECT_EQ(Canvas->Selection(), 0u);
+		int Restored = 0;
+		Canvas->OnPassSelected = [&] { ++Restored; };
+		Root.Dispatch({EMonaInput::Down, {8, 8}});
+		Root.Dispatch({EMonaInput::Move, {28, 8}});
+		Root.Dispatch({EMonaInput::Up, {28, 8}});
+		EXPECT_EQ(Restored, 0);
+		Root.Dispatch({EMonaInput::Down, {8, 8}});
+		Root.Dispatch({EMonaInput::Up, {8, 8}});
+		EXPECT_EQ(Restored, 1);
+		Canvas->OnPassSelected = {};
+		Canvas->SetResource({}, false);
+		Canvas->Fit();
+		const float Y = Hover(465, "Lighting");
+		ASSERT_GT(Y, 0);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {465, Y}, .bDoubleClick = true}));
+		Root.Dispatch({EMonaInput::Up, {465, Y}});
+		EXPECT_EQ(Canvas->Selection(), 1u);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {465, Y}, .WheelDelta = 2}));
+		EXPECT_GT(Hover(465, "Lighting"), 0);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::MiddleDown, {465, Y}}));
+		Root.Dispatch({EMonaInput::Move, {70, Y}});
+		Root.Dispatch({EMonaInput::MiddleUp, {70, Y}});
+		EXPECT_LT(Hover(465, "Lighting"), 0);
+		Canvas->Fit();
+		ExpectLabels();
+		EXPECT_GT(Hover(465, "Lighting"), 0);
+		Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "light");
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Root.Update();
+		Root.Dispatch({EMonaInput::Move, {300, 120}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Lighting"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsFitKeepsMultiwordPassLabelsReadable)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		for (uint32 I = 0; I < 8; ++I)
+		{
+			Graph->Passes.push_back({.Name = I % 2 ? "Scene.FilterHorizontal" : "Scene.FilterVertical", .DeclarationIndex = I});
+			if (I) Graph->Dependencies.push_back({I - 1, I});
+		}
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
+		Root.SetStyleSource(Publisher.GetSource());
+		ASSERT_TRUE(Root.SetSurface({900, 600}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Canvas->Fit();
+		auto Paint = Root.Update();
+		EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
+			return Element.GetText() && Element.GetText()->Mask;
+		}), 16);
+		Root.Dispatch({EMonaInput::Move, {833, 258}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Scene.FilterHorizontal"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsMapNavigatesLongGraphsWithoutChangingSelection)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		for (uint32 I = 0; I < 16; ++I)
+		{
+			Graph->Passes.push_back({.Name = std::format("Pass {}", I), .DeclarationIndex = I});
+			if (I) Graph->Dependencies.push_back({I - 1, I});
+		}
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({900, 600}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Root.Update();
+		const auto Selected = Canvas->Selection();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {16, 558}}));
+		Root.Dispatch({EMonaInput::Move, {882, 558}});
+		Root.Dispatch({EMonaInput::Up, {882, 558}});
+		Root.Update();
+		EXPECT_EQ(Canvas->Selection(), Selected);
+		Root.Dispatch({EMonaInput::Move, {800, 258}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Pass 15"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsShowUncappedTimingsWithoutSceneStatistics)
+	{
+		using namespace LevelEditor::Diagnostics;
+		FEngineFrameTiming Timing{.FrameIntervalMilliseconds = 10, .EngineTickMilliseconds = 2.5f,
+			.RenderSyncWaitMilliseconds = 12};
+		auto Rows = Overview({}, Timing, 100, nullptr);
+		auto Tick = std::ranges::find(Rows, "Engine tick", &FMetric::Label);
+		auto Wait = std::ranges::find(Rows, "Render sync wait", &FMetric::Label);
+		ASSERT_NE(Tick, Rows.end());
+		ASSERT_NE(Wait, Rows.end());
+		EXPECT_EQ(Tick->Value, "2.50 ms");
+		EXPECT_EQ(Wait->Value, "12.00 ms");
+	}
+
 	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
 	{
 		using namespace LevelEditor;
@@ -555,14 +606,18 @@ namespace Durin
 		auto Capture = std::make_shared<FRDGCapture>();
 		Capture->Passes = {{.Name = "GBuffer"}, {.Name = "Lighting", .DeclarationIndex = 1}};
 		Capture->Dependencies = {{0, 1, "SceneColor"}};
+		Capture->Resources = {{.Name = "LightGrid"}};
+		Capture->Parameters = {{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0}};
 		FSceneViewportRenderGraphSnapshot Graph{.Capture = Capture, .Revision = 1, .bAvailable = true};
 		auto Update = [&] {
-			Panel->Refresh(Stats, {}, Graph, false, true);
+			Panel->RefreshCapture(Graph, false, true);
+			if (Panel->NeedsMetrics(1))
+				Panel->RefreshMetrics(1, Stats, {}, 60, Graph.Capture.get());
 			Root.Update();
 		};
 		auto Click = [&](FName Name) {
 			for (float Y = 4; Y < 240; Y += 6)
-				for (float X = 6; X < 360; X += 24)
+				for (float X = 6; X < 1280; X += 16)
 					for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 						if (Hit->GetName() == Name)
 						{
@@ -573,24 +628,95 @@ namespace Durin
 						}
 			return false;
 		};
-		Update();
-		ASSERT_TRUE(Click("Scene"));
-		ASSERT_TRUE(Click("Render Graph"));
-		auto FindPass = [&](std::string_view Name) -> std::weak_ptr<MWidget> {
-			for (float Y = 4; Y < 620; Y += 12)
-				for (auto Hit = Root.Pick({100, Y}); Hit; Hit = Hit->GetParent())
+		auto FindTip = [&](std::string_view Name, float X = 100) -> std::weak_ptr<MWidget> {
+			for (float Y = 4; Y < 620; Y += 4)
+				for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 					if (auto Tip = Hit->GetToolTip(); Tip && Tip->Text.starts_with(Name)) return Hit;
 			return {};
 		};
-		auto Pass = FindPass("GBuffer");
+		Update();
+		EXPECT_FALSE(Panel->NeedsMetrics(1.01));
+		EXPECT_TRUE(Panel->NeedsMetrics(1.01, true));
+		EXPECT_TRUE(Panel->NeedsMetrics(1.25));
+		auto TimingVisible = [&] { return !FindTip("Main-thread elapsed time inside", 42).expired(); };
+		ASSERT_TRUE(TimingVisible());
+		ASSERT_TRUE(Click("Frame timing"));
+		EXPECT_FALSE(TimingVisible());
+		ASSERT_TRUE(Click("Scene"));
+		ASSERT_TRUE(Click("Visibility"));
+		ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
+		Update();
+		ASSERT_TRUE(Click("Render Graph"));
+		EXPECT_FALSE(Panel->NeedsMetrics(10));
+		ASSERT_TRUE(Click("FitGraph"));
+		ASSERT_TRUE(Click("Downstream"));
+		EXPECT_TRUE(FindTip("To  Lighting", 990).expired());
+		ASSERT_TRUE(Click("Downstream"));
+		auto Follow = [&](std::string_view Tip, float X = 990) {
+			auto Jump = FindTip(Tip, X).lock();
+			if (!Jump) return false;
+			const auto Bounds = Jump->GetArrangedGeometry().Bounds;
+			const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+			Root.Dispatch({EMonaInput::Down, Point});
+			Root.Dispatch({EMonaInput::Up, Point});
+			Update();
+			return true;
+		};
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Escape}));
+		Update();
+		EXPECT_TRUE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		ASSERT_TRUE(Click("PassGraph"));
+		ASSERT_TRUE(Click("PassDataOnly"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
+		ASSERT_TRUE(Click("PassList"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("BackToPass"));
+		EXPECT_FALSE(FindTip("To  Lighting", 990).expired());
+		auto Pass = FindTip("GBuffer");
 		ASSERT_FALSE(Pass.expired());
 		Update();
-		EXPECT_EQ(Pass.lock(), FindPass("GBuffer").lock());
+		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
+		ASSERT_TRUE(Follow("To  Lighting"));
+		ASSERT_TRUE(Follow("Show passes using LightGrid"));
+		ASSERT_TRUE(Click("BackToPass"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Follow("Show passes using LightGrid"));
+		ASSERT_TRUE(Follow("Go to Lighting"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
+		EXPECT_TRUE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassNeighbors"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_TRUE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassList"));
+		Pass = FindTip("GBuffer");
+		ASSERT_FALSE(Pass.expired());
 		ASSERT_TRUE(Click("PassFilter"));
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'z'}));
 		Root.Update();
 		EXPECT_TRUE(Pass.expired());
-		EXPECT_TRUE(FindPass("GBuffer").expired());
+		EXPECT_TRUE(FindTip("GBuffer").expired());
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Click("ResourceFilter"));
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'g'}));
+		Update();
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		ASSERT_TRUE(Follow("Go to Lighting"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
 		ASSERT_TRUE(Click("CaptureNextFrame"));
 		EXPECT_TRUE(Panel->TakeCaptureRequest());
 		EXPECT_FALSE(Panel->TakeCaptureRequest());
@@ -600,7 +726,12 @@ namespace Durin
 		Update();
 		EXPECT_TRUE(Previous.expired());
 		EXPECT_FALSE(Click("PassFilter"));
+		ASSERT_TRUE(Root.SetSurface({360, 620}, 1));
+		Update();
 		ASSERT_TRUE(Click("Overview"));
+		EXPECT_FALSE(TimingVisible());
+		ASSERT_TRUE(Click("Frame timing"));
+		EXPECT_TRUE(TimingVisible());
 	}
 
 	TEST(FLevelViewportTests, RenderOptionsFollowViewportAndRejectRetiredPlayActions)
@@ -703,6 +834,10 @@ namespace Durin
 		ASSERT_TRUE(Click("World Grid"));
 		Update();
 		EXPECT_NE(Editor.IsGridVisible(), Grid);
+		EXPECT_FALSE(Editor.IsFullCameraFrustumVisible());
+		ASSERT_TRUE(Click("Full Camera Frustum"));
+		Update();
+		EXPECT_TRUE(Editor.IsFullCameraFrustumVisible());
 		ASSERT_TRUE(Click("Shadow"));
 		Key(EKey::Down);
 		Key(EKey::Enter);
@@ -1176,25 +1311,9 @@ namespace Durin
 		EXPECT_EQ(Gameplay->Wheels, 2);
 	}
 
-	TEST_F(FSceneViewportResourceTests, PlayWindowFailureAndCloseLeaveEditorRegistered)
+	TEST_F(FSceneViewportResourceTests, MissingPlayRendererRestoresEditorWorldAndViewport)
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-		if (!InitializeApplicationCore()) GTEST_SKIP() << "A desktop is required for a native PIE window";
-		struct FRestoreApplication
-		{
-			std::shared_ptr<FGenericApplication> Previous = GApp;
-			bool bPreviousExit = GIsRequestingExit;
-			~FRestoreApplication()
-			{
-				Mona::FMonaApplication::Shutdown();
-				GApp = std::move(Previous);
-				GIsRequestingExit = bPreviousExit;
-				ShutdownApplicationCore();
-			}
-		} Restore;
-		Mona::FMonaApplication::Create();
-		auto& Application = Mona::FMonaApplication::Get();
-		Application.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto* World = Fixture.GetWorld();
@@ -1204,49 +1323,51 @@ namespace Durin
 			.Destination = EPlayDestination::NewWindow, .GameMode = nullptr};
 		std::string Error;
 		EXPECT_FALSE(Editor->StartPlaySession(Request, &Error));
-		EXPECT_EQ(Error, "Play viewport creation failed.");
+		EXPECT_EQ(Error, "Play window requires a UI renderer.");
 		EXPECT_EQ(Editor->GetWorld(), World);
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 		EXPECT_TRUE(World->GetCurrentLevel());
-		Application.DestroyWindowsImmediately();
+		EXPECT_FALSE(Editor->IsPlaying());
+		EXPECT_EQ(Editor->GetPlayWorld(), nullptr);
+	}
+
+	TEST_F(FSceneViewportResourceTests, GameWindowRoutesReboundPlayCommandsOnlyWhileFocused)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
+		auto& Application = Mona::FMonaApplication::Get();
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
 		FMonaInputBindingManager Registry;
 		FPlayWorldBindings Play(Registry);
-		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Out) {
-			Out = Request;
+		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Request) {
+			Request.SourceLevel = Fixture.GetWorld()->GetPersistentLevel();
+			Request.GameMode = nullptr;
 			return true;
 		}, [](std::string Message) { ADD_FAILURE() << Message; });
-		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F9}));
-		RHI.bAllowWindow = true;
-		ASSERT_TRUE(Editor->StartPlaySession(Request, &Error)) << Error;
-		ASSERT_TRUE(Editor->IsPlayingInNewWindow());
-		ASSERT_TRUE(Editor->GetMainSceneViewport()->IsWindowBacked());
-		EXPECT_TRUE(World->GetCurrentLevel());
-		ASSERT_EQ(Application.GetWindows().size(), 1u);
-		auto* Input = Application.GetMessageHandler();
-		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F6);
-		const auto First = Application.GetWindows().front()->GetNativeWindow();
-		Input->OnWindowFocus(First, true);
-		EXPECT_TRUE(Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false));
-		EXPECT_TRUE(Editor->IsPlaySessionPaused());
-		Input->OnKeyUp(First, EKey::F6, EKeyModFlags::None);
+		auto Actions = std::make_shared<FMonaUICommandList>();
+		Commands.Bind(Actions);
+		ASSERT_TRUE(Commands.Start());
+
+		// Exercise the game-window route without asking the platform to create a window.
+		auto AddHost = [&](const std::shared_ptr<FViewportHost>& Host) {
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(Host);
+			return Application.AddWindow(Window, false) && Application.BindGameWindowInput(Window, Actions);
+		};
+		auto First = std::make_shared<FViewportHost>();
+		ASSERT_TRUE(AddHost(First));
 		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
-		Editor->Tick(0.01f, false);
-		EXPECT_FALSE(Editor->IsPlaying());
-		EXPECT_EQ(Editor->GetWorld(), World);
-		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
-		EXPECT_TRUE(World->GetCurrentLevel());
-
-		// Start through the workspace and rebind after the second native window exists.
-		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F9);
-		ASSERT_TRUE(Commands.Start());
-		ASSERT_EQ(Application.GetWindows().size(), 1u);
-		const auto Native = Application.GetWindows().front()->GetNativeWindow();
+		auto Native = std::make_shared<FViewportHost>();
+		ASSERT_TRUE(AddHost(Native));
+		auto* Input = Application.GetMessageHandler();
 		auto Game = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
 		Application.SetGameEventHandler(std::move(Game));
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F8, EKeyModFlags::Control}));
+		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord, Play.Pause->ActiveChord);
 		auto Press = [&](EKey Key, EKeyModFlags Mods = EKeyModFlags::None) {
 			Input->OnKeyDown(Native, Key, Mods, false);
 			Input->OnKeyUp(Native, Key, Mods);
@@ -1266,7 +1387,7 @@ namespace Durin
 		EXPECT_FALSE(Editor->IsPlaySessionPaused());
 		Input->OnWindowFocus(Native, true);
 		Input->OnWindowFocus(First, true); // A late gain must not steal the new route.
-		Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false);
+		Input->OnKeyDown(First, EKey::F8, EKeyModFlags::Control, false);
 		EXPECT_FALSE(Editor->IsPlaySessionPaused());
 		Input->OnKeyDown(Native, EKey::F8, EKeyModFlags::Control, false);
 		ASSERT_TRUE(Editor->IsPlaySessionPaused());
@@ -1282,8 +1403,8 @@ namespace Durin
 		EXPECT_EQ(Gameplay->Up.size(), 6u); // Physical release after focus loss.
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
+		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
-		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 	}
 
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)

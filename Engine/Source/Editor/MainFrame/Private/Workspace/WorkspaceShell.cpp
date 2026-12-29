@@ -18,6 +18,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MIconButton.h"
 #include "Widgets/MonaAttribute.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MWidgetDrawer.h"
@@ -31,14 +32,21 @@ namespace Durin::MainFrame
 		const Dock::FKey BrowserKey{"Host", "Content Browser"};
 		const Dock::FKey LevelKey{"Host", LevelEditor::LevelRootKey};
 
-		class MLevelTabIcon final : public TMonaStyled<MImage, &FMonaStyles::Caption>
+		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
+		{
+			auto Frame = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, BottomInset}});
+			return Frame;
+		}
+
+		class MLevelTabIcon final : public TMonaStyled<MImage, &FMonaStyles::InfoMark>
 		{
 		public:
 			MLevelTabIcon() { InitializeStyle({}); }
 		private:
-			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
+			auto ApplyStyle(const FMonaBrush& Style) -> void override
 			{
-				SetBrush(EditorIcon(EEditorIcon::Level, Style.Text.Foreground));
+				SetBrush(EditorIcon(EEditorIcon::Level, Style.Tint));
 			}
 		};
 	}
@@ -112,14 +120,16 @@ namespace Durin::MainFrame
 			return Self && Self->Drawers->RequestDismiss(Self->BrowserBody);
 		};
 		BrowserBody = std::make_shared<MWidgetDrawer>(CloseBrowser);
-		auto Header = std::make_shared<MHorizontalBox>();
-		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill());
-		Header->AddChild(MNew<MButton>({.Caption = "Dock in Layout", .OnClick = [Weak] {
+		auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::WindowDock), "Dock in Layout", [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock(); Self && Self->ShowsBrowserDrawer()) Self->ToggleBrowserDock();
 			});
-		}}));
-		Header->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = CloseBrowser}));
+		}), {}, {.Padding = {0, 3, 2, 3}});
+		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::Close), "Close Content Browser", CloseBrowser),
+			{}, {.Padding = {0, 3, 6, 3}});
 		Header->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
 			return !Self || !Self->ShowsBrowserDrawer();
@@ -129,6 +139,7 @@ namespace Durin::MainFrame
 		if (!HostTabs->Mount({
 			.Resolve = [this](const Dock::FKey& Key) { return Key == BrowserKey ? BrowserBody : LevelBody; },
 			.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); },
+			.bDocumentTabs = true,
 			.BeginEdit = BeginEdit,
 			.OnTabForegrounded = [Weak](const Dock::FKey& Key) {
 				if (auto Self = Weak.lock())
@@ -143,7 +154,7 @@ namespace Durin::MainFrame
 			}
 		})) return false;
 		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(HostTabs->GetPrimaryArea());
+		Overlay->AddChild(InsetWorkspace(HostTabs->GetPrimaryArea(), 0));
 		if (Toasts)
 		{
 			auto Stack = std::make_shared<MSizeBox>();
@@ -292,11 +303,7 @@ namespace Durin::MainFrame
 	{
 		const Dock::FKey Key{LevelTabs->GetProfile().Scope, std::string(Panel)};
 		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Key] {
-			auto Self = Weak.lock();
-			if (!Self) return;
-			auto& Tabs = *Self->LevelTabs;
-			if (auto Target = LevelEditor::FindDockTarget(Tabs, Key)) Tabs.OpenTab(Key, *Target);
-			else Tabs.FloatTab(Key);
+			if (auto Self = Weak.lock()) Self->LevelTabs->OpenTab(Key);
 		});
 	}
 
@@ -319,7 +326,7 @@ namespace Durin::MainFrame
 		auto Content = BuildAreaContent(Area);
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Content.MenuBar);
-		Body->AddChild(Content.Level, FMonaBoxSize::Fill());
+		Body->AddChild(InsetWorkspace(Content.Level, 5), FMonaBoxSize::Fill());
 		return Body;
 	}
 

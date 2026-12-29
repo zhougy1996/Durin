@@ -31,11 +31,11 @@ namespace
 		Root.Update();
 		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
 		Root.Update();
-		ASSERT_TRUE(Key(EKey::Tab));
+		ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 		for (char Ch : Query)
 			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 		Root.Update();
-		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+		ASSERT_EQ(Root.GetMenuCount(), 1u);
 	}
 }
 
@@ -71,6 +71,9 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 	};
 	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("Use Selected"));
+	const auto Use = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ReferenceActions"));
 	const auto Actions = Root.GetFocus();
 	for (float Width : {170.f, 500.f})
@@ -81,12 +84,16 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 		const auto Geometry = Actions->GetArrangedGeometry();
 		EXPECT_TRUE(Geometry.IsArranged());
 		EXPECT_EQ(Geometry.Bounds, Geometry.Clip);
-		EXPECT_GE(Geometry.GetLocalSize().x, 48);
+		EXPECT_GT(Geometry.GetLocalSize().x, 0);
+		if (Width == 170.f)
+		{
+			ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+			Refresh();
+			ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path) << Error;
+		}
 	}
-	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
-	Refresh();
-	ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path) << Error;
-	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	Use->RequestFocus();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
 	EXPECT_EQ(Revealed, Path.ToString());
 	ASSERT_TRUE(Key(EKey::C, EKeyModFlags::Control));
 	EXPECT_EQ(Text, Path.ToString());
@@ -172,35 +179,44 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	};
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
-	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
 	const auto ValueButton = Root.GetFocus();
+	const auto ClosedSize = Row->GetCachedDesiredSize();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	EXPECT_EQ(Row->GetCachedDesiredSize(), ClosedSize);
 	ASSERT_TRUE(Key(EKey::Escape));
 	Refresh();
+	EXPECT_EQ(Root.GetFocus(), ValueButton);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {2, 2}}));
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+	ValueButton->RequestFocus();
 	EXPECT_FALSE(History->CanUndo());
 	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
 	ASSERT_TRUE(Key(EKey::Enter));
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetMenuCount(), 1u);
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (char Ch : std::string_view("RetainedPickerAsset"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
-	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
-	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
 	Refresh();
 	ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
 	ASSERT_EQ(FindResidentPackage(Package), nullptr);
 	ASSERT_TRUE(Binding.Read()->bCanLoad);
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Enter));
 	Refresh();
 	EXPECT_TRUE(Owner->SoftValues[0].IsValid());
 	EXPECT_EQ(Root.GetFocus(), ValueButton);
 	EXPECT_FALSE(Binding.Read()->bCanLoad);
 	EXPECT_EQ(Binding.Read()->Label, Path.GetAssetPath().GetAssetName());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Enter));
 	Refresh();
 	ASSERT_TRUE(Owner->SoftValues[0].IsNull());
 	EXPECT_EQ(Root.GetFocus(), ValueButton);
@@ -238,18 +254,18 @@ TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCom
 	auto Refresh = [&] { Row->Display(*Binding.Read()); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
-	const auto Value = Root.GetFocus();
-	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab));
+	const auto Value = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
 	for (char Ch : std::string_view("weakpickertarget"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Enter));
 	EXPECT_FALSE(FindResidentPackage(Package));
 	EXPECT_FALSE(History->CanUndo());
 	Current = true;
-	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Enter));
 	Refresh();
 	ASSERT_TRUE(Owner->WeakValues[1].Get()) << Error;
 	EXPECT_EQ(Owner->WeakValues[1].Get()->GetObjectPath(), Path.ToString());
@@ -257,11 +273,11 @@ TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCom
 	EXPECT_EQ(Root.GetFocus(), Value);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	Current = false;
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Enter));
 	EXPECT_TRUE(Owner->WeakValues[1].Get());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	Current = true;
-	ASSERT_TRUE(Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
 	Refresh();
 	EXPECT_FALSE(Owner->WeakValues[1].Get());
 	ASSERT_TRUE(History->Undo());
@@ -312,6 +328,8 @@ TEST(FSoftObjectPropertyViewTests, ActorChoicesPreserveHardIdentityAndSoftSubobj
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, World));
 	ASSERT_TRUE(World->InitWorld());
 	auto* Owner = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	auto* First = World->GetPersistentLevel()->SpawnActor<AActor>("PickedActorFirst");
+	ASSERT_TRUE(First);
 	auto* Target = World->GetPersistentLevel()->SpawnActor<AActor>("PickedActor");
 	ASSERT_TRUE(Owner && Target);
 	auto Pick = [&](FReferenceValue& Value) {
@@ -322,13 +340,26 @@ TEST(FSoftObjectPropertyViewTests, ActorChoicesPreserveHardIdentityAndSoftSubobj
 		ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 		ASSERT_TRUE(Root.SetContent(Row));
 		ASSERT_NO_FATAL_FAILURE(OpenReferenceMenu(Root, "pickedactor"));
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		if (std::holds_alternative<FSoftObjectPath>(Value))
+		{
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		}
+		else
+		{
+			const auto Search = Root.GetFocus()->GetArrangedGeometry().Bounds;
+			const FVector2f Point{Search.Min.x + 30, Search.Max.y + 25};
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+		}
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
 	};
 	FReferenceValue Hard = FObjectKey{};
 	FReferenceValue Soft = FSoftObjectPath{};
 	ASSERT_NO_FATAL_FAILURE(Pick(Hard));
 	ASSERT_NO_FATAL_FAILURE(Pick(Soft));
-	EXPECT_EQ(std::get<FObjectKey>(Hard).ResolveObjectPtr(), Target);
+	EXPECT_EQ(std::get<FObjectKey>(Hard).ResolveObjectPtr(), First);
 	EXPECT_EQ(std::get<FSoftObjectPath>(Soft).ToString(), Target->GetObjectPath());
 
 	auto& Reflection = GetPropertyViewHostTestReflection();

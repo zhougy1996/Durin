@@ -697,7 +697,7 @@ durin_add_native_test(StaticMeshSceneTests
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona ApplicationCore
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona EditorStyle ApplicationCore
 	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
@@ -718,7 +718,7 @@ durin_add_native_test(StaticMeshMaterialTests
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona EditorStyle
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS

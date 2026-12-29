@@ -1,5 +1,6 @@
 #include "Customizations/DirectionalLightEditorCustomizations.h"
 
+#include "Customizations/VisualizationArrow.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Math/Operations.h"
 #include "EditorStyle.h"
@@ -48,18 +49,12 @@ namespace Durin::LevelEditor
 				const double DirectionLength = std::max(1.0, ViewDistance * 0.1);
 				const double HeadLength = DirectionLength * 0.22;
 				const double HeadRadius = DirectionLength * 0.1;
-				const FVector3 Tip = Origin + Forward * DirectionLength;
-				const FVector3 HeadBase = Tip - Forward * HeadLength;
 				const float LineWidth = Style.Pixels(2.0f);
 				auto AddDirectionLine = [&](const FVector3& Start, const FVector3& End) {
 					Collector.AddLine({Start, End, Color, LineWidth, Style.Pixels(6.0f),
 						80, Actor, Light});
 				};
-				AddDirectionLine(Origin, Tip);
-				AddDirectionLine(Tip, HeadBase + Right * HeadRadius);
-				AddDirectionLine(Tip, HeadBase - Right * HeadRadius);
-				AddDirectionLine(Tip, HeadBase + Up * HeadRadius);
-				AddDirectionLine(Tip, HeadBase - Up * HeadRadius);
+				DrawVisualizationArrow(Origin, Forward, Right, Up, DirectionLength, HeadLength, HeadRadius, AddDirectionLine);
 			}
 		};
 	} // namespace

@@ -252,22 +252,6 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FMonaDetails::AddComponentButton(MHorizontalBox& Bar) -> void
-	{
-		auto Button = MNew<MButton>({.Caption = "+ Add", .OnClick = [Weak = weak_from_this(), Header = CurrentHeader] {
-			auto Self = Weak.lock();
-			if (!Self || Header.lock() != Self->CurrentHeader.lock()) return;
-			auto Add = Self->AddButton.lock();
-			if (!Add) return;
-			auto Bounds = Add->GetArrangedGeometry().Bounds;
-			Self->OpenComponents(Self->Selection.Component, true, Add, {Bounds.Min.x, Bounds.Max.y});
-		}});
-		Button->SetName("AddComponent");
-		Button->SetToolTipText("Add Component");
-		AddButton = Button;
-		Bar.AddChild(Button, {}, {.Padding = {4, 0, 0, 0}});
-	}
-
 	auto FMonaDetails::OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot) -> void
 	{
 		if (!Restore || !CanEditComponents() || !IsHeaderCurrent() || !ComponentLayer->IsCollapsed()) return;

@@ -2,11 +2,22 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Operations.h"
 #include "Viewport/EditorVisualization.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 
 namespace Durin::LevelEditor
 {
+	// Vertical pixel scale at the anchor. Points behind the eye have no screen size.
+	inline auto WorldUnitsPerPixel(const FSceneView& View, const FVector3& Position) -> double
+	{
+		const FVector4 Clip = View.ViewProjectionMatrix * FVector4(Position, 1.0);
+		const double ProjectionScale = Math::Length(FVector3(
+			View.ProjectionMatrix[0][1], View.ProjectionMatrix[1][1], View.ProjectionMatrix[2][1]));
+		if (!std::isfinite(Clip.w) || Clip.w <= 1.e-8 || !std::isfinite(ProjectionScale) || ProjectionScale <= 1.e-8) return 0.0;
+		return 2.0 * Clip.w / (ProjectionScale * std::max(1u, View.ViewRect.Height));
+	}
+
 	inline auto SubmitXRayVisibleLine(FSceneView& View,
 		const FVector3& Start, const FVector3& End, const FVector4f& Color,
 		const FSimpleElementLineStyle& Style = {}) -> void

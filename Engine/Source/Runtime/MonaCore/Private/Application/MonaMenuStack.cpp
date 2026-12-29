@@ -68,12 +68,13 @@ namespace Durin
 	}
 
 	auto FMonaMenuStack::Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor,
-		const std::shared_ptr<MWidget>& Content) -> void
+		const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus) -> void
 	{
 		const auto Index = InsertionIndex(Anchor);
 		if (!Index || Anchor->Root != &Root || Content->Root || Content->GetParent()) return;
 		// Hover and keyboard switches arrive during dispatch. Transfer focus only
 		// after the destination has built a valid menu and still belongs to this bar.
+		if (InitialFocus && (*Index || !Content->ContainsWidget(InitialFocus))) return;
 		if (*Index == 0 && !Anchor->HasFocus() && !Root.SetFocus(Anchor)) return;
 		if (Owner && Owner != &Root)
 		{
@@ -84,9 +85,11 @@ namespace Durin
 		Root.DesktopUser().ClearToolTip();
 		Owner = &Root;
 		CancelPending();
-		Stack.push_back({.Anchor = Anchor, .Content = Content, .Id = ++LastMenuId, .HoverOpenedAt = HoverOpenTime});
+		Stack.push_back({.Anchor = Anchor, .Content = Content, .Id = ++LastMenuId,
+			.bFocusable = bool(InitialFocus), .HoverOpenedAt = HoverOpenTime});
 		Content->SetRoot(&Root);
 		Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
+		if (InitialFocus && !Root.SetFocus(InitialFocus) && Anchor->GetOpenPopup() == Content) Anchor->DismissPopup();
 	}
 
 	auto FMonaMenuStack::DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void
@@ -162,15 +165,16 @@ namespace Durin
 		if (Root && Root->Menus.PendingRow.lock().get() == this) Root->Menus.CancelPending();
 	}
 
-	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content) -> bool
+	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus) -> bool
 	{
 		if (!Root || !CanChange() || !Root->Menus.InsertionIndex(shared_from_this()) || !Content || Content->Root
 			|| Content->GetParent() || Content->IsWindow()) return false;
-		auto Attach = [Owner = Root, Anchor = FMonaWidgetRoot::FAttachment(*this), Content,
+		if (InitialFocus && (!Content->ContainsWidget(InitialFocus) || !InitialFocus->SupportsKeyboardFocus())) return false;
+		auto Attach = [Owner = Root, Anchor = FMonaWidgetRoot::FAttachment(*this), Content, InitialFocus,
 			Id = Root->ActiveId, Host = Root->HostVersion] {
 			FMonaWidgetRoot::FInputScope Scope(*Owner, Id);
 			if (auto Self = Anchor.Pin(); Self && Host == Owner->HostVersion)
-				Owner->Menus.Push(*Owner, Self, Content);
+				Owner->Menus.Push(*Owner, Self, Content, InitialFocus);
 		};
 		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Attach));
 		else Attach();

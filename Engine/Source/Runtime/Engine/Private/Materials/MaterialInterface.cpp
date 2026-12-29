@@ -512,10 +512,10 @@ namespace Durin
 		OutTextures.clear();
 		const auto Gather = [&](const FMaterialShaderMap* Program) {
 			if (!Program) return;
-			for (const auto& Texture : Program->GetUniformExpressionSet().TextureParameters)
+			for (const auto& TextureParameter : Program->GetUniformExpressionSet().TextureParameters)
 			{
 				FResolvedMaterialParameter Resolved;
-				const auto* Name = Texture.Id.GetName();
+				const auto* Name = TextureParameter.Id.GetName();
 				if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
 				auto* Texture = Resolved.Value.GetTexture().Texture.Get();
 				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);

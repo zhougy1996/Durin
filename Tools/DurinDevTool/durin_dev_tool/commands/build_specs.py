@@ -108,6 +108,9 @@ COMMAND_SPECS = (
             argument("--project", dest="project_path", type=Path, default=None),
             argument("run_arguments", nargs=argparse.REMAINDER, metavar="ARG", help="application arguments after --"),
         ),
-        epilog="Examples:\n  DevTool run\n  DevTool run --project Sandbox/Sandbox.dproject -- --exit-after-ticks=3",
+        epilog=(
+            "On macOS, DurinEditor runs in a checkout-specific .app bundle.\n"
+            "Examples:\n  DevTool run\n  DevTool run --project Sandbox/Sandbox.dproject -- --exit-after-ticks=3"
+        ),
     ),
 )

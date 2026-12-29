@@ -15,7 +15,7 @@ from .build_context import BuildContext, create_build_context, derive_build_cont
 from .errors import BuildToolError
 from .models import Action
 from .requests import BaseRequest, ConcreteRequest, SimpleRequest
-from .selection import preset_cache_string, resolve_preset_name, tracy_enabled
+from .selection import preset_build_directory, preset_cache_string, resolve_preset_name, tracy_enabled
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_all_locations, resolve_location
 from .opener import open_location
@@ -115,14 +115,15 @@ def resolve_preset_selector(value: str, context: BuildContext) -> str:
     return resolve_preset_name(value, context.profile)
 
 
-def _scheduling_status(context: BuildContext) -> dict[str, str]:
+def _scheduling_status(context: BuildContext, version: str) -> dict[str, str]:
     try:
         prepare_scheduling(context)
     except BuildToolError as exc:
         return {"Parallel jobs": str(exc), "Jobserver": "unavailable (invalid jobs)"}
     if not context.shared_jobs:
-        reason = "fixed jobs" if context.managed_ninja else "Windows only"
-        return {"Parallel jobs": context.job_description, "Jobserver": f"disabled ({reason})"}
+        return {"Parallel jobs": context.job_description, "Jobserver": "disabled (fixed jobs)"}
+    if not context.managed_ninja and not ninja.supports_fifo(version):
+        return {"Parallel jobs": str(context.jobs), "Jobserver": "disabled (requires Ninja 1.13+)"}
 
     usage = slot_usage(context.jobs)
     values = {
@@ -151,6 +152,8 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
     except BuildToolError as exc:
         cmake = f"unavailable in current environment ({exc})"
     context.managed_ninja = managed_ninja_path(context)
+    cache = preset_build_directory(context.preset, root=paths.root) / "CMakeCache.txt"
+    version = ninja.describe(context.managed_ninja, cache, context.environment)
     values = {
         "Profile": context.profile.name,
         "Preset": context.preset.name,
@@ -176,8 +179,8 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
             ) else "disabled"
         ),
         "Toolchain context": describe_toolchain(context),
-        "Ninja": ninja.describe(context.managed_ninja),
-        **_scheduling_status(context),
+        "Ninja": version,
+        **_scheduling_status(context, version),
         "CMake": cmake,
         "Recovery state": (
             "recover required"

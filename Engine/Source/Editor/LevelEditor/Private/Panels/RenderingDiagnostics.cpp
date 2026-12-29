@@ -7,6 +7,7 @@
 #include "RDG/RDGDiagnostics.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
+#include "Viewport/ViewportStatistics.h"
 
 namespace Durin::LevelEditor::Diagnostics
 {
@@ -17,17 +18,6 @@ namespace Durin::LevelEditor::Diagnostics
 		case ERDGPassType::Graphics: return "Graphics";
 		case ERDGPassType::Compute: return "Compute";
 		case ERDGPassType::Copy: return "Copy";
-		}
-		return "Unknown";
-	}
-
-	auto UseLabel(ERDGUse Use) -> const char*
-	{
-		switch (Use)
-		{
-		case ERDGUse::Read: return "Read";
-		case ERDGUse::Write: return "Write";
-		case ERDGUse::ReadWrite: return "Read / Write";
 		}
 		return "Unknown";
 	}
@@ -44,32 +34,40 @@ namespace Durin::LevelEditor::Diagnostics
 				Type == ERHIBindingType::TexelBufferUAV ? "Texel buffer UAV" :
 				Type == ERHIBindingType::BufferSRV ? "Buffer SRV" :
 				Type == ERHIBindingType::BufferUAV ? "Buffer UAV" : "Unknown";
-			Role = std::format("Shader binding {} ({})", Use.ShaderBindingName, Label);
+			Role = Label;
+			if (!Use.ShaderBindingName.empty()) Role += " · " + Use.ShaderBindingName;
 		}
 		else
 		{
 			switch (Use.Access)
 			{
-			case ERHIAccess::GraphicsShaderRead: Role = "Declared graphics shader read"; break;
-			case ERHIAccess::ComputeShaderRead: Role = "Declared compute shader read"; break;
+			case ERHIAccess::GraphicsShaderRead: Role = "Graphics shader read"; break;
+			case ERHIAccess::ComputeShaderRead: Role = "Compute shader read"; break;
 			case ERHIAccess::IndirectArgumentRead: Role = "Indirect arguments"; break;
 			case ERHIAccess::TransferRead: Role = "Transfer source"; break;
 			case ERHIAccess::TransferWrite: Role = "Transfer destination"; break;
-			case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment access"; break;
+			case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment"; break;
 			case ERHIAccess::DepthStencilRead: Role = "Read-only depth/stencil attachment"; break;
-			case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment access"; break;
+			case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment"; break;
 			default: Role = "Declared access"; break;
 			}
 		}
 		if (Resource.Kind == ERDGResourceKind::Buffer)
-			return std::format("{} | bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
+			return std::format("{} · bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
 		const auto& Range = Use.TextureRange;
-		return std::format("{} | aspect {:#x}, mips [{}, {}), layers [{}, {})", Role,
-			static_cast<uint32>(Range.Aspects), Range.FirstMip, Range.FirstMip + Range.NumMips,
-			Range.FirstArrayLayer, Range.FirstArrayLayer + Range.NumArrayLayers);
+		const auto Aspect = Range.Aspects == ERHITextureAspect::Color ? "Color" :
+			Range.Aspects == ERHITextureAspect::Depth ? "Depth" :
+			Range.Aspects == ERHITextureAspect::Stencil ? "Stencil" :
+			Range.Aspects == (ERHITextureAspect::Depth | ERHITextureAspect::Stencil) ? "Depth/stencil" : "Unknown";
+		auto Span = [](const char* Name, uint32 Start, uint32 Count) {
+			return Count == 1 ? std::format("{} {}", Name, Start) : std::format("{}s [{}, {})", Name, Start, Start + Count);
+		};
+		return std::format("{} · {} · {} · {}", Role, Aspect,
+			Span("mip", Range.FirstMip, Range.NumMips), Span("layer", Range.FirstArrayLayer, Range.NumArrayLayers));
 	}
 
-	FPassFilter::FPassFilter(const FRDGCapture& Capture, std::string_view Filter)
+	FPassFilter::FPassFilter(const FRDGCapture& Capture, std::string_view Filter, bool OnlyData)
+		: DataOnly(OnlyData)
 	{
 		const auto Count = Capture.Passes.size();
 		for (size_t I = 0; I < Count; ++I)
@@ -91,6 +89,111 @@ namespace Durin::LevelEditor::Diagnostics
 				Rows[I] = Passes.size();
 				Passes.push_back(I);
 			}
+
+		// Edges carry names only. Match the same captured resource at both ends.
+		std::vector<std::vector<const FRDGParameterCapture*>> Uses(Count);
+		ResourceUsers.resize(Capture.Resources.size());
+		for (const auto& Field : Capture.Parameters)
+		{
+			const auto Pass = Find(Field.PassDeclarationIndex);
+			if (Pass >= Count || !Field.bPresent || Field.ResourceId >= ResourceUsers.size()) continue;
+			Uses[Pass].push_back(&Field);
+			auto [It, Added] = ResourceUsers[Field.ResourceId].emplace(Pass, Field.Use);
+			if (!Added && It->second != Field.Use) It->second = ERDGUse::ReadWrite;
+		}
+		std::map<std::pair<size_t, size_t>, FLink> Grouped;
+		for (const auto& Edge : Capture.Dependencies)
+		{
+			const auto A = Find(Edge.BeforePass), B = Find(Edge.AfterPass);
+			if (A >= Count || B >= Count || !Visible[A] || !Visible[B]) continue;
+			auto Kind = ELinkKind::Other;
+			bool Load = false;
+			std::optional<uint32> Resource;
+			for (const auto* Use : Uses[B])
+			{
+				if (Capture.Resources[Use->ResourceId].Name != Edge.ResourceName) continue;
+				const auto& Users = ResourceUsers[Use->ResourceId];
+				const auto Before = Users.find(A);
+				if (Before == Users.end()) continue;
+				Resource = Use->ResourceId;
+				if (Before->second == ERDGUse::Read) continue;
+
+				// Attachment Load preserves previous pixels even for disjoint atlas tiles.
+				const bool Attachment = Use->Access == ERHIAccess::ColorAttachmentReadWrite
+					|| Use->Access == ERHIAccess::DepthStencilReadWrite;
+				if (Use->Use == ERDGUse::Read || (Use->Use == ERDGUse::ReadWrite && !Attachment))
+				{
+					Kind = ELinkKind::Data;
+					break;
+				}
+				Kind = ELinkKind::WriteOrder;
+				Load |= Attachment && Use->LoadAction == ERHIRenderTargetLoadAction::Load;
+			}
+			// Keep row identities stable, but exclude hidden reasons before grouping and layering.
+			if (DataOnly && Kind != ELinkKind::Data) continue;
+			auto& Link = Grouped[{Rows[A], Rows[B]}];
+			if (Resource) Link.Resources.push_back(*Resource);
+			Link.Kind = std::max(Link.Kind, Kind);
+			if (!Link.Reasons.empty()) Link.Reasons += "\n";
+			if (Kind == ELinkKind::Data) Link.Reasons += "Data · ";
+			if (Kind == ELinkKind::WriteOrder) Link.Reasons += Load ? "Write order (Load) · " : "Write order · ";
+			Link.Reasons += Edge.ResourceName.value_or("Explicit dependency");
+		}
+
+		// Longest predecessor path, independent of the capture's declaration order.
+		const auto N = Passes.size();
+		std::vector<std::vector<size_t>> Next(N);
+		std::vector<size_t> Incoming(N), Ready;
+		for (auto& [Pair, Link] : Grouped)
+		{
+			const auto [From, To] = Pair;
+			Link.From = From;
+			Link.To = To;
+			Links.push_back(std::move(Link));
+			Next[From].push_back(To);
+			++Incoming[To];
+		}
+		Columns.resize(N);
+		for (size_t I = 0; I < N; ++I)
+			if (!Incoming[I]) Ready.push_back(I);
+		for (size_t I = 0; I < Ready.size(); ++I)
+		{
+			const auto From = Ready[I];
+			for (auto To : Next[From])
+			{
+				Columns[To] = std::max(Columns[To], Columns[From] + 1);
+				if (!--Incoming[To]) Ready.push_back(To);
+			}
+		}
+		// Order adjacent stages by their upstream lanes. Keep capture order for ties.
+		std::vector<std::vector<size_t>> Stages;
+		for (size_t Row = 0; Row < N; ++Row)
+		{
+			const auto Column = Columns[Row];
+			if (Column >= Stages.size()) Stages.resize(Column + 1);
+			Stages[Column].push_back(Row);
+		}
+		Lanes.resize(N);
+		std::vector<float> Position(N);
+		std::vector<size_t> Parents(N);
+		for (auto& Stage : Stages)
+		{
+			ColumnSizes.push_back(Stage.size());
+			for (auto Row : Stage)
+				if (Parents[Row]) Position[Row] /= Parents[Row];
+			std::ranges::stable_sort(Stage, {}, [&](size_t Row) { return Position[Row]; });
+			for (size_t Lane = 0; Lane < Stage.size(); ++Lane)
+			{
+				const auto Row = Stage[Lane];
+				Lanes[Row] = Lane;
+				for (auto To : Next[Row])
+					if (Columns[To] == Columns[Row] + 1)
+					{
+						Position[To] += Lane;
+						++Parents[To];
+					}
+			}
+		}
 	}
 
 	auto FPassFilter::Find(uint32 Declaration) const -> size_t
@@ -110,14 +213,23 @@ namespace Durin::LevelEditor::Diagnostics
 				Rows.push_back({std::move(Label), std::move(Value), Hint});
 			}
 
+			auto Section(const char* Label) -> void
+			{
+				Rows.push_back({Label, {}, nullptr, EMetricKind::Section});
+			}
+
 			auto CountRow(const char* Label, uint64 Count) -> void { Row(Label, std::to_string(Count)); }
 
 			auto VisibilityRows(const FSceneViewVisibilityStatistics& Visibility) -> void
 			{
+				Section("Visibility");
 				CountRow("Submitted primitives", Visibility.SubmittedPrimitives);
 				CountRow("Passed frustum", Visibility.FrustumVisiblePrimitives);
 				CountRow("Occlusion culled", Visibility.OcclusionCulledPrimitives);
-				CountRow("Visible primitives", Visibility.VisiblePrimitives);
+				if (Visibility.SubmittedPrimitives)
+					Row("Visible primitives", std::format("{} ({:.1f}%)", Visibility.VisiblePrimitives,
+						100.0 * Visibility.VisiblePrimitives / Visibility.SubmittedPrimitives), "Share of submitted primitives.");
+				else CountRow("Visible primitives", Visibility.VisiblePrimitives);
 				CountRow("Main pass relevant", Visibility.DrawRelevantPrimitives);
 			}
 
@@ -150,32 +262,41 @@ namespace Durin::LevelEditor::Diagnostics
 				}
 			}
 
-			auto Frame(const FSceneViewStatistics& Statistics, const FEngineFrameTiming& Timing) -> void
+			auto Frame(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing, float FPS) -> void
 			{
-				Row("Frame interval", std::format("{:.2f} ms",
-					Timing.FrameIntervalMilliseconds),
-					"Wall-clock interval between completed engine frames, including work and waits.");
-				Row("Engine tick", std::format("{:.2f} ms",
-					Timing.EngineTickMilliseconds),
+				const float Interval = Timing.FrameIntervalMilliseconds;
+				Rows.push_back({"FPS", FPS > 0 ? std::format("{:.1f}", FPS) : "--",
+					"Editor frames per second across all windows.", EMetricKind::Summary});
+				Rows.push_back({"Frame interval", Interval > 0 ? std::format("{:.2f} ms", Interval) : "--",
+					"Wall-clock interval between completed engine frames, including work and waits.", EMetricKind::Summary});
+				Rows.push_back({"Triangles", Snapshot.bAvailable
+					? FormatViewportStatistic(Snapshot.Statistics.GetMainPassTriangles()) : "--",
+					"Main pass triangles in the scene viewport.", EMetricKind::Summary});
+
+				Section("Frame timing");
+				auto Phase = [&](const char* Label, float Ms, const char* Hint) {
+					Row(Label, std::format("{:.2f} ms", Ms), Hint);
+				};
+				Phase("Engine tick", Timing.EngineTickMilliseconds,
 					"Main-thread elapsed time inside the engine tick, including world and editor updates. "
 					"Excludes the following deferred work, UI frame construction, and submissions.");
-				Row("UI frame build", std::format("{:.2f} ms",
-					Timing.UIFrameBuildMilliseconds),
+				Phase("UI frame build", Timing.UIFrameBuildMilliseconds,
 					"Main-thread elapsed time initializing the UI frame and drawing application windows and panels. "
 					"Includes platform updates and waits within UI construction; excludes UI submission.");
-				Row("Scene submission", std::format("{:.2f} ms",
-					Timing.SceneSubmissionMilliseconds),
+				Phase("Scene submission", Timing.SceneSubmissionMilliseconds,
 					"Main-thread elapsed time preparing scene views and submitting viewport redraw commands. "
 					"Includes waits within redraw; not render-thread RDG or GPU execution time.");
-				Row("UI submission", std::format("{:.2f} ms",
-					Timing.UISubmissionMilliseconds),
+				Phase("UI submission", Timing.UISubmissionMilliseconds,
 					"Main-thread elapsed time finalizing UI draw data and submitting main and platform windows. "
 					"Includes waits within UI submission; excludes frame sync and render-thread/GPU execution.");
-				Row("Render sync wait", std::format("{:.2f} ms",
-					Timing.RenderSyncWaitMilliseconds),
+				Phase("Render sync wait", Timing.RenderSyncWaitMilliseconds,
 					"Time blocked on render-thread pacing; may include RHI, GPU, Present, and VSync backlog.");
-				CountRow("Triangles", Statistics.GetMainPassTriangles());
-				VisibilityRows(Statistics.Visibility);
+				if (Snapshot.bAvailable) VisibilityRows(Snapshot.Statistics.Visibility);
+				else
+				{
+					Section("Visibility");
+					Row("Scene statistics", "Unavailable");
+				}
 			}
 
 			auto Graph(const FRDGCapture& Capture) -> void
@@ -190,8 +311,11 @@ namespace Durin::LevelEditor::Diagnostics
 			auto Features(const FSceneViewStatistics& Statistics) -> void
 			{
 				VisibilityRows(Statistics.Visibility);
+				Section("Geometry");
+				CountRow("Main pass triangles", Statistics.GetMainPassTriangles());
 				Row("Static mesh", std::format("{} tris", Statistics.StaticMesh.Triangles));
 				Row("Spline mesh", std::format("{} tris", Statistics.SplineMesh.Triangles));
+				Section("Lighting and shadows");
 				Row("Shadow", Statistics.Shadow.bEnabled
 					? std::format("{} lights, {} projections, {} tris",
 						Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles)
@@ -201,12 +325,15 @@ namespace Durin::LevelEditor::Diagnostics
 						Statistics.Lights.Point, Statistics.Lights.Spot));
 				const FSceneViewVolumetricCloudStatistics& Cloud =
 					Statistics.VolumetricCloud;
-				Row("Volumetric cloud", Cloud.bEnabled
-					? std::format("{} x {}, {} samples, {} retained bytes",
-						Cloud.TargetWidth, Cloud.TargetHeight,
-						Cloud.PrimarySamples + Cloud.LightSamples + Cloud.ShadowSamples,
-						Cloud.RetainedBytes + Cloud.ShadowRetainedBytes)
-					: "Off");
+				Section("Volumetric clouds");
+				if (!Cloud.bEnabled)
+				{
+					Row("Volumetric cloud", "Off");
+					return;
+				}
+				Row("Target", std::format("{} x {}", Cloud.TargetWidth, Cloud.TargetHeight));
+				CountRow("Samples", Cloud.PrimarySamples + Cloud.LightSamples + Cloud.ShadowSamples);
+				Row("Retained memory", std::format("{:.2f} MiB", (Cloud.RetainedBytes + Cloud.ShadowRetainedBytes) / 1048576.0));
 				Row("Cloud history", !Cloud.bHistoryAvailable
 					? "Unavailable" : Cloud.bHistoryAccepted ? "Accepted" : "Rejected");
 			}
@@ -214,17 +341,15 @@ namespace Durin::LevelEditor::Diagnostics
 	}
 
 	auto Overview(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing,
-		const FRDGCapture* Capture) -> FMetrics
+		float FramesPerSecond, const FRDGCapture* Capture) -> FMetrics
 	{
 		FReport Report;
-		Report.Row("Display and Frame Rate", {});
+		Report.Frame(Snapshot, Timing, FramesPerSecond);
+		Report.Section("Display and VSync");
 		Report.Display();
-		Report.Row("Frame", {});
-		if (Snapshot.bAvailable) Report.Frame(Snapshot.Statistics, Timing);
-		else Report.Row("Scene statistics are unavailable.", {});
-		Report.Row("Render Graph", {});
+		Report.Section("Captured render graph");
 		if (Capture) Report.Graph(*Capture);
-		else Report.Row("No graph captured.", {});
+		else Report.Row("Capture", "Unavailable");
 		return std::move(Report.Rows);
 	}
 
@@ -232,7 +357,7 @@ namespace Durin::LevelEditor::Diagnostics
 	{
 		FReport Report;
 		if (Snapshot.bAvailable) Report.Features(Snapshot.Statistics);
-		else Report.Row("Scene statistics are unavailable.", {});
+		else Report.Row("Scene statistics", "Unavailable");
 		return std::move(Report.Rows);
 	}
 }

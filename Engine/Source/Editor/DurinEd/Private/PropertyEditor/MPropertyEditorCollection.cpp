@@ -1,45 +1,73 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
+#include "PropertyEditor/DetailRowLayout.h"
 
 namespace Durin::PropertyEditor
 {
+	using Action = FCollectionPropertyEdit::EAction;
+
+	auto FPropertyEditorFactory::MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding,
+		const std::string& Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
+	{
+		auto Line = std::make_shared<MHorizontalBox>();
+		Line->AddChild(std::make_shared<MEllipsisLabel>(Label, &FMonaStyles::SecondaryText),
+			{.Limits = {32, 72}}, {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		const bool ShowActions = Binding && !Context.bReadOnly && Binding->IsEditable();
+		Line->AddChild(Value ? Value : std::make_shared<MSizeBox>(), FMonaBoxSize::Fill(),
+			{.Padding = {0, 1, ShowActions ? 0.f : DetailContentInset, 1}});
+		if (!ShowActions) return Line;
+
+		const auto Index = *Binding->GetIndex();
+		FMonaMenu Items;
+		auto Add = [&, Apply = Submit(Binding)](const char* Text, Action Operation) {
+			Items.push_back({Text, {.Execute = [Apply, Operation] { Apply(Operation); }}});
+		};
+		Add("Insert", Action::Insert);
+		if (Index > 0) Add("Move Up", Action::Up);
+		if (Index + 1 < Binding->Read()->Minimum) Add("Move Down", Action::Down);
+		Add("Remove", Action::Remove);
+		auto Actions = MMenuAnchor::CreateMenu("…", std::move(Items));
+		Actions->SetName("ArrayElementActions");
+		Actions->SetToolTipText("Element actions " + Label);
+		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
+		return Line;
+	}
+
 	auto FPropertyEditorFactory::MakeCollection(const std::shared_ptr<FCollectionPropertyEdit>& Binding, const std::string& Label) const
 		-> std::shared_ptr<MWidget>
 	{
-		using Action = FCollectionPropertyEdit::EAction;
 		const auto Value = Binding->Read();
 		const auto Index = Binding->GetIndex();
-		auto Caption = Label;
-		if (!Index && Value)
-			Caption += Value->IsMixed() ? std::format(" ({}-{}, mixed)", Value->Minimum, Value->Maximum)
-				: std::format(" ({})", Value->Minimum);
-		auto Line = std::make_shared<MVerticalBox>();
-		Line->AddChild(std::make_shared<MEllipsisLabel>(Caption));
 		Rows.Bind(Binding->GetHandle(), [Binding, Value](bool) { return Binding->Read() == Value; });
-		if (!Value || Context.bReadOnly || !Binding->IsEditable()) return Line;
+		if (Index && !Binding->IsMap()) return MakeArrayRow(Binding, Label, nullptr);
 
-		auto Buttons = std::make_shared<MGridPanel>();
-		Line->AddChild(Buttons);
-		int32 Count = 0;
-		auto Button = [&, Apply = Submit(Binding)](const char* Text, Action Operation) {
-			auto Control = MNew<MButton>({.Caption = Text, .OnClick = [Apply, Operation] { Apply(Operation); }});
-			Control->SetName(FName(std::string(Binding->IsMap() ? "Map" : "Array") + Text));
-			Buttons->SetColumnFill(Count % 2, 1);
-			Buttons->AddChild(Control, {Count % 2, Count / 2}, {.Padding = {2, 1, 2, 1}});
-			++Count;
-		};
-		if (!Index)
+		auto Actions = std::make_shared<MHorizontalBox>();
+		if (!Value || Context.bReadOnly || !Binding->IsEditable()) return Actions;
+		const auto Apply = Submit(Binding);
+		if (Index)
 		{
-			Button("Add", Action::Add);
-			if (!Binding->IsMap() && Value->Maximum) Button("Clear", Action::Clear);
+			FMonaMenu Items;
+			Items.push_back({"Remove", {.Execute = [Apply] { Apply(Action::Remove); }}});
+			auto Menu = MMenuAnchor::CreateMenu("…", std::move(Items));
+			Menu->SetName("MapEntryActions");
+			Menu->SetToolTipText("Entry actions " + Label);
+			return Menu;
 		}
-		else if (Binding->IsMap()) Button("Remove", Action::Remove);
-		else
-		{
-			Button("Insert", Action::Insert);
-			if (*Index > 0) Button("Up", Action::Up);
-			if (*Index + 1 < Value->Minimum) Button("Down", Action::Down);
-			Button("Remove", Action::Remove);
-		}
-		return Line;
+
+		auto Add = MNew<MButton>({.Caption = "+", .OnClick = [Apply] { Apply(Action::Add); }});
+		Add->SetName(Binding->IsMap() ? "MapAdd" : "ArrayAdd");
+		Add->SetStyleRole(&FMonaStyles::Tool);
+		Add->SetToolTipText(Binding->IsMap() ? "Add entry" : "Add element");
+		Actions->AddChild(Add);
+		if (Binding->IsMap()) return Actions;
+
+		FMonaMenu Items;
+		Items.push_back({"Clear All", {.Execute = [Apply] { Apply(Action::Clear); }}});
+		auto More = MMenuAnchor::CreateMenu("…", std::move(Items));
+		More->SetName("ArrayActions");
+		More->SetToolTipText("Array actions");
+		// Keep Add under the pointer when the first element appears.
+		if (!Value->Maximum) More->SetVisibility(EMonaVisibility::Hidden);
+		Actions->AddChild(More);
+		return Actions;
 	}
 }

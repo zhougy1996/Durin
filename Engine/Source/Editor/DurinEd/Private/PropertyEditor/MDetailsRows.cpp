@@ -1,4 +1,5 @@
 #include "PropertyEditor/MDetailsRows.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/DetailTreeNode.h"
 #include "Mona.h"
 
@@ -15,9 +16,13 @@ namespace Durin::PropertyEditor
 		FDetailRowContext Context{*this, Args, {std::move(RootId)}};
 		for (const auto* Root : Roots) Root->GenerateWidgetForTableView(Context);
 		if (Items.empty())
-			Context.Order.push_back(std::make_shared<MWrappedLabel>(!Args.Filtering() ? "No supported properties."
-				: Args.Filters.Favorites && !Args.Searching && !Args.Filters.Modified ? "No favorites here. Right-click a property to add it."
-				: "No matching properties.", &FMonaStyles::Caption));
+		{
+			auto Empty = std::make_shared<MSizeBox>();
+			Empty->SetContent(std::make_shared<MWrappedLabel>(!Args.Filtering() ? "No properties."
+				: Args.Filters.Favorites && !Args.Searching && !Args.Filters.Modified ? "No favorites yet."
+				: "No matches.", &FMonaStyles::Caption), {.Padding = DetailSingleColumnPadding});
+			Context.Order.push_back(Empty);
+		}
 		Args.Rows.FinishRefresh();
 		Body->Reconcile(std::move(Context.Order));
 	}

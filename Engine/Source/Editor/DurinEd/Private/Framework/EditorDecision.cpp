@@ -19,24 +19,19 @@ namespace Durin
 		struct FDecision : FWorkspaceDialog { std::optional<EEditorDecision> Choice; };
 		auto Prompt = std::make_shared<FDecision>();
 		Prompt->Title = std::move(Title);
-		auto Form = MWorkspaceDialogForm::Create(Prompt, 540, 260);
+		auto Form = MWorkspaceDialogForm::Create(Prompt, 540, 260, Secondary.empty()
+			? MWorkspaceDialogForm::EKind::Info : MWorkspaceDialogForm::EKind::Warning);
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(std::make_shared<MWrappedLabel>(std::move(Message)));
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-		auto Buttons = std::make_shared<MHorizontalBox>();
-		auto Add = [&](std::string Label, EEditorDecision Choice) {
-			if (Label.empty()) return;
-			auto Button = MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak = std::weak_ptr(Prompt), Choice] {
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 10}});
+		auto Action = [Weak = std::weak_ptr(Prompt)](std::string Label, EEditorDecision Choice) -> std::shared_ptr<MButton> {
+			if (Label.empty()) return {};
+			return MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak, Choice] {
 				if (auto P = Weak.lock(); P && !P->Choice) P->Choice = Choice;
 			}});
-			if (Choice == EEditorDecision::Primary) Button->SetStyleRole(&FMonaStyles::Primary);
-			if (Choice == EEditorDecision::Cancel) Prompt->InitialFocus = Button;
-			Buttons->AddChild(Button, {}, {.Padding = {8, 0, 0, 0}});
 		};
-		Add("Cancel", EEditorDecision::Cancel);
-		Add(std::move(Secondary), EEditorDecision::Secondary);
-		Add(std::move(Primary), EEditorDecision::Primary);
-		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 10}, .Horizontal = EMonaAlign::End});
+		Form->AddActions(Action(std::move(Primary), EEditorDecision::Primary),
+			Action(std::move(Secondary), EEditorDecision::Secondary));
 
 		auto Window = std::make_shared<MWindow>();
 		Window->SetTitle(Prompt->Title);

@@ -66,6 +66,15 @@ the target when useful and report execution as not run. Run a smoke only when
 the user explicitly requests it and macOS application services are already
 authorized; `--exit-after-ticks` cannot recover a pre-loop startup stall.
 
+For an authorized macOS editor session, use
+`./DevTool run --project Sandbox/Sandbox.dproject` or the requested project.
+DevTool automatically prepares the [worktree-specific editor bundle](../Development/Build/BuildAndRun.md#macos-editor-bundle).
+Select the printed `Editor bundle` path for UI inspection. Avoid creating a
+second wrapper or starting a second instance to attach to the first one.
+Close only the instance you started and wait for DevTool to exit before
+rebuilding in that checkout. For a bounded smoke, append
+`-- --exit-after-ticks=3` and check the exit receipt.
+
 ## Read the Complete Guide
 
 Read [Build And Run](../Development/Build/BuildAndRun.md) for environment setup,

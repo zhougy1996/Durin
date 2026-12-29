@@ -186,7 +186,7 @@ placement and current-level iteration. It returns true only for a change.
 Selection preserves scene membership, component registration, and timers.
 Removing a selected member restores the root as the default editing target.
 
-In the Level Editor, File > Edit Level selects the persistent level or an
+In the Level Editor, Edit > Level > Edit Level selects the persistent level or an
 authored direct placement. Selecting a placement mounts its source map's
 persistent level in the editor World. One source can be edited through one
 placement at a time. Actor placement and component edits therefore dirty the
@@ -349,7 +349,7 @@ YAML path in place until an explicit settings update or redirector Fix Up.
 
 ## World Partition configuration
 
-Choose **File > Enable World Partition** for the root map. Select the actor
+Choose **Edit > Level > Enable World Partition** for the root map. Select the actor
 itself in Details and edit `bIsSpatiallyLoaded` under **World Partition**.
 Clear actor selection to edit the grid or switch to **Streaming budgets**.
 Save the map to persist these changes. Maps with no partition keep their

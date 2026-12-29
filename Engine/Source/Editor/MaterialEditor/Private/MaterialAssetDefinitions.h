@@ -8,6 +8,8 @@
 
 namespace Durin::MaterialEditor
 {
+	inline constexpr std::array<float, 4> MaterialAssetColor{0.24f, 0.66f, 0.14f, 1.f};
+
 	inline auto GetMaterialGraphOpenSupport(const FAssetOpenSupportArgs& Args) -> FAssetOpenSupport
 	{ return {.OpenMethod = Args.OpenMethod, .IsSupported = Args.OpenMethod == EAssetOpenMethod::Edit,
 		.bSupportsMultipleAssets = false}; }
@@ -58,6 +60,7 @@ namespace Durin::MaterialEditor
 		explicit DMaterialAssetDefinition(const FObjectInitializer& Initializer);
 		auto GetAssetClassPath() const -> std::string override;
 		auto GetAssetDisplayName() const -> std::string override { return "Material"; }
+		auto GetAssetColor() const -> std::array<float, 4> override { return MaterialAssetColor; }
 		auto GetAssetCategories() const -> std::vector<std::vector<std::string>> override { return {{"Material"}}; }
 		auto GetAssetOpenSupport(const FAssetOpenSupportArgs& Args) const -> FAssetOpenSupport override { return GetMaterialGraphOpenSupport(Args); }
 	protected:
@@ -71,6 +74,7 @@ namespace Durin::MaterialEditor
 		explicit DMaterialInstanceAssetDefinition(const FObjectInitializer& Initializer);
 		auto GetAssetClassPath() const -> std::string override;
 		auto GetAssetDisplayName() const -> std::string override { return "Material Instance"; }
+		auto GetAssetColor() const -> std::array<float, 4> override { return MaterialAssetColor; }
 		auto GetAssetCategories() const -> std::vector<std::vector<std::string>> override { return {{"Material"}}; }
 		auto GetAssetOpenSupport(const FAssetOpenSupportArgs& Args) const -> FAssetOpenSupport override { return GetMaterialGraphOpenSupport(Args); }
 	protected:
@@ -84,6 +88,7 @@ namespace Durin::MaterialEditor
 		explicit DMaterialFunctionAssetDefinition(const FObjectInitializer& Initializer);
 		auto GetAssetClassPath() const -> std::string override;
 		auto GetAssetDisplayName() const -> std::string override { return "Material Function"; }
+		auto GetAssetColor() const -> std::array<float, 4> override { return MaterialAssetColor; }
 		auto GetAssetCategories() const -> std::vector<std::vector<std::string>> override { return {{"Material"}}; }
 		auto GetAssetOpenSupport(const FAssetOpenSupportArgs& Args) const -> FAssetOpenSupport override { return GetMaterialGraphOpenSupport(Args); }
 	protected:
@@ -97,6 +102,7 @@ namespace Durin::MaterialEditor
 		explicit DMaterialParameterCollectionAssetDefinition(const FObjectInitializer& Initializer);
 		auto GetAssetClassPath() const -> std::string override;
 		auto GetAssetDisplayName() const -> std::string override { return "Material Parameter Collection"; }
+		auto GetAssetColor() const -> std::array<float, 4> override { return MaterialAssetColor; }
 		auto GetAssetCategories() const -> std::vector<std::vector<std::string>> override { return {{"Material"}}; }
 	protected:
 		auto GetAssetEditorClass() const -> DClass* override;

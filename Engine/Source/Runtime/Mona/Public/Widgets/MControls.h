@@ -324,6 +324,7 @@ namespace Durin
 		std::shared_ptr<MStateImage> Arrow;
 
 	private:
+		friend class MClippingHorizontalBox;
 		friend class MMultiBoxWidget;
 		std::weak_ptr<class MMultiBoxWidget> MenuOwner;
 		bool bOpenedByHover = false;

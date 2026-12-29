@@ -202,6 +202,33 @@ input and close behavior, multi-monitor and multi-viewport interaction, `.app` b
 signing, notarization, and distribution remain under qualification. Track the
 current boundary in the [macOS Platform Enablement Roadmap](../../Roadmaps/Archive/2026-08/MacOSPlatformEnablement.md).
 
+### macOS editor bundle
+
+After building, use `./DevTool run --project Sandbox/Sandbox.dproject` for a
+visible editor, or `./DevTool run` for the usual project selection. DevTool
+prepares a development bundle on the first run and prints its absolute path.
+For desktop automation, select that path to distinguish windows with the
+same project title.
+
+- The bundle lives at `<runtime>/DurinEditor-<key>.app`, where
+  `./DevTool path runtime` reports the preset's runtime directory.
+- The bundle identifier is `org.durin.editor.<key>`. The key uses the first
+  16 hexadecimal digits of SHA-256 over the canonical checkout path. Worktrees
+  with identical directory names have distinct identities. Branch changes
+  preserve the identity. Moving the checkout changes it.
+- DevTool directly runs `Contents/MacOS/DurinEditor` and waits for the process.
+  This relative symbolic link follows the current build. The engine resolves
+  the original binary for module discovery, settings, logs and crash reports.
+  Keep the bundle beside its binary. It depends on this checkout.
+- Keep using DevTool for project arguments, relaunch, logs, exit status and
+  checkout locking. Close the editor before rebuilding. Different worktrees
+  still need separate writable project files for concurrent editing.
+
+If a generated bundle has unexpected contents, move that bundle aside while
+the editor is closed and run the same command again. DevTool leaves the
+existing runtime and its `Saved` directory in place. Game, tool and native
+test launches keep their existing entry points.
+
 ## macOS Worktree Terminals
 
 Install iTerm2 in Applications, then run `python3 Tools/OpenWorktrees.py` to open all
@@ -284,13 +311,18 @@ so an explicit first
 parallelism; pass `--jobs <count>` only when a local build limit is required.
 `test` uses configured build concurrency and accepts `--test-jobs <count>` for
 CTest scheduling only; see the [test parameter contract](NativeTests.md#parameter-contract).
-On Windows, automatic builds share one Ninja jobserver across worktrees in
-the same login session. The first client sets the budget to the logical CPU
+Automatic builds share a Ninja jobserver across worktrees. Windows uses a
+named semaphore per login session. macOS and Linux use a private FIFO per
+user under `/tmp` with Ninja 1.13 or newer. Older or unrecognized system
+Ninja versions keep local parallelism. Run `DevTool status` to check the
+selected Ninja and available slots.
+
+The first client sets the budget to the logical CPU
 count minus two (minimum one, maximum 256). Each build reserves one slot
 before starting Ninja. Other slots are available to any active Ninja client.
 This includes the build phase of tests. CTest execution remains independent.
 An explicit `--jobs`, `DURIN_AGENT_JOBS` or numeric `build.parallelJobs` uses a
-separate fixed limit outside the pool. Other hosts keep their local limits.
+separate fixed limit outside the pool.
 
 Waiting for a slot is cancellable and times out after ten minutes. After
 one minute DevTool prints a one-time hint. A long wait can also mean all

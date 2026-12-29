@@ -27,7 +27,7 @@ namespace Durin::ContentBrowser::Private
 		Open, Rename, Duplicate, Copy, Paste, Delete, NewFolder, Refresh
 	};
 
-	enum class EBrowserMenu { Context, Import };
+	enum class EBrowserMenu { Context, Create, Import };
 
 	struct FBrowserAction
 	{

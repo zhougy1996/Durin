@@ -16,11 +16,11 @@ namespace Durin
 	class FComponentCreation;
 	class MOverlay;
 	class MModalLayer;
+	class MSearchBox;
 	class MTreeView;
 	class MTreeRow;
 	class MLabel;
 	class FMonaUICommandList;
-	class MHorizontalBox;
 }
 
 namespace Durin::LevelEditor
@@ -63,7 +63,6 @@ namespace Durin::LevelEditor
 		std::weak_ptr<MVerticalBox> CurrentHeader;
 		std::shared_ptr<MSurface> Surface;
 		std::shared_ptr<MModalLayer> ComponentLayer;
-		std::weak_ptr<MWidget> AddButton;
 		const FEditorHistoryCommands& Commands;
 		PropertyEditor::FReferenceActions Actions;
 		FLevelEditorCommands& Workspace;
@@ -151,7 +150,6 @@ namespace Durin::LevelEditor
 		auto EditPart(EPartAction Action, FPart Part, FPart Parent = {}, TObjectKey<DClass> Type = {}) -> bool;
 		auto OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot = {}) -> void;
 		auto BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void;
-		auto AddComponentButton(MHorizontalBox& Bar) -> void;
-		auto BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> void;
+		auto BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> std::shared_ptr<MSearchBox>;
 	};
 }

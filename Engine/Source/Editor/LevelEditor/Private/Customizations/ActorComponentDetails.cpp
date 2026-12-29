@@ -5,14 +5,18 @@
 
 #include "Components/ActorComponent.h"
 #include "Components/CameraComponent.h"
+#include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Actors/StaticMeshActor.h"
 #include "StaticMeshMaterialSlotDetails.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
 #include "LevelEditorCustomizations.h"
 
 namespace Durin::LevelEditor
@@ -40,7 +44,14 @@ namespace Durin::LevelEditor
 			return DetailsPanelTargeting::IsLiveComponent(Component) && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
 		}
 
-		auto TrackActorLayout(IDetailLayoutBuilder& Builder, AActor& Actor) -> void
+		auto IsPartitioned(const AActor& Actor) -> bool
+		{
+			const auto* Level = Actor.GetLevel();
+			const auto* World = Level ? Level->GetWorld() : nullptr;
+			return World && World->GetWorldPartition();
+		}
+
+		auto TrackActorLayout(IDetailLayoutBuilder& Builder, AActor& Actor, bool Partitioned) -> void
 		{
 			std::vector<FComponentLayoutDependency> Components;
 			Components.reserve(Actor.GetComponents().size());
@@ -49,11 +60,11 @@ namespace Durin::LevelEditor
 				if (!IsAggregatedComponent(Entry.Get())) continue;
 				Components.emplace_back(Entry.Get());
 			}
-			Builder.SetCacheValidator([Actor = TWeakObjectPtr<AActor>(&Actor),
+			Builder.SetCacheValidator([Actor = TWeakObjectPtr<AActor>(&Actor), Partitioned,
 				Root = TWeakObjectPtr<DSceneComponent>(Actor.GetRootComponent()),
 				Components = std::move(Components), Revision = DetailsPanelTargeting::GetComponentRevision(Actor)]() mutable {
 				const auto* Current = Actor.Get();
-				if (!Current || Root.Get() != Current->GetRootComponent()
+				if (!Current || IsPartitioned(*Current) != Partitioned || Root.Get() != Current->GetRootComponent()
 					|| Root.GetKey() != FObjectKey(Current->GetRootComponent())) return false;
 				const auto CurrentRevision = DetailsPanelTargeting::GetComponentRevision(*Current);
 				if (Revision == CurrentRevision) return true;
@@ -81,7 +92,9 @@ namespace Durin::LevelEditor
 				if (!Host) return;
 				auto* Actor = Cast<AActor>(Builder.GetObject());
 				if (!Actor) return;
-				TrackActorLayout(Builder, *Actor);
+				const bool Partitioned = IsPartitioned(*Actor);
+				if (!Partitioned) Builder.HideProperty(Builder.GetProperty("bIsSpatiallyLoaded"));
+				TrackActorLayout(Builder, *Actor, Partitioned);
 				BuildActorComponentDetails(Host->Editor, Actor, Builder);
 			}
 		};
@@ -91,8 +104,29 @@ namespace Durin::LevelEditor
 		public:
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
-				if (Cast<DCameraComponent>(Builder.GetObject()))
-					Builder.EditCategory("Projection").AddProperty(Builder.GetProperty("ProjectionSettings"));
+				auto* Object = Builder.GetObject();
+				if (Cast<DCameraComponent>(Object))
+				{
+					Builder.EditCategory("Camera").SetSortOrder(-90);
+					auto& Projection = Builder.EditCategory("Projection");
+					Projection.SetSortOrder(-80);
+					Projection.AddProperty(Builder.GetProperty("ProjectionSettings"));
+					Builder.EditCategory("View Distance").SetSortOrder(-70);
+				}
+				else if (Cast<DLightComponent>(Object))
+				{
+					auto& Light = Builder.EditCategory("Light");
+					Light.SetSortOrder(-90);
+					Light.AddProperty(Builder.GetProperty("Intensity"));
+					Light.AddProperty(Builder.GetProperty("Color"));
+					Builder.EditCategory("Shadows").SetSortOrder(-80);
+					Builder.EditCategory("Cascaded Shadow Maps").SetSortOrder(-70);
+				}
+				else if (Cast<DVolumetricCloudComponent>(Object))
+				{
+					Builder.EditCategory("Activation").SetSortOrder(-90);
+					Builder.EditCategory("Layer").SetSortOrder(-80);
+				}
 			}
 
 			auto FinalizeDetails(IDetailLayoutBuilder& Builder) -> void override
@@ -115,6 +149,8 @@ namespace Durin::LevelEditor
 			{
 				auto* Component = Cast<DSkyLightComponent>(Builder.GetObject());
 				if (!Component) return;
+				Builder.EditCategory("Light").SetSortOrder(-90);
+				Builder.EditCategory("Source").SetSortOrder(-80);
 				if (Component->GetClass()->FindPropertyByName("EligibilityStatus"))
 				{
 					Builder.HideProperty(Builder.GetProperty("EligibilityStatus"));

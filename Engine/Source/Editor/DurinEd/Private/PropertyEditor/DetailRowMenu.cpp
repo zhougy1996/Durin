@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailRowMenu.h"
+#include "Widgets/MColorPicker.h"
 #include "DObject/Property.h"
 #include "Misc/Clipboard.h"
 
@@ -79,6 +80,8 @@ namespace Durin::PropertyEditor
 			if constexpr (std::is_same_v<T, FBoolPropertyEdit>) return *Value ? "true" : "false";
 			else if constexpr (std::is_same_v<T, FStringPropertyEdit>) return *Value;
 			else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) return Edit->Display(*Value);
+			else if constexpr (std::is_same_v<T, FColorPropertyEdit>)
+				return MColorPicker::FormatHex(*Value, Edit->ShowAlpha());
 			else return Value->ToString();
 		}
 
@@ -101,6 +104,12 @@ namespace Durin::PropertyEditor
 						return Edit->Finish(Accepted, Error) && Accepted;
 					};
 				});
+			}
+			else if constexpr (std::is_same_v<T, FColorPropertyEdit>)
+			{
+				if (auto Old = Edit->Read())
+					if (auto Value = MColorPicker::ParseHex(Text, Old->A, Edit->ShowAlpha()))
+						return [Edit, Value](std::string& Error) { return Edit->Submit(*Value, Error); };
 			}
 			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>)
 			{

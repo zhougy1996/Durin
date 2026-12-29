@@ -232,10 +232,16 @@ Reflected `CallInEditor`
 buttons use shared action validation and one transaction across common targets.
 Only compatible action groups appear in a multi-selection.
 
-For `FLinearColor`, Mona shows an sRGB swatch, palette and hex field alongside
-the linear channels. RGB choices preserve alpha. Eight-digit RGBA input is
-available only when alpha is visible. Edit individual channels for HDR values
-or mixed colors.
+A single `FLinearColor` uses one Details row with a color block and the shared
+reset slot. [Mona's color picker](../../../../Engine/Source/Runtime/Mona/Public/Widgets/MColorPicker.h)
+shows the original and proposed colors, a saturation/value plane, a hue strip,
+linear fields and sRGB hex. Use the linear fields for HDR values. Six-digit
+input preserves alpha. `HideAlpha` hides the alpha field and rejects eight-digit
+input. Multi-selection keeps separate channels to preserve differing values.
+
+DurinEd previews through the property handle. OK commits one interactive
+change across gestures. Cancel or popup dismissal restores the original
+without adding an undo entry.
 
 ## Typed Metadata Presentation
 
@@ -289,7 +295,14 @@ keys, rechecks world membership on confirmation and requires a valid
 soft path for soft Actor properties. Picking a target leaves editor selection
 unchanged. A rejected choice leaves the picker open for correction.
 
-The Mona reference menu accepts the primary selected Actor or the first
+The [reference popup](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MReferencePopup.cpp)
+owns the search session and its results outside the property layout. It
+focuses search on open. Arrow keys move the highlight, Enter or a click
+commits one result, and Escape cancels. Visible asset previews use the
+[shared thumbnail pool](../Assets/AssetThumbnails.md). The display name
+and path are separate from the identity used for assignment.
+
+The Mona reference field accepts the primary selected Actor or the first
 compatible selected Content Browser asset in display order. Drops accept a
 single Actor or asset. Hover checks eligibility without loading. Selection,
 paste and drop use the same picker checks and typed property handle as search.

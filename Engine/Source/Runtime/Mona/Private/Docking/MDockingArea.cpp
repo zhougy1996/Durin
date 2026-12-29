@@ -169,9 +169,10 @@ namespace Durin
 			std::shared_ptr<MWidget> Body;
 			std::weak_ptr<MDockingArea> DockArea;
 
-			auto Initialize(const std::weak_ptr<MDockingArea>& Area) -> void
+			auto Initialize(const std::weak_ptr<MDockingArea>& Area, bool Documents) -> void
 			{
 				DockArea = Area;
+				bDocumentTabs = Documents;
 				auto Box = std::make_shared<MVerticalBox>();
 				Box->AddChild(Well);
 				Box->AddChild(Content, FMonaBoxSize::Fill());
@@ -241,6 +242,7 @@ namespace Durin
 			}
 
 		private:
+			bool bDocumentTabs = false;
 			FMonaDockStyle Style;
 			enum class EFeedback { Invalid, Insert, Area } Feedback = EFeedback::Invalid;
 			FMonaRect Preview{};
@@ -252,8 +254,23 @@ namespace Durin
 			}
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
+				if (bDocumentTabs)
+				{
+					FMonaStyleSet::Resolve(GetStyleSet()).MenuBar.Paint(Out, Bounds, Clip);
+					return;
+				}
 				Style.Body.Paint(Out, Bounds, Clip);
-				Style.Well.Paint(Out, Well->GetArrangedGeometry().Bounds, Clip);
+				auto Header = Well->GetArrangedGeometry().Bounds;
+				if (Style.Well.Size.y > 0)
+				{
+					Header.Min.x += 6;
+					Header.Max.x -= 6;
+					if (Header.Max.x <= Header.Min.x) return;
+					auto Rule = Style.Well;
+					Rule.ScaleTintOpacity(.5f);
+					Rule.PaintBottom(Out, Header, Clip);
+				}
+				else Style.Well.Paint(Out, Header, Clip);
 			}
 			auto ResolveDrop(const FMonaDragDropEvent& Event, bool Commit) -> bool
 			{
@@ -423,6 +440,7 @@ namespace Durin
 	struct MDockingArea::FState
 	{
 		FTabManager::FResolve Resolve, MakeTabContent;
+		bool bDocumentTabs = false;
 		std::optional<FMonaWindowGeometry> NormalGeometry;
 		std::weak_ptr<MDockingArea> DockArea;
 		std::shared_ptr<FBranch> Root;
@@ -479,7 +497,7 @@ namespace Durin
 				});
 			});
 			Button->Key = Key;
-			Button->Stack = Stack;
+			if (!bDocumentTabs) Button->Stack = Stack;
 			Button->GetManager = GetManager;
 			auto Caption = MakeTabContent ? MakeTabContent(Key) : nullptr;
 			if (!Caption) Caption = std::make_shared<MLabel>(Key.Panel);
@@ -528,7 +546,7 @@ namespace Durin
 			auto Branch = std::make_shared<FBranch>();
 			auto& Stack = Branch->Stack;
 			Stack = std::make_shared<MDockStack>();
-			Stack->Initialize(DockArea);
+			Stack->Initialize(DockArea, bDocumentTabs);
 			auto Tabs = Stack->Well->PrepareTabs(Keys, [&](const FKey& Key) { return MakeTab(Stack, Key); });
 			if (!Stack->SetTabs(Tx, std::move(Tabs), Selected, Resolve)) return {};
 			return Branch;
@@ -557,6 +575,7 @@ namespace Durin
 		Area->Placement = std::move(Bounds);
 		Area->State->Resolve = Args.Resolve;
 		Area->State->MakeTabContent = Args.MakeTabContent;
+		Area->State->bDocumentTabs = Args.bDocumentTabs;
 		Area->State->DockArea = Area;
 		return Area;
 	}
@@ -713,7 +732,7 @@ namespace Durin
 	{
 		Mona::FMonaApplication::Get().Defer([View = State->DockArea] {
 			if (auto Area = View.lock())
-				if (auto Owner = Area->GetTabManager()) Owner->RedockArea(*Area);
+				if (auto Owner = Area->GetTabManager()) Owner->CloseArea(*Area);
 		});
 	}
 
@@ -747,15 +766,6 @@ namespace Durin
 		size_t Count = 0;
 		if (State->Root) State->Root->Visit([&](const MDockStack& Stack) { Count += Stack.Well->GetTabs().size(); });
 		return Count;
-	}
-
-	auto MDockingArea::FindStackOutside(const FKey& Key) const -> FKey
-	{
-		FKey Result;
-		if (State->Root) State->Root->Visit([&](const MDockStack& Stack) {
-			if (!Stack.Well->FindTab(Key)) Result = Stack.Selected();
-		});
-		return Result;
 	}
 
 	auto MDockingArea::IsVisible(const FKey& Key) const -> bool

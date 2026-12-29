@@ -1,9 +1,10 @@
-"""Pinned Windows Ninja shared by this user's DevTool checkouts."""
+"""System Ninja discovery and pinned Windows installation."""
 
 from __future__ import annotations
 
 import hashlib
 import io
+import re
 import subprocess
 import tempfile
 import time
@@ -11,7 +12,7 @@ import urllib.request
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Mapping
 
 from .errors import DevToolError
 
@@ -48,7 +49,24 @@ def _valid(path: Path) -> bool:
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == EXE_SHA256
 
 
-def describe(managed_path: Path | None) -> str:
+def cached_program(cache_file: Path) -> str:
+    try:
+        with cache_file.open(encoding="utf-8", errors="replace") as cache:
+            for line in cache:
+                if line.startswith("CMAKE_MAKE_PROGRAM:"):
+                    value = line.partition("=")[2].strip()
+                    return "" if value.endswith("-NOTFOUND") else value
+    except FileNotFoundError:
+        pass
+    return ""
+
+
+def supports_fifo(version: str) -> bool:
+    match = re.match(r"(\d+)\.(\d+)\b", version)
+    return bool(match and tuple(map(int, match.groups())) >= (1, 13))
+
+
+def describe(managed_path: Path | None, cache_file: Path, environment: Mapping[str, str] | None) -> str:
     if managed_path is not None:
         try:
             state = "verified" if _valid(managed_path) else "missing or invalid"
@@ -57,7 +75,8 @@ def describe(managed_path: Path | None) -> str:
         return f"{VERSION} (managed, {state})"
     try:
         return subprocess.check_output(
-            ["ninja", "--version"], text=True, stderr=subprocess.DEVNULL, timeout=3
+            [cached_program(cache_file) or "ninja", "--version"],
+            env=environment, text=True, stderr=subprocess.DEVNULL, timeout=3,
         ).strip()
     except (OSError, subprocess.SubprocessError):
         return "unavailable"

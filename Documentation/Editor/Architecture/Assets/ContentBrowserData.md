@@ -4,7 +4,7 @@ Summary: Define UE-shaped browser provider registration, opaque item ownership, 
 
 Modules: ContentBrowserData, ContentBrowserAssetDataSource, ContentBrowserFileDataSource, ContentBrowser, DurinEd, AssetTools, Engine, AssetRegistry
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-30
 
 ## Ownership And Registration
 
@@ -379,6 +379,18 @@ selection, navigation, capture cancellation, temporary creation and confirmation
 no panel owns a mutation request context. Queries publish through source
 enumeration, and menus, shortcuts, clipboard and drag/drop use item capabilities
 and data-service batch routing with virtual destinations.
+
+Keep the invocation target separate from the current browsing directory.
+A menu can address a specific folder without navigating there. Only advertise
+a keyboard equivalent when it resolves the same operation and destination.
+Revalidate the displayed target set at execution, including changes in selection,
+provider availability and permissions. A menu opening must not imply permission
+to perform a later mutation.
+
+The current panel still builds a flat action list from the primary item or
+tree path. Its keyboard paste and new-folder commands default to the current
+directory. During migration, preserve the explicit destination in both command
+paths and isolate folder operations from unrelated asset selections.
 
 The engine pumps deferred metadata events before editor/view work. The data service
 runs without browser views or Worlds. Each view owns its event subscriptions and

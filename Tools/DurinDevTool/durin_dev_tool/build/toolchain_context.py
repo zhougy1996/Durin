@@ -384,7 +384,7 @@ def managed_ninja_path(context: BuildContext) -> Path | None:
 
 def prepare_scheduling(context: BuildContext) -> None:
     context.jobs, automatic = resolve_jobs(context.request.jobs, context.config.jobs)
-    context.shared_jobs = automatic and context.managed_ninja is not None
+    context.shared_jobs = automatic and (context.managed_ninja is not None or context.current_host in {"macos", "linux"})
 
 
 def describe_toolchain(context: BuildContext) -> str:

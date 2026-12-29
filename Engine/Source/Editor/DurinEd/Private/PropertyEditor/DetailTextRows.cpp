@@ -70,7 +70,7 @@ namespace Durin
 						Copy->SetName("CopyDetailValue");
 						Copy->SetStyleRole(&FMonaStyles::Tool);
 						Line->AddChild(Copy);
-						Columns->SetCells(std::make_shared<MEllipsisLabel>(Name), Line);
+						Columns->SetCells(std::make_shared<MEllipsisLabel>(Name), Line, GroupDepth);
 						Row.Surface->ReplaceContent(Columns);
 						Row.Surface->Open = [Host = Menu, Copy, Text = Row.Value, Name](FVector2f Point) {
 							Host.Open(Point, Copy, {

@@ -57,7 +57,9 @@ namespace Durin::LevelEditor
 				return Current() && Write() && Current() ? Editor.GetMutableElementSelection() : nullptr;
 			};
 			auto Box = std::make_shared<MVerticalBox>();
-			auto Text = [&](std::string Label) { Box->AddChild(std::make_shared<MLabel>(std::move(Label))); };
+			auto Text = [&](std::string Label) {
+				Box->AddChild(std::make_shared<MWrappedLabel>(std::move(Label)));
+			};
 			auto Button = [&](std::string Label, auto Action) {
 				if (Context.bReadOnly) return;
 				auto Control = MNew<MButton>({.Caption = Label, .OnClick = [Prepare, Action] { if (auto* Elements = Prepare()) Action(*Elements); }});

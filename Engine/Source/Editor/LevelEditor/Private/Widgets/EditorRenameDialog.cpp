@@ -47,20 +47,14 @@ namespace Durin::LevelEditor
 		View->Field = std::make_shared<MNameField>(*Name);
 		View->InitialFocus = View->Field;
 		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
-		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 208.f);
-		Form->AddChild(std::make_shared<MEllipsisLabel>(*Name, &FMonaStyles::Caption), {}, {.Padding = {12, 0, 12, 4}});
-		Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});
+		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 224.f, MWorkspaceDialogForm::EKind::Edit);
+		Form->AddChild(std::make_shared<MEllipsisLabel>("Current name: " + *Name, &FMonaStyles::Caption), {}, {.Padding = {16, 0, 16, 4}});
+		Form->AddChild(View->Field, {}, {.Padding = {16, 0, 16, 8}});
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(View->Error);
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-		auto Buttons = std::make_shared<MHorizontalBox>();
-		Buttons->AddChild(MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(View)] {
-			if (auto Owner = Weak.lock()) Owner->bCancelled = true;
-		}}));
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 		auto Rename = MNew<MButton>({.Caption = "Rename", .OnClick = [Field = View->Field] { Field->bSubmitted = true; }});
-		Rename->SetStyleRole(&FMonaStyles::Primary);
-		Buttons->AddChild(Rename, {}, {.Padding = {8, 0, 0, 0}});
-		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+		Form->AddActions(Rename);
 		Context.RenameDialog = std::move(View);
 		return true;
 	}

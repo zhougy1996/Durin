@@ -31,6 +31,7 @@ namespace Durin::LevelEditor
 		bool bPrimarySelection = false;
 		bool bComponentSelected = false;
 		std::span<const FEditorSubElementSelection> SelectedSubElements;
+		bool bShowFullCameraFrustum = false;
 	};
 
 	// Describes a world-space line and its screen-space hit-test policy.

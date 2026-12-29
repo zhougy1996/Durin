@@ -7,6 +7,7 @@
 #include "Widgets/MControls.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "Actors/SceneOutlinerDragDrop.h"
@@ -18,6 +19,7 @@
 #include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
 #include "Texture/TextureCube.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MColorPicker.h"
 #include "Widgets/MTableView.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
@@ -274,6 +276,49 @@ TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
 	EXPECT_FALSE(HasDiagnostic(false));
 }
 
+TEST(FDetailsPanelTargetingTests, ColorPreviewPreservesHiddenAlphaAndEscapeRestoresWithoutHistory)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	Light->SetFlags(EObjectFlags::Transactional);
+	const FLinearColor Original(1, 1, 1, .375f);
+	auto Color = PropertyEditor::MakePropertyHandle(*Light.Get(), "Color");
+	ASSERT_TRUE(Color);
+	ASSERT_EQ(Color->SetValue(Original), PropertyEditor::FPropertyAccess::Success);
+	const auto Count = History->GetQueueLength();
+	FLinearColor Current;
+	auto View = CreateDetailView({});
+	View->SetObject(Light.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({210, 900}, 1));
+	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {210, 900}});
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	auto Picker = FindControl<MColorPicker>(Root, [](auto&) { return true; });
+	ASSERT_TRUE(Picker);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_EQ(Root.GetMenuCount(), 1u);
+	const auto Bounds = Root.GetPopupLayer().Bounds;
+	ASSERT_LE(Bounds.Max.x, 210.f);
+	const auto Point = Bounds.Min + FVector2f{70, 50};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+	Refresh();
+	ASSERT_EQ(Color->GetValue(Current), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_NE(Current, Original);
+	EXPECT_EQ(Current.A, Original.A);
+	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, Bounds.Min);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	Refresh();
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+	ASSERT_EQ(Color->GetValue(Current), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_EQ(Current, Original);
+	EXPECT_EQ(History->GetQueueLength(), Count);
+}
+
 TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscription)
 {
 	using namespace Durin;
@@ -305,11 +350,11 @@ TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscri
 	Refresh();
 	EXPECT_EQ(Settings.ExposureEV, 8.f);
 	EXPECT_EQ(Exposure->GetNumber(), 8.);
-	auto Remove = FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("ArrayRemove"); });
-	ASSERT_TRUE(Remove);
+	auto Actions = FindControl<MMenuAnchor>(Root, [](auto& Menu) { return Menu.GetName() == FName("ArrayElementActions"); });
+	ASSERT_TRUE(Actions);
 	Settings.WeightedBlendables.clear();
 	Refresh();
-	EXPECT_FALSE(Remove->IsMounted());
+	EXPECT_FALSE(Actions->IsMounted());
 	EXPECT_TRUE(Exposure->IsMounted());
 	ASSERT_TRUE(History->Undo());
 	Refresh();
@@ -427,6 +472,53 @@ TEST(FDetailsPanelTargetingTests, CategoryExpansionSurvivesDetailsRebuild)
 	EXPECT_FALSE(HasTransform());
 	ToggleCategory();
 	EXPECT_TRUE(HasTransform());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueChanges)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSceneComponent> Scene(NewObject<DSceneComponent>());
+	Scene->SetRelativeLocationAndRotation({0, 12, 0}, Math::MakeQuaternionFromEulerDegrees({0, -45, 0}));
+	Scene->SetRelativeScale3D({1, 2, 1});
+	auto View = CreateDetailView({});
+	View->SetObject(Scene.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({410, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	Root.TickWidgets();
+	Root.Update();
+	auto FindAxis = [&](double Value) {
+		return FindControl<MNumericDrag>(Root, [Value](auto& Field) { return std::abs(Field.GetNumber() - Value) < .001; });
+	};
+	auto Location = FindAxis(12);
+	auto Rotation = FindAxis(-45);
+	auto Scale = FindAxis(2);
+	ASSERT_TRUE(Location);
+	ASSERT_TRUE(Rotation);
+	ASSERT_TRUE(Scale);
+	auto Left = [](const auto& Field) { return Field->GetArrangedGeometry().Bounds.Min.x; };
+	const auto Initial = Left(Location);
+	Scene->SetRelativeLocation({-123456.75, 12, 0});
+	Root.TickWidgets();
+	Root.Update();
+	auto X = FindAxis(-123456.75);
+	ASSERT_TRUE(X);
+	for (float Width : {410.f, 310.f, 300.f, 240.f, 310.f, 410.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({Width, 900}, 1));
+		Root.TickWidgets();
+		Root.Update();
+		for (const auto& Field : {X, Location, Rotation, Scale})
+			ASSERT_TRUE(Field->GetArrangedGeometry().IsArranged());
+		EXPECT_FLOAT_EQ(Left(Location), Left(Rotation));
+		EXPECT_FLOAT_EQ(Left(Location), Left(Scale));
+		if (Width <= 300) EXPECT_FLOAT_EQ(Left(Location), Left(X));
+		else EXPECT_GT(Left(Location), Left(X));
+		if (Width <= 310) EXPECT_FLOAT_EQ(Left(X->GetParent()), PropertyEditor::DetailContentInset);
+		if (Width == 310) EXPECT_LT(Left(Location), Initial);
+		if (Width == 410) EXPECT_FLOAT_EQ(Left(Location), Initial);
+	}
 	View->Close();
 }
 

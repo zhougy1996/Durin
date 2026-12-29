@@ -164,6 +164,7 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Viewport/MViewportRenderOptions.cpp
 	${_durin_level_editor_private}/Panels/RenderingDiagnostics.cpp
 	${_durin_level_editor_private}/Panels/MRenderingDiagnostics.cpp
+	${_durin_level_editor_private}/Panels/MPassDiagram.cpp
 	${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
 	${_durin_level_editor_private}/Customizations/CameraEditorCustomizations.cpp
@@ -215,4 +216,18 @@ if(DURIN_WITH_EDITOR)
 
 else()
 	durin_exclude_native_test_sources(${_durin_viewport_test_sources})
+endif()
+
+if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
+	durin_add_native_test(PlayWindowDesktopTests
+		EDITOR_ONLY
+		EXECUTION_HOST application
+		DOMAINS viewport
+		MODULES application-core durin-ed engine mona
+		SOURCES Private/Viewport/PlayWindowDesktopTests.cpp
+		INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
+		LIBRARIES Core CoreDObject ApplicationCore Engine DurinEd MonaCore Mona MonaRHIRenderer RHI RenderCore
+	)
+else()
+	durin_exclude_native_test_sources(Private/Viewport/PlayWindowDesktopTests.cpp)
 endif()

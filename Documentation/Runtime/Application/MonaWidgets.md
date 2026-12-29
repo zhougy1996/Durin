@@ -4,7 +4,7 @@ Summary: MonaCore retains widget geometry and logical paint output per surface a
 
 Modules: MonaCore, Mona, MonaRHIRenderer
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Ownership and window modes
 
@@ -21,7 +21,8 @@ owns the mounted areas for a profile. Create the manager with shared ownership.
 `Mount` takes a body resolver and optional tab caption factory. The manager
 creates each [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
 and binds it through a weak reference. Supply a parent window to enable floating. `OpenTab` activates an existing tab or opens it at
-the requested stack. `ActivateTab` and `MoveTab` require a live tab.
+the requested stack. Without a target, a panel with `bStandalone` opens in
+its own floating area. `ActivateTab` and `MoveTab` require a live tab.
 `PlaceNode` splits the target stack on the requested side. `FloatTab`
 uses the parent window's display by default. An explicit display must still
 exist. Restoring a saved layout falls back to the primary display if needed.
@@ -58,8 +59,12 @@ rollback, reset, redock or shutdown. Embedded areas leave their host alone.
 A new split wraps the target stack. When a stack empties, its sibling replaces the parent
 splitter. An empty floating area releases its window.
 The [tab well](../../../Engine/Source/Runtime/Mona/Public/Docking/MTabWell.h)
-retains ordered tab widgets and switches foreground independently. A stack
-mounts only its selected body. Splitters commit both shares on release and ask
+retains ordered tab widgets and switches foreground independently. Mounting with
+`bDocumentTabs` gives the foreground tab a persistent top marker and uses the menu
+surface behind the documents. Panel tabs use a leading marker that follows stack
+focus. A positive `Dock.Well.Size.y` paints a bottom rule of that height at half
+opacity with a six-unit inset on both ends. Otherwise the brush fills the header.
+A stack mounts only its selected body. Splitters commit both shares on release and ask
 their manager to schedule a save. `GatherPersistentLayout` walks these branches and reads
 the committed splitter shares, ordered tabs and foreground selections.
 
@@ -74,7 +79,8 @@ Tab drags keep capture on the source while the root under the pointer resolves i
 Window move and resize events update the area's last normal geometry and
 request a deferred save. The manager queries the host display environment
 once when gathering a floating layout. Minimized and maximized windows keep
-their previous normal bounds. `RedockArea` returns a floating area's panels to the primary.
+their previous normal bounds. Closing a floating area returns its panels to the primary unless its only
+tab is an optional standalone panel. In that case the manager closes the tab.
 
 `RestoreFrom` checks structure and keys before pruning unavailable providers.
 It repairs selection and clamps floating windows to a connected display.
@@ -121,7 +127,15 @@ Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. `AddChi
 
 [MSizeBox](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaLayout.cpp) measures one child. SetConstraints takes width and height independently. An explicit override, including zero, takes precedence over limits. Otherwise the padded desire is clamped to optional minimum and maximum. Missing or collapsed content measures zero. The parent still controls the actual allotment. Use a non-Fill parent alignment to honor a smaller desired extent.
 
-[MClippingHorizontalBox](../../../Engine/Source/Runtime/Mona/Public/Widgets/MClippingHorizontalBox.h) arranges whole auto-sized commands in priority order. Add the overflow menu last. It must provide access to all commands that can be omitted. When space runs out the panel reserves the menu width and hides trailing slots. After layout it disables only their wrappers, preserving the measured width and command enablement for menu queries. Focus follows the last visible enabled control when its previous slot disappears. Scrollable content keeps its own navigation rules.
+[MClippingHorizontalBox](../../../Engine/Source/Runtime/Mona/Public/Widgets/MClippingHorizontalBox.h) arranges whole auto-sized commands in priority order. Add the overflow menu last. Set `StretchLastCommand` to let the final command use spare width when all commands fit. The overflow menu must provide access to all commands that can be omitted. When space runs out the panel reserves the menu width and hides trailing slots. After layout it disables only their wrappers, preserving the measured width and command enablement for menu queries. When the visible slots change, the panel dismisses any open overflow menu so its next opening reflects the new layout. Focus follows the last visible enabled control when its previous slot disappears. Scrollable content keeps its own navigation rules.
+
+[MResponsiveRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MResponsiveRow.h)
+keeps a field mounted and shows the first measured action group that leaves
+the field its requested minimum width. If none fit, the last group moves
+below the field. Without a field the row hides when no group fits. Provide
+a separate menu for those shortcuts. Inactive choices stay measurable but
+leave keyboard navigation. Each group can nominate a focus target for
+resizes. The row can also return focus to the separate menu.
 
 MHorizontalBox and MVerticalBox measure the sum of constrained child sizes on their main axis and the cross-axis maximum, including visible padding. During arrangement Auto reserves its clamped desire. `FMonaBoxSize::Fill(Weight)` requests a weighted share of remaining space with a zero basis. Each share is clamped independently. StretchContent starts from the clamped desired size and distributes the residual by grow weight or by shrink weight times basis. Redistribute remaining space among items that can still grow or shrink. Unused space stays at the end. Hard minimums and oversized Auto slots can overflow and are clipped by ancestors.
 
@@ -261,7 +275,7 @@ Blank presses send `Clear`. Keyboard actions send `Navigate`, `Activate` or `Sel
 
 For an owner-controlled tree, [FMonaTreeSelection::Bind](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeSelection.h) translates pointer and keyboard input into replace, toggle, add, range, additive range, select-all and clear commands. The owner keeps the anchor in model identity across projections. Resolve it to a current ID and use `Range` to slice visible preorder, then exclude rows outside the domain selection. Shift replaces a range, Ctrl+Shift extends membership and Ctrl navigation adds without toggling. Supply a group membership callback to defer plain clicks on group members until release. Include hidden members in that test. Omit the callback if selection replaces the tree itself. Deferred clicks retain press modifiers and a drag cancels the pending click.
 
-[MTreeRow and MTreeMenu](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTreeRow.h) provide styled rows and anchored actions for sorted hierarchies. Call `BuildRow` once per generated row and `SetItem` on each binding. Rows share the expander, icon, ellipsized name, optional caption and whole-row parent drop target. A leading control can consume input independently. The context callback receives the currently mounted ID. Place buttons returned by `MakeEntry` in the menu or its scrollable body. The menu handles arrow navigation, dismissal and focus restoration using the host's modal layer. Hosts revalidate domain targets before editing.
+[MTreeRow and MTreeMenu](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTreeRow.h) provide styled rows and anchored actions for sorted hierarchies. Call `BuildRow` once per generated row and `SetItem` on each binding. Rows share the expander, icon, ellipsized name, optional caption and whole-row parent drop target. Narrow rows prioritize the name over optional icons and captions. Releasing a click on a selected row scrolls it into view after drag detection. A leading control can consume input independently. The context callback receives the currently mounted ID. Place buttons returned by `MakeEntry` in the menu or its scrollable body. The menu handles arrow navigation, dismissal and focus restoration using the host's modal layer. Hosts revalidate domain targets before editing.
 
 ### Tree views
 
@@ -587,9 +601,13 @@ MSeparator paints the surface Separator brush at its allocated bounds. The defau
 
 MBorder paints behind one child. `MButton::SetOnHoverChanged` reports entry and exit. Moving within the button does not repeat the notification. FMonaLabelStyle uses Padding on both axes unless HorizontalPadding supplies a separate horizontal inset. Measurement, drawing, caret hit testing and horizontal scroll use the same insets. Use a shared MButton and SetContent to supply a custom subtree. Pointer events bubble from the deepest hit to the button unless handled earlier.
 
-Retained native windows route right-button presses as EMonaInput::ContextMenu in logical surface coordinates when there is no active capture. A row should resolve its current item at dispatch. This event leaves left-button press, drag and release handling independent.
+A physical right press starts a gesture. A right release ends it. A context invocation requests actions for a live target and may also originate from the keyboard. For release-driven controls, retain the initiating modifiers and stable hit identity, revalidate the target on release and suppress invocation after scrolling, drag, camera navigation, capture loss or recycling. A single gesture has one invocation owner. Leave left-button input independent.
 
-For a focusable menu or confirmation, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
+The current native adapter still sends `EMonaInput::ContextMenu` on right **press** in logical surface coordinates and `RightUp` on release. Existing rows consume the press directly. The scene viewport already gates its context click on release. Migrate each consumer with its router so it cannot open twice.
+
+Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation. Existing panel-local menus still share this dialog mechanism until their callers migrate.
+
+For a blocking card, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
 
 MNumericDrag::Create builds a horizontal box with Auto caption and units and a Fill value. Supply unpadded strings in FMonaNumber. The field switches between its label and editor and exposes one Tab stop. The editor requests focus after the tree edits take effect. Enter and Escape return focus to the field. Tab leaves focus on the next control. Each label passes its own UTF-8 run to DirectWrite for shaping, measurement and system font fallback. Install Chinese fonts for Chinese text. Each label retains its current immutable layout, bounded to 4096 by 1024 logical pixels. The font service has no caption, digit-column or complete-string cache.
 
@@ -599,7 +617,7 @@ Use MScrollBox as a constrained vertical stack with direct rows. Wheel events bu
 
 Use `GetCurrentText()` to read the accepted draft or committed value. `GetInputText()` also includes the current preedit. Derived controls can use `ReplaceDraft` to replace the visible text and place the caret at the end without committing. Use `ResetText` on `MEditableText` for an external reset that ends editing. `SetOnTextChanged` receives that value when typing, undo, cancellation or an external update changes it. Accepting the same visible draft does not publish it again. `SetOnEditFinished` handles explicit submit or cancel after editing ends. Focus transfers keep their own destination.
 
-[MSearchBox](../../../Engine/Source/Runtime/Mona/Private/Widgets/MSearchBox.cpp) forwards text changes to the host. The hint and clear button bind their visibility to the current input. Focus cues read the input's focus during paint. By default Escape first reverts a changed draft, then clears a committed query, then bubbles to the host.
+[MSearchBox](../../../Engine/Source/Runtime/Mona/Private/Widgets/MSearchBox.cpp) forwards text changes to the host. The hint appears only when it fits. A press on the magnifier focuses the input. Narrow fields reclaim the magnifier space while focused or showing a query. The clear button appears when the input has text and room for the button. Focus cues read the input's focus during paint. By default Escape first reverts a changed draft, then clears a committed query, then bubbles to the host.
 
 Use `MComboBox::FArguments` to bind an optional zero-based index and fallback text. Missing and out-of-range indices display the fallback. Only a user request calls `OnSelect`. Changing the selection from the model dismisses an open menu without invoking the handler.
 
@@ -666,7 +684,7 @@ Preview runs from root to target through `OnPreviewInput`. Unhandled input reach
 
 Pointer routing uses the latest arrangement. A captured pointer continues outside bounds. Key commands carry modifiers and repeat state. Committed Unicode scalars arrive separately at focus. SetFocus, navigation and pointer replies share a transition. The root installs the new path and notifies each widget on either path once through `OnFocusChanging` before the old target receives FocusLost. Pending removals can suppress FocusReceived. Events bubble along a pinned path until handled. Structural edits during dispatch are queued and validated when applied. A queued request can become invalid before it runs.
 
-The [widget root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) stores weak paths for focus, capture, hover and the current drag target. Paths run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths must reach the main content. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
+The [widget root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) stores weak paths for focus, capture, hover and the current drag target. Paths run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths reach the main content or a top-level popup opened with an initial focus target. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
 
 The [event router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.h) returns the first handler for input, navigation boundaries, drag-over and drop. Hover and drag transitions notify only the branches outside their shared ancestors, first leaving and then entering in leaf-first order. Focus and capture loss go directly to the previous owner. Deferred edits can revoke a reply before its requested capture or focus takes effect.
 
@@ -681,10 +699,16 @@ Handled replies can set `FocusTarget` and `CaptureTarget` independently. The sho
 ### Popup windows
 
 Menus, combo lists and tooltips use [CalculatePopupWindowPosition](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp).
-The anchor, desired size and available rectangle use owner-local logical units.
-The work area can have a negative origin. Menus match at least the anchor width
-when space permits, flip above the anchor and constrain long lists to the larger
-side. Hints reserve space around the pointer.
+The placement calculation uses owner-local logical units and permits a negative
+work-area origin. A screen-space summon rectangle identifies the monitor and
+placement independently of the widget that owns dismissal. Convert to local
+units once at the application boundary. A combo button supplies a minimum
+width. Point menus and ordinary pull-downs size to content. Hints reserve
+space around the pointer.
+
+The current anchor-only path uses the widget clip for both ownership geometry
+and placement. It still applies the anchor width to all root menus, flips above
+the anchor and constrains long lists to the larger side.
 
 [FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
 selects the monitor at the anchor and converts its work area using the owner's
@@ -752,11 +776,23 @@ The entire chain shares the work area selected at the top-level anchor.
 ### Menu stack
 
 The application owns one [FMonaMenuStack](../../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp).
-A focused anchor opens the first menu. Its root arranges and paints the chain
+A live owner path establishes the lifetime of a root menu. For an independent
+summon point the owner need not take keyboard focus. Validate the path again
+before deferred attachment and discard requests whose owner has disappeared.
+A valid parent menu establishes the lifetime of a submenu. Restore focus only
+to a live invoker and respect focus assigned by the chosen command.
+
+The current `ShowPopup` path still requires a focused first anchor or a peer
+transfer. Its root arranges and paints the chain
 for both native and inline presentation. Another root can dismiss it with
 an outside press. Native close targets a menu ID and removes that branch only.
 The desktop user's tooltip target follows the pointer across hosts and clears
 when a menu opens.
+By default the anchor keeps keyboard focus. A top-level anchor can pass
+a focusable descendant of the popup to `ShowPopup` for controls such as
+search fields. The root transfers focus after mounting the popup. Focus
+can move within that subtree. Leaving it closes the popup. The caller
+can request focus on the anchor when confirming or cancelling.
 A row inside a mounted menu can push a child without acquiring focus.
 Pushing a sibling replaces the old branch. Dismissal removes descendants
 before their parents. Deferred dismissals target the original popup instance.
@@ -768,7 +804,8 @@ Pass an `FMonaMenu` of entries to `MMenuAnchor::CreateMenu` or supply
 `FMonaMenuEntry::FromCommand` for a mapped command or supply an `FMonaUIAction`
 for a direct action. Each row resolves its `SubMenu` once when its level opens.
 The main frame shares these definitions with the overflow menu. Open rows bind
-their action state through Mona attributes. Hiding or disabling a parent closes
+their action state through Mona attributes. A row hides its shortcut when the
+label and shortcut cannot fit together. Hiding or disabling a parent closes
 its branch. Hover, Right and Enter open a child. Left and Escape return one level.
 Leaf activation checks the current path and captured target before dispatch.
 

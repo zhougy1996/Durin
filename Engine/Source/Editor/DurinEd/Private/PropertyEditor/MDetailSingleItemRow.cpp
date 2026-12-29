@@ -1,4 +1,6 @@
 #include "PropertyEditor/MDetailRows.h"
+#include "PropertyEditor/FixedArrayProperty.h"
+#include "PropertyEditor/PropertyLabel.h"
 #include "Mona.h"
 
 namespace Durin::PropertyEditor
@@ -40,7 +42,7 @@ namespace Durin::PropertyEditor
 
 	auto MDetailSingleItemRow::Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,
 		const FPropertyEditorFactory& Factory, const FDetailMenuHost& Menu,
-		const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup) -> FItem
+		const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup, size_t Depth) -> FItem
 	{
 		const auto& Context = Factory.Context;
 		const auto Axis = InlineGroup ? AxisCaption(Property.Label) : std::string{};
@@ -58,21 +60,34 @@ namespace Durin::PropertyEditor
 			return {Control, Cell};
 		}
 
+		if (Value.bWholeRow) return {Control, Control};
 		if (!Control->GetToolTip()) Control->SetToolTipText(Tip);
 		auto Content = Reset ? MDetailColumns::WithResetSlot(Control, Reset) : Control;
-		if (Value.bWholeRow) return {Control, Content, Value.Supplement};
 
+		auto Surface = std::make_shared<MDetailSingleItemRow>();
+		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
 		auto Caption = Property.Label;
+		const auto Handle = Property.GetHandle();
+		const auto* Field = Handle ? Handle->GetProperty() : nullptr;
+		if (Field && Field->GetArrayDim() > 1 && !GetArrayIndexEnum(*Field))
+		{
+			if (auto Index = Handle->GetIndexInArray(); Index && Caption == MakePropertyLabel(*Field, *Index))
+				Caption = std::format("[{}]", *Index);
+		}
+		if (Factory.ElementActions || Caption != Property.Label)
+		{
+			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Starred ? "★ " + Caption : Caption, Content));
+			return {Control, Surface};
+		}
+
 		if (Factory.ParentGroup && Caption.starts_with(Factory.ParentGroup->Label + " "))
 			Caption.erase(0, Factory.ParentGroup->Label.size() + 1);
 		if (Starred) Caption = "★ " + Caption;
 		auto Label = std::make_shared<MEllipsisLabel>(Caption);
 		Label->SetToolTipText(Tip);
 		auto Columns = std::make_shared<MDetailColumns>(Size);
-		Columns->SetCells(Label, Content);
-		auto Surface = std::make_shared<MDetailSingleItemRow>();
+		Columns->SetCells(Label, Content, Depth);
 		Surface->ReplaceContent(Columns);
-		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
-		return {Control, Surface, Value.Supplement};
+		return {Control, Surface};
 	}
 }

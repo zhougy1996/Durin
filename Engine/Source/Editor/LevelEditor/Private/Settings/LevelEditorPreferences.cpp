@@ -55,15 +55,26 @@ namespace Durin::LevelEditor
 				return false;
 			};
 		};
-		Form.Number("Camera movement speed", Current.CameraSpeed, 0.05, 10000, Edit(&FViewportPreferences::CameraSpeed));
+		Form.Section("Camera");
+		Form.Number("Movement speed", Current.CameraSpeed,
+			{.Min = 0.05, .Max = 10000, .Step = .25, .Precision = 2, .Presets = {1, 5, 10, 25}},
+			Edit(&FViewportPreferences::CameraSpeed));
+		Form.Section("Viewport");
 		Form.Toggle("Occlusion culling", Current.bOcclusionCulling, Edit(&FViewportPreferences::bOcclusionCulling));
 		Form.Toggle("Show world grid", Current.bGrid, Edit(&FViewportPreferences::bGrid));
 		Form.Toggle("Show viewport statistics", Current.bStatistics, Edit(&FViewportPreferences::bStatistics));
+		Form.Section("Snapping");
 		Form.Note("Hold Ctrl while dragging for temporary snapping.");
 		Form.Toggle("Enable snapping", Current.Snap.bEnabled, Edit(&FTransformGizmoSnapSettings::bEnabled));
-		Form.Number("Translation step", Current.Snap.Translation, 0.001, 10000, Edit(&FTransformGizmoSnapSettings::Translation));
-		Form.Number("Rotation step (degrees)", Current.Snap.RotationDegrees, 0.01, 360, Edit(&FTransformGizmoSnapSettings::RotationDegrees));
-		Form.Number("Scale step", Current.Snap.Scale, 0.001, 100, Edit(&FTransformGizmoSnapSettings::Scale));
+		Form.Number("Translation step", Current.Snap.Translation,
+			{.Min = .001, .Max = 10000, .Step = .05, .Precision = 3, .Presets = {.1, .5, 1, 5}},
+			Edit(&FTransformGizmoSnapSettings::Translation));
+		Form.Number("Rotation step (degrees)", Current.Snap.RotationDegrees,
+			{.Min = .01, .Max = 360, .Step = 1, .Precision = 2, .Presets = {5, 15, 45, 90}},
+			Edit(&FTransformGizmoSnapSettings::RotationDegrees));
+		Form.Number("Scale step", Current.Snap.Scale,
+			{.Min = .001, .Max = 100, .Step = .01, .Precision = 3, .Presets = {.01, .1, .25, .5}},
+			Edit(&FTransformGizmoSnapSettings::Scale));
 	}
 
 	auto FLevelEditorToolkit::ResetViewportPreferences() -> bool

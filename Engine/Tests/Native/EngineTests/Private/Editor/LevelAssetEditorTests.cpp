@@ -2411,8 +2411,13 @@ namespace
 		ASSERT_NE(Maps, Pages.end());
 		Maps->OnOpen();
 		ASSERT_TRUE(Maps->CanEdit());
+		ASSERT_TRUE(Maps->Draft);
+		EXPECT_FALSE(Maps->Draft->HasChanges());
 		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}));
 		EXPECT_FALSE(Maps->CanEdit());
+		std::string Error;
+		EXPECT_FALSE(Maps->Draft->Apply(Error));
+		EXPECT_FALSE(Error.empty());
 		Host->RequestStopPlaySession();
 		Host->Tick(0.0f, false);
 		EXPECT_TRUE(Maps->CanEdit());
