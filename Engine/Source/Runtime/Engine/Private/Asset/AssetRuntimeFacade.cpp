@@ -92,18 +92,18 @@ namespace Durin
 	}
 
 	auto ReleasePackagesForRemoval(
-		std::span<const FPackageData> Packages, uint64 ExpectedRevision,
+		std::span<const FPackagePath> Paths, const FAssetPackageMap& Expected, uint64 ExpectedRevision,
 			std::span<const TStrongObjectPtr<DObject>* const> ExcludedOwners, bool bAllowDirty) -> std::expected<void, UnifiedError::FError>
 	{
 		return FAssetRuntimeState::Get().GetMutationCoordinator()
-			.ReleasePackagesForRemoval(Packages, ExpectedRevision, ExcludedOwners, bAllowDirty);
+			.ReleasePackagesForRemoval(Paths, Expected, ExpectedRevision, ExcludedOwners, bAllowDirty);
 	}
 
 	auto PublishPackageRemoval(
-		std::span<const FPackageData> Packages, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>
+		std::span<const FPackagePath> Paths, const FAssetPackageMap& Expected, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>
 	{
 		return FAssetRuntimeState::Get().GetMutationCoordinator()
-			.PublishPackageRemoval(Packages, ExpectedRevision);
+			.PublishPackageRemoval(Paths, Expected, ExpectedRevision);
 	}
 
 	auto FindResidentPackage(const FPackagePath& Path) -> DPackage*

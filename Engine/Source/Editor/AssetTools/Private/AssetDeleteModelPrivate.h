@@ -15,19 +15,19 @@ namespace Durin
 		// Lives for one scan or one synchronous revalidation, never across a commit boundary.
 		struct FDeleteReferenceScan
 		{
-			explicit FDeleteReferenceScan(std::span<DObject* const> Roots);
+			FDeleteReferenceScan(std::span<DObject* const> Roots, const FAssetReferencerQuery& References);
 			auto References(const FPackagePath& Source, const FTopLevelAssetPath& Target) -> bool;
 
-			FAssetReferencerQuery Snapshot;
+			const FAssetReferencerQuery& Snapshot;
 			std::unordered_set<FTopLevelAssetPath> ExcludedOwners;
 			std::unordered_map<FPackagePath, std::optional<std::unordered_set<FTopLevelAssetPath>>> Targets;
 		};
 	}
 
-	// Owns the expected catalog metadata and companion closure of one selected package.
+	// PreparedReferences owns the package record. Keep only its key and checked companions here.
 	struct FAssetDeletionEntry
 	{
-		FPackageData RegistryEntry;
+		FPackagePath PackagePath;
 		std::vector<std::filesystem::path> CompanionFiles;
 	};
 
@@ -53,6 +53,7 @@ namespace Durin
 		ASSETTOOLS_API auto PreparePackages(std::vector<FPackagePath> Paths, FFeedbackContext* Warn = nullptr) -> bool;
 		ASSETTOOLS_API auto DeletePackages() -> std::optional<UnifiedError::FError>;
 
+		auto RevalidateSelection() -> std::optional<UnifiedError::FError>;
 		auto ValidatePackages(std::unordered_map<std::string, FXxHash128>& ConfirmedBytes)
 			-> std::optional<UnifiedError::FError>;
 

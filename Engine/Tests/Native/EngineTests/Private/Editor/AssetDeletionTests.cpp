@@ -360,6 +360,51 @@ TEST_F(FAssetDeleteModelTests, ConfirmationSurvivesOnlyUnrelatedPublications)
 	EXPECT_EQ(FindPackageExact(Other).Data, Edit);
 }
 
+TEST_F(FAssetDeleteModelTests, ConfirmationTracksSoftEdgesWithoutDependingOnSourceMetadata)
+{
+	const auto Path = PackagePath("SoftTarget");
+	const auto SourcePath = PackagePath("SoftOwner");
+	DMaterial* Target = nullptr;
+	DMaterial* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Target));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Owner));
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	auto Source = *FindPackageExact(SourcePath);
+	auto Publish = [&] {
+		return PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Source}});
+	};
+
+	const std::array<DObject*, 1> Selection{Target};
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		Source.SoftDependencies = {Path};
+		ASSERT_TRUE(Publish());
+		EXPECT_FALSE(Model.DoDelete());
+	}
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		EXPECT_TRUE(Model.GetProgressText().contains("1 package(s) with dangling soft references"));
+		Source.SoftDependencies.clear();
+		ASSERT_TRUE(Publish());
+		EXPECT_FALSE(Model.DoDelete());
+	}
+	Source.SoftDependencies = {Path};
+	ASSERT_TRUE(Publish());
+	FAssetDeleteModel Model(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
+	++Source.FileSize;
+	ASSERT_TRUE(Publish());
+	EXPECT_TRUE(Model.DoDelete());
+	EXPECT_FALSE(FindPackageExact(Path));
+	EXPECT_EQ(FindPackageExact(SourcePath).Data, Source);
+}
+
 TEST_F(FAssetDeleteModelTests, PublicationDuringReleaseRetainsFilesAndPreventsRetry)
 {
 	const auto Path = PackagePath("Release");

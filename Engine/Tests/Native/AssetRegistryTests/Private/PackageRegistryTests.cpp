@@ -214,7 +214,7 @@ TEST(FPackageRegistryContractTests, RefreshReusesHeaderMetadataAndRecoversFromCa
 	EXPECT_EQ(Data->SearchableNames,
 		(std::vector<std::string>{"Tag.A", "Tag.Z"}));
 	const std::array Targets{Path("/P3/HardA"), Path("/P3/HardB"), Path("/P3/SoftA"), Path("/P3/SoftB")};
-	const auto ColdEdges = CaptureAssetReferencers(Targets).Incoming;
+	const auto ColdEdges = CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming;
 	for (const auto& Target : Targets)
 	{
 		const auto& Edges = ColdEdges.at(Target);
@@ -233,7 +233,7 @@ TEST(FPackageRegistryContractTests, RefreshReusesHeaderMetadataAndRecoversFromCa
 	const auto Cached = FindAssetExact(SecondaryPath, EAssetQuerySource::OnDisk);
 	ASSERT_TRUE(Cached);
 	EXPECT_EQ(Cached->TagsAndValues, Secondary->TagsAndValues);
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 
 	const std::filesystem::path CacheFile =
 		CacheRoot / "AssetRegistry" / "Registry.bin";
@@ -250,7 +250,7 @@ TEST(FPackageRegistryContractTests, RefreshReusesHeaderMetadataAndRecoversFromCa
 	ASSERT_TRUE(Recovered);
 	EXPECT_EQ(Recovered.CatalogStats.Reparsed, 1u);
 	EXPECT_FALSE(Recovered.CatalogCacheWarning.empty());
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 }
 
 TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPublications)
@@ -310,7 +310,7 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	EXPECT_EQ(Cold.CatalogStats.Redirectors, 6u);
 	const auto ColdPublication = CaptureAssetRegistryPublication();
 	const std::array Targets{Path("/Multi/TargetA"), Path("/Multi/TargetB")};
-	const auto ColdEdges = CaptureAssetReferencers(Targets).Incoming;
+	const auto ColdEdges = CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming;
 	for (const std::string Name : {"Aliases", "MixedFirst", "MixedLast"})
 	{
 		const auto Source = Path("/Multi/" + Name);
@@ -344,16 +344,16 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm.CatalogStats.Reused, 5u);
 	EXPECT_EQ(CaptureAssetRegistryPublication().Assets, ColdPublication.Assets);
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 
 	FPackageData Reordered = *FindPackageExact(Path("/Multi/MixedFirst"));
 	std::ranges::reverse(Reordered.TopLevelAssets);
 	FAssetRegistryDelta Delta{.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Reordered}};
 	const auto Published = PublishAssetRegistryDelta(std::move(Delta));
 	ASSERT_TRUE(Published) << FormatAssetRegistryError(Published);
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 	const uint64 Revision = GetAssetCatalogRevision();
 	Reordered.TopLevelAssets.back().AssetClassName = "Durin::DAssetRedirector";
 	const auto Rejected = PublishAssetRegistryDelta({.ExpectedRevision = Revision, .Replaces = {Reordered}});
@@ -374,7 +374,7 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Changed.PackagePath));
 	EXPECT_FALSE(PublishAssetRegistryDelta({.ExpectedRevision = Revision,
 		.Replaces = {Invalid}, .Removes = {Path("/Multi/Aliases")}}));
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ColdEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ColdEdges);
 	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Revision,
 		.Replaces = {Changed}, .Removes = {Path("/Multi/Aliases")},
 		.ReferenceInvalidations = Fenced}));
@@ -387,7 +387,7 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	for (auto& [Target, Edges] : ExpectedEdges)
 		std::erase_if(Edges, [&](const auto& Edge) { return Edge.SourcePackage == Path("/Multi/Aliases"); });
 	ExpectedEdges.at(Targets[1]).push_back({Changed.PackagePath, EAssetReferenceKind::SoftObject, Targets[1]});
-	EXPECT_EQ(CaptureAssetReferencers(Targets).Incoming, ExpectedEdges);
+	EXPECT_EQ(CaptureAssetReferencers(Targets, EAssetReferencerRecords::None).Incoming, ExpectedEdges);
 	// Republishing the same package metadata leaves the revision unchanged.
 	ASSERT_TRUE(PublishAssetRegistryPublication(AfterDelta));
 	EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);

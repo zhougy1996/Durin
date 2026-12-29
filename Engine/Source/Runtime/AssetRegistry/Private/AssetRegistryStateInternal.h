@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "AssetRegistry/References.h"
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/PackageReadInfo.h"
 
@@ -23,7 +24,8 @@ namespace Durin::AssetPrivate
 			const FAssetPathQueryOptions& Options = {}) const -> FPackagePathResolveResult;
 		auto ResolveAssetObjectPath(const FSoftObjectPath& Path,
 			const FAssetPathQueryOptions& Options) const -> FObjectPathResolveResult;
-		auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots) const -> FAssetCatalogSnapshot;
+		auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+			const std::unordered_set<FPackagePath>& Excluded) const -> FAssetCatalogSnapshot;
 		auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) const -> std::vector<std::string>;
 		auto GetDiskRedirectorPackages() const -> std::vector<FPackagePath>;
 		auto CaptureCatalog() const -> FAssetCatalogSnapshot;
@@ -31,8 +33,12 @@ namespace Durin::AssetPrivate
 			-> std::optional<FAssetPackageMap>;
 		auto CaptureDependencyClosure(
 			const FPackagePath& Root) const -> FAssetDependencyClosureSnapshot;
+		auto GetReferenceCounts(const FPackagePath& Target) const -> std::optional<FPackageReferenceCounts>;
+		auto GetReferencerPaths(const FPackagePath& Target) const -> std::vector<FPackagePath>;
 		auto GetReferencers(const FPackagePath& Target) const -> std::vector<FAssetPackageReferenceEdge>;
-		auto CaptureReferencers(std::span<const FPackagePath> Targets, EAssetReferencerScope Scope) const
+		auto RevalidateReferencers(FAssetReferencerQuery& Query) const -> bool;
+		auto CaptureReferencers(std::span<const FPackagePath> Targets,
+			EAssetReferencerRecords Records, EAssetReferencerScope Scope) const
 			-> FAssetReferencerQuery;
 		auto CapturePublication() const -> FAssetRegistryPublication;
 		auto GetRevision() const -> uint64;

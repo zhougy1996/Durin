@@ -62,28 +62,13 @@ namespace Durin::ContentBrowser::Private
 				const FPackagePath& Path = ItemAttributes::PackagePath(Item);
 				if (Path.IsValid())
 				{
-					if (const FPackageCatalogEntry Data =
-						FindPackageExact(Path))
+					if (const auto Counts = GetPackageReferenceCounts(Path))
 					{
-						Row("Hard dependencies", std::format("{}", Data->Dependencies.size()));
-						Row("Soft dependencies", std::format("{}", Data->SoftDependencies.size()));
-						size_t HardReferencers = 0;
-						size_t SoftReferencers = 0;
-						size_t RedirectReferencers = 0;
-						for (const FAssetPackageReferenceEdge& Edge :
-							 GetAssetReferencers(Path))
-							switch (Edge.Kind)
-							{
-							case EAssetReferenceKind::HardObject:
-								++HardReferencers; break;
-							case EAssetReferenceKind::SoftObject:
-								++SoftReferencers; break;
-							case EAssetReferenceKind::Redirect:
-								++RedirectReferencers; break;
-							}
-						Row("Hard refs", std::format("{}", HardReferencers));
-						Row("Soft refs", std::format("{}", SoftReferencers));
-						Row("Redirect refs", std::format("{}", RedirectReferencers));
+						Row("Hard dependencies", std::format("{}", Counts->HardDependencies));
+						Row("Soft dependencies", std::format("{}", Counts->SoftDependencies));
+						Row("Hard refs", std::format("{}", Counts->HardReferencers));
+						Row("Soft refs", std::format("{}", Counts->SoftReferencers));
+						Row("Redirect refs", std::format("{}", Counts->RedirectReferencers));
 						if (Item.IsRedirector())
 						{
 							Row("Destination", ItemAttributes::RedirectDestination(Item).ToString());
@@ -277,10 +262,11 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (Path.IsValid())
 			{
-				std::set<std::string> Sources;
-				for (const auto& Edge : GetAssetReferencers(Path)) Sources.insert(Edge.SourcePackage.ToString());
-				for (const auto& Source : Sources)
+				for (const auto& SourcePath : GetAssetReferencerPaths(Path))
+				{
+					const auto Source = SourcePath.ToString();
 					Add(Source, true, [this, Source] { RevealAsset(Source); }, {}, "Reveal Referencer");
+				}
 			}
 			if (Item.IsRedirector())
 			{

@@ -1,6 +1,5 @@
 #include "Asset/RegistryOperations.h"
 #include "Asset/AssetWriteErrors.h"
-#include "AssetReferencerValidation.h"
 #include "AssetDeletionInternal.h"
 #include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
@@ -8,6 +7,7 @@
 #include "Engine/World.h"
 #include "DObject/Class.h"
 #include "Asset/PackageRemoval.h"
+#include "AssetRegistry/References.h"
 #include "AssetRegistry/Publication.h"
 #include "DObject/Package.h"
 #include "DObject/WeakObjectPtr.h"
@@ -32,13 +32,14 @@ namespace Durin
 
 		// Release checks the revision, package identities, loading state and live
 		// references for the entire confirmed selection before retiring any graph.
-		std::vector<FPackageData> Packages;
-		Packages.reserve(Entries.size());
-		for (const auto& Entry : Entries) Packages.push_back(Entry.RegistryEntry);
-		if (auto Released = ReleasePackagesForRemoval(Packages, PreparedReferences.Revision, Owners, true); !Released)
+		std::vector<FPackagePath> Paths;
+		Paths.reserve(Entries.size());
+		for (const auto& Entry : Entries) Paths.push_back(Entry.PackagePath);
+		const auto& Records = PreparedReferences.Packages;
+		if (auto Released = ReleasePackagesForRemoval(Paths, Records, PreparedReferences.Revision, Owners, true); !Released)
 			return std::move(Released.error());
 		if (GetAssetCatalogRevision() != PreparedReferences.Revision
-			|| std::ranges::any_of(Packages, IsAssetRegistryProjectionFenced, &FPackageData::PackagePath))
+			|| std::ranges::any_of(Paths, IsAssetRegistryProjectionFenced))
 		{
 			// Release callbacks have run. Never retry this attempt or start file removal.
 			bPrepared = false;
@@ -49,7 +50,7 @@ namespace Durin
 		std::optional<UnifiedError::FError> DeleteError;
 		for (const auto& Entry : Entries)
 		{
-			std::vector<std::filesystem::path> Files{Entry.RegistryEntry.PhysicalPath};
+			std::vector<std::filesystem::path> Files{Records.at(Entry.PackagePath).PhysicalPath};
 			Files.insert(Files.end(), Entry.CompanionFiles.begin(), Entry.CompanionFiles.end());
 			for (const auto& File : Files)
 			{
@@ -84,9 +85,9 @@ namespace Durin
 		{
 			DeleteError->PushContext("operation", "AssetDeletionFailed: deletion attempt failed; prepare a new operation before retrying.");
 		}
-		else if (!Packages.empty())
+		else if (!Paths.empty())
 		{
-			auto Published = PublishPackageRemoval(Packages, PreparedReferences.Revision);
+			auto Published = PublishPackageRemoval(Paths, Records, PreparedReferences.Revision);
 			if (Published) return {};
 			DeleteError = std::move(Published.error());
 			const bool bRegistryUpdatePending = !DeleteError->Is({"File", "IoError"}) && MissingFileCount == ConfirmedBytes.size();
@@ -94,13 +95,7 @@ namespace Durin
 				? "Destructive deletion committed; Registry reconcile is required."
 				: "Deletion could not publish catalog removal; prepare a new operation before retrying.");
 		}
-		if (bRemovedAny || MissingFileCount != 0)
-		{
-			std::vector<FPackagePath> Paths;
-			Paths.reserve(Packages.size());
-			for (const auto& Package : Packages) Paths.push_back(Package.PackagePath);
-			FenceAssetRegistryProjection(Paths);
-		}
+		if (bRemovedAny || MissingFileCount != 0) FenceAssetRegistryProjection(Paths);
 		return DeleteError;
 	}
 
@@ -123,9 +118,10 @@ namespace Durin
 			SortedPaths.end());
 		const std::unordered_set<FPackagePath> DeletionSet(
 			SortedPaths.begin(), SortedPaths.end());
-		PreparedReferences = ReferenceScan ? std::move(ReferenceScan->Snapshot) : CaptureAssetReferencers(SortedPaths);
+		if (!ReferenceScan)
+			PreparedReferences = CaptureAssetReferencers(SortedPaths, EAssetReferencerRecords::TargetsAndNonSoftSources);
 		auto& Snapshot = PreparedReferences;
-		if (!AssetToolsPrivate::RevalidateReferencers(Snapshot))
+		if (!RevalidateAssetReferencers(Snapshot))
 		{
 			Feedback.Error("Deletion participants changed during analysis.");
 			return false;
@@ -147,7 +143,7 @@ namespace Durin
 				for (auto* Export : Loaded->GetTopLevelAssets()) Resident.Exports.emplace_back(Export);
 				Residents.push_back(std::move(Resident));
 			}
-			FAssetDeletionEntry Entry{.RegistryEntry = *Data};
+			FAssetDeletionEntry Entry{.PackagePath = Data->PackagePath};
 			if (IsPackageLoading(Path))
 				Errors.push_back(std::format("Asset {} is currently loading.", Path.ToString()));
 			if (auto Error = AssetToolsPrivate::InspectAssetCompanionFiles(*Data, Entry.CompanionFiles))
@@ -162,7 +158,7 @@ namespace Durin
 		std::vector<std::string> Warnings;
 		for (const auto& Path : SortedPaths)
 		{
-			std::unordered_set<FPackagePath> SoftReferencers;
+			size_t SoftReferencerCount = 0;
 			const auto Incoming = Snapshot.Incoming.find(Path);
 			if (Incoming == Snapshot.Incoming.end())
 			{
@@ -174,7 +170,7 @@ namespace Durin
 				if (DeletionSet.contains(Edge.SourcePackage)) continue;
 				if (Edge.Kind == EAssetReferenceKind::SoftObject)
 				{
-					SoftReferencers.insert(Edge.SourcePackage);
+					++SoftReferencerCount; // One edge per source, target and kind.
 					continue;
 				}
 				const auto* Other = Snapshot.FindExact(Edge.SourcePackage);
@@ -182,10 +178,10 @@ namespace Durin
 				if (!Other || (!Other->TopLevelAssets.empty() && std::ranges::all_of(Other->TopLevelAssets, &FAssetData::IsRedirector))) continue;
 				Errors.push_back(std::format("Asset {} is referenced by {}.", Path.ToString(), Edge.SourcePackage.ToString()));
 			}
-			if (!SoftReferencers.empty())
+			if (SoftReferencerCount != 0)
 				Warnings.push_back(std::format(
 					"Deleting {} leaves {} package(s) with dangling soft references. Review the referencers before confirming.",
-					Path.ToString(), SoftReferencers.size()));
+					Path.ToString(), SoftReferencerCount));
 		}
 
 		std::vector<std::filesystem::path> CompanionScope;
@@ -194,21 +190,20 @@ namespace Durin
 			for (const auto& File : Entry.CompanionFiles)
 			{
 				CompanionScope.push_back(File);
-				CompanionOwners[File.generic_string()].push_back(Entry.RegistryEntry.PackagePath);
+				CompanionOwners[File.generic_string()].push_back(Entry.PackagePath);
 			}
 		if (!CompanionScope.empty())
 		{
 			// A shared file need not imply a package reference.
-			auto Catalog = CaptureCompanionCandidates(CompanionScope);
+			auto Catalog = CaptureCompanionCandidates(CompanionScope, DeletionSet);
 			if (Catalog.Revision != PreparedReferences.Revision)
 			{
 				Feedback.Error("Asset registry changed during companion inspection.");
 				return false;
 			}
-			for (auto& [OwnerPath, OwnerData] : Catalog.Assets)
+			CompanionCandidates = std::move(Catalog.Assets);
+			for (const auto& [OwnerPath, Candidate] : CompanionCandidates)
 			{
-				if (DeletionSet.contains(OwnerPath)) continue;
-				const auto& Candidate = CompanionCandidates.emplace(OwnerPath, std::move(OwnerData)).first->second;
 				std::vector<std::filesystem::path> Files;
 				if (AssetToolsPrivate::InspectAssetCompanionFiles(Candidate, Files)) continue;
 				for (const std::filesystem::path& File : Files)
@@ -229,11 +224,11 @@ namespace Durin
 				FileOwners.erase(std::unique(FileOwners.begin(), FileOwners.end()), FileOwners.end());
 				if (FileOwners.size() > 1)
 					Errors.push_back(std::format("Asset {} shares companion file {} with multiple assets.",
-						Entry.RegistryEntry.PackagePath.ToString(), File.generic_string()));
+						Entry.PackagePath.ToString(), File.generic_string()));
 				for (const FPackagePath& Owner : FileOwners)
 					if (!DeletionSet.contains(Owner))
 						Errors.push_back(std::format("Asset {} has companion file {} owned by {} outside the deletion set.",
-							Entry.RegistryEntry.PackagePath.ToString(), File.generic_string(), Owner.ToString()));
+							Entry.PackagePath.ToString(), File.generic_string(), Owner.ToString()));
 			}
 		}
 
@@ -277,13 +272,10 @@ namespace Durin
 		return Errors.empty();
 	}
 
-	auto FAssetDeleteModel::FImpl::ValidatePackages(
-		std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) -> std::optional<UnifiedError::FError>
+	auto FAssetDeleteModel::FImpl::RevalidateSelection() -> std::optional<UnifiedError::FError>
 	{
-		if (GetAssetRuntimeConfiguration().IsCooked())
-			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked content cannot be deleted."};
 		const auto PreviousRevision = PreparedReferences.Revision;
-		if (!AssetToolsPrivate::RevalidateReferencers(PreparedReferences))
+		if (!RevalidateAssetReferencers(PreparedReferences))
 			return UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion participants changed after confirmation."};
 		if (PreviousRevision != PreparedReferences.Revision)
 		{
@@ -294,16 +286,26 @@ namespace Durin
 			for (const auto& Entry : Entries) Scope.append_range(Entry.CompanionFiles);
 			if (!Scope.empty())
 			{
-				auto Current = CaptureCompanionCandidates(Scope);
-				for (const auto& Entry : Entries) Current.Assets.erase(Entry.RegistryEntry.PackagePath);
+				std::unordered_set<FPackagePath> Selected;
+				for (const auto& Entry : Entries) Selected.insert(Entry.PackagePath);
+				const auto Current = CaptureCompanionCandidates(Scope, Selected);
 				if (Current.Revision != PreparedReferences.Revision || Current.Assets != CompanionCandidates)
 					return UnifiedError::FError{AssetWriteErrors::StaleData, "Potential companion owners changed after confirmation."};
 			}
 		}
+		return {};
+	}
+
+	auto FAssetDeleteModel::FImpl::ValidatePackages(
+		std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) -> std::optional<UnifiedError::FError>
+	{
+		if (GetAssetRuntimeConfiguration().IsCooked())
+			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked content cannot be deleted."};
+		if (auto Error = RevalidateSelection()) return Error;
 		for (const auto& Entry : Entries)
 		{
 			std::vector<std::filesystem::path> Files;
-			if (auto Error = AssetToolsPrivate::InspectAssetCompanionFiles(Entry.RegistryEntry, Files)) return Error;
+			if (auto Error = AssetToolsPrivate::InspectAssetCompanionFiles(PreparedReferences.Packages.at(Entry.PackagePath), Files)) return Error;
 			if (Files != Entry.CompanionFiles)
 				return UnifiedError::FError{AssetWriteErrors::StaleData, "Selected companion files changed after confirmation."};
 		}
@@ -320,7 +322,7 @@ namespace Durin
 		for (const auto& Entry : Entries)
 		{
 			std::vector<std::filesystem::path> Files = Entry.CompanionFiles;
-			Files.push_back(Entry.RegistryEntry.PhysicalPath);
+			Files.push_back(PreparedReferences.Packages.at(Entry.PackagePath).PhysicalPath);
 			for (const auto& File : Files)
 			{
 				const auto Key = std::filesystem::absolute(File).lexically_normal().generic_string();

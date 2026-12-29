@@ -12786,19 +12786,21 @@ TEST_F(FPackageAssetTests, PackageRemovalValidatesEveryResidentBeforeRetiringAny
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(SecondPath, Second));
 	ASSERT_TRUE(Durin::SavePackage(First->GetPackage()));
 	ASSERT_TRUE(Durin::SavePackage(Second->GetPackage()));
-	const std::array Packages{*Durin::FindPackageExact(FirstPath), *Durin::FindPackageExact(SecondPath)};
+	const std::array Paths{FirstPath, SecondPath};
 	const uint64 Revision = Durin::GetAssetCatalogRevision();
+	const auto Packages = Durin::TryCaptureAssetPackagesAtRevision({FirstPath, SecondPath}, Revision);
+	ASSERT_TRUE(Packages);
 	Second->GetPackage()->MarkDirty();
 	{
-		const auto Failure = Durin::ReleasePackagesForRemoval(Packages, Revision);
+		const auto Failure = Durin::ReleasePackagesForRemoval(Paths, *Packages, Revision);
 		ASSERT_FALSE(Failure);
 		EXPECT_TRUE(Failure.error().Is(Durin::AssetWriteErrors::InUse)) << Failure.error().ToString();
 	}
 	EXPECT_EQ(Durin::FindResidentPackage(FirstPath), First->GetPackage());
 	EXPECT_EQ(Durin::FindResidentPackage(SecondPath), Second->GetPackage());
 	EXPECT_EQ(Durin::GetAssetCatalogRevision(), Revision);
-	EXPECT_TRUE(std::filesystem::exists(Packages.front().PhysicalPath));
-	EXPECT_TRUE(std::filesystem::exists(Packages.back().PhysicalPath));
+	EXPECT_TRUE(std::filesystem::exists(Packages->at(FirstPath).PhysicalPath));
+	EXPECT_TRUE(std::filesystem::exists(Packages->at(SecondPath).PhysicalPath));
 }
 
 TEST_F(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBeforeRetiringBatch)
@@ -12813,12 +12815,14 @@ TEST_F(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBe
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SecondPath, Second));
 	ASSERT_TRUE(SavePackage(First->GetPackage()));
 	ASSERT_TRUE(SavePackage(Second->GetPackage()));
-	const std::array Packages{*FindPackageExact(FirstPath), *FindPackageExact(SecondPath)};
-	const uint64 Revision = GetAssetCatalogRevision();
+	const std::array Paths{FirstPath, SecondPath};
+	const uint64 Revision = Durin::GetAssetCatalogRevision();
+	const auto Packages = Durin::TryCaptureAssetPackagesAtRevision({FirstPath, SecondPath}, Revision);
+	ASSERT_TRUE(Packages);
 	Durin::Testing::FScopedPackageNotificationCount Deleted(OnPackageDeleted(), First->GetPackage());
 	TStrongObjectPtr<DObject> NativeOwner(Second);
 	{
-		const auto Failure = ReleasePackagesForRemoval(Packages, Revision);
+		const auto Failure = ReleasePackagesForRemoval(Paths, *Packages, Revision);
 		ASSERT_FALSE(Failure);
 		EXPECT_TRUE(Failure.error().Is(AssetWriteErrors::InUse)) << Failure.error().ToString();
 	}
@@ -12827,15 +12831,15 @@ TEST_F(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBe
 	NativeOwner.Reset();
 	Second->ExternalReference = First; // Deliberately absent from the saved reference index.
 	{
-		const auto Failure = ReleasePackagesForRemoval(std::span{Packages}.first(1), Revision);
+		const auto Failure = ReleasePackagesForRemoval(std::span{Paths}.first(1), *Packages, Revision);
 		ASSERT_FALSE(Failure);
 		EXPECT_TRUE(Failure.error().Is(AssetWriteErrors::InUse)) << Failure.error().ToString();
 	}
 	EXPECT_FALSE(First->IsGarbage());
-	EXPECT_TRUE(std::filesystem::exists(Packages.front().PhysicalPath));
+	EXPECT_TRUE(std::filesystem::exists(Packages->at(FirstPath).PhysicalPath));
 	// Both graphs can still be deleted together; their internal edge is allowed.
 	EXPECT_EQ(Deleted.Count, 0);
-	ASSERT_TRUE(ReleasePackagesForRemoval(Packages, Revision));
+	ASSERT_TRUE(ReleasePackagesForRemoval(Paths, *Packages, Revision));
 	EXPECT_EQ(Deleted.Count, 1);
 	EXPECT_EQ(FindResidentPackage(FirstPath), nullptr);
 	EXPECT_EQ(FindResidentPackage(SecondPath), nullptr);
@@ -12856,31 +12860,48 @@ TEST_F(FPackageAssetTests, PackageRemovalReleasesInternalReferencesAndPublishesO
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
 	Owner->ExternalReference = Target;
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	const std::array Packages{*Durin::FindPackageExact(TargetPath), *Durin::FindPackageExact(OwnerPath)};
+	const std::array Paths{TargetPath, OwnerPath};
 	const uint64 Revision = Durin::GetAssetCatalogRevision();
+	const auto Packages = Durin::TryCaptureAssetPackagesAtRevision({TargetPath, OwnerPath}, Revision);
+	ASSERT_TRUE(Packages);
 	{
-		const auto Failure = Durin::ReleasePackagesForRemoval(Packages, Revision + 1);
+		const auto Missing = Durin::ReleasePackagesForRemoval(Paths, {}, Revision);
+		ASSERT_FALSE(Missing);
+		EXPECT_TRUE(Missing.error().Is(Durin::AssetWriteErrors::InUse));
+		const auto Duplicated = Durin::ReleasePackagesForRemoval(std::array{OwnerPath, OwnerPath}, *Packages, Revision);
+		ASSERT_FALSE(Duplicated);
+		EXPECT_TRUE(Duplicated.error().Is(Durin::AssetWriteErrors::InvalidData));
+		EXPECT_EQ(Durin::FindResidentPackage(OwnerPath), Owner->GetPackage());
+	}
+	{
+		const auto Failure = Durin::ReleasePackagesForRemoval(Paths, *Packages, Revision + 1);
 		ASSERT_FALSE(Failure);
 		EXPECT_TRUE(Failure.error().Is(Durin::AssetWriteErrors::StaleData)) << Failure.error().ToString();
 	}
 	EXPECT_EQ(Durin::FindResidentPackage(TargetPath), Target->GetPackage());
-	ASSERT_TRUE(Durin::ReleasePackagesForRemoval(Packages, Revision));
+	ASSERT_TRUE(Durin::ReleasePackagesForRemoval(Paths, *Packages, Revision));
 	EXPECT_EQ(Durin::FindResidentPackage(TargetPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(OwnerPath), nullptr);
 	{
-		const auto Failure = Durin::PublishPackageRemoval(Packages, Revision);
+		const auto Failure = Durin::PublishPackageRemoval(Paths, *Packages, Revision);
 		ASSERT_FALSE(Failure);
 		EXPECT_TRUE(Failure.error().Is(Durin::AssetWriteErrors::StaleData)) << Failure.error().ToString();
 	}
 	EXPECT_EQ(Durin::GetAssetCatalogRevision(), Revision);
 	EXPECT_NE(Durin::FindPackageExact(TargetPath), nullptr);
-	for (const auto& Package : Packages)
+	for (const auto& [Path, Package] : *Packages)
 	{
 		std::error_code Ec;
 		ASSERT_TRUE(std::filesystem::remove(Package.PhysicalPath, Ec));
 		ASSERT_FALSE(Ec);
 	}
-	ASSERT_TRUE(Durin::PublishPackageRemoval(Packages, Revision));
+	// Even after release and file deletion the registry still owns the saved
+	// edge. Publishing only its target must not bypass the external-owner check.
+	const auto Blocked = Durin::PublishPackageRemoval(std::span{Paths}.first(1), *Packages, Revision);
+	ASSERT_FALSE(Blocked);
+	EXPECT_TRUE(Blocked.error().Is(Durin::AssetWriteErrors::InUse)) << Blocked.error().ToString();
+	EXPECT_EQ(Durin::GetAssetCatalogRevision(), Revision);
+	ASSERT_TRUE(Durin::PublishPackageRemoval(Paths, *Packages, Revision));
 	EXPECT_EQ(Durin::FindPackageExact(TargetPath), nullptr);
 	EXPECT_EQ(Durin::FindPackageExact(OwnerPath), nullptr);
 }

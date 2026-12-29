@@ -1,7 +1,6 @@
 #include "Asset/References.h"
 #include "Serialization/BinaryArchiveFormatter.h"
 #include "Misc/PackageFilePath.h"
-#include "AssetTools/AssetReferencerValidation.h"
 #include "AssetTools/AssetRenameManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPaths.h"
@@ -516,7 +515,7 @@ namespace Durin
 			Targets.push_back(Item.OldObjectPath.GetPackagePath());
 			Targets.push_back(Item.NewObjectPath.GetPackagePath());
 		}
-		auto Snapshot = CaptureAssetReferencers(Targets);
+		auto Snapshot = CaptureAssetReferencers(Targets, EAssetReferencerRecords::TargetsAndSources);
 		const auto Candidates = LoadReferencingPackages(Prepared, Snapshot, Owners);
 		auto Dirty = Prepared.empty() ? std::vector<DPackage*>{} : CollectDirtyPackages(Owners);
 		std::erase_if(WasDirty, [](const auto& Entry) { return Entry.first->IsDirty() != Entry.second; });
@@ -539,7 +538,7 @@ namespace Durin
 			};
 			if (Data.bOnlyFixSoftReferences)
 			{
-				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateReferencers(Snapshot))
+				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateAssetReferencers(Snapshot))
 					return Reject("Soft repair participants changed.");
 				const bool Ready = Repair();
 				if (Ready) Completed.push_back(Data);
@@ -567,7 +566,7 @@ namespace Durin
 				|| !Snapshot.Incoming.at(OldPackagePath).empty() || ProjectReference);
 			{
 				if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
-				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateReferencers(Snapshot))
+				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateAssetReferencers(Snapshot))
 					return Reject("Rename participants changed during preparation.");
 				const auto CurrentSource = InspectAssetDestination(OldPackagePath.GetView()), CurrentTarget = InspectAssetDestination(NewPackagePath.GetView());
 				if (!CurrentSource.bContentWritable || !CurrentTarget.bContentWritable || CurrentSource.PhysicalPath != MountedPaths.at(OldPackagePath.ToString())
@@ -652,7 +651,8 @@ namespace Durin
 		if (Selection.size() < 2) return {Selection};
 		std::vector<FPackagePath> Targets;
 		for (const auto& Owner : Selection) Targets.push_back(Owner.Get()->GetPackage()->GetPackagePathIdentity());
-		const auto References = CaptureAssetReferencers(Targets, EAssetReferencerScope::UpstreamRedirectors);
+		const auto References = CaptureAssetReferencers(Targets,
+			EAssetReferencerRecords::None, EAssetReferencerScope::UpstreamRedirectors);
 		// Union selections that touch the same owner without copying the registry graph.
 		std::vector<size_t> Parent;
 		std::unordered_map<FPackagePath, size_t> FirstOwner;
@@ -731,7 +731,8 @@ namespace Durin
 		// Include upstream package aliases before loading referencers. Shared owners save once.
 		std::vector<FPackagePath> Targets;
 		for (const auto& Repair : Repairs) Targets.push_back(Repair.OldObjectPath.GetPackagePath());
-		auto Snapshot = CaptureAssetReferencers(Targets, EAssetReferencerScope::UpstreamRedirectors);
+		auto Snapshot = CaptureAssetReferencers(Targets,
+			EAssetReferencerRecords::TargetsAndSources, EAssetReferencerScope::UpstreamRedirectors);
 		for (size_t Index = 0; Index < Paths.size(); ++Index)
 		{
 			for (const auto& Edge : Snapshot.Incoming.at(Paths[Index]))
@@ -763,7 +764,7 @@ namespace Durin
 			if (auto Read = Settings.Read(); !Read) { Reject(Read.error().ToString()); return; }
 			// Loading a referencer can run callbacks. The incoming closure and
 			// forward resolutions must still describe the same repair.
-			if (!AssetToolsPrivate::RevalidateReferencers(Snapshot))
+			if (!RevalidateAssetReferencers(Snapshot))
 			{ Reject("Redirector participants changed before repair."); return; }
 			for (size_t Index = 0; Index < Repairs.size(); ++Index)
 				if (!MatchesResolution(Index, Snapshot.Revision))
@@ -784,7 +785,8 @@ namespace Durin
 			if (std::ranges::contains(Paths, Old.GetPackagePath())) continue;
 			if (Mode == ERedirectFixupMode::DeleteFixedUpRedirectors)
 			{
-				if (Snapshot.Revision != GetAssetCatalogRevision()) Snapshot = CaptureAssetReferencers(Targets);
+				if (Snapshot.Revision != GetAssetCatalogRevision())
+					Snapshot = CaptureAssetReferencers(Targets, EAssetReferencerRecords::TargetsAndSources);
 				if (HasPersistentAliasReferences(Old, Snapshot))
 				{ Reject("Persistent references still require the selected redirector; it is retained."); continue; }
 			}
@@ -803,7 +805,7 @@ namespace Durin
 			// Settings reload or native callbacks may have published new references.
 			if (Snapshot.Revision != GetAssetCatalogRevision())
 			{
-				Snapshot = CaptureAssetReferencers(Targets);
+				Snapshot = CaptureAssetReferencers(Targets, EAssetReferencerRecords::TargetsAndSources);
 				if (HasPersistentAliasReferences(Old, Snapshot))
 				{ Reject("The updated catalog no longer permits redirector removal."); continue; }
 			}

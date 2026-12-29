@@ -46,11 +46,31 @@ namespace Durin
 
 	enum class EAssetReferencerScope : uint8 { Direct, UpstreamRedirectors };
 
-	// Owns the requested targets and their sources at one revision. Incoming
-	// includes an empty bucket for each covered target with no referencers.
+	struct FPackageReferenceCounts
+	{
+		size_t HardDependencies = 0;
+		size_t SoftDependencies = 0;
+		size_t HardReferencers = 0;
+		size_t SoftReferencers = 0;
+		size_t RedirectReferencers = 0;
+	};
+
+	enum class EAssetReferencerRecords : uint8
+	{
+		None,
+		Targets,
+		// Keep every edge. Only hard and redirect edges require source records.
+		TargetsAndNonSoftSources,
+		TargetsAndSources
+	};
+
+	// Incoming includes an empty bucket for each covered target with no referencers.
+	// Packages contains only the requested records present at the same revision.
+	// Upstream aliases visited during traversal are themselves targets.
 	struct FAssetReferencerQuery
 	{
 		uint64 Revision = 0;
+		EAssetReferencerRecords Records = EAssetReferencerRecords::None;
 		FAssetPackageMap Packages;
 		std::unordered_map<FPackagePath, std::vector<FAssetPackageReferenceEdge>> Incoming;
 
@@ -61,8 +81,15 @@ namespace Durin
 		}
 	};
 
+	// Counts require a registered target. Incoming paths also cover missing targets.
+	ASSETREGISTRY_API auto GetPackageReferenceCounts(const FPackagePath& Target)
+		-> std::optional<FPackageReferenceCounts>;
+	ASSETREGISTRY_API auto GetAssetReferencerPaths(const FPackagePath& Target) -> std::vector<FPackagePath>;
 	ASSETREGISTRY_API auto GetAssetReferencers(const FPackagePath& Target)
 		-> std::vector<FAssetPackageReferenceEdge>;
+	// Advance only if the captured edges, requested records and target absence
+	// still agree. Fenced targets and retained packages prevent admission.
+	ASSETREGISTRY_API auto RevalidateAssetReferencers(FAssetReferencerQuery& Query) -> bool;
 	ASSETREGISTRY_API auto CaptureAssetReferencers(std::span<const FPackagePath> Targets,
-		EAssetReferencerScope Scope = EAssetReferencerScope::Direct) -> FAssetReferencerQuery;
+		EAssetReferencerRecords Records, EAssetReferencerScope Scope = EAssetReferencerScope::Direct) -> FAssetReferencerQuery;
 }

@@ -10,6 +10,7 @@
 #include "DObject/Class.h"
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/PackageTypes.h"
+#include "AssetRegistry/References.h"
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "Misc/Paths.h"
@@ -115,7 +116,7 @@ namespace
 		Second.join();
 		EXPECT_EQ(Successes.load(), 1u);
 		EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);
-		const auto Snapshot = CaptureAssetReferencers(std::array{FirstPath, SecondPath});
+		const auto Snapshot = CaptureAssetReferencers(std::array{FirstPath, SecondPath}, EAssetReferencerRecords::Targets);
 		EXPECT_EQ(Snapshot.Revision, Revision + 1);
 		EXPECT_NE(Snapshot.FindExact(FirstPath) == nullptr, Snapshot.FindExact(SecondPath) == nullptr);
 	}
@@ -131,7 +132,18 @@ namespace
 		auto Data = MakeAssetData(Source, {Target}, {Target});
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
 			.Adds = {Data, MakeAssetData(Target), MakeAssetData(Empty)}}));
-		const auto Prior = CaptureAssetReferencers(std::array{Target, Empty, Target});
+		const auto Prior = CaptureAssetReferencers(std::array{Target, Empty, Target}, EAssetReferencerRecords::TargetsAndSources);
+		const auto Targets = CaptureAssetReferencers(std::array{Target, Empty}, EAssetReferencerRecords::Targets);
+		EXPECT_EQ(Targets.Incoming, Prior.Incoming);
+		EXPECT_TRUE(Targets.FindExact(Target));
+		EXPECT_TRUE(Targets.FindExact(Empty));
+		EXPECT_FALSE(Targets.FindExact(Source));
+		EXPECT_EQ(GetAssetReferencerPaths(Target), std::vector{Source});
+		const auto Counts = GetPackageReferenceCounts(Target);
+		ASSERT_TRUE(Counts);
+		EXPECT_EQ(Counts->HardReferencers, 1u);
+		EXPECT_EQ(Counts->SoftReferencers, 1u);
+		EXPECT_EQ(Counts->RedirectReferencers, 0u);
 		EXPECT_TRUE(Prior.Incoming.at(Empty).empty());
 		EXPECT_FALSE(Prior.Incoming.contains(Source));
 		EXPECT_EQ(Prior.Incoming.at(Target).size(), 2u);
@@ -140,16 +152,31 @@ namespace
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Prior.Revision, .Removes = {Target}}));
 		EXPECT_FALSE(TryCaptureAssetPackagesAtRevision({Source}, Prior.Revision));
 		EXPECT_TRUE(Prior.FindExact(Target));
-		const auto Missing = CaptureAssetReferencers(std::array{Target});
+		auto Missing = CaptureAssetReferencers(std::array{Target}, EAssetReferencerRecords::TargetsAndSources);
+		FenceAssetRegistryProjection(std::array{Source});
+		EXPECT_FALSE(RevalidateAssetReferencers(Missing));
+		ClearAssetRegistryProjectionFence(std::array{Source});
+		EXPECT_TRUE(RevalidateAssetReferencers(Missing));
+		EXPECT_FALSE(GetPackageReferenceCounts(Target));
+		EXPECT_EQ(GetAssetReferencerPaths(Target), std::vector{Source});
 		EXPECT_FALSE(Missing.FindExact(Target));
 		EXPECT_TRUE(Missing.FindExact(Source));
 		EXPECT_EQ(Missing.Incoming.at(Target), Prior.Incoming.at(Target));
 
+		auto Edges = CaptureAssetReferencers(std::array{Target}, EAssetReferencerRecords::None);
+		auto TargetRecords = CaptureAssetReferencers(std::array{Target}, EAssetReferencerRecords::Targets);
 		++Data.FileSize;
-		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Missing.Revision,
-			.Adds = {MakeAssetData(Target)}, .Replaces = {Data}}));
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Missing.Revision, .Replaces = {Data}}));
+		EXPECT_FALSE(RevalidateAssetReferencers(Missing));
+		ASSERT_TRUE(RevalidateAssetReferencers(TargetRecords));
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = TargetRecords.Revision,
+			.Adds = {MakeAssetData(Target)}}));
+		EXPECT_FALSE(RevalidateAssetReferencers(TargetRecords));
+		EXPECT_TRUE(RevalidateAssetReferencers(Edges));
+		EXPECT_EQ(Edges.Revision, GetAssetCatalogRevision());
 		EXPECT_EQ(GetAssetReferencers(Target), Prior.Incoming.at(Target));
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Source}}));
+		EXPECT_FALSE(RevalidateAssetReferencers(Edges));
 		EXPECT_TRUE(GetAssetReferencers(Target).empty());
 	}
 
@@ -170,7 +197,18 @@ namespace
 		};
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
 			.Adds = {Alias(A, B), Alias(B, A), MakeAssetData(Owner, {A, B})}}));
-		const auto Query = CaptureAssetReferencers(std::array{A}, EAssetReferencerScope::UpstreamRedirectors);
+		const auto Query = CaptureAssetReferencers(std::array{A},
+			EAssetReferencerRecords::TargetsAndSources, EAssetReferencerScope::UpstreamRedirectors);
+		const auto Edges = CaptureAssetReferencers(std::array{A},
+			EAssetReferencerRecords::None, EAssetReferencerScope::UpstreamRedirectors);
+		EXPECT_EQ(Edges.Incoming, Query.Incoming);
+		EXPECT_TRUE(Edges.Packages.empty());
+		EXPECT_EQ(GetAssetReferencerPaths(A), (std::vector{B, Owner}));
+		const auto Counts = GetPackageReferenceCounts(A);
+		ASSERT_TRUE(Counts);
+		EXPECT_EQ(Counts->RedirectReferencers, 1u);
+		EXPECT_EQ(Counts->HardReferencers, 1u);
+		EXPECT_EQ(Counts->HardDependencies, 1u);
 		EXPECT_EQ(Query.Incoming.size(), 2u);
 		EXPECT_TRUE(Query.FindExact(Owner));
 		for (const auto& Target : {A, B})
@@ -235,7 +273,20 @@ namespace
 			Redirect.TopLevelAssets.front().RedirectDestination));
 		Publication.Assets.insert_or_assign(RedirectPath, std::move(Redirect));
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
-		const auto Query = CaptureAssetReferencers(std::array{TargetPath, SoftPath}, EAssetReferencerScope::UpstreamRedirectors);
+		const auto Query = CaptureAssetReferencers(std::array{TargetPath, SoftPath},
+			EAssetReferencerRecords::None, EAssetReferencerScope::UpstreamRedirectors);
+		const auto Records = EAssetReferencerRecords::TargetsAndNonSoftSources;
+		auto SoftOnly = CaptureAssetReferencers(std::array{SoftPath}, Records);
+		EXPECT_FALSE(SoftOnly.FindExact(SourcePath));
+		EXPECT_EQ(SoftOnly.Incoming.at(SoftPath), Query.Incoming.at(SoftPath));
+		FenceAssetRegistryProjection(std::array{SourcePath});
+		EXPECT_FALSE(RevalidateAssetReferencers(SoftOnly));
+		ClearAssetRegistryProjectionFence(std::array{SourcePath});
+		EXPECT_TRUE(RevalidateAssetReferencers(SoftOnly));
+
+		const auto Mixed = CaptureAssetReferencers(std::array{TargetPath, SoftPath}, Records);
+		EXPECT_TRUE(Mixed.FindExact(SourcePath));
+		EXPECT_TRUE(Mixed.FindExact(RedirectPath));
 		EXPECT_TRUE(Query.Incoming.at(RedirectPath).empty());
 		EXPECT_FALSE(Query.Incoming.contains(SourcePath));
 		const auto& Soft = Query.Incoming.at(SoftPath);

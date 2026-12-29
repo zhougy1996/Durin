@@ -6,6 +6,7 @@
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/AssetWriteErrors.h"
+#include "AssetRegistry/Catalog.h"
 #include "Asset/PackageRemoval.h"
 #include "Asset/PackageInventory.h"
 #include "NativeTestSupport.h"
@@ -23,17 +24,19 @@ namespace Durin::Testing
 	inline auto RemoveAssetPackagesForTests(std::span<const FPackagePath> Paths) -> std::expected<void, UnifiedError::FError>
 	{
 		const uint64 Revision = GetAssetCatalogRevision();
-		std::vector<FPackageData> Packages;
+		const std::unordered_set<FPackagePath> Selected(Paths.begin(), Paths.end());
+		const auto Packages = TryCaptureAssetPackagesAtRevision(Selected, Revision);
+		if (!Packages) return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Fixture catalog changed."});
+		if (Packages->size() != Selected.size())
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::NotFound, "The fixture package is not registered."});
 		std::vector<std::filesystem::path> Files;
-		for (const FPackagePath& Path : Paths)
+		for (const auto& Path : Paths)
 		{
-			const FPackageCatalogEntry Data = FindPackageExact(Path);
-			if (!Data) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::NotFound, "The fixture package is not registered."});
-			const auto Header = ReadValidatedAssetPackageHeader(Data->PhysicalPath, Path);
+			const auto& File = Packages->at(Path).PhysicalPath;
+			const auto Header = ReadValidatedAssetPackageHeader(File, Path);
 			if (!Header) return std::unexpected(Header.error());
-			Packages.push_back(*Data);
-			Files.push_back(Data->PhysicalPath);
-			if (Header->BulkSegmentExtent) Files.push_back(std::filesystem::path(Data->PhysicalPath).replace_extension(".dbulk"));
+			Files.push_back(File);
+			if (Header->BulkSegmentExtent) Files.push_back(std::filesystem::path(File).replace_extension(".dbulk"));
 		}
 		for (const auto& File : Files)
 		{
@@ -42,7 +45,7 @@ namespace Durin::Testing
 			if (Relative.empty() || Relative == "." || *Relative.begin() == "..")
 				return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::InvalidPath, "Fixture cleanup escaped the test sandbox."});
 		}
-		const auto Released = ReleasePackagesForRemoval(Packages, Revision);
+		const auto Released = ReleasePackagesForRemoval(Paths, *Packages, Revision);
 		if (!Released) return std::unexpected(Released.error());
 		for (const auto& File : Files)
 		{
@@ -50,7 +53,7 @@ namespace Durin::Testing
 			std::filesystem::remove(File, Ec);
 			if (Ec) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Ec.message()});
 		}
-		if (auto Published = PublishPackageRemoval(Packages, Revision); !Published) return std::unexpected(Published.error());
+		if (auto Published = PublishPackageRemoval(Paths, *Packages, Revision); !Published) return std::unexpected(Published.error());
 		return {};
 	}
 

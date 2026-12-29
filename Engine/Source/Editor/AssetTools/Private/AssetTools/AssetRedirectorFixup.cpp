@@ -19,9 +19,8 @@ namespace Durin::AssetToolsPrivate
 		-> std::optional<UnifiedError::FError>
 	{
 		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Guard.error();
-		const auto Snapshot = CaptureAssetReferencers(Paths);
+		const auto Snapshot = CaptureAssetReferencers(Paths, EAssetReferencerRecords::Targets);
 		const auto Revision = Snapshot.Revision;
-		std::vector<FPackageData> Removal;
 		for (const auto& Path : Paths)
 		{
 			const auto* Data = Snapshot.FindExact(Path);
@@ -33,7 +32,6 @@ namespace Durin::AssetToolsPrivate
 				if (!Snapshot.Incoming.contains(Edge.SourcePackage))
 					return UnifiedError::FError{AssetWriteErrors::InUse, std::format(
 						"{} still references {} after saving.", Edge.SourcePackage.ToString(), Path.ToString())};
-			Removal.push_back(*Data);
 		}
 
 		// Only alias preimages need separate recovery. Referencers use ordinary package saves.
@@ -55,8 +53,9 @@ namespace Durin::AssetToolsPrivate
 		} Backups;
 		const auto Directory = std::format("operation-{}", std::chrono::steady_clock::now().time_since_epoch().count());
 		std::vector<FXxHash128> Hashes;
-		for (const auto& Data : Removal)
+		for (const auto& Path : Paths)
 		{
+			const auto& Data = Snapshot.Packages.at(Path);
 			const auto& File = Data.PhysicalPath;
 			const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(File);
 			if (!Mount || !CanDeleteFile(File))
@@ -90,15 +89,15 @@ namespace Durin::AssetToolsPrivate
 
 		Backups.Retain = true;
 		if (auto Error = Settings.Fixup(Paths)) return Error;
-		if (auto Released = ReleasePackagesForRemoval(Removal, Revision); !Released)
+		if (auto Released = ReleasePackagesForRemoval(Paths, Snapshot.Packages, Revision); !Released)
 		{
 			Released.error().PushContext("redirector", Paths.front().ToString());
 			return std::move(Released.error());
 		}
 		// Release callbacks can change the catalog or the files before physical removal.
-		for (size_t Index = 0; Index < Removal.size(); ++Index)
+		for (size_t Index = 0; Index < Paths.size(); ++Index)
 		{
-			const auto& File = Removal[Index].PhysicalPath;
+			const auto& File = Snapshot.Packages.at(Paths[Index]).PhysicalPath;
 			const auto Current = FFileHelper::HashFileXx128(File);
 			if (!CanDeleteFile(File) || !Current || *Current != Hashes[Index] || GetAssetCatalogRevision() != Revision)
 			{
@@ -112,7 +111,7 @@ namespace Durin::AssetToolsPrivate
 				return UnifiedError::FError{AssetWriteErrors::IoError, "Cannot remove redirector " + File};
 			}
 		}
-		if (auto Published = PublishPackageRemoval(Removal, Revision); !Published)
+		if (auto Published = PublishPackageRemoval(Paths, Snapshot.Packages, Revision); !Published)
 		{
 			FenceAssetRegistryProjection(Paths);
 			return std::move(Published.error());

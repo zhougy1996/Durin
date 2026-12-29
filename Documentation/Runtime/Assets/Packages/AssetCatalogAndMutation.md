@@ -217,15 +217,35 @@ Package metadata owns outgoing dependencies. AssetRegistry maintains
 incoming edges by target, ordered by source and kind. Removing a package
 removes its outgoing edges. Other packages may still refer to the missing
 target. `GetAssetReferencers` copies one target's edges.
-`CaptureAssetReferencers` owns incoming buckets and available records for
-targets and sources at one revision. A covered target with no incoming
-edges has an empty bucket. Upstream traversal follows redirect edges only.
+`GetPackageReferenceCounts` reads outgoing counts and incoming categories
+at one revision for a registered package. `GetAssetReferencerPaths` returns
+unique sources in index order, including references to absent targets.
+Neither query materializes package records or an intermediate edge list.
+
+`CaptureAssetReferencers` owns incoming buckets at one revision. Callers
+choose how much package metadata to copy with `EAssetReferencerRecords`.
+
+| Records | Use |
+| --- | --- |
+| `None` | Edges only, including redirector grouping and cache parity checks |
+| `Targets` | Records of covered targets for redirector retirement |
+| `TargetsAndNonSoftSources` | Selected targets and sources of hard or redirect edges for deletion analysis |
+| `TargetsAndSources` | Source metadata for rename and reference repair |
+
+A covered target with no incoming edges has an empty bucket. Upstream
+traversal follows redirect edges only and includes visited aliases as targets.
+`RevalidateAssetReferencers` compares retained records and covered edges
+against the live index under one read lock without copying them again.
+When target records were requested, an absent target becoming registered
+invalidates the query. Fences on targets or retained records also invalidate
+it independently of revision changes. Only successful checks advance the
+query revision.
 `TryCaptureAssetPackagesAtRevision` rejects a changed revision and omits
 absent packages from a successful result.
 
 Cook discovery and primary Cook rules use a stable catalog for path
-resolution and forward dependencies. Content Browser menus read incoming
-edges for the selected package. Rename captures old and destination paths
+resolution and forward dependencies. Content Browser menus read unique
+source paths for the selected package. Rename captures old and destination paths
 together before changing identities. After a revision change it compares
 the corresponding records and incoming buckets, including absent targets.
 Fix-up rechecks forward chains and final destinations after loading sources.
@@ -279,7 +299,10 @@ on-demand package inspection, Cook, bounded package-byte transformations, and
 catalog reconciliation. AssetTools owns object rename and fix-up preparation, validation,
 save ordering and alias recovery copies. `Asset/PackageRemoval.h` supplies bounded
 batch residency release and catalog removal against expected package metadata
-and revision. It owns no selection, warning, companion-ownership, or physical
+and revision. Both calls borrow the record map for the synchronous operation.
+Only explicitly selected paths participate in removal. The map may also
+contain outside referencers. Duplicate paths and absent or mismatched
+records fail admission before any resident graph is retired. It owns no selection, warning, companion-ownership, or physical
 deletion policy. `IAssetTools` owns asset creation, duplication, import, rename and referencer
 fix-up. `ObjectTools` and `FAssetDeleteModel` own deletion policy, analysis and
 confirmation over a private native executor. Editor hosts own UI and presentation;
@@ -421,14 +444,31 @@ previous committed work for a subsequent repair or manual recovery.
 ## Deletion And Fix-Up
 
 ObjectTools and FAssetDeleteModel own editor deletion analysis and confirmation.
-The model reuses a scoped query for object scanning and package analysis.
-On revision drift, compare the complete incoming buckets and all selected
-and source records at one fresh revision. New sources matter even when
-every original record is unchanged. Compare possible outside companion
+The model owns one scoped query across object scanning, package analysis
+and confirmation. Deletion entries store package paths and checked companion
+files. The query owns the expected metadata throughout execution. Companion
+candidate scans exclude the selected packages before copying records.
+Each pass rebuilds live ownership and exact disk reference
+checks using the validated query. After an earlier removal or save advances
+the revision, partial deletion queries only the package being inspected.
+The query retains every edge, but copies package records only for selected
+targets and sources of hard or redirect edges. For each target, count one
+soft reference per source outside the deletion set. A source that
+also has a hard or redirect edge to any selected target still needs exact
+inspection.
+
+On revision drift, compare the complete incoming buckets and retained
+records at one fresh revision. Changing only a soft-only source's metadata
+leaves the warning valid. Adding, removing or redirecting an edge invalidates
+confirmation, even if the warning count is unchanged. A fenced soft-only
+source still blocks admission. Compare possible outside companion
 owners at that same revision before accepting it. Partial export deletion
 requires fresh confirmation after drift because it uses separate per-file
 ownership checks. Recheck live owners and disk identity before removal.
-Release and publication both enforce the accepted revision. A publication
+Release and publication independently check the accepted revision, package
+metadata and external hard or redirect sources directly under a registry read
+lock. Neither operation copies incoming buckets. The lock is released before
+file I/O, object retirement and callbacks. A publication
 during release stops file removal and requires a new attempt. The release
 callbacks and object retirement may already have run. Only selections with companions need
 the outside ownership scan. Confirmation warnings count distinct soft-referencing

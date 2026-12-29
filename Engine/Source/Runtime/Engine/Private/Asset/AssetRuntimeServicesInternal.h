@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
+#include "AssetRegistry/Catalog.h"
 #include "Asset/LoadErrors.h"
 
 #include "AssetSubsystemFwd.h"
@@ -79,14 +80,14 @@ namespace Durin
 
 		auto AdmitAssetPackageToCatalog(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
 		auto ReleasePackagesForRemoval(
-			std::span<const FPackageData> Entries, uint64 ExpectedRevision,
+			std::span<const FPackagePath> Paths, const FAssetPackageMap& Expected, uint64 ExpectedRevision,
 			std::span<const TStrongObjectPtr<DObject>* const> ExcludedOwners = {}, bool bAllowDirty = false) -> std::expected<void, UnifiedError::FError>;
 		auto PublishPackageRemoval(
-			std::span<const FPackageData> Entries, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>;
+			std::span<const FPackagePath> Paths, const FAssetPackageMap& Expected, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>;
 
 	private:
 		auto ValidatePackageRemoval(
-			std::span<const FPackageData> Entries, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>;
+			std::span<const FPackagePath> Paths, const FAssetPackageMap& Expected, uint64 ExpectedRevision) -> std::expected<void, UnifiedError::FError>;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*
 		{
 			return Loader.FindResidentPackage(Path);

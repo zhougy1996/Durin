@@ -272,12 +272,14 @@ namespace Durin
 		return ResolveAssetObjectPathInCatalog(Assets, ProjectionFences, Revision, Path, Options);
 	}
 
-	auto FAssetRegistryState::CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots) const -> FAssetCatalogSnapshot
+	auto FAssetRegistryState::CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+		const std::unordered_set<FPackagePath>& Excluded) const -> FAssetCatalogSnapshot
 	{
 		std::shared_lock Lock(Mutex);
 		FAssetCatalogSnapshot Result{.Revision = Revision};
 		for (const auto& [Path, Data] : Assets)
 		{
+			if (Excluded.contains(Path)) continue;
 			// An external edit can add bulk data even if the cached extent is zero.
 			auto Bulk = std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
 			Bulk.replace_extension(PackageFiles::BulkExtension);
@@ -391,6 +393,38 @@ namespace Durin
 		});
 	}
 
+	auto FAssetRegistryState::GetReferenceCounts(const FPackagePath& Target) const -> std::optional<FPackageReferenceCounts>
+	{
+		std::shared_lock Lock(Mutex);
+		const auto Package = Assets.find(Target);
+		if (Package == Assets.end()) return std::nullopt;
+		FPackageReferenceCounts Counts{
+			.HardDependencies = Package->second.Dependencies.size(),
+			.SoftDependencies = Package->second.SoftDependencies.size()};
+		if (const auto It = Incoming.find(Target); It != Incoming.end())
+			for (const auto& Edge : It->second)
+				switch (Edge.Kind)
+				{
+				case EAssetReferenceKind::HardObject: ++Counts.HardReferencers; break;
+				case EAssetReferenceKind::SoftObject: ++Counts.SoftReferencers; break;
+				case EAssetReferenceKind::Redirect: ++Counts.RedirectReferencers; break;
+				}
+		return Counts;
+	}
+
+	auto FAssetRegistryState::GetReferencerPaths(const FPackagePath& Target) const -> std::vector<FPackagePath>
+	{
+		std::shared_lock Lock(Mutex);
+		std::vector<FPackagePath> Result;
+		const auto It = Incoming.find(Target);
+		if (It == Incoming.end()) return Result;
+		Result.reserve(It->second.size());
+		// All categories for one source are adjacent in the incoming index.
+		for (const auto& Edge : It->second)
+			if (Result.empty() || Result.back() != Edge.SourcePackage) Result.push_back(Edge.SourcePackage);
+		return Result;
+	}
+
 	auto FAssetRegistryState::GetReferencers(const FPackagePath& Target) const -> std::vector<FAssetPackageReferenceEdge>
 	{
 		std::shared_lock Lock(Mutex);
@@ -399,11 +433,44 @@ namespace Durin
 		return {It->second.begin(), It->second.end()};
 	}
 
-	auto FAssetRegistryState::CaptureReferencers(std::span<const FPackagePath> Targets, EAssetReferencerScope Scope) const
+	auto FAssetRegistryState::RevalidateReferencers(FAssetReferencerQuery& Query) const -> bool
+	{
+		std::shared_lock Lock(Mutex);
+		const bool Changed = Query.Revision != Revision;
+		if (!Changed && ProjectionFences.empty()) return true;
+		for (const auto& [Path, Data] : Query.Packages)
+		{
+			if (ProjectionFences.contains(Path)) return false;
+			if (!Changed) continue;
+			const auto It = Assets.find(Path);
+			if (It == Assets.end() || It->second != Data) return false;
+		}
+		// A new source or a change to an upstream closure must change at least
+		// one covered bucket, including an originally empty one.
+		for (const auto& [Target, Edges] : Query.Incoming)
+		{
+			if (ProjectionFences.contains(Target)) return false;
+			// A fenced source can have stale edges even when its record was omitted.
+			if (Query.Records == EAssetReferencerRecords::TargetsAndNonSoftSources && !ProjectionFences.empty()
+				&& std::ranges::any_of(Edges, [&](const auto& Edge) {
+					return Edge.Kind == EAssetReferenceKind::SoftObject && ProjectionFences.contains(Edge.SourcePackage);
+				})) return false;
+			if (!Changed) continue;
+			if (Query.Records != EAssetReferencerRecords::None
+				&& !Query.Packages.contains(Target) && Assets.contains(Target)) return false;
+			const auto It = Incoming.find(Target);
+			if (It == Incoming.end() ? !Edges.empty() : !std::ranges::equal(Edges, It->second)) return false;
+		}
+		Query.Revision = Revision;
+		return true;
+	}
+
+	auto FAssetRegistryState::CaptureReferencers(std::span<const FPackagePath> Targets,
+		EAssetReferencerRecords Records, EAssetReferencerScope Scope) const
 		-> FAssetReferencerQuery
 	{
 		std::shared_lock Lock(Mutex);
-		FAssetReferencerQuery Result{.Revision = Revision};
+		FAssetReferencerQuery Result{.Revision = Revision, .Records = Records};
 		auto Include = [&](const FPackagePath& Path) {
 			if (const auto It = Assets.find(Path); It != Assets.end())
 				Result.Packages.try_emplace(It->first, It->second);
@@ -415,14 +482,16 @@ namespace Durin
 			Pending.pop_back();
 			const auto [Bucket, Added] = Result.Incoming.try_emplace(Target);
 			if (!Added) continue;
-			Include(Target);
+			if (Records != EAssetReferencerRecords::None) Include(Target);
 			const auto It = Incoming.find(Target);
 			if (It == Incoming.end()) continue;
 			Bucket->second.reserve(It->second.size());
 			for (const auto& Edge : It->second)
 			{
 				Bucket->second.push_back(Edge);
-				Include(Edge.SourcePackage);
+				if (Records == EAssetReferencerRecords::TargetsAndSources
+					|| (Records == EAssetReferencerRecords::TargetsAndNonSoftSources && Edge.Kind != EAssetReferenceKind::SoftObject))
+					Include(Edge.SourcePackage);
 				if (Scope == EAssetReferencerScope::UpstreamRedirectors && Edge.Kind == EAssetReferenceKind::Redirect)
 					Pending.push_back(Edge.SourcePackage);
 			}
@@ -645,6 +714,29 @@ namespace Durin
 	FPackageSourceReadScope::FPackageSourceReadScope()
 		: Lock(AssetPrivate::GetAssetRegistryState().Mutex) {}
 
+	auto FPackageSourceReadScope::GetRevision() const -> uint64
+	{
+		return AssetPrivate::GetAssetRegistryState().Revision;
+	}
+
+	auto FPackageSourceReadScope::Matches(const FPackageData& Expected) const -> bool
+	{
+		const auto& Assets = AssetPrivate::GetAssetRegistryState().Assets;
+		const auto It = Assets.find(Expected.PackagePath);
+		return It != Assets.end() && It->second == Expected;
+	}
+
+	auto FPackageSourceReadScope::FindExternalNonSoftReferencer(const FPackagePath& Target,
+		const std::unordered_set<FPackagePath>& Selection) const -> std::optional<FPackagePath>
+	{
+		const auto& Incoming = AssetPrivate::GetAssetRegistryState().Incoming;
+		if (const auto It = Incoming.find(Target); It != Incoming.end())
+			for (const auto& Edge : It->second)
+				if (Edge.Kind != EAssetReferenceKind::SoftObject && !Selection.contains(Edge.SourcePackage))
+					return Edge.SourcePackage;
+		return std::nullopt;
+	}
+
 	auto FPackageSourceReadScope::Matches(const FPackagePath& Path, std::string_view File) const -> bool
 	{
 		const auto& Assets = AssetPrivate::GetAssetRegistryState().Assets;
@@ -675,9 +767,10 @@ namespace Durin
 		return AssetPrivate::GetAssetRegistryState().ResolveAssetObjectPath(Path, Options);
 	}
 
-	auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots) -> FAssetCatalogSnapshot
+	auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+		const std::unordered_set<FPackagePath>& Excluded) -> FAssetCatalogSnapshot
 	{
-		return AssetPrivate::GetAssetRegistryState().CaptureCompanionCandidates(NormalizedRoots);
+		return AssetPrivate::GetAssetRegistryState().CaptureCompanionCandidates(NormalizedRoots, Excluded);
 	}
 
 	auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) -> std::vector<std::string>
@@ -721,15 +814,31 @@ namespace Durin
 		return AssetPrivate::GetAssetRegistryState().TryCapturePackagesAtRevision(Paths, ExpectedRevision);
 	}
 
+	auto GetPackageReferenceCounts(const FPackagePath& Target) -> std::optional<FPackageReferenceCounts>
+	{
+		return AssetPrivate::GetAssetRegistryState().GetReferenceCounts(Target);
+	}
+
+	auto GetAssetReferencerPaths(const FPackagePath& Target) -> std::vector<FPackagePath>
+	{
+		return AssetPrivate::GetAssetRegistryState().GetReferencerPaths(Target);
+	}
+
 	auto GetAssetReferencers(const FPackagePath& Target) -> std::vector<FAssetPackageReferenceEdge>
 	{
 		return AssetPrivate::GetAssetRegistryState().GetReferencers(Target);
 	}
 
-	auto CaptureAssetReferencers(std::span<const FPackagePath> Targets, EAssetReferencerScope Scope)
+	auto RevalidateAssetReferencers(FAssetReferencerQuery& Query) -> bool
+	{
+		return AssetPrivate::GetAssetRegistryState().RevalidateReferencers(Query);
+	}
+
+	auto CaptureAssetReferencers(std::span<const FPackagePath> Targets,
+		EAssetReferencerRecords Records, EAssetReferencerScope Scope)
 		-> FAssetReferencerQuery
 	{
-		return AssetPrivate::GetAssetRegistryState().CaptureReferencers(Targets, Scope);
+		return AssetPrivate::GetAssetRegistryState().CaptureReferencers(Targets, Records, Scope);
 	}
 
 	auto CaptureAssetRegistryPublication() -> FAssetRegistryPublication
