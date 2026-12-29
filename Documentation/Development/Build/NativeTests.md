@@ -161,6 +161,13 @@ in a graphical session with LaunchServices access. External-volume checkouts
 require prior interactive macOS approval. Prefer an authorized internal-volume
 checkout for unattended validation.
 
+Run `./DevTool test EditorShellTests` in the sandbox for editor commands,
+notifications, styles, simulated modal windows and dock layout persistence.
+With application tests enabled, use `./DevTool test EditorShellDesktopTests`
+in a graphical session for native menu navigation, floating window ownership
+and monitor transfers. The transfer case requires two displays at different
+scales.
+
 For a host-only check, select `NativeTestApplicationExecutionTests`. To verify
 the host and the play window together, use the sequence below. The configure
 command accepts repeated `-DNAME=VALUE` or `--define NAME=VALUE` options.
