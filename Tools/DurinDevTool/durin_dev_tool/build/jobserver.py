@@ -1,8 +1,9 @@
-"""Windows GNU jobserver for independent Ninja builds in one login session."""
+"""GNU jobserver for independent Ninja builds."""
 
 from __future__ import annotations
 
 import ctypes
+import os
 import time
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -44,6 +45,11 @@ class SlotUsage(NamedTuple):
 
 def slot_usage(default_capacity: int) -> SlotUsage | None:
     """Observe the existing pool without creating it or borrowing a slot."""
+    if os.name == "posix":
+        from . import posix_jobserver
+
+        counts = posix_jobserver.usage(default_capacity)
+        return SlotUsage(*counts) if counts else None
     kernel = _kernel32()
     kernel.OpenSemaphoreW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenSemaphoreW.restype = wintypes.HANDLE
@@ -67,17 +73,12 @@ def slot_usage(default_capacity: int) -> SlotUsage | None:
         kernel.CloseHandle(handle)
 
 
-def _acquire(kernel, handle: int, info: Callable[[str], None]) -> None:
+def _acquire(try_acquire: Callable[[], bool], info: Callable[[str], None]) -> None:
     start = time.monotonic()
     report_at = start + 1
     hint_sent = False
     try:
-        while True:
-            result = kernel.WaitForSingleObject(handle, 250)
-            if result == 0:
-                return
-            if result != _WAIT_TIMEOUT:
-                raise BuildToolError(f"Cannot wait for the Ninja jobserver: {ctypes.WinError(ctypes.get_last_error())}")
+        while not try_acquire():
             now = time.monotonic()
             if now - start >= _WAIT_LIMIT:
                 raise BuildToolError(
@@ -95,27 +96,44 @@ def _acquire(kernel, handle: int, info: Callable[[str], None]) -> None:
 
 
 @contextmanager
-def shared_environment(
-    environment: Mapping[str, str], capacity: int, info: Callable[[str], None]
-) -> Iterator[dict[str, str]]:
+def _windows_slot(capacity: int, acquire: Callable[[Callable[[], bool]], None]) -> Iterator[str]:
     kernel = _kernel32()
     handle = kernel.CreateSemaphoreW(None, capacity, capacity, _NAME)
     if not handle:
         raise BuildToolError(f"Cannot open the Ninja jobserver: {ctypes.WinError(ctypes.get_last_error())}")
+
+    def try_acquire() -> bool:
+        result = kernel.WaitForSingleObject(handle, 250)
+        if result not in (0, _WAIT_TIMEOUT):
+            raise BuildToolError(f"Cannot wait for the Ninja jobserver: {ctypes.WinError(ctypes.get_last_error())}")
+        return result == 0
+
     try:
-        # Ninja starts one command without touching the semaphore. Reserve that
-        # implicit slot for the whole invocation, just as a parent Make would.
-        _acquire(kernel, handle, info)
+        acquire(try_acquire)
         try:
-            child = {k: v for k, v in environment.items()
-                     if k.upper() not in {"MAKEFLAGS", "CMAKE_BUILD_PARALLEL_LEVEL"}}
-            child["MAKEFLAGS"] = f"--jobserver-auth={_NAME}"
-            yield child
-        except BuildToolInterruptedError as exc:
-            exc.recovery = f"{exc.recovery} {SLOT_HINT}".strip()
-            raise
+            yield _NAME
         finally:
             if not kernel.ReleaseSemaphore(handle, 1, None):
                 raise BuildToolError(f"Cannot return the Ninja build slot: {ctypes.WinError(ctypes.get_last_error())}")
     finally:
         kernel.CloseHandle(handle)
+
+
+@contextmanager
+def shared_environment(
+    environment: Mapping[str, str], capacity: int, info: Callable[[str], None]
+) -> Iterator[dict[str, str]]:
+    if os.name == "posix":
+        from .posix_jobserver import slot
+    else:
+        slot = _windows_slot
+    # Reserve Ninja's implicit first command for the whole invocation.
+    with slot(capacity, lambda attempt: _acquire(attempt, info)) as auth:
+        child = {k: v for k, v in environment.items()
+                 if k.upper() not in {"MAKEFLAGS", "CMAKE_BUILD_PARALLEL_LEVEL"}}
+        child["MAKEFLAGS"] = f"--jobserver-auth={auth}"
+        try:
+            yield child
+        except BuildToolInterruptedError as exc:
+            exc.recovery = f"{exc.recovery} {SLOT_HINT}".strip()
+            raise

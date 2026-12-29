@@ -43,6 +43,7 @@ from .toolchain_context import prepare_toolchain_context
 from .dependencies import prepare_configure_dependencies
 
 ALL_NATIVE_TESTS_TARGET = "DurinNativeTests"
+_BUILD_ACTIONS = {Action.BUILD, Action.REBUILD, Action.RECOVER, Action.TEST}
 
 
 def create_context(
@@ -73,9 +74,7 @@ def operation_metadata(context: BuildContext, *, target: str | None = None) -> d
         "profile": context.profile.name,
         "preset": context.preset.name,
         "action": context.request.action.value,
-        "sharedJobs": context.shared_jobs and context.request.action in {
-            Action.BUILD, Action.REBUILD, Action.RECOVER, Action.TEST,
-        },
+        "sharedJobs": context.shared_jobs and context.request.action in _BUILD_ACTIONS,
         "target": context.target if target is None else target,
         "startedAt": datetime.now(timezone.utc).isoformat(),
     }
@@ -110,18 +109,12 @@ def build_tree_state(cache_file: Path) -> BuildTreeState:
 
 def require_matching_ninja(cache_file: Path, expected: Path, preset: str) -> None:
     try:
-        with cache_file.open(encoding="utf-8", errors="replace") as cache:
-            for line in cache:
-                if line.startswith("CMAKE_MAKE_PROGRAM:"):
-                    cached = line.partition("=")[2].strip()
-                    if cached and not cached.endswith("-NOTFOUND") and Path(cached) != expected:
-                        raise BuildToolError(
-                            f'Cached Ninja "{cached}" differs from managed Ninja "{expected}".',
-                            recovery=f"Run .\\DevTool.bat configure --fresh --preset {preset}.",
-                        )
-                    return
-    except FileNotFoundError:
-        return
+        cached = ninja.cached_program(cache_file)
+        if cached and Path(cached) != expected:
+            raise BuildToolError(
+                f'Cached Ninja "{cached}" differs from managed Ninja "{expected}".',
+                recovery=f"Run .\\DevTool.bat configure --fresh --preset {preset}.",
+            )
     except OSError as exc:
         raise BuildToolError(f"Cannot check Ninja in {cache_file}: {exc}") from exc
 
@@ -185,6 +178,15 @@ def configure_build_tree(
             state_directory=paths.state_directory,
         )
     require_english_msvc_ninja_prefix(context, build_directory)
+    _check_fifo_support(context, build_directory / "CMakeCache.txt", output)
+
+
+def _check_fifo_support(context: BuildContext, cache_file: Path, output: BuildOutput) -> None:
+    if context.shared_jobs and not context.managed_ninja:
+        version = ninja.describe(None, cache_file, context.environment)
+        if not ninja.supports_fifo(version):
+            output.warning(f"Ninja {version} lacks verified FIFO support (requires 1.13+). Using local jobs.")
+            context.shared_jobs = False
 
 
 def perform_action(
@@ -304,9 +306,13 @@ def execute_context(
     confirm_purge: Callable[[Sequence[Path], bool], bool],
 ) -> float:
     started = perf_counter()
-    output.context(context)
     request = context.request
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
+    if request.action in _BUILD_ACTIONS:
+        cache_file = preset_build_directory(context.preset, root=paths.root) / "CMakeCache.txt"
+        if cache_file.exists():
+            _check_fifo_support(context, cache_file, output)
+    output.context(context)
     marker_file = interruption_marker_path(context.preset.name, paths.state_directory)
     lock_metadata = operation_metadata(
         context,
