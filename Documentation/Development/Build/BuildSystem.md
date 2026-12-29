@@ -388,27 +388,42 @@ command classifies products, validates redistribution metadata and assembles
 the receipt specification. CMake resolves target paths into `Build.inputs`.
 After the products are built, DBT's
 [`target-receipt`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/target_receipt.py)
-command publishes the receipt and writes `Build.d` for incremental updates.
-Planner changes trigger configuration. Publisher changes only rerun publication.
+command publishes v3 after the native targets, imported binaries, declared
+runtime files, catalog and generated recipe are ready. CMake tracks these
+dependencies directly. Planner changes trigger configuration. Publisher
+changes rerun publication.
+
+When a project's native build dependencies include the entire Engine set,
+CMake makes `EngineGameReceipt` a prerequisite and keeps the remaining
+project dependencies on the project rule. Otherwise the project publishes
+independently. Building Engine alone never requires a project receipt.
+
+DBT uses the completed Engine receipt from that graph for shared product
+SHA-256 values. It checks the build identity and matches resolved source
+roots and relative paths. A Project root is local to its own receipt.
+One source deployed to several destinations is hashed once per publication.
+Each project's recipe and catalog still determine its products, deployment
+names and module bindings. Stage, copy and runtime verify their own inputs
+independently.
 
 ```powershell
 .\DevTool.bat build SandboxGameReceipt --preset Win64-Debug-DurinGame
 ```
 
-The publisher hashes completed products, source/build inputs and the generated
-build specification. Inputs cover target source/header/generated files, descriptors,
-CMakeCache settings, imported artifacts and build rules; startup-only Plugins.json is excluded.
+The build graph owns source dependencies, generated files and tool changes.
 CMake discovers `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp` and `.inl` files for module
-targets. Game receipts follow the selected targets' sources, including
-explicitly added files. DHT tracks generation inputs separately. Prebuilt
-components copy plugin and module descriptors without native sources.
+targets. DHT tracks generation inputs separately.
+The publisher records completed products and their hashes. See
+[native build policy](../../Runtime/Application/GameExport.md#native-build-policy)
+for the effect of build and reuse requests. Startup-only Plugins.json is excluded.
+Prebuilt components copy plugin and module descriptors without native sources.
 Engine plugins come from `BuiltinPlugins.json`. Project discovery stops at
 the first plugin descriptor in each directory branch.
 
 [Cook inputs](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
 are independent of native build freshness. Neither Projects nor the export
 component needs a workspace source hash. Rebuild GameReceipt for a completed
-v2 receipt and ExportComponent for a v2 file inventory after this transition.
+v3 receipt. Rebuild ExportComponent and regenerate any prebuilt bundles.
 Existing build trees can regenerate in place.
 
 The receipt also retains catalog BuildInputs and plugin module Binary/Phase
@@ -417,8 +432,8 @@ continues to consume its own inventory. The receipt binds target/ABI, module
 owners, linked/dynamic edges, runtime-file
 categories, destinations, prerequisites and hashes. MSVC CRT minimum version comes
 from the actual compiler toolset directory. A failed receipt publication retires
-its previous success marker. Source stage verifies recorded native inputs and
-selected product bytes, so changing sources or artifacts requires rebuilding.
+its previous success marker. Stage verifies selected product bytes
+against the completed receipt. A changed binary requires a matching new receipt.
 
 Available receipts are build inventories. GameExport derives the selected receipt
 for the frozen Cook selection without rebuilding or republishing availability.

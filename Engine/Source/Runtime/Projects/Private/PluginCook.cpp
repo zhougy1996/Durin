@@ -46,9 +46,9 @@ namespace Durin
         -> std::expected<FGameCookTarget, std::string>
     {
         const auto I=R.GetView("Identity");
-        if (!R.GetView("SchemaVersion").IsInt() || R.GetView("SchemaVersion").GetInt()!=2
-            || !HasOnly(R,{"SchemaVersion","Status","Identity","InputFingerprint","SelectionFingerprint",
-                "Products","Modules","Prerequisites","Inputs","BuildInputs"})
+        if (!R.GetView("SchemaVersion").IsInt() || R.GetView("SchemaVersion").GetInt()!=3
+            || !HasOnly(R,{"SchemaVersion","Status","Identity","SelectionFingerprint",
+                "Products","Modules","Prerequisites","BuildInputs"})
             || R.GetView("Status").GetString()!="succeeded" || I.GetView("Target").GetString()!="DurinLauncher"
             || I.GetView("RuntimeVariant").GetString()!="DurinGame")
             return std::unexpected("Unsupported Game receipt. Rebuild GameReceipt or rebundle the export component.");

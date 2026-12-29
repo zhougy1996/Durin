@@ -1,9 +1,9 @@
 """Publish a completed native availability receipt; never infer products from directories."""
 import hashlib
 import json
+import re
 from pathlib import Path
 
-from durin_build.build_depfile import write_depfile
 from durin_build.deployment_paths import validate_deployment_destination
 
 from .build_identity import read_identity
@@ -18,27 +18,50 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None):
+def engine_hashes(receipt):
+    # Ninja orders this build prerequisite. Project paths have a different
+    # base in each receipt, even when their relative names match.
+    hashes = {}
+    try:
+        if receipt['SchemaVersion'] != 3 or receipt['Status'] != 'succeeded':
+            raise ValueError
+        for product in receipt['Products']:
+            ref, digest = product['Source'], product['Sha256']
+            if ref['Root'] == 'Project':
+                continue
+            key = ref['Root'], ref['Path']
+            if not re.fullmatch('[0-9a-f]{64}', digest) or hashes.setdefault(key, digest) != digest:
+                raise ValueError
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('Invalid shared products. Rebuild EngineGameReceipt') from exc
+    return hashes
+
+
+def publish(inputs, workspace, artifacts, project, catalog, output, engine_receipt=None):
     # Retire the old success marker before processing. A failed publication cannot
     # leave a success receipt for this invocation.
     output.unlink(missing_ok=True)
     identity, name, rows = read_identity(inputs, game=True)
     platform = identity.Platform
     abi = identity.ToolchainABI
-    roots = {'Engine': workspace / 'Engine', 'Project': project.parent, 'Artifacts': artifacts, 'Dependencies': (workspace/'Engine/External').resolve(), 'Workspace': workspace}
-    def source(path, host_input=False):
+    roots = {'Engine': (workspace / 'Engine').resolve(), 'Project': project.parent.resolve(),
+             'Artifacts': artifacts.resolve(), 'Dependencies': (workspace / 'Engine/External').resolve()}
+    engine = json.loads(engine_receipt.read_bytes()) if engine_receipt else None
+    hashes = engine_hashes(engine) if engine_receipt else {}
+
+    def product_source(path):
         path = path.resolve(strict=True)
         for root, base in roots.items():
-            if root == "Workspace" and not host_input:
-                continue
-            if path.is_relative_to(base.resolve()):
-                return dict(Root=root, Path=path.relative_to(base.resolve()).as_posix())
-        if host_input:
-            return dict(Root='Host', Path=path.as_posix())
+            if path.is_relative_to(base):
+                relative = path.relative_to(base).as_posix()
+                key = root, relative
+                if key not in hashes:
+                    hashes[key] = file_sha256(path)
+                return dict(Root=root, Path=relative), hashes[key]
         raise ValueError('Receipt source is outside declared roots: ' + str(path))
-    modules, products, captured, destinations = {}, [], {}, set()
+
+    modules, products, destinations = {}, [], set()
     crt_minimum = None
-    dependencies = []
     for row in rows:
         if row.tag == 'crt':
             crt_minimum = row.required_value()
@@ -65,27 +88,21 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
             if destination.casefold() in destinations:
                 raise row.error('Colliding deployment destination: ' + destination)
             destinations.add(destination.casefold())
-            record = dict(Owner=modules[module]['Owner'], Module=module, Host='Runtime', Source=source(Path(path)),
-                          Destination=destination, Kind=kind, Sha256=file_sha256(Path(path)))
+            source, digest = product_source(Path(path))
+            record = dict(Owner=modules[module]['Owner'], Module=module, Host='Runtime', Source=source,
+                          Destination=destination, Kind=kind, Sha256=digest)
             if license or provenance:
                 if not license or not provenance:
                     raise row.error('Redistributed files require both license and provenance')
                 record.update(License=license, Provenance=provenance)
             products.append(record)
             modules[module]['RuntimeFiles'].append(destination)
-        elif row.tag == 'input':
-            path = Path(row.required_value())
-            ref = source(path, host_input=True)
-            dependencies.append(path)
-            captured[canonical(ref)] = dict(**ref, Sha256=file_sha256(path))
         else:
             raise row.error(f'Unknown build input record: {row.tag}')
     for module in modules.values():
         if any(edge not in modules for edge in module['Linked'] + module['Dynamic']):
             raise ValueError('Missing declared module edge')
         module['RuntimeFiles'].sort()
-    spec_ref = source(inputs)
-    captured[canonical(spec_ref)] = dict(**spec_ref, Sha256=file_sha256(inputs))
     catalog_data = json.loads(catalog.read_text(encoding='utf-8')) if catalog and catalog.is_file() else {'Modules': [], 'Inputs': []}
     # The completed receipt is also the exporter's plugin compatibility authority.
     def native_binary(name):
@@ -104,7 +121,6 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
         module.update(Binary=binary['Destination'], Phase=entry['Phase'])
     # Build inventory is a superset. Startup-only overrides never enter these inputs.
     selection = dict(Modules=catalog_data['Modules'], Inputs=catalog_data['Inputs'])
-    input_records = sorted(captured.values(), key=lambda x: (x['Root'], x['Path']))
     if platform == 'Win64' and not crt_minimum:
         raise ValueError('Missing actual CRT toolset requirement')
     core = native_binary('Core')
@@ -112,15 +128,15 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
     if platform == 'Win64':
         build['Architecture'] = 'x64'
     build.update(Project=name, Target='DurinLauncher')
-    receipt = dict(SchemaVersion=2, Status='succeeded', Identity=build,
-        Inputs=input_records, BuildInputs=catalog_data["Inputs"], InputFingerprint=sha(''.join(x['Root']+'/'+x['Path']+':'+x['Sha256']+'\n' for x in input_records).encode()),
+    if engine_receipt and engine.get('Identity') != dict(build, Project='Engine'):
+        raise ValueError(f'{engine_receipt}: Incompatible Engine build. Rebuild EngineGameReceipt')
+    receipt = dict(SchemaVersion=3, Status='succeeded', Identity=build,
+        BuildInputs=catalog_data["Inputs"],
         SelectionFingerprint=sha(canonical(selection).encode()),
         Products=sorted(products, key=lambda x:x['Destination']), Modules=[modules[n] for n in sorted(modules)],
         Prerequisites=dict(SystemPolicy='macos-system-v1', Provenance=abi) if platform == 'MacOS' else
             dict(SystemPolicy='win64-system-v1', CRT='developer-debug-crt' if identity.Configuration=='Debug' else 'vcredist-x64',
             MinimumVersion=crt_minimum, Provenance=abi, License='Microsoft Visual Studio runtime terms'))
     output.parent.mkdir(parents=True, exist_ok=True)
-    if depfile:
-        write_depfile(depfile, output, dependencies)
     temp = output.with_suffix('.tmp'); temp.write_text(canonical(receipt), encoding='utf-8'); temp.replace(output)
     return receipt

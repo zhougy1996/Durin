@@ -8,8 +8,6 @@ namespace Durin
     struct FNativeReceiptRoots
     {
         std::filesystem::path Engine, Project, Artifacts, Dependencies;
-        bool Prebuilt = false;
-        std::filesystem::path ProjectProducts;
     };
     struct FNativeReceiptModule
     {

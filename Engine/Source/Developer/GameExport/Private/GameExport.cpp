@@ -288,7 +288,9 @@ namespace Durin
             auto Current=ResolvePlugins(Resolve); Require(Current.has_value(),Current?"":Current.error());
             FJsonDocument CurrentJson; Require(CurrentJson.Parse(Current->ManifestJson).has_value(),"Invalid resolved selection");
             Require(CurrentJson.ToString(EJsonFormat::Compact)==P.Selection.ToString(EJsonFormat::Compact),"Selection changed since Cook; recook");
-            const auto Receipt=ReadNativeReceipt(Target.Receipt,{Target.Engine,Target.Project,Target.Artifacts,Target.Dependencies,Target.Prebuilt,Target.ProjectProducts},P.Cook.RuntimeSnapshot.GetRootView(),P.Selection.GetRootView());
+            const auto Receipt=ReadNativeReceipt(Target.Receipt,{Target.Engine,
+                Target.ProjectProducts.empty()?Target.Project.parent_path():Target.ProjectProducts,
+                Target.Artifacts,Target.Dependencies},P.Cook.RuntimeSnapshot.GetRootView(),P.Selection.GetRootView());
             P.Native=SelectNativeDeployment(Receipt,P.Cook.RuntimeSnapshot.GetRootView(),*Current);
             ValidateNativeDeployment(P.Native,P.Cook.RuntimeSnapshot.GetRootView());
             P.AvailabilityReceiptJson=Receipt.Bytes;

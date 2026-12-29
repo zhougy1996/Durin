@@ -2,7 +2,7 @@
 
 Summary: Establish explicit Game paths, delivery layout and deployment declarations through an engine-owned export service and worker, shared by Editor, DevTool and CI clients.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Status: Active
 Completed:
@@ -933,11 +933,10 @@ The worker executes the service's Build -> Cook -> Stage -> optional verificatio
 archive plan using existing services and child tools. Individual build/cook/stage
 commands remain available as clients of their owning services. Source build
 environment preparation by DevTool remains an optional client step, not a
-runtime dependency of the worker. Reuse compatible build receipts before
-requesting incremental construction of missing/stale declared inputs. Skip-build/
-skip-Cook modes require compatible receipts and committed outputs; they cannot
-weaken freshness/identity
-checks. Every preview entry point checks configuration and reports planned phases
+runtime dependency of the worker. Follow the
+[native build policy](../Runtime/Application/GameExport.md#native-build-policy)
+for auto and reuse. Verify completed products and committed Cook evidence for
+reused phases. Every preview entry point checks configuration and reports planned phases
 without product admission, building, publishing or a product fingerprint.
 
 ### Export completion and output ownership
@@ -979,7 +978,7 @@ published, late cancellation or failure to deliver the result does not undo it.
 
 Inputs must be saved before dispatch and remain stable until exit; concurrent edits
 are unsupported. No input snapshot, editing lock or durable orchestration journal is
-required. Keep target/ABI/schema, receipt freshness, declared closure, hashes,
+required. Keep target/ABI/schema, receipt compatibility, declared closure, hashes,
 output/input overlap and per-directory writer checks. Editor save cancellation or
 failure dispatches no job. After dispatch, cancel, client disconnect or Editor
 shutdown stops and reaps owned children before acknowledging cancellation; it must

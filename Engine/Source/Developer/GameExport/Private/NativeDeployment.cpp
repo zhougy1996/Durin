@@ -34,13 +34,11 @@ namespace Durin
             else if (From.IsUInt()) To.SetValue(From.GetUInt());
             else To.SetValue(nullptr);
         }
-        auto SourcePath(FJsonNodeView Ref,const FNativeReceiptRoots& Roots,bool Input) -> std::filesystem::path
+        auto SourcePath(FJsonNodeView Ref,const FNativeReceiptRoots& Roots) -> std::filesystem::path
         {
             const auto Root=Str(Ref,"Root"),Path=Str(Ref,"Path");
-            if(Root=="Host") { Need(Input,"Host input cannot authorize a runtime product"); const auto File=FilePathFromUtf8(Path); Need(File.is_absolute(),"Host native input must be absolute"); return std::filesystem::canonical(File); }
-            if(Root=="Workspace") { Need(Input,"Workspace input cannot authorize a runtime product"); return ResolveDeploymentPath(Roots.Engine.parent_path(),Path); }
             if(Root=="Engine") return ResolveDeploymentPath(Roots.Engine,Path);
-            if(Root=="Project") return ResolveDeploymentPath(!Input && !Roots.ProjectProducts.empty()?Roots.ProjectProducts:Roots.Project.parent_path(),Path);
+            if(Root=="Project") return ResolveDeploymentPath(Roots.Project,Path);
             if(Root=="Artifacts") return ResolveDeploymentPath(Roots.Artifacts,Path);
             Need(Root=="Dependencies","Invalid receipt source root"); return ResolveDeploymentPath(Roots.Dependencies,Path);
         }
@@ -92,22 +90,6 @@ namespace Durin
     {
         auto Result=ReadCookReceipt(File,Snapshot);
         const auto R=Result.Document.GetRootView();
-        const auto Inputs=R.GetView("Inputs");
-        Need(Inputs.IsArray() && Inputs.Num()>0 && Inputs.Num()<=131072,"Missing/bounded receipt native inputs");
-        std::string Fingerprint,Previous;
-        for(size_t I=0;I<Inputs.Num();++I)
-        {
-            const auto Input=Inputs.GetView(I); const auto Key=Str(Input,"Root")+"/"+Str(Input,"Path"),Hash=Str(Input,"Sha256");
-            Need(Previous.empty() || Previous<Key,"Duplicate/unsorted receipt native inputs"); Previous=Key;
-            const auto Root=Str(Input,"Root");
-            Need(Root=="Engine" || Root=="Project" || Root=="Artifacts" || Root=="Dependencies" || Root=="Workspace" || Root=="Host","Invalid native input root");
-            if(!Roots.Prebuilt || Root=="Project") {
-                const auto File=SourcePath(Input,Roots,true);
-                if(!Roots.Prebuilt || std::filesystem::exists(File)) Need(FileSha256(File)==Hash,"Stale native build input: "+Key+"; rebuild receipt");
-            }
-            Fingerprint+=Key+":"+Hash+"\n";
-        }
-        Need(BytesSha256(std::as_bytes(std::span(Fingerprint.data(),Fingerprint.size())))==Str(R,"InputFingerprint"),"Invalid native input fingerprint");
         const auto Built=R.GetView("BuildInputs");
         Need(Built.IsArray(),"Missing receipt plugin build inputs; rebuild GameReceipt");
         std::map<std::string,std::string> BuiltInputs;
@@ -147,7 +129,7 @@ namespace Durin
             Need(Destinations.insert(StringUtils::FoldAscii(Product.Destination)).second,"Colliding receipt destination: "+Product.Destination);
             Need(Str(P,"Host")=="Runtime" && Result.Modules.contains(Product.Module) && Str(P,"Owner")==Result.Modules.at(Product.Module).Owner,"Invalid receipt product ownership/host");
             Need(Product.Kind=="Executable" || Product.Kind=="NativeLibrary" || Product.Kind=="RuntimeData" || Product.Kind=="License","Invalid runtime category");
-            Product.Source=SourcePath(P.GetView("Source"),Roots,false);
+            Product.Source=SourcePath(P.GetView("Source"),Roots);
             if(P.Contains("License") || P.Contains("Provenance")) { (void)Str(P,"License"); (void)Str(P,"Provenance"); }
             Result.Products.push_back(std::move(Product));
         }
@@ -166,7 +148,7 @@ namespace Durin
         for(const auto& Name:Selected) for(const auto& File:Receipt.Modules.at(Name).RuntimeFiles) Need(Required.insert(File).second,"Duplicate declared runtime file");
         FNativeDeployment Result; Result.EngineBuild=Receipt.EngineBuild;
         FJsonDocument Filtered; auto Out=Filtered.GetMutableRoot(); Out.EnsureObject();
-        for(const auto* Key:{"SchemaVersion","Status","Identity","Inputs","BuildInputs","InputFingerprint","Prerequisites"}) Copy(Out.AddObject(Key),R.GetView(Key));
+        for(const auto* Key:{"SchemaVersion","Status","Identity","BuildInputs","Prerequisites"}) Copy(Out.AddObject(Key),R.GetView(Key));
         auto Products=Out.AddArray("Products"),Modules=Out.AddArray("Modules");
         for(const auto& Name:Selected) Copy(Modules.AppendObject(),R.GetView("Modules").GetView(Receipt.Modules.at(Name).Record));
         for(const auto& Product:Receipt.Products) if(Selected.contains(Product.Module))

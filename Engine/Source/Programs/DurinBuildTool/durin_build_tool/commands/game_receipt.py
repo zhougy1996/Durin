@@ -12,7 +12,7 @@ def register(commands) -> None:
 
     receipt = commands.add_parser("target-receipt", help="publish a completed Game target receipt")
     required_paths(receipt, "inputs", "workspace", "artifacts", "project", "catalog", "output")
-    receipt.add_argument("--depfile", type=Path)
+    receipt.add_argument("--engine-receipt", type=Path, help="completed Engine prerequisite from this build graph")
     receipt.set_defaults(handler=_target_receipt)
 
 
@@ -26,5 +26,5 @@ def _game_receipt_inputs(args: argparse.Namespace) -> int:
 def _target_receipt(args: argparse.Namespace) -> int:
     from ..target_receipt import publish
 
-    publish(args.inputs, args.workspace, args.artifacts, args.project, args.catalog, args.output, args.depfile)
+    publish(args.inputs, args.workspace, args.artifacts, args.project, args.catalog, args.output, args.engine_receipt)
     return 0

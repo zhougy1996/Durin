@@ -2,7 +2,7 @@
 
 Summary: Let Cook produce reusable content without a Game build, verify native products at deployment and remove the workspace source digest.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Status: Active
 Completed:
@@ -77,7 +77,9 @@ verification must work without access to the producer workspace.
 
 Keep [native receipt selection](../Runtime/Application/GameDeployment.md#native-receipt-selection)
 and [export completion](../Runtime/Application/GameExport.md#invocation-and-completion).
-Source reuse still checks freshness. Offline prebuilt reuse accepts only its
+Source reuse verifies completed products under the
+[native build policy](../Runtime/Application/GameExport.md#native-build-policy).
+Offline prebuilt reuse accepts only its
 verified bundle without compilation, fresh Cook or source access. Preserve
 the original availability receipt and selected projection. A different
 receipt **before a new source Stage** may reuse content after validation.
@@ -556,7 +558,7 @@ direct nor offline callers can bypass the remaining checks.
 | Producer revision, global serializer revision, format change | Affected packages miss with a reusable independent control for a local change. Global change invalidates old records. Next unchanged run hits. Unsupported bytes fail at the reader. |
 | Water on/off, wrong project, platform, configuration or missing selected module | Matching selections work. Mismatches fail before successful delivery. Unselected optional providers are unnecessary. |
 | Corrupt package, unsupported payload, shader-only Cook with no ordinary exports | Exercise the actual package, family and shader loaders, including missing mandatory versions, supported endpoints and future versions. |
-| Offline reuse, stale source products, changed files during copy or swapped receipt after selection | Intact offline bundle stages without source tools. Invalid cases fail without a new completion marker or damage to prior output. |
+| Offline reuse, altered native products, changed files during copy or swapped receipt after selection | Intact offline bundle stages without source tools. Invalid cases fail without a new completion marker or damage to prior output. |
 
 - [x] Follow the [build](../Agents/BuildAndRun.md), [test](../Agents/Testing.md)
   and [documentation](../Agents/Documentation.md) workflows. Run affected

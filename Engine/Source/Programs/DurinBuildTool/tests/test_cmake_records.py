@@ -38,13 +38,11 @@ EXPORT = ["export-component-inputs", "--graph", "data.tsv", "--platform", "Win64
     (PLUGIN, PREAMBLE, 7, "Missing '---'"),
     (PLUGIN, PREAMBLE + "X\tEngine\tY\n---\nX\tx.dll\n", 7, "missing binary Y"),
     (PLUGIN, PREAMBLE + "---\nX\tx.dll\nY\ty.dll\n", 9, "Missing plugin binary file"),
-    (GAME_PLAN, GAME + "input\n", 2, "expected 1 field"),
-    (GAME_PLAN, GAME + "input\t\n", 2, "Missing input"),
     (GAME_PLAN, GAME + "file\tDemo\tsrc|dest|License|BSD|publisher|id\n", 2, "expected 6 fields"),
     (GAME_PLAN, GAME + "file\tDemo\tsrc\t../outside\tLicense\tBSD\tvendor\n", 2, "Invalid deployment destination"),
     (GAME_PUBLISH, PREAMBLE + "Demo\nmodule\tCore\tEngine\t\t\nfile\tCore\tsrc\tData//file\tRuntimeData\t\t\n",
      9, "Invalid deployment destination"),
-    (GAME_PUBLISH, PREAMBLE + "Demo\ninput\n", 8, "expected 1 field"),
+    (GAME_PUBLISH, PREAMBLE + "Demo\ninput\tfile.cpp\n", 8, "Unknown build input record"),
     (GAME_PUBLISH, PREAMBLE + "Demo\nproduct\tUnknown\tNativeLibrary\tlib\tLib/lib\t\t\n", 8, "Unknown module"),
 ])
 def test_bad_records_report_location_before_publication(tmp_path, command, content, line, reason):

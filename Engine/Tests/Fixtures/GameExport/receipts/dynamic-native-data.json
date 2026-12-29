@@ -1,5 +1,5 @@
 {
-  "SchemaVersion": 2,
+  "SchemaVersion": 3,
   "Status": "succeeded",
   "Identity": {
     "EngineBuild": "fixture-engine",
@@ -11,7 +11,6 @@
     "ToolchainABI": "fixture-msvc-x64-md",
     "Target": "DurinLauncher"
   },
-  "InputFingerprint": "32381523e63197c929b67f793a8098bed0ae3a6fa902634fdbcc6fa4567f3346",
   "SelectionFingerprint": "5f0a98b109323313f54439e8d7a3cfa9d951c763d21838f0c8f518ed3cdc7e62",
   "Products": [
     {
@@ -124,12 +123,5 @@
     "Provenance": "fixture-only-not-a-runtime-requirement",
     "License": "fixture-only"
   },
-  "Inputs": [
-    {
-      "Root": "Engine",
-      "Path": "Source/Fixture/Fixture.dmodule",
-      "Sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-    }
-  ],
   "BuildInputs": []
 }

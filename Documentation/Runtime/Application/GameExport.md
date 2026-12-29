@@ -62,9 +62,10 @@ Editor libraries required by actual tool links remain dependencies. The generate
 ExportBackend.json supplies source CMake/compiler environment, declared project/
 configuration product sets, Cook host and prerequisite policy. Tool paths are
 explicit; project/target selection stays in GameExport, not client profiles.
-Source Build=auto invokes the existing incremental GameReceipt target. Build=reuse
-requires compatible completed receipts; Cook=auto runs the existing incremental
-Cook host. Missing backend tools or incompatible receipts fail explicitly during execution.
+See [native build policy](#native-build-policy) for completed product reuse.
+Cook=auto runs the incremental Cook host. Missing backend tools or incompatible
+receipts fail explicitly during execution.
+
 The external worker boundary parses requests and emits protocol events once.
 Orchestration resolves backend/project/preset paths once into a plain FExportTarget
 and calls Stage with that value and ordinary progress callbacks. Stage owns Cook/
@@ -94,12 +95,25 @@ per client/worker process; successful immutable metadata is retained. Failed
 validation is not cached. Tool installations must stay stable while those
 processes are running; restart them after updating the tools.
 
-Prebuilt admission checks the component's file inventory, sealed receipt bytes,
-bundled manifest, input fingerprint, logical selection and product hashes. Engine/SDK source
-and host compiler inputs are recorded provenance rather than required installed
-files. Present project-native inputs still undergo freshness checks. Source-backed
-admission retains its full physical native-input validation. A prebuilt backend
-cannot silently turn into a source backend or build missing/stale native products.
+Prebuilt admission verifies the component inventory, sealed receipt bytes,
+bundled manifest, logical selection and product hashes. It cannot switch to
+a source backend or construct missing products.
+
+## Native build policy
+
+- Source Build=auto invokes the incremental GameReceipt target. The build
+  graph decides which prerequisites need rebuilding.
+- Build=reuse and standalone Stage select a completed native build without
+  invoking the compiler or falling back to auto. Callers that need current
+  checkout changes must build first or request auto.
+- Both paths require matching target, ABI, logical descriptor bindings,
+  selected module closure and verified product bytes. Cook policy is separate.
+  Reusing native products does not waive Cook validation or permit a new
+  offline Cook. Preview makes no admission decision.
+
+Newer native source alone does not invalidate a completed v3 build.
+Rebuild older Game receipts and regenerate bundles containing them.
+Existing compatible Cook evidence remains reusable.
 
 ## Shared clients and process lifetime
 

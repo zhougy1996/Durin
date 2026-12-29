@@ -322,8 +322,8 @@ loading, content cooking, or a binary compatibility guarantee.
 
 `<Project>GameReceipt` records the completed ordinary/native availability closure,
 including dynamic modules, runtime data, catalog input fingerprints and plugin
-binary/phase bindings. The receipt is regenerated when a recorded input or
-product changes or when the receipt is missing. Source admission uses PluginBuild.
+binary/phase bindings. The receipt tracks completed products, the catalog and
+the generated recipe. The build graph owns native source dependencies. Source admission uses PluginBuild.
 Export uses the completed target receipt. Startup-only selection changes preserve both build
 inventories; GameExport projects the available receipt to the selected Runtime
 plugin closure. Native membership and runtime files come from declarations, while

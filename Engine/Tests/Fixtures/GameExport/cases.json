@@ -49,7 +49,7 @@
     },
     {
       "Name": "incomplete-build",
-      "Schema": "target-receipt-v2.schema.json",
+      "Schema": "target-receipt-v3.schema.json",
       "Fixture": "receipts/dynamic-native-data.json",
       "Field": [
         "Status"
@@ -58,7 +58,7 @@
     },
     {
       "Name": "editor-product",
-      "Schema": "target-receipt-v2.schema.json",
+      "Schema": "target-receipt-v3.schema.json",
       "Fixture": "receipts/dynamic-native-data.json",
       "Field": [
         "Products",

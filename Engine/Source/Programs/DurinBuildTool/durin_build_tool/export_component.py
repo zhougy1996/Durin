@@ -73,9 +73,9 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
         raise ValueError("Unsupported export component. Rebuild ExportComponent before bundling.")
     receipt_bytes = receipt_file.read_bytes()
     receipt = json.loads(receipt_bytes)
-    fields = {"SchemaVersion", "Status", "Identity", "InputFingerprint", "SelectionFingerprint",
-              "Products", "Modules", "Prerequisites", "Inputs", "BuildInputs"}
-    if receipt.get("SchemaVersion") != 2 or receipt.get("Status") != "succeeded" or receipt.keys() - fields:
+    fields = {"SchemaVersion", "Status", "Identity", "SelectionFingerprint",
+              "Products", "Modules", "Prerequisites", "BuildInputs"}
+    if receipt.get("SchemaVersion") != 3 or receipt.get("Status") != "succeeded" or receipt.keys() - fields:
         raise ValueError("Unsupported Game receipt. Rebuild GameReceipt before bundling.")
     engine = Path(component["EngineRoot"]).resolve()
     workspace = engine.parent

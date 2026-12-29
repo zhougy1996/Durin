@@ -108,17 +108,17 @@ it does not replace the existing plugin resolver's internal fingerprint algorith
 
 ## Target receipts and Cook snapshot
 
-`target-receipt-v2.schema.json` records only a successfully completed target.
+`target-receipt-v3.schema.json` records only a successfully completed target.
 Configure-time inventory is not a receipt. `Products.Source` resolves against
 explicit Engine, Project, Artifacts or Dependencies roots; `Destination` is relative to
 deployment root. `Owner` is Engine, project or selected plugin identity. Every
 product has exact bytes, category and a Runtime host. Modules declare linked
 and dynamic edges separately; both contribute to required build/receipt closure,
 only linked edges introduce linker dependencies. `RuntimeFiles` names product
-destinations. Reject unresolved/inactive/Editor edges and stale/missing inputs.
-`InputFingerprint` covers the backend's native availability inputs; selection-only
-overrides change `SelectionFingerprint`, not native availability or build-all
-plugin policy. A receipt superset is permitted; deployment selects only the
+destinations. Reject unresolved/inactive/Editor edges and missing or altered
+selected products. Startup-only overrides change `SelectionFingerprint`
+without changing native availability or build-all plugin policy.
+A receipt superset is permitted; deployment selects only the
 required target/module/file closure. Stage does not authorize DLLs by directory
 globbing or import discovery. Ordinary and delay PE imports check the declared
 closure; string loads and data require declarations.
@@ -129,8 +129,8 @@ field or source-output naming fallback. Available build receipts may be superset
 the selected external TargetReceipt.json retains only reachable module/product
 records and binds Cook's SelectionFingerprint. Runtime.json hashes those exact
 selected receipt bytes; AvailabilityReceipt.json preserves the original.
-The selected projection retains the original input
-fingerprint and provenance; both receipt forms satisfy target-receipt-v2.
+Both receipt forms satisfy target-receipt-v3 and carry the same logical
+descriptor bindings.
 
 `BuildInputs` retains the catalog's logical Path/Hash descriptor fingerprints,
 independent of startup-only overrides. Selected plugin/ordinary descriptor inputs
@@ -145,18 +145,15 @@ closure without I/O, then verifies selected files and PE imports before publicat
 It serializes the selected document directly and preserves the originally read
 availability bytes in evidence. Source Editor/plugin inventory admission is unchanged.
 
-`Inputs` is a sorted native-availability file inventory. Engine, Project, Artifacts,
-Dependencies and Workspace paths are relative to explicit roots. Host-only SDK
-inputs use absolute Host paths; Host/Workspace never authorize deployed products.
-InputFingerprint is SHA-256 of UTF-8 `Root/Path:Sha256\n` records sorted by root/path.
-Generated Build.inputs binds graph membership; CMakeCache.txt binds configured
-compiler/tool settings, alongside recorded source/header/generated/build files. Startup-only overrides are excluded.
+Rebuild earlier receipts and rebundle prebuilt components. Physical source
+files belong to the build graph. A source edit alone does not invalidate
+[completed product reuse](../../../../../Documentation/Runtime/Application/GameExport.md#native-build-policy).
 Products optionally carry License and Provenance together for redistribution.
 NativeLibraries in Runtime.json projects only NativeLibrary products and is cached
 by Core after Files validation; RuntimeData/License products do not authorize loads.
 
 A Game Cook requires project, platform, architecture, configuration and ABI.
-An optional v2 receipt supplies target identity. Stage selects and validates
+An optional v3 receipt supplies target identity. Stage selects and validates
 native products against the frozen inputs and retains both receipt forms.
 Rebuild old receipts and tool components, recook older snapshots and rebundle
 offline installations. Mixed evidence fails admission.
@@ -243,8 +240,9 @@ reuse/verify/archive policy into the plan. Output paths belong in reporting but
 not content identity, allowing relocation. `preview` never builds, cooks, creates
 work roots/user data, locks outputs or publishes. `stage` requires committed Cook
 and receipt inputs with reuse-only policy. `export` permits service-selected
-incremental build/Cook; reuse requires full freshness checks. Prebuilt backend
-cannot construct missing native inputs. No worker calls DevTool recursively.
+incremental build/Cook. Reuse verifies completed native products and committed
+Cook evidence for each reused phase. Prebuilt backends cannot build products.
+No worker calls DevTool recursively.
 
 Production clients start one owned worker per request with `--protocol=1` and
 send one newline-terminated request on stdin, keeping the pipe open for cancel.

@@ -69,7 +69,7 @@ namespace Durin
                 Write(Cook/"Metadata/ExportEvidence.json",Snapshot.ToString()); Write(Cook/"Content/Shaders/ShaderLibrary.dslb","fixture shader");
                 FJsonDocument Backend; auto B=Backend.GetMutableRoot(); B.EnsureObject(); B.SetChildValue("SchemaVersion",1); B.SetChildValue("Kind","source-stage"); B.SetChildValue("TargetReceipt",(Root/"build/TargetReceipt.json").generic_string()); B.SetChildValue("ArtifactsRoot",(Root/"build").generic_string()); B.SetChildValue("DependenciesRoot",Engine.generic_string());
                 Backend.SaveToFile((Root/"backend.json").generic_string());
-                ASSERT_TRUE(Receipt.Parse(R"({"SchemaVersion":2,"Status":"succeeded","Identity":{"EngineBuild":"fixture","Project":"Example","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"fixture-abi","Target":"DurinLauncher"},"Products":[],"Modules":[],"Inputs":[],"SelectionFingerprint":"fixture","BuildInputs":[],"Prerequisites":{"SystemPolicy":"win64-system-v1","CRT":"developer-debug-crt","MinimumVersion":"14.44.0.0","Provenance":"fixture-abi","License":"fixture"}})"));
+                ASSERT_TRUE(Receipt.Parse(R"({"SchemaVersion":3,"Status":"succeeded","Identity":{"EngineBuild":"fixture","Project":"Example","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"fixture-abi","Target":"DurinLauncher"},"Products":[],"Modules":[],"SelectionFingerprint":"fixture","BuildInputs":[],"Prerequisites":{"SystemPolicy":"win64-system-v1","CRT":"developer-debug-crt","MinimumVersion":"14.44.0.0","Provenance":"fixture-abi","License":"fixture"}})"));
                 AddNativeModule("Core","Engine"); AddNativeModule("DurinLauncher","Engine").GetRef("Linked").AppendValue("Core");
                 AddNativeProduct("Core",Runtime/"DurinGame-Core.dll","Binaries/Win64/DurinGame-Core.dll","NativeLibrary");
                 AddNativeProduct("DurinLauncher",Runtime/"DurinGame.exe","Binaries/Win64/Example.exe","Executable"); PublishReceipt(); CommitCook();
@@ -100,10 +100,6 @@ namespace Durin
                 auto R=Receipt.GetMutableRoot(); auto Products=R.GetRef("Products");
                 for(size_t I=0;I<Products.Num();++I) {auto P=Products.GetRef(I); const auto Ref=P.GetView("Source"); P.SetChildValue("Sha256",FileSha256((Ref.GetView("Root").GetString()=="Engine"?Engine:Root/"build")/Ref.GetView("Path").GetString()));}
                 R.GetRef("Identity").SetChildValue("EngineBuild",std::string(GetEngineVersionString())+":"+FileSha256(Runtime/"DurinGame-Core.dll"));
-                auto Inputs=R.AddArray("Inputs"); std::string Fingerprint;
-                for(const auto& [Kind,File]:{std::pair{"Engine",Engine/"Engine.dproject"},std::pair{"Project",Project}})
-                {auto I=Inputs.AppendObject(); I.SetChildValue("Root",Kind); I.SetChildValue("Path",File.filename().generic_string()); const auto Hash=FileSha256(File); I.SetChildValue("Sha256",Hash); Fingerprint+=std::string(Kind)+"/"+File.filename().generic_string()+":"+Hash+"\n";}
-                R.SetChildValue("InputFingerprint",BytesSha256(std::as_bytes(std::span(Fingerprint.data(),Fingerprint.size()))));
                 Write(Root/"build/TargetReceipt.json",Receipt.ToString());
             }
             void CommitCook()
@@ -427,10 +423,12 @@ namespace Durin
         ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"Metadata/ExportEvidence.json"));
         for (const bool Mixed:{false,true})
         {
-            for (auto* Document:{&Receipt,&Snapshot})
+            Receipt.GetMutableRoot().SetChildValue("SchemaVersion",Mixed?3:2);
+            Snapshot.GetMutableRoot().SetChildValue("SchemaVersion",Mixed?2:1);
+            if (Mixed)
             {
-                Document->GetMutableRoot().SetChildValue("SchemaVersion",Mixed?2:1);
-                if (Mixed) Document->GetMutableRoot().SetChildValue("Unexpected",true);
+                Receipt.GetMutableRoot().AddArray("Inputs");
+                Snapshot.GetMutableRoot().SetChildValue("Unexpected",true);
             }
             Write(Root/"build/TargetReceipt.json",Receipt.ToString());
             EXPECT_NE(ExecuteFresh(),0);

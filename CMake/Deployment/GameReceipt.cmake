@@ -23,12 +23,6 @@ function(durin_generate_game_receipts)
         return()
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_DBT_GAME_RECEIPT_PLAN_INPUTS})
-    file(GLOB_RECURSE _build_rules CONFIGURE_DEPENDS
-        "${DURIN_WORKSPACE_DIR}/CMake/*.cmake" "${DURIN_WORKSPACE_DIR}/Engine/CMake/*.cmake")
-    set(_workspace_inputs "${DURIN_WORKSPACE_DIR}/CMakeLists.txt"
-        "${DURIN_WORKSPACE_DIR}/CMakePresets.json" "${CMAKE_BINARY_DIR}/CMakeCache.txt"
-        "${DURIN_WORKSPACE_DIR}/Durin.dworkspace" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
-        "${DURIN_WORKSPACE_DIR}/Engine/Engine.dproject" ${_build_rules})
     foreach(_project IN LISTS _projects)
         get_property(_descriptor GLOBAL PROPERTY "DURIN_GAME_DESCRIPTOR_${_project}")
         get_property(_roots GLOBAL PROPERTY "DURIN_GAME_ROOTS_${_project}")
@@ -36,7 +30,6 @@ function(durin_generate_game_receipts)
         get_property(_plugins GLOBAL PROPERTY "DURIN_PLUGIN_ROOTS_${_project}")
         durin_collect_deployment_targets(_modules LINKED_FIRST DurinLauncher ${_roots} ${_plugins})
         set(_build_inputs)
-        set(_receipt_inputs ${_catalog} "${_descriptor}" ${_workspace_inputs})
         # Pass target facts in traversal order. Only file(GENERATE) resolves artifact paths.
         durin_tsv_record(_game_fields "${_project}" "${CMAKE_CXX_COMPILER}"
             "${CMAKE_EXECUTABLE_SUFFIX}")
@@ -56,7 +49,7 @@ function(durin_generate_game_receipts)
             if(NOT _IMPORTED)
                 list(APPEND _build_inputs "${_target}")
             elseif(NOT _TYPE STREQUAL "INTERFACE_LIBRARY")
-                list(APPEND _receipt_inputs "$<TARGET_FILE:${_target}>")
+                list(APPEND _build_inputs "$<TARGET_FILE:${_target}>")
             endif()
             string(APPEND _facts "${_DURIN_MODULE_RUNTIME_RECORDS}")
             list(APPEND _build_inputs ${_DURIN_MODULE_RUNTIME_SOURCES})
@@ -70,36 +63,6 @@ function(durin_generate_game_receipts)
                     "${CMAKE_MATCH_3}" "${CMAKE_MATCH_4}" "${CMAKE_MATCH_5}")
                 string(APPEND _facts "${_row}")
             endforeach()
-            # Native inputs include headers, generated products and target metadata;
-            # source edits invalidate reuse even when an old binary is still present.
-            get_target_property(_source_dir "${_target}" SOURCE_DIR)
-            get_target_property(_sources "${_target}" SOURCES)
-            if(EXISTS "${_source_dir}/CMakeLists.txt")
-                list(APPEND _receipt_inputs "${_source_dir}/CMakeLists.txt")
-            endif()
-            if(_sources)
-                foreach(_source IN LISTS _sources)
-                    if(NOT _source MATCHES "\\$<")
-                        cmake_path(ABSOLUTE_PATH _source BASE_DIRECTORY "${_source_dir}" NORMALIZE OUTPUT_VARIABLE _input)
-                        if(NOT EXISTS "${_input}")
-                            # DHT byproducts are declared before the first build.
-                            # Their owning target orders generation before publication.
-                            get_source_file_property(_generated "${_input}" TARGET_DIRECTORY "${_target}" GENERATED)
-                            if(NOT _generated)
-                                continue()
-                            endif()
-                        endif()
-                        list(APPEND _receipt_inputs "${_input}")
-                    endif()
-                endforeach()
-            endif()
-            if(_DURIN_MODULE_DESCRIPTOR)
-                list(APPEND _receipt_inputs "${_DURIN_MODULE_DESCRIPTOR}")
-            endif()
-        endforeach()
-        foreach(_path IN LISTS _receipt_inputs)
-            durin_tsv_record(_row input "${_path}")
-            string(APPEND _facts "${_row}")
         endforeach()
         set(_graph "${CMAKE_BINARY_DIR}/TargetReceipts/${_project}/Targets.tsv")
         file(WRITE "${_graph}" "${_facts}")
@@ -109,17 +72,29 @@ function(durin_generate_game_receipts)
         set(_output "${_root}/TargetReceipt.json")
         set(_inputs "${_root}/Build.inputs")
         file(GENERATE OUTPUT "${_inputs}" CONTENT "${_spec}")
+        # Share the completed Engine products only when this project already
+        # builds the entire Engine closure. Never pull in a sibling project.
         list(REMOVE_DUPLICATES _build_inputs)
+        set(_shared_args)
+        if(_project STREQUAL "Engine")
+            set(_engine_receipt "${_output}")
+            set(_engine_inputs ${_build_inputs})
+        elseif(_engine_receipt)
+            set(_missing ${_engine_inputs})
+            list(REMOVE_ITEM _missing ${_build_inputs})
+            if(NOT _missing)
+                list(REMOVE_ITEM _build_inputs ${_engine_inputs})
+                list(APPEND _build_inputs "${_engine_receipt}")
+                set(_shared_args --engine-receipt "${_engine_receipt}")
+            endif()
+        endif()
         add_custom_command(OUTPUT "${_output}"
             COMMAND ${DURIN_DBT_COMMAND} target-receipt
                 --inputs "${_inputs}" --workspace "${DURIN_WORKSPACE_DIR}"
                 --artifacts "${CMAKE_BINARY_DIR}" --project "${_descriptor}" --catalog "${_catalog}"
-                --output "${_output}" --depfile "${_root}/Build.d"
-            # Source inputs are tracked by the publisher's depfile, including
-            # headers that can disappear before DHT refreshes its manifest.
+                --output "${_output}" ${_shared_args}
             DEPENDS ${_build_inputs} "${_inputs}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
                 "${_catalog}"
-            DEPFILE "${_root}/Build.d"
             COMMENT "Publishing completed ${_project} Game receipt"
             VERBATIM)
         add_custom_target(${_project}GameReceipt ALL DEPENDS "${_output}")

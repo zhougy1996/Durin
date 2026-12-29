@@ -169,15 +169,16 @@ verifies the copied files against that generation and withholds completion
 on mismatch. Old workspace layouts require a fresh Cook.
 
 Full source capture, backend metadata, source/destination hashes, original
-CookManifest and native input evidence are retained directly at
+CookManifest and native receipt evidence are retained directly at
 `<output>.evidence/`, outside the runnable tree. A failed invocation can leave
 partial evidence; only the final completion marker denotes successful publication.
 
 ## Native receipt selection
 
-GameExport decodes the v2 availability receipt into an owning document and concrete
-module/product values. ReadNativeReceipt validates target/ABI, prerequisites,
-source input hashes and logical BuildInputs captured from the build catalog.
+GameExport decodes the v3 availability receipt into an owning document and concrete
+module/product values. ReadNativeReceipt validates target/ABI, prerequisites
+and logical BuildInputs captured from the build catalog. See the
+[native build policy](GameExport.md#native-build-policy) for reuse.
 Plugin modules carry explicit Binary and Phase bindings in that same receipt.
 Selected descriptor fingerprints, owners, Runtime hosts and phases must match;
 older receipts without BuildInputs require rebuilding GameReceipt.
@@ -203,7 +204,7 @@ folders or infer project products from source output naming. Starting from the
 launcher, frozen project roots and selected plugin Runtime modules, it follows
 linked/dynamic edges and retains their declared runtime files. Availability may
 contain disabled plugins, but a selected edge into an inactive owner or Editor
-module is rejected. Missing/changed native inputs or selected artifacts, wrong
+module is rejected. Mismatched descriptor bindings, missing or altered selected artifacts, wrong
 project/target/ABI, duplicate destinations and native loader basenames fail before
 publication. RuntimeData and License files are copied and hashed according to their
 categories; they cannot satisfy PE imports as native libraries.
@@ -218,10 +219,9 @@ receipt. The policy file is copied to Config and hashed.
 `NativeReceiptSha256` binds external `TargetReceipt.json`, the selected projection
 of the completed availability receipt. External `AvailabilityReceipt.json` preserves
 the original. SelectionFingerprint binds the same reduced Cook selection as
-Runtime.json. Source/build inputs use explicit Engine, Project, Artifacts and
-Dependencies roots, plus Workspace for shared build rules. Host-only SDK/import
-inputs carry absolute paths in external evidence; Host and Workspace are forbidden
-as product roots. No source/host input capture enters the runnable tree.
+Runtime.json. Product sources resolve only under the declared Engine, Project,
+Artifacts and Dependencies roots. The receipt contains no compiler or source
+file inventory.
 
 Runtime.json's NativeLibraries lists only the selected native-library products.
 Core resolves them against verified Files once during bootstrap, caches canonical
@@ -239,8 +239,8 @@ and binds the original receipt bytes and selected projection to the new delivery
 A receipt change during staging fails publication. Startup validates the
 delivered Game identity. Host identity stays in external ExportEvidence.json.
 
-Rebuild old Game receipts, recook old snapshots and regenerate prebuilt
-bundles. Mixed evidence is rejected. The outer Runtime.json remains v2.
+Rebuild pre-v3 Game receipts and regenerate prebuilt bundles. Recook only
+when the Cook evidence itself is obsolete or incompatible. Mixed evidence is rejected. The outer Runtime.json remains v2.
 
 ## Remaining migration boundary
 

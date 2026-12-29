@@ -41,7 +41,6 @@ def assemble(graph: Path) -> str:
         if not toolset:
             raise header.error("Win64 Game receipts require the explicit MSVC runtime toolset version")
         lines.append(f"crt\t{toolset[1]}.0")
-    inputs = []
     for row in rows:
         if row.tag == "target":
             lines.extend("\t".join(record) for record in target_records(row, identity.Platform, project, suffix))
@@ -54,9 +53,6 @@ def assemble(graph: Path) -> str:
             except ValueError as exc:
                 raise row.error(str(exc)) from exc
             lines.append("\t".join(("file", identifier(target), path, destination, kind, license_id, provenance)))
-        elif row.tag == "input":
-            inputs.append(f"input\t{row.required_value()}")
         else:
             raise row.error(f"Unknown Game receipt input: {row.tag}")
-    lines.extend(dict.fromkeys(inputs))
     return "\n".join(lines) + "\n"

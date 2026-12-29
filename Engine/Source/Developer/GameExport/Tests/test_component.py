@@ -103,7 +103,7 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     product = engine / "Native.dll"
     product.write_text("native product")
     receipt = tmp_path / "TargetReceipt.json"
-    receipt.write_text(json.dumps(dict(SchemaVersion=2, Status="succeeded", Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=hashlib.sha256(product.read_bytes()).hexdigest())])))
+    receipt.write_text(json.dumps(dict(SchemaVersion=3, Status="succeeded", Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=hashlib.sha256(product.read_bytes()).hexdigest())])))
     cook = tmp_path / "cook"
     (cook / "Logs").mkdir(parents=True)
     (cook / "CookManifest.bin").write_text("manifest")
@@ -183,10 +183,10 @@ def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path)
 def test_bundle_checks_workspace_and_receipt_before_copying(tmp_path):
     engine, project, runtime, _ = fixture(tmp_path)
     receipt = tmp_path / "receipt.json"
-    receipt.write_text('{"SchemaVersion":2,"Status":"succeeded","Identity":{"Project":"Engine"}}')
+    receipt.write_text('{"SchemaVersion":3,"Status":"succeeded","Identity":{"Project":"Engine"}}')
     destination = tmp_path / "bundle"
     original = receipt.read_bytes()
-    for invalid in ({"SchemaVersion": 1}, {"SchemaVersion": 2, "Status": "succeeded", "Unexpected": True}):
+    for invalid in (dict(json.loads(original), SchemaVersion=2), dict(json.loads(original), Inputs=[])):
         receipt.write_text(json.dumps(invalid))
         with pytest.raises(ValueError, match="Rebuild GameReceipt"):
             component.bundle(runtime / "ExportComponent.json", project, receipt, destination)
