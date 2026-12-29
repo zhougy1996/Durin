@@ -159,152 +159,221 @@ namespace Durin::ContentBrowser::Private
 		ShowDestinationPicker(Duplicate, std::move(Submit));
 	}
 
-	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath, EBrowserMenu Menu)
-		-> std::vector<FBrowserAction>
+	struct FBrowserMenuBuilder
 	{
+		std::function<bool()> Current;
 		std::vector<FBrowserAction> Actions;
-		if (!GetDataSubsystem()) return Actions;
-		const bool Tree = !TreePath.empty();
-		const bool Folder = Primary && Primary->IsFolder();
-		const auto Physical = Tree ? TreePath : Folder ? ItemAttributes::PhysicalPath(*Primary) : Model.GetCurrentPhysicalPath();
-		const auto Virtual = Tree ? PhysicalToVirtualDirectory(Physical) : Folder ? Primary->GetVirtualPath() : Model.GetCurrentVirtualPath();
-		const bool Writable = CanWriteDirectory(Physical, Virtual);
-		const bool Edit = CanMutateContent();
-		auto Current = ActionGuard();
-		if (Tree)
+		std::string Group = "Common";
+
+		auto Add(std::string Label, bool Enabled, std::function<void()> Run, std::string Shortcut = {}, std::string Section = {}) -> void
 		{
-			Current = [this, Guard = std::move(Current), Physical, Virtual] {
-				return Guard() && PhysicalToVirtualDirectory(Physical) == Virtual && Model.IsDirectoryAvailable(Physical);
-			};
+			Actions.push_back({Section.empty() ? Group : std::move(Section), std::move(Label), std::move(Shortcut), Enabled,
+				[Guard = Current, Enabled, Run = std::move(Run)] { if (Enabled && Guard()) Run(); }});
 		}
-		auto Add = [&](std::string Label, bool Enabled, std::function<void()> Run,
-			std::string Shortcut = {}, std::string Group = {}) {
-			Actions.push_back({std::move(Group), std::move(Label), std::move(Shortcut), Enabled,
-				[Current, Enabled, Run = std::move(Run)] { if (Enabled && Current()) Run(); }});
-		};
-		auto Extensions = [&](EExtensionCategory Category, const FExtensionContext& Context, std::string Group) {
-			const bool Destination = Category == EExtensionCategory::Create || Category == EExtensionCategory::Import;
-			PresentExtensionMenu(Category, Context, Destination ? Writable : Edit,
-				[&](const FExtensionDescriptor& Entry, bool Enabled) {
-					Add(Entry.Label, Enabled, MakeExtensionAction(Entry, Context), {}, Group);
-					return false;
-				}, {});
-		};
-		if (Menu == EBrowserMenu::Import)
+	};
+
+	class FAssetContextMenu
+	{
+	public:
+		static auto AddMenuOptions(FBrowserMenuBuilder& Menu, FContentBrowserPanel& Panel, const FContentBrowserItem& Item,
+			std::function<void(std::vector<FBrowserAction>)> ShowReferences) -> void
 		{
-			Extensions(EExtensionCategory::Import, MakeExtensionContext(nullptr, Physical, Virtual), {});
-			return Actions;
-		}
-		auto AddCreationActions = [&](const FExtensionContext& Context) {
-			Add("New Folder", Writable, [this, Physical, Virtual] {
-				if (CanWriteDirectory(Physical, Virtual)) CreateFolder(Physical);
-			}, "Ctrl+Shift+N", "Create");
-			Extensions(EExtensionCategory::Create, Context, "Create");
-		};
-		if (Menu == EBrowserMenu::Create)
-		{
-			AddCreationActions(MakeExtensionContext(nullptr, Physical, Virtual));
-			return Actions;
-		}
-		if ((Tree || Folder) && !Virtual.empty() && Virtual != "/")
-		{
-			auto Path = Virtual;
-			if (!Path.ends_with('/')) Path += '/';
-			const bool AddFavorite = !IsFavorite(Path);
-			Add(AddFavorite ? "Add to Favorites" : "Remove from Favorites", true,
-				[this, Path, AddFavorite] { SetFavorite(Path, AddFavorite); });
-		}
-		Extensions(EExtensionCategory::ContextMenu, Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary), {});
-		if (!Primary || Folder)
-		{
-			const auto Context = MakeExtensionContext(nullptr, Physical, Virtual);
-			AddCreationActions(Context);
-			Extensions(EExtensionCategory::Import, Context, "Import");
-		}
-		if (Tree)
-		{
-			const bool Manage = CanManageFolder(Physical, Virtual);
-			Add("Open Folder", Physical != Model.GetCurrentPhysicalPath(), [this, Physical] { NavigateToPhysical(Physical); });
-			auto Begin = [this, Physical, Virtual](bool Delete) {
-				if (CanManageFolder(Physical, Virtual)) FocusFolderInParent(Physical, Delete);
-			};
-			Add("Rename", Manage, [Begin] { Begin(false); }, "F2");
-			Add("Delete", Manage, [Begin] { Begin(true); }, "Delete");
-		}
-		if (Primary)
-		{
-			const auto Item = *Primary;
+			const bool Edit = Panel.CanMutateContent();
+			Menu.Group = "Asset Actions";
 			auto Command = [&](EBrowserCommand Key, const char* Label, const char* Shortcut) {
-				Add(Label, CanExecute(Key, &Item), [this, Item, Key] { Execute(Key, &Item); }, Shortcut);
+				Menu.Add(Label, Panel.CanExecute(Key, &Item), [&Panel, Item, Key] { Panel.Execute(Key, &Item); }, Shortcut);
 			};
-			Command(EBrowserCommand::Open, Folder ? "Open Folder" : Item.IsRedirector() ? "Open Destination" : "Open", "Enter");
+			Command(EBrowserCommand::Open, Item.IsRedirector() ? "Open Destination" : "Open", "Enter");
 			const auto Flags = EContentBrowserItemSaveFlags::SaveOnlyIfDirty | EContentBrowserItemSaveFlags::SaveOnlyIfLoaded;
 			const auto Path = ItemAttributes::PackagePath(Item);
 			const bool Save = Item.CanSave(Flags), Resave = Item.CanSave(EContentBrowserItemSaveFlags::None);
 			if (Save || Resave || Path.IsValid())
 			{
 				auto* Loaded = Path.IsValid() ? FindResidentPackage(Path) : nullptr;
-				Add(Path.IsValid() ? "Save Package" : "Save", Edit && Save, [this, Item] { SaveItem(Item); });
-				Add(Loaded && Loaded->IsCanonicalResaveRecommended() ? "Resave Package (recommended)" : "Resave",
-					Edit && Resave, [this, Item] { ResaveItems({Item}); });
+				Menu.Add(Path.IsValid() ? "Save Package" : "Save", Edit && Save, [&Panel, Item] { Panel.SaveItem(Item); });
+				Menu.Add(Loaded && Loaded->IsCanonicalResaveRecommended() ? "Resave Package (recommended)" : "Resave",
+					Edit && Resave, [&Panel, Item] { Panel.ResaveItems({Item}); });
 			}
-			if (SelectionState.Selected.size() > 1)
-				Add("Resave Selected", Edit, [this] {
-					auto Selected = ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected);
+			if (Panel.SelectionState.Selected.size() > 1)
+				Menu.Add("Resave Selected", Edit, [&Panel] {
+					auto Selected = ContentBrowserQuery::CopySelection(Panel.Model.GetItems(), Panel.SelectionState.Selected);
 					std::erase_if(Selected, [](const auto& I) { return !I.CanSave(EContentBrowserItemSaveFlags::None); });
-					if (!Selected.empty()) ResaveItems(std::move(Selected));
+					if (!Selected.empty()) Panel.ResaveItems(std::move(Selected));
 				});
-			if (Item.IsAsset() && !Item.IsRedirector() && HostContext.QueryReimport)
+			if (Item.IsAsset() && !Item.IsRedirector() && Panel.HostContext.QueryReimport)
 			{
-				const auto Available = HostContext.QueryReimport(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class));
-				if (Available.bCanReimport) Add("Reimport (source unverified)", Edit, [this, Item] { Reimport(Item.GetVirtualPath(), false); });
-				if (Available.bCanReimportFromFile) Add("Reimport From File...", Edit, [this, Item] { Reimport(Item.GetVirtualPath(), true); });
+				const auto Available = Panel.HostContext.QueryReimport(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class));
+				if (Available.bCanReimport) Menu.Add("Reimport (source unverified)", Edit, [&Panel, Item] { Panel.Reimport(Item.GetVirtualPath(), false); });
+				if (Available.bCanReimportFromFile) Menu.Add("Reimport From File...", Edit, [&Panel, Item] { Panel.Reimport(Item.GetVirtualPath(), true); });
 			}
 			if (Path.IsValid())
 			{
-				for (const auto& SourcePath : GetAssetReferencerPaths(Path))
-				{
-					const auto Source = SourcePath.ToString();
-					Add(Source, true, [this, Source] { RevealAsset(Source); }, {}, "Reveal Referencer");
-				}
+				Menu.Add("Find Referencers…", true, [&Panel, Path, Show = std::move(ShowReferences), Current = Menu.Current] {
+					std::vector<FBrowserAction> Results;
+					for (const auto& SourcePath : GetAssetReferencerPaths(Path))
+					{
+						const auto Source = SourcePath.ToString();
+						Results.push_back({"Referencers", Source, {}, true, [&Panel, Source, Current] {
+							if (Current()) Panel.RevealAsset(Source);
+						}});
+					}
+					if (Results.empty()) Results.push_back({"Referencers", "No referencers found", {}, false, {}});
+					if (Show) Show(std::move(Results));
+				}, {}, "References");
 			}
 			if (Item.IsRedirector())
 			{
-				Add("Reveal Destination", true, [this, Item] { RevealAsset(ItemAttributes::RedirectDestination(Item).ToString()); });
-				Add(SelectionState.Selected.size() > 1 ? "Fix Up Selected Redirectors" : "Fix Up Redirector",
-					Edit, [this, Item] { FixUpRedirector(Item); });
+				Menu.Add("Reveal Destination", true, [&Panel, Item] { Panel.RevealAsset(ItemAttributes::RedirectDestination(Item).ToString()); });
+				Menu.Add(Panel.SelectionState.Selected.size() > 1 ? "Fix Up Selected Redirectors" : "Fix Up Redirector",
+					Edit, [&Panel, Item] { Panel.FixUpRedirector(Item); });
 			}
+			Menu.Group = "Common";
 			Command(EBrowserCommand::Duplicate, "Duplicate", "Ctrl+D");
-			if (!Retained.expired() && Item.IsAsset() && !Item.IsRedirector())
-				Add("Duplicate To...", Edit && CanExecute(EBrowserCommand::Duplicate, &Item), [this] { ChooseDestination(true); });
+			if (!Panel.Retained.expired() && Item.IsAsset() && !Item.IsRedirector())
+				Menu.Add("Duplicate To...", Edit && Panel.CanExecute(EBrowserCommand::Duplicate, &Item), [&Panel] { Panel.ChooseDestination(true); });
 			Command(EBrowserCommand::Copy, "Copy", "Ctrl+C");
-			Command(EBrowserCommand::Paste, Folder ? "Paste Into Folder" : "Paste", "Ctrl+V");
+			Command(EBrowserCommand::Paste, "Paste", "Ctrl+V");
 			Command(EBrowserCommand::Rename, "Rename", "F2");
-			Add("Move To...", Edit && !Retained.expired() && !SelectionState.Selected.empty(), [this] { ChooseDestination(false); });
+			Menu.Add("Move To...", Edit && !Panel.Retained.expired() && !Panel.SelectionState.Selected.empty(), [&Panel] { Panel.ChooseDestination(false); });
 			Command(EBrowserCommand::Delete, "Delete", "Delete");
-			Add("Name", true, [this, Item] { CopyToClipboard(Item.GetItemName()); }, {}, "Copy Details");
-			if (Path.IsValid()) Add("Object Path", true, [this, Item] { CopyToClipboard(Item.GetVirtualPath()); }, {}, "Copy Details");
+			Menu.Add("Name", true, [&Panel, Item] { Panel.CopyToClipboard(Item.GetItemName()); }, {}, "Copy Details");
+			if (Path.IsValid()) Menu.Add("Object Path", true, [&Panel, Item] { Panel.CopyToClipboard(Item.GetVirtualPath()); }, {}, "Copy Details");
 		}
-		if (Tree)
-			Add("Paste Into Folder", Writable && HasContentClipboard(Virtual),
-				[this, Physical, Virtual] { if (CanWriteDirectory(Physical, Virtual)) PasteContent(Virtual); }, "Ctrl+V");
-		else if (!Primary)
-			Add("Paste", CanExecute(EBrowserCommand::Paste), [this] { Execute(EBrowserCommand::Paste); }, "Ctrl+V");
-		if (!Primary || Folder)
-			Add("Fix Up Redirectors in Folder", Edit && !Virtual.empty(), [this, Virtual] { FixUpFolder(Virtual); });
-		if (!Primary && !Tree) Add("Fix Up All Redirectors", Edit, [this] { FixUpProject(); });
-		const auto Target = Primary ? ItemAttributes::PhysicalPath(*Primary) : Physical;
-		const auto Name = Primary ? Primary->GetVirtualPath() : Virtual;
-		Add("Virtual Path", !Name.empty(), [this, Name] { CopyToClipboard(Name); }, {}, "Copy Details");
-		Add("Physical Path", !Target.empty(), [this, Target] { CopyToClipboard(Target); }, {}, "Copy Details");
-		Add("Show in Explorer", !Target.empty(), [this, Target] { ShowInExplorer(Target); });
-		if (!Primary && !Tree)
+	};
+
+	class FPathContextMenu
+	{
+	public:
+		static auto AddMenuOptions(FBrowserMenuBuilder& Menu, FContentBrowserPanel& Panel, const std::string& Physical,
+			const std::string& Virtual, const std::vector<FContentBrowserItem>& Folders) -> void
 		{
-			Add(Model.IsShowingRedirectors() ? "Hide Redirectors" : "Show Redirectors", true,
-				[this] { SetShowRedirectors(!Model.IsShowingRedirectors()); });
-			Add("Browser Preferences...", true, [] { FEditorSettingsRegistry::Get().RequestOpen("editor.content-browser"); });
+			Menu.Group = "Folder";
+			const bool Single = Folders.size() <= 1;
+			if (Single && !Virtual.empty() && Virtual != "/")
+			{
+				auto Path = Virtual;
+				if (!Path.ends_with('/')) Path += '/';
+				const bool Favorite = Panel.IsFavorite(Path);
+				Menu.Add(Favorite ? "Remove from Favorites" : "Add to Favorites", true,
+					[&Panel, Path, Favorite] { Panel.SetFavorite(Path, !Favorite); });
+			}
+			if (Single)
+			{
+				Menu.Add("Open Folder", Physical != Panel.Model.GetCurrentPhysicalPath(),
+					[&Panel, Physical] { Panel.NavigateToPhysical(Physical); });
+				Menu.Add("Paste Into Folder", Panel.CanWriteDirectory(Physical, Virtual) && Panel.HasContentClipboard(Virtual),
+					[&Panel, Physical, Virtual] { if (Panel.CanWriteDirectory(Physical, Virtual)) Panel.PasteContent(Virtual); });
+			}
+			if (Folders.empty())
+			{
+				const bool Manage = Panel.CanManageFolder(Physical, Virtual);
+				auto Begin = [&Panel, Physical, Virtual](bool Delete) {
+					if (Panel.CanManageFolder(Physical, Virtual)) Panel.FocusFolderInParent(Physical, Delete);
+				};
+				Menu.Add("Rename", Manage, [Begin] { Begin(false); });
+				Menu.Add("Delete", Manage, [Begin] { Begin(true); });
+				return;
+			}
+			// A mixed selection stays intact until a folder-only operation is chosen.
+			auto Targets = std::make_shared<FContentBrowserSelection>();
+			for (const auto& Folder : Folders) Targets->Selected.insert(Folder.GetItemKey());
+			Targets->Anchor = Folders.front().GetItemKey();
+			auto Select = [&Panel, Targets] { Panel.SelectionState = *Targets; };
+			const bool Edit = Panel.CanMutateContent();
+			if (Single)
+			{
+				Menu.Add("Duplicate", Edit && Folders.front().CanDuplicate(), [&Panel, Select] {
+					if (Panel.CanMutateContent()) { Select(); Panel.Execute(EBrowserCommand::Duplicate); }
+				});
+				Menu.Add("Rename", Edit && Folders.front().CanRename(), [&Panel, Select] {
+					if (Panel.CanMutateContent()) { Select(); Panel.Execute(EBrowserCommand::Rename); }
+				});
+			}
+			Menu.Add("Copy", true, [&Panel, Select] { Select(); Panel.Execute(EBrowserCommand::Copy); });
+			Menu.Add("Move To...", Edit && !Panel.Retained.expired(), [&Panel, Select] {
+				if (Panel.CanMutateContent()) { Select(); Panel.ChooseDestination(false); }
+			});
+			Menu.Add("Delete", Edit && std::ranges::any_of(Folders, [](const auto& Item) { return Item.CanDelete(); }),
+				[&Panel, Select] { if (Panel.CanMutateContent()) { Select(); Panel.Execute(EBrowserCommand::Delete); } });
 		}
-		Add("Refresh", true, [this] { Execute(EBrowserCommand::Refresh); }, "F5");
-		return Actions;
+	};
+
+	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath, EBrowserMenu Menu,
+		std::function<void(std::vector<FBrowserAction>)> ShowReferences) -> std::vector<FBrowserAction>
+	{
+		if (!GetDataSubsystem()) return {};
+		std::vector<FContentBrowserItem> Folders;
+		if (Primary && TreePath.empty() && Menu == EBrowserMenu::Context)
+		{
+			if (SelectionState.Selected.contains(Primary->GetItemKey()) && std::ranges::any_of(SelectionState.Selected,
+				[](const auto& Key) { return Key.GetItemType() == EContentBrowserItemFlags::Type_Folder; }))
+			{
+				for (const auto& Item : Model.GetItems())
+					if (Item.IsFolder() && SelectionState.Selected.contains(Item.GetItemKey())) Folders.push_back(Item);
+			}
+			else if (Primary->IsFolder()) Folders.push_back(*Primary);
+			if (!Folders.empty()) Primary = &Folders.front();
+		}
+		const bool Tree = !TreePath.empty();
+		const bool Folder = Tree || !Folders.empty();
+		const bool Single = Folders.size() <= 1;
+		const auto Physical = Tree ? TreePath : Folder ? ItemAttributes::PhysicalPath(*Primary) : Model.GetCurrentPhysicalPath();
+		const auto Virtual = Tree ? PhysicalToVirtualDirectory(Physical) : Folder ? Primary->GetVirtualPath() : Model.GetCurrentVirtualPath();
+		const bool Writable = Single && CanWriteDirectory(Physical, Virtual);
+		const bool Edit = CanMutateContent();
+		FBrowserMenuBuilder Builder{ActionGuard()};
+		if (Folder && Single && !Physical.empty())
+			Builder.Current = [this, Guard = Builder.Current, Physical, Virtual] {
+				return Guard() && WithoutSlash(PhysicalToVirtualDirectory(Physical)) == WithoutSlash(Virtual) && Model.IsDirectoryAvailable(Physical);
+			};
+		auto Extensions = [&](EExtensionCategory Category, const FExtensionContext& Context, std::string Group) {
+			const bool Destination = Category == EExtensionCategory::Create || Category == EExtensionCategory::Import;
+			PresentExtensionMenu(Category, Context, Destination ? Writable : Edit,
+				[&](const FExtensionDescriptor& Entry, bool Enabled) {
+					Builder.Add(Entry.Label, Enabled, MakeExtensionAction(Entry, Context), {}, Group);
+					return false;
+				}, {});
+		};
+		if (Menu == EBrowserMenu::Context)
+		{
+			auto Context = Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary);
+			if (!Folders.empty()) Context.Selection = Folders;
+			Extensions(EExtensionCategory::ContextMenu, Context, Folder ? "Folder" : "Asset Actions");
+		}
+		if (Single && (!Primary || Folder))
+		{
+			const auto Context = MakeExtensionContext(nullptr, Physical, Virtual);
+			if (Menu != EBrowserMenu::Import)
+			{
+				Builder.Add("New Folder", Writable, [this, Physical, Virtual] {
+					if (CanWriteDirectory(Physical, Virtual)) CreateFolder(Physical);
+				}, Folder ? "" : "Ctrl+Shift+N", "Create");
+				Extensions(EExtensionCategory::Create, Context, "Create");
+			}
+			if (Menu != EBrowserMenu::Create) Extensions(EExtensionCategory::Import, Context, "Import");
+		}
+		if (Menu != EBrowserMenu::Context) return std::move(Builder.Actions);
+		if (Folder) FPathContextMenu::AddMenuOptions(Builder, *this, Physical, Virtual, Folders);
+		else if (Primary) FAssetContextMenu::AddMenuOptions(Builder, *this, *Primary, std::move(ShowReferences));
+		else
+		{
+			Builder.Add("Paste", CanExecute(EBrowserCommand::Paste), [this] { Execute(EBrowserCommand::Paste); }, "Ctrl+V");
+			Builder.Add("Fix Up All Redirectors", Edit, [this] { FixUpProject(); });
+			Builder.Add(Model.IsShowingRedirectors() ? "Hide Redirectors" : "Show Redirectors", true,
+				[this] { SetShowRedirectors(!Model.IsShowingRedirectors()); });
+			Builder.Add("Browser Preferences...", true, [] { FEditorSettingsRegistry::Get().RequestOpen("editor.content-browser"); });
+		}
+		if (Single)
+		{
+			if (!Primary || Folder)
+				Builder.Add("Fix Up Redirectors in Folder", Edit && !Virtual.empty(), [this, Virtual] { FixUpFolder(Virtual); });
+			const auto Target = Primary ? ItemAttributes::PhysicalPath(*Primary) : Physical;
+			const auto Name = Primary ? Primary->GetVirtualPath() : Virtual;
+			Builder.Add("Virtual Path", !Name.empty(), [this, Name] { CopyToClipboard(Name); }, {}, "Copy Details");
+			Builder.Add("Physical Path", !Target.empty(), [this, Target] { CopyToClipboard(Target); }, {}, "Copy Details");
+			Builder.Add("Show in Explorer", !Target.empty(), [this, Target] { ShowInExplorer(Target); }, {}, "Explore");
+		}
+		Builder.Add("Refresh", true, [this] { Execute(EBrowserCommand::Refresh); }, "F5", "Common");
+		return std::move(Builder.Actions);
 	}
 }

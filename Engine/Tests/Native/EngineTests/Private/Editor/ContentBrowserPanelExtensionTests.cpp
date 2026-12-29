@@ -582,6 +582,78 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Calls, 1);
 	}
 
+	TEST_F(FContentBrowserPanelExtensionTests, GridAndListContextClicksRespectSelectionAndCreation)
+	{
+		const auto Directory = Testing::CreateTestFixtureDirectory("BrowserMenu");
+		std::ofstream(Directory / "one.txt") << "one";
+		std::ofstream(Directory / "two.txt") << "two";
+		std::filesystem::create_directory(Directory / "Folder");
+		const std::array Mounts{FMountPoint{.VirtualRoot = "/BrowserMenu/", .Owner = EMountOwner::Test,
+			.Root = Directory, .bAutoScan = true, .bContentWritable = true}};
+		Testing::FScopedMountRegistryFixture Registry(Mounts);
+		ASSERT_TRUE(Registry.IsValid());
+		for (uint8 Mode : {0, 1})
+		{
+			std::string Clipboard;
+			FContentBrowserPanel Panel({.ViewMode = Mode, .LastDirectory = Directory.generic_string()}, {}, {.DataSubsystem = BrowserData},
+				TestClipboard(Clipboard));
+			auto View = Panel.CreateRetainedBrowser();
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({800, 480}, 1.f));
+			ASSERT_TRUE(Root.SetContent(View->Content()));
+			FContentBrowserPanelTestAccess::FinishCapture(Panel);
+			auto Items = Panel.GetModel().GetItems();
+			ASSERT_EQ(Items.size(), 3u);
+			ASSERT_TRUE(Items[0].IsFolder());
+			Panel.SelectItem(1, false, false);
+			Panel.SelectItem(2, true, false);
+			Root.Update();
+			Root.Update();
+			auto List = FindBrowserResults(Root);
+			ASSERT_TRUE(List && List->GetVisibleRow(1));
+			auto Point = List->GetVisibleRow(1)->GetArrangedGeometry().Clip.Min + FVector2f(12, 10);
+			auto Open = [&](FVector2f Position, EKeyModFlags Mods = EKeyModFlags::None) {
+				Root.Dispatch({EMonaInput::RightDown, Position, EKey::None, 0, Mods});
+				EXPECT_EQ(Root.GetMenuCount(), 0u);
+				Root.Dispatch({EMonaInput::RightUp, Position});
+				Root.Update();
+				EXPECT_EQ(Root.GetMenuCount(), 1u);
+			};
+			auto Close = [&] {
+				Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
+				Root.Update();
+				EXPECT_EQ(Root.GetMenuCount(), 0u);
+			};
+			Root.Dispatch({EMonaInput::RightDown, Point});
+			Root.Dispatch({EMonaInput::Move, Point + FVector2f(12, 0)});
+			Root.Dispatch({EMonaInput::RightUp, Point});
+			EXPECT_EQ(Root.GetMenuCount(), 0u);
+			Open(Point);
+			EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
+			Close();
+			Open(Point, EKeyModFlags::Control);
+			EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
+			Close();
+			Open(List->GetArrangedGeometry().Clip.Max - FVector2f(40, 20));
+			EXPECT_TRUE(Panel.GetSelection().Selected.empty());
+			Close();
+			Open(Point);
+			EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
+			Close();
+			Panel.SelectItem(0, false, true);
+			ASSERT_EQ(Panel.GetSelection().Selected.size(), 2u);
+			auto Actions = Panel.BuildMenu(&Items[1]);
+			EXPECT_FALSE(std::ranges::contains(Actions, "Object Path", &FBrowserAction::Label));
+			auto Copy = std::ranges::find(Actions, "Copy", &FBrowserAction::Label);
+			ASSERT_NE(Copy, Actions.end());
+			EXPECT_TRUE(std::ranges::contains(Actions, "New Folder", &FBrowserAction::Label));
+			Copy->Run();
+			EXPECT_FALSE(Clipboard.empty());
+			EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
+			EXPECT_TRUE(Panel.GetSelection().Selected.contains(Items[0].GetItemKey()));
+		}
+	}
+
 	TEST_F(FContentBrowserPanelExtensionTests, ThumbnailDemandTracksVisibleRowsModeAndAttachment)
 	{
 		const auto Directory = Testing::CreateTestFixtureDirectory("BrowserGrid");
@@ -1027,7 +1099,15 @@ namespace Durin::ContentBrowser::Private
 		SetSelection(Panel, {Data->TopLevelAssets.front().AssetPath.ToString()});
 		for (int Frame = 0; Frame < 3; ++Frame)
 		{
-			EXPECT_FALSE(Panel.BuildMenu(&Panel.GetModel().GetItems().front()).empty());
+			std::vector<FBrowserAction> Results;
+			auto Menu = Panel.BuildMenu(&Panel.GetModel().GetItems().front(), {}, EBrowserMenu::Context,
+				[&](auto Rows) { Results = std::move(Rows); });
+			ASSERT_TRUE(Results.empty());
+			auto Find = std::ranges::find(Menu, "Find Referencers…", &FBrowserAction::Label);
+			ASSERT_NE(Find, Menu.end());
+			Find->Run();
+			ASSERT_EQ(Results.size(), 1u);
+			EXPECT_FALSE(Results.front().Enabled);
 			EXPECT_EQ(FindResidentPackage(Path), nullptr);
 		}
 		EXPECT_EQ(Queries, 3);

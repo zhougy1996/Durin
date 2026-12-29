@@ -9,7 +9,12 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Continue Stage 4 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Stage 4 has passed browser integration tests. Continue Stage 5 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+
+### Stage 4 evidence
+
+- Named menus now cover Add, Import, Actions, tree paths, favorites and item views. The grid and list fixture exercises release, drag cancellation, Ctrl+right-click, selection changes, blank space and folder-only copy. ContentBrowserWorkflowTests, EditorShellTests and EditorOperationTests passed on macOS arm64 Debug. See `Build/MenuStage1/stage4all.xml`.
+- Repeated the Stage 0 fixture with 1,024 source packages and 2,048 edges. All three ordinary opens produced 16 actions and zero source rows (previously 1,039 actions including 1,024 source rows). The reference capture is inside the click callback. Each invocation produced 1,024 distinct source rows without loading the target package. The unmodified registry suffices. See `Build/MenuStage4/benchmark.log`. Retained tests cover the empty result.
 
 ### Stage 3 evidence
 
@@ -123,7 +128,7 @@ Exit when the same command has matching state and shortcut in the bar, overflow 
 Depends on Stages 1 and 2. Follow `Runtime/Slate/Public/Widgets/Views/STableRow.h` and `Runtime/Slate/Private/Widgets/Views/STableViewBase.cpp`.
 
 - [x] Split raw right-button down from menu invocation in [pointer routing](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Preserve modifiers on release. Invoke `OnContextMenuOpening` once on an eligible release. Cancel pending gestures on scrolling, dragging, capture loss, deactivation or recycled targets. Keep viewport camera capture and graph panning under their respective gesture owners.
-- [ ] Select an unselected hit, retain a selected multi-selection and resolve blank space separately. Define outside dismissal and a second right-click on a different target so no stale command fires. Keep keyboard invocation independent of pointer gestures.
+- [x] Select an unselected hit, retain a selected multi-selection and resolve blank space separately. Define outside dismissal and a second right-click on a different target so no stale command fires. Keep keyboard invocation independent of pointer gestures.
 - [ ] Verify immediate focus, searchable content, arrow navigation, Enter, Escape, focus loss and restoration to a live invoker. Preserve a command's new focus after rename or dialog launch.
 
 Exit when list, tile and tree fixtures distinguish click from drag and a desktop replay confirms no accidental menus during camera movement, scrolling or graph panning.
@@ -132,10 +137,10 @@ Exit when list, tile and tree fixtures distinguish click from drag and a desktop
 
 Depends on Stages 1–3. Follow `Editor/ContentBrowser/Private/SContentBrowser.cpp` (`GetItemContextMenu`, `MakeAddNewContextMenu`), `Menus/ContentBrowserMenus.cpp`, `AssetContextMenu.cpp` and `PathContextMenu.cpp`.
 
-- [ ] Replace the fixed menu card in [RetainedBrowser.cpp](../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp). Share creation content between anchored Add, blank-space right-click and Ctrl+right-click in the asset view. Anchor the existing importer chooser to Import. Preserve import destination and unavailable states. Keep selection details and confirmation dialogs separate.
-- [ ] Split [BuildMenu](../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp) by context using `FAssetContextMenu` and `FPathContextMenu`. Share `ContentBrowser.FolderContextMenu` across paths, favorites and folder tiles. Give folders priority in mixed selections. Scope folder operations to the displayed folder targets and require one destination for creation. Prevent stale asset selection from receiving folder rename or delete.
-- [ ] Group asset-specific, common, explore and reference actions. Preserve provider capabilities, clipboard behavior, favorites, redirectors, reimport and multi-selection. Resolve shortcuts and menu execution against the same destination or omit a misleading hint. Validate navigation, selection, permissions and extension lifetime again at execution.
-- [ ] Replace eager referencer enumeration with a `Find Referencers…` action. Query only when requested and preserve reveal-by-source behavior, including empty results. Keep indexing in AssetRegistry. Measure before adding a new query API. A full Reference Viewer is outside this migration.
+- [x] Replace the fixed menu card in [RetainedBrowser.cpp](../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp). Share creation content between anchored Add, blank-space right-click and Ctrl+right-click in the asset view. Anchor the existing importer chooser to Import. Preserve import destination and unavailable states. Keep selection details and confirmation dialogs separate.
+- [x] Split [BuildMenu](../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp) by context using `FAssetContextMenu` and `FPathContextMenu`. Share `ContentBrowser.FolderContextMenu` across paths, favorites and folder tiles. Give folders priority in mixed selections. Scope folder operations to the displayed folder targets and require one destination for creation. Prevent stale asset selection from receiving folder rename or delete.
+- [x] Group asset-specific, common, explore and reference actions. Preserve provider capabilities, clipboard behavior, favorites, redirectors, reimport and multi-selection. Resolve shortcuts and menu execution against the same destination or omit a misleading hint. Validate navigation, selection, permissions and extension lifetime again at execution.
+- [x] Replace eager referencer enumeration with a `Find Referencers…` action. Query only when requested and preserve reveal-by-source behavior, including empty results. Keep indexing in AssetRegistry. Measure before adding a new query API. A full Reference Viewer is outside this migration.
 
 Exit when all invocation contexts choose the expected menu and destination, blank space has no Selection Details, and opening an ordinary asset menu performs zero full reference captures or per-referencer row builds. Compare with Stage 0 on the same data and verify actual reference results separately.
 

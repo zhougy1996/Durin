@@ -387,10 +387,10 @@ Revalidate the displayed target set at execution, including changes in selection
 provider availability and permissions. A menu opening must not imply permission
 to perform a later mutation.
 
-The current panel still builds a flat action list from the primary item or
-tree path. Its keyboard paste and new-folder commands default to the current
-directory. During migration, preserve the explicit destination in both command
-paths and isolate folder operations from unrelated asset selections.
+The panel separates asset and folder actions in `FAssetContextMenu` and
+`FPathContextMenu`. Tree and favorite invocations bind a physical directory
+independently of the selected assets. The folder menu omits shortcut hints
+when keyboard actions would resolve against the current directory instead.
 
 The engine pumps deferred metadata events before editor/view work. The data service
 runs without browser views or Worlds. Each view owns its event subscriptions and

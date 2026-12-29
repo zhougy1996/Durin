@@ -9,6 +9,7 @@
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/MountPaths.h"
 #include "Misc/StringHelper.h"
+#include "ToolMenus.h"
 #include "EditorSlider.h"
 #include "EditorToolbar.h"
 #include "Widgets/MClippingHorizontalBox.h"
@@ -115,7 +116,7 @@ namespace Durin::ContentBrowser::Private
 	{
 	public:
 		explicit FRetainedBrowser(FContentBrowserPanel& Owner) : Browser(Owner), Lifetime(Owner.ExtensionLifetime) {}
-		auto CanYield() const -> bool override { return !HasActiveDrag() && !Pending && Modal->IsCollapsed(); }
+		auto CanYield() const -> bool override { return !HasActiveDrag() && !Pending && Modal->IsCollapsed() && OpenMenu.expired(); }
 		auto Content() const -> std::shared_ptr<MWidget> override { return Surface; }
 
 		auto Build() -> void
@@ -141,17 +142,32 @@ namespace Durin::ContentBrowser::Private
 			};
 			const auto IconOnly = MEditorTool::FArguments{}.Compact(true);
 			auto Navigation = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			auto Add = MNew<MButton>({.Caption = "+ Add", .OnClick = [Weak] {
-				if (auto V = Weak.lock(); V && V->Live()) V->ShowMenu({}, {}, {}, EBrowserMenu::Create);
-			}});
-			Add->SetStyleRole(&FMonaStyles::Primary);
+			auto MenuButton = [Weak](const char* Label, EBrowserMenu Menu) {
+				auto Generate = [Weak, Menu]() -> std::shared_ptr<MWidget> {
+					auto V = Weak.lock();
+					if (!V || !V->Live()) return {};
+					return V->GetItemContextMenu(Menu == EBrowserMenu::Context ? V->Cursor : FId{}, {}, Menu);
+				};
+				if (Menu == EBrowserMenu::Create) return SComboButton::Create(Label, Generate);
+				auto Row = std::make_shared<MHorizontalBox>();
+				Row->AddChild(std::make_shared<MEditorIcon>(Menu == EBrowserMenu::Import ? EEditorIcon::Import : EEditorIcon::More),
+					{}, {.Vertical = EMonaAlign::Center});
+				if (Menu == EBrowserMenu::Import)
+				{
+					auto Text = std::make_shared<MLabel>(Label);
+					Text->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
+						auto V = Weak.lock();
+						return !V || V->Root->GetArrangedGeometry().GetLocalSize().x < 760;
+					}));
+					Row->AddChild(Text, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+				}
+				auto Button = SComboButton::Create(Row, Generate);
+				Button->SetToolTipText(Label);
+				return Button;
+			};
+			auto Add = MenuButton("+ Add", EBrowserMenu::Create);
 			Navigation->AddChild(Add, {}, {.Padding = {6, 4, 4, 4}});
-			auto Import = MNew<MEditorTool>({{"Import", {[Weak] {
-				if (auto V = Weak.lock(); V && V->Live()) V->ShowMenu({}, {}, {}, EBrowserMenu::Import);
-			}}}, EEditorIcon::Import}, MEditorTool::FArguments{}.Compact_Lambda([Weak] {
-				auto V = Weak.lock();
-				return !V || V->Root->GetArrangedGeometry().GetLocalSize().x < 760;
-			}));
+			auto Import = MenuButton("Import", EBrowserMenu::Import);
 			Navigation->AddChild(Import, {}, {.Padding = {0, 4, 6, 4}});
 			Navigation->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {.Right = 4}, .Vertical = EMonaAlign::Center});
 			auto History = [&](const char* Label, EEditorIcon Icon, int32 Delta) {
@@ -221,9 +237,7 @@ namespace Durin::ContentBrowser::Private
 			Filter->SetName("Filter");
 			Options->AddChild(Filter, {}, {.Padding = {6, 4, 6, 4}});
 			Options->AddChild(Search, FMonaBoxSize::Fill(), {.Padding = {0, 4, 6, 4}});
-			auto Actions = MNew<MEditorTool>({{"Actions", {[Weak] {
-				if (auto V = Weak.lock(); V && V->Live()) V->ShowMenu(V->Cursor);
-			}}}, EEditorIcon::More}, IconOnly);
+			auto Actions = MenuButton("Actions", EBrowserMenu::Context);
 			Bar->AddChild(Actions, {}, {.Padding = {.Left = 4}});
 			Options->AddChild(Bar, {}, {.Padding = {0, 4, 6, 4}});
 			Root->AddChild(Navigation);
@@ -706,9 +720,12 @@ namespace Durin::ContentBrowser::Private
 
 		auto Results() const -> std::shared_ptr<MListView> { return Grid ? Grid : List; }
 
-		auto ShowCard(const std::shared_ptr<MScrollBox>& Rows, std::shared_ptr<MWidget> Focus,
-			std::optional<FVector2f> Point = {}, bool Folder = false) -> void
+		auto ShowInfo() -> void
 		{
+			auto Rows = std::make_shared<MScrollBox>();
+			Rows->AddChild(std::make_shared<MLabel>("Selection Details"));
+			for (const auto& Row : Browser.SelectionDetails())
+				Rows->AddChild(std::make_shared<MEllipsisLabel>(Row.Label + "    " + Row.Value));
 			auto Cancel = MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
 				if (auto V = Weak.lock()) V->Modal->Close();
 			}});
@@ -718,18 +735,7 @@ namespace Durin::ContentBrowser::Private
 			auto Size = std::make_shared<MSizeBox>();
 			Size->SetConstraints({.Override = 340.f}, {.Override = 320.f});
 			Size->SetContent(Box);
-			Defer([this, Size, Initial = Focus ? Focus : Cancel, Folder, Point] {
-				Modal->Open(Size, Initial, Root, Folder ? Tree : Results(), Point);
-			});
-		}
-
-		auto ShowInfo() -> void
-		{
-			auto Rows = std::make_shared<MScrollBox>();
-			Rows->AddChild(std::make_shared<MLabel>("Selection Details"));
-			for (const auto& Row : Browser.SelectionDetails())
-				Rows->AddChild(std::make_shared<MEllipsisLabel>(Row.Label + "    " + Row.Value));
-			ShowCard(Rows, {});
+			Modal->Open(Size, Cancel, Root, Results());
 		}
 
 		// Both views use record IDs. Browser commands address the current display order.
@@ -750,41 +756,57 @@ namespace Durin::ContentBrowser::Private
 			return Id.Value && Id.Value <= Items.size() ? &Items[Id.Value - 1] : nullptr;
 		}
 
-		auto ShowMenu(FId Id, std::string Path = {}, std::optional<FVector2f> Point = {},
-			EBrowserMenu Menu = EBrowserMenu::Context) -> void
+		auto GenerateMenu(FName Name, std::vector<FBrowserAction> Actions) -> std::shared_ptr<MWidget>
 		{
-			if (Items.begin() != Browser.Model.GetItems().begin()) return;
-			auto Rows = std::make_shared<MScrollBox>();
-			std::shared_ptr<MButton> First;
-			auto Actions = Browser.BuildMenu(Primary(Id), Path, Menu);
-			if (Menu == EBrowserMenu::Context && Path.empty())
-			{
-				// Open already belongs to the context actions for the primary item.
-				Actions.insert(Actions.begin(), {"", "Selection Details", "", true, [Weak = weak_from_this()] {
-					if (auto V = Weak.lock(); V && V->Live()) V->ShowInfo();
+			auto* Menus = UToolMenus::Get();
+			Menus->ExtendMenu(Name);
+			auto Content = Menus->GenerateWidget(Name, {
+				.Populate = [&](UToolMenu& Menu) {
+					for (auto& Action : Actions)
+					{
+						auto& Section = Menu.AddSection(Action.Group, Action.Group);
+						Section.AddMenuEntry({}, FMenuEntryBlock{
+							.Label = std::move(Action.Label),
+							.Action = {.Execute = std::move(Action.Run), .CanExecute = [Enabled = Action.Enabled] { return Enabled; }},
+							.Shortcut = std::move(Action.Shortcut)});
+					}
+				},
+				.IsCurrent = [Weak = weak_from_this()] {
+					auto View = Weak.lock();
+					return View && View->Live();
 				}});
-			}
+			OpenMenu = Content;
+			return Content;
+		}
+
+		auto GetItemContextMenu(FId Id, std::string Path, EBrowserMenu Menu, std::optional<FVector2f> Point = {})
+			-> std::shared_ptr<MWidget>
+		{
+			if (Items.begin() != Browser.Model.GetItems().begin()) return {};
+			auto* Item = Primary(Id);
+			const auto& Selected = Browser.SelectionState.Selected;
+			if (Item && !Selected.contains(Item->GetItemKey())) Item = nullptr;
+			const bool Folder = !Path.empty() || (Item && std::ranges::any_of(Selected, [](const auto& Key) {
+				return Key.GetItemType() == EContentBrowserItemFlags::Type_Folder;
+			}));
+			const auto Where = Point.value_or(Results()->GetArrangedGeometry().Bounds.Min);
+			auto Actions = Browser.BuildMenu(Item, Path, Menu, [Weak = weak_from_this(), Where](auto Results) {
+				if (auto V = Weak.lock(); V && V->Live())
+					V->Root->PushMenu(V->GenerateMenu("ContentBrowser.Referencers", std::move(Results)), Where);
+			});
 			if (Menu == EBrowserMenu::Import)
 			{
-				Rows->AddChild(std::make_shared<MEllipsisLabel>("Import into " + Browser.Model.GetCurrentVirtualPath(), &FMonaStyles::Heading));
-				if (Actions.empty()) Rows->AddChild(std::make_shared<MLabel>("No importers available", &FMonaStyles::Caption));
+				if (Actions.empty()) Actions.push_back({{}, "No importers available", {}, false, {}});
+				for (auto& Action : Actions) Action.Group = "Import into " + Browser.Model.GetCurrentVirtualPath();
+				return GenerateMenu("ContentBrowser.Import", std::move(Actions));
 			}
-			for (auto& Action : Actions)
-			{
-				auto Label = Action.Group.empty() ? Action.Label : Action.Group + " / " + Action.Label;
-				if (!Action.Shortcut.empty()) Label += "    " + Action.Shortcut;
-				auto Button = MNew<MButton>({.Caption = Label, .OnClick = [Weak = weak_from_this(), Run = std::move(Action.Run)] {
-					if (auto V = Weak.lock(); V && V->Live())
-					{
-						V->Defer(Run);
-						V->Modal->Close();
-					}
-				}});
-				Button->SetEnabled(Action.Enabled);
-				if (!First && Action.Enabled) First = Button;
-				Rows->AddChild(Button);
-			}
-			ShowCard(Rows, First, Point, !Path.empty());
+			if (Menu == EBrowserMenu::Create || (!Item && !Folder))
+				return GenerateMenu("ContentBrowser.AddNewContextMenu", std::move(Actions));
+			if (Folder) return GenerateMenu("ContentBrowser.FolderContextMenu", std::move(Actions));
+			Actions.push_back({"Common", "Selection Details", {}, true, [Weak = weak_from_this(), Current = Browser.ActionGuard()] {
+				if (auto V = Weak.lock(); V && V->Live() && Current()) V->ShowInfo();
+			}});
+			return GenerateMenu("ContentBrowser.AssetContextMenu", std::move(Actions));
 		}
 
 		static auto Hit(const MListView& View, FVector2f Point) -> FId
@@ -871,32 +893,30 @@ namespace Durin::ContentBrowser::Private
 		{
 			if (Event.Type == EMonaInput::ContextMenu)
 			{
+				const bool Keyboard = Event.Source == EMonaInputSource::Keyboard;
 				const auto Point = Event.Position;
-				if (Tree->GetArrangedGeometry().Clip.Contains(Point))
+				if (Keyboard ? Tree->HasFocusWithin() : Tree->GetArrangedGeometry().Clip.Contains(Point))
 				{
-					const auto Id = Hit(*Tree, Point);
+					const auto Id = Keyboard ? Tree->GetSelection().GetSelectorItem().value_or(FId{}) : Hit(*Tree, Point);
 					if (Id == FavoritesGroup) return true;
+					std::string Path = Browser.Model.GetCurrentPhysicalPath();
 					if (const auto* Favorite = FavoritePath(Id))
 					{
-						auto Remove = MNew<MButton>({.Caption = "Remove from Favorites", .OnClick = [Weak = weak_from_this(), Path = *Favorite] {
-							if (auto V = Weak.lock(); V && V->Live())
-							{
-								V->Browser.SetFavorite(Path, false);
-								V->Modal->Close();
-							}
-						}});
-						Defer([this, Remove, Point] { Modal->Open(Remove, Remove, Root, Tree, Point); });
+						const auto Resolved = FMountPaths::ResolveAssetPath(*Favorite);
+						if (!Resolved) return true;
+						Path = Resolved->PhysicalPath.generic_string();
 					}
-					else if (Id.Value && Id.Value <= Paths.size()) ShowMenu({}, Paths[Id.Value - 1], Point);
-					else ShowMenu({}, Browser.Model.GetCurrentPhysicalPath(), Point);
+					else if (Id.Value && Id.Value <= Paths.size()) Path = Paths[Id.Value - 1];
+					Root->PushMenu(GetItemContextMenu({}, Path, EBrowserMenu::Context, Point), Point);
 				}
-				else if (Body->GetArrangedGeometry().Clip.Contains(Point))
+				else if (Keyboard ? Results()->HasFocusWithin() : Body->GetArrangedGeometry().Clip.Contains(Point))
 				{
-					auto Id = Position(Grid ? Grid->Hit(Point) : Hit(*List, Point));
+					auto Id = Keyboard ? Cursor : Position(Grid ? Grid->Hit(Point) : Hit(*List, Point));
 					const auto* Item = Primary(Id);
-					if (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey()))
+					const bool Create = Event.Has(EKeyModFlags::Control);
+					if (!Create && (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey())))
 						Select(Item ? FIntent::Press : FIntent::Clear, Id, EKeyModFlags::None);
-					ShowMenu(Id, {}, Point);
+					Root->PushMenu(GetItemContextMenu(Create ? FId{} : Id, {}, Create ? EBrowserMenu::Create : EBrowserMenu::Context, Point), Point);
 				}
 				else return false;
 				return true;
@@ -1404,6 +1424,7 @@ namespace Durin::ContentBrowser::Private
 		std::unordered_set<std::string> Expanded;
 		FContentBrowserItemRange Items;
 		std::unordered_map<FContentBrowserItemKey, FId, FContentBrowserItemKeyHash> Indices;
+		std::weak_ptr<MWidget> OpenMenu;
 		FId Cursor;
 	};
 

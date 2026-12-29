@@ -70,7 +70,8 @@ namespace Durin::ContentBrowser::Private
 		auto CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) const -> bool;
 		auto Execute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) -> void;
 		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {},
-			EBrowserMenu Menu = EBrowserMenu::Context) -> std::vector<FBrowserAction>;
+			EBrowserMenu Menu = EBrowserMenu::Context,
+			std::function<void(std::vector<FBrowserAction>)> ShowReferences = {}) -> std::vector<FBrowserAction>;
 		auto SelectionDetails() const -> std::vector<FDetailRow>;
 		auto MakeExtensionAction(const FExtensionDescriptor& Entry, FExtensionContext Context) -> std::function<void()>;
 		auto TakeRevealIndex() -> std::optional<int32>;
@@ -92,6 +93,8 @@ namespace Durin::ContentBrowser::Private
 
 	private:
 		friend class FRetainedBrowser;
+		friend class FAssetContextMenu;
+		friend class FPathContextMenu;
 		friend struct FContentBrowserPanelTestAccess;
 		auto CanWriteDirectory(std::string_view Physical, std::string_view Virtual) const -> bool;
 		auto ActionGuard() -> std::function<bool()>;

@@ -691,7 +691,7 @@ namespace Durin
 			SetContent(Caption, {.Padding = Pad, .Vertical = EMonaAlign::Center});
 			return;
 		}
-		ValueLabel->SetStyle(Text);
+		if (ValueLabel) ValueLabel->SetStyle(Text);
 		Arrow->SetStyle(Style.Arrow);
 		if (Caption) Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center});
 		Row->SetSlot(Arrow, {}, {.Padding = {.Left = Pad.Left}, .Vertical = EMonaAlign::Center});
@@ -857,8 +857,17 @@ namespace Durin
 
 	auto SComboButton::Create(std::string Text, FOnGetContent Content, FOnIsOpenChanged Changed) -> std::shared_ptr<SComboButton>
 	{
+		return Create(std::make_shared<MLabel>(std::move(Text)), std::move(Content), std::move(Changed));
+	}
+
+	auto SComboButton::Create(const std::shared_ptr<MWidget>& ButtonContent, FOnGetContent Content, FOnIsOpenChanged Changed)
+		-> std::shared_ptr<SComboButton>
+	{
 		auto Button = std::make_shared<SComboButton>();
-		Button->Caption = std::make_shared<MLabel>(std::move(Text));
+		Button->Row = std::make_shared<MHorizontalBox>();
+		Button->Arrow = std::make_shared<MStateImage>();
+		Button->Row->AddChild(ButtonContent, {}, {.Vertical = EMonaAlign::Center});
+		Button->Row->AddChild(Button->Arrow);
 		Button->SetOnGetMenuContent(std::move(Content));
 		Button->SetOnMenuOpenChanged(std::move(Changed));
 		Button->InitializeStyle({});

@@ -374,6 +374,8 @@ namespace Durin
 	class SComboButton : public SMenuAnchor
 	{
 	public:
+		MONA_API static auto Create(const std::shared_ptr<MWidget>& ButtonContent, FOnGetContent Content, FOnIsOpenChanged Changed = {})
+			-> std::shared_ptr<SComboButton>;
 		MONA_API static auto Create(std::string Caption, FOnGetContent Content, FOnIsOpenChanged Changed = {})
 			-> std::shared_ptr<SComboButton>;
 	};

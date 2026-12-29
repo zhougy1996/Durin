@@ -173,8 +173,13 @@ focus with the new target. A docked browser does not consume drawer dismissal.
 Choose **Import** on the navigation bar to see importers for the current
 directory regardless of the selected item. The menu displays its destination.
 Right-click a tree folder, item or background, or choose the three-dot
-**Actions** button for the current selection. This menu contains
-**Selection Details** and the applicable open commands.
+**Actions** button for the current selection. **+ Add**, Ctrl+right-click
+and empty space share creation actions for the current directory. Empty
+space clears the selection. Folder tiles, tree paths and favorites use
+the folder menu. In a mixed selection, only folders receive operations.
+Creation requires one destination. Asset menus include **Selection Details**.
+Choose **Find Referencers…** to query the registry and reveal a source
+package from the resulting list. Opening the asset menu skips that query.
 Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
 and Escape to cancel. **Move To...** and **Duplicate To...** open a folder
 picker inside the retained browser. Enter a folder to choose it. **Up** from
@@ -209,7 +214,7 @@ apply. Enter keeps its selection-based behavior.
 
 Both views consume [controller actions](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp).
 Menu entries retain one published order and selection snapshot per menu.
-Retained widgets defer dispatch to the browser update after input routing.
+The menu stack dismisses the previous branch before dispatching a command.
 A changed directory, order or selection invalidates the queued operation.
 Menu and keyboard actions share controller capability checks. At dispatch,
 resolve an explicit row by its source-aware key against the current projection.
