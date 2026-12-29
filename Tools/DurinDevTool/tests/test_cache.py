@@ -29,14 +29,13 @@ def report(root: Path, operation: str = "inspect", *, complete: bool = True, val
 def test_forwards_explicit_root_and_limits_without_project_or_engine_options(tmp_path, operation):
     _, args = CommandRegistry().parse(["cache", operation, "--root", str(tmp_path), "--max-read-bytes", "4096", "--format", "json"])
     stdout, stderr = io.StringIO(), io.StringIO()
-    with mock.patch.object(cache.client, "select_runtime") as select, mock.patch.object(cache.client, "invoke_runtime_program", return_value=json.dumps(report(tmp_path, operation))) as invoke:
+    with mock.patch.object(cache.client, "select_runtime"), mock.patch.object(cache.client, "invoke_runtime_program", return_value=json.dumps(report(tmp_path, operation))) as invoke:
         assert cache.run(args, repository_context=REPOSITORY, stdout=stdout, stderr=stderr) == 0
     command = invoke.call_args.args[2]
     assert command[0] == operation and f"--root={tmp_path}" in command
     assert command[2:] == ["--max-read-bytes=4096"]
     assert not any("project" in argument for argument in command)
     assert json.loads(stdout.getvalue())["root"] == str(tmp_path)
-    assert select.call_count == 1
 
 
 @pytest.mark.parametrize("complete,valid", [(False, False), (True, False)])

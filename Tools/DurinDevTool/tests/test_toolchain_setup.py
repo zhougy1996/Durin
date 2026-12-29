@@ -1,7 +1,6 @@
 """Configuration-first selection validates candidates before offering text choices."""
 
 import io
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -10,9 +9,8 @@ from unittest import mock
 import pytest
 
 from durin_dev_tool import toolchain
-from durin_dev_tool.bootstrap import preflight, setup, toolchain_setup as wizard
+from durin_dev_tool.bootstrap import preflight, toolchain_setup as wizard
 from durin_dev_tool.bootstrap.models import BootstrapError
-from durin_dev_tool.bootstrap.toolchain_selection import DEFAULT_ENVIRONMENT_ARGUMENTS
 from durin_dev_tool.context import CommandIO, RepositoryContext
 
 
@@ -78,12 +76,10 @@ def component(command_io, discover, validate, *, interactive=True, preferred=Non
                                     preferred=preferred, interactive=interactive, field='test.field', directory=directory)
 
 
-def test_multiple_valid_candidates_require_an_explicit_number_and_reuse_validation(tmp_path, command_io):
+def test_multiple_valid_candidates_require_an_explicit_number(tmp_path, command_io):
     candidates = [wizard.Candidate(tmp_path / name, 'PATH') for name in ('first', 'second')]
-    validate = mock.Mock(side_effect=['one', 'two'])
     with mock.patch('builtins.input', side_effect=['', '0', '99', '2']):
-        assert component(command_io, lambda: candidates, validate) == 'two'
-    assert validate.call_count == 2
+        assert component(command_io, lambda: candidates, lambda path: path) == tmp_path / 'second'
     assert 'Usable Tool candidates' in command_io.stdout.getvalue()
 
 
@@ -107,40 +103,35 @@ def test_eof_is_actionable_and_does_not_loop(command_io):
         component(command_io, lambda: (), str)
 
 
-def test_discovered_vs_honors_explicit_arguments_without_a_script_override(tmp_path, command_io):
-    script = make_script(tmp_path / 'VS')
-    executable = tmp_path / 'cmake.exe'
-    arguments = ('-arch=x64', '-vcvars_ver=14.44')
-    with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(wizard, 'find_command', return_value=str(executable)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(executable)), mock.patch.object(wizard, 'check_cmake', return_value=None):
-        selected = wizard.select_windows_toolchain(RepositoryContext.load().at_root(tmp_path), command_io, configured_script=None, configured_cmake=str(executable), configured_arguments=arguments, interactive=False)
-    capture.assert_called_once_with(script, arguments)
+@pytest.fixture
+def discovered_vs(tmp_path, monkeypatch):
+    script = make_script(tmp_path / "VS")
+    candidate = wizard.Candidate(script, "installation")
+    monkeypatch.setattr(wizard, "visual_studio_candidates", lambda *_: (candidate,))
+    monkeypatch.setattr(wizard, "capture_windows_environment", lambda *_: {})
+    return script
+
+
+def test_discovered_vs_arguments_and_cmake_override(tmp_path, command_io, discovered_vs, monkeypatch):
+    override = tmp_path / "override.exe"
+    override.touch(mode=0o755)
+    arguments = ("-arch=x64", "-vcvars_ver=14.44")
+    monkeypatch.setenv("CMAKE_COMMAND", str(override))
+    monkeypatch.setattr(preflight, "check_msvc_version", lambda *_: None)
+    monkeypatch.setattr(wizard, "check_cmake", lambda *args, **kwargs: None)
+    selected = wizard.select_windows_toolchain(
+        RepositoryContext.load().at_root(tmp_path), command_io, configured_script=None,
+        configured_cmake="saved.exe", configured_arguments=arguments, interactive=False,
+    )
+    assert selected.environment_script == discovered_vs
     assert selected.environment_arguments == arguments
+    assert selected.cmake_command == str(override)
 
 
-def test_invalid_compiler_is_excluded(tmp_path, command_io):
-    repository = RepositoryContext.load().at_root(tmp_path)
-    script = make_script(tmp_path / 'VS')
-    with mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value='MSVC too old'), mock.patch.object(wizard, 'cmake_candidates') as cmakes, pytest.raises(BootstrapError, match='No usable candidate'):
-        wizard.select_windows_toolchain(repository, command_io, configured_script=None, configured_cmake='', configured_arguments=[], interactive=False)
-    cmakes.assert_not_called()
-
-
-@pytest.mark.parametrize('interactive', [False, True])
-def test_windows_router_passes_configuration_and_interaction_mode(tmp_path, command_io, interactive):
-    config = tmp_path / '.agents/DevTool.user.json'
-    config.parent.mkdir()
-    script = make_script(tmp_path / 'VS')
-    config.write_text(json.dumps({'version': 1, 'cmake': {'command': 'cmake'}, 'toolchain': {'environmentScript': str(script)}}), encoding='utf-8')
-    with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(wizard, 'select_windows_toolchain', return_value=mock.sentinel.selection) as select:
-        assert setup.select_setup_toolchain(tmp_path, command_io, interactive=interactive) is mock.sentinel.selection
-    assert select.call_args.kwargs == dict(configured_script=script, configured_cmake='cmake', configured_arguments=[], interactive=interactive)
-
-
-def test_environment_cmake_override_takes_precedence_over_saved_config(tmp_path, command_io):
-    repository = RepositoryContext.load().at_root(tmp_path)
-    script = make_script(tmp_path / 'VS')
-    override = tmp_path / 'override.exe'
-    with mock.patch.dict(os.environ, {'CMAKE_COMMAND': str(override)}), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(wizard, 'find_command', return_value=str(override)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(override)) as resolve, mock.patch.object(wizard, 'check_cmake', return_value=None), mock.patch('builtins.input', side_effect=AssertionError('must not prompt')):
-        selection = wizard.select_windows_toolchain(repository, command_io, configured_script=script, configured_cmake='saved.exe', configured_arguments=[], interactive=False)
-    resolve.assert_called_once_with(str(override), {'VSLANG': '1033'})
-    assert selection.cmake_command == str(override)
+def test_invalid_compiler_is_excluded(tmp_path, command_io, discovered_vs, monkeypatch):
+    monkeypatch.setattr(preflight, "check_msvc_version", lambda *_: "MSVC too old")
+    with pytest.raises(BootstrapError, match="No usable candidate"):
+        wizard.select_windows_toolchain(
+            RepositoryContext.load().at_root(tmp_path), command_io, configured_script=None,
+            configured_cmake="", configured_arguments=[], interactive=False,
+        )

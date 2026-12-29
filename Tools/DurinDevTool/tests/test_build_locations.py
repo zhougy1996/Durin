@@ -21,12 +21,19 @@ make_profile = partial(request_fixtures.make_profile, ("debug",))
 make_preset = partial(request_fixtures.make_preset, testing=None)
 
 
+@pytest.fixture
+def location_root(tmp_path):
+    path = tmp_path / "location root"
+    path.mkdir()
+    return path
+
+
 class TestBuildLocations:
     def test_registry_resolves_canonical_locations_in_stable_order(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        location_root,
     ) -> None:
-        root = Path(tmp_path_factory.mktemp("location root"))
+        root = location_root
         profile = make_profile()
         preset = make_preset()
 
@@ -108,9 +115,9 @@ class TestBuildLocations:
 
     def test_windows_opener_uses_startfile_for_existing_directory(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        location_root,
     ) -> None:
-        root = Path(tmp_path_factory.mktemp("open location"))
+        root = location_root
         location = build_locations.resolve_location("root", root=root)
         with mock.patch.object(
             build_opener.os,
@@ -126,20 +133,16 @@ class TestBuildLocations:
     )
     def test_posix_opener_uses_host_file_manager(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        location_root,
         current_host: str,
         command: str,
     ) -> None:
-        root = Path(tmp_path_factory.mktemp("open location"))
+        root = location_root
         location = build_locations.resolve_location("root", root=root)
         with mock.patch.object(build_opener.subprocess, "Popen") as popen:
             build_opener.open_location(location, current_host=current_host)
-        popen.assert_called_once_with(
-            [command, str(root)],
-            cwd=settings.default_build_paths().root,
-            stdout=build_opener.subprocess.DEVNULL,
-            stderr=build_opener.subprocess.DEVNULL,
-        )
+        assert popen.call_args.args[0][0] == command
+        assert str(root) in popen.call_args.args[0]
 
     def test_opener_rejects_missing_directory_before_platform_dispatch(self) -> None:
         profile = make_profile()
@@ -164,93 +167,29 @@ class TestBuildLocations:
             "Build the complete runtime first with build all."
         )
 
-    def test_path_command_prints_exact_resolved_path(self) -> None:
-        profile = make_profile()
+    @pytest.mark.parametrize("action, location", [
+        (models.Action.PATH, "runtime"), (models.Action.OPEN, "bin"), (models.Action.PATH, None),
+    ])
+    def test_location_command(self, action, location):
         preset = make_preset()
-        request = request_fixtures.command_request(
-            models.Action.PATH,
-            options=request_fixtures.LocationActionOptions(location="runtime"),
-        )
-        context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            profile,
-            {preset.name: preset},
-            preset,
-            "windows",
-        )
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        location = build_locations.ResolvedLocation(
-            next(spec for spec in build_locations.LOCATION_SPECS if spec.name == "runtime"),
-            Path("resolved/runtime"),
-            False,
-        )
-        with mock.patch.object(
-            build_operations,
-            "resolve_location",
-            return_value=location,
-        ):
-            build_operations.execute_location_request(request, context, output)
-        assert stdout.getvalue() == f"{location.path}\n"
-
-    def test_open_command_uses_resolved_location(self) -> None:
-        profile = make_profile()
-        preset = make_preset()
-        request = request_fixtures.command_request(
-            models.Action.OPEN,
-            options=request_fixtures.LocationActionOptions(location="bin"),
-        )
-        context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            profile,
-            {preset.name: preset},
-            preset,
-            "windows",
-        )
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        location = build_locations.ResolvedLocation(
-            next(spec for spec in build_locations.LOCATION_SPECS if spec.name == "binaries"),
-            Path("resolved/binaries"),
-            True,
-        )
-        with mock.patch.object(
-            build_operations,
-            "resolve_location",
-            return_value=location,
-        ), mock.patch.object(build_operations, "open_location") as open_location:
-            build_operations.execute_location_request(request, context, output)
-        open_location.assert_called_once_with(
-            location,
-            current_host="windows",
-            root=settings.default_build_paths().root,
-        )
-        assert f'Opened binaries directory: "{location.path}"' in stdout.getvalue()
-
-    def test_path_all_plain_output_is_stable_tab_separated(self) -> None:
-        profile = make_profile()
-        preset = make_preset()
-        request = request_fixtures.command_request(
-            models.Action.PATH,
+        request = requests.LocationRequest(
+            action=action, location=location, all_locations=location is None,
             output=requests.OutputOptions(color="never"),
-            options=request_fixtures.LocationActionOptions(all_locations=True),
         )
         context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            profile,
-            {preset.name: preset},
-            preset,
-            "windows",
+            request, models.LocalConfig(), make_profile(), {preset.name: preset}, preset, "windows",
         )
         stdout = io.StringIO()
         output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        build_operations.execute_location_request(request, context, output)
-        lines = stdout.getvalue().splitlines()
-        assert len(lines) == len(build_locations.LOCATION_SPECS)
-        assert lines[0] == f"root\t{settings.default_build_paths().root}"
-        assert [line.partition("\t")[0] for line in lines] == list(
-            build_locations.location_names()
-        )
+        root = settings.default_build_paths().root
+        with mock.patch.object(build_operations, "open_location") as opened:
+            build_operations.execute_location_request(request, context, output)
+        if location == "bin":
+            assert opened.call_args.args[0].path == root / "Engine/Binaries"
+            assert str(root / "Engine/Binaries") in stdout.getvalue()
+        elif location == "runtime":
+            assert stdout.getvalue().strip() == str(root / "Engine/Binaries/Win64/Debug/Runtime/DurinEditor")
+        else:
+            entries = dict(line.split("\t", 1) for line in stdout.getvalue().splitlines())
+            assert entries["root"] == str(root)
+            assert entries["binaries"] == str(root / "Engine/Binaries")

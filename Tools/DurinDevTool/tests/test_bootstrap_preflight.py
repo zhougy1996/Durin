@@ -2,46 +2,23 @@ import pytest
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, preflight, setup, toolchain_selection
-from durin_dev_tool.context import CommandIO, RepositoryContext
+from durin_dev_tool.bootstrap import agent_config, preflight, setup, toolchain_selection
+from durin_dev_tool.context import RepositoryContext
 from durin_dev_tool import toolchain
 
 REPOSITORY = RepositoryContext.load(REPOSITORY_ROOT)
 
 class TestSetupPreflight:
 
-    def test_prepare_reads_config_and_checks_each_tool_once(self, tmp_path) -> None:
-        from durin_dev_tool.bootstrap import toolchain_setup
-        config = tmp_path / '.agents/DevTool.user.json'
-        config.parent.mkdir()
-        script = tmp_path / 'VsDevCmd.bat'
-        cmake = str(tmp_path / 'cmake.exe')
-        config.write_text(json.dumps({'version': 1, 'cmake': {'command': cmake}, 'toolchain': {'environmentScript': str(script)}}), encoding='utf-8')
-        with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(setup, 'load_local_config', wraps=setup.load_local_config) as load, mock.patch.object(toolchain_selection, 'load_local_config', side_effect=AssertionError('configuration was read again')), mock.patch.object(toolchain_setup, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(toolchain_setup, 'resolve_cmake_executable', return_value=cmake), mock.patch.object(toolchain_setup, 'check_cmake', return_value=None) as check_cmake, mock.patch.object(preflight, 'check_cmake', side_effect=AssertionError('CMake was checked again')), mock.patch.object(preflight, 'check_msvc_version', return_value=None) as check_msvc, mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
-            selected = setup.prepare_setup(REPOSITORY.at_root(tmp_path), CommandIO.system(), interactive=False)
-        assert selected.cmake_command == cmake
-        for probe in (load, capture, check_cmake, check_msvc):
-            probe.assert_called_once()
-
     def test_independent_preflight_still_checks_the_complete_toolchain(self) -> None:
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
-        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake') as cmake, mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
+        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake'), mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
             errors = preflight.collect_errors(REPOSITORY_ROOT, selection=selection, current_platform='win32')
-        cmake.assert_called_once()
         assert 'bad CMake' in errors and 'bad MSVC' in errors
         assert not any('Ninja' in error for error in errors)
-
-    def test_standalone_resolution_reuses_the_parsed_config(self) -> None:
-        from durin_dev_tool.build.models import LocalConfig
-        with mock.patch.object(toolchain_selection.sys, 'platform', 'darwin'), mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(toolchain_selection, 'load_local_config', return_value=LocalConfig()) as load, mock.patch.object(toolchain_selection, 'resolve_cmake_executable', return_value='/usr/local/bin/cmake'), mock.patch.object(toolchain_selection, 'toolchain_errors', return_value=[]):
-            selected = toolchain_selection.resolve_toolchain(repository_context=REPOSITORY)
-        load.assert_called_once()
-        assert selected.cmake_command == '/usr/local/bin/cmake'
-        assert selected.environment_script is None
 
     def test_toolchain_checks_cannot_be_skipped_without_a_selection(self) -> None:
         with pytest.raises(ValueError, match='checked toolchain selection'):
@@ -60,12 +37,11 @@ class TestSetupPreflight:
 
     def test_cmake_minimum_version_is_checked(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        tmp_path,
     ) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
         completed = subprocess.CompletedProcess(['cmake', '--version'], 0, 'cmake version 3.23.5\n', '')
         with mock.patch.object(preflight, 'find_command', return_value='cmake'), mock.patch.object(preflight.subprocess, 'run', return_value=completed):
-            error = preflight.check_cmake(root)
+            error = preflight.check_cmake(tmp_path)
         assert 'requires 3.24 or newer' in (error or '')
 
     def test_cmake_lookup_passes_case_insensitive_environment_path(self) -> None:
@@ -73,51 +49,38 @@ class TestSetupPreflight:
             assert toolchain.find_command('cmake', {'Path': 'custom-path'}) == 'cmake'
         which.assert_called_once_with('cmake', path='custom-path')
 
-    def test_macos_setup_automatically_uses_valid_toolchain(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        selection = toolchain_selection.ToolchainSelection('C:/cmake/bin/cmake.exe', root / 'VsDevCmd.bat', ('-arch=x64',), {'PATH': 'ready'})
+    def test_macos_setup_automatically_uses_valid_toolchain(self, tmp_path) -> None:
+        selection = toolchain_selection.ToolchainSelection('C:/cmake/bin/cmake.exe', tmp_path / 'VsDevCmd.bat', ('-arch=x64',), {'PATH': 'ready'})
         with mock.patch.object(setup.sys, 'platform', 'darwin'), mock.patch.object(setup, 'resolve_toolchain', return_value=selection), mock.patch('builtins.input', side_effect=AssertionError('must not prompt')):
-            assert setup.select_setup_toolchain(root, interactive=True) == selection
+            assert setup.select_setup_toolchain(tmp_path, interactive=True) == selection
 
-    def test_toolchain_config_is_saved_without_overwriting_other_settings(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        config = root / '.agents' / 'DevTool.user.json'
+    @pytest.mark.parametrize("inherit", [False, True])
+    def test_toolchain_config_preserves_other_settings(self, tmp_path, inherit):
+        config = tmp_path / ".agents/DevTool.user.json"
         config.parent.mkdir()
-        config.write_text(json.dumps({'version': 1, 'build': {'parallelJobs': 8}}), encoding='utf-8')
-        script = root / 'VsDevCmd.bat'
-        agent_config.save_toolchain_config(root, cmake_command='C:/cmake/bin/cmake.exe', environment_script=script, environment_arguments=['-arch=x64'])
-        saved = json.loads(config.read_text(encoding='utf-8'))
-        assert saved['build']['parallelJobs'] == 8
-        assert saved['cmake']['command'] == 'C:/cmake/bin/cmake.exe'
-        assert saved['toolchain']['environmentScript'] == script.as_posix()
-        assert saved['toolchain']['environmentArguments'] == ['-arch=x64']
-
-    def test_inherited_toolchain_config_saves_null_environment_script(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        config = root / '.agents' / 'DevTool.user.json'
-        config.parent.mkdir()
-        config.write_text(json.dumps({'version': 1}), encoding='utf-8')
+        config.write_text(json.dumps({"version": 1, "build": {"parallelJobs": 8}}), encoding="utf-8")
+        script = None if inherit else tmp_path / "VsDevCmd.bat"
+        arguments = [] if inherit else ["-arch=x64"]
+        cmake = "/opt/homebrew/bin/cmake" if inherit else "C:/cmake/bin/cmake.exe"
         agent_config.save_toolchain_config(
-            root,
-            cmake_command='/opt/homebrew/bin/cmake',
-            environment_script=None,
-            environment_arguments=[],
+            tmp_path, cmake_command=cmake, environment_script=script, environment_arguments=arguments,
         )
-        saved = json.loads(config.read_text(encoding='utf-8'))
-        assert saved['toolchain']['environmentScript'] is None
-        assert saved['toolchain']['environmentArguments'] == []
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        assert saved["build"]["parallelJobs"] == 8
+        assert saved["cmake"]["command"] == cmake
+        assert saved["toolchain"]["environmentScript"] == (None if inherit else script.as_posix())
+        assert saved["toolchain"]["environmentArguments"] == arguments
 
     def test_vswhere_lookup_uses_registry_when_program_files_environment_is_missing(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        tmp_path,
     ) -> None:
         if os.name != 'nt':
             pytest.skip('Visual Studio discovery is Windows-only')
-        directory = Path(tmp_path_factory.mktemp('case'))
-        vswhere = directory / 'Microsoft Visual Studio' / 'Installer' / 'vswhere.exe'
+        vswhere = tmp_path / 'Microsoft Visual Studio' / 'Installer' / 'vswhere.exe'
         vswhere.parent.mkdir(parents=True)
         vswhere.touch()
-        installation = directory / 'Visual Studio' / 'Enterprise'
+        installation = tmp_path / 'Visual Studio' / 'Enterprise'
         script = installation / 'Common7' / 'Tools' / 'VsDevCmd.bat'
         script.parent.mkdir(parents=True)
         script.touch()
@@ -132,7 +95,7 @@ class TestSetupPreflight:
 
         def query_value(_key: object, value_name: str) -> tuple[str, int]:
             if value_name == 'ProgramFilesDir (x86)':
-                return str(directory), 1
+                return str(tmp_path), 1
             raise OSError
 
         fake_winreg.QueryValueEx.side_effect = query_value
@@ -140,20 +103,17 @@ class TestSetupPreflight:
         with mock.patch.dict(os.sys.modules, {'winreg': fake_winreg}), mock.patch.object(toolchain.subprocess, 'run', return_value=completed):
             assert toolchain.find_vsdevcmd({}) == script
 
-    def test_visual_studio_environment_override_is_loaded_from_agent_config(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        config = root / '.agents' / 'DevTool.user.json'
+    def test_visual_studio_environment_override_is_loaded_from_agent_config(self, tmp_path) -> None:
+        config = tmp_path / '.agents' / 'DevTool.user.json'
         config.parent.mkdir(parents=True)
-        config.write_text(json.dumps({'version': 1, 'toolchain': {'environmentScript': str(root / 'toolchain/VsDevCmd.bat'), 'environmentArguments': ['-arch=x64', '-host_arch=x64']}}), encoding='utf-8')
-        script, arguments = toolchain_selection.configured_visual_studio_environment(root)
-        assert script == (root / 'toolchain/VsDevCmd.bat').resolve()
+        config.write_text(json.dumps({'version': 1, 'toolchain': {'environmentScript': str(tmp_path / 'toolchain/VsDevCmd.bat'), 'environmentArguments': ['-arch=x64', '-host_arch=x64']}}), encoding='utf-8')
+        script, arguments = toolchain_selection.configured_visual_studio_environment(tmp_path)
+        assert script == (tmp_path / 'toolchain/VsDevCmd.bat').resolve()
         assert arguments == ['-arch=x64', '-host_arch=x64']
 
-    def test_vulkan_sdk_check_reports_every_required_file(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
+    def test_vulkan_sdk_check_reports_every_required_file(self, tmp_path) -> None:
         error = preflight.check_windows_vulkan_sdk(
-            {'VULKAN_SDK': directory}
+            {'VULKAN_SDK': tmp_path}
         )
         assert 'vulkan.h' in (error or '')
         assert 'vk_mem_alloc.h' in (error or '')

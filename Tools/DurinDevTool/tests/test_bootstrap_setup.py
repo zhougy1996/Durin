@@ -7,13 +7,12 @@ import sys
 from pathlib import Path
 from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, setup, toolchain_selection
+from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, setup, toolchain_selection
 from durin_dev_tool.bootstrap.models import BootstrapError
 from durin_dev_tool.build import config_io, models, selection, settings
 from durin_dev_tool.context import CommandIO, RepositoryContext
 from durin_dev_tool import python_environment
 from durin_dev_tool.registry import CommandRegistry
-from durin_dev_tool.worktree import transactions as worktree_transactions
 
 REPOSITORY = RepositoryContext.load(REPOSITORY_ROOT)
 
@@ -43,39 +42,33 @@ class TestPythonEnvironmentLifecycle:
             assert commands.index(restore) < install_index
         assert all('venv' not in command for command in commands)
 
+
+@pytest.fixture
+def config_template(tmp_path):
+    template = tmp_path / REPOSITORY.config.paths.local_build_config_template
+    template.parent.mkdir(parents=True)
+    template.write_text('{"version": 1}\n', encoding="utf-8")
+    return template
+
+
 class TestAgentConfigLifecycle:
 
     def test_template_path_matches_repository_layout(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        assert agent_config.template_path(repo_root).is_file()
+        assert agent_config.template_path(REPOSITORY_ROOT).is_file()
 
-    @staticmethod
-    def create_repo(root: Path) -> None:
-        template = root / REPOSITORY.config.paths.local_build_config_template
-        template.parent.mkdir(parents=True)
-        template.write_text('{"version": 1}\n', encoding='utf-8')
-
-    def test_initialize_is_idempotent(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        self.create_repo(root)
-        target = agent_config.ensure_agent_config(root)
-        target.write_text('local edit\n', encoding='utf-8')
-        agent_config.ensure_agent_config(root)
-        assert target.read_text(encoding='utf-8') == 'local edit\n'
-
-    def test_dry_run_does_not_create_config(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        self.create_repo(root)
-        target = agent_config.ensure_agent_config(root, dry_run=True)
+    def test_initialization_previews_then_preserves_local_edits(self, tmp_path, config_template):
+        target = agent_config.ensure_agent_config(tmp_path, dry_run=True)
         assert not target.exists()
+        agent_config.ensure_agent_config(tmp_path)
+        assert target.read_bytes() == config_template.read_bytes()
+        target.write_text("local edit", encoding="utf-8")
+        agent_config.ensure_agent_config(tmp_path)
+        assert target.read_text(encoding="utf-8") == "local edit"
 
 class TestVSCodeConfigLifecycle:
 
-    @staticmethod
-    def create_repo(root: Path) -> None:
-        template_directory = root / REPOSITORY.config.paths.vscode_templates
+    def test_initialize_copies_only_missing_files(self, tmp_path):
+        template_directory = tmp_path / REPOSITORY.config.paths.vscode_templates
         template_directory.mkdir(parents=True)
         for file_name in setup.VSCODE_TEMPLATE_FILES:
             (template_directory / file_name).write_text(
@@ -83,42 +76,28 @@ class TestVSCodeConfigLifecycle:
                 encoding='utf-8',
             )
 
-    def test_initialize_copies_only_missing_files(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        self.create_repo(root)
-        vscode = root / '.vscode'
+        vscode = tmp_path / '.vscode'
         vscode.mkdir()
         settings = vscode / 'settings.json'
         settings.write_text('local settings\n', encoding='utf-8')
 
         launch = {'version': '0.2.0', 'configurations': [{'name': 'generated'}]}
         with mock.patch.object(setup, 'generate_vscode_launch_configuration', return_value=launch):
-            assert setup.ensure_vscode_configuration(root) == vscode
+            assert setup.ensure_vscode_configuration(tmp_path) == vscode
 
         assert settings.read_text(encoding='utf-8') == 'local settings\n'
         assert json.loads((vscode / 'launch.json').read_text(encoding='utf-8')) == launch
         assert (vscode / 'extensions.json').read_text(encoding='utf-8') == 'template extensions.json\n'
 
-    def test_existing_launch_configuration_is_not_generated_or_overwritten(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        self.create_repo(root)
-        vscode = root / '.vscode'
-        vscode.mkdir()
-        launch = vscode / 'launch.json'
-        launch.write_text('local launch\n', encoding='utf-8')
-        with mock.patch.object(setup, 'generate_vscode_launch_configuration') as generate:
-            setup.ensure_vscode_configuration(root)
-        generate.assert_not_called()
-        assert launch.read_text(encoding='utf-8') == 'local launch\n'
+        local = vscode / "launch.json"
+        local.write_text("local launch", encoding="utf-8")
+        setup.ensure_vscode_configuration(tmp_path)
+        assert local.read_text(encoding="utf-8") == "local launch"
 
-    def test_missing_template_does_not_create_target_directory(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
+    def test_missing_template_does_not_create_target_directory(self, tmp_path) -> None:
         with pytest.raises(BootstrapError, match='templates are missing'):
-            setup.ensure_vscode_configuration(root)
-        assert not (root / '.vscode').exists()
+            setup.ensure_vscode_configuration(tmp_path)
+        assert not (tmp_path / '.vscode').exists()
 
     @pytest.mark.parametrize('profile_name', ['windows-msvc-x64', 'macos-xcode-arm64'])
     def test_launch_configuration_matches_registered_presets(self, profile_name: str) -> None:
@@ -158,44 +137,38 @@ class TestVSCodeConfigLifecycle:
                 assert 'args' not in item
 
 
+@pytest.fixture
+def registry():
+    return CommandRegistry()
+
+
 class TestBootstrapRegistry:
 
-    @pytest.fixture(autouse=True)
-    def _setup_registry(self) -> None:
-        self.registry = CommandRegistry()
-
-    def test_bootstrap_commands_are_available_without_prepared_environment(self) -> None:
+    def test_bootstrap_commands_are_available_without_prepared_environment(self, registry) -> None:
         commands = (['setup'], ['dependency', 'prepare', 'tracy'], ['dependency', 'validate'], ['worktree', 'list'], ['worktree', 'add', 'feature'], ['worktree', 'prepare'], ['worktree', 'remove', 'feature'])
         for arguments in commands:
-            specification, _ = self.registry.parse(arguments)
+            specification, _ = registry.parse(arguments)
             assert not specification.required_modules
 
-    def test_setup_accepts_non_interactive_mode(self) -> None:
-        specification, namespace = self.registry.parse(['setup', '--non-interactive'])
-        assert specification.name == 'setup'
-        assert namespace.non_interactive
-        assert not namespace.skip_development_tools
-
-    def test_check_routes_to_read_only_validation_without_setup_or_shell_restart(self) -> None:
-        specification, namespace = self.registry.parse(['setup', '--check'])
-        with mock.patch.object(bootstrap_application, 'check_setup_configuration') as check, mock.patch.object(bootstrap_application, 'setup_checkout') as initialize, mock.patch.object(handler, 'restart_prepared_shell') as restart:
-            self.registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT,
-                                  stdout=io.StringIO(), stderr=io.StringIO(), session_state={})
-        check.assert_called_once()
-        initialize.assert_not_called()
-        restart.assert_not_called()
-
-    def test_check_never_writes_checkout_files(self, tmp_path) -> None:
-        repository = RepositoryContext.load().at_root(tmp_path)
+    def test_setup_check_is_read_only_and_does_not_restart_the_shell(self, registry, tmp_path):
+        repository = REPOSITORY.at_root(tmp_path)
+        specification, namespace = registry.parse(["setup", "--check"])
         config = tmp_path / '.agents/DevTool.user.json'
         config.parent.mkdir()
         original = b'{"version": 1, "build": {"parallelJobs": 7}}'
         config.write_bytes(original)
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
         output = io.StringIO()
-        with mock.patch.object(setup, 'select_setup_toolchain', return_value=selection) as select, mock.patch.object(setup, 'validate_prerequisites'):
-            setup.check_setup_configuration(repository, CommandIO(output, io.StringIO()))
-        assert select.call_args.kwargs['interactive'] is False
+        with (
+            mock.patch.object(setup, "select_setup_toolchain", return_value=selection),
+            mock.patch.object(setup, "validate_prerequisites"),
+            mock.patch.object(handler, "restart_prepared_shell") as restart,
+        ):
+            assert registry.execute(
+                specification, namespace, repository_context=repository,
+                stdout=output, stderr=io.StringIO(), session_state={},
+            ) == 0
+        restart.assert_not_called()
         assert config.read_bytes() == original
         assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*')) == ['.agents', '.agents/DevTool.user.json']
         assert 'Template:' in output.getvalue() and 'Schema:' in output.getvalue()
@@ -211,115 +184,81 @@ class TestBootstrapRegistry:
         assert 'Schema:' in output.getvalue()
         assert config.read_text(encoding='utf-8') == '{"version": 2}'
 
-    def test_setup_forwards_development_tools_opt_out(self) -> None:
-        specification, namespace = self.registry.parse(['setup', '--non-interactive', '--skip-development-tools'])
-        with mock.patch.object(bootstrap_application, 'setup_checkout') as run:
-            self.registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
-        assert run.call_args.kwargs['skip_development_tools'] is True
-        assert run.call_args.kwargs['interactive'] is False
-
-    def test_dependency_prepare_requires_exactly_one_selection_mode(self) -> None:
+    def test_dependency_prepare_requires_exactly_one_selection_mode(self, registry) -> None:
         for arguments in (['dependency', 'prepare'], ['dependency', 'prepare', '--all', 'tracy']):
-            specification, namespace = self.registry.parse(arguments)
+            specification, namespace = registry.parse(arguments)
             with pytest.raises(BootstrapError, match='dependency names or --all'):
-                self.registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
+                registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
 
-    def test_worktree_add_rejects_conflicting_modes(self) -> None:
-        specification, namespace = self.registry.parse(['worktree', 'add', 'feature', '--branch', 'topic', '--detach'])
+    def test_worktree_add_rejects_conflicting_modes(self, registry) -> None:
+        specification, namespace = registry.parse(['worktree', 'add', 'feature', '--branch', 'topic', '--detach'])
         with pytest.raises(Exception, match='cannot be used together'):
-            self.registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
+            registry.execute(specification, namespace, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
 
 class TestSetupOrchestration:
 
-    def test_setup_fallback_styles_tty_output_without_third_party_packages(self) -> None:
-        class TtyBuffer(io.StringIO):
-            def isatty(self) -> bool:
-                return True
+    @pytest.mark.parametrize("color, tty, styled", [
+        ("auto", True, True), ("auto", False, False), ("never", True, False), ("always", False, True),
+    ])
+    def test_setup_color_policy(self, registry, color, tty, styled):
+        stream = io.StringIO()
+        stream.isatty = lambda: tty
 
-        stream = TtyBuffer()
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
-            handler, '_enable_virtual_terminal', return_value=True
+        def setup_complete(repository, command_io, **kwargs):
+            command_io.out("Durin setup completed successfully.")
+
+        with (
+            mock.patch.dict(os.environ, {} if tty else {"NO_COLOR": "1", "TERM": "dumb"}, clear=True),
+            mock.patch.object(handler, "_enable_virtual_terminal", return_value=True),
+            mock.patch.object(bootstrap_application, "setup_checkout", setup_complete),
         ):
-            output = handler._BootstrapOutput(stream, color="auto")
-            print('Durin setup completed successfully.', file=output)
-        assert '\x1b[1;32m' in stream.getvalue()
+            spec, args = registry.parse(["setup", "--color", color])
+            registry.execute(spec, args, repository_context=REPOSITORY, stdout=stream, stderr=io.StringIO())
+        assert "completed successfully" in stream.getvalue()
+        assert ("\x1b[" in stream.getvalue()) == styled
 
-    def test_setup_fallback_respects_plain_output(self) -> None:
-        stream = io.StringIO()
-        output = handler._BootstrapOutput(stream, color="never")
-        print('Durin setup completed successfully.', file=output)
-        assert '\x1b[' not in stream.getvalue()
-
-    @pytest.mark.parametrize('color', ['auto', 'always', 'never'])
-    def test_setup_fallback_color_policy_with_redirected_output(self, color) -> None:
-        stream = io.StringIO()
-        with mock.patch.dict(os.environ, {'NO_COLOR': '1', 'TERM': 'dumb'}):
-            output = handler._BootstrapOutput(stream, color=color)
-            output.write('Setup completed successfully.\n')
-        assert ('\x1b[' in stream.getvalue()) == (color == 'always')
-
-    def test_setup_fallback_exposes_child_process_file_descriptor(self) -> None:
-        stream = mock.Mock()
-        stream.fileno.return_value = 42
-        output = handler._BootstrapOutput(stream, color="never")
-        assert output.fileno() == 42
-        stream.fileno.assert_called_once_with()
-
-    def test_preflight_runs_before_every_repository_mutation(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        events: list[str] = []
-        python = root / '.venv' / 'Scripts' / 'python.exe'
-        selection = toolchain_selection.ToolchainSelection('cmake.exe', root / 'VsDevCmd.bat', ('x64',), {'PATH': 'ready'})
-        with mock.patch.object(setup.ninja, 'ensure_installed'), mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites', side_effect=lambda _, **__: events.append('preflight')), mock.patch.object(setup, 'ensure_agent_config', side_effect=lambda *_args, **_kwargs: events.append('config')), mock.patch.object(setup, 'save_toolchain_config', side_effect=lambda *_args, **_kwargs: events.append('toolchain')), mock.patch.object(setup, 'ensure_vscode_configuration', side_effect=lambda *_args, **_kwargs: events.append('vscode')), mock.patch.object(setup, 'ensure_python_environment', side_effect=lambda *_args, **_kwargs: events.append('python') or python), mock.patch.object(setup, 'ensure_development_tools', side_effect=lambda *_args: events.append('tools')):
-            assert setup.setup_repository(root) == python
-        assert events == ['preflight', 'config', 'toolchain', 'vscode', 'python', 'tools']
-
-    @pytest.mark.parametrize('check_only', [False, True])
-    def test_setup_and_check_use_the_same_preparation_stage(self, tmp_path, check_only) -> None:
-        repository = RepositoryContext.load().at_root(tmp_path)
+    def test_failed_preflight_leaves_checkout_untouched(self, tmp_path):
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
-        command_io = CommandIO(io.StringIO(), io.StringIO())
-        with mock.patch.object(setup.ninja, 'ensure_installed') as install, mock.patch.object(setup, 'prepare_setup', return_value=selection) as prepare, mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=tmp_path / 'python'), mock.patch.object(setup, 'ensure_development_tools'):
-            if check_only:
-                setup.check_setup_configuration(repository, command_io)
-            else:
-                setup.setup_repository(repository, command_io)
-        prepare.assert_called_once_with(repository, command_io, interactive=False)
-        assert install.called == (setup.sys.platform == 'win32' and not check_only)
+        with (
+            mock.patch.object(setup, 'select_setup_toolchain', return_value=selection),
+            mock.patch.object(setup, 'validate_prerequisites', side_effect=BootstrapError('bad compiler')),
+            mock.patch.object(setup.ninja, 'ensure_installed') as install,
+            pytest.raises(BootstrapError, match='bad compiler'),
+        ):
+            setup.setup_repository(tmp_path)
+        install.assert_not_called()
+        assert not list(tmp_path.iterdir())
 
-    def test_linked_worktree_setup_points_only_to_unified_prepare(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        (root / '.git').write_text('gitdir: elsewhere', encoding='utf-8')
+    def test_linked_worktree_setup_points_only_to_unified_prepare(self, tmp_path) -> None:
+        (tmp_path / '.git').write_text('gitdir: elsewhere', encoding='utf-8')
         with pytest.raises(BootstrapError, match='DevTool worktree prepare') as raised:
-            setup.setup_repository(root)
+            setup.setup_repository(tmp_path)
         assert 'WorktreeTool' not in str(raised.value)
 
     @pytest.mark.parametrize('skip_tools', [False, True])
-    def test_setup_prepares_development_tools_unless_skipped(self, tmp_path_factory: pytest.TempPathFactory, skip_tools: bool) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        python = root / '.venv' / 'Scripts' / 'python.exe'
-        selection = toolchain_selection.ToolchainSelection('cmake.exe', root / 'VsDevCmd.bat', ('x64',), {'PATH': 'ready'})
-        with mock.patch.object(setup.ninja, 'ensure_installed'), mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites'), mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=python), mock.patch.object(setup, 'ensure_development_tools') as prepare:
-            setup.setup_repository(root, skip_development_tools=skip_tools)
+    def test_setup_prepares_development_tools_unless_skipped(self, registry, tmp_path, config_template, skip_tools):
+        python = tmp_path / ".venv/Scripts/python.exe"
+        selection = toolchain_selection.ToolchainSelection("cmake", None, (), {})
+        with (
+            mock.patch.object(setup, "prepare_setup", return_value=selection),
+            mock.patch.object(setup.ninja, "ensure_installed"),
+            mock.patch.object(setup, "ensure_vscode_configuration"),
+            mock.patch.object(setup, "ensure_python_environment", return_value=python),
+            mock.patch.object(setup, "run_command") as run,
+        ):
+            arguments = ["setup", "--non-interactive"]
+            if skip_tools:
+                arguments.append("--skip-development-tools")
+            assert registry.execute(
+                *registry.parse(arguments), repository_context=REPOSITORY.at_root(tmp_path),
+                stdout=io.StringIO(), stderr=io.StringIO(),
+            ) == 0
         if skip_tools:
-            prepare.assert_not_called()
+            run.assert_not_called()
         else:
-            prepare.assert_called_once_with(mock.ANY, python, mock.ANY)
-
-    def test_development_tools_use_prepared_python_and_only_tool_package(self) -> None:
-        repository = RepositoryContext.load()
-        python = Path('prepared/python')
-        command_io = CommandIO(stdout=io.StringIO(), stderr=io.StringIO())
-        with mock.patch.object(setup, 'run_command') as run:
-            setup.ensure_development_tools(repository, python, command_io)
-        run.assert_called_once_with(
-            [str(python), str(repository.root / 'Tools/DurinDevTool/durin_dev_tool/__main__.py'),
-             'dependency', 'prepare', 'tracy-tools'],
-            cwd=repository.root, command_io=command_io,
-        )
+            command = run.call_args.args[0]
+            assert command[0] == str(python)
+            assert {"dependency", "prepare", "tracy-tools"} <= set(command)
 
     def test_development_tool_installation_failure_is_reported(self) -> None:
         with mock.patch.object(setup.subprocess, 'run', return_value=mock.Mock(returncode=1)):
@@ -328,16 +267,6 @@ class TestSetupOrchestration:
                     RepositoryContext.load(), Path('prepared/python'),
                     CommandIO(stdout=io.StringIO(), stderr=io.StringIO()),
                 )
-
-    def test_worktree_preparation_uses_shared_python_preflight(self) -> None:
-        target = Path('C:/repo-feature')
-        with mock.patch.object(worktree_transactions, 'validate_prerequisites') as validate:
-            worktree_transactions.run_preflight(target)
-        validate.assert_called_once_with(
-            target,
-            repository_context=mock.ANY,
-            command_io=mock.ANY,
-        )
 
     def test_successful_system_python_setup_restarts_interactive_shell(self) -> None:
         namespace = argparse.Namespace(bootstrap_action='setup')

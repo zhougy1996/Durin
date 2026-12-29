@@ -2,18 +2,13 @@ import pytest
 import io
 import os
 import threading
-from pathlib import Path
 from unittest import mock
-from . import build_request_fixtures as request_fixtures
-from durin_dev_tool.build import errors, models, settings
+from durin_dev_tool.build import errors, models
 from durin_dev_tool.build import process as build_process
 from durin_dev_tool.build.output import BuildOutput
 
 
 class TestCore:
-    make_profile = staticmethod(request_fixtures.make_profile)
-    make_preset = staticmethod(request_fixtures.make_preset)
-
     @pytest.mark.parametrize('mode, terminal, agent, heartbeat', [
         (models.OutputMode.AUTO, False, False, True),
         (models.OutputMode.COMPACT, True, False, True),
@@ -84,92 +79,68 @@ class TestCore:
         assert 'still running' in stdout.getvalue()
         assert 'Latest progress' not in stdout.getvalue()
 
-    def test_transcript_retains_latest_configure_status(self) -> None:
-        transcript = build_process.CommandTranscript()
-        transcript.add('-- Configuring done (1.0s)\n')
-        transcript.add('routine diagnostic\n')
-        assert transcript.latest_progress == '-- Configuring done (1.0s)'
-        transcript.add('[3/4] Linking CXX executable app\n')
-        assert transcript.latest_progress == '[3/4] Linking CXX executable app'
-
-    def test_keyboard_interrupt_terminates_child_process_tree(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        process = mock.Mock()
-        process.stdout = io.StringIO()
-        process.wait.side_effect = KeyboardInterrupt
+    @pytest.mark.parametrize("failure, error, message", [
+        (KeyboardInterrupt(), errors.BuildToolInterruptedError, None),
+        (build_process.subprocess.TimeoutExpired("CoreTests", 0), errors.BuildToolError, "timed out"),
+    ])
+    def test_interrupted_command_terminates_process_tree(self, tmp_path, failure, error, message):
+        process = mock.Mock(stdout=io.StringIO())
+        process.wait.side_effect = failure
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=Path(directory) / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process), mock.patch.object(build_process, 'terminate_process_tree') as terminate:
-            with pytest.raises(errors.BuildToolInterruptedError):
-                build_process.run_command(['cmake', '--version'], environment={}, output=output)
-        terminate.assert_called_once_with(process, cwd=settings.default_build_paths().root)
+        with (
+            mock.patch.object(build_process.subprocess, "Popen", return_value=process),
+            mock.patch.object(build_process, "terminate_process_tree") as terminate,
+            pytest.raises(error, match=message),
+        ):
+            build_process.run_command(["CoreTests"], environment={}, output=output, timeout_seconds=1,
+                                      cwd=tmp_path, state_directory=tmp_path)
+        assert terminate.call_args.args[0] is process
 
-    @pytest.mark.parametrize('compiling', [False, True])
-    def test_run_command_launch_options(self, tmp_path_factory: pytest.TempPathFactory, compiling: bool) -> None:
-        process = mock.Mock()
-        process.stdout = io.StringIO()
+    @pytest.mark.skipif(os.name != "nt", reason="Windows process priority")
+    @pytest.mark.parametrize("compiling", [False, True])
+    def test_only_compilers_use_below_normal_priority(self, tmp_path, compiling):
+        process = mock.Mock(stdout=io.StringIO())
         process.wait.return_value = 0
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=Path(directory) / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process) as popen:
-            build_process.run_command(['cmake', '--version'], environment={}, output=output, compiling=compiling)
-        if os.name == 'nt':
-            expected = build_process.subprocess.CREATE_NEW_PROCESS_GROUP
-            if compiling:
-                expected |= build_process.subprocess.BELOW_NORMAL_PRIORITY_CLASS
-            assert popen.call_args.kwargs['creationflags'] == expected
-        else:
-            assert 'creationflags' not in popen.call_args.kwargs
-        assert popen.call_args.kwargs['close_fds']
-        assert popen.call_args.kwargs['stdout'] is build_process.subprocess.PIPE
-    def test_unavailable_command_log_prevents_child_launch(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        unavailable = Path(directory) / 'unavailable'
-        unavailable.write_text('not a directory', encoding='utf-8')
-        log_path = unavailable / 'command.log'
+        with mock.patch.object(build_process.subprocess, "Popen", return_value=process) as popen:
+            build_process.run_command(["cmake"], environment={}, output=output, compiling=compiling,
+                                      cwd=tmp_path, state_directory=tmp_path)
+        flags = popen.call_args.kwargs["creationflags"]
+        assert flags & build_process.subprocess.CREATE_NEW_PROCESS_GROUP
+        assert bool(flags & build_process.subprocess.BELOW_NORMAL_PRIORITY_CLASS) == compiling
+
+    def test_unavailable_command_log_prevents_child_launch(self, tmp_path):
+        unavailable = tmp_path / "unavailable"
+        unavailable.touch()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        child = [os.sys.executable, '-c', "print('x' * 1_000_000)"]
-        with mock.patch.object(build_process, 'command_log_path', return_value=log_path), mock.patch.object(build_process.subprocess, 'Popen') as popen, pytest.raises(errors.BuildToolError, match='Could not capture command output') as raised:
-            build_process.run_command(child, environment=os.environ, output=output)
-        popen.assert_not_called()
-        assert raised.value.log_path == log_path
-        assert str(log_path) in str(raised.value)
-        assert isinstance(raised.value.__cause__, OSError)
-    def test_command_timeout_terminates_child_process_tree(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        process = mock.Mock()
-        process.stdout = io.StringIO('compiler.cpp(7): error C1234: broken\n')
-        process.wait.side_effect = build_process.subprocess.TimeoutExpired(['CoreTests'], 0)
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=Path(directory) / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process), mock.patch.object(build_process, 'terminate_process_tree') as terminate, pytest.raises(errors.BuildToolError, match='timed out'):
-            build_process.run_command(['CoreTests'], environment={}, output=output, timeout_seconds=0.001)
-        terminate.assert_called_once_with(process, cwd=settings.default_build_paths().root)
-    def test_compact_command_output_is_logged_and_failure_is_summarized(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+        child = [os.sys.executable, "-c", "open('started', 'w').close()"]
+        with pytest.raises(errors.BuildToolError, match="Could not capture command output") as raised:
+            build_process.run_command(child, environment=os.environ, output=output,
+                                      cwd=tmp_path, state_directory=unavailable)
+        assert not (tmp_path / "started").exists()
+        assert str(unavailable) in str(raised.value)
+
+    def test_compact_command_output_is_logged_and_failure_is_summarized(self, tmp_path):
         stdout = io.StringIO()
         output = BuildOutput(color="never", output_mode=models.OutputMode.COMPACT, stdout=stdout, stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        log_path = Path(directory) / 'command.log'
-        with mock.patch.object(build_process, 'command_log_path', return_value=log_path):
-            with pytest.raises(errors.BuildToolError) as raised:
-                build_process.run_command([os.sys.executable, '-c', "print('noise'); print('source.cpp(9): error C1000: failed'); raise SystemExit(1)"], environment=os.environ, output=output)
-        assert 'noise' in log_path.read_text(encoding='utf-8')
-        assert '\nnoise\n' not in stdout.getvalue()
-        assert 'error C1000' in raised.value.output_excerpt
-        assert raised.value.log_path == log_path
-    def test_full_command_output_streams_and_is_logged(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+        script = "print('noise'); print('source.cpp(9): error C1000: failed'); raise SystemExit(1)"
+        with pytest.raises(errors.BuildToolError) as raised:
+            build_process.run_command([os.sys.executable, "-c", script], environment=os.environ,
+                                      output=output, cwd=tmp_path, state_directory=tmp_path)
+        assert "noise" in raised.value.log_path.read_text(encoding="utf-8").splitlines()
+        assert "\nnoise\n" not in stdout.getvalue()
+        assert "error C1000" in raised.value.output_excerpt
+
+    @pytest.mark.parametrize("mode", [models.OutputMode.FULL, models.OutputMode.COMPACT])
+    def test_command_logs_output_and_preserves_test_summary(self, tmp_path, mode):
         stdout = io.StringIO()
-        output = BuildOutput(color="never", output_mode=models.OutputMode.FULL, stdout=stdout, stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        log_path = Path(directory) / 'command.log'
-        with mock.patch.object(build_process, 'command_log_path', return_value=log_path):
-            build_process.run_command([os.sys.executable, '-c', "print('visible child output')"], environment=os.environ, output=output)
-        assert 'visible child output' in log_path.read_text(encoding='utf-8')
-        assert 'visible child output' in stdout.getvalue()
-    def test_compact_command_output_preserves_gtest_summary(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", output_mode=models.OutputMode.COMPACT, stdout=stdout, stderr=io.StringIO())
-        child_script = "print('[==========] 122 tests from 25 test suites ran. (100 ms total)'); print('[  PASSED  ] 122 tests.')"
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=Path(directory) / 'command.log'):
-            build_process.run_command([os.sys.executable, '-c', child_script], environment=os.environ, output=output)
-        assert '122 tests from 25 test suites ran' in stdout.getvalue()
-        assert '[  PASSED  ] 122 tests.' in stdout.getvalue()
+        output = BuildOutput(color="never", output_mode=mode, stdout=stdout, stderr=io.StringIO())
+        script = ("print('routine output'); print('[==========] 122 tests from 25 test suites ran. (100 ms total)'); "
+                  "print('[  PASSED  ] 122 tests.')")
+        build_process.run_command([os.sys.executable, "-c", script], environment=os.environ,
+                                  output=output, cwd=tmp_path, state_directory=tmp_path)
+        assert any("routine output" in path.read_text(encoding="utf-8").splitlines() for path in tmp_path.rglob("*.log"))
+        lines = stdout.getvalue().splitlines()
+        assert ("routine output" in lines) == (mode == models.OutputMode.FULL)
+        assert any(line.startswith("[==========] 122 tests from 25 test suites ran") for line in lines)
+        assert "[  PASSED  ] 122 tests." in lines

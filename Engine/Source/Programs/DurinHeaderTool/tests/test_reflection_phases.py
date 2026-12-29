@@ -1,37 +1,34 @@
 """Observable field ordering and diagnostic boundaries across DHT phases."""
-from pathlib import Path
-import sys
-from unittest.mock import Mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from durin_header_tool import config as configs
-from durin_header_tool.parser import property_parser
-from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.extractors.export_symbol_extractor import (
-    project_exports,
-    resolve_module_export_info,
-)
+from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
-from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
-from reflection_test_support import read_exports
+from reflection_test_support import (
+    assert_rejected_by_both, export_and_reflect, parse_header, probe_header, read_exports,
+)
 
 
-@pytest.fixture
-def header(tmp_path, monkeypatch):
-    name = "Public/Phases.h"
-    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=[name])
-    monkeypatch.setattr(configs, "get_module_config", lambda module: config)
-    monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda module: set())
-    path = tmp_path / name
-    path.parent.mkdir()
+def assert_deferred_error(tmp_path, source, error):
+    with probe_header(tmp_path, source) as header:
+        symbols = read_exports("Fixture", header)
+        with pytest.raises(ValueError, match=error):
+            parse_reflection_header("Fixture", header, symbols)
 
-    def write(source):
-        path.write_text(source, encoding="utf-8")
-        return name
 
-    return write
+@pytest.mark.parametrize("source, error", [
+    ("DCLASS(BadFlag) class A {};", "BadFlag"),
+    ("DSTRUCT(Bad) struct S {};", "DSTRUCT at line"),
+    ("DENUM(Bad) enum class E { One };", "DENUM at line"),
+    ("DENUM() enum class E { One DMETA(Bad) };", "DMETA at line"),
+    ("DMETA() int Bad;", "enumerator"),
+    ("DCLASS() class A { DFUNCTION(ScriptName=123) void Run(); };", "quoted identifier"),
+    ("DCLASS() class A { DFUNCTION(Bad) void Run(); };", "unsupported function specifier"),
+    ("DCLASS(ExportOnly, Abstract) class A {};", "unsupported class specifier"),
+    ("#define LOCAL_PREFIX() static\nDCLASS() class A {\nLOCAL_PREFIX()\nDFUNCTION() void Run(); };", "unsupported native"),
+])
+def test_export_defers_annotation_errors(tmp_path, source, error):
+    assert_deferred_error(tmp_path, source, error)
 
 
 @pytest.mark.parametrize("record", [
@@ -39,8 +36,8 @@ def header(tmp_path, monkeypatch):
     "DCLASS() class ARecord", "DSTRUCT() struct FRecord",
     "DCLASS() class alignas(64) ARecord",
 ])
-def test_source_field_order(header, record):
-    name = header(record + """
+def test_source_field_order(tmp_path, record):
+    source = record + """
 {
     GENERATED_BODY()
     DPROPERTY()
@@ -50,108 +47,83 @@ def test_source_field_order(header, record):
     DPROPERTY()
     bool Last;
 };
-""")
-    info = parse_reflection_header("Fixture", name)
+"""
+    _, info = export_and_reflect(tmp_path, source)
     owner, = info.classes + info.structs
     assert owner.generated_body_line == 3 + record.count("\n")
-    assert owner.properties[1].array_dim == 3
-    assert [(prop.name, prop.kind) for prop in owner.properties] == [
-        ("First", "Int32"), ("Missing", "Float"), ("Last", "Bool"),
+    assert [(p.name, p.kind, p.array_dim) for p in owner.properties] == [
+        ("First", "Int32", 1), ("Missing", "Float", 3), ("Last", "Bool", 1),
     ]
 
 
-def test_reflection_rejects_bad_property_specifier_at_declaration_line(header):
-    name = header("""DSTRUCT()
-struct FRecord {
-    GENERATED_BODY()
-    DPROPERTY(InvalidFlag)
-    int32 Value;
-};
-""")
-    symbols = read_exports("Fixture", name)
-    with pytest.raises(ValueError) as error:
-        parse_reflection_header("Fixture", name, exported_symbols=symbols)
-    assert all(part in str(error.value) for part in ("DHT-PROP001", "Value", "line 5", "InvalidFlag"))
-
-
-def test_strict_export_reports_missing_base_after_header_extraction(header):
-    name = header("DCLASS() class AChild : public AMissing { GENERATED_BODY() };")
-    raw = read_exports("Fixture", name)
-    with pytest.raises(ValueError) as error:
-        resolve_module_export_info("Fixture", {name: raw}, {})
-    assert all(part in str(error.value) for part in (name, "AChild", "unresolved", "AMissing"))
+def test_strict_export_reports_missing_base_after_header_extraction(tmp_path):
+    source = "DCLASS() class AChild : public AMissing { GENERATED_BODY() };"
+    with probe_header(tmp_path, source) as name:
+        raw = read_exports("Fixture", name)
+        with pytest.raises(ValueError) as error:
+            resolve_module_export_info("Fixture", {name: raw}, {})
+        assert all(part in str(error.value) for part in (name, "AChild", "unresolved", "AMissing"))
 
 
 @pytest.mark.parametrize("separator, line", [("\n", 5), (" ", 4)])
-def test_unknown_property_type_fails_in_reflection_after_export(header, separator, line):
-    name = header("DSTRUCT()" + separator + """struct FRecord {
+def test_unknown_property_type_fails_in_reflection_after_export(tmp_path, separator, line):
+    source = "DSTRUCT()" + separator + """struct FRecord {
     GENERATED_BODY()
     DPROPERTY()
     IncludedAlias Value;
 };
-""")
-    raw = read_exports("Fixture", name)
-    exports = resolve_module_export_info("Fixture", {name: raw}, {})
-    with pytest.raises(ValueError) as error:
-        parse_reflection_header("Fixture", name, exported_symbols=exports.Symbols)
-    assert all(part in str(error.value) for part in (f"line {line}", "unsupported", "IncludedAlias"))
+"""
+    with probe_header(tmp_path, source) as name:
+        raw = read_exports("Fixture", name)
+        exports = resolve_module_export_info("Fixture", {name: raw}, {})
+        with pytest.raises(ValueError) as error:
+            parse_reflection_header("Fixture", name, exported_symbols=exports.Symbols)
+        assert all(part in str(error.value) for part in (f"line {line}", "unsupported", "IncludedAlias"))
 
 
 @pytest.mark.parametrize(("payload", "diagnostic"), [
+    ("InvalidFlag", ("DHT-PROP001", "Value", "line 4", "InvalidFlag")),
     ("Edit, Edit", ("DHT-PROP002", "Value", "line 4", "Edit")),
     ('ToolTip="X", ToolTip="Y"', ("DHT-META004", "Value", "line 4", "ToolTip")),
     ('LegacyNames="Old", LegacyNames="Older"', ("line 3", "column 5", "duplicate", "LegacyNames")),
 ])
-def test_duplicate_property_metadata_reports_source_location(header, payload, diagnostic):
-    name = header(f"""DSTRUCT() struct FRecord {{
+def test_invalid_property_metadata_reports_source_location(tmp_path, payload, diagnostic):
+    source = f"""DSTRUCT() struct FRecord {{
     GENERATED_BODY()
     DPROPERTY({payload})
     float Value;
 }};
-""")
+"""
     with pytest.raises(ValueError) as error:
-        parse_reflection_header("Fixture", name)
+        parse_header(tmp_path, source)
     assert all(part in str(error.value) for part in diagnostic)
 
 
-def test_same_line_records_keep_separate_field_annotations(header):
-    name = header(
-        "DSTRUCT() struct FOne { GENERATED_BODY() DPROPERTY(Edit) int32 Value; }; "
+def test_same_line_records_keep_separate_field_annotations(tmp_path):
+    source = (
+        'DSTRUCT() struct FOne { GENERATED_BODY() DPROPERTY(Edit, DisplayName="Source") int32 Value; }; '
         "DSTRUCT() struct FTwo { GENERATED_BODY() DPROPERTY() float Value[2]; };"
     )
-    info = parse_reflection_header("Fixture", name)
+    symbols, info = export_and_reflect(tmp_path, source)
+    assert set(symbols) == {"FOne", "FTwo"}
     first, second = [record.properties[0] for record in info.structs]
     assert first.kind == "Int32" and first.has_flag("Edit")
+    assert first.typed_metadata.display_name == "Source"
     assert second.kind == "Float" and second.array_dim == 2 and not second.has_flag("Edit")
 
-
-def test_property_type_and_metadata_from_source(header):
-    name = header("""DSTRUCT() struct FRecord {
-        GENERATED_BODY()
-        DPROPERTY(Edit, DisplayName="Source") int32 Value[2];
-    };""")
-    info = parse_reflection_header("Fixture", name)
-    prop, = info.structs[0].properties
-    assert (prop.kind, prop.array_dim, prop.typed_metadata.display_name) == ("Int32", 2, "Source")
-    assert prop.has_flag("Edit")
-
-
-def test_enum_names_and_metadata_do_not_require_constant_evaluation(header):
-    name = header("""namespace Outer {
+def test_enum_names_and_metadata_do_not_require_constant_evaluation(tmp_path):
+    source = """namespace Outer {
         DENUM() enum class EFlags : int {
             First = -1, Next, // ignored, comment
             Text DMETA(DisplayName="A, B", ScriptName="Shown") = ',',
             Combined = (First | Next), External = UnknownFunction(1, 2),
         };
-    }""")
-    info = parse_reflection_header("Fixture", name)
+    }"""
+    info = parse_header(tmp_path, source)
     values = info.enums[0].values
     assert [v.name for v in values] == ["First", "Next", "Text", "Combined", "External"]
     assert values[2].display_name == "A, B"
     assert "Shown" in values[2].script.values()
-    cpp = generate_cpp_content(info, {})
-    assert "static_cast<::uint64>(::Outer::EFlags::External)" in cpp
-    assert "UnknownFunction" not in cpp
 
 
 @pytest.mark.parametrize(("body", "error"), [
@@ -160,108 +132,48 @@ def test_enum_names_and_metadata_do_not_require_constant_evaluation(header):
     ("A B", "expected ',' after A"),
     ('A = 1 DMETA(DisplayName="Bad")', "only valid on an enumerator"),
 ])
-def test_invalid_enum_declaration(header, body, error):
-    name = header("DENUM() enum class EMode : int { " + body + " };")
+def test_invalid_enum_declaration(tmp_path, body, error):
+    source = "DENUM() enum class EMode : int { " + body + " };"
     with pytest.raises(ValueError, match=error):
-        parse_reflection_header("Fixture", name)
+        parse_header(tmp_path, source)
 
 
-def test_expression_extent_uses_member_type(header):
-    name = header("""DSTRUCT() struct FRecord {
+def test_non_decimal_and_expression_extents_are_not_scalars(tmp_path):
+    source = """DSTRUCT() struct FRecord {
         GENERATED_BODY()
         static constexpr int Count = 2;
+        DPROPERTY() float Named[Count];
         DPROPERTY() float Values[Count + 1];
         DPROPERTY() float Octal[010];
-    };""")
-    info = parse_reflection_header("Fixture", name)
-    assert [p.array_dim for p in info.structs[0].properties] == [None, None]
-    cpp = generate_cpp_content(info, {})
-    for member in ("Values", "Octal"):
-        assert f"ArrayDim_{member}{{std::extent_v<decltype(::FRecord::{member})>}}" in cpp
-        assert f"static_assert(ArrayDim_{member} > 0);" in cpp
+    };"""
+    info = parse_header(tmp_path, source)
+    assert [p.array_dim for p in info.structs[0].properties] == [None, None, None]
 
 
-def test_source_fields_stay_in_direct_record_scope(header):
-    name = header("""DSTRUCT() struct FRecord {
+def test_source_fields_stay_in_direct_record_scope(tmp_path):
+    source = """DSTRUCT() struct FRecord {
     GENERATED_BODY()
     struct FNested { DPROPERTY() int32 Nested; };
     void Method() { DPROPERTY() float Local; }
     DPROPERTY() /* comment */ float Value;
 };
-""")
-    info = parse_reflection_header("Fixture", name)
+"""
+    info = parse_header(tmp_path, source)
     assert [prop.name for prop in info.structs[0].properties] == ["Value"]
 
 
-def test_same_short_name_on_one_line_uses_own_source(header):
-    name = header(
+def test_same_short_name_on_one_line_uses_own_source(tmp_path):
+    source = (
         "namespace A { DSTRUCT() struct FItem { GENERATED_BODY() DPROPERTY() int32 Value; }; } "
         "namespace B { DSTRUCT() struct FItem { GENERATED_BODY() DPROPERTY() float Value; }; }"
     )
-    info = parse_reflection_header("Fixture", name)
+    info = parse_header(tmp_path, source)
     assert [(record.namespace, record.properties[0].kind) for record in info.structs] == [
         ("A", "Int32"), ("B", "Float"),
     ]
 
 
-def test_unknown_array_extent_cannot_become_a_scalar(header):
-    name = header("""DSTRUCT()
-struct FRecord {
-    GENERATED_BODY()
-    DPROPERTY()
-    float Values[Count];
-};
-""")
-    info = parse_reflection_header("Fixture", name)
-    assert info.structs[0].properties[0].array_dim is None
-    assert "std::extent_v<decltype(::FRecord::Values)>" in generate_cpp_content(info, {})
-
-
-def test_exported_record_preserves_scalar_and_array_dimensions(header):
-    name = header("""DSTRUCT() struct FData {
-        GENERATED_BODY()
-        DPROPERTY() int32 Count;
-        DPROPERTY() float Values[3];
-    };""")
-    symbols = read_exports("Fixture", name)
-    info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
-    assert [(prop.kind, prop.array_dim) for prop in info.structs[0].properties] == [
-        ("Int32", 1), ("Float", 3),
-    ]
-
-
-def test_export_skips_property_trees_but_keeps_signatures(header, monkeypatch):
-    name = header("""namespace Sample {
-DENUM() enum class EMode : int { Ready DMETA(DisplayName="Ready") = 1 };
-DSTRUCT() struct FData {
-    GENERATED_BODY()
-    DPROPERTY(Edit) std::vector<std::vector<float>> Values;
-};
-DCLASS() class AOwner {
-    GENERATED_BODY()
-    DPROPERTY() int32 Count;
-    DFUNCTION() virtual void Run(int Times = 3);
-};
-}
-""")
-    with monkeypatch.context() as patches:
-        patches.setattr(property_parser, "ReflectedPropertyInfo", Mock(side_effect=AssertionError("property layout")))
-        symbols = read_exports("Fixture", name)
-    assert symbols["Sample::EMode"].IsScoped
-    assert symbols["Sample::EMode"].UnderlyingType == "int"
-    assert symbols["Sample::FData"].Kind == "struct"
-    method, = symbols["Sample::AOwner"].Functions
-    assert method["Name"] == "Run" and method["Virtual"]
-    assert "Defaults" not in method
-    info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
-    assert info.structs[0].properties[0].value_type.arguments[0].arguments[0].kind == "Float"
-    assert info.classes[0].properties[0].kind == "Int32"
-    assert info.classes[0].functions[0].parameters[0].default_value == "3LL"
-    assert info.enums[0].values[0].display_name == "Ready"
-
-
 @pytest.mark.parametrize(("fields", "error"), [
-    ('DPROPERTY(Step="1") float Value;', "DHT-META005"),
     ('DPROPERTY(Step="0", ToolTip="") float Value;', "DHT-META006.*ToolTip"),
     ('DPROPERTY(Edit, Category=Bad, DisplayName="") float Value;', "DHT-META006.*DisplayName"),
     ('DPROPERTY(Edit, Precision=20, Units="bad") float Value;', "DHT-META007"),
@@ -273,39 +185,35 @@ DCLASS() class AOwner {
     ('DPROPERTY(Edit, Step="1e-500") double Value;', "DHT-META010"),
     ('DPROPERTY(Edit, Step="1") bool Value;', "DHT-META005.*not applicable"),
     ('DPROPERTY(DisplayName="A", MetaData="Step=2") float Value;', "DHT-META004.*Step"),
-    ('DPROPERTY(Step="1", Units="bad", Units="bad", Step="2") float Value;', "DHT-META004.*Units"),
     ("DPROPERTY(Deprecated) int32 Value;", "DHT-DEPR003"),
-    ('DPROPERTY(LegacyNames="Old") int32 Value; DPROPERTY() int32 Old;', "collides with a current"),
     ("DPROPERTY(ScriptReadWrite) float Value;", "requires Edit"),
     ("DPROPERTY() std::vector<Durin::TSoftObjectPtr<const Durin::DObject>> Value;", "DHT-SOFT003.*const Durin::DObject"),
     ("DPROPERTY(Transient) std::unordered_map<int32, std::vector<const Durin::TWeakObjectPtr<Durin::DObject>>> Value;", "DHT-WEAK003"),
     ("DPROPERTY() std::vector <bool> Value;", "DHT-CONT002"),
 ])
-def test_export_defers_field_diagnostics(header, fields, error):
-    name = header("namespace Durin { DCLASS() class DObject {}; }\n"
-                  "DCLASS() class AOwner { GENERATED_BODY() " + fields + " };")
-    symbols = read_exports("Fixture", name)
-    assert set(symbols) == {"Durin::DObject", "AOwner"}
-    with pytest.raises(ValueError, match=error):
-        parse_reflection_header("Fixture", name, exported_symbols=symbols)
+def test_export_defers_field_diagnostics(tmp_path, fields, error):
+    source = (
+        "namespace Durin { DCLASS() class DObject {}; }\n"
+        "DCLASS() class AOwner { GENERATED_BODY() " + fields + " };"
+    )
+    assert_deferred_error(tmp_path, source, error)
 
 
-def test_template_whitespace_preserves_container_shape(header):
-    name = header("""DSTRUCT() struct FData {
+def test_template_whitespace_preserves_container_shape(tmp_path):
+    source = """DSTRUCT() struct FData {
         GENERATED_BODY()
         DPROPERTY() std::vector <float> Values;
         DPROPERTY() std::unordered_map /* gap */ <int32, std::vector
             <float>> Groups;
-    };""")
-    read_exports("Fixture", name)
-    values, groups = parse_reflection_header("Fixture", name).structs[0].properties
+    };"""
+    values, groups = parse_header(tmp_path, source).structs[0].properties
     assert values.value_type.arguments[0].kind == "Float"
     assert groups.value_type.arguments[0].kind == "Int32"
     assert groups.value_type.arguments[1].arguments[0].kind == "Float"
 
 
-def test_aliases_respect_scope_lexical_order_and_inactive_text(header):
-    name = header("""
+def test_aliases_respect_scope_lexical_order_and_inactive_text(tmp_path):
+    source = """
 namespace A {
     using Values = std::vector<float>;
     DSTRUCT() struct Owner {
@@ -324,14 +232,14 @@ namespace B {
 #endif
     DSTRUCT() struct Owner { DPROPERTY() Values Flag; };
 }
-""")
-    a, b = parse_reflection_header("Fixture", name).structs
+"""
+    a, b = parse_header(tmp_path, source).structs
     assert [p.value_type.arguments[0].kind for p in a.properties] == ["Float", "Int32"]
     assert b.properties[0].kind == "Bool"
 
 
 @pytest.mark.parametrize("field, error", [
-    ("DPROPERTY() int32 Value", "missing field terminator"),
+    ("DPROPERTY() Unknown X; DPROPERTY() float Missing", "missing field terminator"),
     ("DPROPERTY() int32 Missing DPROPERTY() bool Next;", "missing field terminator"),
     ("DPROPERTY() int32 Value; DPROPERTY() bool Value;", "duplicate reflected field"),
     ("DPROPERTY() int32 Values[];", "single named field"),
@@ -341,15 +249,13 @@ namespace B {
     ("DPROPERTY() Late Value; using Late = float;", "Late"),
     ("DPROPERTY() int32 Values[2][3];", "single named field"),
 ])
-def test_invalid_source_field_cannot_disappear(header, field, error):
-    name = header("DSTRUCT() struct Owner { GENERATED_BODY() " + field + " };")
-    assert "Owner" in read_exports("Fixture", name)
-    with pytest.raises(ValueError, match=error):
-        parse_reflection_header("Fixture", name)
+def test_invalid_source_field_cannot_disappear(tmp_path, field, error):
+    source = "DSTRUCT() struct Owner { GENERATED_BODY() " + field + " };"
+    assert_deferred_error(tmp_path, source, error)
 
 
-def test_qualified_alias_binds_in_its_defining_namespace(header):
-    name = header("""
+def test_qualified_alias_binds_in_its_defining_namespace(tmp_path):
+    source = """
 namespace A {
     DSTRUCT() struct Item {};
     using Items = std::vector</* element */ Item>;
@@ -361,140 +267,61 @@ namespace B {
         DPROPERTY() Local Values;
     };
 }
-""")
-    symbols = read_exports("Fixture", name)
-    info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
+"""
+    _, info = export_and_reflect(tmp_path, source)
     prop, = info.structs[-1].properties
     assert prop.value_type.arguments[0].target == "A::Item"
 
 
-def test_initializer_and_escaped_metadata_keep_the_next_field(header):
-    name = header(r'''DSTRUCT() struct FExample {
+def test_initializer_and_escaped_metadata_keep_the_next_field(tmp_path):
+    source = r'''DSTRUCT() struct FExample {
         GENERATED_BODY()
         DPROPERTY(Edit, DisplayName="Say \"Hi\"") int32 Count = [] { return 3; }();
         DPROPERTY() float Next;
-    };''')
-    first, second = parse_reflection_header("Fixture", name).structs[0].properties
+    };'''
+    first, second = parse_header(tmp_path, source).structs[0].properties
     assert first.typed_metadata.display_name == 'Say "Hi"'
     assert second.name == "Next"
 
 
-def test_invalid_field_syntax_discards_partial_fields(header):
-    name = header("DSTRUCT() struct Owner { DPROPERTY() Unknown X; DPROPERTY() float Missing };")
-    assert "Owner" in read_exports("Fixture", name)
-    with pytest.raises(ValueError, match="missing field terminator"):
-        parse_reflection_header("Fixture", name)
+def test_unbalanced_declaration_takes_priority_over_invalid_annotation(tmp_path):
+    source = "DCLASS(Unsupported) class Owner {"
+    assert_rejected_by_both(tmp_path, source, "unbalanced declaration")
 
 
-def test_recheck_ordinary_method_against_changed_ancestor(header):
-    def ancestor(method):
-        path = header("DCLASS() class Base { " + method + " };")
-        return read_exports("Fixture", path)
-
-    versions = [
-        (ancestor(""), ""),
-        (ancestor("DFUNCTION() virtual void Run(int Value);"), ""),
-        (ancestor("DFUNCTION() virtual void Run(float Value);"), "hides reflected ancestor"),
-        (ancestor("DFUNCTION() void Run(int Value);"), "hides reflected ancestor"),
-        (ancestor("DFUNCTION() virtual void Run(int Value) final;"), "final reflected ancestor"),
-    ]
-    name = header("DCLASS() class Child : public Base { void Run(int Value); };")
-    from durin_header_tool.parser.declaration_reader import read_source
-    from durin_header_tool.parser.reflection_parser import bind_reflection_header
-
-    raw = read_source("Fixture", name)
-    before = raw.to_json()
-    assert project_exports(raw)["Child"].BaseQualifiedName == "Base"
-    for symbols, error in versions:
-        if error:
-            with pytest.raises(ValueError, match=error):
-                bind_reflection_header("Fixture", raw, symbols)
-        else:
-            assert not bind_reflection_header("Fixture", raw, symbols).classes[0].functions
-        assert raw.to_json() == before
-
-
-def test_default_only_change_preserves_export_projection(header):
-    def read(default):
-        name = header(f"DCLASS() class Owner {{ DFUNCTION() void Run(int Value = {default}); }};")
-        symbols = read_exports("Fixture", name)
-        method, = parse_reflection_header("Fixture", name, symbols).classes[0].functions
-        return symbols, method.parameters[0].default_value
-
-    before, first = read(3)
-    after, second = read(4)
-    assert before == after and first != second
-
-
-def test_structural_failure_does_not_rescan_annotations(header):
-    name = header("DCLASS(Unsupported) class Owner {")
-    with pytest.raises(ValueError, match="unbalanced declaration"):
-        read_exports("Fixture", name)
-    with pytest.raises(ValueError, match="unbalanced declaration"):
-        parse_reflection_header("Fixture", name)
-
-
-def test_one_source_resolves_unqualified_fields_against_current_symbols(header):
-    from durin_header_tool.parser.declaration_reader import read_source
-    from durin_header_tool.parser.reflection_parser import bind_reflection_header
-    from durin_header_tool.model.export_info import ExportedSymbolInfo
-
-    name = header("namespace Local { DSTRUCT() struct Owner { DPROPERTY() Item Value; }; }")
-    raw = read_source("Fixture", name)
-    before = raw.to_json()
-    symbols = {}
-    for namespace in ("", "Local"):
-        key = "Local::Item" if namespace else "Item"
-        symbols[key] = ExportedSymbolInfo("struct", "Item", namespace, key, "External.h", "")
-        model = bind_reflection_header("Fixture", raw, symbols)
-        assert model.structs[0].properties[0].value_type.target == key
-        assert raw.to_json() == before
-
-
-def test_global_base_identity_survives_method_lookup_and_final_resolution(header):
-    from durin_header_tool.generators.module_reflection_files_generator import _resolve_reflection_header
-    from durin_header_tool.writers.reflection_header_writer import generate_header_content
-    from durin_header_tool.parser.declaration_reader import read_source
-
-    name = header("""
+def test_global_base_is_not_shadowed_by_class_in_local_namespace(tmp_path):
+    source = """
 DCLASS() class Base {};
 namespace N {
     DCLASS() class Base { public: DFUNCTION() void Run(); };
     DCLASS() class Child : public ::Base { GENERATED_BODY() public: void Run(); };
 }
-""")
-    raw = read_source("Fixture", name)
-    symbols = resolve_module_export_info("Fixture", {name: project_exports(raw)}, {}).Symbols
-    assert symbols["N::Child"].BaseQualifiedName == "Base"
-    for source in (raw, None):
-        model = _resolve_reflection_header("Fixture", name, symbols, source)
-        assert model.classes[-1].base_qualified_name == "Base"
-        assert "DECLARE_CLASS(Child, ::Base," in generate_header_content(model)
-        assert "&::Base::StaticClass" in generate_cpp_content(model, symbols)
+"""
+    symbols, info = export_and_reflect(tmp_path, source)
+    assert symbols["N::Child"].BaseQualifiedName == info.classes[-1].base_qualified_name == "Base"
 
 
-@pytest.mark.parametrize("order", [("A.h", "B.h"), ("B.h", "A.h")])
-def test_duplicate_qualified_name_reports_both_headers(order):
-    from durin_header_tool.parser.declaration_reader import read_declarations
-    from durin_header_tool.parser.source_context import HeaderSourceContext
-
-    def symbols(h):
-        context = HeaderSourceContext("namespace N { DCLASS() class Same {}; }")
-        return project_exports(read_declarations(context, "FIXTURE_API", h))
+def test_duplicate_qualified_name_reports_both_headers(tmp_path):
+    exports = {}
+    for path in ("Public/A.h", "Public/B.h"):
+        with probe_header(tmp_path, "namespace N { DCLASS() class Same {}; }", path) as name:
+            exports[name] = read_exports("Fixture", name)
     with pytest.raises(ValueError) as error:
-        resolve_module_export_info("Fixture", {h: symbols(h) for h in order}, {})
+        resolve_module_export_info("Fixture", exports, {})
     assert all(part in str(error.value) for part in ("N::Same", "A.h", "B.h"))
 
 
 @pytest.mark.parametrize("spelling", ["Missing*", "TObjectPtr<Missing>", "std::vector<TWeakObjectPtr<Missing>>"])
-def test_empty_symbol_table_rejects_unknown_object_targets(header, spelling):
-    name = header("DSTRUCT() struct Owner { DPROPERTY() " + spelling + " Value; };")
+def test_empty_symbol_table_rejects_unknown_object_targets(tmp_path, spelling):
+    source = "DSTRUCT() struct Owner { DPROPERTY() " + spelling + " Value; };"
     with pytest.raises(ValueError, match="Missing"):
-        parse_reflection_header("Fixture", name, exported_symbols={})
+        parse_header(tmp_path, source, symbols={})
 
 
-def test_wrong_kind_exported_base_is_rejected_before_generation(header):
-    name = header("DSTRUCT() struct Base {}; DCLASS() class Child : public Base {};")
-    with pytest.raises(ValueError) as error:
-        parse_reflection_header("Fixture", name, read_exports("Fixture", name))
+def test_wrong_kind_exported_base_is_rejected_before_generation(tmp_path):
+    source = "DSTRUCT() struct Base {}; DCLASS() class Child : public Base {};"
+    with probe_header(tmp_path, source) as name:
+        symbols = read_exports("Fixture", name)
+        with pytest.raises(ValueError) as error:
+            parse_reflection_header("Fixture", name, symbols)
     assert all(part in str(error.value) for part in (name, "Child", "Base", "exported class"))

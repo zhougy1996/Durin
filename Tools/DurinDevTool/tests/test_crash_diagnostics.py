@@ -12,6 +12,7 @@ from durin_dev_tool import runtime_program
 from durin_dev_tool.build import build_context, models, runtime
 from durin_dev_tool.build.errors import BuildToolError
 from durin_dev_tool.build.output import BuildOutput
+from durin_dev_tool.build.requests import RunRequest
 from CrashTool import analysis, artifacts as crash, windows
 from CrashTool.__main__ import main
 
@@ -196,7 +197,7 @@ def test_standalone_uses_original_runtime_symbols_for_context_file(tmp_path, cap
 @pytest.mark.parametrize("with_artifact", [True, False])
 def test_run_only_reports_the_matching_artifacts(tmp_path, with_artifact):
     preset = fixtures.make_preset()
-    request = fixtures.command_request(models.Action.RUN, options=fixtures.RunActionOptions())
+    request = RunRequest()
     context = build_context.BuildContext(request, models.LocalConfig(), fixtures.make_profile(),
                                          {"debug": preset}, preset, "windows")
     output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
@@ -242,7 +243,7 @@ def test_apple_context_never_requires_a_minidump(tmp_path, capsys):
 
 def test_run_offers_delayed_apple_analysis_without_invoking_tools(tmp_path):
     preset = fixtures.make_preset()
-    request = fixtures.command_request(models.Action.RUN, options=fixtures.RunActionOptions())
+    request = RunRequest()
     profile = replace(fixtures.make_profile(), host="macos")
     context = build_context.BuildContext(request, models.LocalConfig(), profile, {"debug": preset}, preset, "macos")
     output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())

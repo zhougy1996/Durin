@@ -2,13 +2,17 @@ import pytest
 import io
 import json
 import os
-import shutil
-import sys
+import subprocess
 import zipfile
 from pathlib import Path
 from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-from durin_dev_tool.bootstrap import dependency_service, handler, installer as dependency_installer, manifests as dependency_manifests, sources as dependency_sources
+from durin_dev_tool.bootstrap import (
+    dependency_service,
+    installer as dependency_installer,
+    manifests as dependency_manifests,
+    sources as dependency_sources,
+)
 from durin_dev_tool.bootstrap.models import BootstrapError, DependencyRequest
 from durin_dev_tool.context import CommandIO, RepositoryContext
 
@@ -74,12 +78,11 @@ class TestThirdPartyBootstrap:
         selected = dependency_manifests.select_manifests(self.make_manifests(), DependencyRequest(libraries=('tracy', 'normal')))
         assert [manifest['name'] for manifest in selected] == ['tracy', 'normal']
 
-    def test_shared_install_commands_receive_toolchain_environment(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
+    def test_shared_install_commands_receive_toolchain_environment(self, tmp_path) -> None:
         manifest = {'name': 'library', 'kind': 'shared_install', 'cmake_dir': 'CMake', 'install_required_file_sets': {'Debug': [['include/library.h']]}}
-        (root / 'CMake').mkdir()
+        (tmp_path / 'CMake').mkdir()
         with mock.patch.object(dependency_sources, 'verify_any_required_file_set', side_effect=[False, True]), mock.patch.object(dependency_sources, 'run_command') as run:
-            dependency_installer.install_shared_library(manifest, 'Win64', 'Debug', 'C:/cmake/bin/cmake.exe', repository=REPOSITORY.at_root(root), command_io=CommandIO.system(), environment={'PATH': 'ready'})
+            dependency_installer.install_shared_library(manifest, 'Win64', 'Debug', 'C:/cmake/bin/cmake.exe', repository=REPOSITORY.at_root(tmp_path), command_io=CommandIO.system(), environment={'PATH': 'ready'})
         assert run.call_count == 2
         assert all(call.kwargs['environment'] == {'PATH': 'ready'} for call in run.call_args_list)
         assert not run.call_args_list[0].kwargs.get('compiling')
@@ -124,10 +127,9 @@ class TestThirdPartyBootstrap:
 
     def test_configured_cmake_uses_typed_local_config(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        tmp_path,
     ) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        config_path = root / '.agents' / 'DevTool.user.json'
+        config_path = tmp_path / '.agents' / 'DevTool.user.json'
         config_path.parent.mkdir()
         config_path.write_text(
             json.dumps({'version': 1, 'cmake': {'command': 'custom-cmake'}}),
@@ -137,7 +139,7 @@ class TestThirdPartyBootstrap:
             dependency_service.os.environ,
             {'CMAKE_COMMAND': ''},
         ):
-            assert dependency_service.configured_cmake_command(REPOSITORY.at_root(root)) == 'custom-cmake'
+            assert dependency_service.configured_cmake_command(REPOSITORY.at_root(tmp_path)) == 'custom-cmake'
 
     def test_development_only_must_be_boolean(self) -> None:
         manifests = self.make_manifests()
@@ -145,63 +147,38 @@ class TestThirdPartyBootstrap:
         with pytest.raises(BootstrapError, match='must be a boolean'):
             dependency_manifests.validate_manifests(manifests)
 
-    def test_complete_git_source_updates_to_changed_pinned_revision(
-        self, tmp_path_factory: pytest.TempPathFactory
-    ) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        source_dir = root / 'tracy'
-        (source_dir / '.git').mkdir(parents=True)
-        (source_dir / 'CMakeLists.txt').touch()
-        manifest = {
-            'name': 'tracy',
-            'kind': 'direct_source',
-            'source_dir': 'tracy',
-            'source': {
-                'type': 'git',
-                'url': 'https://example.invalid/tracy.git',
-                'tag': 'v0.14.1',
-            },
-        }
-        output = io.StringIO()
-        with mock.patch.object(
-            dependency_sources, '_git_revision_matches', side_effect=[False, True]
-        ), mock.patch.object(
-            dependency_sources, '_git_output', return_value=''
-        ), mock.patch.object(dependency_sources, 'run_command') as run:
-            dependency_sources.ensure_git_source(
-                manifest,
-                REPOSITORY.at_root(root),
-                CommandIO(stdout=output, stderr=output),
-            )
-        assert run.call_count == 2
-        assert run.call_args_list[0].args[0][-3:] == ['origin', 'tag', 'v0.14.1']
-        assert run.call_args_list[1].args[0][-3:] == ['checkout', '--detach', 'FETCH_HEAD']
-
-    def test_git_source_update_preserves_local_changes(
-        self, tmp_path_factory: pytest.TempPathFactory
-    ) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        source_dir = root / 'tracy'
-        (source_dir / '.git').mkdir(parents=True)
-        (source_dir / 'CMakeLists.txt').touch()
-        manifest = {
-            'name': 'tracy',
-            'kind': 'direct_source',
-            'source_dir': 'tracy',
-            'source': {
-                'type': 'git',
-                'url': 'https://example.invalid/tracy.git',
-                'tag': 'v0.14.1',
-            },
-        }
-        with mock.patch.object(
-            dependency_sources, '_git_revision_matches', return_value=False
-        ), mock.patch.object(
-            dependency_sources, '_git_output', return_value='local edit'
-        ), pytest.raises(BootstrapError, match='has local changes'):
-            dependency_sources.ensure_git_source(
-                manifest, REPOSITORY.at_root(root), CommandIO.system()
-            )
+    @pytest.mark.parametrize("dirty", [False, True])
+    def test_git_source_updates_to_pinned_tag_unless_locally_modified(self, tmp_path, monkeypatch, dirty):
+        # Keep Git settings and commits local to this disposable fixture.
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "0")
+        monkeypatch.delenv("GIT_CONFIG_PARAMETERS", raising=False)
+        origin = tmp_path / "origin"
+        origin.mkdir()
+        source = tmp_path / "tracy"
+        git = ["git", "-c", f"safe.directory={origin.as_posix()}", "-C", str(origin)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        for version in ("old", "pinned"):
+            (origin / "CMakeLists.txt").write_text(version)
+            subprocess.run([*git, "add", "CMakeLists.txt"], check=True)
+            subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", version], check=True)
+            if version == "old":
+                subprocess.run([*git, "clone", "-q", str(origin), str(source)], check=True)
+        subprocess.run([*git, "tag", "v1"], check=True)
+        project = source / "CMakeLists.txt"
+        manifest = {"name": "tracy", "kind": "direct_source", "source_dir": "tracy",
+                    "source": {"type": "git", "url": str(origin), "tag": "v1"}}
+        repository = REPOSITORY.at_root(tmp_path)
+        if dirty:
+            project.write_text("local edit")
+            with pytest.raises(BootstrapError, match="has local changes"):
+                dependency_sources.ensure_git_source(manifest, repository, CommandIO.system())
+            assert project.read_text() == "local edit"
+        else:
+            dependency_sources.ensure_git_source(manifest, repository, CommandIO.system())
+            assert project.read_text() == "pinned"
 
     @staticmethod
     def make_tool_manifest(*, sha256: str='0' * 64) -> dict[str, object]:
@@ -212,49 +189,38 @@ class TestThirdPartyBootstrap:
         with pytest.raises(BootstrapError, match='64 hexadecimal digits'):
             dependency_manifests.validate_manifests([manifest])
 
-    def test_archive_digest_mismatch_does_not_publish_package(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        manifest = self.make_tool_manifest()
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        archive_path = root / 'source.zip'
-        with zipfile.ZipFile(archive_path, 'w') as archive:
-            archive.writestr('tracy-profiler.exe', b'profiler')
-            archive.writestr('tracy-capture.exe', b'capture')
-        with mock.patch.object(dependency_sources.urllib.request, 'urlretrieve', side_effect=lambda _url, destination: shutil.copy2(archive_path, destination)), pytest.raises(BootstrapError, match='integrity verification failed'):
-            dependency_sources.ensure_archive_source(manifest, 'Win64', REPOSITORY.at_root(root), CommandIO.system())
-        assert not (root / manifest['source_dir']).exists()
+    @pytest.fixture
+    def tool_archive(self, tmp_path):
+        path = tmp_path / "source.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("tracy-profiler.exe", b"profiler")
+            archive.writestr("tracy-capture.exe", b"capture")
+        manifest = self.make_tool_manifest(sha256=dependency_sources.compute_sha256(path))
+        manifest["source"]["platforms"]["Win64"]["url"] = path.as_uri()
+        return manifest
 
-    def test_archive_digest_successfully_publishes_required_files(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        archive_path = root / 'source.zip'
-        with zipfile.ZipFile(archive_path, 'w') as archive:
-            archive.writestr('tracy-profiler.exe', b'profiler')
-            archive.writestr('tracy-capture.exe', b'capture')
-        manifest = self.make_tool_manifest(sha256=dependency_sources.compute_sha256(archive_path))
-        with mock.patch.object(dependency_sources.urllib.request, 'urlretrieve', side_effect=lambda _url, destination: shutil.copy2(archive_path, destination)):
-            dependency_installer.prepare_manifest(manifest, platform_name='Win64', configurations=['Debug', 'Release'], cmake_command='cmake', repository=REPOSITORY.at_root(root), command_io=CommandIO.system(), environment=None)
-        package_dir = root / manifest['source_dir']
-        assert (package_dir / 'tracy-profiler.exe').is_file()
-        assert (package_dir / 'tracy-capture.exe').is_file()
+    def test_archive_digest_mismatch_does_not_publish_package(self, tmp_path, tool_archive):
+        tool_archive["source"]["platforms"]["Win64"]["sha256"] = "0" * 64
+        with pytest.raises(BootstrapError, match="integrity verification failed"):
+            dependency_sources.ensure_archive_source(tool_archive, "Win64", REPOSITORY.at_root(tmp_path), CommandIO.system())
+        assert not (tmp_path / tool_archive["source_dir"]).exists()
 
-    def test_prepared_archive_does_not_download_again(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        manifest = self.make_tool_manifest()
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        package_dir = root / manifest['source_dir']
-        package_dir.mkdir(parents=True)
-        for file_name in manifest['source']['platforms']['Win64']['required_files']:
-            (package_dir / file_name).touch()
-        with mock.patch.object(dependency_sources.urllib.request, 'urlretrieve') as urlretrieve:
-            dependency_sources.ensure_archive_source(manifest, 'Win64', REPOSITORY.at_root(root), CommandIO.system())
-        urlretrieve.assert_not_called()
+    def test_verified_archive_is_published_and_reusable_offline(self, tmp_path, tool_archive):
+        repository = REPOSITORY.at_root(tmp_path)
+        dependency_installer.prepare_manifest(
+            tool_archive, platform_name="Win64", configurations=["Debug", "Release"], cmake_command="cmake",
+            repository=repository, command_io=CommandIO.system(), environment=None,
+        )
+        package = tmp_path / tool_archive["source_dir"]
+        assert (package / "tracy-profiler.exe").read_bytes() == b"profiler"
+        assert (package / "tracy-capture.exe").read_bytes() == b"capture"
+        (tmp_path / "source.zip").unlink()
+        dependency_sources.ensure_archive_source(tool_archive, "Win64", repository, CommandIO.system())
 
     def test_platform_directory_and_executable_permissions_are_applied(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, tmp_path
     ) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        archive_path = root / 'source.zip'
+        archive_path = tmp_path / 'source.zip'
         executable = 'tracy-profiler.app/Contents/MacOS/tracy-profiler'
         with zipfile.ZipFile(archive_path, 'w') as archive:
             archive.writestr(executable, b'profiler')
@@ -266,21 +232,17 @@ class TestThirdPartyBootstrap:
             'MacOS': 'packages/tracy-tools/0.14.1/MacOS'
         }
         manifest['source']['platforms']['MacOS'] = {
-            'url': 'https://example.invalid/macos-0.14.1.zip',
+            'url': archive_path.as_uri(),
             'archive_name': 'macos-0.14.1.zip',
             'sha256': dependency_sources.compute_sha256(archive_path),
             'required_files': [executable],
             'executable_files': [executable],
         }
-        with mock.patch.object(
-            dependency_sources.urllib.request,
-            'urlretrieve',
-            side_effect=lambda _url, destination: shutil.copy2(archive_path, destination),
-        ), mock.patch.object(Path, 'chmod', autospec=True, side_effect=Path.chmod) as chmod:
+        with mock.patch.object(Path, 'chmod', autospec=True, side_effect=Path.chmod) as chmod:
             dependency_sources.ensure_archive_source(
-                manifest, 'MacOS', REPOSITORY.at_root(root), CommandIO.system()
+                manifest, 'MacOS', REPOSITORY.at_root(tmp_path), CommandIO.system()
             )
-        installed = root / manifest['source_dirs_by_platform']['MacOS'] / executable
+        installed = tmp_path / manifest['source_dirs_by_platform']['MacOS'] / executable
         assert installed.is_file()
         chmod.assert_any_call(installed, installed.stat().st_mode | 0o111)
         # Windows chmod only controls read-only state; POSIX persists execute bits.
@@ -294,15 +256,13 @@ class TestThirdPartyBootstrap:
             dependency_installer.prepare_manifest(manifest, platform_name='Linux', configurations=['Debug', 'Release'], cmake_command='cmake', repository=REPOSITORY, command_io=CommandIO.system(), environment=None)
         assert 'Skipping tracy-tools' in output.getvalue()
 
-    def test_status_query_is_read_only_and_reports_missing_files(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+    def test_status_query_is_read_only_and_reports_missing_files(self, tmp_path) -> None:
         manifest = self.make_tool_manifest()
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        status = dependency_manifests.query_manifest_status(manifest, 'Win64', REPOSITORY.at_root(root))
+        status = dependency_manifests.query_manifest_status(manifest, 'Win64', REPOSITORY.at_root(tmp_path))
         assert not status['prepared']
         assert status['version'] == '0.14.1'
         assert status['missing_files'] == ['tracy-profiler.exe', 'tracy-capture.exe']
-        assert not (root / 'packages').exists()
+        assert not (tmp_path / 'packages').exists()
 
 class TestRelocatedManifest:
 

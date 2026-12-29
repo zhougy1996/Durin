@@ -1,897 +1,248 @@
 import re
-import sys
-from pathlib import Path
 from unittest import mock
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
 from durin_header_tool import config as configs
-from durin_header_tool import io as utils
-from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.value_type import ValueType
-from durin_header_tool.model.reflection_info import ReflectedPropertyInfo
-from durin_header_tool.parser.reflection_parser import (
-    _validate_property_legacy_names,
-    parse_reflection_header,
-)
-from durin_header_tool.parser import property_parser
-from durin_header_tool.parser.annotation_parser import parse_property_annotation
 from durin_header_tool.resolver.reflection_resolver import load_available_symbols
-from reflection_test_support import reflection_fixture, _make_property_from_spelling
+from reflection_test_support import exported_symbol, parse_header
 
 
-@pytest.mark.usefixtures("reflection_fixture")
-class TestReflectionProperties:
-    def property_definition(self, name, owner="ASampleActor_Statics"):
-        marker = f"{owner}::NewProp_{name} ="
-        definitions = [line for line in self.generated_cpp.splitlines() if marker in line]
-        assert len(definitions) == 1, f"Expected one property definition for {marker}"
-        return definitions[0]
-
-    def test_aliases_are_collected_once_at_their_declaration_scope(self):
-        from durin_header_tool.parser import declaration_reader
-        with (
-            mock.patch.object(declaration_reader, "_alias", wraps=declaration_reader._alias) as aliases,
-            mock.patch.object(configs, "get_module_config", return_value=self.module_config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-        ):
-            parse_reflection_header("Fixture", self.header, exported_symbols=self.symbols)
-        assert [call.args[2] for call in aliases.call_args_list] == ["Durin", "Fixture"]
-
-    def test_property_annotation_entries_keep_flags_and_values(self):
-        annotation = parse_property_annotation('Edit, DisplayName = "Value"')
-
-        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
-        property_parser._apply_property_annotation(prop, annotation)
-
-        assert annotation.entries == (("Edit", None), ("DisplayName", '"Value"'))
-
-    def test_metadata_keeps_quoted_delimiters_and_extension_order(self):
-        annotation = parse_property_annotation(
-            'ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
-            'LegacyNames="Old;Older", MetaData="Hint=a=b;Visible"'
-        )
-        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
-        property_parser._apply_property_annotation(prop, annotation)
-        assert prop.typed_metadata.tooltip == "x=1, y=2"
-        assert prop.typed_metadata.category == "A=B"
-        assert prop.legacy_names == ["Old", "Older"]
-        assert prop.metadata == [("Hint", "a=b"), ("Visible", "true"), ("ScriptName", "Alias")]
-
-    @pytest.mark.parametrize("spelling", ["uint32", "::uint32"])
-    def test_fixed_width_integer_spellings_use_global_canonical_type(self, spelling):
-        prop = _make_property_from_spelling("Value", spelling, None)
-
-        assert prop is not None
-        assert prop.kind == "UInt32"
-        assert prop.value_type.cpp(field=True) == "::uint32"
-
-    def test_property_legacy_names_are_generated_as_first_class_descriptor_data(self):
-        statics = "Z_Construct_DClass_ASampleActor_Statics"
-        assert (
-            f"const char* const {statics}::NewProp_RenamedValue_LegacyNames[] = "
-            '{ "OldRenamedValue", "OlderRenamedValue" };'
-        ) in self.generated_cpp
-        definition = self.property_definition('RenamedValue', statics)
-        assert "Durin::DurinCodeGen::WithLegacyNames(" in definition
-        assert f"{statics}::NewProp_RenamedValue_LegacyNames, 2" in definition
-
-
-    @pytest.mark.parametrize(
-        ("properties", "diagnostic"),
-        [
-            (
-                [
-                    ReflectedPropertyInfo("Current", ValueType("Float"), legacy_names=["Current"])
-                ],
-                "LegacyNames must not contain the current property name",
-            ),
-            (
-                [
-                    ReflectedPropertyInfo("First", ValueType("Float"), legacy_names=["Second"]),
-                    ReflectedPropertyInfo("Second", ValueType("Float")),
-                ],
-                "collides with a current property name",
-            ),
-            (
-                [
-                    ReflectedPropertyInfo("First", ValueType("Float"), legacy_names=["Old"]),
-                    ReflectedPropertyInfo("Second", ValueType("Float"), legacy_names=["Old"]),
-                ],
-                "share legacy name 'Old'",
-            ),
-        ],
-    )
-    def test_property_legacy_name_collisions_are_rejected(self, properties, diagnostic):
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            _validate_property_legacy_names("Fixture::FOwner", properties)
-
-    def test_ambiguous_source_property_symbols_are_not_selected_by_insertion_order(self):
+def parse_fields(tmp_path, fields, symbols=None):
+    if symbols is None:
         symbols = {
-            "Beta::FData": ExportedSymbolInfo(
-                Kind="struct",
-                ShortName="FData",
-                Namespace="Beta",
-                QualifiedName="Beta::FData",
-                Header="Beta.h",
-                API="BETA_API",
-            ),
-            "Alpha::FData": ExportedSymbolInfo(
-                Kind="struct",
-                ShortName="FData",
-                Namespace="Alpha",
-                QualifiedName="Alpha::FData",
-                Header="Alpha.h",
-                API="ALPHA_API",
-            ),
-            "Beta::EMode": ExportedSymbolInfo(
-                Kind="enum",
-                ShortName="EMode",
-                Namespace="Beta",
-                QualifiedName="Beta::EMode",
-                Header="Beta.h",
-                API="BETA_API",
-            ),
-            "Alpha::EMode": ExportedSymbolInfo(
-                Kind="enum",
-                ShortName="EMode",
-                Namespace="Alpha",
-                QualifiedName="Alpha::EMode",
-                Header="Alpha.h",
-                API="ALPHA_API",
-            ),
+            "Durin::DObject": exported_symbol("Durin::DObject"),
+            "Fixture::FTrivialOps": exported_symbol("Fixture::FTrivialOps", "struct"),
         }
-
-        assert _make_property_from_spelling("Data", "FData", symbols) is None
-        assert _make_property_from_spelling("Mode", "EMode", symbols) is None
-        assert (
-            _make_property_from_spelling("Data", "Alpha::FData", symbols).referenced_type
-            == "Alpha::FData"
-        )
-        assert (
-            _make_property_from_spelling("Mode", "Alpha::EMode", symbols).referenced_type
-            == "Alpha::EMode"
-        )
+    source = "DSTRUCT() struct FOwner {\n    GENERATED_BODY()\n" + fields + "\n};\n"
+    return parse_header(tmp_path, source, symbols).structs[0].properties
 
 
-    def test_source_properties_resolve_in_their_declaring_namespace(self):
-        struct_symbol = ExportedSymbolInfo(
-            Kind="struct",
-            ShortName="FData",
-            Namespace="Alpha",
-            QualifiedName="Alpha::FData",
-            Header="Alpha.h",
-            API="ALPHA_API",
-        )
-        enum_symbol = ExportedSymbolInfo(
-            Kind="enum",
-            ShortName="EMode",
-            Namespace="Alpha",
-            QualifiedName="Alpha::EMode",
-            Header="Alpha.h",
-            API="ALPHA_API",
-        )
-        symbols = {
-            struct_symbol.QualifiedName: struct_symbol,
-            enum_symbol.QualifiedName: enum_symbol,
-        }
-
-        for name, kind in (("FData", "Struct"), ("EMode", "Enum")):
-            local = _make_property_from_spelling("Value", name, symbols, declaring_namespace="Alpha")
-            explicit = _make_property_from_spelling("Value", f"Alpha::{name}", symbols)
-            assert local.value_type == explicit.value_type == ValueType(kind, f"Alpha::{name}")
-
-    def test_property_flags_metadata_and_typed_struct_registration_are_generated(self):
-        assert (
-            '"Value", Durin::EPropertyFlags::Edit | Durin::EPropertyFlags::ReadOnly,'
-            in self.generated_cpp
-        )
-        assert 'NewProp_Color_MetaData[] = { { "HideAlpha", "true" } };' in self.generated_cpp
-        color_definition = self.property_definition('Color')
-        assert (
-            'NewProp_Color = { "Color", Durin::EPropertyFlags::Edit, 1, '
-            'static_cast<::uint32>(STRUCT_OFFSET(Fixture::ASampleActor, Color)), '
-            '::Durin::Z_Construct_DStruct_FLinearColor, '
-            'Z_Construct_DClass_ASampleActor_Statics::NewProp_Color_MetaData, 1 };'
-        ) in color_definition
-        assert "sizeof(" not in color_definition
-        assert "alignof(" not in color_definition
-        assert "EPropertyGenFlags::Struct" not in color_definition
-        assert "InitializePropertyValue" not in color_definition
-
-        assert (
-            '"EditorDiagnostic", Durin::EPropertyFlags::EditorOnly, 1,'
-            in self.generated_cpp
-        )
-        assert "DestroyPropertyValue" not in color_definition
-        assert "nullptr" not in color_definition
-
-
-    def test_typed_property_metadata_is_parsed_and_generated_exactly(self):
-        actor = next(info for info in self.header_info.classes if info.short_name == "ASampleActor")
-        prop = next(item for item in actor.properties if item.name == "Value")
-        metadata = prop.typed_metadata
-        assert metadata is not None
-        assert (metadata.display_name, metadata.tooltip, metadata.category) == (
-            "Scalar Value", "Authored scalar", "Numbers"
-        )
-        assert (metadata.units, metadata.numeric_kind, metadata.precision) == ("Percent", "Float", 3)
-        assert (metadata.step, metadata.clamp_min, metadata.clamp_max, metadata.ui_min, metadata.ui_max) == (
-            "1", "-100", "100", "-50", "50"
-        )
-        statics = "Z_Construct_DClass_ASampleActor_Statics"
-        assert f"const Durin::FPropertyMetadataParams {statics}::NewProp_Value_TypedMetaData" in self.generated_cpp
-        assert "FPropertyMetadataNumber::FromFloat(-100.0f)" in self.generated_cpp
-        assert "WithTypedMetadata(Durin::DurinCodeGen::FFloatPropertyParams" in self.generated_cpp
-
-
-    @pytest.mark.parametrize(
-        ("annotation", "diagnostic"),
-        [
-            ('Step = "1"', "numeric metadata requires the Edit property flag"),
-            ('EditorOnly, Step = "1"', "numeric metadata requires the Edit property flag"),
-            ('Edit, Step = "nan"', "Step must be finite"),
-            ('Edit, Step = "0"', "Step must be positive"),
-            ('Edit, ClampMin = "2", ClampMax = "1"', "ClampMin exceeds ClampMax"),
-            ('Edit, Units = "Pixels"', "unknown Units value 'Pixels'"),
-            ('Edit, Precision = 10', "Precision exceeds the Float limit of 9"),
-            ('Edit, Step = "1e-1000"', "Step is outside the float range"),
-            ('Edit, DisplayName = "A", DisplayName = "B"', "duplicate metadata key 'DisplayName'"),
-            ('Edit, DisplayName = "A", MetaData = "DisplayName=B"', "cannot also be declared through MetaData"),
-        ],
+def test_metadata_keeps_quoted_delimiters_and_extension_order(tmp_path):
+    prop, = parse_fields(
+        tmp_path,
+        'DPROPERTY(ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
+        'LegacyNames="Old;Older", MetaData="Hint=a=b;Visible") float Value;'
     )
-    def test_invalid_typed_metadata_has_stable_diagnostics(self, annotation, diagnostic):
-        annotation = parse_property_annotation(annotation)
-        flags = property_parser._property_flags(annotation.entries)
-        prop = ReflectedPropertyInfo("Value", ValueType("Float"), flags=flags)
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value' at line 7")
+    assert prop.typed_metadata.tooltip == "x=1, y=2"
+    assert prop.typed_metadata.category == "A=B"
+    assert prop.legacy_names == ["Old", "Older"]
+    assert prop.metadata == [("Hint", "a=b"), ("Visible", "true"), ("ScriptName", "Alias")]
 
 
-    @pytest.mark.parametrize(
-        ("annotation", "diagnostic"),
-        [
-            ("Editoronly", "unknown property specifier 'Editoronly'"),
-            ("EditorOnly, EditorOnly", "duplicate property specifier 'EditorOnly'"),
-        ],
+@pytest.mark.parametrize("spelling", ["uint32", "::uint32"])
+def test_fixed_width_integer_spellings_use_global_canonical_type(tmp_path, spelling):
+    prop, = parse_fields(tmp_path, f"DPROPERTY() {spelling} Value;")
+
+    assert prop.kind == "UInt32"
+    assert prop.value_type.cpp(field=True) == "::uint32"
+
+
+@pytest.mark.parametrize(("fields", "diagnostic"), [
+    ('DPROPERTY(LegacyNames="Current") float Current;', "LegacyNames must not contain the current property name"),
+    ('DPROPERTY(LegacyNames="Second") float First; DPROPERTY() float Second;', "collides with a current property name"),
+    ('DPROPERTY(LegacyNames="Old") float First; DPROPERTY(LegacyNames="Old") float Second;', "share legacy name 'Old'"),
+])
+def test_property_legacy_name_collisions_are_rejected(tmp_path, fields, diagnostic):
+    with pytest.raises(ValueError, match=re.escape(diagnostic)):
+        parse_fields(tmp_path, fields)
+
+
+@pytest.mark.parametrize("name,kind", [("FData", "Struct"), ("EMode", "Enum")])
+def test_ambiguous_properties_require_a_visible_namespace(tmp_path, name, kind):
+    symbols = {
+        f"{ns}::{name}": exported_symbol(f"{ns}::{name}", kind.lower())
+        for ns in ("Beta", "Alpha")
+    }
+    with pytest.raises(ValueError, match=name):
+        parse_fields(tmp_path, f"DPROPERTY() {name} Value;", symbols)
+    source = ("namespace Alpha { DSTRUCT() struct FOwner { GENERATED_BODY() "
+              f"DPROPERTY() {name} Local; DPROPERTY() Alpha::{name} Explicit; " + "}; }")
+    info = parse_header(tmp_path, source, symbols)
+    local, explicit = info.structs[0].properties
+    assert local.value_type == explicit.value_type == ValueType(kind, f"Alpha::{name}")
+
+
+def test_typed_property_metadata(tmp_path):
+    prop, = parse_fields(tmp_path, """
+        DPROPERTY(Edit, ReadOnly, DisplayName="Scalar Value", ToolTip="Authored scalar", Category="Numbers",
+                  Units="Percent", Step="1", Precision=3, ClampMin="-100", ClampMax="100", UIMin="-50", UIMax="50")
+        float Value;
+    """)
+    assert prop.has_flag("Edit") and prop.has_flag("ReadOnly")
+    metadata = prop.typed_metadata
+    assert metadata is not None
+    assert (metadata.display_name, metadata.tooltip, metadata.category) == (
+        "Scalar Value", "Authored scalar", "Numbers"
     )
-    def test_invalid_property_specifiers_have_stable_diagnostics(self, annotation, diagnostic):
-        entries = parse_property_annotation(annotation).entries
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._property_flags(entries, "DPROPERTY 'Value' at line 8")
-
-
-    def test_integer_metadata_preserves_full_uint64_range(self):
-        prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
-        property_parser._apply_property_annotation(
-            prop,
-            parse_property_annotation('Edit, ClampMin = "0", ClampMax = "18446744073709551615"'),
-            "DPROPERTY 'Value' at line 9",
-        )
-        assert prop.typed_metadata is not None
-        assert prop.typed_metadata.clamp_max == "18446744073709551615"
-
-    def test_integer_metadata_canonicalizes_leading_zeroes(self):
-        prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
-        property_parser._apply_property_annotation(
-            prop, parse_property_annotation('Edit, Step = "0008"'), "DPROPERTY 'Value' at line 10"
-        )
-        assert prop.typed_metadata is not None
-        assert prop.typed_metadata.step == "8"
-
-    def test_nontransactional_and_transient_flags_are_independent(self):
-        entries = parse_property_annotation("NonTransactional").entries
-        assert property_parser._property_flags(entries) == "Durin::EPropertyFlags::NonTransactional"
-        flags = property_parser._property_flags(parse_property_annotation("Transient, NonTransactional").entries)
-        assert "Durin::EPropertyFlags::Transient" in flags
-        assert "Durin::EPropertyFlags::NonTransactional" in flags
-
-    @pytest.mark.parametrize("similar_flag", ["ReadOnlyForTest", "NonTransactionalForTest"])
-    def test_script_read_write_conflicts_require_exact_flags(self, similar_flag):
-        annotation = parse_property_annotation("Edit, ScriptReadWrite")
-        flags = property_parser._property_flags(annotation.entries)
-        prop = ReflectedPropertyInfo(
-            "Value", ValueType("Int32"), flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
-        )
-
-        property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value'")
-
-    def test_deprecated_property_route_is_inferred_from_the_member_name(self):
-        actor = next(info for info in self.header_info.classes if info.short_name == "ASampleActor")
-        prop = next(item for item in actor.properties if item.name == "Value_DEPRECATED")
-        assert prop.flags == "Durin::EPropertyFlags::Deprecated"
-        assert prop.deprecation is not None
-        assert prop.deprecation.historical_name == "Value"
-        assert "FPropertyDeprecationParams" not in self.generated_cpp
-        assert "WithDeprecation" not in self.generated_cpp
-
-    @pytest.mark.parametrize(
-        "specifiers",
-        [("Deprecated", "EditorOnly"), ("EditorOnly", "Deprecated")],
+    assert (metadata.units, metadata.numeric_kind, metadata.precision) == ("Percent", "Float", 3)
+    assert (metadata.step, metadata.clamp_min, metadata.clamp_max, metadata.ui_min, metadata.ui_max) == (
+        "1", "-100", "100", "-50", "50"
     )
-    def test_deprecated_editor_only_property_is_accepted(self, specifiers):
-        annotation = parse_property_annotation(", ".join(specifiers))
-        flags = property_parser._property_flags(annotation.entries)
-        prop = ReflectedPropertyInfo("Value_DEPRECATED", ValueType("Int32"), flags=flags)
 
-        property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value_DEPRECATED'")
 
-        assert prop.flags == " | ".join(f"Durin::EPropertyFlags::{specifier}" for specifier in specifiers)
-        assert prop.deprecation is not None
-        assert prop.deprecation.historical_name == "Value"
+@pytest.mark.parametrize(
+    ("annotation", "diagnostic"),
+    [
+        ('Step = "1"', "numeric metadata requires the Edit property flag"),
+        ('EditorOnly, Step = "1"', "numeric metadata requires the Edit property flag"),
+        ('Edit, Step = "nan"', "Step must be finite"),
+        ('Edit, Step = "0"', "Step must be positive"),
+        ('Edit, ClampMin = "2", ClampMax = "1"', "ClampMin exceeds ClampMax"),
+        ('Edit, Units = "Pixels"', "unknown Units value 'Pixels'"),
+        ('Edit, Precision = 10', "Precision exceeds the Float limit of 9"),
+        ('Edit, Step = "1e-1000"', "Step is outside the float range"),
+        ('Edit, DisplayName = "A", DisplayName = "B"', "duplicate metadata key 'DisplayName'"),
+        ('Edit, DisplayName = "A", MetaData = "DisplayName=B"', "cannot also be declared through MetaData"),
+        ("Editoronly", "unknown property specifier 'Editoronly'"),
+        ("EditorOnly, EditorOnly", "duplicate property specifier 'EditorOnly'"),
+    ],
+)
+def test_invalid_property_annotations_have_stable_diagnostics(tmp_path, annotation, diagnostic):
+    with pytest.raises(ValueError, match=re.escape(diagnostic)):
+        parse_fields(tmp_path, f"DPROPERTY({annotation}) float Value;")
 
-    @pytest.mark.parametrize(
-        ("name", "annotation", "diagnostic"),
-        [
-            ("Old", "Deprecated", "must end in _DEPRECATED"),
-            ("Old_DEPRECATED", 'Deprecated, MigratesTo = "Value"', "does not accept migration metadata"),
-            ("Old_DEPRECATED", "Deprecated, Edit", "cannot be combined with Edit or Transient"),
-        ],
+
+def test_integer_metadata_preserves_uint64_range_and_canonicalizes_leading_zeroes(tmp_path):
+    prop, = parse_fields(
+        tmp_path,
+        'DPROPERTY(Edit, ClampMin="0", ClampMax="18446744073709551615", Step="0008") uint64 Value;'
     )
-    def test_invalid_deprecated_routes_have_stable_diagnostics(self, name, annotation, diagnostic):
-        annotation = parse_property_annotation(annotation)
-        prop = ReflectedPropertyInfo(name, ValueType("Int32"), flags=property_parser._property_flags(annotation.entries))
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._apply_property_annotation(prop, annotation, f"DPROPERTY '{name}' at line 12")
+    assert prop.typed_metadata.clamp_max == "18446744073709551615"
+    assert prop.typed_metadata.step == "8"
 
 
-    def test_fname_property_is_generated(self):
-        assert "Durin::DurinCodeGen::FNamePropertyParams NewProp_Identifier" in self.generated_cpp
-        definition = self.property_definition('Identifier')
-        assert definition.endswith(
-            'NewProp_Identifier = { "Identifier", Durin::EPropertyFlags::Edit, 1, '
-            'static_cast<::uint32>(STRUCT_OFFSET(Fixture::ASampleActor, Identifier)) };'
-        )
-        assert "EPropertyGenFlags" not in definition
-
-
-    def test_guid_properties_are_generated_directly_and_in_arrays(self):
-        assert "Durin::DurinCodeGen::FGuidPropertyParams NewProp_PersistentId" in self.generated_cpp
-        assert "Durin::DurinCodeGen::FArrayPropertyParams NewProp_RelatedIds" in self.generated_cpp
-        assert "Durin::DurinCodeGen::FGuidPropertyParams NewProp_RelatedIds_Inner" in self.generated_cpp
-        direct = self.property_definition('PersistentId')
-        nested = self.property_definition('RelatedIds_Inner')
-        assert direct.endswith(
-            'NewProp_PersistentId = { "PersistentId", Durin::EPropertyFlags::Edit, 1, '
-            'static_cast<::uint32>(STRUCT_OFFSET(Fixture::ASampleActor, PersistentId)) };'
-        )
-        assert nested.endswith(
-            'NewProp_RelatedIds_Inner = { "RelatedIds_Inner", Durin::EPropertyFlags::None, 1, 0 };'
-        )
-        for definition in (direct, nested):
-            assert "sizeof(" not in definition
-            assert "alignof(" not in definition
-            assert "EPropertyGenFlags" not in definition
-            assert "InitializePropertyValue" not in definition
-            assert "DestroyPropertyValue" not in definition
-
-
-    def test_leaf_property_forms_use_concise_typed_registration(self):
-        statics = "Z_Construct_DClass_ASampleActor_Statics"
-        expected_fields = {
-            "Value": ('Durin::EPropertyFlags::Edit | Durin::EPropertyFlags::ReadOnly', 1),
-            "Weights": ('Durin::EPropertyFlags::None', 2),
-            "Mode": ('Durin::EPropertyFlags::None', 1),
-            "RawReference": ('Durin::EPropertyFlags::None', 1),
-            "StrongReference": ('Durin::EPropertyFlags::None', 1),
-        }
-        definitions = {}
-        for name, (flags, dimension) in expected_fields.items():
-            definition = self.property_definition(name, statics)
-            assert f'"{name}", {flags}, {dimension},' in definition
-            assert f'static_cast<::uint32>(STRUCT_OFFSET(Fixture::ASampleActor, {name}))' in definition
-            definitions[name] = definition
-        assert "WithTypedMetadata(" in definitions["Value"]
-        assert "::Fixture::Z_Construct_DEnum_EFixtureMode" in definitions["Mode"]
-        for name, factory in (("RawReference", "Raw"), ("StrongReference", "ObjectPtr")):
-            assert f"FObjectPropertyParams::{factory}<Durin::DObject>" in definitions[name]
-            assert "::Durin::Z_Construct_DClass_DObject" in definitions[name]
-        label = self.property_definition('Label', statics)
-        assert label.endswith(
-            f'NewProp_Label = {{ "Label", Durin::EPropertyFlags::Edit, 1, '
-            f'static_cast<::uint32>(STRUCT_OFFSET(Fixture::ASampleActor, Label)), '
-            f'{statics}::NewProp_Label_MetaData, 1 }};'
-        )
-        object_inner = self.property_definition('ObjectReferences_Inner', 'AContainerShapes_Statics')
-        assert "FObjectPropertyParams::ObjectPtr<Durin::DObject>" in object_inner
-        assert '"ObjectReferences_Inner", Durin::EPropertyFlags::None, 1, 0,' in object_inner
-        for definition in (*definitions.values(), label, object_inner):
-            assert "sizeof(" not in definition
-            assert "alignof(" not in definition
-            assert "decltype" not in definition
-            assert "InitializePropertyValue" not in definition
-            assert "DestroyPropertyValue" not in definition
-
-
-    def test_brace_initialized_intrinsic_struct_properties_are_generated(self):
-        for property_name in ("Position", "Tangent"):
-            definition = self.property_definition(property_name, 'FCurvePoint_Statics')
-            assert f'NewProp_{property_name} = {{ "{property_name}",' in definition
-            assert definition.endswith("Z_Construct_DStruct_FVector3 };")
-            assert "nullptr" not in definition
-            assert "sizeof(" not in definition
-            assert "alignof(" not in definition
-            assert "EPropertyGenFlags::Struct" not in definition
-
-        float_definition = self.property_definition('CompactTangent', 'FCurvePoint_Statics')
-        assert float_definition.endswith("Z_Construct_DStruct_FVector3f };")
-
-
-    def test_all_struct_property_forms_use_concise_typed_registration(self):
-        statics = "Z_Construct_DStruct_FStructPropertyShapes_Statics"
-        expected_definitions = {
-            "Direct": (
-                'NewProp_Direct = { "Direct", Durin::EPropertyFlags::None, 1, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, Direct)), '
-                '::Fixture::Z_Construct_DStruct_FTrivialOps };'
-            ),
-            "DeletedDefault": (
-                'NewProp_DeletedDefault = { "DeletedDefault", Durin::EPropertyFlags::None, 1, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, DeletedDefault)), '
-                '::Fixture::Z_Construct_DStruct_FDeletedDefault };'
-            ),
-            "DeletedCopy": (
-                'NewProp_DeletedCopy = { "DeletedCopy", Durin::EPropertyFlags::None, 1, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, DeletedCopy)), '
-                '::Fixture::Z_Construct_DStruct_FMoveOnly };'
-            ),
-            "NonTrivialDestructor": (
-                'NewProp_NonTrivialDestructor = { "NonTrivialDestructor", Durin::EPropertyFlags::None, 1, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, NonTrivialDestructor)), '
-                '::Fixture::Z_Construct_DStruct_FNonTrivialDestructor };'
-            ),
-            "Metadata": (
-                'NewProp_Metadata = { "Metadata", Durin::EPropertyFlags::Edit, 1, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, Metadata)), '
-                f'::Fixture::Z_Construct_DStruct_FTrivialOps, {statics}::NewProp_Metadata_MetaData, 1 }};'
-            ),
-            "Fixed": (
-                'NewProp_Fixed = { "Fixed", Durin::EPropertyFlags::None, 3, '
-                'static_cast<::uint32>(STRUCT_OFFSET(Fixture::FStructPropertyShapes, Fixed)), '
-                '::Fixture::Z_Construct_DStruct_FTrivialOps };'
-            ),
-            "ArrayValues_Inner": (
-                'NewProp_ArrayValues_Inner = { "ArrayValues_Inner", Durin::EPropertyFlags::None, 1, 0, '
-                '::Fixture::Z_Construct_DStruct_FDeletedDefault };'
-            ),
-            "MapByStruct_Key": (
-                'NewProp_MapByStruct_Key = { "MapByStruct_Key", Durin::EPropertyFlags::None, 1, 0, '
-                '::Fixture::Z_Construct_DStruct_FMoveOnly };'
-            ),
-            "MapToStruct_Value": (
-                'NewProp_MapToStruct_Value = { "MapToStruct_Value", Durin::EPropertyFlags::None, 1, 0, '
-                '::Fixture::Z_Construct_DStruct_FDeletedDefault };'
-            ),
-        }
-
-        assert f'{statics}::NewProp_Metadata_MetaData[] = {{ {{ "Role", "Primary" }} }};' in self.generated_cpp
-        forbidden_tokens = (
-            "EPropertyGenFlags::Struct",
-            "sizeof(",
-            "alignof(",
-            "nullptr",
-            "InitializePropertyValue",
-            "DestroyPropertyValue",
-        )
-        for property_name, expected in expected_definitions.items():
-            definition = self.property_definition(property_name, statics)
-            assert definition.lstrip() == (
-                f"const Durin::DurinCodeGen::FStructPropertyParams {statics}::{expected}"
-            )
-            assert not any(token in definition for token in forbidden_tokens)
-
-
-    def test_struct_property_shape_order_and_resolver_identities_are_stable(self):
-        shape_info = next(
-            struct_info
-            for struct_info in self.header_info.structs
-            if struct_info.qualified_name == "Fixture::FStructPropertyShapes"
-        )
-        expected_properties = [
-            "Direct",
-            "DeletedDefault",
-            "DeletedCopy",
-            "NonTrivialDestructor",
-            "Metadata",
-            "Fixed",
-            "ArrayValues",
-            "MapByStruct",
-            "MapToStruct",
-        ]
-        assert [prop.name for prop in shape_info.properties] == expected_properties
-
-        statics = shape_info.generated_statics_name
-        pointer_block = self.generated_cpp.split(
-            f"const Durin::DurinCodeGen::FPropertyParamsBase* const {statics}::PropertyParams[] = {{", 1
-        )[1].split("};", 1)[0]
-        assert [
-            line.strip().removeprefix(f"&{statics}::NewProp_").removesuffix(",")
-            for line in pointer_block.splitlines()
-            if line.strip()
-        ] == expected_properties
-
-
-    def test_struct_lifecycle_registration_uses_compiler_checked_operation_tables(self):
-        for type_name in (
-            "FCurvePoint",
-            "FMoveOnly",
-            "FDeletedDefault",
-            "FTrivialOps",
-            "FNonTrivialOps",
-            "FCustomEquality",
-            "FMalformedEquality",
-            "FUnavailableContainers",
-            "FNonTrivialDestructor",
-            "FStructPropertyShapes",
-        ):
-            assert f"&Durin::GetDStructOps<Fixture::{type_name}>()" in self.generated_cpp
-
-        assert "static void Initialize(void* Memory);" not in self.generated_cpp
-        assert "static void Destroy(void* Memory);" not in self.generated_cpp
-        assert "static void Copy(void* Destination, const void* Source);" not in self.generated_cpp
-        assert "new (Memory) Fixture::" not in self.generated_cpp
-
-
-    def test_unavailable_nested_struct_operations_are_guarded(self):
-        assert "&Durin::ResolveArrayOps<std::remove_extent_t<decltype(((Fixture::FUnavailableContainers*)0)->Values)>>" in self.generated_cpp
-        assert "&Durin::ResolveMapOps<std::remove_extent_t<decltype(((Fixture::FUnavailableContainers*)0)->MoveValues)>>" in self.generated_cpp
-        assert "NewProp_Values_ArrayResize" not in self.generated_cpp
-        assert "NewProp_MoveValues_MapInsert" not in self.generated_cpp
-        inner_definition = self.property_definition('Values_Inner', 'FUnavailableContainers_Statics')
-        assert inner_definition.endswith("Z_Construct_DStruct_FDeletedDefault };")
-        assert "nullptr" not in inner_definition
-        assert "sizeof(" not in inner_definition
-        assert "alignof(" not in inner_definition
-        assert "EPropertyGenFlags::Struct" not in inner_definition
-        assert "InitializePropertyValue" not in inner_definition
-        assert "DestroyPropertyValue" not in inner_definition
-
-
-    def test_container_spelling_contract_and_alias_resolution(self):
-        symbols = self.symbols
-        byte = _make_property_from_spelling("Value", "std::byte", symbols)
-        blob = _make_property_from_spelling("Data", "std::vector<std::byte>", symbols)
-        byte_buffer = _make_property_from_spelling("Data", "FByteBuffer", symbols)
-        qualified_byte_buffer = _make_property_from_spelling("Data", "Durin::FByteBuffer", symbols)
-        assert byte is not None and byte.kind == "Byte"
-        assert blob is None
-        assert byte_buffer is not None and byte_buffer.kind == "Blob" and not byte_buffer.value_type.arguments
-        assert qualified_byte_buffer is not None and qualified_byte_buffer.kind == "Blob"
-        bulk = _make_property_from_spelling(
-            "Payload", "Durin::FEditorBulkData", symbols
-        )
-        assert bulk is not None and bulk.kind == "BulkData" and not bulk.value_type.arguments
-        assert _make_property_from_spelling(
-            "Nested", "std::vector<std::vector<std::byte>>", symbols
-        ) is None
-        assert _make_property_from_spelling(
-            "NestedAlias", "std::vector<FByteBuffer>", symbols
-        ) is None
-
-        assert _make_property_from_spelling("Bits", "std::vector<bool>", symbols) is None
-        assert _make_property_from_spelling(
-            "Allocated", "std::vector<int32, FAllocator>", symbols
-        ) is None
-        custom_map = _make_property_from_spelling(
-            "CustomMap",
-            "std::unordered_map<std::string, int32, FHash, FEqual, FAllocator>",
-            symbols,
-        )
-        assert custom_map is None
-        assert _make_property_from_spelling("Alias", "FIntVector", symbols) is None
-        assert _make_property_from_spelling(
-            "ObjectKey", "std::unordered_map<Durin::DObject*, int32>", symbols
-        ) is None
-        assert _make_property_from_spelling(
-            "DepthFour", "std::vector<std::vector<std::vector<std::vector<int32>>>>", symbols
-        ) is not None
-        assert _make_property_from_spelling(
-            "DepthFive",
-            "std::vector<std::vector<std::vector<std::vector<std::vector<int32>>>>>",
-            symbols,
-        ) is None
-
-        for property_name in (
-            "DirectScores",
-            "DirectByte",
-            "FixedBytes",
-            "Blob",
-            "NestedScores",
-            "ObjectReferences",
-            "NamedScores",
-            "ObjectLists",
-            "SoftReference",
-            "SoftFixed",
-            "SoftReferences",
-            "SoftLists",
-            "AliasedScores",
-        ):
-            assert f"NewProp_{property_name}" in self.generated_cpp
-
-        direct_byte = self.property_definition('DirectByte', 'AContainerShapes_Statics')
-        fixed_bytes = self.property_definition('FixedBytes', 'AContainerShapes_Statics')
-        blob_definition = self.property_definition('Blob', 'AContainerShapes_Statics')
-        assert "FBytePropertyParams" in direct_byte
-        assert "FBytePropertyParams" in fixed_bytes
-        assert "FBlobPropertyParams" in blob_definition
-
-        alias_definition = self.property_definition('AliasedScores', 'AContainerShapes_Statics')
-        assert "ResolveArrayOps<std::remove_extent_t<decltype(" in alias_definition
-        assert "std::vector" not in alias_definition
-
-
-    def test_map_children_precede_parents_in_declarations_and_definitions(self):
-        names = ["SoftLists_Key", "SoftLists_Value_Inner", "SoftLists_Value", "SoftLists"]
-        for pattern in (" NewProp_{};", "::NewProp_{} ="):
-            offsets = [self.generated_cpp.index(pattern.format(name)) for name in names]
-            assert offsets == sorted(offsets)
-
-    def test_soft_objects_emit_typed_expected_class_metadata_without_generic_placeholders(self):
-        shape_info = next(info for info in self.header_info.classes if info.short_name == "AContainerShapes")
-        properties = {prop.name: prop for prop in shape_info.properties}
-        assert properties["SoftReference"].kind == "SoftObject"
-        assert properties["SoftReference"].referenced_type == "Durin::DObject"
-        assert properties["SoftFixed"].array_dim == 2
-        assert properties["SoftReferences"].value_type.arguments[0].kind == "SoftObject"
-        assert properties["SoftLists"].value_type.arguments[1].arguments[0].kind == "SoftObject"
-
-        direct_definition = self.property_definition('SoftReference', 'AContainerShapes_Statics')
-        assert direct_definition.lstrip() == (
-            "const Durin::DurinCodeGen::FSoftObjectPropertyParams "
-            "Z_Construct_DClass_AContainerShapes_Statics::NewProp_SoftReference = "
-            "Durin::DurinCodeGen::FSoftObjectPropertyParams::Create<"
-            "std::remove_extent_t<decltype(((Fixture::AContainerShapes*)0)->SoftReference)>>("
-            '\"SoftReference\", Durin::EPropertyFlags::Edit, 1, '
-            "static_cast<::uint32>(STRUCT_OFFSET(Fixture::AContainerShapes, SoftReference)), "
-            "::Durin::Z_Construct_DClass_DObject);"
-        )
-        nested_definition = self.property_definition('SoftReferences_Inner', 'AContainerShapes_Statics')
-        assert "Create<Durin::TSoftObjectPtr<Durin::DObject>>" in nested_definition
-        for line in (direct_definition, nested_definition):
-            assert "InitializePropertyValue" not in line
-            assert "DestroyPropertyValue" not in line
-            assert "nullptr" not in line
-            assert "EPropertyGenFlags::Object" not in line
-
-
-    def test_weak_objects_preserve_explicit_storage_flags_and_typed_metadata(self):
-        shape_info = next(info for info in self.header_info.classes if info.short_name == "AContainerShapes")
-        properties = {prop.name: prop for prop in shape_info.properties}
-        assert properties["WeakReference"].kind == "WeakObject"
-        assert properties["WeakReference"].referenced_type == "Durin::DObject"
-        assert properties["WeakFixed"].array_dim == 2
-        assert properties["WeakReferences"].value_type.arguments[0].kind == "WeakObject"
-        assert properties["WeakValues"].value_type.arguments[1].kind == "WeakObject"
-        nested_info = next(info for info in self.header_info.structs if info.short_name == "FWeakNested")
-        assert nested_info.properties[0].name == "Target"
-        assert nested_info.properties[0].kind == "WeakObject"
-        assert properties["WeakNested"].kind == "Struct"
-        assert properties["WeakFixed"].has_flag("Edit")
-        for name in ("WeakFixed", "WeakReferences", "WeakValues", "WeakNested"):
-            assert not properties[name].has_flag("Transient")
-            assert "Durin::EPropertyFlags::Transient" not in self.property_definition(name, 'AContainerShapes_Statics')
-        assert not nested_info.properties[0].has_flag("Transient")
-        direct_definition = self.property_definition('WeakReference', 'AContainerShapes_Statics')
-        assert "FWeakObjectPropertyParams::Create<" in direct_definition
-        assert "Durin::EPropertyFlags::Transient" in direct_definition
-        assert "::Durin::Z_Construct_DClass_DObject" in direct_definition
-
-
-    @pytest.mark.parametrize(
-        ("spelling", "diagnostic"),
-        [
-            ("Durin::FWeakObjectPtr", "[DHT-WEAK001] DPROPERTY 'Value' at line 23: raw FWeakObjectPtr is unsupported; use TWeakObjectPtr<ReflectedObjectClass>"),
-            ("Durin::TWeakObjectPtr", "[DHT-WEAK001] DPROPERTY 'Value' at line 23: TWeakObjectPtr requires exactly one reflected object class"),
-            ("const Durin::TWeakObjectPtr<Durin::DObject>", "[DHT-WEAK003] DPROPERTY 'Value' at line 23: weak object properties do not support cv-qualifiers, pointers, or references"),
-            ("Durin::TWeakObjectPtr<Fixture::FTrivialOps>", "[DHT-WEAK004] DPROPERTY 'Value' at line 23: weak object target 'Fixture::FTrivialOps' is not an object class"),
-            ("Durin::TWeakObjectPtr<Fixture::DMissing>", "[DHT-WEAK005] DPROPERTY 'Value' at line 23: weak object target 'Fixture::DMissing' could not be resolved"),
-            ("std::unordered_map<Durin::TWeakObjectPtr<Durin::DObject>, float>", "[DHT-WEAK006] DPROPERTY 'Value' at line 23: weak object references are unsupported as Map keys"),
-        ],
+def test_nontransactional_and_transient_flags_are_independent(tmp_path):
+    first, both = parse_fields(
+        tmp_path,
+        "DPROPERTY(NonTransactional) int32 First; DPROPERTY(Transient, NonTransactional) int32 Both;"
     )
-    def test_unsupported_weak_object_forms_have_stable_diagnostics(self, spelling, diagnostic):
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 23")
+    assert first.has_flag("NonTransactional") and not first.has_flag("Transient")
+    assert both.has_flag("NonTransactional") and both.has_flag("Transient")
 
 
-    @pytest.mark.parametrize(
-        ("spelling", "diagnostic"),
-        [
-            (
-                "Durin::FSoftObjectPtr",
-                "[DHT-SOFT001] DPROPERTY 'Value' at line 23: raw FSoftObjectPtr is unsupported; use TSoftObjectPtr<ReflectedObjectClass>",
-            ),
-            (
-                "Durin::TSoftObjectPtr",
-                "[DHT-SOFT001] DPROPERTY 'Value' at line 23: TSoftObjectPtr requires exactly one reflected object class",
-            ),
-            (
-                "const Durin::TSoftObjectPtr<Durin::DObject>",
-                "[DHT-SOFT003] DPROPERTY 'Value' at line 23: soft object properties do not support cv-qualifiers, pointers, or references",
-            ),
-            (
-                "Durin::TSoftObjectPtr<Durin::DObject>&",
-                "[DHT-SOFT003] DPROPERTY 'Value' at line 23: soft object properties do not support cv-qualifiers, pointers, or references",
-            ),
-            (
-                "Durin::TSoftObjectPtr<const Durin::DObject>",
-                "[DHT-SOFT003] DPROPERTY 'Value' at line 23: soft object target 'const Durin::DObject' must be an unqualified object class",
-            ),
-            (
-                "Durin::TSoftObjectPtr<Durin::DObject*>",
-                "[DHT-SOFT003] DPROPERTY 'Value' at line 23: soft object target 'Durin::DObject*' must be an unqualified object class",
-            ),
-            (
-                "Durin::TSoftObjectPtr<Fixture::FTrivialOps>",
-                "[DHT-SOFT004] DPROPERTY 'Value' at line 23: soft object target 'Fixture::FTrivialOps' is not an object class",
-            ),
-            (
-                "Durin::TSoftObjectPtr<Fixture::DMissing>",
-                "[DHT-SOFT005] DPROPERTY 'Value' at line 23: soft object target 'Fixture::DMissing' could not be resolved",
-            ),
-            (
-                "std::unordered_map<Durin::TSoftObjectPtr<Durin::DObject>, float>",
-                "[DHT-SOFT006] DPROPERTY 'Value' at line 23: soft object references are unsupported as Map keys",
-            ),
-        ],
+@pytest.mark.parametrize(
+    "specifiers",
+    [("Deprecated", "EditorOnly"), ("EditorOnly", "Deprecated")],
+)
+def test_deprecated_editor_only_property_is_accepted(tmp_path, specifiers):
+    prop, = parse_fields(tmp_path, f"DPROPERTY({', '.join(specifiers)}) int32 Value_DEPRECATED;")
+    assert all(prop.has_flag(flag) for flag in specifiers)
+    assert prop.deprecation is not None
+    assert prop.deprecation.historical_name == "Value"
+
+
+@pytest.mark.parametrize(
+    ("name", "annotation", "diagnostic"),
+    [
+        ("Old", "Deprecated", "must end in _DEPRECATED"),
+        ("Old_DEPRECATED", 'Deprecated, MigratesTo = "Value"', "does not accept migration metadata"),
+        ("Old_DEPRECATED", "Deprecated, Edit", "cannot be combined with Edit or Transient"),
+    ],
+)
+def test_invalid_deprecated_routes_have_stable_diagnostics(tmp_path, name, annotation, diagnostic):
+    with pytest.raises(ValueError, match=re.escape(diagnostic)):
+        parse_fields(tmp_path, f"DPROPERTY({annotation}) int32 {name};")
+
+
+@pytest.mark.parametrize("spelling", [
+    "std::vector<std::byte>", "std::vector<std::vector<std::byte>>", "std::vector<FByteBuffer>",
+])
+def test_unsupported_blob_containers_are_rejected(tmp_path, spelling):
+    with pytest.raises(ValueError, match=re.escape(f"unsupported non-hermetic type spelling '{spelling}'")):
+        parse_fields(tmp_path, f"DPROPERTY() {spelling} Value;")
+
+
+def test_byte_blob_and_nested_container_types(tmp_path):
+    properties = parse_fields(
+        tmp_path,
+        "DPROPERTY() std::byte Byte; DPROPERTY() FByteBuffer Blob; "
+        "DPROPERTY() Durin::FByteBuffer Qualified; DPROPERTY() Durin::FEditorBulkData Payload; "
+        "DPROPERTY() std::vector<std::vector<std::vector<std::vector<int32>>>> Nested;"
     )
-    def test_unsupported_soft_object_forms_have_stable_diagnostics(self, spelling, diagnostic):
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 23")
+    assert [prop.kind for prop in properties] == ["Byte", "Blob", "Blob", "BulkData", "Array"]
 
 
-    @pytest.mark.parametrize(
-        ("declaration", "kind"),
-        [
-            ("FSoftAlias Value;", "Soft"),
-            ("std::vector<FSoftAlias> Value;", "Soft"),
-            ("FWeakAlias Value;", "Weak"),
-            ("std::unordered_map<FSoftAlias, FWeakAlias> Value;", "Soft"),
-            ("std::unordered_map<Durin::FSoftObjectPtr, FWeakAlias> Value;", "Weak"),
-        ],
+@pytest.mark.parametrize("kind", ["Soft", "Weak"])
+def test_object_wrapper_storage_and_nested_targets(tmp_path, kind):
+    wrapper = f"Durin::T{kind}ObjectPtr<Durin::DObject>"
+    direct, fixed, array, mapping = parse_fields(tmp_path, f"""
+        DPROPERTY(Transient) {wrapper} Direct;
+        DPROPERTY(Edit) {wrapper} Fixed[2];
+        DPROPERTY() std::vector<{wrapper}> Values;
+        DPROPERTY() std::unordered_map<std::string, std::vector<{wrapper}>> Lookup;
+    """)
+    assert direct.kind == f"{kind}Object"
+    assert direct.referenced_type == "Durin::DObject"
+    assert direct.has_flag("Transient")
+    assert fixed.array_dim == 2 and fixed.has_flag("Edit")
+    assert array.value_type.arguments[0] == direct.value_type
+    assert mapping.value_type.arguments[1].arguments[0] == direct.value_type
+    assert not any(prop.has_flag("Transient") for prop in (fixed, array, mapping))
+
+
+@pytest.mark.parametrize("kind", ["Soft", "Weak"])
+@pytest.mark.parametrize("spelling, code", [
+    ("Durin::F{}ObjectPtr", "001"),
+    ("Durin::T{}ObjectPtr", "001"),
+    ("const Durin::T{}ObjectPtr<Durin::DObject>", "003"),
+    ("Durin::T{}ObjectPtr<Durin::DObject&>", "003"),
+    ("Durin::T{}ObjectPtr<Fixture::FTrivialOps>", "004"),
+    ("Durin::T{}ObjectPtr<Fixture::DMissing>", "005"),
+    ("std::unordered_map<Durin::T{}ObjectPtr<Durin::DObject>, float>", "006"),
+])
+def test_invalid_object_wrappers(tmp_path, kind, spelling, code):
+    with pytest.raises(ValueError, match=rf"DHT-{kind.upper()}{code}.*Value"):
+        parse_fields(tmp_path, f"DPROPERTY() {spelling.format(kind)} Value;")
+
+
+@pytest.mark.parametrize(
+    ("declaration", "kind"),
+    [
+        ("FSoftAlias Value;", "Soft"),
+        ("std::vector<FSoftAlias> Value;", "Soft"),
+        ("FWeakAlias Value;", "Weak"),
+        ("std::unordered_map<FSoftAlias, FWeakAlias> Value;", "Soft"),
+        ("std::unordered_map<Durin::FSoftObjectPtr, FWeakAlias> Value;", "Weak"),
+    ],
+)
+def test_wrapper_alias_diagnostics_precede_spelling_checks(tmp_path, declaration, kind):
+    source = (
+        "namespace Fixture {\n"
+        "using FSoftAlias = Durin::TSoftObjectPtr<Durin::DObject>;\n"
+        "using FWeakAlias = Durin::TWeakObjectPtr<Durin::DObject>;\n"
+        "DSTRUCT() struct FOwner { GENERATED_BODY()\n"
+        f"DPROPERTY() {declaration}\n" + "}; }"
     )
-    def test_wrapper_alias_diagnostics_precede_spelling_checks(self, declaration, kind):
-        header = "Public/UnsupportedSoftAlias.h"
-        header_path = self.module_dir / header
-        header_path.write_text(
-            '''#pragma once
-namespace Fixture
-{
-    using FSoftAlias = Durin::TSoftObjectPtr<Durin::DObject>;
-    using FWeakAlias = Durin::TWeakObjectPtr<Durin::DObject>;
-    DSTRUCT()
-    struct FUnsupportedSoftAlias
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        PLACEHOLDER
-    };
-}
-'''.replace("PLACEHOLDER", declaration),
-            encoding="utf-8",
+    with pytest.raises(ValueError, match=rf"DHT-{kind.upper()}002.*Value"):
+        parse_header(tmp_path, source, {})
+
+
+
+@pytest.mark.parametrize("spelling, code", [
+    ("std::vector<bool>", "002"),
+    ("std::vector<int32, FAllocator>", "001"),
+    ("std::unordered_map<int32, float, FHash>", "003"),
+    ("std::unordered_map<Durin::DObject*, float>", "004"),
+    ("std::vector<std::vector<std::vector<std::vector<std::vector<float>>>>>", "005"),
+])
+def test_invalid_container_types(tmp_path, spelling, code):
+    with pytest.raises(ValueError, match=rf"DHT-CONT{code}.*Value"):
+        parse_fields(tmp_path, f"DPROPERTY() {spelling} Value;")
+
+
+def test_default_vector_intrinsics_are_available(tmp_path):
+    with mock.patch.object(configs, "collect_all_dependent_module_with_export_file", return_value=[]):
+        symbols = load_available_symbols("Fixture")
+    for source_type in ("FVector2d", "FVector3d", "FVector4d", "FQuatd", "FQuatf", "FMatrix4f"):
+        qualified = f"Durin::{source_type}"
+        direct, array, mapping = parse_fields(
+            tmp_path,
+            f"DPROPERTY() {qualified} Direct[3]; "
+            f"DPROPERTY() std::vector<{qualified}> Values; "
+            f"DPROPERTY() std::unordered_map<std::string, {qualified}> Named;", symbols,
         )
-
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=self.module_config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            pytest.raises(
-                ValueError,
-                match=re.escape(
-                    f"[DHT-{kind.upper()}002] DPROPERTY 'Value' at line 11: aliases of "
-                    f"T{kind}ObjectPtr<T> are unsupported; spell the template directly"
-                ),
-            ),
-        ):
-            parse_reflection_header("Fixture", header, exported_symbols=self.symbols)
-
-
-    @pytest.mark.parametrize(
-        ("spelling", "diagnostic"),
-        [
-            ("std::vector<bool>", "[DHT-CONT002] DPROPERTY 'Value' at line 17: std::vector<bool> proxy references are unsupported"),
-            ("std::vector<int32, FAllocator>", "[DHT-CONT001] DPROPERTY 'Value' at line 17: std::vector requires the default allocator form std::vector<T>"),
-            ("std::unordered_map<int32, float, FHash>", "[DHT-CONT003] DPROPERTY 'Value' at line 17: std::unordered_map requires the default hash, equality, and allocator form std::unordered_map<K, V>"),
-            ("std::unordered_map<Durin::DObject*, float>", "[DHT-CONT004] DPROPERTY 'Value' at line 17: Map key type 'Durin::DObject*' is unsupported"),
-            ("std::vector<std::vector<std::vector<std::vector<std::vector<float>>>>>", "[DHT-CONT005] DPROPERTY 'Value' at line 17: container nesting exceeds the supported depth of 4"),
-            ("std::vector<std::vector<std::vector<std::vector<std::vector<Durin::TSoftObjectPtr<Durin::DObject>>>>>>", "[DHT-CONT005] DPROPERTY 'Value' at line 17: container nesting exceeds the supported depth of 4"),
-        ],
-    )
-    def test_unsupported_container_forms_have_stable_diagnostics(self, spelling, diagnostic):
-        with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 17")
-
-
-    def test_unsupported_container_diagnostic_precedes_cpp_generation(self):
-        header = "Public/UnsupportedContainer.h"
-        header_path = self.module_dir / header
-        header_path.write_text(
-            '''#pragma once
-namespace std { template<typename T> class vector {}; }
-namespace Fixture
-{
-    DSTRUCT()
-    struct FUnsupportedContainer
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        std::vector<bool> Bits;
-    };
-}
-''',
-            encoding="utf-8",
-        )
-
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=self.module_config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            pytest.raises(
-                ValueError,
-                match=re.escape(
-                    "[DHT-CONT002] DPROPERTY 'Bits' at line 10: std::vector<bool> proxy references are unsupported"
-                ),
-            ),
-        ):
-            parse_reflection_header("Fixture", header, exported_symbols=self.symbols)
-
-
-    def test_generated_containers_use_typed_params_and_reusable_resolvers(self):
-        assert "FArrayPropertyHelper" not in self.generated_cpp
-        assert "FMapPropertyHelper" not in self.generated_cpp
-        assert "_ArrayNum(" not in self.generated_cpp
-        assert "_MapGetKey(" not in self.generated_cpp
-        assert "InitializePropertyValue<std::vector" not in self.generated_cpp
-        assert "DestroyPropertyValue<std::vector" not in self.generated_cpp
-        assert "&Durin::ResolveArrayOps<" in self.generated_cpp
-        assert "&Durin::ResolveMapOps<" in self.generated_cpp
-
-
-    def test_default_vector_intrinsics_are_available(self):
-        missing_export = self.temp_root / "missing.export"
-        with (
-            mock.patch.object(utils, "get_module_export_file_path", return_value=missing_export),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(configs, "collect_all_dependent_module_with_export_file", return_value=[]),
-        ):
-            symbols = load_available_symbols("Fixture")
-
-        for type_name in (
-            "FVector2f", "FVector3f", "FVector4f",
-            "FVector2", "FVector3", "FVector4",
-            "FVector2d", "FVector3d", "FVector4d",
-            "FQuatf", "FQuatd", "FQuat", "FMatrix4f",
-        ):
-            qualified_name = f"Durin::{type_name}"
-            assert qualified_name in symbols
-        expected_helpers = {
-            "FVector2d": "FVector2", "FVector3d": "FVector3", "FVector4d": "FVector4",
-            "FQuatd": "FQuat",
-        }
-        for type_name in (
-            "FVector2f", "FVector3f", "FVector4f",
-            "FVector2", "FVector3", "FVector4",
-            "FVector2d", "FVector3d", "FVector4d",
-            "FQuatf", "FQuatd", "FQuat", "FMatrix4f",
-        ):
-            helper_type = expected_helpers.get(type_name, type_name)
-            assert symbols[f"Durin::{type_name}"].generated_symbol.helper_reference == f"::Durin::Z_Construct_DStruct_{helper_type}"
-
-        for source_type, helper_type in expected_helpers.items():
-            prop = _make_property_from_spelling("Value", f"Durin::{source_type}", symbols)
-            assert prop is not None
-            assert prop.kind == "Struct"
-            assert symbols[prop.referenced_type].generated_symbol.helper_reference == f"::Durin::Z_Construct_DStruct_{helper_type}"
-
-        for source_type in ("FVector3d", "FQuatf", "FMatrix4f"):
-            qualified_name = f"Durin::{source_type}"
-            direct = _make_property_from_spelling("Direct", qualified_name, symbols, array_dim=3)
-            array = _make_property_from_spelling("Values", f"std::vector<{qualified_name}>", symbols)
-            value_map = _make_property_from_spelling(
-                "Named", f"std::unordered_map<std::string, {qualified_name}>", symbols)
-            assert direct is not None and direct.kind == "Struct" and direct.array_dim == 3
-            assert array is not None and array.kind == "Array"
-            assert array.value_type.arguments[0].kind == "Struct"
-            assert value_map is not None and value_map.kind == "Map"
-            assert value_map.value_type.arguments[1].kind == "Struct"
+        assert direct.kind == "Struct" and direct.array_dim == 3
+        assert array.kind == "Array" and array.value_type.arguments[0] == direct.value_type
+        assert mapping.kind == "Map" and mapping.value_type.arguments[1] == direct.value_type

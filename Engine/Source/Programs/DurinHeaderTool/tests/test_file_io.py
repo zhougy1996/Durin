@@ -1,14 +1,7 @@
 import os
-import sys
-from pathlib import Path
 from unittest import mock
 
 import pytest
-
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
 from durin_header_tool import io as utils
 
@@ -24,7 +17,7 @@ class TestAtomicFile:
 
         utils.generate_file(output_path, "second")
         assert output_path.read_text(encoding="utf-8") == "second"
-        assert list(output_path.parent.glob(f".{output_path.name}.*.tmp")) == []
+        assert list(tmp_path.iterdir()) == [output_path]
 
     def test_invalid_utf8_output_is_replaced(self, tmp_path):
         output_path = tmp_path / "generated.txt"

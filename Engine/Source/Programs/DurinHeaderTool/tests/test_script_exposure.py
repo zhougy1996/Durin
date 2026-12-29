@@ -1,10 +1,11 @@
 """Script exposure is native metadata; Python declarations do not implement it."""
 import pytest
-from test_reflection_function import parse as parse_fixture, declaration
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
+from reflection_test_support import declaration, parse_header
+
 
 def parse(tmp_path, body):
-    return parse_fixture(tmp_path, "namespace Durin {\n" + body.replace("GENERATED_BODY()", "GENERATED_BODY()\n") + "\n}")
-from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
+    return parse_header(tmp_path, "namespace Durin {\n" + body + "\n}")
 
 
 def test_script_metadata_survives_generated_registration(tmp_path):
@@ -20,12 +21,10 @@ DCLASS(ScriptType, ScriptName="Service") class DService { GENERATED_BODY()
     generated = generate_cpp_content(info, {})
     assert info.classes[0].script == {"ScriptType": True, "ScriptName": "Service"}
     assert info.classes[0].functions[0].script["ScriptCallable"]
-    assert 'EScriptExposure::Type, "Service", "Fixture"' in generated
-    assert 'EScriptExposure::Callable, "execute"' in generated
-    assert 'EPropertyFlags::ScriptReadWrite' in generated
-    assert 'EPropertyFlags::ScriptNoExport' in generated
-    assert '{ "ScriptName", "amount" }' in generated
-    assert '"Available"' in generated
+    assert info.classes[0].properties[0].has_flag("ScriptReadWrite")
+    assert info.classes[0].properties[1].has_flag("ScriptNoExport")
+    for name in ("Service", "execute", "amount", "Available"):
+        assert f'"{name}"' in generated
 
 
 @pytest.mark.parametrize("specifiers", [

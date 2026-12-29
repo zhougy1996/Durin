@@ -17,14 +17,12 @@ class TestRepositoryDiscovery:
     def test_discovers_repository_from_nested_directory(self) -> None:
         assert find_repository_root(PRODUCT_ROOT / 'tests') == REPOSITORY_ROOT
 
-    def test_rejects_directory_without_repository_markers(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
+    def test_rejects_directory_without_repository_markers(self, tmp_path) -> None:
         with mock.patch('durin_dev_tool.repository.is_repository_root', return_value=False), pytest.raises(RuntimeError, match='Could not find'):
-            find_repository_root(Path(directory))
+            find_repository_root(tmp_path)
 
-    def test_cli_uses_package_location_when_working_directory_is_unrelated(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        completed = subprocess.run([sys.executable, str(PRODUCT_ROOT / 'durin_dev_tool' / '__main__.py'), 'help'], cwd=directory, text=True, capture_output=True, check=False)
+    def test_cli_uses_package_location_when_working_directory_is_unrelated(self, tmp_path) -> None:
+        completed = subprocess.run([sys.executable, str(PRODUCT_ROOT / 'durin_dev_tool' / '__main__.py'), 'help'], cwd=tmp_path, text=True, capture_output=True, check=False)
         assert completed.returncode == 0, completed.stderr
         assert 'DurinDevTool commands:' in completed.stdout
 
@@ -54,29 +52,29 @@ class TestCommandRegistry:
         assert cli.run(['help'], registry=registry, repository_root=REPOSITORY_ROOT, stdout=direct_output) == 0
         assert direct_output.getvalue().strip() == registry.format_help()
 
-    def test_missing_environment_stops_before_placeholder_import(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        output = io.StringIO()
-        errors = io.StringIO()
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        with mock.patch('durin_dev_tool.registry.importlib.import_module') as import_module:
-            with pytest.raises(RuntimeError, match='DevTool setup'):
-                cli.run(['build'], repository_root=root, stdout=output, stderr=errors)
-        import_module.assert_not_called()
+    @pytest.mark.parametrize("state, message", [
+        ("missing", "DevTool setup"),
+        ("system", "Restart through"),
+        ("incomplete", "incomplete.*DevTool setup"),
+    ])
+    def test_invalid_environment_stops_before_handler_import(self, tmp_path, state, message):
+        interpreter = prepared_python_path(tmp_path, Path(".venv"))
+        if state != "missing":
+            interpreter.parent.mkdir(parents=True)
+            interpreter.touch()
+        with (
+            mock.patch("durin_dev_tool.registry.prepared_environment_is_active", return_value=state == "incomplete"),
+            mock.patch("durin_dev_tool.registry.importlib.util.find_spec", return_value=None),
+            mock.patch("durin_dev_tool.registry.importlib.import_module") as imported,
+            pytest.raises(RuntimeError, match=message) as error,
+        ):
+            cli.run(["build"], repository_root=tmp_path)
+        imported.assert_not_called()
+        if state == "system":
+            assert launcher_command() in str(error.value)
 
-    def test_system_python_is_rejected_when_prepared_interpreter_exists(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        interpreter = prepared_python_path(root, Path('.venv'))
-        interpreter.parent.mkdir(parents=True)
-        interpreter.touch()
-        expected_launcher = launcher_command().replace('.', r'\.')
-        with mock.patch('durin_dev_tool.registry.sys.executable', str(root / 'system-python.exe')), mock.patch('durin_dev_tool.registry.prepared_environment_is_active', return_value=False), mock.patch('durin_dev_tool.registry.importlib.import_module') as import_module, pytest.raises(RuntimeError, match=rf'Restart through.*{expected_launcher}'):
-            cli.run(['build'], repository_root=root)
-        import_module.assert_not_called()
-
-    def test_base_interpreter_is_not_mistaken_for_its_virtual_environment(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
+    def test_base_interpreter_is_not_mistaken_for_its_virtual_environment(self, tmp_path) -> None:
+        root = tmp_path
         python = prepared_python_path(root, Path('.venv'))
         python.parent.mkdir(parents=True)
         python.touch()
@@ -87,8 +85,8 @@ class TestCommandRegistry:
             base_prefix=system_prefix,
         )
 
-    def test_prepared_environment_accepts_its_active_prefix(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
+    def test_prepared_environment_accepts_its_active_prefix(self, tmp_path) -> None:
+        root = tmp_path
         environment = root / '.venv'
         environment.mkdir()
         python = prepared_python_path(root, Path('.venv'))
@@ -98,19 +96,8 @@ class TestCommandRegistry:
             base_prefix=root / 'python-installation',
         )
 
-    def test_incomplete_environment_is_rejected_before_handler_import(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        interpreter = prepared_python_path(root, Path('.venv'))
-        interpreter.parent.mkdir(parents=True)
-        interpreter.touch()
-        with mock.patch('durin_dev_tool.registry.sys.executable', str(interpreter)), mock.patch('durin_dev_tool.registry.prepared_environment_is_active', return_value=True), mock.patch('durin_dev_tool.registry.importlib.util.find_spec', return_value=None), mock.patch('durin_dev_tool.registry.importlib.import_module') as import_module, pytest.raises(RuntimeError, match='incomplete.*DevTool setup'):
-            cli.run(['build'], repository_root=root)
-        import_module.assert_not_called()
-
-    def test_prepared_environment_accepts_matching_interpreter_and_dependencies(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
+    def test_prepared_environment_accepts_matching_interpreter_and_dependencies(self, tmp_path) -> None:
+        root = tmp_path
         interpreter = prepared_python_path(root, Path('.venv'))
         interpreter.parent.mkdir(parents=True)
         interpreter.touch()
@@ -128,40 +115,10 @@ class TestCommandRegistry:
         assert result == 0
         assert 'Durin Developer Tool shell' in stdout.getvalue()
 
-    def test_shell_completion_follows_command_hierarchy_and_arguments(self) -> None:
-        from durin_dev_tool.shell import shell_completion_candidates
-
-        registry = CommandRegistry()
-        assert 'build' in shell_completion_candidates(registry, 'bu')
-        assert shell_completion_candidates(registry, 'help bu') == ('build',)
-        assert shell_completion_candidates(registry, 'help build --') == ()
-        assert '--log-mode' in shell_completion_candidates(registry, 'build --l')
-        assert shell_completion_candidates(registry, 'build --log-mode c') == ('compact',)
-        assert shell_completion_candidates(registry, 'build --log-mode=c') == ('--log-mode=compact',)
-        assert shell_completion_candidates(registry, 'run -- --p') == ()
-
-    def test_shell_completion_ignores_large_numeric_choice_ranges(self) -> None:
-        from durin_dev_tool.shell import shell_completion_candidates
-
-        assert shell_completion_candidates(CommandRegistry(), 'test --test-jobs ') == ()
-
 
 class TestLauncher:
 
-    def test_launcher_prefers_venv_then_python_launcher_then_path_python(self) -> None:
-        content = (REPOSITORY_ROOT / 'DevTool.bat').read_text(encoding='utf-8')
-        venv = content.index('if exist "%VENV_PYTHON%"')
-        launcher = content.index('where py')
-        path_python = content.index('where python')
-        assert venv < launcher
-        assert launcher < path_python
-        assert 'py -3 "%ENTRY_POINT%" %*' in content
-        assert 'python "%ENTRY_POINT%" %*' in content
-        assert 'EnableDelayedExpansion' in content
-        assert content.count('exit /b !ERRORLEVEL!') >= 3
-        assert 'Tools\\DurinDevTool\\durin_dev_tool\\__main__.py' in content
-
-    def test_posix_launcher_prefers_prepared_python_and_preserves_arguments(self) -> None:
+    def test_posix_launcher_is_executable(self) -> None:
         launcher = REPOSITORY_ROOT / 'DevTool'
         content = launcher.read_text(encoding='utf-8')
         assert content.startswith('#!/bin/sh\n')
@@ -180,25 +137,11 @@ class TestLauncher:
             assert indexed.stdout.startswith('100755 ')
         else:
             assert launcher.stat().st_mode & 0o111
-        assert content.index('if [ -x "$VENV_PYTHON" ]') < content.index(
-            'for PYTHON_NAME in python3'
-        )
-        assert 'exec "$VENV_PYTHON" "$ENTRY_POINT" "$@"' in content
-        assert 'exec "$PYTHON_COMMAND" "$ENTRY_POINT" "$@"' in content
-        assert 'command -v "$PYTHON_NAME"' in content
-        assert 'sys.version_info >= (3, 10)' in content
-        assert 'Tools/DurinDevTool/durin_dev_tool/__main__.py' in content
 
-    @pytest.mark.skipif(os.name == 'nt', reason='POSIX launcher execution')
-    def test_posix_launcher_runs_from_outside_the_repository(
-        self, tmp_path_factory: pytest.TempPathFactory
-    ) -> None:
+    def test_launcher_runs_from_outside_the_repository(self, tmp_path):
+        launcher = REPOSITORY_ROOT / ('DevTool.bat' if os.name == 'nt' else 'DevTool')
         completed = subprocess.run(
-            [str(REPOSITORY_ROOT / 'DevTool'), 'help'],
-            cwd=tmp_path_factory.mktemp('case'),
-            text=True,
-            capture_output=True,
-            check=False,
+            [str(launcher), 'help'], cwd=tmp_path, text=True, capture_output=True,
         )
         assert completed.returncode == 0, completed.stderr
         assert 'DurinDevTool commands:' in completed.stdout

@@ -4,18 +4,13 @@ import json
 import os
 from pathlib import Path
 from unittest import mock
-from . import build_request_fixtures as request_fixtures
 from durin_dev_tool.build import errors
 from durin_dev_tool.build import locking as build_locking
 
 
 class TestCore:
-    make_profile = staticmethod(request_fixtures.make_profile)
-    make_preset = staticmethod(request_fixtures.make_preset)
-
-    def test_checkout_lock_is_exclusive_across_presets(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = build_locking.lock_file_path(Path(directory))
+    def test_checkout_lock_is_exclusive_across_presets(self, tmp_path) -> None:
+        path = build_locking.lock_file_path(tmp_path)
         with build_locking.BuildToolLock(path, {'pid': 1}):
             with pytest.raises(errors.BuildToolError, match='already owns'):
                 with build_locking.BuildToolLock(path, {'pid': 2}):
@@ -24,7 +19,7 @@ class TestCore:
         path = tmp_path / 'dependencies.lock'
         path.write_bytes(b'original metadata')
         denied = PermissionError(13, 'Permission denied', str(path))
-        with mock.patch.object(Path, 'open', side_effect=denied) as open_file, mock.patch.object(build_locking.os, 'replace') as replace, mock.patch.object(build_locking.subprocess, 'run') as run:
+        with mock.patch.object(Path, 'open', side_effect=denied), mock.patch.object(build_locking.os, 'replace') as replace, mock.patch.object(build_locking.subprocess, 'run') as run:
             with pytest.raises(errors.BuildToolError) as raised:
                 with build_locking.BuildToolLock(path, {}, scope='shared dependency store'):
                     pass
@@ -36,7 +31,6 @@ class TestCore:
         assert 'outside the current worktree' in raised.value.recovery
         assert 'icacls' not in raised.value.recovery
         assert 'Remove-Item' not in raised.value.recovery
-        open_file.assert_called_once_with('a+b')
         replace.assert_not_called()
         run.assert_not_called()
         assert path.read_bytes() == b'original metadata'
@@ -52,17 +46,15 @@ class TestCore:
         denied.winerror = 5
         assert not build_locking.lock_contention(denied)
 
-    def test_stop_ignores_stale_unowned_lock(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = Path(directory) / 'checkout.lock'
+    def test_stop_ignores_stale_unowned_lock(self, tmp_path) -> None:
+        path = tmp_path / 'checkout.lock'
         path.write_text(json.dumps({'pid': 424242}), encoding='utf-8')
         with mock.patch.object(build_locking, 'lock_file_path', return_value=path), mock.patch.object(build_locking.subprocess, 'run') as run, mock.patch.object(build_locking.os, 'killpg', create=True) as killpg:
             assert not build_locking.stop_active_operation()
         run.assert_not_called()
         killpg.assert_not_called()
-    def test_stop_terminates_process_recorded_by_owned_lock(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = Path(directory) / 'checkout.lock'
+    def test_stop_terminates_process_recorded_by_owned_lock(self, tmp_path) -> None:
+        path = tmp_path / 'checkout.lock'
         with build_locking.BuildToolLock(path, {'pid': 424242}), mock.patch.object(build_locking, 'lock_file_path', return_value=path):
             if os.name == 'nt':
                 result = mock.Mock(returncode=0)

@@ -29,6 +29,9 @@ def test_completion_never_loads_repository_metadata(line):
 
 
 @pytest.mark.parametrize("line, expected", [
+    ("build --log-mode c", ("compact",)),
+    ("help build --", ()),
+    ("test --test-jobs ", ()),
     ("CREATE MO", ("module",)),
     ("help doc", ()),
     ("help worktree op", ()),

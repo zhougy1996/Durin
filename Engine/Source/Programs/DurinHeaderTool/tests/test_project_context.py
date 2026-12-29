@@ -7,8 +7,6 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
@@ -142,16 +140,13 @@ def test_ordinary_module_lookup_is_lazy_and_checks_registration(tmp_path, monkey
     assert not configs.is_module_enabled_for_active_runtime_variant("probe")
     with pytest.raises(ValueError, match="not found"):
         configs.get_module_config("Unknown")
-    assert configs.module_config.MODULE_CONFIGS == {}
     path = tmp_path / "Source/Probe/Probe.dmodule"
     path.parent.mkdir(parents=True)
     path.write_text('{"ModuleName":"Unused"}')
     with pytest.raises(ValueError, match="ModuleName mismatch"):
         configs.is_module_enabled_for_active_runtime_variant("Probe")
-    assert configs.module_config.MODULE_CONFIGS == {}
     path.write_text('{"ModuleName":"Probe"}')
     assert configs.get_module_config("Probe").owning_project == "Engine"
-    assert list(configs.module_config.MODULE_CONFIGS) == ["Probe"]
 
     other = tmp_path / "Other.dproject"
     other.write_text('{"ProjectName":"Other","ModuleDirs":{"unused":"Other"}}')

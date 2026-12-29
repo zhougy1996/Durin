@@ -70,9 +70,8 @@ from durin_dev_tool.build import purge, recovery, runtime
         )
         assert completed.returncode == 0, completed.stderr
 
-    def test_missing_config_uses_empty_overrides(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        config = config_io.load_local_config(Path(directory) / 'missing.json')
+    def test_missing_config_uses_empty_overrides(self, tmp_path) -> None:
+        config = config_io.load_local_config(tmp_path / 'missing.json')
         assert config == models.LocalConfig()
 
     def test_repository_template_uses_automatic_defaults(self) -> None:
@@ -81,18 +80,16 @@ from durin_dev_tool.build import purge, recovery, runtime
         )
         assert config == models.LocalConfig()
 
-    def test_valid_config_uses_typed_models(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = Path(directory) / 'config.json'
+    def test_valid_config_uses_typed_models(self, tmp_path) -> None:
+        path = tmp_path / 'config.json'
         path.write_text(json.dumps({'version': 1, 'build': {'defaultProfile': 'windows-msvc-x64', 'parallelJobs': 8}, 'cmake': {'command': 'custom-cmake'}, 'toolchain': {'environmentScript': 'setup.cmd', 'environmentArguments': ['x64']}}), encoding='utf-8')
         config = config_io.load_local_config(path)
         assert config.cmake_command == 'custom-cmake'
         assert config.jobs == 8
         assert config.environment_setup.arguments == ('x64',)
 
-    def test_invalid_json_and_field_types_are_rejected(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = Path(directory) / 'config.json'
+    def test_invalid_json_and_field_types_are_rejected(self, tmp_path) -> None:
+        path = tmp_path / 'config.json'
         path.write_text('{', encoding='utf-8')
         with pytest.raises(errors.BuildToolError, match='malformed JSON'):
             config_io.load_local_config(path)
@@ -183,9 +180,8 @@ from durin_dev_tool.build import purge, recovery, runtime
         for profile in profiles.values():
             assert preset_name not in profile.presets
 
-    def test_cmake_preset_inheritance_is_resolved(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        path = Path(directory) / 'CMakePresets.json'
+    def test_cmake_preset_inheritance_is_resolved(self, tmp_path) -> None:
+        path = tmp_path / 'CMakePresets.json'
         path.write_text(json.dumps({'configurePresets': [{'name': 'base', 'binaryDir': '${sourceDir}/Build/${presetName}', 'cacheVariables': {'CMAKE_BUILD_TYPE': 'Debug', 'BUILD_TESTING': 'OFF'}}, {'name': 'tests', 'inherits': 'base', 'cacheVariables': {'BUILD_TESTING': 'ON'}}]}), encoding='utf-8')
         presets = config_io.load_configure_presets(path)
         assert selection.preset_cache_string(presets['tests'], 'CMAKE_BUILD_TYPE') == 'Debug'
@@ -219,28 +215,22 @@ from durin_dev_tool.build import purge, recovery, runtime
             preset = models.ConfigurePreset('test', {'cacheVariables': {'CMAKE_BUILD_TYPE': configuration}})
             assert selection.preset_output_configuration(preset) == configuration
 
-    def test_explicit_cmake_path_takes_precedence(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        requested = Path(directory) / 'cmake.exe'
+    def test_explicit_cmake_path_takes_precedence(self, tmp_path) -> None:
+        requested = tmp_path / 'cmake.exe'
         requested.touch()
         resolved = toolchain_context.resolve_cmake_command(str(requested), 'configured', environment={'DURIN_CMAKE_COMMAND': 'environment'})
         assert Path(resolved) == requested.resolve()
 
-    def test_bare_cmake_command_uses_environment_path(self) -> None:
-        with mock.patch.object(toolchain_context, 'find_command', return_value='custom/cmake') as which:
-            resolved = toolchain_context.resolve_cmake_command(
-                '',
-                '',
-                environment={'Path': 'custom-path'},
-            )
-        assert resolved == 'custom/cmake'
-        which.assert_called_once_with('cmake', {'Path': 'custom-path'})
+    def test_bare_cmake_command_uses_environment_path(self, tmp_path):
+        executable = tmp_path / ("cmake.exe" if os.name == "nt" else "cmake")
+        executable.touch(mode=0o755)
+        resolved = toolchain_context.resolve_cmake_command("", "", environment={"Path": str(tmp_path)})
+        assert Path(resolved) == executable
 
-    def test_preset_build_path_cannot_escape_checkout(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+    def test_preset_build_path_cannot_escape_checkout(self, tmp_path) -> None:
         preset = models.ConfigurePreset('escape', {'binaryDir': '${sourceDir}/../outside'})
-        directory = tmp_path_factory.mktemp('case')
         with pytest.raises(errors.BuildToolError, match='inside the checkout'):
-            selection.preset_build_directory(preset, root=Path(directory))
+            selection.preset_build_directory(preset, root=tmp_path)
 
 class TestRepositoryConfig:
 
@@ -287,28 +277,26 @@ class TestRepositoryConfig:
 
     def test_repository_config_rejects_unknown_and_escaping_paths(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        tmp_path,
     ) -> None:
-        directory = Path(tmp_path_factory.mktemp('case'))
         source = json.loads(
             (REPO_ROOT / configuration.CONFIG_RELATIVE_PATH).read_text(encoding='utf-8')
         )
-        config_path = directory / 'DevTool.json'
+        config_path = tmp_path / 'DevTool.json'
         source['unexpected'] = True
         config_path.write_text(json.dumps(source), encoding='utf-8')
         with pytest.raises(configuration.RepositoryConfigError, match='unexpected'):
-            configuration.load_repository_config(directory, path=config_path)
+            configuration.load_repository_config(tmp_path, path=config_path)
         del source['unexpected']
         source['paths']['stateDirectory'] = '../outside'
         config_path.write_text(json.dumps(source), encoding='utf-8')
         with pytest.raises(configuration.RepositoryConfigError, match='inside the repository'):
-            configuration.load_repository_config(directory, path=config_path)
+            configuration.load_repository_config(tmp_path, path=config_path)
 
     def test_repository_and_local_config_load_without_jsonschema(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, tmp_path
     ) -> None:
-        directory = Path(tmp_path_factory.mktemp('case'))
-        local_config = directory / 'DevTool.user.json'
+        local_config = tmp_path / 'DevTool.user.json'
         local_config.write_text(
             json.dumps(
                 {
@@ -356,12 +344,11 @@ class TestRepositoryConfig:
     )
     def test_local_config_bootstrap_validation_is_strict(
         self,
-        tmp_path_factory: pytest.TempPathFactory,
+        tmp_path,
         mutation: object,
         diagnostic: str,
     ) -> None:
-        directory = Path(tmp_path_factory.mktemp('case'))
-        path = directory / 'DevTool.user.json'
+        path = tmp_path / 'DevTool.user.json'
         value: dict[str, object] = {'version': 1}
         mutation(value)
         path.write_text(json.dumps(value), encoding='utf-8')
@@ -372,7 +359,7 @@ class TestRepositoryConfig:
 
 class TestCMakeCodeModelGuard:
 
-    def test_code_model_guard_fails_before_target_command_runs(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+    def test_code_model_guard_fails_before_target_command_runs(self, tmp_path) -> None:
         local_config = config_io.load_local_config(BUILD_PATHS.local_config_file)
         cmake = local_config.cmake_command or shutil.which('cmake')
         if not cmake:
@@ -381,8 +368,7 @@ class TestCMakeCodeModelGuard:
         if not ninja or not Path(ninja).is_file():
             pytest.skip('Ninja is not available')
         build_options = (REPO_ROOT / 'CMake' / 'Config' / 'BuildOptions.cmake').as_posix()
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
+        root = tmp_path
         source = root / 'source'
         build = root / 'build'
         module = source / 'Module'

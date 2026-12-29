@@ -72,7 +72,7 @@ class TestOutput:
         )
         preset = request_fixtures.make_preset()
         context = build_context.BuildContext(
-            request_fixtures.command_request(models.Action.BUILD),
+            requests.BuildRequest(),
             models.LocalConfig(),
             request_fixtures.make_profile(),
             {preset.name: preset},
@@ -320,10 +320,8 @@ class TestOutput:
     def test_failure_without_derived_context_uses_available_request_details(self) -> None:
         stderr = io.StringIO()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=stderr)
-        request = request_fixtures.command_request(
-            models.Action.TEST,
-            context=requests.RequestContext(preset='debug'),
-            options=request_fixtures.TestActionOptions(target='CoreTests'),
+        request = requests.NativeTestRequest(
+            context=requests.RequestContext(preset="debug"), targets=("CoreTests",),
         )
         output.failure(errors.BuildToolError('validation failed'), None, 0.5, request=request)
         text = stderr.getvalue()
@@ -335,11 +333,7 @@ class TestOutput:
     def test_failure_without_target_uses_ascii_placeholder(self) -> None:
         stderr = io.StringIO()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=stderr)
-        request = request_fixtures.command_request(
-            models.Action.TEST,
-            context=requests.RequestContext(preset='debug'),
-            options=request_fixtures.TestActionOptions(),
-        )
+        request = requests.NativeTestRequest(context=requests.RequestContext(preset="debug"))
         output.failure(errors.BuildToolError('validation failed'), None, 0.5, request=request)
         text = stderr.getvalue()
         assert 'Target: -' in text

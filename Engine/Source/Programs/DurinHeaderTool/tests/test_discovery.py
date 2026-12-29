@@ -8,7 +8,6 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
 from durin_header_tool import config
 from durin_header_tool.discovery import check_manifest, discover, write_depfile

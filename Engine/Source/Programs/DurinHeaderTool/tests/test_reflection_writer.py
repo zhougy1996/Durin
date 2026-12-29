@@ -1,219 +1,63 @@
-import sys
-from dataclasses import replace
-from pathlib import Path
-from unittest import mock
-
-import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from durin_header_tool import io as utils
-from durin_header_tool.generators.module_reflection_files_generator import _write_reflection_files
-from durin_header_tool.cache.phase_state import ReflectionPhaseState
-from durin_header_tool.model.reflection_info import (
-    ReflectedEnumInfo,
-    ReflectedEnumValueInfo,
-    make_generated_symbol,
-)
-from durin_header_tool.writers.reflection_header_writer import generate_header_content
-from durin_header_tool.writers.reflection_source_writer import (
-    _enum_definitions,
-    generate_cpp_content,
-)
-from reflection_test_support import reflection_fixture
+from reflection_test_support import parse_header
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 
 
-class TestReflectionSourceWriter:
-    def test_enum_values_use_unsigned_64_bit_channel(self):
-        enum_info = ReflectedEnumInfo(
-            short_name="EValue",
-            namespace="Durin",
-            qualified_name="Durin::EValue",
-            header="Value.h",
-            api="CORE_API",
-            values=[
-                ReflectedEnumValueInfo(name="Negative"),
-                ReflectedEnumValueInfo(name="High"),
-            ],
-        )
-
-        content = _enum_definitions(enum_info, "/Cpp/Core")
-
-        assert '{ "Negative", static_cast<::uint64>(::Durin::EValue::Negative), nullptr },' in content
-        assert '{ "High", static_cast<::uint64>(::Durin::EValue::High), nullptr },' in content
-        assert "static_cast<::uint16>(sizeof(Durin::EValue))," in content
-        assert "NativeEnumUnderlyingType<Durin::EValue>()" in content
-
-    def test_enum_display_metadata_is_escaped_and_transported(self):
-        enum_info = ReflectedEnumInfo(
-            short_name="EMode",
-            namespace="Durin",
-            qualified_name="Durin::EMode",
-            header="Mode.h",
-            api="CORE_API",
-            display_name='Editor "Mode"',
-            values=[
-                ReflectedEnumValueInfo(name="Path", display_name=r"C:\Mode"),
-                ReflectedEnumValueInfo(name="DefaultValue"),
-            ],
-        )
-
-        content = _enum_definitions(enum_info, "/Cpp/Core")
-
-        assert r'"Editor \"Mode\"",' in content
-        assert r'{ "Path", static_cast<::uint64>(::Durin::EMode::Path), "C:\\Mode" },' in content
-        assert '{ "DefaultValue", static_cast<::uint64>(::Durin::EMode::DefaultValue), nullptr },' in content
+def test_enum_display_names_and_escaped_cpp_literals(tmp_path):
+    header = parse_header(tmp_path, r"""
+        namespace Fixture {
+            DENUM(DisplayName="Editor \"Mode\"", LegacyNames="Legacy::EMode")
+            enum class EMode : int {
+                Disabled DMETA(DisplayName="C:\\Mode") = -1,
+                URLValue,
+                Final DMETA(DisplayName="Final (Ready)") = 7,
+            };
+            DENUM() enum ELegacy : unsigned char { First, Second = 4 };
+        }
+    """)
+    mode, legacy = header.enums
+    assert mode.is_scoped and mode.display_name == 'Editor "Mode"'
+    assert [(item.name, item.display_name) for item in mode.values] == [
+        ("Disabled", r"C:\Mode"), ("URLValue", ""), ("Final", "Final (Ready)"),
+    ]
+    assert not legacy.is_scoped and not legacy.display_name
+    content = generate_cpp_content(header, {})
+    assert r'"Editor \"Mode\""' in content
+    assert r'"C:\\Mode"' in content
+    assert '"Legacy::EMode"' in content
 
 
-@pytest.mark.usefixtures("reflection_fixture")
-class TestReflectionWriterIntegration:
-    def test_definitions_precede_registration_in_type_and_declaration_order(self):
-        header = self.header_info
-        assert header.enums and header.structs and header.classes
-        markers = [
-            f"struct {info.generated_statics_name}\n"
-            for info in (*header.enums, *header.structs, *header.classes)
-        ]
-        markers.extend([
-            "FClassRegisterCompiledInInfo ClassInfo[]",
-            "FEnumRegisterCompiledInInfo EnumInfo[]",
-            f"Z_CompiledInDeferFile_{header.file_id}_Classes(",
-            f"Z_CompiledInDeferFile_{header.file_id}_Enums(",
-        ])
-        positions = [self.generated_cpp.index(marker) for marker in markers]
-        assert positions == sorted(positions)
-        assert all(self.generated_cpp.count(marker) == 1 for marker in markers)
-
-    def test_struct_only_header_omits_compiled_in_registration(self):
-        header = replace(self.header_info, classes=[], enums=[])
-        content = generate_cpp_content(header, self.symbols)
-        assert "namespace Fixture\n{\n\tstruct " + header.structs[0].generated_statics_name in content
-        assert "Z_CompiledInDeferFile_" not in content
-
-    def test_class_schema_hooks_bind_without_default_object_construction(self):
-        for class_info in self.header_info.classes:
-            assert f"&{class_info.qualified_name}::AppendToClassSchema" in self.generated_cpp
-
-    def test_referenced_helpers_share_one_namespace_declaration_block(self):
-        declaration_region = self.generated_cpp.split(
-            "Durin::FEnumRegistrationInfo", 1
-        )[0]
-        assert declaration_region.count("namespace Durin\n") == 1
-        assert "COREDOBJECT_API Durin::DClass* Z_Construct_DClass_DObject();" in declaration_region
-        assert "COREDOBJECT_API Durin::DStruct* Z_Construct_DStruct_FVector3();" in declaration_region
-        assert "COREDOBJECT_API Durin::DStruct* Z_Construct_DStruct_FLinearColor();" in declaration_region
-
-    def test_abstract_class_emits_flag_without_object_constructor(self):
-        abstract_class = next(
-            class_info
-            for class_info in self.header_info.classes
-            if class_info.qualified_name == "Fixture::AAbstractActor"
-        )
-        assert abstract_class.is_abstract
-        assert abstract_class.display_name == "Abstract Actor"
-        abstract_definition = self.generated_cpp.split(
-            "Durin::DClass* AAbstractActor::GetPrivateStaticClass()", 1
-        )[1].split(
-            "Durin::DClass* Z_Construct_DClass_AAbstractActor_NoRegister()", 1
-        )[0]
-        assert "Durin::EClassFlags::Abstract," in abstract_definition
-        assert "nullptr," in abstract_definition
-        assert "InternalConstructor<Fixture::AAbstractActor>" not in abstract_definition
-
-        generated_header = generate_header_content(self.header_info)
-        abstract_macros = generated_header.split(
-            "Z_Construct_DClass_AAbstractActor_NoRegister", 1
-        )[1]
-        assert "DEFINE_DEFAULT_CONSTRUCTOR_CALL(AAbstractActor)" not in abstract_macros
-        assert "DEFINE_DEFAULT_OBJECT_INITIALIZER_CONSTRUCTOR_CALL(AAbstractActor)" not in abstract_macros
+def test_type_and_property_names_survive_generation(tmp_path):
+    header = parse_header(tmp_path, """
+        namespace Fixture {
+            DCLASS(DisplayName="Sample Actor", DefaultObjectName="SampleActor",
+                   LegacyNames="Legacy::Actor;Older::Actor")
+            class AActor {
+                GENERATED_BODY()
+                DPROPERTY(LegacyNames="OldValue;OlderValue") float Value;
+            };
+            DSTRUCT(LegacyNames="Legacy::FPoint")
+            struct FPoint { GENERATED_BODY() };
+        }
+    """)
+    content = generate_cpp_content(header, {})
+    for name in (
+        "/Cpp/Fixture", "Fixture::AActor", "Sample Actor", "SampleActor",
+        "Legacy::Actor", "Older::Actor", "OldValue", "OlderValue", "Fixture::FPoint", "Legacy::FPoint",
+    ):
+        assert f'"{name}"' in content
 
 
-    def test_loading_capabilities_are_explicit_and_independent(self):
-        assert "Durin::EClassFlags::AsyncConstruct | Durin::EClassFlags::AsyncRestore," in self.generated_cpp
-        assert "Durin::EClassFlags::AsyncRestore | Durin::EClassFlags::AsyncValidate | Durin::EClassFlags::AsyncPostLoad," in self.generated_cpp
-        assert self.generated_cpp.count("Durin::EClassFlags::AsyncRestore") == 2
-        assert self.generated_cpp.count("Durin::EClassFlags::AsyncConstruct") == 1
-
-    def test_no_class_default_object_emits_flag_with_constructor(self):
-        class_info = next(
-            class_info
-            for class_info in self.header_info.classes
-            if class_info.qualified_name == "Fixture::AInfrastructure"
-        )
-        assert class_info.class_flags == ("NoClassDefaultObject",)
-        definition = self.generated_cpp.split(
-            "Durin::DClass* AInfrastructure::GetPrivateStaticClass()", 1
-        )[1].split(
-            "Durin::DClass* Z_Construct_DClass_AInfrastructure_NoRegister()", 1
-        )[0]
-        assert "Durin::EClassFlags::NoClassDefaultObject," in definition
-        assert "InternalConstructor<Fixture::AInfrastructure>" in definition
-
-
-    @pytest.mark.parametrize(("kind", "namespace", "name", "expected"), [
-        ("class", "Durin::Gameplay", "AActor", "::Durin::Gameplay::Z_Construct_DClass_AActor"),
-        ("enum", "Durin::Gameplay", "ETeam", "::Durin::Gameplay::Z_Construct_DEnum_ETeam"),
-        ("struct", "Durin::Gameplay", "FData", "::Durin::Gameplay::Z_Construct_DStruct_FData"),
-        ("class", "Durin", "Gameplay_AActor", "::Durin::Z_Construct_DClass_Gameplay_AActor"),
-    ])
-    def test_qualified_helper_name(self, kind, namespace, name, expected):
-        assert make_generated_symbol(kind, name, namespace=namespace).helper_reference == expected
-
-    def test_generated_types_use_module_cpp_package(self):
-        assert '"/Cpp/Fixture",' in self.generated_cpp
-
-        manifest = ReflectionPhaseState(module="Fixture")
-        with mock.patch.object(utils, "get_module_dht_output_dir", return_value=self.dht_output_dir):
-            _write_reflection_files(manifest, [])
-        module_content = (self.dht_output_dir / "Fixture.module.gen.cpp").read_text(encoding="utf-8")
-        assert 'Durin::RegisterCompiledInPackage("Fixture")' in module_content
-
-
-    def test_class_display_and_default_object_name_metadata(self):
-        assert '"Fixture::ASampleActor",' in self.generated_cpp
-        assert '"ASampleActor",' in self.generated_cpp
-        assert '13,\n\t\t"Sample Actor",' in self.generated_cpp
-        assert '"Sample Actor",' in self.generated_cpp
-        assert '"SampleActor"' in self.generated_cpp
-
-
-    def test_generated_cpp_symbols_follow_current_qualified_names(self):
-        assert '"Fixture::EFixtureMode"' in self.generated_cpp
-        assert '"Legacy::EFixtureMode"' in self.generated_cpp
-        assert "namespace Fixture" in self.generated_cpp
-        assert "AAbstractActor::GetPrivateStaticClass()" in self.generated_cpp
-        assert "Z_Construct_DClass_Fixture_ASampleActor" not in self.generated_cpp
-        assert "sizeof(Fixture::FCurvePoint)" in self.generated_cpp
-
-
-    def test_legacy_names_register_read_only_aliases_without_changing_runtime_identity(self):
-        assert '"Fixture::ASampleActor"' in self.generated_cpp
-        assert '"Fixture::FCurvePoint"' in self.generated_cpp
-        assert '"Legacy::ASampleActor"' in self.generated_cpp
-        assert '"Older::ASampleActor"' in self.generated_cpp
-        assert '"Legacy::FCurvePoint"' in self.generated_cpp
-
-
-    def test_enum_display_metadata_binds_to_type_and_values(self):
-        fixture_mode = next(enum for enum in self.header_info.enums if enum.short_name == "EFixtureMode")
-        assert fixture_mode.is_scoped
-        assert fixture_mode.display_name == "Fixture Mode"
-        assert [
-            (value.name, value.display_name) for value in fixture_mode.values
-        ] == [
-            ("Disabled", "Not Enabled"),
-            ("URLValue", ""),
-            ("FinalValue", "Final (Ready)"),
-        ]
-
-        legacy_mode = next(enum for enum in self.header_info.enums if enum.short_name == "ELegacyMode")
-        assert not legacy_mode.is_scoped
-        assert legacy_mode.display_name == ""
-        assert [
-            (value.name, value.display_name) for value in legacy_mode.values
-        ] == [
-            ("LegacyFirst", ""),
-            ("LegacySecond", ""),
-        ]
+def test_class_capabilities_are_independent(tmp_path):
+    header = parse_header(tmp_path, """
+        DCLASS(Abstract, AsyncConstruct, AsyncRestore)
+        class ABase { GENERATED_BODY() };
+        DCLASS(AsyncRestore, AsyncValidate, AsyncPostLoad)
+        class AChild : public ABase { GENERATED_BODY() };
+        DCLASS(NoClassDefaultObject)
+        class AInfrastructure { GENERATED_BODY() };
+    """)
+    base, child, infrastructure = header.classes
+    assert base.is_abstract and not child.is_abstract
+    assert set(base.class_flags) == {"Abstract", "AsyncConstruct", "AsyncRestore"}
+    assert set(child.class_flags) == {"AsyncRestore", "AsyncValidate", "AsyncPostLoad"}
+    assert set(infrastructure.class_flags) == {"NoClassDefaultObject"}

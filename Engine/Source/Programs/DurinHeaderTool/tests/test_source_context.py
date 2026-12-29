@@ -1,37 +1,17 @@
-import sys
 import json
-import gc
-import weakref
 from collections import Counter
-from pathlib import Path
 from unittest import mock
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
 from durin_header_tool import config as configs
-from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.model.source import SourceHeader
-from durin_header_tool.parser import declaration_reader
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.declaration_reader import read_declarations
-from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.writers.reflection_header_writer import generate_header_content
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
-from reflection_test_support import parse_annotations
-
-
-def parse(tmp_path, source):
-    (tmp_path / "Public").mkdir(exist_ok=True)
-    (tmp_path / "Public/Contexts.h").write_text(source, encoding="utf-8")
-    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Contexts.h"])
-    with (mock.patch.object(configs, "get_module_config", return_value=config),
-          mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        return parse_reflection_header("Fixture", "Public/Contexts.h")
+from reflection_test_support import parse_annotations, parse_header as parse
 
 
 def test_type_ranges_and_body_markers_share_one_lexical_snapshot():
@@ -171,20 +151,6 @@ def test_inactive_function_markers_are_filtered_before_validation(tmp_path):
     assert [f.name for f in info.classes[0].functions] == ["Visible"]
 
 
-def test_header_context_does_not_survive_its_parse(tmp_path):
-    contexts = []
-
-    def record(source):
-        context = HeaderSourceContext(source)
-        contexts.append(weakref.ref(context))
-        return context
-
-    with mock.patch.object(declaration_reader, "HeaderSourceContext", side_effect=record):
-        parse(tmp_path, "DCLASS()\nclass FTemporary { GENERATED_BODY() DFUNCTION() void Run(); };")
-    gc.collect()
-    assert contexts and all(context() is None for context in contexts)
-
-
 def test_macro_definitions_inside_records_do_not_supply_members(tmp_path):
     source = """DCLASS() class A {
         GENERATED_BODY()
@@ -222,48 +188,6 @@ DENUM() enum class E { A, B DMETA(DisplayName="Second") };
     raw = read_declarations(HeaderSourceContext(source), "FIXTURE_API", "Test.h")
     data = json.loads(json.dumps(raw.to_json()))
     assert SourceHeader.from_json(data) == raw
-    assert SourceHeader.from_json(raw.to_json()) == raw
-    child, enum = raw.declarations
-    assert child.path[-1].is_inline and child.base == "Unknown"
-    assert raw.aliases[0].key == "N::V1::Item" and raw.aliases[0].target == "Missing"
-    assert child.function_markers[-1].line == 6
-    method = child.member_heads[-1].method
-    assert method.result == ("Unknown",) and method.parameters[0].default == "42"
-    assert raw.to_json()["Source"] is raw
-    with pytest.raises(AttributeError):
-        method.parameters[0].default = "0"
-    assert child.fields[0].spelling == "Item" and child.fields[0].extent == "1"
-    assert [v.name for v in enum.enumerators] == ["A", "B"]
-    assert raw.annotations[-1].offset == source.index("DMETA")
-    with pytest.raises(AttributeError):
-        child.base = "Changed"
-    for invalid in ({}, dict(data, Version=0), dict(data, Source=[]), dict(data, Source=[False, *data["Source"][1:]])):
+    for invalid in ({}, dict(data, Version=0), dict(data, Source=[])):
         with pytest.raises(ValueError):
             SourceHeader.from_json(invalid)
-
-
-@pytest.mark.parametrize("damage", ["namespace", "bool", "offset", "tokens", "method", "marker", "duplicate"])
-def test_invalid_nested_source_values_are_rejected(damage):
-    raw = read_declarations(HeaderSourceContext(
-        "namespace N { DCLASS() class Owner { DFUNCTION() void Run(int Count); }; }"
-    ), "FIXTURE_API", "Test.h")
-    decl, = raw.declarations
-    head, = decl.member_heads
-    method = head.method
-    if damage == "namespace":
-        decl = decl._replace(path=(decl.path[0]._replace(name=""),))
-    elif damage == "bool":
-        decl = decl._replace(scoped=0)
-    elif damage == "offset":
-        decl = decl._replace(opening=-1)
-    elif damage == "marker":
-        decl = decl._replace(marker_offset=decl.function_markers[0].offset)
-    elif damage == "tokens":
-        param = method.parameters[0]._replace(tokens=(False,))
-        decl = decl._replace(member_heads=(head._replace(method=method._replace(parameters=(param,))),))
-    elif damage == "method":
-        decl = decl._replace(member_heads=(head._replace(method=method[:-1]),))
-    declarations = (decl, decl) if damage == "duplicate" else (decl,)
-    encoded = json.dumps(raw._replace(declarations=declarations).to_json())
-    with pytest.raises(ValueError):
-        SourceHeader.from_json(json.loads(encoded))

@@ -1,26 +1,16 @@
-import sys
-from pathlib import Path
+from contextlib import contextmanager
 from unittest import mock
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
 from durin_header_tool import config as configs
-from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.extractors.export_symbol_extractor import (
-    project_exports,
-    resolve_module_export_info,
-)
+from durin_header_tool.extractors.export_symbol_extractor import project_exports, resolve_module_export_info
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.parser.annotation_parser import read_annotations, validate_calls
 from durin_header_tool.parser.declaration_reader import read_source
 from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
-from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 
 
 def parse_annotations(source):
@@ -31,375 +21,46 @@ def read_exports(module, header):
     return project_exports(read_source(module, header))
 
 
-def build_reflection_fixture(cls, temp_root):
-        cls.temp_root = temp_root
-        cls.module_dir = cls.temp_root / "Fixture"
-        cls.header = "Public/FixtureTypes.h"
-        header_path = cls.module_dir / cls.header
-        header_path.parent.mkdir(parents=True)
-        header_path.write_text(
-            '''#pragma once
-
-namespace Durin
-{
-    struct FVector3f {};
-    struct FVector3 {};
-    struct FLinearColor {};
-    class FName {};
-    struct FGuid {};
-    class DObject {};
-    template<typename T> class TObjectPtr {};
-    template<typename T> class TSoftObjectPtr {};
-    template<typename T> class TWeakObjectPtr {};
-    using int32 = int;
-    template<typename T> struct TDStructOpsTraitsBase {};
-    template<typename T> struct TDStructOpsTraits {};
-}
-
-namespace std
-{
-	enum class byte : unsigned char {};
-	template<typename T>
-    class vector {};
-    template<typename K, typename V>
-    class unordered_map {};
-}
-
-namespace Fixture
-{
-    using FFloatVector = std::vector<float>;
-
-    DENUM(DisplayName = "Fixture Mode", LegacyNames = "Legacy::EFixtureMode")
-    enum class EFixtureMode : int
-    {
-        Disabled DMETA(DisplayName = "Not Enabled") = -1,
-        URLValue,
-        FinalValue DMETA(DisplayName = "Final (Ready)") = 7,
-    };
-
-    DENUM()
-    enum ELegacyMode : unsigned char
-    {
-        LegacyFirst,
-        LegacySecond = 4
-    };
-
-    DCLASS(DisplayName = "Sample Actor", DefaultObjectName = "SampleActor", LegacyNames = "Legacy::ASampleActor;Older::ASampleActor")
-    class ASampleActor : public Durin::DObject
-    {
-        GENERATED_BODY()
-
-        DPROPERTY(Edit, ReadOnly, DisplayName = "Scalar Value", ToolTip = "Authored scalar", Category = "Numbers", Units = "Percent", Step = "1", Precision = 3, ClampMin = "-100", ClampMax = "100", UIMin = "-50", UIMax = "50")
-        float Value = 0.0f;
-
-        DPROPERTY(EditorOnly)
-        int32 EditorDiagnostic = 0;
-
-        DPROPERTY(Deprecated)
-        int32 Value_DEPRECATED = 0;
-
-        DPROPERTY(LegacyNames = "OldRenamedValue;OlderRenamedValue")
-        float RenamedValue = 0.0f;
-
-        DPROPERTY(Edit, MetaData = "HideAlpha=true")
-        Durin::FLinearColor Color{};
-
-        DPROPERTY(Edit)
-        Durin::FName Identifier{};
-
-        DPROPERTY(Edit)
-        Durin::FGuid PersistentId{};
-
-        DPROPERTY()
-        std::vector<Durin::FGuid> RelatedIds;
-
-        DPROPERTY(Edit, MetaData = "Role=Primary")
-        std::string Label;
-
-        DPROPERTY()
-        float Weights[2]{};
-
-        DPROPERTY()
-        EFixtureMode Mode = EFixtureMode::Disabled;
-
-        DPROPERTY()
-        Durin::DObject* RawReference = nullptr;
-
-        DPROPERTY()
-        Durin::TObjectPtr<Durin::DObject> StrongReference;
-    };
-
-    DCLASS(Abstract, DisplayName = "Abstract Actor")
-    class AAbstractActor : public ASampleActor
-    {
-        GENERATED_BODY()
-    };
-
-    DCLASS(AsyncConstruct, AsyncRestore)
-    class ALoadingBase : public Durin::DObject
-    {
-        GENERATED_BODY()
-    };
-
-    DCLASS(AsyncRestore, AsyncValidate, AsyncPostLoad)
-    class ALoadingChild : public ALoadingBase
-    {
-        GENERATED_BODY()
-    };
-
-    DCLASS(NoClassDefaultObject)
-    class AInfrastructure : public Durin::DObject
-    {
-        GENERATED_BODY()
-    };
-
-    DSTRUCT(LegacyNames = "Legacy::FCurvePoint")
-    struct FCurvePoint
-    {
-        GENERATED_BODY()
-
-        DPROPERTY()
-        Durin::FVector3 Position{};
-
-        DPROPERTY()
-        Durin::FVector3 Tangent{};
-
-        DPROPERTY()
-        Durin::FVector3f CompactTangent{};
-    };
-
-    DSTRUCT()
-    struct FMoveOnly
-    {
-        GENERATED_BODY()
-        FMoveOnly() = default;
-        FMoveOnly(const FMoveOnly&) = delete;
-        auto operator=(const FMoveOnly&) -> FMoveOnly& = delete;
-        FMoveOnly(FMoveOnly&&) = default;
-        auto operator=(FMoveOnly&&) -> FMoveOnly& = default;
-    };
-
-    DSTRUCT()
-    struct FDeletedDefault
-    {
-        GENERATED_BODY()
-        FDeletedDefault() = delete;
-        explicit FDeletedDefault(int InValue);
-        int Value = 0;
-    };
-
-    DSTRUCT()
-    struct FTrivialOps
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        float Value = 0.0f;
-    };
-
-    DSTRUCT()
-    struct FNonTrivialOps
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        std::vector<float> Values;
-    };
-
-    DSTRUCT()
-    struct FCustomEquality
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        float Value = 0.0f;
-    };
-
-    DSTRUCT()
-    struct FMalformedEquality
-    {
-        GENERATED_BODY()
-    };
-
-    DSTRUCT()
-    struct FUnavailableContainers
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        std::vector<FDeletedDefault> Values;
-        DPROPERTY()
-        std::unordered_map<float, FMoveOnly> MoveValues;
-    };
-
-    DSTRUCT()
-    struct FWeakNested
-    {
-        GENERATED_BODY()
-        DPROPERTY()
-        Durin::TWeakObjectPtr<Durin::DObject> Target;
-    };
-
-    DCLASS()
-    class AContainerShapes : public Durin::DObject
-    {
-        GENERATED_BODY()
-
-		DPROPERTY()
-		std::vector<int32> DirectScores;
-
-		DPROPERTY()
-		std::byte DirectByte{};
-
-		DPROPERTY()
-		std::byte FixedBytes[2]{};
-
-		DPROPERTY()
-		Durin::FByteBuffer Blob;
-
-        DPROPERTY()
-        FFloatVector AliasedScores;
-
-        DPROPERTY()
-        std::vector<std::vector<int32>> NestedScores;
-
-        DPROPERTY()
-        std::vector<Durin::TObjectPtr<Durin::DObject>> ObjectReferences;
-
-        DPROPERTY()
-        std::unordered_map<std::string, int32> NamedScores;
-
-        DPROPERTY()
-        std::unordered_map<std::string, std::vector<Durin::TObjectPtr<Durin::DObject>>> ObjectLists;
-
-        DPROPERTY(Edit)
-        Durin::TSoftObjectPtr<Durin::DObject> SoftReference;
-
-        DPROPERTY()
-        Durin::TSoftObjectPtr<Durin::DObject> SoftFixed[2];
-
-        DPROPERTY()
-        std::vector<Durin::TSoftObjectPtr<Durin::DObject>> SoftReferences;
-
-        DPROPERTY()
-        std::unordered_map<std::string, std::vector<Durin::TSoftObjectPtr<Durin::DObject>>> SoftLists;
-
-	    DPROPERTY(Transient)
-	    Durin::TWeakObjectPtr<Durin::DObject> WeakReference;
-
-	    DPROPERTY(Edit)
-	    Durin::TWeakObjectPtr<Durin::DObject> WeakFixed[2];
-
-	    DPROPERTY()
-	    std::vector<Durin::TWeakObjectPtr<Durin::DObject>> WeakReferences;
-
-	    DPROPERTY()
-	    std::unordered_map<std::string, Durin::TWeakObjectPtr<Durin::DObject>> WeakValues;
-
-        DPROPERTY()
-        FWeakNested WeakNested;
-    };
-
-    DSTRUCT()
-    struct FNonTrivialDestructor
-    {
-        GENERATED_BODY()
-        ~FNonTrivialDestructor();
-    };
-
-    DSTRUCT()
-    struct FStructPropertyShapes
-    {
-        GENERATED_BODY()
-
-        DPROPERTY()
-        FTrivialOps Direct;
-
-        DPROPERTY()
-        FDeletedDefault DeletedDefault;
-
-        DPROPERTY()
-        FMoveOnly DeletedCopy;
-
-        DPROPERTY()
-        FNonTrivialDestructor NonTrivialDestructor;
-
-        DPROPERTY(Edit, MetaData = "Role=Primary")
-        FTrivialOps Metadata;
-
-        DPROPERTY()
-        FTrivialOps Fixed[3];
-
-        DPROPERTY()
-        std::vector<FDeletedDefault> ArrayValues;
-
-        DPROPERTY()
-        std::unordered_map<FMoveOnly, float> MapByStruct;
-
-        DPROPERTY()
-        std::unordered_map<float, FDeletedDefault> MapToStruct;
-    };
-}
-
-template<>
-struct Durin::TDStructOpsTraits<Fixture::FCustomEquality>
-    : Durin::TDStructOpsTraitsBase<Fixture::FCustomEquality>
-{
-    static constexpr bool bWithIdentical = true;
-    static bool Identical(const Fixture::FCustomEquality&, const Fixture::FCustomEquality&);
-};
-
-template<>
-struct Durin::TDStructOpsTraits<Fixture::FMalformedEquality>
-    : Durin::TDStructOpsTraitsBase<Fixture::FMalformedEquality>
-{
-    static constexpr bool bWithIdentical = true;
-    static void Identical(const Fixture::FMalformedEquality&, const Fixture::FMalformedEquality&);
-};
-''',
-            encoding="utf-8",
-        )
-        cls.module_config = DurinModuleConfig(
-            module_name="Fixture",
-            module_dir=cls.module_dir,
-            reflect_headers=[cls.header],
-        )
-        cls.dht_output_dir = cls.temp_root / "DHT"
-
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=cls.module_config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(utils, "get_module_dht_output_dir", return_value=cls.dht_output_dir),
-        ):
-            dependencies = {
-                "Durin::DObject": ExportedSymbolInfo(
-                    Kind="class", ShortName="DObject", Namespace="Durin", QualifiedName="Durin::DObject",
-                    Header="DObject/Object.h", API="COREDOBJECT_API",
-                ),
-                "Durin::FVector3": ExportedSymbolInfo(
-                    Kind="struct", ShortName="FVector3", Namespace="Durin", QualifiedName="Durin::FVector3",
-                    Header="DObject/MathStructs.h", API="COREDOBJECT_API",
-                ),
-                "Durin::FVector3f": ExportedSymbolInfo(
-                    Kind="struct", ShortName="FVector3f", Namespace="Durin", QualifiedName="Durin::FVector3f",
-                    Header="DObject/MathStructs.h", API="COREDOBJECT_API",
-                ),
-                "Durin::FLinearColor": ExportedSymbolInfo(
-                    Kind="struct", ShortName="FLinearColor", Namespace="Durin", QualifiedName="Durin::FLinearColor",
-                    Header="DObject/MathStructs.h", API="COREDOBJECT_API",
-                ),
-            }
-            raw = read_exports("Fixture", cls.header)
-            cls.export_info = resolve_module_export_info("Fixture", {cls.header: raw}, dependencies)
-            cls.symbols = {**dependencies, **cls.export_info.Symbols}
-            cls.header_info = parse_reflection_header("Fixture", cls.header, exported_symbols=cls.symbols)
-            cls.generated_cpp = generate_cpp_content(cls.header_info, cls.symbols)
-
-
-@pytest.fixture(scope="class")
-def reflection_fixture(request, tmp_path_factory):
-    build_reflection_fixture(request.cls, tmp_path_factory.mktemp("dht-reflection"))
-
-
-def _make_property_from_spelling(name, spelling, symbols, *, declaring_namespace="", array_dim=1):
-    from durin_header_tool.parser.property_parser import _classify_type
-    from durin_header_tool.model.reflection_info import ReflectedPropertyInfo
-
-    selected = _classify_type(spelling, symbols, declaring_namespace)
-    return ReflectedPropertyInfo(name, selected, array_dim=array_dim) if selected else None
+def exported_symbol(qualified_name, kind="class", **kwargs):
+    namespace, _, short_name = qualified_name.rpartition("::")
+    return ExportedSymbolInfo(
+        Kind=kind, ShortName=short_name, Namespace=namespace, QualifiedName=qualified_name,
+        Header=f"{short_name}.h", API="FIXTURE_API", **kwargs,
+    )
+
+
+def declaration(member):
+    return "DCLASS() class AActions { GENERATED_BODY() " + member + " };"
+
+
+@contextmanager
+def probe_header(tmp_path, body, name="Public/Probe.h"):
+    header = tmp_path / name
+    header.parent.mkdir(parents=True, exist_ok=True)
+    header.write_text(body, encoding="utf-8")
+    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=[name])
+    with (
+        mock.patch.object(configs, "get_module_config", return_value=config),
+        mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
+    ):
+        yield name
+
+
+def parse_header(tmp_path, body, symbols=None):
+    with probe_header(tmp_path, body) as name:
+        return parse_reflection_header("Fixture", name, exported_symbols=symbols)
+
+
+def export_and_reflect(tmp_path, source):
+    with probe_header(tmp_path, source) as header:
+        raw = read_exports("Fixture", header)
+        symbols = resolve_module_export_info("Fixture", {header: raw}, {}).Symbols
+        return symbols, parse_reflection_header("Fixture", header, exported_symbols=symbols)
+
+
+def assert_rejected_by_both(tmp_path, source, diagnostic):
+    with probe_header(tmp_path, source) as header:
+        with pytest.raises(ValueError, match=diagnostic):
+            read_exports("Fixture", header)
+        with pytest.raises(ValueError, match=diagnostic):
+            parse_reflection_header("Fixture", header)

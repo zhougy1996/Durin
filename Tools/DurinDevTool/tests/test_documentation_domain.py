@@ -101,18 +101,16 @@ def test_git_discovery_reports_command_when_stderr_is_empty(tmp_path, discover, 
 
 class TestPlanCatalog:
 
-    def test_legacy_plan_defaults_to_active(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        temporary = tmp_path_factory.mktemp('case')
-        path = Path(temporary) / 'Legacy.md'
+    def test_legacy_plan_defaults_to_active(self, tmp_path) -> None:
+        path = tmp_path / 'Legacy.md'
         path.write_text('# Legacy Plan\n\nSummary: Legacy plan.\n\nLast reviewed: 2026-07-27\n\n## Current Status\n', encoding='utf-8')
         plan, errors = parse_plan(path)
         assert errors == []
         assert plan is not None
         assert plan.status == PlanStatus.ACTIVE
 
-    def test_catalog_rejects_duplicate_title_across_active_and_archive(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        temporary = tmp_path_factory.mktemp('case')
-        plans = Path(temporary) / 'Plans'
+    def test_catalog_rejects_duplicate_title_across_active_and_archive(self, tmp_path) -> None:
+        plans = tmp_path / 'Plans'
         archive = plans / 'Archive' / '2026-07'
         archive.mkdir(parents=True)
         (plans / 'Current.md').write_text(PLAN_TEMPLATE.format(title='Shared', summary='Current.', status='Active', completed=''), encoding='utf-8')
@@ -654,9 +652,8 @@ class TestDocToolCommands:
                     stdout=io.StringIO(), stderr=io.StringIO())
         assert not markdown_reads
 
-    def test_archive_listing_uses_one_table_across_months(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        temporary = tmp_path_factory.mktemp('case')
-        plans = Path(temporary) / 'Plans'
+    def test_archive_listing_uses_one_table_across_months(self, tmp_path) -> None:
+        plans = tmp_path / 'Plans'
         for month, title in (('2026-06', 'Older'), ('2026-07', 'Newer')):
             directory = plans / 'Archive' / month
             directory.mkdir(parents=True)
