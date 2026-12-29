@@ -324,7 +324,7 @@ class BuildOutput:
             "Target": context.target or "-",
             "Build directory": preset_build_directory(context.preset, root=paths.root),
             "CMake": context.cmake or "not required",
-            "Build jobs": context.jobs or "not required",
+            "Build jobs": context.job_description or "not required",
             "Log mode": (
                 f"auto ({self.resolved_output_mode.value})"
                 if self.output_mode is OutputMode.AUTO

@@ -141,11 +141,11 @@ def stop_active_operation(
     *,
     lock_directory: Path | None = None,
     cwd: Path | None = None,
-) -> bool:
-    """Stop the DurinDevTool process recorded in the checkout ownership lock."""
+) -> dict[str, Any] | None:
+    """Stop the checkout owner and return its recorded operation metadata."""
     lock_path = lock_file_path(lock_directory)
     if not lock_is_owned(lock_path):
-        return False
+        return None
     metadata = read_lock_metadata(lock_path)
     try:
         pid = int(metadata["pid"])
@@ -171,7 +171,7 @@ def stop_active_operation(
             os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:
             raise BuildToolError(f"The active DurinDevTool process (PID {pid}) has already exited.")
-    return True
+    return metadata
 
 
 class BuildToolLock:

@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from .. import ninja
 from ..toolchain import (
     capture_setup_environment,
     environment_value,
@@ -60,10 +61,11 @@ def resolve_jobs(
     *,
     environment: Mapping[str, str] | None = None,
     cpu_count: int | None = None,
-) -> int:
+) -> tuple[int, bool]:
+    """Return the scheduling count and whether it was automatically selected."""
     environment = os.environ if environment is None else environment
     if requested is not None:
-        return requested
+        return requested, False
     raw_jobs = environment.get(JOBS_ENV_VAR, "").strip()
     if raw_jobs:
         try:
@@ -72,11 +74,11 @@ def resolve_jobs(
             raise BuildToolError(f"{JOBS_ENV_VAR} must be an integer from 1 to 256.") from exc
         if not 1 <= jobs <= 256:
             raise BuildToolError(f"{JOBS_ENV_VAR} must be an integer from 1 to 256.")
-        return jobs
+        return jobs, False
     if configured:
-        return configured
+        return configured, False
     detected = os.cpu_count() if cpu_count is None else cpu_count
-    return max(1, min((detected or 1) - 2, 256))
+    return max(1, min((detected or 1) - 2, 256)), True
 
 
 def visual_studio_environment_cache_path(
@@ -324,26 +326,9 @@ def build_environment(
 
 
 def ensure_required_commands(profile: BuildProfile, environment: dict[str, str]) -> None:
-    path_name, search_path = environment_value(environment, "PATH")
     for command in profile.required_commands:
         if find_command(command, environment):
             continue
-        if profile.environment_provider is EnvironmentProvider.VISUAL_STUDIO and command.lower() == "ninja":
-            _, visual_studio_root = environment_value(environment, "VSINSTALLDIR")
-            bundled_ninja = (
-                Path(visual_studio_root)
-                / "Common7"
-                / "IDE"
-                / "CommonExtensions"
-                / "Microsoft"
-                / "CMake"
-                / "Ninja"
-                / "ninja.exe"
-            )
-            if visual_studio_root and bundled_ninja.is_file():
-                environment[path_name] = str(bundled_ninja.parent) + os.pathsep + search_path
-                search_path = environment[path_name]
-                continue
         raise BuildToolError(
             f'Required command "{command}" was not found for the selected build profile. '
             "Initialize it through toolchain.environmentScript "
@@ -388,6 +373,8 @@ def prepare_toolchain_environment(context: BuildContext) -> None:
         current_host=context.current_host,
         paths=paths,
     )
+    if context.current_host == "windows":
+        context.managed_ninja = ninja.windows_path()
     ensure_required_commands(context.profile, environment)
     context.environment = environment
 
@@ -400,7 +387,8 @@ def prepare_command_context(context: BuildContext) -> None:
         environment=context.environment,
         local_config_file=paths.local_config_file,
     )
-    context.jobs = resolve_jobs(context.request.jobs, context.config.jobs)
+    context.jobs, automatic = resolve_jobs(context.request.jobs, context.config.jobs)
+    context.shared_jobs = automatic and context.managed_ninja is not None
 
 
 def prepare_toolchain_context(context: BuildContext) -> None:

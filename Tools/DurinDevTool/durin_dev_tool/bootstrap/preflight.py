@@ -77,24 +77,6 @@ def check_cmake(
     return None
 
 
-def find_ninja(environment: Mapping[str, str]) -> str | None:
-    ninja = find_command("ninja", environment)
-    if ninja:
-        return ninja
-    visual_studio_root = environment.get("VSINSTALLDIR", "")
-    bundled = (
-        Path(visual_studio_root)
-        / "Common7"
-        / "IDE"
-        / "CommonExtensions"
-        / "Microsoft"
-        / "CMake"
-        / "Ninja"
-        / "ninja.exe"
-    )
-    return str(bundled) if visual_studio_root and bundled.is_file() else None
-
-
 def check_msvc_version(environment: Mapping[str, str]) -> str | None:
     if not find_command("cl.exe", environment):
         return "MSVC cl.exe was not found after Visual Studio environment initialization."
@@ -232,11 +214,8 @@ def check_windows_long_paths() -> str | None:
 def compiler_environment_errors(environment: Mapping[str, str], *, current_platform: str | None = None) -> list[str]:
     platform_name = current_platform or sys.platform
     errors: list[str] = []
-    if not find_ninja(environment):
-        message = "Ninja was not found in PATH"
-        if platform_name == "win32":
-            message += " or in the selected Visual Studio installation"
-        errors.append(message + ".")
+    if platform_name != "win32" and not find_command("ninja", environment):
+        errors.append("Ninja was not found in PATH.")
     if platform_name == "win32":
         if error := check_msvc_version(environment):
             errors.append(error)

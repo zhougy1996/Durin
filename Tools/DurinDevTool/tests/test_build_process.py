@@ -102,14 +102,23 @@ class TestCore:
             with pytest.raises(errors.BuildToolInterruptedError):
                 build_process.run_command(['cmake', '--version'], environment={}, output=output)
         terminate.assert_called_once_with(process, cwd=settings.default_build_paths().root)
-    def test_run_command_does_not_inherit_buildtool_handles(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+
+    @pytest.mark.parametrize('compiling', [False, True])
+    def test_run_command_launch_options(self, tmp_path_factory: pytest.TempPathFactory, compiling: bool) -> None:
         process = mock.Mock()
         process.stdout = io.StringIO()
         process.wait.return_value = 0
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         directory = tmp_path_factory.mktemp('case')
         with mock.patch.object(build_process, 'command_log_path', return_value=Path(directory) / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process) as popen:
-            build_process.run_command(['cmake', '--version'], environment={}, output=output)
+            build_process.run_command(['cmake', '--version'], environment={}, output=output, compiling=compiling)
+        if os.name == 'nt':
+            expected = build_process.subprocess.CREATE_NEW_PROCESS_GROUP
+            if compiling:
+                expected |= build_process.subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            assert popen.call_args.kwargs['creationflags'] == expected
+        else:
+            assert 'creationflags' not in popen.call_args.kwargs
         assert popen.call_args.kwargs['close_fds']
         assert popen.call_args.kwargs['stdout'] is build_process.subprocess.PIPE
     def test_unavailable_command_log_prevents_child_launch(self, tmp_path_factory: pytest.TempPathFactory) -> None:

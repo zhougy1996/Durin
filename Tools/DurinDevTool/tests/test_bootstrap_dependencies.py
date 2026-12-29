@@ -82,6 +82,8 @@ class TestThirdPartyBootstrap:
             dependency_installer.install_shared_library(manifest, 'Win64', 'Debug', 'C:/cmake/bin/cmake.exe', repository=REPOSITORY.at_root(root), command_io=CommandIO.system(), environment={'PATH': 'ready'})
         assert run.call_count == 2
         assert all(call.kwargs['environment'] == {'PATH': 'ready'} for call in run.call_args_list)
+        assert not run.call_args_list[0].kwargs.get('compiling')
+        assert run.call_args_list[1].kwargs['compiling']
 
     def test_shared_install_uses_platform_specific_required_files(self) -> None:
         manifest = {

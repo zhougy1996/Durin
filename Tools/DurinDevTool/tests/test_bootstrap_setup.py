@@ -271,7 +271,7 @@ class TestSetupOrchestration:
         events: list[str] = []
         python = root / '.venv' / 'Scripts' / 'python.exe'
         selection = toolchain_selection.ToolchainSelection('cmake.exe', root / 'VsDevCmd.bat', ('x64',), {'PATH': 'ready'})
-        with mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites', side_effect=lambda _, **__: events.append('preflight')), mock.patch.object(setup, 'ensure_agent_config', side_effect=lambda *_args, **_kwargs: events.append('config')), mock.patch.object(setup, 'save_toolchain_config', side_effect=lambda *_args, **_kwargs: events.append('toolchain')), mock.patch.object(setup, 'ensure_vscode_configuration', side_effect=lambda *_args, **_kwargs: events.append('vscode')), mock.patch.object(setup, 'ensure_python_environment', side_effect=lambda *_args, **_kwargs: events.append('python') or python), mock.patch.object(setup, 'ensure_development_tools', side_effect=lambda *_args: events.append('tools')):
+        with mock.patch.object(setup.ninja, 'ensure_installed'), mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites', side_effect=lambda _, **__: events.append('preflight')), mock.patch.object(setup, 'ensure_agent_config', side_effect=lambda *_args, **_kwargs: events.append('config')), mock.patch.object(setup, 'save_toolchain_config', side_effect=lambda *_args, **_kwargs: events.append('toolchain')), mock.patch.object(setup, 'ensure_vscode_configuration', side_effect=lambda *_args, **_kwargs: events.append('vscode')), mock.patch.object(setup, 'ensure_python_environment', side_effect=lambda *_args, **_kwargs: events.append('python') or python), mock.patch.object(setup, 'ensure_development_tools', side_effect=lambda *_args: events.append('tools')):
             assert setup.setup_repository(root) == python
         assert events == ['preflight', 'config', 'toolchain', 'vscode', 'python', 'tools']
 
@@ -280,12 +280,13 @@ class TestSetupOrchestration:
         repository = RepositoryContext.load().at_root(tmp_path)
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
         command_io = CommandIO(io.StringIO(), io.StringIO())
-        with mock.patch.object(setup, 'prepare_setup', return_value=selection) as prepare, mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=tmp_path / 'python'), mock.patch.object(setup, 'ensure_development_tools'):
+        with mock.patch.object(setup.ninja, 'ensure_installed') as install, mock.patch.object(setup, 'prepare_setup', return_value=selection) as prepare, mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=tmp_path / 'python'), mock.patch.object(setup, 'ensure_development_tools'):
             if check_only:
                 setup.check_setup_configuration(repository, command_io)
             else:
                 setup.setup_repository(repository, command_io)
         prepare.assert_called_once_with(repository, command_io, interactive=False)
+        assert install.called == (setup.sys.platform == 'win32' and not check_only)
 
     def test_linked_worktree_setup_points_only_to_unified_prepare(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')
@@ -301,7 +302,7 @@ class TestSetupOrchestration:
         root = Path(directory)
         python = root / '.venv' / 'Scripts' / 'python.exe'
         selection = toolchain_selection.ToolchainSelection('cmake.exe', root / 'VsDevCmd.bat', ('x64',), {'PATH': 'ready'})
-        with mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites'), mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=python), mock.patch.object(setup, 'ensure_development_tools') as prepare:
+        with mock.patch.object(setup.ninja, 'ensure_installed'), mock.patch.object(setup, 'select_setup_toolchain', return_value=selection), mock.patch.object(setup, 'validate_prerequisites'), mock.patch.object(setup, 'ensure_agent_config'), mock.patch.object(setup, 'save_toolchain_config'), mock.patch.object(setup, 'ensure_vscode_configuration'), mock.patch.object(setup, 'ensure_python_environment', return_value=python), mock.patch.object(setup, 'ensure_development_tools') as prepare:
             setup.setup_repository(root, skip_development_tools=skip_tools)
         if skip_tools:
             prepare.assert_not_called()

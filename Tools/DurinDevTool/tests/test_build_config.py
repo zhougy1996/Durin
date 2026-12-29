@@ -8,11 +8,9 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEV_TOOL_DIR = REPO_ROOT / 'Tools' / 'DurinDevTool'
 from durin_dev_tool.build import config_io, errors, models, selection, settings, toolchain_context
-from durin_dev_tool.bootstrap import preflight, toolchain_selection
-from durin_dev_tool import toolchain
+from durin_dev_tool import ninja as managed_ninja
 from durin_dev_tool import configuration
 from durin_dev_tool.context import RepositoryContext
-from durin_dev_tool.errors import DevToolError
 
 BUILD_PATHS = settings.BuildPaths.from_repository(RepositoryContext.load(REPO_ROOT))
 
@@ -201,10 +199,10 @@ from durin_dev_tool.build import purge, recovery, runtime
             selection.select_profile(profiles, requested='other', current_host='linux', profile_file=BUILD_PATHS.profile_file)
 
     def test_job_precedence_and_cpu_fallback(self) -> None:
-        assert toolchain_context.resolve_jobs(3, 6, environment={}, cpu_count=20) == 3
-        assert toolchain_context.resolve_jobs(None, 6, environment={settings.JOBS_ENV_VAR: '4'}, cpu_count=20) == 4
-        assert toolchain_context.resolve_jobs(None, 6, environment={}, cpu_count=20) == 6
-        assert toolchain_context.resolve_jobs(None, 0, environment={}, cpu_count=20) == 18
+        assert toolchain_context.resolve_jobs(3, 6, environment={}, cpu_count=20) == (3, False)
+        assert toolchain_context.resolve_jobs(None, 6, environment={settings.JOBS_ENV_VAR: '4'}, cpu_count=20) == (4, False)
+        assert toolchain_context.resolve_jobs(None, 6, environment={}, cpu_count=20) == (6, False)
+        assert toolchain_context.resolve_jobs(None, 0, environment={}, cpu_count=20) == (18, True)
 
     def test_invalid_job_environment_is_rejected(self) -> None:
         with pytest.raises(errors.BuildToolError, match=settings.JOBS_ENV_VAR):
@@ -379,17 +377,8 @@ class TestCMakeCodeModelGuard:
         cmake = local_config.cmake_command or shutil.which('cmake')
         if not cmake:
             pytest.skip('CMake is not available')
-        environment = dict(os.environ)
-        ninja = preflight.find_ninja(environment)
-        if not ninja and os.name == 'nt':
-            try:
-                script, arguments = toolchain_selection.configured_visual_studio_environment(REPO_ROOT)
-                script = script or toolchain.find_vsdevcmd(environment)
-                environment = toolchain.capture_windows_environment(script, arguments)
-            except DevToolError as exc:
-                pytest.skip(f'Visual Studio environment is not available: {exc}')
-            ninja = preflight.find_ninja(environment)
-        if not ninja:
+        ninja = managed_ninja.windows_path() if os.name == 'nt' else shutil.which('ninja')
+        if not ninja or not Path(ninja).is_file():
             pytest.skip('Ninja is not available')
         build_options = (REPO_ROOT / 'CMake' / 'Config' / 'BuildOptions.cmake').as_posix()
         directory = tmp_path_factory.mktemp('case')

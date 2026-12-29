@@ -25,6 +25,7 @@ from .toolchain_context import (
     prepare_toolchain_context,
     prepare_toolchain_environment,
 )
+from .jobserver import SLOT_HINT
 from .locking import stop_active_operation
 from .output import BuildOutput
 from .native_test_registry import (
@@ -32,7 +33,7 @@ from .native_test_registry import (
     load_native_test_registry,
     target_metadata_text,
 )
-from .recovery import interruption_marker_path, recoverable_target, recovery_target
+from .recovery import interruption_marker_path, read_marker, recoverable_target, recovery_target
 
 
 def shell_request(request: BaseRequest) -> SimpleRequest:
@@ -155,7 +156,7 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
             ) else "disabled"
         ),
         "Toolchain context": "resolved" if toolchain_resolved else "unresolved",
-        "Parallel jobs": context.jobs or f"unresolved (default: {jobs_default})",
+        "Parallel jobs": context.job_description or f"unresolved (default: {jobs_default})",
         "CMake": context.cmake or f'unresolved (default: {cmake_default})',
         "Recovery state": (
             "recover required"
@@ -166,6 +167,8 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
         ),
     }
     if recovery_required:
+        if read_marker(marker).get("sharedJobs"):
+            values["Shared build slots"] = SLOT_HINT
         values["Recovery target"] = resumable_target or "unknown"
         values["Recovery command"] = (
             "recover" if resumable_target else f"rebuild {recovery_target(marker).replace(';', ' ')}"
@@ -313,6 +316,7 @@ def acquire_request_context(
                 base.cmake = context.cmake
             if request.jobs == base.request.jobs:
                 base.jobs = context.jobs
+                base.shared_jobs = context.shared_jobs
     return AcquiredRequest(request, context, current_preset)
 
 
@@ -326,11 +330,14 @@ def dispatch_request(
     context = acquired.context
     if request.action is Action.STOP:
         paths = BuildPaths.from_repository(repository)
-        if stop_active_operation(
+        stopped = stop_active_operation(
             lock_directory=paths.lock_directory,
             cwd=paths.root,
-        ):
+        )
+        if stopped:
             output.success("Stopped the active DurinDevTool build operation.")
+            if stopped.get("sharedJobs"):
+                output.warning(SLOT_HINT)
         else:
             output.info("No active DurinDevTool build operation was found.")
         return

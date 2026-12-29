@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, TypeVar
 
+from .jobserver import SLOT_HINT
 from .errors import BuildToolError, BuildToolInterruptedError
 from .models import Action
 from .settings import default_build_paths
@@ -18,14 +19,17 @@ def interruption_marker_path(preset: str, root: Path | None = None) -> Path:
     return root / f"{state_file_component(preset)}.interrupted.json"
 
 
-def recoverable_target(path: Path) -> str | None:
-    """Return the target that can safely resume from an interrupted operation."""
+def read_marker(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(value, dict):
-        return None
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def recoverable_target(path: Path) -> str | None:
+    """Return the target that can safely resume from an interrupted operation."""
+    value = read_marker(path)
     action = value.get("action")
     target = value.get("target")
     if action in {Action.CONFIGURE.value, Action.CLEAN.value}:
@@ -102,6 +106,7 @@ def execute_with_recovery_marker(
                     if target
                     else "rebuild all with the affected preset."
                 )
+                + (" " + SLOT_HINT if read_marker(marker_file).get("sharedJobs") else "")
             ),
         )
     if previous_content is not None and action is Action.REBUILD:

@@ -24,7 +24,15 @@ linked worktree with `DevTool worktree prepare`.
   missing policy but never change machine state.
 - Visual Studio 2022 or newer with the **Desktop development with C++** workload, x64 MSVC tools, a Windows SDK, and the English language pack.
 - MSVC Build Tools 14.44 or newer (Visual Studio 2022 17.14). Durin builds in C++23 mode; CMake selects the compiler's corresponding standard flag. Standard-library features used by Durin include `std::format_string`, `std::format`, and `std::source_location`.
-- Git, CMake 3.24 or newer, and Ninja. The Ninja bundled with Visual Studio is accepted.
+- Git and CMake 3.24 or newer. Windows setup or the first build operation
+  installs [Ninja 1.13.2](https://github.com/ninja-build/ninja/releases/tag/v1.13.2)
+  in `%USERPROFILE%\AppData\Local\Durin\Tools\Ninja\1.13.2`. Worktrees share this verified
+  per-user cache. A missing or damaged executable requires access to GitHub.
+  Setup checks stay read-only. DevTool selects the executable explicitly
+  without changing the system PATH or Visual Studio.
+  If a preset still caches another Ninja, wait for that checkout to be idle,
+  then run `.\DevTool.bat configure --fresh --preset <preset>` there. Reapply
+  any custom cache definitions. This can trigger recompilation.
 - The LunarG Vulkan SDK. `VULKAN_SDK` must name an installation containing `Include/vulkan/vulkan.h`, `Include/vma/vk_mem_alloc.h`, and `Lib/vulkan-1.lib`. Current SDK releases include VMA. For an older SDK, either update it or download `vk_mem_alloc.h` from VulkanMemoryAllocator and place it under that SDK's `Include/vma` directory; Durin does not bootstrap a second VMA copy.
 
 ### macOS prerequisites
@@ -276,6 +284,20 @@ so an explicit first
 parallelism; pass `--jobs <count>` only when a local build limit is required.
 `test` uses configured build concurrency and accepts `--test-jobs <count>` for
 CTest scheduling only; see the [test parameter contract](NativeTests.md#parameter-contract).
+On Windows, automatic builds share one Ninja jobserver across worktrees in
+the same login session. The first client sets the budget to the logical CPU
+count minus two (minimum one, maximum 256). Each build reserves one slot
+before starting Ninja. Other slots are available to any active Ninja client.
+This includes the build phase of tests. CTest execution remains independent.
+An explicit `--jobs`, `DURIN_AGENT_JOBS` or numeric `build.parallelJobs` uses a
+separate fixed limit outside the pool. Other hosts keep their local limits.
+
+Waiting for a slot is cancellable and times out after ten minutes. After
+one minute DevTool prints a one-time hint. A long wait can also mean all
+slots are busy. If builds stall after forced termination, pause new builds
+across worktrees, cancel queued builds and let active builds finish. Once
+all clients exit, the next build recreates the pool.
+
 From another batch file,
 use `call DevTool.bat <arguments>`.
 

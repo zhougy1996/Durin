@@ -61,6 +61,7 @@ def install_shared_library(
     ], command_io=command_io, environment=environment)
     sources.run_command(
         [cmake_command, "--build", str(build_dir), "--config", config, "--target", "install"],
+        compiling=True,
         command_io=command_io,
         environment=environment,
     )

@@ -14,13 +14,15 @@ class TestCore:
     make_profile = staticmethod(request_fixtures.make_profile)
     make_preset = staticmethod(request_fixtures.make_preset)
 
-    def test_interruption_marker_requires_rebuild(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+    @pytest.mark.parametrize("shared", [False, True])
+    def test_interruption_marker_requires_rebuild(self, tmp_path_factory: pytest.TempPathFactory, shared) -> None:
         directory = tmp_path_factory.mktemp('case')
         marker = Path(directory) / 'interrupted.json'
-        marker.write_text(json.dumps({'pid': 1, 'action': 'build', 'target': 'Core'}), encoding='utf-8')
+        marker.write_text(json.dumps({'pid': 1, 'action': 'build', 'target': 'Core', 'sharedJobs': shared}), encoding='utf-8')
         with pytest.raises(errors.BuildToolError, match='did not return normally') as blocked:
             build_recovery.execute_with_recovery_marker(action=models.Action.BUILD, marker_file=marker, metadata={'pid': 1, 'action': 'build', 'target': 'Core'}, operation=lambda _target: None)
         assert 'run recover' in blocked.value.recovery
+        assert (build_recovery.SLOT_HINT in blocked.value.recovery) == shared
         build_recovery.execute_with_recovery_marker(action=models.Action.REBUILD, marker_file=marker, metadata={'pid': 1, 'action': 'rebuild', 'target': 'Core'}, operation=lambda _target: None)
         assert not marker.exists()
     def test_rebuild_rejects_an_unrelated_recovery_target(self, tmp_path_factory: pytest.TempPathFactory) -> None:
@@ -91,4 +93,4 @@ class TestCore:
         build_directory = Path(directory)
         with mock.patch.object(build_core, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_core, 'build_tree_state', return_value=build_core.BuildTreeState.CURRENT), mock.patch.object(build_core, 'ninja_uses_english_msvc_prefix', return_value=True), mock.patch.object(build_core, 'run_command') as run:
             build_core.perform_action(context, output, target_override='Core')
-        run.assert_called_once_with(['cmake', '--build', str(build_directory), '--target', 'Core', '-j', '4'], environment={'PATH': 'cached'}, output=output, cwd=settings.default_build_paths().root, state_directory=settings.default_build_paths().state_directory)
+        run.assert_called_once_with(['cmake', '--build', str(build_directory), '--target', 'Core', '-j', '4'], compiling=True, environment={'PATH': 'cached'}, output=output, cwd=settings.default_build_paths().root, state_directory=settings.default_build_paths().state_directory)

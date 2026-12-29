@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from enum import Enum, auto
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable, Sequence
 
+from .. import ninja
 from ..context import RepositoryContext
+from ..errors import DevToolError
 
+from . import jobserver
 from .build_context import BuildContext, create_build_context, derive_build_context
 from .errors import BuildToolError
 from .models import Action, EnvironmentProvider
@@ -69,6 +73,9 @@ def operation_metadata(context: BuildContext, *, target: str | None = None) -> d
         "profile": context.profile.name,
         "preset": context.preset.name,
         "action": context.request.action.value,
+        "sharedJobs": context.shared_jobs and context.request.action in {
+            Action.BUILD, Action.REBUILD, Action.RECOVER, Action.TEST,
+        },
         "target": context.target if target is None else target,
         "startedAt": datetime.now(timezone.utc).isoformat(),
     }
@@ -99,6 +106,24 @@ def build_tree_state(cache_file: Path) -> BuildTreeState:
     if graph_time < cache_time or f"\n{version}\n" not in f"\n{content}\n":
         return BuildTreeState.NEEDS_CONFIGURE
     return BuildTreeState.CURRENT
+
+
+def require_matching_ninja(cache_file: Path, expected: Path, preset: str) -> None:
+    try:
+        with cache_file.open(encoding="utf-8", errors="replace") as cache:
+            for line in cache:
+                if line.startswith("CMAKE_MAKE_PROGRAM:"):
+                    cached = line.partition("=")[2].strip()
+                    if cached and not cached.endswith("-NOTFOUND") and Path(cached) != expected:
+                        raise BuildToolError(
+                            f'Cached Ninja "{cached}" differs from managed Ninja "{expected}".',
+                            recovery=f"Run .\\DevTool.bat configure --fresh --preset {preset}.",
+                        )
+                    return
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise BuildToolError(f"Cannot check Ninja in {cache_file}: {exc}") from exc
 
 
 def ninja_uses_english_msvc_prefix(build_directory: Path) -> bool:
@@ -146,6 +171,8 @@ def configure_build_tree(
     if fresh:
         command.append("--fresh")
     command.extend(["--preset", context.preset.name])
+    if context.managed_ninja:
+        command.append(f"-DCMAKE_MAKE_PROGRAM:FILEPATH={context.managed_ninja.as_posix()}")
     command.extend(f"-D{definition}" for definition in definitions)
     with output.stage("Dependencies"):
         prepare_configure_dependencies(context, output)
@@ -172,6 +199,18 @@ def perform_action(
     environment = context.environment or os.environ
     build_directory = preset_build_directory(context.preset, root=paths.root)
     cache_file = build_directory / "CMakeCache.txt"
+    if path := context.managed_ninja:
+        if request.action is Action.CONFIGURE and any(
+            item.partition("=")[0].partition(":")[0].strip() == "CMAKE_MAKE_PROGRAM" for item in request.defines
+        ):
+            raise BuildToolError("DevTool manages CMAKE_MAKE_PROGRAM on Windows.")
+        if not (request.action is Action.CONFIGURE and request.fresh):
+            require_matching_ninja(cache_file, path, context.preset.name)
+        output.info(f"Ninja {ninja.VERSION}: {path}")
+        try:
+            ninja.ensure_installed(path)
+        except DevToolError as exc:
+            raise BuildToolError(str(exc)) from exc
     state = build_tree_state(cache_file)
     usable = state is not BuildTreeState.UNUSABLE
 
@@ -240,10 +279,17 @@ def perform_action(
                 # Recovery needs concrete build targets, not the domain expression.
                 write_json_state(marker_file, operation_metadata(context, target=";".join(targets)))
 
-    with output.stage("Build"):
+    command = [context.cmake, "--build", str(build_directory), "--target", *targets]
+    if context.shared_jobs:
+        build_environment = jobserver.shared_environment(environment, context.jobs, output.info)
+    else:
+        command.extend(["-j", str(context.jobs)])
+        build_environment = nullcontext(environment)
+    with output.stage("Build"), build_environment as child_environment:
         run_command(
-            [context.cmake, "--build", str(build_directory), "--target", *targets, "-j", str(context.jobs)],
-            environment=environment,
+            command,
+            compiling=True,
+            environment=child_environment,
             output=output,
             cwd=paths.root,
             state_directory=paths.state_directory,

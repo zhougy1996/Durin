@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from .. import ninja
 from ..context import CommandIO, RepositoryContext
 from ..errors import DevToolError
 from ..python_environment import prepared_python_path
@@ -413,6 +414,8 @@ def check_setup_configuration(
     command_io.out('Set cmake.command and toolchain.environmentScript/environmentArguments when discovery is ambiguous or unavailable.')
     command_io.out('CMAKE_COMMAND overrides cmake.command; check or unset it when changing CMake.')
     selection = prepare_setup(repository, command_io, interactive=False)
+    if sys.platform == "win32":
+        command_io.out(f"Managed Ninja {ninja.VERSION}: {ninja.windows_path()}")
     command_io.out(f'CMake: {selection.cmake_command}')
     command_io.out(f'Environment script: {selection.environment_script or "inherited"}')
     command_io.out('Configuration check passed. No setup files were written or tools installed.')
@@ -454,6 +457,10 @@ def setup_repository(
         )
     try:
         selection = prepare_setup(repository, command_io, interactive=interactive)
+        if sys.platform == "win32":
+            path = ninja.windows_path()
+            command_io.out(f"Preparing Ninja {ninja.VERSION} at {path}")
+            ninja.ensure_installed(path)
         try:
             ensure_agent_config(repository_root, repository, command_io)
         except AgentConfigError as exc:

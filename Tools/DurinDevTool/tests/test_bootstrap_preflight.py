@@ -21,19 +21,19 @@ class TestSetupPreflight:
         script = tmp_path / 'VsDevCmd.bat'
         cmake = str(tmp_path / 'cmake.exe')
         config.write_text(json.dumps({'version': 1, 'cmake': {'command': cmake}, 'toolchain': {'environmentScript': str(script)}}), encoding='utf-8')
-        with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(setup, 'load_local_config', wraps=setup.load_local_config) as load, mock.patch.object(toolchain_selection, 'load_local_config', side_effect=AssertionError('configuration was read again')), mock.patch.object(toolchain_setup, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(toolchain_setup, 'resolve_cmake_executable', return_value=cmake), mock.patch.object(toolchain_setup, 'check_cmake', return_value=None) as check_cmake, mock.patch.object(preflight, 'check_cmake', side_effect=AssertionError('CMake was checked again')), mock.patch.object(preflight, 'check_msvc_version', return_value=None) as check_msvc, mock.patch.object(preflight, 'find_ninja', return_value='ninja') as ninja, mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
+        with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(setup, 'load_local_config', wraps=setup.load_local_config) as load, mock.patch.object(toolchain_selection, 'load_local_config', side_effect=AssertionError('configuration was read again')), mock.patch.object(toolchain_setup, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(toolchain_setup, 'resolve_cmake_executable', return_value=cmake), mock.patch.object(toolchain_setup, 'check_cmake', return_value=None) as check_cmake, mock.patch.object(preflight, 'check_cmake', side_effect=AssertionError('CMake was checked again')), mock.patch.object(preflight, 'check_msvc_version', return_value=None) as check_msvc, mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
             selected = setup.prepare_setup(REPOSITORY.at_root(tmp_path), CommandIO.system(), interactive=False)
         assert selected.cmake_command == cmake
-        for probe in (load, capture, check_cmake, check_msvc, ninja):
+        for probe in (load, capture, check_cmake, check_msvc):
             probe.assert_called_once()
 
     def test_independent_preflight_still_checks_the_complete_toolchain(self) -> None:
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
-        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake') as cmake, mock.patch.object(preflight, 'find_ninja', return_value=None), mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
+        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake') as cmake, mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
             errors = preflight.collect_errors(REPOSITORY_ROOT, selection=selection, current_platform='win32')
         cmake.assert_called_once()
         assert 'bad CMake' in errors and 'bad MSVC' in errors
-        assert any('Ninja' in error for error in errors)
+        assert not any('Ninja' in error for error in errors)
 
     def test_standalone_resolution_reuses_the_parsed_config(self) -> None:
         from durin_dev_tool.build.models import LocalConfig

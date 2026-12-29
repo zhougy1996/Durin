@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..context import CommandIO, RepositoryContext
-from ..toolchain import find_command
+from ..toolchain import BUILD_PRIORITY, find_command
 from .models import BootstrapError
 
 
@@ -41,12 +41,14 @@ def run_command(
     *,
     command_io: CommandIO,
     cwd: Path | None = None,
+    compiling: bool = False,
     environment: Mapping[str, str] | None = None,
 ) -> None:
     command_io.out(f"[run] {' '.join(command)}")
     result = subprocess.run(
         list(command),
         cwd=str(cwd) if cwd else None,
+        creationflags=BUILD_PRIORITY if compiling else 0,
         env=dict(environment) if environment is not None else None,
         stdout=command_io.stdout,
         stderr=command_io.stderr,

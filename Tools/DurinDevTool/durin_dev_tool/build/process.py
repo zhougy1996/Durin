@@ -16,6 +16,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Mapping, Sequence
 
+from ..toolchain import BUILD_PRIORITY
 from .errors import BuildToolError, BuildToolInterruptedError
 from .settings import default_build_paths
 from .locking import state_file_component
@@ -179,6 +180,7 @@ def run_command(
     environment: Mapping[str, str],
     output: BuildOutput,
     colorize_log_levels: bool = False,
+    compiling: bool = False,
     colorize_test_output: bool = False,
     recovery_required_on_interrupt: bool = True,
     interruption_message: str | None = None,
@@ -200,7 +202,7 @@ def run_command(
     reader_error: list[OSError] = []
     popen_options: dict[str, Any] = {}
     if os.name == "nt":
-        popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | (BUILD_PRIORITY if compiling else 0)
     else:
         popen_options["start_new_session"] = True
     try:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping
 
 from ..context import RepositoryContext
@@ -25,6 +26,14 @@ class BuildContext:
     jobs: int = 0
     environment: dict[str, str] | None = None
     repository: RepositoryContext | None = None
+    managed_ninja: Path | None = None
+    shared_jobs: bool = False
+
+    @property
+    def job_description(self) -> str:
+        if not self.jobs:
+            return ""
+        return f"{self.jobs} shared" if self.shared_jobs else str(self.jobs)
 
     @property
     def target(self) -> str:
@@ -88,5 +97,7 @@ def derive_build_context(base: BuildContext, request: ConcreteRequest) -> BuildC
         cmake=base.cmake,
         jobs=base.jobs if request.jobs is None else request.jobs,
         environment=base.environment,
+        managed_ninja=base.managed_ninja,
+        shared_jobs=base.shared_jobs and request.jobs is None,
         repository=base.repository,
     )

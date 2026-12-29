@@ -128,17 +128,6 @@ class TestCore:
         command = run.call_args.args[0]
         assert command[4:7] == ['call', str(script), '-arch=x64']
         assert environment['DURIN_ENV'] == 'ready'
-    def test_visual_studio_profile_adds_bundled_ninja(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        ninja = root / 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
-        ninja.parent.mkdir(parents=True)
-        ninja.touch()
-        profile = replace(self.make_profile(), environment_provider=models.EnvironmentProvider.VISUAL_STUDIO, required_commands=('ninja',))
-        environment = {'Path': 'original', 'VSINSTALLDIR': str(root)}
-        with mock.patch.object(build_toolchain_context, 'find_command', return_value=None):
-            build_toolchain_context.ensure_required_commands(profile, environment)
-        assert environment['Path'].startswith(str(ninja.parent))
     def test_derive_context_reuses_toolchain_environment(self) -> None:
         profile = self.make_profile()
         presets = {'debug': self.make_preset(), 'release': self.make_preset('release')}

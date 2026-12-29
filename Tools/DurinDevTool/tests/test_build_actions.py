@@ -1,6 +1,11 @@
 from . import build_request_fixtures as request_fixtures
 import pytest
 import io
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -11,6 +16,8 @@ from durin_dev_tool.build import core as build_core
 from durin_dev_tool.build import native_test_registry, recovery, request_validation
 from durin_dev_tool.build import runtime as build_runtime
 from durin_dev_tool.build.output import BuildOutput
+from durin_dev_tool.build import config_io, settings, toolchain_context
+from durin_dev_tool.context import RepositoryContext
 
 
 def selection(*names):
@@ -120,6 +127,9 @@ class TestCore:
             build_runtime.run_native_tests(context, output, resolved)
             assert build.call_count == 2
             assert build.call_args_list[0].args[0][-1] == "build.ninja"
+            assert not build.call_args_list[0].kwargs.get("compiling")
+            assert build.call_args.kwargs["compiling"]
+            assert not run.call_args.kwargs.get("compiling")
             assert build.call_args.args[0][3:] == [
                 "--target", "FirstTests", "GpuTests", "ProbeTests", "-j", "4"]
             run.assert_called_once()
@@ -216,6 +226,103 @@ class TestCore:
         with mock.patch.object(native_test_registry, "load_native_test_registry", return_value=registry):
             with pytest.raises(errors.BuildToolError, match="ordinary target"):
                 native_test_registry.resolve_configured_selection(SimpleNamespace(request=request))
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows managed tool cache")
+    def test_managed_ninja_builds_a_new_preset(self, tmp_path, monkeypatch):
+        if not build_core.ninja.windows_path().is_file():
+            pytest.skip("Managed Ninja not installed")
+        monkeypatch.setattr(build_core.jobserver, "_NAME", f"Durin.Test.{uuid4().hex}")
+        monkeypatch.setattr(build_core.jobserver, "_WAIT_LIMIT", 5)
+        monkeypatch.delenv(settings.JOBS_ENV_VAR, raising=False)
+        monkeypatch.setattr(os, "cpu_count", lambda: 4)
+        preset = self.make_preset()
+        (tmp_path / "CMakePresets.json").write_text(json.dumps({
+            "version": 3,
+            "configurePresets": [{"name": "debug", "generator": "Ninja", "binaryDir": "${sourceDir}/Build/debug"}],
+        }))
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.24)\nproject(Probe NONE)\n"
+            "set(DURIN_BUILD_RULES_VERSION 1 CACHE INTERNAL \"\")\n"
+            "add_custom_target(Probe DEPENDS first second third)\n"
+            "foreach(name first second third)\n"
+            f'  add_custom_target(${{name}} COMMAND "{Path(sys.executable).as_posix()}" '
+            '"${CMAKE_SOURCE_DIR}/probe.py" ${name} VERBATIM)\n'
+            "endforeach()\n"
+        )
+        (tmp_path / "probe.py").write_text(
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "assert '--jobserver-auth=Durin.Test.' in os.environ['MAKEFLAGS']\n"
+            "Path(sys.argv[1]).touch()\n"
+            "time.sleep(0.35)\n"
+        )
+        request = request_fixtures.command_request(
+            models.Action.BUILD, options=request_fixtures.BuildActionOptions(target="Probe"))
+        config = config_io.load_local_config(settings.default_build_paths().local_config_file)
+        context = build_context.BuildContext(
+            request, replace(config, jobs=0, environment_setup=models.EnvironmentSetup()), self.make_profile(),
+            {"debug": preset}, preset, "windows", repository=RepositoryContext.load().at_root(tmp_path))
+        toolchain_context.prepare_toolchain_context(context)
+        monkeypatch.setattr(build_core, "prepare_configure_dependencies", lambda *_: None)
+        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+        assert context.shared_jobs and context.jobs == 2
+        build = tmp_path / "Build/debug"
+        # Simulate another checkout holding one slot until this Ninja starts work.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with build_core.jobserver.shared_environment({}, 2, output.info):
+                running = pool.submit(build_core.perform_action, context, output)
+                deadline = time.monotonic() + 30
+                while not any((build / name).exists() for name in ("first", "second", "third")):
+                    if running.done():
+                        running.result()
+                        pytest.fail("No build task started")
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+            running.result()
+        assert (build / "first").exists() and (build / "second").exists()
+
+        # Ninja logs both absolute and relative outputs for the same command.
+        rows = (build / ".ninja_log").read_text().splitlines()
+        times = sorted(tuple(map(int, row.split()[:2])) for row in rows if "\tCMakeFiles/" in row)
+        (_, first_end), (second_start, second_end), (third_start, _) = times
+        assert first_end <= second_start <= third_start < second_end
+        cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+        assert f"CMAKE_MAKE_PROGRAM:FILEPATH={build_core.ninja.windows_path().as_posix()}" in cache
+        build_core.perform_action(context, output)
+
+    def test_managed_ninja_requires_explicit_migration(self, tmp_path, monkeypatch):
+        preset = self.make_preset()
+        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+        path = tmp_path / "shared tools" / "ninja.exe"
+        context = build_context.BuildContext(
+            request_fixtures.command_request(models.Action.CONFIGURE, options=request_fixtures.BuildActionOptions()),
+            models.LocalConfig(), self.make_profile(), {"debug": preset}, preset, "windows",
+            cmake="cmake", managed_ninja=path,
+        )
+        monkeypatch.setattr(build_core, "preset_build_directory", lambda *a, **kw: tmp_path)
+        cache = tmp_path / "CMakeCache.txt"
+        old = "CMAKE_MAKE_PROGRAM:FILEPATH=C:/VS/ninja.exe"
+        cache.write_text(old)
+        with (
+            mock.patch.object(build_core.ninja, "ensure_installed") as install,
+            mock.patch.object(build_core, "prepare_configure_dependencies"),
+            mock.patch.object(build_core, "require_english_msvc_ninja_prefix"),
+            mock.patch.object(build_core, "run_command") as run,
+        ):
+            with pytest.raises(errors.BuildToolError, match="Cached Ninja") as error:
+                build_core.perform_action(context, output)
+            assert "--fresh --preset debug" in error.value.recovery
+            assert cache.read_text() == old
+            install.assert_not_called()
+            run.assert_not_called()
+            context.request = replace(context.request, fresh=True)
+            build_core.perform_action(context, output)
+            install.assert_called_once_with(path)
+            assert run.call_args.args[0] == [
+                "cmake", "--fresh", "--preset", "debug", f"-DCMAKE_MAKE_PROGRAM:FILEPATH={path.as_posix()}"]
+            context.request = replace(context.request, defines=("CMAKE_MAKE_PROGRAM:FILEPATH=other",))
+            with pytest.raises(errors.BuildToolError, match="manages"):
+                build_core.perform_action(context, output)
 
     def test_configure_preserves_cache_unless_fresh_is_requested(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()

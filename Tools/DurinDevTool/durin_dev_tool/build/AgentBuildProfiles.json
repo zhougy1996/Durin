@@ -14,9 +14,6 @@
       ],
       "platform": "Win64",
       "environmentProvider": "visual-studio",
-      "requiredCommands": [
-        "ninja"
-      ],
       "testExecutableSuffix": ".exe"
     },
     "macos-xcode-arm64": {

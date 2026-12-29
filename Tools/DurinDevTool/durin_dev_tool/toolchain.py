@@ -1,4 +1,4 @@
-"""Shared toolchain environment discovery primitives."""
+"""Shared toolchain environment discovery and build process settings."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from .errors import DevToolError
+
+BUILD_PRIORITY = subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
 
 
 class ToolchainError(DevToolError):

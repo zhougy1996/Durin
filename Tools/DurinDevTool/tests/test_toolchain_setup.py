@@ -111,17 +111,16 @@ def test_discovered_vs_honors_explicit_arguments_without_a_script_override(tmp_p
     script = make_script(tmp_path / 'VS')
     executable = tmp_path / 'cmake.exe'
     arguments = ('-arch=x64', '-vcvars_ver=14.44')
-    with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(preflight, 'find_ninja', return_value='ninja'), mock.patch.object(wizard, 'find_command', return_value=str(executable)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(executable)), mock.patch.object(wizard, 'check_cmake', return_value=None):
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(wizard, 'find_command', return_value=str(executable)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(executable)), mock.patch.object(wizard, 'check_cmake', return_value=None):
         selected = wizard.select_windows_toolchain(RepositoryContext.load().at_root(tmp_path), command_io, configured_script=None, configured_cmake=str(executable), configured_arguments=arguments, interactive=False)
     capture.assert_called_once_with(script, arguments)
     assert selected.environment_arguments == arguments
 
 
-@pytest.mark.parametrize('msvc_error,ninja', [('MSVC too old', 'ninja'), (None, None)])
-def test_invalid_compiler_or_missing_ninja_are_excluded(tmp_path, command_io, msvc_error, ninja):
+def test_invalid_compiler_is_excluded(tmp_path, command_io):
     repository = RepositoryContext.load().at_root(tmp_path)
     script = make_script(tmp_path / 'VS')
-    with mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value=msvc_error), mock.patch.object(preflight, 'find_ninja', return_value=ninja), mock.patch.object(wizard, 'cmake_candidates') as cmakes, pytest.raises(BootstrapError, match='No usable candidate'):
+    with mock.patch.object(wizard, 'visual_studio_candidates', return_value=(wizard.Candidate(script, 'installation'),)), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value='MSVC too old'), mock.patch.object(wizard, 'cmake_candidates') as cmakes, pytest.raises(BootstrapError, match='No usable candidate'):
         wizard.select_windows_toolchain(repository, command_io, configured_script=None, configured_cmake='', configured_arguments=[], interactive=False)
     cmakes.assert_not_called()
 
@@ -141,7 +140,7 @@ def test_environment_cmake_override_takes_precedence_over_saved_config(tmp_path,
     repository = RepositoryContext.load().at_root(tmp_path)
     script = make_script(tmp_path / 'VS')
     override = tmp_path / 'override.exe'
-    with mock.patch.dict(os.environ, {'CMAKE_COMMAND': str(override)}), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(preflight, 'find_ninja', return_value='ninja'), mock.patch.object(wizard, 'find_command', return_value=str(override)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(override)) as resolve, mock.patch.object(wizard, 'check_cmake', return_value=None), mock.patch('builtins.input', side_effect=AssertionError('must not prompt')):
+    with mock.patch.dict(os.environ, {'CMAKE_COMMAND': str(override)}), mock.patch.object(wizard, 'capture_windows_environment', return_value={}), mock.patch.object(preflight, 'check_msvc_version', return_value=None), mock.patch.object(wizard, 'find_command', return_value=str(override)), mock.patch.object(wizard, 'resolve_cmake_executable', return_value=str(override)) as resolve, mock.patch.object(wizard, 'check_cmake', return_value=None), mock.patch('builtins.input', side_effect=AssertionError('must not prompt')):
         selection = wizard.select_windows_toolchain(repository, command_io, configured_script=script, configured_cmake='saved.exe', configured_arguments=[], interactive=False)
     resolve.assert_called_once_with(str(override), {'VSLANG': '1033'})
     assert selection.cmake_command == str(override)
