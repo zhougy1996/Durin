@@ -447,6 +447,7 @@ namespace Durin::LevelEditor
 					.bPrimarySelection = bPrimarySelection,
 					.bComponentSelected = SelectedComponent.Get() == Component,
 					.SelectedSubElements = SelectedComponent.Get() == Component ? std::span<const FEditorSubElementSelection>(SelectedSubElements) : std::span<const FEditorSubElementSelection>{},
+					.bShowFullCameraFrustum = bShowFullCameraFrustum,
 				};
 				Visualizer->DrawVisualization(Component, Context, Collector);
 			}
@@ -510,6 +511,13 @@ namespace Durin::LevelEditor
 	{
 		if (bShowGrid == bVisible) return;
 		bShowGrid = bVisible;
+	}
+
+	auto FLevelEditorViewportClient::SetFullCameraFrustumVisible(bool bVisible) -> void
+	{
+		if (bShowFullCameraFrustum == bVisible) return;
+		bShowFullCameraFrustum = bVisible;
+		PickingService->InvalidateHitProxies();
 	}
 
 	auto FLevelEditorViewportClient::SetClipDistances(float InNearClip,

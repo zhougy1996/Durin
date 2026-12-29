@@ -725,6 +725,10 @@ namespace Durin
 		ASSERT_TRUE(Click("World Grid"));
 		Update();
 		EXPECT_NE(Editor.IsGridVisible(), Grid);
+		EXPECT_FALSE(Editor.IsFullCameraFrustumVisible());
+		ASSERT_TRUE(Click("Full Camera Frustum"));
+		Update();
+		EXPECT_TRUE(Editor.IsFullCameraFrustumVisible());
 		ASSERT_TRUE(Click("Shadow"));
 		Key(EKey::Down);
 		Key(EKey::Enter);

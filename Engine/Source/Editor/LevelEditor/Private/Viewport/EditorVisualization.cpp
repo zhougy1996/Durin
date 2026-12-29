@@ -19,11 +19,7 @@ namespace Durin::LevelEditor
 
 		auto GetScreenSizedBoxTransform(const FSceneView& View, const FEditorVisualizationBox& Box) -> std::optional<FMatrix>
 		{
-			const FVector4 Clip = View.ViewProjectionMatrix * FVector4(Box.WorldPosition, 1.0);
-			const double ProjectionScale = Math::Length(FVector3(
-				View.ProjectionMatrix[0][1], View.ProjectionMatrix[1][1], View.ProjectionMatrix[2][1]));
-			if (!std::isfinite(Clip.w) || Clip.w <= 1.e-8 || !std::isfinite(ProjectionScale) || ProjectionScale <= 1.e-8) return std::nullopt;
-			const double WorldSize = Box.SizePixels * 2.0 * Clip.w / (ProjectionScale * std::max(1u, View.ViewRect.Height));
+			const double WorldSize = Box.SizePixels * WorldUnitsPerPixel(View, Box.WorldPosition);
 			if (!std::isfinite(WorldSize) || WorldSize <= 0.0) return std::nullopt;
 			return Math::TranslationMatrix(Box.WorldPosition) * Math::ScaleMatrix(FVector3(WorldSize));
 		}

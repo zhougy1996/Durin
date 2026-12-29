@@ -379,6 +379,9 @@ namespace Durin::LevelEditor
 		Form.Heading("Overlays");
 		Form.Toggle("World Grid", [](auto& T) { return T.Editor->IsGridVisible(); },
 			[](auto& T, bool V) { T.Editor->SetGridVisible(V); }, T.Access.bCanEditScene);
+		if (T.Access.bCanEditScene)
+			Form.Toggle("Full Camera Frustum", [](auto& T) { return T.Editor->IsFullCameraFrustumVisible(); },
+				[](auto& T, bool V) { T.Editor->SetFullCameraFrustumVisible(V); });
 		if (T.World && T.World->GetWorldPartition() && T.Access.bCanEditScene)
 			Form.Toggle("World Partition Selection", [](auto& T) { return T.Editor->bShowPartitionPreview; },
 				[](auto& T, bool V) { T.Editor->bShowPartitionPreview = V; });

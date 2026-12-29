@@ -572,7 +572,42 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	EXPECT_EQ(std::get<FSimpleElementSprite>(Sprites.front()->Value).Color, FVector4f(0, 1, 0, 1));
 }
 
-TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
+TEST(FCameraComponentVisualizerTests, FramingGuideStaysInWorldSpaceAcrossEditorViews)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	auto* World = NewObject<DWorld>();
+	ASSERT_TRUE(World->InitWorld());
+	auto* Level = World->GetPersistentLevel();
+	auto* Actor = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_NE(Actor, nullptr);
+	auto* Camera = Actor->GetCameraComponent();
+	Camera->SetAspectRatio(ECameraAspectRatioMode::Ratio16By9, 1.f);
+	Camera->SetFieldOfViewDegrees(60.f);
+	FLevelEditorViewportClient Client;
+	const auto Visualizer = CreateCameraComponentVisualizer();
+	const FVector3 Origin = Camera->GetWorldLocation();
+	const FVector3 Forward = Camera->GetWorldRotation() * FVectorConstants::Forward;
+	const FVector3 Right = Camera->GetWorldRotation() * FVectorConstants::Right;
+	const FVector3 Up = Camera->GetWorldRotation() * FVectorConstants::Up;
+	const double HalfHeight = 3.0 * std::tan(Math::DegreesToRadians(30.0));
+	const FVector3 Top = Origin + Forward * 3.0 + Up * HalfHeight;
+	const FVector3 Side = Right * (HalfHeight * 16.0 / 9.0);
+	for (double EyeX : {-100., -1., 1.})
+	{
+		Client.SetCameraPose({EyeX, 0., 0.}, FQuatConstants::Identity);
+		FSceneView View;
+		ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
+		FEditorVisualizationCollector Preview;
+		Visualizer->DrawVisualization(Camera, {View, Level, true, true}, Preview);
+		EXPECT_TRUE(std::ranges::any_of(Preview.GetLines(), [&](const auto& Line) {
+			return Math::Length((Line.Start + Line.End) * 0.5 - Top) < 1.e-5
+				&& std::abs(std::abs(Math::Dot(Line.End - Line.Start, Right)) - 2.0 * Math::Length(Side)) < 1.e-5;
+		}));
+	}
+}
+
+TEST(FCameraComponentVisualizerTests, WideAngleGuideAndFullRangeRespectCameraDistances)
 {
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
@@ -582,17 +617,34 @@ TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Actor->GetCameraComponent()->SetWorldLocation(Client.GetCameraTransform().GetLocation() + Client.GetCameraTransform().GetForwardVector() * 5.0);
 	Actor->GetCameraComponent()->SetProjectionParameters(170.0f, 0.1f, 1000.0f);
+	Actor->GetCameraComponent()->SetViewDistance(400.f, 500.f);
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	const std::shared_ptr<Durin::LevelEditor::IComponentEditorVisualizer> Visualizer = Durin::LevelEditor::CreateCameraComponentVisualizer();
-	Durin::LevelEditor::FEditorVisualizationCollector Collector;
-	Visualizer->DrawVisualization(Actor->GetCameraComponent(), {View, Level, true, true}, Collector);
 	const Durin::FVector3 Forward = Actor->GetCameraComponent()->GetWorldRotation() * Durin::FVectorConstants::Forward;
 	const Durin::FVector3 Origin = Actor->GetCameraComponent()->GetWorldLocation();
-	EXPECT_TRUE(std::ranges::any_of(Collector.GetLines(), [&](const auto& Line) {
-		return std::abs(Durin::Math::Dot(Line.Start - Origin, Forward) - 1000.) < 1.e-4
-			&& std::abs(Durin::Math::Dot(Line.End - Origin, Forward) - 1000.) < 1.e-4;
-	}));
+	Durin::LevelEditor::FEditorVisualizationCollector Preview;
+	Visualizer->DrawVisualization(Actor->GetCameraComponent(), {View, Level, true, true}, Preview);
+	ASSERT_FALSE(Preview.GetLines().empty());
+	for (const auto& Line : Preview.GetLines())
+	{
+		EXPECT_LE(Durin::Math::Dot(Line.Start - Origin, Forward), 3.00001);
+		EXPECT_LE(Durin::Math::Dot(Line.End - Origin, Forward), 3.00001);
+		EXPECT_EQ(Line.Pattern, Durin::ESimpleElementLinePattern::Solid);
+	}
+
+	Durin::LevelEditor::FEditorVisualizationCollector Collector;
+	Visualizer->DrawVisualization(Actor->GetCameraComponent(),
+		{.View = View, .Level = Level, .bSelected = true, .bPrimarySelection = true, .bShowFullCameraFrustum = true}, Collector);
+	for (double Distance : {0.1, 500., 1000.})
+	{
+		EXPECT_TRUE(std::ranges::any_of(Collector.GetLines(), [&](const auto& Line) {
+			const bool Dashed = Line.Pattern == Durin::ESimpleElementLinePattern::Dashed;
+			return Dashed == (Distance == 500.) && (!Dashed || !Line.bHitTest)
+				&& std::abs(Durin::Math::Dot(Line.Start - Origin, Forward) - Distance) < 1.e-4
+				&& std::abs(Durin::Math::Dot(Line.End - Origin, Forward) - Distance) < 1.e-4;
+		}));
+	}
 	EXPECT_TRUE(std::ranges::all_of(Collector.GetLines(), [](const Durin::LevelEditor::FEditorVisualizationLine& Line) {
 		return Durin::Math::IsFinite(Line.End - Line.Start)
 			&& Durin::Math::Length(Line.End - Line.Start) > Durin::SmallNumber;
