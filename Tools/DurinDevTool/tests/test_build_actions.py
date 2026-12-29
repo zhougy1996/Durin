@@ -28,6 +28,32 @@ class TestCore:
     make_profile = staticmethod(request_fixtures.make_profile)
     make_preset = staticmethod(request_fixtures.make_preset)
 
+    @pytest.mark.parametrize("present", [True, False])
+    def test_status_checks_tool_paths_without_running_setup(self, tmp_path, present):
+        script = tmp_path / "VsDevCmd.bat"
+        cmake = tmp_path / "cmake.exe"
+        if present:
+            script.touch()
+            cmake.touch()
+        request = request_fixtures.parse_build_request(["status", "--cmake", str(cmake)])
+        config = models.LocalConfig(environment_setup=models.EnvironmentSetup(str(script)))
+        profile = replace(self.make_profile(), environment_provider=models.EnvironmentProvider.VISUAL_STUDIO)
+        preset = self.make_preset()
+        context = build_context.BuildContext(request, config, profile, {"debug": preset}, preset, "windows")
+        stdout = io.StringIO()
+        operations.show_status(BuildOutput(color="never", stdout=stdout, stderr=io.StringIO()), context)
+        report = stdout.getvalue()
+        assert "unresolved" not in report
+        assert "Recovery state:" in report
+        if present:
+            assert f"Toolchain context: Visual Studio (configured) - {script}" in report
+            assert f"CMake: {cmake.resolve()}" in report
+        else:
+            assert "missing setup script" in report
+            assert "CMake: unavailable" in report
+            assert str(cmake) in report
+        assert context.environment is None
+
     @pytest.mark.parametrize("args,env,configured,jobs,state", [
         ([], "", 0, "6 shared", "enabled"),
         ([], "", 5, "5", "disabled"),

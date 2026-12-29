@@ -387,14 +387,35 @@ def prepare_scheduling(context: BuildContext) -> None:
     context.shared_jobs = automatic and context.managed_ninja is not None
 
 
-def prepare_command_context(context: BuildContext) -> None:
+def describe_toolchain(context: BuildContext) -> str:
+    provider = context.profile.environment_provider
+    script = context.config.environment_setup.script
+    if provider is EnvironmentProvider.INHERIT and not script:
+        return "inherited environment"
+    name = "Visual Studio" if provider is EnvironmentProvider.VISUAL_STUDIO else "script"
+    if context.environment is not None:
+        return f"{name} (loaded)"
+    if script:
+        path = Path(script).expanduser()
+        state = "configured" if path.is_file() else "missing setup script"
+        return f"{name} ({state}) - {path}"
+    if provider is EnvironmentProvider.VISUAL_STUDIO:
+        return "Visual Studio (automatic discovery on demand)"
+    return "script (setup script required)"
+
+
+def resolve_context_cmake(context: BuildContext) -> str:
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
-    context.cmake = resolve_cmake_command(
+    return resolve_cmake_command(
         context.request.cmake,
         context.config.cmake_command,
         environment=context.environment,
         local_config_file=paths.local_config_file,
     )
+
+
+def prepare_command_context(context: BuildContext) -> None:
+    context.cmake = resolve_context_cmake(context)
     prepare_scheduling(context)
 
 

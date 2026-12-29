@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -17,16 +16,18 @@ from .errors import BuildToolError
 from .models import Action
 from .requests import BaseRequest, ConcreteRequest, SimpleRequest
 from .selection import preset_cache_string, resolve_preset_name, tracy_enabled
-from .settings import CMAKE_ENV_VARS, BuildPaths, default_build_paths
+from .settings import BuildPaths, default_build_paths
 from .locations import resolve_all_locations, resolve_location
 from .opener import open_location
 from .core import execute_context
 from .toolchain_context import (
+    describe_toolchain,
     managed_ninja_path,
     prepare_command_context,
     prepare_scheduling,
     prepare_toolchain_context,
     prepare_toolchain_environment,
+    resolve_context_cmake,
 )
 from .jobserver import SLOT_HINT
 from .locking import stop_active_operation
@@ -120,12 +121,10 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
     marker = interruption_marker_path(context.preset.name, paths.state_directory)
     recovery_required = marker.is_file()
     resumable_target = recoverable_target(marker) if recovery_required else None
-    toolchain_resolved = context.environment is not None
-    cmake_default = context.request.cmake or next(
-        (os.environ[name].strip() for name in CMAKE_ENV_VARS if os.environ.get(name, "").strip()),
-        "",
-    )
-    cmake_default = cmake_default or context.config.cmake_command or "cmake"
+    try:
+        cmake = resolve_context_cmake(context)
+    except BuildToolError as exc:
+        cmake = f"unavailable in current environment ({exc})"
     context.managed_ninja = managed_ninja_path(context)
     try:
         prepare_scheduling(context)
@@ -160,11 +159,11 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
                 preset_cache_string(context.preset, "CMAKE_BUILD_TYPE"),
             ) else "disabled"
         ),
-        "Toolchain context": "resolved" if toolchain_resolved else "unresolved",
+        "Toolchain context": describe_toolchain(context),
         "Ninja": ninja.describe(context.managed_ninja),
         "Parallel jobs": jobs,
         "Jobserver": jobserver,
-        "CMake": context.cmake or f'unresolved (default: {cmake_default})',
+        "CMake": cmake,
         "Recovery state": (
             "recover required"
             if resumable_target
