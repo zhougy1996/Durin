@@ -1524,6 +1524,48 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				EXPECT_EQ(Pixels[Index + 2], std::byte{0});
 				EXPECT_EQ(Pixels[Index + 3], std::byte{255});
 			}
+
+			// Sample midtones so a missing sRGB conversion or a float reinterpretation is visible.
+			auto CheckSample = [&](Durin::EPixelFormat Format, std::span<const std::byte> Data,
+				uint32_t Pitch, uint32_t ExpectedRed) {
+				SCOPED_TRACE(static_cast<uint32_t>(Format));
+				auto Desc = Durin::FRHITextureCreateDesc::Create2D("Metal sampled upload", 4, 4, Format);
+				Desc.SetFlags(Durin::ETextureCreateFlags::ShaderResource);
+				auto Input = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
+				ASSERT_TRUE(Input);
+				auto View = Commands.CreateShaderResourceView(Input.GetReference(), Durin::FRHIViewDesc::CreateTextureSRV());
+				ASSERT_TRUE(View);
+				auto Parameters = SampleParameters;
+				Parameters[0].Resource = View.GetReference();
+				const auto Done = Commands.BeginGPUSubmission(
+					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.UpdateTexture2D(Input.GetReference(), 0, 0, {0, 0, 0, 0, 4, 4}, Pitch, Data);
+				Commands.TransitionInternal({Input.GetReference(),
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::ComputeShaderRead});
+				Commands.SetComputePipelineState(*SamplePipeline);
+				Commands.TransitionInternal({Buffer.GetReference(),
+					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
+				Commands.SetShaderParameters(SampleShader.GetReference(), Parameters);
+				Commands.Dispatch(1, 1, 1);
+				Commands.EndGPUSubmission();
+				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
+					Durin::ERHISubmitFlags::SubmitToGPU);
+				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Done, 1'000'000'000),
+					Durin::ERHIGPUWaitResult::Complete);
+				EXPECT_NEAR(*Value, ExpectedRed, 1);
+			};
+			std::array<uint16_t, 16> Scalar;
+			Scalar.fill(0x4000);
+			CheckSample(Durin::EPixelFormat::R16_UNORM, std::as_bytes(std::span(Scalar)), 8, 64);
+			const auto Candidate = Durin::CreateMetalCppDeviceAndQueue();
+			ASSERT_TRUE(Candidate.Device);
+			if (Candidate.Device->supportsBCTextureCompression())
+			{
+				// All selectors choose RGB565 endpoint zero (red = 16/31).
+				const std::array<uint16_t, 8> Block{255, 0, 0, 0, 0x8000, 0, 0, 0};
+				CheckSample(Durin::EPixelFormat::BC3_UNORM, std::as_bytes(std::span(Block)), 16, 132);
+				CheckSample(Durin::EPixelFormat::BC3_UNORM_SRGB, std::as_bytes(std::span(Block)), 16, 59);
+			}
 		});
 	}
 }
