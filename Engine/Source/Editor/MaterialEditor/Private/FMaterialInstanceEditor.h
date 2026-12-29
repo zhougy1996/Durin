@@ -61,7 +61,7 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DMaterialInstance> Source;
 		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
 		class MInspector;
-		auto CreateInspector() -> std::shared_ptr<MWidget>;
+		std::weak_ptr<MInspector> Inspector;
 		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<FMaterialPreview> Preview;

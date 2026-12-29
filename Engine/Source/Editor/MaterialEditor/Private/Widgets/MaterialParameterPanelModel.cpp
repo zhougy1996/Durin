@@ -81,15 +81,18 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	FMaterialParameterPanelModel::FMaterialParameterPanelModel(DMaterialInterface* InMaterial)
+	FMaterialParameterPanelModel::FMaterialParameterPanelModel(DMaterialInterface* InMaterial, std::function<void()> OnInvalidated)
 		: Material(InMaterial)
 		, Instance(Cast<DMaterialInstance>(InMaterial))
 	{
 		ObservedMaterial = InMaterial;
 		if (InMaterial)
 			ChangeHandle = InMaterial->GetParameterChanges().AddLambda(
-				[State = std::weak_ptr<bool>(Invalidated)] {
-					if (const auto Dirty = State.lock()) *Dirty = true;
+				[State = std::weak_ptr<bool>(Invalidated), Notify = std::move(OnInvalidated)] {
+					const auto Dirty = State.lock();
+					if (!Dirty || *Dirty) return;
+					*Dirty = true;
+					if (Notify) Notify();
 				});
 		Refresh();
 	}

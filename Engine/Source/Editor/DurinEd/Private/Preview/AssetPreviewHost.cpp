@@ -26,13 +26,18 @@ namespace Durin
 			auto SupportsKeyboardFocus() const -> bool override { return true; }
 
 		private:
-			auto CanTick() const -> bool override { return true; }
-			auto Tick(const FMonaGeometry&, double, float) -> void override
+			auto OnRootChanged() -> void override
 			{
+				if (!IsMounted() || !PendingStudioLight) return;
 				// The initial proxy may predate the studio cube's asynchronous upload.
-				if (!PendingStudioLight || !PendingStudioLight->GetTextureCube()->GetTextureReferenceRHI()) return;
-				PendingStudioLight->Recapture();
-				PendingStudioLight = nullptr;
+				RegisterActiveTimer(0, [this](double, float) {
+					auto* Cube = PendingStudioLight ? PendingStudioLight->GetTextureCube() : nullptr;
+					if (!Cube) return EMonaActiveTimerReturn::Stop;
+					if (!Cube->GetTextureReferenceRHI()) return EMonaActiveTimerReturn::Continue;
+					PendingStudioLight->Recapture();
+					PendingStudioLight = nullptr;
+					return EMonaActiveTimerReturn::Stop;
+				});
 			}
 
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override

@@ -49,7 +49,7 @@ namespace Durin::MaterialEditor
 	class FMaterialParameterPanelModel
 	{
 	public:
-		explicit FMaterialParameterPanelModel(DMaterialInterface* InMaterial);
+		explicit FMaterialParameterPanelModel(DMaterialInterface* InMaterial, std::function<void()> OnInvalidated = {});
 		~FMaterialParameterPanelModel();
 		FMaterialParameterPanelModel(const FMaterialParameterPanelModel&) = delete;
 		auto operator=(const FMaterialParameterPanelModel&) -> FMaterialParameterPanelModel& = delete;

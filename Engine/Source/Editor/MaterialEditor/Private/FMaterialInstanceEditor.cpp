@@ -190,57 +190,6 @@ namespace Durin::MaterialEditor
 		DURIN_ERROR("Material editor: {}", ErrorMessage);
 	}
 
-	auto FMaterialInstanceEditor::CreatePanels() -> FAssetEditorPanels
-	{
-		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
-		auto Scroll = std::make_shared<MScrollBox>();
-		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
-		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
-		Scroll->AddChild(CreateInspector());
-		auto Bar = Controls::Toolbar(Weak);
-		Bar->AddChild(MNew<MButton>({.Caption = "Compile", .OnClick = [Weak] {
-			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
-				RequestMaterialRecompile(*Self->Source);
-		}}));
-		Bar->AddChild(MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
-			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
-				Self->Source->CancelEditCompilation();
-		}}));
-		Bar->AddChild(MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
-			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
-				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
-		}}));
-		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
-	}
-
-	auto FMaterialInstanceEditor::Tick(float DeltaSeconds) -> void
-	{
-		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
-		auto* Asset = GetPresentedAsset();
-		auto* Instance = Source.Get();
-		if (!Instance || Instance != Asset)
-		{
-			if (Preview) Preview->SetVisible(false);
-			return;
-		}
-		if (ProfileSettings->bPreviewVisible && !Preview)
-		{
-			Preview = std::make_shared<FMaterialPreview>(GetWindowId());
-			PreviewSlot->SetContent(Preview->CreateWidget());
-		}
-		PreviewSlot->SetCollapsed(!ProfileSettings->bPreviewVisible);
-		if (ProfileSettings->bPreviewVisible) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Instance) : Instance);
-		else if (Preview) Preview->SetVisible(false);
-		std::string Message;
-		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Instance : nullptr, DeltaSeconds);
-		for (const auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += Diagnostic.Message + "\n";
-		Diagnostics->SetText(Message);
-		Diagnostics->SetCollapsed(Message.empty());
-		std::string State = OnIsAssetDirty(*Asset) ? "Unsaved changes" : "Saved";
-		if (Instance->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Instance->HasScheduledEdits()) State += "   Compiling";
-		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
-	}
-
 	class FMaterialInstanceEditor::MInspector final : public MVerticalBox
 	{
 		struct FRendering
@@ -296,7 +245,12 @@ namespace Durin::MaterialEditor
 				if (!Self) return false;
 				auto* Target = Self->Source.Get();
 				auto Handle = PropertyEditor::MakePropertyHandle(*Target, "PropertyOverrides");
-				if (Handle->SetValue(Next) == PropertyEditor::FPropertyAccess::Success) return true;
+				if (Handle->SetValue(Next) == PropertyEditor::FPropertyAccess::Success)
+				{
+					// Matching the inherited value can change the override without changing shader inputs.
+					if (auto Inspector = Self->Inspector.lock()) Inspector->RequestWidgetUpdate();
+					return true;
+				}
 				Self->SetError(Handle->GetLastError());
 				return false;
 			};
@@ -380,19 +334,24 @@ namespace Durin::MaterialEditor
 			Parameters->SetContent(Panel);
 		}
 
-		auto CanTick() const -> bool override { return true; }
-		auto Tick(const FMonaGeometry&, double, float) -> void override
+		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
+
+		auto OnWidgetUpdate() -> void override
 		{
 			auto Editor = Owner.lock();
 			auto* Instance = Editor ? Editor->Source.Get() : nullptr;
-			if (!Instance || Instance != Editor->GetPresentedAsset()) return;
+			if (!Instance || Editor->Inspector.lock().get() != this) return;
 			auto& Model = Editor->Parameters;
-			const bool Changed = !Model || Model->GetInstance() != Instance;
+			const bool Changed = !Rendering || !Model || Model->GetInstance() != Instance;
 			const bool RefreshParameters = Changed || Model->NeedsRefresh();
-			if (!RefreshParameters && ContentRevision == Instance->GetMaterialContentRevision()) return;
 			ContentRevision = Instance->GetMaterialContentRevision();
-			if (Changed) Model = std::make_shared<FMaterialParameterPanelModel>(Instance);
-			else Model->Refresh();
+			if (Changed)
+			{
+				Model = std::make_shared<FMaterialParameterPanelModel>(Instance, [Weak = Editor->Inspector] {
+					if (auto Panel = Weak.lock()) Panel->RequestWidgetUpdate();
+				});
+			}
+			else if (RefreshParameters) Model->Refresh();
 
 			FResolvedMaterialProperties Resolved;
 			auto Result = ResolveMaterialProperties(*Instance, Resolved);
@@ -411,6 +370,11 @@ namespace Durin::MaterialEditor
 		}
 
 	public:
+		auto CheckRevision(const DMaterialInstance& Instance, bool Reloaded) -> void
+		{
+			if (Reloaded || ContentRevision != Instance.GetMaterialContentRevision()) RequestWidgetUpdate();
+		}
+
 		auto Initialize(std::weak_ptr<FMaterialInstanceEditor> Weak) -> void
 		{
 			Owner = Weak;
@@ -422,10 +386,59 @@ namespace Durin::MaterialEditor
 		}
 	};
 
-	auto FMaterialInstanceEditor::CreateInspector() -> std::shared_ptr<MWidget>
+	auto FMaterialInstanceEditor::CreatePanels() -> FAssetEditorPanels
 	{
-		auto Inspector = std::make_shared<MInspector>();
-		Inspector->Initialize(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
-		return Inspector;
+		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
+		auto Scroll = std::make_shared<MScrollBox>();
+		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
+		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
+		auto Panel = std::make_shared<MInspector>();
+		Panel->Initialize(Weak);
+		Inspector = Panel;
+		Scroll->AddChild(Panel);
+		auto Bar = Controls::Toolbar(Weak);
+		Bar->AddChild(MNew<MButton>({.Caption = "Compile", .OnClick = [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
+				RequestMaterialRecompile(*Self->Source);
+		}}));
+		Bar->AddChild(MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
+				Self->Source->CancelEditCompilation();
+		}}));
+		Bar->AddChild(MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
+				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
+		}}));
+		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
+	}
+
+	auto FMaterialInstanceEditor::Tick(float DeltaSeconds) -> void
+	{
+		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
+		auto* Asset = GetPresentedAsset();
+		auto* Instance = Source.Get();
+		if (!Instance || Instance != Asset)
+		{
+			if (Preview) Preview->SetVisible(false);
+			return;
+		}
+		// Rendering-only overrides can advance the revision without a parameter event.
+		if (auto Panel = Inspector.lock()) Panel->CheckRevision(*Instance, !Parameters);
+		if (ProfileSettings->bPreviewVisible && !Preview)
+		{
+			Preview = std::make_shared<FMaterialPreview>(GetWindowId());
+			PreviewSlot->SetContent(Preview->CreateWidget());
+		}
+		PreviewSlot->SetCollapsed(!ProfileSettings->bPreviewVisible);
+		if (ProfileSettings->bPreviewVisible) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Instance) : Instance);
+		else if (Preview) Preview->SetVisible(false);
+		std::string Message;
+		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Instance : nullptr, DeltaSeconds);
+		for (const auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += Diagnostic.Message + "\n";
+		Diagnostics->SetText(Message);
+		Diagnostics->SetCollapsed(Message.empty());
+		std::string State = OnIsAssetDirty(*Asset) ? "Unsaved changes" : "Saved";
+		if (Instance->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Instance->HasScheduledEdits()) State += "   Compiling";
+		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
 	}
 }
