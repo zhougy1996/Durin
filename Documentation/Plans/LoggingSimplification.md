@@ -2,14 +2,14 @@
 
 Summary: Remove spdlog from Durin, simplify asynchronous delivery and make editor history optional while preserving actionable failure diagnostics.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
 
-Stages 0 through 4 are integrated. Stage 5 remains active for macOS.
+Stages 0 through 5 are complete. Windows and macOS acceptance passed.
 [Logging](../Runtime/Core/Logging.md) owns runtime behavior and the
 [console guide](../Editor/Guides/Console.md) covers editor history.
 
@@ -18,6 +18,23 @@ single transfer to MainFrame so Core need not retain a second history. It
 also removed capacity waits and explicit flush markers to keep admission
 independent of dispatch progress. The Stage 2 and 3 checks below reflect
 that decision. Earlier tests of the superseded behavior are excluded.
+
+### macOS acceptance on 2026-12-30
+
+Tested `c1f947219` on macOS 27.0.1 (26A434, arm64) with
+`macos-xcode-arm64` and `MacOS-arm64-Debug-DurinEditor`. The Windows
+results below still apply to the unchanged Core logging implementation,
+Launch crash writers and tool logging policy.
+
+- A temporary pseudo-terminal fixture verified UTF-8 warning output with
+  `NO_COLOR=1` and the yellow warning prefix with `NO_COLOR` unset.
+- A temporary fixture called Launch's `WriteCrashArtifacts` with a synthetic
+  event. The completed report contained the published Unicode `ActiveLogPath`,
+  `LastAcceptedLogSequence=7` and `LastProcessedLogSequence=6`. No signal
+  was raised and the native fault test stayed disabled.
+- After removing both fixtures, CoreUtilityTests (123) and
+  MacOSProcessCrashHandlerTests (2) passed again, including redirected
+  console output, Unicode paths, rotation, retention and file failures.
 
 ### Windows acceptance on 2026-12-29
 
@@ -256,6 +273,6 @@ Depends on Stage 4. Close only with evidence for final relevant inputs.
   progress. Compare editor bursts and tool output against a same-host
   baseline only if claiming performance gains. Validate documentation and
   keep durable decisions in their owning contracts.
-- [ ] On macOS or macOS CI, check native console and file output and verify
+- [x] On macOS or macOS CI, check native console and file output and verify
   Launch crash-report fields with fixtures without a live crash. Record
   the host, revision, preset and results before completing the plan.
