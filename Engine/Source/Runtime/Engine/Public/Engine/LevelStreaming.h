@@ -72,7 +72,11 @@ namespace Durin
 		ELevelPlacementTarget InitialTarget = ELevelPlacementTarget::Unloaded;
 
 		auto BeginPlacementEdit() -> bool;
-		auto UpdateStreamingState(DWorld& Host, bool bConsiderTimeLimit = true, bool bBlock = false) -> void;
+		enum class EUpdateMode { Incremental, Startup, BlockingStartup };
+		enum class EAdmission { Load, Activate };
+		using FTryAdmit = std::function<bool(EAdmission)>;
+		auto UpdateStreamingState(DWorld& Host, EUpdateMode Mode = EUpdateMode::Incremental,
+			const FTryAdmit& TryAdmit = {}) -> void;
 		auto RequestLevel(DWorld& Host, bool bBlock) -> void;
 		auto SetLoadedWorld(DWorld& World) -> void;
 		auto Show(DWorld& Host, bool bConsiderTimeLimit = false) -> void;

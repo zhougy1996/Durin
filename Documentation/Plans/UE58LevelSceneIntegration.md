@@ -4,14 +4,24 @@ Summary: Move World Partition cell primitive visibility into Renderer scene upda
 
 Last reviewed: 2026-12-29
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-29
 
 ## Current Status
 
-Stage 3 is complete. Stage 4 is next. World sends runtime level keys and
+All stages are complete. World sends runtime level keys and
 Renderer applies the final transition to attached members at publication.
-The ID batch and component scan have been removed.
+The ID batch and component scan have been removed. Streaming entries
+reevaluate demand independently of rendering. The partition policy admits
+new loads and activations while World owns incremental work.
+
+Final validation used `46e4772d2` plus the Stage 4 changes on
+Win64-Debug-DurinEditor. `build all`, `WorldTests`, `EditorHostToolTests`,
+`WorldPartitionLifecycleQualificationTests`, `ViewportTests`,
+`StaticMeshRenderPreparationVulkanTests` and
+`DirectionalShadowBaselineVulkanTests` passed. Stage 4 changed no renderer
+interfaces or consumers. Earlier interface migration and renderer checks
+remain applicable. The capture coverage limit is recorded in Stage 3.
 
 Revision `102a789ee` introduced independent level hiding
 and a game-thread scan that sends primitive IDs. Revision `5ebc3074c` moved
@@ -198,27 +208,27 @@ Sandbox source and test searches found no remaining ID batch consumers.
 
 Use Stage 3 as the rendering baseline. Keep changes in a separate commit.
 
-- [ ] Give `DLevelStreaming` responsibility for transitions, target
+- [x] Give `DLevelStreaming` responsibility for transitions, target
   recomputation and lifecycle events. Replace the special Show → Hide
   continuation with reevaluation after progress, including callback changes.
   Stop on blocked work, exhausted budget, loss of host liveness or lack of
   progress. Defer cyclic callback requests instead of spinning.
-- [ ] Keep association, removal and shared elapsed-time budgets in `DWorld`.
+- [x] Keep association, removal and shared elapsed-time budgets in `DWorld`.
   Keep priority, concurrent load slots and activation admission in
   `DWorldPartitionStreamingPolicy`. Yield to the scheduler whenever the next
   step needs fresh permission. Charge each admitted activation once and
   resume partial work without charging again.
-- [ ] Allow withdrawal before association starts where that interval exists.
+- [x] Allow withdrawal before association starts where that interval exists.
   UE checks `IsLevelMakingVisible` in `DetermineTargetState`. Durin currently
   enters `MakingVisible` and immediately calls `AddToWorld`, which establishes
   membership on entry. Do not manufacture a waiting state for cancellation.
   Finish work already underway before reversing normal demand. Keep fault
   and shutdown cleanup distinct. Preserve events for completed boundaries
   without promising a same-frame transition or minimum visible duration.
-- [ ] Complete a load with the activation allowance exhausted. The cell must
+- [x] Complete a load with the activation allowance exhausted. The cell must
   stay loaded and hidden until admitted, even if the target is already
   visible. Verify that callback-driven reactivation respects the same gate.
-- [ ] Revisit fixed event sequences in `WorldLifetimeTests`. Verify
+- [x] Revisit fixed event sequences in `WorldLifetimeTests`. Verify
   cancellation, reactivation, direct placements, partial teardown and
   gameplay cleanup through observable outcomes. Reuse Stage 3 coverage
   where applicable and rerun affected integration paths.
@@ -226,6 +236,15 @@ Use Stage 3 as the rendering baseline. Keep changes in a separate commit.
 Exit when progression is independent of render cadence, completed lifecycle
 events remain coherent, and the level documentation reflects the resulting
 behavior. Record final validation and close the plan.
+
+UE 5.8.2 recomputes targets in the World update-again loop. Durin keeps
+that loop in the entry so direct placements, startup and partition work
+share one progression rule. Tests exercised cancellation from the loaded
+callback, renewed demand during removal, cyclic direct placement callbacks,
+completed loads with activation paused, and continued registration after
+new admissions were disabled. A separate priority check verified that
+reactivation cannot inherit removal priority. The editor test observes
+instance replacement without requiring an intermediate Loading frame.
 
 ## Validation
 

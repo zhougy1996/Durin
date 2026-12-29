@@ -133,24 +133,19 @@ namespace Durin
 
 		TGuardValue Guard(bUpdatingLevels, true);
 		const bool bBlock = WorldType == EWorldType::PIE;
+		using EMode = DLevelStreaming::EUpdateMode;
 		auto Required = [](const auto& Entry) {
 			return Entry && Entry->IsRequiredAtStartup() && !Cast<DWorldPartitionCell>(Entry.Get());
 		};
 		const auto Entries = StreamingLevels;
 		for (const auto& Entry : Entries)
 		{
-			if (!Required(Entry)) continue;
-			while (!Entry->IsLevelVisible())
-			{
-				const auto Before = Entry->GetCurrentState();
-				Entry->UpdateStreamingState(*this, false, bBlock);
-				if (Entry->GetCurrentState() == EState::FailedToLoad) return std::unexpected(Entry->GetLastError());
-				if (!IsLive() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
-					|| Entry->GetCurrentState() == EState::Unloaded
-					|| (Before == Entry->GetCurrentState() && (bBlock || Before != EState::Loading)))
-					return std::unexpected("Startup activation interrupted for " + Entry->GetWorldAsset().ToSoftObjectPath().ToString());
-				if (!bBlock) break;
-			}
+			if (!Required(Entry) || Entry->IsLevelVisible()) continue;
+			Entry->UpdateStreamingState(*this, bBlock ? EMode::BlockingStartup : EMode::Startup);
+			if (Entry->GetCurrentState() == EState::FailedToLoad) return std::unexpected(Entry->GetLastError());
+			if (!IsLive() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
+				|| (!Entry->IsLevelVisible() && (bBlock || Entry->GetCurrentState() != EState::Loading)))
+				return std::unexpected("Startup activation interrupted for " + Entry->GetWorldAsset().ToSoftObjectPath().ToString());
 		}
 		// A later placement's callbacks may withdraw an earlier one.
 		bool bReady = true;
@@ -176,28 +171,46 @@ namespace Durin
 			if (auto* Entry = StreamingLevels[Index].Get()) Entry->UpdateStreamingState(*this);
 	}
 
-	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, bool bConsiderTimeLimit, bool bBlock) -> void
+	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, EUpdateMode Mode, const FTryAdmit& TryAdmit) -> void
 	{
+		const bool bIncremental = Mode == EUpdateMode::Incremental;
+		// A callback may reverse demand at every boundary. Defer a repeated start to the next update.
+		bool bStartedLoad = false;
+		bool bStartedActivation = false;
 		try
 		{
-			const auto Target = DetermineTargetState();
-			if (Target == ELevelPlacementTarget::Unloaded && !IsLevelVisible())
+			while (Host.IsLive() && State != EState::FailedToLoad)
 			{
-				if (State != EState::Unloaded) Unload(Host);
-				return;
-			}
-			if (State == EState::Unloaded || State == EState::Loading) return RequestLevel(Host, bBlock);
-			if (Target == ELevelPlacementTarget::Visible)
-			{
-				if (State != EState::LoadedNotVisible && State != EState::MakingVisible) return;
-				Show(Host, bConsiderTimeLimit);
-				// Registration and shown callbacks can change demand within this update.
-				if (!Host.IsLive() || !IsLevelVisible() || DetermineTargetState() == Target) return;
-			}
-			if (State == EState::MakingInvisible || IsLevelVisible())
-			{
-				Hide(Host, bConsiderTimeLimit);
-				if (State == EState::LoadedNotVisible && !ShouldBeLoaded()) Unload(Host);
+				const auto Before = State;
+				const auto Target = DetermineTargetState();
+				if (Target == ELevelPlacementTarget::Unloaded && !IsLevelVisible())
+				{
+					if (State == EState::Unloaded) return;
+					Unload(Host);
+				}
+				else if (State == EState::Unloaded || State == EState::Loading)
+				{
+					if (State == EState::Unloaded)
+					{
+						if (bStartedLoad || (TryAdmit && !TryAdmit(EAdmission::Load))) return;
+						bStartedLoad = true;
+					}
+					RequestLevel(Host, Mode == EUpdateMode::BlockingStartup);
+				}
+				else if (Target == ELevelPlacementTarget::Visible)
+				{
+					if (IsLevelVisible() || (bIncremental && Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit)) return;
+					if (State == EState::LoadedNotVisible)
+					{
+						if (bStartedActivation || (TryAdmit && !TryAdmit(EAdmission::Activate))) return;
+						bStartedActivation = true;
+					}
+					Show(Host, bIncremental);
+				}
+				else if (IsLevelVisible() || State == EState::MakingInvisible) Hide(Host, bIncremental);
+				else return;
+
+				if (State == Before || State == EState::MakingVisible || State == EState::MakingInvisible) return;
 			}
 		}
 		catch (...)
@@ -296,7 +309,6 @@ namespace Durin
 
 	auto DLevelStreaming::Show(DWorld& Host, bool bConsiderTimeLimit) -> void
 	{
-		if (bConsiderTimeLimit && Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit) return;
 		State = EState::MakingVisible;
 		auto* Level = GetLoadedLevel();
 		Host.AddToWorld(Level, bConsiderTimeLimit);

@@ -961,9 +961,7 @@ namespace
 		for (int Pass = 0; Pass < 2; ++Pass)
 		{
 			ASSERT_TRUE(Subsystem->RegisterStreamingSourceProvider(&Source));
-			Host->Tick(0.0f, false);
-			EXPECT_EQ(Cell->GetCurrentState(), DLevelStreaming::ECurrentState::Loading);
-			for (int Step = 1; Step < 4 && !Cell->IsLevelVisible(); ++Step) Host->Tick(0.0f, false);
+			for (int Step = 0; Step < 4 && !Cell->IsLevelVisible(); ++Step) Host->Tick(0.0f, false);
 			ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
 			ASSERT_TRUE(Cell->IsLevelVisible());
 			auto* Instance = Cell->GetLoadedLevel()->FindActorByName("Spatial");

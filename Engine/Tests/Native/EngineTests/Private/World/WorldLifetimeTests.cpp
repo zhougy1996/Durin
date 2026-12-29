@@ -2136,6 +2136,8 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	Provider.Sources = {{"Preload", {-40., 0., 0.}, 41., ETarget::Loaded}, {"Show", {0., 0., 0.}, 40.}};
 	ASSERT_TRUE(AdvanceUntil([&] { return Far->IsLevelLoaded() && Near->IsLevelLoaded(); }));
 	EXPECT_FALSE(Near->IsLevelVisible() || Far->IsLevelVisible());
+	EXPECT_FALSE(Near->GetLoadedLevel()->GetWorld());
+	EXPECT_FALSE(Far->GetLoadedLevel()->GetWorld());
 
 	// Neither reentrancy nor appending a placement grants a second activation this tick.
 	Partition->MaxCellActivationsPerFrame = 1;
@@ -2155,10 +2157,35 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	ASSERT_TRUE(AdvanceUntil([&] { return Near->IsLevelVisible() && Far->IsLevelVisible(); }));
 	EXPECT_EQ(Host->GetLevels().size(), 3u);
 
+	// A hidden callback can renew demand, but the last activation consumed this tick's allowance.
+	auto* Retained = Near->GetLoadedLevel();
+	const auto Renew = Near->OnLevelHidden.AddLambda([&] { Near->SetShouldBeVisible(true); });
+	Provider.Sources.pop_back();
+	Host->UpdateLevelStreaming();
+	Near->OnLevelHidden.Remove(Renew);
+	EXPECT_TRUE(Near->ShouldBeVisible());
+	EXPECT_EQ(Near->GetCurrentState(), EState::LoadedNotVisible);
+	EXPECT_FALSE(Retained->GetWorld());
+	Provider.Sources.push_back({"Renew", {1., 0., 0.}, 0.});
+	Host->UpdateLevelStreaming();
+	EXPECT_FALSE(Near->IsLevelVisible());
+	ASSERT_TRUE(AdvanceUntil([&] { return Near->IsLevelVisible(); }));
+	EXPECT_EQ(Near->GetLoadedLevel(), Retained);
 	Provider.Sources.pop_back();
 	ASSERT_TRUE(AdvanceUntil([&] {
 		return Far->GetCurrentState() == EState::LoadedNotVisible && Near->GetCurrentState() == EState::LoadedNotVisible;
 	}));
+	// A removal runs first, but a callback cannot use its priority to jump the activation queue.
+	Provider.Sources.push_back({"Far", {-40., 0., 0.}, 0.});
+	ASSERT_TRUE(AdvanceUntil([&] { return Far->IsLevelVisible(); }));
+	const auto Requeue = Far->OnLevelHidden.AddLambda([&] { Far->SetShouldBeVisible(true); });
+	Provider.Sources.back() = {"Near", {1., 0., 0.}, 0.};
+	Host->Tick({});
+	Host->UpdateLevelStreaming();
+	Far->OnLevelHidden.Remove(Requeue);
+	EXPECT_TRUE(Far->ShouldBeVisible());
+	EXPECT_FALSE(Far->IsLevelVisible());
+	EXPECT_TRUE(Near->IsLevelVisible());
 	Partition->MaxLoadingStreamingCells = 0;
 	Provider.Sources = {{"Moved", {95., 0., 0.}, 0.}};
 	ASSERT_TRUE(AdvanceUntil([&] { return !Far->IsLevelLoaded() && Near->IsLevelVisible(); }));
@@ -2250,7 +2277,7 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	ASSERT_TRUE(Host->AddStreamingLevel(Direct));
 	Direct->SetShouldBeLoaded(true);
 	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Direct->GetCurrentState(), DLevelStreaming::ECurrentState::Loading);
+	EXPECT_NE(Direct->GetCurrentState(), EState::Unloaded);
 	EXPECT_FALSE(Far->ShouldBeLoaded());
 	Direct->SetShouldBeLoaded(false);
 	Host->UpdateLevelStreaming();
@@ -2319,11 +2346,16 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 		ASSERT_TRUE(Host->DestroyActor(Level->GetActors().back().Get()));
 		ASSERT_TRUE(Level->SpawnActor<ACameraActor>());
 	};
-	Host->LevelStreamingActorsUpdateTimeLimit = 0.01;
+	Host->LevelStreamingActorsUpdateTimeLimit = 1.e-6;
 	Host->Tick({});
 	Host->UpdateLevelStreaming();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
+	// Already admitted work must continue even if all new activations are paused.
+	Host->GetWorldPartition()->MaxCellActivationsPerFrame = 0;
+	Host->LevelStreamingActorsUpdateTimeLimit = 0.01;
 	CollectGarbage(EObjectFlags::Standalone);
 	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
+	Host->GetWorldPartition()->MaxCellActivationsPerFrame = 1;
 	Scene.AfterAddLight = {};
 	ASSERT_TRUE(Mutated);
 	const auto Visible = Level->GetPrimitiveLevelVisibility();
@@ -2426,12 +2458,19 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		EXPECT_EQ(Actor->HasBegunPlay(), Visible && Host->HasBegunPlay());
 	};
 	East->OnLevelShown.AddLambda([&] { ++Shown; CheckBoundary(true); });
-	const auto HiddenHandle = East->OnLevelHidden.AddLambda([&] { ++Hidden; CheckBoundary(false); });
-	std::vector<EState> Boundaries;
-	East->OnLevelLoaded.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
-	East->OnLevelShown.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
-	East->OnLevelHidden.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
-	East->OnLevelUnloaded.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
+	East->OnLevelHidden.AddLambda([&] { ++Hidden; });
+	const auto HiddenHandle = East->OnLevelHidden.AddLambda([&] { CheckBoundary(false); });
+	int Loaded = 0, Unloaded = 0;
+	East->OnLevelLoaded.AddLambda([&] {
+		++Loaded;
+		ASSERT_TRUE(East->GetLoadedLevel());
+		EXPECT_FALSE(East->GetLoadedLevel()->GetWorld());
+	});
+	East->OnLevelUnloaded.AddLambda([&] {
+		++Unloaded;
+		EXPECT_FALSE(East->IsLevelLoaded());
+		EXPECT_EQ(Shown, Hidden);
+	});
 	West->SetShouldBeVisible(true);
 	Host->UpdateLevelStreaming();
 	EXPECT_EQ(East->GetCurrentState(), EState::Loading);
@@ -2452,7 +2491,24 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	East->SetShouldBeLoaded(false);
 	ASSERT_TRUE(Await(*West, EState::LoadedVisible)) << West->GetLastError();
 	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 1u);
-	EXPECT_TRUE(Boundaries.empty());
+	EXPECT_EQ(Loaded, 0);
+	EXPECT_EQ(Unloaded, 0);
+
+	// Reconsider direct placement demand at completion, and defer a callback cycle.
+	const auto Renew = West->OnLevelHidden.AddLambda([&] { West->SetShouldBeVisible(true); });
+	bool bReactivated = false;
+	const auto Reverse = West->OnLevelShown.AddLambda([&] {
+		ASSERT_FALSE(std::exchange(bReactivated, true));
+		West->SetShouldBeVisible(false);
+	});
+	West->SetShouldBeVisible(false);
+	Host->UpdateLevelStreaming();
+	EXPECT_TRUE(bReactivated);
+	EXPECT_TRUE(West->ShouldBeVisible());
+	EXPECT_FALSE(West->IsLevelVisible());
+	West->OnLevelShown.Remove(Reverse);
+	West->OnLevelHidden.Remove(Renew);
+	ASSERT_TRUE(Await(*West, EState::LoadedVisible));
 
 	// Before BeginPlay, hiding a level does not end play or break a valid pair.
 	auto* ResidentController = Host->SpawnActor<APlayerController>();
@@ -2485,9 +2541,13 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	ASSERT_TRUE(Await(*West, EState::LoadedVisible));
 	EXPECT_FALSE(West->SetWorldAsset(MissingAsset));
 	EXPECT_FALSE(West->SetLevelTransform(FTransform{}));
+	// Cancel visibility from the loaded boundary before World association starts.
+	const auto CancelShow = East->OnLevelLoaded.AddLambda([&] { East->SetShouldBeVisible(false); });
 	East->SetShouldBeLoaded(true);
-	East->SetShouldBeVisible(false);
+	East->SetShouldBeVisible(true);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible)) << East->GetLastError();
+	East->OnLevelLoaded.Remove(CancelShow);
+	EXPECT_EQ(Shown, 0);
 	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 1u);
 	EXPECT_EQ(Host->GetLevels().size(), 2u);
 	EXPECT_EQ(East->GetLoadedLevel()->GetWorld(), nullptr);
@@ -2645,8 +2705,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(Incoming->GetOwner(), nullptr);
 	EXPECT_FALSE(ResidentController->GetPawn());
 	EXPECT_FALSE(ResidentPawn->GetController());
-	EXPECT_EQ(Boundaries, (std::vector{EState::LoadedNotVisible, EState::LoadedVisible,
-		EState::LoadedNotVisible, EState::LoadedVisible, EState::LoadedNotVisible, EState::Unloaded}));
+	EXPECT_EQ(Loaded, 1);
+	EXPECT_EQ(Unloaded, Loaded);
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_FALSE(OldA.IsValid());
 	EXPECT_EQ(Player->GetViewTarget(), Player->GetPawn());
@@ -2663,10 +2723,10 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		East->SetShouldBeLoaded(false);
 	};
 	East->SetShouldBeLoaded(true);
-	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible));
-	Boundaries.clear();
+	Host->UpdateLevelStreaming();
 	ASSERT_TRUE(Await(*East, EState::Unloaded));
-	EXPECT_EQ(Boundaries, (std::vector{EState::LoadedVisible, EState::LoadedNotVisible, EState::Unloaded}));
+	EXPECT_EQ(Loaded, 2);
+	EXPECT_EQ(Unloaded, Loaded);
 	EXPECT_EQ(Shown, 3);
 	EXPECT_EQ(Hidden, 3);
 	Scene.AfterAddLight = {};
@@ -2706,7 +2766,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_TRUE(MissingEntry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));
 	EXPECT_TRUE(MissingEntry->GetLastError().empty());
 	Host->UpdateLevelStreaming();
-	EXPECT_EQ(MissingEntry->GetCurrentState(), EState::Loading);
+	EXPECT_TRUE(MissingEntry->GetCurrentState() == EState::Loading || MissingEntry->IsLevelLoaded());
 	auto* Pending = Host->SpawnActor<FEndPlayTestActor>(FActorSpawnParameters{.OverrideLevel = B->GetLevel()});
 	ASSERT_NE(Pending, nullptr);
 	const auto PendingHistory = Pending->History;

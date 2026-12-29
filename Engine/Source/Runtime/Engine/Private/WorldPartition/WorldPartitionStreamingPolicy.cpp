@@ -69,32 +69,28 @@ namespace Durin
 			if (!Host.IsLive()) return;
 			Entries[Index]->UpdateStreamingState(Host);
 		}
-		// Reserve slots for in-flight loads before admitting any higher-priority requests.
-		// Withdrawals run first and cancel their handles, so they need no slot.
-		const size_t Limit = Partition.MaxLoadingStreamingCells;
-		size_t Loading = 0;
-		if (Limit)
-		{
-			for (const auto& Work : Pending)
-				if (Work.Priority != EPriority::Remove && Entries[Work.Index]->GetCurrentState() == EState::Loading)
-					++Loading;
-		}
+		// Count in-flight requests, including withdrawals until cancellation actually runs.
+		auto Loading = std::ranges::count_if(Pending, [&](const FWork& Work) {
+			return Entries[Work.Index]->GetCurrentState() == EState::Loading;
+		});
 		for (const auto& Work : Pending)
 		{
 			if (!Host.IsLive()) return;
 			auto* Cell = Entries[Work.Index].Get();
-			if (Limit && Cell->GetCurrentState() == EState::Unloaded)
-			{
-				if (Loading >= Limit) continue;
-				++Loading;
-			}
-			if (Cell->GetCurrentState() == EState::LoadedNotVisible && Cell->DetermineTargetState() == ETarget::Visible)
-			{
-				if (Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit
-					|| Partition.CellActivationsThisFrame >= Partition.MaxCellActivationsPerFrame) continue;
+			const auto TryAdmit = [&](DLevelStreaming::EAdmission Start) {
+				// Changed demand must compete at its new priority in the next sorted pass.
+				if (Start == DLevelStreaming::EAdmission::Load)
+					return (Work.Priority == EPriority::Activate || Work.Priority == EPriority::Preload)
+						&& (!Partition.MaxLoadingStreamingCells || Loading < Partition.MaxLoadingStreamingCells);
+				if (Work.Priority != EPriority::Activate
+					|| Partition.CellActivationsThisFrame >= Partition.MaxCellActivationsPerFrame) return false;
 				++Partition.CellActivationsThisFrame;
-			}
-			Cell->UpdateStreamingState(Host);
+				return true;
+			};
+			// Only other cells compete for this slot. A completed load releases it immediately.
+			if (Cell->GetCurrentState() == EState::Loading) --Loading;
+			Cell->UpdateStreamingState(Host, DLevelStreaming::EUpdateMode::Incremental, TryAdmit);
+			if (Cell->GetCurrentState() == EState::Loading) ++Loading;
 		}
 	}
 }

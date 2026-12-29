@@ -47,8 +47,16 @@ the corresponding authored defaults until retirement. `DEngine::Tick()` calls
 Requests from gameplay can take effect in that pass. Newly visible Actors
 can begin play then and first tick on the next frame. Standalone hosts call
 `UpdateLevelStreaming()` explicitly outside World Tick.
-The World schedules entries and controls scene membership. Each entry advances
-its own state, polls only its current request and retains the transient duplicate
+The World schedules entries and controls scene membership. Each entry
+recomputes its target after progress, including changes made in completion
+callbacks. It can cross several boundaries in one update. A pending load,
+partial World operation, exhausted budget or denied admission yields to a
+later update. Shutdown stops normal progression. An entry starts at most one
+load and one activation per update so opposing callbacks cannot spin.
+Callers can observe completed boundaries through delegates even when polling
+skips intermediate states.
+
+Each entry polls only its current request and retains the transient duplicate
 of the source World. Canceling an unfinished request cannot publish an instance
 or emit a loaded event. `GetLoadedLevel()` reads the retained World's root.
 A hidden instance has a `GetLoadedLevel()` but no active host. Showing it attaches
@@ -280,11 +288,14 @@ own key even when two cells share a source map. A proxy waiting for resources
 can appear later. Direct placements, lights and collision keep their usual
 registration behavior.
 
-Once the World starts an addition, it finishes registration and any required
-BeginPlay before processing changed demand. A withdrawn request can therefore
-produce a shown event followed by a hidden event in the same update if budget
-remains. Removal also finishes before
-renewed demand can reattach the instance. Forced unload after a fault or during
+Visibility can be withdrawn from a loaded callback or while awaiting admission.
+The Level remains detached in both cases. Entering `MakingVisible` starts
+World association immediately. Once started, registration and any required
+BeginPlay finish before normal demand can reverse the operation. A withdrawn
+request can therefore produce a shown event followed by a hidden event in the
+same update if budget remains. No rendered frame has to separate those events.
+Removal also finishes before renewed demand can reattach the instance.
+Forced unload after a fault or during
 shutdown drains partial work without announcing visibility for an unfinished
 addition. Startup and editor mounts run without the ordinary limit.
 
@@ -492,15 +503,22 @@ when the World had not yet created a Level instance.
 cell loads. Zero allows unlimited loading. Activation and preload requests
 share the limit. Direct placements use their own requests outside this budget.
 Ongoing loads count toward the limit. Lowering it lets existing loads finish.
+Completion or cancellation frees the slot for later work in the same pass.
 
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is
 one. Zero prevents new starts. Already admitted cells can continue to
 register, hide and unload. Repeated updates within a tick share this limit.
+The policy checks admission at the start of association, including when a
+load completed in the same update. An exhausted World time budget leaves
+the activation allowance untouched. A ready cell waits detached until both
+budgets permit the start.
 
 The scheduler favors activation over preload and nearer cells within a
 target state. Distance to content bounds uses XY for projected queries and
-XYZ otherwise. Loads can finish in any order. Identify placements by
+XYZ otherwise. A removal or preload callback requesting activation waits for
+the next sorted pass, which samples source demand again. Loads can finish
+in any order. Identify placements by
 instance ID and use visibility events to track readiness.
 
 See [Incremental streaming work](#incremental-streaming-work) for the
