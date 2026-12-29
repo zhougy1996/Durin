@@ -116,8 +116,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		ENGINE_API auto CancelCompilation() -> void;
 #endif
-		// Returns the installed cooked ID or computes the authored ID in Editor.
-		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Game-thread identity of the base material shared by this instance chain.
 		virtual auto GetMaterialId() const -> FGuid = 0;
 		const FMaterialCompilationConfiguration Configuration;
@@ -346,8 +344,6 @@ namespace Durin
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;
 #endif
 
-		// Tests the canonical Parent chain without relying on reverse registration state.
-		ENGINE_API auto IsDependent(const DMaterialInterface* TestDependency) const -> bool;
 		ENGINE_API auto PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
 			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
@@ -472,14 +468,4 @@ namespace Durin
 		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);
 
 	};
-
-	// Returns loaded material instances whose canonical Parent is exactly Parent.
-	ENGINE_API auto GetLoadedDirectMaterialChildren(
-		const DMaterialInterface* Parent
-	) -> std::vector<FObjectKey>;
-
-	// Returns loaded materials whose canonical Parent chain contains Dependency, including itself.
-	ENGINE_API auto GetLoadedMaterialDependents(
-		const DMaterialInterface* Dependency
-	) -> std::vector<FObjectKey>;
 }

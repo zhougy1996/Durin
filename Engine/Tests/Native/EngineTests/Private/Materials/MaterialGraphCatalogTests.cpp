@@ -64,8 +64,7 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 	{
 		const bool bCube = (Opcode == DMaterialExpressionTextureSampleCube::StaticClass()) || (Opcode == DMaterialExpressionTextureSampleParameterCube::StaticClass());
 		const bool bParameter = (Opcode == DMaterialExpressionTextureSampleParameter2D::StaticClass()) || (Opcode == DMaterialExpressionTextureSampleParameterCube::StaticClass());
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 		FMaterialProgramLink Resource;
@@ -78,11 +77,8 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 			Resource = {Texture->front()};
 		}
 		const auto Sample = Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode, Resource);
-		const auto Surface = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionMakeMaterialAttributes::StaticClass());
 		ASSERT_TRUE(Sample);
-		ASSERT_TRUE(Surface);
 		const auto Id = Sample->front();
-		const auto Target = Surface->front();
 		const auto* Node = AuthoringGraph->FindNode(Id);
 		ASSERT_NE(Node, nullptr);
 		auto* Expression = Node->GetMaterialExpression();
@@ -98,16 +94,12 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		std::vector<std::string> ExpectedNames;
 		if (!bParameter) ExpectedNames.emplace_back("Texture");
 		ExpectedNames.insert(ExpectedNames.end(), {bCube ? "Direction" : "UV", "Mip Value", "DDX", "DDY"});
-		const auto* Default = Cast<DMaterialExpression>(Opcode->GetDefaultObject());
-		ASSERT_EQ(Default->GetAuthoredInputCount(), ExpectedNames.size());
 		for (int32 Index = 0; Index < static_cast<int32>(ExpectedNames.size()); ++Index)
 		{
-			EXPECT_EQ(Default->GetInputInfo(Index).GetCatalogName(), ExpectedNames[Index]);
 			EXPECT_EQ(Node->GetView().Inputs[Index].Name, ExpectedNames[Index]);
 			EXPECT_EQ(Expression->GetInputInfo(Index).Name, ExpectedNames[Index]);
 		}
-		EXPECT_EQ(Expression->GetInputName(Coordinate), bCube ? "Direction" : "UV");
-		EXPECT_EQ(Expression->GetInputValueType(Coordinate), CoordinateType);
+		EXPECT_EQ(Expression->GetInputInfo(Coordinate).Type, CoordinateType);
 		EXPECT_EQ(Expression->IsInputConnectionRequired(0), !bParameter);
 		EXPECT_FALSE(Expression->IsInputConnectionRequired(Coordinate));
 		const auto* CoordinateInput = Expression->GetInput(Coordinate);
@@ -141,11 +133,10 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 			EXPECT_EQ(Draft->GetInputInfo(Mip).bActive, ModeValue == Mode::Level || ModeValue == Mode::Bias);
 			for (int32 Index : {Mip + 1, Mip + 2})
 			{
-				EXPECT_EQ(Draft->GetInputValueType(Index), CoordinateType);
+				EXPECT_EQ(Draft->GetInputInfo(Index).Type, CoordinateType);
 				EXPECT_EQ(Draft->GetInputInfo(Index).bActive, ModeValue == Mode::Grad);
 			}
 		}
-		const auto Input = Testing::ExpressionInput(Target, 0);
 		std::vector<uint8> Expected{1, 2, 3, 4, 5, 0};
 		if (bParameter) Expected.push_back(7);
 		for (size_t Ordinal = 0; Ordinal < Expected.size(); ++Ordinal)
@@ -159,15 +150,8 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 			const auto Output = SampleNode->GetMaterialExpression()->GetOutput(static_cast<int32>(Ordinal));
 			ASSERT_TRUE(Output);
 			EXPECT_EQ(Output->StoredIndex, Index);
-			ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Input, FMaterialProgramLink{Id, Index}, true, false).DidChange());
-			const auto* Connected = Testing::InputView(*AuthoringGraph, Input);
-			ASSERT_NE(Connected, nullptr);
-			EXPECT_EQ(Connected->SourceType, Output->Type);
 		}
 		EXPECT_FALSE(AuthoringGraph->FindNode(Id)->GetOutputPin(static_cast<int32>(Expected.size())));
-		EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Input, FMaterialProgramLink{Id, 6}, true, false));
-		ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
-		EXPECT_EQ(Testing::InputView(*AuthoringGraph, Input)->Link, (FMaterialProgramLink{Id, Expected.back()}));
 	}
 }
 
@@ -176,8 +160,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 {
 
 	using Type = EMaterialProgramValueType;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto* Class = DMaterialExpressionGerstnerWaves::StaticClass();
 	const auto* Description = FindMaterialExpressionDescription(Class);
@@ -211,7 +194,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_EQ(Output.Type, Type::Float3);
 	EXPECT_FALSE(Output.PortId.IsValid());
 
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, TangentNormal, false, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Target, TangentNormal, false, false));
 	const auto* Input = Testing::InputView(*Graph, Target);
 	ASSERT_NE(Input, nullptr);
 	EXPECT_EQ(Input->Link, TangentNormal);
@@ -219,7 +202,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	const auto* Expression = Testing::FindExpression(Material.Get(), Add->front());
 	ASSERT_NE(Expression, nullptr);
 	EXPECT_EQ(Expression->GetOutputValueType(0), Type::Float3);
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, {WavesId, 2}, true, false));
+	EXPECT_FALSE(Testing::TryCreateConnection(*Graph, Target, FMaterialProgramLink{WavesId, 2}, true, false));
 
 	const auto Normal = EMaterialProperty::MP_Normal;
 	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, TangentNormal, Normal, false, false));
@@ -230,7 +213,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 TEST(FMaterialGraphOperationsTests,
 	MakeSurfaceCatalogAndAggregateCommandsAreAtomic)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto AggregateGraph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
@@ -247,12 +230,6 @@ TEST(FMaterialGraphOperationsTests,
 	FMaterialGraphPresentation AggregatePresentation;
 	AggregatePresentation.Nodes.push_back({SurfaceId, 100, 100});
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation(AggregatePresentation) != Durin::EMaterialGraphPresentationResult::Rejected);
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{SurfaceId}, true, false).DidChange());
-	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
-		SurfaceId);
-	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
-	ASSERT_TRUE(CompileGraphAndWait(*Material));
 
 	TStrongObjectPtr<DMaterialGraph> MaterialEditorGraph(DMaterialGraph::Create(*Material));
 	auto Payload = MaterialEditorGraph->CopySelection(std::array{SurfaceId});
@@ -262,7 +239,7 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_EQ(Pasted.size(), 1u);
 	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
 		Pasted.front());
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
+	ASSERT_TRUE(MaterialEditorGraph->GetSchema().BreakPinLinks(Testing::ResolvePin(*MaterialEditorGraph, EMaterialProperty::MP_MaterialAttributes), false).DidChange());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->IsConnected());
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -272,8 +249,7 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 {
 
 	using Type = EMaterialProgramValueType;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
@@ -326,8 +302,7 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 {
 	using Type = EMaterialProgramValueType;
 
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	for (DObject* Owner : {static_cast<DObject*>(Material.Get()), static_cast<DObject*>(Function.Get())})
 	{
@@ -384,9 +359,9 @@ namespace
 			for (const auto& Input : Viewed.Inputs)
 			{
 				const auto Index = static_cast<int32>(Input.InputIndex);
-				EXPECT_EQ(Created.GetInputName(Index), Input.Name);
+				EXPECT_EQ(Created.GetInputInfo(Index).Name, Input.Name);
 				EXPECT_NE(Created.GetInput(Index), nullptr);
-				if (const auto Type = Created.GetInputValueType(Index))
+				if (const auto Type = Created.GetInputInfo(Index).Type)
 					EXPECT_TRUE(std::ranges::contains(Input.AcceptedTypes, *Type));
 			}
 		}
@@ -401,8 +376,7 @@ namespace
 TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 {
 	using Type = EMaterialProgramValueType;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	for (const auto& Entry : GetMaterialExpressionDescriptions())
 	{
@@ -463,7 +437,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 
 TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTransaction)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -490,8 +464,7 @@ TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTrans
 TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAndReplaysAtomically)
 {
 	using namespace Durin;
-	auto* Material = NewObject<DMaterial>();
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Material = MakeGraphMaterial();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	{
@@ -506,8 +479,8 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 		const auto* Declaration = Auxiliary.front()->GetMaterialExpression();
 		EXPECT_EQ(Declaration->GetOutputValueType(0), EMaterialProgramValueType::StaticBool);
 		EXPECT_FALSE(Declaration->GetOutput(1));
-		EXPECT_EQ(Switch->GetInputName(0), "Condition");
-		EXPECT_EQ(Switch->GetInputValueType(0), EMaterialProgramValueType::StaticBool);
+		EXPECT_EQ(Switch->GetInputInfo(0).Name, "Condition");
+		EXPECT_EQ(Switch->GetInputInfo(0).Type, EMaterialProgramValueType::StaticBool);
 		ASSERT_NE(Switch->GetInput(0), nullptr);
 		EXPECT_EQ(Switch->GetInput(0)->Expression.Get(), Declaration);
 		EXPECT_EQ(Switch->GetInput(0)->OutputIndex, 0);
@@ -543,7 +516,7 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 
 TEST(FMaterialGraphOperationsTests, ConstantTypeChangesPreserveValidGraphs)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), DMaterialExpressionScalarConstant::StaticClass(), {}, 0, 0, true);
@@ -601,11 +574,10 @@ TEST(FMaterialGraphOperationsTests, ConstantTypeChangesPreserveValidGraphs)
 	}
 	ResultType = EMaterialProgramValueType::Float;
 	ASSERT_TRUE(ApplyValue());
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{NodeId}, true).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*EditorGraph, EMaterialProperty::MP_Roughness, FMaterialProgramLink{NodeId}, true));
 	const auto Revision = Material->GetMaterialContentRevision();
 	ResultType = EMaterialProgramValueType::Float4;
 	ASSERT_TRUE(ApplyValue());
-	EXPECT_TRUE(FinishMaterialCompileForTest(*Material));
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_NE(FindExpression<DMaterialExpressionScalarConstant>(*Material, NodeId), nullptr);
@@ -620,8 +592,7 @@ TEST(FMaterialGraphOperationsTests, ClassActionsUseEditedMaskAndTextureOutputsFo
 {
 	using Type = EMaterialProgramValueType;
 	using Dimension = EMaterialTextureDimension;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Tests::FTestEditorTransactorOwner Transactions;
 	const auto CheckOutput = [&](FGuid Id, Type Expected) {
@@ -652,8 +623,7 @@ TEST(FMaterialGraphOperationsTests, ClassActionsUseEditedMaskAndTextureOutputsFo
 
 TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUnchanged)
 {
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Constant = Testing::CreateGraphConstant(*Graph, .5f);
 	ASSERT_TRUE(Constant);

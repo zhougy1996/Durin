@@ -1,4 +1,4 @@
-#include "MaterialExpressionRecipeTestSupport.h"
+#include "../../../MaterialTestGraph.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCompileTestEnvironment.h"
 #include "MaterialShaderInventoryTestSupport.h"
@@ -49,10 +49,10 @@ TEST(FMaterialQualificationTests, GraphLayoutLatency256Nodes)
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	Testing::FTestMaterialExpressionGraph Graph;
-	while (Graph.Expressions.size() < 256u)
-		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>().Get());
-	ASSERT_TRUE(Graph.Apply(*Material));
+	Testing::FMaterialTestGraph Graph;
+	while (Graph.Nodes.size() < 256u)
+		Graph.Add<DMaterialExpressionScalarConstant>();
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
 
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	const auto Begin = std::chrono::steady_clock::now();
@@ -104,21 +104,14 @@ TEST(FMaterialQualificationTests, LargeGraphLoadBaseline)
 	ASSERT_TRUE(FPackagePath::TryCreate("/GraphWithoutLedger/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Testing::FTestMaterialExpressionGraph Graph;
+	Testing::FMaterialTestGraph Graph;
 	constexpr size_t ParameterCount = 65;
 	for (size_t Index = 0; Index < ParameterCount; ++Index)
 	{
-		FMaterialParameterDefinition Definition;
-		Definition.Id = FGuid::NewGuid();
-		Definition.Name = std::format("Tint{}", Index);
-		Definition.Type = EMaterialParameterType::Vector4;
-		Definition.Value = FMaterialParameterValue::MakeVector4({0.1, 0.0, 0.3, 1.0});
-		auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
-		Parameter->Metadata.Id = Definition.Id; Parameter->Metadata.Name = Definition.Name;
-		Parameter->DefaultValue = Definition.Value.GetVector4();
-		Graph.Expressions.emplace_back(Parameter.Get());
+		auto* Parameter = Graph.Parameter<DMaterialExpressionVector4Parameter>(std::format("Tint{}", Index));
+		Parameter->DefaultValue = {0.1, 0.0, 0.3, 1.0};
 	}
-	ASSERT_TRUE(Graph.Apply(*Material));
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
 	ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), ParameterCount);
 	ASSERT_TRUE(SavePackage(Material->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
 	const auto CompleteBytes = std::filesystem::file_size(Root / "Base.dasset");

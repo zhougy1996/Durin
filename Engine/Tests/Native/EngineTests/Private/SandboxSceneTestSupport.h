@@ -30,7 +30,6 @@ namespace Durin::Testing
 		if (bWater) Mounts.push_back({.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension, .Root = Root / "Engine/Plugins/Water/Content", .bAutoScan = true});
 		FScopedMountRegistryFixture Registry(Mounts);
 		ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
-		if (bWater) FModuleManager::Get().LoadModuleChecked("Water");
 		for (auto Name : {"TextureCompressor", "MeshBuilder", "RenderCore"})
 			FModuleManager::Get().LoadModuleChecked(Name);
 		ASSERT_TRUE(RefreshAssetRegistry());

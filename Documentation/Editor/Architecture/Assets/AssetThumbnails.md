@@ -308,11 +308,8 @@ allocation. The shared capture implementation
 contains no concrete asset casts, readiness rules, framing rules, or feature diagnostics.
 
 TextureCube samples its retained allocation into a linear HDR image using the
-wide 100-degree perspective, then runs the standard display transform and FXAA. The water preview regression captures
-`WaterZoneSurface` on the ordinary sphere over an opaque studio clear and compares
-its center and corners against a capture without the sphere. The regular
-material thumbnail continues to request a transparent clear. Choosing a
-different default backdrop for water is a separate editor decision.
+wide 100-degree perspective, then runs the standard display transform and FXAA.
+Material thumbnails request a transparent clear.
 
 Texture-dependent draws also retain the actual successful allocation snapshots.
 Cube samples its retained allocation directly; Material retains all built-in texture

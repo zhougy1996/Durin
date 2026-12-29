@@ -110,7 +110,7 @@ attribute from the base Surface. Undo restores the recorded objects and links.
 type compatibility, occupancy, and cycles. `TryCreateConnection` additionally
 requires explicit replacement for an occupied input. It returns true only for
 a changed connection. Repeating the same link returns false and leaves history
-intact. `BreakPinLinks` returns void and clears one
+intact. `BreakPinLinks` returns a command result and clears one
 input or all consumers of an output, including retained inactive connections.
 A dynamic Set Material Attributes input uses the same admission rules when
 adding its binding.
@@ -231,8 +231,7 @@ share the outer recording. Graph commands do not settle another tool's
 gesture. Capture remains best effort for objects that cannot be recorded.
 `bShouldTransact = false` skips opening a transaction. An active outer recording
 can still capture its edits. Commands also support standalone use where the
-caller has no editor transactor. Inspection, copy, and layout calculation
-operate without recording history.
+caller has no editor transactor. Inspection and copy leave history unchanged.
 
 - **Field edits.** Validate input and binding changes before recording the
   material or expressions whose reflected fields will change. Record each
@@ -263,8 +262,8 @@ The parameter list and selected node details share
 `MaterialEditing::SetParameterDefault`. It resolves the working material's
 current definition by ID. The material validates the value and records all
 declaring expressions before changing their defaults. The graph publishes
-the settled edit once. Value-only changes preserve the compiled shader map
-across edit, undo and redo. Metadata changes still use the expression command.
+the settled edit once. Value-only edits, undo and redo require no shader
+compilation. Metadata changes still use the expression command.
 
 During a move the canvas keeps the selected starting positions and semantic
 revision. Release submits the new positions once through `MoveSelection()`.
@@ -320,17 +319,14 @@ clipboard releases its retained expressions before editor module shutdown.
 
 ### Layout
 
-`CalculateLayout` returns detached presentation data for the requested graph or
-selection. It uses stored links, including inactive root inputs, and stable
-ordering for repeatable placement. A selection-only layout accounts for
-unselected nodes as occupied space. An invalid selection, a cycle or a placement
-failure leaves the owner untouched.
+`Layout` places the graph or selection in one presentation edit. Unselected
+nodes occupy space. Invalid selections, cycles and placement failures leave
+the owner untouched.
 
-`Layout` applies the completed positions as one presentation edit.
 `MoveSelection` accepts node addresses and coordinates. A material root address
 resolves against the receiving graph. A no-op
 position command creates no history. Layout preserves expression membership,
-links, labels, and shader identity. Opening or framing a graph uses displayed
+links and labels. Opening or framing a graph uses displayed
 fallback positions where needed. Only explicit presentation edits persist
 positions. Fresh materials start with an empty body and a material root
 with its initial position.
@@ -360,7 +356,13 @@ editing and applying a library function.
 
 ## Native validation
 
-`MaterialGraphEditingTests` owns graph commands and history,
-`MaterialEditorInteractionTests` owns canvas and preview interaction, and
-`MaterialEditingPersistenceTests` owns editing sessions and package round trips.
+`MaterialGraphEditingTests` exercises graph commands, pins and history without
+initializing ShaderBuild. `MaterialEditorInteractionTests` covers canvas and
+preview interaction. `MaterialEditingPersistenceTests` covers editing sessions
+and package round trips. `MaterialPackageTests` covers malformed expression
+collections and retained connections across output mode changes.
+
+Build editing fixtures with typed expressions and their authored inputs.
+Check the affected link or default after an edit. Use `MaterialCompilerTests`
+for expression evaluation and compilation diagnostics.
 Select the affected target using the [native test workflow](../../../Agents/Testing.md#select-validation).

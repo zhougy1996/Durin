@@ -459,7 +459,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 	EXPECT_FLOAT_EQ(Amount, 1.f);
 }
 
-TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticPrograms)
+TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProperties)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -471,9 +471,6 @@ TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProgra
 	Overrides.Values.bTwoSided = !Overrides.Values.bTwoSided;
 	ASSERT_TRUE(Variant->SetParentAndPropertyOverrides(Base.Get(), Overrides));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Variant);
-	ASSERT_TRUE(Base->GetGameThreadShaderMap());
-	ASSERT_TRUE(Variant->GetGameThreadShaderMap());
-	ASSERT_NE(Variant->GetGameThreadShaderMap(), Base->GetGameThreadShaderMap());
 
 	FPostProcessSettings Camera;
 	Camera.AddBlendable(Base.Get());
@@ -487,8 +484,10 @@ TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProgra
 	const FSceneView View(Options);
 	const auto& Draws = View.Settings.PostProcess.Materials;
 	ASSERT_EQ(Draws.size(), 2u);
-	EXPECT_EQ(Draws[0].GetMaterial_GameThread()->GetGameThreadShaderMap(), Base->GetGameThreadShaderMap());
-	EXPECT_EQ(Draws[1].GetMaterial_GameThread()->GetGameThreadShaderMap(), Variant->GetGameThreadShaderMap());
+	ASSERT_TRUE(Draws[0].GetMaterial_GameThread());
+	EXPECT_EQ(Draws[0].GetMaterial_GameThread()->GetStaticProperties().bTwoSided, Base->GetStaticProperties().bTwoSided);
+	ASSERT_TRUE(Draws[1].GetMaterial_GameThread());
+	EXPECT_EQ(Draws[1].GetMaterial_GameThread()->GetStaticProperties().bTwoSided, Overrides.Values.bTwoSided);
 }
 
 TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)

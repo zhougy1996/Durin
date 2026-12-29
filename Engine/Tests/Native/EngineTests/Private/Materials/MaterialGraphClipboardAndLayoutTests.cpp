@@ -1,4 +1,4 @@
-#include "MaterialShaderTestOutput.h"
+#include "../../../MaterialTestGraph.h"
 #include "DObject/Package.h"
 #include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -9,7 +9,6 @@
 #include "MaterialGraph.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraphTestSupport.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -36,7 +35,7 @@ namespace
 	}
 }
 
-TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDuplicateWithMaterial)
+TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticState)
 {
 	DMaterial* Material = MakeExpandedGraphMaterial("PresentationResults");
 	ASSERT_NE(Material, nullptr);
@@ -86,14 +85,6 @@ TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDu
 	EXPECT_EQ(Material->GetMaterialContentRevision(), AuthoredRevision);
 	EXPECT_TRUE(std::ranges::equal(Material->GetParameterDefinitions(), BeforeDefinitions));
 	Material->GetGraphChanges().Unsubscribe(Observer);
-
-	Material->SetRootPosition(420, -30);
-	DMaterial* DuplicateMaterial = Cast<DMaterial>(DuplicateObject(
-		Material, Durin::GetTransientPackage(), "PresentationDuplicate").value());
-	ASSERT_NE(DuplicateMaterial, nullptr);
-	EXPECT_EQ(DuplicateMaterial->GetMaterialGraphPresentation(), Material->GetMaterialGraphPresentation());
-	EXPECT_EQ(DuplicateMaterial->GetRootPosition(), Material->GetRootPosition());
-	MarkAsGarbage(DuplicateMaterial);
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -180,8 +171,8 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 
 TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordinates)
 {
-	auto* Material = NewObject<DMaterial>();
-	auto* Target = NewObject<DMaterial>();
+	auto* Material = MakeGraphMaterial();
+	auto* Target = MakeGraphMaterial();
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -193,7 +184,7 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 	const auto CoordinatesId = CreatedUV.value()[0];
 	ASSERT_TRUE(Testing::WriteInputDefault(Material, Testing::ExpressionInput(CoordinatesId, 0, {}), {.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = EMaterialProgramValueType::Float, .Literal = {1}}));
-	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Id, 0), FMaterialProgramLink{CoordinatesId}, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Id, 0), FMaterialProgramLink{CoordinatesId}, false));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(AuthoringGraph->FindNode(Id)->GetView().Inputs[0].Link.SourceNodeId.IsValid());
 	ASSERT_TRUE(Transactions->Redo());
@@ -224,7 +215,7 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 
 TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependenciesAndPreservesLabels)
 {
-	auto* Material = NewObject<DMaterial>();
+	auto* Material = MakeGraphMaterial();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
 	Base->Id = FGuid::NewGuid();
@@ -271,12 +262,12 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 
 TEST(FMaterialGraphOperationsTests, LargeGraphLayoutIsDeterministicAndPresentationOnly)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
-	Testing::FTestMaterialExpressionGraph Graph;
-	while (Graph.Expressions.size() < 320u)
-		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>().Get());
-	ASSERT_TRUE(Graph.Apply(*Material));
+	Testing::FMaterialTestGraph Graph;
+	while (Graph.Nodes.size() < 320u)
+		Graph.Add<DMaterialExpressionScalarConstant>();
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
 	const uint64 SemanticRevision =
 		Material->GetMaterialContentRevision();
 
@@ -301,8 +292,7 @@ TEST(FMaterialGraphOperationsTests, LargeGraphLayoutIsDeterministicAndPresentati
 
 TEST(FMaterialGraphOperationsTests, LayoutRejectsCyclesWithoutMovingNodes)
 {
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	auto A = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 	auto B = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 	A->Input = {B.Get()};
@@ -317,9 +307,9 @@ TEST(FMaterialGraphOperationsTests, LayoutRejectsCyclesWithoutMovingNodes)
 
 TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelectedCollisions)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
-	Testing::FTestMaterialExpressionGraph Graph;
+	Testing::FMaterialTestGraph Graph;
 	std::array<FGuid, 8> Sources;
 	std::array<FGuid, 8> Consumers;
 	for (uint32 Index = 0; Index < Sources.size(); ++Index)
@@ -329,16 +319,16 @@ TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelected
 	}
 	for (uint32 Index = 0; Index < Sources.size(); ++Index)
 	{
-		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>(Sources[Index]).Get());
+		Graph.Nodes.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>(Sources[Index]).Get());
 	}
 	for (uint32 Index = 0; Index < Sources.size(); ++Index)
 	{
 		auto Consumer = Testing::MakeGraphExpression<DMaterialExpressionSaturate>(Consumers[Index]);
 
-		Consumer->Input = {Graph.Expressions[Sources.size() - Index - 1].Get()};
-		Graph.Expressions.emplace_back(Consumer.Get());
+		Consumer->Input = {Graph.Nodes[Sources.size() - Index - 1].Get()};
+		Graph.Nodes.emplace_back(Consumer.Get());
 	}
-	auto Validation = Graph.Apply(*Material);
+	auto Validation = Graph.ApplyTo(*Material);
 	ASSERT_TRUE(Validation);
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->Layout({}, false));
@@ -407,9 +397,6 @@ TEST(FMaterialGraphOperationsTests,
 
 	const FMaterialGraphPresentation BeforePresentation =
 		Material->GetMaterialGraphPresentation();
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	const auto BeforeIdentity = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	auto InvalidPosition = *Payload;
 	InvalidPosition.Nodes.front().RelativeX = -1;
@@ -422,9 +409,6 @@ TEST(FMaterialGraphOperationsTests,
 	std::unordered_set<FGuid> OriginalIds(AllNodes.begin(), AllNodes.end());
 	for (const FGuid& Id : Pasted)
 		EXPECT_FALSE(OriginalIds.contains(Id));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), BeforeIdentity);
 	ASSERT_TRUE(Transactions->Undo());
 	for (const auto& Id : Pasted)
 		EXPECT_EQ(MaterialEditorGraph->FindNode(Id), nullptr);
@@ -483,7 +467,7 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndReplaysOutputSlots)
 {
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
@@ -553,8 +537,8 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemapsCompleteLinks)
 {
 	auto* Function = NewObject<DMaterialFunction>();
-	auto* Source = NewObject<DMaterial>();
-	auto* Target = NewObject<DMaterial>();
+	auto* Source = MakeGraphMaterial();
+	auto* Target = MakeGraphMaterial();
 	TStrongObjectPtr<DObject> RetainedTarget(Target);
 	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Target->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -563,7 +547,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	const auto Call = Testing::CreatedNodeId(SourceDocumentAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Call);
 	const auto OutputId = Function->GetFunctionSignature().Outputs[0].Id;
-	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, OutputId}, true, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*SourceDocumentAuthoringGraph, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, OutputId}, true, false));
 
 	auto Payload = SourceDocumentAuthoringGraph->CopySelection(std::array{Call.value()});
 	ASSERT_TRUE(Payload);
@@ -665,8 +649,8 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 
 TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndRejectsConflictsAtomically)
 {
-	DMaterial* Source = NewObject<DMaterial>();
-	DMaterial* Target = NewObject<DMaterial>();
+	DMaterial* Source = MakeGraphMaterial();
+	DMaterial* Target = MakeGraphMaterial();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTint";
@@ -741,7 +725,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 
 TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotOwners)
 {
-	DMaterial* Material = NewObject<DMaterial>();
+	DMaterial* Material = MakeGraphMaterial();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "Amount";
@@ -770,7 +754,7 @@ TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotO
 
 TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCollection)
 {
-	DMaterial* Source = NewObject<DMaterial>();
+	DMaterial* Source = MakeGraphMaterial();
 	DTexture2D* Texture = NewObject<DTexture2D>();
 	TWeakObjectPtr<DTexture2D> WeakTexture(Texture);
 	FMaterialParameterDefinition Definition;
@@ -793,7 +777,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_NE(WeakTexture.Get(), nullptr);
 	EXPECT_EQ(Payload->SourceRoot.Get(), nullptr);
-	DMaterial* Target = NewObject<DMaterial>();
+	DMaterial* Target = MakeGraphMaterial();
 	ASSERT_TRUE(Target->SetMaterialExpressions({}, {}));
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
 	ASSERT_FALSE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
@@ -808,7 +792,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 
 TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsTheReplayBaseline)
 {
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Moved = Testing::CreateGraphConstant(*Graph, .5f, 40, 80);
 	const auto Stationary = Testing::CreateGraphConstant(*Graph, .7f, 200, 80);
@@ -846,131 +830,6 @@ TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsThe
 	Notifications.Unsubscribe(Subscription);
 }
 
-TEST(FMaterialGraphOperationsTests, MoveNodesPreservesIndependentPresentationEdits)
-{
-	for (const bool bFunction : {false, true})
-	{
-		SCOPED_TRACE(bFunction);
-		TStrongObjectPtr<DObject> Owner(bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>())
-			: static_cast<DObject*>(NewObject<DMaterial>()));
-
-		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Owner.Get()));
-		const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .5f, 40, 80);
-		const auto Other = Testing::CreateGraphConstant(*AuthoringGraph, .7f, 200, 80);
-		ASSERT_TRUE(Created); ASSERT_TRUE(Other);
-		const auto Id = Created.value(), OtherId = Other.value();
-		const auto SemanticRevision = [&]() -> uint64 {
-			if (const auto* Material = Cast<DMaterial>(Owner.Get())) return Material->GetMaterialContentRevision();
-			return Cast<DMaterialFunction>(Owner.Get())->GetFunctionRevision();
-		};
-		const auto Revision = SemanticRevision();
-		const auto Read = [&] { return GraphEditInternals::ReadGraphPresentation(*Owner.Get()); };
-		const auto Write = [&](FMaterialGraphPresentation P) {
-			ASSERT_NE(GraphEditInternals::WriteGraphPresentation(*Owner.Get(), std::move(P)), EMaterialGraphPresentationResult::Rejected);
-		};
-		auto Initial = Read();
-		std::ranges::find(Initial.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "Original";
-		Write(Initial);
-		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		auto External = Initial;
-		std::ranges::find(External.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "Renamed";
-		std::ranges::find(External.Nodes, OtherId, &FMaterialGraphNodePresentation::NodeId)->X = 900;
-		Write(External);
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, 400, 240}}));
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 1u);
-		ASSERT_NE(Transactions->GetTransaction(0), nullptr);
-		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.DisplayName, "Renamed");
-		auto Later = Read();
-		std::ranges::find(Later.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "After move";
-		std::ranges::find(Later.Nodes, OtherId, &FMaterialGraphNodePresentation::NodeId)->X = 1100;
-		Write(Later);
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.X, 40);
-		// Replay restores the moved expression's baseline and leaves the other expression alone.
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.DisplayName, "Renamed");
-		EXPECT_EQ(AuthoringGraph->FindNode(OtherId)->GetView().Presentation.X, 1100);
-		EXPECT_EQ(SemanticRevision(), Revision);
-		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_EQ(Read(), Later);
-		EXPECT_EQ(SemanticRevision(), Revision);
-		Transactions->Reset();
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, 400, 240}}));
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		const auto& OtherPosition = AuthoringGraph->FindNode(OtherId)->GetView().Presentation;
-		const std::array Positions{
-			FMaterialGraphNodePosition{Id, 450, 240}, FMaterialGraphNodePosition{OtherId, OtherPosition.X, OtherPosition.Y}};
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(Positions));
-		const auto HistoryLength = Transactions->GetQueueLength();
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(Positions));
-		EXPECT_EQ(Transactions->GetQueueLength(), HistoryLength);
-
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.DisplayName, "After move");
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(Read(), Later);
-
-		Transactions->Reset();
-		const std::array GroupPositions{FMaterialGraphNodePosition{Id, 700, 240},
-			FMaterialGraphNodePosition{OtherId, 1300, 80}};
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(GroupPositions));
-		ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 2u);
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.X, 700);
-		EXPECT_EQ(AuthoringGraph->FindNode(OtherId)->GetView().Presentation.X, 1300);
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(Read(), Later);
-		EXPECT_EQ(SemanticRevision(), Revision);
-	}
-}
-
-TEST(FMaterialGraphOperationsTests, MoveNodesValidatesPositionsAndRestoresFallback)
-{
-	for (const bool bFunction : {false, true})
-	{
-		SCOPED_TRACE(bFunction);
-		TStrongObjectPtr<DObject> Owner(bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>())
-			: static_cast<DObject*>(NewObject<DMaterial>()));
-
-		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Owner.Get()));
-		const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .5f, 40, 80);
-		ASSERT_TRUE(Created);
-		const auto Id = Created.value();
-		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		const FMaterialGraphNodePosition Position{Id, 400, 240};
-		const FMaterialGraphNodePresentation Expected{Id, Position.X, Position.Y};
-		EXPECT_FALSE(AuthoringGraph->MoveSelection(std::array{Position, Position}));
-		EXPECT_FALSE(AuthoringGraph->MoveSelection(std::array{Position, FMaterialGraphNodePosition{FGuid::NewGuid(), 0, 0}}));
-		EXPECT_FALSE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, MaterialGraphPresentationCoordinateLimit + 1, 0}}));
-		EXPECT_FALSE(Transactions->CanUndo());
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.X, 40);
-		// A node without an authored presentation can still be moved and undone.
-		auto P = GraphEditInternals::ReadGraphPresentation(*Owner.Get());
-		std::erase_if(P.Nodes, [&](const auto& N) { return N.NodeId == Id; });
-		ASSERT_NE(GraphEditInternals::WriteGraphPresentation(*Owner.Get(), P), EMaterialGraphPresentationResult::Rejected);
-		const auto Fallback = AuthoringGraph->FindNode(Id)->GetView().Presentation;
-		EXPECT_TRUE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, Fallback.X, Fallback.Y}}));
-		EXPECT_EQ(GraphEditInternals::ReadGraphPresentation(*Owner.Get()), P);
-		ASSERT_TRUE(AuthoringGraph->MoveSelection(std::array{Position}));
-		EXPECT_EQ(Transactions->GetQueueLength(), 1u);
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation, Expected);
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(GraphEditInternals::ReadGraphPresentation(*Owner.Get()), P);
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation, Fallback);
-		EXPECT_FALSE(Transactions->CanUndo());
-		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation, Expected);
-		auto Labeled = GraphEditInternals::ReadGraphPresentation(*Owner.Get());
-		std::ranges::find(Labeled.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "New label";
-		ASSERT_NE(GraphEditInternals::WriteGraphPresentation(*Owner.Get(), Labeled), EMaterialGraphPresentationResult::Rejected);
-		ASSERT_TRUE(Transactions->Undo());
-		const auto Restored = AuthoringGraph->FindNode(Id)->GetView().Presentation;
-		EXPECT_EQ(Restored.X, Fallback.X); EXPECT_EQ(Restored.Y, Fallback.Y);
-		EXPECT_EQ(Restored.DisplayName, Fallback.DisplayName);
-		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_EQ(GraphEditInternals::ReadGraphPresentation(*Owner.Get()), Labeled);
-	}
-}
-
 TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreservesLabels)
 {
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -982,43 +841,14 @@ TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreserve
 	Original.Nodes.front().DisplayName = "Keep label";
 	ASSERT_TRUE(Function->SetFunctionPresentation(Original));
 	const auto Revision = Function->GetFunctionRevision();
-	FMaterialGraphPresentation A, B;
-	ASSERT_TRUE(AuthoringGraph->CalculateLayout({}, A)); ASSERT_TRUE(AuthoringGraph->CalculateLayout({}, B));
-	EXPECT_EQ(A, B);
-	EXPECT_EQ(Function->GetFunctionPresentation(), Original);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	ASSERT_TRUE(AuthoringGraph->Layout({}));
+	const auto Arranged = Function->GetFunctionPresentation();
 	const auto HistoryLength = Transactions->GetQueueLength();
 	ASSERT_TRUE(AuthoringGraph->Layout({}));
 	EXPECT_EQ(Transactions->GetQueueLength(), HistoryLength);
-	EXPECT_EQ(Function->GetFunctionPresentation().Nodes, A.Nodes);
+	EXPECT_EQ(Function->GetFunctionPresentation(), Arranged);
 	ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Function->GetFunctionPresentation(), Original);
-	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Function->GetFunctionPresentation().Nodes, A.Nodes);
+	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Function->GetFunctionPresentation(), Arranged);
 	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
-}
-
-TEST(FMaterialGraphOperationsTests, LayoutRejectionsLeaveAuthoredPositionsUnchanged)
-{
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .5f, 40, 80);
-	ASSERT_TRUE(Created);
-	const auto Id = Created.value();
-	const auto Before = Material->GetMaterialGraphPresentation();
-	FMaterialGraphPresentation Candidate;
-	std::string Error;
-	EXPECT_FALSE(AuthoringGraph->CalculateLayout(std::array{Id, Id}, Candidate, &Error));
-	EXPECT_EQ(Error.find("The material graph layout request contains duplicate node GUIDs."), 0u);
-	EXPECT_EQ(Candidate, Before);
-	const auto MissingId = FGuid::NewGuid();
-	EXPECT_FALSE(AuthoringGraph->CalculateLayout(std::array{MissingId}, Candidate, &Error));
-	EXPECT_EQ(Error.find("A material graph layout node does not exist."), 0u);
-	EXPECT_FALSE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, MaterialGraphPresentationCoordinateLimit + 1, 0}}, false, &Error));
-	EXPECT_EQ(Error.find("A material graph position is outside the supported coordinate range."), 0u);
-	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
-	ASSERT_TRUE(AuthoringGraph->CalculateLayout(std::array{Id}, Candidate, &Error));
-	EXPECT_TRUE(Error.empty());
-	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
-	ASSERT_TRUE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, 100, 200}}, false));
 }

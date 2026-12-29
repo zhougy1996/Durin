@@ -4,6 +4,7 @@
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Materials/MaterialGraphChanges.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialGraphSnapshot.h"
@@ -15,6 +16,20 @@
 
 namespace Durin
 {
+	static auto CaptureMaterialOutputBindings(const DMaterial& Root) -> FMaterialOutputBindings
+	{
+		const auto& Attributes = *Root.GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
+		FMaterialOutputBindings Result{Root.UsesMaterialAttributes(), Attributes.GetExpressionId(), Attributes.OutputIndex};
+		Result.Properties.reserve(FMaterialAttributeDefinitionMap::GetDefinitions().size());
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+		{
+			const auto Input = Root.GetNumericInputForProperty(Field.Property);
+			Result.Properties.push_back({Input->Connection.GetExpressionId(), Input->Connection.OutputIndex,
+				Input->UseConstant, {Input->Constant.begin(), Input->Constant.end()}});
+		}
+		return Result;
+	}
+
 	using N = EMaterialGraphNodeChange;
 	using G = EMaterialGraphChange;
 

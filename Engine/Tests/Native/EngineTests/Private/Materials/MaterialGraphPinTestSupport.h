@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MaterialGraph.h"
+#include "TypedMaterialGraphTestFixture.h"
 #include "Graph/MaterialGraphCommands.h"
 
 namespace Durin::Testing
@@ -15,12 +15,15 @@ namespace Durin::Testing
 
 	inline auto ResolvePin(const MaterialEditor::DMaterialGraph& Graph, EMaterialProperty Property) -> const MaterialEditor::FMaterialGraphPin*
 	{
-		return Graph.FindRootPin(Property);
+		const auto* Root = Graph.GetRootNode();
+		return Root ? Root->FindInputPin(Property) : nullptr;
 	}
 
-	inline auto ResolvePin(const MaterialEditor::DMaterialGraph& Graph, const FMaterialProgramLink& Link) -> const MaterialEditor::FMaterialGraphPin*
+	inline auto OutputView(const MaterialEditor::DMaterialGraph& Graph, const FMaterialProgramLink& Link)
+		-> const MaterialEditor::FMaterialGraphOutputPinView*
 	{
-		return Graph.FindOutputGraphPin(Link);
+		const auto* Pin = ResolvePin(Graph, Link);
+		return Pin ? &Pin->GetOwningNode()->GetView().Outputs[Pin->DisplayIndex] : nullptr;
 	}
 
 	inline auto ResolvePin(const MaterialEditor::DMaterialGraph& Graph, const FTestExpressionInput& Input) -> const MaterialEditor::FMaterialGraphPin*
@@ -52,23 +55,6 @@ namespace Durin::Testing
 	inline auto FindExpression(DObject* Owner, FGuid Id) -> DMaterialExpression*
 	{
 		return Owner ? FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner), Id) : nullptr;
-	}
-
-	inline auto WriteConnection(DObject* Owner, const FTestExpressionInput& Target, const FMaterialProgramLink& Source,
-		bool Replace = false, bool Mode = true) -> MaterialEditor::FMaterialGraphCommandResult
-	{
-		const auto Upstream = FindExpression(Owner, Source.SourceNodeId);
-		return MaterialEditor::GraphEditInternals::WriteExpressionConnection(Owner, FindExpression(Owner, Target.first), Target.second,
-			{Upstream, Source.SourceNodeId.IsValid() && !Upstream ? -1 : Source.SourceOutputIndex},
-			Replace, Mode, Source.SourceOutputId);
-	}
-
-	inline auto WriteConnection(DObject* Owner, EMaterialProperty Target, const FMaterialProgramLink& Source,
-		bool Replace = false, bool Mode = true) -> MaterialEditor::FMaterialGraphCommandResult
-	{
-		const auto Upstream = FindExpression(Owner, Source.SourceNodeId);
-		return MaterialEditor::GraphEditInternals::WriteRootConnection(Cast<DMaterial>(Owner), Target,
-			{Upstream, Source.SourceNodeId.IsValid() && !Upstream ? -1 : Source.SourceOutputIndex}, Replace, Mode, Source.SourceOutputId);
 	}
 
 	inline auto WriteInputDefault(DObject* Owner, const FTestExpressionInput& Target, FMaterialInputDefault Value,

@@ -135,22 +135,6 @@ namespace Durin
 		if (Owner && !Owner->IsPendingKill()) Owner->GetCompilationResource(Level, Quality, true)->BeginCacheShaders(Mode);
 	}
 
-	auto FMaterial::GetShaderMapId() const -> FMaterialShaderMapId
-	{
-		CheckGameThread();
-#if DURIN_WITH_EDITOR
-		if (!GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			const auto* Owner = GetMaterialInterface();
-			if (!IsValid(Owner)) return {};
-			FMaterialCompilerEnvironment Environment;
-			FMaterialShaderMapLayoutPtr Selection;
-			return BuildMaterialShaderMapId(Environment, *Owner, Configuration, Selection).value_or(FMaterialShaderMapId{});
-		}
-#endif
-		return ShaderMap ? ShaderMap->ShaderMapId : FMaterialShaderMapId{};
-	}
-
 	auto FMaterial::BeginCacheShaders(EMaterialShaderPrecompileMode Mode, FObjectCacheContext* Context) -> bool
 	{
 		if (Mode == EMaterialShaderPrecompileMode::None) return true;

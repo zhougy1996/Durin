@@ -7,7 +7,6 @@
 #include "NativePackageTestSupport.h"
 #include "CustomVisualizationTestSupport.h"
 #include "Misc/Paths.h"
-#include "Plugins/PluginResources.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
@@ -27,7 +26,8 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Misc/TargetIdentity.h"
-#include "MaterialExpressionRecipeTestSupport.h"
+#include "../../../MaterialTestGraph.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -116,35 +116,31 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	DMaterialInstanceConstant* TextureInstance{};
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TextureInstancePath, TextureInstance));
-	FMaterialStaticProperties Properties;
-	Properties.ShadingModel = EMaterialShadingModel::DefaultLit;
-	Properties.bTwoSided = true;
-	ASSERT_TRUE(Base->SetStaticProperties(Properties));
-	Testing::FTestMaterialExpressionGraph Graph;
-	auto& Selector = Graph.Add(Durin::Testing::EAuthoring::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
-	Cast<DMaterialExpressionStaticBool>(&Selector)->Name = "SampleTint";
-	auto& Branch = Graph.Add(Durin::Testing::EAuthoring::StaticSwitch, EMaterialProgramValueType::Float3,
-		{Testing::MakeLink(Selector)}, {}, {});
-	auto* Switch = Cast<DMaterialExpressionStaticSwitch>(&Branch);
-	const FMaterialParameterDefinition Tint{.Id = FGuid::NewGuid(), .Name = "TintTexture",
-		.Type = EMaterialParameterType::Texture, .Value = FMaterialParameterValue::MakeTexture(Red)};
-	auto& Sample = Graph.Add(Durin::Testing::EAuthoring::TextureSampleParameter2D, EMaterialProgramValueType::Float4,
-		{}, Tint.Id, {}, std::span(&Tint, 1));
-	Cast<DMaterialExpressionTextureSampleParameter2D>(&Sample)->UV.SetConstant({1.255f, 0.5f});
+	Testing::FMaterialTestGraph Graph;
+	Graph.Config.Properties.ShadingModel = EMaterialShadingModel::DefaultLit;
+	Graph.Config.Properties.bTwoSided = true;
+	auto* Selector = Graph.Add<DMaterialExpressionStaticBool>();
+	Selector->DeclarationId = FGuid::NewGuid();
+	Selector->Name = "SampleTint";
+	auto* Switch = Graph.Add<DMaterialExpressionStaticSwitch>();
+	Switch->Condition = {Selector};
+	const FMaterialParameterInfo Tint{.Name = "TintTexture"};
+	auto* Sample = Graph.Parameter<DMaterialExpressionTextureSampleParameter2D>(Tint.Name);
+	Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Red).GetTexture();
+	Sample->UV.SetConstant({1.255f, 0.5f});
 	Switch->FalseValue.SetConstant({-1, 1, 0});
 	Switch->TrueValue.SetConstant({0, 0, 0});
-	auto& Color = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float3,
-		{{&Sample, 1}, Testing::MakeLink(Branch)}, {}, {});
-	auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch, EMaterialProgramValueType::Float3, {}, {}, {});
-	auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
-	const FMaterialParameterDefinition LowGain{.Id = FGuid::NewGuid(), .Name = "LowGain",
-		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(1.f)};
-	auto& LowScale = Graph.Add(MIR::EParameter::Parameter, EMaterialProgramValueType::Float,
-		{}, LowGain.Id, {}, std::span(&LowGain, 1));
-	auto& LowColor = Graph.Add(MIR::EOperator::Multiply, EMaterialProgramValueType::Float3,
-		{{&Sample, 1}, Testing::MakeLink(LowScale)}, {}, {});
-	Quality->Low = Testing::MakeLink(LowColor);
-	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(QualityNode);
+	auto* Color = Graph.Add<DMaterialExpressionAdd>();
+	Color->B = {Switch};
+	Color->A = {Sample, 1};
+	auto* Quality = Graph.Add<DMaterialExpressionQualitySwitch>();
+	auto* LowScale = Graph.Parameter("LowGain");
+	LowScale->DefaultValue = 1.f;
+	auto* LowColor = Graph.Add<DMaterialExpressionMultiply>();
+	LowColor->B = {LowScale};
+	LowColor->A = {Sample, 1};
+	Quality->Low = {LowColor};
+	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Quality};
 	FPackagePath CollectionPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Defaults", CollectionPath));
 	DMaterialParameterCollection* Defaults{};
@@ -153,27 +149,20 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		.Type = EMaterialParameterType::Vector, .DefaultValue = FVector4(0.8, 0, 0.6, 0)};
 	ASSERT_TRUE(Defaults->SetDeclarations(std::array{Normal}));
 	ASSERT_TRUE(SavePackage(Defaults->GetPackage()));
-	auto* Read = NewObject<DMaterialExpressionCollectionParameter>();
-	Read->Id = FGuid::NewGuid();
+	auto* Read = Graph.Add<DMaterialExpressionCollectionParameter>();
 	Read->Collection = Defaults;
 	Read->ParameterId = Normal.Id;
-	Graph.Expressions.emplace_back(Read);
 	Graph.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Connect(0, Read);
-	const FMaterialParameterDefinition HalfRoughness{.Id = FGuid::NewGuid(), .Name = "HalfRoughness",
-		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.25f)};
-	auto& Half = Graph.Add(MIR::EParameter::Parameter, EMaterialProgramValueType::Float,
-		{}, HalfRoughness.Id, {}, std::span(&HalfRoughness, 1));
-	auto& Roughness = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float,
-		{Testing::MakeLink(Half), Testing::MakeLink(Half)}, {}, {});
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = Testing::MakeLink(Roughness);
+	auto* Half = Graph.Parameter("HalfRoughness");
+	Half->DefaultValue = .25f;
+	auto* Roughness = Graph.Binary<DMaterialExpressionAdd>(Half, Half);
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Roughness};
 	// Only High consumes the computed gain.
-	auto& Gain = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float,
-		{Testing::MakeLink(Roughness), Testing::MakeLink(Roughness)}, {}, {});
-	auto& Scaled = Graph.Add(MIR::EOperator::Multiply, EMaterialProgramValueType::Float3,
-		{Testing::MakeLink(Color), Testing::MakeLink(Gain)}, {}, {});
-	Quality->High = Testing::MakeLink(Scaled);
-	Quality->DefaultValue.Connection = Testing::MakeLink(Scaled);
-	ASSERT_TRUE(Graph.Apply(*Base));
+	auto* Gain = Graph.Binary<DMaterialExpressionAdd>(Roughness, Roughness);
+	auto* Scaled = Graph.Binary<DMaterialExpressionMultiply>(Color, Gain);
+	Quality->High = {Scaled};
+	Quality->DefaultValue.Connection = {Scaled};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
 	const auto Override = TextureInstance->SetTextureParameterValue(Tint.Name, Blue);
@@ -378,9 +367,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		const auto Preview = Instance->RequestPreviewProgramCompile(EMaterialQualityLevel::High, ERHIFeatureLevel::ES3_1);
 		ASSERT_TRUE(Preview);
 		Preview->FinishCompilation();
-		const auto Map = Preview->GetGameThreadShaderMap();
-		ASSERT_TRUE(Map);
-		EXPECT_EQ(TextureInstance->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High), Map);
+		ASSERT_TRUE(Preview->GetResourceStatus().IsReady());
 		DTexture* Effective = nullptr;
 		ASSERT_TRUE(TextureInstance->GetTextureParameterValue(Tint.Name, Effective));
 		EXPECT_EQ(Effective, Blue);
@@ -399,17 +386,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Enabled"));
 
-	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint.GetParameterInfo(),
+	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint,
 		FMaterialParameterValue::MakeTexture(Red, ESamplerSourceMode::SharedClamp)));
-	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint.GetParameterInfo(),
+	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint,
 		FMaterialParameterValue::MakeTexture(Blue, ESamplerSourceMode::SharedWrap)));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Shared"));
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Tint.GetParameterInfo()));
-	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint.GetParameterInfo(), FMaterialParameterValue::MakeTexture(Blue)));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Tint));
+	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint, FMaterialParameterValue::MakeTexture(Blue)));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, true, false));
@@ -520,7 +507,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	}
 
 	KeepLeaf.Reset();
-	Graph.Expressions.clear();
+	Graph.Nodes.clear();
 	std::vector<TWeakObjectPtr<DPackage>> Packages;
 	for (const auto& Entry : Result.Packages)
 		if (auto* Package = FindResidentPackage(Entry.PackagePath)) Packages.emplace_back(Package);

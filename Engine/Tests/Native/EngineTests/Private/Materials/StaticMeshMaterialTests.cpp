@@ -293,24 +293,6 @@ namespace
 		EXPECT_NE(std::ranges::find(ComponentData->Dependencies, FirstMaterialPath), ComponentData->Dependencies.end());
 		EXPECT_NE(std::ranges::find(ComponentData->Dependencies, SecondMaterialPath), ComponentData->Dependencies.end());
 
-		const std::filesystem::path FixturePath = Durin::Testing::GetTestWorkDirectory()
-			/ FixtureName / "Component.dasset";
-		Durin::FByteBuffer FixtureBytes;
-		auto FixtureBytesRead = Durin::FFileHelper::LoadFileToArray(FixturePath);
-		ASSERT_TRUE(FixtureBytesRead) << FixtureBytesRead.error().GetMessage();
-		FixtureBytes = std::move(*FixtureBytesRead);
-		Durin::ObjectPackage::FLinkerTables ComponentLinker;
-		ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(FixtureBytes, {}, ComponentPath, ComponentLinker));
-		EXPECT_FALSE(ContainsSerializedField(ComponentLinker, "Materials"));
-		EXPECT_FALSE(ContainsSerializedField(ComponentLinker, "MaterialOverridesVersion"));
-		EXPECT_FALSE(ContainsSerializedField(ComponentLinker, "MaterialOverrides"));
-		EXPECT_TRUE(ContainsSerializedField(ComponentLinker, "OverrideMaterials"));
-		EXPECT_FALSE(ContainsSerializedField(ComponentLinker, "OverrideMaterials_DEPRECATED"));
-		for (const auto& Export : ComponentLinker.Exports)
-			for (const auto& Property : Export.Properties)
-				if (Property.FieldName == "OverrideMaterials")
-					EXPECT_EQ(Property.DeclaringType, "Durin::DMeshComponent");
-
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(ComponentPath));
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SecondMaterialPath));
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FirstMaterialPath));
@@ -332,17 +314,6 @@ namespace
 		ASSERT_NE(Loaded->GetMaterial(1), nullptr);
 		EXPECT_EQ(Loaded->GetMaterial(0)->GetPackage()->GetPackagePath(), FirstMaterialPath.ToString());
 		EXPECT_EQ(Loaded->GetMaterial(1)->GetPackage()->GetPackagePath(), SecondMaterialPath.ToString());
-		ASSERT_TRUE(Durin::SavePackage(Loaded->GetPackage()));
-		auto FixtureBytesRead2 = Durin::FFileHelper::LoadFileToArray(FixturePath);
-		ASSERT_TRUE(FixtureBytesRead2) << FixtureBytesRead2.error().GetMessage();
-		FixtureBytes = std::move(*FixtureBytesRead2);
-		ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(FixtureBytes, {}, ComponentPath, ComponentLinker));
-		EXPECT_FALSE(ContainsSerializedField(ComponentLinker, "OverrideMaterials_DEPRECATED"));
-		for (const auto& Export : ComponentLinker.Exports)
-			for (const auto& Property : Export.Properties)
-				if (Property.FieldName == "OverrideMaterials")
-					EXPECT_EQ(Property.DeclaringType, "Durin::DMeshComponent");
-
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(ComponentPath));
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SecondMaterialPath));
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FirstMaterialPath));

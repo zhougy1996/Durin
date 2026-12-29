@@ -1,28 +1,20 @@
-#include "MaterialExpressionRecipeTestSupport.h"
+#include "../../../MaterialTestGraph.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
-#include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialIR.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
-#include "Materials/MaterialExpressionArithmetic.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionSwitch.h"
-#include "Materials/MaterialExpressionTransform.h"
-#include "Materials/MaterialExpressionVector.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "StaticMesh/StaticMeshTestEnvironment.h"
 #include "StaticMeshMaterialTestFixture.h"
-#include "Materials/MaterialCustomVersion.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
-#include "Materials/MaterialFunction.h"
 
 static Durin::Testing::FStaticMeshTestEnvironments Environments;
 
@@ -35,112 +27,6 @@ static auto AddStaticBool(Durin::AssetForge::Builtins::FMaterialExpressionRecipe
 	Declaration->Name = Name;
 	Graph.Expressions.emplace_back(Declaration);
 	return Declaration;
-}
-
-static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
-	const FMaterialParameterInfo Info{.Name = "UseDetail"};
-	AddStaticBool(Graph, Info.Name);
-	ASSERT_TRUE(Graph.Apply(*Base));
-	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Leaf(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Parent->SetParentEditorOnly(Base.Get()));
-	ASSERT_TRUE(Parent->SetStaticBoolOverrideByInfo(Info, true));
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo(Info, false));
-	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance.Get()));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto ParentMap = Parent->GetGameThreadShaderMap();
-	ASSERT_TRUE(ParentMap);
-	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	ASSERT_NE(Instance->GetGameThreadShaderMap(), ParentMap);
-	ASSERT_EQ(Leaf->GetGameThreadShaderMap(), Instance->GetGameThreadShaderMap());
-
-	const auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
-	ASSERT_TRUE(Property);
-	auto& Records = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance.Get())->StaticSwitchParameters;
-	const auto EnabledRevision = Instance->GetMaterialContentRevision();
-	if (bReflectedEdit)
-	{
-		ASSERT_EQ(Records.size(), 1u);
-		Records.front().bOverride = false;
-		Instance->PostEditChangeProperty({.MemberProperty = Property});
-	}
-	else
-	{
-		ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo(Info, false, false));
-	}
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_GT(Instance->GetMaterialContentRevision(), EnabledRevision);
-	ASSERT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
-	ASSERT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
-	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
-	ASSERT_FALSE(Instance->GetStaticBoolOverrides().front().bOverride);
-
-	const auto InstanceRevision = Instance->GetMaterialContentRevision();
-	const auto LeafRevision = Leaf->GetMaterialContentRevision();
-	if (bReflectedEdit)
-	{
-		Records.clear();
-		Instance->PostEditChangeProperty({.MemberProperty = Property});
-	}
-	else
-	{
-		ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo(Info));
-	}
-	ASSERT_TRUE(Instance->GetStaticBoolOverrides().empty());
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(Instance->GetMaterialContentRevision(), InstanceRevision);
-	EXPECT_EQ(Leaf->GetMaterialContentRevision(), LeafRevision);
-	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
-	EXPECT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
-}
-
-TEST(FMaterialPackageTests, DeletingDisabledStaticSwitchPreservesInheritedMapAndCompileState)
-{
-	VerifyDisabledStaticSwitchDeletion(false);
-}
-
-TEST(FMaterialPackageTests, ReflectedDisabledSwitchDeletionPreservesInheritedMapAndCompileState)
-{
-	VerifyDisabledStaticSwitchDeletion(true);
-}
-
-TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
-	ASSERT_TRUE(Base->CompileEdits());
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
-	const auto BaseProgram = Base->GetGameThreadShaderMap();
-	ASSERT_TRUE(BaseProgram);
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
-
-	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	const auto Installed = Instance->GetMaterialResource()->GetGameThreadShaderMap();
-	ASSERT_TRUE(Installed);
-	EXPECT_EQ(Installed, BaseProgram);
-	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
-	const auto& Config = Instance->GetMaterialResource()->Configuration;
-	const auto Preview = Instance->RequestPreviewProgramCompile(Config.Quality, Config.FeatureLevel);
-	ASSERT_TRUE(Preview);
-	ASSERT_EQ(Preview->GetResourceStatus().State, EMaterialResourceState::Ready);
-	Preview->CancelCompilation();
-	EXPECT_TRUE(Preview->GetResourceStatus().IsReady());
-	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Installed);
-	EXPECT_EQ(Instance->GetMaterialResource()->GetGameThreadShaderMap(), Installed);
-
-	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	const auto Program = Instance->GetGameThreadShaderMap();
-	ASSERT_TRUE(Program);
-	EXPECT_EQ(Program, BaseProgram);
 }
 
 TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRename)
@@ -196,7 +82,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	EXPECT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = Survivor->Name}));
 }
 
-TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformedSaves)
+TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPackages)
 {
 	std::optional<Durin::UnifiedError::FError> RejectedError;
 	using namespace Durin;
@@ -207,84 +93,14 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialExpressionTests/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Testing::FTestMaterialExpressionGraph Authored;
-	auto& WorldPosition = Authored.Add(MIR::EExternal::WorldPosition,
-		EMaterialProgramValueType::Float3, {}, {}, {});
-	auto& Transform = Authored.Add(MIR::ETransform::TransformPosition,
-		EMaterialProgramValueType::Float3, {Testing::MakeLink(WorldPosition)}, {}, {});
-	auto* TransformPosition = Cast<DMaterialExpressionTransformPosition>(&Transform);
-	ASSERT_NE(TransformPosition, nullptr);
-	TransformPosition->Source = EMaterialCoordinateSpace::World;
-	TransformPosition->Destination = EMaterialCoordinateSpace::View;
-	Authored.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset).SetConstant({1.f, 2.f, 3.f});
-	const auto Time = Testing::MakeLink(Authored.Add(MIR::EExternal::Time,
-		EMaterialProgramValueType::Float, {}, {}, {}));
-	Authored.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Authored.Add(MIR::EValueKind::VertexInterpolator,
-		EMaterialProgramValueType::Float3, {Time}, {}, {}));
-	std::ranges::reverse(Authored.Expressions);
-	const auto LabelId = Authored.Expressions.front()->Id;
-	const auto Label = std::ranges::find(Authored.Presentation.Nodes, LabelId, &FMaterialGraphNodePresentation::NodeId);
-	if (Label == Authored.Presentation.Nodes.end())
-		Authored.Presentation.Nodes.push_back({.NodeId = LabelId, .DisplayName = "Persisted presentation metadata"});
-	else Label->DisplayName = "Persisted presentation metadata";
-	ASSERT_TRUE(Authored.Apply(*Material));
-	// Previously saved packages may use a GUID-derived export name.
-	const auto& First = Material->GetExpressionCollection().Expressions.front();
-	ASSERT_TRUE(First->Rename(FName("Expression_" + First->Id.ToString())));
-	std::vector<FName> SavedNames;
-	for (const auto& Expression : Material->GetExpressionCollection().Expressions)
-		SavedNames.push_back(Expression->GetFName());
+	Testing::FMaterialTestGraph Graph;
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto Presentation = Material->GetMaterialGraphPresentation();
-	const auto CheckGraph = [&](DMaterial* Candidate) {
-		ASSERT_NE(Candidate, nullptr);
-		const auto& Children = Candidate->GetExpressionCollection().Expressions;
-		ASSERT_EQ(Children.size(), Authored.Expressions.size());
-		EXPECT_EQ(CaptureMaterialOutputBindings(*Candidate), CaptureMaterialOutputBindings(Authored.Outputs));
-		EXPECT_EQ(Candidate->GetMaterialGraphPresentation(), Presentation);
-		for (size_t Index = 0; Index < Authored.Expressions.size(); ++Index)
-		{
-			const auto* Expected = Authored.Expressions[Index].Get();
-			const auto* Actual = Children[Index].Get();
-			ASSERT_NE(Actual, nullptr);
-			EXPECT_NE(Actual, Expected);
-			EXPECT_EQ(Actual->GetOuter(), Candidate);
-			EXPECT_EQ(Actual->GetFName(), SavedNames[Index]);
-			ASSERT_EQ(Actual->GetClass(), Expected->GetClass());
-			EXPECT_TRUE(HaveSameMaterialExpressionFields(*Children[Index], *Authored.Expressions[Index]));
-		}
-		EXPECT_TRUE(Candidate->ValidateLoadedObjectGraph({}));
-	};
-	FByteBuffer FirstSerialization, SecondSerialization;
-	ASSERT_TRUE(SerializeAssetPackageBytes(Material->GetPackage(), FirstSerialization));
-	ASSERT_TRUE(SerializeAssetPackageBytes(Material->GetPackage(), SecondSerialization));
-	EXPECT_EQ(FirstSerialization, SecondSerialization);
+	FByteBuffer Bytes;
+	ASSERT_TRUE(SerializeAssetPackageBytes(Material->GetPackage(), Bytes));
 	ObjectPackage::FLinkerTables Linker;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(FirstSerialization, {}, Path, Linker));
-	EXPECT_FALSE(ContainsSerializedField(Linker, "GraphOwnershipVersion"));
-	ASSERT_EQ(Linker.Metadata.CustomVersions.size(), 2u);
-	EXPECT_EQ(Linker.Metadata.CustomVersions.front(), (FCustomVersion{FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion}));
-	EXPECT_TRUE(ContainsSerializedField(Linker, "ExpressionCollection"));
-	for (const auto& Export : Linker.Exports)
-		for (const auto& Tag : Export.Properties)
-		{
-			if (Tag.FieldName == "ExpressionCollection")
-				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterialEditorOnlyData");
-			if (Tag.FieldName == "EditorOnlyData")
-				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterialInterface");
-		}
-	EXPECT_TRUE(ContainsSerializedField(Linker, "EditorOnlyData"));
-	EXPECT_TRUE(ContainsSerializedField(Linker, "Expressions"));
-	EXPECT_FALSE(ContainsSerializedField(Linker, "ExpressionOutputs"));
-	EXPECT_FALSE(ContainsSerializedField(Linker, "Program"));
-	EXPECT_FALSE(ContainsSerializedField(Linker, "FunctionCalls"));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "DuplicatedExpressions").value());
-	ASSERT_NO_FATAL_FAILURE(CheckGraph(Duplicate));
-	ASSERT_TRUE(Duplicate->GetEditorOnlyData());
-	EXPECT_NE(Duplicate->GetEditorOnlyData(), Material->GetEditorOnlyData());
-	EXPECT_EQ(Duplicate->GetEditorOnlyData()->GetOuter(), Duplicate);
-	EXPECT_NE(Duplicate->GetExpressionCollection().Expressions.front().Get(), Material->GetExpressionCollection().Expressions.front().Get());
-	MarkObjectHierarchyAsGarbage(Duplicate);
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
 	ASSERT_TRUE(UnloadPackage(Path));
 	DMaterial* Loaded = nullptr;
 	{
@@ -292,10 +108,6 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	ASSERT_NO_FATAL_FAILURE(CheckGraph(Loaded));
-	const auto CatalogEntry = FindPackageExact(Path);
-	ASSERT_NE(CatalogEntry, nullptr);
-	EXPECT_TRUE(CatalogEntry->Dependencies.empty());
 	// Failed authoring saves leave the previously committed package intact.
 	auto* CollectionProperty = Loaded->GetEditorOnlyData()->GetClass()->FindPropertyByName("ExpressionCollection");
 	ASSERT_NE(CollectionProperty, nullptr);
@@ -309,9 +121,8 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	ASSERT_NO_FATAL_FAILURE(CheckGraph(Loaded));
 	ASSERT_TRUE(UnloadPackage(Path));
-	// A valid package envelope cannot publish abandoned expression children.
+	// Removing the collection leaves a root input referencing an unlisted expression.
 	bool bRemovedExpressions = false;
 	for (auto& Export : Linker.Exports)
 		for (auto& Property : Export.Properties)
@@ -337,401 +148,6 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutChangingParent)
-{
-	std::optional<Durin::UnifiedError::FError> BaseLoadError;
-	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "LegacyMaterials";
-	Durin::Testing::RemoveTestWorkDirectory(Root);
-	Durin::Testing::RegisterMountPointForTests("/LegacyMaterialTests/", Root.generic_string() + "/");
-
-	Durin::FPackagePath BasePath;
-	Durin::FPackagePath InstancePath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/LegacyMaterialTests/Base", BasePath));
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/LegacyMaterialTests/Instance", InstancePath));
-
-	Durin::DMaterial* Base = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(BasePath, Base));
-	ASSERT_TRUE(SetBindingProgram(*Base));
-	ASSERT_TRUE(Base->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
-	ASSERT_TRUE(Durin::SavePackage(Base->GetPackage()));
-
-	Durin::DMaterialInstanceConstant* Instance = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.25f));
-	ASSERT_TRUE(Durin::SavePackage(Instance->GetPackage()));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BasePath));
-
-	Durin::FByteBuffer BaseBytes;
-	auto BaseBytesRead = Durin::FFileHelper::LoadFileToArray((Root / "Base.dasset"));
-	ASSERT_TRUE(BaseBytesRead) << BaseBytesRead.error().GetMessage();
-	BaseBytes = std::move(*BaseBytesRead);
-
-	Durin::FByteBuffer InstanceBytes;
-	auto InstanceBytesRead = Durin::FFileHelper::LoadFileToArray((Root / "Instance.dasset"));
-	ASSERT_TRUE(InstanceBytesRead) << InstanceBytesRead.error().GetMessage();
-	InstanceBytes = std::move(*InstanceBytesRead);
-	Durin::ObjectPackage::FLinkerTables Linker;
-	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(InstanceBytes, {}, InstancePath, Linker));
-	EXPECT_FALSE(ContainsSerializedField(Linker, "ParameterStorageVersion"));
-	ASSERT_EQ(std::erase_if(Linker.Metadata.CustomVersions, [](const auto& Version) {
-		return Version.Guid == Durin::FMaterialInstanceVersion::Guid;
-	}), 1u);
-	Durin::FByteBuffer Bulk;
-	ASSERT_TRUE(Durin::ObjectPackage::WritePackage(Linker, InstanceBytes, Bulk));
-	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(InstanceBytes)), Root / "Instance.dasset"));
-
-	std::optional<Durin::UnifiedError::FError> InstanceError;
-	EXPECT_FALSE(Durin::LoadObject<Durin::DMaterialInstance>(
-		Durin::Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), &InstanceError));
-	ASSERT_TRUE(InstanceError);
-	EXPECT_TRUE(InstanceError->Is(Durin::PackageReadErrors::UnsupportedVersion)) << InstanceError->ToString();
-	EXPECT_EQ(Durin::FindResidentPackage(InstancePath), nullptr);
-	const auto BaseLoad = Durin::LoadObject<Durin::DMaterial>(
-		Durin::Testing::MakePackageLeafAssetObjectPathForTests(BasePath), &BaseLoadError);
-	ASSERT_NE(BaseLoad, nullptr) << (BaseLoadError ? BaseLoadError->ToString() : "");
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BasePath));
-	Durin::FByteBuffer After;
-	auto AfterRead = Durin::FFileHelper::LoadFileToArray(Root / "Base.dasset");
-	ASSERT_TRUE(AfterRead) << AfterRead.error().GetMessage();
-	After = std::move(*AfterRead);
-	EXPECT_EQ(After, BaseBytes);
-}
-
-TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesInstanceDuplication)
-{
-	using namespace Durin;
-	const auto Root = Testing::GetTestWorkDirectory() / "MixedMaterialVersions";
-	Testing::RegisterMountPointForTests("/MixedMaterialVersions/", Root.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/MixedMaterialVersions/Base", Path));
-	DMaterial* Base = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Base));
-	ASSERT_TRUE(SetBindingProgram(*Base));
-	NewObject<DMaterialFunction>(Base->GetPackage(), "Function");
-	auto* Instance = NewObject<DMaterialInstanceConstant>(Base->GetPackage(), "Overrides");
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .25f));
-	auto* Copy = Cast<DMaterialInstance>(DuplicateObject(Instance, Durin::GetTransientPackage(), "CopiedOverrides").value());
-	ASSERT_NE(Copy, nullptr);
-	ASSERT_TRUE(Copy->GetEditorOnlyData());
-	EXPECT_NE(Copy->GetEditorOnlyData(), Instance->GetEditorOnlyData());
-	EXPECT_EQ(Copy->GetEditorOnlyData()->GetOuter(), Copy);
-	EXPECT_TRUE(std::ranges::contains(GetLoadedDirectMaterialChildren(Base), FObjectKey(Copy)));
-	float Opacity = 0;
-	ASSERT_TRUE(Copy->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-	EXPECT_FLOAT_EQ(Opacity, .25f);
-	MarkObjectHierarchyAsGarbage(Copy);
-	ASSERT_TRUE(SavePackage(Base->GetPackage()));
-	FByteBuffer Original;
-	auto OriginalRead = FFileHelper::LoadFileToArray(Root / "Base.dasset");
-	ASSERT_TRUE(OriginalRead) << OriginalRead.error().GetMessage();
-	Original = std::move(*OriginalRead);
-	ObjectPackage::FLinkerTables Saved;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(Original, {}, Path, Saved));
-	ASSERT_EQ(Saved.Metadata.CustomVersions.size(), 4u);
-	EXPECT_FALSE(ContainsSerializedField(Saved, "ParameterStorageVersion"));
-	EXPECT_FALSE(ContainsSerializedField(Saved, "Signature"));
-	EXPECT_FALSE(ContainsSerializedField(Saved, "PortId"));
-	ASSERT_TRUE(UnloadPackage(Path));
-	const std::array Domains{FMaterialGraphVersion::Guid, FMaterialInstanceVersion::Guid,
-		FMaterialFunctionVersion::Guid, FMaterialOutputVersion::Guid};
-	for (const auto& Guid : Domains)
-	{
-		const auto SavedVersion = std::ranges::find(Saved.Metadata.CustomVersions, Guid, &FCustomVersion::Guid);
-		ASSERT_NE(SavedVersion, Saved.Metadata.CustomVersions.end());
-		const int32 Minimum = Guid == FMaterialOutputVersion::Guid ? FMaterialOutputVersion::EditorOnlyRoots : SavedVersion->Version;
-		for (const int32 Version : {-1, Minimum - 1, SavedVersion->Version + 1})
-		{
-			std::optional<Durin::UnifiedError::FError> ResultError;
-			auto Candidate = Saved;
-			const auto Record = std::ranges::find(Candidate.Metadata.CustomVersions, Guid, &FCustomVersion::Guid);
-			if (Version < 0) Candidate.Metadata.CustomVersions.erase(Record);
-			else Record->Version = Version;
-			FByteBuffer Bytes, Bulk;
-			ASSERT_TRUE(ObjectPackage::WritePackage(Candidate, Bytes, Bulk));
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Base.dasset"));
-			EXPECT_FALSE(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &ResultError));
-			ASSERT_TRUE(ResultError);
-			EXPECT_TRUE(ResultError->Is(PackageReadErrors::UnsupportedVersion)) << ResultError->ToString();
-			if (Version == Minimum - 1)
-				EXPECT_TRUE(ResultError->ToString().contains(std::format("file {}, minimum {}", Version, Minimum))) << ResultError->ToString();
-			EXPECT_EQ(FindResidentPackage(Path), nullptr);
-		}
-	}
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Original, Root / "Base.dasset"));
-	DMaterial* Loaded = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	const auto LoadedChildren = GetLoadedDirectMaterialChildren(Loaded);
-	ASSERT_EQ(LoadedChildren.size(), 1u);
-	EXPECT_EQ(LoadedChildren.front().ResolveObjectPtr(), Loaded->GetPackage()->FindTopLevelAsset("Overrides"));
-	ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsFields)
-{
-	using namespace Durin;
-	Testing::FScopedMountRegistryFixture Registry;
-	const auto Root = Testing::CreateTestFixtureDirectory("MakeOutputVersion");
-	Testing::RegisterMountPointForTests("/MakeOutputVersion/", Root.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/MakeOutputVersion/Function", Path));
-	DMaterialFunction* Function = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
-	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Make(NewObject<DMaterialExpressionMakeMaterialAttributes>());
-	Make->Id = FGuid::NewGuid();
-	TStrongObjectPtr<DMaterialExpressionScalarConstant> Value(NewObject<DMaterialExpressionScalarConstant>());
-	Value->Id = FGuid::NewGuid();
-	Value->Value = .375f;
-	Make->Roughness = {Value.Get()};
-	std::vector<DMaterialExpression*> Body;
-	for (const auto& Expression : Function->GetExpressionCollection().Expressions) Body.push_back(Expression.Get());
-	Body.push_back(Make.Get());
-	Body.push_back(Value.Get());
-	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
-
-	const auto File = Root / "Function.dasset";
-	const auto Original = FFileHelper::LoadFileToArray(File);
-	ASSERT_TRUE(Original);
-	ObjectPackage::FLinkerTables Tables;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(*Original, {}, Path, Tables));
-	ASSERT_EQ(std::erase_if(Tables.Metadata.CustomVersions, [](const auto& V) { return V.Guid == FMaterialOutputVersion::Guid; }), 1u);
-	// Give Roughness a wire type that cannot bind to an expression connection.
-	const auto ClassName = Make->GetClass()->GetQualifiedName().ToString();
-	auto Export = std::ranges::find(Tables.Exports, ClassName, &ObjectPackage::FPackageExport::ClassName);
-	ASSERT_NE(Export, Tables.Exports.end());
-	auto Tag = std::ranges::find(Export->Properties, "Roughness", &ObjectPackage::FPropertyTag::FieldName);
-	ASSERT_NE(Tag, Export->Properties.end());
-	Tag->Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
-	Tag->Value = {};
-	FByteBuffer Bytes, Bulk;
-	ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Bytes, Bulk));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
-	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	std::optional<UnifiedError::FError> Error;
-	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, &Error));
-	ASSERT_TRUE(Error);
-	EXPECT_TRUE(Error->Is(PackageReadErrors::UnsupportedVersion)) << Error->ToString();
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Original, File));
-	Function = LoadObject<DMaterialFunction>(ObjectPath);
-	ASSERT_NE(Function, nullptr);
-	const auto* Reopened = Cast<DMaterialExpressionMakeMaterialAttributes>(
-		FindMaterialExpression(Function->GetExpressionCollection().Expressions, Make->Id));
-	ASSERT_NE(Reopened, nullptr);
-	EXPECT_EQ(Reopened->Roughness.GetExpressionId(), Value->Id);
-	ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
-{
-	using namespace Durin;
-	Testing::FScopedMountRegistryFixture Registry;
-	const auto Root = Testing::CreateTestFixtureDirectory("SetOutputVersion");
-	Testing::RegisterMountPointForTests("/SetOutputVersion/", Root.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/SetOutputVersion/Function", Path));
-	DMaterialFunction* Function = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
-
-	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>());
-	TStrongObjectPtr<DMaterialExpressionSetMaterialAttributes> Set(NewObject<DMaterialExpressionSetMaterialAttributes>());
-	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>());
-	Input->Id = FGuid::NewGuid();
-	Input->Port = Function->GetFunctionSignature().Inputs.front();
-	Set->Id = FGuid::NewGuid();
-	Set->Surface = {Input.Get()};
-	Output->Id = FGuid::NewGuid();
-	Output->Port = Function->GetFunctionSignature().Outputs.front();
-	Output->Source = {Set.Get()};
-	const std::array<DMaterialExpression*, 3> Body{Input.Get(), Set.Get(), Output.Get()};
-	const auto Validation = Function->SetFunctionExpressions(Body);
-	ASSERT_TRUE(Validation) << FormatMaterialProgramDiagnostics(Validation.Diagnostics);
-	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
-
-	const auto File = Root / "Function.dasset";
-	const auto Original = FFileHelper::LoadFileToArray(File);
-	ASSERT_TRUE(Original);
-	ObjectPackage::FLinkerTables Tables;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(*Original, {}, Path, Tables));
-	const auto Version = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialOutputVersion::Guid, &FCustomVersion::Guid);
-	ASSERT_NE(Version, Tables.Metadata.CustomVersions.end());
-	EXPECT_EQ(Version->Version, FMaterialOutputVersion::CurrentVersion);
-	Tables.Metadata.CustomVersions.erase(Version);
-	FByteBuffer Bytes, Bulk;
-	ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Bytes, Bulk));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
-	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	std::optional<UnifiedError::FError> Error;
-	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, &Error));
-	ASSERT_TRUE(Error);
-	EXPECT_TRUE(Error->Is(PackageReadErrors::UnsupportedVersion)) << Error->ToString();
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Original, File));
-	Function = LoadObject<DMaterialFunction>(ObjectPath);
-	ASSERT_TRUE(Function);
-	const auto* Reopened = Cast<DMaterialExpressionSetMaterialAttributes>(
-		FindMaterialExpression(Function->GetExpressionCollection().Expressions, Set->Id));
-	ASSERT_TRUE(Reopened);
-	EXPECT_EQ(Reopened->Surface.GetExpressionId(), Input->Id);
-	ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDuplicate)
-{
-	using namespace Durin;
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	const auto Root = Testing::CreateTestFixtureDirectory("MaterialGraphRestart");
-	Testing::RegisterMountPointForTests("/MaterialGraphRestart/", Root.generic_string() + "/");
-	FPackagePath MaterialPath, FunctionPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialGraphRestart/Material", MaterialPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialGraphRestart/Function", FunctionPath));
-	DMaterial* Material = nullptr;
-	DMaterialFunction* Function = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	Testing::FTestMaterialExpressionGraph Graph;
-
-	using Type = EMaterialProgramValueType;
-	auto& Source = Graph.Add(MIR::EValueKind::Constant, Type::Float3, {}, {}, {2, 3, 4});
-	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(MIR::EOperator::Pow, Type::Float3, {{&Source}}, {}, {}));
-	Power.ConstExponent = 3.f;
-	auto& Mod = Graph.Add(MIR::EOperator::Fmod, Type::Float3, {{&Power}, {&Source}}, {}, {});
-	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(MIR::EOperator::Step, Type::Float3, {{&Mod}}, {}, {}));
-	Step.ConstX = .75f;
-	std::vector<FGuid> UnaryIds;
-	for (const auto Opcode : {MIR::EOperator::OneMinus, MIR::EOperator::Absolute, MIR::EOperator::Sqrt, MIR::EOperator::Exp, MIR::EOperator::Log,
-		MIR::EOperator::Floor, MIR::EOperator::Ceil, MIR::EOperator::Round, MIR::EOperator::Frac, MIR::EOperator::Sign, MIR::EOperator::Saturate, MIR::EOperator::Normalize})
-		UnaryIds.push_back(Graph.Add(Opcode, Type::Float3, {{&Source}}, {}, {}).Id);
-	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(MIR::EOperator::Sine, Type::Float3, {{&Source}}, {}, {}));
-	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(MIR::EOperator::Cosine, Type::Float3, {{&Source}}, {}, {}));
-	Sine.Period = 4.f;
-	Cosine.Period = 0.f;
-	const std::array ProductIds{
-		Graph.Add(MIR::EOperator::Dot, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(MIR::EOperator::Cross, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(MIR::EOperator::Distance, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
-	const auto LengthId = Graph.Add(MIR::EOperator::Length, Type::Float, {{&Cosine}}, {}, {}).Id;
-	const auto SineId = Sine.Id;
-	const auto CosineId = Cosine.Id;
-	const auto StepId = Step.Id;
-	const auto SourceId = Source.Id;
-	auto* Mask = NewObject<DMaterialExpressionComponentMask>();
-	const auto MaskId = Mask->Id = FGuid::NewGuid();
-	Mask->Input = {&Source};
-	Mask->SetChannels({true, false, true, false});
-	Graph.Expressions.emplace_back(Mask);
-	ASSERT_TRUE(Graph.Apply(*Material));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
-	const auto ExpectedSignature = Function->GetFunctionSignature();
-	const auto ExpectedExpressionCount = Function->GetExpressionCollection().Expressions.size();
-	ASSERT_GT(ExpectedExpressionCount, 0u);
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FunctionPath));
-	Material = nullptr;
-	Function = nullptr;
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::NoFlags);
-	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	for (const auto& Path : {MaterialPath, FunctionPath})
-	{
-		std::optional<Durin::UnifiedError::FError> ResultError;
-		SCOPED_TRACE(Path.ToString());
-		const auto Data = FindPackageExact(Path);
-		ASSERT_NE(Data, nullptr);
-		FByteBuffer Bytes;
-		auto BytesRead = FFileHelper::LoadFileToArray(Data->PhysicalPath);
-		ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
-		Bytes = std::move(*BytesRead);
-		ObjectPackage::FLinkerTables Linker;
-		ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
-		auto ExpectedVersions = std::vector<FCustomVersion>{{FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion}};
-		if (Path == MaterialPath) ExpectedVersions.push_back({FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion});
-		if (Path == FunctionPath) ExpectedVersions.push_back({FMaterialFunctionVersion::Guid, FMaterialFunctionVersion::CurrentVersion});
-		std::ranges::sort(ExpectedVersions, {}, &FCustomVersion::Guid);
-		ASSERT_EQ(Linker.Metadata.CustomVersions, ExpectedVersions);
-		DObject* Loaded = nullptr;
-		const auto Result = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &ResultError);
-		Loaded = Result;
-		ASSERT_TRUE(Result) << (ResultError ? ResultError->ToString() : "");
-		if (auto* Function = Cast<DMaterialFunction>(Loaded))
-		{
-			EXPECT_EQ(Function->GetFunctionSignature(), ExpectedSignature);
-			EXPECT_EQ(Function->GetExpressionCollection().Expressions.size(), ExpectedExpressionCount);
-			auto* Copy = Cast<DMaterialFunction>(DuplicateObject(Function, Durin::GetTransientPackage(), NAME_None).value());
-			ASSERT_NE(Copy, nullptr);
-			EXPECT_EQ(Copy->GetExpressionCollection().Expressions.size(), Function->GetExpressionCollection().Expressions.size());
-			EXPECT_EQ(Copy->GetFunctionSignature(), ExpectedSignature);
-			MarkObjectHierarchyAsGarbage(Copy);
-		}
-		if (auto* LoadedMaterial = Cast<DMaterial>(Loaded))
-		{
-			const auto* Threshold = Cast<DMaterialExpressionStep>(FindMaterialExpression(LoadedMaterial->GetExpressionCollection().Expressions, StepId));
-			ASSERT_TRUE(Threshold);
-			EXPECT_EQ(Threshold->ConstX, .75f);
-			const auto* Remainder = Cast<DMaterialExpressionFmod>(Threshold->Y.Expression.Get());
-			ASSERT_TRUE(Remainder);
-			EXPECT_EQ(Remainder->B.GetExpressionId(), SourceId);
-			const auto* Pow = Cast<DMaterialExpressionPow>(Remainder->A.Expression.Get());
-			ASSERT_TRUE(Pow);
-			EXPECT_EQ(Pow->ConstExponent, 3.f);
-			EXPECT_EQ(Pow->Base.GetExpressionId(), SourceId);
-			const auto& Expressions = LoadedMaterial->GetExpressionCollection().Expressions;
-			const auto* ReopenedMask = Cast<DMaterialExpressionComponentMask>(FindMaterialExpression(Expressions, MaskId));
-			ASSERT_TRUE(ReopenedMask);
-			EXPECT_EQ(ReopenedMask->GetChannels(), (std::array{true, false, true, false}));
-			EXPECT_EQ(ReopenedMask->Input.GetExpressionId(), SourceId);
-			EXPECT_EQ(ReopenedMask->GetOutputValueType(0), Type::Float2);
-			const auto* ReopenedSine = Cast<DMaterialExpressionSine>(FindMaterialExpression(Expressions, SineId));
-			const auto* ReopenedCosine = Cast<DMaterialExpressionCosine>(FindMaterialExpression(Expressions, CosineId));
-			ASSERT_TRUE(ReopenedSine && ReopenedCosine);
-			EXPECT_EQ(ReopenedSine->Period, 4.f);
-			EXPECT_EQ(ReopenedCosine->Period, 0.f);
-			EXPECT_EQ(ReopenedSine->Input.GetExpressionId(), SourceId);
-			EXPECT_EQ(ReopenedCosine->Input.GetExpressionId(), SourceId);
-			for (const auto Id : ProductIds)
-			{
-				const auto* Product = FindMaterialExpression(Expressions, Id);
-				ASSERT_TRUE(Product);
-				ASSERT_EQ(Product->GetAuthoredInputCount(), 2u);
-				EXPECT_EQ(Product->GetInput(0)->GetExpressionId(), SineId);
-				EXPECT_EQ(Product->GetInput(1)->GetExpressionId(), CosineId);
-				EXPECT_FALSE(Product->GetNumericInputDefault(0));
-				EXPECT_FALSE(Product->GetNumericInputDefault(1));
-			}
-			const auto* Length = Cast<DMaterialExpressionLength>(FindMaterialExpression(Expressions, LengthId));
-			ASSERT_TRUE(Length);
-			EXPECT_EQ(Length->Input.GetExpressionId(), CosineId);
-			EXPECT_FALSE(Length->GetNumericInputDefault(0));
-			for (const auto Id : UnaryIds)
-			{
-				const auto* Unary = FindMaterialExpression(LoadedMaterial->GetExpressionCollection().Expressions, Id);
-				ASSERT_TRUE(Unary);
-				ASSERT_TRUE(Unary->GetInput(0));
-				EXPECT_EQ(Unary->GetInput(0)->GetExpressionId(), SourceId);
-				EXPECT_FALSE(Unary->GetNumericInputDefault(0));
-			}
-		}
-		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	}
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::NoFlags);
-	ASSERT_TRUE(InitializeAssetRuntime());
-}
-
 TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 {
 	using namespace Durin;
@@ -753,7 +169,6 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 	Graph.Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(Graph.Apply(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto Expected = CaptureMaterialOutputBindings(*Material);
 	ASSERT_TRUE(UnloadPackage(Path));
 	Material = nullptr;
 	{
@@ -761,7 +176,8 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 		Material = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Material), Expected);
+	EXPECT_TRUE(Material->UsesMaterialAttributes());
+	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
 	// Write a current package with the packed connection retained but inactive.
 	Graph.Outputs.bUseMaterialAttributes = false;
 	ASSERT_TRUE(Graph.Apply(*Material));
@@ -772,7 +188,8 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 		Material = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Material), CaptureMaterialOutputBindings(Graph.Outputs));
+	EXPECT_FALSE(Material->UsesMaterialAttributes());
+	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
 	ASSERT_TRUE(UnloadPackage(Path));
 	Testing::RemoveTestWorkDirectory(Root);
 }

@@ -531,15 +531,6 @@ namespace Durin::MaterialEditor
 	namespace
 	{
 		using namespace GraphEditInternals;
-		auto IsSourceAvailable(std::span<const TObjectPtr<DMaterialExpression>> Expressions, const FMaterialExpressionInput& Input) -> bool
-		{
-			if (!Input.IsConnected()) return Input.OutputIndex == 0;
-			if (Input.OutputIndex < 0) return false;
-			const auto It = std::ranges::find(Expressions, Input.Expression);
-			if (It == Expressions.end()) return false;
-			const auto* E = It->Get();
-			return FindExpressionOutputPin(*E, Input.OutputIndex).has_value();
-		}
 
 		auto WriteRootInput(DMaterial* Material, EMaterialProperty Property, DMaterialExpression* Source, int32 Index, FGuid Port,
 			bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult
@@ -643,64 +634,6 @@ namespace Durin::MaterialEditor
 		if (!Pin || Pin->Output.PortId != PortId || Pin->SourceIndex != Index)
 			return GraphEditInternals::RejectCommand("The source output no longer exists or its binding has changed.");
 		return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), Upstream, Index, Index < 0 ? PortId : FGuid{}, Replace, bShouldTransact);
-	}
-
-	// Low-level repair writes may address input slots without a projected graph pin.
-	auto GraphEditInternals::WriteExpressionConnection(DObject* Owner, DMaterialExpression* Target, FExpressionInputKey Key,
-		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
-	{
-		if (!Owner) return RejectCommand("The graph owner is unavailable.");
-		if (!Target) return RejectCommand("The graph input no longer exists.");
-		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
-		if (!std::ranges::contains(Members, Target, [](const auto& Member) { return Member.Get(); }))
-			return RejectCommand("The graph input no longer exists.");
-		auto* Upstream = Source.Expression.Get();
-		if (SourcePort.IsValid())
-		{
-			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Upstream))
-			{
-				const auto Pin = FindExpressionOutputPin(*Call, -1, SourcePort);
-				if (!Pin) return RejectCommand("The source output no longer exists.");
-				Source.OutputIndex = Pin->SourceIndex;
-			}
-			else Source = FMaterialExpressionInput(Upstream, 0, SourcePort);
-		}
-		const auto Unbound = Cast<DMaterialExpressionFunctionCall>(Upstream) && Source.OutputIndex < 0 ? SourcePort : FGuid{};
-		if (Unbound.IsValid() ? !std::ranges::contains(Members, Upstream, [](const auto& Member) { return Member.Get(); })
-			: !IsSourceAvailable(Members, Source))
-			return RejectCommand("The source output no longer exists.");
-		return WriteInput(Owner, *Target, Key, Upstream, Source.OutputIndex, Unbound, Replace, bShouldTransact);
-	}
-
-	auto GraphEditInternals::WriteRootConnection(DMaterial* Material, EMaterialProperty Property,
-		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
-	{
-		if (!Material) return RejectCommand("The material is unavailable.");
-		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Material);
-		if (SourcePort.IsValid())
-		{
-			if (!std::ranges::contains(Members, Source.Expression.Get(), [](const auto& Member) { return Member.Get(); }))
-				return RejectCommand("The source output no longer exists.");
-		}
-		else if (!IsSourceAvailable(Members, Source)) return RejectCommand("The source output no longer exists.");
-		return WriteRootInput(Material, Property, Source.Expression.Get(), Source.OutputIndex, SourcePort, Replace, bShouldTransact);
-	}
-
-	auto DMaterialGraph::FindOutputGraphPin(const FMaterialProgramLink& Link) const -> const FMaterialGraphPin*
-	{
-		const auto* Node = FindNode(Link.SourceNodeId);
-		if (!Node) return nullptr;
-		const auto& Outputs = Node->GetView().Outputs;
-		const auto Pin = std::ranges::find_if(Outputs, [&](const auto& Output) {
-			return Output.PortId == Link.SourceOutputId && (Output.PortId.IsValid() || Output.OutputIndex == Link.SourceOutputIndex);
-		});
-		return Node->GetOutputPin(static_cast<int32>(Pin - Outputs.begin()));
-	}
-
-	auto DMaterialGraph::FindOutputPin(const FMaterialProgramLink& Link) const -> const FMaterialGraphOutputPinView*
-	{
-		const auto* Pin = FindOutputGraphPin(Link);
-		return Pin ? &Pin->GetOwningNode()->GetView().Outputs[Pin->DisplayIndex] : nullptr;
 	}
 
 	auto DMaterialGraph::AddExpression(DMaterialExpression& Expression) -> DMaterialGraphNode*

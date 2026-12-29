@@ -235,19 +235,15 @@ are nonserialized metadata and stay outside compiler worker inputs.
 The catalog reads the creation name, description, category, and search keywords
 from the expression class default. Expressions whose output width follows their
 operands have one creation action per class. Dragging from a pin filters actions
-by querying the first input on the class default. Menu tooltips query each
-input for its catalog name and accepted types. After connection the graph queries the
-instance's output. A component mask stores its selected channels and a texture
-object parameter stores its resource dimension on the expression. The compiler walks expression objects and invokes their
-`Build` methods to produce MIR.
+by querying the first input on the class default. `GetInputInfo` supplies the
+input name, declared type and connection rules. Graph pins use the authored
+instance so edits to a function or expression can change the displayed pins.
+A component mask stores its selected channels and a texture object parameter
+stores its resource dimension on the expression.
 
 The editor reads instance-dependent pins from authored state. Samples expose
 multiple indexed outputs, collections resolve declaration types, functions use
 live GUID ports, and attribute selections and bindings control instance pins.
-
-The catalog reads input names from the class default object's `GetInputInfo`.
-An input can supply a `CatalogAlias` to preserve distinct creation wording.
-Graph pins display the instance's input name.
 
 `VisitStoredInputs` enumerates an expression's stored connection fields. The
 base expression records its fixed input addresses in reflected declaration order during
@@ -443,45 +439,10 @@ capture checks the domain and binds each root with its expected type and
 stage. Custom output terminals check registered slots and reject duplicates
 as they bind. Entry analysis checks live bindings against the request declarations.
 
-For example, `BinaryArithmetic` emits an `FOperator` with the Add selector
-and two ordered inputs. `FTextureRead` starts with the texture and coordinates.
-Level and Bias append one scalar. Grad appends DDX then DDY. Implicit sampling
-ends at the coordinates. The generator uses those same slots for `Sample`,
-`SampleLevel`, `SampleBias` and `SampleGrad`. A native call emits its arguments
-in declaration order, including repeated uses.
-
-Function calls to authored graphs, texture coordinate expansion, combined
-sample parameters, AppendVector and static selectors are resolved during
-expression building. They have no detached operation kind. UVChannel and
-DecodeNormalRG remain legal internal operations with no authoring class.
-
-All current MIR operations are pure, including native calls. The builder
-checks type and stage legality before eliminating exact multiplication by
-one or identity swizzles. It folds eligible operators only when doing so
-preserves their stage constraints. It never reorders operands. A hash match
-requires equal kind, result semantics, payload and ordered operand indices.
-Comparison includes native definitions and case-insensitive binding keys.
-
-Equivalent texture reads share one value per module. Bindings select the
-resource and sampler. Coordinates, mode, level, bias and ordered gradients
-distinguish reads. Each stage entry evaluates its own live values. Equal
-interpolation crossings share a varying slot. Future effects or distinct
-evaluation contexts require explicit treatment before interning.
-Slang generation inlines literals and projections while retaining locals for
-expensive computations such as shared samples.
-
-Each emission returns an `FValueRef`, an alias for `const FValue*` that borrows
-a stable module value. Recursive expression traversal has its own limit.
-MIR depth is computed from stored operands only when inserting a new value.
-Folded paths and repeated references do not increase that depth.
-The builder counts operations and operands before simplification and charges
-each bound root separately. Only stored indices
-survive in operands and roots. The sharing table belongs to the build.
-Entry analysis preserves the original value indices and sharing.
-
-Detached MIR carries no editor node IDs or call paths. Expression diagnostics
-capture their locations during graph construction. Later compiler failures
-are reported at program level.
+Optimization must preserve operand order, active stage restrictions and texture
+sampling semantics, including coordinates, mip selection and gradients.
+Expression diagnostics capture their locations during graph construction.
+Later compiler failures are reported at program level.
 
 Function assets derive their signatures from the stored terminals. Graph edits
 can retain incomplete wiring and unresolved calls. Dependency checks follow
@@ -496,26 +457,16 @@ A same-type input reference can forward a resource. The retired texture default
 kind (2) is invalid. Recreate affected ports as required inputs and connect
 a texture parameter at the call site.
 
-`Finish` and `FinishSurface` publish detached results and consume the build session.
-They set an explicit completed success flag, including for a valid empty build.
-On failure they clear IR, roots, parameters and active
-collection layouts while retaining typed diagnostics. A request for an unpublished
-output fails at the producing expression. Invalid connection selectors are errors.
+An unpublished output fails at the producing expression. Invalid connection
+selectors are errors.
 Missing collection assets/declarations, incompatible types, malformed layouts, the
 128-declaration asset limit and the four-distinct-collections program limit produce
 source-located diagnostics and publish no partial result.
 See [Material diagnostics](MaterialSystem.md#results-and-diagnostics) for error and location contracts.
 
-Expression tests connect typed nodes to a transient `DMaterial` and request
-synchronous rendering at the chosen quality and feature level. A pixel or
-vertex consumer checks whether that material can publish a program.
-Component masks check the channels exposed to downstream nodes. Compiler
-tests inspect the published shader map, parameter lookup and draw bindings.
-Vulkan pixel readback checks arithmetic, mixed widths and channel ordering
-after parameter changes. Metal qualification loads the compiled MSL entry
-points and uses their binding maps for lit, unlit and masked draws.
-These tests pass the evaluated uniform payload to the GPU without decoding
-its layout. Invalid graphs are tested where the error is reported.
+Graph editing can inspect pins and change connections without compiling.
+Compilation validates the reachable graph for the requested quality, feature
+level and stage. Draw tests cover the resulting pixel values and bindings.
 
 ## Compiler input capture
 

@@ -1,4 +1,4 @@
-#include "Materials/MaterialExpressionRecipeTestSupport.h"
+#include "../../MaterialTestGraph.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "DObject/Class.h"
 #include "PropertyEditor/PropertyHandle.h"
@@ -15,7 +15,6 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Materials/TypedMaterialGraphTestFixture.h"
-#include "Materials/MaterialTestSupport.h"
 #include "MaterialGraphOperations.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -452,19 +451,22 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 
 TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValuesAndUndo)
 {
-	auto* Base = MakeExpandedBase("PanelDefaultCacheBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	Durin::Testing::FMaterialTestGraph Graph;
+	auto* Scalar = Graph.Parameter("Roughness");
+	Scalar->DefaultValue = 1.f;
+	const auto Id = Scalar->Metadata.Id;
+	Graph.Outputs.Get(Durin::EMaterialProperty::MP_Roughness) = {Scalar};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	const auto Id = Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity");
 	Durin::MaterialEditor::FMaterialParameterPanelModel BaseModel(Base);
 	Durin::MaterialEditor::FMaterialParameterPanelModel Model(Instance);
 	FPropertyTransactionHarness Transactions;
-	std::string Error;
-	auto Report = [&](std::string Message) { Error = std::move(Message); };
 	ASSERT_NE(FindEntry(BaseModel, Id), nullptr);
-	const auto Target = MakeMaterialValueTarget(Base, Id, "ScalarValue");
-	ASSERT_TRUE(Target.has_value());
-	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(*Target);
+	auto* Owned = Base->GetExpressionInputForProperty(Durin::EMaterialProperty::MP_Roughness)->Expression.Get();
+	ASSERT_NE(Owned, nullptr);
+	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(*Owned, "DefaultValue");
 	ASSERT_TRUE(EditedHandle->SetValue(0.35f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 	Model.Refresh();
 	BaseModel.Refresh();
@@ -474,7 +476,6 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 	ASSERT_TRUE(Transactions->Undo());
 	Model.Refresh();
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 1.0f);
-	EXPECT_TRUE(Error.empty());
 	Transactions->Reset();
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
@@ -484,19 +485,14 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 TEST(FMaterialParameterPanelModelTests, RootPanelIncludesUnreachableCustomDefaults)
 {
 	auto* Material = Durin::NewObject<Durin::DMaterial>();
-	Durin::FMaterialParameterDefinition Definition;
-	Definition.Id = Durin::FGuid::NewGuid();
-	Definition.Name = "UnusedTint";
-	Definition.Type = Durin::EMaterialParameterType::Vector4;
-	Definition.Value = Durin::FMaterialParameterValue::MakeVector4({1, 2, 3, 4});
-	Durin::Testing::FTestMaterialExpressionGraph Graph;
-	const std::array Definitions{Definition};
-	Graph.Add(Durin::MIR::EParameter::Parameter, Durin::EMaterialProgramValueType::Float4, {}, Definition.Id, {}, Definitions);
-	ASSERT_TRUE(Graph.Apply(*Material));
+	Durin::Testing::FMaterialTestGraph Graph;
+	auto* Tint = Graph.Parameter<Durin::DMaterialExpressionVector4Parameter>("UnusedTint");
+	Tint->DefaultValue = {1, 2, 3, 4};
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
 	const Durin::MaterialEditor::FMaterialParameterPanelModel Model(Material);
 	ASSERT_EQ(Model.GetEntries().size(), 1u);
 	const auto& Entry = Model.GetEntries().front();
-	EXPECT_EQ(Entry.ParameterId, Definition.Id);
+	EXPECT_EQ(Entry.ParameterId, Tint->Metadata.Id);
 	EXPECT_EQ(Entry.Control, Durin::MaterialEditor::EMaterialParameterControlKind::Vector);
 	EXPECT_EQ(Entry.Value.GetVector4(), Durin::FVector4(1, 2, 3, 4));
 	EXPECT_FALSE(Entry.bOrphan);

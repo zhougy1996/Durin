@@ -232,26 +232,26 @@ if(WIN32 OR APPLE)
 			KIND qualification
 			EDITOR_ONLY
 			DOMAINS water renderer
-			${_water_fixture}
+			DEPENDENCIES SandboxPluginBuild
+			RUNTIME_ONLY_TARGETS ${_native_rhi}
 			MODULES water engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_native_backend}-rhi
 			BACKENDS ${_native_backend}
 			TIMEOUT 300
 			SOURCES Private/WaterBodiesDemoSceneTests.cpp
-			LIBRARIES Water NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
-			RUNTIME_ONLY_TARGETS ${_native_rhi}
+			LIBRARIES Water Projects NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)
 		durin_add_native_test(WaterZoneTests
-			${_water_fixture}
+			DEPENDENCIES SandboxPluginBuild
+			RUNTIME_ONLY_TARGETS ${_native_rhi}
 			DOMAINS water renderer
 			MODULES water engine renderer ${_native_backend}-rhi
 			BACKENDS ${_native_backend}
 			EDITOR_ONLY
 			TIMEOUT 900
 			SOURCES Private/WaterZoneTests.cpp
-			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer Water
-			RUNTIME_ONLY_TARGETS ${_native_rhi}
+			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer Water Projects
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)

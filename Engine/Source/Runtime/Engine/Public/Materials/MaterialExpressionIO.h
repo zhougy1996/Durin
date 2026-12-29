@@ -185,29 +185,6 @@ namespace Durin
 		auto operator==(const FMaterialRootInputs&) const -> bool = default;
 	};
 
-	// Historical comparisons use authored identities, independent of managed object lifetime.
-	struct FMaterialOutputBindings
-	{
-		struct FPropertyBinding
-		{
-			FGuid Source;
-			int32 OutputIndex;
-			bool UseConstant;
-			std::vector<float> Constant;
-			auto operator==(const FPropertyBinding&) const -> bool = default;
-		};
-		bool UseMaterialAttributes = false;
-		FGuid AttributeSource;
-		int32 AttributeOutputIndex = 0;
-		std::vector<FPropertyBinding> Properties;
-		auto operator==(const FMaterialOutputBindings&) const -> bool = default;
-	};
-	ENGINE_API auto CaptureMaterialOutputBindings(const FMaterialRootInputs& Root) -> FMaterialOutputBindings;
-#if DURIN_WITH_EDITORONLY_DATA
-	class DMaterial;
-	ENGINE_API auto CaptureMaterialOutputBindings(const DMaterial& Material) -> FMaterialOutputBindings;
-#endif
-
 	ENGINE_API auto GetMaterialDomainInputProperties(EMaterialDomain Domain) -> std::span<const EMaterialProperty>;
 
 	ENGINE_API auto SupportsMaterialRootConstant(EMaterialProperty Property) -> bool;

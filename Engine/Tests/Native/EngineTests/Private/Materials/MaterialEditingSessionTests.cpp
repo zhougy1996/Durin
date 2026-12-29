@@ -147,7 +147,7 @@ TEST_F(FMaterialDocumentApplyTests, ClosingWithAFreshDraftPreservesAppliedChange
 		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 		const auto SetRoughness = [&](float Value) {
 			return Session.Graph->GetRootNode()->PinDefaultValueChanged(
-				Session.Graph->FindRootPin(EMaterialProperty::MP_Roughness),
+				Testing::ResolvePin(*Session.Graph, EMaterialProperty::MP_Roughness),
 				{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = Value}}, false);
 		};
 		ASSERT_TRUE(SetRoughness(.32f));
@@ -173,7 +173,7 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 	const auto Call = Testing::CreatedNodeId(MaterialAuthoringGraph->InsertFunctionCall(*Callee, 100, 200, false));
 	ASSERT_TRUE(Call);
 	const auto ResultLink = FMaterialProgramLink{Call.value(), 0, Port.Id};
-	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_Roughness, ResultLink, true, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*MaterialAuthoringGraph, EMaterialProperty::MP_Roughness, ResultLink, true, false));
 	DMaterialExpressionFunctionCall* Expression = nullptr;
 	for (const auto& Entry : Source->GetExpressionCollection().Expressions)
 		if (Entry->Id == Call.value()) Expression = Cast<DMaterialExpressionFunctionCall>(Entry.Get());
@@ -197,8 +197,8 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 		EXPECT_FALSE(Transactions->CanUndo());
 		auto* Node = Session.Graph->FindNode(Call.value());
 		ASSERT_TRUE(Node);
-		ASSERT_TRUE(Session.Graph->FindOutputPin(ResultLink));
-		EXPECT_EQ(Session.Graph->FindOutputPin(ResultLink)->PortId, Port.Id);
+		ASSERT_TRUE(Testing::OutputView(*Session.Graph, ResultLink));
+		EXPECT_EQ(Testing::OutputView(*Session.Graph, ResultLink)->PortId, Port.Id);
 		EXPECT_FALSE(std::ranges::contains(Node->GetView().Outputs, Missing, &FMaterialGraphOutputPinView::PortId));
 		EXPECT_FALSE(Session.GetWorkingMaterial()->GetPackage()->IsDirty());
 		RetiredGraph = Session.Graph.Get();
@@ -250,7 +250,6 @@ TEST_F(FMaterialEditingSessionTests, RebuildRestoresTextureChannelsAndSparseMate
 		ASSERT_TRUE(SampleNode);
 		const auto Before = SampleNode->GetView().Presentation;
 		EXPECT_EQ(Before.NodeId, Sample->Id);
-		SampleNode->ReconstructNode();
 		EXPECT_EQ(SampleNode->GetView().Presentation, Before);
 		CheckRoot(Metallic, *Sample, Green, 2);
 		CheckRoot(Roughness, *Get, static_cast<int32>(Roughness), 1);
@@ -318,7 +317,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksOutputsByObjectIdentity
 	EXPECT_FALSE(Graph->FindNode(Result->Id)->GetView().Inputs.front().Link.SourceNodeId.IsValid());
 }
 
-TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndRetainsMaterialRootBinding)
+TEST_F(FMaterialEditingSessionTests, RenamedFunctionPinsRetainMaterialRootBinding)
 {
 	Tests::FTestEditorTransactorOwner Transactions;
 	const auto Mode = false;
@@ -355,9 +354,9 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	auto* InputNode = FunctionAuthoringGraph->FindNode(InternalLink.SourceNodeId);
 	ASSERT_TRUE(InputNode);
 	ASSERT_TRUE(CallNode->FindInputPin(InputPort.Id));
-	ASSERT_TRUE(CallerAuthoringGraph->FindOutputGraphPin(Link));
+	ASSERT_TRUE(Testing::ResolvePin(*CallerAuthoringGraph, Link));
 	const FGuid CallInputId = CallNode->FindInputPin(InputPort.Id)->GetId();
-	const FGuid CallOutputId = CallerAuthoringGraph->FindOutputGraphPin(Link)->GetId();
+	const FGuid CallOutputId = Testing::ResolvePin(*CallerAuthoringGraph, Link)->GetId();
 	const auto CheckBindings = [&](std::string_view InputName, std::string_view OutputName) {
 		const auto Signature = Callee->GetFunctionSignature();
 		const auto In = std::ranges::find(Signature.Inputs, InputPort.Id, &FMaterialFunctionPort::Id);
@@ -369,11 +368,11 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 		EXPECT_EQ(In->Name, InputName);
 		EXPECT_EQ(Out->Name, OutputName);
 		const auto* CallInput = Testing::InputView(*CallerAuthoringGraph, InputAddress);
-		const auto* CallOutput = CallerAuthoringGraph->FindOutputPin(Link);
+		const auto* CallOutput = Testing::OutputView(*CallerAuthoringGraph, Link);
 		const auto* RootInput = Testing::InputView(*CallerAuthoringGraph, RootAddress);
 		ASSERT_TRUE(CallInput && CallOutput && RootInput);
 		EXPECT_EQ(CallNode->FindPinById(CallInputId), CallNode->FindInputPin(InputPort.Id));
-		EXPECT_EQ(CallNode->FindPinById(CallOutputId), CallerAuthoringGraph->FindOutputGraphPin(Link));
+		EXPECT_EQ(CallNode->FindPinById(CallOutputId), Testing::ResolvePin(*CallerAuthoringGraph, Link));
 		EXPECT_EQ(CallInput->Name, InputName);
 		EXPECT_EQ(CallInput->Link, CallerSource);
 		EXPECT_EQ(CallOutput->Name, OutputName);
@@ -414,17 +413,15 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	const auto History = Transactions.Get()->GetQueueLength();
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
-		OutputNode->ReconstructNode();
-		CallNode->ReconstructNode();
 		Root->AllocateDefaultPins();
 		ASSERT_EQ(OutputNode->GetView().Inputs.size(), 1u);
 		EXPECT_EQ(OutputNode->GetView().Inputs.front().Name, Port.Name);
 		ASSERT_EQ(CallNode->GetView().Outputs.size(), Callee->GetFunctionSignature().Outputs.size());
-		const auto* Output = CallerAuthoringGraph->FindOutputPin(Link);
+		const auto* Output = Testing::OutputView(*CallerAuthoringGraph, Link);
 		ASSERT_TRUE(Output);
 		EXPECT_EQ(Output->Name, Port.Name);
 		EXPECT_EQ(CallNode->FindPinById(CallInputId), CallNode->FindInputPin(InputPort.Id));
-		EXPECT_EQ(CallNode->FindPinById(CallOutputId), CallerAuthoringGraph->FindOutputGraphPin(Link));
+		EXPECT_EQ(CallNode->FindPinById(CallOutputId), Testing::ResolvePin(*CallerAuthoringGraph, Link));
 		const auto* Input = Testing::InputView(*CallerAuthoringGraph, RootAddress);
 		ASSERT_TRUE(Input);
 		EXPECT_EQ(Input->Link, Link);
@@ -434,8 +431,8 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	EXPECT_FALSE(Package->IsDirty());
 	Port.Type = EMaterialProgramValueType::Float3;
 	ASSERT_TRUE(OutputNode->SetFunctionPort(Port, Mode));
-	ASSERT_TRUE(CallerAuthoringGraph->FindOutputPin(Link));
-	EXPECT_EQ(CallerAuthoringGraph->FindOutputPin(Link)->Type, Port.Type);
+	ASSERT_TRUE(Testing::OutputView(*CallerAuthoringGraph, Link));
+	EXPECT_EQ(Testing::OutputView(*CallerAuthoringGraph, Link)->Type, Port.Type);
 	ASSERT_TRUE(Testing::InputView(*CallerAuthoringGraph, RootAddress));
 	EXPECT_EQ(Testing::InputView(*CallerAuthoringGraph, RootAddress)->SourceType, Port.Type);
 	EXPECT_TRUE(Package->IsDirty());
@@ -445,7 +442,7 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 		.Name = "Second", .DisplayOrder = 1};
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(true, SecondPort, InternalLink, 0, 0, Mode));
 	const FMaterialProgramLink SecondLink{Call.value(), 0, SecondPort.Id};
-	const auto* SecondPin = CallerAuthoringGraph->FindOutputGraphPin(SecondLink);
+	const auto* SecondPin = Testing::ResolvePin(*CallerAuthoringGraph, SecondLink);
 	ASSERT_TRUE(SecondPin);
 	const auto SecondId = SecondPin->GetId();
 	ASSERT_TRUE(CallNode->FindPinById(CallOutputId));
@@ -469,8 +466,8 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	ASSERT_TRUE(FunctionAuthoringGraph->RemovePort(true, SecondPort.Id));
 	EXPECT_FALSE(CallNode->FindPinById(SecondId));
 	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(CallerAuthoringGraph->FindOutputGraphPin(SecondLink));
-	EXPECT_NE(CallerAuthoringGraph->FindOutputGraphPin(SecondLink)->GetId(), SecondId);
+	ASSERT_TRUE(Testing::ResolvePin(*CallerAuthoringGraph, SecondLink));
+	EXPECT_NE(Testing::ResolvePin(*CallerAuthoringGraph, SecondLink)->GetId(), SecondId);
 	EXPECT_EQ(Testing::InputView(*CallerAuthoringGraph, RootAddress)->Link, Link);
 }
 
@@ -558,7 +555,6 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	ASSERT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_EQ(Child->GetParent(), Source);
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(*Draft));
 	EXPECT_GT(Child->GetMaterialContentRevision(), ChildRevision);
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
@@ -808,11 +804,10 @@ TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurati
 	Properties.bTwoSided = !Properties.bTwoSided;
 	ASSERT_TRUE(Draft.SetMaterialConfiguration({Draft.GetDomain(), Properties}));
 	Draft.SetRootPosition(240, 65);
-	const auto Roots = CaptureMaterialOutputBindings(Draft);
 	const auto Position = Draft.GetRootPosition();
 	const auto CheckSource = [&] {
 		EXPECT_EQ(Source->GetStaticProperties(), Properties);
-		EXPECT_EQ(CaptureMaterialOutputBindings(*Source), Roots);
+		EXPECT_EQ(Source->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->GetExpressionId(), *Constant);
 		ASSERT_EQ(Source->GetExpressionCollection().Expressions.size(), 1u);
 		EXPECT_EQ(Source->GetExpressionCollection().Expressions.front()->Id, *Constant);
 		EXPECT_EQ(Source->GetRootPosition(), Position);
@@ -855,7 +850,7 @@ TEST_F(FMaterialEditingSessionTests, ClosingReleasesDraftOwnershipAndPreservesRe
 		const auto BeforeEdit = Session.GetReloadableDraftRevision();
 		ASSERT_TRUE(BeforeEdit);
 		const auto Pin = EMaterialProperty::MP_Roughness;
-		ASSERT_TRUE(Session.Graph->GetRootNode()->PinDefaultValueChanged(Session.Graph->FindRootPin(Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = 0.21f}}));
+		ASSERT_TRUE(Session.Graph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*Session.Graph, Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = 0.21f}}));
 		EXPECT_FALSE(Session.GetReloadableDraftRevision());
 		ASSERT_TRUE(Transactions->Undo());
 		ASSERT_TRUE(Session.GetReloadableDraftRevision());

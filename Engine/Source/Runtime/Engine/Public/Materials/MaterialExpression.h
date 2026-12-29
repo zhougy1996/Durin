@@ -80,11 +80,8 @@ namespace Durin
 		bool bAllowImplicitCast = false;
 		std::optional<int32> StoredIndex{};
 		const FMaterialFunctionPort* FunctionPort = nullptr;
-		// Overrides the creation catalog label while retaining the instance name.
-		std::string_view CatalogAlias{};
 		MaterialPins::FTypes AcceptedTypes = 0;
 
-		ENGINE_API auto GetCatalogName() const -> std::string_view;
 		ENGINE_API auto AcceptsType(EMaterialProgramValueType Source) const -> bool;
 		ENGINE_API auto GetAcceptedValueTypes() const -> std::vector<EMaterialProgramValueType>;
 	};
@@ -122,7 +119,6 @@ namespace Durin
 		virtual auto IsRegisteredForEditorCreation() const -> bool { return true; }
 		ENGINE_API virtual auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool;
 		virtual auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo { return {}; }
-		virtual auto GetInputName(int32 Index) const -> std::string_view { return GetInputInfo(Index).Name; }
 		// Borrows the retained value and connection at the expression's stored input index.
 		ENGINE_API auto GetNumericInputDefault(int32 Index) const -> std::optional<FMaterialNumericInputView>;
 		virtual auto GetScalarInputDefault(int32 Index) const -> const float* { return nullptr; }
@@ -145,7 +141,6 @@ namespace Durin
 		{
 			return const_cast<DMaterialExpression*>(this)->GetInput(Index);
 		}
-		virtual auto GetInputValueType(int32 Index) const -> std::optional<EMaterialProgramValueType> { return GetInputInfo(Index).Type; }
 		ENGINE_API virtual auto IsInputConnectionRequired(int32 Index) const -> bool;
 		virtual auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* { return nullptr; }
 		virtual auto GetOutputs() const -> std::span<const FMaterialExpressionOutput> { return {}; }

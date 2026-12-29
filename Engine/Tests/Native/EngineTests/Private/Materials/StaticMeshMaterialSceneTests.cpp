@@ -36,7 +36,6 @@ TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 
 	Durin::DMaterial* Material = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	ASSERT_TRUE(SetBindingProgram(*Material));
 	ASSERT_TRUE(Durin::SavePackage(Material->GetPackage()));
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	Durin::DStaticMeshComponent* Component = nullptr;

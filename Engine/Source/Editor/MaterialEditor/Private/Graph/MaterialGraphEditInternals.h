@@ -46,14 +46,4 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return {.Nodes = Cast<DMaterialFunction>(&Owner)->GetFunctionPresentation().Nodes};
 	}
 
-	inline auto WriteGraphPresentation(DObject& Owner, FMaterialGraphPresentation Value)
-		-> EMaterialGraphPresentationResult
-	{
-		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->SetMaterialGraphPresentation(std::move(Value));
-		auto* Function = Cast<DMaterialFunction>(&Owner);
-		if (Value.Nodes == Function->GetFunctionPresentation().Nodes) return EMaterialGraphPresentationResult::NoChange;
-		return Function->SetFunctionPresentation({.Nodes = std::move(Value.Nodes)})
-			? EMaterialGraphPresentationResult::Changed : EMaterialGraphPresentationResult::Rejected;
-	}
-
 }

@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "StaticMesh/StaticMeshCompilation.h"
-#include "MaterialExpressionRecipeTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Materials/MaterialIR.h"
@@ -25,30 +24,6 @@
 
 namespace
 {
-	auto SetExpandedProgram(Durin::DMaterial& Material) -> bool
-	{
-		return static_cast<bool>(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(Material));
-	}
-
-	// Slot binding and ownership migration need only color and opacity parameters.
-	// Full PBR graph serialization remains covered by the expression-package case.
-	auto SetBindingProgram(Durin::DMaterial& Material) -> bool
-	{
-		using namespace Durin;
-		using AssetForge::Builtins::MaterialParameters::GetPBRParameterId;
-		const FMaterialParameterDefinition BaseColor{.Id = GetPBRParameterId("BaseColor"), .Name = "BaseColor",
-			.Type = EMaterialParameterType::Vector4, .Value = FMaterialParameterValue::MakeVector4({.5f, .5f, .5f, 0})};
-		const FMaterialParameterDefinition Alpha{.Id = GetPBRParameterId("Opacity"), .Name = "Opacity",
-			.Value = FMaterialParameterValue::MakeScalar(1)};
-		Testing::FTestMaterialExpressionGraph Graph;
-		constexpr auto Parameter = MIR::EParameter::Parameter;
-		auto& Color = Graph.Add(Parameter, EMaterialProgramValueType::Float3, {}, BaseColor.Id, {}, std::span(&BaseColor, 1));
-		auto& Opacity = Graph.Add(Parameter, EMaterialProgramValueType::Float, {}, Alpha.Id, {}, std::span(&Alpha, 1));
-		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(Color);
-		Graph.Outputs.Get(EMaterialProperty::MP_Opacity) = Testing::MakeLink(Opacity);
-		return static_cast<bool>(Graph.Apply(Material));
-	}
-
 	auto RenameAssetForTest(const Durin::FPackagePath& Source, const Durin::FPackagePath& Destination) -> bool
 	{ return Durin::Testing::RenamePackageLeafAssetForTesting(Source, Destination); }
 

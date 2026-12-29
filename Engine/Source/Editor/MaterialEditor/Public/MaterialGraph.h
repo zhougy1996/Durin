@@ -91,7 +91,6 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API virtual auto PinDefaultValueChanged(const FMaterialGraphPin* Pin, FMaterialInputDefault Value,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
-		MATERIALEDITOR_API virtual auto ReconstructNode() -> void;
 	protected:
 		friend class DMaterialGraph;
 		MATERIALEDITOR_API virtual auto CreateInputPins() -> void;
@@ -142,18 +141,9 @@ namespace Durin::MaterialEditor
 			if (const auto* Id = std::get_if<FGuid>(&Address)) return FindNode(*Id);
 			return GetRootNode();
 		}
-		auto FindRootPin(EMaterialProperty Property) const -> const FMaterialGraphPin*
-		{
-			const auto* Root = GetRootNode();
-			return Root ? Root->FindInputPin(Property) : nullptr;
-		}
-		MATERIALEDITOR_API auto FindOutputGraphPin(const FMaterialProgramLink& Link) const -> const FMaterialGraphPin*;
-		MATERIALEDITOR_API auto FindOutputPin(const FMaterialProgramLink& Link) const -> const FMaterialGraphOutputPinView*;
 		// Semantic position commands resolve against the receiving graph, including after reload.
 		MATERIALEDITOR_API auto MoveSelection(std::span<const FMaterialGraphNodePosition> Positions,
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
-		MATERIALEDITOR_API auto CalculateLayout(std::span<const FGuid> NodeIds,
-			FMaterialGraphPresentation& OutPresentation, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto Layout(std::span<const FGuid> NodeIds = {},
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto CopySelection(std::span<const FGuid> NodeIds) const

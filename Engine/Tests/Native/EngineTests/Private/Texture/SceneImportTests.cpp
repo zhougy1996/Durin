@@ -1909,14 +1909,14 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Preparing));
 	auto Changed = Original;
 	Changed.Get(EMaterialProperty::MP_AmbientOcclusion).SetConstant({.3f});
-	const auto ExpectedBindings = CaptureMaterialOutputBindings(Changed);
 	ASSERT_TRUE(ApplyOutputs(Changed));
 	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Completed));
 	const auto& PendingReport = Pending.GetReport();
 	ASSERT_TRUE(PendingReport) << PendingReport.Message;
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), ExpectedBindings);
 	auto Restored = Parent->CaptureRootInputs();
 	auto& AO = Restored.Get(EMaterialProperty::MP_AmbientOcclusion);
+	EXPECT_TRUE(AO.UseConstant);
+	EXPECT_EQ(AO.Constant, Changed.Get(EMaterialProperty::MP_AmbientOcclusion).Constant);
 	AO.Constant = Original.Get(EMaterialProperty::MP_AmbientOcclusion).Constant;
 	AO.UseConstant = Original.Get(EMaterialProperty::MP_AmbientOcclusion).UseConstant;
 	ASSERT_TRUE(ApplyOutputs(Restored));

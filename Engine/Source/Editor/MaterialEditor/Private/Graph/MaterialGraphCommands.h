@@ -63,10 +63,6 @@ namespace Durin::MaterialEditor::GraphEditInternals
 
 	// Asset writes use the owning expression and its numeric slot or function port.
 	using FExpressionInputKey = std::variant<uint32, FGuid>;
-	MATERIALEDITOR_API auto WriteExpressionConnection(DObject* Owner, DMaterialExpression* Target, FExpressionInputKey Input,
-		FMaterialExpressionInput Source, bool Replace = false, bool bShouldTransact = true, FGuid SourcePort = {}) -> FMaterialGraphCommandResult;
-	MATERIALEDITOR_API auto WriteRootConnection(DMaterial* Material, EMaterialProperty Property,
-		FMaterialExpressionInput Source, bool Replace = false, bool bShouldTransact = true, FGuid SourcePort = {}) -> FMaterialGraphCommandResult;
 	MATERIALEDITOR_API auto WriteInputDefault(DObject* Owner, DMaterialExpression* Expression, FExpressionInputKey Input,
 		FMaterialInputDefault Value, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	MATERIALEDITOR_API auto WriteInputDefault(DMaterial* Material, EMaterialProperty Property,

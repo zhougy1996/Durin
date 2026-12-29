@@ -104,8 +104,7 @@ namespace Durin
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			if (Index == 0)
-				return {.Name = "Material Attributes", .Type = EMaterialProgramValueType::MaterialAttributes,
-					.CatalogAlias = "Attributes"};
+				return {.Name = "Material Attributes", .Type = EMaterialProgramValueType::MaterialAttributes};
 			return {};
 		}
 
@@ -183,8 +182,7 @@ namespace Durin
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			if (Index == 0)
-				return {.Name = "Material Attributes", .Type = EMaterialProgramValueType::MaterialAttributes,
-					.CatalogAlias = "Attributes"};
+				return {.Name = "Material Attributes", .Type = EMaterialProgramValueType::MaterialAttributes};
 			// Override inputs use their stored material property selector plus one.
 			if (Index < 0 || !std::in_range<uint8>(Index - 1)) return {};
 			const auto Property = static_cast<EMaterialProperty>(Index - 1);

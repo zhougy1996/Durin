@@ -57,12 +57,23 @@ namespace Durin::Testing
 		Constant->Value = Value;
 		return CreatedNodeId(Graph.CreateExpression(*Constant.Get(), X, Y, Mode));
 	}
+	inline auto ResolvePin(const MaterialEditor::DMaterialGraph& Graph, const FMaterialProgramLink& Link) -> const MaterialEditor::FMaterialGraphPin*
+	{
+		const auto* Node = Graph.FindNode(Link.SourceNodeId);
+		if (!Node) return nullptr;
+		const auto& Outputs = Node->GetView().Outputs;
+		const auto Pin = std::ranges::find_if(Outputs, [&](const auto& Output) {
+			return Link.SourceOutputId.IsValid() ? Output.PortId == Link.SourceOutputId : Output.OutputIndex == Link.SourceOutputIndex;
+		});
+		return Pin == Outputs.end() ? nullptr : Node->GetOutputPin(static_cast<int32>(Pin - Outputs.begin()));
+	}
+
 	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
 		const DClass* ExpressionClass,
 		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
 		-> std::optional<std::vector<FGuid>>
 	{
-		const auto* Source = Input.SourceNodeId.IsValid() ? Graph.FindOutputGraphPin(Input) : nullptr;
+		const auto* Source = Input.SourceNodeId.IsValid() ? ResolvePin(Graph, Input) : nullptr;
 		if (Input.SourceNodeId.IsValid() && !Source)
 			return std::nullopt;
 		std::vector<MaterialEditor::DMaterialGraphNode*> AuxiliaryNodes;

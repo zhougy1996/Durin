@@ -148,8 +148,8 @@ TEST(FMaterialGraphInteractionTests, SecondFunctionOutputTracksInterfaceChangesB
 	ASSERT_TRUE(Surface);
 	const uint32 MetallicInput = static_cast<uint32>(EMaterialProperty::MP_Metallic) + 1;
 	const FMaterialProgramLink AmountSource{Call.value(), 0, Output.Id};
-	EXPECT_FALSE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, false, false));
-	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, true, false).DidChange());
+	EXPECT_FALSE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, false, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, true, false));
 	const auto* Metallic = Testing::InputView(*Graph, Testing::ExpressionInput(Surface.value(), MetallicInput));
 	ASSERT_NE(Metallic, nullptr);
 	EXPECT_EQ(Metallic->Link, AmountSource);
@@ -188,7 +188,7 @@ TEST(FMaterialGraphInteractionTests, SecondFunctionOutputTracksInterfaceChangesB
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(FunctionAuthoringGraph->RemovePort(true, Output.Id, false));
 	AssertLinks({});
-	EXPECT_EQ(Graph->FindOutputPin(AmountSource), nullptr);
+	EXPECT_EQ(Testing::OutputView(*Graph, AmountSource), nullptr);
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -543,7 +543,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	EXPECT_EQ(ResolvedView.Name, "Renamed");
 	EXPECT_EQ(ResolvedView.Link.SourceNodeId, Scalar.value());
 	const auto Address = Testing::ExpressionInput(Id, 999, Port.Id);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Address, FMaterialProgramLink{}, true, true).DidChange());
+	ASSERT_TRUE(AuthoringGraph->GetSchema().BreakPinLinks(Testing::ResolvePin(*AuthoringGraph, Address)).DidChange());
 	const auto* Retained = Testing::InputView(*AuthoringGraph, Address);
 	ASSERT_NE(Retained, nullptr);
 	EXPECT_FALSE(Retained->Link.SourceNodeId.IsValid());
@@ -551,7 +551,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	const auto* RestoredInput = Testing::InputView(*AuthoringGraph, Address);
 	ASSERT_NE(RestoredInput, nullptr);
 	EXPECT_EQ(RestoredInput->Link.SourceNodeId, Scalar.value());
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Id, 0, FGuid::NewGuid()), FMaterialProgramLink{Scalar.value()}, false, false));
+	EXPECT_FALSE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Id, 0, FGuid::NewGuid()), FMaterialProgramLink{Scalar.value()}, false, false));
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreate(*Material, MakePortCreationAction(false, EMaterialProgramValueType::Float)));
 	const auto OutputAction = MakePortCreationAction(true, EMaterialProgramValueType::Float3);
 	EXPECT_TRUE(FunctionAuthoringGraph->GetSchema().CanCreate(*Callee, OutputAction, EMaterialProgramValueType::Float));

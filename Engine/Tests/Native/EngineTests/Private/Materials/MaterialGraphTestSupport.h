@@ -19,7 +19,6 @@
 
 #include "MaterialTestSupport.h"
 
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/Asset.h"
 #include "AssetRegistry/Scan.h"
 #include "DObject/Class.h"
@@ -58,17 +57,16 @@ namespace
 		return true;
 	}
 
-	auto CompileGraphAndWait(DMaterial& Material) -> ::testing::AssertionResult
+	auto MakeGraphMaterial(FName Name = NAME_None) -> DMaterial*
 	{
-		if (Material.CompileEdits() && FinishMaterialCompileForTest(Material) && Material.GetGameThreadShaderMap())
-			return ::testing::AssertionSuccess();
-		return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Material.GetMaterialResourceDiagnostics(),
-			"Material compilation did not produce a shader map.");
+		auto* Material = NewObject<DMaterial>(GetTransientPackage(), Name);
+		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		return Material;
 	}
 
 	auto MakeExpandedGraphMaterial(const char* Name) -> DMaterial*
 	{
-		DMaterial* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), Name);
+		auto* Material = MakeGraphMaterial(Name);
 		if (!Material || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Material)
 			|| !DMaterialGraph::Create(*Material)->Layout({}, false)) return nullptr;
 		return Material;

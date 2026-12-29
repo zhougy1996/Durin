@@ -540,20 +540,6 @@ namespace Durin
 				if (const auto Resource = FindMaterialResource(*Entry.Published)) Gather(Resource->ShaderMap.get());
 	}
 
-	auto DMaterialInterface::IsDependent(const DMaterialInterface* TestDependency) const -> bool
-	{
-		CheckMaterialQueryThread();
-		if (!TestDependency) return false;
-
-		std::unordered_set<const DMaterialInterface*> Visited;
-		for (const DMaterialInterface* Material = this; Material != nullptr; Material = Material->GetParent())
-		{
-			if (!Visited.insert(Material).second) return false;
-			if (Material == TestDependency) return true;
-		}
-		return false;
-	}
-
 	auto DMaterialInterface::GetRenderProxy() const
 		-> FMaterialRenderProxy*
 	{
@@ -822,21 +808,4 @@ namespace Durin
 		FObjectCacheContext Context;
 		PublishParameterChanges(Context, Publish);
 	}
-
-	auto GetLoadedDirectMaterialChildren(const DMaterialInterface* Parent) -> std::vector<FObjectKey>
-	{
-		FObjectCacheContext Context;
-		std::vector<FObjectKey> Result;
-		for (auto* Object : Context.GetDirectMaterialChildren(Parent)) Result.emplace_back(Object);
-		return Result;
-	}
-
-	auto GetLoadedMaterialDependents(const DMaterialInterface* Dependency) -> std::vector<FObjectKey>
-	{
-		FObjectCacheContext Context;
-		std::vector<FObjectKey> Result;
-		for (auto* Object : Context.GetMaterialsAffectedByMaterial(Dependency)) Result.emplace_back(Object);
-		return Result;
-	}
-
 }

@@ -59,8 +59,6 @@ namespace Durin
 		// Registered primitives with a proxy or a PSO request using the material or a descendant.
 		ENGINE_API auto GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
 			-> TObjectCacheIterator<DPrimitiveComponent>;
-		ENGINE_API auto GetDirectMaterialChildren(const DMaterialInterface* Parent)
-			-> TObjectCacheIterator<DMaterialInterface>;
 		ENGINE_API auto GetMaterialsAffectedByMaterials(std::span<DMaterialInterface* const> Materials)
 			-> TObjectCacheIterator<DMaterialInterface>;
 		ENGINE_API auto GetMaterialsAffectedByMaterial(const DMaterialInterface* Material)

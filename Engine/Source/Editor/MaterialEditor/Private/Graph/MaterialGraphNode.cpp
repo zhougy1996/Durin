@@ -470,7 +470,6 @@ namespace Durin::MaterialEditor
 		Graph->ApplyChanges(std::move(Changes));
 	}
 
-	auto DMaterialGraphNode::ReconstructNode() -> void { AllocateDefaultPins(); }
 
 
 	auto DMaterialGraphNode_Root::CreateInputPins() -> void

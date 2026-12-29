@@ -202,15 +202,7 @@ durin_add_native_test(StaticMeshThumbnailTests
 	EDITOR_ONLY
 )
 
-set(_thumbnail_water_test_library)
-set(_thumbnail_water_test_definition DURIN_THUMBNAIL_WATER_TESTS=0)
-if(WIN32 AND TARGET Water)
-	set(_thumbnail_water_test_library Water)
-	set(_thumbnail_water_test_definition DURIN_THUMBNAIL_WATER_TESTS=1)
-endif()
-
 durin_add_native_test(ThumbnailVulkanTests
-	${_water_fixture}
 	DOMAINS material thumbnail
 	MODULES
 		durin-ed
@@ -259,11 +251,7 @@ durin_add_native_test(ThumbnailVulkanTests
 		TextureEditor
 		MeshBuilder
 		TextureCompressor
-		${_thumbnail_water_test_library}
-	COMPILE_DEFINITIONS ${_thumbnail_water_test_definition}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
-unset(_thumbnail_water_test_library)
-unset(_thumbnail_water_test_definition)

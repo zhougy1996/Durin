@@ -163,21 +163,14 @@ matches the output against its material, shader and frequency-specific VF fields
 The cooked reader resolves each factory directly by its stable name and checks
 the complete inventory and every resource reference before publication.
 
-The compiler fingerprints the source roots selected for the material and
-its file-backed functions. ShaderBuild verifies the source closure.
+File-backed material functions resolve through the active project's registered
+plugin shader roots. Unknown roots fail compilation. Source changes participate
+in reload through the registered paths.
 
-Compiler tests request both qualities on the same material. A missing
-factory binding prevents publication at Low while the High program remains
-available. Metal qualification cooks a base material, an instance and a
-masked material for macOS Game. It unloads ShaderBuild, reloads the cooked
-assets and creates their Metal stages without compiling source.
-
-During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
-roots in definition order and records dependencies before their users.
-Each entry references the original module. The unpruned union of live values
-supplies logical parameter declarations. Only live uses
-contribute domain restrictions and shared interpolator and custom-data slots. Preparation rejects excessive crossings
-before shader work.
+Each quality and feature level must satisfy its own factory bindings.
+A failure in one configuration leaves other configurations available.
+Only reachable expressions contribute domain restrictions, interpolators
+and custom-data requirements.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute IDs,
@@ -377,11 +370,6 @@ Publication validates each reference and builds the typed lookup domains.
 A failed query clears the entire selection. A shared fragment has a separate
 instance in each eligible partition. The instances can share bytecode and
 lazy RHI creation.
-
-Compiler tests request shaders by type, permutation and factory through
-`TryGetShaders`. They check the selected pass, submitted draw values and
-failure on unavailable variants. Resource indices, descriptor order and
-stage counts are internal to the map.
 
 Selection uses the prepared layout without creating device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still

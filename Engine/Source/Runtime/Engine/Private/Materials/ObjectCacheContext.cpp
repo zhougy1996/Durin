@@ -280,22 +280,6 @@ namespace Durin
 		return FState::SortedMaterials((*State->TextureUsers)[Texture]);
 	}
 
-	auto FObjectCacheContext::GetDirectMaterialChildren(const DMaterialInterface* Parent)
-		-> TObjectCacheIterator<DMaterialInterface>
-	{
-		State->CheckDiscovery();
-		if (!IsValid(Parent)) return TObjectCacheIterator<DMaterialInterface>({});
-		std::vector<DMaterialInterface*> Result;
-		for (const auto Key : State->Capture(FObjectKey(Parent)))
-		{
-			State->Capture(Key);
-			if (State->Admitted.contains(Key))
-				if (auto* Child = Cast<DMaterialInstance>(Key.ResolveObjectPtr()); IsValid(Child)) Result.push_back(Child);
-		}
-
-		return FState::SortedMaterials(std::move(Result));
-	}
-
 	auto FObjectCacheContext::GetMaterialsAffectedByMaterial(const DMaterialInterface* Material)
 		-> TObjectCacheIterator<DMaterialInterface>
 	{

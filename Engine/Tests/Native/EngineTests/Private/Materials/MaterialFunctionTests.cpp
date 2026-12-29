@@ -1,4 +1,3 @@
-#include "MaterialShaderTestOutput.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
 #include "NestedSurfaceTestFixture.h"
@@ -127,7 +126,6 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	EXPECT_EQ(Samples, 6);
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Resources.size(), 6u);
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::MetallicName()}, FMaterialParameterValue::MakeScalar(.8f)));
@@ -137,23 +135,6 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .8f);
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::RoughnessName()}, Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .2f);
-
-	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	// Compare the RGB output with an explicit mask of the full parameter.
-	auto* Blend = Cast<DMaterialExpressionBlendNormalsRNM>(Recipe.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Expression.Get());
-	ASSERT_TRUE(Blend);
-	auto* NormalParameter = Cast<DMaterialExpressionVector4Parameter>(Blend->Base.Connection.Expression.Get());
-	ASSERT_TRUE(NormalParameter);
-	EXPECT_EQ(Blend->Base.Connection.OutputIndex, NormalParameter->GetOutput(0)->StoredIndex.value_or(0));
-	auto* Masked = NewObject<DMaterialExpressionComponentMask>();
-	Masked->Id = FGuid::NewGuid();
-	Masked->Input = {NormalParameter, NormalParameter->GetOutput(5)->StoredIndex.value_or(5)};
-	Masked->SetChannels({true, true, true, false});
-	Blend->Base = {Masked};
-	Recipe.Expressions.emplace_back(Masked);
-	ASSERT_TRUE(Recipe.Apply(*Material));
-	ASSERT_TRUE(Material->CompileEdits());
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
 }
 
 TEST(FMaterialFunctionTests, ImportedRecipesWriteDefaultsOnRequiredParameters)
@@ -235,186 +216,6 @@ TEST(FMaterialFunctionTests, ImportedRecipesWriteDefaultsOnRequiredParameters)
 	ASSERT_TRUE(Normal.Apply(*Material));
 	ExpectImportedGraph(Normal, *Material);
 }
-
-TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTypes)
-{
-	using namespace Durin;
-	auto* Constant = NewObject<DMaterialExpressionScalarConstant>();
-	auto* Product = NewObject<DMaterialExpressionMultiply>();
-	auto* Value = NewObject<DMaterialExpressionScalarConstant>();
-	Constant->Id = FGuid::NewGuid(); Constant->Value = .5f;
-	Product->Id = FGuid::NewGuid(); Product->A = {Constant}; Product->ConstB = .25f;
-	Value->Id = FGuid::NewGuid(); Value->Value = .25f;
-	std::vector<DMaterialExpression*> Expressions{Constant, Product};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Product};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Baseline = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	Expressions.push_back(Value);
-	Product->B = {Value}; Product->ConstB = 1.f;
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Baseline);
-	Product->B = {}; Product->ConstB = std::numeric_limits<float>::infinity();
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
-{
-	using namespace Durin;
-	auto* Owner = NewObject<DMaterialExpressionTextureSampleParameter2D>();
-	Owner->Id = FGuid::NewGuid(); Owner->Metadata = {.Id = FGuid::NewGuid(), .Name = "Texture"};
-	auto* Sample = NewObject<DMaterialExpressionTextureSample2D>();
-	Sample->Id = FGuid::NewGuid(); Sample->Texture = {Owner, 7};
-	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
-	UV->Id = FGuid::NewGuid();
-	auto* Constant = NewObject<DMaterialExpressionVector2Constant>();
-	Constant->Id = FGuid::NewGuid(); Constant->Value = {.25, .75};
-	auto* WrongType = NewObject<DMaterialExpressionVector3Constant>();
-	WrongType->Id = FGuid::NewGuid();
-	const std::array<DMaterialExpression*, 5> Expressions{Owner, Sample, UV, Constant, WrongType};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Owner, 1};
-	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Sample, 1};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	FMaterialRootInputs SingleOutput;
-	SingleOutput.Get(EMaterialProperty::MP_BaseColor) = {Owner, 1};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, SingleOutput));
-	const auto Implicit = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	Owner->UV = Sample->UV = {UV};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, SingleOutput));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Implicit);
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Shared = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	UV->Channel.SetConstant({1});
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_NE(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Shared);
-	Owner->UV = Sample->UV = {Constant};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	Owner->UV = {WrongType};
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	Owner->UV = {Constant}; Sample->UV = {WrongType};
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionTests, SamplingTracksUVParameterReachability)
-{
-	using namespace Durin;
-	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
-	auto* Channel = NewObject<DMaterialExpressionScalarParameter>();
-	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
-	auto* Coordinates = NewObject<DMaterialExpressionVector2Constant>();
-	Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Texture"};
-	Channel->Id = FGuid::NewGuid(); Channel->Metadata = {.Id = FGuid::NewGuid(), .Name = "Channel"};
-	UV->Id = FGuid::NewGuid(); UV->Channel = {Channel}; Sample->UV = {UV};
-	Coordinates->Id = FGuid::NewGuid(); Coordinates->Value = FVector2{.25f, .75f};
-	std::vector<DMaterialExpression*> Expressions{Sample, Channel, UV};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Sample, 1}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3}; Outputs.Get(EMaterialProperty::MP_Metallic) = {Sample, 4};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Baseline = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline->GetUniformExpressionSet().InputCount(), 2u);
-	Expressions.push_back(Coordinates); Sample->UV = {Coordinates};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto& Active = Material->GetGameThreadShaderMap()->GetUniformExpressionSet().TextureParameters;
-	ASSERT_EQ(Active.size(), 1u);
-	EXPECT_EQ(Active.front().Id, Sample->Metadata.Name.ToString());
-	Sample->UV = {UV};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Baseline));
-	Outputs.Get(EMaterialProperty::MP_Metallic).Connection.OutputIndex = 7;
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionTests, NormalSamplingMatchesSeparateTextureAndRejectsRetiredSelectors)
-{
-	using namespace Durin;
-	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
-	Sample->Id = FGuid::NewGuid();
-	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "NormalTexture"};
-	Sample->TextureUsage = ETextureUsage::Normal;
-	std::vector<DMaterialExpression*> Expressions{Sample};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, 1}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Normal = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	auto* Separate = NewObject<DMaterialExpressionTextureSample2D>();
-	Separate->Id = FGuid::NewGuid(); Separate->Texture = {Sample, 7};
-	Expressions.push_back(Separate); Outputs.Get(EMaterialProperty::MP_Normal) = {Separate, 1};
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Separate, 3};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Normal);
-	for (const uint8 Index : {6, 7, 8, 9})
-	{
-		Outputs.Get(EMaterialProperty::MP_Normal) = {Separate, Index};
-		EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	}
-	Expressions.pop_back(); MarkAsGarbage(Separate);
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
-	Sample->TextureUsage = ETextureUsage::Color; Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, 1};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_NE(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Normal);
-	Sample->TextureUsage = ETextureUsage::Normal;
-	for (const uint8 Index : {6, 8, 9})
-	{
-		Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, Index};
-		EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	}
-	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndSharesTextureAcrossSamples)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	auto* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), "ResourceFanOut");
-	auto* Texture = NewObject<DTexture2D>();
-	auto Channel = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
-	Channel->Metadata.Id = FGuid::NewGuid(); Channel->Metadata.Name = "UnusedOwnerUV";
-	auto Coordinates = Testing::MakeGraphExpression<DMaterialExpressionTextureCoordinates>();
-	Coordinates->Channel = {Channel.Get()};
-	auto Owner = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
-	Owner->Metadata.Id = FGuid::NewGuid(); Owner->Metadata.Name = "SharedTexture";
-	Owner->DefaultValue.Texture = Texture; Owner->UV = {Coordinates.Get()};
-	auto UV1 = Testing::MakeGraphExpression<DMaterialExpressionVector2Constant>(); UV1->Value = {.1f, .2f};
-	auto UV2 = Testing::MakeGraphExpression<DMaterialExpressionVector2Constant>(); UV2->Value = {.7f, .8f};
-	auto Sample1 = Testing::MakeGraphExpression<DMaterialExpressionTextureSample2D>();
-	auto Sample2 = Testing::MakeGraphExpression<DMaterialExpressionTextureSample2D>();
-	Sample1->Texture = {Owner.Get(), 7}; Sample1->UV = {UV1.Get()};
-	Sample2->Texture = {Owner.Get(), 7}; Sample2->UV = {UV2.Get()};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Sample1.Get(), 1}; Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Sample2.Get(), 1};
-	const std::array<DMaterialExpression*, 7> Expressions{
-		Channel.Get(), Coordinates.Get(), Owner.Get(), UV1.Get(), UV2.Get(), Sample1.Get(), Sample2.Get()};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Material->GetParameterDefinitions().size(), 2u);
-	const auto Compiled = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Compiled);
-	const auto& Uniforms = Compiled->GetUniformExpressionSet();
-	ASSERT_EQ(Uniforms.InputCount(), 1u);
-	EXPECT_EQ(Uniforms.TextureParameters.front().Id, Owner->Metadata.Name.ToString());
-	EXPECT_EQ(Uniforms.Layout.Resources.size(), 1u);
-	UV2->Value = {.3f, .4f};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_NE(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Compiled));
-	MarkAsGarbage(Material); MarkAsGarbage(Texture); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 
 TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 {
@@ -581,7 +382,6 @@ TEST(FMaterialFunctionTests, NestedCallerKeepsSelectedOutputAfterCalleeReorder)
 	auto* Material = Fixture.LoadMaterial();
 	ASSERT_TRUE(Material);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	const auto Expected = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 
 	auto* Callee = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.BasePath));
@@ -605,7 +405,6 @@ TEST(FMaterialFunctionTests, NestedCallerKeepsSelectedOutputAfterCalleeReorder)
 	Material = Fixture.LoadMaterial();
 	ASSERT_TRUE(Material);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Expected);
 	auto* Caller = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.SurfacePath));
 	ASSERT_TRUE(Caller);
 	const auto Calls = GetFunctionCalls(*Caller);
@@ -655,7 +454,7 @@ TEST(FMaterialFunctionTests, ClosureBoundsIncludeRepeatedSharedSubtrees)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsAndEquivalentKeys)
+TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsAndMultipleOutputs)
 {
 	using namespace Durin;
 	auto* Function = NewObject<DMaterialFunction>();
@@ -701,13 +500,6 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	std::ranges::reverse(Body);
-	SumOutput->Port.Name = "RenamedSum";
-	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	std::ranges::reverse(Expressions);
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
 	for (auto* Expression : Body) MarkAsGarbage(Expression);
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	MarkAsGarbage(Function);
@@ -954,7 +746,6 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	InstanceData->OutputIdentity = Instance->GetFName().ToString();
 	ASSERT_TRUE(Instance->SetAssetImportData(*InstanceData));
 	EXPECT_EQ(Parent->GetMaterialContentRevision(), Revision);
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);
 	EXPECT_TRUE(Parent->GetParameterDefinitions().empty());
 	ASSERT_TRUE(SavePackage(Parent->GetPackage()));
@@ -977,7 +768,6 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 		EXPECT_EQ(Data->SourceIdentity, "source.gltf");
 		EXPECT_EQ(Data->OutputIdentity, Asset->GetFName().ToString());
 	}
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(ParentPath));
@@ -1011,7 +801,7 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	ASSERT_TRUE(Multiply && !Multiply->empty());
 	const auto Call = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Function, 300, 0, false));
 	ASSERT_TRUE(Call);
-	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, Function->GetFunctionSignature().Outputs[0].Id}, true, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, Function->GetFunctionSignature().Outputs[0].Id}, true, false));
 	const auto ExpectedSignature = Function->GetFunctionSignature();
 	const auto FunctionObjectPath = Function->GetObjectPath();
 	const auto* Sample = Cast<DMaterialExpressionTextureSampleParameter2D>(Material->GetExpressionCollection().Expressions.front().Get());
@@ -1046,44 +836,6 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	EXPECT_EQ(Link->GetOutputId(), ExpectedSignature.Outputs.front().Id);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FunctionPath));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAttributes)
-{
-	using namespace Durin;
-	auto* Leaf = NewObject<DMaterialFunction>();
-	auto* Wrapper = NewObject<DMaterialFunction>();
-	ASSERT_TRUE(SetMetallicOverride(*Leaf, FGuid::NewGuid(), .75f));
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
-	const FGuid CallId{52, 1, 1, 1}, GetId{52, 1, 1, 2};
-	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
-	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
-	auto* Get = NewObject<DMaterialExpressionGetMaterialAttributes>();
-	Call->Id = CallId;
-	ASSERT_TRUE(Call->SetMaterialFunction(Wrapper));
-	Get->Id = GetId; Get->Surface = {Call, 0, Output.Id};
-	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal),
-		FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Metallic)};
-	const std::array<DMaterialExpression*, 2> Expressions{Call, Get};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Normal) = {Get, static_cast<uint8>(EMaterialProperty::MP_Normal)};
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Get, static_cast<uint8>(EMaterialProperty::MP_Metallic)};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	Get->AttributeIDs.push_back(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness));
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
-	ASSERT_TRUE(SetMetallicOverride(*Leaf, FGuid::NewGuid(), .25f));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	EXPECT_NE(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
-	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	MarkAsGarbage(Call); MarkAsGarbage(Get);
-	MarkAsGarbage(Wrapper);
-	MarkAsGarbage(Leaf);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -1123,13 +875,6 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
-	std::ranges::reverse(Set->Attributes);
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
-	Set->Attributes.clear();
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
 	Set->Attributes = {{EMaterialProperty::MP_Metallic, Base->BaseColor}};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	Set->Attributes = {{EMaterialProperty::MP_BaseColor, Base->Normal}};

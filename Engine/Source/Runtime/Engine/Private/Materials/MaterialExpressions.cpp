@@ -89,12 +89,6 @@ namespace Durin
 		return DescribeTextureSampleInput(Sample, Index, ReadMode);
 	}
 
-	auto FMaterialExpressionInputInfo::GetCatalogName() const -> std::string_view
-	{
-		if (!CatalogAlias.empty()) return CatalogAlias;
-		return Name.empty() ? "Value" : Name;
-	}
-
 	auto FMaterialExpressionInputInfo::AcceptsType(EMaterialProgramValueType Source) const -> bool
 	{
 		const auto Declared = MaterialPins::FTypes(AcceptedTypes | (Type ? MaterialPins::Type(*Type) : 0));
@@ -264,29 +258,7 @@ namespace Durin
 		return Description ? Description->Connection : nullptr;
 	}
 
-	static auto CaptureBindings(const auto& Root) -> FMaterialOutputBindings
-	{
-		const auto& Attributes = *Root.GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
-		FMaterialOutputBindings Result{Root.UsesMaterialAttributes(), Attributes.GetExpressionId(), Attributes.OutputIndex};
-		Result.Properties.reserve(FMaterialAttributeDefinitionMap::GetDefinitions().size());
-		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-		{
-			const auto Input = Root.GetNumericInputForProperty(Field.Property);
-			Result.Properties.push_back({Input->Connection.GetExpressionId(), Input->Connection.OutputIndex,
-				Input->UseConstant, {Input->Constant.begin(), Input->Constant.end()}});
-		}
-		return Result;
-	}
-	auto CaptureMaterialOutputBindings(const FMaterialRootInputs& Root) -> FMaterialOutputBindings
-	{
-		return CaptureBindings(Root);
-	}
 #if DURIN_WITH_EDITOR
-	auto CaptureMaterialOutputBindings(const DMaterial& Material) -> FMaterialOutputBindings
-	{
-		return CaptureBindings(Material);
-	}
-
 	namespace
 	{
 		auto SameAuthoredFields(const DStructBase& Type, const void* Left, const void* Right) -> bool;

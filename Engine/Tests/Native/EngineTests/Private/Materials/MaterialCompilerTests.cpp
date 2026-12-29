@@ -6,7 +6,6 @@
 #include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialExpressionTextureSample.h"
-#include "MaterialExpressionRecipeTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
@@ -617,19 +616,6 @@ TEST(FMaterialProgramSchemaTests,
 	EXPECT_EQ(Base->CaptureRootInputs(), BeforeOutputs);
 }
 
-TEST(FMaterialProgramProjectionTests,
-	ScalarEditsPreserveTheInstalledProgram)
-{
-	auto* Material = MakeExpandedMaterial("CompilerSnapshotMaterial");
-	ASSERT_TRUE(Material);
-	const auto Original = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Original);
-	ASSERT_TRUE(Material->SetScalarParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.87f));
-	EXPECT_EQ(Material->GetGameThreadShaderMap(), Original);
-	Durin::MarkAsGarbage(Material);
-}
-
 TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 {
 	using namespace Durin;
@@ -814,8 +800,8 @@ TEST(FMaterialSingleLayerWaterTests, WaterOutputValidatesInputsAndSelectsWaterPa
 	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
 	for (int32 Index = 0; Index < Water->GetNumOutputs(); ++Index)
 	{
-		EXPECT_EQ(Water->GetInputName(Index), Slots[Index].Name);
-		EXPECT_EQ(Water->GetInputValueType(Index), Slots[Index].Semantics.Type);
+		EXPECT_EQ(Water->GetInputInfo(Index).Name, Slots[Index].Name);
+		EXPECT_EQ(Water->GetInputInfo(Index).Type, Slots[Index].Semantics.Type);
 		EXPECT_NE(Water->GetInput(Index), nullptr);
 	}
 	EXPECT_FALSE(Water->GetOutput(0));

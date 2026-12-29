@@ -30,6 +30,9 @@ expressions through its authored fields and editor-only data. Expressions
 retain the material as their Outer. Per-property and packed Material Attributes
 connections are stored independently. The selected mode supplies the roots for
 compilation, while inactive connections and defaults remain available for editing.
+Editor change tracking snapshots root connections by expression ID and output
+index so that comparisons survive object replacement. Read the current inputs
+from the material when inspecting an authored graph.
 
 Concrete parameter expressions own their defaults and declaration metadata.
 `DMaterial::GetParameterDefinitions()` projects those expressions into a read-only
@@ -163,12 +166,6 @@ until encoding. Material resources keep no copies of collection defaults.
 Cooked materials retain loaded assets through reflected references because
 the editor expression graph is absent.
 
-Collection tests compile a material that reads a collection through a
-function. They check shader reuse after a default edit and recompilation
-after a schema edit. Vulkan readback checks that a changed default reaches
-the world without an override while the other world keeps its color.
-Game replay reads the cooked default by name before and after an override.
-
 Vertex and pixel shaders bind collection ranges directly. Material uniform
 resource tables contain one texture and one sampler per texture field. Mesh,
 hit-proxy and post-process preparation share the same collection lookup.
@@ -247,14 +244,10 @@ to verify capability changes across variants. Pair it with a fresh
 `MaterialCookTests` export and separate Editor and Game runs of
 `MaterialCookGameDrawTests` using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`.
 
-Expression and compiler tests apply expressions to a material and request synchronous
-preparation through `DMaterialInterface::CacheResourceShadersForRendering`.
-They query the installed program for named parameters, available passes
-and vertex displacement after changes to the authored material. Engine
-owns key generation, cache lookup and compilation scheduling.
-
-A parameter override must reuse the immutable program and ShaderMap while
-changing the rendered result.
+Engine owns compilation, scheduling and reuse. Dynamic parameter overrides
+affect subsequent draws without requiring shader compilation. Callers select
+a configuration and query its readiness, available passes and parameter
+bindings. Shader map addresses and stage ordering are internal details.
 
 Material selection, generated jobs, reload subscriptions, map validation and
 PSO preparation share the full `FShaderTargetIdentity`. Platform, backend,
@@ -276,79 +269,21 @@ finishes, or cancels compilation on that resource. Asset compile queries report
 local requests and authored edit state. Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
 
-1. The game thread resolves the shader-map ID from base material state,
-   effective static overrides, referenced functions and collection schemas,
-   shader configuration and dependencies. Authored requests check installed,
-   pending and registered maps before capturing expression IR.
-2. A miss captures detached graph values and declarations. The manager
-   rechecks the registered map and attaches to matching in-flight work
-   under the same lock used for publication.
-3. On a miss, material translation runs in memory. It follows each entry's roots
-   in the captured module, validates stage use, lowers the selected uniform
-   expressions into one Preshader and generates the remaining shader source.
-   ShaderBuild compiles or reuses the required stage products.
-   The [shader cache contract](../Shaders/ShaderCache.md) owns persisted compiled
-   stage data and repair after cache corruption.
-4. `FMaterialShaderMap::ProcessCompilationResults` validates the stage records
-   and assembles the map. A resident hit and a new result use the same
-   resource validation and publication rules. The game thread checks shader
-   dependencies and verifies the owner's collection schemas and parameters
-   before installing the result. The proxy publication is ordered on the render
-   command stream.
-
-The manager uses `FMaterialShaderMapId` to find work with matching content.
-It assigns a nonzero `CompilingId` to a writable `FMaterialShaderMap`. The
-map tracks its material dependencies, cancellation, job handle, diagnostics
-and request owner. Joining the map reuses its compile ID. The translation
-task captures the graph, environment and layout. Each job returns one shader.
-The manager aggregates results in request order. Finalization pairs each
-result with its entry and validates the entire group before publication.
-Cooked loading derives the expected entries from the registered permutations
-and applies the same contract checks to the serialized stages.
-The game thread installs complete resident maps immediately. Authored and
-cooked callers reuse a single registered map for an ID. Neither the graph
-nor its evaluation plan survives on that map. The editor can
+Rendering and Cook resolve effective static overrides, referenced functions,
+collection schemas, target configuration and shader dependencies. Reuse is
+valid only while those inputs match. The [shader cache](../Shaders/ShaderCache.md)
+owns persisted stage data and recovery from cache corruption. The editor can
 [reconstruct source on demand](MaterialShaderStages.md#independent-stage-products).
-A hit consumes no compile ID or delivery budget and emits no asset compilation
-notification. Cancellation cannot undo an installed map.
 
-Rendering, offline preparation and Cook register dependencies only when
-starting or joining compilation. Each resource retains its compile ID,
-graph capture and layout until delivery or cancellation. Offline preparation
-finishes its resource synchronously. Cook owns a separate resource per
-configuration and polls only resources with a nonzero compile ID.
-The encoder selects captured collections in installed map order and verifies
-their schemas. Cook skips proxy updates, reload tracking and asset notifications.
-The Cook batch validates the captured inputs before reuse.
+Workers operate on captured inputs. Before publication, Engine validates the
+complete set of required stages and bindings and checks that the request
+still belongs to the current owner and configuration. Cooked stages undergo
+the same validation. Offline preparation finishes synchronously. Cook verifies
+collection schemas and skips render proxy updates and editor notifications.
 
-The last consumer to detach cancels unfinished work. Cook waits only for
-tasks that lost their last consumer. A canceled task can drain while
-a replacement runs under the same content key with a different compile ID.
-The manager removes the content lookup at publication and keeps the ID
-registered until worker completion and release of all dependencies.
-
-A published shader map contains only finalized content. The shader map ID
-is the sole cache key for installed, in-flight and resident shader maps.
-Rendering and Cook build it from the same resolved inputs. Layouts share
-permutation selection, graph roots, macros and source paths across matching
-configurations. Each compile environment supplies current source hashes.
-A full reload clears the layout cache before resolving IDs again.
-
-`FMaterial::BeginCacheShaders` reuses a matching live request or installed map.
-Edits detach obsolete consumers before scheduling replacement work.
-Failed, canceled and discarded requests can be retried.
-
-On success, the compiling map moves its validated `FMaterialShaderMapContent`
-into a read-only snapshot for registration. A resident hit reuses the existing
-snapshot. Failure and cancellation publish nothing. The manager queues the
-compile ID once for remaining consumers. Diagnostics stay on the compiling
-map until delivery. Slang generation reads the collection schemas from the
-compilation output. Collection values come from the scene or collection asset.
-Delivery budgets count individual materials.
-Finishing a selected resource removes only that resource from the task's
-dependency list. Each resource receives program diagnostics. A resident hit
-counts only after successful installation. Submission failure returns
-`false` and leaves diagnostics on the resource.
+Canceling a request leaves installed results and other consumers intact.
+Failed, canceled and discarded requests can be retried. Submission failure
+returns `false` and leaves diagnostics on the resource.
 Editor tracks the request through delivery. `HasPendingCompilation` checks
 all local configurations when an Editor operation needs to drain work.
 Selected asset finish resolves current work for that asset. Global finish and
@@ -512,8 +447,8 @@ Pass selection remains a separate renderer decision. The explicit resource,
 shader-map, and proxy getters select prepared state. Preparation is a separate
 request.
 
-Material construction selects a default configuration without allocating a
-compilation resource. Shader preparation and Cook follow the nearest static
+Creating an empty material leaves shader preparation unrequested. Editing follows
+the selected compile mode. Explicit preparation and Cook follow the nearest static
 permutation owner. Drawing selects the nearest resource with a static
 permutation or a depth-write override that differs from its immediate parent.
 In cooked Game, a parameter-only instance inherits that resource and keeps
@@ -529,9 +464,9 @@ or failure diagnostics. Missing configurations stay unallocated on lookup.
 - `FMaterial` owns the game-thread map, effective properties and pending
   shader layout. It installs the render-thread map and
   computes completeness when that map changes. Use `GetRenderingThreadShaderMap`
-  and `IsRenderingThreadShaderMapComplete` only on the render thread. `GetShaderMapId` computes the
-  authored identity or reads the installed cooked identity. `BeginCacheShaders`
-  starts or joins preparation. `FinishCompilation` waits for existing work.
+  and `IsRenderingThreadShaderMapComplete` only on the render thread.
+  `BeginCacheShaders` starts or joins preparation. `FinishCompilation`
+  waits for existing work.
 - `FMaterialResource` derives from `FMaterial` and binds one weak asset owner.
   It resolves the base material through the current parent chain, identifies
   an optional instance and captures the selected graph. Game-thread consumers

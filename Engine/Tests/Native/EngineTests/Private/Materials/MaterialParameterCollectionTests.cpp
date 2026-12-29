@@ -9,14 +9,11 @@
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialFunction.h"
 #include "../../../MaterialTestGraph.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
@@ -273,49 +270,6 @@ TEST_F(FMaterialParameterCollectionTests,
 			ASSERT_TRUE(Durin::Testing::SurfaceGraph(Outputs).Compile());
 	}
 	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-}
-
-TEST_F(FMaterialParameterCollectionTests,
-	FunctionCollectionReusesShadersForDefaultsAndRecompilesOnSchemaChange)
-{
-	auto* Collection = Make<DMaterialParameterCollection>("FunctionCollection");
-	auto Value = MakeDeclaration("Color", EMaterialParameterType::Vector,
-		FVector4(0.25, 0.5, 0.75, 0.0));
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value}));
-	auto* Parameter = Make<DMaterialExpressionCollectionParameter>(
-		"FunctionCollectionParameter");
-	Parameter->Id = FGuid::NewGuid();
-	Parameter->Collection = Collection;
-	Parameter->ParameterId = Value.Id;
-	auto* Terminal = Make<DMaterialExpressionFunctionOutput>("FunctionTerminal");
-	Terminal->Id = FGuid::NewGuid();
-	Terminal->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "Color"};
-	Terminal->Source = {Parameter};
-	auto* Function = Make<DMaterialFunction>("CollectionFunction");
-	const std::array<DMaterialExpression*, 2> Body{Parameter, Terminal};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-
-	auto* Call = Make<DMaterialExpressionFunctionCall>("CollectionFunctionCall");
-	Call->Id = FGuid::NewGuid();
-	ASSERT_TRUE(Call->SetMaterialFunction(Function));
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Terminal->Port.Id};
-	auto* Material = Make<DMaterial>("FunctionCollectionMaterial");
-	const std::array<DMaterialExpression*, 1> Expressions{Call};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto First = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(First);
-
-	Value.DefaultValue = FVector4(0.0, 1.0, 0.0, 0.0);
-	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id, Value.DefaultValue));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(Material->GetGameThreadShaderMap(), First);
-
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, MakeDeclaration("Extra")}));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_NE(Material->GetGameThreadShaderMap(), First);
 }
 
 TEST(FMaterialParameterCollectionPersistenceTests,

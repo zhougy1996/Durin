@@ -42,8 +42,6 @@ visit unrelated material families. Construction without a query performs no disc
   including initialized preview configurations. Inherited parameters use
   the effective override on each interface. Subsequent texture queries
   share the table until discovery ends.
-- `GetDirectMaterialChildren(Parent)` returns admitted material instances whose
-  immediate parent is exactly Parent.
 - `GetMaterialsAffectedByMaterials(Roots)` returns the admitted union of the
   roots and their descendants. `GetMaterialsAffectedByMaterial` is the
   single-root convenience form.
@@ -58,10 +56,7 @@ visit unrelated material families. Construction without a query performs no disc
   Its pointers borrow lifetime from the producing context. Neither the range
   nor its pointers may outlive that context or enter deferred work.
 
-The legacy `GetLoadedDirectMaterialChildren` and `GetLoadedMaterialDependents`
-helpers construct a temporary context and return owned object-key snapshots.
-Use explicit weak references for deferred access. Synchronous production loops
-use the context's raw-pointer ranges.
+Use explicit weak references for deferred access.
 
 ## Component queries
 
@@ -149,9 +144,6 @@ Function and parameter collection dependency queries filter live
 `DMaterialInterface` instances, including derived types, by the dependency
 predicate.
 
-`FMaterialDependencyTests` checks the exact members and object-key order
-specified by each fixture. Coverage includes overlapping roots, cycles, long
-chains, parent edits, undo, reentrant edits and retirement before collection.
 `FMaterialQualificationTests.ObjectQueryCacheCandidateCost` measures CPU time
 for fresh and reused contexts as the number of unrelated live objects grows.
 It checks the returned family against the fixture and imposes no latency

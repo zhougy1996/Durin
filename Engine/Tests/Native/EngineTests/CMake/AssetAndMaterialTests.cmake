@@ -364,7 +364,6 @@ durin_add_native_test(MaterialGraphEditingTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
-		NativeShaderTestDependencies
 		Core
 		CoreDObject
 		Engine
@@ -458,7 +457,6 @@ durin_add_native_test(MaterialEditorInteractionTests
 )
 
 durin_add_native_test(MaterialEditingPersistenceTests
-	${_water_fixture}
 	DOMAINS material material-editing material-editing-persistence
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
 	PRIVATE_SOURCE_OWNER MaterialEditor
@@ -499,9 +497,8 @@ durin_add_native_test(MaterialEditingPersistenceTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
-		$<TARGET_NAME_IF_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
-	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
+	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	EDITOR_ONLY
 )
 
@@ -560,7 +557,6 @@ durin_add_native_test(MaterialCompileShutdownTests
 )
 
 durin_add_native_test(MaterialCookTests
-	${_water_fixture}
 	DOMAINS material material-cook
 	MODULES engine renderer asset-tools asset-forge-builtins static-mesh-build
 	TIMEOUT 300
@@ -587,9 +583,7 @@ durin_add_native_test(MaterialCookTests
 		Mona
 		DurinEd
 		MeshBuilder
-		$<TARGET_NAME_IF_EXISTS:Water>
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )

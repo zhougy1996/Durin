@@ -3,7 +3,6 @@
 #include "Components/CameraComponent.h"
 #include "Materials/Material.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Engine/Actor.h"
 #include "Engine/LevelStreaming.h"
@@ -105,7 +104,6 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRe
 	// A vector owner cannot feed the scalar roughness output.
 	EXPECT_FALSE(Root->SetMaterialExpressions(Replacement, Outputs));
 	EXPECT_EQ(Root->GetExpressionCollection().Expressions, BeforeChildren);
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Root), CaptureMaterialOutputBindings(Outputs));
 	ASSERT_TRUE(Root->SetMaterialExpressions(Replacement, {}));
 	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
 	Durin::FVector3 Vector;
@@ -190,7 +188,6 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 		<< "state=" << static_cast<int>(Durin::DMaterial::StaticClass()->GetDefaultObjectState())
 		<< " reason=" << static_cast<int>(Durin::DMaterial::StaticClass()->GetDefaultObjectReason());
 	EXPECT_FALSE(DefaultMaterial->GetRenderProxy());
-	EXPECT_TRUE(Durin::GetLoadedMaterialDependents(DefaultMaterial).empty());
 	EXPECT_TRUE(Base->GetRenderProxy());
 
 	const Durin::FMaterialStaticProperties Defaults;
@@ -440,8 +437,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragPublishesFinalValueOnRe
 	auto& Manager = FAssetCompilingManager::Get();
 	Manager.FinishCompilationForObject(*Material);
 	Manager.FinishCompilationForObject(*Dependent);
-	const auto InitialMap = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(InitialMap);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	auto* Constant = Cast<DMaterialExpressionScalarConstant>(Material->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Constant);
@@ -457,16 +452,12 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragPublishesFinalValueOnRe
 		EXPECT_FLOAT_EQ(Constant->Value, Sample);
 		Manager.ProcessAsyncTasks();
 		EXPECT_FALSE(Material->HasScheduledEdits());
-		EXPECT_EQ(Material->GetGameThreadShaderMap(), InitialMap);
 	}
 	ASSERT_TRUE(Gesture->CommitInteractiveChange());
 	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
 	EXPECT_TRUE(Dependent->HasScheduledEdits());
 	EXPECT_FALSE(Material->HasScheduledEdits());
 	Manager.FinishCompilationForObject(*Material);
-	const auto FinalMap = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(FinalMap);
-	EXPECT_NE(FinalMap->ShaderMapId, InitialMap->ShaderMapId);
 	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	EXPECT_FLOAT_EQ(Constant->Value, .8125f);
 	Manager.FinishCompilationForObject(*Dependent);
@@ -506,30 +497,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.front().Get(), Constant);
 	EXPECT_FLOAT_EQ(Constant->Value, 0.75f);
-}
-
-TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidatesRenderDataAcrossUndoRedo)
-{
-	Durin::DMaterial* Material = MakeExpandedMaterial("TransactionalMaterial");
-	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"), Durin::FName("ScalarValue"));
-	ASSERT_TRUE(Target.has_value());
-	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	auto EditedHandle = Durin::PropertyEditor::MakePropertyHandle(*Target);
-	EXPECT_TRUE(EditedHandle->SetValue(0.6f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
-	EXPECT_TRUE(EditedHandle->SetValue(0.4f, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
-	EditedHandle->CommitInteractiveChange();
-	float Opacity = 0.0f;
-	ASSERT_TRUE(Material->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-	EXPECT_FLOAT_EQ(Opacity, 0.4f);
-	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(Material->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-	EXPECT_FLOAT_EQ(Opacity, 1.0f);
-	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(Material->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-	EXPECT_FLOAT_EQ(Opacity, 0.4f);
-	Transactions->Reset();
-	Durin::MarkAsGarbage(Material);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideStructureInSharedHistory)

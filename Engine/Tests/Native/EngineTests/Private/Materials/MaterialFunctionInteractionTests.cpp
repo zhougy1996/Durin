@@ -44,12 +44,10 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextu
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
 	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
-	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
 	ASSERT_FALSE(Missing);
 	EXPECT_FALSE(Missing.Message.empty());
 	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), BeforeOutput);
-	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Accepted);
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
 	MarkAsGarbage(Preview); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

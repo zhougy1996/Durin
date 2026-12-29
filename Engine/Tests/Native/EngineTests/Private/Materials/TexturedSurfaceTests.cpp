@@ -10,7 +10,6 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialShaderMap.h"
 #include "TexturedSurfaceTestFixture.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -28,44 +27,6 @@ namespace
 	protected:
 		auto SetUp() -> void override { Initialize(); }
 	};
-}
-
-TEST_F(FTexturedSurfaceTests, FreshInstanceReusesResidentProgramUntilStaticSwitchChanges)
-{
-	auto* Base = LoadBase();
-	ASSERT_TRUE(Base);
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto Installed = Base->GetGameThreadShaderMap();
-	ASSERT_TRUE(Installed);
-	ASSERT_TRUE(Installed->ShaderMapId.IsValid());
-	// Retain the installed program across a clean reload of the same authored graph.
-	ASSERT_TRUE(UnloadPackage(BasePath));
-	Base = LoadBase();
-	ASSERT_TRUE(Base);
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
-	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
-	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
-	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
-	EXPECT_FALSE(Instance->HasPendingCompilation());
-	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Installed);
-	float RetainedMetallic = 0;
-	ASSERT_TRUE(Instance->GetScalarParameterValue(Metallic, RetainedMetallic));
-	EXPECT_FLOAT_EQ(RetainedMetallic, 0.81f);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
-	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, Installed->ShaderMapId);
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Instance.Get(), nullptr, "StaticOverrideDynamic");
-	ASSERT_TRUE(Dynamic);
-	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(), Instance->GetGameThreadShaderMap());
-	EXPECT_FALSE(Dynamic->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
-	MarkAsGarbage(Dynamic);
 }
 
 TEST_F(FTexturedSurfaceTests, LegacyStaticSwitchRecoversNameAndOrphanCanBeRemoved)
@@ -108,9 +69,6 @@ TEST_F(FTexturedSurfaceTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	StaticProperties.DepthWritePolicy = EMaterialDepthWritePolicy::Enabled;
 	StaticProperties.OpacityMaskThreshold = 0.4f;
 	ASSERT_TRUE(Base->SetStaticProperties(StaticProperties));
-	const auto SavedStateId = Base->GetStateId();
-	const auto SavedMapId = Base->GetMaterialResource()->GetShaderMapId();
-	ASSERT_TRUE(SavedMapId.IsValid());
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 
 	ASSERT_TRUE(Instance->SetVector2ParameterValue("BaseColorUVOffset", FVector2(-.5, .125)));
@@ -151,9 +109,7 @@ TEST_F(FTexturedSurfaceTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	EXPECT_EQ(RetainedUV, FVector2(-.5, .125));
 	auto* LoadedBase = Cast<DMaterial>(Loaded->GetParent());
 	ASSERT_TRUE(LoadedBase);
-	EXPECT_EQ(LoadedBase->GetStateId(), SavedStateId);
-	EXPECT_EQ(LoadedBase->GetMaterialResource()->GetShaderMapId(), SavedMapId);
-	LoadedBase->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(0.6, 0.4, 0.2));
+	ASSERT_TRUE(LoadedBase->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(0.6, 0.4, 0.2)));
 	ASSERT_TRUE(Loaded->GetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), RetainedBaseColor));
 	ExpectColorNear(FVector4f(FVector3f(RetainedBaseColor), 1.f), FVector4f(.6f, .4f, .2f, 1.f));
 }

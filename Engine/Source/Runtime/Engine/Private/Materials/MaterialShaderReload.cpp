@@ -4,7 +4,6 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Plugins/PluginResources.h"
 #include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 #include "Asset/Load.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
@@ -62,16 +61,8 @@ namespace Durin::MaterialReload
 		const auto Root = Path.substr(0, Split + 1);
 		const auto& Roots = GetActivePluginResources().ShaderRoots;
 		const auto Found = std::ranges::find(Roots, Root, &FPluginShaderRoot::VirtualRoot);
-		std::filesystem::path Directory;
-		if (Found != Roots.end()) Directory = Found->SourceDirectory;
-		else if (Roots.empty() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			// Direct native tests load engine plugins without project admission.
-			Directory = std::filesystem::path(FPaths::RootDir()) / "Engine/Plugins"
-				/ Path.substr(Prefix.size(), Split - Prefix.size()) / "Shaders";
-		}
-		else return std::unexpected(std::format("Unregistered material shader root {}", Root));
-		const auto File = Directory / Path.substr(Split + 1);
+		if (Found == Roots.end()) return std::unexpected(std::format("Unregistered material shader root {}", Root));
+		const auto File = Found->SourceDirectory / Path.substr(Split + 1);
 		static std::map<std::filesystem::path, std::string> Bodies;
 		static uint64 Generation = 0;
 		const auto Current = GetShaderReloadGeneration();
@@ -258,10 +249,6 @@ namespace Durin::MaterialReload
 		std::set<FRootKey> Candidates = State.Unresolved;
 		if (Changes.bComplete && Changes.bContentOnly)
 		{
-			// Direct module loads have no plugin mount in the shader directory watcher.
-			if (GetActivePluginResources().ShaderRoots.empty())
-				for (const auto& [Key, Root] : State.Roots)
-					if (Key.Path.starts_with("/Plugins/") && Key.Path.ends_with(".slang")) Candidates.insert(Key);
 			for (const auto& Path : Changes.Paths)
 			{
 				if (auto It = State.ByFile.find(Path); It != State.ByFile.end())

@@ -52,8 +52,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto Purpose = GetConstructionPurpose();
 		if (Purpose == EObjectConstructionPurpose::AssetLoad || Purpose == EObjectConstructionPurpose::Duplication) return;
-		if (!IsMaterialCompilationAcceptingRequests())
-			RequestMaterialRecompile(*this);
 #endif
 		InstallMaterialResources();
 	}

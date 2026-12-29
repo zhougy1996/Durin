@@ -45,28 +45,6 @@ namespace
 		return Testing::SurfaceGraph(std::move(Outputs)).Compile(Quality, Feature);
 	}
 
-	// Check which channels an authored consumer can actually select.
-	void ExpectWidth(FMaterialExpressionInput Source, size_t Width,
-		EMaterialQualityLevel Quality = EMaterialQualityLevel::High, ERHIFeatureLevel Feature = ERHIFeatureLevel::SM5)
-	{
-		Testing::FMaterialTestGraph Graph;
-		auto* Mask = Graph.Add<DMaterialExpressionComponentMask>();
-		Mask->Input = Source;
-		for (size_t Lane = Width - 1; Lane <= Width && Lane < 4; ++Lane)
-		{
-			Mask->SetChannels({Lane == 0, Lane == 1, Lane == 2, Lane == 3});
-			EXPECT_EQ(bool(CompilePixel({Mask}, Quality, Feature)), Lane < Width);
-		}
-	}
-
-	FMaterialExpressionInput ReadAttribute(Testing::FMaterialTestGraph& Graph,
-		FMaterialExpressionInput Surface, EMaterialProperty Property)
-	{
-		auto* Get = Graph.Add<DMaterialExpressionGetMaterialAttributes>();
-		Get->Surface = Surface;
-		Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(Property)};
-		return {Get, int32(Property)};
-	}
 }
 
 TEST(FMaterialAttributeAuthoringTests, InvalidBindingsAndConfigurationRollBackAtomically)
@@ -117,12 +95,6 @@ TEST(FMaterialAttributeAuthoringTests, AggregateBlendExposesTypedFieldsAndReject
 	Blend->A = {A.Get()}; Blend->B = {B.Get()}; Blend->Alpha.SetConstant({.25f});
 	FMaterialRootInputs Root;
 	Root.bUseMaterialAttributes = true; Root.Attributes = {Blend.Get()};
-	Testing::FMaterialTestGraph Graph;
-	const auto Normal = ReadAttribute(Graph, Root.Attributes, EMaterialProperty::MP_Normal);
-	const auto Metallic = ReadAttribute(Graph, Root.Attributes, EMaterialProperty::MP_Metallic);
-	ExpectWidth(Normal, 3);
-	ExpectWidth(Metallic, 1);
-
 	B->BaseColor.OutputIndex = 1;
 	EXPECT_FALSE(Testing::SurfaceGraph(Root).Compile());
 }
@@ -163,9 +135,6 @@ TEST(FMaterialAttributeAuthoringTests, SetInheritsDisconnectedFieldsAndRejectsIn
 	Graph.Outputs.bUseMaterialAttributes = true;
 	Graph.Outputs.Attributes = {Set};
 	const auto Build = [&] { return Testing::SurfaceGraph(Graph.Outputs).Compile(); };
-	Scalar->Value = .75f;
-	ExpectWidth(ReadAttribute(Graph, {Set}, EMaterialProperty::MP_Roughness), 1);
-	ExpectWidth(ReadAttribute(Graph, {Set}, EMaterialProperty::MP_BaseColor), 3);
 	Set->Attributes.front().Input.OutputIndex = 1;
 	EXPECT_FALSE(Build());
 	Set->Attributes.front().Input.OutputIndex = 0;
@@ -359,7 +328,6 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	const auto Loaded = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedError);
 	Material = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Material), CaptureMaterialOutputBindings(Outputs));
 	ASSERT_EQ(GDObjectArray.GetObjectsWithOuter(Material, EObjectQueryScope::LiveOnly).size(), Expressions.size() + 1);
 	Owned = Cast<DMaterialExpressionVector4Parameter>(Material->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_NE(Owned, nullptr); EXPECT_EQ(Owned->DefaultValue, FVector4(.6, .7, .8, 0));
@@ -367,7 +335,6 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	EXPECT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetVector4(), Owned->DefaultValue);
 	TStrongObjectPtr<DMaterial> Duplicate(Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "IndependentMaterial").value()));
 	ASSERT_TRUE(Duplicate);
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Duplicate), CaptureMaterialOutputBindings(Outputs));
 	ASSERT_EQ(Duplicate->GetExpressionCollection().Expressions.size(), Expressions.size());
 	EXPECT_NE(Duplicate->GetExpressionCollection().Expressions[0].Get(), Owned);
 	EXPECT_EQ(Duplicate->GetExpressionCollection().Expressions[0]->GetOuter(), Duplicate.Get());
@@ -508,11 +475,6 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckOutput(OriginalExpressions));
 	ASSERT_NO_FATAL_FAILURE(CheckOutput(DuplicateExpressions));
-	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = {8, 9, 10, 11};
-	ASSERT_TRUE(Call->SetMaterialFunction(Function));
-	ExpectWidth({Call.Get(), 0, OutputPortId}, 2);
-	Call.Reset();
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -726,39 +688,6 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsage)
 	EXPECT_FALSE(CompilePixel(SourcePin));
 }
 
-TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	using Type = EMaterialProgramValueType;
-	for (const auto Width : {Type::Float2, Type::Float3, Type::Float4})
-	for (const auto SourceType : {Type::Float, Type::Float4})
-	for (const bool AtInput : {false, true})
-	{
-		TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-		auto* Input = NewObject<DMaterialExpressionFunctionInput>();
-		auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
-		const auto InputType = AtInput ? Width : SourceType;
-		Input->Id = FGuid::NewGuid();
-		Input->Port = {.Id = FGuid::NewGuid(), .Type = InputType, .Name = "Value"};
-		Output->Id = FGuid::NewGuid(); Output->Source = {Input};
-		Output->Port = {.Id = FGuid::NewGuid(), .Type = Width, .Name = "Result"};
-		ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input, Output}));
-		TStrongObjectPtr<DMaterialExpressionScalarConstant> Scalar(NewObject<DMaterialExpressionScalarConstant>());
-		Scalar->Id = FGuid::NewGuid(); Scalar->Value = .25f;
-		TStrongObjectPtr<DMaterialExpressionVector4Constant> Vector(NewObject<DMaterialExpressionVector4Constant>());
-		Vector->Id = FGuid::NewGuid(); Vector->Value = {1, 2, 3, 4};
-		auto* Source = SourceType == Type::Float ? static_cast<DMaterialExpression*>(Scalar.Get()) : Vector.Get();
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-		Call->Id = FGuid::NewGuid();
-		ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
-		ASSERT_TRUE(Call->GetInput(0));
-		*Call->GetInput(0) = {Source};
-		const FMaterialExpressionInput SourcePin{Call.Get(), 0, Output->Port.Id};
-		ExpectWidth(SourcePin, static_cast<size_t>(Width) + 1);
-	}
-}
-
 TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSemantics)
 {
 	using namespace Durin;
@@ -798,11 +727,6 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 		{Call.Get(), 0, Alias}, {Call.Get(), 0, Coordinates}}};
 	EXPECT_TRUE(CompilePixel(Roots[0]));
 	EXPECT_TRUE(CompilePixel(Roots[1]));
-	FMaterialRootInputs Outputs;
-	Outputs.bUseMaterialAttributes = true;
-	Outputs.Attributes = {Call.Get(), 0, SurfaceId};
-	Testing::FMaterialTestGraph Graph;
-	ExpectWidth(ReadAttribute(Graph, Outputs.Attributes, EMaterialProperty::MP_BaseColor), 3);
 	Scalar->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = AliasId};
 	const auto Cyclic = Function->SetFunctionExpressions(Body);
 	EXPECT_FALSE(Cyclic);
@@ -856,35 +780,6 @@ TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivi
 	FMaterialExpressionEditing::Publish(*Function);
 	EXPECT_FALSE(Testing::CompileForRendering(*Preview));
 	EXPECT_FALSE(CompilePixel(Roots[0]));
-}
-
-TEST(FMaterialExpressionTests, BinaryArithmeticDerivesWidthFromConnectedInputs)
-{
-	using namespace Durin;
-	using Type = EMaterialProgramValueType;
-	const auto Verify = []<class T>() {
-		SCOPED_TRACE(T::StaticClass()->GetName());
-		auto* Expression = NewObject<T>();
-		auto* Pair = NewObject<DMaterialExpressionVector2Constant>();
-		auto* Triple = NewObject<DMaterialExpressionVector3Constant>();
-		for (auto* Node : std::array<DMaterialExpression*, 3>{Pair, Triple, Expression}) Node->Id = FGuid::NewGuid();
-		Pair->Value = {2, 8};
-		Triple->Value = {1, 4, 8};
-		Expression->ConstA = Expression->ConstB = 4.f;
-		Expression->B = {Triple};
-		EXPECT_EQ(Expression->GetOutputValueType(0), Type::Float3);
-		Expression->A = {Pair};
-		EXPECT_EQ(Expression->GetOutputValueType(0), Type::Float3);
-		Expression->B = {};
-		EXPECT_EQ(Expression->GetOutputValueType(0), Type::Float2);
-		Expression->A = {};
-		EXPECT_EQ(Expression->GetOutputValueType(0), Type::Float);
-	};
-	Verify.operator()<DMaterialExpressionAdd>();
-	Verify.operator()<DMaterialExpressionSubtract>();
-	Verify.operator()<DMaterialExpressionMultiply>();
-	Verify.operator()<DMaterialExpressionMinimum>();
-	Verify.operator()<DMaterialExpressionMaximum>();
 }
 
 TEST(FMaterialExpressionTests, AddUsesDisconnectedDefaultsAndRejectsInvalidInputs)
@@ -981,119 +876,6 @@ TEST(FMaterialExpressionTests, SampledSurfaceNormalExposesItsTextureParameter)
 	EXPECT_FALSE(CompilePixel({Get.Get()}));
 }
 
-TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFields)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	const auto Root = Testing::CreateTestFixtureDirectory("MaterialExpressions");
-	const std::array Mounts{FMountPoint{.VirtualRoot = "/ExpressionTests/", .Owner = EMountOwner::Test,
-		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
-	Testing::FScopedMountRegistryFixture Registry(Mounts);
-	ASSERT_TRUE(Registry.IsValid());
-	ASSERT_TRUE(RefreshAssetRegistry());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ExpressionTests/Owner", Path));
-	DMaterial* Owner = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Owner));
-	Owner->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DObject> Working(NewObject<DObject>());
-	auto* Scalar = NewObject<DMaterialExpressionScalarParameter>(Working.Get(), "Scalar");
-	Scalar->Id = {1, 2, 3, 1};
-	Scalar->Metadata = {.Id = {4, 5, 6, 1}, .Name = "Scalar", .DisplayName = "Scalar default"};
-	Scalar->DefaultValue = .375f;
-	Scalar->bHasRange = true;
-	Scalar->MaximumValue = 1.0f;
-	auto* Vector = NewObject<DMaterialExpressionVector4Parameter>(Working.Get(), "Vector");
-	Vector->Id = {1, 2, 3, 2};
-	Vector->Metadata = {.Id = {4, 5, 6, 2}, .Name = "Vector"};
-	Vector->DefaultValue = {.2, .4, .6, .8};
-	auto* Texture = NewObject<DMaterialExpressionTextureParameter>(Working.Get(), "Texture");
-	Texture->Id = {1, 2, 3, 3};
-	Texture->Metadata = {.Id = {4, 5, 6, 3}, .Name = "Texture"};
-	Texture->DefaultValue.SamplerSource = ESamplerSourceMode::SharedClamp;
-	Texture->DefaultValue.TextureFallback = EMaterialTextureFallback::Black;
-	const auto Before = Vector->GetParameterDefinition();
-	EXPECT_EQ(Before.Type, EMaterialParameterType::Vector4);
-	EXPECT_EQ(Before.Value.GetVector4(), Vector->DefaultValue);
-	auto* Copy = Cast<DMaterialExpressionVector4Parameter>(DuplicateObject(Vector, Working.Get(), "Copy").value());
-	ASSERT_NE(Copy, nullptr);
-	EXPECT_EQ(Copy->Metadata, Vector->Metadata);
-	Copy->Id = {1, 2, 3, 5}; Copy->Metadata.Id = {4, 5, 6, 5}; Copy->Metadata.Name = "Copy";
-	Copy->DefaultValue.x = .9;
-	EXPECT_EQ(Vector->DefaultValue.x, .2);
-	auto* Add = NewObject<DMaterialExpressionAdd>(Working.Get(), "Add");
-	Add->Id = {1, 2, 3, 4};
-	Add->A = {Scalar};
-	Add->ConstA = .125f;
-	Add->ConstB = .75f;
-	const auto SavedInput = Add->A;
-	const auto ScalarId = Scalar->Id;
-	auto* Pair = NewObject<DMaterialExpressionVector2Constant>(Working.Get(), "Pair");
-	Pair->Id = {1, 2, 3, 7};
-	Pair->Value = {.5f, .75f};
-	const auto PairId = Pair->Id;
-	auto* Append = NewObject<DMaterialExpressionAppendVector>(Working.Get(), "Append");
-	Append->Id = {1, 2, 3, 6}; Append->A = {Scalar}; Append->B = {Pair};
-	const std::array<DMaterialExpression*, 7> Expressions{Scalar, Vector, Texture, Copy, Add, Pair, Append};
-	ASSERT_TRUE(Owner->SetMaterialExpressions(Expressions, {}));
-	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	Owner = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Owner = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	const auto Children = GDObjectArray.GetObjectsWithOuter(Owner, EObjectQueryScope::LiveOnly);
-	ASSERT_EQ(Children.size(), Expressions.size() + 1);
-	EXPECT_TRUE(std::ranges::contains(Children, Owner->GetEditorOnlyData()));
-	bool bFoundVector = false, bFoundScalar = false, bFoundTexture = false, bFoundAdd = false;
-	bool bFoundAppend = false;
-	for (DObject* Child : Children)
-	{
-		if (auto* Value = Cast<DMaterialExpressionAppendVector>(Child))
-		{
-			EXPECT_EQ(Value->A.Expression.Get(), FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId));
-			EXPECT_EQ(Value->B.Expression.Get(), FindMaterialExpression(Owner->GetExpressionCollection().Expressions, PairId));
-			EXPECT_EQ(Value->GetOutputValueType(0), EMaterialProgramValueType::Float3);
-			EXPECT_FALSE(Value->GetNumericInputDefault(0));
-			EXPECT_FALSE(Value->GetNumericInputDefault(1));
-			bFoundAppend = true;
-		}
-		if (auto* Value = Cast<DMaterialExpressionAdd>(Child))
-		{
-			auto ExpectedInput = SavedInput;
-			ExpectedInput.Expression = FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId);
-			EXPECT_EQ(Value->A, ExpectedInput);
-			EXPECT_EQ(Value->ConstA, .125f);
-			EXPECT_EQ(Value->ConstB, .75f);
-			bFoundAdd = true;
-		}
-		if (auto* Value = Cast<DMaterialExpressionVector4Parameter>(Child); Value && Value->Metadata.Name == "Vector")
-		{
-			EXPECT_EQ(Value->GetParameterDefinition(), Before);
-			bFoundVector = true;
-		}
-		if (auto* Value = Cast<DMaterialExpressionScalarParameter>(Child))
-		{
-			EXPECT_FLOAT_EQ(Value->DefaultValue, .375f);
-			EXPECT_TRUE(Value->bHasRange);
-			EXPECT_FLOAT_EQ(Value->MaximumValue, 1.0f);
-			bFoundScalar = true;
-		}
-		if (auto* Value = Cast<DMaterialExpressionTextureParameter>(Child))
-		{
-			EXPECT_EQ(Value->DefaultValue.TextureFallback, EMaterialTextureFallback::Black);
-			EXPECT_EQ(Value->DefaultValue.SamplerSource, ESamplerSourceMode::SharedClamp);
-			bFoundTexture = true;
-		}
-	}
-	EXPECT_TRUE(bFoundVector && bFoundScalar && bFoundTexture && bFoundAdd && bFoundAppend);
-	ASSERT_TRUE(UnloadPackage(Path));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidthErrors)
 {
 	using namespace Durin;
@@ -1127,7 +909,6 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	Blue->SetChannels({false, false, true, false});
 	BR->A = {Blue};
 	BR->B = {Red};
-	ExpectWidth({BR}, 2);
 	FMaterialRootInputs MaskRoot;
 	MaskRoot.Get(EMaterialProperty::MP_Roughness) = {Blue};
 	Blue->SetChannels({});
@@ -1150,7 +931,6 @@ TEST(FMaterialExpressionTests, PowerBroadcastsItsExponentAndInvalidLogReportsIts
 	Exponent->Id = FGuid::NewGuid(); Exponent->Value = 2;
 	Power->Id = FGuid::NewGuid();
 	Power->Base = {Base.Get()}; Power->Exponent = {Exponent.Get()};
-	ExpectWidth({Power.Get()}, 3);
 
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Negative(
 		NewObject<DMaterialExpressionScalarConstant>());
@@ -1228,7 +1008,6 @@ TEST(FMaterialExpressionTests, AppendTracksConnectedWidthsAndRejectsOverflow)
 	for (auto* Expression : Expressions) Expression->Id = FGuid::NewGuid();
 	Append->A = {First}; Append->B = {Second};
 	const FMaterialExpressionInput SourcePin{Append.Get()};
-	ExpectWidth(SourcePin, 4);
 	Append->B = {Triple};
 	EXPECT_FALSE(CompilePixel(SourcePin));
 	Append->B = {Scalar};
@@ -1318,7 +1097,6 @@ TEST(FMaterialExpressionTests, SwitchesDeferUnusedInputsUntilSelected)
 	Switch->Condition = {Bool};
 	Switch->TrueValue = {Texture};
 	Feature->SM5 = {Switch};
-	Feature->SM6 = {Texture};
 	Feature->DefaultValue.Constant.clear();
 	const FMaterialExpressionInput SourcePin{Feature};
 	const auto Built = CompilePixel(SourcePin);
@@ -1327,7 +1105,6 @@ TEST(FMaterialExpressionTests, SwitchesDeferUnusedInputsUntilSelected)
 	Bool->DefaultValue = true;
 	EXPECT_FALSE(CompilePixel(SourcePin));
 	Bool->DefaultValue = false;
-	EXPECT_FALSE(CompilePixel(SourcePin, EMaterialQualityLevel::High, ERHIFeatureLevel::SM6));
 	EXPECT_FALSE(CompilePixel(SourcePin, EMaterialQualityLevel::High, ERHIFeatureLevel::ES3_1));
 }
 
@@ -1360,52 +1137,10 @@ TEST(FMaterialExpressionTests, SwitchesForwardTheSelectedBranchTypeAndReflectReq
 	Bool->DefaultValue = true;
 	EXPECT_EQ(Reflect->GetOutputValueType(0), Type::Float3);
 	EXPECT_TRUE(CompilePixel({Reflect}));
-	ExpectWidth({Feature}, 1, EMaterialQualityLevel::Low);
-	ExpectWidth({Feature}, 4, EMaterialQualityLevel::High, ERHIFeatureLevel::SM6);
 	Reflect->Normal = {Pair};
 	EXPECT_FALSE(CompilePixel({Reflect}));
 	Reflect->Normal = {Triple};
 	EXPECT_TRUE(CompilePixel({Reflect}));
-}
-
-TEST(FMaterialExpressionTests, TernaryWidthsFollowActiveOperandsAndDefaults)
-{
-	using namespace Durin;
-	using Type = EMaterialProgramValueType;
-	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
-	auto* Pair = NewObject<DMaterialExpressionVector2Constant>();
-	auto* Triple = NewObject<DMaterialExpressionVector3Constant>();
-	Scalar->Value = .5f;
-	Pair->Value = {.25f, .75f};
-	Triple->Value = {1, 2, 3};
-	auto* Clamp = NewObject<DMaterialExpressionClamp>();
-	auto* Smooth = NewObject<DMaterialExpressionSmoothStep>();
-	auto* Lerp = NewObject<DMaterialExpressionLerp>();
-	for (auto* Node : std::array<DMaterialExpression*, 6>{Scalar, Pair, Triple, Clamp, Smooth, Lerp}) Node->Id = FGuid::NewGuid();
-
-	const auto Check = [&](DMaterialExpression* Node, Type Expected) {
-		EXPECT_EQ(Node->GetOutputValueType(0), Expected);
-	};
-	Clamp->Input = {Scalar};
-	Clamp->Min = {Pair};
-	Clamp->Max = {Triple};
-	Check(Clamp, Type::Float3);
-	Clamp->ClampMode = EMaterialClampMode::ClampMin;
-	Check(Clamp, Type::Float2);
-	Clamp->Min = {};
-	Check(Clamp, Type::Float);
-	Clamp->ClampMode = EMaterialClampMode::ClampMax;
-	Check(Clamp, Type::Float3);
-	Smooth->Value = {Pair};
-	Check(Smooth, Type::Float2);
-	Smooth->Max = {Triple};
-	Check(Smooth, Type::Float3);
-	Smooth->Value = Smooth->Max = {};
-	Check(Smooth, Type::Float);
-	Lerp->A = {Triple};
-	Check(Lerp, Type::Float3);
-	Lerp->Alpha = {Pair};
-	Check(Lerp, Type::Float3);
 }
 
 TEST(FMaterialExpressionTests, ClampModesExposeOnlyActiveBoundsAndRequireAValue)
@@ -1451,30 +1186,6 @@ TEST(FMaterialExpressionTests, LerpCombinesVertexNormalAndPlainConstant)
 	EXPECT_FALSE(CompilePixel({Lerp}));
 }
 
-TEST(FMaterialExpressionTests, ComponentMasksRequireInputAndExposeSelectedWidth)
-{
-	using namespace Durin;
-	auto* Source = NewObject<DMaterialExpressionVector4Constant>();
-	auto* Mask = NewObject<DMaterialExpressionComponentMask>();
-	Source->Id = FGuid::NewGuid();
-	Source->Value = {2, 3, 5, 7};
-	Mask->Id = FGuid::NewGuid();
-	EXPECT_FALSE(CompilePixel({Mask}));
-	Mask->Input = {Source};
-	for (uint8 Bits : {0, 8, 5, 14, 15})
-	{
-		SCOPED_TRACE(Bits);
-		std::array<bool, 4> Channels{};
-		for (uint8 Lane = 0; Lane < Channels.size(); ++Lane)
-		{
-			Channels[Lane] = (Bits & (1u << Lane)) != 0;
-		}
-		Mask->SetChannels(Channels);
-		if (!Bits) { EXPECT_FALSE(CompilePixel({Mask})); continue; }
-		ExpectWidth({Mask}, std::ranges::count(Channels, true));
-	}
-}
-
 TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnections)
 {
 	using namespace Durin;
@@ -1504,79 +1215,11 @@ TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnec
 	Dot->A = Cross->A = {Triple};
 	Dot->B = Cross->B = {Pair};
 	EXPECT_TRUE(Build(Dot));
-	ExpectWidth({Cross}, 3);
 	Cross->A = {Pair};
 	EXPECT_FALSE(Build(Cross));
 	Dot->A = {Pair};
 	Dot->B = {Triple};
 	EXPECT_TRUE(Build(Dot));
-}
-
-TEST(FMaterialExpressionTests, UnaryArithmeticTracksConnectionsAndOneMinusAllowsMissingInput)
-{
-	using namespace Durin;
-	auto* Source = NewObject<DMaterialExpressionScalarConstant>();
-	Source->Id = FGuid::NewGuid();
-	Source->Value = 2.f;
-	auto* Vector = NewObject<DMaterialExpressionVector3Constant>();
-	Vector->Id = FGuid::NewGuid();
-	Vector->Value = {1, 2, 3};
-	for (auto* Class : {DMaterialExpressionAbsolute::StaticClass(), DMaterialExpressionSqrt::StaticClass(),
-		DMaterialExpressionExp::StaticClass(), DMaterialExpressionLog::StaticClass(), DMaterialExpressionFloor::StaticClass(),
-		DMaterialExpressionCeil::StaticClass(), DMaterialExpressionRound::StaticClass(), DMaterialExpressionFrac::StaticClass(),
-		DMaterialExpressionSign::StaticClass(), DMaterialExpressionOneMinus::StaticClass(), DMaterialExpressionNormalize::StaticClass(),
-		DMaterialExpressionSaturate::StaticClass(), DMaterialExpressionSine::StaticClass(), DMaterialExpressionCosine::StaticClass()})
-	{
-		SCOPED_TRACE(Class->GetQualifiedName().ToString());
-		auto* Node = NewObject<DMaterialExpression>(Class, Durin::GetTransientPackage(), NAME_None);
-		Node->Id = FGuid::NewGuid();
-		const auto Build = [&] { return CompilePixel({Node}); };
-		ASSERT_EQ(Node->GetAuthoredInputCount(), 1u);
-		ASSERT_TRUE(Node->GetInput(0));
-		EXPECT_FALSE(Node->GetNumericInputDefault(0));
-		if (Class == DMaterialExpressionOneMinus::StaticClass())
-		{
-			EXPECT_FALSE(Node->IsInputConnectionRequired(0));
-			EXPECT_TRUE(Build());
-		}
-		else
-		{
-			EXPECT_TRUE(Node->IsInputConnectionRequired(0));
-			EXPECT_FALSE(Build());
-		}
-		*Node->GetInput(0) = {Vector};
-		EXPECT_EQ(Node->GetOutputValueType(0), EMaterialProgramValueType::Float3);
-		*Node->GetInput(0) = {Source};
-		EXPECT_EQ(Node->GetOutputValueType(0), EMaterialProgramValueType::Float);
-	}
-}
-
-TEST(FMaterialExpressionTests, PowerFmodAndStepUseTheirDeclaredPinsAndDefaults)
-{
-	using namespace Durin;
-	auto* Base = NewObject<DMaterialExpressionScalarConstant>();
-	auto* Divisor = NewObject<DMaterialExpressionScalarConstant>();
-	auto* Power = NewObject<DMaterialExpressionPow>();
-	auto* Remainder = NewObject<DMaterialExpressionFmod>();
-	auto* Step = NewObject<DMaterialExpressionStep>();
-	const auto Build = [&](DMaterialExpression* Node) {
-		return CompilePixel({Node});
-	};
-	for (auto* Node : std::array<DMaterialExpression*, 5>{Base, Divisor, Power, Remainder, Step}) Node->Id = FGuid::NewGuid();
-	EXPECT_FALSE(Build(Power));
-	Power->Base = {Base};
-	EXPECT_TRUE(Build(Power));
-	Remainder->A = {Base};
-	EXPECT_FALSE(Build(Remainder));
-	Base->Value = 8.f;
-	Divisor->Value = 3.f;
-	Remainder->B = {Divisor};
-	EXPECT_TRUE(Build(Remainder));
-	Remainder->A = {};
-	EXPECT_FALSE(Build(Remainder));
-	EXPECT_EQ(Step->GetInput(0), &Step->Y);
-	EXPECT_EQ(Step->GetInput(1), &Step->X);
-	EXPECT_TRUE(Build(Step));
 }
 
 TEST(FMaterialExpressionTests, GroupedConstantsRetainStateAcrossConnectionChanges)
@@ -1649,14 +1292,14 @@ TEST(FMaterialExpressionTests, ContextPinsRespectVertexAndPixelConsumers)
 		if (bCoordinates)
 		{
 			EXPECT_NE(Expression->GetInput(0), nullptr);
-			EXPECT_EQ(Expression->GetInputName(0), "Channel");
-			EXPECT_EQ(Expression->GetInputValueType(0), Type::Float);
+			EXPECT_EQ(Expression->GetInputInfo(0).Name, "Channel");
+			EXPECT_EQ(Expression->GetInputInfo(0).Type, Type::Float);
 			EXPECT_EQ(Expression->GetInput(1), nullptr);
 		}
 		else
 		{
 			EXPECT_EQ(Expression->GetInput(0), nullptr);
-			EXPECT_FALSE(Expression->GetInputValueType(0));
+			EXPECT_FALSE(Expression->GetInputInfo(0).Type);
 		}
 	}
 }

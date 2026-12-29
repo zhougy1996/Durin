@@ -1,3 +1,4 @@
+#include "WaterProjectTestSupport.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -27,13 +28,14 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FWaterProjectEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 TEST(FWaterZoneTests, RemovingTheZoneChangesTheImageButPreservesWaterQueries)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
+	Durin::FWorldSubsystemRegistration WaterRegistration({.Type = Durin::DWaterSubsystem::StaticClass()});
 	const auto GameContent = Testing::GetTestWorkDirectory() / "GameContent";
 	std::filesystem::create_directories(GameContent);
 	const std::array Definitions{FMountPoint{
@@ -45,7 +47,6 @@ TEST(FWaterZoneTests, RemovingTheZoneChangesTheImageButPreservesWaterQueries)
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	ASSERT_TRUE(RefreshAssetRegistry());
-	FModuleManager::Get().LoadModuleChecked("Water");
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();

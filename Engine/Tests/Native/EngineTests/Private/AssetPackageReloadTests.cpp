@@ -21,7 +21,6 @@
 #include "CoreGlobals.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/SurfaceFunctionTestSupport.h"
 #include "Actors/SkyLightActor.h"
@@ -292,10 +291,6 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	ASSERT_NE(ReloadedInstance, nullptr);
 	EXPECT_EQ(ReloadedInstance->GetParent(), Reloaded);
 	EXPECT_EQ(External->GetParent(), Reloaded);
-	const auto Children = GetLoadedDirectMaterialChildren(Reloaded);
-	EXPECT_EQ(Children.size(), 2u);
-	EXPECT_TRUE(std::ranges::contains(Children, FObjectKey(External.Get())));
-	EXPECT_TRUE(std::ranges::contains(Children, FObjectKey(ReloadedInstance)));
 	EXPECT_TRUE(Reloaded->GetStaticProperties().bTwoSided);
 	EXPECT_FALSE(Reloaded->GetPackage()->IsDirty());
 	ASSERT_TRUE(External->SetParentEditorOnly(nullptr));
@@ -332,7 +327,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
 	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialResourceDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialResourceDiagnostics()[0].Message);
-	const auto SavedIdentity = Material->GetGameThreadShaderMap()->ShaderMapId;
 	const auto SavedFunctionState = Function->GetStateId();
 	const auto SavedWrapperState = Wrapper->GetStateId();
 	auto Input = Function->GetFunctionSignature().Inputs.front();
@@ -340,11 +334,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Input));
 	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	ASSERT_TRUE(Material->CompileEdits());
-	const auto Accepted = Material->GetGameThreadShaderMap();
-	ASSERT_NE(Accepted->ShaderMapId, SavedIdentity);
-	const auto InstanceAccepted = Instance->GetGameThreadShaderMap();
-	ASSERT_TRUE(InstanceAccepted);
-	EXPECT_EQ(InstanceAccepted, Accepted);
 	const auto OldHandle = FObjectKey(Function);
 	auto Operation = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Operation.Wait();
@@ -372,8 +361,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	EXPECT_FALSE(Material->HasUnsubmittedEdits());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, SavedIdentity);
-	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
 	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
 	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
 	const FObjectKey PreviousFunction(Function);

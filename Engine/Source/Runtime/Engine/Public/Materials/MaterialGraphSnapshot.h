@@ -21,6 +21,24 @@ namespace Durin
 		auto operator==(const FMaterialGraphLayoutSnapshot&) const -> bool = default;
 	};
 
+	// Historical comparisons use authored identities, independent of managed object lifetime.
+	struct FMaterialOutputBindings
+	{
+		struct FPropertyBinding
+		{
+			FGuid Source;
+			int32 OutputIndex;
+			bool UseConstant;
+			std::vector<float> Constant;
+			auto operator==(const FPropertyBinding&) const -> bool = default;
+		};
+		bool UseMaterialAttributes = false;
+		FGuid AttributeSource;
+		int32 AttributeOutputIndex = 0;
+		std::vector<FPropertyBinding> Properties;
+		auto operator==(const FMaterialOutputBindings&) const -> bool = default;
+	};
+
 	struct FMaterialGraphSnapshot
 	{
 		FMaterialGraphLayoutSnapshot Layout;

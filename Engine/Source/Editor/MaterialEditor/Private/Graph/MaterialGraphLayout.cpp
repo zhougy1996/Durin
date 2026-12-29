@@ -11,29 +11,6 @@ namespace Durin::MaterialEditor
 {
 	using namespace GraphEditInternals;
 
-	namespace
-	{
-		auto ApplyPositions(const DMaterialGraph& Graph, std::span<const FMaterialGraphNodePosition> Positions,
-			FMaterialGraphPresentation& Presentation, std::string* OutError) -> bool
-		{
-			for (const auto& Position : Positions)
-			{
-				const auto* Node = Graph.ResolveNode(Position.Node);
-				if (!Node)
-					return FailWithError(OutError, "A moved material graph node does not exist.");
-				if (Position.X < -MaterialGraphPresentationCoordinateLimit || Position.X > MaterialGraphPresentationCoordinateLimit
-					|| Position.Y < -MaterialGraphPresentationCoordinateLimit || Position.Y > MaterialGraphPresentationCoordinateLimit)
-					return FailWithError(OutError, "A material graph position is outside the supported coordinate range.");
-				const auto Id = Node->GetView().Node.Id;
-				const auto It = std::ranges::find(Presentation.Nodes, Id, &FMaterialGraphNodePresentation::NodeId);
-				if (It == Presentation.Nodes.end()) Presentation.Nodes.push_back({Id, Position.X, Position.Y});
-				else { It->X = Position.X; It->Y = Position.Y; }
-			}
-			return true;
-		}
-
-	}
-
 	auto FMaterialGraphGeometry::GetMetrics()
 		-> const FMaterialGraphCanvasMetrics&
 	{
@@ -121,18 +98,6 @@ namespace Durin::MaterialEditor
 		});
 		if (!Result) return FailWithError(OutError, Result.Message);
 		return true;
-	}
-
-	auto DMaterialGraph::CalculateLayout(
-		std::span<const FGuid> NodeIds,
-		FMaterialGraphPresentation& OutPresentation, std::string* OutError) const -> bool
-	{
-		if (OutError) OutError->clear();
-		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
-		OutPresentation = ReadGraphPresentation(*Owner.Get());
-		std::vector<FMaterialGraphNodePosition> Positions;
-		if (!CalculateLayoutPositions(NodeIds, OutPresentation, Positions, OutError)) return false;
-		return ApplyPositions(*this, Positions, OutPresentation, OutError);
 	}
 
 	auto DMaterialGraph::CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,

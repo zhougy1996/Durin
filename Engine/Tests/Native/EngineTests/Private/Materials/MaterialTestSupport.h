@@ -1,15 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "MaterialExpressionRecipeTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
 #include "Texture/TextureDefines.h"
-#include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialIR.h"
-#include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
-#include "Materials/MaterialExpressionVector.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 
 #include "StaticMeshTestAccess.h"
@@ -31,7 +25,6 @@
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "PropertyEditor/PropertyEditing.h"
 #include "DObject/Class.h"
 #include "StaticMeshMaterialSlotDetails.h"
 #include "Workspace/LevelEditorContext.h"
@@ -83,28 +76,6 @@ namespace
 	{
 		std::ofstream Stream(Path, std::ios::binary | std::ios::trunc);
 		Stream.write(reinterpret_cast<const char*>(MaterialTexturePngBytes), sizeof(MaterialTexturePngBytes));
-	}
-
-	auto ContainsSerializedField(const Durin::ObjectPackage::FLinkerTables& Linker,
-		std::string_view Name) -> bool
-	{
-		auto Contains = [&](auto& Self, const auto& Value) -> bool {
-			for (const auto& Tag : Value.Properties)
-				if (Tag.FieldName == Name || Self(Self, Tag.Value)) return true;
-			if constexpr (requires { Value.Elements; })
-				for (const auto& Element : Value.Elements)
-					if (Self(Self, Element)) return true;
-			return false;
-		};
-		return std::ranges::any_of(Linker.Exports, [&](const auto& Export) { return Contains(Contains, Export); });
-	}
-
-	auto ContainsSerializedField(Durin::FByteView Bytes,
-		const Durin::FPackagePath& PackagePath, std::string_view Name) -> bool
-	{
-		Durin::ObjectPackage::FLinkerTables Linker;
-		return Durin::ObjectPackage::ReadPackage(Bytes, {}, PackagePath, Linker)
-			&& ContainsSerializedField(Linker, Name);
 	}
 
 	auto ReplaceAll(std::string& Text, std::string_view From, std::string_view To) -> void
@@ -320,104 +291,5 @@ namespace
 			->MaterialSlots.push_back(
 				{std::string(Name),
 					static_cast<uint32>(Index)});
-	}
-
-	auto MakeMaterialValueTarget(Durin::DMaterial* Material, const Durin::FGuid& Id, Durin::FName FieldName)
-		-> std::optional<Durin::FPropertyEditTarget>
-	{
-		using namespace Durin;
-		for (const auto& Expression : Material->GetExpressionCollection().Expressions)
-			if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()); Parameter && Parameter->Metadata.Id == Id)
-			{
-				auto* Field = Parameter->GetClass()->FindPropertyByName("DefaultValue");
-				if (FieldName != FName("ScalarValue") || !Cast<DMaterialExpressionScalarParameter>(Parameter) || !Field) return std::nullopt;
-				return FPropertyEditTarget::ForMember(Parameter, Field);
-			}
-		return std::nullopt;
-	}
-}
-
-namespace
-{
-	struct FDualLayerRustFixture
-	{
-		std::vector<Durin::FMaterialParameterDefinition> Definitions;
-		Durin::Testing::FTestMaterialExpressionGraph Graph;
-	};
-
-	inline auto MakeDualLayerRustFixture() -> FDualLayerRustFixture
-	{
-		using namespace Durin;
-		auto Numeric = [](const char* Name, EMaterialParameterType Type,
-			FMaterialParameterValue Value) {
-			FMaterialParameterDefinition Result;
-			Result.Id = FGuid::NewGuid(); Result.Name = FName(Name);
-			Result.DisplayName = Name; Result.Type = Type; Result.Value = Value;
-			return Result;
-		};
-		auto Texture = [](const char* Name, EMaterialTextureFallback Fallback) {
-			FMaterialParameterDefinition Result;
-			Result.Id = FGuid::NewGuid(); Result.Name = FName(Name);
-			Result.DisplayName = Name; Result.Type = EMaterialParameterType::Texture;
-			Result.Value = FMaterialParameterValue::MakeTexture(nullptr, {}, Fallback);
-			Result.TextureUsage = Fallback == EMaterialTextureFallback::FlatRGNormal ? ETextureUsage::Normal : ETextureUsage::Color;
-			return Result;
-		};
-		std::vector<FMaterialParameterDefinition> Definitions{
-			Texture("MetalColorTexture", EMaterialTextureFallback::White),
-			Texture("MetalNormalTexture", EMaterialTextureFallback::FlatRGNormal),
-			Texture("RustColorTexture", EMaterialTextureFallback::White),
-			Texture("RustNormalTexture", EMaterialTextureFallback::FlatRGNormal),
-			Texture("RustMaskTexture", EMaterialTextureFallback::Black),
-			Numeric("RustAmount", EMaterialParameterType::Scalar,
-				FMaterialParameterValue::MakeScalar(0.35f)),
-			Numeric("RustTiling", EMaterialParameterType::Scalar,
-				FMaterialParameterValue::MakeScalar(2.0f))};
-		const FGuid RustAmountId = Definitions[5].Id;
-		Testing::FTestMaterialExpressionGraph Graph;
-		auto Add = [&](auto Opcode, EMaterialProgramValueType Type,
-			std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}) {
-			return Testing::MakeLink(Graph.Add(Opcode, Type, std::move(Inputs), ParameterId, {}, Definitions));
-		};
-		auto Swizzle = [&](FMaterialExpressionInput Input,
-			EMaterialProgramValueType Type, std::initializer_list<uint8> Channels) {
-			const auto Result = Add(MIR::EValueKind::Swizzle, Type, {Input});
-			std::array<bool, 4> Selected{};
-			for (uint8 Channel : Channels) Selected.at(Channel) = true;
-			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels(Selected);
-			return Result;
-		};
-		const auto Channel = Add(MIR::EValueKind::Constant,
-			EMaterialProgramValueType::Float);
-		const auto UV = Add(MIR::EExternal::UVChannel,
-			EMaterialProgramValueType::Float2, {Channel});
-		const auto Tiling = Add(MIR::EParameter::Parameter,
-			EMaterialProgramValueType::Float, {}, Definitions[6].Id);
-		const auto Tiling2 = Add(MIR::EComposite::Splat2,
-			EMaterialProgramValueType::Float2, {Tiling});
-		const auto ScaledUV = Add(MIR::EOperator::Multiply,
-			EMaterialProgramValueType::Float2, {UV, Tiling2});
-		auto Sample = [&](size_t DefinitionIndex) {
-			const auto Parameter = Add(MIR::EParameter::TextureParameter,
-				EMaterialProgramValueType::Texture2D, {}, Definitions[DefinitionIndex].Id);
-			return Add(MIR::ETexture::TextureSample2D,
-				EMaterialProgramValueType::Float4, {Parameter, ScaledUV});
-		};
-		const auto MetalColor = Swizzle(Sample(0), EMaterialProgramValueType::Float3, {0, 1, 2});
-		auto MetalNormal = Sample(1); MetalNormal.OutputIndex = 1;
-		const auto RustColor = Swizzle(Sample(2), EMaterialProgramValueType::Float3, {0, 1, 2});
-		auto RustNormal = Sample(3); RustNormal.OutputIndex = 1;
-		const auto RustMask = Swizzle(Sample(4), EMaterialProgramValueType::Float, {0});
-		const auto Amount = Add(MIR::EParameter::Parameter,
-			EMaterialProgramValueType::Float, {}, RustAmountId);
-		const auto WeightedMask = Add(MIR::EOperator::Multiply,
-			EMaterialProgramValueType::Float, {RustMask, Amount});
-		const auto Alpha = Add(MIR::EOperator::Saturate,
-			EMaterialProgramValueType::Float, {WeightedMask});
-		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::EOperator::Lerp,
-			EMaterialProgramValueType::Float3, {MetalColor, RustColor, Alpha});
-		Graph.Outputs.Get(EMaterialProperty::MP_Normal) = Add(MIR::EOperator::Lerp,
-			EMaterialProgramValueType::Float3, {MetalNormal, RustNormal, Alpha});
-		return {std::move(Definitions), std::move(Graph)};
 	}
 }
