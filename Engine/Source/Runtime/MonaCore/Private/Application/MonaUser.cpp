@@ -9,7 +9,7 @@ namespace Durin
 		{
 		case EMonaInput::Down: Root.Pointer().PressedButtons |= 1; break;
 		case EMonaInput::Up: Root.Pointer().PressedButtons &= ~1; break;
-		case EMonaInput::ContextMenu: Root.Pointer().PressedButtons |= 2; break;
+		case EMonaInput::RightDown: Root.Pointer().PressedButtons |= 2; break;
 		case EMonaInput::RightUp: Root.Pointer().PressedButtons &= ~2; break;
 		case EMonaInput::MiddleDown: Root.Pointer().PressedButtons |= 4; break;
 		case EMonaInput::MiddleUp: Root.Pointer().PressedButtons &= ~4; break;

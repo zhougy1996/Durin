@@ -713,7 +713,7 @@ MBorder paints behind one child. `MButton::SetOnHoverChanged` reports entry and 
 
 A physical right press starts a gesture. A right release ends it. A context invocation requests actions for a live target and may also originate from the keyboard. For release-driven controls, retain the initiating modifiers and stable hit identity, revalidate the target on release and suppress invocation after scrolling, drag, camera navigation, capture loss or recycling. A single gesture has one invocation owner. Leave left-button input independent.
 
-The current native adapter still sends `EMonaInput::ContextMenu` on right **press** in logical surface coordinates and `RightUp` on release. Existing rows consume the press directly. The scene viewport already gates its context click on release. Migrate each consumer with its router so it cannot open twice.
+The native adapter sends `RightDown` and `RightUp`. An unclaimed release on the original live leaf bubbles one `EMonaInput::ContextMenu` with the press modifiers. A right press outside an open stack dismisses it and resolves a new hit after layout. The scene viewport owns captured camera gestures and its release decision. Shift+F10 routes to the focused path at its center. A widget can use `PushMenu` with this logical surface point to summon through its own application.
 
 Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation. Existing panel-local menus still share this dialog mechanism until their callers migrate.
 

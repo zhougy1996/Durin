@@ -46,8 +46,7 @@ namespace Durin
 	{
 		if (Session.IsDragDropping()) return false;
 		const auto Delta = Event.Position - *Pointer().DragOrigin;
-		constexpr float Threshold = 5.f;
-		if (Delta.x * Delta.x + Delta.y * Delta.y < Threshold * Threshold) return false;
+		if (Delta.x * Delta.x + Delta.y * Delta.y < DragTriggerDistance * DragTriggerDistance) return false;
 		Pointer().Click = {};
 		Pointer().DragOrigin.reset();
 		auto Source = GetCapture();

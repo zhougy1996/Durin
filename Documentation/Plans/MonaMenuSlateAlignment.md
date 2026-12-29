@@ -9,7 +9,12 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1 and 2 have passed non-interactive coverage. Continue Stage 3 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Continue Stage 4 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+
+### Stage 3 evidence
+
+- The router tracks a weak press target per pointer. Tests cover retained modifiers, release once, move-away-and-back, wheel, capture loss, cancellation, tree recycling, Shift+F10 and a second right-click outside a live popup. The viewport owns its raw camera press and release.
+- macOS arm64 Debug ViewportTests, EditorHierarchyTests, EditorPropertyTests, MaterialEditorInteractionTests, ContentBrowserWorkflowTests, EditorShellTests and MonaViewportTests passed. See `Build/MenuStage1/stage3.xml` and `stage3viewport.xml`. Exercise list and tile selection with the integrated browser and search focus with the graph. Native replay remains pending.
 
 ### Stage 2 evidence
 
@@ -117,7 +122,7 @@ Exit when the same command has matching state and shortcut in the bar, overflow 
 
 Depends on Stages 1 and 2. Follow `Runtime/Slate/Public/Widgets/Views/STableRow.h` and `Runtime/Slate/Private/Widgets/Views/STableViewBase.cpp`.
 
-- [ ] Split raw right-button down from menu invocation in [pointer routing](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Preserve modifiers on release. Invoke `OnContextMenuOpening` once on an eligible release. Cancel pending gestures on scrolling, dragging, capture loss, deactivation or recycled targets. Keep viewport camera capture and graph panning under their respective gesture owners.
+- [x] Split raw right-button down from menu invocation in [pointer routing](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Preserve modifiers on release. Invoke `OnContextMenuOpening` once on an eligible release. Cancel pending gestures on scrolling, dragging, capture loss, deactivation or recycled targets. Keep viewport camera capture and graph panning under their respective gesture owners.
 - [ ] Select an unselected hit, retain a selected multi-selection and resolve blank space separately. Define outside dismissal and a second right-click on a different target so no stale command fires. Keep keyboard invocation independent of pointer gestures.
 - [ ] Verify immediate focus, searchable content, arrow navigation, Enter, Escape, focus loss and restoration to a live invoker. Preserve a command's new focus after rename or dialog launch.
 

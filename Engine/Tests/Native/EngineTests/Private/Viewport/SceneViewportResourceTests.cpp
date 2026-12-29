@@ -902,7 +902,7 @@ namespace Durin
 		EXPECT_FALSE(Move.bLeftMousePressed);
 		Root.LoseCapture();
 		EXPECT_TRUE(Image->Sample().bCancel);
-		Root.Dispatch({EMonaInput::ContextMenu, {60, 120}});
+		Root.Dispatch({EMonaInput::RightDown, {60, 120}});
 		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::W});
 		auto Navigation = Image->Sample();
 		EXPECT_TRUE(Navigation.bRightMouseDown && Navigation.bMoveForward);
@@ -918,7 +918,7 @@ namespace Durin
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
 		ASSERT_TRUE(Root.SetSurface({640, 360}, 2) && Root.SetContent(View));
 		Root.Update();
-		auto Press = [&] { Root.Dispatch({EMonaInput::ContextMenu, {100, 80}}); };
+		auto Press = [&] { Root.Dispatch({EMonaInput::RightDown, {100, 80}}); };
 		auto Release = [&] { Root.Dispatch({EMonaInput::RightUp, {100, 80}}); };
 		Press();
 		EXPECT_FALSE(View->TakeContextClick());
@@ -944,7 +944,7 @@ namespace Durin
 		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::W});
 		Release();
 		EXPECT_FALSE(View->TakeContextClick());
-		Root.Dispatch({EMonaInput::ContextMenu, {100, 80}, EKey::None, 0, EKeyModFlags::Alt});
+		Root.Dispatch({EMonaInput::RightDown, {100, 80}, EKey::None, 0, EKeyModFlags::Alt});
 		Release();
 		EXPECT_FALSE(View->TakeContextClick());
 		Press();

@@ -34,6 +34,7 @@ namespace Durin
 		friend class FMonaWidgetRoot;
 		friend struct FMonaEventRouter;
 	public:
+		MONACORE_API static auto FindFocus(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MWidget>;
 		MONACORE_API auto Push(const FWidgetPath& OwnerPath, const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation,
 			const FPopupTransitionEffect& Effect, bool FocusImmediately = true, FVector2d SummonLocationSize = {},
 			std::optional<EPopupMethod> Method = {}, bool CollapsedByParent = true,
@@ -108,7 +109,6 @@ namespace Durin
 		auto Find(const MWidget* Anchor) const -> size_t;
 		auto IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool;
 		auto InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>;
-		static auto FindFocus(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MWidget>;
 		auto Open(const FWidgetPath& Path, const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<FMenu>& Menu,
 			const std::shared_ptr<MWidget>& InitialFocus, int32 FocusUserIndex) -> std::shared_ptr<IMenu>;
 		auto Attach(FMonaWidgetRoot& Root, const std::shared_ptr<FMenu>& Menu, const std::shared_ptr<MWidget>& Anchor,

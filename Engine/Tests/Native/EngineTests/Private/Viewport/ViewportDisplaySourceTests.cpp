@@ -1107,14 +1107,72 @@ TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = EKeyModFlags::Control | EKeyModFlags::Shift}));
 	Root.Dispatch({EMonaInput::Up, Point});
 	ASSERT_EQ(Seen, std::vector{EGesture::AddRange});
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	Root.Dispatch({EMonaInput::RightDown, Point});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::RightUp, Point}));
 	EXPECT_EQ(Context.Value, 4u);
+	Root.Dispatch({EMonaInput::RightDown, Point});
 	Nodes.front().Id = {10};
 	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
 	Root.Update();
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	Root.Dispatch({EMonaInput::RightUp, Point});
+	EXPECT_EQ(Context.Value, 4u);
+	Root.Dispatch({EMonaInput::RightDown, Point});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::RightUp, Point}));
 	EXPECT_EQ(Context.Value, 10u);
 	EXPECT_EQ(Seen.size(), 1u);
+}
+
+TEST(FMonaControls, ContextMenuRequiresAnUnclaimedClickOrKeyboardInvocation)
+{
+	using namespace Durin;
+	struct FTarget final : MBox
+	{
+		FTarget() : MBox({100, 80}, 1) {}
+		int Calls = 0;
+		EKeyModFlags Mods{};
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type != EMonaInput::ContextMenu) return {};
+			++Calls;
+			Mods = Event.Mods;
+			return {true};
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Target = std::make_shared<FTarget>();
+	ASSERT_TRUE(Root.SetSurface({100, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Target));
+	Root.Update();
+	auto Press = [&] { Root.Dispatch({EMonaInput::RightDown, {10, 10}, EKey::None, 0, EKeyModFlags::Control}); };
+	auto Release = [&] { Root.Dispatch({EMonaInput::RightUp, {10, 10}}); };
+	Press();
+	Root.Dispatch({EMonaInput::Move, {30, 10}});
+	Release();
+	Press();
+	Root.Dispatch({EMonaInput::Wheel, {10, 10}});
+	Release();
+	Press();
+	Root.LoseCapture();
+	Release();
+	Press();
+	Root.CancelInteraction();
+	Release();
+	Press();
+	EXPECT_EQ(Target->Calls, 0);
+	Release();
+	Release();
+	EXPECT_EQ(Target->Calls, 1);
+	EXPECT_EQ(Target->Mods, EKeyModFlags::Control);
+	ASSERT_TRUE(Root.SetFocus(Target));
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::F10, 0, EKeyModFlags::Shift}));
+	EXPECT_EQ(Target->Calls, 2);
+	ASSERT_TRUE(Target->PushMenu(MNew<MButton>({.Caption = "Old"}), {50, 40}));
+	Root.Update();
+	Press();
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+	Release();
+	EXPECT_EQ(Target->Calls, 3);
 }
 
 TEST(FMonaControls, TreeMenuCommitsOnlyOnReleaseOverPressedRow)

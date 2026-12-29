@@ -320,6 +320,7 @@ namespace Durin
 		Take(Requester);
 		if (ActiveId == FMonaInputId{} && (!Subtree || Take(DesktopUser().ToolTipTarget))) ClearToolTipTarget();
 		Take(Pointer().Click.Target);
+		Take(Pointer().ContextPress.Target);
 		auto Captor = Pointer().Capture.Take(Subtree);
 		auto Focused = ActiveId.Device == 0 && ActiveId.Pointer == 0 ? User().Focus.Take(Subtree) : nullptr;
 		if (Focused)
@@ -371,6 +372,7 @@ namespace Durin
 		ClearToolTipTarget();
 		Pointer().PressedButtons = 0;
 		Pointer().Click = {};
+		Pointer().ContextPress = {};
 		bDispatch = true;
 		ChangeHover({});
 		if (IsDragDropping() && ActiveId == Session.Event.Pointer.Id) ChangeDragTarget({});
@@ -394,6 +396,7 @@ namespace Durin
 			return;
 		}
 		Pointer().Click = {};
+		Pointer().ContextPress = {};
 		ClearToolTipTarget();
 		Pointer().PressedButtons = 0;
 		if (IsDragDropping() && ActiveId == Session.Event.Pointer.Id) return CancelDragDrop();

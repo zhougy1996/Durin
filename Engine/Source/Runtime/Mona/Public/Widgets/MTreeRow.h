@@ -27,7 +27,7 @@ namespace Durin
 
 		class MColumns;
 		std::shared_ptr<MColumns> Columns;
-		FMenu OpenMenu;
+		FMenu OnContextMenuOpening;
 		bool Editing = false;
 	};
 

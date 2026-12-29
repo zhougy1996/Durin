@@ -242,10 +242,17 @@ namespace Durin
 			EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
 			FWeakWidgetPath Focus;
 		};
+		static constexpr float DragTriggerDistance = 5.f;
 		struct FPointerState
 		{
 			FWeakWidgetPath Capture, Hover;
 			FClick Click;
+			struct FContextPress
+			{
+				std::weak_ptr<MWidget> Target;
+				FVector2f Origin{};
+				EKeyModFlags Mods = EKeyModFlags::None;
+			} ContextPress;
 			std::optional<FVector2f> PointerPixels, DragOrigin;
 			uint8 PressedButtons = 0;
 			uint64 CaptureVersion = 0;

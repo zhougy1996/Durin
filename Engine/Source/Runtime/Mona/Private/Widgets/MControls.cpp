@@ -1,4 +1,5 @@
 #include "Widgets/MControls.h"
+#include "Framework/Application/MenuStack.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MListView.h"
 #include "Widgets/MMultiBoxWidget.h"
@@ -908,7 +909,7 @@ namespace Durin
 		{
 			auto Content = OnGetMenuContent();
 			if (Content && (!Current || Current()))
-				ShowPopup(Content, FocusMenu && std::dynamic_pointer_cast<SMenuPanel>(Content) ? Content : nullptr, User);
+				ShowPopup(Content, FocusMenu ? FMenuStack::FindFocus(Content) : nullptr, User);
 			return;
 		}
 		if (!HasMenuContent()) return;

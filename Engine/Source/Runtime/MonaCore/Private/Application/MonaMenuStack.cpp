@@ -398,6 +398,14 @@ namespace Durin
 		if (Root && Root->Menus.PendingRow.lock().get() == this) Root->Menus.CancelPending();
 	}
 
+	auto MWidget::PushMenu(const std::shared_ptr<MWidget>& Content, FVector2f Position, FPopupTransitionEffect Effect)
+		-> std::shared_ptr<IMenu>
+	{
+		if (!Root || !Content) return {};
+		return Root->Session.PushMenu(shared_from_this(), {}, Content,
+			Root->DesktopOrigin + FVector2d(Position) * double(Root->DesktopScale), Effect);
+	}
+
 	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus, int32 FocusUserIndex) -> bool
 	{
 		if (!Root) return false;

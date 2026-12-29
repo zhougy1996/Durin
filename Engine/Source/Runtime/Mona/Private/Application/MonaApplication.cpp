@@ -1431,7 +1431,7 @@ namespace Durin::Mona
 			|| InputOwner(Source) != EInputOwner::Shared)) return false;
 
 		const auto Desktop = Origin->GetWindowGeometryInScreen().ClientToDesktop(Client);
-		if (Capture && (!Target || Event.Type == EMonaInput::ContextMenu)) return FromSurface;
+		if (Capture && (!Target || Event.Type == EMonaInput::RightDown)) return FromSurface;
 		Event.DesktopPosition = Desktop;
 		if (IsDragDropping())
 		{
@@ -1451,7 +1451,7 @@ namespace Durin::Mona
 		if (!Target) return true;
 		const auto Native = Target->Window.GetNativeWindow();
 		if (!Native || RetiredWindows.contains(Native) || IsBlockedByModal(Native) || FindSurface(Native) != Target) return true;
-		const bool Press = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::MiddleDown || Event.Type == EMonaInput::ContextMenu;
+		const bool Press = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::MiddleDown || Event.Type == EMonaInput::RightDown;
 		if (Press && User.Focus.expired() && Source == Native)
 		{
 			OnWindowFocus(Native, true);
@@ -1552,7 +1552,7 @@ namespace Durin::Mona
 		{
 			if (Button == EMouseButton::Middle) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::MiddleDown, {}, Mods});
 			if (Button == EMouseButton::Left) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Down, {}, Mods});
-			if (Button == EMouseButton::Right) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::ContextMenu, {}, Mods});
+			if (Button == EMouseButton::Right) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::RightDown, {}, Mods});
 			return true;
 		}
 		const auto Owner = InputOwner(InPlatformWindow);

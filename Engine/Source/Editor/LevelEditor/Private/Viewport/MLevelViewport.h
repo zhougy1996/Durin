@@ -117,7 +117,7 @@ namespace Durin::LevelEditor
 				Reset();
 				return {};
 			}
-			if (Event.Type == Down || Event.Type == ContextMenu || Event.Type == MiddleDown
+			if (Event.Type == Down || Event.Type == RightDown || Event.Type == MiddleDown
 				|| Event.Type == KeyDown || Event.Type == KeyUp)
 			{
 				Input.bCtrl = Event.Has(EKeyModFlags::Control);
@@ -126,7 +126,7 @@ namespace Durin::LevelEditor
 				Input.bSuper = Event.Has(EKeyModFlags::Super);
 			}
 			if (Event.Type == KeyDown || Event.Type == Wheel || Event.Type == Down
-				|| Event.Type == MiddleDown || Event.Type == ContextMenu)
+				|| Event.Type == MiddleDown || Event.Type == RightDown)
 				CancelContextClick();
 			if (FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer)
 			{
@@ -152,7 +152,7 @@ namespace Durin::LevelEditor
 				Input.bLeftMousePressed = Input.bLeftMouseDown = true;
 				Input.bLeftMouseDoubleClicked |= Event.bDoubleClick;
 				break;
-			case ContextMenu:
+			case RightDown:
 				Input.bRightMousePressed = Input.bRightMouseDown = true;
 				if (PlayState == EPlayState::Editing && !Input.bAlt)
 				{

@@ -66,7 +66,7 @@ namespace Durin
 
 	auto MTreeRow::BuildRow(FMenu Menu, std::shared_ptr<MWidget> Leading, float ColumnWidth) -> void
 	{
-		OpenMenu = std::move(Menu);
+		OnContextMenuOpening = std::move(Menu);
 		Columns = std::make_shared<MColumns>();
 		Columns->Leading = std::move(Leading);
 		Columns->ColumnWidth = ColumnWidth;
@@ -115,9 +115,9 @@ namespace Durin
 
 	auto MTreeRow::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::ContextMenu && OpenMenu)
+		if (Event.Type == EMonaInput::ContextMenu && OnContextMenuOpening)
 		{
-			if (auto Id = GetItemId()) OpenMenu(*Id, Event.Position);
+			if (auto Id = GetItemId()) OnContextMenuOpening(*Id, Event.Position);
 			return {true};
 		}
 		auto Reply = MTableRow::OnInput(Event);

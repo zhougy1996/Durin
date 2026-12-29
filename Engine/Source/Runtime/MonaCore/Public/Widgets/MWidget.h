@@ -178,7 +178,7 @@ namespace Durin
 		auto operator==(const FMonaGridCell&) const -> bool = default;
 	};
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu, MiddleDown, MiddleUp, RightUp };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu, MiddleDown, MiddleUp, RightDown, RightUp };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
@@ -258,6 +258,7 @@ namespace Durin
 			case EMonaInput::Character: return EMonaInputSource::Keyboard;
 			case EMonaInput::MiddleDown:
 			case EMonaInput::MiddleUp:
+			case EMonaInput::RightDown:
 			case EMonaInput::RightUp:
 			case EMonaInput::ContextMenu:
 			case EMonaInput::DragDetected:
@@ -439,6 +440,9 @@ namespace Durin
 		MONACORE_API auto IsEffectivelyCollapsed() const -> bool;
 		MONACORE_API auto SetCollapsed(TAttribute<bool> Value) -> void;
 
+		// Summon at a point in the same logical surface coordinates as routed input.
+		MONACORE_API auto PushMenu(const std::shared_ptr<MWidget>& Content, FVector2f Position,
+			FPopupTransitionEffect Effect = FPopupTransitionEffect::ContextMenu) -> std::shared_ptr<IMenu>;
 	protected:
 		// A query projects one measured child without publishing layout or changing interaction state.
 		struct FArrangeChild

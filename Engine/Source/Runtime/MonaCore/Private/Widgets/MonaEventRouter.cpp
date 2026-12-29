@@ -43,6 +43,7 @@ namespace Durin
 		}
 		else if (Session.CaptureRoot(ActiveId) == this) Session.Captors.erase(ActiveId);
 		++Pointer().CaptureVersion;
+		Pointer().ContextPress = {};
 		Pointer().Capture.Assign(Path);
 		return true;
 	}
@@ -203,6 +204,13 @@ namespace Durin
 			|| (!Down && !Up && Event.Type != EMonaInput::Move)) Pointer.Click = {};
 		Event.Position = Root.Surface.PixelsToSurface(Event.Position);
 		Event.Geometry = Root.Surface;
+		auto& Press = Pointer.ContextPress;
+		const auto DeltaFromPress = Event.Position - Press.Origin;
+		constexpr auto Threshold = FMonaWidgetRoot::DragTriggerDistance;
+		if (WasDragging || Event.bPointerOccluded || (!bFocusRoute && Event.Type != EMonaInput::Move && Event.Type != EMonaInput::RightUp)
+			|| (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)
+			|| (!bFocusRoute && DeltaFromPress.x * DeltaFromPress.x + DeltaFromPress.y * DeltaFromPress.y >= Threshold * Threshold))
+			Press = {};
 		if (WasDragging && !bFocusRoute) Root.Session.Event.Pointer = Event;
 		const auto BeforeLayout = Root.User().FocusVersion;
 		Root.RefreshLayout();
@@ -228,11 +236,13 @@ namespace Durin
 			Root.FlushEdits();
 			return false;
 		}
-		if ((Event.Type == EMonaInput::Down || Event.Type == EMonaInput::ContextMenu || Event.Type == EMonaInput::MiddleDown)
+		if ((Event.Type == EMonaInput::Down || Event.Type == EMonaInput::RightDown || Event.Type == EMonaInput::ContextMenu || Event.Type == EMonaInput::MiddleDown)
 			&& Root.Menus.DismissOutside(Root, Path, Event.Position))
 		{
 			Pointer.Click = {};
-			return true;
+			if (Event.Type != EMonaInput::RightDown || Host != Root.HostVersion) return true;
+			Root.RefreshLayout();
+			Path = Pointer.Hover.Pin();
 		}
 
 		// Snapshot the initiating scope before a focused control can redirect activation.
@@ -244,6 +254,10 @@ namespace Durin
 			if (Path.empty() && Root.Content) Commands = Root.Content->GetCommandList();
 		}
 		const auto Current = Commands ? Commands->CaptureTarget() : FUICommandList::FGuard{};
+		if (Event.Type == EMonaInput::RightDown && !OldCapture && !Path.empty() && !Event.bPointerOccluded)
+			Press = {Path.front().Widget, Event.Position, Event.Mods};
+		const bool RightRelease = Event.Type == EMonaInput::RightUp;
+		if (RightRelease) Event.Mods |= Press.Mods;
 		Root.bDispatch = true;
 		FMonaReply Reply;
 		// Qualify the second press, but only its original recipient may observe the pair.
@@ -268,6 +282,25 @@ namespace Durin
 			Reply = Node.OnInput(Routed);
 			return Reply.bHandled;
 		});
+		// Raw handlers (notably viewport capture) own their entire gesture.
+		if (Event.Type == EMonaInput::RightDown && Target) Press = {};
+		const bool ContextClick = RightRelease && !OldCapture && !Path.empty() && Press.Target.lock() == Path.front().Widget;
+		if (RightRelease) Press = {};
+		const bool ContextKey = Event.Type == EMonaInput::KeyDown && Event.Key == EKey::F10 && Event.Mods == EKeyModFlags::Shift
+			&& !Event.bRepeat && !OldCapture && !Path.empty();
+		if (!Target && (ContextClick || ContextKey))
+		{
+			Event.Type = EMonaInput::ContextMenu;
+			if (ContextKey)
+			{
+				const auto& Bounds = Path.front().Geometry.Bounds;
+				Event.Position = (Bounds.Min + Bounds.Max) * .5f;
+			}
+			Target = Bubble(Path, Event, [&](MWidget& Node, FMonaInput Routed) {
+				Reply = Node.OnInput(Routed);
+				return Reply.bHandled;
+			});
+		}
 		Path.clear();
 		if (Down)
 		{
