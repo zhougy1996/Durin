@@ -302,6 +302,8 @@ namespace Durin
 
 	auto MTextEntry::CommitText(std::string Text, std::optional<FTextInputRange> Replacement) -> void
 	{
+		// A native key command can also arrive as a text commit after the deletion.
+		if (Text == "\b" || Text == "\x7f") return;
 		if (!ReplaceInput(SingleLine(std::move(Text)), Replacement)) return;
 		auto& State = Draft->Current;
 		auto Before = std::move(*Draft->BeforeComposition);
