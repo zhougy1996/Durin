@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 ## Scope and Ownership
 
@@ -25,6 +25,15 @@ result. Failed material preparation leaves the ordinary display input intact.
 diagnostic opt-in. It affects compatible opaque and masked StaticMesh records
 in this pass. Spline, translucent, shadow, hit-proxy and
 editor-assistance geometry use their direct routes.
+
+RDG records ordinary GBuffer draws on an owned command list. Manual raster
+passes keep an immediate parent for child dispatch. Views with occlusion
+feedback also record on the immediate list because the readback callback
+consumes the draw result during graph recording.
+
+The GPUCulling and UnCulled compute passes use owned command lists for
+recording. RDG orders their barriers and queue dependencies. RHI still
+translates compute dispatches serially.
 
 ## Single Layer Water
 

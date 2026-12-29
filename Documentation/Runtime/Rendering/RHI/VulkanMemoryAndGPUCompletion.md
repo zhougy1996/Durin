@@ -54,8 +54,17 @@ No resource ownership transfer or event is needed for this path.
 The coordinator owns sealed, pending payloads between submission scopes.
 The executor collects independent primary results in translation order,
 preceded by the serial prefix. Queue changes may seal the outgoing encoder.
+Inside a logical GPU submission on a timeline device, each local encoder
+hands off one payload. The coordinator checks and commits resource ownership
+at that point and appends the payload to the pending queue in replay order.
+Subsequent serial commands see the updated ownership. A translation chain
+boundary alone does not force a driver call. Outside that scope or on the
+fence fallback, local handoffs keep their eager submission behavior.
+
 Explicit submission, presentation and readback hand off the participating
-tails through the same device coordinator. Platform batches remain internal
+tails together with all earlier pending payloads, even inside an open scope.
+The queue still checks waits and signals before grouping ready payloads.
+Platform batches remain internal
 to translation and submission. A caller cannot keep a finalized prefix
 across a deletion boundary. Discarded recordings release their owners
 while their context command pools still exist.

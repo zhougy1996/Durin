@@ -168,6 +168,7 @@ namespace Durin::VulkanRHI
 		// Seals and transfers ownership; native submission is coordinator-owned.
 		auto Finalize() -> std::unique_ptr<FVulkanPayload>;
 		auto HasPendingCommands() const -> bool { return bool(ActivePayload); }
+		auto CanBatchLocalCommands() const -> bool;
 		auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void;
 		auto RetainWriteRange(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> void;
 		auto RefreshBufferBindings(FRHIBuffer* LogicalBuffer) -> void;

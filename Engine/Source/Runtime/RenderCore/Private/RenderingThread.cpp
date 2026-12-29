@@ -136,10 +136,23 @@ namespace Durin
 
 		FRenderingThread RenderingThread;
 		std::deque<FRenderCommandFence> RenderFrameFences;
-		std::deque<FRenderCommandFence> RHIFrameFences;
+		std::deque<FRenderCommandFence> PipelineFences;
 
-		auto WaitForOldFrames(std::deque<FRenderCommandFence>& Fences, size_t AllowedLag) -> void
+		auto GetPipelineFrameLag() -> size_t
 		{
+			const char* Value = std::getenv("DURIN_GT_SYNC_TYPE");
+			if (!Value || !*Value) return 2;
+			const std::string_view SyncType(Value);
+			if (SyncType == "1") return 1;
+			if (SyncType != "0")
+				DURIN_ERROR("Invalid DURIN_GT_SYNC_TYPE '{}'. Expected 0 or 1. Using 0.", SyncType);
+			return 2;
+		}
+
+		auto AdvanceFrameFences(std::deque<FRenderCommandFence>& Fences,
+			ERenderCommandFenceMode Depth, size_t AllowedLag) -> void
+		{
+			Fences.emplace_back().BeginFence(Depth);
 			while (Fences.size() > AllowedLag)
 			{
 				Fences.front().Wait();
@@ -208,10 +221,9 @@ namespace Durin
 			check(IsInGameThread());
 			const auto SyncStarted = std::chrono::steady_clock::now();
 			const bool bFullSync = FlushMode == EFlushMode::Threads;
-			RenderFrameFences.emplace_back().BeginFence(ERenderCommandFenceMode::RenderThread);
-			WaitForOldFrames(RenderFrameFences, bFullSync ? 0 : 1);
-			RHIFrameFences.emplace_back().BeginFence(ERenderCommandFenceMode::RHIThread);
-			WaitForOldFrames(RHIFrameFences, bFullSync ? 0 : 2);
+			static const size_t PipelineFrameLag = GetPipelineFrameLag();
+			AdvanceFrameFences(RenderFrameFences, ERenderCommandFenceMode::RenderThread, bFullSync ? 0 : 1);
+			AdvanceFrameFences(PipelineFences, ERenderCommandFenceMode::RHIThread, bFullSync ? 0 : PipelineFrameLag);
 			const double SyncMS = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - SyncStarted).count();
 			if (Profiling::AreStartupDiagnosticsEnabled() && SyncMS >= 20.0)
 				DURIN_DEBUG("Render frame sync: mode={} | {:.3f} ms", bFullSync ? "Threads" : "EndFrame", SyncMS);

@@ -90,10 +90,12 @@ namespace Durin::VulkanRHI
 
 	struct FVulkanPlatformCommandBatch final : IRHIPlatformCommandBatch
 	{
+		FVulkanPlatformCommandBatch(std::unique_ptr<FVulkanPayload> Payload, FVulkanRecordedAccess&& Access)
+			: LocalAccess(std::move(Access)) { Payloads.push_back(std::move(Payload)); }
 		explicit FVulkanPlatformCommandBatch(std::vector<std::unique_ptr<FVulkanPayload>>&& InPayloads)
 			: Payloads(std::move(InPayloads)) {}
-		FVulkanRecordedAccess RecordedAccess;
-		uint32 Family = VK_QUEUE_FAMILY_IGNORED;
+		// A local encoder produces one payload. A complete prefix has already resolved ownership.
+		std::optional<FVulkanRecordedAccess> LocalAccess;
 		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
 	};
 

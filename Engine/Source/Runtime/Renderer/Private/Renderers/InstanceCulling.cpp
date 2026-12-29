@@ -612,7 +612,7 @@ namespace Durin
 			Parameters->VisibleInstances = VisibleUAV;
 			const auto Pass = Graph.AddPass(Single ? PassName + ".UnCulled" : PassName, ERDGPassType::Compute, Parameters,
 				[State = Resources.State.get(), KernelMember, &Size, Limits = DispatchLimits, Single]
-				(FRHICommandListImmediate& Commands, const typename T::FParameters& P) {
+				(FRHICommandList& Commands, const typename T::FParameters& P) {
 					if (!Size.Groups) return;
 					require(State);
 					const auto& Kernel = State->*KernelMember;

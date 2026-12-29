@@ -353,8 +353,8 @@ work. It could neither measure live backing memory nor tell us which
 native handles were safe to destroy. A window could also stall replay
 before useful work like the eight uploads above.
 
-The executor releases translation state at CPU close. At normal frame
-end, FFrameSync keeps one Render fence and two RHI fences. This limits
+The executor releases translation state at CPU close. By default,
+FFrameSync keeps one Render fence and two RHI fences at frame end. This limits
 frame lead but leaves the number of submissions within a frame unbounded.
 Track CPU queue depth, reserved allocator ranges and pending
 native deletes separately. A budget for readback memory should follow the

@@ -391,7 +391,7 @@ backend that includes `SubmitToGPU`. A waiter first needs the render
 command to have installed the fence, then needs that CPU fence to finish.
 
 Let R0 mean the Render fence for frame 0 and H0 its RHI CPU fence.
-Start with empty queues and normal end-of-frame pacing. Entries below
+Start with empty queues and default end-of-frame pacing. Entries below
 are the fences consumed at each step. A completed fence costs no blocking
 time even when policy requires checking it.
 
@@ -406,7 +406,9 @@ At the end of frame 2, hold H0 unresolved. The Game Thread can already
 have enqueued frame 2. The Render Thread can continue dispatching while
 the Game Thread waits. Release H0 and the Game Thread can return even
 with H1 still pending, provided R1 is done. This is the origin of the
-N−1 Render and N−2 RHI rules. The engine retains fence entries regardless
+default N−1 Render and N−2 RHI rules. With `DURIN_GT_SYNC_TYPE=1`, the
+Game Thread also waits for H1 at the end of frame 2, retaining only H2
+in the pipeline queue. The engine retains fence entries regardless
 of how far the consumers actually got.
 
 `FFrameSync::Sync(Threads)` reduces both retained counts to zero. It

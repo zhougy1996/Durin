@@ -259,17 +259,18 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
+	auto FVulkanCommandListContext::CanBatchLocalCommands() const -> bool
+	{
+		// Fence fallback submits one payload per call and gains nothing from batching.
+		return bInsideGPUSubmission && Device.SupportsTimelineSemaphores();
+	}
+
 	auto FVulkanCommandListContext::RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
 	{
 		CheckRecordingThread();
-		if (!bIndependentPrimary) return RHIFinalizePendingCommands();
+		if (!bIndependentPrimary && !CanBatchLocalCommands()) return RHIFinalizePendingCommands();
 		if (!HasPendingCommands()) return {};
-		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
-		Payloads.push_back(Finalize());
-		auto Batch = std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
-		Batch->Family = Queue->GetFamilyIndex();
-		Batch->RecordedAccess = std::move(RecordedAccess);
-		return Batch;
+		return std::make_unique<FVulkanPlatformCommandBatch>(Finalize(), std::move(RecordedAccess));
 	}
 
 	auto FVulkanCommandListContext::RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext*

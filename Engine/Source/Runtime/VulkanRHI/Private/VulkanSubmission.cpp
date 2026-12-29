@@ -335,9 +335,21 @@ namespace Durin::VulkanRHI
 		{
 			auto Owner = std::move(Batch);
 			auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Owner);
-			const auto Valid = Native.RecordedAccess.ValidateOwnership(Native.Family);
-			requiref(Valid, "{}", Valid.error());
-			Native.RecordedAccess.CommitOwnership(Native.Family);
+			if (Native.LocalAccess)
+			{
+				auto& Payload = Native.Payloads.front();
+				auto& Queue = Payload->Queue;
+				const auto Family = Queue.GetFamilyIndex();
+				const auto Valid = Native.LocalAccess->ValidateOwnership(Family);
+				requiref(Valid, "{}", Valid.error());
+				Native.LocalAccess->CommitOwnership(Family);
+				// Resolve ownership at handoff, even when native submission waits for the full prefix.
+				if (Device.GetQueueContext(Queue.GetId())->CanBatchLocalCommands())
+				{
+					Append(std::move(Payload));
+					continue;
+				}
+			}
 			if (Payloads.empty()) Payloads = std::move(Native.Payloads);
 			else Payloads.append_range(std::views::as_rvalue(Native.Payloads));
 		}

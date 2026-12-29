@@ -893,7 +893,9 @@ namespace Durin::RHICommandListTest
 		auto Device = RHIValidation::CreateDevice(std::make_unique<FParallelTestContext>());
 		auto& Context = *CastDynamicRHI<FParallelTestContext>(Device.get());
 		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, Device.get());
-		FRHICommandListExecutor Executor(Context);
+		FRHIThread Thread;
+		ASSERT_TRUE(Thread.Start());
+		FRHICommandListExecutor Executor(Context, Thread);
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Budget");
