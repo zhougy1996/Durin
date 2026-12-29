@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 #include "Asset/PackageLoadTransaction.h"
 #include "Asset/Load.h"
+#include "Asset/LoadErrors.h"
+#include "Asset/CookedAssetRegistry.h"
 #include "Engine/AssetManager.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/PackageFileSummary.h"
@@ -748,6 +750,18 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 	EXPECT_EQ(Catalog.FindExact(Modern)->TopLevelAssets[0].PrimaryAssetId, Primary);
 	EXPECT_EQ(Catalog.FindExact(Modern)->PhysicalPath, (Root / "Content/TestCook/Modern.dasset").generic_string());
 	EXPECT_TRUE(CaptureAssetReferenceIndex().IsComplete());
+	// A matching package ID cannot substitute for the manifest digest.
+	const auto File = Root / "Content/TestCook/Modern.dasset";
+	auto Contents = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Contents && !Contents->empty());
+	Contents->back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Contents, File));
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadPackage(Modern, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile)) << Error->ToString();
+	Contents->back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Contents, File));
 	// A damaged index cannot fall back to intact loose packages.
 	const std::array Corrupt{std::byte{0}};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Root / "Content/CookedRegistry.bin"));
@@ -1358,4 +1372,24 @@ TEST(FCookDependencyTests, DirectTransitiveCyclesAndSharedInputValues)
 	EXPECT_FALSE(Fingerprinted);
 	EXPECT_EQ(Fingerprinted.Error, ECookDependencyCodecError::Duplicate);
 	EXPECT_EQ(FailedFingerprint, FXxHash128{});
+}
+
+TEST(FCookedCatalogTests, RejectsDuplicateInvalidAndCollidingPackageIds)
+{
+	using namespace Durin;
+	FPackagePath A, B;
+	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/A", A));
+	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/B", B));
+	AssetPrivate::FCookedPackageIndex Index(2);
+	const AssetPrivate::FCookedPackageIdentity Identity{{1, 2}, EPackageExtension::Asset};
+	EXPECT_FALSE(Index.Add({}, A, Identity));
+	ASSERT_TRUE(Index.Add(A.GetPackageId(), A, Identity));
+	EXPECT_FALSE(Index.Add(A.GetPackageId(), A, Identity));
+	EXPECT_FALSE(Index.Add(A.GetPackageId(), B, Identity));
+	ASSERT_TRUE(Index.Find(A));
+	EXPECT_EQ(Index.Find(A)->Digest, Identity.Digest);
+	EXPECT_FALSE(Index.Find(B));
+	AssetPrivate::FCookedPackageIndex Conflicting(1);
+	ASSERT_TRUE(Conflicting.Add(A.GetPackageId(), B, Identity));
+	EXPECT_FALSE(Conflicting.Find(A));
 }

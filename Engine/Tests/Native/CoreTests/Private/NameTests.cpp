@@ -1,4 +1,5 @@
 #include "Misc/Name.h"
+#include "IO/PackageId.h"
 
 #include <gtest/gtest.h>
 
@@ -317,4 +318,16 @@ namespace
 		// A shard grows above 90% of its initial 256 slots.
 		ExpectNamesRoundTrip(MakeNamesForDisplayShard(511, 240));
 	}
+}
+
+TEST(FPackageIdTests, HashesTheCompleteFoldedUtf8Name)
+{
+	using namespace Durin;
+	EXPECT_FALSE(FPackageId{}.IsValid());
+	EXPECT_EQ(FPackageId::FromName(FName{}), FPackageId{});
+	// Independent xxhsum -H3 vectors over lowercase bytes without a terminator.
+	EXPECT_EQ(FPackageId::FromName(FName("/Game/Brick_12")).Value(), 0x9df7fdb9f5c2f910ull);
+	EXPECT_EQ(FPackageId::FromName(FName("/GAME/BRICK", 12)).Value(), 0x9df7fdb9f5c2f910ull);
+	EXPECT_EQ(FPackageId::FromName(FName("/Game/Brick_012")).Value(), 0x7ffe2b90bebf91f5ull);
+	EXPECT_EQ(FPackageId::FromName(FName("/Game/\xe4\xb8\xadTile")).Value(), 0x022344b638b68649ull);
 }

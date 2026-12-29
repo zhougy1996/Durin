@@ -139,7 +139,7 @@ namespace Durin
 	{
 	public:
 		~FAssetPackageLoader() { Shutdown(); }
-		auto Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> uint64;
+		auto Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> std::expected<uint64, UnifiedError::FError>;
 		auto Reap() -> void { Reads.Reap(); TAsyncPackageLoader<FAssetPackageState>::Reap(); }
 		auto NextSummary() -> FAsyncPackage*;
 		auto Shutdown() -> void;

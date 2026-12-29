@@ -300,7 +300,7 @@ namespace Durin
 		const auto It = Assets.find(Path);
 		if (It == Assets.end()) return std::nullopt;
 		if (DependencyHints) *DependencyHints = It->second.Dependencies;
-		return FPackageReadInfo{Revision, It->second.PhysicalPath, It->second.FileSize};
+		return FPackageReadInfo{It->second.PhysicalPath, It->second.FileSize};
 	}
 
 	auto FAssetRegistryState::FindPackageExact(
@@ -649,6 +649,16 @@ namespace Durin
 		std::span<const FPackagePath> Participants) -> FAssetRegistryAdmissionResult
 	{
 		return AssetPrivate::GetAssetRegistryState().ValidateParticipants(Expected, Participants);
+	}
+
+	FPackageSourceReadScope::FPackageSourceReadScope()
+		: Lock(AssetPrivate::GetAssetRegistryState().Mutex) {}
+
+	auto FPackageSourceReadScope::Matches(const FPackagePath& Path, std::string_view File) const -> bool
+	{
+		const auto& Assets = AssetPrivate::GetAssetRegistryState().Assets;
+		const auto It = Assets.find(Path);
+		return It != Assets.end() && It->second.PhysicalPath == File;
 	}
 
 	auto FindPackageReadInfo(const FPackagePath& Path, std::vector<FPackagePath>* DependencyHints)

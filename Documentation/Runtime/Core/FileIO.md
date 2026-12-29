@@ -4,7 +4,7 @@ Summary: Define physical-path validation, directory traversal, byte I/O, and ato
 
 Modules: Core
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-28
 
 This document defines the repository-owned runtime contract for physical file
 paths and atomic byte publication.
@@ -124,6 +124,17 @@ The current manager is a focused subset of UE's API. Archive readers/writers,
 copy/move/delete, stat visitors, and a replaceable platform-file chain are not
 introduced by this change. Existing random reads and atomic publication remain
 under their documented contracts below.
+
+## Logical Package IDs
+
+`FPackageId::FromName` takes a validated logical package name. It hashes the
+complete UTF-8 name including the mount and any numbered suffix, folding
+ASCII uppercase letters to lowercase and preserving all other bytes.
+Use unseeded XXH3-64 without a terminator. The default ID and a missing name
+yield zero, reserved as invalid. Reject a zero hash on admission. Name pool
+order, physical location and content do not participate. Consumers using an
+ID as a key must compare the stored logical path to detect collisions.
+See [package paths](../Assets/Packages/AssetPackages.md#paths-and-mounts).
 
 ## Mounted Path Results
 

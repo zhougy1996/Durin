@@ -2,7 +2,6 @@
 #include "Logging/LogMacros.h"
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
-#include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/PackageReadInfo.h"
 #include "AssetPackageFileRead.h"
 #include "AssetPackageTaggedCodec.h"
@@ -216,15 +215,28 @@ namespace Durin
 	{
 		const auto& Path = Flight.Path;
 		const bool bPrediction = Demand == EDemand::Prediction;
-		if (Flight.Work || Flight.Failure || !Flight.PublishedPins.empty()) return true;
+		if (Flight.Failure || !Flight.PublishedPins.empty()) return true;
+		if (Flight.Work)
+		{
+			if (bPrediction) return true;
+			// Demand may promote an earlier speculative read. A remap invalidates
+			// only that prediction. Running retains the worker until it signals.
+			const auto Current = FindPackageReadInfo(Path);
+			if (Current && Current->PhysicalPath == Flight.Work->File && Current->FileSize == Flight.Work->FileSize)
+				return true;
+			Flight.Work->Canceled.store(true);
+			Flight.Work = nullptr;
+		}
 		// Predictions cannot occupy the last demand slot. Background work
 		// cannot occupy the last slot reserved for a targeted flush.
 		const size_t Limit = MaxOutstanding - (bBlocking ? 0 : 1) - (bPrediction ? 1 : 0);
 		if (Running.size() >= Limit) return false;
 		const auto Entry = FindPackageReadInfo(Path);
-		if (!Entry || Entry->Revision != Flight.Revision)
+		if (!Entry)
 		{
-			if (!bPrediction) Flight.Failure.emplace(AssetLoadErrors::StaleData, "Package left the catalog.");
+			if (!bPrediction)
+				Flight.Failure.emplace(Flight.RootCount ? AssetLoadErrors::NotFound : AssetLoadErrors::MissingDependency,
+					"Package left the catalog.");
 			return !bPrediction;
 		}
 		auto Work = MakeRefCount<FPackagePreparation>(Budget, Entry->PhysicalPath);
@@ -257,10 +269,12 @@ namespace Durin
 				PublishedPins.emplace_back(Object);
 	}
 
-	auto FAssetPackageLoader::Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> uint64
+	auto FAssetPackageLoader::Submit(const FPackagePath& Path, int32 Priority, bool bSync) -> std::expected<uint64, UnifiedError::FError>
 	{
 		const auto Id = NextRequestId++;
-		auto& Root = Attach(Id, Path, GetAssetCatalogRevision(), Priority);
+		auto Attached = Attach(Id, Path, Priority);
+		if (!Attached) return std::unexpected(std::move(Attached.error()));
+		auto& Root = **Attached;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PackageInterest");
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} execution={}", Id, Root.ExecutionId));
 		if (bSync || Root.RootCount > 1 || Root.State != EState::Pending) return Id;
@@ -268,13 +282,15 @@ namespace Durin
 		if (Root.State != EState::Reading) return Id;
 		// Pin resident hints until admission. Speculative reads never gate readiness.
 		std::vector<FPackagePath> Hints;
-		if (const auto Entry = FindPackageReadInfo(Path, &Hints); Entry && Entry->Revision == Root.Revision)
+		if (FindPackageReadInfo(Path, &Hints))
 		{
 			bool Space = true;
 			for (const auto& Hint : Hints)
 			{
 				if (!Space && !FindResidentPackage(Hint)) continue;
-				auto& Child = FindOrInsert(Hint, Root.Revision);
+				auto Predicted = FindOrInsert(Hint, Hint.GetPackageId());
+				if (!Predicted) continue;
+				auto& Child = **Predicted;
 				Root.Predictions.push_back(&Child);
 				if (Space && Child.State == EState::Predicted)
 					Space = Reads.Start(Child, false, FPackageReads::EDemand::Prediction, Progress);

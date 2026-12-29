@@ -53,7 +53,7 @@ namespace Durin
 
 	private:
 		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
-		auto CheckPackage(const FPackagePath& Path, bool bImport = false) const -> FPackageResult;
+		auto CheckPackage(const FPackagePath& Path, bool bImport = false, std::string_view Source = {}) const -> FPackageResult;
 		using FStepResult = std::expected<void, UnifiedError::FError>;
 		auto PrepareSummary(const FPackagePath& Path, FAsyncPackage& Flight, std::vector<FPackagePath>& Dependencies,
 			std::chrono::steady_clock::time_point Deadline) -> FStepResult;

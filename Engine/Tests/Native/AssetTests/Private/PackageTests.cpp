@@ -3812,31 +3812,40 @@ TEST_F(FAsyncAssetLoadTests, DeferredErrorsAndExactSubobjectSelection)
 	EXPECT_TRUE(WrongType->GetError().has_value());
 }
 
-TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
+TEST_F(FAsyncAssetLoadTests, UnrelatedSavesDuringPostLoadAndNotificationPreserveSuccess)
 {
 	using namespace Durin;
-	const auto Path = SaveAsset("AsyncStale");
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	auto Handle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
-	ProcessAsyncLoading();
-	SaveAsset("AsyncUnrelatedPublication");
-	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
-	ASSERT_TRUE(Handle->GetError());
-	EXPECT_TRUE(Handle->GetError()->Is(AssetLoadErrors::StaleData));
-	const auto& Contexts = Handle->GetError()->GetContexts();
-	ASSERT_EQ(Contexts.size(), 1u);
-	EXPECT_EQ(Contexts.front().Key, "requested package");
-	EXPECT_EQ(Contexts.front().Value, Path.ToString());
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+	const auto Path = SaveAsset("StableAtPublish");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	int PostLoads = 0, Notifications = 0;
+	GAuthoredPostLoadProbe = [&](DObject& Object) {
+		if (Object.GetPackage()->GetPackagePathIdentity() == Path && ++PostLoads == 1)
+			SaveAsset("ChangedDuringPostLoad");
+	};
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Changed) {
+		if (Changed && *Changed == Path && ++Notifications == 1)
+			SaveAsset("ChangedDuringNotification");
+	});
+	std::optional<UnifiedError::FError> Error;
+	auto* Loaded = LoadPackage(Path, &Error);
+	OnAssetPackagesChanged().Remove(Handle);
+	GAuthoredPostLoadProbe = {};
+	ASSERT_NE(Loaded, nullptr) << (Error ? Error->ToString() : "");
+	EXPECT_EQ(Loaded, FindResidentPackage(Path));
+	EXPECT_EQ(PostLoads, 1);
+	EXPECT_EQ(Notifications, 1);
 }
 
-TEST_F(FAsyncAssetLoadTests, CatalogChangeDuringPostLoadRejectsPublicationAndAllowsImmediateRetry)
+TEST_F(FAsyncAssetLoadTests, RemovingTheSourceDuringPostLoadPreventsPublicationAndAllowsRetry)
 {
 	using namespace Durin;
-	const auto Path = SaveAsset("StaleAtPublish");
+	const auto Path = SaveAsset("RemovedAtPublish");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const auto Entry = FindPackageExact(Path);
+	ASSERT_TRUE(Entry);
 	GAuthoredPostLoadProbe = [&](DObject& Object) {
-		if (Object.GetPackage()->GetPackagePathIdentity() == Path) SaveAsset("ChangedDuringPostLoad");
+		if (Object.GetPackage()->GetPackagePathIdentity() == Path)
+			EXPECT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Path}}));
 	};
 	std::optional<UnifiedError::FError> Error;
 	EXPECT_EQ(LoadPackage(Path, &Error), nullptr);
@@ -3844,6 +3853,7 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeDuringPostLoadRejectsPublicationAndAll
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->Is(AssetLoadErrors::StaleData)) << Error->ToString();
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Adds = {*Entry}}));
 	EXPECT_NE(LoadPackage(Path), nullptr);
 }
 
@@ -4354,26 +4364,119 @@ TEST_F(FAsyncAssetLoadTests, CatalogSizeBoundsApplyToFreshSyncAndAsyncReads)
 	EXPECT_NE(LoadPackage(Path), nullptr);
 }
 
-TEST_F(FAsyncAssetLoadTests, NewRevisionDoesNotJoinStalePackageRequest)
+TEST_F(FAsyncAssetLoadTests, UnrelatedSaveDuringReadKeepsSyncAndAsyncSubscribersTogether)
 {
 	using namespace Durin;
-	const auto Path = SaveAsset("JoinedStaleRead");
+	const auto Path = SaveAsset("JoinedRead");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const auto Before = GPackageAssetPostLoadCount;
+	FScopedPreparationGate Scope;
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Scope.Gate](const auto&) { Gate->Block(); }});
 	auto Pending = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
-	ProcessAsyncLoading();
+	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
 	SaveAsset("JoinedCatalogChange");
-
+	Scope.Gate->Release.Trigger();
 	FStreamableManager Manager;
-	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	auto Sync = Manager.RequestSyncLoad(ObjectPath);
-	ASSERT_FALSE(Sync->HasError());
+	auto Sync = Manager.RequestSyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Sync->GetLoadedAsset(), nullptr);
+	ASSERT_TRUE(PumpUntil([&] { return Pending->IsComplete(); }));
+	EXPECT_FALSE(Pending->HasError());
+	EXPECT_EQ(Pending->GetLoadedAsset(), Sync->GetLoadedAsset()->GetPackage());
+	EXPECT_EQ(GPackageAssetPostLoadCount, Before + 1);
+	EXPECT_FALSE(Scope.Gate->TimedOut);
+}
+
+TEST_F(FAsyncAssetLoadTests, RemappingDuringReadRejectsTheOldFileEvenWhenItStillExists)
+{
+	using namespace Durin;
+	const auto Path = SaveAsset("RemappedSource");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const auto Entry = FindPackageExact(Path);
+	ASSERT_TRUE(Entry);
+	auto Replacement = *Entry;
+	const auto Copy = Testing::GetTestWorkDirectory() / "Alternate.dasset";
+	std::filesystem::copy_file(Entry->PhysicalPath, Copy, std::filesystem::copy_options::overwrite_existing);
+	Replacement.PhysicalPath = Copy.generic_string();
+	FScopedPreparationGate Scope;
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Scope.Gate](const auto&) { Gate->Block(); }});
+	auto Pending = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
+	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Replacement}}));
+	Scope.Gate->Release.Trigger();
 	ASSERT_TRUE(PumpUntil([&] { return Pending->IsComplete(); }));
 	ASSERT_TRUE(Pending->GetError());
 	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::StaleData));
-	ASSERT_FALSE(Pending->GetError()->GetContexts().empty());
-	EXPECT_EQ(Pending->GetError()->GetContexts().back().Value, Path.ToString());
-	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath), Sync->GetLoadedAsset());
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {*Entry}}));
+	EXPECT_NE(LoadPackage(Path), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, DependencyUsesCurrentSourceWhenDemandPromotesAHint)
+{
+	using namespace Durin;
+	const auto Root = SaveAsset("PromoteRoot");
+	const auto Leaf = SaveAsset("PromoteLeaf");
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Root);
+	auto* Source = LoadObject<DPackageAssetForTest>(ObjectPath);
+	ASSERT_NE(Source, nullptr);
+	Source->ExternalReference = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Leaf));
+	ASSERT_NE(Source->ExternalReference, nullptr);
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Root));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Leaf));
+	const auto Entry = FindPackageExact(Leaf);
+	ASSERT_TRUE(Entry);
+	auto Replacement = *Entry;
+	const auto Copy = Testing::GetTestWorkDirectory() / "Promoted.dasset";
+	std::filesystem::copy_file(Entry->PhysicalPath, Copy, std::filesystem::copy_options::overwrite_existing);
+	Replacement.PhysicalPath = Copy.generic_string();
+	FScopedPreparationGate Scope;
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Scope.Gate, Root](const auto& Path) {
+		if (Path == Root) Gate->Block();
+	}});
+	auto Pending = GetStreamableManager().RequestAsyncLoad(ObjectPath);
+	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Entry.Revision, .Replaces = {Replacement}}));
+	Scope.Gate->Release.Trigger();
+	ASSERT_TRUE(PumpUntil([&] { return Pending->IsComplete(); }));
+	auto* Loaded = Cast<DPackageAssetForTest>(Pending->GetLoadedAsset());
+	ASSERT_NE(Loaded, nullptr) << (Pending->GetError() ? Pending->GetError()->ToString() : "");
+	ASSERT_NE(Loaded->ExternalReference, nullptr);
+	EXPECT_EQ(Loaded->ExternalReference->GetPackage()->GetPackagePathIdentity(), Leaf);
+}
+
+TEST_F(FAsyncAssetLoadTests, RedirectEditsAffectFreshResolutionOnly)
+{
+	using namespace Durin;
+	const auto First = SaveAsset("FirstDestination");
+	const auto Second = SaveAsset("SecondDestination");
+	FPackagePath AliasPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ChangingAlias", AliasPath));
+	DAssetRedirector* Alias = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(AliasPath, First, Alias));
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(First));
+	const auto Requested = Testing::MakePackageLeafAssetObjectPathForTests(AliasPath);
+	FScopedPreparationGate Scope;
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Scope.Gate, First](const auto& Path) {
+		if (Path == First) Gate->Block();
+	}});
+	auto Pending = GetStreamableManager().RequestAsyncLoad(Requested);
+	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
+	const auto Entry = FindPackageExact(AliasPath);
+	ASSERT_TRUE(Entry);
+	auto Redirect = *Entry;
+	Redirect.Dependencies = {Second};
+	Redirect.TopLevelAssets.front().RedirectDestination = Testing::MakePackageLeafAssetObjectPathForTests(Second);
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Entry.Revision, .Replaces = {Redirect}}));
+	Scope.Gate->Release.Trigger();
+	ASSERT_TRUE(PumpUntil([&] { return Pending->IsComplete(); }));
+	ASSERT_NE(Pending->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Pending->GetLoadedAsset()->GetPackage()->GetPackagePathIdentity(), First);
+	auto* Fresh = LoadObject<DPackageAssetForTest>(Requested);
+	ASSERT_NE(Fresh, nullptr);
+	EXPECT_EQ(Fresh->GetPackage()->GetPackagePathIdentity(), Second);
+	EXPECT_FALSE(Scope.Gate->TimedOut);
 }
 
 TEST_F(FAsyncAssetLoadTests, ShutdownCancelsPendingAndRejectsNewAdmissions)

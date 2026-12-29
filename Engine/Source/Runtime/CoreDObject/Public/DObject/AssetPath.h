@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "CoreDObjectAPI.h"
+#include "IO/PackageId.h"
 #include "Misc/Name.h"
 #include "Misc/MountPaths.h"
 
@@ -52,6 +53,7 @@ namespace Durin
 		auto IsValid() const -> bool { return !Path.IsNone(); }
 		COREDOBJECT_API auto ToString() const -> std::string;
 		COREDOBJECT_API auto GetView() const -> std::string_view;
+		auto GetPackageId() const -> FPackageId { return FPackageId::FromName(Path); }
 		auto GetPackageName() const -> std::string_view { const auto View = GetView(); const size_t Slash = View.find_last_of('/'); return Slash == std::string_view::npos ? View : View.substr(Slash + 1); }
 		auto operator==(const FPackagePath&) const -> bool = default;
 		COREDOBJECT_API auto operator<=>(const FPackagePath& Other) const -> std::strong_ordering;

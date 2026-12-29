@@ -45,8 +45,11 @@ Refresh the catalog after replacing files externally.
 ## Package event graph
 
 Requests subscribe to roots in one CoreDObject graph. Each package owns
-the decoded linker, exact import paths and resolved package edges for one
-catalog revision. Ordinary summary processing validates the schema before
+the decoded linker, exact import paths and resolved package edges for its
+execution. The graph indexes the resolved logical name by `FPackageId` and
+checks path equality before joining. An ID collision fails the conflicting
+request or importer and leaves the original execution intact. Predictions
+are optional and cannot force a join. Ordinary summary processing validates the schema before
 creating any objects. Resolving redirects here makes the final package the
 dependency. Cooked data also requires the declared hard package list.
 
@@ -68,6 +71,12 @@ The owner wakes importers when a prerequisite changes. An iterative low-link
 search identifies cycles during setup. Cycle peers create all skeletons
 before binding and never wait for a peer to publish. They coordinate phase
 readiness and check all input generations before exposing references.
+The owner checks each admitted physical locator against the catalog before
+construction. At publication it checks all locators under one shared registry
+lock through the visibility change. File IO, cleanup, failure propagation
+and change notifications run outside that lock. Resident reuse needs no
+source lookup. Catalog revisions still protect registry mutations.
+
 Each package owns its name, existing objects and completion. Each linker
 retains its own export cursors.
 Cycles and partial restores stay on the owner and can yield within a pass.

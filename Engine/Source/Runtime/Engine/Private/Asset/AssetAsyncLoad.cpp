@@ -9,7 +9,6 @@
 #include "AssetLiveLoadGuard.h"
 #include "PackageRead.h"
 #include "Profiling/Profiling.h"
-#include "AssetRegistry/Catalog.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "DObject/Class.h"
@@ -502,8 +501,6 @@ namespace Durin
 		auto ResultFor(const FAsyncPackage& Root) -> FAssetLoadService::FPackageResult
 		{
 			if (Root.Failure) return std::unexpected(*Root.Failure);
-			if (Root.Revision != GetAssetCatalogRevision())
-				return std::unexpected(UnifiedError::FError{AssetLoadErrors::StaleData, "Asset catalog changed during loading. Retry the request."});
 			return FindResidentPackage(Root.Path);
 		}
 
@@ -567,7 +564,9 @@ namespace Durin
 			auto Immediate = Loader.ResolveTarget(Path, Request.ExpectedClass, Request.FinalPath);
 			if (!Immediate || *Immediate) return WithContext(Path, Request.FinalPath, std::move(Immediate));
 			const auto& Root = Request.FinalPath.GetPackagePath();
-			const auto Id = Packages.Submit(Root, Request.Priority, Request.Mode == EMode::Sync);
+			auto Submitted = Packages.Submit(Root, Request.Priority, Request.Mode == EMode::Sync);
+			if (!Submitted) return WithContext(Path, Request.FinalPath, std::unexpected(std::move(Submitted.error())));
+			const auto Id = *Submitted;
 			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={}", Id));
 			if (Request.Mode == EMode::Sync) return Flush(Id, Path, Request);
 			Active.emplace(Id, std::move(Request));
@@ -699,7 +698,7 @@ namespace Durin
 				// Cancellation releases the subscriber. Submitted package work runs to completion.
 				if (Request.Handle && Request.Handle->WasCanceled()) Request.Handle.reset();
 				const auto& Root = Packages.GetRoot(Id);
-				if (Root.IsComplete() || Root.Revision != GetAssetCatalogRevision())
+				if (Root.IsComplete())
 				{
 					Finish(Root);
 					return EStep::Complete;

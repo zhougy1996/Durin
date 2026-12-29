@@ -23,7 +23,6 @@ namespace Durin
 		struct FAsyncPackage : Payload
 		{
 			FPackagePath Path;
-			uint64 Revision = 0;
 			uint64 ExecutionId = 0;
 			uint64 FlushId = 0;
 			EState State = EState::Predicted;
@@ -40,12 +39,13 @@ namespace Durin
 		};
 		std::shared_ptr<FThreadEvent> Progress = std::make_shared<FThreadEvent>();
 
-		auto Attach(uint64 Id, const FPackagePath& Path, uint64 Revision, int32 Priority) -> FAsyncPackage&
+		auto Attach(uint64 Id, const FPackagePath& Path, int32 Priority) -> std::expected<FAsyncPackage*, UnifiedError::FError>
 		{
-			auto& Root = FindOrInsert(Path, Revision);
-			Requests.emplace(Id, &Root);
-			++Root.RootCount;
-			Require(Root, Priority, 0);
+			auto Root = FindOrInsert(Path, Path.GetPackageId());
+			if (!Root) return Root;
+			Requests.emplace(Id, *Root);
+			++(*Root)->RootCount;
+			Require(**Root, Priority, 0);
 			return Root;
 		}
 
@@ -151,15 +151,20 @@ namespace Durin
 
 		auto Discover(FAsyncPackage& Node, std::span<const FPackagePath> Paths) -> void
 		{
-			Node.State = EState::Waiting;
+			// Resolve every identity before linking waiters. Fail collects unused nodes.
 			for (const auto& Path : Paths)
 			{
-				auto& Child = FindOrInsert(Path, Node.Revision);
-				Node.Dependencies.push_back(&Child);
-				if (Child.State == EState::Published) continue;
-				if (Child.State == EState::Waiting && Child.Phase == EPhase::Setup) HasBackEdge = CheckCycles = true;
-				Require(Child, Node.Priority, FlushId);
-				Child.Waiters.push_back(&Node);
+				auto Child = FindOrInsert(Path, Path.GetPackageId());
+				if (!Child) return Fail(Node, std::move(Child.error()));
+				Node.Dependencies.push_back(*Child);
+			}
+			Node.State = EState::Waiting;
+			for (auto* Child : Node.Dependencies)
+			{
+				if (Child->State == EState::Published) continue;
+				if (Child->State == EState::Waiting && Child->Phase == EPhase::Setup) HasBackEdge = CheckCycles = true;
+				Require(*Child, Node.Priority, FlushId);
+				Child->Waiters.push_back(&Node);
 			}
 			TryQueue(Node);
 			if (!Node.Predictions.empty())
@@ -244,18 +249,22 @@ namespace Durin
 		}
 
 	protected:
-		auto FindOrInsert(const FPackagePath& Path, uint64 Revision) -> FAsyncPackage&
+		auto FindOrInsert(const FPackagePath& Path, FPackageId Id) -> std::expected<FAsyncPackage*, UnifiedError::FError>
 		{
-			auto [It, Added] = Packages.try_emplace(std::pair{Revision, Path});
+			if (!Id.IsValid())
+				return std::unexpected(UnifiedError::FError{{"Package", "InvalidId"}, Path.GetView()});
+			auto [It, Added] = Packages.try_emplace(Id);
 			auto& Node = It->second;
 			if (Added)
 			{
 				Node.Path = Path;
-				Node.Revision = Revision;
 				Node.ExecutionId = NextExecutionId++;
 				Node.PinResident(Path);
 			}
-			return Node;
+			else if (Node.Path != Path)
+				return std::unexpected(UnifiedError::FError{{"Package", "IdCollision"},
+					std::format("Package ID {:016x} identifies both '{}' and '{}'.", Id.Value(), Node.Path.GetView(), Path.GetView())});
+			return &Node;
 		}
 
 		auto Eligible(const FAsyncPackage& Node) const -> bool { return !FlushId || Node.FlushId == FlushId; }
@@ -308,9 +317,9 @@ namespace Durin
 			}
 		}
 
-		std::map<std::pair<uint64, FPackagePath>, FAsyncPackage> Packages;
+		std::unordered_map<FPackageId, FAsyncPackage> Packages;
 		std::unordered_map<uint64, FAsyncPackage*> Requests;
-		std::multimap<std::pair<uint64, FPackagePath>, FAsyncPackage> Retiring;
+		std::unordered_multimap<FPackageId, FAsyncPackage> Retiring;
 		uint64 NextExecutionId = 1;
 		bool HasBackEdge = false;
 		bool CheckCycles = false;

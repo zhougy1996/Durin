@@ -211,13 +211,16 @@ namespace Durin
 	{
 	}
 
-	auto FAssetLoadService::CheckPackage(const FPackagePath& Path, bool bImport) const -> FPackageResult
+	auto FAssetLoadService::CheckPackage(const FPackagePath& Path, bool bImport, std::string_view Source) const -> FPackageResult
 	{
 		if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
 		if (FNotificationScope::Contains(Path))
 			return Error(AssetLoadErrors::CircularDependency, std::format("Nested load requires notifying package '{}'.", Path.GetView()));
 		if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
-		if (!FindPackageReadInfo(Path))
+		const auto Entry = FindPackageReadInfo(Path);
+		if (!Source.empty() && (!Entry || Entry->PhysicalPath != Source))
+			return Error(AssetLoadErrors::StaleData, "Package source changed during loading.");
+		if (!Entry)
 			return Error(bImport ? AssetLoadErrors::MissingDependency : AssetLoadErrors::NotFound,
 				"The package is not present in the registry.");
 		return nullptr;
@@ -317,16 +320,15 @@ namespace Durin
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.Load");
-			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={} revision={} {}", Current.ExecutionId, Current.Revision, Current.Path.GetView()));
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={} {}", Current.ExecutionId, Current.Path.GetView()));
 			if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
 				return Fail(std::move(Admission.error()));
-			if (Current.Revision != GetAssetCatalogRevision())
-				return Fail(UnifiedError::FError{AssetLoadErrors::StaleData, "Asset catalog changed during loading. Retry the request."});
 			if (Summary)
 			{
 				if (!Current.Linker)
 				{
-					auto Existing = CheckPackage(Current.Path, !Current.RootCount);
+					auto Existing = CheckPackage(Current.Path, !Current.RootCount,
+						Current.Work ? std::string_view(Current.Work->File) : std::string_view{});
 					if (!Existing) return Fail(std::move(Existing.error()));
 					if (*Existing)
 					{
@@ -359,16 +361,31 @@ namespace Durin
 					if (auto Valid = Member->Work->CheckGeneration(); !Valid) return Fail(std::move(Valid.error()));
 				}
 				if (GOwnedLoadPackages) GOwnedLoadPackages->reserve(GOwnedLoadPackages->size() + Members.size());
+				// A concurrent catalog publication can remap a path without touching its old files.
+				// Keep IO, cleanup, failure propagation and notifications outside the read lock.
+				auto Commit = [&]() -> bool {
+					FPackageSourceReadScope Sources;
+					for (auto* Member : Members)
+					{
+						Source = Member;
+						if (!Sources.Matches(Member->Path, Member->Work->File)) return false;
+					}
+					for (auto* Member : Members)
+					{
+						auto& Scope = Member->Candidate->Scope;
+						Member->PublishedPins = CommitExports(*Member->Linker);
+						if (GOwnedLoadPackages && !Scope.GetExistingObjects())
+							GOwnedLoadPackages->emplace_back(Scope.GetPackage());
+						Scope.Publish();
+					}
+					return true;
+				};
+				if (!Commit()) return Fail(UnifiedError::FError{AssetLoadErrors::StaleData, "Package source changed during loading."});
 				for (auto* Member : Members)
 				{
-					auto& Scope = Member->Candidate->Scope;
-					Member->PublishedPins = CommitExports(*Member->Linker);
 					Member->Linker.reset();
 					Member->Work->ReleaseStorage();
 					Member->Candidate->CreatedBulk.reset();
-					if (GOwnedLoadPackages && !Scope.GetExistingObjects())
-						GOwnedLoadPackages->emplace_back(Scope.GetPackage());
-					Scope.Publish();
 					Member->Candidate.reset();
 				}
 				Loader.AdvanceTo(Members, EPhase::Done);
@@ -498,7 +515,7 @@ namespace Durin
 	auto FAssetLoadService::ReservePackage(FAsyncPackage& Member) -> FStepResult
 	{
 		if (auto Valid = Member.Work->CheckGeneration(); !Valid) return Valid;
-		auto Resident = CheckPackage(Member.Path, true);
+		auto Resident = CheckPackage(Member.Path, true, Member.Work->File);
 		if (!Resident) return std::unexpected(std::move(Resident.error()));
 		if (*Resident) return Error(AssetLoadErrors::StaleData, "Package became resident during loading.");
 		auto* Existing = FindPackage(Member.Path.GetView());
@@ -598,10 +615,7 @@ namespace Durin
 	auto FAssetRuntimeState::FindCookedPackage(const FPackagePath& Path) const -> std::optional<AssetPrivate::FCookedPackageIdentity>
 	{
 		const auto Index = CookedPackageIndex.Load();
-		if (!Index) return {};
-		const auto Found = Index->find(Path);
-		if (Found == Index->end()) return {};
-		return Found->second;
+		return Index ? Index->Find(Path) : std::nullopt;
 	}
 
 	auto FAssetRuntimeState::ValidateCookedPackage(const FPackagePath& Path, FXxHash128 Digest) const -> std::expected<void, UnifiedError::FError>

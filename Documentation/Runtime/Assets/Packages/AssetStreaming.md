@@ -3,7 +3,7 @@
 Summary: GameThread request ownership, batch results and completion over the shared asset loader.
 Modules: Engine
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Managers and requests
 
@@ -175,7 +175,7 @@ uses an oldest-first turn to prevent starvation. The shared scheduler selects
 eligible reads and ready packages by priority.
 
 Cold targets receive request IDs. Managers and bare loads subscribe to one
-execution per resolved package path and catalog revision. A targeted flush
+execution per resolved [package ID](AssetPackages.md#paths-and-mounts). A targeted flush
 waits for the requested package and its required imports. Other requests may
 progress or complete during that wait. A nested flush restores the outer
 context on return. Remaining subscribers to the same root receive their
@@ -213,8 +213,12 @@ execution and do not preempt running work. The flush raises the admission limit
 for required work to 2 GiB and waits for progress only when no event can run.
 A failure reaches the requests already attached to that execution. A later
 request can retry even while earlier handles still await their errors.
-Catalog changes and main files larger than their reservations fail with
-`StaleData`. A subsequent retry uses the latest revision.
+An unrelated catalog edit cannot split a shared execution or invalidate its
+result, even during PostLoad or change notification. A redirect edit affects
+fresh resolutions. Existing requests keep their resolved paths. A remapped
+speculative read is discarded when demand arrives. After admission, a removed
+or remapped source and a main file larger than its reservation fail with
+`StaleData`. Retry reads the current entry. See [publication checks](ObjectLoading.md#package-event-graph).
 
 Tracy correlates `Asset.SubmitRequest` and `Asset.FlushRequest` with
 `Asset.PackageInterest`, `Asset.PackageIO` and summary processing in

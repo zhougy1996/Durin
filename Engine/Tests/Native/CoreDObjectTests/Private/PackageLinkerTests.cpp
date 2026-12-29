@@ -3,6 +3,7 @@
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/Class.h"
 #include "DObject/AssetPath.h"
+#include "DObject/Internal/AsyncPackageLoader.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/PackageLinker.h"
 #include "DObject/PackageFormat.h"
@@ -705,4 +706,65 @@ TEST(FPackageLinkerContractTests, LiveMapKeyErrorsRetainNestedRoutes)
 	}
 	EXPECT_EQ(Built.error().Route[0].ArrayIndex, 1u);
 	EXPECT_EQ(Validated.error().Route[0].ArrayIndex, 0u);
+}
+
+TEST(FPackageIdTests, UsesLogicalPathsBeforePluginMountAndAcrossNamePools)
+{
+	using namespace Durin;
+	auto Mounts = PathMountFixture();
+	FPackagePath A, B, Other;
+	EXPECT_FALSE(A.GetPackageId().IsValid());
+	ASSERT_TRUE(FPackagePath::TryCreateSerializedReference("/Plugins/Wood/Brick_12", Other));
+	EXPECT_EQ(Other.GetPackageId().Value(), 0x32a3e3ba3123a880ull);
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Brick_12", A));
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/BRICK_12", B));
+	EXPECT_EQ(A, B);
+	EXPECT_EQ(A.GetPackageId(), B.GetPackageId());
+	EXPECT_EQ(A.GetPackageId().Value(), 0x9df7fdb9f5c2f910ull);
+	EXPECT_NE(A.GetPackageId(), Other.GetPackageId());
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Renamed", Other));
+	EXPECT_NE(A.GetPackageId(), Other.GetPackageId());
+}
+
+TEST(FPackageIdTests, ConflictsCannotReplaceAnActiveExecutionDuringNestedFlush)
+{
+	using namespace Durin;
+	struct FPayload
+	{
+		int32 Priority = 0;
+		void PinResident(const FPackagePath&) {}
+		void RaisePriority(int32 Value, bool) { Priority = Value; }
+	};
+	struct FLoader : TAsyncPackageLoader<FPayload>
+	{
+		using TAsyncPackageLoader<FPayload>::FindOrInsert;
+	};
+	FLoader Loader;
+	FPackagePath A, B;
+	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/A", A));
+	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/B", B));
+	auto Root = Loader.Attach(1, A, 0);
+	ASSERT_TRUE(Root);
+	EXPECT_FALSE(Loader.FindOrInsert(B, {}));
+	auto Conflict = Loader.FindOrInsert(B, A.GetPackageId());
+	ASSERT_FALSE(Conflict);
+	EXPECT_NE(Conflict.error().ToString().find(A.GetView()), std::string::npos);
+	EXPECT_NE(Conflict.error().ToString().find(B.GetView()), std::string::npos);
+	ASSERT_TRUE(Loader.Attach(2, B, 0));
+	EXPECT_TRUE(Loader.Flush(1, [&] {
+		EXPECT_TRUE(Loader.Flush(2, [&] {
+			for (uint64 Id = 3; Id < 256; ++Id)
+			{
+				FPackagePath Path;
+				EXPECT_TRUE(FPackagePath::TryCreateProjectContent("/Game/P" + std::to_string(Id), Path));
+				EXPECT_TRUE(Loader.Attach(Id, Path, 0));
+			}
+			Loader.GetRoot(2).State = FLoader::EState::Published;
+			return true;
+		}));
+		Loader.GetRoot(1).State = FLoader::EState::Published;
+		return true;
+	}));
+	EXPECT_EQ(*Root, &Loader.GetRoot(1));
+	EXPECT_EQ(Loader.GetRoot(1).Path, A);
 }

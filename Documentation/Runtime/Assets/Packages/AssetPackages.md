@@ -107,6 +107,14 @@ that mount's single content directory. Optional importer source hints use a
 separate explicitly based physical-path contract and never resolve through
 package mounts.
 
+`FPackagePath::GetPackageId()` derives a [stable logical ID](../../Core/FileIO.md#logical-package-ids)
+without growing the path or requiring a mounted source. Renaming a package
+changes its ID unless only ASCII case changes. Saving new bytes leaves it
+unchanged. The cooked index derives IDs from existing manifest paths and
+retains each path alongside the digest and extension. Duplicate identities
+and collisions reject the index before publication. Lookups also check the
+path. DAST and the manifest continue to store their existing path data.
+
 Ordinary `FPackagePath::TryCreate` remains mount-bound. Cook staging may use the
 explicit `TryCreateProjectContent` factory for a canonical `/Game/...` target
 before the fixed output mount exists; that exception admits no other namespace.

@@ -266,8 +266,7 @@ namespace Durin
 		if (!Index.Read(Magic) || Magic != CookRegistryMagic || !Index.Read(Version) || Version != CookRegistryVersion
 			|| !Index.Read(Count) || Count != std::ranges::count(Manifest.Entries, ECookManifestEntryKind::CookedPackage, &FCookManifestEntry::Kind))
 			return InvalidIndex("Invalid Cooked Registry index header or package count.");
-		auto PackageIndex = std::make_shared<FCookedPackageIndex>();
-		PackageIndex->reserve(Count);
+		auto PackageIndex = std::make_shared<FCookedPackageIndex>(Count);
 		FAssetRegistryPublication Publication;
 		Publication.ExpectedRevision = GetAssetCatalogRevision();
 		for (const auto& Entry : Manifest.Entries)
@@ -299,7 +298,8 @@ namespace Durin
 			if (Header.BytesRead != HeaderBytes || (Header.BulkSegmentExtent != 0) != HasBulk || (HasBulk && (Bulk->Kind != ECookManifestEntryKind::PackageBulk
 				|| Header.BulkSegmentDigest != FXxHash128{Bulk->HashLow, Bulk->HashHigh})))
 				return InvalidIndex("Cooked Registry package extent or bulk identity mismatch for " + Entry.RelativePath);
-			if (!PackageIndex->emplace(Path, FCookedPackageIdentity{Digest, PackageExtension(Header.PackageFlags)}).second) return InvalidIndex("Duplicate cooked package " + Path.ToString());
+			if (auto Added = PackageIndex->Add(Path.GetPackageId(), Path, {Digest, PackageExtension(Header.PackageFlags)}); !Added)
+				return InvalidIndex(Added.error());
 			if (!MatchesPackageExtension(Physical, Header.PackageFlags))
 				return InvalidIndex("Cooked package extension or flag mismatch for " + Entry.RelativePath);
 			Publication.Assets.emplace(Path, FPackageData{

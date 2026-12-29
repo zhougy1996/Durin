@@ -46,6 +46,7 @@ namespace Durin::AssetPrivate
 			std::span<const FPackagePath> Removes = {}, std::span<const FPackagePath> Invalidations = {}) -> void;
 		// Caller holds Mutex; full ordering is materialized only for owned snapshots.
 		auto CaptureReferenceEdgesLocked() const -> std::vector<FAssetPackageReferenceEdge>;
+		friend class Durin::FPackageSourceReadScope;
 		mutable std::shared_mutex Mutex;
 		uint64 Revision = 1;
 		FContentChangeJournal Changes;
