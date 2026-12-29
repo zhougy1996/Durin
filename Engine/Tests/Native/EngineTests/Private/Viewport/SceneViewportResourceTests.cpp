@@ -414,6 +414,17 @@ namespace Durin
 		EXPECT_EQ(Layout.Links.back().Reasons, "Color\nNormals");
 	}
 
+	TEST(FLevelViewportTests, DiagnosticsAlignParallelPassChainsAcrossColumns)
+	{
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "Depth"}, {.Name = "Color", .DeclarationIndex = 1},
+			{.Name = "ResolveColor", .DeclarationIndex = 2}, {.Name = "ResolveDepth", .DeclarationIndex = 3}};
+		Graph.Dependencies = {{1, 2}, {0, 3}};
+		const LevelEditor::Diagnostics::FPassFilter Layout(Graph, "");
+		EXPECT_EQ(Layout.Lanes[0], Layout.Lanes[3]);
+		EXPECT_EQ(Layout.Lanes[1], Layout.Lanes[2]);
+	}
+
 	TEST(FLevelViewportTests, DiagnosticsDistinguishAtlasLoadsFromReadsAndMixedLinks)
 	{
 		using namespace LevelEditor::Diagnostics;
@@ -436,6 +447,17 @@ namespace Durin
 		EXPECT_EQ(Layout.Links[1].Kind, ELinkKind::Other);
 		EXPECT_EQ(Layout.Links[2].Kind, ELinkKind::Data);
 		EXPECT_TRUE(Layout.Links[2].Reasons.contains("Write order"));
+
+		const FPassFilter Data(Graph, "", true);
+		EXPECT_EQ(Data.Passes, Layout.Passes);
+		EXPECT_EQ(Data.Columns, (std::vector<size_t>{0, 0, 1}));
+		ASSERT_EQ(Data.Links.size(), 1u);
+		EXPECT_EQ(Data.Links.front().Reasons, "Data · Atlas");
+		EXPECT_EQ(Data.Links.front().Resources, (std::vector<uint32>{0}));
+		EXPECT_EQ(Data.ResourceUsers, Layout.ResourceUsers);
+		EXPECT_EQ(Data.ResourceUsers[0].at(0), ERDGUse::Write);
+		EXPECT_EQ(Data.ResourceUsers[0].at(1), ERDGUse::ReadWrite);
+		EXPECT_EQ(Data.ResourceUsers[0].at(2), ERDGUse::Read);
 	}
 
 	TEST(FLevelViewportTests, DiagnosticsCanvasNavigatesPassesAndWires)
@@ -443,6 +465,9 @@ namespace Durin
 		auto Graph = std::make_shared<FRDGCapture>();
 		Graph->Passes = {{.Name = "Depth"}, {.Name = "Lighting", .DeclarationIndex = 1}};
 		Graph->Dependencies = {{0, 1, "SceneDepth"}};
+		Graph->Resources = {{.Name = "SceneDepth"}};
+		Graph->Parameters = {{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read}};
 		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
 		FMonaWidgetRoot Root;
 		FEditorStyle Publisher;
@@ -465,7 +490,23 @@ namespace Durin
 			}
 			return -1.f;
 		};
-		EXPECT_GT(Hover(300, "SceneDepth"), 0);
+		EXPECT_GT(Hover(300, "Data · SceneDepth"), 0);
+		Canvas->SetResource(0, true);
+		EXPECT_GT(Hover(465, "Reads  SceneDepth"), 0);
+		EXPECT_GT(Hover(135, "Writes  SceneDepth"), 0);
+		EXPECT_EQ(Canvas->Selection(), 0u);
+		int Restored = 0;
+		Canvas->OnPassSelected = [&] { ++Restored; };
+		Root.Dispatch({EMonaInput::Down, {8, 8}});
+		Root.Dispatch({EMonaInput::Move, {28, 8}});
+		Root.Dispatch({EMonaInput::Up, {28, 8}});
+		EXPECT_EQ(Restored, 0);
+		Root.Dispatch({EMonaInput::Down, {8, 8}});
+		Root.Dispatch({EMonaInput::Up, {8, 8}});
+		EXPECT_EQ(Restored, 1);
+		Canvas->OnPassSelected = {};
+		Canvas->SetResource({}, false);
+		Canvas->Fit();
 		const float Y = Hover(465, "Lighting");
 		ASSERT_GT(Y, 0);
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {465, Y}, .bDoubleClick = true}));
@@ -486,6 +527,31 @@ namespace Durin
 		Root.Dispatch({EMonaInput::Move, {300, 120}});
 		ASSERT_TRUE(Canvas->GetToolTip());
 		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Lighting"));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsFitKeepsMultiwordPassLabelsReadable)
+	{
+		auto Graph = std::make_shared<FRDGCapture>();
+		for (uint32 I = 0; I < 8; ++I)
+		{
+			Graph->Passes.push_back({.Name = I % 2 ? "Scene.FilterHorizontal" : "Scene.FilterVertical", .DeclarationIndex = I});
+			if (I) Graph->Dependencies.push_back({I - 1, I});
+		}
+		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
+		FMonaWidgetRoot Root;
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
+		Root.SetStyleSource(Publisher.GetSource());
+		ASSERT_TRUE(Root.SetSurface({900, 600}, 1));
+		ASSERT_TRUE(Root.SetContent(Canvas));
+		Canvas->Fit();
+		auto Paint = Root.Update();
+		EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
+			return Element.GetText() && Element.GetText()->Mask;
+		}), 16);
+		Root.Dispatch({EMonaInput::Move, {833, 258}});
+		ASSERT_TRUE(Canvas->GetToolTip());
+		EXPECT_TRUE(Canvas->GetToolTip()->Text.starts_with("Scene.FilterHorizontal"));
 	}
 
 	TEST(FLevelViewportTests, DiagnosticsMapNavigatesLongGraphsWithoutChangingSelection)
@@ -527,7 +593,7 @@ namespace Durin
 		EXPECT_EQ(Changes, (std::vector<bool>{true, false}));
 	}
 
-	TEST(FLevelViewportTests, DiagnosticsTimingUsesFrameIntervalWithoutSceneStatistics)
+	TEST(FLevelViewportTests, DiagnosticsShowUncappedTimingsWithoutSceneStatistics)
 	{
 		using namespace LevelEditor::Diagnostics;
 		FEngineFrameTiming Timing{.FrameIntervalMilliseconds = 10, .EngineTickMilliseconds = 2.5f,
@@ -537,12 +603,8 @@ namespace Durin
 		auto Wait = std::ranges::find(Rows, "Render sync wait", &FMetric::Label);
 		ASSERT_NE(Tick, Rows.end());
 		ASSERT_NE(Wait, Rows.end());
-		EXPECT_FLOAT_EQ(Tick->Fraction, .25f);
-		EXPECT_FLOAT_EQ(Wait->Fraction, 1.f);
-		EXPECT_EQ(Wait->Value, "12.00");
-		Timing.FrameIntervalMilliseconds = 0;
-		for (const auto& Row : Overview({}, Timing, 0, nullptr))
-			if (Row.Kind == EMetricKind::Timing) EXPECT_EQ(Row.Fraction, 0.f);
+		EXPECT_EQ(Tick->Value, "2.50 ms");
+		EXPECT_EQ(Wait->Value, "12.00 ms");
 	}
 
 	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
@@ -559,6 +621,8 @@ namespace Durin
 		auto Capture = std::make_shared<FRDGCapture>();
 		Capture->Passes = {{.Name = "GBuffer"}, {.Name = "Lighting", .DeclarationIndex = 1}};
 		Capture->Dependencies = {{0, 1, "SceneColor"}};
+		Capture->Resources = {{.Name = "LightGrid"}};
+		Capture->Parameters = {{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0}};
 		FSceneViewportRenderGraphSnapshot Graph{.Capture = Capture, .Revision = 1, .bAvailable = true};
 		auto Update = [&] {
 			Panel->RefreshCapture(Graph, false, true);
@@ -589,9 +653,9 @@ namespace Durin
 		EXPECT_FALSE(Panel->NeedsMetrics(1.01));
 		EXPECT_TRUE(Panel->NeedsMetrics(1.01, true));
 		EXPECT_TRUE(Panel->NeedsMetrics(1.25));
-		auto TimingVisible = [&] { return !FindTip("Fraction of the frame interval", 180).expired(); };
+		auto TimingVisible = [&] { return !FindTip("Main-thread elapsed time inside", 42).expired(); };
 		ASSERT_TRUE(TimingVisible());
-		ASSERT_TRUE(Click("Frame timing (ms)"));
+		ASSERT_TRUE(Click("Frame timing"));
 		EXPECT_FALSE(TimingVisible());
 		ASSERT_TRUE(Click("Scene"));
 		ASSERT_TRUE(Click("Visibility"));
@@ -600,21 +664,58 @@ namespace Durin
 		ASSERT_TRUE(Click("Render Graph"));
 		EXPECT_FALSE(Panel->NeedsMetrics(10));
 		ASSERT_TRUE(Click("FitGraph"));
+		ASSERT_TRUE(Click("Downstream"));
+		EXPECT_TRUE(FindTip("To  Lighting", 990).expired());
+		ASSERT_TRUE(Click("Downstream"));
+		auto Follow = [&](std::string_view Tip, float X = 990) {
+			auto Jump = FindTip(Tip, X).lock();
+			if (!Jump) return false;
+			const auto Bounds = Jump->GetArrangedGeometry().Bounds;
+			const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+			Root.Dispatch({EMonaInput::Down, Point});
+			Root.Dispatch({EMonaInput::Up, Point});
+			Update();
+			return true;
+		};
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Escape}));
+		Update();
+		EXPECT_TRUE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		ASSERT_TRUE(Click("PassGraph"));
+		ASSERT_TRUE(Click("PassDataOnly"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
 		ASSERT_TRUE(Click("PassList"));
+		EXPECT_FALSE(FindTip("Go to Lighting", 990).expired());
+		ASSERT_TRUE(Click("BackToPass"));
+		EXPECT_FALSE(FindTip("To  Lighting", 990).expired());
 		auto Pass = FindTip("GBuffer");
 		ASSERT_FALSE(Pass.expired());
 		Update();
 		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
-		auto Jump = FindTip("To  Lighting", 990).lock();
-		ASSERT_TRUE(Jump);
-		const auto Bounds = Jump->GetArrangedGeometry().Bounds;
-		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
-		Root.Dispatch({EMonaInput::Down, Point});
-		Root.Dispatch({EMonaInput::Up, Point});
-		Update();
+		ASSERT_TRUE(Follow("To  Lighting"));
+		ASSERT_TRUE(Follow("Show passes using LightGrid"));
+		ASSERT_TRUE(Click("BackToPass"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Follow("Show passes using LightGrid"));
+		ASSERT_TRUE(Follow("Go to Lighting"));
 		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
 		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
 		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
+		EXPECT_TRUE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassNeighbors"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassGraph"));
+		EXPECT_TRUE(FindTip("From  GBuffer", 990).expired());
+		ASSERT_TRUE(Click("PassDataOnly"));
 		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
 		ASSERT_TRUE(Click("PassList"));
 		Pass = FindTip("GBuffer");
@@ -624,6 +725,13 @@ namespace Durin
 		Root.Update();
 		EXPECT_TRUE(Pass.expired());
 		EXPECT_TRUE(FindTip("GBuffer").expired());
+		ASSERT_TRUE(Click("Resources"));
+		ASSERT_TRUE(Click("ResourceFilter"));
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'g'}));
+		Update();
+		ASSERT_TRUE(Follow("LightGrid", 100));
+		ASSERT_TRUE(Follow("Go to Lighting"));
+		EXPECT_FALSE(FindTip("From  GBuffer", 990).expired());
 		ASSERT_TRUE(Click("CaptureNextFrame"));
 		EXPECT_TRUE(Panel->TakeCaptureRequest());
 		EXPECT_FALSE(Panel->TakeCaptureRequest());
@@ -637,7 +745,7 @@ namespace Durin
 		Update();
 		ASSERT_TRUE(Click("Overview"));
 		EXPECT_FALSE(TimingVisible());
-		ASSERT_TRUE(Click("Frame timing (ms)"));
+		ASSERT_TRUE(Click("Frame timing"));
 		EXPECT_TRUE(TimingVisible());
 	}
 

@@ -8,12 +8,13 @@ namespace Durin
 {
 	struct FSceneViewportRenderGraphSnapshot;
 	class MWidgetSwitcher;
+	class MTabButton;
+	class MSearchBox;
 }
 
 namespace Durin::LevelEditor
 {
 	class MPassDiagram;
-	class MTimingBar;
 
 	class FMonaRenderingDiagnostics : public std::enable_shared_from_this<FMonaRenderingDiagnostics>
 	{
@@ -30,20 +31,29 @@ namespace Durin::LevelEditor
 
 	private:
 		enum class EPage { Overview, Scene, Graph };
-		enum class EGraphView { Neighbors, Graph, List };
+		enum class EGraphView { Neighbors, Graph, Passes, Resources };
 		auto ShowMetrics(const Diagnostics::FMetrics& Rows) -> void;
 		auto SelectPage(EPage Target) -> void;
 		auto ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void;
-		auto RebuildPasses() -> void;
-		auto ShowPasses(EGraphView Target) -> void;
-		auto Navigate(size_t Row) -> std::function<void()>;
-		auto Inspect() -> void;
+		auto RebuildPasses(bool OnlyData, std::optional<size_t> Selection) -> void;
+		auto ShowView(EGraphView Target, bool Reset = false) -> void;
+		auto Navigate(size_t PassIndex) -> std::function<void()>;
+		auto SelectRow(size_t Row) -> void;
+		auto BrowseResources() -> void;
+		auto InspectPass() -> void;
+		auto InspectResource(uint32 Id) -> void;
+		auto ResourceTip(uint32 Id) const -> std::string;
+		auto OpenResource(uint32 Id) -> std::function<void()>;
+		auto Section(const std::shared_ptr<MVerticalBox>& Parent, std::string Name, std::optional<size_t> Count = {},
+			std::optional<ERDGUse> Role = {}) -> std::shared_ptr<MVerticalBox>;
 
 		double NextUpdate = 0;
+		std::array<std::unordered_set<std::string>, 3> Collapsed;
 		EPage Page = EPage::Overview;
+		std::optional<uint32> SelectedResource;
 		EGraphView GraphView = EGraphView::Neighbors;
-		bool Requested = false, Resources = false;
-		std::vector<std::shared_ptr<MButton>> Tabs;
+		bool Requested = false;
+		std::vector<std::shared_ptr<MTabButton>> Tabs;
 		std::shared_ptr<MButton> Capture, Settings, Fit;
 		std::vector<std::shared_ptr<MButton>> ViewButtons;
 		std::shared_ptr<MEllipsisLabel> Status, Counts;
@@ -56,19 +66,20 @@ namespace Durin::LevelEditor
 				std::string Label;
 				Diagnostics::EMetricKind Kind;
 				std::shared_ptr<MLabel> Value;
-				std::shared_ptr<MTimingBar> Bar;
 			};
 			std::vector<FRow> Rows;
-			std::unordered_set<std::string> Collapsed;
+			bool Wide = false;
 		};
 		FMetricPage OverviewPage, ScenePage;
+		std::shared_ptr<MCheckBox> DataOnly;
 		std::shared_ptr<MHorizontalBox> Legend;
 		std::shared_ptr<MSizeBox> DiagramSlot, Inspector;
 		std::shared_ptr<MVerticalBox> GraphBody;
-		std::shared_ptr<MEditableText> Search;
+		std::shared_ptr<MSearchBox> Search, ResourceSearch;
 		std::shared_ptr<MPassDiagram> Diagram;
-		std::shared_ptr<MScrollBox> PassList;
-		std::vector<std::shared_ptr<MButton>> PassButtons;
+		std::shared_ptr<MScrollBox> BrowserList;
+		std::optional<size_t> ActiveRow;
+		std::vector<std::shared_ptr<MButton>> ListButtons;
 		std::shared_ptr<const FRDGCapture> DisplayedCapture;
 	};
 }

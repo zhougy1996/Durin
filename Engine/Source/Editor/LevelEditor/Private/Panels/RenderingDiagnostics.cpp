@@ -34,32 +34,40 @@ namespace Durin::LevelEditor::Diagnostics
 				Type == ERHIBindingType::TexelBufferUAV ? "Texel buffer UAV" :
 				Type == ERHIBindingType::BufferSRV ? "Buffer SRV" :
 				Type == ERHIBindingType::BufferUAV ? "Buffer UAV" : "Unknown";
-			Role = std::format("Shader binding {} ({})", Use.ShaderBindingName, Label);
+			Role = Label;
+			if (!Use.ShaderBindingName.empty()) Role += " · " + Use.ShaderBindingName;
 		}
 		else
 		{
 			switch (Use.Access)
 			{
-			case ERHIAccess::GraphicsShaderRead: Role = "Declared graphics shader read"; break;
-			case ERHIAccess::ComputeShaderRead: Role = "Declared compute shader read"; break;
+			case ERHIAccess::GraphicsShaderRead: Role = "Graphics shader read"; break;
+			case ERHIAccess::ComputeShaderRead: Role = "Compute shader read"; break;
 			case ERHIAccess::IndirectArgumentRead: Role = "Indirect arguments"; break;
 			case ERHIAccess::TransferRead: Role = "Transfer source"; break;
 			case ERHIAccess::TransferWrite: Role = "Transfer destination"; break;
-			case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment access"; break;
+			case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment"; break;
 			case ERHIAccess::DepthStencilRead: Role = "Read-only depth/stencil attachment"; break;
-			case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment access"; break;
+			case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment"; break;
 			default: Role = "Declared access"; break;
 			}
 		}
 		if (Resource.Kind == ERDGResourceKind::Buffer)
-			return std::format("{} | bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
+			return std::format("{} · bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
 		const auto& Range = Use.TextureRange;
-		return std::format("{} | aspect {:#x}, mips [{}, {}), layers [{}, {})", Role,
-			static_cast<uint32>(Range.Aspects), Range.FirstMip, Range.FirstMip + Range.NumMips,
-			Range.FirstArrayLayer, Range.FirstArrayLayer + Range.NumArrayLayers);
+		const auto Aspect = Range.Aspects == ERHITextureAspect::Color ? "Color" :
+			Range.Aspects == ERHITextureAspect::Depth ? "Depth" :
+			Range.Aspects == ERHITextureAspect::Stencil ? "Stencil" :
+			Range.Aspects == (ERHITextureAspect::Depth | ERHITextureAspect::Stencil) ? "Depth/stencil" : "Unknown";
+		auto Span = [](const char* Name, uint32 Start, uint32 Count) {
+			return Count == 1 ? std::format("{} {}", Name, Start) : std::format("{}s [{}, {})", Name, Start, Start + Count);
+		};
+		return std::format("{} · {} · {} · {}", Role, Aspect,
+			Span("mip", Range.FirstMip, Range.NumMips), Span("layer", Range.FirstArrayLayer, Range.NumArrayLayers));
 	}
 
-	FPassFilter::FPassFilter(const FRDGCapture& Capture, std::string_view Filter)
+	FPassFilter::FPassFilter(const FRDGCapture& Capture, std::string_view Filter, bool OnlyData)
+		: DataOnly(OnlyData)
 	{
 		const auto Count = Capture.Passes.size();
 		for (size_t I = 0; I < Count; ++I)
@@ -84,26 +92,31 @@ namespace Durin::LevelEditor::Diagnostics
 
 		// Edges carry names only. Match the same captured resource at both ends.
 		std::vector<std::vector<const FRDGParameterCapture*>> Uses(Count);
+		ResourceUsers.resize(Capture.Resources.size());
 		for (const auto& Field : Capture.Parameters)
 		{
 			const auto Pass = Find(Field.PassDeclarationIndex);
-			if (Pass < Count && Field.bPresent && Field.ResourceId < Capture.Resources.size())
-				Uses[Pass].push_back(&Field);
+			if (Pass >= Count || !Field.bPresent || Field.ResourceId >= ResourceUsers.size()) continue;
+			Uses[Pass].push_back(&Field);
+			auto [It, Added] = ResourceUsers[Field.ResourceId].emplace(Pass, Field.Use);
+			if (!Added && It->second != Field.Use) It->second = ERDGUse::ReadWrite;
 		}
 		std::map<std::pair<size_t, size_t>, FLink> Grouped;
 		for (const auto& Edge : Capture.Dependencies)
 		{
 			const auto A = Find(Edge.BeforePass), B = Find(Edge.AfterPass);
 			if (A >= Count || B >= Count || !Visible[A] || !Visible[B]) continue;
-			auto& Link = Grouped[{Rows[A], Rows[B]}];
 			auto Kind = ELinkKind::Other;
 			bool Load = false;
+			std::optional<uint32> Resource;
 			for (const auto* Use : Uses[B])
 			{
 				if (Capture.Resources[Use->ResourceId].Name != Edge.ResourceName) continue;
-				if (!std::ranges::any_of(Uses[A], [&](const auto* Before) {
-					return Before->ResourceId == Use->ResourceId && Before->Use != ERDGUse::Read;
-				})) continue;
+				const auto& Users = ResourceUsers[Use->ResourceId];
+				const auto Before = Users.find(A);
+				if (Before == Users.end()) continue;
+				Resource = Use->ResourceId;
+				if (Before->second == ERDGUse::Read) continue;
 
 				// Attachment Load preserves previous pixels even for disjoint atlas tiles.
 				const bool Attachment = Use->Access == ERHIAccess::ColorAttachmentReadWrite
@@ -116,6 +129,10 @@ namespace Durin::LevelEditor::Diagnostics
 				Kind = ELinkKind::WriteOrder;
 				Load |= Attachment && Use->LoadAction == ERHIRenderTargetLoadAction::Load;
 			}
+			// Keep row identities stable, but exclude hidden reasons before grouping and layering.
+			if (DataOnly && Kind != ELinkKind::Data) continue;
+			auto& Link = Grouped[{Rows[A], Rows[B]}];
+			if (Resource) Link.Resources.push_back(*Resource);
 			Link.Kind = std::max(Link.Kind, Kind);
 			if (!Link.Reasons.empty()) Link.Reasons += "\n";
 			if (Kind == ELinkKind::Data) Link.Reasons += "Data · ";
@@ -148,10 +165,34 @@ namespace Durin::LevelEditor::Diagnostics
 				if (!--Incoming[To]) Ready.push_back(To);
 			}
 		}
-		for (auto Column : Columns)
+		// Order adjacent stages by their upstream lanes. Keep capture order for ties.
+		std::vector<std::vector<size_t>> Stages;
+		for (size_t Row = 0; Row < N; ++Row)
 		{
-			if (Column >= ColumnSizes.size()) ColumnSizes.resize(Column + 1);
-			Lanes.push_back(ColumnSizes[Column]++);
+			const auto Column = Columns[Row];
+			if (Column >= Stages.size()) Stages.resize(Column + 1);
+			Stages[Column].push_back(Row);
+		}
+		Lanes.resize(N);
+		std::vector<float> Position(N);
+		std::vector<size_t> Parents(N);
+		for (auto& Stage : Stages)
+		{
+			ColumnSizes.push_back(Stage.size());
+			for (auto Row : Stage)
+				if (Parents[Row]) Position[Row] /= Parents[Row];
+			std::ranges::stable_sort(Stage, {}, [&](size_t Row) { return Position[Row]; });
+			for (size_t Lane = 0; Lane < Stage.size(); ++Lane)
+			{
+				const auto Row = Stage[Lane];
+				Lanes[Row] = Lane;
+				for (auto To : Next[Row])
+					if (Columns[To] == Columns[Row] + 1)
+					{
+						Position[To] += Lane;
+						++Parents[To];
+					}
+			}
 		}
 	}
 
@@ -232,10 +273,9 @@ namespace Durin::LevelEditor::Diagnostics
 					? FormatViewportStatistic(Snapshot.Statistics.GetMainPassTriangles()) : "--",
 					"Main pass triangles in the scene viewport.", EMetricKind::Summary});
 
-				Section("Frame timing (ms)");
+				Section("Frame timing");
 				auto Phase = [&](const char* Label, float Ms, const char* Hint) {
-					Rows.push_back({Label, std::format("{:.2f}", Ms), Hint, EMetricKind::Timing,
-						Interval > 0 ? std::clamp(Ms / Interval, 0.f, 1.f) : 0.f});
+					Row(Label, std::format("{:.2f} ms", Ms), Hint);
 				};
 				Phase("Engine tick", Timing.EngineTickMilliseconds,
 					"Main-thread elapsed time inside the engine tick, including world and editor updates. "

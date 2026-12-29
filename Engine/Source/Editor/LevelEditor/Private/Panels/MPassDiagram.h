@@ -6,6 +6,8 @@
 
 namespace Durin::LevelEditor
 {
+	auto GraphTip(std::string Text) -> std::shared_ptr<const FMonaToolTip>;
+
 	class MWireSample final : public MLeafWidget
 	{
 	public:
@@ -20,13 +22,15 @@ namespace Durin::LevelEditor
 	class MPassDiagram final : public MLeafWidget
 	{
 	public:
-		MPassDiagram(std::shared_ptr<const FRDGCapture> Data, std::string_view Filter);
+		MPassDiagram(std::shared_ptr<const FRDGCapture> Data, std::string_view Filter, bool OnlyData = false);
 		auto Select(size_t Row, bool Center = false) -> void;
 		auto Fit() -> void;
+		auto SetResource(std::optional<uint32> Id, bool Frame) -> void;
+		static auto AccessColor(ERDGUse Use) -> uint32;
 		auto SetFocusDependencies(bool On) -> void;
 		auto PassIndex(size_t Row) const -> size_t { return Projection.Passes[Row]; }
 		auto Selection() const -> std::optional<size_t> { return Selected; }
-		std::function<void()> OnSelectionChanged, OnFocusRequested;
+		std::function<void()> OnPassSelected, OnFocusRequested;
 		const Diagnostics::FPassFilter Projection;
 		std::vector<std::string> Tips;
 
@@ -52,8 +56,12 @@ namespace Durin::LevelEditor
 		std::shared_ptr<const FRDGCapture> Capture;
 		std::vector<FVector2f> Centers;
 		std::vector<size_t> VisibleRows;
+		std::optional<uint32> Resource;
+		std::vector<std::optional<ERDGUse>> Access;
+		std::optional<FMonaRect> Framed;
+		std::optional<FVector2f> BackgroundClick;
 		std::vector<std::vector<FVector2f>> Paths;
-		FVector2f Extent{}, Pointer{};
+		FVector2f Half{}, Extent{}, Pointer{};
 		float TopEdge = 0, BottomEdge = 0;
 		std::optional<size_t> Selected, Hovered, HoveredLink;
 		std::optional<FCamera> Manual;

@@ -128,15 +128,17 @@ Mona. The [optional Level panel](../Framework/WorkspaceFramework.md#level-surfac
 opens in a separate window by default. Drag its tab to dock it manually.
 Opening the panel again focuses the existing tab. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
 
-Rendering Diagnostics separates Overview, Scene, and Render Graph inspection.
+Rendering Diagnostics underlines the active **Overview**, **Scene** or
+**Render Graph** tab. Within **Render Graph**, use the view selector to switch
+between **Neighbors**, **Full graph**, **Passes** and **Resources**.
 Overview leads with the toolbar's FPS sample, frame interval and main-pass
 triangle count. Frame timing remains available when scene statistics are missing.
-Each timing bar compares one elapsed time with the frame interval and saturates
-at full width. The numeric reading remains uncapped. Visibility shows the
-visible share when the submitted primitive count is nonzero.
+The timing column reports each measured duration in milliseconds. Hover a
+phase name for its scope. Visibility shows the visible share when the
+submitted primitive count is nonzero.
 
-Overview and Scene retain separate section expansion choices for the panel
-lifetime. Both sample viewport statistics and refresh their rows every 250 ms
+Overview and Scene place sections in two columns when space allows. Each
+tab keeps its own expansion choices for the panel lifetime. Both sample viewport statistics and refresh their rows every 250 ms
 while active, with an immediate refresh on page selection. Render Graph does
 not request live scene statistics. Capture requests and completion remain
 independent of the metric refresh interval.
@@ -183,19 +185,21 @@ snapshot every half second while their underlying accumulators continue to
 sample every frame. Scene owns feature breakdowns, and Render Graph provides
 pass filtering, pass and resource inspection, and dependency visualization.
 
-The [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp)
+The [Mona browser](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp)
 opens **Neighbors** on the pass with the most direct connections. Its left
 column shows upstream passes in blue and its right column shows downstream
-passes in green. **Full graph** and **List** share the selection. The list
+passes in green. **Full graph** and **Passes** share the selection. The pass list
 uses declaration order. Filtering keeps matches and their direct neighbors
 and selects the first match. An empty result clears pass details.
 
 In **Full graph**, the [pass canvas](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MPassDiagram.cpp)
 places each pass one column beyond its rightmost visible predecessor. Independent
-passes can share a column. Columns describe dependencies, not GPU timing or
-concurrency. Blue node accents mark graphics, purple marks compute and green
-marks copy. Arrows point downstream. Hover a pass to highlight its connections
-or a wire to see all reasons for that dependency.
+passes can share a column. The canvas orders them by the average row of
+their predecessors in the previous column to reduce crossings. Columns
+describe dependencies, not GPU timing or concurrency. Blue node accents mark graphics, purple marks compute and green
+marks copy. Arrows point downstream. Hover a pass for its type, declaration
+number, input and output counts, and direct neighbor counts. Hover a wire
+for its endpoints and dependency reasons. Hovering preserves the selection.
 
 Both diagrams use the same line styles. The editor matches the captured
 resource name and shared resource ID against each pass's declared accesses.
@@ -210,18 +214,44 @@ When several resources connect the same pair, data takes precedence over
 write order, then other. Hover the wire for the individual reasons. Line
 styles describe declared accesses and cannot prove which pixels a shader uses.
 
+In **Full graph**, enable **Data only** to hide write ordering and other
+dependencies. The canvas recomputes columns using data links alone. The
+selection and set of visible passes stay the same, even if a pass has no
+remaining links. Tooltips and inspector links show only data reasons.
+Capture totals still cover the entire frame. **Neighbors** and **Passes** show
+all reasons. Returning to **Full graph** restores the checkbox setting.
+
 Scroll to zoom at the pointer. Drag empty space or use the middle mouse button
 to pan. Click or drag the overview strip to navigate wide graphs. Double-click
-a pass to open **Neighbors**. **Fit** frames the current diagram. Zooming out
-can shorten names to declaration numbers or hide labels at overview scale.
+a pass to open **Neighbors**. **Fit** frames the current diagram. Wide graphs use taller
+nodes so long names can wrap at word boundaries. Zooming out prioritizes the
+last name segment over the pass type and number. At overview scale the canvas
+can show only the declaration number or hide labels. Hover for the full name.
 
-The inspector groups bindings and ranges by input, output and read-write access.
-**From** and **To** show the first dependency reason and navigate between
-passes. Hover for all reasons. For example, successive directional shadow
-cascades preserve and write the same depth atlas subresource, so their
-rectangular viewports still share an ordering dependency.
-**Resources** shows texture dimensions, buffer sizes and allocation outcomes.
-Selection changes preserve the resource view.
+The left side handles browsing and selection. The **Inspector** on the
+right shows one pass or resource. For a pass, click **Upstream** or
+**Downstream** entries to navigate. Hover an entry for all dependency
+reasons. **Inputs**, **Read / write** and **Outputs** list unique resources
+for each access type. Expand **Binding details** for individual bindings,
+subresource ranges and parameter paths.
+
+Select a resource from a pass or **Resources** to inspect it across views.
+In **Full graph**, the camera frames its users down to a minimum zoom for
+legibility. Entering this view with a resource selected clears the pass filter.
+The canvas, overview strip and inspector share access colors. Orange marks
+writers, blue marks readers and purple marks passes that both read and write.
+Unrelated passes and wires fade. **Data only** filters wires independently
+of resource access. Hover a resource for its shape and unique writer and reader
+counts. A read-write pass contributes to both counts.
+
+Click a pass to inspect it. Click empty canvas space, press Escape with the
+graph focused or use the pass name above the resource to return to the pass.
+Dragging empty space pans without changing selection.
+
+**Resources** lists all captured textures and buffers with dimensions or
+byte sizes and allocation outcomes. Its name filter is independent of the
+pass filter. Selecting a resource user from this list opens **Passes**.
+Navigating to a pass outside the pass filter clears that filter.
 
 Opening the panel without a capture requests the next frame once. If the
 viewport is hidden, show it to let the request complete. Later captures

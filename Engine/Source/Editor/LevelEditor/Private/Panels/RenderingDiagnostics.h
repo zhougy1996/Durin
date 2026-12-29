@@ -4,6 +4,7 @@
 
 namespace Durin
 {
+	enum class ERDGUse : uint8;
 	enum class ERDGPassType : uint8;
 	struct FRDGCapture;
 	struct FRDGParameterCapture;
@@ -14,14 +15,13 @@ namespace Durin
 
 namespace Durin::LevelEditor::Diagnostics
 {
-	enum class EMetricKind { Value, Summary, Section, Timing };
+	enum class EMetricKind { Value, Summary, Section };
 
 	struct FMetric
 	{
 		std::string Label, Value;
 		const char* Hint = nullptr;
 		EMetricKind Kind = EMetricKind::Value;
-		float Fraction = 0;
 	};
 
 	using FMetrics = std::vector<FMetric>;
@@ -35,17 +35,22 @@ namespace Durin::LevelEditor::Diagnostics
 	// Declaration indices need not be contiguous or in execution order.
 	struct FPassFilter
 	{
-		FPassFilter(const FRDGCapture& Capture, std::string_view Filter);
+		FPassFilter(const FRDGCapture& Capture, std::string_view Filter, bool OnlyData = false);
+		bool DataOnly;
 		auto Find(uint32 Declaration) const -> size_t;
 		std::unordered_map<uint32, size_t> Indices;
 		std::vector<bool> Matches, Visible;
 		std::vector<size_t> Passes, Rows;
+
+		// Capture indices stay valid when a view hides passes or dependency reasons.
+		std::vector<std::map<size_t, ERDGUse>> ResourceUsers;
 
 		// Links and positions use visible row indices, shared by the list and canvas.
 		struct FLink
 		{
 			size_t From, To;
 			std::string Reasons;
+			std::vector<uint32> Resources;
 			ELinkKind Kind = ELinkKind::Other;
 		};
 		std::vector<FLink> Links;

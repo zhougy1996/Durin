@@ -1,5 +1,7 @@
 #include "Panels/MPassDiagram.h"
 
+#include "Fonts/MonaTextMetrics.h"
+#include "Math/Vector.h"
 #include "RDG/RDGDiagnostics.h"
 #include "Rendering/MonaDrawContext.h"
 #include "Widgets/MControls.h"
@@ -8,8 +10,21 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		const FVector2f Half{116, 32}, Step{310, 84};
 		constexpr float MapInset = 10;
+
+		// Preserve the identifying suffix at overview scale. Prefer identifier boundaries
+		// before falling back to Mona's cluster-aware wrapping.
+		auto BreakIdentifier(std::string_view Name) -> std::string
+		{
+			std::string Result;
+			for (size_t I = 0; I < Name.size(); ++I)
+			{
+				if (I && Name[I] >= 'A' && Name[I] <= 'Z' && Name[I-1] >= 'a' && Name[I-1] <= 'z')
+					Result += '\n';
+				Result += Name[I];
+			}
+			return Result;
+		}
 
 		auto PassColor(ERDGPassType Type) -> uint32
 		{
@@ -22,7 +37,7 @@ namespace Durin::LevelEditor
 			return 0xffaaaaaau;
 		}
 
-		auto Wire(FVector2f A, FVector2f B, std::optional<float> Bypass) -> std::vector<FVector2f>
+		auto Wire(FVector2f A, FVector2f B, std::optional<float> Bypass, float Gap) -> std::vector<FVector2f>
 		{
 			std::vector<FVector2f> Points{A};
 			auto Curve = [&](FVector2f End, float Lead) {
@@ -37,11 +52,11 @@ namespace Durin::LevelEditor
 			// Bypass intermediate columns instead of drawing through their nodes.
 			if (Bypass)
 			{
-				Curve({A.x + 62, *Bypass}, 36);
-				Points.push_back({B.x - 62, *Bypass});
-				Curve(B, 36);
+				Curve({A.x + Gap * .8f, *Bypass}, Gap * .45f);
+				Points.push_back({B.x - Gap * .8f, *Bypass});
+				Curve(B, Gap * .45f);
 			}
-			else Curve(B, 38);
+			else Curve(B, Gap * .5f);
 			return Points;
 		}
 
@@ -83,6 +98,21 @@ namespace Durin::LevelEditor
 		}
 	}
 
+	auto GraphTip(std::string Text) -> std::shared_ptr<const FMonaToolTip>
+	{
+		auto Tip = std::make_shared<FMonaToolTip>();
+		Tip->Text = Text;
+		Tip->MakeContent = [Text = std::move(Text)] {
+			auto Body = std::make_shared<MVerticalBox>();
+			const auto Split = Text.find('\n');
+			Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(0, Split), &FMonaStyles::Heading));
+			if (Split != std::string::npos)
+				Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(Split + 1)), {}, {.Padding = {0, 4, 0, 0}});
+			return Body;
+		};
+		return Tip;
+	}
+
 	auto MWireSample::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
@@ -91,27 +121,44 @@ namespace Durin::LevelEditor
 			FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground, 2);
 	}
 
-	MPassDiagram::MPassDiagram(std::shared_ptr<const FRDGCapture> Data, std::string_view Filter)
-		: Projection(*Data, Filter), Capture(std::move(Data))
+	MPassDiagram::MPassDiagram(std::shared_ptr<const FRDGCapture> Data, std::string_view Filter, bool OnlyData)
+		: Projection(*Data, Filter, OnlyData), Capture(std::move(Data))
 	{
 		SetName("PassCanvas");
 		if (Projection.Passes.empty()) return;
-		std::vector<size_t> Degree(Projection.Passes.size());
+		struct FCounts { size_t Inputs = 0, Outputs = 0, Upstream = 0, Downstream = 0; };
+		std::vector<FCounts> Counts(Projection.Passes.size());
+		Access.resize(Counts.size());
+		for (const auto& Users : Projection.ResourceUsers)
+			for (const auto& [Index, Role] : Users)
+			{
+				if (!Projection.Visible[Index]) continue;
+				auto& Count = Counts[Projection.Rows[Index]];
+				Count.Inputs += Role != ERDGUse::Write;
+				Count.Outputs += Role != ERDGUse::Read;
+			}
+		for (const auto& Edge : Projection.Links)
+		{
+			++Counts[Edge.From].Downstream;
+			++Counts[Edge.To].Upstream;
+		}
+		size_t Best = 0;
 		for (auto Index : Projection.Passes)
 		{
-			Tips.push_back(Capture->Passes[Index].Name);
-			if (!Selected && Projection.Matches[Index]) Selected = Projection.Rows[Index];
+			const auto& Pass = Capture->Passes[Index];
+			const auto Row = Projection.Rows[Index];
+			const auto& C = Counts[Row];
+			Tips.push_back(std::format("{}\n{}  ·  #{}\nInputs {}    Outputs {}\nUpstream {}    Downstream {}",
+				Pass.Name, Diagnostics::PassTypeLabel(Pass.Type), Pass.DeclarationIndex, C.Inputs, C.Outputs, C.Upstream, C.Downstream));
+			const auto Degree = C.Upstream + C.Downstream;
+			if (Projection.Matches[Index] && (!Selected || (Filter.empty() && Degree > Best)))
+			{
+				Selected = Row;
+				Best = Degree;
+			}
 		}
-		for (const auto& [From, To, Reasons, Kind] : Projection.Links)
-		{
-			++Degree[From];
-			++Degree[To];
-			Tips[From] += std::format("\nTo {} | {}", Capture->Passes[PassIndex(To)].Name, Reasons);
-			Tips[To] += std::format("\nFrom {} | {}", Capture->Passes[PassIndex(From)].Name, Reasons);
-		}
-		if (Filter.empty()) Selected = std::ranges::max_element(Degree) - Degree.begin();
 		LayoutPasses();
-		if (!Filter.empty() || Projection.ColumnSizes.size() > 3) Manual = FCamera{Centers[*Selected], 1};
+		if (!Filter.empty() || Projection.ColumnSizes.size() > 3) Manual = FCamera{Centers[*Selected], Filter.empty() ? .8f : 1.f};
 	}
 
 	auto MPassDiagram::LayoutPasses() -> void
@@ -121,6 +168,10 @@ namespace Durin::LevelEditor
 		Paths.clear();
 		TopEdge = 0;
 		if (!Selected) return;
+		// Wide graphs need room for multi-line labels even when many columns fit on screen.
+		const bool Wide = !Focus && Projection.ColumnSizes.size() > 3;
+		Half = Wide ? FVector2f{96, 58} : FVector2f{116, 32};
+		const auto Step = Wide ? FVector2f{244, 196} : FVector2f{310, 84};
 		if (Focus)
 		{
 			std::vector<size_t> Inputs, Outputs;
@@ -171,13 +222,13 @@ namespace Durin::LevelEditor
 				// Route around only the intervening stacks, on the nearer side.
 				const auto& Counts = Projection.ColumnSizes;
 				const size_t Tallest = *std::max_element(Counts.begin() + Left + 1, Counts.begin() + Right);
-				const float Offset = (Tallest - 1) * Step.y * .5f + Half.y + 18 + 14 * (I % 6);
+				const float Offset = (Tallest - 1) * Step.y * .5f + Half.y + 24 + 18 * (I % 6);
 				const bool Above = Centers[Edge.From].y + Centers[Edge.To].y < Extent.y;
 				Bypass = Extent.y * .5f + (Above ? -Offset : Offset);
 				TopEdge = std::min(TopEdge, *Bypass);
 				BottomEdge = std::max(BottomEdge, *Bypass);
 			}
-			Paths[I] = Wire(Centers[Edge.From] + Port, Centers[Edge.To] - Port, Bypass);
+			Paths[I] = Wire(Centers[Edge.From] + Port, Centers[Edge.To] - Port, Bypass, Step.x - 2 * Half.x);
 		}
 	}
 
@@ -186,19 +237,48 @@ namespace Durin::LevelEditor
 		return !Focus && Size.y >= 260 && Size.x >= 360 && Extent.x > Size.x ? 84.f : 0.f;
 	}
 
+	auto MPassDiagram::AccessColor(ERDGUse Use) -> uint32
+	{
+		return Use == ERDGUse::Write ? 0xff429bffu : Use == ERDGUse::Read ? 0xffed9948u : 0xffee87bdu;
+	}
+
+	auto MPassDiagram::SetResource(std::optional<uint32> Id, bool Frame) -> void
+	{
+		Resource = Id;
+		std::ranges::fill(Access, std::nullopt);
+		if (Id)
+			for (const auto& [Index, Role] : Projection.ResourceUsers[*Id])
+				if (Projection.Visible[Index]) Access[Projection.Rows[Index]] = Role;
+		Hover({}, {});
+		if (Frame)
+		{
+			Fit();
+			for (auto Row : VisibleRows)
+			{
+				if (!Access[Row]) continue;
+				const auto P = Centers[Row];
+				if (!Framed) Framed = FMonaRect{P - Half, P + Half};
+				Framed->Min = glm::min(Framed->Min, P - Half);
+				Framed->Max = glm::max(Framed->Max, P + Half);
+			}
+		}
+		Repaint();
+	}
+
 	auto MPassDiagram::Camera(FVector2f Size) const -> FCamera
 	{
 		if (Manual) return *Manual;
 		if (Centers.empty()) return {{}, 1};
-		const FVector2f Min{0, TopEdge};
-		const FVector2f Span{Extent.x, BottomEdge - TopEdge};
+		const auto Min = Framed ? Framed->Min : FVector2f{0, TopEdge};
+		const auto Span = Framed ? Framed->Max - Min : FVector2f{Extent.x, BottomEdge - TopEdge};
 		const float Scale = std::min((Size.x - 32) / Span.x, (Size.y - 32) / Span.y);
-		return {Min + Span * .5f, std::clamp(Scale, .001f, 1.2f)};
+		return {Min + Span * .5f, std::clamp(Scale, Framed ? .30f : .001f, 1.2f)};
 	}
 
 	auto MPassDiagram::Fit() -> void
 	{
 		Manual.reset();
+		Framed.reset();
 		Hover({}, {});
 		Repaint();
 	}
@@ -210,7 +290,7 @@ namespace Durin::LevelEditor
 		LayoutPasses();
 		Fit();
 		if (!Focus && Selected && Projection.ColumnSizes.size() > 3)
-			Manual = FCamera{Centers[*Selected], 1};
+			Manual = FCamera{Centers[*Selected], .8f};
 	}
 
 	auto MPassDiagram::Select(size_t Row, bool Center) -> void
@@ -227,7 +307,7 @@ namespace Durin::LevelEditor
 			Hover({}, {});
 		}
 		Repaint();
-		if (Changed && OnSelectionChanged) OnSelectionChanged();
+		if (OnPassSelected) OnPassSelected();
 	}
 
 	auto MPassDiagram::Hover(std::optional<size_t> Row, std::optional<size_t> Link) -> void
@@ -238,10 +318,16 @@ namespace Durin::LevelEditor
 		if (Link)
 		{
 			const auto& Edge = Projection.Links[*Link];
-			SetToolTipText(std::format("{} -> {}\n{}", Capture->Passes[PassIndex(Edge.From)].Name,
-				Capture->Passes[PassIndex(Edge.To)].Name, Edge.Reasons));
+			SetToolTip(GraphTip(std::format("{} → {}\n{}", Capture->Passes[PassIndex(Edge.From)].Name,
+				Capture->Passes[PassIndex(Edge.To)].Name, Edge.Reasons)));
 		}
-		else SetToolTipText(Row ? std::string_view(Tips[*Row]) : std::string_view{});
+		else if (Row && Access[*Row])
+		{
+			const auto Use = *Access[*Row];
+			const auto Role = Use == ERDGUse::Write ? "Writes" : Use == ERDGUse::Read ? "Reads" : "Reads and writes";
+			SetToolTip(GraphTip(std::format("{}\n{}  {}", Tips[*Row], Role, Capture->Resources[*Resource].Name)));
+		}
+		else SetToolTip(Row ? GraphTip(Tips[*Row]) : nullptr);
 		Repaint();
 	}
 
@@ -256,6 +342,7 @@ namespace Durin::LevelEditor
 		if (Type == EMonaInput::CaptureLost || Type == EMonaInput::FocusLost || Event.IsCancel())
 		{
 			Panning = MapDrag = false;
+			BackgroundClick.reset();
 			Hover({}, {});
 			return {.bRelease = true};
 		}
@@ -300,7 +387,9 @@ namespace Durin::LevelEditor
 		if (Panning && (Type == EMonaInput::Move || Type == EMonaInput::MiddleUp || Type == EMonaInput::Up))
 		{
 			Manual = FCamera{View.Center - (*Local - Previous) / View.Zoom, View.Zoom};
+			if (BackgroundClick && glm::distance(*Local, *BackgroundClick) > 3) BackgroundClick.reset();
 			Panning = Type == EMonaInput::Move;
+			if (!Panning && BackgroundClick && Resource && OnPassSelected) OnPassSelected();
 			Repaint();
 			return {.bHandled = true, .bRelease = !Panning};
 		}
@@ -324,12 +413,6 @@ namespace Durin::LevelEditor
 				return {.bHandled = true, .bFocus = Type == EMonaInput::Down};
 			}
 		}
-		if (Type != EMonaInput::Move)
-		{
-			Panning = true;
-			Hover({}, {});
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
-		}
 		std::optional<size_t> Nearest;
 		float Best = 25.f / (View.Zoom * View.Zoom);
 		for (size_t I = 0; I < Paths.size(); ++I)
@@ -342,6 +425,13 @@ namespace Durin::LevelEditor
 					Nearest = I;
 				}
 			}
+		if (Type != EMonaInput::Move)
+		{
+			Panning = true;
+			BackgroundClick = Type == EMonaInput::Down && !Nearest ? Local : std::nullopt;
+			Hover({}, {});
+			return {.bHandled = true, .bFocus = true, .bCapture = true};
+		}
 		Hover({}, Nearest);
 		return {.bHandled = true};
 	}
@@ -366,6 +456,7 @@ namespace Durin::LevelEditor
 		{
 			const auto P = Centers[Row];
 			Draw.MakeBox(1, {Map(P - Half), Map(P + Half)},
+				Access[Row] ? AccessColor(*Access[Row]) : Resource ? 0xff514842u :
 				Selected == Row ? Style.Label.Text.Foreground : PassColor(Capture->Passes[PassIndex(Row)].Type), {1});
 		}
 		Draw.MakeBox(2, {Map(View.Center - HalfView), Map(View.Center + HalfView)},
@@ -388,12 +479,13 @@ namespace Durin::LevelEditor
 		Draw.MakeBox(-3, Bounds, Style.MenuBar.Tint);
 		const auto Origin = (Bounds.Min + Bounds.Max) * .5f - View.Center * View.Zoom;
 		auto Project = [&](FVector2f Point) { return Origin + Point * View.Zoom; };
-		const auto Active = Hovered ? Hovered : Selected;
+		const auto Active = Resource ? std::nullopt : (Hovered ? Hovered : Selected);
 
 		for (size_t I = 0; I < Paths.size(); ++I)
 		{
 			const auto& Edge = Projection.Links[I];
-			const bool Bright = HoveredLink ? HoveredLink == I : Active == Edge.From || Active == Edge.To;
+			const bool Related = Resource && std::ranges::find(Edge.Resources, *Resource) != Edge.Resources.end();
+			const bool Bright = Related || (HoveredLink ? HoveredLink == I : Active == Edge.From || Active == Edge.To);
 			const auto& Path = Paths[I];
 			if (Path.empty()) continue;
 			const auto A = Project(Path.front()), B = Project(Path.back());
@@ -401,8 +493,8 @@ namespace Durin::LevelEditor
 			std::vector<FVector2f> Points;
 			Points.reserve(Path.size());
 			for (auto P : Path) Points.push_back(Project(P));
-			const uint32 Color = Bright ? (Edge.To == Active ? Style.InfoMark.Tint : Style.SuccessMark.Tint)
-				: (Style.Caption.Text.Foreground & 0xffffff) | 0x38000000;
+			const uint32 Color = Related ? AccessColor(*Access[Edge.To]) : Bright ? (Edge.To == Active ? Style.InfoMark.Tint : Style.SuccessMark.Tint)
+				: (Style.Caption.Text.Foreground & 0xffffff) | (Resource ? 0x18000000 : 0x38000000);
 			const int Layer = Bright ? -1 : -2;
 			Stroke(Draw, Layer, std::move(Points), Edge.Kind, Color, Bright ? 2.f : 1.f);
 			const float Arrow = std::min(7.f, 12.f * View.Zoom);
@@ -414,50 +506,65 @@ namespace Durin::LevelEditor
 			const FMonaRect Box{P - Radius, P + Radius};
 			if (Box.Min.x > Clip.Max.x || Box.Max.x < Clip.Min.x || Box.Min.y > Clip.Max.y || Box.Max.y < Clip.Min.y) continue;
 			const auto& Pass = Capture->Passes[PassIndex(I)];
-			const uint32 Accent = PassColor(Pass.Type);
-			const bool Chosen = Selected == I;
-			const uint32 Outline = Chosen ? Style.TableRow.Selector.Tint : Hovered == I ? Accent : Style.Separator.Tint;
+			const bool Chosen = !Resource && Selected == I;
+			const bool Dim = Resource && !Access[I] && Hovered != I;
+			const uint32 Accent = Access[I] ? AccessColor(*Access[I]) : Dim ? Style.Separator.Tint : PassColor(Pass.Type);
+			const uint32 Outline = Chosen ? Style.TableRow.Selector.Tint : Access[I] || Hovered == I ? Accent : Style.Separator.Tint;
 			const float Z = View.Zoom;
-			Draw.MakeBox(0, Box, Chosen ? Style.TableRow.Inactive.Tint : Style.ToolBar.Tint,
-				{6 * Z, std::min(Radius.y, Chosen ? 2.f : 1.f), Outline});
+			const auto Fill = Chosen || Hovered == I ? Style.TableRow.Inactive.Tint : Style.ToolBar.Tint;
+			Draw.MakeBox(0, Box, Dim ? Style.MenuBar.Tint : Fill,
+				{6 * Z, std::min(Radius.y, Chosen || Access[I] ? 2.f : 1.f), Outline});
 			Draw.MakeBox(1, {Box.Min + FVector2f{5, 7} * Z,
 				{Box.Min.x + 9 * Z, Box.Max.y - 7 * Z}}, Accent, {2 * Z});
-			Draw.PushClip({Box.Min, {Box.Max.x - 5 * Z, Box.Max.y}});
-			auto Text = [&](const std::string& Label, float Y, float Font, uint32 Color, bool Bold = false) {
-				auto Face = Style.Label.Text;
-				Face.FontSize = Font;
-				Face.LineHeight = Face.Baseline = 0;
-				if (Bold) Face.Weight = 600;
-				const float Width = (Half.x * 2 - 21) * Z;
-				auto Run = MTextBlock::ShapeText(Label, Face, GetSurfaceScale());
-				if (Run && Run->Size.x > Width)
-				{
-					Face.FontSize = std::max(9.f, Font * Width / Run->Size.x);
-					Run = MTextBlock::ShapeText(Label, Face, GetSurfaceScale());
-				}
-				if (Run) Draw.MakeText(2, {Box.Min.x + 15 * Z, P.y + Y - Run->Size.y * .5f}, Run, Color);
-			};
+			if (Z < .15f) continue;
+			const float Width = (2 * Half.x - 24) * Z;
+			const float Height = (2 * Half.y - 10) * Z;
+			const float Scale = GetSurfaceScale();
+			auto Face = Style.Label.Text;
+			Face.FontSize = std::max(Z < .35f ? 9.f : 11.f, 14 * Z);
+			Face.LineHeight = Face.Baseline = 0;
+			Face.Weight = 600;
 			std::string_view Name = Pass.Name;
 			if (Name.starts_with("Scene.")) Name.remove_prefix(6);
-			if (Z >= .55f)
+			const auto Split = Name.rfind('.');
+			const std::string Leaf(Name.substr(Split + 1));
+			const auto Number = std::format("#{}", Pass.DeclarationIndex);
+			Mona::FTextLayout Title;
+			Title.Reflow(Leaf, Face, Scale);
+			if (Title.Size.x > Width)
 			{
-				const auto Split = Name.rfind('.');
-				const bool Wrap = Name.size() > 25 && Split != Name.npos;
-				if (Wrap)
-				{
-					Text(std::string(Name.substr(0, Split)), -18 * Z, 12 * Z, Style.Label.Text.Foreground, true);
-					Text(std::string(Name.substr(Split + 1)), -2 * Z, 13 * Z, Style.Label.Text.Foreground, true);
-				}
-				else Text(std::string(Name), -10 * Z, std::max(11.f, 14 * Z), Style.Label.Text.Foreground, true);
-				Text(std::format("{}    #{}", Diagnostics::PassTypeLabel(Pass.Type), Pass.DeclarationIndex),
-					(Wrap ? 16 : 11) * Z, std::max(9.f, 12 * Z), Style.Caption.Text.Foreground);
+				Title.Reflow(BreakIdentifier(Leaf), Face, Scale, Width);
+				if (Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale, Width);
 			}
-			else if (Z >= .15f)
+			else if (Split != Name.npos && Z >= .7f)
 			{
-				auto Short = Name.substr(Name.rfind('.') + 1);
-				Text(Short.size() <= 36 * Z ? std::string(Short) : std::format("#{}", Pass.DeclarationIndex),
-					0, std::min(10.f, 44 * Z), Style.Label.Text.Foreground);
+				Title.Reflow(std::string(Name), Face, Scale);
+				if (Title.Size.x > Width)
+					Title.Reflow(std::string(Name.substr(0, Split)) + "\n" + Leaf, Face, Scale);
+				if (Title.Size.x > Width || Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale);
 			}
+			const bool NumberOnly = Title.Size.y > Height || Title.Size.x > Width;
+			if (NumberOnly)
+			{
+				Face.FontSize = std::max(8.f, std::min(10.f, Height * .75f));
+				Title.Reflow(Number, Face, Scale);
+			}
+
+			Face.Weight = 400;
+			Face.FontSize = std::max(9.f, 12 * Z);
+			const auto Detail = std::format("{}  {}", Diagnostics::PassTypeLabel(Pass.Type), Number);
+			const auto Meta = MTextBlock::ShapeText(Detail, Face, Scale);
+			const float Gap = 5 * Z;
+			const bool ShowMeta = !NumberOnly && Meta && Meta->Size.x <= Width && Title.Size.y + Gap + Meta->Size.y <= Height;
+			const float Top = P.y - (Title.Size.y + (ShowMeta ? Gap + Meta->Size.y : 0.f)) * .5f;
+			Draw.PushClip(Box);
+			auto DrawLine = [&](const std::shared_ptr<const FMonaTextLayout>& Run, float Y, uint32 Color) {
+				if (!Run) return;
+				const float X = P.x + 4 * Z - Run->Size.x * .5f;
+				Draw.MakeText(2, {X, Y}, Run, Dim ? (Color & 0xffffff) | 0x65000000 : Color);
+			};
+			for (const auto& Line : Title.Lines) DrawLine(Line.Run, Top + Line.Top, Style.Label.Text.Foreground);
+			if (ShowMeta) DrawLine(Meta, Top + Title.Size.y + Gap, Style.Caption.Text.Foreground);
 			Draw.PopClip();
 		}
 	}
