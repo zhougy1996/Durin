@@ -163,7 +163,7 @@ TEST_F(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 		.Range = {
 			.Resource = Handle,
 			.StoredSize = Size,
-			.Alignment = EditorBulkDataExternalAlignment}});
+			.Alignment = EditorBulkDataExternalAlignment}, .ContentHash = Entry.ContentId});
 		ASSERT_TRUE(ValueResult);
 		Value = std::move(*ValueResult);
 	}
@@ -178,11 +178,47 @@ TEST_F(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 	EXPECT_TRUE(std::ranges::equal(Read, Segment));
 	ReadLease->Reset();
 	ASSERT_EQ(Value.TryUnload(), EBulkUnloadResult::Unloaded);
+	auto Copy = Value;
+	Segment.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Segment, SegmentPath));
+	const auto Reuse = Manager.RegisterLoosePackage("/Tests/Range", PackagePath, Summary, std::span{&Entry, 1});
+	ASSERT_FALSE(Reuse);
+	EXPECT_EQ(Reuse.error().Code, EPackageResourceRegistrationError::InvalidGeneration);
+	EXPECT_EQ(Manager.FindPackage("/Tests/Range"), Handle);
+	EXPECT_FALSE(Handle->IsRetired());
+	EXPECT_FALSE(Copy.AcquireRead());
+	EXPECT_EQ(Copy.GetState(), EBulkDataState::Failed);
+	auto Request = Value.ReloadAsync();
+	const auto Failure = Request.GetResult();
+	ASSERT_FALSE(Failure);
+	EXPECT_EQ(Failure.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
+	EXPECT_EQ(Value.GetState(), EBulkDataState::Failed);
+	FByteBuffer Saved;
+	FCanonicalMemoryWriter Writer(Saved);
+	Value.Serialize(Writer);
+	EXPECT_TRUE(Writer.IsError());
+	EXPECT_TRUE(Saved.empty());
+	Segment.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Segment, SegmentPath));
+	EXPECT_TRUE(Copy.AcquireRead());
+	ASSERT_TRUE(Value.ReloadAsync().GetResult());
+	ASSERT_EQ(Value.TryUnload(), EBulkUnloadResult::Unloaded);
 	Manager.RetirePackage("/Tests/Range");
 	ReadLease = Value.AcquireRead();
 	EXPECT_FALSE(ReadLease) << (ReadLease ? std::string{} : ReadLease.error().Message);
 	EXPECT_EQ(ReadLease.error().Code, EBulkReadError::Retired);
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Retired);
+}
+
+TEST_F(FPackageResourceTests, LargeInlineFieldsRequireCookedPlacement)
+{
+	const uint64 Size = EditorBulkDataExternalThreshold + 1;
+	const FPackageBulkDataEntry Inline{.FieldIndex = 1, .LogicalSize = Size, .StoredSize = Size,
+		.ContentId = FXxHash128::HashBuffer(FByteBuffer(Size))};
+	const auto Authored = ValidatePackageBulkDataMetadata({}, std::span{&Inline, 1});
+	ASSERT_FALSE(Authored);
+	EXPECT_EQ(Authored.error().Code, EPackageBulkDataError::InvalidInlineMetadata);
+	EXPECT_TRUE(ValidatePackageBulkDataMetadata({.bCooked = true}, std::span{&Inline, 1}));
 }
 
 TEST_F(FPackageResourceTests, SegmentValidationReportsDigestAndExtentMismatches)
@@ -349,7 +385,7 @@ TEST_F(FPreparedPackageResourceTests, SnapshotSurvivesDiskReplacementAndOwnerRel
 	{
 		auto ValueResult = FBulkData::TryAttach({.LogicalSize = Bulk.size(),
 		.Range = {.Resource = Prepared.GetBulkResource(), .StoredSize = Bulk.size(),
-			.Alignment = EditorBulkDataExternalAlignment}});
+			.Alignment = EditorBulkDataExternalAlignment}, .ContentHash = Entry.ContentId});
 		ASSERT_TRUE(ValueResult);
 		Payload = std::move(*ValueResult);
 	}
@@ -847,7 +883,7 @@ TEST_F(FPackageResourceRangeTests, SharesBoundedStorageFactsAcrossEditorAndRunti
 	}
 	FBulkData Runtime;
 	{
-		auto ValueResult = FBulkData::TryAttach({.LogicalSize = 4, .Range = Range});
+		auto ValueResult = FBulkData::TryAttach({.LogicalSize = 4, .Range = Range, .ContentHash = Editor.GetPayloadId()});
 		ASSERT_TRUE(ValueResult);
 		Runtime = std::move(*ValueResult);
 	}
@@ -907,6 +943,10 @@ TEST_F(FBulkDataTests, FailedAttachmentRetainsCauseAndExistingDetachedPayload)
 	ASSERT_TRUE(Bounds.error().RangeCause);
 	EXPECT_EQ(Bounds.error().RangeCause->Code, EPackageResourceRangeError::OutsideSegment);
 	EXPECT_EQ(Bounds.error().RangeCause->SegmentOffset, 4u);
+	Metadata.Range.SegmentOffset = 0;
+	auto Missing = FBulkData::TryAttach(Metadata);
+	ASSERT_FALSE(Missing);
+	EXPECT_EQ(Missing.error().Code, EBulkDataError::MissingContentHash);
 	Metadata.LogicalSize = 3;
 	auto Mismatch = FBulkData::TryAttach(Metadata);
 	if (Mismatch) { Value = std::move(*Mismatch); }
@@ -1129,4 +1169,45 @@ TEST_F(FRuntimeBulkDataTests, ContentRevisionRejectsReplacementAndWritesWithoutR
 	auto Read = Data.AcquireRead();
 	ASSERT_TRUE(Read);
 	EXPECT_EQ(Read->GetBytes()[0], std::byte{1});
+}
+
+TEST_F(FRuntimeBulkDataTests, ShortReadFailsTheReturnedRequestAndNeverInstallsBytes)
+{
+	class FShortRead final : public FPackageResource
+	{
+	public:
+		FShortRead() : FPackageResource(4) {}
+		auto ReadRangeImpl(uint64, uint64, const std::atomic_bool&) -> FPackageResourceReadResult override
+		{
+			return FSharedByteBuffer::Take(FByteBuffer(3));
+		}
+	};
+	auto Bulk = FBulkData::TryAttach({.LogicalSize = 4,
+		.Range = {.Resource = std::make_shared<FShortRead>(), .StoredSize = 4},
+		.ContentHash = FXxHash128::HashBuffer(FByteBuffer(4))});
+	ASSERT_TRUE(Bulk);
+	auto Request = Bulk->ReloadAsync();
+	auto Result = Request.GetResult();
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Status, EPackageResourceReadStatus::TruncatedSegment);
+	EXPECT_EQ(Bulk->GetState(), EBulkDataState::Failed);
+	EXPECT_FALSE(Bulk->AcquireRead());
+}
+
+TEST_F(FRuntimeBulkDataTests, ReplacingAnAttachedFieldIsIndependentOfPendingRead)
+{
+	auto Resource = std::make_shared<FTestPackageResource>(true);
+	auto Bulk = FBulkData::TryAttach({.LogicalSize = 4, .Range = {.Resource = Resource, .StoredSize = 4},
+		.ContentHash = FXxHash128::HashBuffer(FByteBuffer(4))});
+	ASSERT_TRUE(Bulk);
+	auto Request = Bulk->ReloadAsync();
+	ASSERT_TRUE(Resource->Started.WaitFor(1.0));
+	const auto Bytes = MakeBytes({1, 2});
+	*Bulk = FBulkData::TryCreateDetached(Bytes).value();
+	Resource->Release.Trigger();
+	ASSERT_TRUE(Request.GetResult());
+	EXPECT_EQ(Bulk->GetState(), EBulkDataState::Detached);
+	auto Read = Bulk->AcquireRead();
+	ASSERT_TRUE(Read);
+	EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Bytes));
 }

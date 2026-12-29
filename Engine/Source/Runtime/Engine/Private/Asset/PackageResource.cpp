@@ -5,7 +5,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Misc/PackageWriter.h"
 #include "Asset/PackageResource.h"
-#include "ValidatedLoosePackage.h"
+#include "LoosePackageBinding.h"
 
 #include "AssetPackageTaggedCodec.h"
 #include "DObject/PackageLinker.h"
@@ -45,7 +45,7 @@ namespace Durin
 
 	namespace
 	{
-		using AssetPrivate::PackageValidationScratchBytes;
+		constexpr size_t PackageValidationScratchBytes = 64 * 1024;
 
 		auto Result(EPackageResourceReadStatus Status, FPackageResourceReadError Error = {})
 			-> FPackageResourceReadResult
@@ -271,19 +271,20 @@ namespace Durin
 			if (BulkSize > MaximumRetainedBytes - MainSize)
 				return PreparationFailed(EPreparedStatus::BudgetExceeded,
 					std::format("Package closure exceeds the retained byte budget. Path: {}. MainBytes: {}. BulkBytes: {}. MaximumBytes: {}.", PackagePath.generic_string(), MainSize, BulkSize, MaximumRetainedBytes));
+			std::vector<FPackageBulkDataEntry> Entries;
 			const AssetPrivate::FAssetPackageReadContext Context{
 				.PackageBytes = Main, .PackagePath = LogicalPath,
 				.PhysicalBulkBytes = BulkSize,
-				.bResourceBackedBulk = true};
+				.bResourceBackedBulk = true, .OutBulkEntries = &Entries};
 			ObjectPackage::FLinkerTables Linker;
 			if (auto Result = AssetPrivate::TaggedPackage::ReadLinker(Context, Linker); !Result)
 				return PreparationFailed(EPreparedStatus::InvalidClosure,
 					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
-			const auto Entries = AssetPrivate::TaggedPackage::CollectBulkEntries(Linker);
 			const auto& Summary = Linker.Metadata.Summary;
 			const auto Digest = FXxHash128::HashBuffer(Main);
 			return Prepare(PackagePath, FSharedByteBuffer::Take(std::move(Main)), Digest,
-				{Summary.BulkDataSize, Summary.BulkDataHash}, Entries, MaximumRetainedBytes, IsCancelled);
+				{.Extent = Summary.BulkDataSize, .Digest = Summary.BulkDataHash, .bCooked = Summary.bCooked},
+				Entries, MaximumRetainedBytes, IsCancelled);
 		}
 		catch (const std::bad_alloc&)
 		{
@@ -762,33 +763,34 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			if (bShutdown) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
 		}
-		auto Validated = AssetPrivate::FValidatedLoosePackage::Prepare(PackagePath, Summary, Entries);
-		if (!Validated) return std::unexpected(std::move(Validated.error()));
-		return Validated->Register(*this, std::move(LogicalPackageId), true);
-	}
-
-	auto AssetPrivate::FValidatedLoosePackage::Prepare(const std::filesystem::path& PackagePath,
-		const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries)
-		-> std::expected<FValidatedLoosePackage, FPackageResourceRegistrationError>
-	{
 		auto Access = FPackageFileAccess::TryReadPackage(PackagePath);
 		if (!Access) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::PackageBusy, .Message = std::format("Package output is being written. Path: {}.", PackagePath.generic_string())});
+		auto Binding = AssetPrivate::FLoosePackageBinding::Prepare(PackagePath, Summary, Entries, std::move(Access));
+		if (!Binding) return std::unexpected(std::move(Binding.error()));
+		auto Primary = ValidateLoosePackageGeneration(PackageFiles::Bulk(PackagePath), Summary, Entries);
+		if (!Primary)
+			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidGeneration, .Message = std::format("{} Path: {}.", Primary.error(), PackagePath.generic_string())});
+		return Binding->Register(*this, std::move(LogicalPackageId), true);
+	}
+
+	auto AssetPrivate::FLoosePackageBinding::Prepare(const std::filesystem::path& PackagePath,
+		const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries,
+		std::shared_ptr<FPackageFileAccess> Access)
+		-> std::expected<FLoosePackageBinding, FPackageResourceRegistrationError>
+	{
+		require(Access);
 		if (Summary.Extent == 0) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::EmptySegment, .Message = std::format("Loose bulk registration requires a nonempty segment. Path: {}.", PackagePath.generic_string())});
 		if (auto Validation = ValidatePackageBulkDataMetadata(Summary, Entries); !Validation)
 			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidMetadata, .Message = std::format("{} Path: {}.", FormatBulkFailure(Validation.error()), PackagePath.generic_string())});
-		auto SegmentPath = PackageFiles::Bulk(PackagePath);
-		auto Primary = ValidateLoosePackageGeneration(SegmentPath, Summary, Entries);
-		if (!Primary)
-			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidGeneration, .Message = std::format("{} Path: {}.", Primary.error(), PackagePath.generic_string())});
 
-		FValidatedLoosePackage Result;
+		FLoosePackageBinding Result;
 		Result.Access = std::move(Access);
-		Result.SegmentPath = std::move(SegmentPath);
+		Result.SegmentPath = PackageFiles::Bulk(PackagePath);
 		Result.Summary = Summary;
 		return Result;
 	}
 
-	auto AssetPrivate::FValidatedLoosePackage::Register(FPackageResourceManager& Manager, std::string LogicalPackageId,
+	auto AssetPrivate::FLoosePackageBinding::Register(FPackageResourceManager& Manager, std::string LogicalPackageId,
 		bool bAllowReplacement, FPackageResourceHandle* Created) const
 		-> FPackageResourceRegistrationResult
 	{
@@ -815,7 +817,7 @@ namespace Durin
 		return Resource;
 	}
 
-	auto AssetPrivate::FValidatedLoosePackage::Withdraw(FPackageResourceManager& Manager, const std::string& Id,
+	auto AssetPrivate::FLoosePackageBinding::Withdraw(FPackageResourceManager& Manager, const std::string& Id,
 		const FPackageResourceHandle& Created) -> void
 	{
 		{

@@ -12,7 +12,7 @@ namespace Durin
 	class FPackagePath;
 	class IAsyncReadRequest;
 
-	namespace AssetPrivate { struct FPackageResourceRequestState; class FValidatedLoosePackage; }
+	namespace AssetPrivate { struct FPackageResourceRequestState; class FLoosePackageBinding; }
 
 	// Owns one exactly-once package range result and an advisory cancellation request.
 	class FPackageResourceRequest
@@ -48,7 +48,7 @@ namespace Durin
 		friend class FPackageResource;
 	};
 
-	// Serves bounded reads from one already validated logical package bulk segment.
+	// Serves bounded reads from one logical package bulk segment.
 	class FPackageResource : public std::enable_shared_from_this<FPackageResource>
 	{
 	public:
@@ -133,7 +133,7 @@ namespace Durin
 		uint64 BulkExtent = 0;
 	};
 
-	// Identifies one bounded stored range in a validated logical package segment.
+	// Identifies one bounded stored range in a logical package segment.
 	struct FPackageResourceRange
 	{
 		FPackageResourceHandle Resource;
@@ -190,7 +190,7 @@ namespace Durin
 	private:
 		mutable std::mutex Mutex;
 		bool bShutdown = false;
-		friend class AssetPrivate::FValidatedLoosePackage;
+		friend class AssetPrivate::FLoosePackageBinding;
 		class FLoosePackageResource;
 		std::unordered_map<std::string, std::shared_ptr<FLoosePackageResource>> Resources;
 	};

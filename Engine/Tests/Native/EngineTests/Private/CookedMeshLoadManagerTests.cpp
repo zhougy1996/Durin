@@ -42,6 +42,7 @@ namespace
 		explicit FControlledPackageResource(FByteBuffer InBytes)
 			: FPackageResource(InBytes.size()), Bytes(std::move(InBytes)) {}
 		auto Release() -> void { if (!bReleased.exchange(true)) Gate.release(); }
+		auto Digest() const -> FXxHash128 { return FXxHash128::HashBuffer(Bytes); }
 		auto HasStarted() const -> bool { return bStarted.load(std::memory_order_acquire); }
 
 	private:
@@ -154,7 +155,7 @@ namespace
 		auto MakeMesh(const std::shared_ptr<FControlledPackageResource>& Resource, uint64 Size) -> DStaticMesh*
 		{
 			auto Bulk = FBulkData::TryAttach({.LogicalSize = Size,
-				.Range = {.Resource = Resource, .StoredSize = Size, .Alignment = 1}});
+				.Range = {.Resource = Resource, .StoredSize = Size, .Alignment = 1}, .ContentHash = Resource->Digest()});
 			EXPECT_TRUE(Bulk);
 			return MakeMesh(Bulk ? std::move(*Bulk) : FBulkData{});
 		}
@@ -308,6 +309,18 @@ TEST_F(FCookedMeshLoadManagerTests, InvalidFieldsAndDecodeFailuresStayOnAsset)
 	EXPECT_TRUE(InvalidUpdate->IsCompleted());
 	EXPECT_EQ(Invalid->GetRenderDataLoadError().Code, ECookedMeshLoadError::Read);
 	EXPECT_FALSE(Invalid->HasPendingRenderDataLoad());
+	const auto Bytes = MakePayload();
+	auto Resource = std::make_shared<FControlledPackageResource>(Bytes);
+	Resource->Release();
+	auto WrongDigest = FBulkData::TryAttach({.LogicalSize = Bytes.size(),
+		.Range = {.Resource = Resource, .StoredSize = Bytes.size()},
+		.ContentHash = FXxHash128::HashBuffer(FByteView{})});
+	ASSERT_TRUE(WrongDigest);
+	auto* Corrupt = MakeMesh(std::move(*WrongDigest));
+	auto Read = Submit(Manager, *Corrupt);
+	ASSERT_TRUE(PumpUntil(Manager, [&] { return Read->IsCompleted(); }));
+	EXPECT_EQ(Corrupt->GetRenderDataLoadError().Code, ECookedMeshLoadError::Read);
+	EXPECT_EQ(Corrupt->GetRenderData(), nullptr);
 	auto Bulk = FBulkData::TryCreateDetached(FByteBuffer{std::byte{0xff}});
 	ASSERT_TRUE(Bulk);
 	auto* Malformed = MakeMesh(std::move(*Bulk));

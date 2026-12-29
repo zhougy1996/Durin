@@ -34,6 +34,7 @@ namespace Durin::AssetPrivate
 		uint64 PhysicalBulkBytes = 0;
 		bool bResourceBackedBulk = false;
 		std::string_view PhysicalPath;
+		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr;
 	};
 
 	struct FAssetPackageEncodedClosure
@@ -56,7 +57,6 @@ namespace Durin::AssetPrivate
 			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)
 			-> std::expected<void, UnifiedError::FError>;
 		auto BulkPayloadId(FXxHash128 Hash) -> FGuid;
-		auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>;
 		// Requires validated tables. Internal edges and editor-only flags are opt-in for Cook.
 		ENGINE_API auto ExtractReferences(const ObjectPackage::FLinkerTables& Linker, const FAssetPackageFingerprint& Fingerprint,
 			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false)

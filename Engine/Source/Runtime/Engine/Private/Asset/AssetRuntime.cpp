@@ -17,7 +17,7 @@
 #include "Asset/PackageResource.h"
 #include "AssetPackageTaggedCodec.h"
 #include "AssetPackageLinker.h"
-#include "ValidatedLoosePackage.h"
+#include "LoosePackageBinding.h"
 #include "CookedArchiveTarget.h"
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
@@ -287,7 +287,7 @@ namespace Durin
 		~FPackageCandidate()
 		{
 			if (CreatedBulk)
-				AssetPrivate::FValidatedLoosePackage::Withdraw(GetPackageResourceManager(), Scope.GetPackage()->GetPackagePathIdentity().ToString(), CreatedBulk);
+				AssetPrivate::FLoosePackageBinding::Withdraw(GetPackageResourceManager(), Scope.GetPackage()->GetPackagePathIdentity().ToString(), CreatedBulk);
 		}
 	};
 

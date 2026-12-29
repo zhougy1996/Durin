@@ -1,4 +1,5 @@
 #include "Asset/EditorBulkData.h"
+#include "BulkDataValidation.h"
 
 namespace Durin
 {
@@ -56,17 +57,9 @@ namespace Durin
 					"Editor bulk payload has no memory or package source.");
 			return FPackageResourceRequest::Transform(
 				Range.Resource->ReadRangeAsync(Range.SegmentOffset, Range.StoredSize),
-				[ExpectedSize = Snapshot->LogicalSize, ExpectedId = Snapshot->ContentId](
-					FPackageResourceReadResult Result) -> FPackageResourceReadResult {
-					if (Result)
-					{
-						const auto Digest = FXxHash128::HashBuffer(Result->GetBytes());
-						if (Result->GetSize() != ExpectedSize || Digest != ExpectedId)
-							return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::SegmentDigestMismatch,
-								.Message = std::format("Editor bulk content mismatch: actual size {}, expected {}; actual digest {}, expected {}.",
-									Result->GetSize(), ExpectedSize, Digest.ToString(), ExpectedId.ToString())});
-					}
-					return Result;
+				[Offset = Range.SegmentOffset, Size = Range.StoredSize, Id = Snapshot->ContentId](
+					FPackageResourceReadResult Read) {
+					return AssetPrivate::VerifyBulkField(std::move(Read), Offset, Size, Id);
 				});
 		}
 	}

@@ -1891,9 +1891,9 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		Companion.generic_string()));
 	const auto CorruptLoad =
 		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
-		Texture = CorruptLoad;
-	EXPECT_FALSE(CorruptLoad);
-	EXPECT_EQ(Texture, nullptr);
+	ASSERT_NE(CorruptLoad, nullptr);
+	EXPECT_FALSE(CorruptLoad->GetSource().GetMipData().IsValid());
+	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CompanionBytes)),
 		Companion.generic_string()));
@@ -2135,17 +2135,18 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		CorruptBytes, Companion));
 	LoadedTexture = nullptr;
-	const auto Rejected =
+	const auto CorruptLoad =
 		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
-		LoadedTexture = Rejected;
-	EXPECT_FALSE(Rejected);
-	EXPECT_EQ(LoadedTexture, nullptr);
+	ASSERT_NE(CorruptLoad, nullptr);
+	const auto Read = CorruptLoad->GetSource().GetBulkData().GetPayload().GetResult();
+	ASSERT_FALSE(Read);
+	EXPECT_EQ(Read.error().Status, Durin::EPackageResourceReadStatus::SegmentDigestMismatch);
+	EXPECT_FALSE(CorruptLoad->GetSource().GetMipData().IsValid());
+	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	EXPECT_TRUE(std::filesystem::exists(Backup));
-	Durin::FByteBuffer AfterRejectedLoad;
-	auto AfterRejectedLoadRead = Durin::FFileHelper::LoadFileToArray(Companion);
-	ASSERT_TRUE(AfterRejectedLoadRead) << AfterRejectedLoadRead.error().GetMessage();
-	AfterRejectedLoad = std::move(*AfterRejectedLoadRead);
-	EXPECT_EQ(AfterRejectedLoad, CorruptBytes);
+	const auto AfterFailedRead = Durin::FFileHelper::LoadFileToArray(Companion);
+	ASSERT_TRUE(AfterFailedRead) << AfterFailedRead.error().GetMessage();
+	EXPECT_EQ(*AfterFailedRead, CorruptBytes);
 	ASSERT_TRUE(std::filesystem::remove(Backup));
 	ASSERT_TRUE(std::filesystem::remove(Companion));
 	LoadedTexture = nullptr;

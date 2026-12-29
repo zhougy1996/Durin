@@ -4,6 +4,7 @@
 
 #include "EngineAPI.h"
 #include "Asset/PackageResource.h"
+#include "Hash/XxHash.h"
 #include "Serialization/Archive.h"
 
 namespace Durin
@@ -15,14 +16,15 @@ namespace Durin
 		Empty, Attached, Loading, Resident, ReadLocked, WriteLocked, Detached, Failed, Retired,
 	};
 
-	// Carries only bounded runtime storage facts and a logical package resource.
+	// Attached fields retain the expected digest across eviction and reload.
 	struct FBulkDataMetadata
 	{
 		uint64 LogicalSize = 0;
 		FPackageResourceRange Range;
+		FXxHash128 ContentHash{};
 	};
 
-	enum class EBulkDataError : uint8 { None, DetachedSizeLimit, LogicalSizeMismatch, LogicalSizeLimit, InvalidRange };
+	enum class EBulkDataError : uint8 { None, DetachedSizeLimit, LogicalSizeMismatch, LogicalSizeLimit, InvalidRange, MissingContentHash };
 	struct FBulkDataError
 	{
 		EBulkDataError Code = EBulkDataError::None;

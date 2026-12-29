@@ -80,9 +80,9 @@ namespace Durin::AssetPrivate::TaggedPackage
 	{
 		const auto Diagnostic = Context.bResourceBackedBulk
 			? ObjectPackage::ReadPackageMetadata(Context.PackageBytes,
-				Context.PhysicalBulkBytes, Context.PackagePath, Out)
+				Context.PhysicalBulkBytes, Context.PackagePath, Out, Context.OutBulkEntries)
 			: ObjectPackage::ReadPackage(Context.PackageBytes, Context.BulkBytes,
-				Context.PackagePath, Out, Policy);
+				Context.PackagePath, Out, Policy, Context.OutBulkEntries);
 		if (!Diagnostic)
 			return ReaderError(Diagnostic);
 		if (!Context.PhysicalPath.empty() && ((!Out.Metadata.Summary.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
@@ -279,45 +279,12 @@ namespace Durin::AssetPrivate::TaggedPackage
 		return {};
 	}
 
-	namespace
-	{
-		auto CollectLoadBulkEntries(const ObjectPackage::FSerializedValue& Value,
-			std::vector<FPackageBulkDataEntry>& Entries) -> void
-		{
-			if (Value.BulkStorage != ObjectPackage::EBulkStorageKind::Unset)
-			{
-				const uint64 Size = Value.bBulkPayloadAvailable ? Value.Bytes.size() : Value.BulkStoredSize;
-				Entries.push_back({
-					.FieldIndex = Entries.size() + 1,
-					.Placement = Value.BulkStorage == ObjectPackage::EBulkStorageKind::External
-						? EPackageBulkDataPlacement::External : EPackageBulkDataPlacement::Inline,
-					.LogicalSize = Size,
-					.StoredSize = Size,
-					.SegmentOffset = Value.BulkStorage == ObjectPackage::EBulkStorageKind::External
-						? Value.BulkOffset : 0,
-					.Alignment = Value.BulkAlignment,
-					.ContentId = Value.BulkContentHash});
-			}
-			for (const auto& Tag : Value.Properties) CollectLoadBulkEntries(Tag.Value, Entries);
-			for (const auto& Element : Value.Elements) CollectLoadBulkEntries(Element, Entries);
-		}
-	}
-
 	auto BulkPayloadId(FXxHash128 Hash) -> FGuid
 	{
 		FGuid Id{static_cast<uint32>(Hash.HashLow), static_cast<uint32>(Hash.HashLow >> 32),
 			static_cast<uint32>(Hash.HashHigh), static_cast<uint32>(Hash.HashHigh >> 32)};
 		if (!Id.IsValid()) Id.A = 1;
 		return Id;
-	}
-
-	auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>
-	{
-		std::vector<FPackageBulkDataEntry> Entries;
-		for (const auto& Export : Linker.Exports)
-			for (const auto& Property : Export.Properties)
-				CollectLoadBulkEntries(Property.Value, Entries);
-		return Entries;
 	}
 
 	auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,

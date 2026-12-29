@@ -11,6 +11,28 @@ namespace Durin
 	inline constexpr uint64 EditorBulkDataExternalThreshold = 256ull * 1024ull;
 	inline constexpr uint32 EditorBulkDataExternalAlignment = 16;
 
+	// Selects whether one field is carried by DAST or the raw package segment.
+	enum class EPackageBulkDataPlacement : uint32
+	{
+		Inline = 0,
+		External = 1,
+	};
+
+	// One decoded DAST field in wire order. FieldIndex is one-based.
+	struct FPackageBulkDataEntry
+	{
+		uint64 FieldIndex = 0;
+		EPackageBulkDataPlacement Placement = EPackageBulkDataPlacement::Inline;
+		uint32 StorageFlags = 0;
+		uint64 LogicalSize = 0;
+		uint64 StoredSize = 0;
+		uint64 SegmentOffset = 0;
+		uint32 Alignment = 1;
+		FXxHash128 ContentId;
+
+		auto operator==(const FPackageBulkDataEntry&) const -> bool = default;
+	};
+
 	// Selects whether authored payload bytes accompany their descriptor in DAST or a local companion.
 	enum class EPackageBulkStorageKind : uint8 { Inline, External };
 

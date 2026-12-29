@@ -4,7 +4,7 @@ Summary: Define reflected BulkData values, canonical DAST placement, package-res
 
 Modules: Engine, CoreDObject, AssetRegistry
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 BulkData is a reflected field contract. The field owns bounded logical storage
 facts and optional memory; the package owns physical placement and integrity;
@@ -23,8 +23,8 @@ do not add a package compression layer or change DAST. See
 `FBulkData` has these observable states:
 
 - Empty: zero size, no resource, and no allocation.
-- Attached: unloaded immutable package-resource range.
-- Loading: one admitted asynchronous range read.
+- Attached: unloaded package-resource range with an expected XXH3-128 digest.
+- Loading: one admitted field read.
 - Resident: unlocked allocation whose package source remains available.
 - ReadLocked or WriteLocked: one or more shared read locks or one exclusive
   write lock.
@@ -67,10 +67,11 @@ asynchronous request publishes exactly one terminal Success, Failed,
 Cancelled, or Retired result.
 
 Runtime field metadata is logical size, stored size, storage flags, segment
-offset, alignment, and a package-resource handle. Current storage supports
+offset, alignment, expected content hash and a package-resource handle. Current storage supports
 flags zero, equal logical/stored sizes, power-of-two alignment from 1 through
-4096, and an exact inline or external package range. Physical content identity
-belongs to the package descriptor, not mutable runtime state.
+4096, and an exact inline or external package range. Attachment requires the descriptor's
+nonzero content hash. Copies, eviction and retry preserve it. Detached bytes
+get a fresh digest on save.
 `TryCreateDetached` and `TryAttach` return `expected<FBulkData, FBulkDataError>`,
 with typed size failures and a retained range-validation cause. Failed creation
 or attachment returns no value. Formatting is explicit at Archive and Cook
@@ -117,10 +118,15 @@ verifies the same placement and content identity, snapshots payload bytes
 once and transfers the captured buffers to Linker values. The package
 writer computes the digest of the assembled external segment.
 
-Package loading, resource preparation and storage inventory collect BulkData
-entries directly from validated Linker values, including nested fields.
-Each entry supplies placement, logical and stored sizes, offset, alignment
-and content hash. Inventory uses shared views of the validated external
+CoreDObject can emit a flat directory of `FPackageBulkDataEntry` records
+while decoding DAST values. One-based indices follow wire order across
+exports, nested fields and elements, including fields later discarded by
+schema binding. Each entry supplies placement, logical and stored sizes,
+offset, alignment and content hash. Engine validates the directory for loose
+binding and snapshot preparation. A cooked summary permits a large inline
+field beside external fields because capture honors `ForceInline` and DAST
+does not store the policy bit. Default authored validation retains the
+256 KiB inline limit. Inventory uses shared views of the validated external
 segment for exact duplicate comparisons. Inline entries need no companion.
 A missing optional `.dbulk` is normal. Missing or corrupt required bytes
 fail validation before the caller receives storage descriptors.
@@ -137,15 +143,17 @@ it does not retain the resource. The range owns no hash, GUID, DDC key, schema,
 target, asset path, or physical path.
 
 The loose backend derives the `.dbulk` sibling from the physical package path.
-Both first load and partial restoration validate the entire external segment
-with 64 KiB of scratch space. A single sequential pass checks its extent and
-XXH3-128 digest, each external field digest and zero alignment padding. The
-1 GiB package limit applies. Backup recovery uses a bounded-memory atomic
-file copy. Metadata-only Registry inspection reads no
-segment bytes and creates no live resource.
+Ordinary first load, prediction and partial restoration check the physical
+extent, segment identity metadata and field layout under the package lease.
+They read no companion payload unless a consumer requests a field. The 1 GiB
+package limit applies. Metadata-only Registry inspection reads no segment
+bytes and creates no live resource. Backup recovery uses a bounded-memory
+atomic file copy.
 
-Registration revalidates disk content even when the manager already holds a
-resource for the logical package. A matching path, extent and digest let the
+Explicit `RegisterLoosePackage` checks the entire segment even on reuse.
+One sequential pass with 64 KiB of scratch verifies the segment and field
+digests and zero padding. Both registration paths share handle management.
+A matching path, extent and declared digest let the
 loader reuse the active handle without interrupting surviving exports. Failed
 validation leaves the registration intact. The live package owns its registration
 across partial restores. If a new package fails to load, marking it as garbage
@@ -158,7 +166,7 @@ codec, linker, and authored load archive. External field decoding uses that
 retained handle. Ordinary loose loading passes the handle returned by
 registration. A caller loading captured metadata can pass the resource from
 `FPreparedPackageResource`. A missing handle fails graph loading. The caller
-must supply the resource validated for that metadata generation.
+must supply the resource bound to that metadata generation.
 Nested object resolution and
 rollback follow the optional dependency load policy described in
 [Asset Packages](../Assets/Packages/AssetPackages.md); ordinary loading uses the live loader.
@@ -191,8 +199,12 @@ resetting or destruction releases the lock.
 
 The backend reports InvalidRange, MissingSegment, TruncatedSegment,
 SegmentDigestMismatch, Cancelled, Retired, and IoError distinctly. A range read
-checks the file extent before and after I/O. `FEditorBulkData` also checks the
-returned field size and digest to detect same-length changes after admission.
+checks the file extent before and after I/O. Raw subranges carry no integrity guarantee.
+`FEditorBulkData` and `FBulkData` check the complete returned field size and
+digest before exposing bytes. This includes async completion, reads after
+eviction and save capture of unloaded fields. A mismatch leaves the field
+retryable and prevents saving corrupt input under a new digest. A verified
+resident copy can be reused. Writable detach clears the source identity.
 Public read errors contain only a domain status and
 owned diagnostic text. Range, size, digest, filesystem/stream and task/wait details
 are formatted at their originating boundary, without exposing backend enums or
@@ -271,7 +283,7 @@ physical offsets only inside detached output.
 
 `FCookContext::AddPackage(VirtualPath, Package)` carries canonical identity and
 exact main/bulk bytes through reachability, pruning, output planning, and
-CMNF publication. Cooked load validates the closure first, then attaches
+CMNF publication. Ordinary cooked load checks the main image and attaches
 external fields to the package resource. Metadata load issues no range request;
 first access requests exactly the declared range. There is no Cook-only package
 raw-segment metadata grammar.
@@ -311,8 +323,8 @@ closure validation and never publish a live package.
 Editor deletion companion ownership reads current bounded Registry front matter
 and checks the physical external extent. A nonzero declared extent owns the
 normalized `.dbulk` sibling; zero extent does not claim a file by suffix alone.
-The ownership query checks metadata and extent. Loading and mutation closure
-validation also verify payload integrity.
+The ownership query checks metadata and extent. Mutation closure validation
+verifies payload integrity. Ordinary loading verifies external fields on demand.
 
 ## Qualification Budget
 

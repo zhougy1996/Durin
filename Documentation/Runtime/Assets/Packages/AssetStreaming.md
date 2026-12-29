@@ -194,9 +194,12 @@ by the linker require progress. An unused hint cannot delay completion or
 publish a package. A blocked read does not gate all summaries or ready siblings.
 
 The pipeline charges each execution once across roots. Background admission
-uses 256 MiB. Reserve the catalog main-file size and 64 KiB of scratch.
+uses 256 MiB. Reserve the catalog main-file size.
 After decoding, replace that reservation with estimated retained table
-storage, charging entry storage and scratch during streamed bulk validation.
+storage. With a companion, decode produces temporary bulk entries. Charge
+their capacity during `Asset.BindBulkMetadata` and release them before
+retaining only the tables. The capacity estimate still visits all values.
+Ordinary preparation reserves no scratch for a segment scan.
 Release the table charge after component publication or teardown. This bounds
 accounted retention. Transient decode allocations, allocator overhead and live
 objects are outside that estimate. When admission stalls, process available
@@ -223,7 +226,7 @@ or remapped source and a main file larger than its reservation fail with
 Tracy correlates `Asset.SubmitRequest` and `Asset.FlushRequest` with
 `Asset.PackageInterest`, `Asset.PackageIO` and summary processing in
 `Asset.Load` via request and execution IDs. Queue delays are in microseconds.
-Separate zones identify decode, bulk validation, export creation, binding,
+Separate zones identify decode, bulk metadata binding, export creation, binding,
 worker exports and deferred PostLoad.
 
 The GameThread pump passes one deadline (default 2 ms) through the
@@ -234,7 +237,7 @@ Partial restores and cycles use the same deadline. Dispatching a worker
 returns control to the pump. The `Asset.WorkerExport` zone identifies
 the execution, export index, operation, class and package.
 The editor host supplies 10 ms for interactive map changes. At drain, the loader reports the read pipeline high-water mark in `pipeline_peak_bytes`.
-This covers charged read storage and scratch, excluding live object memory.
+This covers charged read storage and temporary entries, excluding live object memory.
 Graph steps alternate with eligible delegates when both are available.
 Zero budget still permits one event. On budget exhaustion the Tracy zone
 `Asset.OwnerEvent` reports the event kind, duration and pump overrun in ms. The completion

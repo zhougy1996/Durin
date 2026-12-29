@@ -6,16 +6,15 @@
 
 namespace Durin::AssetPrivate
 {
-	inline constexpr size_t PackageValidationScratchBytes = 64 * 1024;
-
-	// Only a successful segment and field validation can create this registration.
-	// Its lease bridges worker validation and owner-thread publication.
-	class FValidatedLoosePackage
+	// Holds the read lease through publication. The descriptors are checked,
+	// but only field consumers or an explicit audit verify payload bytes.
+	class FLoosePackageBinding
 	{
 	public:
 		static auto Prepare(const std::filesystem::path& PackagePath,
-			const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries)
-			-> std::expected<FValidatedLoosePackage, FPackageResourceRegistrationError>;
+			const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries,
+			std::shared_ptr<FPackageFileAccess> Access)
+			-> std::expected<FLoosePackageBinding, FPackageResourceRegistrationError>;
 		auto Register(FPackageResourceManager& Manager, std::string LogicalPackageId,
 			bool bAllowReplacement, FPackageResourceHandle* Created = nullptr) const
 			-> FPackageResourceRegistrationResult;
@@ -24,7 +23,7 @@ namespace Durin::AssetPrivate
 			const FPackageResourceHandle& Created) -> void;
 
 	private:
-		FValidatedLoosePackage() = default;
+		FLoosePackageBinding() = default;
 		std::shared_ptr<FPackageFileAccess> Access;
 		std::filesystem::path SegmentPath;
 		FPackageBulkSegmentSummary Summary;

@@ -114,6 +114,7 @@ namespace Durin
 		if (!Segment) return std::unexpected(MakePackageFileReadError(Path, File, Segment.error(), Segment.error().message()));
 		BulkStamp = *Segment;
 		if (Hooks.BeforeRead) Hooks.BeforeRead(Path);
+		std::vector<FPackageBulkDataEntry> DecodedEntries;
 		{
 			auto Loaded = FFileHelper::LoadFileToArray(File, {.MaximumBytes = MaximumBytes});
 			if (!Loaded)
@@ -131,24 +132,25 @@ namespace Durin
 			Tables = std::make_unique<ObjectPackage::FLinkerTables>();
 			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
 				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true,
-				.PhysicalPath = File};
+				.PhysicalPath = File, .OutBulkEntries = BulkStamp.Size ? &DecodedEntries : nullptr};
 			if (auto Result = TaggedPackage::DecodeLinker(Context, *Tables); !Result) return Result;
 		}
 		if (Canceled.load()) return {};
 		const uint64 Retained = DecodedStorage(*Tables);
 		if (BulkStamp.Size)
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ValidateBulk");
+			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.BindBulkMetadata");
+			const auto Entries = std::move(DecodedEntries);
 			const auto& Summary = Tables->Metadata.Summary;
-			const auto Entries = TaggedPackage::CollectBulkEntries(*Tables);
-			if (!Budget->Resize(Charge, Retained + Storage(Entries) + PackageValidationScratchBytes, Limit.load()))
+			if (!Budget->Resize(Charge, Retained + Storage(Entries), Limit.load()))
 				return std::unexpected(BudgetError());
-			auto Valid = FValidatedLoosePackage::Prepare(File, {Summary.BulkDataSize, Summary.BulkDataHash}, Entries);
-			if (!Valid)
+			auto Binding = FLoosePackageBinding::Prepare(File,
+				{.Extent = Summary.BulkDataSize, .Digest = Summary.BulkDataHash, .bCooked = Summary.bCooked}, Entries, Lease);
+			if (!Binding)
 				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
-					FormatPackageResourceRegistrationError(Valid.error())});
-			Bulk.emplace(std::move(*Valid));
-			if (Hooks.AfterBulkValidation) Hooks.AfterBulkValidation(Path);
+					FormatPackageResourceRegistrationError(Binding.error())});
+			Bulk.emplace(std::move(*Binding));
+			if (Hooks.AfterBulkBinding) Hooks.AfterBulkBinding(Path);
 		}
 		if (!Budget->Resize(Charge, Retained, Limit.load())) return std::unexpected(BudgetError());
 		return CheckGeneration();
@@ -243,7 +245,7 @@ namespace Durin
 		Work->Limit = bBlocking && !bPrediction ? FPackageReadBudget::FlushLimit : PreparationHooks.BackgroundLimit;
 		const uint64 Size = Entry->FileSize;
 		if (Size > ObjectPackage::DastMaximumPackageBytes ||
-			!Budget->Resize(Work->Charge, Size + AssetPrivate::PackageValidationScratchBytes, Work->Limit.load()))
+			!Budget->Resize(Work->Charge, Size, Work->Limit.load()))
 		{
 			if (Demand != EDemand::Required || !Running.empty()) return false;
 			Flight.Failure = BudgetError();

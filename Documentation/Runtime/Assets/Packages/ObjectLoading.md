@@ -31,10 +31,12 @@ including reused exports. PostLoad sees the deprecated fields actually consumed
 by the object's archive.
 
 The file worker holds a package lease while reading, hashing and decoding
-detached tables. For loose bulk it validates segment and field hashes and
-padding once. A successful validation produces a registration token with
-a lease. The owner checks map class metadata and binds the validated resource
-before constructing objects. Binding failure aborts before skeleton creation.
+detached tables. For loose bulk it checks companion extent and descriptor
+metadata, retaining the same lease in the binding. The owner checks map
+class metadata and registers the resource before constructing objects.
+Serializers or PostLoad may demand verified fields. Otherwise loading and
+partial restoration leave external bytes unread. Same-size corruption can
+surface on first access without blocking unrelated fields. Binding failure aborts before skeleton creation.
 Later load failure retains ordinary resource-retirement ownership.
 
 Check main and bulk sizes and modification times across preparation, before

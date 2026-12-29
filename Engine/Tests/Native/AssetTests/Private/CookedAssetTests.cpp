@@ -44,6 +44,18 @@ namespace
 {
 	using namespace Durin;
 
+	class FTextureSourceResource final : public FPackageResource
+	{
+	public:
+		explicit FTextureSourceResource(const FByteBuffer& Source)
+			: FPackageResource(Source.size()), Bytes(FSharedByteBuffer::Copy(Source)) {}
+		auto ReadRangeImpl(uint64, uint64, const std::atomic_bool&) -> FPackageResourceReadResult override
+		{
+			return Bytes;
+		}
+		FSharedByteBuffer Bytes;
+	};
+
 	template<typename T>
 	concept HasPublicAddToCook = requires(
 		T& Value, FCookContext& Context, std::string& Error)
@@ -133,6 +145,16 @@ namespace
 			Installed = Texture->GetPlatformData();
 			RevisionIdentity = Texture->GetPlatformDataShared();
 		}
+		// Valid platform bytes with the wrong identity must never reach the decoder.
+		auto Attached = FBulkData::TryAttach({.LogicalSize = ValidBytes.size(),
+			.Range = {.Resource = std::make_shared<FTextureSourceResource>(ValidBytes), .StoredSize = ValidBytes.size()},
+			.ContentHash = FXxHash128::HashBuffer(TrailingBytes)});
+		ASSERT_TRUE(Attached);
+		Bulk = std::move(*Attached);
+		Texture->SetPlatformData(nullptr);
+		Texture->CachePlatformData();
+		EXPECT_FALSE(Texture->HasPlatformData());
+		EXPECT_EQ(Bulk.GetState(), EBulkDataState::Failed);
 		{
 			auto ValueResult = FBulkData::TryCreateDetached(ValidBytes);
 			ASSERT_TRUE(ValueResult);

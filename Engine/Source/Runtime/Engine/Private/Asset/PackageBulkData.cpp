@@ -63,7 +63,7 @@ namespace Durin
 			if (Entry.Placement == EPackageBulkDataPlacement::Inline)
 			{
 				if (Entry.SegmentOffset != 0 || Entry.Alignment != 1
-					|| Entry.StoredSize > EditorBulkDataExternalThreshold)
+					|| (!Summary.bCooked && Entry.StoredSize > EditorBulkDataExternalThreshold))
 					return std::unexpected(FPackageBulkDataError{.Code = EPackageBulkDataError::InvalidInlineMetadata, .Index = Index, .Summary = Summary, .Entry = Entry});
 				continue;
 			}

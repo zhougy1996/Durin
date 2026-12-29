@@ -6,6 +6,7 @@
 
 #include "CoreDObjectAPI.h"
 #include "DObject/CanonicalMapKey.h"
+#include "DObject/PackageBulkStorage.h"
 #include "DObject/PackageFileSummary.h"
 
 namespace Durin::ObjectPackage
@@ -264,15 +265,19 @@ namespace Durin::ObjectPackage
 	COREDOBJECT_API auto ReadPackageDirectory(FByteView Prefix, uint64 PhysicalSize,
 		uint64 BulkSize, const FPackagePath& Path, FPackageDirectory& Out) -> FPackageReaderResult;
 
+	// Optional bulk entries follow serialized value order, including nested fields.
+	// Both readers replace the caller's entries only on success.
 	COREDOBJECT_API auto ReadPackage(
 		FByteView PackageBytes,
 		FByteView BulkBytes,
 		const FPackagePath& PackagePath,
 		FLinkerTables& OutLinker,
-		EExternalBulkPolicy Policy = EExternalBulkPolicy::Load) -> FPackageReaderResult;
+		EExternalBulkPolicy Policy = EExternalBulkPolicy::Load,
+		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr) -> FPackageReaderResult;
 	COREDOBJECT_API auto ReadPackageMetadata(
 		FByteView PackageBytes,
 		uint64 PhysicalBulkBytes,
 		const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker) -> FPackageReaderResult;
+		FLinkerTables& OutLinker,
+		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr) -> FPackageReaderResult;
 }

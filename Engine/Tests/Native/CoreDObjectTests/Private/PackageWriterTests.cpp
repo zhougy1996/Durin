@@ -254,6 +254,44 @@ namespace
 	}
 }
 
+TEST(FPackageFormatContractTests, BulkDirectoryFollowsNestedWireOrderAndPublishesOnlyOnSuccess)
+{
+	auto Fixture = MakeFixture();
+	auto& Field = Fixture.Exports.front().Properties[1];
+	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Field.Type});
+	const auto Element = Field.Value;
+	Field.Value = {.Elements = {Element, Element}};
+	Durin::FByteBuffer Main, Bulk;
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
+	const auto& Path = Fixture.Metadata.PackagePath;
+	Package::FLinkerTables Tables;
+	std::vector<Durin::FPackageBulkDataEntry> Entries;
+	ASSERT_TRUE(Package::ReadPackageMetadata(Main, Bulk.size(), Path, Tables, &Entries));
+	ASSERT_EQ(Entries.size(), 3u);
+	for (size_t Index = 0; Index < Entries.size(); ++Index)
+		EXPECT_EQ(Entries[Index].FieldIndex, Index + 1);
+	EXPECT_EQ(Entries[0].Placement, Durin::EPackageBulkDataPlacement::External);
+	EXPECT_EQ(Entries[0].SegmentOffset, 0u);
+	EXPECT_EQ(Entries[1].SegmentOffset, 16u);
+	EXPECT_EQ(Entries[1].StoredSize, Element.Bytes.size());
+	EXPECT_EQ(Entries[1].ContentId, Durin::FXxHash128::HashBuffer(Element.Bytes));
+	EXPECT_EQ(Entries[2].Placement, Durin::EPackageBulkDataPlacement::Inline);
+	EXPECT_EQ(Entries[2].Alignment, 8u);
+	EXPECT_EQ(Entries[2].LogicalSize, 3u);
+	const auto Expected = Entries;
+	for (auto Policy : {Package::EExternalBulkPolicy::Load, Package::EExternalBulkPolicy::ValidateOnly})
+	{
+		Entries.clear();
+		ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Path, Tables, Policy, &Entries));
+		EXPECT_EQ(Entries, Expected);
+	}
+	Entries.assign(1, Expected.back());
+	Bulk.back() ^= std::byte{1};
+	EXPECT_FALSE(Package::ReadPackage(Main, Bulk, Path, Tables, Package::EExternalBulkPolicy::Load, &Entries));
+	ASSERT_EQ(Entries.size(), 1u);
+	EXPECT_EQ(Entries.front(), Expected.back());
+}
+
 TEST(FPackageFormatContractTests, MultipleTopLevelAssetsRoundTripAndProjectExactRegistry)
 {
 	EnsurePathMount();

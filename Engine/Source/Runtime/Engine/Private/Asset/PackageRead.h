@@ -8,7 +8,7 @@
 #include "Threading/ThreadEvent.h"
 #include "Threading/Private/QueuedWorkNode.h"
 #include "DObject/Internal/AsyncPackageLoader.h"
-#include "ValidatedLoosePackage.h"
+#include "LoosePackageBinding.h"
 
 namespace Durin
 {
@@ -45,7 +45,7 @@ namespace Durin
 		struct FPreparationTestHooks
 		{
 			std::function<void(const FPackagePath&)> BeforeRead;
-			std::function<void(const FPackagePath&)> AfterBulkValidation;
+			std::function<void(const FPackagePath&)> AfterBulkBinding;
 			uint64 BackgroundLimit = FPackageReadBudget::BackgroundLimit;
 		};
 		// Installed on the owner thread and copied into newly dispatched work.
@@ -90,7 +90,7 @@ namespace Durin
 		std::string File;
 		FPackageFileStamp MainStamp, BulkStamp;
 		std::shared_ptr<FPackageFileAccess> Lease;
-		std::optional<AssetPrivate::FValidatedLoosePackage> Bulk;
+		std::optional<AssetPrivate::FLoosePackageBinding> Bulk;
 		FXxHash128 Digest{};
 		std::unique_ptr<ObjectPackage::FLinkerTables> Tables;
 		FResult Result;

@@ -1,9 +1,25 @@
 #include "Asset/BulkData.h"
+#include "BulkDataValidation.h"
 
 namespace Durin
 {
 	namespace AssetPrivate
 	{
+		auto VerifyBulkField(FPackageResourceReadResult Read, uint64 Offset, uint64 Size, FXxHash128 Expected)
+			-> FPackageResourceReadResult
+		{
+			if (!Read) return Read;
+			if (Read->GetSize() != Size)
+				return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::TruncatedSegment,
+					.Message = std::format("Bulk field at offset {} has {} bytes, expected {}.", Offset, Read->GetSize(), Size)});
+			const auto Actual = FXxHash128::HashBuffer(Read->GetBytes());
+			if (Actual != Expected)
+				return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::SegmentDigestMismatch,
+					.Message = std::format("Bulk field at offset {} ({} bytes) has digest {}, expected {}.",
+						Offset, Size, Actual.ToString(), Expected.ToString())});
+			return Read;
+		}
+
 		static std::atomic_uint64_t NextContentRevision = 1;
 		static auto AllocateContentRevision() -> uint64
 		{
@@ -19,6 +35,23 @@ namespace Durin
 			std::shared_ptr<FByteBuffer> Allocation;
 			EBulkDataState State = EBulkDataState::Empty;
 			uint32 ReadLocks = 0;
+
+			// Called under Mutex after verification outside the field lock.
+			auto CompleteRead(FPackageResourceReadResult& Result) -> void
+			{
+				check(State == EBulkDataState::Loading);
+				if (Result && Metadata.Range.Resource->IsRetired())
+					Result = std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::Retired,
+						.Message = "Package resource retired during field read."});
+				if (!Result)
+				{
+					State = Result.error().Status == EPackageResourceReadStatus::Retired
+						? EBulkDataState::Retired : EBulkDataState::Failed;
+					return;
+				}
+				Allocation = std::make_shared<FByteBuffer>(Result->GetBytes().begin(), Result->GetBytes().end());
+				State = EBulkDataState::Resident;
+			}
 		};
 	}
 
@@ -39,7 +72,16 @@ namespace Durin
 					.Actual = Metadata.LogicalSize, .Expected = MaximumBulkDataBytes});
 			if (auto Validation = ValidatePackageResourceRange(Metadata.Range, MaximumBulkDataBytes); !Validation)
 				return std::unexpected(FBulkDataError{.Code = EBulkDataError::InvalidRange, .RangeCause = Validation.error()});
+			if (Metadata.ContentHash.IsZero())
+				return std::unexpected(FBulkDataError{.Code = EBulkDataError::MissingContentHash});
 			return {};
+		}
+
+		auto ReadField(const FBulkDataMetadata& Metadata) -> FPackageResourceReadResult
+		{
+			const auto& Range = Metadata.Range;
+			return AssetPrivate::VerifyBulkField(Range.Resource->ReadRange(Range.SegmentOffset, Range.StoredSize),
+				Range.SegmentOffset, Range.StoredSize, Metadata.ContentHash);
 		}
 
 		auto Snapshot(const std::shared_ptr<AssetPrivate::FBulkDataState>& Source)
@@ -63,6 +105,7 @@ namespace Durin
 	auto FormatBulkDataError(const FBulkDataError& Error) -> std::string
 	{
 		if (Error.RangeCause) return FormatPackageResourceRangeError(*Error.RangeCause);
+		if (Error.Code == EBulkDataError::MissingContentHash) return "Attached bulk data requires a content hash.";
 		if (Error.Code == EBulkDataError::None) return {};
 		if (Error.Code == EBulkDataError::DetachedSizeLimit) return "Detached bulk data exceeds the 1 GiB limit.";
 		return "Bulk data package metadata is invalid or unsupported.";
@@ -216,33 +259,28 @@ namespace Durin
 
 	auto FBulkData::AcquireRead() -> FBulkDataReadResult
 	{
-		std::unique_lock Guard(State->Mutex);
-		if (State->State == EBulkDataState::Attached || State->State == EBulkDataState::Failed)
+		const auto Target = State;
+		std::unique_lock Guard(Target->Mutex);
+		if (Target->State == EBulkDataState::Attached || Target->State == EBulkDataState::Failed)
 		{
-			const FBulkDataMetadata Metadata = State->Metadata;
-			State->State = EBulkDataState::Loading;
+			const FBulkDataMetadata Metadata = Target->Metadata;
+			Target->State = EBulkDataState::Loading;
 			Guard.unlock();
-			auto Result = Metadata.Range.Resource->ReadRange(Metadata.Range.SegmentOffset, Metadata.Range.StoredSize);
+			auto Result = ReadField(Metadata);
 			Guard.lock();
-			if (Result && Result->GetSize() != Metadata.LogicalSize)
-				Result = std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::TruncatedSegment, .Message = std::format("Bulk data logical size mismatch: actual {}, expected {}.", Result->GetSize(), Metadata.LogicalSize)});
+			Target->CompleteRead(Result);
 			if (!Result)
-			{
-				State->State = Result.error().Status == EPackageResourceReadStatus::Retired ? EBulkDataState::Retired : EBulkDataState::Failed;
-				return std::unexpected(FBulkReadError{State->State == EBulkDataState::Retired ? EBulkReadError::Retired
+				return std::unexpected(FBulkReadError{Target->State == EBulkDataState::Retired ? EBulkReadError::Retired
 					: Result.error().Status == EPackageResourceReadStatus::Cancelled ? EBulkReadError::Cancelled : EBulkReadError::ReadFailed,
 					FormatPackageResourceReadError(Result.error())});
-			}
-			State->Allocation = std::make_shared<FByteBuffer>(Result->GetBytes().begin(), Result->GetBytes().end());
-			State->State = EBulkDataState::Resident;
 		}
-		if (State->State == EBulkDataState::Retired)
+		if (Target->State == EBulkDataState::Retired)
 			return std::unexpected(FBulkReadError{EBulkReadError::Retired, "Bulk data is retired."});
-		if (State->State != EBulkDataState::Resident && State->State != EBulkDataState::ReadLocked && State->State != EBulkDataState::Detached)
-			return std::unexpected(FBulkReadError{State->State == EBulkDataState::Empty ? EBulkReadError::Empty : EBulkReadError::Busy, "Bulk data is empty, loading, or write locked."});
-		++State->ReadLocks;
-		State->State = EBulkDataState::ReadLocked;
-		return FBulkDataReadScope(State);
+		if (Target->State != EBulkDataState::Resident && Target->State != EBulkDataState::ReadLocked && Target->State != EBulkDataState::Detached)
+			return std::unexpected(FBulkReadError{Target->State == EBulkDataState::Empty ? EBulkReadError::Empty : EBulkReadError::Busy, "Bulk data is empty, loading, or write locked."});
+		++Target->ReadLocks;
+		Target->State = EBulkDataState::ReadLocked;
+		return FBulkDataReadScope(Target);
 	}
 
 	auto FBulkData::AcquireWrite() -> FBulkDataWriteScope
@@ -253,6 +291,7 @@ namespace Durin
 		else if (State->Allocation.use_count() != 1)
 			State->Allocation = std::make_shared<FByteBuffer>(*State->Allocation);
 		State->Metadata.Range.Resource.reset();
+		State->Metadata.ContentHash = {};
 		State->ContentRevision = AssetPrivate::AllocateContentRevision();
 		State->State = EBulkDataState::WriteLocked;
 		return FBulkDataWriteScope(State);
@@ -271,47 +310,41 @@ namespace Durin
 
 	auto FBulkData::ReloadAsync() -> FPackageResourceRequest
 	{
+		auto Target = State;
 		FBulkDataMetadata Metadata;
 		{
-			std::lock_guard Lock(State->Mutex);
-			if ((State->State == EBulkDataState::Resident
-					|| State->State == EBulkDataState::Detached)
-				&& State->Allocation)
+			std::lock_guard Lock(Target->Mutex);
+			if ((Target->State == EBulkDataState::Resident
+					|| Target->State == EBulkDataState::Detached)
+				&& Target->Allocation)
 			{
-				return FPackageResourceRequest::Completed(FSharedByteBuffer::Share(State->Allocation));
+				return FPackageResourceRequest::Completed(FSharedByteBuffer::Share(Target->Allocation));
 			}
-			if ((State->State != EBulkDataState::Attached && State->State != EBulkDataState::Failed)
-				|| !State->Metadata.Range.Resource)
+			if ((Target->State != EBulkDataState::Attached && Target->State != EBulkDataState::Failed)
+				|| !Target->Metadata.Range.Resource)
 				return FPackageResourceRequest::Completed(std::unexpected(FPackageResourceReadError{
 					.Status = EPackageResourceReadStatus::InvalidRange,
 					.Message = "Bulk data cannot reload in its current state."}));
-			Metadata = State->Metadata;
-			State->State = EBulkDataState::Loading;
+			Metadata = Target->Metadata;
+			Target->State = EBulkDataState::Loading;
 		}
 		FPackageResourceRequest Request = Metadata.Range.Resource->ReadRangeAsync(
 			Metadata.Range.SegmentOffset, Metadata.Range.StoredSize);
-		auto Target = State;
 		return FPackageResourceRequest::Transform(std::move(Request),
-			[Target, Metadata](FPackageResourceReadResult Result) {
-			std::lock_guard Lock(Target->Mutex);
-			if (Target->State != EBulkDataState::Loading) return Result;
-			if (Result && Result->GetSize() == Metadata.LogicalSize)
-			{
-				Target->Allocation = std::make_shared<FByteBuffer>(
-					Result->GetBytes().begin(), Result->GetBytes().end());
-				Target->State = EBulkDataState::Resident;
-			}
-			else Target->State = GetPackageResourceReadStatus(Result) == EPackageResourceReadStatus::Retired
-				? EBulkDataState::Retired : EBulkDataState::Failed;
-			return Result;
-		});
+			[Target, Metadata](FPackageResourceReadResult Read) {
+				auto Result = AssetPrivate::VerifyBulkField(std::move(Read), Metadata.Range.SegmentOffset,
+					Metadata.Range.StoredSize, Metadata.ContentHash);
+				std::lock_guard Lock(Target->Mutex);
+				Target->CompleteRead(Result);
+				return Result;
+			});
 	}
 
 	auto FBulkData::Serialize(
 		FArchive& Ar, FArchiveBulkDataParameters Parameters) -> void
 	{
 		FArchiveBulkDataValue Value;
-		if (Ar.IsSaving())
+		if (Ar.IsSaving() && !Ar.IsDiscovering() && Ar.GetBulkDataPolicy() != EArchiveBulkDataPolicy::Skip)
 		{
 			FBulkDataMetadata Metadata;
 			std::shared_ptr<FByteBuffer> Allocation;
@@ -324,8 +357,7 @@ namespace Durin
 			if (Allocation) Buffer = FSharedByteBuffer::Copy(*Allocation);
 			else if (Metadata.Range.Resource)
 			{
-				const FPackageResourceReadResult Result = Metadata.Range.Resource->ReadRange(
-					Metadata.Range.SegmentOffset, Metadata.Range.StoredSize);
+				const auto Result = ReadField(Metadata);
 				if (!Result)
 				{
 					Ar.Fail(EArchiveFailureCode::InvalidData,
@@ -342,12 +374,12 @@ namespace Durin
 			}
 			Value.LogicalSize = Metadata.LogicalSize;
 			Value.StoredSize = Metadata.LogicalSize;
-			Value.ContentHash = FXxHash128::HashBuffer(Buffer.GetBytes());
+			Value.ContentHash = Metadata.Range.Resource ? Metadata.ContentHash : FXxHash128::HashBuffer(Buffer.GetBytes());
 			Value.Buffer = std::move(Buffer);
 		}
 		if (!Parameters.Owner) Parameters.Owner = this;
 		Ar.SerializeBulkData(Value, Parameters);
-		if (!Ar.IsLoading() || Ar.IsError()) return;
+		if (!Ar.IsLoading() || Ar.IsError() || Ar.GetBulkDataPolicy() == EArchiveBulkDataPolicy::Skip) return;
 
 		if (Value.StorageKind == EArchiveBulkDataStorageKind::External
 			? !Value.PackageResource : Value.Buffer.GetSize() != Value.LogicalSize)
@@ -359,7 +391,7 @@ namespace Durin
 			? TryAttach({.LogicalSize = Value.LogicalSize,
 				.Range = {.Resource = std::static_pointer_cast<FPackageResource>(Value.PackageResource),
 					.SegmentOffset = Value.SegmentOffset, .StoredSize = Value.StoredSize,
-					.Alignment = Value.Alignment}})
+					.Alignment = Value.Alignment}, .ContentHash = Value.ContentHash})
 			: TryCreateDetached(Value.Buffer.GetBytes());
 		if (!Loaded)
 		{

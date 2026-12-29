@@ -2202,7 +2202,7 @@ TEST_F(FAsyncAssetLoadTests, UnsavedExportsCanDisappearBeforeFirstOrSubsequentSa
 	}
 }
 
-TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
+TEST_F(FAsyncAssetLoadTests, PartialReloadChecksMainAndExtentBeforeFieldAccess)
 {
 	using namespace Durin;
 	FPackagePath Path;
@@ -2280,8 +2280,6 @@ TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
 	auto ChangedBulk = *OriginalBulk;
 	ChangedBulk.back() ^= std::byte{1};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
-	CheckRejected();
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*OriginalBulk, BulkFile));
 	auto RejectRestore = [&] {
 		const auto Previous = GetPackageResourceManager().FindPackage(Path.ToString());
 		Kept->ExternalReference = Kept;
@@ -2309,8 +2307,7 @@ TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
 	EXPECT_EQ(Kept->Value, 99);
 	const auto Resource = GetPackageResourceManager().FindPackage(Path.ToString());
 	ASSERT_TRUE(Resource);
-	// A restored field reads the live range and verifies its identity even after admission.
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
+	// Same-size corruption present during restore is detected only on demand.
 	const auto Changed = Restored->Payload.GetPayload().GetResult();
 	ASSERT_FALSE(Changed);
 	EXPECT_EQ(Changed.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
@@ -2322,6 +2319,10 @@ TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
 	const auto PreviousPayload = Restored->Payload;
 	CollectGarbage(EObjectFlags::NoFlags);
 	ASSERT_FALSE(Package->IsFullyLoaded());
+	ChangedBulk.pop_back();
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
+	CheckRejected();
+	ChangedBulk.resize(OriginalBulk->size() + 1);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
 	CheckRejected();
 	EXPECT_FALSE(Resource->IsRetired());
@@ -4276,7 +4277,7 @@ TEST_F(FAsyncAssetLoadTests, ReplacementDuringBulkPreparationRejectsGenerationAn
 	auto Bytes = FFileHelper::LoadFileToArray(File);
 	ASSERT_TRUE(Bytes && !Bytes->empty());
 	FScopedPreparationGate Scope;
-	AssetPrivate::SetPreparationHooksForTests({.AfterBulkValidation = [Gate = Scope.Gate](const auto&) {
+	AssetPrivate::SetPreparationHooksForTests({.AfterBulkBinding = [Gate = Scope.Gate](const auto&) {
 		Gate->Block();
 	}});
 	auto Request = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
@@ -4292,13 +4293,14 @@ TEST_F(FAsyncAssetLoadTests, ReplacementDuringBulkPreparationRejectsGenerationAn
 	EXPECT_TRUE(Request->GetError()->Is(AssetLoadErrors::StaleData));
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_TRUE(FPackageFileAccess::TryAcquire(Files, true));
-	std::optional<UnifiedError::FError> Error;
-	EXPECT_EQ(LoadPackage(Path, &Error), nullptr);
-	ASSERT_TRUE(Error);
-	EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile));
+	auto* Loaded = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Loaded, nullptr);
+	const auto Bad = Loaded->Payload.GetPayload().GetResult();
+	ASSERT_FALSE(Bad);
+	EXPECT_EQ(Bad.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
 	Bytes->back() ^= std::byte{1};
 	WriteTestBytes(File, *Bytes);
-	EXPECT_NE(LoadPackage(Path), nullptr);
+	EXPECT_TRUE(Loaded->Payload.GetPayload().GetResult());
 	EXPECT_FALSE(Scope.Gate->TimedOut.load());
 }
 
@@ -8621,6 +8623,63 @@ TEST_F(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 	}
 }
 
+TEST_F(FAsyncAssetLoadTests, ExternalFieldsVerifyIndependentlyAndStrictValidationChecksPadding)
+{
+	using namespace Durin;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/IndependentBulk", Path));
+	auto* Package = CreatePackage(Path);
+	const FByteBuffer First(EditorBulkDataExternalThreshold + 1, std::byte{1});
+	const FByteBuffer Second(2 * EditorBulkDataExternalThreshold + 3, std::byte{2});
+	auto* A = NewObject<DBulkPackageAssetForTest>(Package, "A", EObjectFlags::Public);
+	auto* B = NewObject<DBulkPackageAssetForTest>(Package, "B", EObjectFlags::Public);
+	ASSERT_TRUE(A->Payload.UpdatePayload(First));
+	ASSERT_TRUE(B->Payload.UpdatePayload(Second));
+	ASSERT_TRUE(SavePackage(Package));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const std::filesystem::path File(FindPackageExact(Path)->PhysicalPath);
+	const auto SegmentPath = std::filesystem::path(File).replace_extension(".dbulk");
+	const auto Main = FFileHelper::LoadFileToArray(File);
+	auto Segment = FFileHelper::LoadFileToArray(SegmentPath);
+	ASSERT_TRUE(Main && Segment);
+	ASSERT_GT(Segment->size(), First.size() + Second.size());
+	ASSERT_EQ((*Segment)[First.size()], std::byte{0});
+	ASSERT_TRUE(ValidateAssetPackageBytes(*Main, Path, *Segment));
+
+	for (const bool bPadding : {false, true})
+	{
+		auto& Changed = bPadding ? (*Segment)[First.size()] : Segment->back();
+		Changed ^= std::byte{1};
+		WriteTestBytes(SegmentPath, *Segment);
+		EXPECT_FALSE(ValidateAssetPackageBytes(*Main, Path, *Segment));
+		Package = LoadPackage(Path);
+		ASSERT_TRUE(Package);
+		A = Cast<DBulkPackageAssetForTest>(Package->FindTopLevelAsset("A"));
+		B = Cast<DBulkPackageAssetForTest>(Package->FindTopLevelAsset("B"));
+		ASSERT_TRUE(A && B);
+		const auto Good = A->Payload.GetPayload().GetResult();
+		ASSERT_TRUE(Good);
+		EXPECT_TRUE(std::ranges::equal(Good->GetBytes(), First));
+		const auto Other = B->Payload.GetPayload().GetResult();
+		if (bPadding)
+		{
+			ASSERT_TRUE(Other);
+			EXPECT_TRUE(std::ranges::equal(Other->GetBytes(), Second));
+		}
+		else
+		{
+			ASSERT_FALSE(Other);
+			EXPECT_EQ(Other.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
+			EXPECT_FALSE(SavePackage(Package));
+			const auto Unchanged = FFileHelper::LoadFileToArray(File);
+			ASSERT_TRUE(Unchanged);
+			EXPECT_EQ(*Unchanged, *Main);
+		}
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+		Changed ^= std::byte{1};
+	}
+}
+
 TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyPayloadAndRetiresResource)
 {
 	InitializeAssetTests();
@@ -9150,6 +9209,29 @@ TEST_F(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
+TEST_F(FAsyncAssetLoadTests, RemovedBulkFieldStillParticipatesInPlacementValidation)
+{
+	using namespace Durin;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/RemovedBulk", Path));
+	DBulkPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	ASSERT_TRUE(Asset->Payload.UpdatePayload(FByteBuffer(EditorBulkDataExternalThreshold + 1, std::byte{1})));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Tables) {
+		auto& Field = Tables.Exports.front().Properties.front();
+		Field.FieldName = "RemovedPayload";
+		Field.Value.BulkAlignment = 8; // Legal DAST, unsupported by Engine loose storage.
+	}));
+	std::optional<UnifiedError::FError> Failure;
+	EXPECT_EQ(LoadPackage(Path, &Failure), nullptr);
+	ASSERT_TRUE(Failure);
+	EXPECT_TRUE(Failure->Is(PackageReadErrors::CorruptFile));
+	EXPECT_NE(Failure->ToString().find("External package bulk field"), std::string::npos);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
+}
+
 TEST_F(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBackedFields)
 {
 	using namespace Durin;
@@ -9220,8 +9302,7 @@ TEST_F(FAsyncAssetLoadTests, FailedLoadsRetireBulkOnlyForTheFailedGeneration)
 	std::filesystem::path File = FindPackageExact(Path)->PhysicalPath;
 	File.replace_extension(".dbulk");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	Payload.back() ^= std::byte{1};
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Payload, File));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteView(Payload).first(Payload.size() - 1), File));
 	std::optional<UnifiedError::FError> Failure;
 	EXPECT_EQ(LoadPackage(Path, &Failure), nullptr);
 	ASSERT_TRUE(Failure);
@@ -9229,7 +9310,6 @@ TEST_F(FAsyncAssetLoadTests, FailedLoadsRetireBulkOnlyForTheFailedGeneration)
 	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
 
-	Payload.back() ^= std::byte{1};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Payload, File));
 	FPackageResourceHandle FailedResource;
 	GPackagePostLoadProbe = [&] {
@@ -9703,6 +9783,11 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 		std::byte{0x5a});
 	std::string Error;
 	ASSERT_NO_FATAL_FAILURE(SetDetachedCookedBulk(*Source, BulkBytes));
+	auto* Inline = Durin::NewObject<DAuthoredArchiveAssetForTest>(
+		Source->GetPackage(), "InlinePeer", Durin::EObjectFlags::Public);
+	ASSERT_NE(Inline, nullptr);
+	Inline->CookedStoragePolicy = Durin::EArchiveBulkDataStoragePolicy::ForceInline;
+	ASSERT_NO_FATAL_FAILURE(SetDetachedCookedBulk(*Inline, BulkBytes));
 	Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
 	ASSERT_TRUE(Context.AddPackage(Source->GetPackage())) << Error;
@@ -9737,12 +9822,16 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	ASSERT_NE(PackageManifestEntry, Manifest.Entries.end());
 	std::vector<Durin::FPackageBulkStoragePayload> Storage;
 	ASSERT_TRUE(Durin::ReadValidatedAssetPackageHeader(PackagePath.generic_string(), Path, &Storage));
-	ASSERT_EQ(Storage.size(), 1u);
-	const auto& PlatformStorage = Storage.front().Descriptor;
+	ASSERT_EQ(Storage.size(), 2u);
+	const auto External = std::ranges::find_if(Storage, [](const auto& Item) {
+		return Item.Descriptor.StorageKind == Durin::EPackageBulkStorageKind::External;
+	});
+	ASSERT_NE(External, Storage.end());
+	const auto& PlatformStorage = External->Descriptor;
 	EXPECT_EQ(PlatformStorage.LogicalByteCount, BulkBytes.size());
 	EXPECT_EQ(PlatformStorage.StoredByteCount, BulkBytes.size());
-	EXPECT_EQ(PlatformStorage.StorageKind,
-		Durin::EPackageBulkStorageKind::External);
+	const auto Prepared = Durin::FPreparedPackageResource::Read(Path, PackagePath, 2 * 1024 * 1024);
+	ASSERT_TRUE(Prepared) << Durin::FormatPreparedPackageResourceError(Prepared.error());
 
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
@@ -9763,6 +9852,9 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	ASSERT_TRUE(LoadResult) << (*LoadResultError);
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(Loaded->CookedBulk.GetState(), Durin::EBulkDataState::Attached);
+	auto* Peer = Durin::Cast<DAuthoredArchiveAssetForTest>(Loaded->GetPackage()->FindTopLevelAsset("InlinePeer"));
+	ASSERT_NE(Peer, nullptr);
+	EXPECT_EQ(Peer->CookedBulk.GetState(), Durin::EBulkDataState::Detached);
 	const Durin::FPackageResourceHandle Resource =
 		Durin::GetPackageResourceManager().FindPackage(Path.ToString());
 	ASSERT_NE(Resource, nullptr);
@@ -9783,6 +9875,16 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	auto CorruptRuntime = Durin::FAssetRuntimeConfiguration::Authored();
 	ASSERT_TRUE(Durin::FAssetRuntimeConfiguration::Cooked(CookRoot, CorruptRuntime));
 	ASSERT_TRUE(Durin::InitializeAssetRuntime(std::move(CorruptRuntime)));
+	auto* Dormant = Durin::LoadObject<DAuthoredArchiveAssetForTest>(
+		Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Dormant, nullptr);
+	EXPECT_EQ(Dormant->CookedBulk.GetState(), Durin::EBulkDataState::Attached);
+	const auto CorruptRead = Dormant->CookedBulk.ReloadAsync().GetResult();
+	ASSERT_FALSE(CorruptRead);
+	EXPECT_EQ(CorruptRead.error().Status, Durin::EPackageResourceReadStatus::SegmentDigestMismatch);
+	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
+
+	// Explicit admission must still audit the entire closure.
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	{

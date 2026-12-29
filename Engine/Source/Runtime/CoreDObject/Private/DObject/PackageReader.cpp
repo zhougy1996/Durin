@@ -42,6 +42,7 @@ namespace Durin::ObjectPackage
 			uint64 Size;
 			bool bAvailable;
 			EExternalBulkPolicy Policy;
+			std::vector<FPackageBulkDataEntry>* BulkEntries;
 			uint64 Offset = 0;
 		};
 
@@ -512,13 +513,23 @@ namespace Durin::ObjectPackage
 						Value.BulkStoredSize = Size;
 						Value.bBulkPayloadAvailable = false;
 					}
-					if (!State.bAvailable) break;
-					if (!std::ranges::all_of(State.Bytes.subspan(Previous, Value.BulkOffset - Previous),
-						[](std::byte Byte) { return Byte == std::byte{0}; }))
-						return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkRange, Path);
-					Payload = State.Bytes.subspan(Value.BulkOffset, Size);
+					if (State.bAvailable)
+					{
+						if (!std::ranges::all_of(State.Bytes.subspan(Previous, Value.BulkOffset - Previous),
+							[](std::byte Byte) { return Byte == std::byte{0}; }))
+							return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkRange, Path);
+						Payload = State.Bytes.subspan(Value.BulkOffset, Size);
+					}
 				}
 				else return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkDescriptor, Path);
+				const bool bExternal = Value.BulkStorage == EBulkStorageKind::External;
+				if (State.BulkEntries)
+					State.BulkEntries->push_back({
+						.FieldIndex = State.BulkEntries->size() + 1,
+						.Placement = bExternal ? EPackageBulkDataPlacement::External : EPackageBulkDataPlacement::Inline,
+						.LogicalSize = Size, .StoredSize = Size,
+						.SegmentOffset = Value.BulkOffset, .Alignment = Value.BulkAlignment, .ContentId = Hash});
+				if (bExternal && !State.bAvailable) break;
 				if (FXxHash128::HashBuffer(Payload) != Hash)
 					return Fail(Diagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::BulkHash, Path);
 				if (Value.bBulkPayloadAvailable) Value.Bytes.assign(Payload.begin(), Payload.end());
@@ -766,7 +777,8 @@ namespace Durin::ObjectPackage
 		auto ReadPackageImpl(FByteView PackageBytes,
 			FByteView BulkBytes, uint64 PhysicalBulkBytes,
 			bool bExternalPayloadAvailable, EExternalBulkPolicy Policy, const FPackagePath& PackagePath,
-			FLinkerTables& OutLinker, FPackageReaderResult* OutDiagnostic) -> bool
+			FLinkerTables& OutLinker, std::vector<FPackageBulkDataEntry>* OutBulkEntries,
+			FPackageReaderResult* OutDiagnostic) -> bool
 		{
 			if (OutDiagnostic) OutDiagnostic->Reset();
 			if (PhysicalBulkBytes > DastMaximumBulkBytes)
@@ -777,7 +789,9 @@ namespace Durin::ObjectPackage
 			auto& Linker = Directory.Tables;
 			const auto& Registry = Linker.Metadata;
 			const auto& Summary = Registry.Summary;
-			FValueReader State{BulkBytes, PhysicalBulkBytes, bExternalPayloadAvailable, Policy};
+			std::vector<FPackageBulkDataEntry> Entries;
+			FValueReader State{BulkBytes, PhysicalBulkBytes, bExternalPayloadAvailable, Policy,
+				OutBulkEntries ? &Entries : nullptr};
 			if (!DecodeValues(PackageBytes, State, Directory, OutDiagnostic)) return false;
 			if (bExternalPayloadAvailable && !BulkBytes.empty()
 				&& FXxHash128::HashBuffer(BulkBytes) != Registry.Summary.BulkDataHash)
@@ -807,6 +821,7 @@ namespace Durin::ObjectPackage
 			if (!Summary.VerifySavedHash(PackageBytes))
 				return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "SavedHash");
 			OutLinker = std::move(Linker);
+			if (OutBulkEntries) *OutBulkEntries = std::move(Entries);
 			return true;
 		}
 	}
@@ -898,22 +913,23 @@ namespace Durin::ObjectPackage
 
 	auto ReadPackage(FByteView PackageBytes,
 		FByteView BulkBytes, const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker, EExternalBulkPolicy Policy) -> FPackageReaderResult
+		FLinkerTables& OutLinker, EExternalBulkPolicy Policy,
+		std::vector<FPackageBulkDataEntry>* OutBulkEntries) -> FPackageReaderResult
 	{
 		FPackageReaderResult Result;
 		if (!ReadPackageImpl(PackageBytes, BulkBytes, BulkBytes.size(), true, Policy,
-			PackagePath, OutLinker, &Result) && Result.Succeeded())
+			PackagePath, OutLinker, OutBulkEntries, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;
 	}
 
 	auto ReadPackageMetadata(FByteView PackageBytes,
 		uint64 PhysicalBulkBytes, const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker) -> FPackageReaderResult
+		FLinkerTables& OutLinker, std::vector<FPackageBulkDataEntry>* OutBulkEntries) -> FPackageReaderResult
 	{
 		FPackageReaderResult Result;
 		if (!ReadPackageImpl(PackageBytes, {}, PhysicalBulkBytes, false, EExternalBulkPolicy::ValidateOnly,
-			PackagePath, OutLinker, &Result) && Result.Succeeded())
+			PackagePath, OutLinker, OutBulkEntries, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;
 	}

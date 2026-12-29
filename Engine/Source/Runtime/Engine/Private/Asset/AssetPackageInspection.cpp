@@ -40,14 +40,32 @@ namespace Durin
 	}
 
 	auto AssetPrivate::ReadPackageWithCompanion(std::string_view PhysicalPath, const FPackagePath& PackagePath,
-		FByteView Main, ObjectPackage::FLinkerTables& Linker, FSharedByteBuffer* OutSegment)
+		FByteView Main, ObjectPackage::FLinkerTables& Linker, std::vector<FPackageBulkStoragePayload>* OutStorage)
 		-> std::expected<void, UnifiedError::FError>
 	{
 		FByteBuffer BulkBytes;
 		if (auto Read = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Read) return Read;
+		std::vector<FPackageBulkDataEntry> Entries;
 		if (auto Read = TaggedPackage::ReadLinker({.PackageBytes = Main, .BulkBytes = BulkBytes,
-			.PackagePath = PackagePath, .PhysicalPath = PhysicalPath}, Linker); !Read) return Read;
-		if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
+			.PackagePath = PackagePath, .PhysicalPath = PhysicalPath,
+			.OutBulkEntries = OutStorage ? &Entries : nullptr}, Linker,
+			ObjectPackage::EExternalBulkPolicy::ValidateOnly); !Read) return Read;
+		if (OutStorage)
+		{
+			const auto Segment = FSharedByteBuffer::Take(std::move(BulkBytes));
+			OutStorage->reserve(Entries.size());
+			for (const auto& Entry : Entries)
+			{
+				const bool External = Entry.Placement == EPackageBulkDataPlacement::External;
+				OutStorage->push_back({.Descriptor = {
+					.PayloadId = AssetPrivate::TaggedPackage::BulkPayloadId(Entry.ContentId),
+					.LogicalByteCount = Entry.LogicalSize, .StoredByteCount = Entry.StoredSize,
+					.ContentHash = Entry.ContentId,
+					.StorageKind = External ? EPackageBulkStorageKind::External : EPackageBulkStorageKind::Inline,
+					.SegmentOffset = Entry.SegmentOffset, .Alignment = Entry.Alignment},
+					.Buffer = External ? Segment.MakeView(Entry.SegmentOffset, Entry.StoredSize) : FSharedByteBuffer{}});
+			}
+		}
 		return {};
 	}
 
@@ -63,7 +81,7 @@ namespace Durin
 	namespace
 	{
 		auto ReadPackageTables(std::string_view PhysicalPath, const FPackagePath& PackagePath,
-			ObjectPackage::FLinkerTables& Linker, FSharedByteBuffer* OutSegment = nullptr)
+			ObjectPackage::FLinkerTables& Linker, std::vector<FPackageBulkStoragePayload>* OutStorage = nullptr)
 			-> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
 		{
 			const std::filesystem::path File(PhysicalPath);
@@ -79,7 +97,7 @@ namespace Durin
 			if (GetAssetRuntimeConfiguration().IsCooked())
 				if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid)
 					return std::unexpected(std::move(Valid.error()));
-			if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, PackagePath, *Bytes, Linker, OutSegment); !Read)
+			if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, PackagePath, *Bytes, Linker, OutStorage); !Read)
 				return std::unexpected(std::move(Read.error()));
 			return FAssetPackageFingerprint{.FileSize = Bytes->size(), .LastWriteTimeTicks = *Timestamp,
 				.ContentHash = MainDigest, .ReaderVersion = ObjectPackage::DastFormatVersion};
@@ -91,23 +109,8 @@ namespace Durin
 	{
 		if (OutStorage) OutStorage->clear();
 		ObjectPackage::FLinkerTables Linker;
-		FSharedByteBuffer Segment;
-		if (auto Read = ReadPackageTables(PhysicalPath, PackagePath, Linker, OutStorage ? &Segment : nullptr); !Read)
+		if (auto Read = ReadPackageTables(PhysicalPath, PackagePath, Linker, OutStorage); !Read)
 			return std::unexpected(std::move(Read.error()));
-		if (OutStorage)
-		{
-			for (const auto& Entry : AssetPrivate::TaggedPackage::CollectBulkEntries(Linker))
-			{
-				const bool External = Entry.Placement == EPackageBulkDataPlacement::External;
-				OutStorage->push_back({.Descriptor = {
-					.PayloadId = AssetPrivate::TaggedPackage::BulkPayloadId(Entry.ContentId),
-					.LogicalByteCount = Entry.LogicalSize, .StoredByteCount = Entry.StoredSize,
-					.ContentHash = Entry.ContentId,
-					.StorageKind = External ? EPackageBulkStorageKind::External : EPackageBulkStorageKind::Inline,
-					.SegmentOffset = Entry.SegmentOffset, .Alignment = Entry.Alignment},
-					.Buffer = External ? Segment.MakeView(Entry.SegmentOffset, Entry.StoredSize) : FSharedByteBuffer{}});
-			}
-		}
 		return FAssetPackageHeader::FromMetadata(std::move(Linker.Metadata));
 	}
 
