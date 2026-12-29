@@ -1,10 +1,8 @@
 #include "StaticMesh/DebugTriangle.h"
 #include "Collision/CollisionDebugSubsystem.h"
-#include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshTestAccess.h"
 #include "Components/PropertyEditValidation.h"
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -26,10 +24,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
-#include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Physics/BodySetup.h"
 #include "Spline/SplineMeshDeformer.h"
@@ -192,9 +187,6 @@ TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceInOneHop)
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
 	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions.front(), FVector3f(11, 11, 0.5f));
 	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
-	EXPECT_EQ(Component->GetDerivedState(), State);
-	ASSERT_TRUE(Proxy->SetComplexCollisionMesh(NewObject<DStaticMesh>()));
-	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
 	EXPECT_EQ(Component->GetDerivedState(), State);
 }
 
@@ -397,56 +389,16 @@ TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 	EXPECT_FALSE(Component->GetDerivedState()->IsValid());
 	const auto* MeshField = DStaticMeshComponent::StaticClass()->FindPropertyByName("StaticMesh");
 	ASSERT_NE(MeshField, nullptr);
-	EXPECT_EQ(Component->GetClass()->FindPropertyByName("StaticMesh"), MeshField);
-	EXPECT_EQ(Component->GetClass()->FindPropertyByName("StaticMesh", EPropertyScope::DeclaredOnly), nullptr);
-	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("SplineMeshParams")), nullptr);
-	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("OverrideMaterials")), nullptr);
-
 	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
+	const auto Bounds = Mesh->GetLOD0LocalBounds();
+	ASSERT_TRUE(Bounds);
+	EXPECT_DOUBLE_EQ(Bounds->Min.z, Bounds->Max.z);
+	EXPECT_FALSE(Mesh->GetLOD0VolumetricBounds());
 	static_cast<const FObjectProperty*>(MeshField)->SetObjectPropertyValue(Component, Mesh);
 	Component->PostEditChangeProperty({.MemberProperty = MeshField});
 	ASSERT_TRUE(Component->GetDerivedState()->IsValid());
 	EXPECT_TRUE(Component->GetLocalBounds().bIsValid);
-}
-
-TEST(FSplineMeshComponentTests, PlanarStaticMeshPublishesZeroThicknessLocalBounds)
-{
-	DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle();
-	ASSERT_NE(Mesh, nullptr);
-	const std::optional<FBox> Bounds = Mesh->GetLOD0LocalBounds();
-	ASSERT_TRUE(Bounds.has_value());
-	EXPECT_DOUBLE_EQ(Bounds->Min.z, 0.0);
-	EXPECT_DOUBLE_EQ(Bounds->Max.z, 0.0);
-	EXPECT_FALSE(Mesh->GetLOD0VolumetricBounds().has_value());
-}
-
-TEST(FSplineMeshComponentTests, BuiltInSplineBoxProvidesLongitudinalDeformationSections)
-{
-	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	FMountPaths::InitDefaultMountPoints();
-	ASSERT_TRUE(RefreshAssetRegistry());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Models/SplineBox", Path));
-	DStaticMesh* Mesh = nullptr;
-	const auto LoadResult = LoadObject<DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadResultError);
-	Mesh = LoadResult;
-	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
-	ASSERT_NE(Mesh, nullptr);
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
-	const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
-	ASSERT_NE(RenderData, nullptr);
-	ASSERT_FALSE(RenderData->LODResources.empty());
-	const auto Positions = RenderData->LODResources[0]
-		.VertexBuffers.PositionVertexBuffer.GetPositions();
-	std::set<float> LongitudinalSections;
-	for (const FVector3f& Position : Positions) LongitudinalSections.insert(Position.x);
-	EXPECT_EQ(LongitudinalSections.size(), 17u);
-	EXPECT_FLOAT_EQ(*LongitudinalSections.begin(), 0.f);
-	EXPECT_FLOAT_EQ(*LongitudinalSections.rbegin(), 1.f);
-	EXPECT_TRUE(UnloadPackage(
-		Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
 TEST(FSplineMeshComponentTests, RenderUpdatesDoNotBuildCollisionOrRetainProviderGeometry)

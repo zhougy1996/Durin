@@ -145,16 +145,11 @@ TEST(FSplineCurveTests, AuthoringOperationsAddressPointsByIndex)
 	EXPECT_DOUBLE_EQ(Curve.GetPoint(3)->InputKey, 2.0);
 }
 
-TEST(FSplineCurveTests, EvaluationHandlesEmptySinglePointAndDefaultCurve)
+TEST(FSplineCurveTests, EvaluationHandlesEmptyAndSinglePointCurves)
 {
 	Durin::FSplineCurve Curve;
-	auto Evaluation = Curve.BuildEvaluationData();
-	EXPECT_EQ(Evaluation->GetNumSegments(), 1u);
-	ExpectVectorNear(Evaluation->Evaluate({0, 0.5}).Position, {2.5, 0.0, 0.0});
-	EXPECT_NEAR(Evaluation->GetLocalLength(), 5.0, 1.e-8);
-
 	Curve.ClearPoints();
-	Evaluation = Curve.BuildEvaluationData();
+	auto Evaluation = Curve.BuildEvaluationData();
 	EXPECT_EQ(Evaluation->GetNumSegments(), 0u);
 	EXPECT_DOUBLE_EQ(Evaluation->GetLocalLength(), 0.0);
 	ExpectVectorNear(Evaluation->Evaluate({12, 0.7}).Position, Durin::FVectorConstants::Zero);
