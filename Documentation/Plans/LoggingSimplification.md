@@ -9,11 +9,17 @@ Completed:
 
 ## Current Status
 
-Stages 1 through 4 are implemented. Stage 5 is partially verified. The
-user requested a stop before manual worktree integration. Recheck affected
-evidence after resolving conflicts. Stages 1 through 4 used static validation
-on Windows from `e428edefa` through `48fe9be48`, `24e886f4d`, `ddc87e575`
-and `48e4a37f4e` respectively.
+Stages 1 through 4 are integrated. Stage 5 remains open. The change
+removes spdlog and structured categories. [Logging](../Runtime/Core/Logging.md)
+owns the delivery, file retention and shutdown contracts. No performance gain
+is claimed.
+
+The reviewed branch revisions were `48fe9be48`, `24e886f4d`, `ddc87e575` and
+`48e4a37f4e`. The integrated logging change is `532953c9e7`. All six worktrees
+reached `ba50c96054`. Core's public and private logging sources were unchanged
+from the isolated build. The integrated Debug editor build graph and tracked
+sources had no spdlog dependency. Shared source and Win64 Debug and Release
+installs were removed. Old generated build trees can regenerate on next use.
 
 Stage 5 used `48e4a37f4e` on Windows with `windows-msvc-x64` and
 `Win64-Debug-DurinEditor`. DevTool validated all 15 dependency manifests.
@@ -30,21 +36,16 @@ built successfully there. Qualification binaries were only compiled.
 The incremental build succeeded. CoreUtilityTests passed. The other three
 targets each had one failure. The task exception, process crash context,
 console and asset warning cases passed. The address-wake case passed on
-individual rerun. Two failures reproduced individually and remain open.
-
-- `AssetPackageTests` failed in
-  `FAsyncAssetLoadTests.DeepPackageChainResolvesReferencesAcrossGCAndTargetedFlush`.
-  No notification arrived before the ten-second deadline.
-- `EditorHostToolTests` failed in
-  `FLevelMapLifecycleTests.SaveAllCancellationBelongsToOneEditorTask`.
-  The package remained dirty after save. Earlier runs before Stage 5 also
-  recorded this failure.
+individual rerun. The asset notification and Save All cancellation cases
+initially failed. Commit `ba50c96054` changed their synchronization and
+assertions. Both AssetPackageTests and EditorHostToolTests passed in the
+12:55 Windows CTest run on December 29 before the commit. Post-merge
+validation remains separate.
 
 Stage 4 removed structured categories at the user's request. Module is the
 source label. Topics are optional message prefixes. Static review covered
 Engine, Sandbox, tools, bootstrap manifests and active build documentation.
-Exclusive segment creation replaces rename-based rotation. Existing installs,
-generated build trees and legacy session files remain untouched.
+Exclusive segment creation replaces rename-based rotation. Stage 4 left existing installs and legacy logs alone.
 
 Stage 3 traced TaskRuntime and RHICommandList termination, startup failure,
 both Launch crash writers and the offline parser. Reviewed FIFO markers,

@@ -125,7 +125,7 @@ namespace Durin
 			DURIN_ERROR("Application configuration failed: {}", ConfigError);
 			return false;
 		}
-		if (!LoggerInit(ELogConsole::Stdout, DURIN_WITH_EDITOR ? ELogHistory::Configured : ELogHistory::Disabled))
+		if (!LoggerInit(ELogConsole::Stdout, DURIN_WITH_EDITOR ? 5000u : 0u))
 			ExitOnStartupFailure("Logger", "Could not initialize runtime logging.");
 		DURIN_INFO(STR("Engine starting: Durin {}"), GetEngineVersionString());
 #if DURIN_WITH_TRACY

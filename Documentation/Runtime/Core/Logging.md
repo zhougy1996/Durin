@@ -1,12 +1,12 @@
 # Logging
 
-Summary: Define process log ordering, bounded admission and history, explicit flush, and shutdown behavior.
+Summary: Define process log ordering, bounded admission, single-consumer delivery, and shutdown behavior.
 
 Modules: Core
 
 Last reviewed: 2026-12-29
 
-`FLogger` owns log ordering, sink delivery, and bounded structured history for
+`FLogger` owns log ordering, sink delivery, and optional delivery of unread records for
 one process session. Editor presentation is a consumer of this contract and
 does not participate in producer admission or sink completion.
 
@@ -21,7 +21,7 @@ configuration use the same stderr fallback as other pre-session messages.
 keeps its default. Invalid levels, malformed unsigned values and conversion
 overflow produce warnings and keep defaults. Initialization bounds the decoded
 settings and direct `FLogSettings` inputs alike. The dispatcher applies the
-console and file thresholds independently for the session. With history
+console and file thresholds independently for the session. With pending delivery
 disabled, producers skip formatting and record construction below the lowest
 threshold of the available sinks. If both sinks fail to open, Error and Fatal
 use stderr. Call arguments still evaluate unless a macro suppresses the call,
@@ -34,41 +34,29 @@ before it enters ordered dispatch. Sequence order, not timestamp order, is
 authoritative across concurrent producers. Each session starts at
 sequence 1. Before initialization, during shutdown and after shutdown,
 new messages go only to standard error. They receive no sequence and are
-never replayed to sinks or history.
+never replayed to sinks or the pending buffer.
 
-The producer queue bounds ordinary records separately from history. When full,
-Trace and Debug drop immediately. Info and Warn wait briefly for space. Error
-waits for admission while the session is open and returns after enqueue.
-Closing admission wakes waiters. Rejected errors use stderr and cannot enter
-a later session. Consecutive drops share one ordered Warn summary. Its first
-drop reserves the sequence even when full. Dispatch formats the counts after
-releasing the queue lock.
+Producers never wait for queue space. A full queue drops Trace through Warn
+and routes Error directly to stderr. Neither case receives a sequence or
+enters the pending buffer. The dispatcher reports accumulated drops to stderr during
+periodic flushing and shutdown. A slow stderr write can block its caller.
 
 Fatal makes one bounded direct stderr write before trying to enqueue for file
-and history. It skips that attempt on lock contention or saturation and never
+and pending delivery. It skips that attempt on lock contention or saturation and never
 waits for the worker. The operating system can still block a stderr write.
 The caller decides whether to terminate. Startup failure uses the same direct
 output path and exits without entering the logger.
 
-## Structured History
+## Pending Records
 
-Direct sessions default to zero capacity. Zero disables history storage and
-copying. Positive capacities are capped at 65,536. Only hosts opting into
-configured history read `Core.Logging.HistoryCapacity`. DurinEditor ships with
-5,000 records. Game and DurinAssetTool ignore the setting.
+A host can set `PendingLogCapacity` at initialization to collect records for
+one consumer. Zero disables collection. After attempting terminal and file
+output, the dispatcher moves each accepted record into the buffer regardless
+of output thresholds. A full buffer discards the oldest unread record.
 
-Enabled history retains accepted records at dispatch, independently of
-terminal and file sink thresholds. Oldest-history eviction is normal and cursor
-readers receive an explicit gap count instead of a silent discontinuity.
-
-Structured-log consumers call `FLogger::ReadRecords` with the next desired
-sequence starting at 1 for each session. Empty or disabled history leaves the
-cursor unchanged. Reads return ascending records in a bounded batch, the retained
-oldest/newest sequences, the next cursor, and any history-eviction count.
-Each batch owns its records and remains usable after eviction or shutdown.
-Reads are safe during publication. The logger never calls consumer code when
-publishing or reading history. Sink completion and admission do not wait for
-the UI to consume a batch.
+`FLogger::DrainPendingLogs` transfers the pending records in sequence order
+and the number skipped since the previous drain. The consumer owns the batch.
+Core retains no copy for replay. Shutdown discards unread records.
 
 The only structured source label is `FLogRecord::Module`. Producers can put
 a searchable topic such as `[GC]` at the start of the message. The console
@@ -81,7 +69,7 @@ Core writes plain UTF-8 to redirected streams. Interactive Windows consoles
 receive wide text. Warning and error colors are best effort on terminals.
 Files include local time, severity, module, sequence, thread and source
 location. A failed destination reports directly to stderr. Remaining outputs
-and history continue. A staged runtime requires a writable log at startup.
+and pending delivery continue. A staged runtime requires a writable log at startup.
 
 Each session creates numbered segments exclusively. Rotation starts a new
 file before the next record would exceed the encoded byte budget. One
@@ -93,19 +81,13 @@ session naming format. Active sessions hold a lease across rotations and
 can temporarily exceed the session limit. Cleanup skips links and unknown
 names, including files from older naming schemes.
 
-## Flush And Shutdown
+## Shutdown
 
-The dispatcher owns ordinary terminal and file output and periodic flushing.
-Explicit `Flush()` puts a marker after all records and drop counts accepted at
-that point. The dispatcher acknowledges it after attempting those outputs
-and flushing the sinks. Later admissions cannot extend that prefix. An empty
-prefix still flushes open sinks. Sink errors are diagnostic. Flush provides
-no guarantee against power loss.
+The dispatcher periodically flushes the file. Shutdown closes admission,
+drains accepted records in order, flushes and joins the dispatcher, then
+releases files and discards pending records. Normal shutdown waits for output attempts and
+does not guarantee durability against power loss.
 
-Shutdown closes admission, drains records and markers in order, flushes on
-the dispatcher and joins it before releasing sinks and history. Log files are
-closed before shutdown returns. Flush requests racing shutdown either enter
-the drain or observe the closed session.
 Process placement of logger initialization and finalization is defined by
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 

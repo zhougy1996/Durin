@@ -6,26 +6,16 @@ newly opened Console starts at the latest visible record.
 
 ## Log History
 
-The Console reads the logger's bounded structured history for the current
-process session. It starts at sequence 1, so opening the panel after editor
-startup still shows the oldest startup records that remain in the logger's
-retained window. It does not load logs from previous process sessions.
+MainFrame keeps the latest 5,000 logs, commands, results and diagnostics
+in a single Console history. The drawer and separate window share it. The
+session keeps collecting logs while both are hidden. Terminal and file
+thresholds do not filter Console records.
 
-Records are consumed in sequence order through a cursor. The editor reads at
-most one bounded batch per frame and continues consuming while the panel is
-hidden, so opening or closing the panel does not change which records are
-observed. Sink thresholds only control terminal and file output; Console
-history retention is unfiltered and can include Trace through Fatal.
-
-Logger history and the Console display are separate bounded windows. The
-editor defaults to 5,000 retained records. Set `Core.Logging.HistoryCapacity`
-to a value from 1 through 65,536 to resize the window or to zero to disable
-log replay and live log collection. The Console keeps at most 5,000
-combined log, command, result, gap-warning, and error records. If the Console's
-cursor falls behind evicted logger history, it resumes at the oldest available
-sequence and displays the cumulative number of skipped records. If the
-asynchronous producer queue drops lower-priority records under overload, the
-logger emits an ordered Warn summary when capacity becomes available.
+Editor startup enables a buffer for 5,000 unread records before MainFrame
+starts. Each frame the Console takes all pending records. If the buffer fills,
+it keeps the newest records and the Console shows a warning with the number
+skipped in that batch. The warning ages out like any other entry. The separate
+producer queue reports overload to stderr.
 
 ## Commands
 
@@ -79,7 +69,7 @@ minimum level defaults to **Debug+**. A plus includes more severe levels.
 The minimum leaves command output visible.
 
 The amber and red buttons count warnings and errors matching the search,
-regardless of the minimum level. Warnings include gaps in retained history.
+regardless of the minimum level. Warnings include skipped log records.
 Errors include fatal logs and failed commands. Select a count to isolate
 that group. Select it again to restore the minimum, or choose another level
 to leave the group. The prompt shows the visible count against the total.

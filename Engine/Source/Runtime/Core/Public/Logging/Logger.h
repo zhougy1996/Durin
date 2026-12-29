@@ -40,16 +40,15 @@ namespace Durin
 	};
 
 	enum class ELogConsole { Stdout, Stderr };
-	enum class ELogHistory { Disabled, Configured };
 
-	// Configures asynchronous queueing, retained history, and rotating file sinks.
+	// Configures asynchronous queueing, optional record delivery, and rotating file sinks.
 	struct FLogSettings
 	{
 		ELogLevel ConsoleLevel = ELogLevel::Debug;
 		ELogLevel FileLevel = ELogLevel::Trace;
 		ELogConsole Console = ELogConsole::Stdout;
 		uint32 QueueCapacity = 8192;
-		uint32 HistoryCapacity = 0; // Zero disables retention.
+		uint32 PendingLogCapacity = 0; // Zero disables delivery to an in-process consumer.
 		uint32 FlushIntervalMilliseconds = 1000;
 		uint64 MaxFileSizeBytes = 20ull * 1024ull * 1024ull;
 		uint32 MaxFilesPerSession = 5;
@@ -58,14 +57,10 @@ namespace Durin
 		std::string RuntimeVariant = "Durin";
 	};
 
-	// Returns a history window and the sequence bounds needed to detect eviction.
-	struct FLogReadResult
+	struct FPendingLogs
 	{
-		std::vector<FLogRecord> Records;
-		uint64 OldestAvailableSequence = 0;
-		uint64 NewestAvailableSequence = 0;
-		uint64 NextSequence = 1;
-		uint64 EvictedRecordCount = 0;
+		std::deque<FLogRecord> Records;
+		uint64 Skipped = 0;
 	};
 
 	// Owns the process-wide asynchronous logging pipeline and its output sinks.
@@ -80,7 +75,8 @@ namespace Durin
 
 		CORE_API static auto Get() -> FLogger&;
 
-		// Error waits only for queue space. Fatal reports directly to stderr
+		// A full queue drops Trace through Warn and sends Error to stderr.
+		// Fatal reports directly to stderr
 		// and tries ordinary recording without waiting. The caller owns termination.
 		template<typename... Args>
 		void Log(ELogLevel Level, std::source_location Loc, std::string_view Module, std::format_string<Args...> Fmt, Args&&... args)
@@ -99,13 +95,10 @@ namespace Durin
 			LogInternal(Level, Loc, Module, Fmt.get(), std::make_format_args(args...));
 		}
 
-		// Start each session at sequence 1. Batches own their records and report
-		// eviction gaps. Empty or disabled history preserves the requested cursor.
-		CORE_API auto ReadRecords(uint64 NextSequence, uint32 MaxRecords = 512) const -> FLogReadResult;
+		// Transfer unread records and the overflow count to the session's single consumer.
+		CORE_API auto DrainPendingLogs() -> FPendingLogs;
 
 		CORE_API auto Initialize(const FLogSettings& Settings) -> bool;
-		// Wait for output attempts and sink flushes through the current queue prefix.
-		CORE_API auto Flush() -> void;
 		CORE_API auto Shutdown() -> void;
 
 	private:
@@ -119,7 +112,7 @@ namespace Durin
 		std::unique_ptr<FImpl> Impl;
 	};
 
-	// Reads the already published Core.Logging section. The host owns stream, history and path selection.
-	[[nodiscard]] CORE_API auto LoggerInit(ELogConsole Console, ELogHistory History, std::filesystem::path LogDirectory = {}) -> bool;
+	// Reads the already published Core.Logging section. The host owns stream, pending capacity and path selection.
+	[[nodiscard]] CORE_API auto LoggerInit(ELogConsole Console, uint32 PendingLogCapacity, std::filesystem::path LogDirectory = {}) -> bool;
 	CORE_API auto LoggerShutdown() -> void;
 } // namespace Durin

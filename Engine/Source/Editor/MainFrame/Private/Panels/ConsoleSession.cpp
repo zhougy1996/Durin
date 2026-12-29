@@ -72,7 +72,7 @@ namespace Durin::MainFrame
 		}
 		return Prefix;
 	}
-	FConsoleSession::FConsoleSession(DEditorEngine& Editor, const FLogger& InLogger)
+	FConsoleSession::FConsoleSession(DEditorEngine& Editor, FLogger& InLogger)
 		: Host(Editor), Logger(InLogger), ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
 	{
 		const std::weak_ptr<FConsoleSessionState> WeakState = State;
@@ -142,27 +142,18 @@ namespace Durin::MainFrame
 	auto FConsoleSession::PollLogRecords() -> void
 	{
 		ApplyPendingRequests();
-		bool bChanged = false;
-		FLogReadResult Read = Logger.ReadRecords(NextLogSequence);
-		if (Read.EvictedRecordCount > 0)
-		{
-			EvictedLogRecordCount += Read.EvictedRecordCount;
-			bChanged = true;
-		}
-		for (FLogRecord& Log : Read.Records)
+		auto Batch = Logger.DrainPendingLogs();
+		if (Batch.Records.empty() && !Batch.Skipped) return;
+		for (auto& Log : Batch.Records)
 		{
 			UnreadImportantRecordCount = AccumulateConsoleUnreadImportantRecord(
 				UnreadImportantRecordCount, Log.Level);
 			State->Records.AddLog(std::move(Log));
-			bChanged = true;
 		}
-		if (EvictedLogRecordCount > 0 && bChanged)
-		{
-			// Keep the diagnostic visible after a full retained-history batch fills the model.
-			State->Records.SetHistoryGap(EvictedLogRecordCount);
-		}
-		NextLogSequence = Read.NextSequence;
-		if (bChanged) MarkRecordsChanged();
+		if (Batch.Skipped)
+			State->Records.AddText(EConsoleRecordType::Warning,
+				std::format("Console skipped {} pending log records.", Batch.Skipped));
+		MarkRecordsChanged();
 	}
 
 	auto FConsoleSession::ApplyPendingRequests() -> void
@@ -221,7 +212,6 @@ namespace Durin::MainFrame
 	auto FConsoleSession::ClearRecords() -> void
 	{
 		State->Records.Clear();
-		EvictedLogRecordCount = 0;
 		MarkRecordsChanged();
 		UnreadImportantRecordCount = 0;
 	}

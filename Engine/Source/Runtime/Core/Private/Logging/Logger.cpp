@@ -20,10 +20,6 @@ namespace Durin
 {
 	namespace
 	{
-		constexpr uint32 MaxHistoryCapacity = 65536;
-		constexpr uint32 MinReadBatchSize = 1;
-		constexpr uint32 MaxReadBatchSize = 4096;
-
 		auto FormatMessageText(const FLogRecord& Record) -> std::string
 		{
 			auto Text = std::format("[{}][{}] {}\n", LogLevelName(Record.Level), Record.Module, Record.Message);
@@ -80,72 +76,42 @@ namespace Durin
 					FlushSinks();
 					return;
 				}
-				if (const auto* Drops = std::get_if<FQueue::FDrops>(&Item))
+				if (auto* Record = std::get_if<FLogRecord>(&Item))
 				{
-					const auto [Trace, Debug, Info, Warn] = Drops->Counts;
-					auto Summary = BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core",
-						std::format("Dropped {} log records (trace {}, debug {}, info {}, warn {}) because the async queue was full.",
-							Trace + Debug + Info + Warn, Trace, Debug, Info, Warn));
-					Summary.Sequence = Drops->Sequence;
-					Item = std::move(Summary);
-				}
-				if (const auto* Record = std::get_if<FLogRecord>(&Item))
-				{
-					try { ProcessRecord(*Record); }
+					const auto Sequence = Record->Sequence;
+					try
+					{
+						ProcessRecord(*Record);
+						if (Settings.PendingLogCapacity) AppendPending(std::move(*Record));
+					}
 					catch (const std::exception&)
 					{
 						Private::WriteEmergency("Log record output failed.\n");
 					}
-					PublishProcessCrashLogProcessed(Record->Sequence);
+					PublishProcessCrashLogProcessed(Sequence);
 				}
-				auto* Marker = std::get_if<std::promise<void>>(&Item);
-				if (Marker || std::chrono::steady_clock::now() >= NextFlush)
+				if (std::chrono::steady_clock::now() >= NextFlush)
 				{
 					FlushSinks();
-					if (Marker) Marker->set_value();
 					NextFlush = std::chrono::steady_clock::now() + Interval;
 				}
 			}
 		}
 
-		auto AppendHistory(const FLogRecord& Record) -> void
+		auto AppendPending(FLogRecord&& Record) -> void
 		{
-			std::scoped_lock Lock(HistoryMutex);
-			if (History->size() == Settings.HistoryCapacity) History->pop_front();
-			History->push_back(Record);
-		}
-
-		auto ReadRecords(uint64 NextSequence, uint32 MaxRecords) const -> FLogReadResult
-		{
-			FLogReadResult Result;
-			Result.NextSequence = NextSequence;
-			const uint32 BatchSize = std::clamp(MaxRecords, MinReadBatchSize, MaxReadBatchSize);
-			std::scoped_lock Lock(HistoryMutex);
-			if (!History || History->empty()) return Result;
-
-			Result.OldestAvailableSequence = History->front().Sequence;
-			Result.NewestAvailableSequence = History->back().Sequence;
-			uint64 ReadSequence = NextSequence;
-			if (ReadSequence < Result.OldestAvailableSequence)
+			std::scoped_lock Lock(PendingMutex);
+			if (Pending.Records.size() == Settings.PendingLogCapacity)
 			{
-				Result.EvictedRecordCount = Result.OldestAvailableSequence - ReadSequence;
-				ReadSequence = Result.OldestAvailableSequence;
+				Pending.Records.pop_front();
+				++Pending.Skipped;
 			}
-			const auto First = std::ranges::lower_bound(*History, ReadSequence, {}, &FLogRecord::Sequence);
-			const size_t Available = static_cast<size_t>(std::distance(First, History->end()));
-			const size_t Count = std::min<size_t>(Available, BatchSize);
-			Result.Records.reserve(Count);
-			for (auto Iterator = First; Iterator != History->end() && Result.Records.size() < Count; ++Iterator)
-			{
-				Result.Records.push_back(*Iterator);
-			}
-			if (!Result.Records.empty()) Result.NextSequence = Result.Records.back().Sequence + 1;
-			return Result;
+			Pending.Records.push_back(std::move(Record));
 		}
 
 		auto MinimumOutputLevel() const -> ELogLevel
 		{
-			if (History) return ELogLevel::Trace;
+			if (Settings.PendingLogCapacity) return ELogLevel::Trace;
 			if (!ConsoleEnabled && !File.IsOpen()) return ELogLevel::Error;
 			return std::min(ConsoleEnabled ? Settings.ConsoleLevel : ELogLevel::Fatal,
 				File.IsOpen() ? Settings.FileLevel : ELogLevel::Fatal);
@@ -160,7 +126,6 @@ namespace Durin
 
 		auto ProcessRecord(const FLogRecord& Record) -> void
 		{
-			if (History) AppendHistory(Record);
 			const bool ToConsole = ConsoleEnabled && Record.Level != ELogLevel::Fatal && Record.Level >= Settings.ConsoleLevel;
 			const bool ToFile = File.IsOpen() && Record.Level >= Settings.FileLevel;
 			if (!ToConsole && !ToFile)
@@ -205,6 +170,8 @@ namespace Durin
 		auto FlushSinks() -> void
 		{
 			if (File.IsOpen() && !File.Flush()) DisableFile();
+			if (const auto Dropped = Queue.TakeDroppedCount())
+				Private::WriteEmergency(std::format("Dropped {} log records because the queue was full.\n", Dropped));
 		}
 
 		auto WriteFallback(const FLogRecord& Record) const -> void
@@ -217,8 +184,8 @@ namespace Durin
 		FLogSettings Settings;
 		std::jthread DispatchThread;
 
-		mutable std::mutex HistoryMutex;
-		std::optional<std::deque<FLogRecord>> History;
+		std::mutex PendingMutex;
+		FPendingLogs Pending;
 		// Producers never inspect session settings or sink lifetimes.
 		std::atomic<ELogLevel> MinimumLevel{ELogLevel::Trace};
 
@@ -273,9 +240,13 @@ namespace Durin
 		if (!Impl->Queue.Submit(std::move(Record))) Impl->WriteFallback(Record);
 	}
 
-	auto FLogger::ReadRecords(uint64 NextSequence, uint32 MaxRecords) const -> FLogReadResult
+	auto FLogger::DrainPendingLogs() -> FPendingLogs
 	{
-		return Impl->ReadRecords(NextSequence, MaxRecords);
+		FPendingLogs Batch;
+		std::scoped_lock Lock(Impl->PendingMutex);
+		Batch.Records.swap(Impl->Pending.Records);
+		Batch.Skipped = std::exchange(Impl->Pending.Skipped, 0);
+		return Batch;
 	}
 
 	auto FLogger::Initialize(const FLogSettings& InSettings) -> bool
@@ -285,7 +256,6 @@ namespace Durin
 
 		FLogSettings Settings = InSettings;
 		Settings.QueueCapacity = std::clamp(Settings.QueueCapacity, 256u, 1024u * 1024u);
-		Settings.HistoryCapacity = std::min(Settings.HistoryCapacity, MaxHistoryCapacity);
 		Settings.FlushIntervalMilliseconds = std::clamp(Settings.FlushIntervalMilliseconds, 50u, 60000u);
 		Settings.MaxFileSizeBytes = std::clamp<uint64>(Settings.MaxFileSizeBytes, 1024ull, 1024ull * 1024ull * 1024ull);
 		Settings.MaxFilesPerSession = std::clamp(Settings.MaxFilesPerSession, 1u, 100u);
@@ -308,26 +278,10 @@ namespace Durin
 			Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core",
 				"Could not open session log. File logging disabled.");
 		}
-		if (Impl->Settings.HistoryCapacity)
-		{
-			std::scoped_lock Lock(Impl->HistoryMutex);
-			Impl->History.emplace();
-		}
-
 		Impl->Queue.Open(Impl->Settings.QueueCapacity, std::move(Warning));
 		Impl->MinimumLevel.store(Impl->MinimumOutputLevel(), std::memory_order_relaxed);
 		Impl->DispatchThread = std::jthread([Impl = Impl.get()] { Impl->DispatchLoop(); });
 		return true;
-	}
-
-	auto FLogger::Flush() -> void
-	{
-		std::future<void> Done;
-		{
-			std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-			Done = Impl->Queue.RequestFlush();
-		}
-		if (Done.valid()) Done.get();
 	}
 
 	auto FLogger::Shutdown() -> void
@@ -340,11 +294,11 @@ namespace Durin
 		// A sink failure during drain may have raised the admission threshold.
 		Impl->File.Close();
 		Impl->MinimumLevel.store(ELogLevel::Trace, std::memory_order_relaxed);
-		std::scoped_lock Lock(Impl->HistoryMutex);
-		Impl->History.reset();
+		std::scoped_lock Lock(Impl->PendingMutex);
+		Impl->Pending = {};
 	}
 
-	auto LoggerInit(ELogConsole Console, ELogHistory History, std::filesystem::path LogDirectory) -> bool
+	auto LoggerInit(ELogConsole Console, uint32 PendingLogCapacity, std::filesystem::path LogDirectory) -> bool
 	{
 		FLogSettings Settings;
 #if DURIN_BUILD_SHIPPING
@@ -352,9 +306,10 @@ namespace Durin
 		Settings.FileLevel = ELogLevel::Info;
 #endif
 		Settings.Console = Console;
+		Settings.PendingLogCapacity = PendingLogCapacity;
 		Settings.LogDirectory = std::move(LogDirectory);
 		Settings.RuntimeVariant = DURIN_RUNTIME_VARIANT;
-		const auto Warnings = Private::ApplyLogConfig(GetModuleConfig("Core").GetView("Logging"), History, Settings);
+		const auto Warnings = Private::ApplyLogConfig(GetModuleConfig("Core").GetView("Logging"), Settings);
 		if (!FLogger::Get().Initialize(Settings)) return false;
 		for (const auto& Warning : Warnings) DURIN_WARN("{}. Using the configured default.", Warning);
 		return true;

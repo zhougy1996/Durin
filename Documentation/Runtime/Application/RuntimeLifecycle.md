@@ -513,13 +513,12 @@ isolation and restoration rules in
 
 Before `LoggerInit()` reads the merged settings and starts the session,
 diagnostics go only to standard error. They do not appear in the session
-log file or editor history. Editor Launch enables configured history before
-MainFrame starts. MainFrame owns a fresh console cursor for that session and
-releases it during engine exit. Game and DurinAssetTool disable history even
-when the tool loads editor defaults. The process runner shuts down logging after
-engine exit and any relaunch attempt. Shutdown is safe if startup failed
-before logging began. Record ordering, bounded admission,
-structured history, explicit flush, and shutdown behavior are defined by
+log file or editor history. Editor Launch enables pending log delivery before
+MainFrame starts. The MainFrame console session takes those startup records
+and continues draining logs while the panel is hidden. Game and DurinAssetTool
+leave delivery disabled. The process runner shuts down logging after engine
+exit and any relaunch attempt. Shutdown is safe if startup failed before
+logging began. Record ordering, admission, delivery and shutdown are defined by
 [Logging](../Core/Logging.md).
 
 The validated process request accepts the unique `--startup-diagnostics` flag

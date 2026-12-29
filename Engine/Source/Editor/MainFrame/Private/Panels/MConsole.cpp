@@ -112,7 +112,7 @@ namespace Durin::MainFrame
 					}
 				}
 				else if (Record.Type == EConsoleRecordType::Error) Level = ELogLevel::Error;
-				else if (Record.Type == EConsoleRecordType::HistoryGap) Level = ELogLevel::Warn;
+				else if (Record.Type == EConsoleRecordType::Warning) Level = ELogLevel::Warn;
 
 				const auto& Text = Log ? Record.Log.Message : Record.Text;
 				if (Session.bWrapLines) Message = std::make_shared<MWrappedLabel>(Text);

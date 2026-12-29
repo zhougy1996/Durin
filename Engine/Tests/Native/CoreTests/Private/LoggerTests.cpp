@@ -3,6 +3,7 @@
 #include "Logging/LogDispatchQueue.h"
 #include "Diagnostics/ProcessCrashContext.h"
 #include "Misc/FilePath.h"
+#include "LogTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Yaml/Yaml.h"
 
@@ -38,12 +39,12 @@ namespace
 		return Directory;
 	}
 
-	auto MakeSettings(const std::filesystem::path& Directory, uint32_t HistoryCapacity = 0) -> Durin::FLogSettings
+	auto MakeSettings(const std::filesystem::path& Directory, uint32_t PendingLogCapacity = 0) -> Durin::FLogSettings
 	{
 		Durin::FLogSettings Settings;
 		Settings.ConsoleLevel = Durin::ELogLevel::Fatal;
 		Settings.FileLevel = Durin::ELogLevel::Trace;
-		Settings.HistoryCapacity = HistoryCapacity;
+		Settings.PendingLogCapacity = PendingLogCapacity;
 		Settings.LogDirectory = Directory;
 		Settings.RuntimeVariant = "CoreTests";
 		Settings.FlushIntervalMilliseconds = 50;
@@ -67,47 +68,26 @@ namespace
 	}
 }
 
-TEST(FLoggerTests, DisabledHistorySkipsFormattingUntilAnOutputNeedsTheRecord)
+TEST(FLoggerTests, SkipsFormattingWhenNoOutputNeedsTheRecord)
 {
 	using namespace Durin;
-	const auto Directory = MakeTestDirectory("NoHistory");
+	const auto Directory = MakeTestDirectory("NoConsumer");
 	auto Settings = MakeSettings(Directory);
-	EXPECT_EQ(FLogSettings{}.HistoryCapacity, 0u);
-	FYamlDocument Config;
-	ASSERT_TRUE(Config.Parse("HistoryCapacity: 5000\nFileLevel: Warn\n"));
-	ASSERT_TRUE(Private::ApplyLogConfig(Config.GetRootView(), ELogHistory::Disabled, Settings).empty());
-	EXPECT_EQ(Settings.HistoryCapacity, 0u);
-
+	Settings.FileLevel = ELogLevel::Warn;
 	FLogger Logger;
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	int Calls = 0;
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "Source", "Ignored {}", FLogFormatProbe{Calls});
 	EXPECT_EQ(Calls, 0);
 	Logger.Log(ELogLevel::Warn, std::source_location::current(), "Source", "Visible {}", FLogFormatProbe{Calls});
-	Logger.Flush();
 	EXPECT_EQ(Calls, 1);
-	const auto Read = Logger.ReadRecords(37);
-	EXPECT_TRUE(Read.Records.empty());
-	EXPECT_EQ(Read.NewestAvailableSequence, 0u);
-	EXPECT_EQ(Read.NextSequence, 37u);
+	Logger.Shutdown();
 	const auto Files = FindLogFiles(Directory);
 	ASSERT_EQ(Files.size(), 1u);
 	EXPECT_TRUE(ReadFile(Files.front()).contains("Visible 1"));
 
-	Logger.Shutdown();
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "Source", "Fallback {}", FLogFormatProbe{Calls});
 	EXPECT_EQ(Calls, 2);
-}
-
-TEST(FLoggerTests, EmptyHistoryPreservesTheRequestedCursor)
-{
-	Durin::FLogger Logger;
-	const Durin::FLogReadResult Read = Logger.ReadRecords(37, 0);
-	EXPECT_TRUE(Read.Records.empty());
-	EXPECT_EQ(Read.OldestAvailableSequence, 0u);
-	EXPECT_EQ(Read.NewestAvailableSequence, 0u);
-	EXPECT_EQ(Read.NextSequence, 37u);
-	EXPECT_EQ(Read.EvictedRecordCount, 0u);
 }
 
 TEST(FLoggerTests, PublishesCrashReadablePathAndAuthoritativeSequences)
@@ -116,136 +96,38 @@ TEST(FLoggerTests, PublishesCrashReadablePathAndAuthoritativeSequences)
 	const std::filesystem::path Directory = MakeTestDirectory("CrashSnapshot");
 	ASSERT_TRUE(Logger.Initialize(MakeSettings(Directory)));
 	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "accepted record");
-	Logger.Flush();
 	const auto Snapshot = Durin::ReadProcessCrashContext();
 	EXPECT_EQ(Durin::FilePathFromUtf8(Snapshot.ActiveLogPath.data()).parent_path(), Directory);
 	EXPECT_GE(Snapshot.LastAcceptedLogSequence, 1u);
-	EXPECT_EQ(Snapshot.LastProcessedLogSequence, Snapshot.LastAcceptedLogSequence);
 	Logger.Shutdown();
+	EXPECT_EQ(Durin::ReadProcessCrashContext().LastProcessedLogSequence, Snapshot.LastAcceptedLogSequence);
 }
 
-TEST(FLoggerTests, ReadsHistoryInBoundedBatches)
+TEST(FLoggerTests, DrainsPendingRecordsOnceAndReportsOverflow)
 {
-	Durin::FLogger Logger;
-	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("HistoryBatches"), 512)));
-	for (int Index = 0; Index < 25; ++Index)
-	{
-		Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Batch {}", Index);
-	}
-	Logger.Flush();
+	using namespace Durin;
+	FLogger Logger;
+	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("Pending"), 2)));
+	for (int Index = 1; Index <= 3; ++Index)
+		Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "Message {}", Index);
+	ASSERT_TRUE(Testing::WaitForLogDispatch());
+	const auto Batch = Logger.DrainPendingLogs();
+	EXPECT_EQ(Batch.Skipped, 1u);
+	ASSERT_EQ(Batch.Records.size(), 2u);
+	EXPECT_EQ(Batch.Records.front().Message, "Message 2");
+	EXPECT_EQ(Batch.Records.back().Message, "Message 3");
+	const auto Empty = Logger.DrainPendingLogs();
+	EXPECT_TRUE(Empty.Records.empty());
+	EXPECT_EQ(Empty.Skipped, 0u);
 
-	uint64_t Cursor = 1;
-	std::vector<Durin::FLogRecord> Records;
-	for (int BatchIndex = 0; BatchIndex < 4; ++BatchIndex)
-	{
-		Durin::FLogReadResult Read = Logger.ReadRecords(Cursor, 7);
-		EXPECT_LE(Read.Records.size(), 7u);
-		Cursor = Read.NextSequence;
-		Records.insert(Records.end(), Read.Records.begin(), Read.Records.end());
-	}
-	ASSERT_EQ(Records.size(), 25u);
-	EXPECT_EQ(Cursor, Records.back().Sequence + 1);
-	EXPECT_TRUE(Logger.ReadRecords(Cursor, 7).Records.empty());
-}
-
-TEST(FLoggerTests, ReportsHistoryEvictionGaps)
-{
-	Durin::FLogger Logger;
-	const auto Settings = MakeSettings(MakeTestDirectory("HistoryEviction"), 256);
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	for (int Index = 0; Index < 300; ++Index)
-	{
-		Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Evict {}", Index);
-	}
-	Logger.Flush();
-
-	const Durin::FLogReadResult Read = Logger.ReadRecords(1, 4096);
-	ASSERT_EQ(Read.Records.size(), 256u);
-	EXPECT_EQ(Read.OldestAvailableSequence, 45u);
-	EXPECT_EQ(Read.NewestAvailableSequence, 300u);
-	EXPECT_EQ(Read.EvictedRecordCount, 44u);
-	EXPECT_EQ(Read.NextSequence, 301u);
-}
-
-TEST(FLoggerTests, PreservesOrderedHistoryDuringConcurrentProductionAndReads)
-{
-	Durin::FLogger Logger;
-	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("ConcurrentHistory"), 512)));
-	std::atomic<bool> bStopReader = false;
-	auto Reader = std::async(std::launch::async, [&] {
-		std::vector<uint64_t> Sequences;
-		uint64_t Cursor = 1;
-		while (!bStopReader.load(std::memory_order_acquire))
-		{
-			Durin::FLogReadResult Read = Logger.ReadRecords(Cursor, 17);
-			Cursor = Read.NextSequence;
-			for (const Durin::FLogRecord& Record : Read.Records) Sequences.push_back(Record.Sequence);
-			if (Read.Records.empty()) std::this_thread::yield();
-		}
-		for (;;)
-		{
-			Durin::FLogReadResult Read = Logger.ReadRecords(Cursor, 17);
-			if (Read.Records.empty()) break;
-			Cursor = Read.NextSequence;
-			for (const Durin::FLogRecord& Record : Read.Records) Sequences.push_back(Record.Sequence);
-		}
-		return Sequences;
-	});
-
-	std::vector<std::thread> Producers;
-	for (int ThreadIndex = 0; ThreadIndex < 4; ++ThreadIndex)
-	{
-		Producers.emplace_back([&Logger, ThreadIndex] {
-			for (int MessageIndex = 0; MessageIndex < 100; ++MessageIndex)
-			{
-				Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "{}:{}", ThreadIndex, MessageIndex);
-			}
-		});
-	}
-	for (std::thread& Producer : Producers) Producer.join();
-	Logger.Flush();
-	bStopReader.store(true, std::memory_order_release);
-	const std::vector<uint64_t> Sequences = Reader.get();
-
-	ASSERT_EQ(Sequences.size(), 400u);
-	EXPECT_TRUE(std::ranges::is_sorted(Sequences));
-	EXPECT_EQ(std::unordered_set<uint64_t>(Sequences.begin(), Sequences.end()).size(), Sequences.size());
-}
-
-TEST(FLoggerTests, RetainsOwnedStructuredRecords)
-{
-	Durin::FLogger Logger;
-	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("Structured"), 512)));
-
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Value {}", 42);
-	Logger.Flush();
-
-	const Durin::FLogReadResult Read = Logger.ReadRecords(1);
+	Logger.Log(ELogLevel::Warn, std::source_location::current(), "LoggerTests", "Next");
+	ASSERT_TRUE(Testing::WaitForLogDispatch());
+	const auto Next = Logger.DrainPendingLogs();
 	Logger.Shutdown();
-	ASSERT_EQ(Read.Records.size(), 1u);
-	const Durin::FLogRecord& Record = Read.Records.front();
-	EXPECT_GT(Record.Sequence, 0u);
-	EXPECT_EQ(Record.Level, Durin::ELogLevel::Info);
-	EXPECT_EQ(Record.Module, "LoggerTests");
-	EXPECT_EQ(Record.Message, "Value 42");
-	EXPECT_FALSE(Record.ThreadName.empty());
-	EXPECT_GT(Record.ThreadId, 0u);
-	EXPECT_FALSE(Record.File.empty());
-	EXPECT_GT(Record.Line, 0u);
-	EXPECT_FALSE(Record.Function.empty());
-}
-
-TEST(FLoggerTests, ExplicitFlushIncludesEarlierErrors)
-{
-	const auto Directory = MakeTestDirectory("FlushPrefix");
-	Durin::FLogger Logger;
-	ASSERT_TRUE(Logger.Initialize(MakeSettings(Directory)));
-	Logger.Flush();
-	Logger.Log(Durin::ELogLevel::Error, std::source_location::current(), "LoggerTests", "Before flush {}", 17);
-	Logger.Flush();
-	const auto Files = FindLogFiles(Directory);
-	ASSERT_EQ(Files.size(), 1u);
-	EXPECT_TRUE(ReadFile(Files.front()).contains("[LoggerTests] Before flush 17"));
+	ASSERT_EQ(Next.Records.size(), 1u);
+	EXPECT_EQ(Next.Records.front().Message, "Next");
+	EXPECT_EQ(Next.Records.front().Module, "LoggerTests");
+	EXPECT_EQ(Next.Records.front().Level, ELogLevel::Warn);
 }
 
 TEST(FLoggerTests, FatalReportsBeforeInitializationAndLeavesExitToTheCaller)
@@ -271,7 +153,6 @@ TEST(FLoggerTests, ShutdownClosesLogFilesBeforeLoggerDestruction)
 	Durin::Testing::RemoveTestWorkDirectory(Directory, Error);
 	EXPECT_FALSE(Error) << Error.message();
 	EXPECT_FALSE(std::filesystem::exists(Directory));
-	Logger.Flush();
 }
 
 TEST(FLoggerTests, ShutdownCompletesWithConcurrentErrorProducers)
@@ -297,144 +178,42 @@ TEST(FLoggerTests, ShutdownCompletesWithConcurrentErrorProducers)
 	}
 }
 
-namespace
+TEST(FLogDispatchQueueTests, FullQueueDropsOrdinaryLogsAndReturnsErrorsForFallback)
 {
-	using FQueue = Durin::Private::FLogDispatchQueue;
-
-	auto MakeRecord(Durin::ELogLevel Level) -> Durin::FLogRecord
+	using namespace Durin;
+	Private::FLogDispatchQueue Queue([](uint64) {});
+	Queue.Open(1);
+	ASSERT_TRUE(Queue.Submit(FLogRecord("First")));
+	for (const auto Level : {ELogLevel::Trace, ELogLevel::Debug, ELogLevel::Info, ELogLevel::Warn})
 	{
-		Durin::FLogRecord Record("LoggerTests");
+		FLogRecord Record("Overflow");
 		Record.Level = Level;
-		return Record;
+		EXPECT_TRUE(Queue.Submit(std::move(Record)));
 	}
-
-	auto Take(FQueue& Queue) -> FQueue::FItem
-	{
-		return Queue.TakeUntil(std::chrono::steady_clock::now());
-	}
+	FLogRecord Error("Core");
+	Error.Level = ELogLevel::Error;
+	Error.Message = "Still available";
+	EXPECT_FALSE(Queue.Submit(std::move(Error)));
+	EXPECT_EQ(Error.Message, "Still available");
+	EXPECT_EQ(Queue.TakeDroppedCount(), 4u);
+	EXPECT_EQ(Queue.TakeDroppedCount(), 0u);
 }
 
-TEST(FLogDispatchQueueTests, ErrorReturnsBeforeConsumptionAndFlushSealsThePrefix)
-{
-	using namespace Durin;
-	FQueue Queue([](uint64) {});
-	Queue.Open(2);
-	ASSERT_TRUE(Queue.Submit(MakeRecord(ELogLevel::Error)));
-	auto First = Queue.RequestFlush();
-	ASSERT_TRUE(Queue.Submit(MakeRecord(ELogLevel::Info)));
-	auto Second = Queue.RequestFlush();
-
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 1u);
-	auto Marker = Take(Queue);
-	EXPECT_EQ(First.wait_for(std::chrono::seconds(0)), std::future_status::timeout);
-	std::get<std::promise<void>>(Marker).set_value();
-	EXPECT_EQ(First.wait_for(std::chrono::seconds(0)), std::future_status::ready);
-	EXPECT_EQ(Second.wait_for(std::chrono::seconds(0)), std::future_status::timeout);
-	ASSERT_TRUE(Queue.Submit(MakeRecord(ELogLevel::Warn)));
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 2u);
-	std::get<std::promise<void>>(Take(Queue)).set_value();
-	EXPECT_EQ(Second.wait_for(std::chrono::seconds(0)), std::future_status::ready);
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 3u);
-}
-
-TEST(FLogDispatchQueueTests, FullQueueCoalescesDropsOnBothSidesOfFlushAndDrainsOnClose)
-{
-	using namespace Durin;
-	FQueue Queue([](uint64) {});
-	Queue.Open(1);
-	ASSERT_TRUE(Queue.Submit(MakeRecord(ELogLevel::Info)));
-	EXPECT_FALSE(Queue.Submit(MakeRecord(ELogLevel::Fatal)));
-	for (auto Level : {ELogLevel::Trace, ELogLevel::Debug, ELogLevel::Info, ELogLevel::Warn})
-		EXPECT_TRUE(Queue.Submit(MakeRecord(Level)));
-	auto Done = Queue.RequestFlush();
-	Queue.Submit(MakeRecord(ELogLevel::Debug));
-	Queue.Close();
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 1u);
-	const auto Before = std::get<FQueue::FDrops>(Take(Queue));
-	EXPECT_EQ(Before.Sequence, 2u);
-	for (auto Count : Before.Counts) EXPECT_EQ(Count, 1u);
-	std::get<std::promise<void>>(Take(Queue)).set_value();
-	EXPECT_EQ(Done.wait_for(std::chrono::seconds(0)), std::future_status::ready);
-	const auto After = std::get<FQueue::FDrops>(Take(Queue));
-	EXPECT_EQ(After.Sequence, 3u);
-	EXPECT_EQ(After.Counts[1], 1u);
-	EXPECT_EQ(std::get<FQueue::EStop>(Take(Queue)), FQueue::EStop::Closed);
-}
-
-TEST(FLogDispatchQueueTests, RecoveryOrdersSummaryBeforeWaitingError)
-{
-	using namespace Durin;
-	FQueue Queue([](uint64) {});
-	Queue.Open(1);
-	Queue.Submit(MakeRecord(ELogLevel::Info));
-	Queue.Submit(MakeRecord(ELogLevel::Trace));
-	std::barrier Start(2);
-	auto Producer = std::async(std::launch::async, [&] {
-		Start.arrive_and_wait();
-		return Queue.Submit(MakeRecord(ELogLevel::Error));
-	});
-	Start.arrive_and_wait();
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 1u);
-	EXPECT_TRUE(Producer.get());
-	EXPECT_EQ(std::get<FQueue::FDrops>(Take(Queue)).Sequence, 2u);
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 3u);
-}
-
-TEST(FLogDispatchQueueTests, CloseRejectsErrorWithoutConsumingItAndRestartResetsSequences)
-{
-	using namespace Durin;
-	FQueue Queue([](uint64) {});
-	Queue.Open(1);
-	Queue.Submit(MakeRecord(ELogLevel::Info));
-	auto Error = MakeRecord(ELogLevel::Error);
-	Error.Message = "Keep for fallback";
-	std::barrier Start(2);
-	auto Producer = std::async(std::launch::async, [&] {
-		Start.arrive_and_wait();
-		return Queue.Submit(std::move(Error));
-	});
-	Start.arrive_and_wait();
-	Queue.Close();
-	EXPECT_FALSE(Producer.get());
-	EXPECT_EQ(Error.Message, "Keep for fallback");
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 1u);
-	EXPECT_EQ(std::get<FQueue::EStop>(Take(Queue)), FQueue::EStop::Closed);
-	Queue.Open(1);
-	ASSERT_TRUE(Queue.Submit(MakeRecord(ELogLevel::Error)));
-	EXPECT_EQ(std::get<FLogRecord>(Take(Queue)).Sequence, 1u);
-}
-
-TEST(FLoggerTests, OnlyRetainsRecordsFromTheCurrentSession)
+TEST(FLoggerTests, ShutdownDiscardsUnreadLogs)
 {
 	Durin::FLogger Logger;
-	const Durin::FLogSettings Settings = MakeSettings(MakeTestDirectory("HistoryLifecycle"), 512);
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Before initialize");
+	const auto Settings = MakeSettings(MakeTestDirectory("PendingShutdown"), 1);
 	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "First session");
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Flush();
-	const auto First = Logger.ReadRecords(1);
-	ASSERT_EQ(First.Records.size(), 1u);
-	EXPECT_EQ(First.Records.front().Sequence, 1u);
-	EXPECT_EQ(First.Records.front().Message, "First session");
+	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Before shutdown");
 	Logger.Shutdown();
-	Logger.Shutdown();
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "After shutdown");
-	EXPECT_TRUE(Logger.ReadRecords(1).Records.empty());
-
 	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Second session");
-	Logger.Flush();
-	const Durin::FLogReadResult Read = Logger.ReadRecords(1);
-	ASSERT_EQ(Read.Records.size(), 1u);
-	EXPECT_EQ(Read.Records.front().Sequence, 1u);
-	EXPECT_EQ(Read.Records.front().Message, "Second session");
+	EXPECT_TRUE(Logger.DrainPendingLogs().Records.empty());
 }
 
 TEST(FLoggerTests, RotatesBetweenRecordsAndPublishesTheActiveUnicodePath)
 {
 	using namespace Durin;
-	const auto Directory = MakeTestDirectory("Rotation") / u8"日志";
+	const auto Directory = MakeTestDirectory("Rotation") / u8"鏃ュ織";
 	auto Settings = MakeSettings(Directory);
 	Settings.MaxFileSizeBytes = 1024;
 	Settings.MaxFilesPerSession = 2;
@@ -447,21 +226,16 @@ TEST(FLoggerTests, RotatesBetweenRecordsAndPublishesTheActiveUnicodePath)
 	EXPECT_EQ(First.parent_path(), Directory);
 	const std::string Payload(1200, 'x');
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "{}", Payload);
-	Logger.Flush();
-	EXPECT_EQ(Active(), First);
-	EXPECT_TRUE(ReadFile(First).contains(Payload));
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "Second");
-	Logger.Flush();
-	const auto Second = Active();
-	EXPECT_NE(Second, First);
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "Third {}", Payload);
-	Logger.Flush();
-	EXPECT_FALSE(std::filesystem::exists(First));
-	EXPECT_TRUE(ReadFile(Second).contains("Second"));
-	EXPECT_TRUE(ReadFile(Active()).contains("Third"));
-	EXPECT_EQ(FindLogFiles(Directory).size(), 2u);
 	Logger.Shutdown();
 	EXPECT_TRUE(Active().empty());
+	EXPECT_FALSE(std::filesystem::exists(First));
+	auto Files = FindLogFiles(Directory);
+	ASSERT_EQ(Files.size(), 2u);
+	std::ranges::sort(Files);
+	EXPECT_TRUE(ReadFile(Files[0]).contains("Second"));
+	EXPECT_TRUE(ReadFile(Files[1]).contains("Third " + Payload));
 }
 
 TEST(FLoggerTests, RetentionPreservesLiveSessionsAndUnrelatedNeighbors)
@@ -491,7 +265,7 @@ TEST(FLoggerTests, RetentionPreservesLiveSessionsAndUnrelatedNeighbors)
 	if (!Error) EXPECT_TRUE(std::filesystem::is_symlink(Link));
 }
 
-TEST(FLoggerTests, FailedRotationReleasesFlushAndPreservesHistory)
+TEST(FLoggerTests, FailedRotationPreservesPendingLogs)
 {
 	using namespace Durin;
 	const auto Directory = MakeTestDirectory("FailedRotation");
@@ -500,17 +274,17 @@ TEST(FLoggerTests, FailedRotationReleasesFlushAndPreservesHistory)
 	FLogger Logger;
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "{}", std::string(1200, 'x'));
-	Logger.Flush();
 	const auto First = FilePathFromUtf8(ReadProcessCrashContext().ActiveLogPath.data());
 	auto Blocked = First.stem();
 	Blocked.replace_extension(".00000000000000000001.log");
 	const auto Neighbor = Directory / Blocked;
 	std::ofstream(Neighbor) << "occupied";
 	Logger.Log(ELogLevel::Warn, std::source_location::current(), "LoggerTests", "After rotation");
-	Logger.Flush();
+	Logger.Log(ELogLevel::Info, std::source_location::current(), "LoggerTests", "Still delivered");
+	ASSERT_TRUE(Testing::WaitForLogDispatch());
 	EXPECT_EQ(ReadFile(Neighbor), "occupied");
 	EXPECT_EQ(ReadProcessCrashContext().ActiveLogPath[0], '\0');
-	EXPECT_EQ(Logger.ReadRecords(1).Records.size(), 2u);
+	EXPECT_EQ(Logger.DrainPendingLogs().Records.size(), 3u);
 	Logger.Shutdown();
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	EXPECT_NE(ReadProcessCrashContext().ActiveLogPath[0], '\0');
@@ -546,30 +320,31 @@ TEST(FLoggerTests, FileInitializationFailureFallsBackWithoutFailingLogger)
 	Logger.Shutdown();
 }
 
-TEST(FLoggerTests, ConfiguredThresholdsFilterOutputWithoutFilteringHistory)
+TEST(FLoggerTests, ConfiguredThresholdsDoNotFilterPendingLogs)
 {
 	using namespace Durin;
 	const auto Directory = MakeTestDirectory("ConfiguredLevels");
-	auto Settings = MakeSettings(Directory);
+	auto Settings = MakeSettings(Directory, 2);
 	FYamlDocument Config;
-	ASSERT_TRUE(Config.Parse("ConsoleLevel: CRITICAL\nFileLevel: Warning\nHistoryCapacity: 2\nMaxFileSizeMiB: 2\n"));
-	ASSERT_TRUE(Private::ApplyLogConfig(Config.GetRootView(), ELogHistory::Configured, Settings).empty());
+	ASSERT_TRUE(Config.Parse("ConsoleLevel: CRITICAL\nFileLevel: Warning\nMaxFileSizeMiB: 2\n"));
+	ASSERT_TRUE(Private::ApplyLogConfig(Config.GetRootView(), Settings).empty());
 	EXPECT_EQ(Settings.ConsoleLevel, ELogLevel::Fatal);
 	EXPECT_EQ(Settings.FileLevel, ELogLevel::Warn);
 	EXPECT_EQ(Settings.MaxFileSizeBytes, 2ull * 1024 * 1024);
 
 	FLogger Logger;
 	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Log(ELogLevel::Info, std::source_location::current(), "Source", "History only");
+	Logger.Log(ELogLevel::Info, std::source_location::current(), "Source", "Consumer only");
 	Logger.Log(ELogLevel::Warn, std::source_location::current(), "Source", "At threshold");
-	Logger.Flush();
-	const auto Batch = Logger.ReadRecords(1);
+	ASSERT_TRUE(Durin::Testing::WaitForLogDispatch());
+	const auto Batch = Logger.DrainPendingLogs();
+	Logger.Shutdown();
 	ASSERT_EQ(Batch.Records.size(), 2u);
-	EXPECT_EQ(Batch.Records[0].Message, "History only");
+	EXPECT_EQ(Batch.Records[0].Message, "Consumer only");
 	const auto Files = FindLogFiles(Directory);
 	ASSERT_EQ(Files.size(), 1u);
 	const auto Text = ReadFile(Files.front());
-	EXPECT_FALSE(Text.contains("History only"));
+	EXPECT_FALSE(Text.contains("Consumer only"));
 	EXPECT_TRUE(Text.contains("At threshold"));
 }
 
@@ -582,7 +357,7 @@ TEST(FLoggerTests, InvalidConfigPreservesHostDefaultsWithoutWrapping)
 	FYamlDocument Config;
 	ASSERT_TRUE(Config.Parse("ConsoleLevel: invalid\nFileLevel: DeBuG\nQueueCapacity: 4294967296\n"
 		"MaxFileSizeMiB: 18446744073709551615\nMaxSessions: -1\n"));
-	const auto Warnings = Private::ApplyLogConfig(Config.GetRootView(), ELogHistory::Configured, Settings);
+	const auto Warnings = Private::ApplyLogConfig(Config.GetRootView(), Settings);
 	for (const auto Key : {"ConsoleLevel", "QueueCapacity", "MaxFileSizeMiB", "MaxSessions"})
 		EXPECT_TRUE(std::ranges::any_of(Warnings, [Key](const auto& Warning) { return Warning.contains(Key); }));
 	EXPECT_EQ(Settings.ConsoleLevel, Defaults.ConsoleLevel);
@@ -590,5 +365,4 @@ TEST(FLoggerTests, InvalidConfigPreservesHostDefaultsWithoutWrapping)
 	EXPECT_EQ(Settings.QueueCapacity, Defaults.QueueCapacity);
 	EXPECT_EQ(Settings.MaxFileSizeBytes, Defaults.MaxFileSizeBytes);
 	EXPECT_EQ(Settings.MaxSessions, Defaults.MaxSessions);
-	EXPECT_EQ(Settings.HistoryCapacity, Defaults.HistoryCapacity);
 }

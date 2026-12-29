@@ -23,7 +23,7 @@ TEST(FConsoleRecordModelTests, BoundsCombinedLogAndCommandRecords)
 	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::Result);
 }
 
-TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
+TEST(FConsoleRecordModelTests, ClassifiesWarningsAndFatalLogs)
 {
 	Durin::MainFrame::FConsoleRecordModel Model;
 	Durin::FLogRecord FatalRecord("Engine");
@@ -31,7 +31,7 @@ TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
 	FatalRecord.Level = Durin::ELogLevel::Fatal;
 	FatalRecord.Message = "Fatal failure";
 	Model.AddLog(std::move(FatalRecord));
-	Model.SetHistoryGap(37);
+	Model.AddText(Durin::MainFrame::EConsoleRecordType::Warning, "Skipped records");
 
 	const std::deque<Durin::MainFrame::FConsoleRecord>& Records = Model.GetRecords();
 	ASSERT_EQ(Records.size(), 2u);
@@ -40,8 +40,7 @@ TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
 	EXPECT_EQ(Records.front().Issue(), Durin::MainFrame::EConsoleIssue::Error);
 	EXPECT_EQ(Records.back().Issue(), Durin::MainFrame::EConsoleIssue::Warning);
 	EXPECT_EQ(Records.front().Log.Module, "Engine");
-	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::HistoryGap);
-	EXPECT_NE(Records.back().Text.find("37"), std::string::npos);
+	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::Warning);
 	EXPECT_EQ(Durin::MainFrame::FConsoleRecordModel::LogLevelCount, 6u);
 }
 
@@ -56,24 +55,6 @@ TEST(FConsoleRecordModelTests, SplitsMultilineTextIntoSingleLineRecords)
 	EXPECT_EQ(Records[0].Text, "Available commands:");
 	EXPECT_EQ(Records[1].Text, "  help");
 	EXPECT_EQ(Records[2].Text, "  pie.play");
-}
-
-TEST(FConsoleRecordModelTests, KeepsHistoryGapVisibleAtCapacity)
-{
-	Durin::MainFrame::FConsoleRecordModel Model;
-	Model.SetHistoryGap(9);
-	for (size_t Index = 0; Index < Durin::MainFrame::FConsoleRecordModel::MaxRecords; ++Index)
-	{
-		Durin::FLogRecord Record;
-		Record.Sequence = Index + 10;
-		Model.AddLog(std::move(Record));
-	}
-	Model.SetHistoryGap(9);
-
-	const std::deque<Durin::MainFrame::FConsoleRecord>& Records = Model.GetRecords();
-	ASSERT_EQ(Records.size(), Durin::MainFrame::FConsoleRecordModel::MaxRecords);
-	EXPECT_EQ(Records.front().Log.Sequence, 11u);
-	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::HistoryGap);
 }
 
 TEST(FConsoleRecordModelTests, BurstFiltersRetainedLogsAndKeepsManualScroll)

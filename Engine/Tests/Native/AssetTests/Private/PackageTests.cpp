@@ -99,6 +99,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FeedbackContext.h"
+#include "LogTestSupport.h"
 #include "NativeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
@@ -2478,7 +2479,7 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	using namespace Durin;
 	auto& Logger = FLogger::Get();
 	FLogSettings Settings;
-	Settings.HistoryCapacity = 512;
+	Settings.PendingLogCapacity = 512;
 	Settings.LogDirectory = Testing::GetTestWorkDirectory() / "ObjectLoadWarningLogs";
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	struct FScopedLoggerShutdown
@@ -2488,8 +2489,8 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 
 	const auto Path = SaveAsset("ObjectLoadWarnings");
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	Logger.Flush();
-	const auto Cursor = Logger.ReadRecords(0, 1).NewestAvailableSequence + 1;
+	ASSERT_TRUE(Testing::WaitForLogDispatch());
+	Logger.DrainPendingLogs();
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath), nullptr);
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, EObjectLoadFlags::NoWarn), nullptr);
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::NoWarn), nullptr);
@@ -2500,8 +2501,8 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	EXPECT_TRUE(Error->Is(AssetLoadErrors::TypeMismatch));
 	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath.GetAssetPath()), nullptr);
 
-	Logger.Flush();
-	const auto Records = Logger.ReadRecords(Cursor).Records;
+	ASSERT_TRUE(Testing::WaitForLogDispatch());
+	const auto Records = Logger.DrainPendingLogs().Records;
 	const auto RequestedPath = ObjectPath.ToString();
 	EXPECT_EQ(std::ranges::count_if(Records, [&](const auto& Record) {
 		return Record.Level == ELogLevel::Warn && Record.Message.contains(RequestedPath);

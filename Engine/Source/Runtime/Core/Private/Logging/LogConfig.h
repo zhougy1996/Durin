@@ -8,9 +8,8 @@ namespace Durin::Private
 {
 	// Decode into the host defaults. Initialize applies the same operational
 	// limits to configured and directly supplied settings.
-	inline auto ApplyLogConfig(const FYamlNodeView& Logging, ELogHistory History, FLogSettings& Settings) -> std::vector<std::string>
+	inline auto ApplyLogConfig(const FYamlNodeView& Logging, FLogSettings& Settings) -> std::vector<std::string>
 	{
-		if (History == ELogHistory::Disabled) Settings.HistoryCapacity = 0;
 		if (!Logging.IsValid()) return {};
 		if (!Logging.IsMap()) return {"Core.Logging must be a map"};
 
@@ -42,7 +41,6 @@ namespace Durin::Private
 		ReadLevel("ConsoleLevel", Settings.ConsoleLevel);
 		ReadLevel("FileLevel", Settings.FileLevel);
 		ReadNumber("QueueCapacity", Settings.QueueCapacity);
-		if (History == ELogHistory::Configured) ReadNumber("HistoryCapacity", Settings.HistoryCapacity);
 		ReadNumber("FlushIntervalMilliseconds", Settings.FlushIntervalMilliseconds);
 		ReadNumber("MaxFileSizeMiB", Settings.MaxFileSizeBytes, 1024 * 1024);
 		ReadNumber("MaxFilesPerSession", Settings.MaxFilesPerSession);

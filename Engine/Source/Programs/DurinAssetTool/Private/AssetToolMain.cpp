@@ -1147,7 +1147,7 @@ int main(int ArgC, char** ArgV)
 		Durin::FPaths::SetDerivedDataCacheDir(Paths->Cache.generic_string());
 		LogDirectory = Log;
 	}
-	if (!Durin::LoggerInit(Durin::ELogConsole::Stderr, Durin::ELogHistory::Disabled, std::move(LogDirectory)))
+	if (!Durin::LoggerInit(Durin::ELogConsole::Stderr, 0, std::move(LogDirectory)))
 	{
 		std::cerr << "Error: Logger initialization failed.\n";
 		return 1;

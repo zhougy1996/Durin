@@ -19,7 +19,7 @@ namespace Durin::MainFrame
 	class FConsoleSession final : public FTickableEditorObject
 	{
 	public:
-		FConsoleSession(DEditorEngine& Editor, const FLogger& InLogger);
+		FConsoleSession(DEditorEngine& Editor, FLogger& InLogger);
 		~FConsoleSession() override;
 		auto GetTickableEditor() const -> DEditorEngine* override { return &Host; }
 		auto Tick(float DeltaSeconds) noexcept -> void override;
@@ -50,13 +50,11 @@ namespace Durin::MainFrame
 		auto MarkRecordsChanged() -> void;
 		auto RefreshVisibleRecords() -> void;
 		DEditorEngine& Host;
-		const FLogger& Logger;
+		FLogger& Logger;
 		std::unique_ptr<FConsoleToolAdapter> ToolAdapter;
 		std::shared_ptr<FConsoleSessionState> State;
 		FConsoleCommandHandle ClearCommandHandle = 0;
 		FConsoleCommandHandle AssetFixUpCommandHandle = 0;
-		uint64 NextLogSequence = 1;
-		uint64 EvictedLogRecordCount = 0;
 		std::array<char, 128> SearchText{};
 		std::array<char, 512> CommandText{};
 		EConsoleIssue IssueFilter = EConsoleIssue::None;

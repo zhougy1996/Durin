@@ -12,7 +12,7 @@ namespace Durin::MainFrame
 		Log,
 		Command,
 		Result,
-		HistoryGap,
+		Warning,
 		Error
 	};
 
@@ -39,7 +39,6 @@ namespace Durin::MainFrame
 
 		auto AddLog(FLogRecord Record) -> void;
 		auto AddText(EConsoleRecordType Type, std::string Text) -> void;
-		auto SetHistoryGap(uint64 EvictedRecordCount) -> void;
 		auto Clear() -> void;
 		auto GetRecords() const -> const std::deque<FConsoleRecord>& { return Records; }
 

@@ -1,5 +1,6 @@
 #include "Logging/Logger.h"
 #include "NativeRHIExecutionTestSupport.h"
+#include "LogTestSupport.h"
 #include "NativeTestSupport.h"
 #include "RHITransition.h"
 #include "VulkanIntegrationTestFixture.h"
@@ -81,6 +82,7 @@ namespace Durin::VulkanRHI
 		auto& Logger = FLogger::Get();
 		FLogSettings Settings;
 		Settings.ConsoleLevel = ELogLevel::Fatal;
+		Settings.PendingLogCapacity = 512;
 		Settings.LogDirectory = (Testing::GetTestWorkDirectory() / "VulkanMessengerLogs").generic_string();
 		ASSERT_TRUE(Logger.Initialize(Settings));
 		struct FScopedLoggerShutdown
@@ -108,8 +110,8 @@ namespace Durin::VulkanRHI
 					VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &Data);
 			});
 		});
-		Logger.Flush();
-		const auto Records = Logger.ReadRecords(0).Records;
+		ASSERT_TRUE(Testing::WaitForLogDispatch());
+		const auto Records = Logger.DrainPendingLogs().Records;
 		auto ExpectMessage = [&](ELogLevel Level, const std::string& Text) {
 			const auto It = std::ranges::find(Records, "Vulkan diagnostic: " + Text, &FLogRecord::Message);
 			ASSERT_NE(It, Records.end());

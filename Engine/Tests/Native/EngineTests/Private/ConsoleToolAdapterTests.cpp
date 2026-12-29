@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "NativeDObjectTestSupport.h"
+#include "LogTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Transactions/Transactor.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -109,22 +110,22 @@ namespace Durin::MainFrame
 		};
 	}
 
-	TEST_F(FConsoleToolTests, ReplaysRetainedStartupLogsAndReportsTheGapOnce)
+	TEST_F(FConsoleToolTests, ConsumesPendingStartupLogsAndReportsOverflowOnce)
 	{
 		FLogger Logger;
 		ASSERT_TRUE(Logger.Initialize({.ConsoleLevel = ELogLevel::Fatal, .FileLevel = ELogLevel::Fatal,
-			.HistoryCapacity = 2, .LogDirectory = Temp}));
+			.PendingLogCapacity = 2, .LogDirectory = Temp}));
 		Logger.Log(ELogLevel::Info, std::source_location::current(), "Launch", "Evicted");
 		Logger.Log(ELogLevel::Warn, std::source_location::current(), "Launch", "[Startup] Early warning");
 		Logger.Log(ELogLevel::Info, std::source_location::current(), "Launch", "Ready");
-		Logger.Flush();
+		ASSERT_TRUE(Testing::WaitForLogDispatch());
 
 		FConsoleSession Session(*Host, Logger);
 		Session.Tick(0.f);
 		Session.Tick(0.f);
 		ASSERT_EQ(Session.GetRecords().size(), 3u);
 		EXPECT_EQ(Session.GetUnreadImportantRecordCount(), 1u);
-		EXPECT_EQ(std::ranges::count(Session.GetRecords(), EConsoleRecordType::HistoryGap, &FConsoleRecord::Type), 1);
+		EXPECT_EQ(std::ranges::count(Session.GetRecords(), EConsoleRecordType::Warning, &FConsoleRecord::Type), 1);
 		Session.SetFilter("startup", ELogLevel::Trace);
 		EXPECT_EQ(Session.GetVisible().size(), 1u);
 		const auto Text = Session.CopyText();

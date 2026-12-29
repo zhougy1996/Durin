@@ -7,7 +7,7 @@ namespace Durin::MainFrame
 	{
 		if (Type == EConsoleRecordType::Error || (Type == EConsoleRecordType::Log && Log.Level >= ELogLevel::Error))
 			return EConsoleIssue::Error;
-		if (Type == EConsoleRecordType::HistoryGap || (Type == EConsoleRecordType::Log && Log.Level == ELogLevel::Warn))
+		if (Type == EConsoleRecordType::Warning || (Type == EConsoleRecordType::Log && Log.Level == ELogLevel::Warn))
 			return EConsoleIssue::Warning;
 		return EConsoleIssue::None;
 	}
@@ -40,13 +40,6 @@ namespace Durin::MainFrame
 			if (LineEnd == std::string::npos || LineEnd + 1 == Text.size()) break;
 			LineStart = LineEnd + 1;
 		}
-	}
-
-	auto FConsoleRecordModel::SetHistoryGap(uint64 EvictedRecordCount) -> void
-	{
-		std::erase_if(Records, [](const FConsoleRecord& Record) { return Record.Type == EConsoleRecordType::HistoryGap; });
-		if (EvictedRecordCount == 0) return;
-		AddText(EConsoleRecordType::HistoryGap, std::format("Console skipped {} retained log records because logger history was evicted.", EvictedRecordCount));
 	}
 
 	auto FConsoleRecordModel::Clear() -> void
