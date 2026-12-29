@@ -7,6 +7,7 @@
 #include "Framework/ContentConfirmation.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Misc/UnifiedError.h"
+#include "Logging/Logger.h"
 #include "Panels/PythonScriptPanel.h"
 #include "AssetCompatibilityWindow.h"
 
@@ -754,7 +755,7 @@ namespace Durin
 			}
 			return std::shared_ptr<IToolkitHost>(std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode));
 		});
-		Context.Console = std::make_shared<FConsoleSession>(Editor);
+		Context.Console = std::make_shared<FConsoleSession>(Editor, FLogger::Get());
 		FEditorSettingsRegistry::Get().OnOpenRequested.AddSP(MainFrameContext, &FMainFrameContext::RequestSettings);
 		Context.PythonScripts = std::make_unique<FPythonScriptPanel>(Editor,
 			FrameAction(MainFrameContext, &FMainFrameContext::OpenPython));

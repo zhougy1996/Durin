@@ -158,7 +158,7 @@ namespace Durin::DerivedData
 				if (!Entry)
 				{
 					Candidates.emplace(Factory, nullptr);
-					DURIN_ERROR_CATEGORY("DerivedData", "Build function factory rejected: {}", Entry.error());
+					DURIN_ERROR("[DerivedData] Build function factory rejected: {}", Entry.error());
 					return;
 				}
 				const auto& Name = GetBuildFunctionName(*Entry);
@@ -166,7 +166,7 @@ namespace Durin::DerivedData
 					return Candidate.second && GetBuildFunctionName(Candidate.second) == Name;
 				}))
 				{
-					DURIN_ERROR_CATEGORY("DerivedData", "Build function factory for '{}' is shadowed by an earlier registration.", Name);
+					DURIN_ERROR("[DerivedData] Build function factory for '{}' is shadowed by an earlier registration.", Name);
 				}
 				Candidates.emplace(Factory, std::move(*Entry));
 			}

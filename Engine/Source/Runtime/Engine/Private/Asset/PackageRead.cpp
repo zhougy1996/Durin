@@ -116,7 +116,7 @@ namespace Durin
 		for (const auto& Work : Running) Work->Done.Wait();
 		Running.clear();
 		if (Profiling::AreStartupDiagnosticsEnabled())
-			DURIN_DEBUG_CATEGORY("AssetLoad", "pipeline_peak_bytes={}", Memory->GetPeakBytes());
+			DURIN_DEBUG("[AssetLoad] pipeline_peak_bytes={}", Memory->GetPeakBytes());
 	}
 
 	static auto ReadPriority(int32 Priority) -> EQueuedWorkPriority

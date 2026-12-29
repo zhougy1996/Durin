@@ -471,7 +471,7 @@ namespace Durin
 		{
 			if (Error.Code == ETexture2DBuildError::Cancelled) return {ETextureBuildOperationFailure::Canceled};
 			const auto Message = FormatTexture2DBuildError(Error);
-			DURIN_ERROR_CATEGORY("Texture", "Texture2D build failed: {}", Message);
+			DURIN_ERROR("[Texture] Texture2D build failed: {}", Message);
 			if (Error.InputCause || Error.Code == ETexture2DBuildError::InvalidInput)
 				return {ETextureBuildOperationFailure::InvalidInput, Message};
 			if (Error.Code == ETexture2DBuildError::ModuleUnavailable || Error.Code == ETexture2DBuildError::AuthoredBuildUnavailable)

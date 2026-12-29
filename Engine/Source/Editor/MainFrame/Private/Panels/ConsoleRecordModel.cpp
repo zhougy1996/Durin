@@ -17,7 +17,7 @@ namespace Durin::MainFrame
 		using StringUtils::ContainsInsensitive;
 		if (Type != EConsoleRecordType::Log) return ContainsInsensitive(Text, Search);
 		if (Log.Level < Minimum || Log.Level > ELogLevel::Fatal) return false;
-		return ContainsInsensitive(Log.Module, Search) || ContainsInsensitive(Log.GetCategory(), Search)
+		return ContainsInsensitive(Log.Module, Search)
 			|| ContainsInsensitive(Log.Message, Search);
 	}
 

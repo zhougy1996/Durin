@@ -152,7 +152,7 @@ namespace Durin::Private
 				default: return "none";
 				}
 			}();
-			DURIN_INFO_CATEGORY("GC", "Trigger: {}", Name);
+			DURIN_INFO("[GC] Trigger: {}", Name);
 		}
 	}
 }

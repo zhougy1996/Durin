@@ -40,7 +40,6 @@ REQUIRED_CONTEXT_KEYS = {
     "ActiveLogPath",
     "LastAcceptedLogSequence",
     "LastProcessedLogSequence",
-    "LastDurableLogSequence",
     "DumpPath",
     "DumpResult",
     "DirectoryError",

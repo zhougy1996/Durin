@@ -69,6 +69,7 @@ durin_add_native_test(CoreUtilityTests
 		Private/ColorTests.cpp
 		Private/CompactBinaryTests.cpp
 		Private/DisabledProfilingTests.cpp
+		Private/DisabledLoggingTests.cpp
 		Private/ConsoleCommandTests.cpp
 		Private/GuidTests.cpp
 		Private/IndirectArrayTests.cpp
@@ -94,9 +95,8 @@ durin_add_native_test(CoreUtilityTests
 	DEPENDENCIES CoreAssertionHeaderNoPCH CoreAssertionHeaderSharedPCH CoreAssertionHeaderModuleConsumer
 )
 
-# This translation unit explicitly tests the disabled header contract even when
-# the runtime and the shared PCH enable Tracy. Never override the target mode.
-set_source_files_properties(Private/DisabledProfilingTests.cpp PROPERTIES
+# These translation units select disabled macro branches independently of the shared PCH.
+set_source_files_properties(Private/DisabledProfilingTests.cpp Private/DisabledLoggingTests.cpp PROPERTIES
 	SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(ImageCodecTests

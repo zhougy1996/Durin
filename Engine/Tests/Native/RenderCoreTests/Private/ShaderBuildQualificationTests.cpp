@@ -39,7 +39,7 @@ namespace Durin
 				}
 				PreviousRoot = FPaths::DerivedDataCacheDir();
 				Root = Testing::CreateTestFixtureDirectory("ShaderBuildBaseline");
-				Log = std::make_unique<Testing::FQualificationLogSession>((Root / "Logs").generic_string());
+				Log = std::make_unique<Testing::FQualificationLogSession>(Root / "Logs");
 				ASSERT_TRUE(Log->IsStarted());
 			}
 			auto TearDown() -> void override

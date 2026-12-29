@@ -59,13 +59,13 @@ namespace Durin::DerivedData
 		AppendEvent("fallback", Total.BuildFallbacks);
 		AppendEvent("canceled", Total.Canceled);
 		constexpr double BytesPerMiB = 1024.0 * 1024.0;
-		DURIN_INFO_CATEGORY("DDCStats", "Cache summary: {}/{} hits ({:.1f}%) | {} put requests | read {:.2f} MiB, wrote {:.2f} MiB{}",
+		DURIN_INFO("[DDCStats] Cache summary: {}/{} hits ({:.1f}%) | {} put requests | read {:.2f} MiB, wrote {:.2f} MiB{}",
 			Total.Hits, Total.Gets, Total.Gets ? 100.0 * Total.Hits / Total.Gets : 0.0,
 			Total.Puts, Total.ReadBytes / BytesPerMiB, Total.WrittenBytes / BytesPerMiB, Events);
 
 		if (!Profiling::AreStartupDiagnosticsEnabled()) return;
 		const auto Log = [](std::string_view Bucket, const DerivedData::FCacheDiagnosticCounters& C) {
-			DURIN_TRACE_CATEGORY("DDCStats", "bucket={} gets={} hits={} misses={} invalid={} schema_rejected={} backend_failed={} request_rejected={} puts={} store_failed={} capacity_rejected={} fallback={} canceled={} read_bytes={} decoded_bytes={} written_bytes={} encoded_raw_bytes={} blob_encodes={} reused={} get_ns={} put_ns={} async_starts={} queue_ns={}",
+			DURIN_TRACE("[DDCStats] bucket={} gets={} hits={} misses={} invalid={} schema_rejected={} backend_failed={} request_rejected={} puts={} store_failed={} capacity_rejected={} fallback={} canceled={} read_bytes={} decoded_bytes={} written_bytes={} encoded_raw_bytes={} blob_encodes={} reused={} get_ns={} put_ns={} async_starts={} queue_ns={}",
 				Bucket, C.Gets, C.Hits, C.Misses, C.InvalidRecords, C.SchemaRejections, C.BackendFailures, C.RequestRejections, C.Puts, C.StoreFailures, C.CapacityRejections, C.BuildFallbacks, C.Canceled, C.ReadBytes, C.DecodedBytes, C.WrittenBytes, C.EncodedRawBytes, C.BlobEncodes, C.BlobsReused, C.GetNanoseconds, C.PutNanoseconds, C.AsyncStarts, C.QueueNanoseconds);
 		};
 		Log("total", Snapshot.Total);

@@ -408,7 +408,7 @@ namespace Durin
 				UpdateDiagnostic(Ready, Result, false);
 				auto Completion = std::move(Ready->Completion);
 				try { if (Completion) Completion(std::move(Result)); }
-				catch (...) { DURIN_ERROR_CATEGORY("Texture", "Texture2D compilation completion callback threw an exception."); }
+				catch (...) { DURIN_ERROR("[Texture] Texture2D compilation completion callback threw an exception."); }
 				{
 					std::lock_guard Lock(Mutex);
 					Ready->Task = {};

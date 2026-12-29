@@ -2478,7 +2478,8 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	using namespace Durin;
 	auto& Logger = FLogger::Get();
 	FLogSettings Settings;
-	Settings.LogDirectory = (Testing::GetTestWorkDirectory() / "ObjectLoadWarningLogs").generic_string();
+	Settings.HistoryCapacity = 512;
+	Settings.LogDirectory = Testing::GetTestWorkDirectory() / "ObjectLoadWarningLogs";
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	struct FScopedLoggerShutdown
 	{
@@ -2500,13 +2501,11 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath.GetAssetPath()), nullptr);
 
 	Logger.Flush();
-	auto Records = Logger.ReadRecords(Cursor).Records;
-	std::erase_if(Records, [](const auto& Record) {
-		return Record.GetCategory() != "AssetSystem" || Record.Level != ELogLevel::Warn
-			|| !Record.Message.starts_with("Object load failed:");
-	});
-	ASSERT_EQ(Records.size(), 1u);
-	EXPECT_TRUE(Records.front().Message.contains(ObjectPath.ToString()));
+	const auto Records = Logger.ReadRecords(Cursor).Records;
+	const auto RequestedPath = ObjectPath.ToString();
+	EXPECT_EQ(std::ranges::count_if(Records, [&](const auto& Record) {
+		return Record.Level == ELogLevel::Warn && Record.Message.contains(RequestedPath);
+	}), 1);
 }
 
 TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestContext)

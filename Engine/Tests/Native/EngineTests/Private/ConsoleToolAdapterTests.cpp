@@ -1,5 +1,6 @@
 #include "Panels/ConsoleToolAdapter.h"
 #include "Panels/ConsoleSession.h"
+#include "Logging/Logger.h"
 #include "Panels/MActivityHistory.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Panels/ConsoleToolArguments.h"
@@ -108,10 +109,33 @@ namespace Durin::MainFrame
 		};
 	}
 
+	TEST_F(FConsoleToolTests, ReplaysRetainedStartupLogsAndReportsTheGapOnce)
+	{
+		FLogger Logger;
+		ASSERT_TRUE(Logger.Initialize({.ConsoleLevel = ELogLevel::Fatal, .FileLevel = ELogLevel::Fatal,
+			.HistoryCapacity = 2, .LogDirectory = Temp}));
+		Logger.Log(ELogLevel::Info, std::source_location::current(), "Launch", "Evicted");
+		Logger.Log(ELogLevel::Warn, std::source_location::current(), "Launch", "[Startup] Early warning");
+		Logger.Log(ELogLevel::Info, std::source_location::current(), "Launch", "Ready");
+		Logger.Flush();
+
+		FConsoleSession Session(*Host, Logger);
+		Session.Tick(0.f);
+		Session.Tick(0.f);
+		ASSERT_EQ(Session.GetRecords().size(), 3u);
+		EXPECT_EQ(Session.GetUnreadImportantRecordCount(), 1u);
+		EXPECT_EQ(std::ranges::count(Session.GetRecords(), EConsoleRecordType::HistoryGap, &FConsoleRecord::Type), 1);
+		Session.SetFilter("startup", ELogLevel::Trace);
+		EXPECT_EQ(Session.GetVisible().size(), 1u);
+		const auto Text = Session.CopyText();
+		EXPECT_TRUE(Text.contains("Early warning"));
+		EXPECT_FALSE(Text.contains("Ready"));
+	}
+
 	TEST_F(FConsoleToolTests, EditorConsumesHiddenConsoleReceiptOnce)
 	{
 		Register();
-		FConsoleSession Session(*Host);
+		FConsoleSession Session(*Host, FLogger::Get());
 		{
 			FReplayBarrier Transaction(Host->GetTransactor());
 			Session.ExecuteCommand("tests/echo");
@@ -129,9 +153,9 @@ namespace Durin::MainFrame
 	TEST(FConsolePresentationTests, HiddenSourceRemainsSearchableAndCopyable)
 	{
 		FConsoleRecord Record;
-		Record.Log = FLogRecord("Renderer", "ShaderCache");
-		Record.Log.Message = "Loaded";
-		EXPECT_TRUE(Record.Matches(ELogLevel::Info, "shadercache"));
+		Record.Log = FLogRecord("Renderer");
+		Record.Log.Message = "[ShaderCache] Loaded";
+		EXPECT_TRUE(Record.Matches(ELogLevel::Info, "renderer"));
 		const auto Text = FormatConsoleRecord(Record);
 		EXPECT_TRUE(Text.contains("ShaderCache"));
 		EXPECT_TRUE(Text.contains("Renderer"));
@@ -140,7 +164,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, IssueFilterCountsSearchMatchesAndCopiesOnlyVisibleRecords)
 	{
-		FConsoleSession Session(*Host);
+		FConsoleSession Session(*Host, FLogger::Get());
 		Session.Clear();
 		Session.ExecuteCommand("missing_console_test_command");
 		Session.SetFilter("missing_console_test_command", ELogLevel::Fatal);

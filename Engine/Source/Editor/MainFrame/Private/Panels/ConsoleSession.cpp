@@ -7,6 +7,7 @@
 #include "AssetRegistry/Catalog.h"
 #include "AssetTools/IAssetTools.h"
 #include "Editor/EditorEngine.h"
+#include "Logging/Logger.h"
 
 #include "Misc/StringHelper.h"
 
@@ -26,20 +27,6 @@ namespace Durin::MainFrame
 		return CurrentCount >= 999 ? 999 : CurrentCount + 1;
 	}
 
-	auto LevelName(ELogLevel Level) -> const char*
-	{
-		switch (Level)
-		{
-		case ELogLevel::Trace: return "Trace";
-		case ELogLevel::Debug: return "Debug";
-		case ELogLevel::Info: return "Info";
-		case ELogLevel::Warn: return "Warn";
-		case ELogLevel::Error: return "Error";
-		case ELogLevel::Fatal: return "Fatal";
-		default: return "Unknown";
-		}
-	}
-
 	auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>
 	{
 		const std::time_t Time = std::chrono::system_clock::to_time_t(Record.Timestamp);
@@ -56,9 +43,7 @@ namespace Durin::MainFrame
 
 	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string
 	{
-		auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LevelName(Record.Level), Record.GetCategory());
-		if (!Record.Module.empty() && Record.Module != Record.GetCategory())
-			Text += std::format(" [module {}]", Record.Module);
+		auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LogLevelName(Record.Level), Record.Module);
 		if (Record.ThreadId || !Record.ThreadName.empty())
 			Text += std::format(" [thread {} {}]", Record.ThreadId, Record.ThreadName);
 		if (!Record.File.empty()) Text += std::format(" [{}:{}]", Record.File, Record.Line);
@@ -87,8 +72,8 @@ namespace Durin::MainFrame
 		}
 		return Prefix;
 	}
-	FConsoleSession::FConsoleSession(DEditorEngine& Editor)
-		: Host(Editor), ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
+	FConsoleSession::FConsoleSession(DEditorEngine& Editor, const FLogger& InLogger)
+		: Host(Editor), Logger(InLogger), ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
 	{
 		const std::weak_ptr<FConsoleSessionState> WeakState = State;
 		ClearCommandHandle = FConsoleCommandRegistry::Get().RegisterCommand({"clear", "Clears the editor console.", "clear", [WeakState](std::span<const std::string> Args) {
@@ -158,16 +143,7 @@ namespace Durin::MainFrame
 	{
 		ApplyPendingRequests();
 		bool bChanged = false;
-		FLogReadResult Read = FLogger::Get().ReadRecords(NextLogSequence);
-		// Being exactly one past the newest sequence means the reader is caught up, not that the logger restarted.
-		if (Read.NewestAvailableSequence != 0 && NextLogSequence > 1 && Read.NewestAvailableSequence < NextLogSequence - 1)
-		{
-			State->Records.Clear();
-			NextLogSequence = 1;
-			EvictedLogRecordCount = 0;
-			Read = FLogger::Get().ReadRecords(NextLogSequence);
-			bChanged = true;
-		}
+		FLogReadResult Read = Logger.ReadRecords(NextLogSequence);
 		if (Read.EvictedRecordCount > 0)
 		{
 			EvictedLogRecordCount += Read.EvictedRecordCount;

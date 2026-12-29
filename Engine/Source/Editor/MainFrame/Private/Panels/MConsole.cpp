@@ -3,6 +3,7 @@
 #include "Panels/ConsoleSession.h"
 #include "EditorToolbar.h"
 #include "Misc/Clipboard.h"
+#include "Logging/Logger.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
@@ -100,11 +101,11 @@ namespace Durin::MainFrame
 						Time = std::make_shared<MLabel>(FormatTime(Entry).data());
 						AddChild(Time, {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start});
 					}
-					LevelLabel = std::make_shared<MLabel>(LevelName(Level));
+					LevelLabel = std::make_shared<MLabel>(LogLevelName(Level));
 					AddChild(LevelLabel);
-					if (Session.bShowSource && !Entry.GetCategory().empty())
+					if (Session.bShowSource && !Entry.Module.empty())
 					{
-						auto Label = std::make_shared<MEllipsisLabel>(std::format("[{}]", Entry.GetCategory()));
+						auto Label = std::make_shared<MEllipsisLabel>(std::format("[{}]", Entry.Module));
 						Label->SetMiddleEllipsis(true);
 						Source = Label;
 						AddChild(Source, {.Limits = {.Max = 144.f}}, {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start});
@@ -212,7 +213,7 @@ namespace Durin::MainFrame
 		for (size_t I = 0; I < FConsoleRecordModel::LogLevelCount; ++I)
 		{
 			const auto Value = static_cast<ELogLevel>(I);
-			Levels.emplace_back(std::string(LevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
+			Levels.emplace_back(std::string(LogLevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
 		}
 		auto Level = MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Levels))
 			.Selection_Weak(Weak, [](auto& S) -> std::optional<size_t> {

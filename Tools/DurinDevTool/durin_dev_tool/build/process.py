@@ -197,7 +197,6 @@ def run_command(
     state_directory = state_directory or paths.state_directory
     log_path = command_log_path(command_list, root=state_directory)
     transcript = CommandTranscript()
-    captured: list[str] = []
     reader_error: list[OSError] = []
     popen_options: dict[str, Any] = {}
     if os.name == "nt":
@@ -213,6 +212,7 @@ def run_command(
             command=command_list,
             log_path=log_path,
         ) from exc
+    encoding = "mbcs" if os.name == "nt" else locale.getpreferredencoding(False)
     try:
         if output.compact:
             output.raw_line(f'Full output: "{log_path}"')
@@ -220,10 +220,11 @@ def run_command(
             command_list,
             cwd=cwd,
             env=dict(environment),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            # Keep the native report intact for both success and nonzero exit.
+            stdout=log if capture_output else subprocess.PIPE,
+            stderr=subprocess.PIPE if capture_output else subprocess.STDOUT,
             text=True,
-            encoding="mbcs" if os.name == "nt" else locale.getpreferredencoding(False),
+            encoding="utf-8" if capture_output else encoding,
             errors="replace",
             bufsize=1,
             close_fds=True,
@@ -240,10 +241,11 @@ def run_command(
 
     def drain_output() -> None:
         try:
-            if process.stdout is None:
+            source = process.stderr if capture_output else process.stdout
+            if source is None:
                 return
             with ExitStack() as streams:
-                stream = streams.enter_context(process.stdout)
+                stream = streams.enter_context(source)
                 if finish_output_on_exit:
                     pipe = _RuntimeOutputPipe(stream.fileno(), runtime_finished)
                     stream = streams.enter_context(io.TextIOWrapper(
@@ -251,7 +253,9 @@ def run_command(
                     ))
                 for line in stream:
                     if capture_output:
-                        captured.append(line)
+                        output.error_console.file.write(line)
+                        output.error_console.file.flush()
+                        continue
                     if not reader_error:
                         try:
                             log.write(line)
@@ -355,4 +359,4 @@ def run_command(
     if output.compact:
         if summary := transcript.success_summary():
             output.child_output(summary + "\n", colorize_test_output=colorize_test_output)
-    return "".join(captured)
+    return log_path.read_text(encoding="utf-8") if capture_output else ""

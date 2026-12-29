@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <barrier>
+#include <exception>
 #include <latch>
 
 #include "Threading/QueuedThreadPool.h"
@@ -20,6 +21,14 @@
 
 namespace Durin
 {
+	TEST(FTaskSchedulerTests, UnhandledTaskExceptionReportsBeforeTermination)
+	{
+		EXPECT_EXIT({
+			std::set_terminate([] { std::_Exit(17); });
+			Tasks::ParallelFor("FatalTask", 1, [](uint64) { throw std::runtime_error("task failure"); });
+		}, testing::ExitedWithCode(17), "Unhandled exception in task 'FatalTask': task failure");
+	}
+
 	TEST(FNativeTaskEnvironmentTests, CoreHostLeavesTaskServicesStopped)
 	{
 		EXPECT_TRUE(IsInGameThread());

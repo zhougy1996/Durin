@@ -24,7 +24,6 @@ namespace Durin
 			FPublishedText<ProcessCrashPathCapacity> ActiveLogPath;
 			std::atomic<uint64> LastAcceptedLogSequence{0};
 			std::atomic<uint64> LastProcessedLogSequence{0};
-			std::atomic<uint64> LastDurableLogSequence{0};
 		};
 
 		static_assert(std::atomic<uint64>::is_always_lock_free);
@@ -83,7 +82,6 @@ namespace Durin
 	auto PublishProcessCrashLogPath(std::string_view Path) -> void { PublishText(GProcessCrashState.ActiveLogPath, Path); }
 	auto PublishProcessCrashLogAccepted(uint64 Sequence) -> void { GProcessCrashState.LastAcceptedLogSequence.store(Sequence, std::memory_order_release); }
 	auto PublishProcessCrashLogProcessed(uint64 Sequence) -> void { GProcessCrashState.LastProcessedLogSequence.store(Sequence, std::memory_order_release); }
-	auto PublishProcessCrashLogDurable(uint64 Sequence) -> void { GProcessCrashState.LastDurableLogSequence.store(Sequence, std::memory_order_release); }
 
 	auto ReadProcessCrashContext() -> FProcessCrashContextSnapshot
 	{
@@ -94,9 +92,9 @@ namespace Durin
 		ReadText(GProcessCrashState.BuildConfiguration, Result.BuildConfiguration);
 		ReadText(GProcessCrashState.BuildIdentity, Result.BuildIdentity);
 		ReadText(GProcessCrashState.ActiveLogPath, Result.ActiveLogPath);
-		Result.LastAcceptedLogSequence = GProcessCrashState.LastAcceptedLogSequence.load(std::memory_order_acquire);
+		// Read completion first so a racing admission cannot make processing appear ahead.
 		Result.LastProcessedLogSequence = GProcessCrashState.LastProcessedLogSequence.load(std::memory_order_acquire);
-		Result.LastDurableLogSequence = GProcessCrashState.LastDurableLogSequence.load(std::memory_order_acquire);
+		Result.LastAcceptedLogSequence = GProcessCrashState.LastAcceptedLogSequence.load(std::memory_order_acquire);
 		return Result;
 	}
 

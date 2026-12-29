@@ -1,4 +1,5 @@
 #include "Misc/Paths.h"
+#include "Misc/FilePath.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathsInternal.h"
@@ -549,9 +550,7 @@ namespace Durin
 	auto FPaths::LaunchDir() -> std::string
 	{
 		static std::string CachedLaunchDir = []() -> std::string {
-			std::string ExePath = FPlatformProcess::ExecutablePath();
-			std::string LaunchDir = std::filesystem::path{ExePath}.parent_path().generic_string() + "/";
-			return LaunchDir;
+			return FilePathToUtf8(FilePathFromUtf8(FPlatformProcess::ExecutablePath()).parent_path()) + "/";
 		}();
 		return CachedLaunchDir;
 	}
@@ -560,7 +559,7 @@ namespace Durin
 	{
         if (auto Bound=RuntimePathBinding("Saved"); !Bound.empty()) return Bound;
 		static const std::string CachedSavedDir =
-			(std::filesystem::path(LaunchDir()) / "Saved").generic_string() + "/";
+			LaunchDir() + "Saved/";
 		return CachedSavedDir;
 	}
 
@@ -574,7 +573,7 @@ namespace Durin
 	auto FPaths::LaunchLogsDir() -> std::string
 	{
 		static const std::string CachedLogsDir =
-			(std::filesystem::path(LaunchSavedDir()) / "Logs").generic_string() + "/";
+			FilePathToUtf8(FilePathFromUtf8(LaunchSavedDir()) / "Logs") + "/";
 		return CachedLogsDir;
 	}
 

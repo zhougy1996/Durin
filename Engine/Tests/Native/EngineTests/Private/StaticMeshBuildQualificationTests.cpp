@@ -102,7 +102,7 @@ TEST(FStaticMeshBuildQualificationTests, ColdAndWarmRenderAndCollision)
 	using namespace Durin;
 	FScopedDerivedDataCacheRestore RestoreCache;
 	const auto Root = Testing::CreateTestFixtureDirectory("BuildSessionMeshBaseline");
-	Testing::FQualificationLogSession Log((Root / "Logs").generic_string());
+	Testing::FQualificationLogSession Log(Root / "Logs");
 	ASSERT_TRUE(Log.IsStarted());
 	constexpr uint32 TriangleCount = 100000;
 	auto Geometry = MakeTransferGeometry(TriangleCount);

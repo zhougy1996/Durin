@@ -221,7 +221,6 @@ namespace Durin
 				<< "ActiveLogPath=" << Snapshot.ActiveLogPath.data() << '\n'
 				<< "LastAcceptedLogSequence=" << Snapshot.LastAcceptedLogSequence << '\n'
 				<< "LastProcessedLogSequence=" << Snapshot.LastProcessedLogSequence << '\n'
-				<< "LastDurableLogSequence=" << Snapshot.LastDurableLogSequence << '\n'
 				<< "DumpPath=SystemDiagnosticReports\n"
 				<< "DumpResult=SystemManaged\n"
 				<< "DirectoryError=" << DirectoryError << '\n'

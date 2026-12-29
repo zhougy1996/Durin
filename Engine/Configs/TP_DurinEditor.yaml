@@ -1,6 +1,7 @@
 Core:
   Logging:
     ConsoleLevel: Debug
+    HistoryCapacity: 5000
 
 CoreDObject:
   GC:

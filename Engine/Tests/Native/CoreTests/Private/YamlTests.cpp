@@ -121,6 +121,7 @@ features:
 		const auto AppConfig = AppConfigDocument.GetRootView();
 		const auto Logging = AppConfig.GetView("Core").GetView("Logging");
 		EXPECT_EQ(Logging.GetView("ConsoleLevel").GetString(), "Debug");
+		EXPECT_GT(Logging.GetView("HistoryCapacity").GetUInt(), 0u);
 
 		const auto GC = AppConfig.GetView("CoreDObject").GetView("GC");
 		EXPECT_TRUE(GC.GetView("Enabled").GetBool(false));

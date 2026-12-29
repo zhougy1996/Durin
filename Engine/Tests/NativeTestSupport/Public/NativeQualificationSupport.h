@@ -15,16 +15,15 @@
 
 namespace Durin::Testing
 {
-	// Qualification executables own this logger lifecycle. Suppress trace/debug
-	// sink I/O while retaining the normal bounded in-process diagnostic history.
+	// Qualification executables own this logger lifecycle and only emit warnings and above.
 	// Startup, flush and shutdown stay outside all measured intervals.
 	class FQualificationLogSession
 	{
 	public:
-		explicit FQualificationLogSession(std::string Directory)
+		explicit FQualificationLogSession(std::filesystem::path Directory)
 		{
 			bStarted = FLogger::Get().Initialize({.ConsoleLevel = ELogLevel::Warn,
-				.FileLevel = ELogLevel::Warn, .HistoryCapacity = 256,
+				.FileLevel = ELogLevel::Warn,
 				.LogDirectory = std::move(Directory), .RuntimeVariant = "BuildQualification"});
 		}
 		~FQualificationLogSession() { Stop(); }

@@ -61,7 +61,7 @@ DEPENDENCY_COMMAND_SPEC = CommandSpec(
                 COLOR,
             ),
             defaults=(("bootstrap_action", "dependency-prepare"),),
-            epilog="Examples:\n  DevTool dependency prepare tracy tracy-tools\n  DevTool dependency prepare glm spdlog --config debug\n  DevTool dependency prepare --all",
+            epilog="Examples:\n  DevTool dependency prepare tracy tracy-tools\n  DevTool dependency prepare glm glfw --config debug\n  DevTool dependency prepare --all",
         ),
         CommandSpec(
             "validate",

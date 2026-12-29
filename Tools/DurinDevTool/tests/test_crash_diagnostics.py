@@ -51,7 +51,6 @@ def write_artifact(
 				"ActiveLogPath=C:/Runtime/Saved/Logs/Durin.log",
 				"LastAcceptedLogSequence=7",
 				"LastProcessedLogSequence=6",
-				"LastDurableLogSequence=5",
                 f"DumpPath={dump}",
                 "DumpResult=Written",
 				"DirectoryError=0",

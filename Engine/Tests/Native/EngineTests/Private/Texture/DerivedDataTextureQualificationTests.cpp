@@ -134,7 +134,7 @@ namespace
 		{
 			PreviousRoot = FPaths::DerivedDataCacheDir();
 			Root = Testing::CreateTestFixtureDirectory("DerivedDataTextureBaseline");
-			Log = std::make_unique<Testing::FQualificationLogSession>((Root / "Logs").generic_string());
+			Log = std::make_unique<Testing::FQualificationLogSession>(Root / "Logs");
 			ASSERT_TRUE(Log->IsStarted());
 			static auto* Installed = static_cast<FObservedTextureCompressorModule*>(FModuleTestHarness::InstallStartedModule(
 				FName("TextureCompressor"), std::make_unique<FObservedTextureCompressorModule>()));

@@ -1037,9 +1037,7 @@ namespace Durin
 			if (Target == EPurgeTarget::Destroy && !GPurge.IsUnhashPending()) GPurge.Destroy(Slice);
 			GCycle.Purge.Record(Slice.Start);
 			if (GPurge.Phase != EPurgePhase::Idle) return;
-			DURIN_INFO_CATEGORY(
-				"GC",
-				"Collected: {:.2f} ms (mark {:.2f}, max {:.2f}, purge {:.2f}, max {:.2f}) | "
+			DURIN_INFO("[GC] Collected: {:.2f} ms (mark {:.2f}, max {:.2f}, purge {:.2f}, max {:.2f}) | "
 				"objects {} -> {} | garbage={} candidates={} retained={}",
 				GCycle.Mark.TotalMilliseconds + GCycle.Purge.TotalMilliseconds,
 				GCycle.Mark.TotalMilliseconds, GCycle.Mark.MaxMilliseconds,
@@ -1203,9 +1201,7 @@ namespace Durin
 			{
 				continue;
 			}
-			DURIN_ERROR_CATEGORY(
-				"GC",
-				"Object destruction remained pending during '{}': path='{}', class='{}', "
+			DURIN_ERROR("[GC] Object destruction remained pending during '{}': path='{}', class='{}', "
 				"internal_flags={}.",
 				Context,
 				Object->GetObjectPath(),

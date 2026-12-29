@@ -1,4 +1,5 @@
 #include "Misc/RuntimePaths.h"
+#include "Misc/FilePath.h"
 #include "Misc/FilePathPolicy.h"
 #include "Misc/Paths.h"
 #include "Misc/Build.h"
@@ -196,7 +197,7 @@ namespace Durin
                 if (!FPaths::TryResolveContainedPath(User / Relative, User, Resolved, Error))
                     throw std::runtime_error("User storage path escapes application data root: " + std::string(Relative));
             }
-            Result.Bindings["Saved"]=(User/"Saved").generic_string()+"/";
+            Result.Bindings["Saved"]=FilePathToUtf8(User/"Saved")+"/";
             Result.Bindings["Cache"]=(User/"Cache").generic_string()+"/";
             const auto Paths=Root.GetView("Paths");
             for (const auto* Key:{"Engine","Project","EngineContent","ProjectContent","Binaries","ThirdParty","Config","Cook"})

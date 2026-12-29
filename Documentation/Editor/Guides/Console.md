@@ -18,8 +18,9 @@ observed. Sink thresholds only control terminal and file output; Console
 history retention is unfiltered and can include Trace through Fatal.
 
 Logger history and the Console display are separate bounded windows. The
-logger retains 5,000 records by default; `Logging.HistoryCapacity` may configure
-that window from 256 through 65,536 records. The Console keeps at most 5,000
+editor defaults to 5,000 retained records. Set `Core.Logging.HistoryCapacity`
+to a value from 1 through 65,536 to resize the window or to zero to disable
+log replay and live log collection. The Console keeps at most 5,000
 combined log, command, result, gap-warning, and error records. If the Console's
 cursor falls behind evicted logger history, it resumes at the oldest available
 sequence and displays the cumulative number of skipped records. If the
@@ -92,8 +93,8 @@ font size and line spacing. Command echoes and results use the full row.
 Open the **⋯** menu to toggle **Show time** and **Show source** independently. The source
 appears in brackets before the message. **Wrap lines** is on by default.
 Turn it off to keep each record on one line. These choices last for the
-session. Hover a record for the timestamp, full level, category and available
-module, thread and source details. Hidden sources remain searchable and
+session. Hover a record for the timestamp, level, module, thread and source
+details. Search the module or message, including topic prefixes such as `[GC]`. Hidden sources remain searchable and
 copies retain the metadata. Select a row and
 choose **⋯ → Copy row** for the full record. **Copy visible** includes
 all matching records, including those outside the viewport. The trash button

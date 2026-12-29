@@ -136,7 +136,7 @@ namespace Durin
 	{
 		if (const auto Result = AssetPrivate::TryDecodeStaticMeshCookedProduct(RenderBytes, CollisionBytes, MaterialSlots, CollisionMode, OutProduct, TargetPlatform); !Result)
 		{
-			DURIN_ERROR_CATEGORY("CookedMesh", "{}", AssetPrivate::FormatCookedMeshProductError(Result.error()));
+			DURIN_ERROR("[CookedMesh] {}", AssetPrivate::FormatCookedMeshProductError(Result.error()));
 			return false;
 		}
 		return true;

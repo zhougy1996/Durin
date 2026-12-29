@@ -45,9 +45,7 @@ namespace Durin
 		FSoftObjectPath Path;
 		if (!FSoftObjectPath::TryCreate(DefaultMaterialObjectPath, Path))
 		{
-			DURIN_ERROR_CATEGORY(
-				"Material",
-				"DefaultAssetUnavailable: Engine default material path '{}' is invalid.",
+			DURIN_ERROR("[Material] DefaultAssetUnavailable: Engine default material path '{}' is invalid.",
 				DefaultMaterialObjectPath);
 			return false;
 		}
@@ -57,9 +55,7 @@ namespace Durin
 		if (Material == nullptr
 			|| Material->GetClass() != DMaterial::StaticClass())
 		{
-			DURIN_ERROR_CATEGORY(
-				"Material",
-				"DefaultAssetUnavailable: failed to load exact DMaterial '{}': {}.",
+			DURIN_ERROR("[Material] DefaultAssetUnavailable: failed to load exact DMaterial '{}': {}.",
 				DefaultMaterialObjectPath,
 				bool(Load)
 					? "asset type or object was invalid"
@@ -78,7 +74,7 @@ namespace Durin
 			const auto Map = Material->GetGameThreadShaderMap(Level);
 			if (!Map || !Map->IsCompleteDefaultSurface())
 			{
-				DURIN_ERROR_CATEGORY("Material", "DefaultAssetUnavailable: '{}' requires a complete surface map for feature level {}. {}",
+				DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' requires a complete surface map for feature level {}. {}",
 					DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics()));
 				return false;
 			}
@@ -86,7 +82,7 @@ namespace Durin
 			Proxy = Level == Active ? Material->GetRenderProxy() : Material->GetRenderProxy(Level);
 			if (!Proxy)
 			{
-				DURIN_ERROR_CATEGORY("Material", "DefaultAssetUnavailable: '{}' has no proxy for feature level {}.",
+				DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' has no proxy for feature level {}.",
 					DefaultMaterialObjectPath, static_cast<uint32>(Level));
 				return false;
 			}

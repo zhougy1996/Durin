@@ -1094,11 +1094,7 @@ int main(int ArgC, char** ArgV)
 	Durin::FPlatformMisc::AddRuntimeBinaryDirectory(
 		Durin::FPaths::EngineThirdPartyRuntimeBinariesDir().c_str()
 	);
-	// Set the tool's console policy before loading project settings so diagnostics
-	// cannot precede a machine-readable report on stdout.
-	if (Options.Operation != EOperation::Cook)
-		Durin::LoggerInit();
-	Durin::FLogger::Get().SetConsoleLogLevel(Durin::ELogLevel::Fatal);
+	// Early diagnostics use Core's stderr fallback until the configuration and cook paths are ready.
 	if (!Durin::IProjectManager::Get().PreparePluginStartup())
 	{
 		std::cerr << "Error: " << Durin::IProjectManager::Get().GetLastError() << '\n';
@@ -1121,6 +1117,7 @@ int main(int ArgC, char** ArgV)
 	}
 	Durin::CollisionProfile::ApplyDefaultResponses();
 	Durin::FGameCookTarget GameTarget;
+	std::filesystem::path LogDirectory;
 	if (Options.Operation == EOperation::Cook)
 	{
 		if (const int Code = ResolveCookTarget(Options, GameTarget)) return Code;
@@ -1148,20 +1145,17 @@ int main(int ArgC, char** ArgV)
 				return 1;
 			}
 		Durin::FPaths::SetDerivedDataCacheDir(Paths->Cache.generic_string());
-		Durin::FLogSettings Settings;
-		Settings.ConsoleLevel = Durin::ELogLevel::Fatal;
-		Settings.LogDirectory = Log.generic_string();
-		if (!Durin::FLogger::Get().Initialize(Settings))
-		{
-			std::cerr << "Error: Cook logger initialization failed.\n";
-			return 1;
-		}
+		LogDirectory = Log;
+	}
+	if (!Durin::LoggerInit(Durin::ELogConsole::Stderr, Durin::ELogHistory::Disabled, std::move(LogDirectory)))
+	{
+		std::cerr << "Error: Logger initialization failed.\n";
+		return 1;
 	}
 	struct FScopedLoggerShutdown final
 	{
 		~FScopedLoggerShutdown() { Durin::LoggerShutdown(); }
 	} ScopedLoggerShutdown;
-	Durin::FLogger::Get().SetConsoleLogLevel(Durin::ELogLevel::Fatal);
 	struct FScopedShaderInventoryModule final
 	{
 		Durin::FModuleHandle Handle = nullptr;

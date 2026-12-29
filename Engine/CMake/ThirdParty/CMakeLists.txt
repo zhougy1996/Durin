@@ -6,7 +6,6 @@ if(DURIN_ENABLE_TRACY)
 	add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/tracy)
 endif()
 
-add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/spdlog)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/glfw)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/glm)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/bc7enc_rdo)

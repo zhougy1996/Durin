@@ -10,7 +10,6 @@ namespace Durin
 		PublishProcessCrashLogPath("C:/Runtime/Saved/Logs/Durin.log");
 		PublishProcessCrashLogAccepted(9);
 		PublishProcessCrashLogProcessed(7);
-		PublishProcessCrashLogDurable(5);
 
 		const FProcessCrashContextSnapshot Snapshot = ReadProcessCrashContext();
 		EXPECT_STREQ(Snapshot.RuntimeVariant.data(), "DurinEditor");
@@ -19,7 +18,6 @@ namespace Durin
 		EXPECT_STREQ(Snapshot.ActiveLogPath.data(), "C:/Runtime/Saved/Logs/Durin.log");
 		EXPECT_EQ(Snapshot.LastAcceptedLogSequence, 9u);
 		EXPECT_EQ(Snapshot.LastProcessedLogSequence, 7u);
-		EXPECT_EQ(Snapshot.LastDurableLogSequence, 5u);
 	}
 
 }

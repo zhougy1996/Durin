@@ -767,7 +767,7 @@ namespace Durin
 					const auto Duration = std::chrono::duration<double, std::milli>(Now - Before).count();
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::format("{} event_ms={:.3f} overrun_ms={:.3f}", Kind, Duration, Elapsed - Milliseconds));
 					if (Milliseconds > 0 && Profiling::AreStartupDiagnosticsEnabled())
-						DURIN_DEBUG_CATEGORY("AssetLoad", "OwnerEvent kind={} event_ms={:.3f} overrun_ms={:.3f}", Kind, Duration, Elapsed - Milliseconds);
+						DURIN_DEBUG("[AssetLoad] OwnerEvent kind={} event_ms={:.3f} overrun_ms={:.3f}", Kind, Duration, Elapsed - Milliseconds);
 					break;
 				}
 			} while (Completed < MaximumCompletions);

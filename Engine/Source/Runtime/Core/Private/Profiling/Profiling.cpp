@@ -155,8 +155,7 @@ namespace Durin::Profiling
 
 		const double FirstPresentMilliseconds = GetStartupMilestoneMilliseconds(EStartupMilestone::FirstPresent);
 		const double ReadyMilliseconds = GetStartupMilestoneMilliseconds(EStartupMilestone::HostReady);
-		DURIN_INFO_CATEGORY("Startup",
-			"Ready ({}): first frame {:.1f} ms | startup {:.1f} ms",
+		DURIN_INFO("[Startup] Ready ({}): first frame {:.1f} ms | startup {:.1f} ms",
 			bHasProject ? "project" : "project browser", FirstPresentMilliseconds, ReadyMilliseconds);
 		if (!bDetailed) return true;
 		const char* Mode = bHasProject ? "project" : "project_browser";

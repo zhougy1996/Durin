@@ -4,7 +4,7 @@ Summary: Define recorded GPU command ownership, submission, synchronization, and
 
 Modules: RHI, RenderCore, MetalRHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
@@ -76,8 +76,8 @@ frame counts, and serial overflow are fatal. Synchronous enqueue returns after
 execution and capture retirement.
 During threaded startup the synchronous initialization command transfers
 backend exceptions to the game thread. Both execution modes report startup
-failures to standard error, attempt to flush the logger and immediately exit
-with a nonzero status. Ordinary native resource factories use the
+failures directly to standard error and immediately exit with a nonzero
+status without waiting for logging. Ordinary native resource factories use the
 required-success contract below. Unpublished buffer, image, and view candidates
 retain scope ownership. Vulkan startup and swapchain configuration may use local
 human-readable reasons; swapchain status handling follows `vk::Result`.

@@ -510,7 +510,7 @@ namespace Durin
 	{
 		if (const auto Result = StaticMeshPrivate::TryMakeStaticMeshPayloadData(RenderData, OutPayload); !Result)
 		{
-			DURIN_ERROR_CATEGORY("StaticMeshPayload", "{}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
+			DURIN_ERROR("[StaticMeshPayload] {}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
 			return false;
 		}
 		return true;
@@ -520,7 +520,7 @@ namespace Durin
 	{
 		if (const auto Result = StaticMeshPrivate::TryValidateStaticMeshRenderData(RenderData); !Result)
 		{
-			DURIN_ERROR_CATEGORY("StaticMeshPayload", "{}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
+			DURIN_ERROR("[StaticMeshPayload] {}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
 			return false;
 		}
 		return true;
@@ -530,7 +530,7 @@ namespace Durin
 	{
 		if (const auto Result = StaticMeshPrivate::TryMakeStaticMeshRenderData(Payload, OutRenderData); !Result)
 		{
-			DURIN_ERROR_CATEGORY("StaticMeshPayload", "{}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
+			DURIN_ERROR("[StaticMeshPayload] {}", StaticMeshPrivate::FormatStaticMeshPayloadError(Result.error()));
 			return false;
 		}
 		return true;

@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -165,8 +165,8 @@ before showing the window. Failed viewport creation aborts host initialization
 and returns failure to Launch without changing the backend.
 Launch starts the rendering thread after `RHIInit()` and before Mona rendering,
 editor previews, or engine initialization can enqueue work.
-Core's `ExitOnStartupFailure()` writes a diagnostic to standard error, attempts
-to flush the log and terminates the process with a failure status. This bypasses
+Core's `ExitOnStartupFailure()` writes one bounded diagnostic to standard error
+and immediately terminates with failure without calling the logger. This bypasses
 `EngineLoop.Exit()` and exit delegates. Launch uses this path for required task
 services, ApplicationCore, primary window creation and exceptions during
 windowing and rendering startup. RHI uses it before primary window creation
@@ -513,10 +513,13 @@ isolation and restoration rules in
 
 Before `LoggerInit()` reads the merged settings and starts the session,
 diagnostics go only to standard error. They do not appear in the session
-log file or editor history. The process runner shuts down logging after
+log file or editor history. Editor Launch enables configured history before
+MainFrame starts. MainFrame owns a fresh console cursor for that session and
+releases it during engine exit. Game and DurinAssetTool disable history even
+when the tool loads editor defaults. The process runner shuts down logging after
 engine exit and any relaunch attempt. Shutdown is safe if startup failed
 before logging began. Record ordering, bounded admission,
-structured history, sink durability, and shutdown behavior are defined by
+structured history, explicit flush, and shutdown behavior are defined by
 [Logging](../Core/Logging.md).
 
 The validated process request accepts the unique `--startup-diagnostics` flag

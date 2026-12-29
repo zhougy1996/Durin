@@ -21,7 +21,6 @@ namespace Durin
 		std::array<char, ProcessCrashPathCapacity> ActiveLogPath{};
 		uint64 LastAcceptedLogSequence = 0;
 		uint64 LastProcessedLogSequence = 0;
-		uint64 LastDurableLogSequence = 0;
 	};
 
 	CORE_API auto InitializeProcessCrashContext(
@@ -31,6 +30,5 @@ namespace Durin
 	CORE_API auto PublishProcessCrashLogPath(std::string_view Path) -> void;
 	CORE_API auto PublishProcessCrashLogAccepted(uint64 Sequence) -> void;
 	CORE_API auto PublishProcessCrashLogProcessed(uint64 Sequence) -> void;
-	CORE_API auto PublishProcessCrashLogDurable(uint64 Sequence) -> void;
 	CORE_API auto ReadProcessCrashContext() -> FProcessCrashContextSnapshot;
 }

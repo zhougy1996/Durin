@@ -1,124 +1,121 @@
 #pragma once
 
-#include "Diagnostics/ProcessCrashContext.h"
-#include "HAL/PlatformLTS.h"
 #include "Logging/Logger.h"
 
 namespace Durin::Private
 {
-	// Producers share a bounded queue with one consumer. The owner serializes
-	// Open and Close and joins the consumer before opening another session.
+	// One consumer drains each session before the owner can reopen it.
 	class FLogDispatchQueue
 	{
 	public:
-		enum class ERead { Record, Timeout, Closed };
+		struct FDrops
+		{
+			uint64 Sequence;
+			std::array<uint64, 4> Counts{};
+		};
+		enum class EStop { Timeout, Closed };
+		using FItem = std::variant<FLogRecord, FDrops, std::promise<void>, EStop>;
+
+		// Publication runs in admission order under Mutex. Only an atomic store belongs here.
+		explicit FLogDispatchQueue(void (*InPublishAccepted)(uint64)) : PublishAccepted(InPublishAccepted) {}
 
 		auto Open(uint32 InCapacity, std::optional<FLogRecord> Warning = {}) -> void
 		{
 			std::scoped_lock Lock(Mutex);
-			Capacity = InCapacity;
+			Capacity = std::max(1u, InCapacity);
 			++Session;
-			Accepted = Processed = 0;
-			Dropped.fill(0);
+			Accepted = 0;
 			Running = true;
 			if (Warning) Push(std::move(*Warning));
 		}
 
-		// Closed sessions leave the record intact for the caller's fallback sink.
+		// A rejected record remains intact for the caller's fallback sink.
 		auto Submit(FLogRecord&& Record) -> bool
 		{
-			std::unique_lock Lock(Mutex);
+			std::unique_lock Lock(Mutex, std::defer_lock);
+			if (Record.Level != ELogLevel::Fatal) Lock.lock();
+			else if (!Lock.try_lock()) return false;
 			if (!Running) return false;
-			const auto ProducerSession = Session;
-			const auto Closed = [&] { return !Running || Session != ProducerSession; };
-			const auto CanSubmit = [&] { return Closed() || Pending.size() < Capacity; };
-			const bool Reliable = Record.Level >= ELogLevel::Error;
-			if (Pending.size() >= Capacity)
+			if (QueuedRecords >= Capacity)
 			{
-				if (Reliable) Space.wait(Lock, CanSubmit);
-				else if (Record.Level <= ELogLevel::Debug || !Space.wait_for(Lock, std::chrono::milliseconds(5), CanSubmit))
+				if (Record.Level == ELogLevel::Fatal) return false;
+				const auto ProducerSession = Session;
+				const auto Ready = [&] { return !Running || Session != ProducerSession || QueuedRecords < Capacity; };
+				if (Record.Level == ELogLevel::Error) Space.wait(Lock, Ready);
+				else if (Record.Level <= ELogLevel::Debug || !Space.wait_for(Lock, std::chrono::milliseconds(5), Ready))
 				{
-					++Dropped[static_cast<size_t>(Record.Level)];
+					CountDrop(Record.Level);
 					return true;
 				}
-				if (Closed()) return false;
+				if (!Running || Session != ProducerSession) return false;
 			}
 			Push(std::move(Record));
-			const auto Sequence = Accepted;
-			if (Reliable) Progress.wait(Lock, [&] { return Closed() || Processed >= Sequence; });
 			return true;
 		}
 
-		auto TakeUntil(FLogRecord& Record, std::chrono::steady_clock::time_point Deadline) -> ERead
+		// A marker seals the current drop summary and fixes the prefix under the admission lock.
+		auto RequestFlush() -> std::future<void>
 		{
-			std::unique_lock Lock(Mutex);
-			if (!Work.wait_until(Lock, Deadline, [&] { return !Pending.empty() || !Running; })) return ERead::Timeout;
-			if (Pending.empty()) return ERead::Closed;
-			Record = std::move(Pending.front());
-			Pending.pop_front();
-			Space.notify_all();
-			return ERead::Record;
-		}
-
-		// The consumer finishes all sink attempts and any reliable flush before completion.
-		auto Complete(const FLogRecord& Record) -> void
-		{
+			std::promise<void> Marker;
+			auto Done = Marker.get_future();
 			std::scoped_lock Lock(Mutex);
-			if (Record.Level >= ELogLevel::Error) PublishProcessCrashLogDurable(Record.Sequence);
-			Processed = Record.Sequence;
-			PublishProcessCrashLogProcessed(Processed);
-			PublishDrops();
-			Progress.notify_all();
+			if (!Running) return {};
+			Pending.emplace_back(std::move(Marker));
+			Work.notify_one();
+			return Done;
 		}
 
-		auto WaitUntilIdle() -> void
+		auto TakeUntil(std::chrono::steady_clock::time_point Deadline) -> FItem
 		{
 			std::unique_lock Lock(Mutex);
-			PublishDrops();
-			Progress.wait(Lock, [&] { return !Running || Processed == Accepted; });
+			if (!Work.wait_until(Lock, Deadline, [&] { return !Pending.empty() || !Running; })) return EStop::Timeout;
+			if (Pending.empty()) return EStop::Closed;
+			auto Item = std::move(Pending.front());
+			Pending.pop_front();
+			if (std::holds_alternative<FLogRecord>(Item))
+			{
+				--QueuedRecords;
+				Space.notify_one();
+			}
+			return Item;
 		}
 
 		auto Close() -> void
 		{
 			std::scoped_lock Lock(Mutex);
 			Running = false;
-			PublishDrops();
-			Work.notify_all();
+			Work.notify_one();
 			Space.notify_all();
-			Progress.notify_all();
 		}
 
 	private:
+		// Adjacent drops share a sequence. A record or flush marker ends the burst.
+		auto CountDrop(ELogLevel Level) -> void
+		{
+			if (!std::holds_alternative<FDrops>(Pending.back()))
+			{
+				Pending.emplace_back(FDrops{Accepted + 1});
+				PublishAccepted(++Accepted);
+			}
+			++std::get<FDrops>(Pending.back()).Counts[static_cast<size_t>(Level)];
+		}
+
 		auto Push(FLogRecord&& Record) -> void
 		{
-			Record.Sequence = ++Accepted;
-			PublishProcessCrashLogAccepted(Accepted);
-			Pending.push_back(std::move(Record));
+			Record.Sequence = Accepted + 1;
+			Pending.emplace_back(std::move(Record));
+			++QueuedRecords;
+			PublishAccepted(++Accepted);
 			Work.notify_one();
 		}
 
-		auto PublishDrops() -> void
-		{
-			const auto Total = Dropped[0] + Dropped[1] + Dropped[2] + Dropped[3];
-			if (!Total || Pending.size() >= Capacity) return;
-			FLogRecord Summary("Core", "Logging");
-			Summary.Timestamp = std::chrono::system_clock::now();
-			Summary.Level = ELogLevel::Warn;
-			Summary.ThreadId = FPlatformLTS::GetCurrentThreadId();
-			Summary.ThreadName = "LogDispatcher";
-			Summary.Message = std::format("Dropped {} log records (trace {}, debug {}, info {}, warn {}) because the async queue was full.",
-				Total, Dropped[0], Dropped[1], Dropped[2], Dropped[3]);
-			Dropped.fill(0);
-			Push(std::move(Summary));
-		}
-
+		void (*PublishAccepted)(uint64);
 		std::mutex Mutex;
-		std::condition_variable Work, Space, Progress;
-		std::deque<FLogRecord> Pending;
-		std::array<uint64, 4> Dropped{};
+		std::condition_variable Work, Space;
+		std::deque<FItem> Pending;
 		uint64 Accepted = 0;
-		uint64 Processed = 0;
 		uint64 Session = 0;
+		uint32 QueuedRecords = 0;
 		uint32 Capacity = 0;
 		bool Running = false;
 	};

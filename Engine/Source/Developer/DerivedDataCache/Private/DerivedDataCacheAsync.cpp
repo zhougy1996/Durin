@@ -47,7 +47,7 @@ namespace Durin::DerivedData::Private
 		std::string_view Diagnostic, size_t RequestCount = 1) noexcept -> void
 	try
 	{
-		DURIN_WARN_CATEGORY("DerivedData", "Cache {} [{}/{}] '{}': {} ({} request(s))",
+		DURIN_WARN("[DerivedData] Cache {} [{}/{}] '{}': {} ({} request(s))",
 			Operation, Key.GetBucket().ToString(), Key.ToString(), Name, Diagnostic, RequestCount);
 	}
 	catch (...) {} // Logging must not interrupt owner completion.

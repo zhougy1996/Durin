@@ -13,7 +13,7 @@ Common commands:
 .\DevTool.bat dependency prepare --all --with-tests
 .\DevTool.bat dependency prepare --all --with-development
 .\DevTool.bat dependency prepare tracy tracy-tools
-.\DevTool.bat dependency prepare glm spdlog --config debug
+.\DevTool.bat dependency prepare glm glfw --config debug
 .\DevTool.bat dependency validate
 ```
 
@@ -141,7 +141,7 @@ Current example: `tracy-tools`
 
 ### Shared Install
 
-Current examples: `spdlog`, `glfw`, `rapidyaml`, `assimp`
+Current examples: `glfw`, `rapidyaml`, `assimp`
 
 - Source location: `Engine/External/Source/<Library>`
 - Build or install behavior: bootstrap clones source, configures it, and installs it into the shared install tree

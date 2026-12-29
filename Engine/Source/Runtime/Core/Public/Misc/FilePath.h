@@ -12,4 +12,10 @@ namespace Durin
 	{
 		return FFilePath(std::u8string(Text.begin(), Text.end()));
 	}
+
+	inline auto FilePathToUtf8(const FFilePath& Path) -> std::string
+	{
+		const auto Bytes = Path.generic_u8string();
+		return {reinterpret_cast<const char*>(Bytes.data()), Bytes.size()};
+	}
 }

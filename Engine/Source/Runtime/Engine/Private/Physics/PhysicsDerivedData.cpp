@@ -355,7 +355,7 @@ namespace Durin
 	{
 		if (const auto Result = PhysicsPrivate::TryMakePhysicsCollisionPayloadData(Geometry, OutPayload); !Result)
 		{
-			DURIN_ERROR_CATEGORY("PhysicsPayload", "{}", PhysicsPrivate::FormatPhysicsCollisionPayloadError(Result.error()));
+			DURIN_ERROR("[PhysicsPayload] {}", PhysicsPrivate::FormatPhysicsCollisionPayloadError(Result.error()));
 			return false;
 		}
 		return true;
@@ -365,7 +365,7 @@ namespace Durin
 	{
 		if (const auto Result = PhysicsPrivate::TryMakePhysicsCollisionGeometry(Payload, OutGeometry); !Result)
 		{
-			DURIN_ERROR_CATEGORY("PhysicsPayload", "{}", PhysicsPrivate::FormatPhysicsCollisionPayloadError(Result.error()));
+			DURIN_ERROR("[PhysicsPayload] {}", PhysicsPrivate::FormatPhysicsCollisionPayloadError(Result.error()));
 			return false;
 		}
 		return true;

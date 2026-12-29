@@ -237,7 +237,6 @@ namespace Durin
 			Context.Key("ActiveLogPath", Snapshot.ActiveLogPath.data());
 			Context.KeyUnsigned("LastAcceptedLogSequence", Snapshot.LastAcceptedLogSequence);
 			Context.KeyUnsigned("LastProcessedLogSequence", Snapshot.LastProcessedLogSequence);
-			Context.KeyUnsigned("LastDurableLogSequence", Snapshot.LastDurableLogSequence);
 			Context.Key("DumpPath", DumpPathUtf8.data());
 			if (ExceptionPointers && ExceptionPointers->ExceptionRecord
 				&& ReasonCode == EXCEPTION_ACCESS_VIOLATION

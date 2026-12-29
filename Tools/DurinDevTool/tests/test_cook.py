@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -17,6 +19,27 @@ from durin_dev_tool.registry import CommandRegistry
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 REPOSITORY = RepositoryContext.load(REPOSITORY_ROOT)
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_native_report_excludes_diagnostics_on_both_exit_paths(tmp_path, exit_code):
+    selection = SimpleNamespace(repository=SimpleNamespace(root=tmp_path),
+                                paths=SimpleNamespace(state_directory=tmp_path))
+    stderr = io.StringIO()
+    child = (
+        "import json, sys\n"
+        "print('early diagnostic', file=sys.stderr, flush=True)\n"
+        "print(json.dumps({'exit': int(sys.argv[1])}), flush=True)\n"
+        "print('late diagnostic', file=sys.stderr)\n"
+        "sys.exit(int(sys.argv[1]))"
+    )
+    report = cook.client.capture(
+        selection, cook.client.ASSET_EXECUTABLE, ["-c", child, str(exit_code)],
+        executable=Path(sys.executable), stderr=stderr, interruption_message="cancelled",
+        report_on_failure=True,
+    )
+    assert json.loads(report) == {"exit": exit_code}
+    assert stderr.getvalue().splitlines() == ["early diagnostic", "late diagnostic"]
 
 
 @pytest.mark.parametrize("structured", [False, True])

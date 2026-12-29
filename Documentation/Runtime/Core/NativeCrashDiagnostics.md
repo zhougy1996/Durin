@@ -4,7 +4,7 @@ Summary: Define the bounded local artifact and crash-readable lifecycle contract
 
 Modules: Core, Launch
 
-Last reviewed: 2026-09-23
+Last reviewed: 2026-12-29
 
 ## Ownership
 
@@ -29,7 +29,7 @@ dump.
 `Diagnostics/ProcessCrashContext.h` exposes:
 
 - fixed runtime, build, executable-log-path, and start-time storage;
-- atomic last-accepted, last-processed, and last-durable logger sequences.
+- atomic last-accepted and last-processed logger sequences.
 
 Snapshots use fixed arrays and bounded retry. They do not allocate, wait, lock,
 traverse engine objects, or expose Windows exception types.
@@ -38,9 +38,10 @@ Crash contexts do not track process phases or lifecycle breadcrumbs. Native dump
 or system crash reports provide execution context. Offline readers also accept
 older artifacts containing optional lifecycle fields.
 
-The logger publishes only at existing authority points. A larger accepted than
-processed sequence proves that queued tail records may be absent from the log;
-capture never tries to close that gap.
+Admission publishes the accepted sequence in queue order. Dispatch publishes
+the processed sequence after output attempts finish. Buffered or failed writes
+can leave even processed records absent from the file. Capture only reads
+these counters and never tries to drain pending output.
 
 ## Artifact contract
 

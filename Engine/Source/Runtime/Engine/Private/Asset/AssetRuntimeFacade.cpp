@@ -19,7 +19,7 @@ namespace Durin
 			std::optional<UnifiedError::FError> Error;
 			DObject* Object = LoadObject(Path, ExpectedClass, bWarn ? &Error : nullptr);
 			if (Error)
-				DURIN_WARN_CATEGORY("AssetSystem", "Object load failed: {}", Error->ToString());
+				DURIN_WARN("[AssetSystem] Object load failed: {}", Error->ToString());
 			return Object;
 		}
 

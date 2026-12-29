@@ -11,7 +11,6 @@ namespace Durin::MainFrame
 {
 	struct FConsoleSessionState;
 	class FConsoleToolAdapter;
-	auto LevelName(ELogLevel Level) -> const char*;
 	auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>;
 	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string;
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string;
@@ -20,7 +19,7 @@ namespace Durin::MainFrame
 	class FConsoleSession final : public FTickableEditorObject
 	{
 	public:
-		explicit FConsoleSession(DEditorEngine& Editor);
+		FConsoleSession(DEditorEngine& Editor, const FLogger& InLogger);
 		~FConsoleSession() override;
 		auto GetTickableEditor() const -> DEditorEngine* override { return &Host; }
 		auto Tick(float DeltaSeconds) noexcept -> void override;
@@ -51,6 +50,7 @@ namespace Durin::MainFrame
 		auto MarkRecordsChanged() -> void;
 		auto RefreshVisibleRecords() -> void;
 		DEditorEngine& Host;
+		const FLogger& Logger;
 		std::unique_ptr<FConsoleToolAdapter> ToolAdapter;
 		std::shared_ptr<FConsoleSessionState> State;
 		FConsoleCommandHandle ClearCommandHandle = 0;

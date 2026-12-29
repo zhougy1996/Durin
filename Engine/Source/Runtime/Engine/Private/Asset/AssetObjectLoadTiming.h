@@ -60,26 +60,26 @@ namespace Durin::AssetPrivate
 				"CopyDefaultProperties", "SerializeExports", "RestoreEditorState",
 				"ResolveReferences", "ValidateLoadedGraph", "PostLoad", "RestoreCustomVersions",
 				"ApplyOverrideLedger"};
-			DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadTiming root={} total_ms={:.3f} packages={}",
+			DURIN_DEBUG("[AssetLoad] ObjectLoadTiming root={} total_ms={:.3f} packages={}",
 				Root.ToString(), Milliseconds(Elapsed), Packages.size());
 			for (const auto& Package : Packages)
 			{
 				int64 Own = 0;
 				for (const auto& Phase : Package.Phases) Own += Phase.Inclusive - Phase.Children;
-				DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadPackage root={} package={} own_ms={:.3f} objects={} properties={}",
+				DURIN_DEBUG("[AssetLoad] ObjectLoadPackage root={} package={} own_ms={:.3f} objects={} properties={}",
 					Root.ToString(), Package.Path.ToString(), Milliseconds(Own), Package.Objects, Package.Properties);
-				DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadOverrideRestore root={} package={} fast_objects={} fallback_objects={} path_visits={}",
+				DURIN_DEBUG("[AssetLoad] ObjectLoadOverrideRestore root={} package={} fast_objects={} fallback_objects={} path_visits={}",
 					Root.ToString(), Package.Path.ToString(), Package.RestoreFastObjects, Package.RestoreFallbackObjects,
 					Package.RestorePathVisits);
 				for (size_t Reason = 1; Reason < Package.RestoreFallbackReasons.size(); ++Reason)
 					if (Package.RestoreFallbackReasons[Reason])
-						DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadOverrideFallback root={} package={} reason={} objects={}",
+						DURIN_DEBUG("[AssetLoad] ObjectLoadOverrideFallback root={} package={} reason={} objects={}",
 							Root.ToString(), Package.Path.ToString(), Reason, Package.RestoreFallbackReasons[Reason]);
 				for (size_t Index = 0; Index < Package.Phases.size(); ++Index)
 				{
 					const auto& Phase = Package.Phases[Index];
 					if (!Phase.Calls) continue;
-					DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadPhase root={} package={} phase={} inclusive_ms={:.3f} self_ms={:.3f} dependency_ms={:.3f} exclusive_ms={:.3f} calls={} objects={} properties={} object_visits={} property_visits={}",
+					DURIN_DEBUG("[AssetLoad] ObjectLoadPhase root={} package={} phase={} inclusive_ms={:.3f} self_ms={:.3f} dependency_ms={:.3f} exclusive_ms={:.3f} calls={} objects={} properties={} object_visits={} property_visits={}",
 						Root.ToString(), Package.Path.ToString(), Names[Index], Milliseconds(Phase.Inclusive),
 						Milliseconds(Phase.Inclusive - Phase.Dependencies), Milliseconds(Phase.Dependencies),
 						Milliseconds(Phase.Inclusive - Phase.Children), Phase.Calls, Package.Objects, Package.Properties, Phase.Objects, Phase.Properties);

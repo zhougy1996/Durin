@@ -48,7 +48,7 @@ namespace Durin::DerivedData::Private
 		auto Canceled = [&] { return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags); };
 		auto Failed = [&](std::string_view Message, FBuildOutput DiagnosticOutput = {})
 		{
-			DURIN_ERROR_CATEGORY("DerivedData", "{} build failed [{}]: {}", Action.GetFunction().Name,
+			DURIN_ERROR("[DerivedData] {} build failed [{}]: {}", Action.GetFunction().Name,
 				CacheKey.ToString(), Message);
 			return FBuildCompleteParams::Error(CacheKey, ExecutionFlags, std::string(Message), std::move(DiagnosticOutput));
 		};

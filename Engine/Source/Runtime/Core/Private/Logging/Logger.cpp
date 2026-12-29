@@ -1,150 +1,58 @@
 #include "Logging/Logger.h"
+#include "Logging/LogConfig.h"
+#include "Logging/LogConsole.h"
 #include "Logging/LogDispatchQueue.h"
+#include "Logging/LogFile.h"
+#include "Logging/LogMacros.h"
 #include "Diagnostics/ProcessCrashContext.h"
 #include "Profiling/Profiling.h"
 
 #include "CoreGlobals.h"
 #include "HAL/Platform.h"
-#include "HAL/PlatformProcess.h"
 #include "Misc/AppConfig.h"
+#include "Misc/EmergencyOutput.h"
+#include "Misc/FilePath.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
-#include "Misc/StartupFailure.h"
-#include "Misc/StringHelper.h"
 #include "Threading/RunnableThread.h"
-#include "spdlog/logger.h"
-#include "spdlog/sinks/rotating_file_sink.h"
-#include "spdlog/sinks/stdout_color_sinks.h"
 
 namespace Durin
 {
 	namespace
 	{
-		constexpr uint32 DefaultHistoryCapacity = 5000;
-		constexpr uint32 MinHistoryCapacity = 256;
 		constexpr uint32 MaxHistoryCapacity = 65536;
 		constexpr uint32 MinReadBatchSize = 1;
 		constexpr uint32 MaxReadBatchSize = 4096;
 
-		auto ToSpdLevel(ELogLevel Level) -> spdlog::level::level_enum
+		auto FormatMessageText(const FLogRecord& Record) -> std::string
 		{
-			return static_cast<spdlog::level::level_enum>(Level);
+			auto Text = std::format("[{}][{}] {}\n", LogLevelName(Record.Level), Record.Module, Record.Message);
+			std::ranges::replace(Text, '\033', '?');
+			return Text;
 		}
+	}
 
-		auto LevelName(ELogLevel Level) -> const char*
+	auto LogLevelName(ELogLevel Level) -> const char*
+	{
+		switch (Level)
 		{
-			switch (Level)
-			{
-			case ELogLevel::Trace: return "Trace";
-			case ELogLevel::Debug: return "Debug";
-			case ELogLevel::Info: return "Info";
-			case ELogLevel::Warn: return "Warn";
-			case ELogLevel::Error: return "Error";
-			case ELogLevel::Fatal: return "Fatal";
-			default: return "Unknown";
-			}
-		}
-
-		auto TryParseLogLevel(std::string_view Text, ELogLevel& OutLevel) -> bool
-		{
-			const std::string Normalized = StringUtils::FoldAscii(Text);
-			static const std::unordered_map<std::string_view, ELogLevel> Levels = {
-				{"trace", ELogLevel::Trace}, {"debug", ELogLevel::Debug}, {"info", ELogLevel::Info},
-				{"warn", ELogLevel::Warn}, {"warning", ELogLevel::Warn}, {"error", ELogLevel::Error},
-				{"fatal", ELogLevel::Fatal}, {"critical", ELogLevel::Fatal},
-			};
-			if (const auto Iterator = Levels.find(Normalized); Iterator != Levels.end())
-			{
-				OutLevel = Iterator->second;
-				return true;
-			}
-			return false;
-		}
-
-		auto SanitizeFileComponent(std::string Value) -> std::string
-		{
-			for (char& Character : Value)
-			{
-				if (!std::isalnum(static_cast<unsigned char>(Character)) && Character != '-' && Character != '_') Character = '_';
-			}
-			return Value.empty() ? "Durin" : Value;
-		}
-
-		auto SessionTimestamp() -> std::string
-		{
-			const std::time_t Time = std::time(nullptr);
-			std::tm LocalTime{};
-#ifdef _WIN32
-			localtime_s(&LocalTime, &Time);
-#else
-			localtime_r(&Time, &LocalTime);
-#endif
-			std::array<char, 32> Buffer{};
-			std::strftime(Buffer.data(), Buffer.size(), "%Y%m%d-%H%M%S", &LocalTime);
-			return Buffer.data();
-		}
-
-		auto IsRotationStem(std::string_view Stem) -> bool
-		{
-			const size_t Dot = Stem.find_last_of('.');
-			return Dot != std::string_view::npos && Dot + 1 < Stem.size() &&
-				std::ranges::all_of(Stem.substr(Dot + 1), [](unsigned char Character) { return std::isdigit(Character); });
-		}
-
-		auto CleanupOldSessions(const std::filesystem::path& Directory, std::string_view Prefix, uint32 MaxSessions) -> void
-		{
-			struct FSessionFile
-			{
-				std::filesystem::path Path;
-				std::filesystem::file_time_type WriteTime;
-			};
-			std::vector<FSessionFile> Sessions;
-			std::error_code Error;
-			for (const std::filesystem::directory_entry& Entry : std::filesystem::directory_iterator(Directory, Error))
-			{
-				if (Error || !Entry.is_regular_file()) continue;
-				const std::filesystem::path Path = Entry.path();
-				const std::string Name = Path.filename().string();
-				if (!Name.starts_with(Prefix) || Path.extension() != ".log" || IsRotationStem(Path.stem().string())) continue;
-				Sessions.push_back({Path, Entry.last_write_time(Error)});
-			}
-			if (Sessions.size() < MaxSessions) return;
-			std::ranges::sort(Sessions, {}, &FSessionFile::WriteTime);
-			const size_t RemoveCount = Sessions.size() - MaxSessions + 1;
-			for (size_t Index = 0; Index < RemoveCount; ++Index)
-			{
-				const std::string BaseStem = Sessions[Index].Path.stem().string();
-				for (const std::filesystem::directory_entry& Entry : std::filesystem::directory_iterator(Directory, Error))
-				{
-					if (Error) break;
-					const std::filesystem::path Candidate = Entry.path();
-					const std::string Stem = Candidate.stem().string();
-					if (Candidate.extension() == ".log" && (Stem == BaseStem || Stem.starts_with(BaseStem + ".")))
-					{
-						std::filesystem::remove(Candidate, Error);
-						Error.clear();
-					}
-				}
-			}
+		case ELogLevel::Trace: return "Trace";
+		case ELogLevel::Debug: return "Debug";
+		case ELogLevel::Info: return "Info";
+		case ELogLevel::Warn: return "Warn";
+		case ELogLevel::Error: return "Error";
+		case ELogLevel::Fatal: return "Fatal";
+		default: return "Unknown";
 		}
 	}
 
 	class FLogger::FImpl
 	{
 	public:
-		auto ShouldLog(ELogLevel Level) const -> bool
-		{
-			// Session history is intentionally unfiltered; sink thresholds are presentation policies.
-			if (HistoryCapacity.load(std::memory_order_relaxed) > 0) return true;
-			const int32 NumericLevel = static_cast<int32>(Level);
-			return NumericLevel >= ConsoleLevel.load(std::memory_order_relaxed) ||
-				NumericLevel >= FileLevel.load(std::memory_order_relaxed);
-		}
-
-		auto BuildRecord(ELogLevel Level, std::source_location Loc, std::string_view Module, std::string_view Category,
+		auto BuildRecord(ELogLevel Level, std::source_location Loc, std::string_view Module,
 			std::string Message) const -> FLogRecord
 		{
-			FLogRecord Record(Module, Category);
+			FLogRecord Record(Module);
 			Record.Timestamp = std::chrono::system_clock::now();
 			Record.Level = Level;
 			Record.ThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -165,17 +73,36 @@ namespace Durin
 			auto NextFlush = std::chrono::steady_clock::now() + Interval;
 			for (;;)
 			{
-				FLogRecord Record;
-				const auto Result = Queue.TakeUntil(Record, NextFlush);
-				if (Result == Private::FLogDispatchQueue::ERead::Closed) return;
-				if (Result == Private::FLogDispatchQueue::ERead::Record)
-				{
-					ProcessRecord(Record);
-					Queue.Complete(Record);
-				}
-				if (std::chrono::steady_clock::now() >= NextFlush)
+				auto Item = Queue.TakeUntil(NextFlush);
+				using FQueue = Private::FLogDispatchQueue;
+				if (const auto* Stop = std::get_if<FQueue::EStop>(&Item); Stop && *Stop == FQueue::EStop::Closed)
 				{
 					FlushSinks();
+					return;
+				}
+				if (const auto* Drops = std::get_if<FQueue::FDrops>(&Item))
+				{
+					const auto [Trace, Debug, Info, Warn] = Drops->Counts;
+					auto Summary = BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core",
+						std::format("Dropped {} log records (trace {}, debug {}, info {}, warn {}) because the async queue was full.",
+							Trace + Debug + Info + Warn, Trace, Debug, Info, Warn));
+					Summary.Sequence = Drops->Sequence;
+					Item = std::move(Summary);
+				}
+				if (const auto* Record = std::get_if<FLogRecord>(&Item))
+				{
+					try { ProcessRecord(*Record); }
+					catch (const std::exception&)
+					{
+						Private::WriteEmergency("Log record output failed.\n");
+					}
+					PublishProcessCrashLogProcessed(Record->Sequence);
+				}
+				auto* Marker = std::get_if<std::promise<void>>(&Item);
+				if (Marker || std::chrono::steady_clock::now() >= NextFlush)
+				{
+					FlushSinks();
+					if (Marker) Marker->set_value();
 					NextFlush = std::chrono::steady_clock::now() + Interval;
 				}
 			}
@@ -184,8 +111,8 @@ namespace Durin
 		auto AppendHistory(const FLogRecord& Record) -> void
 		{
 			std::scoped_lock Lock(HistoryMutex);
-			if (History.size() == Settings.HistoryCapacity) History.pop_front();
-			History.push_back(Record);
+			if (History->size() == Settings.HistoryCapacity) History->pop_front();
+			History->push_back(Record);
 		}
 
 		auto ReadRecords(uint64 NextSequence, uint32 MaxRecords) const -> FLogReadResult
@@ -194,21 +121,21 @@ namespace Durin
 			Result.NextSequence = NextSequence;
 			const uint32 BatchSize = std::clamp(MaxRecords, MinReadBatchSize, MaxReadBatchSize);
 			std::scoped_lock Lock(HistoryMutex);
-			if (History.empty()) return Result;
+			if (!History || History->empty()) return Result;
 
-			Result.OldestAvailableSequence = History.front().Sequence;
-			Result.NewestAvailableSequence = History.back().Sequence;
+			Result.OldestAvailableSequence = History->front().Sequence;
+			Result.NewestAvailableSequence = History->back().Sequence;
 			uint64 ReadSequence = NextSequence;
 			if (ReadSequence < Result.OldestAvailableSequence)
 			{
 				Result.EvictedRecordCount = Result.OldestAvailableSequence - ReadSequence;
 				ReadSequence = Result.OldestAvailableSequence;
 			}
-			const auto First = std::ranges::lower_bound(History, ReadSequence, {}, &FLogRecord::Sequence);
-			const size_t Available = static_cast<size_t>(std::distance(First, History.end()));
+			const auto First = std::ranges::lower_bound(*History, ReadSequence, {}, &FLogRecord::Sequence);
+			const size_t Available = static_cast<size_t>(std::distance(First, History->end()));
 			const size_t Count = std::min<size_t>(Available, BatchSize);
 			Result.Records.reserve(Count);
-			for (auto Iterator = First; Iterator != History.end() && Result.Records.size() < Count; ++Iterator)
+			for (auto Iterator = First; Iterator != History->end() && Result.Records.size() < Count; ++Iterator)
 			{
 				Result.Records.push_back(*Iterator);
 			}
@@ -216,107 +143,87 @@ namespace Durin
 			return Result;
 		}
 
-		auto ProcessRecord(const FLogRecord& Record) -> void
+		auto MinimumOutputLevel() const -> ELogLevel
 		{
-			AppendHistory(Record);
-			const std::string_view Category = Record.GetCategory();
-			if (ConsoleLogger && static_cast<int32>(Record.Level) >= ConsoleLevel.load(std::memory_order_relaxed))
-			{
-				try
-				{
-					const spdlog::source_loc Source{Record.File.c_str(), static_cast<int>(Record.Line), Record.Function.c_str()};
-					const std::string Payload = std::format("[{}] {}", Category, Record.Message);
-					ConsoleLogger->log(Record.Timestamp, Source, ToSpdLevel(Record.Level),
-						spdlog::string_view_t(Payload.data(), Payload.size()));
-				}
-				catch (const std::exception& Error)
-				{
-					WriteFallbackText(std::format("Console log sink failure: {}", Error.what()));
-				}
-				catch (...)
-				{
-					WriteFallbackText("Console log sink failed with an unknown exception.");
-				}
-			}
-			if (FileLogger && static_cast<int32>(Record.Level) >= FileLevel.load(std::memory_order_relaxed))
-			{
-				try
-				{
-					const spdlog::source_loc Source{Record.File.c_str(), static_cast<int>(Record.Line), Record.Function.c_str()};
-					const std::string Scope = Category == Record.Module
-						? std::format("[{}]", Record.Module)
-						: std::format("[{}][{}]", Record.Module, Category);
-					const std::string Payload = std::format("[#{}][{}:{}]{} {}", Record.Sequence,
-						Record.ThreadId, Record.ThreadName, Scope, Record.Message);
-					FileLogger->log(Record.Timestamp, Source, ToSpdLevel(Record.Level),
-						spdlog::string_view_t(Payload.data(), Payload.size()));
-				}
-				catch (const std::exception& Error)
-				{
-					WriteFallbackText(std::format("File log sink failure: {}", Error.what()));
-				}
-				catch (...)
-				{
-					WriteFallbackText("File log sink failed with an unknown exception.");
-				}
-			}
-			if (Record.Level >= ELogLevel::Error) FlushSinks();
+			if (History) return ELogLevel::Trace;
+			if (!ConsoleEnabled && !File.IsOpen()) return ELogLevel::Error;
+			return std::min(ConsoleEnabled ? Settings.ConsoleLevel : ELogLevel::Fatal,
+				File.IsOpen() ? Settings.FileLevel : ELogLevel::Fatal);
 		}
 
-		auto FlushSinks() const -> void
+		auto DisableFile() -> void
 		{
-			const auto Flush = [this](const std::shared_ptr<spdlog::logger>& Logger, std::string_view Name) {
-				if (!Logger) return;
-				try
+			File.Close();
+			MinimumLevel.store(MinimumOutputLevel(), std::memory_order_relaxed);
+			Private::WriteEmergency("Log file write or flush failed. File logging disabled.\n");
+		}
+
+		auto ProcessRecord(const FLogRecord& Record) -> void
+		{
+			if (History) AppendHistory(Record);
+			const bool ToConsole = ConsoleEnabled && Record.Level != ELogLevel::Fatal && Record.Level >= Settings.ConsoleLevel;
+			const bool ToFile = File.IsOpen() && Record.Level >= Settings.FileLevel;
+			if (!ToConsole && !ToFile)
+			{
+				if (!ConsoleEnabled && !File.IsOpen() && Record.Level == ELogLevel::Error) WriteFallback(Record);
+				return;
+			}
+
+			const auto Time = std::chrono::system_clock::to_time_t(Record.Timestamp);
+			std::tm Local{};
+#if defined(_WIN32)
+			localtime_s(&Local, &Time);
+#else
+			localtime_r(&Time, &Local);
+#endif
+			char Stamp[32]{};
+			std::strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", &Local);
+			const auto Text = FormatMessageText(Record);
+			if (ToConsole && !Private::WriteLogConsole(Settings.Console, Record.Level, std::format("[{}]{}", Stamp + 11, Text)))
+			{
+				ConsoleEnabled = false;
+				MinimumLevel.store(MinimumOutputLevel(), std::memory_order_relaxed);
+				Private::WriteEmergency("Console log write failed.\n");
+				Private::WriteEmergency(Text);
+			}
+			if (ToFile)
+			{
+				const auto Source = std::string_view(Record.File).substr(Record.File.find_last_of("/\\") + 1);
+				const auto Millis = std::chrono::duration_cast<std::chrono::milliseconds>(Record.Timestamp.time_since_epoch()).count() % 1000;
+				auto Line = std::format("[{}.{:03}][#{}][{}:{}][{}:{}]", Stamp, Millis, Record.Sequence,
+					Record.ThreadId, Record.ThreadName, Source, Record.Line);
+				std::ranges::replace(Line, '\033', '?');
+				Line += Text;
+				if (!File.Write(Line))
 				{
-					Logger->flush();
+					DisableFile();
+					if (!ToConsole && Record.Level != ELogLevel::Fatal) Private::WriteEmergency(Text);
 				}
-				catch (const std::exception& Error)
-				{
-					WriteFallbackText(std::format("{} log sink flush failure: {}", Name, Error.what()));
-				}
-				catch (...)
-				{
-					WriteFallbackText(std::format("{} log sink flush failed with an unknown exception.", Name));
-				}
-			};
-			Flush(ConsoleLogger, "Console");
-			Flush(FileLogger, "File");
+			}
+		}
+
+		auto FlushSinks() -> void
+		{
+			if (File.IsOpen() && !File.Flush()) DisableFile();
 		}
 
 		auto WriteFallback(const FLogRecord& Record) const -> void
 		{
-			const std::string_view Category = Record.GetCategory();
-			if (Category == Record.Module)
-			{
-				WriteFallbackText(std::format("[{}][{}] {}", LevelName(Record.Level), Record.Module, Record.Message));
-				return;
-			}
-			WriteFallbackText(std::format("[{}][{}][{}] {}", LevelName(Record.Level), Record.Module, Category, Record.Message));
-		}
-
-		auto WriteFallbackText(std::string_view Text) const -> void
-		{
-			std::scoped_lock Lock(FallbackMutex);
-			std::fprintf(stderr, "%.*s\n", static_cast<int>(Text.size()), Text.data());
-			std::fflush(stderr);
+			Private::WriteEmergency(FormatMessageText(Record));
 		}
 
 		std::mutex LifecycleMutex;
-		Private::FLogDispatchQueue Queue;
+		Private::FLogDispatchQueue Queue{PublishProcessCrashLogAccepted};
 		FLogSettings Settings;
 		std::jthread DispatchThread;
-		std::atomic<uint32> HistoryCapacity = DefaultHistoryCapacity;
 
 		mutable std::mutex HistoryMutex;
-		std::deque<FLogRecord> History;
+		std::optional<std::deque<FLogRecord>> History;
+		// Producers never inspect session settings or sink lifetimes.
+		std::atomic<ELogLevel> MinimumLevel{ELogLevel::Trace};
 
-		std::shared_ptr<spdlog::logger> ConsoleLogger;
-		std::shared_ptr<spdlog::logger> FileLogger;
-		std::atomic<int32> ConsoleLevel{static_cast<int32>(ELogLevel::Debug)};
-		std::atomic<int32> FileLevel{static_cast<int32>(ELogLevel::Trace)};
-
-		mutable std::mutex FallbackMutex;
+		bool ConsoleEnabled = true;
+		Private::FLogFile File;
 	};
 
 	FLogger::FLogger() : Impl(std::make_unique<FImpl>())
@@ -334,14 +241,25 @@ namespace Durin
 		return Instance;
 	}
 
-	auto FLogger::ShouldLog(ELogLevel Level) const -> bool
+	auto FLogger::LogFatal(std::source_location Loc, std::string_view Module,
+		std::string_view Message) const noexcept -> void
 	{
-		return Impl->ShouldLog(Level);
+		char Line[1280];
+		const int Count = std::snprintf(Line, sizeof(Line), "[Fatal][%.*s] %.*s\n",
+			static_cast<int>(std::min<size_t>(Module.size(), 192)), Module.empty() ? "" : Module.data(),
+			static_cast<int>(std::min<size_t>(Message.size(), 1024)), Message.empty() ? "" : Message.data());
+		if (Count > 0) Private::WriteEmergency({Line, std::min(static_cast<size_t>(Count), sizeof(Line) - 1)});
+		try
+		{
+			Impl->Queue.Submit(Impl->BuildRecord(ELogLevel::Fatal, Loc, Module, std::string(Message.substr(0, 1024))));
+		}
+		catch (...) {} // The caller must still reach its termination policy.
 	}
 
-	auto FLogger::LogInternal(ELogLevel Level, std::source_location Loc, std::string_view Module, std::string_view Category,
+	auto FLogger::LogInternal(ELogLevel Level, std::source_location Loc, std::string_view Module,
 		std::string_view Fmt, std::format_args Args) const -> void
 	{
+		if (Level < Impl->MinimumLevel.load(std::memory_order_relaxed)) return;
 		std::string Message;
 		try
 		{
@@ -351,14 +269,8 @@ namespace Durin
 		{
 			Message = std::format("Log formatting failed: {} (format: {})", Error.what(), Fmt);
 		}
-		FLogRecord Record = Impl->BuildRecord(Level, Loc, Module, Category, std::move(Message));
+		FLogRecord Record = Impl->BuildRecord(Level, Loc, Module, std::move(Message));
 		if (!Impl->Queue.Submit(std::move(Record))) Impl->WriteFallback(Record);
-	}
-
-	auto FLogger::SetConsoleLogLevel(ELogLevel Level) -> void
-	{
-		Impl->ConsoleLevel.store(static_cast<int32>(Level), std::memory_order_relaxed);
-		if (Impl->ConsoleLogger) Impl->ConsoleLogger->set_level(ToSpdLevel(Level));
 	}
 
 	auto FLogger::ReadRecords(uint64 NextSequence, uint32 MaxRecords) const -> FLogReadResult
@@ -373,141 +285,79 @@ namespace Durin
 
 		FLogSettings Settings = InSettings;
 		Settings.QueueCapacity = std::clamp(Settings.QueueCapacity, 256u, 1024u * 1024u);
-		Settings.HistoryCapacity = std::clamp(Settings.HistoryCapacity, MinHistoryCapacity, MaxHistoryCapacity);
+		Settings.HistoryCapacity = std::min(Settings.HistoryCapacity, MaxHistoryCapacity);
 		Settings.FlushIntervalMilliseconds = std::clamp(Settings.FlushIntervalMilliseconds, 50u, 60000u);
 		Settings.MaxFileSizeBytes = std::clamp<uint64>(Settings.MaxFileSizeBytes, 1024ull, 1024ull * 1024ull * 1024ull);
 		Settings.MaxFilesPerSession = std::clamp(Settings.MaxFilesPerSession, 1u, 100u);
 		Settings.MaxSessions = std::clamp(Settings.MaxSessions, 1u, 1000u);
-		if (Settings.LogDirectory.empty()) Settings.LogDirectory = FPaths::LaunchLogsDir();
-		Settings.RuntimeVariant = SanitizeFileComponent(Settings.RuntimeVariant);
-
-		std::shared_ptr<spdlog::logger> ConsoleLogger;
-		std::shared_ptr<spdlog::logger> FileLogger;
-		std::string ActiveLogPath;
-		std::string FileFailure;
-		PublishProcessCrashLogAccepted(0);
+		if (Settings.LogDirectory.empty()) Settings.LogDirectory = FilePathFromUtf8(FPaths::LaunchLogsDir());
 		PublishProcessCrashLogProcessed(0);
-		PublishProcessCrashLogDurable(0);
-		try
-		{
-			auto ConsoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-			ConsoleSink->set_level(ToSpdLevel(Settings.ConsoleLevel));
-			ConsoleSink->set_pattern("[%H:%M:%S][%^%l%$]%v");
-			ConsoleLogger = std::make_shared<spdlog::logger>("DurinConsole", ConsoleSink);
-			ConsoleLogger->set_level(spdlog::level::trace);
-		}
-		catch (const std::exception& Error)
-		{
-			Impl->WriteFallbackText(std::format("Failed to initialize console logger: {}", Error.what()));
-		}
-
-		try
-		{
-			const std::filesystem::path Directory(Settings.LogDirectory);
-			std::filesystem::create_directories(Directory);
-			const std::string Prefix = "Durin-" + Settings.RuntimeVariant + "-";
-			CleanupOldSessions(Directory, Prefix, Settings.MaxSessions);
-			const std::string FileName = std::format("{}{}-{}.log", Prefix, SessionTimestamp(), FPlatformProcess::CurrentProcessId());
-			ActiveLogPath = (Directory / FileName).string();
-			auto FileSink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-				ActiveLogPath, static_cast<size_t>(Settings.MaxFileSizeBytes), Settings.MaxFilesPerSession - 1, false);
-			FileSink->set_level(ToSpdLevel(Settings.FileLevel));
-			FileSink->set_pattern("[%Y-%m-%d %H:%M:%S.%e][%l][%s:%#] %v");
-			FileLogger = std::make_shared<spdlog::logger>("DurinFile", FileSink);
-			FileLogger->set_level(spdlog::level::trace);
-		}
-		catch (const std::exception& Error)
-		{
-			FileFailure = Error.what();
-			Impl->WriteFallbackText(std::format("File logging disabled: {}", FileFailure));
-			if (const auto* Context = GetRuntimePathContext(); Context && Context->bStaged) return false;
-		}
-
-		const auto ErrorHandler = [Impl = Impl.get()](const std::string& Error) {
-			Impl->WriteFallbackText(std::format("spdlog error: {}", Error));
-		};
-		if (ConsoleLogger) ConsoleLogger->set_error_handler(ErrorHandler);
-		if (FileLogger) FileLogger->set_error_handler(ErrorHandler);
-		PublishProcessCrashLogPath(ActiveLogPath);
-
+		PublishProcessCrashLogAccepted(0);
+		PublishProcessCrashLogPath("");
 		Impl->Settings = std::move(Settings);
-		Impl->HistoryCapacity.store(Impl->Settings.HistoryCapacity, std::memory_order_relaxed);
-		Impl->ConsoleLogger = std::move(ConsoleLogger);
-		Impl->FileLogger = std::move(FileLogger);
-		Impl->ConsoleLevel.store(static_cast<int32>(Impl->Settings.ConsoleLevel), std::memory_order_relaxed);
-		Impl->FileLevel.store(static_cast<int32>(Impl->Settings.FileLevel), std::memory_order_relaxed);
+		Impl->ConsoleEnabled = true;
 		std::optional<FLogRecord> Warning;
-		if (!FileFailure.empty())
-			Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core", "Logging",
-				std::format("File logging disabled: {}", FileFailure));
+		bool Opened = false;
+		try { Opened = Impl->File.Open(Impl->Settings); }
+		catch (const std::filesystem::filesystem_error&) {}
+		if (!Opened)
+		{
+			Impl->File.Close();
+			Private::WriteEmergency("Could not open session log. File logging disabled.\n");
+			if (const auto* Context = GetRuntimePathContext(); Context && Context->bStaged) return false;
+			Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core",
+				"Could not open session log. File logging disabled.");
+		}
+		if (Impl->Settings.HistoryCapacity)
+		{
+			std::scoped_lock Lock(Impl->HistoryMutex);
+			Impl->History.emplace();
+		}
+
 		Impl->Queue.Open(Impl->Settings.QueueCapacity, std::move(Warning));
+		Impl->MinimumLevel.store(Impl->MinimumOutputLevel(), std::memory_order_relaxed);
 		Impl->DispatchThread = std::jthread([Impl = Impl.get()] { Impl->DispatchLoop(); });
 		return true;
 	}
 
 	auto FLogger::Flush() -> void
 	{
-		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-		Impl->Queue.WaitUntilIdle();
-		Impl->FlushSinks();
+		std::future<void> Done;
+		{
+			std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
+			Done = Impl->Queue.RequestFlush();
+		}
+		if (Done.valid()) Done.get();
 	}
 
 	auto FLogger::Shutdown() -> void
 	{
 		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
 		if (!Impl->DispatchThread.joinable()) return;
+		Impl->MinimumLevel.store(ELogLevel::Trace, std::memory_order_relaxed);
 		Impl->Queue.Close();
 		Impl->DispatchThread.join();
-		Impl->FlushSinks();
-		// Release file handles before callers remove the session directory.
-		Impl->FileLogger.reset();
-		Impl->ConsoleLogger.reset();
+		// A sink failure during drain may have raised the admission threshold.
+		Impl->File.Close();
+		Impl->MinimumLevel.store(ELogLevel::Trace, std::memory_order_relaxed);
 		std::scoped_lock Lock(Impl->HistoryMutex);
-		Impl->History.clear();
+		Impl->History.reset();
 	}
 
-	auto StringToLogLevel(std::string_view InLogLevel, ELogLevel DefaultLevel) -> ELogLevel
-	{
-		ELogLevel Level = DefaultLevel;
-		return TryParseLogLevel(InLogLevel, Level) ? Level : DefaultLevel;
-	}
-
-	auto LoggerInit() -> void
+	auto LoggerInit(ELogConsole Console, ELogHistory History, std::filesystem::path LogDirectory) -> bool
 	{
 		FLogSettings Settings;
 #if DURIN_BUILD_SHIPPING
 		Settings.ConsoleLevel = ELogLevel::Info;
 		Settings.FileLevel = ELogLevel::Info;
 #endif
-		Settings.LogDirectory = FPaths::LaunchLogsDir();
+		Settings.Console = Console;
+		Settings.LogDirectory = std::move(LogDirectory);
 		Settings.RuntimeVariant = DURIN_RUNTIME_VARIANT;
-
-		std::vector<std::string> InvalidLevels;
-		const FYamlNodeView Logging = GetModuleConfig("Core").GetView("Logging");
-		const auto ReadLevel = [&InvalidLevels](const FYamlNodeView& Node, ELogLevel DefaultLevel, std::string_view Name) {
-			if (!Node.IsValid()) return DefaultLevel;
-			ELogLevel Level = DefaultLevel;
-			const std::string Text = Node.GetString();
-			if (!TryParseLogLevel(Text, Level)) InvalidLevels.push_back(std::format("{}={}", Name, Text));
-			return Level;
-		};
-		if (Logging.IsMap())
-		{
-			Settings.ConsoleLevel = ReadLevel(Logging.GetView("ConsoleLevel"), Settings.ConsoleLevel, "Logging.ConsoleLevel");
-			Settings.FileLevel = ReadLevel(Logging.GetView("FileLevel"), Settings.FileLevel, "Logging.FileLevel");
-			Settings.QueueCapacity = static_cast<uint32>(std::min<uint64>(Logging.GetView("QueueCapacity").GetUInt(Settings.QueueCapacity), 1024ull * 1024ull));
-			Settings.HistoryCapacity = static_cast<uint32>(std::min<uint64>(Logging.GetView("HistoryCapacity").GetUInt(Settings.HistoryCapacity), MaxHistoryCapacity));
-			Settings.FlushIntervalMilliseconds = static_cast<uint32>(std::min<uint64>(Logging.GetView("FlushIntervalMilliseconds").GetUInt(Settings.FlushIntervalMilliseconds), 60000));
-			const uint64 MaxFileSizeMiB = std::min<uint64>(Logging.GetView("MaxFileSizeMiB").GetUInt(Settings.MaxFileSizeBytes / (1024ull * 1024ull)), 1024);
-			Settings.MaxFileSizeBytes = MaxFileSizeMiB * 1024ull * 1024ull;
-			Settings.MaxFilesPerSession = static_cast<uint32>(std::min<uint64>(Logging.GetView("MaxFilesPerSession").GetUInt(Settings.MaxFilesPerSession), 100));
-			Settings.MaxSessions = static_cast<uint32>(std::min<uint64>(Logging.GetView("MaxSessions").GetUInt(Settings.MaxSessions), 1000));
-		}
-
-		FLogger& Logger = FLogger::Get();
-		if (!Logger.Initialize(Settings))
-			ExitOnStartupFailure("Logger", "Could not initialize runtime logging.");
-		for (const std::string& Invalid : InvalidLevels) DURIN_WARN("Invalid log level {}; using the configured default.", Invalid);
+		const auto Warnings = Private::ApplyLogConfig(GetModuleConfig("Core").GetView("Logging"), History, Settings);
+		if (!FLogger::Get().Initialize(Settings)) return false;
+		for (const auto& Warning : Warnings) DURIN_WARN("{}. Using the configured default.", Warning);
+		return true;
 	}
 
 	auto LoggerShutdown() -> void

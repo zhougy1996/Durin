@@ -4,7 +4,7 @@ Summary: Define accepted CPU work, typed ownership, dependencies, cancellation, 
 
 Modules: Core
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 ## Public Behavior Contracts
 
@@ -88,8 +88,9 @@ an always-enabled Core contract diagnostic at the point of detection. Dependency
 diagnostics identify the affected task when available. Internal pipe launch
 options, activation and dependency bookkeeping use development checks. Shipping
 retains the admission and direct self-dependency guards. Allocation failure and an
-exception escaping a task body are fatal. The executor logs the task name and the
-exception message when available. Operations return recoverable errors in their results.
+exception escaping a task body are fatal. The executor reports the task name and available
+exception text directly to stderr before calling `std::terminate`. Operations
+return recoverable errors in their results.
 
 `Tasks/Task.h` exposes the common task handle and wait operations.
 `Tasks/TaskScheduler.h` owns scheduler lifecycle, queue pumping and diagnostics.

@@ -31,6 +31,7 @@
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformProcess.h"
+#include "Logging/Logger.h"
 #include "Misc/StartupFailure.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Paths.h"
@@ -124,7 +125,8 @@ namespace Durin
 			DURIN_ERROR("Application configuration failed: {}", ConfigError);
 			return false;
 		}
-		LoggerInit();
+		if (!LoggerInit(ELogConsole::Stdout, DURIN_WITH_EDITOR ? ELogHistory::Configured : ELogHistory::Disabled))
+			ExitOnStartupFailure("Logger", "Could not initialize runtime logging.");
 		DURIN_INFO(STR("Engine starting: Durin {}"), GetEngineVersionString());
 #if DURIN_WITH_TRACY
 		if (const char* TracyPort = std::getenv("TRACY_PORT"))
