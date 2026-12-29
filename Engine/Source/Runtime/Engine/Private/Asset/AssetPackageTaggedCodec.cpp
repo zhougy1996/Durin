@@ -286,16 +286,4 @@ namespace Durin::AssetPrivate::TaggedPackage
 		if (!Id.IsValid()) Id.A = 1;
 		return Id;
 	}
-
-	auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,
-		FAssetPackageEncodedClosure& OutClosure) -> ObjectPackage::FPackageWriterResult
-	{
-		FAssetPackageEncodedClosure Closure;
-		ObjectPackage::FPackageWriterResult Diagnostic;
-		if (!(Diagnostic = ObjectPackage::WritePackage(Linker, Closure.PackageBytes,
-			Closure.BulkBytes)))
-			return Diagnostic;
-		OutClosure = std::move(Closure);
-		return {};
-	}
 }

@@ -1,6 +1,5 @@
 #include "DObject/PackageCapture.h"
 #include "DObject/PackageContainer.h"
-#include "DObject/PackagePersistence.h"
 #include "PackageDefaults.h"
 #include "PropertyIdentityPrivate.h"
 #include "DObject/OverridableManager.h"
@@ -1496,10 +1495,9 @@ namespace Durin
 		return Error;
 	}
 
-	auto FSavePackageContext::Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
-		FPackageExportSnapshot* OutExports) const -> std::expected<void, FPackageCaptureError>
+	auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
+		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
 	{
-		const auto& Policy = Options.Capture;
 		check(IsInGameThread());
 		if (Package && !Package->IsAssetPackage())
 		{
@@ -1604,7 +1602,7 @@ namespace Durin
 		if (Graph.Objects.size() > ArchiveMaxFields)
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology,
 				.Actual = Graph.Objects.size(), .Expected = ArchiveMaxFields});
-		const bool bDelta = Options.Mode == EPackageSaveMode::Delta && !Policy.bCooking
+		const bool bDelta = Mode == EPackageSaveMode::Delta && !Policy.bCooking
 			&& (!Policy.SaveOverrides || Policy.SaveOverrides->IsEmpty());
 		if (bDelta)
 		{

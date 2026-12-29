@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Ownership and Entry Points
 
@@ -17,7 +17,7 @@ asset fields and binds live references. Detached reads require neither
 the asset registry nor a running loader.
 
 `DPackage::Save(FPackageSaveOptions)` and
-`FSavePackageContext{Options}.SaveAsync(Package)` persist
+`DPackage::SaveAsync(FPackageSaveOptions)` persist
 ordinary reflected package files without Engine or an initialized asset registry.
 They do not admit assets, prepare texture payloads, validate catalog dependencies,
 or publish asset metadata. Asset callers continue through the
@@ -40,45 +40,34 @@ still follows the Core mount/path contract; explicit physical destinations do no
 require the asset runtime. Private prepared graphs are owned by Engine publication
 and are not admitted by these ordinary save members.
 
-`FSavePackageContext` owns effective `FPackageSaveOptions` and a shared
-`IPackageWriter`. Both save paths prepare one operation that captures the package,
-stages the main and bulk files, commits them and notifies listeners. The synchronous
-path runs these steps inline without a scheduler. For verified saves,
-`ObjectPackage::WritePackage` produces `FPackageMetadata` while encoding the
-Registry section. The optional save result uses the serialized export indices,
-asset order and deduplicated dependencies. Preparation passes it to the asset
-layer on success. A captured Linker owns its logical metadata. Encoding
-recomputes file facts after export remapping and bulk placement.
-A verified commit returns a file stamp
-even if backup cleanup fails.
-`Capture` applies the save mode and archive target. `BeginWrite` transfers detached
-file descriptors and buffers without recapturing objects.
+`FPackageSaveOptions::Writer` selects an output backend. An empty selection
+uses the file writer. Both entry points keep the writer alive through the
+operation. CoreDObject owns completion, including failure recovery and Dirty
+state. Engine supplies an optional `IPackageSavePolicy` for metadata validation,
+destination checks and publication. A verified `FCommittedPackage` carries
+the stamp and metadata for the encoded revision even on backup cleanup
+failure. Metadata must match the encoded asset order, export indices and
+dependencies.
 
-`FSavePackageContext::Capture` uses the same [harvest and export path](Serialization.md#package-harvest-and-export-writing)
-for all saves. Delta compares reflected properties with paired defaults during
-export writing. Complete, cooked and substituted exports retain every selected value.
-Capture returns `std::expected<void, FPackageCaptureError>` without diagnostic output parameters. Errors own
-object/field identities, routes and numeric bounds, retain path, default graph, property identity,
-property-value and snapshot causes, and preserve Archive code/path. Capture
-publishes the Linker only on success. Internal container adaptation rejects missing
-child descriptors and propagates recursive failures. `ToString`
-owns prose; `ToError` converts a failed capture once into an owning
-`PackageCapture` error, preserving identities, field routes and bounds.
+`CapturePackage(Package, OutLinker, Mode, Policy)` produces detached linker
+tables only on success. It requires no writer, destination or scheduler.
+Cook can transform those tables before encoding. See
+[package serialization](Serialization.md#package-harvest-and-export-writing)
+for Delta, Complete and capture validation. A failed capture returns an
+owning `FPackageCaptureError`. Its conversion to a `PackageCapture` error
+preserves the underlying cause, object and field identities, archive code,
+path and numeric bounds where applicable.
 
 `FObjectSaveOverrides` indexes non-mutating edits by object and reflected
 property. An object entry without edits omits the whole subtree. A property
-entry without a snapshot omits that property. Capture resolves the object
-entry once on archive entry and releases restored values on exit.
-Its mutation APIs return `std::expected<void, FSaveOverrideError>`
+entry without a snapshot omits that property. Override mutations return `std::expected<void, FSaveOverrideError>`
 with owned object/property identities, exact layout/type mismatch facts, and
 typed property-value or snapshot causes. Failed replacement preparation publishes
 no new object entry or property override. `ToString` owns prose.
 
 PreSave skips excluded subtrees in capture order. Selection after PreSave
 inherits the retained parent's eligibility, so a newly transient parent
-also hides its descendants. Cook preparation and validation enqueue children
-only for eligible parents. References to selected exports use their capture
-IDs directly. Transient references serialize as null. A hard reference to
+also hides its descendants. Transient references serialize as null. A hard reference to
 an explicitly omitted local export fails capture before linker publication.
 
 `FPackageCaptureOptions` supplies generic
@@ -111,7 +100,7 @@ that representation recursively, including Array elements and Map values.
 The live descriptor selects the wrapper during deserialization. A type-default
 Struct must serialize both kinds explicitly to preserve the saved indices.
 
-Capture harvests strong imports in both passes. Cook also harvests weak
+Capture includes strong imports. Cook also harvests weak
 references, as does a cross-package link between exports with the same
 logical outermost object. `FPackageCaptureOptions::ExternalPackageRoots`
 provides save-scoped bindings from external top-level exports to that object.
@@ -131,33 +120,18 @@ Enums use their declared underlying width. Bool accepts only zero and one.
 All other containers use `Elements`, with adjacent key and value nodes for
 Maps. Nested containers choose independently. A node may never carry both.
 
-Capture allocates the packed span after checking the harvested count.
-On little-endian hosts a reflected dynamic array of plain integers or
-floating-point values can supply the entire span in one operation. This
-requires contiguous random access and a direct element layout. Harvest
-checks the count and depth without reading individual values. Export
-copies the bytes and both passes advance the same logical scope positions.
-Other archives retain element traversal, as do fixed arrays with per-index
-save decisions, enums, custom accessors and non-contiguous containers.
+Count and stride determine the required extent. Packed values obey the same
+field and depth limits as individually visited elements. Delta preserves
+bitwise numeric identity, including signed zero and NaN payload differences.
+Property diagnostics identify the first differing index.
 
-Delta compares equal-length contiguous numeric arrays directly in native
-memory when the element type uses bitwise identity. Signed zero and NaN
-payload differences therefore retain the same meaning as for single
-properties. The comparison borrows both spans without allocating a copy.
-Ordinary property diagnostics still traverse elements to report the first
-differing index.
-
-Count and stride determine the storage extent. The writer validates shape
-before traversal and the reader decodes into the same layout. The load
-archive reuses one scalar scratch value because a scalar has no nested
-scopes. Reference, bulk and override walks only need the explicit children.
 The DAST v19 codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory
 layout is local to the detached linker.
 
 ## Operation Lifetime and Completion
 
-`FSavePackageContext::SaveAsync(Package)` returns
+`DPackage::SaveAsync(Options)` returns
 `Tasks::TTask<FSavePackageResult>` for Engine-independent file persistence.
 Engine's `SavePackageAsync(Package, Args)` returns
 `Tasks::TTask<FSavePackageResult>` with asset policy and Registry publication.
@@ -168,7 +142,7 @@ completed task containing the original error; no admission output or invalid-tas
 failure channel exists. A successful task execution can contain a failed save
 result. Accepted admission alone is not successful persistence.
 
-Before archive passes, capture invokes `DObject::PreSave` once per selected
+Before serialization, capture invokes `DObject::PreSave` once per selected
 object with authored/cooked target context. Typed failure aborts capture, and
 persistent graph growth is rejected. Hooks must preserve authoring semantics.
 Authored capture also invokes `OnCookEvent(PlatformCookDependencies)` with
@@ -186,40 +160,38 @@ is not proof of target-policy stripping and retains its existing failure contrac
 Byte-producing capture still requires exports; the Engine Cook entrypoint reports
 omitted packages before invoking it. See [Cooking](../Assets/Build/Cooking.md).
 
-Capture and live-object access run on GameThread. All asynchronous saves stage
-detached output on the file I/O pool. The dependent GameThread task validates
-and commits the staged files, then finalizes the write or rolls it back.
-The task result includes any staging, commit or cleanup error. Dropping the
-task handle leaves accepted work running through completion.
+Capture and live-object access run on GameThread. An accepted save owns its
+snapshot and keeps the required objects alive through completion. Dropping the
+task handle does not cancel it. A final result includes file errors and, for
+asset saves, reflects completion of Registry publication on GameThread.
 
 For authored saves, CoreDObject clears Dirty when protecting a captured snapshot unless
 `bKeepDirty` is set. An uncommitted failure restores a previously dirty
 package. Edits made during staging stay dirty. Only a committed save records
-disk exports and broadcasts the saved event. Filtered, cooked and overridden
-snapshots preserve authored state.
+disk exports and broadcasts the saved event. Object filters, property filters, Cook and nonempty
+save overrides preserve the original disk membership, digest and Dirty state.
+These snapshots do not emit the saved event.
 
-File-only and asset saves share `FPackageSaveOperation`. Its asynchronous
-launcher schedules staging on the file I/O pool and a single dependent
-GameThread task. The asset operation completes the file save and publishes
-its Registry metadata in that task. The operation retains package and export
-references until completion returns on GameThread. Reentrant submission and
-drain during completion are rejected.
+If a saved listener throws a standard exception, the revision remains
+committed. Cleanup and asset publication continue. The result reports
+`PackageSaveErrors::PublicationFailed` unless cleanup also failed. In that
+case it retains the cleanup error and recovery paths with the listener
+diagnostic attached.
 
-The shared owner admits at most 64 operations and 256 MiB of detached output.
-Admission requires a running scheduler and an accepting GameThread executor.
-Admission, host ticks and drains reclaim completed entries. A full queue,
-temporary byte pressure or another pending write for the package identifies
-a task the batch can wait for. A duplicate single async request returns
-`PackageSaveErrors::Busy` immediately. The preflight checks for a slot before capture.
-`QueueStage` checks the exact byte count on each submission attempt and hands back the blocking
-completion on temporary pressure. Once accepted, the caller can observe the
-disk event separately from the final GameThread task. A blocking batch waits
-for any staged file and then completes its matching task. Waiting passively
-on a collection of final tasks would block the thread needed to run them.
-A single snapshot above the limit returns `PackageSaveErrors::TooLarge`.
-The budget covers admitted buffers. Capture scratch and one deferred snapshot
-per batch remain outside it because the encoder reports exact size only after
-capture. Dropping a deferred snapshot restores any previously dirty state.
+Async saves require a running scheduler and an accepting GameThread executor.
+File and asset saves share bounded capacity for pending operations and their
+detached output. This budget does not bound peak capture memory. A snapshot
+that cannot fit returns `PackageSaveErrors::TooLarge`. Temporary pressure or a
+duplicate pending save returns `PackageSaveErrors::Busy` to a single submitter.
+`FPackageSaveQueue` owns admission and progress for a batch. A temporary
+deferral preserves any captured revision and does not repeat PreSave. A
+blocking batch makes progress without host ticks or unrelated callbacks.
+Abandoning a deferred save restores previously dirty state. Accepted saves
+finish even if the submitting queue is destroyed.
+
+Hosts use `DPackage::OpenAsyncSaves` with positive operation and byte limits.
+`PollAsyncSaves` reclaims completed entries. `CloseAsyncSaves` rejects new
+async submissions and leaves accepted work available to drain.
 
 `DPackage::HasAsyncFileWrites()` reports disk work only, including protected
 staging. `WaitForAsyncFileWrites()` snapshots admitted disk tasks and waits that
@@ -229,76 +201,49 @@ Domain I/O errors remain in typed save results,
 independently of the worker task state. GameThread can wait directly on a final
 save task and execute its publication once the disk prerequisite retires.
 
-Headless hosts initialize the Game named-thread executor and explicitly call GameThread
-`DPackage::DrainAsyncSaves(OutError)` to finish a submission cutoff through publication.
-It returns `bool` with an optional owning diagnostic; it has no write-effect
-state or recovery-file report.
-Drain waits its cutoff's I/O, waits each publication directly, then reaps owner
-records. Unrelated queued callbacks remain pending. Save admission and recursive
-drain return Busy during drain. When a GameThread publication may be pending, callers must defer drain until
-after the queue callback returns. A targeted wait can execute the publication on the calling stack.
-This drain reports host-drain success, not aggregate save-domain success; inspect
-individual results. It rejects reentrant publication callbacks. Shutdown closes
-admission, drains saves and diagnostics, then tears down resources, objects,
-modules and the task system. Engine and asset-runtime shutdown perform this drain; standalone owners must drain before shutting down
-the scheduler.
+Headless hosts initialize the Game named-thread executor and call
+`DPackage::DrainAsyncSaves(OutError)` on GameThread to finish admitted work
+through publication without pumping unrelated callbacks. A successful drain
+says nothing about individual save results. Inspect each task for errors and
+recovery paths. A targeted wait may publish on the calling stack. Defer drain
+until after queue callbacks return. Recursive drain and async submission
+during publication or drain return Busy.
+
+Engine and asset-runtime shutdown close admission and drain accepted saves.
+Standalone hosts must do the same before releasing resources or stopping the
+scheduler. Synchronous saving requires no task scheduler.
 
 ## Commit and Recovery Boundaries
 
-The file writer retains backups after commit. Finalization releases the backups.
-Rollback restores the previous files when the transaction cannot finish. `FSavePackageResult::State` distinguishes `NotCommitted`,
-`Committed`, and `RecoveryRequired`; an I/O error after content commit must not be
-interpreted as an uncommitted save. Failed restoration retains backup files and reports their paths in `RecoveryFiles`.
-Synchronous saving does not require an initialized task scheduler.
+The main file and its external bulk companion form one replacement set.
+An obsolete companion is removed as part of the same save. A failed
+replacement must preserve the previous set or report what needs recovery.
 
-Core's reusable `IPackageWriter` creates isolated `IPackageWriteOperation`
-instances. The file implementation uses `FFileHelper::SaveArrayToNewFile`,
-`FFilePublicationStamp` and `FFileReplacement` for all package/bulk staging and
-switching. Each input owns its bytes, expected destination stamp and distinct
-staging/backup paths; an empty stage denotes removal. `Stage` returns
-`FSavePackageResult`. It exclusively
-creates each staging file and writes, flushes and closes it without an intermediate
-replacement. Failed creation never grants ownership of an occupied path; failed
-writes clean up only newly created files. After a successful write, `Stage`
-checks its size against the input buffer and records its modification time, then
-releases the buffer. `Commit` rechecks destination and staged stamps before switching
-files in input order, `Finalize` releases backups, and `Rollback` restores files
-in reverse order. The package writer owns this closure rollback exactly once.
-`FFileReplacement::Publish` leaves its backup/publication flags intact on failure
-and never restores a file independently. File inspection, rename and removal
-return bool with optional native file errors, preserving operation, native code
-and both paths until the owning domain converts the failure. Results retain committed/recovery-required state and recovery
-paths. Destruction removes only owned stages and rolls back unfinished commits;
-failed rollback or finalization retains recovery files. The enclosing operation
-must drain staging before calling other methods or destroying writer state.
+Before serialization, record destination stamps for the main file, companion
+and alternate package extension. Retire a previous extension only when its
+contents match the package's last disk image. Recheck for conflicts at commit.
 
-Staged checks use existence, size and modification time only; saving does not
-read back file contents or compute verification hashes. These checks detect
-common accidental changes, not tampering that preserves size and time, or changes
-between inspection and rename. Internal staging files are trusted. Atomic write
-error handling, destination conflict checks and rollback remain required.
+Each `FPackageWriteFile` supplies the destination, expected stamp and optional
+contents. Absent contents request removal. An empty buffer writes a zero-byte
+file. The file backend owns staging and backup paths. It must leave unrelated
+files untouched and clean up only its own output. Finish staging before
+committing or destroying the operation.
+A protected commit remains reversible until finalization. Finalization
+releases backups and rollback restores previous files. Abandoning an
+unfinished operation cleans up owned stages and attempts rollback.
 
-Staged CoreDObject saves commit the companion before its main file and remove obsolete
-companions transactionally. Engine handles batch ordering and publishes saved
-metadata after finalization.
-
-Two file renames are not crash-atomic. These primitives offer in-process rollback,
-not persistent multi-file crash recovery. Cross-process writers require external
-coordination; destination stamps provide optimistic conflict detection. Engine
-reports manual repair paths and fences stale catalog entries. Asset mutation
-jobs execute once; Engine does not persist journals or replay
-interrupted jobs at startup.
+The file writer rejects missing or changed stages and conflicting destinations
+using existence, size and modification time. These checks cannot guarantee
+detection of changes that preserve those facts or race publication. Coordinate
+cross-process writers externally. In-process rollback provides no multi-file
+crash recovery. Engine reports repair paths and fences stale catalog entries.
 
 ### Writer Outcome Reports
 
-`FSavePackageResult` is shared by staging, commit, finalization, rollback, and the CoreDObject and Engine save APIs.
-The report retains an optional owning `Error`, the physical `State`, and
-`RecoveryFiles`/`AffectedFiles`; no second save-result type or state translation
-exists. Success is absence of an error. A successful phase is not necessarily a
-committed save. File and capture failures convert once in their owning domains,
-retaining operation, path, native error, field route and bounds as error context.
-Propagation does not reclassify writer, encoding or capture identities. There is
-no cached message or duplicate typed cause in the completion report.
+Read `FSavePackageResult::State` independently of `Error`. A successful phase
+does not imply a committed save. Preserve the original typed error and its
+context, including native causes or field routes, together with any
+`AffectedFiles` and `RecoveryFiles`.
 
 | Producer / outcome | State and payload | Interpretation |
 | --- | --- | --- |
@@ -306,9 +251,6 @@ no cached message or duplicate typed cause in the completion report.
 | Protected commit fails and restoration succeeds | `NotCommitted`, original error | Previous destination content was restored. |
 | Rollback cannot restore a member | `RecoveryRequired`, error and retained `RecoveryFiles` | Manual recovery may be necessary; failure does not imply unchanged files. |
 | Finalize fails to release a backup | `Committed`, error and retained `RecoveryFiles` | Content was committed even though cleanup failed. |
-
-Both completion paths preserve staging errors. Commit, rollback
-and finalization retain their observed physical state and recovery paths.
 
 ## Physical File Admission
 
@@ -326,9 +268,6 @@ their complete destination set before publishing any member.
 
 ## Validation
 
-`PackagePersistenceTests` links only Core and CoreDObject. It covers Delta and
-Complete, internal references, external bulk, byte-equivalent synchronous and
-asynchronous saves, final completion, resolver admission, stale revisions,
-competing destinations, stage corruption, dropped handles, bounded admission, host completion, staged
-rollback, I/O failure and scheduler draining. Engine package and editor workflow
-tests cover the higher-layer publication contracts.
+`PackagePersistenceTests` checks saved bytes, dirty state, notifications,
+capacity pressure, conflicts and recovery without Engine. `AssetPackageTests` checks Registry publication,
+batch progress and reload after shutdown through Engine entry points.

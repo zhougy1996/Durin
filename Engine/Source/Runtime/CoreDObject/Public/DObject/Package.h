@@ -47,8 +47,13 @@ namespace Durin
 		auto SetThumbnailMap(std::unique_ptr<FThumbnailMap> Map) -> void { ThumbnailMap = std::move(Map); }
 #endif
 
-		// Persists package files only. Asset publication must use the Engine coordinator.
+		// Persists package files only. Use Engine save entry points for asset publication.
 		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FSavePackageResult;
+		COREDOBJECT_API auto SaveAsync(const FPackageSaveOptions& Options = {}) -> Tasks::TTask<FSavePackageResult>;
+		// Host lifecycle. Closing admission leaves accepted saves running.
+		COREDOBJECT_API static auto OpenAsyncSaves(FAsyncSaveLimits Limits = {}) -> void;
+		COREDOBJECT_API static auto CloseAsyncSaves() -> void;
+		COREDOBJECT_API static auto PollAsyncSaves() -> void;
 		COREDOBJECT_API static auto HasAsyncFileWrites() -> bool;
 		// Waits for all disk tasks admitted at entry.
 		COREDOBJECT_API static auto WaitForAsyncFileWrites() -> void;

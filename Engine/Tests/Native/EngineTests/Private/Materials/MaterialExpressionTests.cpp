@@ -1,6 +1,6 @@
 #include "NativeDObjectTestSupport.h"
 #include "../../../MaterialTestCompilation.h"
-#include "DObject/PackagePersistence.h"
+#include "DObject/PackageCapture.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -561,7 +561,7 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	ASSERT_TRUE(Cause);
 	EXPECT_EQ(Cause->Format(), "Owner contains an abandoned expression child outside its collection.");
 	ObjectPackage::FLinkerTables Linker;
-	const auto Captured = FSavePackageContext{}.Capture(Material->GetPackage(), Linker);
+	const auto Captured = CapturePackage(Material->GetPackage(), Linker);
 	ASSERT_FALSE(Captured);
 	Orphan->SetOuterPrivate(GetTransientPackage());
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(Durin::EObjectFlags::Standalone);

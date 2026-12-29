@@ -17,7 +17,7 @@
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "StaticMesh/StaticMesh.h"
-#include "DObject/PackagePersistence.h"
+#include "DObject/PackageCapture.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "MaterialTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
@@ -149,15 +149,16 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	const auto EditCause = std::dynamic_pointer_cast<const FEnginePropertyEditCause>(Edit.error().Cause);
 	ASSERT_TRUE(EditCause);
 	ObjectPackage::FLinkerTables Linker;
-	const auto Captured = FSavePackageContext{}.Capture(Instance->GetPackage(), Linker);
+	const auto Captured = CapturePackage(Instance->GetPackage(), Linker);
 	ASSERT_FALSE(Captured);
 	Records->front().ParameterId = Id;
 	const auto FiniteValue = Records->front().Value;
 	Records->front().Value.x = std::numeric_limits<float>::infinity();
 	EXPECT_FALSE(Instance->PreEditChangeProperty(Proposal));
-	EXPECT_FALSE(FSavePackageContext{}.Capture(Instance->GetPackage(), Linker));
+	EXPECT_FALSE(CapturePackage(Instance->GetPackage(), Linker));
 	Records->front().Value = FiniteValue;
-	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	const auto Resaved = SavePackageDetailed(Instance->GetPackage());
+	ASSERT_TRUE(Resaved) << Resaved.Error->ToString();
 	ASSERT_TRUE(UnloadPackage(Path));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }

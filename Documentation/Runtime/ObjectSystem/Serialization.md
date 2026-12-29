@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Archive And Object Serialization
 
@@ -321,23 +321,13 @@ supported Maps do not depend on bucket or insertion history.
 
 ### Default-relative tagged properties
 
-`FSavePackageContext::Capture` prepares class defaults for selected relative
-exports. `FPackageDefaults` follows Outer pre-order and keeps a stack of
-`FDefaultObjectGraphMap` instances. Each dynamic root starts a correspondence.
-A sibling resumes its enclosing graph. Object and weak references can therefore
-match their paired template objects even when the pointers differ.
-
-`SerializeReflectedFields` asks the package archive to resolve each property
-before opening a field. Save filters and substitutions take precedence.
-The archive reads the object's immutable override set and compares eligible
-values directly against the current default container. Whole fixed arrays
-share one omission decision. Persistent identity uses the property comparison
-implementation with exact name spelling, serialized soft paths, bitwise
-numeric identity and canonical Map key equality. For equal-size Maps,
-direct integer and string keys can use native lookup when the adapter
-advertises `EMapOpsFlags::CanonicalLookup`. The default Map then serves as
-the index. Other keys use canonical tokens, including zero normalization for
-floating-point keys. Editor identity keeps its own name and lookup semantics
+Each relative export is paired with its own default graph. References to
+corresponding template objects compare equal even when pointers differ.
+Filters and substitutions take precedence over default comparison.
+A fixed array shares one omission decision across all elements.
+Persistent identity uses exact name spelling, serialized soft paths,
+bitwise numeric identity and canonical Map keys. Floating-point keys
+normalize zero. Editor identity retains its own name and lookup semantics
 and reports canonical key paths.
 
 Ordinary Structs pass the corresponding default address to their children.
@@ -345,8 +335,6 @@ An empty parent patch is discarded unless required. A registered `Identical`
 operation controls omission of its Struct. Required or overridden descendants
 keep the enclosing patch even when identity would otherwise suppress it.
 Native named fields have no reflected default container and remain complete.
-The writer reads defaults in place and writes selected values directly to
-the detached linker.
 
 A reflected Blob is one atomic logical `Bytes` node regardless of byte count.
 Equality is size plus exact byte equality and a changed or forced Blob emits as
@@ -430,50 +418,26 @@ Capture preserves any previously published linker on failure.
 
 ### Package harvest and export writing
 
-`FSavePackageContext::Capture` selects Delta only for authored saves without
+`CapturePackage` selects Delta only for authored saves without
 per-save substitutions or omissions. `EPackageSaveMode::Complete`, cooking and
 nonempty save overrides bypass default pairing and comparison.
-`HarvestPackage` freezes the selected objects, internal edges, hard imports,
-versions, bulk descriptors and field schema. Cook repeats harvest after pruning
-unreachable exports. Schema evidence records named fields with parent scope,
-container counts and canonical Map tokens. Scalar array elements have no
-individual harvest records. A save shares one declaration and lazily interned
-linker type across occurrences of the same reflected property. Native fields
-retain per-occurrence descriptors because the live serializer defines their
-schema. Harvest retains the ordered key set for each reflected Map. The writer
-verifies container counts before reserving output, borrows fresh entries and
-checks each key against its harvested token using one scratch buffer. If
-visitation order changed, the writer sorts the new keys and accepts only
-the same canonical set. Neither pass shares live entry addresses with the
-other. Native serializers that submit individual key tokens retain per-key
-scope and byte checks.
+A saved revision must describe one consistent selection of exports, references,
+versions, bulk descriptors and fields. Cook accounts for the final reachable
+graph after pruning. Omitted values still require valid dependency and bulk
+storage information.
 
-Reflected Map overrides replace the entire container. Package capture
-therefore keeps canonical tokens in the ordered key set and omits per-entry
-key notifications. On little-endian hosts direct integer and floating-point
-keys paired with direct numeric values use the packed row layout. Harvest
-checks token uniqueness once. Export copies each verified key and value
-in canonical order. Both passes account for the logical key and value slots
-and check the depth limit without entering individual property scopes.
-Other Map shapes retain scoped traversal for nested fields, references and
-diagnostics. Snapshots and transactions retain the ordinary visitor path.
+Sibling fields must be unique. Check field order and parent scopes, native
+descriptors, container counts, positional elements and Map keys for consistency.
+Reflected Map overrides replace the entire container. Changes in iteration
+order are allowed when the canonical key set is unchanged. Duplicate canonical
+keys are invalid. Count logical keys and values toward archive limits regardless
+of storage layout. See [detached container storage](PackagePersistence.md#detached-container-storage).
 
-Harvest propagates required, reference and bulk
-flags to enclosing fields. Identical reflected values can advance past their
-schema without serializing again. Omitted fields containing hard or weak
-references or bulk still verify dependency and storage evidence without
-writing payloads.
-
-`WriteExports` builds canonical indices before invoking the same live serializer.
-Harvest checks sibling field uniqueness once per record. Export reuses the
-ordered harvest declarations and parent scopes to detect unexpected or
-repeated fields without building a second name index. Each field writes
-straight into the detached linker. The archive checks scope
-order, descriptors, positional elements, Map tokens, references and bulk
-metadata against harvest. Malformed shapes, unsupported reflected custom
-Structs, limit violations and drift fail before publication. Complete Struct
-values have a Complete baseline. Only existing reflected replacement boundaries
-carry Forced provenance in authored packages. Cook ignores authored intent.
+Malformed shapes, unsupported reflected custom Structs, limit violations and
+changes to the selection or schema during serialization fail before publication.
+Complete Struct values have a Complete baseline. Only existing reflected
+replacement boundaries carry Forced provenance in authored packages.
+Cook ignores authored intent.
 
 ### Authored Override Intent
 

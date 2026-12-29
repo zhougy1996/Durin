@@ -21,7 +21,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/AssetPath.h"
 #include "DObject/Package.h"
-#include "DObject/PackagePersistence.h"
+#include "DObject/PackageCapture.h"
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValueIterator.h"
 #include "CoreGlobals.h"
@@ -2481,7 +2481,7 @@ namespace
 			if (Forced)
 				ASSERT_TRUE(FOverridableManager::OverrideProperty(*Owner,
 					{FAuthoredOverridePathToken::Field(Owner->GetClass()->GetQualifiedName(), FName("Values"))}));
-			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			const auto Result = CapturePackage(Package, Linker);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
 			const auto& Tags = Linker.Exports.front().Properties;
@@ -2518,10 +2518,9 @@ namespace
 		ASSERT_NE(Package, nullptr);
 		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		Owner->Array[0].RuntimeValue = 99;
-		FSavePackageContext Save;
-		Save.Options.Mode = EPackageSaveMode::Complete;
+		auto Mode = EPackageSaveMode::Complete;
 		ObjectPackage::FLinkerTables Linker;
-		const auto Complete = Save.Capture(Package, Linker);
+		const auto Complete = CapturePackage(Package, Linker, Mode);
 		ASSERT_TRUE(Complete) << ToString(Complete.error());
 		ASSERT_EQ(Linker.Exports.size(), 1u);
 		EXPECT_FALSE(Linker.Exports.front().bUseClassDefaults);
@@ -2531,8 +2530,8 @@ namespace
 		ASSERT_FALSE(Array->Value.Elements.empty());
 		EXPECT_EQ(Array->Value.Elements.front().Baseline, EArchiveStructBaseline::Complete);
 		const auto Original = Linker;
-		Save.Options.Mode = EPackageSaveMode::Delta;
-		const auto Delta = Save.Capture(Package, Linker);
+		Mode = EPackageSaveMode::Delta;
+		const auto Delta = CapturePackage(Package, Linker, Mode);
 		ASSERT_FALSE(Delta);
 		EXPECT_EQ(Delta.error().Reason, EPackageCaptureReason::MissingStructDefault);
 		EXPECT_EQ(Linker, Original);
@@ -2549,8 +2548,6 @@ namespace
 		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 		{
-			FSavePackageContext Save;
-			Save.Options.Mode = Mode;
 			ObjectPackage::FLinkerTables Linker;
 			Owner->Lookup = {{"a", 1}, {"b", 2}, {"c", 3}};
 			Owner->BeforeExport = [Owner] {
@@ -2558,7 +2555,7 @@ namespace
 				Replacement.rehash(97);
 				Owner->Lookup.swap(Replacement);
 			};
-			const auto Result = Save.Capture(Package, Linker);
+			const auto Result = CapturePackage(Package, Linker, Mode);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
 			const auto& Tags = Linker.Exports.front().Properties;
@@ -2576,7 +2573,7 @@ namespace
 				Owner->Lookup.erase("b");
 				Owner->Lookup.emplace("d", 20);
 			};
-			const auto Drift = Save.Capture(Package, Linker);
+			const auto Drift = CapturePackage(Package, Linker, Mode);
 			ASSERT_FALSE(Drift);
 			EXPECT_EQ(Drift.error().Reason, EPackageCaptureReason::EmissionMutation);
 			EXPECT_EQ(Linker, Original);
@@ -2594,7 +2591,7 @@ namespace
 		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		auto Check = [&](std::string_view Changed) {
 			ObjectPackage::FLinkerTables Linker;
-			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			const auto Result = CapturePackage(Package, Linker);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
 			const auto& Tags = Linker.Exports.front().Properties;
@@ -2634,7 +2631,7 @@ namespace
 
 		ObjectPackage::FLinkerTables Linker;
 		auto Check = [&](const FByteBuffer& Expected) {
-			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			const auto Result = CapturePackage(Package, Linker);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
 			const auto& Tags = Linker.Exports.front().Properties;
@@ -2664,12 +2661,10 @@ namespace
 		Owner->Lookup = {{"next", 17}};
 		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 		{
-			FSavePackageContext Save;
-			Save.Options.Mode = Mode;
 			ObjectPackage::FLinkerTables Linker;
 			auto Check = [&](std::vector<int32> Values, std::optional<FByteBuffer> Expected) {
 				Owner->Values = std::move(Values);
-				const auto Result = Save.Capture(Package, Linker);
+				const auto Result = CapturePackage(Package, Linker, Mode);
 				ASSERT_TRUE(Result) << ToString(Result.error());
 				ASSERT_EQ(Linker.Exports.size(), 1u);
 				const auto& Tags = Linker.Exports.front().Properties;
@@ -2707,7 +2702,7 @@ namespace
 		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		auto CheckDelta = [&](bool Changed) {
 			ObjectPackage::FLinkerTables Linker;
-			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			const auto Result = CapturePackage(Package, Linker);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
 			const auto& Tags = Linker.Exports.front().Properties;
@@ -3013,7 +3008,7 @@ namespace
 		Dynamic->ExactFloat = std::bit_cast<double>(uint64{0x7ff8000000000043ull});
 		Root->ClassSpecific.x = -0.0;
 		ObjectPackage::FLinkerTables Linker;
-		const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+		const auto Result = CapturePackage(Package, Linker);
 		ASSERT_TRUE(Result) << ToString(Result.error());
 		ASSERT_EQ(Linker.Exports.size(), 4u);
 		for (const auto& Export : Linker.Exports)
@@ -3065,7 +3060,7 @@ namespace
 		auto* Instance = NewObject<DDefaultGraphOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		Instance->Blob.assign(ArchiveMaxFields + 1, std::byte{0x5a});
 		ObjectPackage::FLinkerTables Linker;
-		ASSERT_TRUE(FSavePackageContext{}.Capture(Package, Linker));
+		ASSERT_TRUE(CapturePackage(Package, Linker));
 		const auto Root = std::ranges::find(Linker.Exports, "Asset", &ObjectPackage::FPackageExport::ObjectName);
 		ASSERT_NE(Root, Linker.Exports.end());
 		const auto Blob = std::ranges::find(Root->Properties, "Blob", &ObjectPackage::FPropertyTag::FieldName);
@@ -3097,12 +3092,12 @@ namespace
 		auto* Instance = NewObject<DAuthoritativeDeltaOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		Instance->Value.Value = "DEFAULT";
 		ObjectPackage::FLinkerTables Linker;
-		ASSERT_TRUE(FSavePackageContext{}.Capture(Package, Linker));
+		ASSERT_TRUE(CapturePackage(Package, Linker));
 		ASSERT_EQ(Linker.Exports.size(), 1u);
 		EXPECT_TRUE(Linker.Exports.front().Properties.empty());
 
 		Instance->Value.Value = "different";
-		ASSERT_TRUE(FSavePackageContext{}.Capture(Package, Linker));
+		ASSERT_TRUE(CapturePackage(Package, Linker));
 		const auto& Tags = Linker.Exports.front().Properties;
 		ASSERT_EQ(Tags.size(), 1u);
 		EXPECT_EQ(Tags.front().Value.Baseline, EArchiveStructBaseline::Parent);

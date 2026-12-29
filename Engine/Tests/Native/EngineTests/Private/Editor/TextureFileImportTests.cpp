@@ -270,7 +270,6 @@ namespace
 		}
 		auto SetUp() -> void override
 		{
-			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			const std::string TestName = testing::UnitTest::GetInstance()->current_test_info()->name();
 			Root = Testing::CreateTestFixtureDirectory(TestName);
 			Destination = "/" + TestName + "/";
@@ -301,7 +300,7 @@ namespace
 		auto TearDown() -> void override
 		{
 			EXPECT_TRUE(DPackage::DrainAsyncSaves());
-			PackageSavePrivate::SetAsyncSaveAdmission(true);
+			DPackage::OpenAsyncSaves();
 		}
 	};
 }
@@ -593,7 +592,6 @@ TEST_F(FTextureImportQueueTests, DroppedAsyncSaveHandleStillPublishes)
 	Save = {};
 	const auto Path = Texture->GetPackage()->GetPackagePathIdentity();
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Texture->GetPackage());
-	PackageSavePrivate::SetAsyncSaveAdmission(false);
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_EQ(Saved.Count, 0);
 	EXPECT_FALSE(FindPackageExact(Path).Data);
@@ -620,7 +618,7 @@ TEST_F(FTextureImportQueueTests, ShutdownDrainsRetryAfterWriteFailure)
 	Access.reset();
 	auto Retry = SavePackageAsync(Package);
 	ASSERT_TRUE(Retry.IsValid());
-	PackageSavePrivate::SetAsyncSaveAdmission(false);
+	DPackage::CloseAsyncSaves();
 	{
 		auto Rejected = SavePackageAsync(Package);
 		ASSERT_TRUE(Rejected.IsCompleted());
@@ -902,21 +900,14 @@ TEST_F(FTextureImportQueueTests, AsyncCapacityRejectionPreservesBusyIdentityInCo
 {
 	auto* Texture = MakeSaveTexture();
 	ASSERT_NE(Texture, nullptr);
-	// Fill the shared queue with small file-only saves. The texture is the first rejected asset.
-	std::vector<Tasks::TTask<FSavePackageResult>> Pending;
-	for (int Index = 0; Index < 64; ++Index)
-	{
-		const auto Name = std::format("Pending{}", Index);
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(Destination + Name, Path));
-		auto* Package = CreatePackage(Path);
-		ASSERT_NE(Package, nullptr);
-		ASSERT_NE(NewObject<DObject>(Package, "Entry", EObjectFlags::Public), nullptr);
-		FPackageSaveOptions Options;
-		Options.Destination = Root / (Name + ".dasset");
-		Pending.push_back(FSavePackageContext{Options}.SaveAsync(Package));
-		ASSERT_TRUE(Pending.back().IsValid());
-	}
+	DPackage::OpenAsyncSaves({.MaxOperations = 1});
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate(Destination + "Pending", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_NE(Package, nullptr);
+	ASSERT_NE(NewObject<DObject>(Package, "Entry", EObjectFlags::Public), nullptr);
+	auto Pending = Package->SaveAsync({.Destination = Root / "Pending.dasset"});
+	ASSERT_TRUE(Pending.IsValid());
 	DPackage::WaitForAsyncFileWrites();
 	auto Rejected = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(Rejected.IsValid());
@@ -928,7 +919,7 @@ TEST_F(FTextureImportQueueTests, AsyncCapacityRejectionPreservesBusyIdentityInCo
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
 
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	for (const auto& Save : Pending) EXPECT_TRUE(Save.GetResult());
+	EXPECT_TRUE(Pending.GetResult());
 	auto Retry = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(FinishSave(Retry));
 }

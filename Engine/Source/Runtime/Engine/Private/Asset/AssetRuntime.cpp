@@ -606,7 +606,7 @@ namespace Durin
 			Load.Completion.Wait(std::numeric_limits<double>::infinity());
 		CookedTextureLoads.clear();
 		CancelAsyncLoading();
-		PackageSavePrivate::SetAsyncSaveAdmission(false);
+		DPackage::CloseAsyncSaves();
 		std::optional<UnifiedError::FError> DrainError;
 		if (!DPackage::DrainAsyncSaves(&DrainError))
 		{ DURIN_ERROR("Asset shutdown could not drain saves: {}", DrainError->ToString()); return; }
@@ -654,7 +654,7 @@ namespace Durin
 			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration, PackageIndex); !Result) return Result;
 		CookedPackageIndex.Store(std::move(PackageIndex));
 		RuntimeConfiguration = std::move(Configuration);
-		PackageSavePrivate::SetAsyncSaveAdmission(true);
+		DPackage::OpenAsyncSaves();
 		State = EState::Running;
 		SetAssetQueryPublicationEnabled(true);
 		return {};

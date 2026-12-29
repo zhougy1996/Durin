@@ -335,7 +335,7 @@ namespace Durin
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + GetMapChangeBudget(HostState, bAdvanceHost);
 			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
-			PackageSavePrivate::PollAsyncSaves();
+			DPackage::PollAsyncSaves();
 			const double Remaining = std::chrono::duration<double, std::milli>(Deadline - std::chrono::steady_clock::now()).count();
 			if (Remaining > 0) ProcessAsyncLoadingForFrame(GFrameCounter, Remaining, 1);
 			if (std::chrono::steady_clock::now() < Deadline)
@@ -344,7 +344,7 @@ namespace Durin
 		else
 		{
 			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
-			PackageSavePrivate::PollAsyncSaves();
+			DPackage::PollAsyncSaves();
 			ProcessAsyncLoadingForFrame(GFrameCounter);
 			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 		}
@@ -435,7 +435,7 @@ namespace Durin
 		if (!IsDObjectInitialized()) return;
 
 		SetModalLoopTickCallback(nullptr);
-		PackageSavePrivate::SetAsyncSaveAdmission(false);
+		DPackage::CloseAsyncSaves();
 		FCoreDelegates::OnPreExit.Broadcast();
 
 		// Feature shutdown can still need the asset compilers and save publication.

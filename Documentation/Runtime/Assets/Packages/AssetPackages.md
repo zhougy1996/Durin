@@ -713,8 +713,9 @@ fields that were compiled out of a variant.
 
 `FAssetPackageSaveArgs` contains options shared by synchronous,
 asynchronous and batch saves. `SavePackages` drives `FAssetSaveBatch` to completion.
-The batch pins its inputs and preserves report order. It stages up to eight
-operations concurrently within the shared limits. Each package has its own write result.
+The batch pins its inputs and preserves report order. Each package has its
+own write result. See [asset save policy](AssetCatalogAndMutation.md#asynchronous-save-staging)
+for submission, cancellation and retry.
 Input order, hard references and failures of other members do not change
 that result. A successful save provides no guarantee that referenced packages
 were also persisted. The caller owns production dependencies.
@@ -724,28 +725,14 @@ There is no root-selection or rollback-policy
 parameter in ordinary saves. Clean resident packages may be saved; Dirty controls
 which packages the editor chooses to submit, not save admission.
 
-Synchronous, asynchronous, and batch saves share destination admission,
-destination stamp capture, closure encoding and physical commit verification.
-CoreDObject emits Registry metadata during encoding. Save admission
-never infers the on-disk format from a Registry record.
-Asynchronous asset saves delegate staging,
-commit and finalization to CoreDObject and publish Registry metadata in the
-tracked completion. Completed writes survive cancellation and failure. Saving validates the complete new
-v19 closure, publishes owned payloads before the main image that binds them,
-verifies the stable closure, broadcasts the saved package, and publishes
-the captured package metadata through `AssetsSaved`. Asynchronous saves protect edits by clearing
-Dirty at submission or while a captured snapshot waits for capacity.
-A synchronous single save clears Dirty on commit. Set `bKeepDirty` to preserve
-the current dirty flag. Edits made by saved-event
-listeners after dirty clearing remain dirty. Failure before authored commit
-restores the prior closure and leaves the package retryably Dirty.
-
-The private implementation separates stage inputs and failure ownership:
+Synchronous, asynchronous and batch saves share destination admission and
+commit verification. The encoded revision supplies Registry metadata.
+Save admission never infers the on-disk format from a Registry record.
+See [package persistence](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
+for Dirty state, snapshot lifetime and failure recovery.
 
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
-| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the captured header and destination. CoreDObject owns the package pins and detached write. | Recheck the resident package and destination mapping; report individual outcomes. Workers stage only the writer; the operation is released on GameThread. |
-| `AssetPackageSavePublication.cpp` | The staged package and validated header. | Rechecks admission before commit, verifies the replacement, finalizes the writer and notifies the Registry. |
 | `AssetPackageInspection.cpp` | Package and companion bytes with mounted identity. | Validate bytes or return metadata, export identities, bulk descriptors and reference edges without constructing objects. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
@@ -821,8 +808,8 @@ revalidation and verification also use
 `expected<void, FError>`; they do not manufacture write effects.
 AssetTools validation uses bool with optional diagnostics where callers only
 stop/report failure; relocation and Fix Up preparation return nullable prepared
-objects. Companion queries separately return their ownership data. Save staging
-retains only its diagnostic; the completion owner constructs the write report. They do not wrap these phases in write reports. Live capture
+objects. Companion queries separately return their ownership data.
+Live capture
 failures crossing the encoding interface retain their original owning error,
 without a cached formatted-message copy.
 
@@ -832,11 +819,9 @@ final persistence and Registry disposition. Admission rejection returns a valid
 completed task carrying the original error through the same result channel. See
 [asynchronous save contracts](AssetCatalogAndMutation.md#asynchronous-save-staging).
 
-Each protected package writer assigns one unique save ID to its main/bulk staging and
-backup siblings beside the destination files. Backups serve only that writer's
-in-process rollback and are released by finalization. Save preparation does not
-recover or delete files abandoned by earlier saves; those files do not reserve
-paths for a new save. This is not persistent crash recovery across files.
+The [file writer](../../ObjectSystem/PackagePersistence.md#commit-and-recovery-boundaries)
+owns staging and backups. Starting a save neither recovers nor deletes files
+abandoned by earlier operations.
 
 Import validates and applies its private candidate graph to live memory before
 requesting any persistence. Applied packages remain Dirty and NewlyCreated until

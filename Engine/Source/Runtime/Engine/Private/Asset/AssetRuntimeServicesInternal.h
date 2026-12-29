@@ -77,7 +77,6 @@ namespace Durin
 		{
 		}
 
-		auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult;
 		auto AdmitAssetPackageToCatalog(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
 		auto ReleasePackagesForRemoval(
 			std::span<const FPackageData> Entries, uint64 ExpectedRevision,

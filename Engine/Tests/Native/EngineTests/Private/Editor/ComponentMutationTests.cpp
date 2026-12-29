@@ -23,7 +23,7 @@
 #include "DObject/Package.h"
 #include "DObject/PackageLinker.h"
 #include "DObject/ObjectLifecycle.h"
-#include "DObject/PackagePersistence.h"
+#include "DObject/PackageCapture.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -1639,24 +1639,23 @@ TEST(FComponentMutationTests, StructuralEditsRestorePackageContentsAndDirtyState
 	ASSERT_NE(Level, nullptr);
 	auto* Owner = Level->SpawnActor<AActor>("Owner");
 	Package->ClearDirty();
-	FSavePackageContext Save;
-	Save.Options.Mode = EPackageSaveMode::Complete;
+	const auto Mode = EPackageSaveMode::Complete;
 	ObjectPackage::FLinkerTables Baseline, Active, Absent;
-	ASSERT_TRUE(Save.Capture(Package, Baseline));
+	ASSERT_TRUE(CapturePackage(Package, Baseline, Mode));
 	const auto Added = F.Editor.GetActorEditor()->AddComponent(*Owner, DSceneComponent::StaticClass(), nullptr, {false});
 	ASSERT_TRUE(Added);
 	EXPECT_TRUE(Package->IsDirty());
-	ASSERT_TRUE(Save.Capture(Package, Active));
+	ASSERT_TRUE(CapturePackage(Package, Active, Mode));
 	EXPECT_EQ(Active.Exports.size(), Baseline.Exports.size() + 1);
 	ASSERT_TRUE(F.Editor.GetActorEditor()->DeleteComponent(*Owner, Added, {false}));
-	ASSERT_TRUE(Save.Capture(Package, Absent));
+	ASSERT_TRUE(CapturePackage(Package, Absent, Mode));
 	EXPECT_EQ(Absent.Exports.size(), Baseline.Exports.size());
 	ASSERT_TRUE(F.Transactions->Undo());
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(F.Transactions->Undo());
 	EXPECT_FALSE(Package->IsDirty());
 	Absent = {};
-	ASSERT_TRUE(Save.Capture(Package, Absent));
+	ASSERT_TRUE(CapturePackage(Package, Absent, Mode));
 	EXPECT_EQ(Absent.Exports.size(), Baseline.Exports.size());
 	ASSERT_TRUE(F.Transactions->Redo());
 	EXPECT_TRUE(Package->IsDirty());
@@ -1684,7 +1683,7 @@ TEST(FComponentMutationTests, StructuralEditsRestorePackageContentsAndDirtyState
 	ASSERT_TRUE(F.Editor.GetActorEditor()->DestroyActors(*Level, {&Target, 1}, {false}));
 	EXPECT_TRUE(Actor->HasAnyObjectFlags(EObjectFlags::Transient));
 	ObjectPackage::FLinkerTables ActorCapture;
-	ASSERT_TRUE(Save.Capture(Package, ActorCapture));
+	ASSERT_TRUE(CapturePackage(Package, ActorCapture, Mode));
 	for (int Step = 0; Step < 4; ++Step) ASSERT_TRUE(F.Transactions->Undo());
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_EQ(Level->FindActorByName("ActorHistory"), Actor);

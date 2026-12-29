@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-29
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -82,21 +82,17 @@ inclusion policy and current-format admission.
 Schema, package-format, serialization, mount-manifest, or snapshot corruption
 causes a nonfatal rebuild. Full validation bypasses fingerprint reuse but keeps
 the same front-matter boundary; it does not read export/value payloads.
-`AssetsSaved` is a void notification for committed packages. During encoding,
-CoreDObject emits the saved metadata alongside the Registry section.
-Engine checks asset identities and redirect destinations before commit. After
-commit Engine combines the returned metadata with the verified file stamp.
-Under the Registry write lock each
-package replaces its current metadata, fingerprint and outgoing references.
-Changes are broadcast after unlocking. Empty batches and unchanged records
-produce no event. This path requires no snapshot, global revision match or
-second validation of derived references. Full scans and explicit deltas retain
+`AssetsSaved` publishes committed metadata and verified file stamps.
+Engine validates asset identities and redirect destinations before commit.
+Each package replaces its metadata, fingerprint and outgoing references
+together. Listeners observe the updated Registry outside the write lock.
+Empty batches and unchanged records produce no event.
+Full scans and explicit deltas retain
 validation and revision checks. External file admission uses an add-only delta.
 Package removal uses `PublishAssetRegistryDelta` directly. Internal Engine
 `RefreshSavedPackages` retains mount resolution and recovery/removal policy;
 redirector repair captures native registry publication snapshots.
-There is no publication coordinator service or injected registry wrapper;
-affected paths may be fenced while a failed projection is reconciled. Public callers receive
+Affected paths may be fenced while a failed projection is reconciled. Public callers receive
 owned `FPackageCatalogEntry`/`FAssetCatalogEntry` values and immutable `FAssetCatalogSnapshot` values,
 never pointers into mutable storage.
 
@@ -300,25 +296,21 @@ write-effect state; presentation combines the error with those completion facts.
 
 ## Asynchronous Save Staging
 
-`SavePackage(Package, Args)` performs synchronous saving.
-For asynchronous persistence use
-`SavePackageAsync(Package, Args)`, which returns
-`Tasks::TTask<FSavePackageResult>`. Synchronous and asynchronous saving share
-`FAssetPackageSaveArgs`. Accepted saves run to completion.
-All three entry points use the same asset operation. Engine checks package
-readiness and mount access, then validates the captured Registry metadata
-once before staging. CoreDObject owns encoding, staging, commit, disk export
-tracking, Dirty handling and the saved event. See
+Use `SavePackage` for synchronous success or failure, `SavePackageDetailed`
+for the full write result and `SavePackageAsync` for a task carrying that
+result. All accept `FAssetPackageSaveArgs`. Engine checks package readiness,
+mount access and Registry metadata. CoreDObject owns file persistence, disk
+export tracking, Dirty state and the saved event. See
 [Package persistence](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
-for lifetime, capacity and shutdown rules.
+for snapshot lifetime, waits and shutdown.
 
-Synchronous saves complete inline. Asynchronous saves stage detached files on
-the file I/O pool. One tracked GameThread task completes the operation through
-Registry publication, even if the caller drops the task handle. The writer
-verifies the committed file while rollback is possible and holds the destination
-through package notifications. A listener can save a different package.
-After finalization Engine publishes the captured metadata with the verified
-file stamp, including when backup cleanup fails.
+A completed asset save includes Registry publication for committed content,
+even when backup cleanup fails. The published metadata describes the saved
+revision and its verified file stamp. Package notifications run with the
+destination protected. A listener may synchronously save a different package.
+A standard exception from a saved listener cannot retract the revision or suppress the
+Registry update. See [writer outcomes](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports)
+for handling errors after commit.
 
 Scene import registers each validated package once its dependencies are usable and marks them Dirty before optional persistence. It submits ordinary protected tasks
 for asynchronous saves, or ordinary synchronous saves. Cancellation stops submission before the next package. The current save finishes.
@@ -328,19 +320,19 @@ Cancellation or save failure leaves imported objects resident; the import report
 Ordinary saves serialize hard and soft references during capture. Commit checks that
 the captured package is still live at its original identity and that the
 destination still maps to the same writable mount path.
-The writer checks the main file, companion and staged files against their
-captured stamps. Changes to catalog records alone do not invalidate captured
+Changes to catalog records alone do not invalidate captured
 bytes. `FAssetSaveBatch` records one path and native result per input in
 `FAssetBatchSaveResult::Outcomes`. Independent members can commit out of order.
 Use each member's physical write state even when its result carries an error.
 
-Single-package editor consumers directly retain and observe the typed save Task and consume its
-native `FSavePackageResult`; no editor result adapter is involved. The feature
-owner presents successful saves once at its own completion boundary.
-Dropping UI observation does not cancel admitted Engine work or retain callbacks
-into the destroyed UI. Synchronous batch and canonical-resave requests remain
-separate editor policies. Serialization and protected file switching remain on
-GameThread; detached disk transfer is the background work.
+Engine owns selection, preparation, cancellation and retry. CoreDObject
+schedules writes and waits for progress. Cancelling a batch stops further
+submissions and lets accepted members finish. A retry creates a fresh
+revision only for a failed member known to be uncommitted. Deferral under
+capacity pressure keeps the pending revision intact.
+
+Editor features observe the save result once at their own completion boundary.
+Closing the UI releases its callbacks while accepted work continues.
 
 Ordinary saves do not require a globally complete reference index. Their path-scoped
 Registry updates preserve unrelated index errors and completeness state. Prepared

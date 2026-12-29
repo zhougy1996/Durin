@@ -10,9 +10,8 @@
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageSaveBatch.h"
-#include "Tasks/TaskScheduler.h"
 #include "Threading/RunnableThread.h"
-#include "AssetPackageTaggedCodec.h"
+#include "DObject/StrongObjectPtr.h"
 #include "AssetPackageLinker.h"
 #include "AssetPackageSaveInternal.h"
 #include "Asset/PackageResource.h"
@@ -23,7 +22,8 @@
 #include "Misc/FileTime.h"
 #include "Misc/MountPaths.h"
 #include "Tasks/Task.h"
-#include "DObject/PackageSaveOperation.h"
+#include "DObject/PackageSavePolicy.h"
+#include "DObject/PackageSaveQueue.h"
 
 namespace Durin
 {
@@ -58,12 +58,18 @@ namespace Durin
 
 	}
 
-	auto AssetPrivate::EncodeAssetPackageClosure(DPackage* Package,
-		FAssetPackageEncodedClosure& OutClosure,
-		const FAssetPackageCaptureOptions& Options) -> ObjectPackage::FPackageWriterResult
+	auto SerializeAssetPackageBytes(DPackage* Package, FByteBuffer& OutBytes,
+		const FAssetPackageSerializationOptions& Options) -> ObjectPackage::FPackageWriterResult
+	{
+		FByteBuffer Bulk;
+		return SerializeAssetPackageClosure(Package, OutBytes, Bulk, Options);
+	}
+
+	auto SerializeAssetPackageClosure(DPackage* Package, FByteBuffer& OutBytes, FByteBuffer& OutBulkBytes,
+		const FAssetPackageSerializationOptions& Options) -> ObjectPackage::FPackageWriterResult
 	{
 		ObjectPackage::FLinkerTables Linker;
-		if (auto Capture = CaptureLivePackageLinker(Package, Options, Linker); !Capture)
+		if (auto Capture = AssetPrivate::CaptureLivePackageLinker(Package, {Options}, Linker); !Capture)
 		{
 			const auto& Error = Capture.error();
 			return {.Failure = ObjectPackage::EPackageWriterFailure::InvalidInput,
@@ -71,91 +77,39 @@ namespace Durin
 					? ObjectPackage::EPackageWriterReason::UnsupportedVersion : ObjectPackage::EPackageWriterReason::None,
 				.Cause = ToError(Error)};
 		}
-		return TaggedPackage::EncodeLinker(Linker, OutClosure);
-	}
-
-	auto SerializeAssetPackageBytes(
-		DPackage* Package,
-		FByteBuffer& OutBytes,
-		const FAssetPackageSerializationOptions& Options) -> ObjectPackage::FPackageWriterResult
-	{
-		AssetPrivate::FAssetPackageEncodedClosure Closure;
-		auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {Options});
-		if (Result) OutBytes = std::move(Closure.PackageBytes);
-		return Result;
-	}
-
-	auto SerializeAssetPackageClosure(
-		DPackage* Package,
-		FByteBuffer& OutBytes,
-		FByteBuffer& OutBulkBytes,
-		const FAssetPackageSerializationOptions& Options) -> ObjectPackage::FPackageWriterResult
-	{
-		AssetPrivate::FAssetPackageEncodedClosure Closure;
-		auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {Options});
-		if (!Result) return Result;
-		OutBytes = std::move(Closure.PackageBytes);
-		OutBulkBytes = std::move(Closure.BulkBytes);
-		return {};
+		return ObjectPackage::WritePackage(Linker, OutBytes, OutBulkBytes);
 	}
 
 	namespace
 	{
-		struct FAssetSave final : FPackageSaveOperation
+		class FAssetSavePolicy final : public IPackageSavePolicy
 		{
-			ObjectPackage::FPackageMetadata Registry;
-			auto Begin(DPackage* InPackage, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
+			auto ValidateMetadata(const ObjectPackage::FPackageMetadata& Registry) -> FSavePackageResult override
 			{
-				const auto& Path = InPackage->GetPackagePathIdentity();
-				if (auto Ready = AssetPrivate::ValidatePackageSaveAdmission(Path); !Ready) return Ready;
-				if (FindResidentPackage(Path) != InPackage)
-					return WriteFailure(AssetWriteErrors::StaleData, "Package destination is unavailable.");
-				if (!InPackage->IsFullyLoaded())
-					return WriteFailure(AssetLoadErrors::InUse, "Load the complete package before saving its exports.");
-				FSavePackageContext SaveContext;
-				const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
-				if (!Resolved) return WriteFailure(AssetLoadErrors::InvalidPath, Durin::ToString(Resolved.error()));
-				SaveContext.Options.Destination = PackageFiles::Destination(Resolved->PhysicalPath, InPackage->GetPreferredExtension());
-				SaveContext.Options.Mode = Args.Mode;
-				SaveContext.Options.bKeepDirty = Args.bKeepDirty;
-				SaveContext.Options.Capture.ExternalPackageRoots = Args.ExternalPackageRoots;
-				if (auto Result = AssetPrivate::CaptureRedirectDestinations(InPackage, SaveContext.Options.Capture); !Result)
-					return {.Error = ToError(Result.error())};
-				if (auto Result = Prepare(InPackage, std::move(SaveContext), &Registry); !Result) return Result;
 				if (!ArePackageAssetsValid(Registry.TopLevelAssets, Registry.PackagePath, Registry.Summary.ExportCount, Registry.HardPackageDependencies))
 					return WriteFailure(AssetWriteErrors::InvalidData, "Invalid saved package asset metadata.");
 				return {};
 			}
 
-			auto SaveNow() -> FSavePackageResult
+			auto ValidateDestination(const ObjectPackage::FPackageMetadata& Registry,
+				const std::filesystem::path& Destination) -> FSavePackageResult override
 			{
-				Stage();
-				return Complete();
+				auto Resolved = FMountPaths::ResolveAssetPath(Registry.PackagePath.GetView());
+				if (!Resolved || !Resolved->Mount->bContentWritable
+					|| PackageFiles::Destination(Resolved->PhysicalPath, PackageExtension(Registry.Summary.PackageFlags)) != Destination)
+					return WriteFailure(AssetWriteErrors::StaleData, "Package destination changed while saving.");
+				return {};
 			}
 
-			auto Complete() -> FSavePackageResult
+			auto Publish(DPackage* Package, const std::filesystem::path& Destination, FCommittedPackage&& Revision) -> void override
 			{
-				const auto& Destination = Context.Options.Destination;
-				// Resolve again to check filesystem containment after staging.
-				if (StageResult)
-				{
-					auto Resolved = FMountPaths::ResolveAssetPath(Registry.PackagePath.GetView());
-					if (!Resolved || !Resolved->Mount->bContentWritable
-						|| PackageFiles::Destination(Resolved->PhysicalPath, PackageExtension(Registry.Summary.PackageFlags)) != Destination)
-						StageResult = WriteFailure(AssetWriteErrors::StaleData, "Package destination changed while saving.");
-				}
-				FFilePublicationStamp Stamp;
-				auto Result = FPackageSaveOperation::Complete(&Stamp);
-				if (Stamp.Exists)
-				{
-					auto Header = FAssetPackageHeader::FromMetadata(std::move(Registry));
-					AssetPrivate::PublishSavedPackage(Package.Get(), Header, Destination, Stamp);
-				}
-				return Result;
+				auto Header = FAssetPackageHeader::FromMetadata(std::move(Revision.Metadata));
+				AssetPrivate::PublishSavedPackage(Package, Header, Destination, Revision.Stamp);
 			}
 		};
 
-		auto ValidateAssetSave(DPackage* Package) -> FSavePackageResult
+		auto PrepareAssetSave(DPackage* Package, const FAssetPackageSaveArgs& Args,
+			FPackageSaveOptions& Options) -> FSavePackageResult
 		{
 			if (!FAssetLiveLoadGuard::Check()) return {.Error = FAssetLiveLoadGuard::RejectionError("save")};
 			auto& Runtime = FAssetRuntimeState::Get();
@@ -166,37 +120,48 @@ namespace Durin
 				return WriteFailure(AssetLoadErrors::InUse, "An incomplete package cannot be saved.");
 			if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
 				return WriteFailure(AssetWriteErrors::InvalidData, "A live persistent package is required.");
+
+			const auto& Path = Package->GetPackagePathIdentity();
+			if (auto Ready = AssetPrivate::ValidatePackageSaveAdmission(Path); !Ready) return Ready;
+			if (FindResidentPackage(Path) != Package)
+				return WriteFailure(AssetWriteErrors::StaleData, "Package destination is unavailable.");
+			if (!Package->IsFullyLoaded())
+				return WriteFailure(AssetLoadErrors::InUse, "Load the complete package before saving its exports.");
+			const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
+			if (!Resolved) return WriteFailure(AssetLoadErrors::InvalidPath, Durin::ToString(Resolved.error()));
+			Options.Destination = PackageFiles::Destination(Resolved->PhysicalPath, Package->GetPreferredExtension());
+			Options.Mode = Args.Mode;
+			Options.bKeepDirty = Args.bKeepDirty;
+			Options.Capture.ExternalPackageRoots = Args.ExternalPackageRoots;
+			if (auto Result = AssetPrivate::CaptureRedirectDestinations(Package, Options.Capture); !Result)
+				return {.Error = ToError(Result.error())};
+			Options.Policy = std::make_shared<FAssetSavePolicy>();
 			return {};
 		}
 	}
 
+	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
+	{
+		FPackageSaveOptions Options;
+		if (auto Ready = PrepareAssetSave(Package, Args, Options); !Ready) return Ready;
+		return Package->Save(Options);
+	}
+
 	auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args) -> Tasks::TTask<FSavePackageResult>
 	{
-		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(0, nullptr, Package); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
-		if (auto Ready = ValidateAssetSave(Package); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
-		auto Save = std::make_shared<FAssetSave>();
-		if (auto Ready = Save->Begin(Package, Args); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
-		return FPackageSaveOperation::Launch(Save);
+		FPackageSaveOptions Options;
+		if (auto Ready = PrepareAssetSave(Package, Args, Options); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
+		return Package->SaveAsync(Options);
 	}
 
 	struct FAssetSaveBatch::FImpl
 	{
-		using FTask = Tasks::TTask<FSavePackageResult>;
-		// Keep file workers fed without queuing a frame's worth of commit callbacks.
-		static constexpr size_t Window = 8;
 		FAssetPackageSaveArgs Args;
-		struct FPendingWrite
-		{
-			size_t Index;
-			FTask Completion;
-			Tasks::FTask Disk;
-		};
+		FPackageSaveQueue Queue;
 		FAssetBatchSaveResult Report;
 		std::vector<DPackage*> Packages;
 		std::vector<TStrongObjectPtr<DObject>> Owners;
 		std::deque<size_t> Pending;
-		std::vector<FPendingWrite> Running;
-		std::shared_ptr<FAssetSave> Captured;
 		bool bCanceled = false;
 
 		FImpl(std::span<DPackage* const> Input, FAssetPackageSaveArgs InArgs)
@@ -204,7 +169,6 @@ namespace Durin
 		{
 			check(IsInGameThread());
 			Report.Outcomes.resize(Input.size());
-			Running.reserve(Window);
 			std::unordered_set<FPackagePath> Seen;
 			for (size_t I = 0; I < Input.size(); ++I)
 			{
@@ -234,13 +198,12 @@ namespace Durin
 			if (!Row.Result && !bCanceled && Row.Result.State == EPackageWriteState::NotCommitted
 				&& Batch.ShouldRetry && Batch.ShouldRetry(Row))
 			{
-				// A capacity-delayed snapshot still belongs to the front member.
-				if (Captured) Pending.push_back(I);
-				else Pending.push_front(I);
+				// Honor retries before the next selection, preserving any captured revision at the front.
+				Pending.insert(Pending.begin() + (Queue.HasDeferred() ? 1 : 0), I);
 			}
 		}
 
-		auto Capture(FAssetSaveBatch& Batch, size_t I) -> FSavePackageResult
+		auto Prepare(FAssetSaveBatch& Batch, size_t I, FPackageSaveOptions& Options) -> FSavePackageResult
 		{
 			auto* Package = Packages[I];
 			const auto& Path = Report.Outcomes[I].Path;
@@ -248,84 +211,52 @@ namespace Durin
 				return WriteFailure(AssetWriteErrors::StaleData, "The selected package is no longer available.");
 			if (Batch.Prepare)
 				if (auto Ready = Batch.Prepare(Package); !Ready) return Ready;
-			if (auto Ready = ValidateAssetSave(Package); !Ready) return Ready;
 			if (Package->GetPackagePathIdentity() != Path)
 				return WriteFailure(AssetWriteErrors::StaleData, "The selected package changed during preparation.");
-			Captured = std::make_shared<FAssetSave>();
-			return Captured->Begin(Package, Args);
-		}
-
-		auto Admit(FAssetSaveBatch& Batch, bool Async) -> Tasks::FTask
-		{
-			const size_t I = Pending.front();
-			Tasks::FTask Event;
-			FSavePackageResult Ready;
-			if (Async && !Captured) Ready = PackageSavePrivate::CheckAsyncAdmission(0, &Event, Packages[I]);
-			if (Event.IsValid()) return Event;
-			if (Ready && !Captured) Ready = Capture(Batch, I);
-			if (Ready && Batch.CanContinue && !Batch.CanContinue()) bCanceled = true;
-			if (bCanceled) return {};
-			if (Ready && Async)
-			{
-				auto Task = FPackageSaveOperation::Launch(Captured, &Event);
-				if (!Task.IsValid()) return Event;
-				Running.push_back({I, std::move(Task), std::move(Event)});
-			}
-			else
-			{
-				if (Ready) Ready = Captured->SaveNow();
-			}
-			Pending.pop_front();
-			Captured.reset();
-			if (!Ready || !Async) Record(Batch, I, std::move(Ready));
-			return {};
-		}
-
-		// EndSave runs on this thread. WaitAny must only see worker events,
-		// then retract just the corresponding GameThread continuation.
-		auto WaitForWrite() const -> void
-		{
-			std::array<Tasks::FTask, Window> Events;
-			for (size_t I = 0; I < Running.size(); ++I) Events[I] = Running[I].Disk;
-			const auto Index = Tasks::WaitAny(std::span{Events}.first(Running.size()));
-			Running[Index].Completion.Wait(std::numeric_limits<double>::infinity());
+			return PrepareAssetSave(Package, Args, Options);
 		}
 
 		auto Advance(FAssetSaveBatch& Batch, bool bWait) -> bool
 		{
 			check(IsInGameThread());
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
-			const bool Async = !bWait || (IsTaskSchedulerRunning() && IsGameThreadAcceptingTasks());
-			while (!Pending.empty() || !Running.empty())
+			auto Continue = [&] { return !bCanceled && (!Batch.CanContinue || Batch.CanContinue()); };
+			while (!Pending.empty() || Queue.NumRunning())
 			{
-				if (!bCanceled && Batch.CanContinue && !Batch.CanContinue()) bCanceled = true;
+				if (!Continue()) bCanceled = true;
 				if (bCanceled && !Pending.empty())
 				{
-					Captured.reset();
+					Queue.DiscardDeferred();
 					for (size_t I : Pending)
 						Report.Outcomes[I].Result = WriteFailure(AssetWriteErrors::Cancelled, "Save cancelled before submission.");
 					Pending.clear();
 				}
-				auto Done = std::ranges::find_if(Running, [](const auto& Write) { return Write.Completion.IsCompleted(); });
-				if (Done != Running.end())
+				const bool CanSubmit = !Pending.empty() && Queue.CanSubmit();
+				if (auto Done = Queue.TakeCompleted(bWait && !CanSubmit))
+					Record(Batch, Done->Index, std::move(Done->Result));
+				else if (CanSubmit)
 				{
-					Record(Batch, Done->Index, Done->Completion.GetResult());
-					Running.erase(Done);
-				}
-				else if (!Pending.empty() && Running.size() < Window)
-				{
-					if (auto Blocker = Admit(Batch, Async); Blocker.IsValid())
+					const size_t I = Pending.front();
+					auto Submission = Queue.Submit(I, Packages[I],
+						[&](FPackageSaveOptions& Options) { return Prepare(Batch, I, Options); }, Continue, bWait);
+					if (auto* Reported = std::get_if<FSavePackageResult>(&Submission))
 					{
-						if (!bWait) break;
-						Blocker.Wait(std::numeric_limits<double>::infinity());
+						Pending.pop_front();
+						Record(Batch, I, std::move(*Reported));
+					}
+					else
+					{
+						using ESubmission = FPackageSaveQueue::ESubmission;
+						const auto Status = std::get<ESubmission>(Submission);
+						if (Status == ESubmission::Accepted) Pending.pop_front();
+						else if (Status == ESubmission::Cancelled) bCanceled = true;
+						else if (!bWait) break;
 					}
 				}
-				else if (bWait && !Running.empty()) WaitForWrite();
 				else break;
 				if (!bWait && std::chrono::steady_clock::now() >= Deadline) break;
 			}
-			PackageSavePrivate::PollAsyncSaves();
-			return Pending.empty() && Running.empty();
+			return Pending.empty() && !Queue.NumRunning();
 		}
 	};
 
@@ -336,7 +267,7 @@ namespace Durin
 	auto FAssetSaveBatch::Cancel() -> void { Impl->bCanceled = true; }
 	auto FAssetSaveBatch::IsCanceled() const -> bool { return Impl->bCanceled; }
 	auto FAssetSaveBatch::NumPackages() const -> size_t { return Impl->Packages.size(); }
-	auto FAssetSaveBatch::NumCompleted() const -> size_t { return NumPackages() - Impl->Pending.size() - Impl->Running.size(); }
+	auto FAssetSaveBatch::NumCompleted() const -> size_t { return NumPackages() - Impl->Pending.size() - Impl->Queue.NumRunning(); }
 	auto FAssetSaveBatch::Finish() -> FAssetBatchSaveResult
 	{
 		Impl->Advance(*this, true);
@@ -394,14 +325,5 @@ namespace Durin
 			.Adds = {BuildSavedAssetMetadata(Header, PhysicalPath, FileSize, LastWriteTime)}}); !Published)
 			return std::unexpected(Durin::ToError(Published));
 		return {};
-	}
-
-
-	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
-	{
-		if (auto Ready = ValidateAssetSave(Package); !Ready) return Ready;
-		FAssetSave Save;
-		if (auto Ready = Save.Begin(Package, Args); !Ready) return Ready;
-		return Save.SaveNow();
 	}
 }

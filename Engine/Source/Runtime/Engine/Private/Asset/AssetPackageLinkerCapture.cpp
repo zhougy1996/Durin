@@ -2,7 +2,7 @@
 
 #include "Asset/Redirector.h"
 #include "DObject/Package.h"
-#include "DObject/PackagePersistence.h"
+#include "DObject/PackageCapture.h"
 
 namespace Durin::AssetPrivate
 {
@@ -25,9 +25,7 @@ namespace Durin::AssetPrivate
  auto CaptureLivePackageLinker(DPackage* Package,
   const FAssetPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker) -> std::expected<void, FPackageCaptureError>
  {
-  FSavePackageContext SaveContext;
-  SaveContext.Options.Mode = Options.Serialization.Mode;
-  auto& Capture = SaveContext.Options.Capture;
+  FPackageCaptureOptions Capture;
   Capture.bCooking = Options.CookTarget.has_value();
   Capture.TargetPlatform = Options.TargetPlatform;
   Capture.bRetainEditorOnlyData = Options.Serialization.bRetainEditorOnlyData;
@@ -36,6 +34,6 @@ namespace Durin::AssetPrivate
   Capture.PropertyFilter = Options.Serialization.PropertyFilter;
   Capture.ExternalPackageRoots = Options.Serialization.ExternalPackageRoots;
   if (auto Result = CaptureRedirectDestinations(Package, Capture); !Result) return Result;
-  return SaveContext.Capture(Package, OutLinker);
+  return CapturePackage(Package, OutLinker, Options.Serialization.Mode, Capture);
  }
 }

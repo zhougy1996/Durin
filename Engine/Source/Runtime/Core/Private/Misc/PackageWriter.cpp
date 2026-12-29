@@ -1,5 +1,6 @@
 #include "Misc/PackageWriter.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include <cwctype>
 
 namespace Durin
@@ -11,25 +12,26 @@ namespace Durin
 		struct FFileAccessCount { uint32 Readers = 0; bool bWriter = false; };
 		std::mutex FileAccessMutex;
 		std::unordered_map<std::filesystem::path, FFileAccessCount> FileAccessCounts;
-		auto AcquireWriteFiles(const std::vector<FPackageWriteFile>& Files) -> std::shared_ptr<FPackageFileAccess>
+		struct FFileWrite
 		{
-			std::vector<std::filesystem::path> Paths;
-			for (const auto& File : Files) Paths.push_back(File.Replacement.Destination);
-			return FPackageFileAccess::TryAcquire(Paths, true);
-		}
+			FFileReplacement Replacement;
+			FFilePublicationStamp Expected;
+			FFilePublicationStamp StagedStamp;
+			FByteBuffer Bytes;
+			bool bOwnsStage = false;
+		};
+
 		class FFilePackageWriteOperation final : public IPackageWriteOperation
 		{
-			std::vector<FPackageWriteFile> Files;
-			std::vector<FFilePublicationStamp> StagedStamps;
-			std::vector<std::filesystem::path> OwnedStages;
+			std::vector<FFileWrite> Files;
 			bool bStaged = false, bCommitted = false, bTerminal = false;
 			FSavePackageResult Result;
 			std::shared_ptr<FPackageFileAccess> Access;
 			auto Cleanup() -> void
 			{
 				std::error_code Ec;
-				for (const auto& Path : OwnedStages) std::filesystem::remove(Path, Ec);
-				OwnedStages.clear();
+				for (auto& File : Files)
+					if (std::exchange(File.bOwnsStage, false)) std::filesystem::remove(File.Replacement.Staged, Ec);
 			}
 			auto RecoveryFiles(FSavePackageResult& Out) const -> void
 			{
@@ -38,7 +40,25 @@ namespace Durin
 			}
 		public:
 			explicit FFilePackageWriteOperation(std::vector<FPackageWriteFile> InFiles)
-				: Files(std::move(InFiles)) {}
+			{
+				const auto Suffix = ".package-save-" + FGuid::NewGuid().ToString();
+				Files.reserve(InFiles.size());
+				for (auto& Input : InFiles)
+				{
+					auto& File = Files.emplace_back();
+					File.Expected = Input.Expected;
+					auto& R = File.Replacement;
+					R.Destination = std::move(Input.Destination);
+					R.Backup = R.Destination;
+					R.Backup += Suffix + ".backup.tmp";
+					if (Input.Contents)
+					{
+						R.Staged = R.Destination;
+						R.Staged += Suffix + ".stage.tmp";
+						File.Bytes = std::move(*Input.Contents);
+					}
+				}
+			}
 			~FFilePackageWriteOperation() override
 			{
 				if (bCommitted && !bTerminal) (void)Rollback();
@@ -57,49 +77,23 @@ namespace Durin
 					Result.Error = std::move(Error);
 					return Result;
 				};
-				std::unordered_set<std::filesystem::path> Paths;
-				for (const auto& File : Files)
-				{
-					const auto& R = File.Replacement;
-					if (R.Destination.empty() || R.Backup.empty() || R.bPublished || R.bBackedUp
-						|| (R.Staged.empty() && !File.Bytes.empty())
-						|| !Paths.insert(R.Destination.lexically_normal()).second
-						|| !Paths.insert(R.Backup.lexically_normal()).second
-						|| (!R.Staged.empty() && !Paths.insert(R.Staged.lexically_normal()).second))
-					{
-						return Reject(UnifiedError::FError{PackageWriteErrors::InvalidState, "Writer paths must be nonempty and distinct, with inactive replacements."});
-					}
-				}
-				for (const auto& File : Files)
-				{
-					for (const auto& Path : {File.Replacement.Backup, File.Replacement.Staged})
-					{
-						if (Path.empty()) continue;
-						std::error_code Ec;
-						const bool Exists = std::filesystem::exists(Path, Ec);
-						if (Ec || Exists) return Reject(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Path).generic_string()), Ec ? Ec : std::make_error_code(std::errc::file_exists)}));
-					}
-				}
+				std::unordered_set<FFilePath> Paths;
 				for (auto& File : Files)
 				{
-					if (!File.Replacement.Staged.empty())
-					{
-						// Exclusive creation owns parent directory preparation. Deletions need no directory.
-						auto Saved = FFileHelper::SaveArrayToNewFile(File.Bytes, File.Replacement.Staged);
-						if (!Saved) return Reject(ToError(Saved.error()));
-						OwnedStages.push_back(File.Replacement.Staged);
-					}
-					FFilePublicationStamp Stamp;
+					const auto& R = File.Replacement;
+					if (R.Destination.empty() || !Paths.insert(R.Destination.lexically_normal()).second)
+						return Reject(UnifiedError::FError{PackageWriteErrors::InvalidState, "Writer destinations must be nonempty and distinct."});
+					if (R.Staged.empty()) continue;
+					auto Saved = FFileHelper::SaveArrayToNewFile(File.Bytes, R.Staged);
+					if (!Saved) return Reject(ToError(Saved.error()));
+					File.bOwnsStage = true;
 					std::optional<FFileSystemError> InspectionError;
-					if (!File.Replacement.Staged.empty()
-						&& (!FFilePublicationStamp::Inspect(File.Replacement.Staged, Stamp, &InspectionError)
-							|| !Stamp.Exists || Stamp.Size != File.Bytes.size()))
+					if (!FFilePublicationStamp::Inspect(R.Staged, File.StagedStamp, &InspectionError)
+						|| !File.StagedStamp.Exists || File.StagedStamp.Size != File.Bytes.size())
 					{
 						return Reject(InspectionError ? ToError(*InspectionError)
 							: UnifiedError::FError{PackageWriteErrors::CorruptFile, "Cannot verify staged package metadata."});
 					}
-					StagedStamps.push_back(Stamp);
-					// Publication needs only paths and metadata; release bytes on the staging thread.
 					FByteBuffer{}.swap(File.Bytes);
 				}
 				bStaged = true;
@@ -109,15 +103,17 @@ namespace Durin
 			{
 				if (bTerminal || bCommitted) return Result;
 				if (!bStaged) return Failure(PackageWriteErrors::InvalidState, "Writer has not staged its output.");
-				if (!Access) Access = AcquireWriteFiles(Files);
+				std::vector<FFilePath> Paths;
+				Paths.reserve(Files.size());
+				for (const auto& File : Files) Paths.push_back(File.Replacement.Destination);
+				Access = FPackageFileAccess::TryAcquire(Paths, true);
 				if (!Access) return Failure(PackageWriteErrors::InvalidState, "Package output is in use.");
 				auto Reject = [&](UnifiedError::FErrorId Error, const char* Message) {
 					Access.reset();
 					return Failure(Error, Message);
 				};
-				for (size_t Index = 0; Index < Files.size(); ++Index)
+				for (const auto& File : Files)
 				{
-					const auto& File = Files[Index];
 					FFilePublicationStamp Current;
 					std::optional<FFileSystemError> InspectionError;
 					if (!FFilePublicationStamp::Inspect(File.Replacement.Destination, Current, &InspectionError))
@@ -128,7 +124,7 @@ namespace Durin
 					{
 						if (!FFilePublicationStamp::Inspect(File.Replacement.Staged, Current, &InspectionError))
 						{ Access.reset(); return FSavePackageResult{.Error = ToError(*InspectionError)}; }
-						if (Current != StagedStamps[Index])
+						if (Current != File.StagedStamp)
 							return Reject(PackageWriteErrors::CorruptFile, "Staged package metadata changed.");
 					}
 				}
@@ -150,7 +146,7 @@ namespace Durin
 						Result.AffectedFiles = std::move(Restored.AffectedFiles);
 						return Result;
 					}
-					std::erase(OwnedStages, File.Replacement.Staged);
+					File.bOwnsStage = false;
 				}
 				bCommitted = true;
 				return Result = {.State = EPackageWriteState::Committed};

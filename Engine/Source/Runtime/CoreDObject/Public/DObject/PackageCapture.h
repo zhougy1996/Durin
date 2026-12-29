@@ -72,6 +72,9 @@ namespace Durin
 	// Physical top-level export -> logical outermost object (e.g. an external
 	// actor's world). Bindings are save-scoped, non-owning and never serialized.
 	using FExternalPackageRoots = std::unordered_map<FObjectKey, FObjectKey, FObjectKeyHash>;
+	// Delta compares with paired defaults. Complete emits all selected values.
+	enum class EPackageSaveMode : uint8 { Delta, Complete };
+
 	struct FPackageCaptureOptions
 	{
 		bool bCooking = false;
@@ -100,4 +103,8 @@ namespace Durin
 		uint64 Revision = 0;
 		uint64 ReachabilityEpoch = 0;
 	};
+
+	COREDOBJECT_API auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
+		EPackageSaveMode Mode = EPackageSaveMode::Delta, const FPackageCaptureOptions& Policy = {},
+		FPackageExportSnapshot* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
 }

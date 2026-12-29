@@ -38,15 +38,6 @@ namespace Durin::AssetPrivate
 		uint64* OutRetainedBytes = nullptr; // Resource-backed metadata reads only.
 	};
 
-	struct FAssetPackageEncodedClosure
-	{
-		FByteBuffer PackageBytes;
-		FByteBuffer BulkBytes;
-	};
-
-	auto EncodeAssetPackageClosure(DPackage* Package, FAssetPackageEncodedClosure& OutClosure,
-		const FAssetPackageCaptureOptions& Options) -> ObjectPackage::FPackageWriterResult;
-
 	namespace TaggedPackage
 	{
 		auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
@@ -66,8 +57,5 @@ namespace Durin::AssetPrivate
 			const FPackagePath& Path, const FReflectionSchemaCatalog& Catalog,
 			FPackageSchemaInspection& OutRecord, FPackageSchemaReadStats* OutStats,
 			bool bIncludeNestedMigrationEvidence, const FPackageReadCancellationCheck& IsCancelled) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,
-			FAssetPackageEncodedClosure& OutClosure) -> ObjectPackage::FPackageWriterResult;
-
 	}
 }

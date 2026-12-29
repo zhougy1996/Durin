@@ -39,12 +39,12 @@ namespace Durin
 	}
 	struct FPackageWriteFile
 	{
-		FFileReplacement Replacement;
+		FFilePath Destination;
 		FFilePublicationStamp Expected;
-		FByteBuffer Bytes;
+		// nullopt removes the destination. An engaged, empty buffer writes a zero-byte file.
+		std::optional<FByteBuffer> Contents;
 	};
-	// Exclusive per-save state. The owner must drain Stage before other calls or
-	// destruction. Empty Staged denotes removal; bytes are moved, never borrowed.
+	// Exclusive per-save state. Drain Stage before any other call or destruction.
 	class CORE_API IPackageWriteOperation
 	{
 	public:
