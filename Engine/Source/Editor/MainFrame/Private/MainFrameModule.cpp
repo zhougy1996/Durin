@@ -292,9 +292,9 @@ namespace Durin::MainFrame
 			auto* Owner = Editor.Get();
 			if (!Owner || Owner->IsShutdownRequested()) return;
 			if (!ActivityHistory) ActivityHistory = MActivityHistory::Create(*Owner);
-			if (!HistoryWindow.Open("Durin - Activity History", ActivityHistory))
+			if (!HistoryWindow.Open("Durin - Activity Log", ActivityHistory))
 				Owner->GetNotificationManager().Post({.Type = ENotificationType::Warning,
-					.Message = "Could not open Activity History.", .bRecordInHistory = false});
+					.Message = "Could not open Activity Log.", .bRecordInHistory = false});
 		}
 
 		auto RevealBrowser() -> void
@@ -614,7 +614,7 @@ namespace Durin::MainFrame
 						return Owner && Owner->Shell && std::invoke(IsShown, *Owner->Shell);
 					});
 				};
-				AddTool("ContentDrawer", "Browser", &FWorkspaceShell::ToggleBrowserDrawer, &FWorkspaceShell::ShowsBrowserDrawer,
+				AddTool("ContentDrawer", "Content Browser", &FWorkspaceShell::ToggleBrowserDrawer, &FWorkspaceShell::ShowsBrowserDrawer,
 					{EKey::Space, EKeyModFlags::Control});
 				AddTool("ConsoleDrawer", "Console", &FWorkspaceShell::ToggleConsoleDrawer, &FWorkspaceShell::ShowsConsoleDrawer);
 				auto Toggle = [&](const char* Id, const char* Label, auto Window, auto Open) {
@@ -660,7 +660,7 @@ namespace Durin::MainFrame
 				AddTool("Browser", "Content Browser", &FWorkspaceShell::ToggleBrowserDock, &FWorkspaceShell::IsBrowserDocked);
 				AddTool("Console", "Console", &FWorkspaceShell::OpenConsoleWindow, &FWorkspaceShell::ShowsConsoleWindow);
 				Toggle("Python", "Python Scripts", &FMainFrameContext::PythonWindow, &FMainFrameContext::OpenPython);
-				Add("Activity", "Activity History", FrameAction(Host, &FMainFrameContext::OpenActivityHistory));
+				Add("Activity", "Activity Log", FrameAction(Host, &FMainFrameContext::OpenActivityHistory));
 				auto& Status = *Context->StatusBar;
 				Status.ContentDrawer = Command("ContentDrawer");
 				Status.Console = Command("ConsoleDrawer");

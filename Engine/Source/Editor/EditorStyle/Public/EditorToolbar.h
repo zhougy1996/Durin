@@ -54,6 +54,7 @@ namespace Durin
 			MONA_ARGUMENT(EEditorIcon, CheckedIcon, EEditorIcon::Count)
 			MONA_ARGUMENT(std::string, Hint)
 			MONA_ARGUMENT(std::string, CheckedHint)
+			MONA_ARGUMENT(bool, TabIndicator, false)
 			MONA_ATTRIBUTE(bool, Compact)
 			MONA_ATTRIBUTE(bool, IsEnabled, true)
 			MONA_ATTRIBUTE(bool, IsVisible, true)
@@ -75,6 +76,7 @@ namespace Durin
 		auto Construct(const FArguments& Args) -> bool
 		{
 			CheckedIcon = Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon;
+			bTabIndicator = Args._TabIndicator;
 			Hint = Args._Hint;
 			CheckedHint = Args._CheckedHint;
 			Initialize(Args._LabelStyle, Args._Gap);
@@ -106,7 +108,7 @@ namespace Durin
 			auto Apply = [this](const FMonaUIActionState& Value) {
 				SetCollapsed(!Value.bVisible);
 				SetEnabled(Value.bEnabled);
-				SetChecked(Value.bChecked);
+				if (!bTabIndicator) SetChecked(Value.bChecked);
 				const auto Id = Value.bChecked ? CheckedIcon : Icon;
 				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id));
 				UpdateText();
@@ -122,6 +124,16 @@ namespace Durin
 				Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
 					[this](FMonaInputChord) { UpdateHint(); });
 			else Shortcut.Assign(*this, Entry.Shortcut, [this](const std::string&) { UpdateHint(); });
+		}
+
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (!bTabIndicator || !State.Get().bChecked) return MIconButton::OnPaint(Out, Bounds, Clip);
+			const auto& Dock = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
+			Dock.Foreground.Background.Paint(Out, Bounds, Clip);
+			MIconButton::OnPaint(Out, Bounds, Clip);
+			Bounds.Max.y = std::min(Bounds.Max.y, Bounds.Min.y + 2.f);
+			Dock.Active.Paint(Out, Bounds, Clip);
 		}
 
 		auto UpdateText() -> void
@@ -141,6 +153,7 @@ namespace Durin
 
 		FMonaMenuEntry Entry;
 		EEditorIcon Icon, CheckedIcon;
+		bool bTabIndicator = false;
 		std::string Hint, CheckedHint;
 		TMonaAttribute<FMonaUIActionState> State;
 		TMonaAttribute<bool> Compact;

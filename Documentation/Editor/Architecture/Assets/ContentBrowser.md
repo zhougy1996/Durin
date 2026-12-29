@@ -110,7 +110,7 @@ owns input, drag and modal state. Reopening preserves history and query state.
 A reveal is consumed once after the target projection settles. Removing the
 active mount clears both published ranges and the selection.
 
-Use the bottom **Browser** button, Ctrl+Space or **Tools > Browser**. **Dock in Layout** moves the same
+Use the bottom **Content Browser** button, Ctrl+Space or **Tools > Content Browser**. The **Dock in Layout** icon moves the same
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
 split in `MonaWorkspace/HostBrowser.dock`. The Level layout is independent. Use the left and right arrows for history. Choose

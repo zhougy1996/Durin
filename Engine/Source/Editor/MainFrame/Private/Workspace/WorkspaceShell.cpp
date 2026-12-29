@@ -18,6 +18,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MIconButton.h"
 #include "Widgets/MonaAttribute.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MWidgetDrawer.h"
@@ -112,14 +113,16 @@ namespace Durin::MainFrame
 			return Self && Self->Drawers->RequestDismiss(Self->BrowserBody);
 		};
 		BrowserBody = std::make_shared<MWidgetDrawer>(CloseBrowser);
-		auto Header = std::make_shared<MHorizontalBox>();
-		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill());
-		Header->AddChild(MNew<MButton>({.Caption = "Dock in Layout", .OnClick = [Weak] {
+		auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::WindowDock), "Dock in Layout", [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock(); Self && Self->ShowsBrowserDrawer()) Self->ToggleBrowserDock();
 			});
-		}}));
-		Header->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = CloseBrowser}));
+		}), {}, {.Padding = {0, 3, 2, 3}});
+		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::Close), "Close Content Browser", CloseBrowser),
+			{}, {.Padding = {0, 3, 6, 3}});
 		Header->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
 			return !Self || !Self->ShowsBrowserDrawer();

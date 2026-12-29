@@ -35,7 +35,7 @@ namespace Durin
 		};
 		auto Initialize(std::shared_ptr<MWidget> Document) -> void;
 		auto IsBound() const -> bool { return !Source.expired() && !Actions.expired(); }
-		auto IsCompact() const -> bool { return GetSurfaceSize().x < 500; }
+		auto IsCompact() const -> bool { return GetSurfaceSize().x < 560; }
 		std::weak_ptr<const FStatusBarSource> Source;
 		std::weak_ptr<FMonaUICommandList> Actions;
 		TMonaAttribute<FCounts, EMonaInvalidateWidgetReason::None> Counts;
