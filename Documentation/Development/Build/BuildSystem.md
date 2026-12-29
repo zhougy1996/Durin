@@ -274,6 +274,11 @@ source or header therefore updates the Ninja graph during a normal build. DHT
 metadata only describes module configuration, reflection inputs, and generated
 outputs; it does not freeze the ordinary source list at configure time.
 
+Headers under `Public` stay in the owning module's source list for IDEs.
+Consumers inherit the public include directories and the selected compilation
+units under `Public`. They do not inherit headers through `INTERFACE_SOURCES`.
+Compiler dependencies track header changes for incremental builds.
+
 Source discovery classifies `Windows`, `MacOS`, and `Linux` subtrees as
 platform-owned. Each module target compiles common sources plus exactly the
 subtree selected by `DURIN_TARGET_PLATFORM`; foreign implementation sources are

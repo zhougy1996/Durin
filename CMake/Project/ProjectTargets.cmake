@@ -115,9 +115,9 @@ function(add_durin_module module_name)
 	# the generated build graph without requiring a manual configure step.
 	durin_collect_native_sources(module_public_srcs "${module_dir}/Public")
 	durin_collect_native_sources(module_private_srcs "${module_dir}/Private")
-	durin_select_platform_sources(module_public_srcs _durin_foreign_public_headers
+	durin_select_platform_sources(module_public_srcs _durin_foreign_public_headers _durin_public_units
 		"${DURIN_TARGET_PLATFORM}" ${module_public_srcs})
-	durin_select_platform_sources(module_private_srcs _durin_foreign_private_headers
+	durin_select_platform_sources(module_private_srcs _durin_foreign_private_headers _ignored
 		"${DURIN_TARGET_PLATFORM}" ${module_private_srcs})
 	if(_durin_foreign_public_headers OR _durin_foreign_private_headers)
 		set_source_files_properties(
@@ -153,7 +153,11 @@ function(add_durin_module module_name)
 	if(TARGET ${module_name}_DHT)
 		add_dependencies(${module_name} ${module_name}_DHT)
 	endif()
-	target_sources(${module_name} PUBLIC ${module_public_srcs} PRIVATE ${module_private_srcs} ${module_generated_srcs})
+	# Keep headers on their owning module for IDEs. Only compilation units
+	# from Public also belong to consumers' source lists.
+	target_sources(${module_name}
+		PRIVATE ${module_public_srcs} ${module_private_srcs} ${module_generated_srcs}
+		INTERFACE ${_durin_public_units})
 
 	set_target_properties(${module_name} PROPERTIES OUTPUT_NAME "${DURIN_RUNTIME_VARIANT}-${module_name}")
 

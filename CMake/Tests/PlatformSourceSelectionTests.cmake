@@ -25,16 +25,30 @@ set(_windows "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/PlatformSources/Window
 set(_macos "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/PlatformSources/MacOS/MacOS.cpp")
 set(_windows_header "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/PlatformSources/Windows/Windows.h")
 
-durin_select_platform_sources(_win64_sources _win64_foreign_headers "Win64" ${_fixture_sources})
+durin_select_platform_sources(_win64_sources _win64_foreign_headers _win64_units "Win64" ${_fixture_sources})
 assert_contains("${_win64_sources}" "${_common}")
 assert_contains("${_win64_sources}" "${_windows}")
 assert_excludes("${_win64_sources}" "${_macos}")
 
-durin_select_platform_sources(_macos_sources _macos_foreign_headers "MacOS" ${_fixture_sources})
+durin_select_platform_sources(_macos_sources _macos_foreign_headers _macos_units "MacOS" ${_fixture_sources})
 assert_contains("${_macos_sources}" "${_common}")
 assert_contains("${_macos_sources}" "${_macos}")
 assert_excludes("${_macos_sources}" "${_windows}")
 assert_contains("${_macos_foreign_headers}" "${_windows_header}")
+
+if(NOT _win64_units STREQUAL "${_common};${_windows}" OR NOT _macos_units STREQUAL "${_common};${_macos}")
+	message(FATAL_ERROR "Unexpected platform compilation units: ${_win64_units} / ${_macos_units}")
+endif()
+
+durin_select_platform_sources(_all _foreign _units "Win64"
+	"Public/A.cc" "Public/Detail.gen.hpp" "Public/B.cxx" "Public/Inline.inl"
+	"Public/MacOS/Foreign.h" "Public/MacOS/Foreign.cpp")
+if(NOT _units STREQUAL "Public/A.cc;Public/B.cxx")
+	message(FATAL_ERROR "Expected only public compilation units, got '${_units}'.")
+endif()
+assert_contains("${_all}" "Public/Detail.gen.hpp")
+assert_contains("${_all}" "Public/Inline.inl")
+assert_contains("${_foreign}" "Public/MacOS/Foreign.h")
 
 execute_process(
 	COMMAND "${CMAKE_COMMAND}"
@@ -58,13 +72,14 @@ foreach(_module IN LISTS _modules)
 	endforeach()
 endforeach()
 
-durin_select_platform_sources(_win64_sources _ignored "Win64" ${_sources})
-durin_select_platform_sources(_macos_sources _ignored "MacOS" ${_sources})
+durin_select_platform_sources(_win64_sources _ignored _win64_units "Win64" ${_sources})
+durin_select_platform_sources(_macos_sources _ignored _macos_units "MacOS" ${_sources})
 set(_expected_win64 ${_sources})
 set(_expected_macos ${_sources})
 list(FILTER _expected_win64 EXCLUDE REGEX "/(MacOS|Linux)/")
 list(FILTER _expected_macos EXCLUDE REGEX "/(Windows|Linux)/")
-if(NOT _win64_sources STREQUAL _expected_win64 OR NOT _macos_sources STREQUAL _expected_macos)
+if(NOT _win64_sources STREQUAL _expected_win64 OR NOT _macos_sources STREQUAL _expected_macos
+	OR NOT _win64_units STREQUAL _expected_win64 OR NOT _macos_units STREQUAL _expected_macos)
 	message(FATAL_ERROR "A module compilation unit was omitted or assigned to a foreign platform.")
 endif()
 
