@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Planning only. Source comparison at Durin `d4e5e89be` against Unreal Engine 5.8.4 Release identified separate anchor and panel-modal paths. Stage 0 is next. No runtime changes or desktop acceptance have been performed.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stage 1 is next. Runtime behavior is unchanged. The sandbox double-click discrepancy remains documented for input validation.
 
 ## Goal
 
@@ -17,7 +17,7 @@ Use one application menu stack for menu bars, combo buttons, pointer context men
 
 ## Interface decisions
 
-Use the UE type and method names directly in Durin. Match overload roles, parameter order, defaults, ownership, return values and event timing. Use the local equivalents for foundational widget, pointer, geometry, text and delegate types where required. Record each substitution in Stage 0. Keep Durin's module boundaries and implement the behavior locally. Migrate existing owners in place, avoiding parallel applications, stacks, command registries or permanent forwarding aliases.
+Use the UE type and method names directly in Durin. Match overload roles, parameter order, defaults, ownership, return values and event timing. Use the local equivalents for foundational widget, pointer, geometry, text and delegate types where required. Record each substitution in the [migration record](#stage-0-migration-record). Keep Durin's module boundaries and implement the behavior locally. Migrate existing owners in place, avoiding parallel applications, stacks, command registries or permanent forwarding aliases.
 
 UE paths below are relative to `Engine/Source` in the 5.8.4 release. Consult the declarations alongside the corresponding implementations before changing each surface.
 
@@ -31,15 +31,51 @@ UE paths below are relative to `Engine/Source` in the 5.8.4 release. Consult the
 
 The root overload of `FSlateApplication::PushMenu` returns a nullable `IMenu` handle. Its arguments are parent widget, owner path, content, screen summon location, transition effect, immediate focus (true), summon size (zero), optional method (unset), collapse by parent (true) and focus user index (unspecified). The child overload takes a parent menu in place of widget and path and inherits the method. `PushHostedMenu` takes an `IMenuHost` and returns wrapped content through its output argument. Keep hosted content distinct from the choice of native or current-window presentation. A rejected push leaves no visible or focused orphan.
 
+## Stage 0 migration record
+
+### API boundary and declaration map
+
+Use the following declaration locations in the pinned UE release as the signature reference, including overloads and defaults. The paths extend the interface table above.
+
+| Declaration | Local binding |
+|---|---|
+| `SlateApplication.h:463,478,493,507,530–544` | Keep the existing `Durin::Mona` namespace for `FSlateApplication` and its singleton. Move the public entry point to `Framework/Application/SlateApplication.h`. Resolve an empty owner path from the parent widget. Validate a supplied path against the same root. |
+| `MenuStack.h:30–62,95,111,125,138,146,151` and `IMenu.h:19–34` | Put `FMenuStack`, `IMenu` and `IMenuHost` in MonaCore under `Framework/Application`. Use `Push`, `PushHosted`, `DismissFrom` and `DismissAll`. The root stack overload drops the parent widget and adds per-pixel transparency (false) before the focus user index. Hosted overloads take the host, content, wrapped-content output, effect, `EShouldThrottle` and collapse flag. Use the opaque menu ID for popup-window matching and native-close routing. |
+| `SMenuAnchor.h:61–63,108–111`, `SComboButton.h:30,61–62,88` | `SetIsOpen(bool, bool = true, int32 = 0)` returns void. `IsOpen() const` returns bool. `OnGetMenuContent` returns a widget. `OnMenuOpenChanged` receives the actual open state. Move old entry factories into builders. Preserve value selection in combo and filter controls. |
+| `UICommandList.h:96,140,148`, `MultiBoxBuilder.h:267,282,325,343–350,361,385` | Use `MapAction(command, action)`, `CanExecuteAction` and `TryExecuteAction` with shared const command info. Construct `FMenuBuilder` with close-on-selection and command list first. Keep command and direct-action overloads separate. Use `FNewMenuDelegate(FMenuBuilder&)` to populate children on demand. |
+| `ToolMenus.h:161,169,177`, `ToolMenu.h:73,101,114` | DurinEd owns the editor service. `RegisterMenu(Name, Parent = NAME_None, Type = EMultiBoxType::Menu, bWarnIfAlreadyRegistered = true)` and `ExtendMenu(Name)` return borrowed `UToolMenu*`. `GenerateWidget(Name, const FToolMenuContext&)` returns shared widget content. `AddSection` and `FindOrAddSection` return section references. |
+
+DurinEd is already a dependency of ContentBrowser, LevelEditor and MaterialEditor and consumes Mona. Keep the named definitions there as ordinary C++ objects with UE names. Per-open context belongs to the generated content. Existing browser extension registration remains the source for provider contributions. No runtime-to-editor dependency or second extension registry is required.
+
+Use `MWidget` and `MWindow` for `SWidget` and `SWindow`. Use the existing arranged `FMonaWidgetPath` storage for public `FWidgetPath`, replacing the root's private shorthand. Retain weak attachment checks across queued edits. Use `std::shared_ptr` for shared handles with non-null checks at required-reference boundaries, `std::weak_ptr` for weak references and `std::optional` for `TOptional`. Use `FVector2d` for desktop input in place of the UE compatibility vector parameter and `FVector2f` for local layout. Resolve unspecified user index (-1) to the initiating user before converting to the local unsigned user ID. Use `FName` for menu keys, UTF-8 strings and `TAttribute` for labels, existing style brushes for icons, callable delegates and multicast dismissal notifications. Preserve the local headless application and shared application base as stack hosts. Keep tooltip placement separate from `FPopupTransitionEffect`.
+
+### Workspace coverage
+
+At `c4f45d63d` the source and test scan of both projects found 193 distinct candidate files, including broad control includes and non-menu callers. Groups overlap. Reproduce by searching both projects' Source and Tests trees for the identifiers below, their declaring includes and replacements. Cross-check object owners against the configured test graph and conditional CMake registrations. No competing declaration of the proposed menu owners was found.
+
+| Order | Search and consumer scope | Validation owners |
+|---|---|---|
+| 1 | `MonaApplication.h`, `MonaApplicationBase.h`, `MonaHeadlessApplication.h`, `MonaMenuStack.h`, `GetMenuStack`, `ShowPopup`, `GetOpenPopup`, `DismissPopup`, `EMonaPopupType`, `CalculatePopupWindowPosition`. Move application and stack names atomically. Include Engine game and scene viewports, Launch loop/sample, MainFrame windows, DurinEd toolkit, drawer, tab well, LevelEditor, ContentBrowser, AssetForgeBuiltins, StaticMeshEditor, TextureEditor and the color and object pickers. | MonaCore, Mona, affected modules, MonaCoreBoundaryTests, MonaHeadlessTests, MonaViewportTests, ViewportTests, EditorHostToolTests, EditorOperationTests, ContentBrowserWorkflowTests. Check EditorShellDesktopTests, PlayWindowDesktopTests and EditorGridVulkanTests on their enabled profiles. |
+| 2 | `MonaUICommandList.h`, `MonaInputBindingManager.h`, `FMonaUICommand*`, `FMonaUIAction*`, `FMonaInputChord`, `FMonaBindingContext`, `MonaMultiBoxBuilder.h`, `MMultiBoxWidget.h`, `MControls.h`, `FMonaMenu*`, `MMenuAnchor`, `MComboBox`, `MFilterButton`. Migrate command owners before builders and overflow. Include EditorStyle, workspace actions, status bar, play commands, graph commands, editor toolbars, SandboxGameLayer's control include and Sandbox gameplay combo tests. | Previous owners plus EditorShellTests, MaterialEditorInteractionTests, EditorPropertyTests, AssetEditorFamilyTests, Sandbox and SandboxGameplayTests. Check MonaTextInputTests where enabled. |
+| 3–5 | `ContextMenu`, `RightUp`, `MTreeRow.h`, `MTreeMenu`, `MActorMenu`, `MDetailMenuList`, `MModalLayer`, `BuildMenu` and `ShowCard`. Separate gesture consumers from unrelated extension categories and confirmations. Include test-only modal, confirmation and drag hosts. | Reuse corresponding targets above, including PythonScriptPanelTests when Python extensions are enabled. Verify provider dispatch with ContentBrowserDataTests when provider contracts change. |
+
+### Baseline evidence
+
+macOS arm64 Debug DurinEditor, `c4f45d63d`. Temporary probes were removed. Local raw logs, probe patches, XML reports and `consumers.tsv` are under `Build/MenuStage0/`. These checks measure behavior and counts. They do not replace the native frame timing or full editor replay in the related plans.
+
+- `EditorShellDesktopTests` passed `FEditorShellDesktopTests.CompactCommandPopupRoutesArrowsScrollAcceptAndEscape` via the application host. In the 360 × 190 native test window with a test renderer, 24 actions skipped disabled index 1 and accepted indices 2 and 23. A temporary two-heading variant switched right, opened a child, escaped from depth two to one, reopened and accepted the child, restoring focus to Edit. In a 260 × 190 split panel the browser-style 340 × 320 card shrank to 244 × 174, disabled the background and restored focus on Escape. This isolates the layout mechanism from the full editor. Application tests were restored to OFF.
+- In `FContentBrowserPanelExtensionTests.RealMenuQueriesCapabilitiesWithoutLoadingSavedPackage`, save and unload `/BrowserMenuNoLoad/Asset`. Before constructing the panel, publish 1,024 synthetic `FPackageData` headers via `AssetsSaved`, named `/BrowserMenuNoLoad/Ref0` through `Ref1023`, each with one hard and one soft dependency on Asset. Navigate to the fixture root and select the sole on-disk asset. The publication contained 2,048 edges. Each of three `BuildMenu` calls yielded 1,039 actions including 1,024 distinct Reveal Referencer rows. The package stayed unloaded. The valid-path branch calls `CaptureAssetReferenceIndex` once per build and sorts all edges before filtering. Compare the builder count before adding presentation-only rows.
+- Unmodified ContentBrowserWorkflowTests (97) and ViewportTests (276) passed, including multi-selection, stale targets and viewport release gating. MonaViewportTests passed 145/145 in the desktop environment. In the sandbox 144/145 passed. `FMonaSurfaceTests.RoutesOnlyToOwnerAndDropsStaleAndClosedFrames` also failed alone. A temporary router trace recorded a zero platform double-click interval despite a released matching target. Use the desktop baseline to distinguish a left-click regression in Stage 3. Keep the original assertion.
+
 ## Implementation Stages
 
 ### Stage 0: Revise contracts and map consumers
 
 Start from the current split between [menu stack](../Runtime/Application/MonaWidgets.md#menu-stack), [popup windows](../Runtime/Application/MonaWidgets.md#popup-windows), [common controls](../Runtime/Application/MonaWidgets.md#common-controls) and [browser operations](../Editor/Architecture/Assets/ContentBrowserData.md#panel-boundary).
 
-- [ ] Adjust conflicting contracts before dependent code. Identify current behavior and migration targets explicitly. Allow a valid owner path and independent summon point without first focusing the owner. Reserve anchor minimum width for combo buttons. Separate ordinary menu dismissal from background-disabling dialogs. Define right press, right release and context invocation separately.
-- [ ] Inventory public symbols, includes, callers, tests and affected targets across Engine and Sandbox from `Durin.dworkspace`. Include non-menu users of the application and command APIs, overflow menus, color and object pickers, custom hosts and test fixtures. Record the exact UE declarations, local type substitutions, editor service owner and migration order. Resolve naming or dependency conflicts here.
-- [ ] Capture baseline desktop behavior for narrow docks, menu switching, nested popups, selection and focus return. Record a reproducible asset set, reference edge count and menu-open work for a heavily referenced asset. Coordinate existing native timing and editor replay work with [Mona Editor UX Polish](MonaEditorUXPolish.md) and [editor refinement](MonaEditorUIRefinement.md).
+- [x] Adjust conflicting contracts before dependent code. Identify current behavior and migration targets explicitly. Allow a valid owner path and independent summon point without first focusing the owner. Reserve anchor minimum width for combo buttons. Separate ordinary menu dismissal from background-disabling dialogs. Define right press, right release and context invocation separately.
+- [x] Inventory public symbols, includes, callers, tests and affected targets across Engine and Sandbox from `Durin.dworkspace`. Include non-menu users of the application and command APIs, overflow menus, color and object pickers, custom hosts and test fixtures. Record the exact UE declarations, local type substitutions, editor service owner and migration order. Resolve naming or dependency conflicts here.
+- [x] Capture baseline desktop behavior for narrow docks, menu switching, nested popups, selection and focus return. Record a reproducible asset set, reference edge count and menu-open work for a heavily referenced asset. Coordinate existing native timing and editor replay work with [Mona Editor UX Polish](MonaEditorUXPolish.md) and [editor refinement](MonaEditorUIRefinement.md).
 
 Exit when contracts permit the migration, each replaced symbol has an owner and consumer coverage, and the baseline can be repeated.
 

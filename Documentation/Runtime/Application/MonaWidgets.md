@@ -4,7 +4,7 @@ Summary: MonaCore retains widget geometry and logical paint output per surface a
 
 Modules: MonaCore, Mona, MonaRHIRenderer
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Ownership and window modes
 
@@ -601,9 +601,13 @@ MSeparator paints the surface Separator brush at its allocated bounds. The defau
 
 MBorder paints behind one child. `MButton::SetOnHoverChanged` reports entry and exit. Moving within the button does not repeat the notification. FMonaLabelStyle uses Padding on both axes unless HorizontalPadding supplies a separate horizontal inset. Measurement, drawing, caret hit testing and horizontal scroll use the same insets. Use a shared MButton and SetContent to supply a custom subtree. Pointer events bubble from the deepest hit to the button unless handled earlier.
 
-Retained native windows route right-button presses as EMonaInput::ContextMenu in logical surface coordinates when there is no active capture. A row should resolve its current item at dispatch. This event leaves left-button press, drag and release handling independent.
+A physical right press starts a gesture. A right release ends it. A context invocation requests actions for a live target and may also originate from the keyboard. For release-driven controls, retain the initiating modifiers and stable hit identity, revalidate the target on release and suppress invocation after scrolling, drag, camera navigation, capture loss or recycling. A single gesture has one invocation owner. Leave left-button input independent.
 
-For a focusable menu or confirmation, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
+The current native adapter still sends `EMonaInput::ContextMenu` on right **press** in logical surface coordinates and `RightUp` on release. Existing rows consume the press directly. The scene viewport already gates its context click on release. Migrate each consumer with its router so it cannot open twice.
+
+Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation. Existing panel-local menus still share this dialog mechanism until their callers migrate.
+
+For a blocking card, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
 
 MNumericDrag::Create builds a horizontal box with Auto caption and units and a Fill value. Supply unpadded strings in FMonaNumber. The field switches between its label and editor and exposes one Tab stop. The editor requests focus after the tree edits take effect. Enter and Escape return focus to the field. Tab leaves focus on the next control. Each label passes its own UTF-8 run to DirectWrite for shaping, measurement and system font fallback. Install Chinese fonts for Chinese text. Each label retains its current immutable layout, bounded to 4096 by 1024 logical pixels. The font service has no caption, digit-column or complete-string cache.
 
@@ -695,10 +699,16 @@ Handled replies can set `FocusTarget` and `CaptureTarget` independently. The sho
 ### Popup windows
 
 Menus, combo lists and tooltips use [CalculatePopupWindowPosition](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp).
-The anchor, desired size and available rectangle use owner-local logical units.
-The work area can have a negative origin. Menus match at least the anchor width
-when space permits, flip above the anchor and constrain long lists to the larger
-side. Hints reserve space around the pointer.
+The placement calculation uses owner-local logical units and permits a negative
+work-area origin. A screen-space summon rectangle identifies the monitor and
+placement independently of the widget that owns dismissal. Convert to local
+units once at the application boundary. A combo button supplies a minimum
+width. Point menus and ordinary pull-downs size to content. Hints reserve
+space around the pointer.
+
+The current anchor-only path uses the widget clip for both ownership geometry
+and placement. It still applies the anchor width to all root menus, flips above
+the anchor and constrains long lists to the larger side.
 
 [FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
 selects the monitor at the anchor and converts its work area using the owner's
@@ -766,7 +776,14 @@ The entire chain shares the work area selected at the top-level anchor.
 ### Menu stack
 
 The application owns one [FMonaMenuStack](../../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp).
-A focused anchor opens the first menu. Its root arranges and paints the chain
+A live owner path establishes the lifetime of a root menu. For an independent
+summon point the owner need not take keyboard focus. Validate the path again
+before deferred attachment and discard requests whose owner has disappeared.
+A valid parent menu establishes the lifetime of a submenu. Restore focus only
+to a live invoker and respect focus assigned by the chosen command.
+
+The current `ShowPopup` path still requires a focused first anchor or a peer
+transfer. Its root arranges and paints the chain
 for both native and inline presentation. Another root can dismiss it with
 an outside press. Native close targets a menu ID and removes that branch only.
 The desktop user's tooltip target follows the pointer across hosts and clears
