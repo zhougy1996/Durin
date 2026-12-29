@@ -404,8 +404,7 @@ namespace Durin
 		auto* Scene = OwningWorld->GetRenderScene();
 		if (!Scene) return;
 
-		if (bVisible) Scene->OnLevelAddedToWorld(Visibility.LevelKey);
-		else Scene->OnLevelRemovedFromWorld(Visibility.LevelKey);
+		Scene->UpdateLevelVisibility(Visibility.LevelKey, Visibility.bVisible);
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::InvalidateHitProxies.Broadcast(*this);
 #endif

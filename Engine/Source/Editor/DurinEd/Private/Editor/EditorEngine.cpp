@@ -380,7 +380,7 @@ namespace Durin
 		return {};
 	}
 
-	auto DEditorEngine::MakeLevelCurrent(DLevelStreaming* Placement, std::string& Error) -> bool
+	auto DEditorEngine::MakeLevelCurrent(DLevelPlacement* Placement, std::string& Error) -> bool
 	{
 		CheckGameThread();
 		Error.clear();
@@ -392,7 +392,7 @@ namespace Durin
 		auto* Level = World->GetPersistentLevel();
 		if (Placement)
 		{
-			if (!std::ranges::contains(World->GetStreamingLevels(), Placement, &TObjectPtr<DLevelStreaming>::Get))
+			if (!std::ranges::contains(World->GetLevelPlacements(), Placement, &TObjectPtr<DLevelPlacement>::Get))
 			{ Error = "The placement is outside the editor map."; return false; }
 			TStrongObjectPtr<DWorld> Source;
 			try

@@ -582,11 +582,11 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Room));
 	ASSERT_NE(Host->GetPersistentLevel()->SpawnActor<ACameraActor>("Marker"), nullptr);
 	ASSERT_NE(Room->GetPersistentLevel()->SpawnActor<APointLightActor>("Marker"), nullptr);
-	auto* East = NewObject<DLevelStreaming>(Host, "East");
+	auto* East = NewObject<DLevelPlacement>(Host, "East");
 	EXPECT_TRUE(East->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
 	EXPECT_TRUE(East->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
-	ASSERT_TRUE(Host->AddStreamingLevel(East));
-	auto* West = NewObject<DLevelStreaming>(Host, "West");
+	ASSERT_TRUE(Host->AddLevelPlacement(East));
+	auto* West = NewObject<DLevelPlacement>(Host, "West");
 	EXPECT_TRUE(West->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
 	FTransform WestTransform;
 	WestTransform.Translation.x = 100.0;
@@ -595,24 +595,28 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	const auto WestId = West->GetInstanceId();
 	const auto Duplicate = DuplicateObject(East, Host, "Duplicate");
 	ASSERT_TRUE(Duplicate.has_value());
-	EXPECT_FALSE(Host->AddStreamingLevel(*Duplicate));
+	EXPECT_FALSE(Host->AddLevelPlacement(*Duplicate));
 	EXPECT_FALSE(West->SetWorldAsset(TSoftObjectPtr<DWorld>(Host)));
 	EXPECT_FALSE(West->SetWorldAsset({}));
 	EXPECT_FALSE(West->SetInitialTarget(static_cast<ELevelPlacementTarget>(255)));
-	ASSERT_TRUE(Host->AddStreamingLevel(West));
-	EXPECT_FALSE(Room->AddStreamingLevel(East));
+	ASSERT_TRUE(Host->AddLevelPlacement(West));
+	EXPECT_FALSE(Room->AddLevelPlacement(East));
 	ASSERT_TRUE(SavePackage(Room->GetPackage()));
 	ASSERT_TRUE(SavePackage(Host->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(HostPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(ChildPath));
 	Host = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(HostPath));
 	ASSERT_NE(Host, nullptr);
-	const auto& Entries = Host->GetStreamingLevels();
+	const auto& Entries = Host->GetLevelPlacements();
 	ASSERT_EQ(Entries.size(), 2u);
 	ASSERT_TRUE(Entries[0] && Entries[1]);
 	EXPECT_EQ(Entries[0]->GetOuter(), Host);
-	EXPECT_EQ(Entries[0]->GetInitialTarget(), ELevelPlacementTarget::VisibleAtStartup);
-	EXPECT_EQ(Entries[1]->GetInitialTarget(), ELevelPlacementTarget::LoadedHidden);
+	auto* First = Entries[0].Get();
+	ASSERT_TRUE(First);
+	auto* Second = Entries[1].Get();
+	ASSERT_TRUE(Second);
+	EXPECT_EQ(First->GetInitialTarget(), ELevelPlacementTarget::VisibleAtStartup);
+	EXPECT_EQ(Second->GetInitialTarget(), ELevelPlacementTarget::LoadedHidden);
 	EXPECT_EQ(Entries[1]->GetInstanceId(), WestId);
 	EXPECT_NE(Entries[0]->GetInstanceId(), WestId);
 	EXPECT_EQ(Entries[1]->GetLevelTransform().Translation.x, 100.0);
@@ -624,7 +628,7 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	EXPECT_NE(Cast<ACameraActor>(Host->GetPersistentLevel()->FindActorByName("Marker")), nullptr);
 	Room = Entries[0]->GetWorldAsset().LoadSynchronous();
 	ASSERT_NE(Room, nullptr);
-	EXPECT_TRUE(Room->GetStreamingLevels().empty());
+	EXPECT_TRUE(Room->GetLevelPlacements().empty());
 	EXPECT_NE(Cast<APointLightActor>(Room->GetPersistentLevel()->FindActorByName("Marker")), nullptr);
 	EXPECT_TRUE(UnloadPackage(HostPath));
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(ChildPath));
@@ -1055,7 +1059,7 @@ TEST(FWorldTests, PartitionRejectsGridOutsideTheRuntimeHash)
 	ASSERT_TRUE(World->ValidateLoadedObjectGraph({}));
 
 	World->UpdateLevelStreaming();
-	EXPECT_FALSE(GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy"));
+	EXPECT_EQ(World->GetLevels().size(), 1u);
 	World->CleanupWorld();
 }
 

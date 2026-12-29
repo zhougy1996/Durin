@@ -51,7 +51,7 @@ namespace Durin
 	struct FPrimitiveLevelVisibility
 	{
 		FObjectKey LevelKey;
-		bool bForceHidden = false;
+		bool bVisible = true;
 	};
 
 	// Owns the ordered actor set and stable actor names.
@@ -99,7 +99,7 @@ namespace Durin
 		auto GetPrimitiveLevelVisibility() const -> FPrimitiveLevelVisibility
 		{
 			if (!bRequireFullVisibilityToRender) return {};
-			return {FObjectKey(this), !bIsVisible};
+			return {FObjectKey(this), bIsVisible};
 		}
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;

@@ -642,6 +642,10 @@ namespace Durin
 						OutResult.CurrentSerializer = CookPackageSerializer;
 						OutResult.AssetIdentity = Path.ToString();
 						const auto& [Dependencies, Fingerprint, Complete] = Inputs.GetDependencies(Path);
+						// The authored map graph changed independently of generated payloads.
+						auto SerializerVersion = [&](const FPackagePath& Output) -> uint32 {
+							return Output == Path && Data->ContainsMap() ? CookMapSerializerVersion : CookPackageSerializerVersion;
+						};
 						auto TryReuse = [&](const FPackagePath& Output, std::string_view Serializer,
 							const std::vector<FCookBuildDependency>& Current, FXxHash128 ExpectedFingerprint, FCookSavePlan& Cached) {
 							const auto Found = PriorEntries.find(Output.ToString());
@@ -653,7 +657,7 @@ namespace Durin
 							else if (!bHasPreviousState) Decision = ECookReuseDecision::NoState;
 							else if (!Prior) Decision = ECookReuseDecision::NoEntry;
 							else if (!Complete) Decision = ECookReuseDecision::Incomplete;
-							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != CookPackageSerializerVersion) Decision = ECookReuseDecision::Serializer;
+							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != SerializerVersion(Output)) Decision = ECookReuseDecision::Serializer;
 							else if (Prior->BuildDependencies != Current) Decision = ECookReuseDecision::Inputs;
 							else if (Prior->InputFingerprint != ExpectedFingerprint) Decision = ECookReuseDecision::Fingerprint;
 							else if (!HasPriorCode(*Prior)) Decision = ECookReuseDecision::ShaderCode;
@@ -765,7 +769,7 @@ namespace Durin
 							if (!RetainOutput(Plan.GetPackageFileSize(), Plan.GetSegmentFileSize())) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 							OutResult.ChangedBytes += Plan.GetPackageFileSize() + Plan.GetSegmentFileSize();
 							auto& Entry = NewState.Entries.emplace_back(FCookStateEntry{OutputPath.ToString(),
-								Cell ? Cell->Fingerprint : Fingerprint, CookPackageSerializerVersion, std::string(Serializer)});
+								Cell ? Cell->Fingerprint : Fingerprint, SerializerVersion(OutputPath), std::string(Serializer)});
 							auto& ShaderCode = std::get<FCookCapturedPackage>(Plan.Source).MaterialShaderCode;
 							for (auto& [Hash, Code] : ShaderCode)
 							{

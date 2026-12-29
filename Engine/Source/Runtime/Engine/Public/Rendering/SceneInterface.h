@@ -72,9 +72,8 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId,
 			bool bVisible
 		) -> void = 0;
-		// Levels requiring full visibility notify on completed association and start of withdrawal.
-		virtual auto OnLevelAddedToWorld(FObjectKey LevelKey) -> void = 0;
-		virtual auto OnLevelRemovedFromWorld(FObjectKey LevelKey) -> void = 0;
+		// Applies to primitives of this runtime level instance at the next scene update.
+		virtual auto UpdateLevelVisibility(FObjectKey LevelKey, bool bVisible) -> void = 0;
 
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;

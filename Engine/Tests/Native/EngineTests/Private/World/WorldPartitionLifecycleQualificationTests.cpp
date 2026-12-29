@@ -64,7 +64,7 @@ TEST(FWorldPartitionLifecycleQualificationTests, CreateStreamAndRetirePlayCells)
 	const auto Start = FClock::now();
 	TStrongObjectPtr<DWorld> Play(FWorldPartitionCook::DuplicatePlayWorld(*Source, *Package, Copies));
 	const double CreateMs = std::chrono::duration<double, std::milli>(FClock::now() - Start).count();
-	const auto& Entries = Play->GetStreamingLevels();
+	const auto& Entries = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 	ASSERT_EQ(Entries.size(), Count);
 	ASSERT_TRUE(Play->ValidateLoadedObjectGraph({.bPrivateGraph = true}));
 
@@ -75,7 +75,8 @@ TEST(FWorldPartitionLifecycleQualificationTests, CreateStreamAndRetirePlayCells)
 
 	auto Advance = [&](const char* Phase, EState Goal) {
 		double TotalMs = 0., PeakMs = 0.;
-		size_t PeakLoading = 0;
+		size_t PeakLoading = 0, PeakStarts = 0, PreviousLoading = 0;
+		size_t PreviousResident = std::ranges::count_if(Entries, [](const auto& Entry) { return Entry->GetLevelStreaming()->IsLevelLoaded(); });
 		for (size_t Step = 1; Step <= Window * 4; ++Step)
 		{
 			Play->Tick({});
@@ -84,21 +85,28 @@ TEST(FWorldPartitionLifecycleQualificationTests, CreateStreamAndRetirePlayCells)
 			const double Ms = std::chrono::duration<double, std::milli>(FClock::now() - Begin).count();
 			TotalMs += Ms;
 			PeakMs = std::max(PeakMs, Ms);
-			size_t Loading = 0, Ready = 0;
+			size_t Loading = 0, Ready = 0, Resident = 0;
 			for (size_t I = 0; I < Count; ++I)
 			{
-				const auto State = Entries[I]->GetCurrentState();
+				const auto State = Entries[I]->GetLevelStreaming()->GetCurrentState();
 				Loading += State == EState::Loading;
-				const auto* Cell = Cast<DWorldPartitionCell>(Entries[I].Get());
+				Resident += Entries[I]->GetLevelStreaming()->IsLevelLoaded();
+				const auto* Cell = Entries[I].Get();
 				ASSERT_TRUE(Cell);
-				Ready += State == (Cell->BoundsMin.x <= *Provider.Source.Radius ? Goal : EState::Unloaded);
+				Ready += State == (Cell->GetBoundsMin().x <= *Provider.Source.Radius ? Goal : EState::Unloaded);
 			}
 			const auto Limit = Play->GetWorldPartition()->MaxLoadingStreamingCells;
-			if (Limit) ASSERT_LE(Loading, Limit);
+			// This stationary window only grows or shrinks within a phase. Include synchronous PIE loads.
+			const auto Before = PreviousResident + PreviousLoading;
+			const auto Starts = Resident + Loading > Before ? Resident + Loading - Before : 0;
+			if (Limit) ASSERT_LE(PreviousLoading + Starts, Limit);
+			PreviousResident = Resident;
+			PreviousLoading = Loading;
+			PeakStarts = std::max(PeakStarts, Starts);
 			PeakLoading = std::max(PeakLoading, Loading);
 			if (Ready != Count) continue;
-			std::cout << std::format("[PIE] {} steps={} peak_loading={} peak_ms={:.2f} total_ms={:.2f}\n",
-				Phase, Step, PeakLoading, PeakMs, TotalMs);
+			std::cout << std::format("[PIE] {} steps={} peak_loading={} peak_starts={} peak_ms={:.2f} total_ms={:.2f}\n",
+				Phase, Step, PeakLoading, PeakStarts, PeakMs, TotalMs);
 			return;
 		}
 		FAIL() << Phase << " did not converge";

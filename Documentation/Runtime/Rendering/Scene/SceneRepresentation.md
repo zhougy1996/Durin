@@ -169,7 +169,7 @@ same component ID. The delete command owns the old scene info through the
 update. Systems walking packed arrays before publication can check the queue
 for pending deletions even after the renderer has released asset references.
 
-`FScene::UpdateAllPrimitiveSceneInfos` waits for outstanding
+`FScene::Update` waits for outstanding
 [static command publication](StaticMeshBatchPublication.md#publication-boundary)
 before changing membership. `ApplySceneUpdates` removes old members, applies
 the latest transform to surviving proxies, adds new members and applies
@@ -178,17 +178,20 @@ and removed between updates skips scene attachment. Scene shutdown drains
 both kinds of updates through this same path.
 
 For [levels requiring full visibility](../../World/LevelSystem.md#incremental-streaming-work),
-Engine supplies a runtime `FObjectKey` even when the level is visible.
+Engine supplies a runtime `FObjectKey` and the current level visibility
+when creating each scene info. A null key leaves the level input enabled.
 `FScene` indexes attached scene infos by this key. The reverse index stays
 valid independently of packed slots, component IDs and GPUScene handles.
 Removal repairs the swapped member's index and drops empty entries.
 
-The render thread keeps the last operation per level between publications.
-It applies that operation to final membership, including replacement proxies,
-even when only level visibility changed. It then discards the operations.
+`FSceneInterface::UpdateLevelVisibility` supplies the desired visibility
+for one runtime instance. The render thread keeps the last value per key
+between publications, applies it to final membership including replacements,
+then clears the pending values. This also runs for level-only updates.
 Each publication, including picking and environment capture, can observe a
-different transition within one frame. Effective visibility changes refresh
-compact flags and invalidate occlusion history.
+different transition within one frame. `FPrimitiveSceneInfo` combines
+primitive and level visibility. A change to the result refreshes compact
+flags and invalidates occlusion history.
 
 The scene info owns one compact array of command indices for all retained
 sections. Relevance masks and base offsets become readable together with

@@ -1,5 +1,7 @@
 #include "NativeTestEnvironments.h"
 #include "NativeObjectEnvironment.h"
+#include "NativeTestSupport.h"
+#include "Misc/MountPathTestSupport.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -31,19 +33,20 @@ namespace
 	}
 
 	// Verify each point on the path independently of tree traversal order.
-	void MeasureQueries(DWorldPartitionRuntimeHash& Hash, DWorldPartitionRuntimeHash::FEntries Entries,
+	void MeasureQueries(DWorldPartitionRuntimeHash& Hash,
 		const char* Mode, bool Project, double Radius)
 	{
 		FWorldPartitionStreamingSource Source;
 		Source.Radius = Radius;
 		Source.bForce2D = Project;
 		const bool IgnoreZ = Project || Hash.GetMainPartition()->GetGrid().bIs2D;
-		std::vector<size_t> Hits, Expected;
+		const auto& Entries = Hash.GetRuntimeCells();
+		std::vector<FGuid> Hits, Expected;
 		Hits.reserve(Entries.size());
-		const DWorldPartitionRuntimeHash::FVisitCell Visit = [&](size_t Index, EStreamingSourceTargetState, double) {
-			Hits.push_back(Index);
+		const DWorldPartitionRuntimeHash::FVisitCell Visit = [&](DWorldPartitionRuntimeCell& Cell, EStreamingSourceTargetState, double) {
+			Hits.push_back(Cell.GetCellId());
 		};
-		auto Query = [&] { Hash.ForEachStreamingCellsSources(Entries, std::span(&Source, 1), Visit); };
+		auto Query = [&] { Hash.ForEachStreamingCellsSources(std::span(&Source, 1), Visit); };
 		const auto First = FClock::now();
 		Query();
 		const double FirstUs = ElapsedUs(First);
@@ -62,17 +65,18 @@ namespace
 			Expected.clear();
 			for (size_t Index = 0; Index < Entries.size(); ++Index)
 			{
-				const auto* Cell = static_cast<DWorldPartitionCell*>(Entries[Index].Get());
+				const auto* Cell = Entries[Index].Get();
 				double Squared = 0.;
 				for (int Axis = 0; Axis < (IgnoreZ ? 2 : 3); ++Axis)
 				{
 					const double P = Source.Location[Axis];
-					const double D = std::max({0., Cell->BoundsMin[Axis] - P, P - Cell->BoundsMax[Axis]});
+					const double D = std::max({0., Cell->GetBoundsMin()[Axis] - P, P - Cell->GetBoundsMax()[Axis]});
 					Squared += D * D;
 				}
-				if (Squared <= Radius * Radius) Expected.push_back(Index);
+				if (Squared <= Radius * Radius) Expected.push_back(Cell->GetCellId());
 			}
 			std::ranges::sort(Hits);
+			std::ranges::sort(Expected);
 			ASSERT_EQ(Hits, Expected) << Mode << " sample " << I;
 		}
 		EXPECT_GT(Matches, 0u);
@@ -86,6 +90,10 @@ namespace
 TEST(FWorldPartitionQualificationTests, MixedScalePlacementAndMovingSources)
 {
 	using namespace Durin;
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/Qualification/", .Owner = EMountOwner::Test,
+		.Root = Testing::CreateTestFixtureDirectory("QualificationCells")}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
 	TStrongObjectPtr<DWorld> Source(NewObject<DWorld>());
 	auto* Level = Source->InitializePersistentLevel();
 	std::vector<DRuntimePartition::FActorSet> Sets;
@@ -120,34 +128,28 @@ TEST(FWorldPartitionQualificationTests, MixedScalePlacementAndMovingSources)
 		const auto Start = FClock::now();
 		const auto Cells = Layer->GenerateStreaming(Sets);
 		const double GenerateUs = ElapsedUs(Start);
-		std::vector<TObjectPtr<DLevelStreaming>> Entries;
-		Entries.reserve(Cells.size());
+		auto& Hash = *Partition->GetRuntimeHash();
 		size_t Actors = 0;
 		for (const auto& [Coord, Desc] : Cells)
 		{
-			auto* Cell = NewObject<DWorldPartitionCell>(World.Get(), FName(Desc.Name));
-			Cell->BoundsMin = Desc.Bounds.Min;
-			Cell->BoundsMax = Desc.Bounds.Max;
-			Cell->HierarchicalLevel = Coord.Level;
-			Entries.emplace_back(Cell);
+			Hash.CreateRuntimeCell(Desc.Name, "/Qualification/" + Desc.Name, Desc.Bounds.Min, Desc.Bounds.Max, Coord.Level);
 			Actors += Desc.Actors.size();
 		}
 		ASSERT_EQ(Actors, Sets.size());
 		ASSERT_FALSE(Cells.empty());
 		EXPECT_GT(Cells.rbegin()->first.Level, 0);
 
-		auto& Hash = *Partition->GetRuntimeHash();
 		const auto Build = FClock::now();
-		Hash.ForEachStreamingCellsSources(Entries, {}, {});
+		Hash.ForEachStreamingCellsSources({}, {});
 		const double BuildUs = ElapsedUs(Build);
 		const auto* Mode = Is2D ? "2D" : "3D";
 		std::cout << std::format("{} cells={} gen/index_ms={:.1f}/{:.1f}\n",
-			Mode, Entries.size(), GenerateUs / 1000., BuildUs / 1000.);
-		ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, Entries, Mode, false, 80.));
+			Mode, Hash.GetRuntimeCells().size(), GenerateUs / 1000., BuildUs / 1000.);
+		ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, Mode, false, 80.));
 		if (!Is2D)
 		{
-			ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, Entries, "Force2D", true, 80.));
-			ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, Entries, "3D", false, 160.));
+			ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, "Force2D", true, 80.));
+			ASSERT_NO_FATAL_FAILURE(MeasureQueries(Hash, "3D", false, 160.));
 		}
 	}
 }

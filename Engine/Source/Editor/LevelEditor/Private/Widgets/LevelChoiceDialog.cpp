@@ -15,7 +15,6 @@
 #include "Widgets/MControls.h"
 #include "Widgets/MSearchBox.h"
 #include "Workspace/LevelEditorContext.h"
-#include "WorldPartition/WorldPartition.h"
 
 namespace Durin::LevelEditor
 {
@@ -155,9 +154,9 @@ namespace Durin::LevelEditor
 		{
 			Dialog->Title = "Edit Level";
 			Hint = "Search levels by name or asset path";
-			auto Level = [&](std::string Label, DLevelStreaming* Entry, bool Current) {
+			auto Level = [&](std::string Label, DLevelPlacement* Entry, bool Current) {
 				const auto Detail = Entry ? Entry->GetWorldAsset().ToSoftObjectPath().ToString() : "Root map";
-				Add(std::move(Label), Detail, Current, [this, Target = TWeakObjectPtr<DLevelStreaming>(Entry), Persistent = !Entry] {
+				Add(std::move(Label), Detail, Current, [this, Target = TWeakObjectPtr<DLevelPlacement>(Entry), Persistent = !Entry] {
 					if (!Persistent && !Target.Get())
 					{
 						SetError("This level is no longer available.");
@@ -169,9 +168,9 @@ namespace Durin::LevelEditor
 				});
 			};
 			Level("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetPersistentLevel());
-			for (const auto& Entry : World->GetStreamingLevels())
-				if (Entry && !Cast<DWorldPartitionCell>(Entry.Get()))
-					Level(Entry->GetName(), Entry.Get(), Entry->GetLoadedLevel() == World->GetCurrentLevel());
+			for (const auto& Entry : World->GetLevelPlacements())
+				if (auto* Placement = Entry.Get())
+					Level(Placement->GetName(), Placement, Placement->GetLoadedLevel() == World->GetCurrentLevel());
 		}
 		FLevelChoiceDialog::Build(Dialog, std::move(Hint), std::move(Warning));
 	}

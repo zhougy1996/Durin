@@ -75,7 +75,6 @@ namespace Durin
 		virtual auto OnTransformChanged() -> void {}
 		FMatrix LocalToWorld{1.0};
 		int8 Winding = 1;
-		bool bForceHidden = false;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPrimitiveRenderParticipation RenderParticipation;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;

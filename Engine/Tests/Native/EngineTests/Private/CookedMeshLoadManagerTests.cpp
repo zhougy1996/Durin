@@ -122,8 +122,7 @@ namespace
 		auto UpdateEnvironmentLighting() -> void override {}
 		auto UpdatePrimitiveTransform(FPrimitiveComponentId, const FMatrix&) -> void override {}
 		auto UpdatePrimitiveVisibility(FPrimitiveComponentId, bool) -> void override {}
-		auto OnLevelAddedToWorld(FObjectKey) -> void override {}
-		auto OnLevelRemovedFromWorld(FObjectKey) -> void override {}
+		auto UpdateLevelVisibility(FObjectKey, bool) -> void override {}
 		auto UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) -> void override {}
 		auto RemoveMaterialParameterCollection(FGuid) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId, FPrimitiveCustomData) -> void override {}

@@ -16,7 +16,7 @@ namespace Durin
 		explicit DWorldPartitionRuntimeHashSet(const FObjectInitializer& Initializer);
 		~DWorldPartitionRuntimeHashSet() override;
 		auto GetMainPartition() const -> DRuntimePartition* override { return MainLayer.Get(); }
-		auto ForEachStreamingCellsSources(FEntries Entries, std::span<const FWorldPartitionStreamingSource> Sources,
+		auto ForEachStreamingCellsSources(std::span<const FWorldPartitionStreamingSource> Sources,
 			const FVisitCell& Visit) -> void override;
 
 	private:
@@ -24,6 +24,7 @@ namespace Durin
 		DPROPERTY()
 		TObjectPtr<DRuntimePartition> MainLayer;
 
+		auto InvalidateSpatialIndex() -> void override;
 		struct FSpatialIndex;
 		std::unique_ptr<FSpatialIndex> SpatialIndex;
 	};

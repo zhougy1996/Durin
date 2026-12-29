@@ -10,31 +10,32 @@ namespace Durin
 {
 	struct DWorldPartitionRuntimeHashSet::FSpatialIndex
 	{
-		explicit FSpatialIndex(FEntries Entries) : EntryCount(Entries.size())
+		using FTree = TStaticSpatialIndexRTree<DWorldPartitionRuntimeCell*>;
+		FTree Tree;
+
+		explicit FSpatialIndex(const FCells& Cells)
 		{
-			std::vector<TStaticSpatialIndexRTree<size_t>::FElement> Elements;
-			Elements.reserve(EntryCount);
-			for (size_t Index = 0; Index < EntryCount; ++Index)
-			{
-				if (const auto* Cell = Cast<DWorldPartitionCell>(Entries[Index].Get()))
-					Elements.push_back({FBox(Cell->BoundsMin, Cell->BoundsMax), Index});
-			}
+			std::vector<FTree::FElement> Elements;
+			Elements.reserve(Cells.size());
+			for (const auto& Cell : Cells)
+				Elements.push_back({FBox(Cell->GetBoundsMin(), Cell->GetBoundsMax()), Cell.Get()});
 			Tree.Init(std::move(Elements));
 		}
-
-		size_t EntryCount;
-		TStaticSpatialIndexRTree<size_t> Tree;
 	};
+
+	auto DWorldPartitionRuntimeHashSet::InvalidateSpatialIndex() -> void
+	{
+		SpatialIndex.reset();
+	}
 
 	DWorldPartitionRuntimeHashSet::DWorldPartitionRuntimeHashSet(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	DWorldPartitionRuntimeHashSet::~DWorldPartitionRuntimeHashSet() = default;
 
-	auto DWorldPartitionRuntimeHashSet::ForEachStreamingCellsSources(FEntries Entries,
-		std::span<const FWorldPartitionStreamingSource> Sources, const FVisitCell& Visit) -> void
+	auto DWorldPartitionRuntimeHashSet::ForEachStreamingCellsSources(std::span<const FWorldPartitionStreamingSource> Sources, const FVisitCell& Visit) -> void
 	{
 		const auto Grid = MainLayer->GetGrid();
-		if (!SpatialIndex || SpatialIndex->EntryCount != Entries.size())
-			SpatialIndex = std::make_unique<FSpatialIndex>(Entries);
+		if (!SpatialIndex)
+			SpatialIndex = std::make_unique<FSpatialIndex>(GetRuntimeCells());
 
 		for (const auto& Source : Sources)
 		{
@@ -49,9 +50,9 @@ namespace Durin
 					&& Box.Min.y - P.y <= Radius && P.y - Box.Max.y <= Radius
 					&& (QueryGrid.bIs2D || (Box.Min.z - P.z <= Radius && P.z - Box.Max.z <= Radius));
 			};
-			SpatialIndex->Tree.ForEachIntersectingElement(Overlaps, [&](size_t Index, const FBox& Box) {
+			SpatialIndex->Tree.ForEachIntersectingElement(Overlaps, [&](DWorldPartitionRuntimeCell* Cell, const FBox& Box) {
 				const double Distance = QueryGrid.DistanceToBounds(P, Box.Min, Box.Max);
-				if (Distance <= Radius) Visit(Index, Source.TargetState, Distance);
+				if (Distance <= Radius) Visit(*Cell, Source.TargetState, Distance);
 			});
 		}
 	}

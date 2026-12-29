@@ -110,7 +110,7 @@ follow stable ID order independently of the proxy's authored bounds blocks.
 
 ## Update Transactions
 
-`UpdateAllPrimitiveSceneInfos` applies membership and transform changes to
+`FScene::Update` applies membership and transform changes to
 GPUScene before view collection. Custom data, instance and spline updates also
 feed the existing dirty queue. Each entry carries a generation-checked primitive
 handle. Removal and slot reuse invalidate earlier work. Primitive dirty flags

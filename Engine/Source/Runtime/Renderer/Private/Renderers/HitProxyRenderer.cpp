@@ -314,7 +314,7 @@ namespace Durin
 		FRDGBuilder Graph;
 		if (Request.bSceneGeometry)
 		{
-			auto Publication = Scene->UpdateAllPrimitiveSceneInfos(Resources);
+			auto Publication = Scene->Update(Resources);
 			Visibility = GatherAuxiliaryView(*Scene, View, ERenderPreparationMode::HitProxy, std::move(Publication));
 		}
 		const auto Color = RHICreateTexture(ColorDesc);

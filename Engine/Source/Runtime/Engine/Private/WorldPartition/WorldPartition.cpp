@@ -1,16 +1,46 @@
 #include "WorldPartition/WorldPartition.h"
 
-#include "Actors/PlayerController.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "Engine/World.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Hash/XxHash.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
-#include "WorldPartition/WorldPartitionStreamingPolicy.h"
-#include "WorldPartition/WorldPartitionSubsystem.h"
 
 namespace Durin
 {
+	auto DWorldPartitionRuntimeHash::CreateRuntimeCell(const std::string& Name, const std::string& PackageName,
+		const FVector3& Min, const FVector3& Max, int32 Level) -> DWorldPartitionRuntimeCell*
+	{
+		auto* Host = GetOuter() ? Cast<DWorld>(GetOuter()->GetOuter()) : nullptr;
+		FSoftObjectPath Asset;
+		if (!Host || !FSoftObjectPath::TryCreate(PackageName + "." + Name, Asset)
+			|| !Asset.IsTopLevelAsset() || Asset.ToString() == Host->GetObjectPath())
+			throw std::runtime_error("Invalid generated cell path: " + PackageName);
+		FName StreamingName("WP_" + Name);
+		if (!GDObjectArray.IsObjectNameAvailable(Host, StreamingName))
+			StreamingName = MakeUniqueObjectName(Host, DWorldPartitionLevelStreaming::StaticClass(), StreamingName);
+		auto* Cell = NewObject<DWorldPartitionRuntimeCell>(this, FName(Name));
+		const auto Identity = FXxHash128::HashBuffer(PackageName);
+		Cell->CellId = FGuid(uint32(Identity.HashHigh >> 32), uint32(Identity.HashHigh),
+			uint32(Identity.HashLow >> 32), uint32(Identity.HashLow));
+		Cell->HierarchicalLevel = Level;
+		Cell->BoundsMin = Min;
+		Cell->BoundsMax = Max;
+		Cell->LevelStreaming = NewObject<DWorldPartitionLevelStreaming>(Host, StreamingName);
+		if (!Cell->LevelStreaming->SetWorldAsset(TSoftObjectPtr<DWorld>(Asset)))
+			throw std::runtime_error("Cannot bind generated cell: " + PackageName);
+		InvalidateSpatialIndex();
+		RuntimeCells.emplace_back(Cell);
+		return Cell;
+	}
+
+	auto DWorldPartitionLevelStreaming::OnContentReleased() -> void
+	{
+		RequestGarbageCollection();
+	}
+
 	auto DWorld::CreateWorldPartition() -> DWorldPartition*
 	{
 		if (!WorldPartition)
@@ -31,16 +61,5 @@ namespace Durin
 	auto DWorldPartition::GetRuntimePartition() const -> DRuntimePartition*
 	{
 		return RuntimeHash->GetMainPartition();
-	}
-
-	auto DWorldPartition::UpdateStreamingState(DWorld& Host) -> void
-	{
-		if (!StreamingPolicy)
-			StreamingPolicy = NewObject<DWorldPartitionStreamingPolicy>(this, "StreamingPolicy", EObjectFlags::Transient);
-
-		std::vector<FWorldPartitionStreamingSource> Sources;
-		if (const auto* Subsystem = Host.GetSubsystem<DWorldPartitionSubsystem>()) Subsystem->GetStreamingSources(Sources);
-		else if (const auto* Controller = Host.GetLocalPlayerController()) Controller->GetStreamingSources(Sources);
-		StreamingPolicy->UpdateStreamingState(Host, *this, *RuntimeHash, Sources);
 	}
 }

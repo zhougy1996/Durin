@@ -124,6 +124,38 @@ TEST_F(FWorldPartitionCookTests, LHGridUsesOneFinerLevelOnlyBelowTheBaseQuarterO
 	Check(10., 810., "L5_X0_Y0");
 }
 
+TEST_F(FWorldPartitionCookTests, RecaptureRebuildsSpatialIndexAtEqualCellCount)
+{
+	const auto Root = Testing::CreateTestFixtureDirectory("RecaptureCatalog");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Recapture", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Hash = Map->CreateWorldPartition()->GetRuntimeHash();
+	auto* Actor = Map->GetPersistentLevel()->SpawnActor<APlayerStart>("Moving");
+	ASSERT_TRUE(Actor);
+	Actor->SetIsSpatiallyLoaded(true);
+	for (double X : {1., 10001.})
+	{
+		ASSERT_TRUE(Actor->SetActorLocation({X, 0., 0.}));
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		FWorldPartitionStreamingSource Source{"Point", {X, 0., 0.}, 0.};
+		int Hits = 0;
+		auto Result = FWorldPartitionCook::Capture(*Map, Context, [&](const FPackagePath&, FXxHash128) {
+			Hash->ForEachStreamingCellsSources(std::span(&Source, 1), [&](auto& Cell, auto, double) {
+				EXPECT_EQ(&Cell, Hash->GetRuntimeCells().front().Get());
+				++Hits;
+			});
+			return true;
+		});
+		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+		EXPECT_EQ(Hits, 1);
+		EXPECT_TRUE(Hash->GetRuntimeCells().empty());
+	}
+}
+
 TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoordinates)
 {
 	const auto Root = Testing::CreateTestFixtureDirectory("WholeActorCells");
@@ -171,7 +203,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	const auto Failed = FWorldPartitionCook::Capture(*Map, Canceled, [](const FPackagePath&, FXxHash128) { return true; });
 	EXPECT_EQ(Failed.Error.Code, ECookPlanError::Canceled);
 	EXPECT_EQ(Level->GetActors(), Original);
-	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	EXPECT_TRUE(Map->GetLevelPlacements().empty());
+	EXPECT_TRUE(Map->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells().empty());
 	for (const auto& Entry : Original)
 		EXPECT_EQ(Entry->HasAnyObjectFlags(EObjectFlags::Transient), Entry.Get() == Excluded);
 
@@ -179,7 +212,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	auto Result = FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; });
 	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
 	EXPECT_EQ(Level->GetActors(), Original);
-	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	EXPECT_TRUE(Map->GetLevelPlacements().empty());
+	EXPECT_TRUE(Map->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells().empty());
 	const auto Published = Durin::Testing::PublishCookFixture(Context, Root / "Cook");
 	ASSERT_TRUE(Published);
 	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
@@ -273,9 +307,13 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	EXPECT_FALSE(CookedGrid->bIs2D);
 	ASSERT_TRUE(Host->GetLocalPlayerController());
 	ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn());
-	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
-	auto* Cell = Cast<DWorldPartitionCell>(Host->GetStreamingLevels().front().Get());
-	ASSERT_TRUE(Cell);
+	ASSERT_TRUE(Host->GetLevelPlacements().empty());
+	auto* Hash = Host->GetWorldPartition()->GetRuntimeHash();
+	ASSERT_EQ(Hash->GetRuntimeCells().size(), 1u);
+	auto* Descriptor = Hash->GetRuntimeCells().front().Get();
+	ASSERT_TRUE(Descriptor && Descriptor->GetOuter() == Hash);
+	auto* Cell = Descriptor->GetLevelStreaming();
+	ASSERT_TRUE(Cell && Cell->GetOuter() == Host.Get());
 	const auto CellPath = Cell->GetWorldAsset().ToSoftObjectPath();
 	auto CheckGenerated = [&] {
 		const auto Query = CaptureAssetQuerySnapshot();
@@ -295,10 +333,9 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_TRUE(CellSource);
 	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
 	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
-	EXPECT_EQ(Cell->HierarchicalLevel, 2);
-	EXPECT_EQ(Cell->ActorIds.size(), 3u);
-	EXPECT_EQ(Cell->BoundsMin.x, 5.);
-	EXPECT_EQ(Cell->BoundsMax.x, 95.);
+	EXPECT_EQ(Descriptor->GetHierarchicalLevel(), 2);
+	EXPECT_EQ(Descriptor->GetBoundsMin().x, 5.);
+	EXPECT_EQ(Descriptor->GetBoundsMax().x, 95.);
 	auto Visit = [&](double X, bool Visible, double Z = 0.) {
 		ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn()->SetActorLocation({X,0,Z}));
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);

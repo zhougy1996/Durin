@@ -18,7 +18,7 @@
 namespace Durin
 {
 	class DLevel;
-	class DLevelStreaming;
+	class DLevelPlacement;
 }
 
 namespace Durin
@@ -175,7 +175,7 @@ namespace Durin
 		using DEngine::GetMapChangeProgress;
 		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
 		// Dirty, saveable packages affected by a map load, excluding the current editor map.
-		DURINED_API auto MakeLevelCurrent(DLevelStreaming* Placement, std::string& Error) -> bool;
+		DURINED_API auto MakeLevelCurrent(DLevelPlacement* Placement, std::string& Error) -> bool;
 		DURINED_API auto GetEditedSublevelPackages(bool bOnlyDirty = false) const -> std::vector<TWeakObjectPtr<DPackage>>;
 		DURINED_API auto GetOtherDirtyMapPackagesForLoad() const -> std::vector<TWeakObjectPtr<DPackage>>;
 		DURINED_API auto NewMap() -> DWorld*;

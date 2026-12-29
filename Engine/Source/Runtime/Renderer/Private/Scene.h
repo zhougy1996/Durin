@@ -97,9 +97,9 @@ namespace Durin
 			-> RendererPrivate::FSelectedStaticCommand;
 		auto GetCachedMeshDrawCommandRemovalSerial() const -> uint64 { return CachedCommandRemovalSerial; }
 		std::shared_ptr<FGPUScene> GPUScene;
-		// Publish queued primitive changes before any consumer reads the packed scene.
-		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
-		auto UpdateAllPrimitiveSceneInfos(FRendererResources& Resources) -> Tasks::FTask;
+		// Publish primitive and level changes before any consumer reads the packed scene.
+		RENDERER_API auto Update() -> void;
+		auto Update(FRendererResources& Resources) -> Tasks::FTask;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
 		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
@@ -107,8 +107,7 @@ namespace Durin
 		RENDERER_API auto Release() -> void override;
 		RENDERER_API auto UpdatePrimitiveTransform(FPrimitiveComponentId PrimitiveId, const FMatrix& Transform) -> void override;
 		RENDERER_API auto UpdatePrimitiveVisibility(FPrimitiveComponentId PrimitiveId, bool bVisible) -> void override;
-		RENDERER_API auto OnLevelAddedToWorld(FObjectKey LevelKey) -> void override;
-		RENDERER_API auto OnLevelRemovedFromWorld(FObjectKey LevelKey) -> void override;
+		RENDERER_API auto UpdateLevelVisibility(FObjectKey LevelKey, bool bVisible) -> void override;
 		RENDERER_API auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override;
 		RENDERER_API auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void override;
 		RENDERER_API auto UpdateMaterialParameterCollection(
@@ -168,8 +167,6 @@ namespace Durin
 		static auto GetAllocatedSceneCount() -> size_t;
 		auto Clear_RenderThread() -> void;
 		auto RemovePrimitiveSceneInfo_RenderThread(std::unique_ptr<FPrimitiveSceneInfo> Info) -> void;
-		enum class ELevelCommand : uint8 { Add, Remove };
-		auto EnqueueLevelCommand(FObjectKey LevelKey, ELevelCommand Command) -> void;
 		auto ApplySceneUpdates() -> void;
 		auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		auto ResetCachedMeshDrawCommands() -> void;
@@ -188,7 +185,7 @@ namespace Durin
 		bool bNeedsStaticMeshElementUpdate = false;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
 		FScenePrimitiveUpdates PrimitiveUpdates;
-		std::unordered_map<FObjectKey, ELevelCommand> LevelCommands;
+		std::unordered_map<FObjectKey, bool> PendingLevelVisibility;
 		std::unordered_map<FObjectKey, std::vector<FPrimitiveSceneInfo*>> PrimitivesByLevel;
 		std::vector<FPrimitiveSceneInfo*> Primitives;
 		std::vector<FPrimitiveBounds> PrimitiveBounds;

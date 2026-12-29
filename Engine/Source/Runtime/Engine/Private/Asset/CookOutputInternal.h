@@ -13,6 +13,7 @@ namespace Durin::AssetPrivate
 		-> std::expected<void, UnifiedError::FError>;
 	inline constexpr std::string_view CookPackageSerializer = "engine-package";
 	inline constexpr uint32 CookPackageSerializerVersion = 9;
+	inline constexpr uint32 CookMapSerializerVersion = 10;
 	inline constexpr char CookRegistryFilename[] = "Content/CookedRegistry.bin";
 	inline constexpr uint32 CookRegistryMagic = 0x47455243; // CREG
 	inline constexpr uint32 CookRegistryVersion = 1;

@@ -113,17 +113,15 @@ namespace Durin
 		using EState = DLevelStreaming::ECurrentState;
 		const auto Grid = Partition->GetRuntimePartition()->GetGrid();
 		FViewPrimitiveDrawInterface Draw(View);
-		for (const auto& Entry : World.GetStreamingLevels())
+		for (const auto& Cell : Partition->GetRuntimeHash()->GetRuntimeCells())
 		{
-			const auto* Cell = Cast<DWorldPartitionCell>(Entry.Get());
-			if (!Cell) continue;
-			auto Min = Cell->BoundsMin;
-			auto Max = Cell->BoundsMax;
+			auto Min = Cell->GetBoundsMin();
+			auto Max = Cell->GetBoundsMax();
 			if (Grid.DistanceToBounds(View.ViewLocation, Min, Max) > View.ViewRenderDistance) continue;
 
 			FVector4f Color{1.f};
 			FSimpleElementLineStyle Style{.WidthPixels = 2.f};
-			switch (Cell->GetCurrentState())
+			switch (Cell->GetLevelStreaming()->GetCurrentState())
 			{
 			case EState::Unloaded: Color = {.55f, .55f, .55f, 1.f}; Style.Pattern = ESimpleElementLinePattern::Dashed; break;
 			case EState::Loading: Color = {1.f, .55f, .04f, 1.f}; break;

@@ -2,9 +2,15 @@
 #include "../../RDGBarrierTestSupport.h"
 #include "BufferVisualizationData.h"
 #include "Client/SceneViewport.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RenderingThread.h"
+#include "Rendering/PrimitiveSceneProxy.h"
+#include "SceneInfo.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 #include "SceneViewStateReference.h"
@@ -24,6 +30,25 @@
 #include <gtest/gtest.h>
 
 using FRendererSceneContractTests = Durin::Testing::FRenderingThreadTest;
+
+TEST(FPrimitiveSceneInfoTests, NewProxyCombinesLevelSnapshotWithPrimitiveIntent)
+{
+	using namespace Durin;
+	struct FProxy final : FPrimitiveSceneProxy
+	{
+		auto GetLocalBounds() const -> FBox override { return {}; }
+	};
+	TStrongObjectPtr<DWorld> Source(NewObject<DWorld>());
+	const FObjectKey Key(Source->InitializePersistentLevel());
+	const auto Visible = [](bool PrimitiveVisible, FPrimitiveLevelVisibility Level) {
+		FPrimitiveSceneInfo Info(FPrimitiveComponentId(1), std::make_unique<FProxy>(), PrimitiveVisible, Level);
+		return Info.IsVisible();
+	};
+	EXPECT_TRUE(Visible(true, {}));
+	EXPECT_TRUE(Visible(true, {Key, true}));
+	EXPECT_FALSE(Visible(false, {Key, true}));
+	EXPECT_FALSE(Visible(true, {Key, false}));
+}
 
 TEST_F(FRendererSceneContractTests, BufferVisualizationPreservesSelectionAndOverviewGaps)
 {

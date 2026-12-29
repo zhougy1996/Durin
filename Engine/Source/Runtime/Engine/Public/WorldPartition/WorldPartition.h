@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/Actor.h"
+#include "WorldPartition/WorldPartitionRuntimeHash.h"
 #include "WorldPartition.gen.h"
 
 namespace Durin
@@ -11,7 +12,6 @@ namespace Durin
 	class DWorld;
 	class DRuntimePartition;
 	class DWorldPartitionRuntimeHash;
-	class DWorldPartitionStreamingPolicy;
 	struct FSceneViewInitOptions;
 
 	DCLASS()
@@ -23,7 +23,7 @@ namespace Durin
 		auto GetRuntimeHash() const -> DWorldPartitionRuntimeHash* { return RuntimeHash.Get(); }
 		ENGINE_API auto GetRuntimePartition() const -> DRuntimePartition*;
 
-		// Maximum simultaneous cell loads, shared by preload and activation. Zero is unlimited.
+		// Outstanding loads plus new starts per streaming pass. Zero is unlimited.
 		DPROPERTY(Edit)
 		uint32 MaxLoadingStreamingCells = 4;
 
@@ -36,30 +36,60 @@ namespace Durin
 #endif
 	private:
 		friend class DWorld;
-		friend class DWorldPartitionStreamingPolicy;
 		DPROPERTY()
 		TObjectPtr<DWorldPartitionRuntimeHash> RuntimeHash;
-		DPROPERTY(Transient, NonTransactional)
-		TObjectPtr<DWorldPartitionStreamingPolicy> StreamingPolicy;
-		auto UpdateStreamingState(DWorld& Host) -> void;
-		uint32 CellActivationsThisFrame = 0;
 	};
 
 	DCLASS()
-	class DWorldPartitionCell : public DLevelStreaming
+	class DWorldPartitionLevelStreaming : public DLevelStreaming
 	{
 		GENERATED_BODY()
 	public:
-		explicit DWorldPartitionCell(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		explicit DWorldPartitionLevelStreaming(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		auto GetRequestedTarget() const -> ELevelPlacementTarget override { return Target; }
+		auto ShouldBeLoaded() const -> bool { return Target != ELevelPlacementTarget::Unloaded; }
+		auto ShouldBeVisible() const -> bool { return Target == ELevelPlacementTarget::Visible; }
+		auto SetWorldAsset(const TSoftObjectPtr<DWorld>& Asset) -> bool override
+		{
+			if (GetWorldAsset().ToSoftObjectPath().IsTopLevelAsset()) return GetWorldAsset() == Asset;
+			return Super::SetWorldAsset(Asset);
+		}
+		DPROPERTY(Transient)
+		TObjectPtr<DWorld> PlayCellSource;
+
+	private:
+		friend class FWorldPartitionStreamingPolicy;
+		auto GetPlaySource() const -> DWorld* override { return PlayCellSource.Get(); }
+		auto RequiresFullVisibility() const -> bool override { return true; }
+		auto OnContentReleased() -> void override;
+		auto ResetTarget() -> void override { Target = ELevelPlacementTarget::Unloaded; }
+		ELevelPlacementTarget Target = ELevelPlacementTarget::Unloaded;
+	};
+
+	DCLASS()
+	class DWorldPartitionRuntimeCell : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		explicit DWorldPartitionRuntimeCell(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		auto GetLevelStreaming() const -> DWorldPartitionLevelStreaming* { return LevelStreaming.Get(); }
+		auto GetCellId() const -> const FGuid& { return CellId; }
+		auto GetHierarchicalLevel() const -> int32 { return HierarchicalLevel; }
+		auto GetBoundsMin() const -> const FVector3& { return BoundsMin; }
+		auto GetBoundsMax() const -> const FVector3& { return BoundsMax; }
+
+	private:
+		friend class DWorldPartitionRuntimeHash;
 		DPROPERTY()
 		int32 HierarchicalLevel = 0;
 		DPROPERTY()
 		FVector3 BoundsMin{0.};
 		DPROPERTY()
 		FVector3 BoundsMax{0.};
+
 		DPROPERTY()
-		std::vector<FGuid> ActorIds;
-		DPROPERTY(Transient)
-		TObjectPtr<DWorld> PlayCellSource;
+		FGuid CellId;
+		DPROPERTY()
+		TObjectPtr<DWorldPartitionLevelStreaming> LevelStreaming;
 	};
 }

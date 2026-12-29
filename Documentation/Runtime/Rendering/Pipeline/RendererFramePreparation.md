@@ -20,7 +20,7 @@ the allocator. Visibility is evaluated per view.
 The scene owns cached draw commands. Each family submission shares scene
 textures across its views. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
 `BeginInitViews` validates the layout and calls
-`FScene::UpdateAllPrimitiveSceneInfos(SharedResources)` before visibility
+`FScene::Update(SharedResources)` before visibility
 and shadow preparation. After material, scene uniform and proxy updates,
 the scene captures dirty static batches and launches its own cache task.
 The task builds private ranges in parallel and publishes command slots

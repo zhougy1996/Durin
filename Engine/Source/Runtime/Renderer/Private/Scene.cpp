@@ -509,10 +509,9 @@ namespace Durin
 
 	FPrimitiveSceneInfo::FPrimitiveSceneInfo(FPrimitiveComponentId InId,
 		std::unique_ptr<FPrimitiveSceneProxy> InProxy, bool bInVisible, FPrimitiveLevelVisibility LevelVisibility)
-		: LevelKey(LevelVisibility.LevelKey), Id(InId), Proxy(std::move(InProxy)), Kind(Proxy->GetKind()), bVisible(bInVisible)
-	{
-		Proxy->bForceHidden = LevelVisibility.bForceHidden;
-	}
+		: LevelKey(LevelVisibility.LevelKey), Id(InId), Proxy(std::move(InProxy)), Kind(Proxy->GetKind()),
+		  bPrimitiveVisible(bInVisible), bLevelVisible(LevelVisibility.bVisible)
+	{}
 
 	auto FPrimitiveSceneInfo::CreateRenderResources(FScene& InScene, FRHICommandListBase& Commands, const FMatrix& Transform) -> void
 	{
@@ -654,7 +653,7 @@ namespace Durin
 		Removed.ReleaseRenderResources();
 	}
 
-	auto FScene::UpdateAllPrimitiveSceneInfos() -> void
+	auto FScene::Update() -> void
 	{
 		CheckRenderingThread();
 		WaitForCacheMeshDrawCommandsTask();
@@ -685,23 +684,19 @@ namespace Durin
 			bMembershipChanged = true;
 		}
 		// Resolve against final membership so replacements and surviving withdrawals agree.
-		for (const auto& [LevelKey, Command] : LevelCommands)
+		for (const auto& [LevelKey, bVisible] : PendingLevelVisibility)
 		{
 			const auto Entry = PrimitivesByLevel.find(LevelKey);
 			if (Entry == PrimitivesByLevel.end()) continue;
-			for (auto* Info : Entry->second)
-			{
-				Info->Proxy->bForceHidden = Command == ELevelCommand::Remove;
-				Info->RefreshVisibility();
-			}
+			for (auto* Info : Entry->second) Info->SetLevelVisible(bVisible);
 		}
 		if (bMembershipChanged) ++OcclusionRevision;
 		GPUScene->UpdateCPUData();
-		LevelCommands.clear();
+		PendingLevelVisibility.clear();
 		PrimitiveUpdates.Reset();
 	}
 
-	auto FScene::UpdateAllPrimitiveSceneInfos(FRendererResources& Resources) -> Tasks::FTask
+	auto FScene::Update(FRendererResources& Resources) -> Tasks::FTask
 	{
 		CheckRenderingThread();
 		WaitForCacheMeshDrawCommandsTask();
@@ -738,9 +733,15 @@ namespace Durin
 			Scene->PrimitiveBounds[PackedIndex].BoxSphereBounds = FBoxSphereBounds(WorldBounds);
 	}
 
-	auto FPrimitiveSceneInfo::SetVisible(bool bInVisible) -> void
+	auto FPrimitiveSceneInfo::SetPrimitiveVisible(bool bInVisible) -> void
 	{
-		bVisible = bInVisible;
+		bPrimitiveVisible = bInVisible;
+		RefreshVisibility();
+	}
+
+	auto FPrimitiveSceneInfo::SetLevelVisible(bool bInVisible) -> void
+	{
+		bLevelVisible = bInVisible;
 		RefreshVisibility();
 	}
 
@@ -945,26 +946,16 @@ namespace Durin
 		EnqueueRenderCommand("UpdatePrimitiveVisibility", [this, PrimitiveId, bVisible](FRHICommandListImmediate&) {
 			CheckRenderingThread();
 			if (const auto Found = PrimitiveInfosById.find(PrimitiveId); Found != PrimitiveInfosById.end())
-				Found->second->SetVisible(bVisible);
+				Found->second->SetPrimitiveVisible(bVisible);
 		});
 	}
 
-	auto FScene::OnLevelAddedToWorld(FObjectKey LevelKey) -> void
+	auto FScene::UpdateLevelVisibility(FObjectKey LevelKey, bool bVisible) -> void
 	{
-		EnqueueLevelCommand(LevelKey, ELevelCommand::Add);
-	}
-
-	auto FScene::OnLevelRemovedFromWorld(FObjectKey LevelKey) -> void
-	{
-		EnqueueLevelCommand(LevelKey, ELevelCommand::Remove);
-	}
-
-	auto FScene::EnqueueLevelCommand(FObjectKey LevelKey, ELevelCommand Command) -> void
-	{
-		RequireActive("EnqueueLevelCommand");
-		EnqueueRenderCommand("LevelCommand", [this, LevelKey, Command](FRHICommandListImmediate&) {
+		RequireActive("UpdateLevelVisibility");
+		EnqueueRenderCommand("UpdateLevelVisibility", [this, LevelKey, bVisible](FRHICommandListImmediate&) {
 			CheckRenderingThread();
-			LevelCommands.insert_or_assign(LevelKey, Command);
+			PendingLevelVisibility.insert_or_assign(LevelKey, bVisible);
 		});
 	}
 
@@ -1048,7 +1039,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		return PrimitiveInfosById.empty() && Primitives.empty() && PrimitiveBounds.empty() && PrimitiveFlagsCompact.empty()
-			   && PrimitivesByLevel.empty() && LevelCommands.empty() && Lights->Num() == 0
+			   && PrimitivesByLevel.empty() && PendingLevelVisibility.empty() && Lights->Num() == 0
 			   && VolumetricClouds->Num() == 0 && SkyLights.empty() && (!EnvironmentLighting || EnvironmentLighting->Reflections.Registered.empty())
 			   && MaterialParameterCollections.empty();
 	}
@@ -1059,7 +1050,7 @@ namespace Durin
 		for (auto& [Id, Info] : PrimitiveInfosById)
 			RemovePrimitiveSceneInfo_RenderThread(std::move(Info));
 		PrimitiveInfosById.clear();
-		UpdateAllPrimitiveSceneInfos();
+		Update();
 		check(PrimitivesNeedingStaticMeshUpdate.empty());
 		GPUScene.reset();
 		Lights->Clear();

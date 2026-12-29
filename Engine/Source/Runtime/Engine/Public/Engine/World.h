@@ -102,8 +102,8 @@ namespace Durin
 		ENGINE_API auto UpdateLevelStreaming() -> void;
 		// Returns false while Game travel is pending. PIE resolves synchronously.
 		ENGINE_API auto PrepareStartupLevels() -> std::expected<bool, std::string>;
-		auto GetStreamingLevels() const -> const std::vector<TObjectPtr<DLevelStreaming>>& { return StreamingLevels; }
-		ENGINE_API auto AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool;
+		auto GetLevelPlacements() const -> const std::vector<TObjectPtr<DLevelPlacement>>& { return LevelPlacements; }
+		ENGINE_API auto AddLevelPlacement(DLevelPlacement* Placement) -> bool;
 		auto GetLevels() const -> const std::vector<TObjectPtr<DLevel>>& { return Levels; }
 		ENGINE_API auto AddPostProcessVolume(APostProcessVolume& Volume) -> void;
 		ENGINE_API auto RemovePostProcessVolume(APostProcessVolume& Volume) -> void;
@@ -175,7 +175,7 @@ namespace Durin
 		// Uninitialized assets and cleaned Worlds have no current level.
 		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (Levels.empty() ? nullptr : Levels.front().Get()); }
 		// Mount an authored placement before selecting its level in an editor World.
-		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
+		ENGINE_API auto MountEditorLevel(DLevelPlacement& Entry, DWorld& Source) -> bool;
 		// Select an attached level in an editor world. Returns true when the selection changes.
 		ENGINE_API auto SetCurrentLevel(DLevel* Level) -> bool;
 		ENGINE_API auto GetGameMode() const -> AGameMode*;
@@ -218,17 +218,25 @@ namespace Durin
 		std::vector<FVolumeEntry> PostProcessVolumes;
 		friend class DEngine;
 		friend class DLevelStreaming;
-		friend class DWorldPartitionStreamingPolicy;
+		auto HasStreamingContent() const -> bool { return WorldPartition || !LevelPlacements.empty(); }
 		auto RetireStreamingLevels() -> void;
 		// Registration and streaming callbacks can update other Worlds, but cannot reenter this one.
 		bool bUpdatingLevels = false;
 		DPROPERTY()
-		std::vector<TObjectPtr<DLevelStreaming>> StreamingLevels;
+		std::vector<TObjectPtr<DLevelPlacement>> LevelPlacements;
+		DPROPERTY(Transient, NonTransactional)
+		std::vector<TObjectPtr<DWorldPartitionLevelStreaming>> ParticipatingCells;
+		uint32 CellActivationsThisFrame = 0;
 
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DLevel>> Levels;
 		double AddToWorldTime = 0;
 		double RemoveFromWorldTime = 0;
+		auto CanAddToWorld() const -> bool { return AddToWorldTime < LevelStreamingActorsUpdateTimeLimit; }
+		auto CanRemoveFromWorld() const -> bool
+		{
+			return LevelStreamingUnregisterComponentsTimeLimit <= 0 || RemoveFromWorldTime < LevelStreamingUnregisterComponentsTimeLimit;
+		}
 		auto AddToWorld(DLevel* Level, bool bConsiderTimeLimit = false) -> void;
 		auto RemoveFromWorld(DLevel* Level, bool bAllowIncrementalRemoval = false) -> void;
 		auto FinishLevelRemoval(DLevel* Level) -> void;
@@ -246,7 +254,6 @@ namespace Durin
 		TObjectPtr<DLevel> PersistentLevel;
 		DPROPERTY()
 		TObjectPtr<DWorldPartition> WorldPartition;
-		friend class FWorldPartitionCook;
 
 		DPROPERTY(Transient)
 		TObjectPtr<DLevel> EditingLevel;

@@ -191,7 +191,7 @@ namespace Durin
             auto Views = std::make_shared<FRHITextureViewCache>();
             FRDGBuilder Graph;
             // A capture may be the first or only view to consume pending static commands.
-            const auto Publication = Scene.UpdateAllPrimitiveSceneInfos(Resources);
+            const auto Publication = Scene.Update(Resources);
             const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",

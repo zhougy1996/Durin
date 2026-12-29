@@ -34,6 +34,22 @@ namespace Durin
 {
 	namespace
 	{
+		// Charge only work in this operation, including callbacks and early exits.
+		struct FScopedLevelWork
+		{
+			double& ElapsedMs;
+			double LimitMs;
+			bool Incremental;
+			double Start = FTime::Seconds();
+
+			auto Deadline() const -> double { return Start + (LimitMs - ElapsedMs) / 1000.; }
+			auto IsExhausted() const -> bool { return Incremental && FTime::Seconds() >= Deadline(); }
+			~FScopedLevelWork()
+			{
+				if (Incremental) ElapsedMs += (FTime::Seconds() - Start) * 1000.;
+			}
+		};
+
 		void MarkChangedBindings(std::span<DObject* const> Owners)
 		{
 			for (auto* Primitive : Private::GetPrimitivesWithChangedBindings(Owners))
@@ -104,21 +120,21 @@ namespace Durin
 
 	namespace
 	{
-		auto IsValidPlacement(const DWorld& Host, const DLevelStreaming* Entry) -> bool
+		auto IsValidPlacement(const DWorld& Host, const DLevelPlacement* Entry) -> bool
 		{
 			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->GetInstanceId().IsValid()) return false;
 			const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath();
-			return Path.IsTopLevelAsset() && Path.ToString() != Host.GetObjectPath()
-				&& Entry->GetInitialTarget() <= ELevelPlacementTarget::VisibleAtStartup;
+			if (!Path.IsTopLevelAsset() || Path.ToString() == Host.GetObjectPath()) return false;
+			return Entry->GetInitialTarget() <= ELevelPlacementTarget::VisibleAtStartup;
 		}
 	}
 
-	auto DWorld::AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool
+	auto DWorld::AddLevelPlacement(DLevelPlacement* Placement) -> bool
 	{
-		if (!IsValidPlacement(*this, StreamingLevel) || std::ranges::any_of(StreamingLevels,
-			[&](const auto& Existing) { return Existing && Existing->GetInstanceId() == StreamingLevel->GetInstanceId(); })) return false;
+		if (!IsValidPlacement(*this, Placement) || std::ranges::any_of(LevelPlacements,
+			[&](const auto& Existing) { return Existing && Existing->GetInstanceId() == Placement->GetInstanceId(); })) return false;
 		Modify();
-		StreamingLevels.emplace_back(StreamingLevel);
+		LevelPlacements.emplace_back(Placement);
 		MarkPackageDirty();
 		return true;
 	}
@@ -134,15 +150,26 @@ namespace Durin
 				|| !Layer || Layer->GetOuter() != Hash)
 				return RejectLoadedObjectGraph(WorldPartition->GetObjectPath(),
 					"World Partition requires an owned runtime hash and main partition.");
+			std::unordered_set<FGuid> CellIds;
+			std::unordered_set<const DWorldPartitionLevelStreaming*> Streamers;
+			for (const auto& Cell : Hash->GetRuntimeCells())
+			{
+				auto* Streamer = IsValid(Cell.Get()) ? Cell->GetLevelStreaming() : nullptr;
+				if (!IsValid(Streamer) || Streamer->GetOuter() != this || Cell->GetOuter() != Hash
+					|| !Cell->GetCellId().IsValid() || !CellIds.insert(Cell->GetCellId()).second
+					|| !Streamers.insert(Streamer).second || !Streamer->GetWorldAsset().ToSoftObjectPath().IsTopLevelAsset()
+					|| Streamer->GetWorldAsset().ToSoftObjectPath().ToString() == GetObjectPath())
+					return RejectLoadedObjectGraph(Hash->GetObjectPath(), "Invalid runtime cell identity, source or streaming ownership.");
+			}
 		}
 		const auto* Package = Cast<DPackage>(GetOuter());
 		std::unordered_set<FGuid> InstanceIds;
-		InstanceIds.reserve(StreamingLevels.size());
-		for (const auto& Placement : StreamingLevels)
+		InstanceIds.reserve(LevelPlacements.size());
+		for (const auto& Placement : LevelPlacements)
 		{
 			if (!IsValidPlacement(*this, Placement.Get()) || !InstanceIds.insert(Placement->GetInstanceId()).second)
 				return RejectLoadedObjectGraph(Placement ? Placement->GetObjectPath() : GetObjectPath(),
-					"Streaming level requires a unique instance ID, host Outer, external map path and valid initial target.");
+					"Streaming level requires a unique instance ID, host Outer and external map path. Placements require a valid initial target.");
 		}
 		if (!PersistentLevel && (!Package || !Package->IsAssetPackage())) return {};
 		if (!PersistentLevel || PersistentLevel->GetOuter() != this || PersistentLevel->GetFName() != FName("PersistentLevel"))
@@ -238,9 +265,7 @@ namespace Durin
 		BeginTearingDown();
 		Timers.Reset();
 		// Preview and partially initialized Worlds may never reach the host's streaming flush.
-		if (std::ranges::any_of(StreamingLevels, [](const auto& Entry) {
-			return Entry && Entry->GetCurrentState() != DLevelStreaming::ECurrentState::Unloaded;
-		})) RetireStreamingLevels();
+		RetireStreamingLevels();
 		if (!Levels.empty())
 		{
 			TGuardValue Guard(bUpdatingLevels, true);
@@ -397,8 +422,8 @@ namespace Durin
 
 	auto DWorld::RemoveFromWorld(DLevel* Level, bool bAllowIncrementalRemoval) -> void
 	{
-		const auto Start = FTime::Seconds();
 		bAllowIncrementalRemoval = bAllowIncrementalRemoval && LevelStreamingUnregisterComponentsTimeLimit > 0;
+		FScopedLevelWork Work{RemoveFromWorldTime, LevelStreamingUnregisterComponentsTimeLimit, bAllowIncrementalRemoval};
 		const bool bContinueRemoval = Level->bIsBeingRemoved;
 		if (!bContinueRemoval)
 		{
@@ -406,15 +431,10 @@ namespace Durin
 			RemoveLevelMembership(Level);
 		}
 		constexpr uint32 UnregistrationGranularity = 5;
-		const double Deadline = Start + (LevelStreamingUnregisterComponentsTimeLimit - RemoveFromWorldTime) / 1000;
 		const uint32 Batch = bAllowIncrementalRemoval ? UnregistrationGranularity : 0;
 		while ((bAllowIncrementalRemoval || bContinueRemoval) && !Level->IncrementalUnregisterComponents(Batch))
 		{
-			if (FTime::Seconds() >= Deadline)
-			{
-				RemoveFromWorldTime = LevelStreamingUnregisterComponentsTimeLimit;
-				return;
-			}
+			if (Work.IsExhausted()) return;
 		}
 		std::exception_ptr FirstError;
 		const auto Actors = Level->GetActors();
@@ -426,34 +446,31 @@ namespace Durin
 		}
 		Level->bIsBeingRemoved = false;
 		FinishLevelRemoval(Level);
-		if (bAllowIncrementalRemoval) RemoveFromWorldTime += (FTime::Seconds() - Start) * 1000;
 		if (FirstError) std::rethrow_exception(FirstError);
 	}
 
 	auto DWorld::AddToWorld(DLevel* Level, bool bConsiderTimeLimit) -> void
 	{
-		const auto Start = FTime::Seconds();
+		FScopedLevelWork Work{AddToWorldTime, LevelStreamingActorsUpdateTimeLimit, bConsiderTimeLimit};
 		if (!Level->GetWorld())
 		{
 			AddLevelMembership(Level);
 			Subsystems.LevelChanged(*Level, true);
 		}
-		const double Deadline = Start + (LevelStreamingActorsUpdateTimeLimit - AddToWorldTime) / 1000;
 		constexpr uint32 RegistrationGranularity = 10;
 		constexpr uint32 ActorInitializationGranularity = 10;
 		while (IsLive())
 		{
 			if (!IsValid(Level)) throw std::runtime_error("Streaming level was destroyed during registration.");
 			if (!Level->bAreComponentsCurrentlyRegistered)
-				Level->IncrementalUpdateComponents(bConsiderTimeLimit ? RegistrationGranularity : 0, Deadline);
+				Level->IncrementalUpdateComponents(bConsiderTimeLimit ? RegistrationGranularity : 0, Work.Deadline());
 			else if (!HasBegunPlay() || Level->RouteActorInitialize(bConsiderTimeLimit ? ActorInitializationGranularity : 0))
 			{
 				Level->SetVisible(IsLive() && IsValid(Level));
 				break;
 			}
-			if (bConsiderTimeLimit && FTime::Seconds() >= Deadline) break;
+			if (Work.IsExhausted()) break;
 		}
-		if (bConsiderTimeLimit) AddToWorldTime += (FTime::Seconds() - Start) * 1000;
 	}
 
 	auto DWorld::OnActorDestroyed(AActor* Actor) -> void

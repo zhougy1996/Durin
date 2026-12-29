@@ -258,8 +258,7 @@ namespace
 		~FReloadTestScene() override { EXPECT_TRUE(Released); }
 		auto UpdatePrimitiveTransform( FPrimitiveComponentId PrimitiveId, const FMatrix& Transform ) -> void override {}
 		auto UpdatePrimitiveVisibility( FPrimitiveComponentId PrimitiveId, bool bVisible ) -> void override {}
-		auto OnLevelAddedToWorld(FObjectKey) -> void override {}
-		auto OnLevelRemovedFromWorld(FObjectKey) -> void override {}
+		auto UpdateLevelVisibility(FObjectKey, bool) -> void override {}
 		auto UpdateMaterialParameterCollection( std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override {}
 		auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void override {}
@@ -765,10 +764,12 @@ namespace
 		// Include retired children to catch copy-then-discard implementations.
 		for (auto* Object : GDObjectArray.GetObjectsWithOuter(Play->GetPersistentLevel(), EObjectQueryScope::IncludeUnpublished, true))
 			EXPECT_FALSE(Cast<AActor>(Object)) << Object->GetObjectPath();
-		ASSERT_EQ(Play->GetStreamingLevels().size(), 1u);
-		auto* Cell = Cast<DWorldPartitionCell>(Play->GetStreamingLevels().front().Get());
+		ASSERT_TRUE(Play->GetLevelPlacements().empty());
+		const auto& Cells = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
+		ASSERT_EQ(Cells.size(), 1u);
+		auto* Cell = Cells.front()->GetLevelStreaming();
 		ASSERT_TRUE(Cell && Cell->PlayCellSource);
-		EXPECT_EQ(Cell->GetFName(), FName(Preview.Label.c_str()));
+		EXPECT_EQ(Cells.front()->GetFName(), FName(Preview.Label.c_str()));
 		auto* Template = Cell->PlayCellSource->GetPersistentLevel();
 		auto* ParentCopy = Template->FindActorByName("SavedActor");
 		auto* ChildCopy = Template->FindActorByName("SpatialChild");
@@ -782,7 +783,7 @@ namespace
 		CheckEditor();
 	}
 
-	TEST_F(FLevelMapLifecycleTests, GeneratedCellCannotReuseDirectPlacementId)
+	TEST_F(FLevelMapLifecycleTests, CellAndPlacementIdsHaveIndependentScopes)
 	{
 		auto* Marker = World->SpawnActor<APlayerStart>();
 		ASSERT_TRUE(Marker);
@@ -791,25 +792,29 @@ namespace
 		Marker->SetIsSpatiallyLoaded(true);
 		std::string Error;
 		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
-		const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+		const auto& Entries = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 		ASSERT_EQ(Entries.size(), 1u);
-		const auto CellId = Entries.front()->GetInstanceId();
+		const auto CellId = Entries.front()->GetCellId();
 		Host->RequestStopPlaySession();
 		Host->Tick(0.0f, false);
 		ASSERT_FALSE(Host->GetPlayWorld());
 
-		auto* Direct = NewObject<DLevelStreaming>(World, "Direct");
+		auto* Direct = NewObject<DLevelPlacement>(World, "Direct");
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Room", Path));
 		ASSERT_TRUE(Direct->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));
 		auto* Id = Direct->GetClass()->FindPropertyByName("InstanceId");
 		ASSERT_TRUE(Id);
 		*Id->ContainerPtrToValuePtr<FGuid>(Direct, 0) = CellId;
-		ASSERT_TRUE(World->AddStreamingLevel(Direct));
-		EXPECT_FALSE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error));
-		EXPECT_NE(Error.find("unique instance ID"), std::string::npos) << Error;
-		EXPECT_FALSE(Host->GetPlayWorld());
-		EXPECT_EQ(World->GetStreamingLevels().size(), 1u);
+		ASSERT_TRUE(World->AddLevelPlacement(Direct));
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+		auto* Play = Host->GetPlayWorld();
+		ASSERT_EQ(Play->GetLevelPlacements().size(), 1u);
+		EXPECT_EQ(Play->GetLevelPlacements().front()->GetInstanceId(), CellId);
+		EXPECT_EQ(Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells().front()->GetCellId(), CellId);
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+		EXPECT_EQ(World->GetLevelPlacements().size(), 1u);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, HierarchicalCellsKeepDistinctLevelsAtTheSameCoordinate)
@@ -844,18 +849,18 @@ namespace
 			EXPECT_EQ(Preview.CellBounds[1].Max.z, Is2D ? 12. : 170.);
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
-			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+			const auto& Entries = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 			ASSERT_EQ(Entries.size(), 2u);
-			const auto* Fine = Cast<DWorldPartitionCell>(Entries[0].Get());
-			const auto* Coarse = Cast<DWorldPartitionCell>(Entries[1].Get());
+			const auto* Fine = Entries[0].Get();
+			const auto* Coarse = Entries[1].Get();
 			ASSERT_TRUE(Fine && Coarse);
-			EXPECT_EQ(Fine->HierarchicalLevel, 0);
-			EXPECT_EQ(Coarse->HierarchicalLevel, 2);
-			EXPECT_NE(Fine->GetInstanceId(), Coarse->GetInstanceId());
-			EXPECT_EQ(Fine->ActorIds.size(), Is2D ? 2u : 1u);
-			EXPECT_EQ(Coarse->ActorIds.size(), Is2D ? 1u : 2u);
-			EXPECT_EQ(Fine->BoundsMax.z, Is2D ? 161. : 13.);
-			EXPECT_EQ(Coarse->BoundsMax.z, Is2D ? 13. : 161.);
+			EXPECT_EQ(Fine->GetHierarchicalLevel(), 0);
+			EXPECT_EQ(Coarse->GetHierarchicalLevel(), 2);
+			EXPECT_NE(Fine->GetCellId(), Coarse->GetCellId());
+			EXPECT_EQ(Fine->GetLevelStreaming()->PlayCellSource->GetPersistentLevel()->GetActors().size(), Is2D ? 2u : 1u);
+			EXPECT_EQ(Coarse->GetLevelStreaming()->PlayCellSource->GetPersistentLevel()->GetActors().size(), Is2D ? 1u : 2u);
+			EXPECT_EQ(Fine->GetBoundsMax().z, Is2D ? 161. : 13.);
+			EXPECT_EQ(Coarse->GetBoundsMax().z, Is2D ? 13. : 161.);
 			Host->RequestStopPlaySession();
 			Host->Tick(0.0f, false);
 		}
@@ -893,16 +898,16 @@ namespace
 			EXPECT_EQ(View.SimpleElements.GetElements().size(), Is2D ? 28u : 48u);
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
-			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+			const auto& Entries = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 			ASSERT_EQ(Entries.size(), Is2D ? 1u : 2u);
-			auto* Lower = Cast<DWorldPartitionCell>(Entries.front().Get());
-			auto* Upper = Cast<DWorldPartitionCell>(Entries.back().Get());
+			auto* Lower = Entries.front().Get();
+			auto* Upper = Entries.back().Get();
 			ASSERT_TRUE(Lower && Upper);
 			EXPECT_EQ(Lower->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z-1"));
 			EXPECT_EQ(Upper->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z2"));
-			EXPECT_EQ(Lower->BoundsMin.z, -2.);
-			EXPECT_EQ(Lower->BoundsMax.z, Is2D ? 92. : 2.);
-			EXPECT_EQ(Upper->BoundsMax.z, 92.);
+			EXPECT_EQ(Lower->GetBoundsMin().z, -2.);
+			EXPECT_EQ(Lower->GetBoundsMax().z, Is2D ? 92. : 2.);
+			EXPECT_EQ(Upper->GetBoundsMax().z, 92.);
 			Host->RequestStopPlaySession();
 			Host->Tick(0.0f, false);
 		}
@@ -937,8 +942,10 @@ namespace
 		auto* Play = Host->GetPlayWorld();
 		auto* Persistent = Play->GetPersistentLevel()->FindActorByName("SavedActor");
 		ASSERT_TRUE(Persistent);
-		ASSERT_EQ(Play->GetStreamingLevels().size(), 1u);
-		auto* Cell = Cast<DWorldPartitionCell>(Play->GetStreamingLevels().front().Get());
+		ASSERT_TRUE(Play->GetLevelPlacements().empty());
+		const auto& Cells = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
+		ASSERT_EQ(Cells.size(), 1u);
+		auto* Cell = Cells.front()->GetLevelStreaming();
 		ASSERT_TRUE(Cell && Cell->PlayCellSource);
 		auto* Template = Cell->PlayCellSource->GetPersistentLevel()->FindActorByName("Spatial");
 		ASSERT_TRUE(Template);
@@ -987,10 +994,10 @@ namespace
 		FPackagePath Missing, RoomPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/MissingStartup", Missing));
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/StartingRoom", RoomPath));
-		auto* Entry = NewObject<DLevelStreaming>(World, "Required");
+		auto* Entry = NewObject<DLevelPlacement>(World, "Required");
 		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Missing))));
 		ASSERT_TRUE(Entry->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
-		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		ASSERT_TRUE(World->AddLevelPlacement(Entry));
 		std::string Error;
 		const FPlayRequest Request{.SourceLevel = Level, .GameMode = AGameMode::StaticClass()};
 		EXPECT_FALSE(Host->StartPlaySession(Request, &Error));
@@ -1014,7 +1021,7 @@ namespace
 			EXPECT_EQ(Host->GetWorld(), Started);
 			EXPECT_EQ(Host->GetPlayWorld(), Started);
 			EXPECT_EQ(Host->GetPIEWorldContext(), Host->GetWorldContextFromWorld(Started));
-			EXPECT_TRUE(Started->GetStreamingLevels().front()->IsLevelVisible());
+			EXPECT_TRUE(Started->GetLevelPlacements().front()->IsLevelVisible());
 			ASSERT_NE(Started->GetRenderScene(), nullptr);
 			EXPECT_EQ(Started->GetRenderScene()->GetWorld(), Started);
 			EXPECT_EQ(Host->GetMainScene(), Started->GetRenderScene());
@@ -1034,7 +1041,8 @@ namespace
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_EQ(Host->GetWorld(), Play);
 		ASSERT_NE(Play->GetGameMode(), nullptr);
-		auto* Placement = Play->GetStreamingLevels().front().Get();
+		auto* Placement = Play->GetLevelPlacements().front().Get();
+		ASSERT_TRUE(Placement);
 		ASSERT_TRUE(Placement->IsLevelVisible());
 		int Hidden = 0;
 		Placement->OnLevelHidden.AddLambda([&] {
@@ -1061,9 +1069,9 @@ namespace
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(SecondPath, Second));
 		ASSERT_TRUE(SavePackage(First->GetPackage()));
 		ASSERT_TRUE(SavePackage(Second->GetPackage()));
-		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		auto* Entry = NewObject<DLevelPlacement>(World, "Room");
 		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(First)));
-		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		ASSERT_TRUE(World->AddLevelPlacement(Entry));
 
 		auto* History = Host->GetTransactor();
 		ASSERT_GE(History->Begin("test", "Replace source"), 0);
@@ -1087,18 +1095,18 @@ namespace
 		DWorld* Source = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Source));
 		ASSERT_TRUE(SavePackage(Source->GetPackage()));
-		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		auto* Entry = NewObject<DLevelPlacement>(World, "Room");
 		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Source)));
 		FTransform EntryTransform;
 		EntryTransform.Translation.x = 10;
 		EXPECT_TRUE(Entry->SetLevelTransform(EntryTransform));
-		ASSERT_TRUE(World->AddStreamingLevel(Entry));
-		auto* Second = NewObject<DLevelStreaming>(World, "SecondRoom");
+		ASSERT_TRUE(World->AddLevelPlacement(Entry));
+		auto* Second = NewObject<DLevelPlacement>(World, "SecondRoom");
 		EXPECT_TRUE(Second->SetWorldAsset(TSoftObjectPtr<DWorld>(Source)));
 		FTransform SecondTransform;
 		SecondTransform.Translation.x = 40;
 		EXPECT_TRUE(Second->SetLevelTransform(SecondTransform));
-		ASSERT_TRUE(World->AddStreamingLevel(Second));
+		ASSERT_TRUE(World->AddLevelPlacement(Second));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 
 		std::string Error;
@@ -1155,8 +1163,9 @@ namespace
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		auto* Reloaded = Host->GetEditorWorld();
-		ASSERT_EQ(Reloaded->GetStreamingLevels().size(), 2u);
-		auto* Placement = Reloaded->GetStreamingLevels().front().Get();
+		ASSERT_EQ(Reloaded->GetLevelPlacements().size(), 2u);
+		auto* Placement = Reloaded->GetLevelPlacements().front().Get();
+		ASSERT_TRUE(Placement);
 		EXPECT_EQ(Placement->GetLevelTransform().Translation.x, 20.);
 		ASSERT_TRUE(Host->MakeLevelCurrent(Placement, Error)) << Error;
 		auto* Child = Reloaded->GetCurrentLevel();
@@ -1180,7 +1189,9 @@ namespace
 			EXPECT_FALSE(Reloaded->ContainsActor(Saved));
 			EXPECT_FALSE(Saved->GetRootComponent()->IsRegistered());
 		});
-		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
+		auto* NeighborPlacement = Reloaded->GetLevelPlacements()[1].Get();
+		ASSERT_TRUE(NeighborPlacement);
+		ASSERT_TRUE(Host->MakeLevelCurrent(NeighborPlacement, Error)) << Error;
 		Placement->OnLevelHidden.Remove(HiddenHandle);
 		EXPECT_TRUE(Hidden);
 		EXPECT_TRUE(Host->CanReplayTransactions());
@@ -1194,7 +1205,9 @@ namespace
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Save));
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		Reloaded = Host->GetEditorWorld();
-		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels().front().Get(), Error)) << Error;
+		Placement = Reloaded->GetLevelPlacements().front().Get();
+		ASSERT_TRUE(Placement);
+		ASSERT_TRUE(Host->MakeLevelCurrent(Placement, Error)) << Error;
 		ASSERT_NE(Reloaded->GetCurrentLevel()->FindActorByName("Placed"), nullptr);
 		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed")->GetActorLabel(), "Saved on close");
 	}
@@ -1206,12 +1219,12 @@ namespace
 		DWorld* Child = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Child));
 		ASSERT_TRUE(SavePackage(Child->GetPackage()));
-		auto* First = NewObject<DLevelStreaming>(World, "First");
-		auto* Second = NewObject<DLevelStreaming>(World, "Second");
+		auto* First = NewObject<DLevelPlacement>(World, "First");
+		auto* Second = NewObject<DLevelPlacement>(World, "Second");
 		for (auto* Entry : {First, Second})
 		{
 			EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Child)));
-			ASSERT_TRUE(World->AddStreamingLevel(Entry));
+			ASSERT_TRUE(World->AddLevelPlacement(Entry));
 		}
 		FTransform SecondTransform;
 		SecondTransform.Translation.x = 40;
@@ -1222,9 +1235,9 @@ namespace
 		DWorld* Neighbor = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Neighbor));
 		ASSERT_TRUE(SavePackage(Neighbor->GetPackage()));
-		auto* Other = NewObject<DLevelStreaming>(World, "Neighbor");
+		auto* Other = NewObject<DLevelPlacement>(World, "Neighbor");
 		EXPECT_TRUE(Other->SetWorldAsset(TSoftObjectPtr<DWorld>(Neighbor)));
-		ASSERT_TRUE(World->AddStreamingLevel(Other));
+		ASSERT_TRUE(World->AddLevelPlacement(Other));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 		std::string Error;
 		ASSERT_TRUE(Host->MakeLevelCurrent(Other, Error)) << Error;
@@ -1266,12 +1279,12 @@ namespace
 		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, nullptr, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_NE(Play, nullptr);
-		ASSERT_EQ(Play->GetStreamingLevels().size(), 3u);
+		ASSERT_EQ(Play->GetLevelPlacements().size(), 3u);
 		ExpectPreserved();
 		EXPECT_FALSE(Host->MakeLevelCurrent(Other, Error));
 		EXPECT_FALSE(Host->GetCapabilities().bEditWorld);
 		EXPECT_FALSE(Host->CanReplayTransactions());
-		auto* Runtime = Play->GetStreamingLevels()[1].Get();
+		auto* Runtime = Play->GetLevelPlacements()[1].Get();
 		EXPECT_TRUE(Play->HasBegunPlay());
 		EXPECT_EQ(Runtime->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -1298,7 +1311,9 @@ namespace
 		ASSERT_TRUE(Toolkit->SaveCurrent());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		auto* Reloaded = Host->GetEditorWorld();
-		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
+		auto* NeighborPlacement = Reloaded->GetLevelPlacements()[1].Get();
+		ASSERT_TRUE(NeighborPlacement);
+		ASSERT_TRUE(Host->MakeLevelCurrent(NeighborPlacement, Error)) << Error;
 		auto* SavedCamera = Reloaded->GetCurrentLevel()->FindActorByName("UnsavedCamera");
 		ASSERT_NE(SavedCamera, nullptr);
 		EXPECT_EQ(SavedCamera->GetActorLabel(), "UnsavedCamera");
@@ -1312,9 +1327,9 @@ namespace
 		DWorld* Child = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Child));
 		ASSERT_TRUE(SavePackage(Child->GetPackage()));
-		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		auto* Entry = NewObject<DLevelPlacement>(World, "Room");
 		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Child)));
-		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		ASSERT_TRUE(World->AddLevelPlacement(Entry));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 		std::string Error;
 		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;

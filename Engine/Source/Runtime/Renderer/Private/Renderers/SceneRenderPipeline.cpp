@@ -151,7 +151,7 @@ namespace Durin
 		// visibility and shadow tasks borrow packed scene arrays.
 		if (Scene->EnvironmentLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
 			SharedResources.UpdateEnvironmentLighting_RenderThread(Commands, *Scene);
-		auto Publication = Scene->UpdateAllPrimitiveSceneInfos(SharedResources);
+		auto Publication = Scene->Update(SharedResources);
 		// Freeze view inputs before either visibility or a fitted caster view reads them.
 		for (auto& ViewInfo : Views)
 		{

@@ -16,23 +16,6 @@ namespace Durin
 {
 	namespace
 	{
-		FGuid DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, int32 Level,
-			const DRuntimePartition::FCellDesc& Cell)
-		{
-			FSoftObjectPath Asset;
-			if (!FSoftObjectPath::TryCreate(Name + "." + Entry.GetFName().ToString(), Asset)
-				|| !Entry.SetWorldAsset(TSoftObjectPtr<DWorld>(Asset)))
-				throw std::runtime_error("Invalid generated cell path: " + Name);
-			const auto Identity = FXxHash128::HashBuffer(Name);
-			const FGuid Id(uint32(Identity.HashHigh >> 32), uint32(Identity.HashHigh),
-				uint32(Identity.HashLow >> 32), uint32(Identity.HashLow));
-			Entry.HierarchicalLevel = Level;
-			Entry.BoundsMin = Cell.Bounds.Min;
-			Entry.BoundsMax = Cell.Bounds.Max;
-			for (auto* Actor : Cell.Actors) Entry.ActorIds.push_back(static_cast<AActor*>(Actor)->GetActorGuid());
-			return Id;
-		}
-
 		void PopulateCell(DLevel& Destination, const DRuntimePartition::FCellDesc& Cell, EDuplicateMode Mode)
 		{
 			std::unordered_map<DObject*, DObject*> Copies;
@@ -68,15 +51,13 @@ namespace Durin
 		if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 		if (Cells.empty()) return static_cast<DWorld*>(*Copy);
 		TStrongObjectPtr<DWorld> Play(static_cast<DWorld*>(*Copy));
-		// This private PIE graph is published only after one validation pass over all placements.
-		Play->StreamingLevels.reserve(Play->StreamingLevels.size() + Cells.size());
+		auto& Hash = *Play->GetWorldPartition()->GetRuntimeHash();
 		const auto* Package = Source.GetPackage();
 		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
 		for (const auto& [Coord, Cell] : Cells)
 		{
-			auto* Entry = NewObject<DWorldPartitionCell>(Play.Get(), FName(Cell.Name));
-			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Coord.Level, Cell);
-			Play->StreamingLevels.emplace_back(Entry);
+			auto* Entry = Hash.CreateRuntimeCell(Cell.Name, Prefix + "_Cells/" + Cell.Name,
+				Cell.Bounds.Min, Cell.Bounds.Max, Coord.Level)->GetLevelStreaming();
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
 			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Cell, EDuplicateMode::PIE);
 		}
@@ -99,28 +80,29 @@ namespace Durin
 		decltype(Level.Actors) PersistentActors;
 		const auto Cells = WorldPartition::GenerateStreaming(*Partition, Level, CookTarget, Context.IsRetainingEditorOnlyData(), PersistentActors);
 		auto* Source = World.GetPackage();
-		struct FRestoreStreamingLevels
+		auto& Hash = *Partition->GetRuntimeHash();
+		if (!Hash.GetRuntimeCells().empty()) throw std::invalid_argument("Cannot cook a generated partition.");
+		struct FReleaseCatalog
 		{
-			DWorld& World;
-			size_t OriginalCount;
-			~FRestoreStreamingLevels()
+			DWorldPartitionRuntimeHash& Hash;
+			~FReleaseCatalog()
 			{
-				while (World.StreamingLevels.size() > OriginalCount)
+				Hash.InvalidateSpatialIndex();
+				for (const auto& Cell : Hash.RuntimeCells)
 				{
-					MarkObjectHierarchyAsGarbage(World.StreamingLevels.back().Get());
-					World.StreamingLevels.pop_back();
+					MarkObjectHierarchyAsGarbage(Cell->GetLevelStreaming());
+					MarkObjectHierarchyAsGarbage(Cell.Get());
 				}
+				Hash.RuntimeCells.clear();
 			}
-		} RestoreStreamingLevels{World, World.StreamingLevels.size()};
+		} ReleaseCatalog{Hash};
 		for (const auto& [Coord, Cell] : Cells)
 		{
 			const auto Name = Source->GetPackagePath() + "_Cells/" + Cell.Name;
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate(Name, Path))
 				throw std::runtime_error("Invalid generated cell path: " + Name);
-			auto* Entry = NewObject<DWorldPartitionCell>(&World, FName(Cell.Name));
-			Entry->InstanceId = DescribeCell(*Entry, Name, Coord.Level, Cell);
-			World.StreamingLevels.emplace_back(Entry);
+			auto* Entry = Hash.CreateRuntimeCell(Cell.Name, Name, Cell.Bounds.Min, Cell.Bounds.Max, Coord.Level)->GetLevelStreaming();
 			Context.GeneratedExports.emplace(Path, std::pair{Entry->GetWorldAsset().ToSoftObjectPath(), DWorld::StaticClass()});
 			if (FindPackage(Name)) throw std::runtime_error("Generated cell package collision: " + Name);
 			auto* Package = CreatePackage(Path, EPackageFlags::CookGenerated);
@@ -144,7 +126,7 @@ namespace Durin
 			FBinaryWriter Key;
 			Key.WriteString("world-partition-cell/2");
 			Key.WriteString(Name);
-			for (const auto& Id : Entry->ActorIds) Key.WriteGuid(Id);
+			for (auto* Actor : Cell.Actors) Key.WriteGuid(static_cast<AActor*>(Actor)->GetActorGuid());
 			Key.WriteHash128(FXxHash128::HashBuffer(Bytes));
 			Key.WriteHash128(FXxHash128::HashBuffer(Bulk));
 			if (TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;

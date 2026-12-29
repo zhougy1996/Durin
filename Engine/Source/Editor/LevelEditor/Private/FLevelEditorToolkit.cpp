@@ -265,7 +265,7 @@ namespace Durin::LevelEditor
 		Map("EditMode", "Viewport Editing Mode...", {[this] { ShowChoices(EChoice::EditMode); }, CanChoose});
 		Map("EditLevel", "Edit Level...", {[this] { ShowChoices(EChoice::Level); }, [this, CanChoose] {
 			const auto* World = Context->EditorHost->GetEditorWorld();
-			return CanChoose() && World && !World->GetStreamingLevels().empty();
+			return CanChoose() && World && !World->GetLevelPlacements().empty();
 		}});
 		Map("RootGameMode", "Root Map Game Mode...", {[this] { ShowChoices(EChoice::GameMode); },
 			[this, CanChoose] { return CanChoose() && GetCurrentLevelAsset(); }});

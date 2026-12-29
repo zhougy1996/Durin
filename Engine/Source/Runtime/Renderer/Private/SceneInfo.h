@@ -114,11 +114,10 @@ namespace Durin
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }
 		auto GetOcclusionBounds() const -> const FBox& { return WorldBounds; }
-		auto IsVisible() const -> bool { return bVisible && !Proxy->bForceHidden; }
+		auto IsVisible() const -> bool { return bPrimitiveVisible && bLevelVisible; }
 		auto GetProxy() const -> FPrimitiveSceneProxy& { return *Proxy; }
 		RENDERER_API auto GetSplineMeshProxy() const -> FSplineMeshSceneProxy&;
 		RENDERER_API auto SetTransform(const FMatrix& InTransform) -> void;
-		RENDERER_API auto SetVisible(bool bInVisible) -> void;
 		auto RefreshBounds() -> void
 		{
 			LocalBounds = Proxy->GetLocalBounds();
@@ -140,6 +139,8 @@ namespace Durin
 		// Bound only between render-thread resource creation and release.
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
+		auto SetPrimitiveVisible(bool bInVisible) -> void;
+		auto SetLevelVisible(bool bInVisible) -> void;
 		auto RefreshVisibility() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
@@ -156,7 +157,8 @@ namespace Durin
 		EPrimitiveSceneProxyKind Kind = EPrimitiveSceneProxyKind::StaticMesh;
 		FBox LocalBounds;
 		FBox WorldBounds;
-		bool bVisible = true;
+		bool bPrimitiveVisible;
+		bool bLevelVisible;
 	};
 
 	// Owns one attached cloud candidate and its proxy-to-scene association.

@@ -163,7 +163,7 @@ namespace Durin
 		if (!std::isfinite(Context.DeltaSeconds) || Context.DeltaSeconds < 0.0f
 			|| ScaledDelta > std::numeric_limits<float>::max()) return;
 		const float GameplayDelta = static_cast<float>(ScaledDelta);
-		if (WorldPartition) WorldPartition->CellActivationsThisFrame = 0;
+		CellActivationsThisFrame = 0;
 		TGuardValue TickGuard(bInTick, true);
 		const bool bPausedThisFrame = bPaused && !std::exchange(bSingleStepRequested, false);
 		if (bPausedThisFrame) ClearPendingGameplayIntent();

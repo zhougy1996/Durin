@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 A package can contain at most one top-level `DWorld`. Authored maps use
 `.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
@@ -22,37 +22,49 @@ shared object graph; `InstanceComponents` records persistent instance membership
 `ResetOwnedComponents` derives live ownership from that graph and membership.
 The Outer hierarchy provides structural containment and object paths.
 
-A World owns its serialized `DLevelStreaming` objects. Each entry in
-`GetStreamingLevels()` stores a stable instance ID, a typed soft reference to a
-source World, a level transform and an initial load/visibility target. Multiple
-entries can reference the same map. `GetLevels()` reads live scene membership.
-Attaching the persistent level adds it once. Loading the map asset alone leaves
-membership empty. Maps with no authored entries have an empty streaming list.
+`DWorld::GetLevelPlacements()` lists authored `DLevelPlacement` objects.
+Use `AddLevelPlacement` to register one. Each placement serializes its
+`InstanceId` and initial target. The host rejects duplicate placement IDs,
+foreign Outers, self references and invalid initial targets. Several placements
+can reference the same map. `GetLevels()` reports live scene membership.
+Loading a map asset alone leaves it empty. Attaching the persistent Level
+adds it once.
 
-Use `GetInstanceId()` for identity. A host rejects duplicate IDs, foreign
-Outers, self references and invalid initial targets. Use `SetWorldAsset` with
-a top-level World path before loading or after unloading. An `OnLevelUnloaded`
-callback can select the next map. A different valid
-path also clears a failed request and its diagnostic. A path can still fail
-to resolve during loading. Generated partition cells keep their original
-source because it determines their ID and PIE content. Set the authored
-default with `SetInitialTarget` while unloaded.
+`DWorldPartitionRuntimeHash::GetRuntimeCells()` lists generated
+`DWorldPartitionRuntimeCell` objects. Each cell belongs to its hash and
+holds a reflected reference to a `DWorldPartitionLevelStreaming` whose
+Outer is the host World. Cell IDs are unique within the hash. A placement
+and a cell can have equal ID values. Use `GetCellId()` for cells and
+`GetInstanceId()` for placements. Read actual cell state through
+`GetLevelStreaming()`. An empty placement list permits partition streaming.
+Nested streaming sources with placements or a partition are unsupported.
 
-In Game and PIE worlds, `SetShouldBeLoaded` and `SetShouldBeVisible` set independent
-game-thread targets. `DetermineTargetState()` finishes an in-flight visibility change
-first. Otherwise it gives load withdrawal priority
-and preserves visibility intent for a later load. Explicit requests override
+Both streaming types inherit the source World soft reference, transform
+and execution state from `DLevelStreaming`. For direct placements use
+`SetWorldAsset` with a top-level World path before loading or after unloading.
+An `OnLevelUnloaded` callback can select the next map. A different valid path
+also clears a failed request and its diagnostic. Resolution can still fail
+during loading. Generated streamers retain their original source binding.
+
+On a `DLevelPlacement`, set the authored default with `SetInitialTarget`
+while unloaded. In Game and PIE worlds, `SetShouldBeLoaded` and
+`SetShouldBeVisible` set independent
+game-thread targets. `GetRequestedTarget()` gives load withdrawal priority
+and preserves visibility intent for a later load. The entry chooses its next
+action from this target and its current state. It finishes an in-flight
+visibility change before reversing direction. Explicit requests override
 the corresponding authored defaults until retirement. `DEngine::Tick()` calls
 `UpdateLevelStreaming()` on the same World after `DWorld::Tick()` returns.
 Requests from gameplay can take effect in that pass. Newly visible Actors
 can begin play then and first tick on the next frame. Standalone hosts call
 `UpdateLevelStreaming()` explicitly outside World Tick.
 The World schedules entries and controls scene membership. Each entry
-recomputes its target after progress, including changes made in completion
-callbacks. It can cross several boundaries in one update. A pending load,
+chooses its next action after progress. Direct placement callbacks can
+change their target immediately. Partition cells use the source sample
+for the current pass. An entry can cross several boundaries in one update. A pending load,
 partial World operation, exhausted budget or denied admission yields to a
-later update. Shutdown stops normal progression. An entry starts at most one
-load and one activation per update so opposing callbacks cannot spin.
+later update. Shutdown stops normal progression. Opposing callbacks that
+would repeat a start yield control to the World.
 Callers can observe completed boundaries through delegates even when polling
 skips intermediate states.
 
@@ -267,6 +279,12 @@ defaults to 1 ms for removal. A nonpositive removal limit makes removal
 synchronous. Loading, instancing and the per-tick cell admission limit are
 independent of these timers.
 
+The World checks the corresponding allowance before starting or resuming
+incremental work. It charges elapsed time including callbacks, even when an
+operation yields. A batch may exceed the remaining allowance. Observe
+completion through the level delegates or the state of the required
+components. Batch sizes and the number of updates can vary.
+
 Registration and removal can span updates. In a playing World, BeginPlay
 follows component registration for the Level. Departing actors receive EndPlay
 after incremental unregistration. Detachment releases any registrations
@@ -280,10 +298,10 @@ restored by callbacks.
 | LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
 
 World Partition cells allow [primitive drawing](../Rendering/Scene/StaticMeshBatchPublication.md#capture-and-update-rules)
-when the Level finishes joining the World. The Level sends its runtime key
-to `FSceneInterface::OnLevelAddedToWorld` at that boundary and to
-`OnLevelRemovedFromWorld` when withdrawal begins, before incremental
-unregistration and the eventual Hidden event. Each runtime instance has its
+when the Level finishes joining the World. At that boundary the Level calls
+`FSceneInterface::UpdateLevelVisibility` with its runtime key and `true`.
+It sends `false` when withdrawal begins, before incremental unregistration
+and the eventual Hidden event. Each runtime instance has its
 own key even when two cells share a source map. A proxy waiting for resources
 can appear later. Direct placements, lights and collision keep their usual
 registration behavior.
@@ -435,12 +453,17 @@ Cook and PIE call `WorldPartition::GenerateStreaming` to select persistent
 actors in Level order and group spatial actors by hard references.
 `DRuntimePartitionGrid::GenerateStreaming` places each group in one cell and
 returns descriptors in level and coordinate order. Both paths use the same cell names
-and actor GUID order. PIE appends generated cells to the private play World
-in a batch and validates placement IDs together with the existing direct levels
-before publishing the World.
-Cook temporarily substitutes the
-persistent list and hides spatial subtrees during source package capture.
-It restores the original list and flags on success, failure or cancellation.
+and actor GUID order. The generated package path determines cell identity.
+Actor GUIDs enter the Cook fingerprint without a second actor list in the
+runtime cell. PIE builds cells under the private play hash, attaches a transient
+source World snapshot to each streamer and validates the graph before publication.
+
+Cook temporarily populates the source hash, substitutes the persistent actor
+list and hides spatial subtrees. It restores the list and flags and releases
+the temporary catalog and index on success, failure or cancellation. Authored
+placements remain unchanged. The cooked map persists cells and streamers.
+Each streamer's soft World reference points to a separate generated package.
+Requests, instance Worlds, policy and spatial index stay transient.
 
 Cook and PIE copy all actors in a cell with one object identity map. Each
 streamed Level instance resolves hard references to its own actors and components.
@@ -474,9 +497,9 @@ enabled or disabled at runtime. Custom providers implement
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
-PIE duplicates the authored partition settings. The runtime hash queries
-cell content bounds, including placements appended since the previous update.
-Regenerate cells to change their membership.
+PIE duplicates the authored partition settings. The runtime hash indexes
+generated cell content bounds independently of placement order. Regenerate
+cells to change their membership or bounds.
 
 In 2D, the source disk intersects the cell's XY rectangle. In 3D, the source
 sphere intersects its XYZ box. Touching counts in both modes. Set `bForce2D`
@@ -484,9 +507,21 @@ on a source or its component to query all heights in a 3D partition.
 Nonfinite positions and nonfinite or negative radii are ignored.
 
 `DWorldPartitionRuntimeHash::ForEachStreamingCellsSources` reports each
-matching placement, target state and distance once per source.
-`DWorldPartitionStreamingPolicy` merges these results, orders work and
-admits transitions. Each `DLevelStreaming` entry executes its own transitions.
+matching cell, target state and distance once per source.
+For each `DWorld::UpdateLevelStreaming()` pass, a private
+`FWorldPartitionStreamingPolicy` merges the hits, writes the WP streamer
+targets and orders pending work. World samples demand and WP limits before
+advancing ordinary placements. Source changes in level callbacks take effect
+at the next sample. World advances both kinds of entries through the
+`DLevelStreaming` state machine and asks the policy for permission when a
+cell is ready to start loading or activation.
+
+World keeps one transient set of participating WP streamers. It includes
+unadmitted requests, hidden residents and withdrawals still in progress.
+A streamer leaves after demand ends and it reaches Unloaded. Shutdown retires
+these participants and ordinary placements. The hash retains the generated
+cells and their streamers independently of participation.
+
 One activated source makes the cell visible. If only preload sources remain,
 the same Level stays resident and becomes hidden. With no sources in range,
 the World withdraws the load request and retires the instance through normal
@@ -499,11 +534,13 @@ Returning demand creates a fresh handle. If the package completed between
 World ticks, withdrawal releases its residency and requests collection even
 when the World had not yet created a Level instance.
 
-`DWorldPartition::MaxLoadingStreamingCells` defaults to four simultaneous
-cell loads. Zero allows unlimited loading. Activation and preload requests
-share the limit. Direct placements use their own requests outside this budget.
-Ongoing loads count toward the limit. Lowering it lets existing loads finish.
-Completion or cancellation frees the slot for later work in the same pass.
+`DWorldPartition::MaxLoadingStreamingCells` defaults to four. Each streaming
+pass subtracts outstanding cell loads from this limit. Activation and preload
+requests share the remaining allowance. Each new load consumes one slot for
+the entire pass, including a PIE cell duplicated synchronously. Completion
+and cancellation free capacity for the next pass. Lowering the limit lets
+existing loads finish. Zero allows unlimited loading. Direct placements
+use their own requests outside this budget.
 
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is
@@ -516,10 +553,9 @@ budgets permit the start.
 
 The scheduler favors activation over preload and nearer cells within a
 target state. Distance to content bounds uses XY for projected queries and
-XYZ otherwise. A removal or preload callback requesting activation waits for
-the next sorted pass, which samples source demand again. Loads can finish
-in any order. Identify placements by
-instance ID and use visibility events to track readiness.
+XYZ otherwise. A cell finishing removal must compete for activation at
+its new priority. Loads can finish
+in any order. Use streamer visibility events to track readiness.
 
 See [Incremental streaming work](#incremental-streaming-work) for the
 separate work allowance.

@@ -9,6 +9,10 @@ Completed: 2026-12-29
 
 ## Current Status
 
+The [World Partition object model plan](UE58WorldPartitionObjectModel.md)
+continues the streaming work after Stage 4. It changes ownership of generated
+cells while preserving the renderer publication boundary verified here.
+
 All stages are complete. World sends runtime level keys and
 Renderer applies the final transition to attached members at publication.
 The ID batch and component scan have been removed. Streaming entries
