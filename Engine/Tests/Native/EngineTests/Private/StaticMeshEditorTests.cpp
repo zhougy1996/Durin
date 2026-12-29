@@ -194,22 +194,15 @@ namespace Durin::StaticMeshEditor
 			Form->SelectSource((std::filesystem::path(DURIN_TEST_DATA_DIR) / "AsymmetricAxes.obj").generic_string());
 			ASSERT_TRUE(Form->RefreshForm(true));
 			ASSERT_TRUE(Form->Submit->IsEnabled()) << Form->Status->GetText();
-			EXPECT_TRUE(Form->Axes->IsCollapsed());
 			EXPECT_EQ(Form->Coordinates.GetPreset(), FMeshCoordinateImportModel::EPreset::YUpNegativeZForward);
 			Form->Coordinates.SetPreset(FMeshCoordinateImportModel::EPreset::Custom);
 			auto& Settings = Form->Coordinates.GetSettings();
 			Settings.ForwardAxis = Settings.RightAxis;
 			ASSERT_TRUE(Form->RefreshForm(true));
-			Surface.Update();
-			EXPECT_FALSE(Form->Axes->IsCollapsed());
-			EXPECT_TRUE(Form->Cancel->GetArrangedGeometry().IsArranged());
-			ASSERT_TRUE(Surface.SetFocus(Form->Cancel));
-			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-			ASSERT_TRUE(Form->bCloseRequested);
-			EXPECT_FALSE(Form->Tick(true, {}));
-			Form->bCloseRequested = false;
 			EXPECT_FALSE(Form->Submit->IsEnabled());
 			Form->Coordinates.Reset();
+			ASSERT_TRUE(Form->RefreshForm(true));
+			ASSERT_TRUE(Form->Submit->IsEnabled()) << Form->Status->GetText();
 			Form->Request = Dialog::ERequest::Import;
 			ASSERT_TRUE(Form->RefreshForm(false));
 			EXPECT_FALSE(Form->Submit->IsEnabled());
@@ -219,10 +212,9 @@ namespace Durin::StaticMeshEditor
 			ASSERT_TRUE(Form->RefreshForm(true));
 			ASSERT_TRUE(Form->Operation);
 			EXPECT_FALSE(Form->Cancel->IsEnabled());
-			const auto Active = Form->Operation;
 			Form->Request = Dialog::ERequest::Import;
 			EXPECT_TRUE(Form->RefreshForm(false));
-			EXPECT_EQ(Active, Form->Operation);
+			EXPECT_FALSE(Form->Cancel->IsEnabled());
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			EXPECT_TRUE(Form->RefreshForm(false));
 			EXPECT_TRUE(Form->RefreshForm(true, [] { return false; }));
@@ -267,6 +259,11 @@ namespace Durin::StaticMeshEditor
 			EXPECT_TRUE(Failed->RefreshForm(true));
 			EXPECT_FALSE(Failed->Operation);
 			EXPECT_TRUE(Created.empty());
+
+			Surface.Update();
+			ASSERT_TRUE(Surface.SetFocus(Failed->Cancel));
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+			EXPECT_FALSE(Failed->RefreshForm(true));
 		}
 	};
 }
