@@ -18,14 +18,17 @@ namespace Durin::LevelEditor
 		return Panel;
 	}
 
-	auto MRenderingDiagnosticsPanel::Tick(const FMonaGeometry& Geometry, double, float) -> void
+	auto MRenderingDiagnosticsPanel::Tick(const FMonaGeometry& Geometry, double Now, float) -> void
 	{
 		auto Viewport = ViewportPanel.lock();
 		if (!Viewport || !Geometry.IsArranged()) return;
 		const auto Graph = Viewport->GetRenderGraphSnapshot();
+		const bool CaptureChanged = Graph.Revision != State.Revision;
 		if (State.Update(Graph.Revision, Graph.bAvailable, View->TakeCaptureRequest()))
 			Viewport->RequestRenderGraphCapture();
-		View->Refresh(Viewport->RequestRenderStatisticsSnapshot(), GetStableEditorFrameTiming(),
-			Graph, State.Pending, Viewport->IsRendering());
+		View->RefreshCapture(Graph, State.Pending, Viewport->IsRendering());
+		if (View->NeedsMetrics(Now, CaptureChanged))
+			View->RefreshMetrics(Now, Viewport->RequestRenderStatisticsSnapshot(), GetStableEditorFrameTiming(),
+				GetStableEditorFramesPerSecond(), Graph.bAvailable ? Graph.Capture.get() : nullptr);
 	}
 }

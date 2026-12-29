@@ -13,14 +13,20 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class MPassDiagram;
+	class MTimingBar;
 
 	class FMonaRenderingDiagnostics : public std::enable_shared_from_this<FMonaRenderingDiagnostics>
 	{
 	public:
 		auto Build(MVerticalBox& Root) -> void;
 		auto TakeCaptureRequest() -> bool { return std::exchange(Requested, false); }
-		auto Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
-			const FSceneViewportRenderGraphSnapshot& Graph, bool Pending, bool Rendering) -> void;
+		auto RefreshCapture(const FSceneViewportRenderGraphSnapshot& Graph, bool Pending, bool Rendering) -> void;
+		auto NeedsMetrics(double Now, bool CaptureChanged = false) const -> bool
+		{
+			return Page != EPage::Graph && (Now >= NextUpdate || (Page == EPage::Overview && CaptureChanged));
+		}
+		auto RefreshMetrics(double Now, const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
+			float FPS, const FRDGCapture* CaptureData) -> void;
 
 	private:
 		enum class EPage { Overview, Scene, Graph };
@@ -30,6 +36,7 @@ namespace Durin::LevelEditor
 		auto RebuildPasses() -> void;
 		auto Inspect() -> void;
 
+		double NextUpdate = 0;
 		EPage Page = EPage::Overview;
 		bool Requested = false, Focus = true, Resources = false;
 		std::vector<std::shared_ptr<MButton>> Tabs;
@@ -39,7 +46,15 @@ namespace Durin::LevelEditor
 		struct FMetricPage
 		{
 			std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
-			std::vector<std::shared_ptr<MLabel>> Labels, Values;
+			struct FRow
+			{
+				std::string Label;
+				Diagnostics::EMetricKind Kind;
+				std::shared_ptr<MLabel> Value;
+				std::shared_ptr<MTimingBar> Bar;
+			};
+			std::vector<FRow> Rows;
+			std::unordered_set<std::string> Collapsed;
 		};
 		FMetricPage OverviewPage, ScenePage;
 		std::shared_ptr<MSizeBox> DiagramSlot, Inspector;

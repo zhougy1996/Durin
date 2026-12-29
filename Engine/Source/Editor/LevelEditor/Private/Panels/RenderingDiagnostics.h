@@ -15,15 +15,19 @@ namespace Durin
 
 namespace Durin::LevelEditor::Diagnostics
 {
+	enum class EMetricKind { Value, Summary, Section, Timing };
+
 	struct FMetric
 	{
 		std::string Label, Value;
 		const char* Hint = nullptr;
+		EMetricKind Kind = EMetricKind::Value;
+		float Fraction = 0;
 	};
 
 	using FMetrics = std::vector<FMetric>;
 	auto Overview(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing,
-		const FRDGCapture* Capture) -> FMetrics;
+		float FramesPerSecond, const FRDGCapture* Capture) -> FMetrics;
 	auto Scene(const FSceneViewportStatisticsSnapshot& Snapshot) -> FMetrics;
 
 	// Declaration indices need not be contiguous or in execution order.

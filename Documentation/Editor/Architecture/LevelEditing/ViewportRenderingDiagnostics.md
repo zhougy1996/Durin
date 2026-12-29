@@ -128,7 +128,19 @@ Mona. The [optional Level panel](../Framework/WorkspaceFramework.md#level-surfac
 can dock or float. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
 
 Rendering Diagnostics separates Overview, Scene, and Render Graph inspection.
-Overview's Display and Frame Rate section reports vertical synchronization and
+Overview leads with the toolbar's FPS sample, frame interval and main-pass
+triangle count. Frame timing remains available when scene statistics are missing.
+Each timing bar compares one elapsed time with the frame interval and saturates
+at full width. The numeric reading remains uncapped. Visibility shows the
+visible share when the submitted primitive count is nonzero.
+
+Overview and Scene retain separate section expansion choices for the panel
+lifetime. Both sample viewport statistics and refresh their rows every 250 ms
+while active, with an immediate refresh on page selection. Render Graph does
+not request live scene statistics. Capture requests and completion remain
+independent of the metric refresh interval.
+
+Overview's Display and VSync section reports vertical synchronization and
 links to Settings > Editor > Display, which controls the policy for all
 editor-host windows, including newly created detached windows. The setting
 defaults on and persists as `Display.VSyncEnabled` in `EditorHostSettings.yaml`.

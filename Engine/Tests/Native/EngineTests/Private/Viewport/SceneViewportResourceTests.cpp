@@ -415,6 +415,24 @@ namespace Durin
 		EXPECT_EQ(Changes, (std::vector<bool>{true, false}));
 	}
 
+	TEST(FLevelViewportTests, DiagnosticsTimingUsesFrameIntervalWithoutSceneStatistics)
+	{
+		using namespace LevelEditor::Diagnostics;
+		FEngineFrameTiming Timing{.FrameIntervalMilliseconds = 10, .EngineTickMilliseconds = 2.5f,
+			.RenderSyncWaitMilliseconds = 12};
+		auto Rows = Overview({}, Timing, 100, nullptr);
+		auto Tick = std::ranges::find(Rows, "Engine tick", &FMetric::Label);
+		auto Wait = std::ranges::find(Rows, "Render sync wait", &FMetric::Label);
+		ASSERT_NE(Tick, Rows.end());
+		ASSERT_NE(Wait, Rows.end());
+		EXPECT_FLOAT_EQ(Tick->Fraction, .25f);
+		EXPECT_FLOAT_EQ(Wait->Fraction, 1.f);
+		EXPECT_EQ(Wait->Value, "12.00");
+		Timing.FrameIntervalMilliseconds = 0;
+		for (const auto& Row : Overview({}, Timing, 0, nullptr))
+			if (Row.Kind == EMetricKind::Timing) EXPECT_EQ(Row.Fraction, 0.f);
+	}
+
 	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
 	{
 		using namespace LevelEditor;
@@ -431,7 +449,9 @@ namespace Durin
 		Capture->Dependencies = {{0, 1, "SceneColor"}};
 		FSceneViewportRenderGraphSnapshot Graph{.Capture = Capture, .Revision = 1, .bAvailable = true};
 		auto Update = [&] {
-			Panel->Refresh(Stats, {}, Graph, false, true);
+			Panel->RefreshCapture(Graph, false, true);
+			if (Panel->NeedsMetrics(1))
+				Panel->RefreshMetrics(1, Stats, {}, 60, Graph.Capture.get());
 			Root.Update();
 		};
 		auto Click = [&](FName Name) {
@@ -447,24 +467,33 @@ namespace Durin
 						}
 			return false;
 		};
-		Update();
-		ASSERT_TRUE(Click("Scene"));
-		ASSERT_TRUE(Click("Render Graph"));
-		auto FindPass = [&](std::string_view Name) -> std::weak_ptr<MWidget> {
-			for (float Y = 4; Y < 620; Y += 12)
-				for (auto Hit = Root.Pick({100, Y}); Hit; Hit = Hit->GetParent())
+		auto FindTip = [&](std::string_view Name, float X = 100) -> std::weak_ptr<MWidget> {
+			for (float Y = 4; Y < 620; Y += 4)
+				for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 					if (auto Tip = Hit->GetToolTip(); Tip && Tip->Text.starts_with(Name)) return Hit;
 			return {};
 		};
-		auto Pass = FindPass("GBuffer");
+		Update();
+		EXPECT_FALSE(Panel->NeedsMetrics(1.01));
+		EXPECT_TRUE(Panel->NeedsMetrics(1.01, true));
+		EXPECT_TRUE(Panel->NeedsMetrics(1.25));
+		auto TimingVisible = [&] { return !FindTip("Fraction of the frame interval", 180).expired(); };
+		ASSERT_TRUE(TimingVisible());
+		ASSERT_TRUE(Click("Frame timing (ms)"));
+		EXPECT_FALSE(TimingVisible());
+		ASSERT_TRUE(Click("Scene"));
+		ASSERT_TRUE(Click("Visibility"));
+		ASSERT_TRUE(Click("Render Graph"));
+		EXPECT_FALSE(Panel->NeedsMetrics(10));
+		auto Pass = FindTip("GBuffer");
 		ASSERT_FALSE(Pass.expired());
 		Update();
-		EXPECT_EQ(Pass.lock(), FindPass("GBuffer").lock());
+		EXPECT_EQ(Pass.lock(), FindTip("GBuffer").lock());
 		ASSERT_TRUE(Click("PassFilter"));
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'z'}));
 		Root.Update();
 		EXPECT_TRUE(Pass.expired());
-		EXPECT_TRUE(FindPass("GBuffer").expired());
+		EXPECT_TRUE(FindTip("GBuffer").expired());
 		ASSERT_TRUE(Click("CaptureNextFrame"));
 		EXPECT_TRUE(Panel->TakeCaptureRequest());
 		EXPECT_FALSE(Panel->TakeCaptureRequest());
@@ -475,6 +504,9 @@ namespace Durin
 		EXPECT_TRUE(Previous.expired());
 		EXPECT_FALSE(Click("PassFilter"));
 		ASSERT_TRUE(Click("Overview"));
+		EXPECT_FALSE(TimingVisible());
+		ASSERT_TRUE(Click("Frame timing (ms)"));
+		EXPECT_TRUE(TimingVisible());
 	}
 
 	TEST(FLevelViewportTests, RenderOptionsFollowViewportAndRejectRetiredPlayActions)

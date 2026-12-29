@@ -7,6 +7,7 @@
 #include "RDG/RDGDiagnostics.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
+#include "Viewport/ViewportStatistics.h"
 
 namespace Durin::LevelEditor::Diagnostics
 {
@@ -110,14 +111,23 @@ namespace Durin::LevelEditor::Diagnostics
 				Rows.push_back({std::move(Label), std::move(Value), Hint});
 			}
 
+			auto Section(const char* Label) -> void
+			{
+				Rows.push_back({Label, {}, nullptr, EMetricKind::Section});
+			}
+
 			auto CountRow(const char* Label, uint64 Count) -> void { Row(Label, std::to_string(Count)); }
 
 			auto VisibilityRows(const FSceneViewVisibilityStatistics& Visibility) -> void
 			{
+				Section("Visibility");
 				CountRow("Submitted primitives", Visibility.SubmittedPrimitives);
 				CountRow("Passed frustum", Visibility.FrustumVisiblePrimitives);
 				CountRow("Occlusion culled", Visibility.OcclusionCulledPrimitives);
-				CountRow("Visible primitives", Visibility.VisiblePrimitives);
+				if (Visibility.SubmittedPrimitives)
+					Row("Visible primitives", std::format("{} ({:.1f}%)", Visibility.VisiblePrimitives,
+						100.0 * Visibility.VisiblePrimitives / Visibility.SubmittedPrimitives), "Share of submitted primitives.");
+				else CountRow("Visible primitives", Visibility.VisiblePrimitives);
 				CountRow("Main pass relevant", Visibility.DrawRelevantPrimitives);
 			}
 
@@ -150,32 +160,42 @@ namespace Durin::LevelEditor::Diagnostics
 				}
 			}
 
-			auto Frame(const FSceneViewStatistics& Statistics, const FEngineFrameTiming& Timing) -> void
+			auto Frame(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing, float FPS) -> void
 			{
-				Row("Frame interval", std::format("{:.2f} ms",
-					Timing.FrameIntervalMilliseconds),
-					"Wall-clock interval between completed engine frames, including work and waits.");
-				Row("Engine tick", std::format("{:.2f} ms",
-					Timing.EngineTickMilliseconds),
+				const float Interval = Timing.FrameIntervalMilliseconds;
+				Rows.push_back({"FPS", FPS > 0 ? std::format("{:.1f}", FPS) : "--",
+					"Editor frames per second across all windows.", EMetricKind::Summary});
+				Rows.push_back({"Frame interval", Interval > 0 ? std::format("{:.2f} ms", Interval) : "--",
+					"Wall-clock interval between completed engine frames, including work and waits.", EMetricKind::Summary});
+				Rows.push_back({"Triangles", Snapshot.bAvailable
+					? FormatViewportStatistic(Snapshot.Statistics.GetMainPassTriangles()) : "--",
+					"Main pass triangles in the scene viewport.", EMetricKind::Summary});
+
+				Section("Frame timing (ms)");
+				auto Phase = [&](const char* Label, float Ms, const char* Hint) {
+					Rows.push_back({Label, std::format("{:.2f}", Ms), Hint, EMetricKind::Timing,
+						Interval > 0 ? std::clamp(Ms / Interval, 0.f, 1.f) : 0.f});
+				};
+				Phase("Engine tick", Timing.EngineTickMilliseconds,
 					"Main-thread elapsed time inside the engine tick, including world and editor updates. "
 					"Excludes the following deferred work, UI frame construction, and submissions.");
-				Row("UI frame build", std::format("{:.2f} ms",
-					Timing.UIFrameBuildMilliseconds),
+				Phase("UI frame build", Timing.UIFrameBuildMilliseconds,
 					"Main-thread elapsed time initializing the UI frame and drawing application windows and panels. "
 					"Includes platform updates and waits within UI construction; excludes UI submission.");
-				Row("Scene submission", std::format("{:.2f} ms",
-					Timing.SceneSubmissionMilliseconds),
+				Phase("Scene submission", Timing.SceneSubmissionMilliseconds,
 					"Main-thread elapsed time preparing scene views and submitting viewport redraw commands. "
 					"Includes waits within redraw; not render-thread RDG or GPU execution time.");
-				Row("UI submission", std::format("{:.2f} ms",
-					Timing.UISubmissionMilliseconds),
+				Phase("UI submission", Timing.UISubmissionMilliseconds,
 					"Main-thread elapsed time finalizing UI draw data and submitting main and platform windows. "
 					"Includes waits within UI submission; excludes frame sync and render-thread/GPU execution.");
-				Row("Render sync wait", std::format("{:.2f} ms",
-					Timing.RenderSyncWaitMilliseconds),
+				Phase("Render sync wait", Timing.RenderSyncWaitMilliseconds,
 					"Time blocked on render-thread pacing; may include RHI, GPU, Present, and VSync backlog.");
-				CountRow("Triangles", Statistics.GetMainPassTriangles());
-				VisibilityRows(Statistics.Visibility);
+				if (Snapshot.bAvailable) VisibilityRows(Snapshot.Statistics.Visibility);
+				else
+				{
+					Section("Visibility");
+					Row("Scene statistics", "Unavailable");
+				}
 			}
 
 			auto Graph(const FRDGCapture& Capture) -> void
@@ -190,8 +210,11 @@ namespace Durin::LevelEditor::Diagnostics
 			auto Features(const FSceneViewStatistics& Statistics) -> void
 			{
 				VisibilityRows(Statistics.Visibility);
+				Section("Geometry");
+				CountRow("Main pass triangles", Statistics.GetMainPassTriangles());
 				Row("Static mesh", std::format("{} tris", Statistics.StaticMesh.Triangles));
 				Row("Spline mesh", std::format("{} tris", Statistics.SplineMesh.Triangles));
+				Section("Lighting and shadows");
 				Row("Shadow", Statistics.Shadow.bEnabled
 					? std::format("{} lights, {} projections, {} tris",
 						Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles)
@@ -201,12 +224,15 @@ namespace Durin::LevelEditor::Diagnostics
 						Statistics.Lights.Point, Statistics.Lights.Spot));
 				const FSceneViewVolumetricCloudStatistics& Cloud =
 					Statistics.VolumetricCloud;
-				Row("Volumetric cloud", Cloud.bEnabled
-					? std::format("{} x {}, {} samples, {} retained bytes",
-						Cloud.TargetWidth, Cloud.TargetHeight,
-						Cloud.PrimarySamples + Cloud.LightSamples + Cloud.ShadowSamples,
-						Cloud.RetainedBytes + Cloud.ShadowRetainedBytes)
-					: "Off");
+				Section("Volumetric clouds");
+				if (!Cloud.bEnabled)
+				{
+					Row("Volumetric cloud", "Off");
+					return;
+				}
+				Row("Target", std::format("{} x {}", Cloud.TargetWidth, Cloud.TargetHeight));
+				CountRow("Samples", Cloud.PrimarySamples + Cloud.LightSamples + Cloud.ShadowSamples);
+				Row("Retained memory", std::format("{:.2f} MiB", (Cloud.RetainedBytes + Cloud.ShadowRetainedBytes) / 1048576.0));
 				Row("Cloud history", !Cloud.bHistoryAvailable
 					? "Unavailable" : Cloud.bHistoryAccepted ? "Accepted" : "Rejected");
 			}
@@ -214,17 +240,15 @@ namespace Durin::LevelEditor::Diagnostics
 	}
 
 	auto Overview(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing,
-		const FRDGCapture* Capture) -> FMetrics
+		float FramesPerSecond, const FRDGCapture* Capture) -> FMetrics
 	{
 		FReport Report;
-		Report.Row("Display and Frame Rate", {});
+		Report.Frame(Snapshot, Timing, FramesPerSecond);
+		Report.Section("Display and VSync");
 		Report.Display();
-		Report.Row("Frame", {});
-		if (Snapshot.bAvailable) Report.Frame(Snapshot.Statistics, Timing);
-		else Report.Row("Scene statistics are unavailable.", {});
-		Report.Row("Render Graph", {});
+		Report.Section("Captured render graph");
 		if (Capture) Report.Graph(*Capture);
-		else Report.Row("No graph captured.", {});
+		else Report.Row("Capture", "Unavailable");
 		return std::move(Report.Rows);
 	}
 
@@ -232,7 +256,7 @@ namespace Durin::LevelEditor::Diagnostics
 	{
 		FReport Report;
 		if (Snapshot.bAvailable) Report.Features(Snapshot.Statistics);
-		else Report.Row("Scene statistics are unavailable.", {});
+		else Report.Row("Scene statistics", "Unavailable");
 		return std::move(Report.Rows);
 	}
 }
