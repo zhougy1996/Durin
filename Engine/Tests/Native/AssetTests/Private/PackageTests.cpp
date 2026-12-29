@@ -7537,25 +7537,49 @@ TEST_F(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 	Context.Target.Platform = "Win64";
 	Context.Target.Profile = "Game";
 	DObject* Objects[] = {Asset};
-	uint32 Mode = 0;
+	enum class ERead { Valid, OverLimit, WrongWidth, MissingElement, WrongShape };
+	ERead Mode = ERead::Valid;
 	std::vector<int32> Values;
 	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
 		uint64 Count = 0;
 		SerializeArrayField(Record, {FName(Field.DeclaringType), FName("Probe"),
 			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Scalar(true, 32))},
-			Count, Mode == 1 ? 1 : 2, [&](auto& Item, uint64) {
-				if (Mode == 2) { int64 WrongValue = 0; Item << WrongValue; }
-				else if (Mode != 3) { int32 Value = 0; Item << Value; Values.push_back(Value); }
+			Count, Mode == ERead::OverLimit ? 1 : 2, [&](auto& Item, uint64) {
+				if (Mode == ERead::WrongShape) { auto Wrong = Item.EnterRecord(); EXPECT_TRUE(Record.GetArchive().IsError()); }
+				else if (Mode == ERead::WrongWidth) { int64 WrongValue = 0; Item << WrongValue; }
+				else if (Mode != ERead::MissingElement) { int32 Value = 0; Item << Value; Values.push_back(Value); }
 			});
 	};
 	auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context); };
 	const auto Before = Field;
 	ASSERT_TRUE(Read());
 	EXPECT_EQ(Values, (std::vector<int32>{17, 29}));
-	for (Mode = 1; Mode <= 3; ++Mode)
-		EXPECT_FALSE(Read()) << "Malformed traversal mode " << Mode;
+	for (auto Invalid : {ERead::OverLimit, ERead::WrongWidth, ERead::MissingElement, ERead::WrongShape})
+	{
+		Mode = Invalid;
+		EXPECT_FALSE(Read()) << "Malformed traversal mode " << static_cast<int>(Mode);
+	}
+	int32 Destination = 123;
+	const auto ValidProbe = GCookedLoadProbe;
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		Record.EnterField("Probe") << Destination;
+		EXPECT_TRUE(Record.GetArchive().IsError());
+	};
+	EXPECT_FALSE(Read());
+	EXPECT_EQ(Destination, 123);
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		auto Optional = Record.TryEnterField("Probe", true);
+		EXPECT_TRUE(Record.GetArchive().IsError());
+	};
+	EXPECT_FALSE(Read());
+	Mode = ERead::Valid;
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		ValidProbe(Record);
+		ValidProbe(Record);
+	};
+	EXPECT_FALSE(Read());
+	GCookedLoadProbe = ValidProbe;
 	EXPECT_EQ(Field, Before);
-	Mode = 0;
 	Values.clear();
 	ASSERT_TRUE(Read());
 	EXPECT_EQ(Values, (std::vector<int32>{17, 29}));
@@ -7641,7 +7665,7 @@ TEST_F(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope
 	EXPECT_EQ(Field, Before);
 }
 
-TEST_F(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads)
+TEST_F(FPackageAssetTests, StructuredLoadHonorsTextAndByteBoundsAndRejectsRawLogicalReads)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -7670,7 +7694,7 @@ TEST_F(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalRea
 	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
 		VisitField(Record, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::String()},
 			[&](auto& Slot) {
-				if (bRaw) Slot.SerializeWith([&] { uint64 Bytes = 0; Record.GetArchive().Serialize(&Bytes, sizeof(Bytes)); });
+				if (bRaw) { std::byte Byte{}; Slot.SerializeByte(Byte); }
 				else Slot.SerializeString(Text, Limit);
 			});
 	};
@@ -7684,6 +7708,25 @@ TEST_F(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalRea
 	bRaw = true;
 	EXPECT_FALSE(Read());
 	EXPECT_EQ(Field.Value.Text, "structured");
+
+	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bytes);
+	Field.Value = {};
+	FByteBuffer Payload{std::byte{17}, std::byte{29}};
+	FCanonicalMemoryWriter Writer(Field.Value.Bytes);
+	SerializeByteBuffer(Writer, Payload, Payload.size());
+	ASSERT_FALSE(Writer.IsError());
+	const FByteBuffer Sentinel{std::byte{77}};
+	auto Destination = Sentinel;
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		VisitField(Record, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::Bytes()},
+			[&](auto& Slot) { Slot.SerializeBytes(Destination, Limit); });
+	};
+	Limit = 1;
+	EXPECT_FALSE(Read());
+	EXPECT_EQ(Destination, Sentinel);
+	Limit = Payload.size();
+	ASSERT_TRUE(Read());
+	EXPECT_EQ(Destination, Payload);
 }
 
 TEST_F(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
@@ -11180,24 +11223,24 @@ TEST_F(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally
 	ASSERT_NE(Property, nullptr);
 
 	Durin::FByteBuffer Bytes;
-	Durin::FMemoryWriter Writer(Bytes);
+	Durin::FObjectMemoryWriter Writer(Bytes);
 	Durin::SerializeReflectedPropertyValue(Writer, *Property, Owner);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	ASSERT_EQ(Bytes.front(), std::byte{1});
 	Owner->Direct = MakeFormerMainObjectPath(SentinelPath);
-	Durin::FMemoryReader Reader(Bytes);
+	Durin::FObjectMemoryReader Reader(Bytes);
 	Durin::SerializeReflectedPropertyValue(Reader, *Property, Owner);
 	ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
 	EXPECT_EQ(Owner->Direct.ToSoftObjectPath().GetPackagePath(), TargetPath);
 	EXPECT_FALSE(Owner->Direct.IsValid());
 
 	Durin::FByteBuffer OversizedBytes;
-	Durin::FMemoryWriter OversizedWriter(OversizedBytes);
+	Durin::FObjectMemoryWriter OversizedWriter(OversizedBytes);
 	uint8 ReferenceKind = 1;
 	uint64 OversizedPathSize = 1024 * 1024 + 1;
 	OversizedWriter << ReferenceKind << OversizedPathSize;
 	Owner->Direct = MakeFormerMainObjectPath(SentinelPath);
-	Durin::FMemoryReader OversizedReader(OversizedBytes);
+	Durin::FObjectMemoryReader OversizedReader(OversizedBytes);
 	Durin::SerializeReflectedPropertyValue(OversizedReader, *Property, Owner);
 	ASSERT_TRUE(OversizedReader.IsError());
 	EXPECT_NE(OversizedReader.GetError().find("1 MiB"), std::string_view::npos);
@@ -11206,7 +11249,7 @@ TEST_F(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally
 	EXPECT_NE(OversizedReader.GetError().find("1 MiB"), std::string_view::npos);
 
 	Durin::FByteBuffer NullBytes{std::byte{0}};
-	Durin::FMemoryReader NullReader(NullBytes);
+	Durin::FObjectMemoryReader NullReader(NullBytes);
 	Durin::SerializeReflectedPropertyValue(NullReader, *Property, Owner);
 	ASSERT_FALSE(NullReader.IsError());
 	EXPECT_TRUE(Owner->Direct.IsNull());

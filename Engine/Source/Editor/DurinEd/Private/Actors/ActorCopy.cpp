@@ -1,4 +1,5 @@
 #include "Actors/ActorCopy.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "Actors/ActorEditingScope.h"
 #include "Actors/ActorEditingValidation.h"
 #include "Components/MeshComponent.h"
@@ -17,10 +18,7 @@ namespace Durin
 	struct DEditorActorSubsystem::FActorCopy::FWriter final : FObjectMemoryWriter
 	{
 		explicit FWriter(FActorCopy& InCopy)
-			: FObjectMemoryWriter(InCopy.Bytes, EArchivePurpose::EditableCopy), Copy(InCopy)
-		{
-			EnableCapabilities(EArchiveCapability::ObjectReferences);
-		}
+			: FObjectMemoryWriter(InCopy.Bytes, EArchivePurpose::EditableCopy), Copy(InCopy) {}
 
 		auto Add(DObject* Object, uint32 Outer) -> uint32
 		{
@@ -130,7 +128,8 @@ namespace Durin
 			}
 			{
 				auto Scope = Writer.EnterObject(*Object);
-				Writer.SerializeObject(*Object);
+				Durin::FBinaryArchiveFormatter Formatter(Writer);
+				Durin::SerializeObject(Formatter, *Object);
 			}
 			if (Writer.IsError()) return {};
 			Copy.Objects[Index].End = Writer.Tell();
@@ -140,10 +139,7 @@ namespace Durin
 
 	struct DEditorActorSubsystem::FActorCopy::FReader final : FObjectMemoryReader
 	{
-		FReader(FByteView Bytes, DLevel& InLevel) : FObjectMemoryReader(Bytes, EArchivePurpose::EditableCopy), Level(InLevel)
-		{
-			EnableCapabilities(EArchiveCapability::ObjectReferences);
-		}
+		FReader(FByteView Bytes, DLevel& InLevel) : FObjectMemoryReader(Bytes, EArchivePurpose::EditableCopy), Level(InLevel) {}
 
 		~FReader() override
 		{
@@ -226,7 +222,8 @@ namespace Durin
 				End = Copy.Objects[Index].End;
 				{
 					auto Scope = EnterObject(*Object);
-					SerializeObject(*Object);
+					FBinaryArchiveFormatter Formatter(*this);
+					Durin::SerializeObject(Formatter, *Object);
 				}
 				if (IsError() || GetRemainingPayloadBytes()) return false;
 				if (Actor)

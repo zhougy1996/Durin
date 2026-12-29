@@ -660,24 +660,24 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 
 		std::vector<int32> SourceArray{11, 22};
 		Durin::FByteBuffer ArrayBytes;
-		Durin::FMemoryWriter ArrayWriter(ArrayBytes);
+		Durin::FObjectMemoryWriter ArrayWriter(ArrayBytes);
 		Durin::SerializeReflectedPropertyValue(ArrayWriter, ArrayProperty, &SourceArray);
 		ASSERT_FALSE(ArrayWriter.IsError()) << ArrayWriter.GetError();
 		ASSERT_GT(ArrayBytes.size(), 1u);
 		ArrayBytes.pop_back();
 
 		std::vector<int32> DestinationArray{7, 8, 9};
-		Durin::FMemoryReader ArrayReader(ArrayBytes);
+		Durin::FObjectMemoryReader ArrayReader(ArrayBytes);
 		Durin::SerializeReflectedPropertyValue(ArrayReader, ArrayProperty, &DestinationArray);
 		ASSERT_TRUE(ArrayReader.IsError());
 		EXPECT_EQ(DestinationArray, (std::vector<int32>{7, 8, 9}));
 
 		Durin::FByteBuffer OversizedBytes;
-		Durin::FMemoryWriter OversizedWriter(OversizedBytes);
+		Durin::FObjectMemoryWriter OversizedWriter(OversizedBytes);
 		uint64 OversizedCount = 10000001;
 		OversizedWriter << OversizedCount;
 		std::vector<int32> OversizedDestination{31, 32};
-		Durin::FMemoryReader OversizedReader(OversizedBytes);
+		Durin::FObjectMemoryReader OversizedReader(OversizedBytes);
 		Durin::SerializeReflectedPropertyValue(
 			OversizedReader, ArrayProperty, &OversizedDestination
 		);
@@ -703,7 +703,7 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		MapProperty.SetValueProp(&MapValue);
 
 		Durin::FByteBuffer MapBytes;
-		Durin::FMemoryWriter MapWriter(MapBytes);
+		Durin::FObjectMemoryWriter MapWriter(MapBytes);
 		uint64 MapCount = 2;
 		int32 DuplicateKey = 1;
 		std::string FirstValue = "first";
@@ -715,7 +715,7 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		ASSERT_FALSE(MapWriter.IsError()) << MapWriter.GetError();
 
 		FEqualityMap DestinationMap{{9, "sentinel"}};
-		Durin::FMemoryReader MapReader(MapBytes);
+		Durin::FObjectMemoryReader MapReader(MapBytes);
 		Durin::SerializeReflectedPropertyValue(MapReader, MapProperty, &DestinationMap);
 		ASSERT_TRUE(MapReader.IsError());
 		EXPECT_NE(MapReader.GetError().find("MapDuplicateKey"), std::string_view::npos);
@@ -1251,14 +1251,14 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		FTraits::PostDeserializeCount = 0;
 		FValue Source{21, 999};
 		Durin::FByteBuffer Bytes;
-		Durin::FMemoryWriter Writer(Bytes);
+		Durin::FObjectMemoryWriter Writer(Bytes);
 		Durin::SerializeReflectedPropertyValue(Writer, Property, &Source);
 		ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 		EXPECT_EQ(FTraits::SerializeCount, 1);
 		ASSERT_EQ(Bytes.size(), sizeof(int32));
 
 		FValue Destination{7, 14};
-		Durin::FMemoryReader Reader(Bytes);
+		Durin::FObjectMemoryReader Reader(Bytes);
 		Durin::SerializeReflectedPropertyValue(Reader, Property, &Destination);
 		ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
 		EXPECT_EQ(FTraits::SerializeCount, 2);
@@ -1269,7 +1269,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 
 		Durin::FByteBuffer Truncated(Bytes.begin(), Bytes.end() - 1);
 		Destination = {7, 14};
-		Durin::FMemoryReader TruncatedReader(Truncated);
+		Durin::FObjectMemoryReader TruncatedReader(Truncated);
 		Durin::SerializeReflectedPropertyValue(TruncatedReader, Property, &Destination);
 		EXPECT_TRUE(TruncatedReader.IsError());
 		EXPECT_NE(TruncatedReader.GetError().find("ArchiveFailure"), std::string_view::npos);
@@ -1278,7 +1278,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 
 		Source = {-1, 0};
 		Bytes.clear();
-		Durin::FMemoryWriter RejectionWriter(Bytes);
+		Durin::FObjectMemoryWriter RejectionWriter(Bytes);
 		Durin::SerializeReflectedPropertyValue(RejectionWriter, Property, &Source);
 		ASSERT_FALSE(RejectionWriter.IsError());
 		Destination = {7, 14};

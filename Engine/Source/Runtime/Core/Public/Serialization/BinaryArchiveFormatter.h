@@ -6,7 +6,7 @@ namespace Durin
 {
 	// Positional records have no field headers. Optional fields carry a presence flag
 	// encoded with the archive's canonical bool codec.
-	class FBinaryArchiveFormatter : public FStructuredArchiveFormatter
+	class FBinaryArchiveFormatter final : public FStructuredArchiveFormatter
 	{
 	public:
 		using FStructuredArchiveFormatter::FStructuredArchiveFormatter;
@@ -19,9 +19,7 @@ namespace Durin
 		}
 		auto EnterArray(uint64& Count) -> void override { Archive << Count; }
 
-		auto Serialize(DObject*&) -> void override { UnsupportedReference(); }
-		auto Serialize(FWeakObjectPtr&) -> void override { UnsupportedReference(); }
-		auto Serialize(FSoftObjectPath&) -> void override { UnsupportedReference(); }
+		using FStructuredArchiveFormatter::Serialize;
 		auto Serialize(bool& Value) -> void override { Archive << Value; }
 		auto Serialize(int8& Value) -> void override { Archive << Value; }
 		auto Serialize(int16& Value) -> void override { Archive << Value; }
@@ -44,10 +42,5 @@ namespace Durin
 			SerializeByteBuffer(Archive, Value, MaximumBytes);
 		}
 
-	private:
-		auto UnsupportedReference() -> void
-		{
-			Archive.Fail(EArchiveFailureCode::UnsupportedCapability, "An object reference requires an object formatter.");
-		}
 	};
 }

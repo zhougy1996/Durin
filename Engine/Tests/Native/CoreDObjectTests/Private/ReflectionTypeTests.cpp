@@ -1,4 +1,5 @@
 #include "DObject/Class.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DefaultObjectGraph.h"
 #include "DObject/TransactionSerialization.h"
@@ -3011,7 +3012,7 @@ namespace
 		ASSERT_NE(Root, Linker.Exports.end());
 		const auto Blob = std::ranges::find(Root->Properties, "Blob", &ObjectPackage::FPropertyTag::FieldName);
 		ASSERT_NE(Blob, Root->Properties.end());
-		FMemoryReader Reader(Blob->Value.Bytes);
+		FObjectMemoryReader Reader(Blob->Value.Bytes);
 		FByteBuffer Decoded;
 		Reader.SerializeByteBlob(Decoded);
 		ASSERT_FALSE(Reader.IsError());
@@ -6006,22 +6007,18 @@ namespace
 			auto SerializeRawBytes(Durin::FMutableByteView) -> void override {}
 			std::vector<Durin::FName> Fields;
 		protected:
-			auto OnEnterField(const Durin::FArchiveFieldView& Field) -> void override
-			{
-				ASSERT_NE(Field.Property, nullptr);
-				EXPECT_EQ(Field.Name, Field.Property->NamePrivate);
-				const auto Segments = GetSerializedPropertyChain().GetSegments();
-				ASSERT_FALSE(Segments.empty());
-				EXPECT_EQ(Segments.back().Name, Field.Name);
-				EXPECT_EQ(Segments.back().DeclaringType, Field.DeclaringType);
-				Fields.push_back(Field.Name);
+			auto OnEnterField(const Durin::FArchiveFieldView& Field) -> bool override
+		{
+			Fields.push_back(Field.Name);
+			return true;
 			}
 		};
 
 		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>();
 		auto Serialize = [&](FFieldRecordingArchive& Archive) {
 			auto Scope = Archive.EnterObject(*Owner);
-			Archive.SerializeObject(*Owner);
+			Durin::FBinaryArchiveFormatter Formatter(Archive);
+			Durin::SerializeObject(Formatter, *Owner);
 			ASSERT_FALSE(Archive.IsError()) << Archive.GetError();
 		};
 		FFieldRecordingArchive Authored(false);
@@ -6345,7 +6342,7 @@ namespace
 	{
 		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::FByteBuffer Bytes;
-		Durin::FMemoryWriter Writer(Bytes);
+		Durin::FObjectMemoryWriter Writer(Bytes);
 		Writer.SerializeObjectReference(Object);
 		ASSERT_NE(Writer.GetFailure(), nullptr);
 		EXPECT_EQ(Writer.GetFailure()->Code, Durin::EArchiveFailureCode::UnsupportedCapability);
@@ -6687,7 +6684,65 @@ namespace
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
 
-	TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailure)
+	TEST(FCoreDObjectReflectionTests, BinarySlotsUseUnderlyingReferenceSemantics)
+{
+	using namespace Durin;
+	EnsurePackageTestMount();
+	struct FWriter final : FObjectMemoryWriter
+	{
+		using FObjectMemoryWriter::FObjectMemoryWriter;
+		auto SerializeObjectReference(DObject*& Value) -> void override
+		{
+			References.push_back(Value);
+			uint8 Index = static_cast<uint8>(References.size());
+			*this << Index;
+		}
+		std::vector<DObject*> References;
+	};
+	TStrongObjectPtr<DObject> Object(NewObject<DObject>());
+	DObject* Hard = Object.Get();
+	DObject* Null = nullptr;
+	FWeakObjectPtr Weak(Hard);
+	FSoftObjectPath Path;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/CoreTests/SoftArchive.Asset", Path));
+	FByteBuffer Bytes;
+	FWriter Writer(Bytes);
+	{
+		FBinaryArchiveFormatter Formatter(Writer);
+		FStructuredArchive Structured(Formatter);
+		auto Record = Structured.Open().EnterRecord();
+		Record.EnterField("Hard") << Hard;
+		Record.EnterField("Null") << Null;
+		Record.EnterField("Weak") << Weak;
+		Record.EnterField("Soft") << Path;
+	}
+	ASSERT_FALSE(Writer.IsError());
+	EXPECT_EQ(Writer.References, (std::vector<DObject*>{Hard, nullptr, Hard}));
+	FByteBuffer Expected{std::byte{1}, std::byte{2}, std::byte{3}};
+	FObjectMemoryWriter Direct(Expected);
+	Direct.SerializeSoftObjectValue(Path);
+	ASSERT_FALSE(Direct.IsError());
+	EXPECT_EQ(Bytes, Expected);
+
+	auto Unsupported = [&](auto& Value) {
+		FCanonicalMemoryReader Reader(Bytes);
+		FBinaryArchiveFormatter Formatter(Reader);
+		FStructuredArchive Structured(Formatter);
+		Structured.Open() << Value;
+		ASSERT_TRUE(Reader.IsError());
+		EXPECT_EQ(Reader.GetFailure()->Code, EArchiveFailureCode::UnsupportedCapability);
+		EXPECT_EQ(Reader.Tell(), 0u);
+	};
+	const auto Original = Path;
+	Unsupported(Hard);
+	Unsupported(Weak);
+	Unsupported(Path);
+	EXPECT_EQ(Hard, Object.Get());
+	EXPECT_EQ(Weak.Get(), Object.Get());
+	EXPECT_EQ(Path, Original);
+}
+
+TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailure)
 	{
 		using namespace Durin;
 		EnsurePackageTestMount();
@@ -7589,7 +7644,7 @@ namespace
 		ASSERT_NE(Object, nullptr);
 
 		Durin::FByteBuffer MissingBaseBytes;
-		Durin::FMemoryWriter MissingBaseWriter(MissingBaseBytes);
+		Durin::FObjectMemoryWriter MissingBaseWriter(MissingBaseBytes);
 		{
 			auto ObjectScope = MissingBaseWriter.EnterObject(*Object);
 		}
@@ -7598,7 +7653,7 @@ namespace
 			Durin::EArchiveFailureCode::MissingBaseReflectedFields);
 
 		Durin::FByteBuffer DuplicateBaseBytes;
-		Durin::FMemoryWriter DuplicateBaseWriter(DuplicateBaseBytes);
+		Durin::FObjectMemoryWriter DuplicateBaseWriter(DuplicateBaseBytes);
 		{
 			auto ObjectScope = DuplicateBaseWriter.EnterObject(*Object);
 			DuplicateBaseWriter.MarkBaseReflectedFieldsSerialized();
@@ -7628,7 +7683,7 @@ namespace
 			Durin::EPropertyFlags::None, 1, 0, &IncompleteStruct);
 		StructOpsTest::FIncompleteAuthoredStruct IncompleteValue{41};
 		Durin::FByteBuffer MalformedBytes;
-		Durin::FMemoryWriter AuthoredWriter(
+		Durin::FObjectMemoryWriter AuthoredWriter(
 			MalformedBytes, Durin::EArchivePurpose::AuthoredPackage);
 		Durin::SerializeReflectedPropertyValue(
 			AuthoredWriter, IncompleteProperty, &IncompleteValue);

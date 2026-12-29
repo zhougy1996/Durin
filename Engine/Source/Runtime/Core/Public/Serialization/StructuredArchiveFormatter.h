@@ -4,8 +4,16 @@
 
 namespace Durin
 {
-	class FWeakObjectPtr;
-	class FSoftObjectPath;
+	// Borrow canonical rows for one synchronous transfer. No reflection or key storage crosses this boundary.
+	struct FNumericMapRows
+	{
+		size_t Count;
+		size_t KeySize;
+		size_t ValueSize;
+		const void* Source;
+		struct FRow { FByteView Key; FByteView Value; };
+		auto (*At)(const void*, size_t) -> FRow;
+	};
 
 	// A formatter shares the archive's direction, versions, limits and sticky failure.
 	class FStructuredArchiveFormatter
@@ -16,18 +24,16 @@ namespace Durin
 		auto GetArchive() const -> FArchive& { return Archive; }
 
 		virtual auto EnterRecord() -> void {}
-		virtual auto LeaveRecord() -> void {}
 		virtual auto EnterField(std::string_view Name) -> void = 0;
 		virtual auto TryEnterField(std::string_view Name, bool Present) -> bool = 0;
-		virtual auto LeaveField() -> void {}
 		virtual auto EnterArray(uint64& Count) -> void = 0;
-		virtual auto EnterElement(uint64) -> void {}
-		virtual auto LeaveElement() -> void {}
-		virtual auto LeaveArray() -> void {}
+		virtual auto EnterFixedArray(uint64) -> void {}
+		virtual auto TryWriteNumericArray(FByteView) -> bool { return false; }
+		virtual auto TryWriteNumericMap(const FNumericMapRows&) -> bool { return false; }
 
-		virtual auto Serialize(DObject*& Value) -> void = 0;
-		virtual auto Serialize(FWeakObjectPtr& Value) -> void = 0;
-		virtual auto Serialize(FSoftObjectPath& Value) -> void = 0;
+		virtual auto Serialize(DObject*& Value) -> void { Archive.SerializeObjectReference(Value); }
+		virtual auto Serialize(FWeakObjectPtr& Value) -> void { Archive.SerializeWeakObjectReference(Value); }
+		virtual auto Serialize(FSoftObjectPath& Value) -> void { Archive.SerializeSoftObjectValue(Value); }
 		virtual auto Serialize(bool& Value) -> void = 0;
 		virtual auto Serialize(int8& Value) -> void = 0;
 		virtual auto Serialize(int16& Value) -> void = 0;

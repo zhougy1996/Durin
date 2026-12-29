@@ -123,6 +123,13 @@ field and depth limits as individually visited elements. Delta preserves
 bitwise numeric identity, including signed zero and NaN payload differences.
 Property diagnostics identify the first differing index.
 
+During capture, object policy selects fields, defaults, provenance and
+dependencies. Tagged output holds the selected values and container layout.
+The formatter may transfer a contiguous numeric array or borrow numeric Map
+rows in canonical order. A declined transfer falls back to visiting elements
+in the same order. Both paths must agree on stored bytes and rejection
+behavior.
+
 The DAST v19 codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory
 layout is local to the detached linker.

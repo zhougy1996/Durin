@@ -1,4 +1,5 @@
 #include "Asset/References.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "Misc/PackageFilePath.h"
 #include "AssetTools/AssetRenameManager.h"
 #include "Misc/FileHelper.h"
@@ -114,7 +115,6 @@ namespace Durin
 			FRedirectArchive(DPackage* InOwner, std::span<const FAssetRenameData> InMappings)
 				: FObjectArchive({.Purpose = EArchivePurpose::Discovery,
 					.Capabilities = EArchiveCapability::RawBytes
-						| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences
 						| EArchiveCapability::CustomVersions, .bPersistent = true}), Owner(InOwner), Mappings(InMappings) {}
 
 			auto SerializeRawBytes(FMutableByteView) -> void override {}
@@ -289,7 +289,8 @@ namespace Durin
 				if (Object == Package || Object->HasAnyObjectFlags(EObjectFlags::Transient) || Cast<DAssetRedirector>(Object)) continue;
 				{
 					auto Scope = Archive.EnterObject(*Object);
-					Archive.SerializeObject(*Object);
+					Durin::FBinaryArchiveFormatter Formatter(Archive);
+					Durin::SerializeObject(Formatter, *Object);
 				}
 				if (Archive.IsError())
 				{

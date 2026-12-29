@@ -11,6 +11,7 @@ namespace Durin
 	public:
 		class FRecord;
 		class FArray;
+		class FFieldScope;
 
 		explicit FStructuredArchive(FStructuredArchiveFormatter& InFormatter) : Formatter(InFormatter) {}
 		FStructuredArchive(const FStructuredArchive&) = delete;
@@ -31,12 +32,26 @@ namespace Durin
 			CORE_API auto SerializeString(std::string& Value, uint64 MaximumBytes) -> void;
 			CORE_API auto SerializeBytes(FByteBuffer& Value, uint64 MaximumBytes) -> void;
 
-			// A semantic codec (for example an object reference) consumes one slot.
-			template<typename Codec>
-			auto SerializeWith(Codec&& Transfer) -> void
+			CORE_API auto SerializeByte(std::byte& Value) -> void;
+			CORE_API auto SerializeBlob(FByteBuffer& Value) -> void;
+			CORE_API auto SerializeBulkData(FArchiveBulkDataValue& Value, const FArchiveBulkDataParameters& Parameters) -> void;
+			template<typename PropertyType>
+			auto SerializeBulkProperty(const PropertyType& Property, void* Value) -> void
 			{
 				if (!CheckActive()) return;
-				Transfer();
+				auto& Ar = Owner.GetArchive();
+				if (!Property.SerializeBulkDataValue(Ar, Value))
+					Ar.Fail(EArchiveFailureCode::UnsupportedType, "Bulk data property has no semantic Archive operation.");
+				Finish();
+			}
+
+			CORE_API auto SerializeCustomStruct(void* Value, void (*Transfer)(FArchive&, void*)) -> void;
+
+			template<typename T>
+			auto SerializeBulkData(T& Value, const FArchiveBulkDataParameters& Parameters) -> void
+			{
+				if (!CheckActive()) return;
+				Value.Serialize(Owner.GetArchive(), Parameters);
 				Finish();
 			}
 
@@ -60,15 +75,14 @@ namespace Durin
 		private:
 			friend class FStructuredArchive;
 			friend class FRecord;
+			friend class FFieldScope;
 			friend class FArray;
-			enum class EPosition : uint8 { Root, Field, Element };
-			FSlot(FStructuredArchive& InOwner, EPosition InPosition, bool Present);
+			FSlot(FStructuredArchive& InOwner, bool Present);
 			FSlot(FSlot&& Other) noexcept;
 			CORE_API auto CheckActive() const -> bool;
 			CORE_API auto Finish() -> void;
 
 			FStructuredArchive& Owner;
-			EPosition Position;
 			uint64 Parent;
 			uint64 Id;
 		};
@@ -84,8 +98,16 @@ namespace Durin
 
 		private:
 			friend class FSlot;
+			friend class FFieldScope;
 			explicit FRecord(FSlot&& InSlot);
 			FSlot Slot;
+		};
+
+		// A policy that already selected a value can open a child without a second named lookup.
+		class FFieldScope
+		{
+		protected:
+			[[nodiscard]] static CORE_API auto OpenBoundSlot(FRecord& Record) -> FSlot;
 		};
 
 		class FArray
@@ -93,13 +115,9 @@ namespace Durin
 		public:
 			CORE_API ~FArray();
 			[[nodiscard]] CORE_API auto EnterElement() -> FSlot;
-			template<typename Codec>
-			auto TryBulk(Codec&& Transfer) -> bool
-			{
-				if (!Slot.CheckActive() || Next || !Transfer()) return false;
-				Next = Count;
-				return true;
-			}
+			auto GetIndex() const -> uint64 { return Next; }
+			CORE_API auto TryWriteNumericArray(FByteView Bytes) -> bool;
+			CORE_API auto TryWriteNumericMap(const FNumericMapRows& Rows) -> bool;
 
 		private:
 			friend class FSlot;

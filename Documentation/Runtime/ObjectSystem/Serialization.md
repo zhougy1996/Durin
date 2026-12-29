@@ -58,10 +58,11 @@ descriptors. Embedded family payloads and raw DDC values use their owning codecs
 
 `Serialization/StructuredArchive.h` provides one root slot over a
 `FStructuredArchiveFormatter`. Consume a present slot with one scalar,
-bounded string, byte buffer, record or counted array. Finish each child
-before advancing its parent. Leaving a present slot unused, reusing a
-consumed slot or supplying the wrong number of elements fails the
-underlying archive. Close the root scope before testing for success.
+bounded string or byte buffer, byte, Blob, Bulk value, supported custom
+Struct, record or array. Finish each child before advancing its parent.
+Leaving a present slot unused, reusing a consumed slot or supplying the
+wrong number of elements fails the underlying archive. Close the root
+scope before testing for success.
 The formatter shares that archive's direction, versions and first error.
 
 `Serialization/BinaryArchiveFormatter.h` uses positional canonical bytes.
@@ -70,9 +71,11 @@ a canonical Boolean before any value. A missing field has no slot to
 consume. Array counts and bounded string and byte lengths use unsigned
 64-bit prefixes. Validate counts before allocating destination storage.
 Fixed arrays take their count from the declaration and add no prefix.
-The object walk uses the same slots with a formatter selected by its
-object archive. Semantic operations such as references and Bulk consume
-one slot through the object context.
+Both array forms require exactly their declared number of elements.
+Binary object operations bind a local formatter to their object archive.
+Hard references, weak references and soft paths dispatch through the
+underlying `FArchive`. A plain byte archive rejects each operation with
+`UnsupportedCapability` before consuming input or modifying the destination.
 
 ### Compact Binary
 
@@ -143,12 +146,10 @@ explicit target fallback remains.
 
 ### Object archives and linker ownership
 
-CoreDObject layers `FObjectArchive` over that byte substrate. It owns reflected
-logical descriptors, object/field/container scopes, hard and soft object
-references and object-aware adapters. `DObject/Archive.h` forwards the Core
-Archive API and temporarily aliases its prior memory-Archive spellings to the
-object-aware canonical implementations for named migration consumers; it does
-not contain a second primitive serializer.
+CoreDObject derives `FObjectArchive` from `FArchive`. The object archive
+owns reflected field selection, property paths, object and value scopes,
+reference policies and restoration intent. Core forward-declares the
+reference types. Concrete archives implement the supported operations.
 
 `FArchive::Preload(DObject*)` is a void virtual extension point, with no work in
 the base byte/save archive. Core only forward-declares the object type and owns
@@ -157,8 +158,12 @@ requests through the object's temporary loader/export binding; see
 [object preload](../Assets/Packages/ObjectLoading.md#object-preload) for ownership,
 routing, cycle semantics and publication boundaries.
 
-Core writes primitive and text values through canonical byte serialization.
-The package archive interprets these bytes using the active field descriptor.
+Package save and load each bind a dedicated formatter to the operation's
+object archive. Enter fields through declarations. Undeclared fields and
+positional optional fields fail the operation. Missing declared fields
+skip their visitor. An empty container still visits its field. A bound field
+or Map side opens one child slot with no second named lookup. The
+value scope releases the associated property path and package value.
 Package formatters transfer typed scalars, names, strings and GUIDs directly
 between slots and linker values. Bounded strings carry the allocation
 limit to the reader. A type mismatch fails the operation. Only opaque
@@ -197,8 +202,9 @@ replaces neither caller output on failure.
 ### Object state and field selection
 
 `DObject::Serialize(FStructuredArchive::FRecord&)` transfers ordinary object state.
-`FObjectArchive::SerializeObject` opens one root record inside the caller's
-object scope. The object scope may outlive that record during asynchronous
+`SerializeObject(Formatter, Object)` opens one root record inside the caller's
+object scope. The formatter's archive supplies direction and Cook policy.
+The object scope may outlive that record during asynchronous
 loading. A derived override calls its superclass exactly once on the same
 record. The base walks reflected properties. Declare native fields with
 `SerializeField`, `SerializeStructField`, `SerializeArrayField`,
@@ -217,22 +223,27 @@ consumes the same element count and uses the same layout as individual
 visits. Duplicate retains paths for diagnostics and replays positional
 bytes. The serializer remains responsible for matching order and meaning.
 
-The active chain identifies fields by declaring type and name. Container
-segments retain their selectors. Full schema lives outside the chain.
-During field entry, `FArchiveFieldView` borrows either the reflected
-`FProperty` or the explicit native descriptor. Consumers that need an owned
-schema call `MakeDescriptor()` before returning. The view and its
-bindings must not be retained by path readers. Duplicate needs neither
-recursive logical types nor a separate schema cache.
+The active chain identifies fields by declaring type and name. The next
+structured element supplies the index for the corresponding property path.
+Map keys and values share one row index and distinct selectors. The chain
+borrows no schema or source storage. During field selection,
+`FArchiveFieldView` carries a reflected property and its effective source
+or a native descriptor. Materialize an owned schema with `MakeDescriptor()`
+only when needed. Unwind the path even after a transfer fails or throws.
 
 Object and reflected Struct walks share field selection and fixed-array
 iteration. Writers resolve the first element before field entry. An
-excluded field opens no scope. A Delta field can still require a visit
+excluded field opens no value slot. A Delta field can still require a visit
 for dependencies or bulk validation without emitting a tag. Duplicate
 normally uses live values. PIE can replace a selected array element
 without changing its siblings or the source. A package save override
 cannot substitute a single value for a fixed array. Once a field opens,
 later elements cannot be omitted individually.
+
+Resolve raw object pointer policy before opening the field. Tagged packages
+reject raw object pointers. Transactions and explicit reference snapshots
+can carry them. Positional walks that omit raw pointers still preserve the
+number of elements in a container.
 
 The persistence save-selection predicate omits `Transient` fields and deprecated
 fields outside their migration window. Transaction-purpose archives instead
@@ -248,10 +259,10 @@ container elements do not carry a separate policy.
 
 Purpose selects Discovery, ObjectGraph, Duplicate, PropertySnapshot, Transaction,
 EditableCopy, AuthoredPackage, DerivedDataKey, DerivedDataPayload,
-CookedPackage, CookedPayload, or BulkData. Capabilities describe bounded raw
-payloads, canonical Map order, hard and soft references,
-unknown-field retention, remaining-byte and position queries, and custom
-versions. Discovery supports independent tools such as reference repair.
+CookedPackage, CookedPayload, or BulkData. Capabilities describe raw byte
+access, canonical Map order, remaining-byte and position queries, and
+custom versions. Reference operations dispatch directly to the archive.
+Discovery supports independent tools such as reference repair.
 Package saves use the authored or cooked purpose throughout export capture.
 Serializers leave persistent state unchanged.
 
@@ -293,7 +304,10 @@ fallback. `FArchiveFieldDescriptor` combines that recursive logical type with
 the stable declaring type, field name, array dimension, and property flags;
 offsets, padding, addresses, registration order, and RTTI are not persistent
 identities. Raw bytes require explicit Archive support and, for a structured
-authored Archive, an active field with a byte logical type.
+package archive, an active field with a byte logical type. A byte consumes
+one byte. Bounded byte buffers and Blobs retain their length prefix. Bulk
+uses its semantic operation. Tagged Structs require declared fields.
+Independent payload codecs continue to use their own byte archives.
 
 `FArchive::SerializeByteBlob(...)` is the canonical owned binary-buffer
 operation. It transfers a little-endian `uint64` byte count followed by the

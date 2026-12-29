@@ -1,4 +1,6 @@
 #include "DObject/PackageCapture.h"
+#include <exception>
+#include "Serialization/StructuredArchiveFormatter.h"
 #include "Containers/InlineAllocator.h"
 #include "DObject/PackageContainer.h"
 #include "PackageDefaults.h"
@@ -6,7 +8,6 @@
 #include "DObject/OverridableManager.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "ArchiveFields.h"
-#include "NumericArray.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -375,31 +376,32 @@ namespace Durin::PackagePrivate
 			return false;
 		}
 
-		class FPackageArchive final : public FObjectArchive
+		using EProvenance = ObjectPackage::EPropertyProvenance;
+
+		enum class EFieldAction : uint8 { Emit, Visit, Exclude };
+
+		struct FChildPolicy
 		{
-			using EProvenance = ObjectPackage::EPropertyProvenance;
+			const void* Defaults = nullptr;
+			bool RelativeElements = false;
+			bool OverriddenChildren = false;
+		};
 
-			enum class EFieldAction : uint8 { Emit, Visit, Exclude };
+		struct FDropEmptyPatch {};
+		struct FRequireDescendant { size_t SoftDependencyCheckpoint; };
+		using FCloseRule = std::variant<std::monostate, FDropEmptyPatch, FRequireDescendant>;
 
-			struct FChildPolicy
-			{
-				const void* Defaults = nullptr;
-				bool RelativeElements = false;
-				bool OverriddenChildren = false;
-			};
+		struct FFieldSelection
+		{
+			EFieldAction Action = EFieldAction::Emit;
+			EProvenance Provenance = EProvenance::Explicit;
+			FChildPolicy Children;
+			FCloseRule Close;
+		};
 
-			struct FDropEmptyPatch {};
-			struct FRequireDescendant { size_t SoftDependencyCheckpoint; };
-			using FCloseRule = std::variant<std::monostate, FDropEmptyPatch, FRequireDescendant>;
-
-			struct FFieldSelection
-			{
-				EFieldAction Action = EFieldAction::Emit;
-				EProvenance Provenance = EProvenance::Explicit;
-				FChildPolicy Children;
-				FCloseRule Close;
-			};
-
+		// Tagged storage for one save. Capture policy and the formatter share these frames.
+		struct FPackageSaveOutput
+		{
 			struct FScope
 			{
 				FArchiveLogicalTypeDescriptor Type;
@@ -420,16 +422,94 @@ namespace Durin::PackagePrivate
 				std::optional<uint64> Expected;
 			};
 
+			ObjectPackage::FPackageExport* Export = nullptr;
+			TInlineArray<FScope, 4> Stack;
+
+			auto OpenTag(FScope& Scope, FScope* Parent, const FArchiveFieldView& Field, EProvenance Provenance,
+				FPackageCaptureError& CaptureFailure) -> bool
+			{
+				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
+				auto& Tag = Properties.emplace_back();
+				Tag.bNative = !Field.Property;
+				Tag.DeclaringType = Field.DeclaringType.ToString();
+				Tag.FieldName = Field.Name.ToString();
+				Tag.Provenance = Provenance;
+				if (!AdaptLinkerType(Scope.Type, Tag.Type, CaptureFailure, Scope.bReflectedBool))
+				{
+					CaptureFailure.SchemaName = Tag.DeclaringType;
+					CaptureFailure.FieldName = Tag.FieldName;
+					return false;
+				}
+				Scope.LinkerType = Tag.Type;
+				Scope.Output = &Tag.Value;
+				return true;
+			}
+
+			auto CurrentScope() -> FScope*
+			{
+				auto Frames = Stack.View();
+				return Frames.empty() ? nullptr : &Frames.back();
+			}
+
+			auto BeginContainer(FScope& Scope, uint64 Count) -> void
+			{
+				const uint64 Width = Scope.Type.Kind == K::Map ? 2 : 1;
+				Scope.Expected = Count * Width;
+				if (!Scope.Output) return;
+				Scope.Layout = ObjectPackage::FContainerLayout(Scope.LinkerType);
+				if (Scope.Layout.IsPacked()) Scope.Output->Bytes.resize(Count * Scope.Layout.GetStride());
+				else Scope.Output->Elements.reserve(*Scope.Expected);
+			}
+
+			auto Push(FScope&& Scope) -> void
+			{
+				if (Scope.Output && Scope.Type.Kind == K::Struct && Scope.Children.Defaults)
+					Scope.Output->Baseline = EArchiveStructBaseline::Parent;
+				Stack.Push(std::move(Scope));
+			}
+
+			auto Element(K Kind, uint64 Index, bool MapValue = false) -> bool
+			{
+				if (Stack.View().empty()) return false;
+				auto& Parent = Stack.View().back();
+				const bool Map = Kind == K::Map;
+				if (Parent.Type.Kind != Kind || !Parent.Expected || Parent.Cursor >= *Parent.Expected
+					|| Index != Parent.Cursor / (Map ? 2 : 1) || (Map && MapValue != bool(Parent.Cursor % 2)))
+					return false;
+				const auto* Type = !Map ? Parent.Type.ElementType.get()
+					: MapValue ? Parent.Type.ValueType.get() : Parent.Type.KeyType.get();
+				if (!Type) return false;
+				++Parent.Cursor;
+				FScope Scope{*Type, Parent.PathLength};
+				Scope.bEditorOnly = Parent.bEditorOnly;
+				if (Parent.Output)
+				{
+					if (Parent.Layout.IsPacked())
+					{
+						Scope.PackedTarget = Parent.Layout.Slot(Parent.Output->Bytes, Index, MapValue);
+					}
+					else
+					{
+						Scope.Output = &Parent.Output->Elements.emplace_back();
+						if (Type->Kind == K::Array || Type->Kind == K::FixedArray || Type->Kind == K::Map)
+							Scope.LinkerType = Parent.LinkerType.GetParameter(MapValue);
+					}
+				}
+				Scope.Children.RelativeElements = Parent.Children.RelativeElements && (!Map || MapValue);
+				Push(std::move(Scope));
+				return true;
+			}
+		};
+
+		class FPackageArchive final : public FObjectArchive
+		{
 		public:
+			FPackageSaveOutput Output;
+
 			FPackageArchive(const FPackageCaptureOptions& InOptions, FExportWriter& InWriter, bool bInDelta)
 				: FObjectArchive(MakeArchiveState(InOptions), FArchiveVersionContext{
 					std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
-				, Graph(InWriter.Graph), Options(InOptions), Writer(InWriter), bDelta(bInDelta)
-			{
-				EnableCapabilities(EArchiveCapability::RawBytes
-					| EArchiveCapability::CanonicalMapOrder | EArchiveCapability::ObjectReferences
-					| EArchiveCapability::SoftObjectReferences);
-			}
+				, Graph(InWriter.Graph), Options(InOptions), Writer(InWriter), bDelta(bInDelta) {}
 
 			FPackageCaptureError CaptureFailure;
 			auto FailCapture(EPackageCaptureReason Reason, EArchiveFailureCode Code) -> void
@@ -447,122 +527,14 @@ namespace Durin::PackagePrivate
 				Fail(Code, ToString(CaptureFailure));
 			}
 
-			auto TryWriteNumericMap(const FMapProperty& Property, const Private::FCanonicalMapEntries& Map,
-				const Private::FCanonicalMapKeys& Keys) -> bool override
-			{
-				const auto& Key = *Property.GetKeyProp();
-				const auto& Value = *Property.GetValueProp();
-				if (Keys.Order.empty() || std::endian::native != std::endian::little
-					|| !Private::HasDirectNumericLayout(Key) || !Private::HasDirectNumericLayout(Value))
-					return false;
-
-				auto& Scope = Stack.View().back();
-				const auto* KeyType = Scope.Type.KeyType.get();
-				const auto* ValueType = Scope.Type.ValueType.get();
-				const size_t KeySize = Key.GetElementSize();
-				const size_t ValueSize = Value.GetElementSize();
-				if (!KeyType || !ValueType || KeyType->Kind != K::Scalar || ValueType->Kind != K::Scalar
-					|| KeyType->BitWidth != KeySize * 8 || ValueType->BitWidth != ValueSize * 8
-					|| Scope.Expected != Keys.Order.size() * 2)
-				{
-					InvalidValue();
-					return true;
-				}
-
-				if (auto* Out = BeginNumericPayload(Scope, Keys.Order.size() * (KeySize + ValueSize)))
-				{
-					for (const auto& Row : Keys.Order)
-					{
-						const auto& Entry = Map.Entries[Row.Index];
-						std::memcpy(Out, Entry.Key, KeySize);
-						std::memcpy(Out + KeySize, Entry.Value, ValueSize);
-						Out += KeySize + ValueSize;
-					}
-				}
-				return true;
-			}
-
-			auto TryWriteNumericArray(FByteView Bytes) -> bool override
-			{
-				auto& Scope = Stack.View().back();
-				const auto* Inner = Scope.Type.ElementType.get();
-				if (Scope.Type.Kind != K::Array || !Inner || Inner->Kind != K::Scalar || !Scope.Expected
-					|| Bytes.size() * 8 != *Scope.Expected * Inner->BitWidth)
-					{ InvalidValue(); return true; }
-				if (auto* Out = BeginNumericPayload(Scope, Bytes.size())) std::memcpy(Out, Bytes.data(), Bytes.size());
-				return true;
-			}
-
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
 			{
 				if (IsError()) return;
-				auto* Scope = CurrentScope();
+				auto* Scope = Output.CurrentScope();
 				if (!Scope || Scope->Type.Kind != K::Bytes)
 					return FailCapture(EPackageCaptureReason::RawOutsideField, EArchiveFailureCode::MalformedSerializer);
 				if (Scope->Output) Scope->Output->Bytes.insert(Scope->Output->Bytes.end(), Bytes.begin(), Bytes.end());
 			}
-
-			auto EnterArray(uint64& Count) -> void override
-			{
-				auto* Scope = CurrentScope();
-				if (!Scope || (Scope->Type.Kind != K::Array && Scope->Type.Kind != K::Map)) return InvalidValue();
-				BeginContainer(*Scope, Count);
-			}
-
-			auto Serialize(FGuid& Value) -> void override
-			{
-				if (Assign(K::Guid))
-					if (auto* Out = CurrentScope()->Output) Out->Guid = Value;
-			}
-
-			auto Serialize(FName& Value) -> void override
-			{
-				if (Assign(K::Name))
-					if (auto* Out = CurrentScope()->Output) Out->Text = Value.ToString();
-			}
-
-			auto SerializeString(std::string& Value, uint64 Maximum) -> void override
-			{
-				if (Value.size() > Maximum) return Limit(Value.size(), Maximum);
-				if (Assign(K::String))
-					if (auto* Out = CurrentScope()->Output) Out->Text = Value;
-			}
-
-			template<typename T>
-			auto Number(T Value) -> void
-			{
-				auto* Scope = CurrentScope();
-				if (!Scope || (Scope->Type.Kind != K::Scalar && Scope->Type.Kind != K::Enum)
-					|| Scope->Type.BitWidth != sizeof(T) * 8 || Scope->Type.bFloating != std::is_floating_point_v<T>
-					|| Scope->Type.bSigned != std::is_signed_v<T>) return InvalidValue();
-				if (!Assign(Scope->Type.Kind)) return;
-				if (!Scope->PackedTarget.empty())
-				{
-					if (Scope->PackedTarget.size() != sizeof(T)) return InvalidValue();
-					auto Bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(Value);
-					if constexpr (std::endian::native == std::endian::big) std::ranges::reverse(Bytes);
-					std::memcpy(Scope->PackedTarget.data(), Bytes.data(), sizeof(T));
-				}
-				else if (auto* Out = Scope->Output)
-				{
-					if constexpr (std::is_floating_point_v<T>)
-						Out->FloatingBits = std::bit_cast<std::conditional_t<sizeof(T) == 4, uint32, uint64>>(Value);
-					else if constexpr (std::is_signed_v<T>) Out->Signed = Value;
-					else if (Scope->bReflectedBool) Out->Bool = Value != 0;
-					else Out->Unsigned = Value;
-				}
-			}
-			auto Serialize(bool& Value) -> void override { Number(Value); }
-			auto Serialize(int8& Value) -> void override { Number(Value); }
-			auto Serialize(int16& Value) -> void override { Number(Value); }
-			auto Serialize(int32& Value) -> void override { Number(Value); }
-			auto Serialize(int64& Value) -> void override { Number(Value); }
-			auto Serialize(uint8& Value) -> void override { Number(Value); }
-			auto Serialize(uint16& Value) -> void override { Number(Value); }
-			auto Serialize(uint32& Value) -> void override { Number(Value); }
-			auto Serialize(uint64& Value) -> void override { Number(Value); }
-			auto Serialize(float& Value) -> void override { Number(Value); }
-			auto Serialize(double& Value) -> void override { Number(Value); }
 
 			auto SerializeBulkData(
 				FArchiveBulkDataValue& Value,
@@ -609,11 +581,11 @@ namespace Durin::PackagePrivate
 				Value.StorageKind = bExternal
 					? EArchiveBulkDataStorageKind::External
 					: EArchiveBulkDataStorageKind::Inline;
-				if (Stack.View().empty())
+				if (Output.Stack.View().empty())
 					return FailCapture(EPackageCaptureReason::BulkOutsideValue, EArchiveFailureCode::MalformedSerializer);
 				if (!Parameters.ElementSize || Parameters.ElementSize > std::numeric_limits<uint32>::max()) return InvalidValue();
 				if (!Assign(K::BulkData)) return;
-				if (auto* Out = Stack.View().back().Output)
+				if (auto* Out = Output.Stack.View().back().Output)
 				{
 					Out->Bytes.assign(Value.Buffer.GetBytes().begin(), Value.Buffer.GetBytes().end());
 					Out->BulkElementSize = static_cast<uint32>(Parameters.ElementSize);
@@ -637,7 +609,7 @@ namespace Durin::PackagePrivate
 			auto ReferenceValue(DObject* Value, bool Weak) -> void
 			{
 				if (!Value) return;
-				auto* Out = Stack.View().back().Output;
+				auto* Out = Output.Stack.View().back().Output;
 				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
 				{
 					if (Out && !Writer.Schedule(It->second, Out->Reference)) return InvalidValue();
@@ -661,7 +633,7 @@ namespace Durin::PackagePrivate
 					return;
 				if (Options.ObjectFilter && !Options.ObjectFilter(Value))
 				{
-					if (Stack.View().back().bEditorOnly) return;
+					if (Output.Stack.View().back().bEditorOnly) return;
 					CaptureFailure.ObjectPath = Value->GetObjectPath();
 					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
 				}
@@ -693,7 +665,7 @@ namespace Durin::PackagePrivate
 					FailCapture(EPackageCaptureReason::SoftPathLimit, EArchiveFailureCode::InvalidPath);
 					return;
 				}
-				if (auto* Out = Stack.View().back().Output)
+				if (auto* Out = Output.Stack.View().back().Output)
 				{
 					Out->Text = Path;
 					Writer.Linker.Metadata.SoftPackageDependencies.push_back(Value.GetPackagePath());
@@ -708,7 +680,7 @@ namespace Durin::PackagePrivate
 				FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition override
 			{
 				OutValue = {Container, ArrayIndex};
-				if (!ArrayIndex && Stack.View().empty() && Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, &Property))
+				if (!ArrayIndex && Output.Stack.View().empty() && Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, &Property))
 					return EArchivePropertySaveDisposition::Omit;
 				return ResolveOverride(Property, ArrayIndex, OutValue);
 			}
@@ -751,8 +723,8 @@ namespace Durin::PackagePrivate
 				const auto* Struct = static_cast<FStructProperty&>(Property).GetStruct();
 				if (!Struct || !Struct->HasCompleteAuthoredFields() || Struct->HasSerializer())
 					return FailCapture(EPackageCaptureReason::InvalidFieldType, EArchiveFailureCode::UnsupportedOperation);
-				if (Stack.View().empty()) return;
-				auto& Scope = Stack.View().back();
+				if (Output.Stack.View().empty()) return;
+				auto& Scope = Output.Stack.View().back();
 				if (!Scope.bField && Scope.Output && Scope.Children.RelativeElements)
 				{
 					Scope.Children.Defaults = Struct->GetDefaultValue();
@@ -776,11 +748,11 @@ namespace Durin::PackagePrivate
 				auto Name = Object.GetName();
 				ObjectNameLength = Name.size();
 				const auto& Entry = Writer.Candidates[Graph.ObjectIds.at(&Object) - 1];
-				Export = &Writer.Linker.Exports.emplace_back();
-				Export->ClassName = Object.GetClass()->GetQualifiedName().ToString();
-				Export->ObjectName = std::move(Name);
-				Export->ObjectFlags = Entry.Flags & ObjectPackage::PackageLoadFlags;
-				if (Entry.Outer) Export->Outer = Writer.Candidates[Entry.Outer - 1].Index;
+				Output.Export = &Writer.Linker.Exports.emplace_back();
+				Output.Export->ClassName = Object.GetClass()->GetQualifiedName().ToString();
+				Output.Export->ObjectName = std::move(Name);
+				Output.Export->ObjectFlags = Entry.Flags & ObjectPackage::PackageLoadFlags;
+				if (Entry.Outer) Output.Export->Outer = Writer.Candidates[Entry.Outer - 1].Index;
 				if (bDelta)
 				{
 					FDefaultObjectGraphDiagnostic Diagnostic;
@@ -789,42 +761,40 @@ namespace Durin::PackagePrivate
 						CaptureFailure.Cause = std::move(Diagnostic);
 						return FailCapture(EPackageCaptureReason::DefaultObjectGraphFailure, EArchiveFailureCode::InvalidData);
 					}
-					Export->bUseClassDefaults = Defaults.GetObject() != nullptr;
+					Output.Export->bUseClassDefaults = Defaults.GetObject() != nullptr;
 				}
 				if (!IsCooking()) Overrides = FOverridableManager::GetOverriddenProperties(Object);
 			}
 
 			auto OnLeaveObject() -> void override
 			{
-				Export = nullptr;
+				Output.Export = nullptr;
 				CurrentDObject = nullptr;
 				CurrentOverride = nullptr;
 				ReplacementValues.clear();
 			}
 
-			auto OpenField(const FArchiveFieldView& Field, const void* Source) -> FArchiveValueScope override
+			auto OnEnterField(const FArchiveFieldView& Field) -> bool override
 			{
-				if (IsError()) return {};
 				if (!CurrentDObject)
 				{
 					FailCapture(EPackageCaptureReason::FieldOutsideObject, EArchiveFailureCode::MalformedSerializer);
-					return {};
+					return false;
 				}
-				if (!Field.Property && Stack.View().empty() && Options.PropertyFilter)
+				if (!Field.Property && Output.Stack.View().empty() && Options.PropertyFilter)
 					if (const auto* Property = ResolveFieldProperty(Field); Property && !Options.PropertyFilter(CurrentDObject, Property))
-						return {};
+						return false;
 				const auto Selection = Field.Property && (Defaults.GetObject() || Overrides)
-					? SelectField(*Field.Property, Source) : FFieldSelection{};
-				if (Selection.Action == EFieldAction::Exclude || IsError()) return {};
-				auto FieldScope = FObjectArchive::OpenField(Field, Source);
-				if (!IsError()) BeginField(Field, Selection);
-				return FieldScope;
+					? SelectField(*Field.Property, Field.Source) : FFieldSelection{};
+				if (Selection.Action == EFieldAction::Exclude || IsError()) return false;
+				BeginField(Field, Selection);
+				return !IsError();
 			}
 
 			auto BeginField(const FArchiveFieldView& Field, const FFieldSelection& Selection) -> void
 			{
 				if (!CanEnterValue()) return;
-				auto* Parent = CurrentScope();
+				auto* Parent = Output.CurrentScope();
 				if (Parent && Parent->Type.Kind != K::Struct) return InvalidValue();
 				if (++ObjectFields > ArchiveMaxFields) return Limit(ObjectFields, ArchiveMaxFields);
 				const size_t Length = (Parent ? Parent->PathLength : ObjectNameLength)
@@ -832,7 +802,7 @@ namespace Durin::PackagePrivate
 				if (Length > ArchiveMaxPathLength) return Limit(Length, ArchiveMaxPathLength);
 
 				auto Descriptor = Field.MakeDescriptor();
-				FScope Scope{std::move(Descriptor.LogicalType), Length};
+				FPackageSaveOutput::FScope Scope{std::move(Descriptor.LogicalType), Length};
 				Scope.bField = true;
 				Scope.bEditorOnly = (Parent && Parent->bEditorOnly)
 					|| (Field.Property && EnumHasAnyFlags(Descriptor.PropertyFlags, EPropertyFlags::EditorOnly));
@@ -842,19 +812,23 @@ namespace Durin::PackagePrivate
 				if (Selection.Action == EFieldAction::Emit && (!Parent || Parent->Output))
 				{
 					Scope.Close = Selection.Close;
-					OpenTag(Scope, Parent, Field, Selection.Provenance);
-					if (IsError()) return;
+					if (!Output.OpenTag(Scope, Parent, Field, Selection.Provenance, CaptureFailure))
+						return FailCapture(CaptureFailure.Reason, EArchiveFailureCode::InvalidData);
 				}
-				Push(std::move(Scope));
+				Output.Push(std::move(Scope));
 			}
 
-			auto OnLeaveValue(EPropertyVisitorSegmentKind) -> void override { Close(); }
+			auto OnLeaveValue(EPropertyVisitorSegmentKind) -> void override
+			{
+				if (!IsError() && std::uncaught_exceptions() == InitialExceptionDepth) Close();
+				Output.Stack.Pop();
+			}
 			auto OnSelectElement(EPropertyVisitorSegmentKind Kind, uint64 Index) -> void override
 			{
 				using S = EPropertyVisitorSegmentKind;
-				if (Kind == S::FixedArrayElement) Element(K::FixedArray, Index);
-				else if (Kind == S::ArrayElement) Element(K::Array, Index);
-				else Element(K::Map, Index, Kind == S::MapValue);
+				if (!CanEnterValue()) return;
+				const K Type = Kind == S::FixedArrayElement ? K::FixedArray : Kind == S::ArrayElement ? K::Array : K::Map;
+				if (!Output.Element(Type, Index, Kind == S::MapValue)) InvalidValue();
 			}
 
 		private:
@@ -864,13 +838,14 @@ namespace Durin::PackagePrivate
 				return {
 					.Direction = EArchiveDirection::Save,
 					.Purpose = bCooked ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
-					.Capabilities = EArchiveCapability::None,
+					.Capabilities = EArchiveCapability::RawBytes | EArchiveCapability::CanonicalMapOrder,
 					.bPersistent = bCooked,
 					.bCooking = bCooked,
 					.bFilterEditorOnly = bCooked && !InOptions.bRetainEditorOnlyData,
 					.Target = InOptions.Target};
 			}
 
+		public:
 			auto Limit(uint64 Actual, uint64 Expected) -> void
 			{
 				CaptureFailure.Actual = Actual;
@@ -885,12 +860,12 @@ namespace Durin::PackagePrivate
 
 			auto Assign(K Kind) -> bool
 			{
-				if (Stack.View().empty())
+				if (Output.Stack.View().empty())
 				{
 					FailCapture(CurrentDObject ? EPackageCaptureReason::ValueOutsideField : EPackageCaptureReason::ReferenceOutsideObject, EArchiveFailureCode::MalformedSerializer);
 					return false;
 				}
-				auto& Scope = Stack.View().back();
+				auto& Scope = Output.Stack.View().back();
 				if (Scope.Type.Kind != Kind || Scope.bAssigned)
 				{
 					InvalidValue();
@@ -900,6 +875,7 @@ namespace Durin::PackagePrivate
 				return true;
 			}
 
+		private:
 			auto GetDeltaTraits(const FProperty* Property, size_t Depth = 0) -> FDeltaTraits
 			{
 				using Kind = DurinCodeGen::EPropertyGenFlags;
@@ -943,15 +919,13 @@ namespace Durin::PackagePrivate
 			// EnterField calls have no reflected default-copy contract.
 			auto SelectField(FProperty& Property, const void* Container) -> FFieldSelection
 			{
-				const auto* Parent = CurrentScope();
+				const auto* Parent = Output.CurrentScope();
 				if (Parent && !Parent->Output) return {EFieldAction::Visit};
 				FFieldSelection Selection;
 				if (Overrides && (!Parent || Parent->Children.OverriddenChildren))
 				{
 					if (auto Path = GetSerializedPropertyChain().GetVisitorPath().ToDurablePath())
 					{
-						const auto Owner = Parent ? Parent->Type.QualifiedType : CurrentDObject->GetClass()->GetQualifiedName();
-						Path->push_back(FAuthoredOverridePathToken::Field(Private::FieldOwner(Property, Owner), Property.NamePrivate));
 						const auto Intent = Overrides->GetOverriddenPropertyOperation(*Path);
 						if (Intent.Operation == EOverriddenPropertyOperation::Replace && !Intent.bInherited)
 							Selection.Provenance = EProvenance::Forced;
@@ -1000,107 +974,19 @@ namespace Durin::PackagePrivate
 				return {EFieldAction::Exclude};
 			}
 
-			auto OpenTag(FScope& Scope, FScope* Parent, const FArchiveFieldView& Field, EProvenance Provenance) -> void
-			{
-				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
-				auto& Tag = Properties.emplace_back();
-				Tag.bNative = !Field.Property;
-				Tag.DeclaringType = Field.DeclaringType.ToString();
-				Tag.FieldName = Field.Name.ToString();
-				Tag.Provenance = Provenance;
-				if (!AdaptLinkerType(Scope.Type, Tag.Type, CaptureFailure, Scope.bReflectedBool))
-				{
-					CaptureFailure.SchemaName = Tag.DeclaringType;
-					CaptureFailure.FieldName = Tag.FieldName;
-					return FailCapture(CaptureFailure.Reason, EArchiveFailureCode::InvalidData);
-				}
-				Scope.LinkerType = Tag.Type;
-				Scope.Output = &Tag.Value;
-			}
-
-			auto CurrentScope() -> FScope*
-			{
-				auto Frames = Stack.View();
-				return Frames.empty() ? nullptr : &Frames.back();
-			}
-
+		public:
 			auto CanEnterValue() -> bool
 			{
-				const size_t Depth = Stack.View().size() + 1;
+				const size_t Depth = Output.Stack.View().size() + 1;
 				if (Depth <= ArchiveMaxDepth) return true;
 				Limit(Depth, ArchiveMaxDepth);
 				return false;
 			}
 
-			auto BeginNumericPayload(FScope& Scope, size_t Size) -> std::byte*
-			{
-				if (!CanEnterValue()) return nullptr;
-				if (Scope.Cursor || (Scope.Output && Scope.Output->Bytes.size() != Size))
-				{
-					InvalidValue();
-					return nullptr;
-				}
-				Scope.Cursor = *Scope.Expected;
-				return Scope.Output ? Scope.Output->Bytes.data() : nullptr;
-			}
-
-			auto BeginContainer(FScope& Scope, uint64 Count) -> void
-			{
-				const uint64 Width = Scope.Type.Kind == K::Map ? 2 : 1;
-				if (Count > ArchiveMaxFields / Width) return Limit(Count, ArchiveMaxFields / Width);
-				Scope.Expected = Count * Width;
-				if (!Scope.Output) return;
-				Scope.Layout = ObjectPackage::FContainerLayout(Scope.LinkerType);
-				if (Scope.Layout.IsPacked()) Scope.Output->Bytes.resize(Count * Scope.Layout.GetStride());
-				else Scope.Output->Elements.reserve(*Scope.Expected);
-			}
-
-			auto Push(FScope&& Scope) -> void
-			{
-				if (Scope.Type.Kind == K::FixedArray) BeginContainer(Scope, Scope.Type.FixedArrayDimension);
-				if (IsError()) return;
-				if (Scope.Output && Scope.Type.Kind == K::Struct && Scope.Children.Defaults)
-					Scope.Output->Baseline = EArchiveStructBaseline::Parent;
-				Stack.Push(std::move(Scope));
-			}
-
-			auto Element(K Kind, uint64 Index, bool MapValue = false) -> void
-			{
-				if (IsError() || !CanEnterValue()) return;
-				if (Stack.View().empty()) return InvalidValue();
-				auto& Parent = Stack.View().back();
-				const bool Map = Kind == K::Map;
-				if (Parent.Type.Kind != Kind || !Parent.Expected || Parent.Cursor >= *Parent.Expected
-					|| Index != Parent.Cursor / (Map ? 2 : 1) || (Map && MapValue != bool(Parent.Cursor % 2)))
-					return InvalidValue();
-				const auto* Type = !Map ? Parent.Type.ElementType.get()
-					: MapValue ? Parent.Type.ValueType.get() : Parent.Type.KeyType.get();
-				if (!Type) return InvalidValue();
-				++Parent.Cursor;
-				FScope Scope{*Type, Parent.PathLength};
-				Scope.bEditorOnly = Parent.bEditorOnly;
-				if (Parent.Output)
-				{
-					if (Parent.Layout.IsPacked())
-					{
-						Scope.PackedTarget = Parent.Layout.Slot(Parent.Output->Bytes, Index, MapValue);
-					}
-					else
-					{
-						Scope.Output = &Parent.Output->Elements.emplace_back();
-						if (Type->Kind == K::Array || Type->Kind == K::FixedArray || Type->Kind == K::Map)
-							Scope.LinkerType = Parent.LinkerType.GetParameter(MapValue);
-					}
-				}
-				Scope.Children.RelativeElements = Parent.Children.RelativeElements && (!Map || MapValue);
-				Push(std::move(Scope));
-			}
-
+		private:
 			auto Close() -> void
 			{
-				if (IsError()) return;
-				const auto Frames = Stack.View();
-				if (Frames.empty()) return InvalidValue();
+				const auto Frames = Output.Stack.View();
 				const auto& Scope = Frames.back();
 				switch (Scope.Type.Kind)
 				{
@@ -1122,27 +1008,188 @@ namespace Durin::PackagePrivate
 				{
 					// Soft dependencies follow emitted tags. Hard imports also cover omitted defaults.
 					if (Required) Writer.Linker.Metadata.SoftPackageDependencies.resize(Required->SoftDependencyCheckpoint);
-					auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
+					auto& Properties = Parent ? Parent->Output->Properties : Output.Export->Properties;
 					Properties.pop_back();
 				}
-				Stack.Pop();
 			}
 
+			const int InitialExceptionDepth = std::uncaught_exceptions();
 			const FCaptureGraph& Graph;
 			const FPackageCaptureOptions& Options;
 			FExportWriter& Writer;
 			bool bDelta;
 			std::unordered_map<const FProperty*, FDeltaTraits> TypeTraits;
-			ObjectPackage::FPackageExport* Export = nullptr;
 			Private::FPackageDefaults Defaults;
 			std::shared_ptr<const FOverriddenPropertySet> Overrides;
 			size_t BulkIndex = 0;
 			DObject* CurrentDObject = nullptr;
-			TInlineArray<FScope, 4> Stack;
 			size_t ObjectFields = 0;
 			size_t ObjectNameLength = 0;
 			const FObjectSaveOverride* CurrentOverride = nullptr;
 			std::unordered_map<const FProperty*, FReflectedValueStorage> ReplacementValues;
+		};
+
+		class FPackageSaveFormatter final : public FStructuredArchiveFormatter
+		{
+		public:
+			explicit FPackageSaveFormatter(FPackageArchive& InContext)
+				: FStructuredArchiveFormatter(InContext), Context(InContext) {}
+
+			auto EnterRecord() -> void override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope) return;
+				if (Scope->Type.Kind != K::Struct && Scope->Type.Kind != K::Map) return Context.InvalidValue();
+			}
+
+			auto EnterField(std::string_view) -> void override
+			{
+				Context.InvalidValue();
+			}
+
+			auto TryEnterField(std::string_view, bool) -> bool override
+			{
+				Context.InvalidValue();
+				return false;
+			}
+
+			auto SerializeBytes(FByteBuffer& Value, uint64 MaximumBytes) -> void override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope || Scope->Type.Kind != K::Bytes) return Context.InvalidValue();
+				SerializeByteBuffer(Context, Value, MaximumBytes);
+			}
+
+			auto EnterArray(uint64& Count) -> void override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope || Scope->Expected || (Scope->Type.Kind != K::Array && Scope->Type.Kind != K::Map)) return Context.InvalidValue();
+				const uint64 Limit = ArchiveMaxFields / (Scope->Type.Kind == K::Map ? 2 : 1);
+				if (Count > Limit) return Context.Limit(Count, Limit);
+				Context.Output.BeginContainer(*Scope, Count);
+			}
+
+			auto EnterFixedArray(uint64 Count) -> void override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope || Scope->Type.Kind != K::FixedArray || Scope->Type.FixedArrayDimension != Count)
+					return Context.InvalidValue();
+				if (Count > ArchiveMaxFields) return Context.Limit(Count, ArchiveMaxFields);
+				Context.Output.BeginContainer(*Scope, Count);
+			}
+
+			auto TryWriteNumericMap(const FNumericMapRows& Rows) -> bool override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope || Scope->Type.Kind != K::Map) return false;
+				const auto* Key = Scope->Type.KeyType.get();
+				const auto* Value = Scope->Type.ValueType.get();
+				if (!Key || !Value || Key->Kind != K::Scalar || Value->Kind != K::Scalar
+					|| Rows.KeySize > 8 || Rows.ValueSize > 8 || Key->BitWidth != Rows.KeySize * 8 || Value->BitWidth != Rows.ValueSize * 8
+					|| Scope->Expected != Rows.Count * 2)
+				{
+					Context.InvalidValue();
+					return true;
+				}
+				if (auto* Out = BeginNumericPayload(*Scope, Rows.Count * (Rows.KeySize + Rows.ValueSize)))
+				{
+					for (size_t Index = 0; Index < Rows.Count; ++Index)
+					{
+						const auto Row = Rows.At(Rows.Source, Index);
+						if (Row.Key.size() != Rows.KeySize || Row.Value.size() != Rows.ValueSize)
+						{
+							Context.InvalidValue();
+							return true;
+						}
+						std::memcpy(Out, Row.Key.data(), Rows.KeySize);
+						std::memcpy(Out + Rows.KeySize, Row.Value.data(), Rows.ValueSize);
+						Out += Rows.KeySize + Rows.ValueSize;
+					}
+				}
+				return true;
+			}
+
+			auto TryWriteNumericArray(FByteView Bytes) -> bool override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope) return false;
+				const auto* Inner = Scope->Type.ElementType.get();
+				if (Scope->Type.Kind != K::Array || !Inner || Inner->Kind != K::Scalar || !Scope->Expected
+					|| Bytes.size() * 8 != *Scope->Expected * Inner->BitWidth)
+					{ Context.InvalidValue(); return true; }
+				if (auto* Out = BeginNumericPayload(*Scope, Bytes.size())) std::memcpy(Out, Bytes.data(), Bytes.size());
+				return true;
+			}
+
+			auto Serialize(FGuid& Value) -> void override
+			{
+				if (Context.Assign(K::Guid))
+					if (auto* Out = Context.Output.CurrentScope()->Output) Out->Guid = Value;
+			}
+
+			auto Serialize(FName& Value) -> void override
+			{
+				if (Context.Assign(K::Name))
+					if (auto* Out = Context.Output.CurrentScope()->Output) Out->Text = Value.ToString();
+			}
+
+			auto SerializeString(std::string& Value, uint64 Maximum) -> void override
+			{
+				if (Value.size() > Maximum) return Context.Limit(Value.size(), Maximum);
+				if (Context.Assign(K::String))
+					if (auto* Out = Context.Output.CurrentScope()->Output) Out->Text = Value;
+			}
+
+			template<typename T>
+			auto Number(T Value) -> void
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (!Scope || (Scope->Type.Kind != K::Scalar && Scope->Type.Kind != K::Enum)
+					|| Scope->Type.BitWidth != sizeof(T) * 8 || Scope->Type.bFloating != std::is_floating_point_v<T>
+					|| Scope->Type.bSigned != std::is_signed_v<T>) return Context.InvalidValue();
+				if (!Context.Assign(Scope->Type.Kind)) return;
+				if (!Scope->PackedTarget.empty())
+				{
+					if (Scope->PackedTarget.size() != sizeof(T)) return Context.InvalidValue();
+					auto Bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(Value);
+					if constexpr (std::endian::native == std::endian::big) std::ranges::reverse(Bytes);
+					std::memcpy(Scope->PackedTarget.data(), Bytes.data(), sizeof(T));
+				}
+				else if (auto* Out = Scope->Output)
+				{
+					if constexpr (std::is_floating_point_v<T>)
+						Out->FloatingBits = std::bit_cast<std::conditional_t<sizeof(T) == 4, uint32, uint64>>(Value);
+					else if constexpr (std::is_signed_v<T>) Out->Signed = Value;
+					else if (Scope->bReflectedBool) Out->Bool = Value != 0;
+					else Out->Unsigned = Value;
+				}
+			}
+			auto Serialize(bool& Value) -> void override { Number(Value); }
+			auto Serialize(int8& Value) -> void override { Number(Value); }
+			auto Serialize(int16& Value) -> void override { Number(Value); }
+			auto Serialize(int32& Value) -> void override { Number(Value); }
+			auto Serialize(int64& Value) -> void override { Number(Value); }
+			auto Serialize(uint8& Value) -> void override { Number(Value); }
+			auto Serialize(uint16& Value) -> void override { Number(Value); }
+			auto Serialize(uint32& Value) -> void override { Number(Value); }
+			auto Serialize(uint64& Value) -> void override { Number(Value); }
+			auto Serialize(float& Value) -> void override { Number(Value); }
+			auto Serialize(double& Value) -> void override { Number(Value); }
+
+		private:
+			auto BeginNumericPayload(FPackageSaveOutput::FScope& Scope, size_t Size) -> std::byte*
+			{
+				if (!Context.CanEnterValue()) return nullptr;
+				if (Scope.Cursor || (Scope.Output && Scope.Output->Bytes.size() != Size))
+				{
+					Context.InvalidValue();
+					return nullptr;
+				}
+				Scope.Cursor = *Scope.Expected;
+				return Scope.Output ? Scope.Output->Bytes.data() : nullptr;
+			}
+
+			FPackageArchive& Context;
 		};
 
 		auto TranslateArchiveFailure(const FPackageArchive& Archive, const DObject& Object) -> std::expected<void, FPackageCaptureError>
@@ -1164,6 +1211,7 @@ namespace Durin::PackagePrivate
 			-> std::expected<void, FPackageCaptureError>
 		{
 			FPackageArchive Archive(Options, Writer, bDelta);
+			FPackageSaveFormatter Formatter(Archive);
 			const auto& Objects = Writer.Objects;
 			// References may append to the Cook queue while an export is open.
 			for (size_t I = 0; I < Objects.size(); ++I)
@@ -1171,7 +1219,7 @@ namespace Durin::PackagePrivate
 				auto* Object = Objects[I];
 				{
 					auto Scope = Archive.EnterObject(*Object);
-					Archive.SerializeObject(*Object);
+					SerializeObject(Formatter, *Object);
 				}
 				if (Archive.IsError()) return TranslateArchiveFailure(Archive, *Object);
 			}

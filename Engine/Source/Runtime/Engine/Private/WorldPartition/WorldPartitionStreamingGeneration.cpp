@@ -1,4 +1,5 @@
 #include "WorldPartition/WorldPartitionStreamingGeneration.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 
 #include "DObject/Archive.h"
 #include "DObject/CookLifecycle.h"
@@ -17,8 +18,7 @@ namespace Durin::WorldPartition
 		{
 		public:
 			explicit FActorReferences(bool RetainEditorOnly) : FObjectArchive({.Purpose = EArchivePurpose::AuthoredPackage,
-				.Capabilities = EArchiveCapability::RawBytes
-					| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences | EArchiveCapability::Position,
+				.Capabilities = EArchiveCapability::RawBytes | EArchiveCapability::Position,
 				.bPersistent = true, .bFilterEditorOnly = !RetainEditorOnly}) {}
 			std::vector<DObject*> Targets;
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override { Position += Bytes.size(); }
@@ -109,7 +109,8 @@ namespace Durin::WorldPartition
 			FActorReferences References(RetainEditorOnly);
 			{
 				auto Scope = References.EnterObject(*Object);
-				References.SerializeObject(*Object);
+				Durin::FBinaryArchiveFormatter Formatter(References);
+				Durin::SerializeObject(Formatter, *Object);
 			}
 			if (References.IsError()) throw std::runtime_error("Cannot inspect hard references on " + Object->GetObjectPath());
 			const auto From = Actors.find(Source);

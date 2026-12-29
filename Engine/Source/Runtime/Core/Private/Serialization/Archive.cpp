@@ -203,6 +203,19 @@ namespace Durin
 		return FormattedFailure;
 	}
 
+	auto FArchive::SerializeObjectReference(DObject*&) -> void
+	{
+		Fail(EArchiveFailureCode::UnsupportedCapability, "Archive does not support hard object references.");
+	}
+	auto FArchive::SerializeWeakObjectReference(FWeakObjectPtr&) -> void
+	{
+		Fail(EArchiveFailureCode::UnsupportedCapability, "Archive does not support weak object references.");
+	}
+	auto FArchive::SerializeSoftObjectValue(FSoftObjectPath&) -> void
+	{
+		Fail(EArchiveFailureCode::UnsupportedCapability, "Archive does not support soft object paths.");
+	}
+
 	auto FArchive::SerializeRawBytes(FMutableByteView) -> void
 	{
 		Fail(EArchiveFailureCode::UnsupportedCapability, "This Archive does not support RawBytes.");

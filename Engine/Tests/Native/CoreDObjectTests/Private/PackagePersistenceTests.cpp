@@ -63,15 +63,14 @@ namespace
 		}
 		auto Serialize(FStructuredArchive::FRecord& Record) -> void override
 		{
-			auto& Ar = Record.GetArchive();
 			DObject::Serialize(Record);
 			if (CaptureHook) CaptureHook(Record);
 			if (!Payload.IsEmpty())
 			{
 				FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = Payload.GetSize(),
 					.StoredSize = Payload.GetSize(), .ContentHash = FXxHash128::HashBuffer(Payload.GetBytes()), .Buffer = Payload};
-				VisitField(Record, {FName("DPersistedObject"), FName("Payload"), FArchiveLogicalTypeDescriptor::BulkData()},
-					[&](auto& Slot) { Slot.SerializeWith([&] { Ar.SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16}); }); });
+				SerializeBulkField(Record, {FName("DPersistedObject"), FName("Payload"), FArchiveLogicalTypeDescriptor::BulkData()},
+					Bulk, {.ElementSize = 1, .Alignment = 16});
 			}
 		}
 		auto PreSave(FObjectPreSaveContext& Context) -> void override
@@ -323,6 +322,67 @@ TEST_F(FPackagePersistenceTests, NestedObjectScopeCannotAppendAnExport)
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::ObjectOutsideGraph);
 	EXPECT_TRUE(Linker.Exports.empty());
+}
+
+TEST_F(FPackagePersistenceTests, InvalidStructuredFieldsPreservePriorCapture)
+{
+	using Type = FArchiveLogicalTypeDescriptor;
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
+	const auto Original = Linker;
+	auto Reject = [&](auto Hook) {
+		Asset->CaptureHook = Hook;
+		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+		{
+			EXPECT_FALSE(CapturePackage(Package, Linker, Mode, Options.Capture));
+			EXPECT_EQ(Linker, Original);
+		}
+	};
+	auto Undeclared = [](FStructuredArchive::FRecord& Record) {
+		int32 Value = 1;
+		Record.EnterField("Undeclared") << Value;
+		EXPECT_TRUE(Record.GetArchive().IsError());
+	};
+	Reject(Undeclared);
+	Reject([](FStructuredArchive::FRecord& Record) {
+		auto Optional = Record.TryEnterField("Optional", false);
+		EXPECT_TRUE(Record.GetArchive().IsError());
+	});
+	Reject([&](FStructuredArchive::FRecord& Record) {
+		SerializeStructField(Record, {FName("DPersistedObject"), FName("Nested"), Type::Struct(FName("NativeData"), 1)}, Undeclared);
+	});
+	Reject([](FStructuredArchive::FRecord& Record) {
+		SerializeStructField(Record, {FName("DPersistedObject"), FName("Wrong"), Type::Scalar(true, 32)},
+			[](auto& Nested) { EXPECT_TRUE(Nested.GetArchive().IsError()); });
+	});
+	Asset->CaptureHook = {};
+	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
+	EXPECT_EQ(Linker, Original);
+}
+
+TEST_F(FPackagePersistenceTests, BoundedByteSlotsPreserveOpaqueFraming)
+{
+	using namespace ObjectPackage;
+	FByteBuffer Payload{std::byte{17}, std::byte{29}};
+	uint64 Limit = Payload.size();
+	Asset->CaptureHook = [&](FStructuredArchive::FRecord& Record) {
+		VisitField(Record, {FName("DPersistedObject"), FName("Blob"), FArchiveLogicalTypeDescriptor::Bytes()},
+			[&](auto& Slot) { Slot.SerializeBytes(Payload, Limit); });
+	};
+	FLinkerTables Linker;
+	ASSERT_TRUE(CapturePackage(Package, Linker, EPackageSaveMode::Complete, Options.Capture));
+	const auto Saved = std::ranges::find(Linker.Exports, "Asset", &FPackageExport::ObjectName);
+	ASSERT_NE(Saved, Linker.Exports.end());
+	const auto Blob = std::ranges::find(Saved->Properties, "Blob", &FPropertyTag::FieldName);
+	ASSERT_NE(Blob, Saved->Properties.end());
+	FByteBuffer Expected;
+	FCanonicalMemoryWriter Writer(Expected);
+	SerializeByteBuffer(Writer, Payload, Limit);
+	EXPECT_EQ(Blob->Value.Bytes, Expected);
+	const auto Original = Linker;
+	--Limit;
+	EXPECT_FALSE(CapturePackage(Package, Linker, EPackageSaveMode::Complete, Options.Capture));
+	EXPECT_EQ(Linker, Original);
 }
 
 TEST_F(FPackagePersistenceTests, DuplicateFieldsPreservePriorCapture)
@@ -1473,8 +1533,8 @@ TEST_F(FPackagePersistenceTests, CaptureRejectsInconsistentBulkSizes)
 {
 	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = 9, .StoredSize = 8};
-		VisitField(Record, {FName("DPersistedObject"), FName("BrokenBulk"), FArchiveLogicalTypeDescriptor::BulkData()},
-			[&](auto& Slot) { Slot.SerializeWith([&] { Record.GetArchive().SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16}); }); });
+		SerializeBulkField(Record, {FName("DPersistedObject"), FName("BrokenBulk"), FArchiveLogicalTypeDescriptor::BulkData()},
+			Bulk, {.ElementSize = 1, .Alignment = 16});
 	};
 	ObjectPackage::FLinkerTables Linker;
 	const auto Bulk = CapturePackage(Package, Linker, Options.Mode, Options.Capture);

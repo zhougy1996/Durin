@@ -1,4 +1,5 @@
 #include "Collision/CollisionDebugSubsystem.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -2722,9 +2723,12 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveArchivesReconstructGeometryAndTrace
 		for (const auto Purpose : {EArchivePurpose::AuthoredPackage, EArchivePurpose::CookedPackage, EArchivePurpose::Duplicate})
 		{
 			FByteBuffer Bytes; FObjectMemoryWriter Writer(Bytes, Purpose);
-			Writer.SerializeObject(*Source); ASSERT_FALSE(Writer.IsError());
+			FBinaryArchiveFormatter WriteFormat(Writer);
+			SerializeObject(WriteFormat, *Source); ASSERT_FALSE(Writer.IsError());
 			auto* Loaded = NewObject<DBodySetup>();
-			FObjectMemoryReader Reader(Bytes, Purpose); Reader.SerializeObject(*Loaded); ASSERT_FALSE(Reader.IsError());
+			FObjectMemoryReader Reader(Bytes, Purpose);
+			FBinaryArchiveFormatter ReadFormat(Reader);
+			SerializeObject(ReadFormat, *Loaded); ASSERT_FALSE(Reader.IsError());
 			ASSERT_EQ(Loaded->GetSimpleCollision().size(), 1u);
 			EXPECT_EQ(Loaded->GetCollisionTraceMode(), EBodySetupCollisionTraceMode::SimpleAsComplex);
 			FCollisionGeometryRef Geometry;

@@ -223,6 +223,26 @@ TEST(FStructuredArchiveTests, EmptyValuesAndBoundedReads)
 	EXPECT_EQ(Data, FByteBuffer{std::byte{7}});
 }
 
+TEST(FStructuredArchiveTests, FixedArraysKeepTheirDeclaredExtentWithoutACountPrefix)
+{
+	using namespace Durin;
+	FByteBuffer Bytes;
+	FCanonicalMemoryWriter Writer(Bytes);
+	FBinaryArchiveFormatter Formatter(Writer);
+	FStructuredArchive Archive(Formatter);
+	{
+		auto Root = Archive.Open().EnterRecord();
+		{
+			auto Items = Root.EnterField("Fixed").EnterFixedArray(2);
+			for (uint8 Byte : {uint8{17}, uint8{29}}) Items.EnterElement() << Byte;
+		}
+		uint8 Tail = 41;
+		Root.EnterField("Tail") << Tail;
+	}
+	ASSERT_FALSE(Writer.IsError());
+	EXPECT_EQ(Bytes, (FByteBuffer{std::byte{17}, std::byte{29}, std::byte{41}}));
+}
+
 TEST(FStructuredArchiveTests, RejectsInvalidSlotUseAndIncompleteArrays)
 {
 	using namespace Durin;
@@ -235,6 +255,11 @@ TEST(FStructuredArchiveTests, RejectsInvalidSlotUseAndIncompleteArrays)
 		ASSERT_TRUE(Writer.IsError());
 		EXPECT_EQ(Writer.GetFailure()->Code, Code);
 	};
+	Reject([](auto Slot) {
+		auto Items = Slot.EnterFixedArray(2);
+		uint8 Value = 17;
+		Items.EnterElement() << Value;
+	}, EArchiveFailureCode::MalformedSerializer);
 	Reject([](auto Slot) { uint32 Value = 1; Slot << Value; Slot << Value; }, EArchiveFailureCode::UnbalancedScope);
 	Reject([](auto Slot) {
 		auto Record = Slot.EnterRecord();
@@ -482,7 +507,7 @@ TEST(FArchiveTests, CountingAndHashingPreserveContextDependentByteSelection)
 	{
 		FArchiveState Context{
 			.Direction = EArchiveDirection::Load,
-			.Capabilities = EArchiveCapability::RemainingPayload | EArchiveCapability::ObjectReferences,
+			.Capabilities = EArchiveCapability::RemainingPayload,
 			.bPersistent = true, .bCooking = true, .bFilterEditorOnly = FilterEditor,
 			.BulkDataPolicy = EArchiveBulkDataPolicy::External,
 			.Target = {"Win64", FilterEditor ? "Game" : "EditorValidation"}};
@@ -502,7 +527,6 @@ TEST(FArchiveTests, CountingAndHashingPreserveContextDependentByteSelection)
 			EXPECT_EQ(Ar->GetBulkDataPolicy(), EArchiveBulkDataPolicy::External);
 			EXPECT_TRUE(Ar->HasCapability(EArchiveCapability::RawBytes | EArchiveCapability::Position));
 			EXPECT_FALSE(Ar->HasCapability(EArchiveCapability::RemainingPayload));
-			EXPECT_FALSE(Ar->HasCapability(EArchiveCapability::ObjectReferences));
 		}
 		Writer << Value;
 		Counter << Value;

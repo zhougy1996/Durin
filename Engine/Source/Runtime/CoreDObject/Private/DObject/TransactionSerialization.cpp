@@ -1,4 +1,5 @@
 #include "DObject/TransactionSerialization.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
 #include "TransactionDiffPrivate.h"
@@ -111,8 +112,7 @@ namespace Durin
 				FArchiveVersionContext Versions = {}, std::span<const FName> Properties = {})
 				: FObjectArchive({Loading ? EArchiveDirection::Load : EArchiveDirection::Save,
 					EArchivePurpose::Transaction, EArchiveCapability::RawBytes | EArchiveCapability::Position
-					| EArchiveCapability::RemainingPayload | EArchiveCapability::CanonicalMapOrder
-					| EArchiveCapability::ObjectReferences | EArchiveCapability::CustomVersions}, std::move(Versions))
+					| EArchiveCapability::RemainingPayload | EArchiveCapability::CanonicalMapOrder | EArchiveCapability::CustomVersions}, std::move(Versions))
 				, Object(InObject), Excluded(InExcluded), SchemaWriter(Schema, EArchivePurpose::Transaction)
 			{
 				std::unordered_set<const DStruct*> Active;
@@ -123,40 +123,30 @@ namespace Durin
 				});
 				if (SchemaWriter.IsError()) SetError(SchemaWriter.GetError());
 			}
-			auto IsCurrentFieldAvailable() const -> bool override
-			{ return Available.empty() || Available.back(); }
 			auto GetStructBaseline() -> EArchiveStructBaseline override { return EArchiveStructBaseline::Parent; }
 			FByteBuffer Schema;
 			std::vector<FSerializedTaggedData> Fields;
 		protected:
-			auto OnEnterField(const FArchiveFieldView& Field) -> void override
+			auto OnEnterField(const FArchiveFieldView& Field) -> bool override
 			{
-				if (Available.empty()) bOmittedRoot = std::ranges::contains(Excluded, Field.Name);
 				auto Flags = Field.Property ? Field.Property->GetPropertyFlags() : Field.Native->PropertyFlags;
-				const bool Include = IsCurrentFieldAvailable()
-					&& !bOmittedRoot && !EnumHasAnyFlags(Flags, EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated);
-				if (Available.empty() && !bOmittedRoot)
-				{
-					auto Declaring = Field.DeclaringType;
-					auto Name = Field.Name;
-					const auto Descriptor = Field.MakeDescriptor();
-					auto Dimension = Descriptor.ArrayDimension;
-					SchemaWriter << Declaring << Name << Dimension << Flags;
-					AppendType(SchemaWriter, Descriptor.LogicalType);
-					Fields.push_back({Declaring, Name, Tell(), Tell(), false});
-				}
-				Available.push_back(Include);
+				if (EnumHasAnyFlags(Flags, EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated)) return false;
+				if (GetSerializedPropertyChain().GetSegments().size() != 1) return true;
+				if (std::ranges::contains(Excluded, Field.Name)) return false;
+				auto Declaring = Field.DeclaringType;
+				auto Name = Field.Name;
+				const auto Descriptor = Field.MakeDescriptor();
+				auto Dimension = Descriptor.ArrayDimension;
+				SchemaWriter << Declaring << Name << Dimension << Flags;
+				AppendType(SchemaWriter, Descriptor.LogicalType);
+				const bool bReflected = Field.Property && Object.GetClass()->FindPropertyByName(Name) == Field.Property;
+				Fields.push_back({Declaring, Name, Tell(), Tell(), bReflected});
+				return true;
 			}
 			auto OnLeaveValue(EPropertyVisitorSegmentKind Kind) -> void override
 			{
-				if (Kind != EPropertyVisitorSegmentKind::Field) return;
-				if (Available.size() == 1 && !bOmittedRoot && !Fields.empty()) Fields.back().End = Tell();
-				if (!Available.empty()) Available.pop_back();
-			}
-			auto OnReflectedPropertyValue(FProperty& Property, const void*, uint32) -> void override
-			{
-				if (Available.size() == 1 && !Fields.empty() && Fields.back().Name == Property.NamePrivate
-					&& Object.GetClass()->FindPropertyByName(Property.NamePrivate) == &Property) Fields.back().bReflected = true;
+				if (Kind == EPropertyVisitorSegmentKind::Field && GetSerializedPropertyChain().GetSegments().size() == 1)
+					Fields.back().End = Tell();
 			}
 			auto OnResolvePropertySaveValue(FProperty& Property, const void* Container, uint32 Index,
 				FArchivePropertySaveValue& Out) -> EArchivePropertySaveDisposition override
@@ -169,8 +159,6 @@ namespace Durin
 			std::vector<FName>& Excluded;
 		private:
 			FObjectMemoryWriter SchemaWriter;
-			std::vector<bool> Available;
-			bool bOmittedRoot = false;
 		};
 	}
 
@@ -185,7 +173,7 @@ namespace Durin
 		auto Tell() const -> uint64 override { return Bytes.size(); }
 		auto SerializeRawBytes(FMutableByteView Value) -> void override
 		{
-			if (!IsError() && IsCurrentFieldAvailable()) Bytes.insert(Bytes.end(), Value.begin(), Value.end());
+			if (!IsError()) Bytes.insert(Bytes.end(), Value.begin(), Value.end());
 		}
 		auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 		{
@@ -194,7 +182,7 @@ namespace Durin
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override
 		{
-			if (!IsCurrentFieldAvailable()) return;
+			if (IsError()) return;
 			References.push_back(Tell());
 			const auto* Instance = Graph ? Graph->FindInstance(Value) : nullptr;
 			FPersistentObjectRef Reference(Instance ? const_cast<DObject*>(Instance) : Value);
@@ -271,20 +259,20 @@ namespace Durin
 		auto GetRemainingPayloadBytes() const -> uint64 override { return State.SerializedObject->SerializedData->size() - Offset; }
 		auto SerializeRawBytes(FMutableByteView Bytes) -> void override
 		{
-			if (IsError() || !IsCurrentFieldAvailable()) return;
+			if (IsError()) return;
 			if (Bytes.size() > GetRemainingPayloadBytes()) { SetError("Truncated transaction object state."); return; }
 			if (!Bytes.empty()) std::memcpy(Bytes.data(), State.SerializedObject->SerializedData->data() + Offset, Bytes.size());
 			Offset += Bytes.size();
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override
 		{
-			if (!IsCurrentFieldAvailable()) return;
+			if (IsError()) return;
 			auto* Target = ReadReference(true);
 			if (!IsError()) Value = Target;
 		}
 		auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 		{
-			if (!IsCurrentFieldAvailable()) return;
+			if (IsError()) return;
 			auto* Target = ReadReference(false);
 			if (!IsError()) Value = Target;
 		}
@@ -342,13 +330,14 @@ namespace Durin
 				auto Scope = Writer.EnterObject(Object);
 				if (!Writer.IsError())
 				{
+					FBinaryArchiveFormatter Formatter(Writer);
 					if (SnapshotProperties)
 					{
-						FStructuredArchive Structured(Writer.GetFormatter());
+						FStructuredArchive Structured(Formatter);
 						auto Record = Structured.Open().EnterRecord();
 						SerializeDObjectProperties(Record, Object);
 					}
-					else Writer.SerializeObject(Object);
+					else SerializeObject(Formatter, Object);
 				}
 			}
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
@@ -413,7 +402,11 @@ namespace Durin
 		auto Excluded = Capture.SerializationContext->ExcludedMembers;
 		FSerializedObjectDataReader Reader(Object, Capture, Excluded);
 		Reader.RestoreMetadata();
-		{ auto Scope = Reader.EnterObject(Object); if (!Reader.IsError()) Reader.SerializeObject(Object); }
+		{
+			auto Scope = Reader.EnterObject(Object);
+			FBinaryArchiveFormatter Formatter(Reader);
+			SerializeObject(Formatter, Object);
+		}
 		if (!Reader.IsError() && (Reader.GetRemainingPayloadBytes() != 0 || Reader.Schema != Capture.SerializationContext->Schema))
 			Reader.SetError("Transaction object state did not consume its complete matching schema.");
 		if (Reader.IsError()) throw std::runtime_error(std::string(Reader.GetError()));

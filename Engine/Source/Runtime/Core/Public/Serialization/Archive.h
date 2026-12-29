@@ -15,6 +15,8 @@
 namespace Durin
 {
 	class DObject;
+	class FWeakObjectPtr;
+	class FSoftObjectPath;
 	enum class EArchiveStructBaseline : uint8 { Complete, Parent, TypeDefault };
 
 	// Selects the direction of a bidirectional serialization operation.
@@ -46,9 +48,6 @@ namespace Durin
 		None = 0,
 		RawBytes = 1 << 1,
 		CanonicalMapOrder = 1 << 2,
-		ObjectReferences = 1 << 3,
-		SoftObjectReferences = 1 << 4,
-		UnknownFieldRetention = 1 << 5,
 		RemainingPayload = 1 << 6,
 		CustomVersions = 1 << 7,
 		Position = 1 << 9
@@ -222,6 +221,9 @@ namespace Durin
 
 		// Object-loading archives override this; byte/save archives have no loading work.
 		virtual auto Preload(DObject* Object) -> void {}
+		virtual CORE_API auto SerializeObjectReference(DObject*& Value) -> void;
+		virtual CORE_API auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void;
+		virtual CORE_API auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void;
 
 		virtual CORE_API auto SerializeRawBytes(FMutableByteView Bytes) -> void;
 		CORE_API auto Serialize(void* Data, uint64 Size) -> void;

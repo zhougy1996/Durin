@@ -1,4 +1,5 @@
 #include "Components/SceneComponent.h"
+#include "Serialization/BinaryArchiveFormatter.h"
 #include "Components/ShapeComponent.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionGrid.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
@@ -335,7 +336,6 @@ TEST(FWorldActorTests, PIEVisitsUnreferencedNativeComponentsButSkipsGeneratedCom
 		explicit FComponentWriter(FByteBuffer& Bytes) : FObjectMemoryWriter(Bytes, EArchivePurpose::Duplicate)
 		{
 			SetDuplicateMode(EDuplicateMode::PIE);
-			EnableCapabilities(EArchiveCapability::ObjectReferences);
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override { References.push_back(Value); }
 		std::vector<DObject*> References;
@@ -354,7 +354,8 @@ TEST(FWorldActorTests, PIEVisitsUnreferencedNativeComponentsButSkipsGeneratedCom
 	FComponentWriter Writer(Bytes);
 	{
 		auto Scope = Writer.EnterObject(*Actor);
-		Writer.SerializeObject(*Actor);
+		Durin::FBinaryArchiveFormatter Formatter(Writer);
+		Durin::SerializeObject(Formatter, *Actor);
 	}
 	ASSERT_FALSE(Writer.IsError());
 	EXPECT_EQ(std::ranges::count(Writer.References, Loose), 1);
