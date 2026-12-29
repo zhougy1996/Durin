@@ -458,9 +458,9 @@ namespace Durin::MaterialEditor
 		auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialEditor>(shared_from_this()));
 		auto Bar = Controls::Toolbar(Weak);
 		auto Button = [&](std::string Label, auto Action) {
-			Bar->AddChild(MButton::Create(Label, [Weak, Action] {
+			Bar->AddChild(MNew<MButton>({.Caption = Label, .OnClick = [Weak, Action] {
 				if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->GetWorkingObject()) Action(*Self);
-			}));
+			}}));
 		};
 		if (!IsReadOnly())
 		{
@@ -493,7 +493,7 @@ namespace Durin::MaterialEditor
 		Scroll->AddChild(DiagnosticLinks = std::make_shared<MSizeBox>());
 		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
 		Scroll->AddChild(InspectorSlot);
-		auto Side = MSplitter::Create(EMonaOrientation::Vertical, {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}});
+		auto Side = MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
 		return {Bar, GraphSlot, Status = std::make_shared<MLabel>(""), Side};
 	}
 
@@ -560,14 +560,14 @@ namespace Durin::MaterialEditor
 			{
 				const auto& Issue = Issues[I];
 				if (!Issue.NodeId.IsValid() && !Issue.AttributeID.IsValid() && Issue.FunctionAssetPath.empty()) continue;
-				Links->AddChild(MButton::Create(std::format("Go to diagnostic {}", I + 1),
-					[Weak = weak_from_this(), Target = std::weak_ptr(Canvas), Issue] {
+				Links->AddChild(MNew<MButton>({.Caption = std::format("Go to diagnostic {}", I + 1),
+					.OnClick = [Weak = weak_from_this(), Target = std::weak_ptr(Canvas), Issue] {
 						auto Editor = Weak.lock();
 						auto C = Target.lock();
 						if (!Editor || !Editor->IsActiveEditor() || !C) return;
 						if (!Issue.FunctionAssetPath.empty()) NavigateToFunctionNode(*Editor, Issue.FunctionAssetPath, Issue.NodeId);
 						else C->SelectAndFrameDiagnostic(Issue);
-					}));
+					}}));
 			}
 			DiagnosticLinks->SetContent(Links);
 		}
@@ -587,7 +587,7 @@ namespace Durin::MaterialEditor
 		if (!GraphCommands) GraphCommands = std::make_shared<FMaterialGraphCommands>();
 		auto Graph = GraphWidget->WithMenu(GraphCommands, GetHistoryCommands().Actions);
 		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const FMonaUICommand& Command) {
-			Tools->AddChild(MButton::Create(Command->GetLabel(), [Actions, Command] { Actions->TryExecuteAction(Command); }));
+			Tools->AddChild(MNew<MButton>({.Caption = Command->GetLabel(), .OnClick = [Actions, Command] { Actions->TryExecuteAction(Command); }}));
 		};
 		if (!IsReadOnly())
 		{

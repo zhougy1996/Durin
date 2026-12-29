@@ -56,12 +56,12 @@ namespace Durin::ContentBrowser::Private
 			Scroll->AddChild(Body);
 			Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
 			auto Buttons = std::make_shared<MHorizontalBox>();
-			auto Create = MButton::Create("Create", Name->Submit);
+			auto Create = MNew<MButton>({.Caption = "Create", .OnClick = Name->Submit});
 			Create->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Create);
-			Buttons->AddChild(MButton::Create("Cancel", [Weak = std::weak_ptr(Prompt)] {
+			Buttons->AddChild(MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(Prompt)] {
 				if (auto P = Weak.lock()) P->bCancelled = true;
-			}), {}, {.Padding = {8, 0, 0, 0}});
+			}}), {}, {.Padding = {8, 0, 0, 0}});
 			Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
 
 			auto Window = std::make_shared<MWindow>();

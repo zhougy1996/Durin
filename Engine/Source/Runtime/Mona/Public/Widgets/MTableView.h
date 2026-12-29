@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Widgets/MHeaderRow.h"
+#include "Widgets/MListView.h"
 
 namespace Durin
 {

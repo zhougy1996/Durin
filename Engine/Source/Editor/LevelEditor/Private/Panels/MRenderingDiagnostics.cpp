@@ -27,49 +27,48 @@ namespace Durin::LevelEditor
 
 	// Each pass owns one row. Keep dependency lines in a separate gutter so the
 	// diagram remains readable in a narrow dock as well as a floating window.
-	class MPassDiagram final : public MFixedPanel
+	struct FPassPlacement
+	{
+		size_t Index;
+		ERDGPassType Type;
+	};
+
+	class MPassDiagram final : public TMonaSlotPanel<FPassPlacement>
 	{
 	public:
 		static constexpr float Step = 50, Gutter = 48;
 		struct FEdge { size_t From, To; bool Explicit; };
 		std::vector<FEdge> Edges;
-		struct FNode
-		{
-			size_t Index;
-			ERDGPassType Type;
-			std::shared_ptr<MButton> Button;
-		};
-		std::vector<FNode> Nodes;
+		auto PassIndex(size_t Row) const -> size_t { return SlotAt(Row).Value.Index; }
+		auto ButtonAt(size_t Row) const -> MButton& { return static_cast<MButton&>(*SlotAt(Row).Content); }
 
 		std::optional<size_t> Selected;
 		std::function<void()> OnSelectionChanged;
 
 		auto Add(size_t Index, ERDGPassType Type) -> std::shared_ptr<MButton>
 		{
-			const auto Row = Nodes.size();
+			const auto Row = SlotCount();
 			std::weak_ptr<MPassDiagram> Weak = std::static_pointer_cast<MPassDiagram>(shared_from_this());
-			auto Button = std::make_shared<MButton>([Weak, Row] {
-				if (auto Self = Weak.lock()) Self->Select(Row);
-			});
-			Button->SetOnHoverChanged([Weak, Row](bool Inside) {
-				if (auto Self = Weak.lock())
-				{
-					if (Inside) Self->Hovered = Row;
-					else if (Self->Hovered == Row) Self->Hovered.reset();
-					Self->UpdateHighlight();
-				}
-			});
-			Nodes.push_back({Index, Type, Button});
-			AppendChild(Button);
+			auto Button = MNew<MButton>({
+				.OnClick = [Weak, Row] { if (auto Self = Weak.lock()) Self->Select(Row); },
+				.OnHoverChanged = [Weak, Row](bool Inside) {
+					if (auto Self = Weak.lock())
+					{
+						if (Inside) Self->Hovered = Row;
+						else if (Self->Hovered == Row) Self->Hovered.reset();
+						Self->UpdateHighlight();
+					}
+				}});
+			AddSlot({Button, {Index, Type}});
 			return Button;
 		}
 
 		auto Select(size_t Row) -> void
 		{
 			if (Selected == Row) return;
-			if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::Tool);
+			if (Selected) ButtonAt(*Selected).SetStyleRole(&FMonaStyles::Tool);
 			Selected = Row;
-			Nodes[Row].Button->SetStyleRole(&FMonaStyles::CheckedTool);
+			ButtonAt(Row).SetStyleRole(&FMonaStyles::CheckedTool);
 			UpdateHighlight();
 			if (OnSelectionChanged) OnSelectionChanged();
 		}
@@ -92,7 +91,7 @@ namespace Durin::LevelEditor
 
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
-			return {Gutter + 180, Step * Nodes.size()};
+			return {Gutter + 180, Step * SlotCount()};
 		}
 
 		auto NodeBounds(FMonaRect Bounds, size_t Row) const -> FMonaRect
@@ -100,7 +99,7 @@ namespace Durin::LevelEditor
 			const float Width = std::max(0.f, Bounds.Max.x - Bounds.Min.x - Gutter - 6);
 			const bool Wide = Width >= 660;
 			const float Span = Wide ? Width / 3 : Width;
-			const auto Type = Nodes[Row].Type;
+			const auto Type = SlotAt(Row).Value.Type;
 			const int Lane = !Wide || Type == ERDGPassType::Graphics ? 0 : (Type == ERDGPassType::Compute ? 1 : 2);
 			const float Left = Bounds.Min.x + Gutter + Lane * Span;
 			const float Top = Bounds.Min.y + Step * Row;
@@ -109,7 +108,7 @@ namespace Durin::LevelEditor
 
 		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
 		{
-			for (size_t I = 0; I < Nodes.size(); ++I) Arrange(*Nodes[I].Button, NodeBounds(Bounds, I));
+			for (size_t I = 0; I < SlotCount(); ++I) Arrange(ButtonAt(I), NodeBounds(Bounds, I));
 		}
 
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -138,10 +137,10 @@ namespace Durin::LevelEditor
 		Root.SetName("RenderingDiagnostics");
 		const auto Weak = weak_from_this();
 		auto Bar = std::make_shared<MHorizontalBox>();
-		Capture = MButton::Create("Capture next frame", [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; });
+		Capture = MNew<MButton>({.Caption = "Capture next frame", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; }});
 		Capture->SetName("CaptureNextFrame");
 		Bar->AddChild(Capture);
-		Settings = MButton::Create("Display Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); });
+		Settings = MNew<MButton>({.Caption = "Display Settings...", .OnClick = [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); }});
 		Bar->AddChild(Settings, {}, {.Padding = {4, 0, 0, 0}});
 		Root.AddChild(Bar, {}, {.Padding = {4, 4, 4, 0}});
 		Status = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
@@ -149,9 +148,9 @@ namespace Durin::LevelEditor
 		auto Pages = std::make_shared<MHorizontalBox>();
 		for (std::string_view Title : {"Overview", "Scene", "Render Graph"})
 		{
-			auto Tab = MButton::Create(std::string(Title), [Weak, Target = static_cast<EPage>(Tabs.size())] {
+			auto Tab = MNew<MButton>({.Caption = std::string(Title), .OnClick = [Weak, Target = static_cast<EPage>(Tabs.size())] {
 				if (auto Self = Weak.lock()) Self->SelectPage(Target);
-			});
+			}});
 			Tab->SetName(FName(Title));
 			Tabs.push_back(Tab);
 			Pages->AddChild(Tab, FMonaBoxSize::Fill(Title == "Render Graph" ? 1.4f : 1.f));
@@ -191,8 +190,7 @@ namespace Durin::LevelEditor
 		GraphBody->AddChild(Options);
 		DiagramSlot = std::make_shared<MSizeBox>();
 		Inspector = std::make_shared<MSizeBox>();
-		GraphBody->AddChild(MSplitter::Create(EMonaOrientation::Vertical,
-			{{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}), FMonaBoxSize::Fill());
+		GraphBody->AddChild(MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}}), FMonaBoxSize::Fill());
 		SelectPage(Page);
 	}
 
@@ -303,10 +301,10 @@ namespace Durin::LevelEditor
 			const auto Row = Projection.Rows[Index];
 			const auto& Pass = Graph.Passes[Index];
 			auto Node = Diagram->Add(Index, Pass.Type);
-			auto Body = std::make_shared<MVerticalBox>();
-			Body->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
-				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption));
-			Body->AddChild(std::make_shared<MEllipsisLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption));
+			auto Body = MNew<MVerticalBox>({.Slots = {
+				{std::make_shared<MEllipsisLabel>(Pass.Name, Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption)},
+				{std::make_shared<MEllipsisLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption)}
+			}});
 			Node->SetContent(Body, {.Padding = {6, 0, 2, 0}, .Vertical = EMonaAlign::Center});
 			Node->SetStyleRole(&FMonaStyles::Tool);
 			Node->SetToolTipText(Pass.Name + Tips[Row]);
@@ -339,7 +337,7 @@ namespace Durin::LevelEditor
 		}
 		else if (Selected)
 		{
-			const auto& Pass = Graph.Passes[Diagram->Nodes[*Selected].Index];
+			const auto& Pass = Graph.Passes[Diagram->PassIndex(*Selected)];
 			Text(Body, Pass.Name, true);
 			Text(Body, std::format("Declaration {} | {}", Pass.DeclarationIndex, PassTypeLabel(Pass.Type)));
 			for (const auto& Field : Graph.Parameters)

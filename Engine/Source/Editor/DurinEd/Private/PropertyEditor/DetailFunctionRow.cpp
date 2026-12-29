@@ -19,9 +19,9 @@ namespace Durin
 				for (const auto& Target : Context.Objects)
 					Requests.push_back({FObjectKey(Target.Get()), Entry.Request.FunctionName, Entry.Request.DeclaringOwner});
 				FEditorFunctionContext Policy{.ReportError = Context.ReportError, .bReadOnly = Context.bReadOnly};
-				auto Control = MButton::Create(Entry.Label, [Requests, Policy, Prepare = Context.PrepareWrite] {
+				auto Control = MNew<MButton>({.Caption = Entry.Label, .OnClick = [Requests, Policy, Prepare = Context.PrepareWrite] {
 					ExecuteEditorFunctions(Policy, Requests, Prepare);
-				});
+				}});
 				Control->SetName(Entry.Request.FunctionName);
 				Control->SetEnabled(TAttribute<bool>::CreateLambda([Requests = std::move(Requests), Policy] {
 					return std::ranges::all_of(Requests, [&](const auto& Request) {

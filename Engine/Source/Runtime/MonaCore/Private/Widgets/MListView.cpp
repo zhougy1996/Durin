@@ -1,4 +1,4 @@
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 #include "Application/MonaInputBindingManager.h"
 
 namespace Durin
@@ -78,7 +78,7 @@ namespace Durin
 		return true;
 	}
 
-	auto MListView::RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest
+	auto MListView::RequestAdjacentChild(const MWidget& Child, bool Reverse) const -> FNavigationRequest
 	{
 		if (IsPendingRefresh() || GetChildren().empty() || (Reverse ? GetChildren().front() : GetChildren().back()).get() != &Child) return {};
 		const int32 Index = Reverse ? First - 1 : First + static_cast<int32>(GetChildren().size());
@@ -483,7 +483,7 @@ namespace Durin
 				break;
 			}
 			if (IsPendingRefresh()) return;
-			if (First != Begin || GetChildren() != Ordered)
+			if (First != Begin || !std::ranges::equal(GetChildren(), Ordered))
 			{
 				SetChildOrder(std::move(Ordered));
 				First = Begin;

@@ -30,7 +30,7 @@ namespace Durin::PropertyEditor
 		auto MakeReset(const FDetailWidgetContext& Context, const std::shared_ptr<IPropertyHandle>& Handle, std::string Label)
 			-> std::shared_ptr<MButton>
 		{
-			auto Button = std::make_shared<MButton>(ResetAction(Context, Handle));
+			auto Button = MNew<MButton>({.OnClick = ResetAction(Context, Handle)});
 			Button->SetName("ResetToDefault");
 			Button->SetToolTipText("Reset " + Label + " to default");
 			Button->SetStyleRole(&FMonaStyles::Tool);

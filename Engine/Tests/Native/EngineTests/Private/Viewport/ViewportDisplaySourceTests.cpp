@@ -1,9 +1,11 @@
 #include "gtest/gtest.h"
+#include "Widgets/MListView.h"
 
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "MonaTestRenderer.h"
 #include "MonaBaseline.h"
+#include "Widgets/MResponsiveToolbar.h"
 #include "Application/MonaPopupWindows.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -298,7 +300,7 @@ TEST(FMonaControls, ToolTipDelayClampingAndCachingDoNotAffectFocusOrInput)
 	FMonaToolTipPresenter Tips;
 	FMonaWidgetRoot Root;
 	int Clicks = 0;
-	auto Button = MButton::Create("Save", [&] { ++Clicks; });
+	auto Button = MNew<MButton>({.Caption = "Save", .OnClick = [&] { ++Clicks; }});
 	Button->SetToolTipText("Save document", "Ctrl+S");
 	ASSERT_TRUE(Root.SetContent(Button));
 	for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -1024,7 +1026,7 @@ TEST(FMonaControls, TreeMenuShowsOneHoveredOrPressedRowOnAStableSurface)
 	Styles.Tool.Frame.Hovered = Styles.Border.Hovered;
 	auto Layer = std::make_shared<MModalLayer>();
 	auto Host = std::make_shared<MOverlay>();
-	auto Restore = MButton::Create("Scene", [] {});
+	auto Restore = MNew<MButton>({.Caption = "Scene", .OnClick = [] {}});
 	Host->AddChild(Restore);
 	Host->AddChild(Layer, 1);
 	FMonaWidgetRoot Root;
@@ -1081,7 +1083,7 @@ TEST(FMonaControls, TreeMenuSkipsDisabledCommandsAndRestoresFocus)
 	using namespace Durin;
 	auto Layer = std::make_shared<MModalLayer>();
 	auto Host = std::make_shared<MOverlay>();
-	auto Restore = MButton::Create("Tree", [] {});
+	auto Restore = MNew<MButton>({.Caption = "Tree", .OnClick = [] {}});
 	Host->AddChild(Restore);
 	Host->AddChild(Layer, 1);
 	FMonaWidgetRoot Root;
@@ -1243,7 +1245,7 @@ TEST(FMonaControls, MultiColumnRowsKeepCellsByNameAndRebindByItem)
 		{
 			++Generated;
 			if (Id == "Gap") return {};
-			if (Id == "Editor") return MButton::Create(std::to_string(Item.Value), [] {});
+			if (Id == "Editor") return MNew<MButton>({.Caption = std::to_string(Item.Value), .OnClick = [] {}});
 			return std::make_shared<MBox>(FVector2f{500, 20}, static_cast<uint32>(Item.Value));
 		}
 	};
@@ -1613,7 +1615,7 @@ TEST(FMonaControls, TableRowLeavesChildActivationAndCaptureToTheChild)
 {
 	using namespace Durin;
 	int Clicks = 0;
-	auto Button = MButton::Create("Child", [&] { ++Clicks; });
+	auto Button = MNew<MButton>({.Caption = "Child", .OnClick = [&] { ++Clicks; }});
 	auto Row = std::make_shared<MTableRow>();
 	ASSERT_TRUE(Row->SetContent(Button));
 	const FMonaListItemId Order[] = {{1}};
@@ -1931,7 +1933,7 @@ TEST(FMonaControls, KeyedListRejectsInvalidSourcesAndSeparatesRefreshFromRebuild
 	ASSERT_TRUE(Source);
 	auto List = std::make_shared<MListView>(20.f, Source, [&](FId Item, std::shared_ptr<MWidget> Row) {
 		auto Button = std::static_pointer_cast<MButton>(Row);
-		if (!Button) Button = MButton::Create("", {});
+		if (!Button) Button = MNew<MButton>({.Caption = "", .OnClick = {}});
 		Button->SetText(std::to_string(Item.Value));
 		return Button;
 	});
@@ -2396,6 +2398,34 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
+TEST(FMonaControls, TypedContentRejectsAmbiguousOwnershipAndBindsEventsAfterConstruction)
+{
+	using namespace Durin;
+	auto A = std::make_shared<MBox>(FVector2f{20, 10}, 1);
+	auto B = std::make_shared<MBox>(FVector2f{20, 10}, 2);
+	EXPECT_FALSE(MNew<MResponsiveToolbar>({.Leading = A, .Middle = B, .Trailing = A}));
+	EXPECT_FALSE(MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {A}}}));
+	EXPECT_FALSE(MNew<MButton>({.Caption = "Duplicate", .Content = A}));
+	EXPECT_FALSE(A->GetParent());
+	EXPECT_FALSE(B->GetParent());
+
+	int Clicks = 0;
+	auto Button = MNew<MButton>({.OnClick = [&] { ++Clicks; }, .Content = A});
+	ASSERT_TRUE(Button);
+	EXPECT_EQ(A->GetParent(), Button);
+	EXPECT_FALSE(MNew<MResponsiveToolbar>({.Leading = B, .Middle = Button, .Trailing = A}));
+	EXPECT_FALSE(B->GetParent());
+	EXPECT_FALSE(Button->GetParent());
+	ASSERT_EQ(A->GetParent(), Button);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(Button));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {60, 20}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {60, 20}}));
+	EXPECT_EQ(Clicks, 1);
+}
+
 TEST(FMonaControls, SplitterLeavesBoundSharesUntilTheOwnerAccepts)
 {
 	using namespace Durin;
@@ -2403,8 +2433,8 @@ TEST(FMonaControls, SplitterLeavesBoundSharesUntilTheOwnerAccepts)
 	auto Left = std::make_shared<MSizeBox>();
 	auto Right = std::make_shared<MSizeBox>();
 	float Requested = 0;
-	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Left}, {Right}},
-		[&](size_t, float Share, size_t, float) { Requested = Share; });
+	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Left}, {Right}},
+		.OnResizeRequested = [&](size_t, float Share, size_t, float) { Requested = Share; }});
 	ASSERT_TRUE(Root.SetSurface({205, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Split));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
@@ -2420,7 +2450,7 @@ TEST(FMonaControls, SplitterPreviewsTheCommittedLayoutWhenAnotherPaneBorrowsSpac
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
-	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Box()}, {Box()}, {Box(), 1.f, 150}});
+	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Box()}, {Box()}, {Box(), 1.f, 150}}});
 	Root.SetSurface({310, 40}, 1);
 	Root.SetContent(Split);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
@@ -2442,7 +2472,7 @@ TEST(FMonaControls, VerticalSplitterSkipsCollapsedPanesAndKeepsContentFixed)
 	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
 	auto Hidden = Box();
 	Hidden->SetCollapsed(true);
-	auto Split = MSplitter::Create(EMonaOrientation::Vertical, {{Box(), std::nullopt}, {Box()}, {Hidden}, {Box()}, {Box()}});
+	auto Split = MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{Box(), std::nullopt}, {Box()}, {Hidden}, {Box()}, {Box()}}});
 	Root.SetSurface({50, 355}, 1);
 	ASSERT_TRUE(Root.SetContent(Split));
 	auto List = Root.Update();
@@ -2478,8 +2508,8 @@ TEST(FMonaControls, SplitterDiscardsStalePreviewsButKeepsPaletteChanges)
 		auto A = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
 		auto B = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
 		int Finished = 0;
-		auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{A}, {B}},
-			[&](size_t, float, size_t, float) { ++Finished; });
+		auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {B}},
+			.OnResizeRequested = [&](size_t, float, size_t, float) { ++Finished; }});
 		ASSERT_TRUE(Layers->AddChild(Split));
 		Root.SetSurface({205, 40}, 1);
 		Root.SetContent(Layers);
@@ -2568,13 +2598,13 @@ TEST(FMonaControls, DirectionalSweepUsesClippedGridEdgesAndDefersToControls)
 	auto Scope = std::make_shared<FScope>();
 	auto Grid = std::make_shared<MGridPanel>();
 	Scope->AddChild(Grid);
-	auto Top = MButton::Create("Top", {});
-	auto Left = MButton::Create("Left", {});
-	auto Center = MButton::Create("Center", {});
-	auto Right = MButton::Create("Right", {});
+	auto Top = MNew<MButton>({.Caption = "Top", .OnClick = {}});
+	auto Left = MNew<MButton>({.Caption = "Left", .OnClick = {}});
+	auto Center = MNew<MButton>({.Caption = "Center", .OnClick = {}});
+	auto Right = MNew<MButton>({.Caption = "Right", .OnClick = {}});
 	auto Bottom = MNumericDrag::Create(5, 0, 10, {});
 	auto Layers = std::make_shared<MOverlay>();
-	auto Lower = MButton::Create("Lower", {});
+	auto Lower = MNew<MButton>({.Caption = "Lower", .OnClick = {}});
 	Layers->AddChild(Right, 1);
 	Layers->AddChild(Lower, 0);
 	// Insertion order intentionally differs from visual order.
@@ -2638,9 +2668,9 @@ TEST(FMonaControls, NavigationBoundaryKeepsArrowsInsideTheModalBranch)
 		}
 	};
 	auto Layers = std::make_shared<MOverlay>();
-	auto Behind = MButton::Create("Behind", {});
+	auto Behind = MNew<MButton>({.Caption = "Behind", .OnClick = {}});
 	auto Modal = std::make_shared<FModal>();
-	auto Inside = MButton::Create("Inside", {});
+	auto Inside = MNew<MButton>({.Caption = "Inside", .OnClick = {}});
 	Modal->AddChild(Inside);
 	Layers->AddChild(Behind, 0, {.Horizontal = EMonaAlign::End});
 	Layers->AddChild(Modal, 1, {.Horizontal = EMonaAlign::Start});
@@ -2658,14 +2688,14 @@ TEST(FMonaControls, DirectionalNavigationCrossesSplitHandlesAndSkipsClippedTarge
 {
 	using namespace Durin;
 	auto Row = std::make_shared<MHorizontalBox>();
-	auto A = MButton::Create("A", {});
-	auto B = MButton::Create("B", {});
-	auto C = MButton::Create("C", {});
+	auto A = MNew<MButton>({.Caption = "A", .OnClick = {}});
+	auto B = MNew<MButton>({.Caption = "B", .OnClick = {}});
+	auto C = MNew<MButton>({.Caption = "C", .OnClick = {}});
 	Row->AddChild(B);
 	Row->AddChild(C);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({300, 60}, 1);
-	Root.SetContent(MSplitter::Create(EMonaOrientation::Horizontal, {{A}, {Row}}));
+	Root.SetContent(MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {Row}}}));
 	Root.Update();
 	ASSERT_TRUE(Root.SetFocus(A));
 	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
@@ -2684,8 +2714,8 @@ TEST(FMonaControls, OverlayZOrderLeavesTabOrderAndPopupLayerIntact)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	auto Layers = std::make_shared<MOverlay>();
-	auto First = MButton::Create("First", [] {});
-	auto Combo = MComboBox::Create("Mode", {"A", "B"}, {});
+	auto First = MNew<MButton>({.Caption = "First", .OnClick = [] {}});
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"}).OnSelect({}));
 	const FMonaSlot Top{.Vertical = EMonaAlign::Start};
 	ASSERT_TRUE(Layers->AddChild(First, 10));
 	ASSERT_TRUE(Layers->AddChild(Combo, 0, Top));
@@ -2718,7 +2748,7 @@ TEST(FMonaControls, InteractionHoverReusesStablePaintAndTracksSiblings)
 	auto Row = std::make_shared<MHorizontalBox>();
 	for (int I = 0; I < 2; ++I)
 	{
-		auto Button = std::make_shared<MButton>([] {});
+		auto Button = MNew<MButton>({.OnClick = [] {}});
 		Button->SetContent(std::make_shared<MBox>(FVector2f{12, 12}, 1));
 		Row->AddChild(Button, FMonaBoxSize::Fill());
 	}
@@ -2759,7 +2789,7 @@ TEST(FMonaControls, InteractionSeparatesHoverPressFocusAndDisabledState)
 	auto Parent = std::make_shared<MPanel>();
 	int Clicks = 0;
 	FMonaButtonStyle Style;
-	auto Button = MButton::Create("Apply", [&] { ++Clicks; }, Style);
+	auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = [&] { ++Clicks; }, .Style = Style});
 	Parent->AddChild(Button);
 	Root.SetSurface({160, 40}, 1);
 	Root.SetContent(Parent);
@@ -2801,7 +2831,7 @@ TEST(FMonaControls, InteractionDisablesComposedControlsWithoutPublishing)
 	int Requests = 0;
 	auto Content = std::make_shared<MLabel>("Display");
 	auto Check = MCheckBox::Create(Content, false, [&](bool) { ++Requests; });
-	auto Combo = MComboBox::Create("Mode", {"One", "Two"}, [&](size_t) { ++Requests; });
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect([&](size_t) { ++Requests; }));
 	Combo->SetSelection({}, "Unknown");
 	Stack->AddChild(Check);
 	Stack->AddChild(Combo);
@@ -2862,7 +2892,7 @@ TEST(FMonaControls, ComboCanReserveItsWidestOptionAcrossSelectionChanges)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Combo = MComboBox::Create("Type", {"All", "Very long category"}, {});
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Type").Options({"All", "Very long category"}).OnSelect({}));
 	Combo->SetSelection(0);
 	Root.SetSurface({480, 60}, 1);
 	ASSERT_TRUE(Root.SetContent(Combo));
@@ -2893,8 +2923,8 @@ TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 		++Changes;
 	});
 	std::vector<size_t> Picks;
-	auto Combo = MComboBox::Create("State", std::vector<std::string>{"Same", "Same", "Third"},
-		[&](size_t Index) { Picks.push_back(Index); });
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("State").Options(std::vector<std::string>{"Same", "Same", "Third"})
+		.OnSelect([&](size_t Index) { Picks.push_back(Index); }));
 	Combo->SetSelection(0);
 	Stack->AddChild(Check);
 	Stack->AddChild(Combo);
@@ -3243,7 +3273,7 @@ TEST(FMonaControls, ExternalMenuHasLocalPaintAndOwnerInputOutsideTheClient)
 		ASSERT_TRUE(Root.SetSurface({160, 40}, Scale));
 		Root.SetPopupWorkArea(FMonaRect{{-400, -400}, {400, 48}});
 		std::vector<size_t> Picks;
-		auto Combo = MComboBox::Create("Mode", {"One", "Two"}, [&](size_t Index) { Picks.push_back(Index); });
+		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect([&](size_t Index) { Picks.push_back(Index); }));
 		ASSERT_TRUE(Root.SetContent(Combo));
 		ASSERT_TRUE(Root.SetFocus(Combo));
 		Root.Update();
@@ -3275,7 +3305,7 @@ TEST(FMonaControls, ExternalHintPublishesWithoutCopyingOwnerAndCanFallBack)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	FMonaToolTipPresenter Tips;
-	auto Button = MButton::Create("Save", [] {});
+	auto Button = MNew<MButton>({.Caption = "Save", .OnClick = [] {}});
 	Button->SetToolTipText("Save this document");
 	ASSERT_TRUE(Root.SetContent(Button));
 	Root.SetSurface({150, 60}, 1);
@@ -3300,17 +3330,17 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 	ASSERT_TRUE(Root.SetSurface({240, 400}, 1));
 	auto Stack = std::make_shared<MVerticalBox>();
 	int Clicks = 0;
-	auto First = MButton::Create("First", [&] { ++Clicks; });
+	auto First = MNew<MButton>({.Caption = "First", .OnClick = [&] { ++Clicks; }});
 	Stack->AddChild(First);
 	for (int I = 0; I < 3; ++I) Stack->AddChild(std::make_shared<MLabel>("Row"));
 	std::vector<size_t> Picks;
-	auto Combo = MComboBox::Create("State", std::vector<std::string>(20, "Same"),
-		[&](size_t Index) {
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("State").Options(std::vector<std::string>(20, "Same"))
+		.OnSelect([&](size_t Index) {
 			Picks.push_back(Index);
 			Root.SetContent(std::make_shared<MLabel>("Replacement"));
-		});
+		}));
 	Stack->AddChild(Combo);
-	auto Last = MButton::Create("Last", [&] { ++Clicks; });
+	auto Last = MNew<MButton>({.Caption = "Last", .OnClick = [&] { ++Clicks; }});
 	Stack->AddChild(Last);
 	ASSERT_TRUE(Root.SetContent(Stack));
 	ASSERT_TRUE(Root.SetFocus(Combo));
@@ -3379,7 +3409,7 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 	}
 	for (int I = 0; I < (Path ? 3 * 780 : 1); ++I)
 	{
-		auto Combo = MComboBox::Create("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
+		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options(std::vector<std::string>{"A", "B", "C"}).OnSelect([](size_t) {}));
 		ASSERT_TRUE(Stack->AddChild(Combo));
 		ASSERT_TRUE(Root.SetFocus(Field));
 		Root.Update();
@@ -3418,11 +3448,11 @@ TEST(FMonaControls, CompoundButtonRoutesContentAndPaddingOnce)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({180, 50}, 1));
 	int Outer = 0, Inner = 0;
-	auto Nested = MButton::Create("Child", [&] { ++Inner; });
+	auto Nested = MNew<MButton>({.Caption = "Child", .OnClick = [&] { ++Inner; }});
 	std::shared_ptr<MButton> Button;
-	Button = std::make_shared<MButton>([&] {
+	Button = MNew<MButton>({.OnClick = [&] {
 		if (++Outer == 2) Button->SetContent(Nested);
-	});
+	}});
 	auto Row = std::make_shared<MHorizontalBox>();
 	auto Label = std::make_shared<MLabel>("Label", FMonaLabelStyle{.Padding = 0});
 	Row->AddChild(std::make_shared<MBox>(FVector2f{12, 12}, 1));
@@ -3472,8 +3502,7 @@ TEST(FMonaControls, ProjectsAnOffscreenSplitPaneBeforeScrollingItsRow)
 	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 100}, 2));
 	Grid->AddChild(Target, {.Row = 1});
 	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 80}, 3), {.Row = 2});
-	auto Split = MSplitter::Create(EMonaOrientation::Horizontal,
-		{{Grid, 1.f, 20}, {std::make_shared<MBox>(FVector2f{40, 10}, 4), 1.f, 20}});
+	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Grid, 1.f, 20}, {std::make_shared<MBox>(FVector2f{40, 10}, 4), 1.f, 20}}});
 	auto Stack = std::make_shared<MScrollBox>();
 	Stack->AddChild(std::make_shared<MBox>(FVector2f{100, 200}, 5));
 	Stack->AddChild(Split);
@@ -3546,12 +3575,12 @@ TEST(FMonaControls, VirtualNavigationCanMoveAnAncestorAndRevokesStaleRequests)
 	FMonaWidgetRoot Root;
 	auto Stack = std::make_shared<MScrollBox>();
 	auto View = std::make_shared<FViewport>();
-	auto Redirect = MButton::Create("Other", {});
+	auto Redirect = MNew<MButton>({.Caption = "Other", .OnClick = {}});
 	std::function<void()> DuringBind;
 	auto List = std::make_shared<MListView>(20.f, [&](int32, std::shared_ptr<MWidget> Row) {
 		if (auto Callback = std::exchange(DuringBind, {})) Callback();
 		if (Row) Row->SetEnabled(true);
-		return Row ? Row : MButton::Create("Row", {});
+		return Row ? Row : MNew<MButton>({.Caption = "Row", .OnClick = {}});
 	});
 	List->RefreshItems(10000);
 	View->AddChild(List);
@@ -3654,8 +3683,8 @@ TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 	using namespace Durin;
 	int Clicks = 0;
 	auto Stack = std::make_shared<MScrollBox>();
-	auto First = MButton::Create("First", [&] { ++Clicks; });
-	auto Last = MButton::Create("Last", [&] { ++Clicks; });
+	auto First = MNew<MButton>({.Caption = "First", .OnClick = [&] { ++Clicks; }});
+	auto Last = MNew<MButton>({.Caption = "Last", .OnClick = [&] { ++Clicks; }});
 	Stack->AddChild(First);
 	Stack->AddChild(std::make_shared<MBox>(FVector2f{20, 100}, 0));
 	Stack->AddChild(Last);
@@ -3726,9 +3755,9 @@ TEST(FMonaControls, BoundCaptionAndCheckStateFollowTheModelWithoutPublishingInpu
 	std::optional<bool> State;
 	auto Check = MCheckBox::Create("Option", TAttribute<std::optional<bool>>::CreateLambda([&] { return State; }),
 		[](bool) { ADD_FAILURE(); });
-	auto Button = MButton::Create(TAttribute<std::string>::CreateLambda([&] {
+	auto Button = MNew<MButton>({.Caption = TAttribute<std::string>::CreateLambda([&] {
 		return State.value_or(false) ? "Disable" : "Enable";
-	}), {});
+	}), .OnClick = {}});
 	auto Stack = std::make_shared<MVerticalBox>();
 	Stack->AddChild(Check);
 	Stack->AddChild(Button);
@@ -3748,7 +3777,7 @@ TEST(FMonaControls, SearchReportsOnlyChangesToVisibleText)
 	std::vector<std::string> Queries;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({240, 40}, 1));
-	auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+	auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 		.OnTextChanged([&](std::string_view Text) { Queries.emplace_back(Text); }));
 	ASSERT_TRUE(Root.SetContent(Search));
 	ASSERT_TRUE(Root.SetFocus(Search->GetInput()));
@@ -3767,7 +3796,7 @@ TEST(FMonaControls, SelectionFollowsOwnerWithoutSendingRequestsOrRetainingOwner)
 	Root.SetSurface({240, 240}, 1);
 	auto Model = std::make_shared<size_t>(1);
 	int Requests = 0;
-	auto Combo = MComboBox::Create(MComboBox::FArguments{}.Options({"A", "B"})
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Options({"A", "B"})
 		.Selection_Weak(std::weak_ptr(Model), [](size_t Value) { return Value; })
 		.FallbackText("Custom").OnSelect([&](size_t) { ++Requests; }));
 	ASSERT_TRUE(Root.SetContent(Combo));
@@ -4085,7 +4114,7 @@ TEST(FMonaControls, NumericCompositionKeepsSiblingsAndOneTabStop)
 			if (Phase == EMonaEdit::Commit) ++Commits;
 			return std::optional(Value);
 		});
-	auto Next = MButton::Create("Next", [] {});
+	auto Next = MNew<MButton>({.Caption = "Next", .OnClick = [] {}});
 	Stack->AddChild(Number);
 	Stack->AddChild(Next);
 	Root.SetSurface({240, 48}, 1.25f);
@@ -4932,7 +4961,7 @@ namespace
 			Renderer = Driver.get();
 			App.InitializeRenderer(std::move(Driver));
 			Owner->SetNativeWindow(OwnerNative);
-			Original = MButton::Create("Owner", [this] { ++Activated; });
+			Original = MNew<MButton>({.Caption = "Owner", .OnClick = [this] { ++Activated; }});
 			ASSERT_TRUE(Owner->SetContent(Original));
 			ASSERT_TRUE(App.AddNativeWindow(Owner, nullptr));
 			App.OnWindowFocus(OwnerNative, true);
@@ -4953,7 +4982,7 @@ namespace
 		auto Native = std::make_shared<FWindow>();
 		Outer->SetNativeWindow(Native);
 		int Closed = 0;
-		auto Button = MButton::Create("Close", [&] { ++Closed; Outer->RequestDestroyWindow(); });
+		auto Button = MNew<MButton>({.Caption = "Close", .OnClick = [&] { ++Closed; Outer->RequestDestroyWindow(); }});
 		ASSERT_TRUE(Outer->SetContent(Button));
 		ASSERT_TRUE(App.AddNativeWindow(Outer, nullptr, false));
 		auto Inner = std::make_shared<MWindow>();
@@ -5635,12 +5664,12 @@ TEST(FMonaControls, DispatchDefersThemeChangesAndRecycledRowsForgetTheirHost)
 	Values.Numeric.Field.Label.Padding = 12;
 	auto Theme = FMonaStyleSet::Create(Values);
 	auto Row = MNumericDrag::Create(5, 0, 10, [](EMonaEdit, int32) { ADD_FAILURE(); });
-	auto Button = MButton::Create("Switch", [&] {
+	auto Button = MNew<MButton>({.Caption = "Switch", .OnClick = [&] {
 		const auto Before = Root.GetSnapshot();
 		Root.SetStyleSet(Theme);
 		EXPECT_EQ(Root.Update(), Before);
 		Root.SetContent(Row);
-	});
+	}});
 	Root.SetContent(Button);
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
@@ -5667,8 +5696,8 @@ TEST(FMonaControls, NamedRolesAndStateImagesChangeWithoutMovingHitTargets)
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto Heading = std::make_shared<MLabel>("Form", &FMonaStyles::Heading);
 	auto Check = MCheckBox::Create("Check", false, [](bool) { ADD_FAILURE(); });
-	auto Combo = MComboBox::Create("Pick", {"One", "Two"}, [](size_t) { ADD_FAILURE(); });
-	auto Action = MButton::Create("Apply", [] {});
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Pick").Options({"One", "Two"}).OnSelect([](size_t) { ADD_FAILURE(); }));
+	auto Action = MNew<MButton>({.Caption = "Apply", .OnClick = [] {}});
 	Action->SetStyleRole(&FMonaStyles::Primary);
 	Stack->AddChild(Heading);
 	Stack->AddChild(Check);
@@ -5946,7 +5975,7 @@ TEST(FMonaControls, InvalidRolesFallBackAndPublishedArtOutlivesItsStyleSet)
 	std::shared_ptr<const FMonaWindowElementList> Held;
 	std::weak_ptr<const FMonaImageData> Pixels;
 	std::weak_ptr<const FMonaStyleSet> Theme;
-	auto Button = MButton::Create("Apply", [] {});
+	auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = [] {}});
 	{
 		FMonaWidgetRoot Root;
 		Root.SetSurface({140, 50}, 1);
@@ -5987,7 +6016,7 @@ TEST(FMonaControls, HostChangesReachOpenOptionsAndPreserveDraftShaping)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Combo = MComboBox::Create("Mode", {"One", "Two"}, [](size_t) { ADD_FAILURE(); });
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect([](size_t) { ADD_FAILURE(); }));
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto Check = MCheckBox::Create("Check", false, [](bool) { ADD_FAILURE(); });
 	auto Edit = std::make_shared<MEditableText>("Draft", [](const std::string&, EMonaTextCommit) {
@@ -6461,12 +6490,12 @@ TEST(FMonaControls, ThemeChangesUpdateColorsPaddingAndFontMetrics)
 	auto Heading = std::make_shared<MLabel>("Settings", &FMonaStyles::Heading);
 	Form->AddChild(Heading);
 	Form->AddChild(MCheckBox::Create("Show", true, {}));
-	auto Combo = MComboBox::Create("Mode", {"One", "Two"}, {});
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect({}));
 	Combo->SetSelection(0);
 	Form->AddChild(Combo);
 	Form->AddChild(std::make_shared<MEditableText>("Draft", MEditableText::FCommit{}));
 	Form->AddChild(MNumericDrag::Create(5, 0, 10, {}));
-	auto Button = MButton::Create("Apply", {});
+	auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = {}});
 	Form->AddChild(Button);
 	ASSERT_TRUE(Root.SetContent(Form));
 

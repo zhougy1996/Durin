@@ -6,7 +6,7 @@
 #include "Fonts/MonaTextMetrics.h"
 #include "Math/NumericValue.h"
 #include "Styling/MonaStyle.h"
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 #include "Widgets/MonaDeclarativeSyntax.h"
 
 namespace Durin
@@ -214,10 +214,15 @@ namespace Durin
 	class MButton final : public TMonaStyled<MPressable, &FMonaStyles::Button>
 	{
 	public:
-		explicit MButton(std::function<void()> OnClick)
-			: Click(std::move(OnClick)) {}
-		MONA_API static auto Create(TAttribute<std::string> Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style = {})
-			-> std::shared_ptr<MButton>;
+		struct FArguments
+		{
+			std::optional<TAttribute<std::string>> Caption;
+			std::function<void()> OnClick;
+			std::optional<FMonaButtonStyle> Style;
+			std::shared_ptr<MWidget> Content;
+			FMonaSlot Layout;
+			std::function<void(bool)> OnHoverChanged;
+		};
 		MONA_API auto SetText(TAttribute<std::string> Caption) -> void;
 		auto SetOnHoverChanged(std::function<void(bool)> Handler) -> void { HoverChanged = std::move(Handler); }
 		auto GetCaption() const -> std::string
@@ -227,6 +232,9 @@ namespace Durin
 		}
 
 	private:
+		friend struct FMonaBuilder;
+		MButton() = default;
+		MONA_API auto Construct(FArguments Args) -> bool;
 		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
 		MONA_API auto ApplyStyle(const FMonaButtonStyle& Style) -> void override;
 		auto OnHoverChanged(bool Inside) -> void override { if (HoverChanged) HoverChanged(Inside); }
@@ -349,8 +357,10 @@ namespace Durin
 			MONA_ATTRIBUTE(bool, Compact)
 			MONA_EVENT(FFilter, OnSelect)
 		};
-		MONA_API static auto Create(const FArguments& Args) -> std::shared_ptr<MFilterButton>;
 	private:
+		friend struct FMonaBuilder;
+		MFilterButton() = default;
+		MONA_API auto Construct(const FArguments& Args) -> bool;
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> Compact;
 		FMonaBrush Artwork;
 		std::shared_ptr<MImage> Image;
@@ -370,16 +380,15 @@ namespace Durin
 			MONA_EVENT(FSelect, OnSelect)
 			MONA_ARGUMENT(std::optional<FMonaComboStyle>, Style)
 		};
-		MONA_API static auto Create(FArguments Args) -> std::shared_ptr<MComboBox>;
-		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
-			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
 		MONA_API auto SetSelection(TAttribute<std::optional<size_t>> Index, TAttribute<std::string> FallbackText = {}) -> void;
 		// Opt in for short, fixed option sets in auto-sized toolbars.
 		MONA_API auto SetFitOptions(bool Enabled) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected.Get(); }
 
 	private:
+		friend struct FMonaBuilder;
 		MComboBox() = default;
+		MONA_API auto Construct(FArguments Args) -> bool;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		struct FOptionMeasure
 		{

@@ -175,13 +175,6 @@ TEST_F(FMonaRetainedTests, StaticPixelsAreValidatedAndOwnedWithoutRuntimeService
 	EXPECT_EQ(Image->Pixels, (std::vector<uint8>{1, 2, 3, 4, 5, 6, 7, 8}));
 }
 
-TEST_F(FMonaRetainedTests, ConstructsWidgetWithoutRuntimeServices)
-{
-	auto Widget = std::make_shared<Durin::MWidget>();
-	EXPECT_EQ(Widget->AsWidget(), Widget);
-	EXPECT_EQ(Widget->GetParent(), nullptr);
-}
-
 namespace
 {
 	using namespace Durin;
@@ -1616,11 +1609,147 @@ TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
 	EXPECT_EQ(Changes, (std::vector<float>{25, 199945, 0}));
 }
 
+TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorderAndRevokesDeferredEditsAfterRemoval)
+{
+	struct FOffset
+	{
+		float X;
+		auto IsValid() const -> bool { return std::isfinite(X) && X >= 0; }
+	};
+	struct FCanvas final : TMonaPanel<FOffset>
+	{
+		using MContainerWidget::SetChildOrder;
+		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+		{
+			for (size_t I = 0; I < SlotCount(); ++I)
+			{
+				const auto& Slot = SlotAt(I);
+				auto Area = Bounds;
+				Area.Min.x += Slot.Value.X;
+				Arrange(*Slot.Content, Align(*Slot.Content, Area));
+			}
+		}
+	};
+	struct FTarget final : MBox
+	{
+		using MBox::MBox;
+		std::function<void()> Press;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type != EMonaInput::Down || !Press) return {};
+			Press();
+			return {.bHandled = true};
+		}
+	};
+	auto A = std::make_shared<FTarget>(FVector2f{10, 10}, 1);
+	auto B = std::make_shared<FTarget>(FVector2f{10, 10}, 2);
+	EXPECT_FALSE(MNew<FCanvas>({.Slots = {{A, {0}}, {A, {2}}}}));
+	EXPECT_FALSE(MNew<FCanvas>({.Slots = {{A, {0}}, {B, {-1}}}}));
+	EXPECT_FALSE(A->GetParent());
+	EXPECT_FALSE(B->GetParent());
+	std::shared_ptr<FCanvas> Panel;
+	ASSERT_TRUE(MAssignNew(Panel, {.Slots = {{A, {0}}, {B, {10}}}}));
+	const auto Handle = Panel->GetSlotHandle(A);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({40, 20}, 1));
+	ASSERT_TRUE(Root.SetContent(Panel));
+	ASSERT_TRUE(Root.SetFocus(B));
+	EXPECT_EQ(Root.Pick({20, 5}), B);
+	ASSERT_TRUE(Panel->SetChildOrder({B, A}));
+	EXPECT_EQ(Root.GetFocus(), B);
+	ASSERT_TRUE(Handle.Set({5}, {.Padding = {.Left = 1}}));
+	const auto Paint = Root.Update();
+	ASSERT_EQ(Paint->size(), 2u);
+	EXPECT_EQ(Paint->back().Color, 1u);
+	EXPECT_EQ(Paint->back().Bounds.Min.x, 6);
+	EXPECT_EQ(Root.Pick({20, 5}), A);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), A);
+	A->Press = [&] {
+		EXPECT_TRUE(Panel->RemoveChild(A));
+		EXPECT_TRUE(Panel->AddSlot({A, {30}}));
+		EXPECT_TRUE(Handle.Set({0}));
+	};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {20, 5}}));
+	EXPECT_FALSE(Handle.IsValid());
+	EXPECT_FALSE(Handle.Set({0}));
+	EXPECT_EQ(Root.Pick({20, 5}), B);
+	EXPECT_EQ(Root.Pick({35, 5}), A);
+}
+
+TEST_F(FMonaRetainedTests, NumericSlotCanDetermineDesiredWidth)
+{
+	struct FTrack final : TMonaPanel<float>
+	{
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			return {SlotCount() ? SlotAt(0).Value : 0.f, 10.f};
+		}
+	};
+	auto Child = std::make_shared<MSizeBox>();
+	auto Track = MNew<FTrack>({.Slots = {{Child, 20.f}}});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({100, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(Track));
+	Root.Update();
+	EXPECT_EQ(Track->GetCachedDesiredSize().x, 20.f);
+	ASSERT_TRUE(Track->SetSlot(Child, 40.f));
+	Root.Update();
+	EXPECT_EQ(Track->GetCachedDesiredSize().x, 40.f);
+}
+
+TEST_F(FMonaRetainedTests, BoundSlotFollowsContentAndCanRetireDuringItsOwnGetter)
+{
+	struct FStack final : MOverlay { using MContainerWidget::SetChildOrder; };
+	auto A = std::make_shared<MBox>(FVector2f{20, 10}, 1);
+	auto B = std::make_shared<MBox>(FVector2f{20, 10}, 2);
+	std::shared_ptr<FStack> Panel;
+	int Layer = 0;
+	bool Remove = false;
+	int Calls = 0;
+	auto Read = [&]() -> FStack::FSlotSettings {
+		++Calls;
+		if (Remove)
+		{
+			EXPECT_TRUE(Panel->RemoveChild(A));
+			EXPECT_TRUE(Panel->AddChild(A, -1));
+		}
+		return {Layer, {.Padding = {.Left = 5}}};
+	};
+	ASSERT_TRUE(MAssignNew(Panel, {.Slots = {{.Content = A, .Binding = Read}, {B, 1}}}));
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({40, 20}, 1));
+	ASSERT_TRUE(Root.SetContent(Panel));
+	Root.Update();
+	EXPECT_EQ(Root.Pick({20, 5}), B);
+	ASSERT_TRUE(Panel->SetChildOrder({B, A}));
+	Layer = 2;
+	Root.Update();
+	EXPECT_EQ(Root.Pick({20, 5}), A);
+	EXPECT_EQ(Root.Pick({2, 5}), B);
+	Remove = true;
+	Root.Update();
+	const int AtRemoval = Calls;
+	Root.Update();
+	EXPECT_EQ(Calls, AtRemoval);
+	EXPECT_EQ(Root.Pick({20, 5}), B);
+	Remove = false;
+	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Binding = Read}));
+	Root.Update();
+	EXPECT_EQ(Root.Pick({20, 5}), A);
+	ASSERT_TRUE(Panel->SetSlot(A, -1));
+	const int AtReplacement = Calls;
+	Root.Update();
+	EXPECT_EQ(Calls, AtReplacement);
+	EXPECT_EQ(Root.Pick({20, 5}), B);
+}
+
 TEST_F(FMonaRetainedTests, PanelReorderingRequiresAnExactPermutationAndRetainsCapture)
 {
 	struct FPanel final : MHorizontalBox
 	{
-		using MWidget::SetChildOrder;
+		using MContainerWidget::SetChildOrder;
 	};
 	FMonaWidgetRoot Root;
 	auto Panel = std::make_shared<FPanel>();
@@ -2149,7 +2278,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 		auto Refresh(EMonaInvalidateWidgetReason Reason) -> void { Invalidate(Reason); }
 	};
 	FMonaWidgetRoot Root;
-	struct FStack final : MVerticalBox { using MWidget::SetChildOrder; };
+	struct FStack final : MVerticalBox { using MContainerWidget::SetChildOrder; };
 	auto Stack = std::make_shared<FStack>();
 	auto A = std::make_shared<FLeaf>(FVector2f{40, 40}, 1);
 	auto B = std::make_shared<FLeaf>(FVector2f{40, 40}, 2);
@@ -2653,7 +2782,7 @@ TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
 			if (Event.Type != EMonaInput::Down) return {};
-			std::static_pointer_cast<MPanel>(GetParent())->RemoveChild(AsWidget());
+			std::static_pointer_cast<MPanel>(GetParent())->RemoveChild(shared_from_this());
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
 	};

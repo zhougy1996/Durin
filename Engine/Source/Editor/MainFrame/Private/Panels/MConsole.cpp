@@ -1,4 +1,5 @@
 #include "Panels/MConsole.h"
+#include "Widgets/MListView.h"
 #include "Panels/ConsoleSession.h"
 #include "EditorToolbar.h"
 #include "Misc/Clipboard.h"
@@ -193,7 +194,7 @@ namespace Durin::MainFrame
 		Owner = Session;
 		const auto Weak = Owner;
 		auto Tools = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-		auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
 			.ClearIcon(EditorIcon(EEditorIcon::Close))
 			.InitialText(std::string(Session->GetFilter()))
@@ -213,7 +214,7 @@ namespace Durin::MainFrame
 			const auto Value = static_cast<ELogLevel>(I);
 			Levels.emplace_back(std::string(LevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
 		}
-		auto Level = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Levels))
+		auto Level = MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Levels))
 			.Selection_Weak(Weak, [](auto& S) -> std::optional<size_t> {
 				if (S.GetIssueFilter() != EConsoleIssue::None) return {};
 				return size_t(S.GetMinimum());

@@ -92,7 +92,7 @@ namespace Durin::MainFrame
 			Root = std::make_shared<MExportForm>();
 			auto Choices = std::make_shared<MHorizontalBox>();
 			Choices->AddChild(std::make_shared<MLabel>("Configuration"), {}, {.Vertical = EMonaAlign::Center});
-			auto Configuration = MComboBox::Create(MComboBox::FArguments{}.Options({"Debug", "Release"})
+			auto Configuration = MNew<MComboBox>(MComboBox::FArguments{}.Options({"Debug", "Release"})
 				.Selection_Weak(Weak, [](auto& V) { return V.Owner.Options.Configuration; })
 				.OnSelect([Weak](size_t Index) {
 					if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Configuration, Index);
@@ -124,9 +124,9 @@ namespace Durin::MainFrame
 			Output->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Phase() != EPhase::Ready; }, true));
 			Output->SetToolTipText("Enter an absolute path to a directory that does not exist yet.");
 			Path->AddChild(Output, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
-			auto Fresh = MButton::Create("New path", [Weak] {
+			auto Fresh = MNew<MButton>({.Caption = "New path", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Output, NewDirectory());
-			});
+			}});
 			Fresh->SetToolTipText("Suggest a fresh temporary directory without creating it.");
 			Path->AddChild(Fresh);
 			Root->AddChild(Path, {}, {.Padding = {12, 0, 12, 10}});
@@ -147,40 +147,40 @@ namespace Durin::MainFrame
 			auto Warning = std::make_shared<MWrappedLabel>("Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.");
 			Root->AddChild(Warning, {}, {.Padding = {12, 0, 12, 6}});
 			auto Buttons = std::make_shared<MHorizontalBox>();
-			Buttons->AddChild(MButton::Create("Preview", [Weak] {
+			Buttons->AddChild(MNew<MButton>({.Caption = "Preview", .OnClick = [Weak] {
 				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready)
 				{
 					if (V->Validate()) V->Owner.Start(true);
 				}
-			}));
+			}}));
 			auto CanSave = TAttribute<bool>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V && V->Owner.CanSave();
 			});
-			auto Export = MButton::Create("Export...", [Weak] {
+			auto Export = MNew<MButton>({.Caption = "Export...", .OnClick = [Weak] {
 				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready)
 				{
 					V->Confirming = V->Validate() && V->Owner.CanSave();
 				}
-			});
+			}});
 			Export->SetEnabled(CanSave);
 			Export->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Export, {}, {.Padding = {8, 0, 0, 0}});
 			auto Consent = std::make_shared<MHorizontalBox>();
-			auto Save = MButton::Create("Save All and Export", [Weak] {
+			auto Save = MNew<MButton>({.Caption = "Save All and Export", .OnClick = [Weak] {
 				Mona::FMonaApplication::Get().Defer([Weak] {
 					if (auto V = Weak.lock()) V->ExportAfterSave();
 				});
-			});
+			}});
 			Save->SetEnabled(CanSave);
 			Save->SetStyleRole(&FMonaStyles::Primary);
 			Consent->AddChild(Save);
-			Consent->AddChild(MButton::Create("Cancel export", [Weak] {
+			Consent->AddChild(MNew<MButton>({.Caption = "Cancel export", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) V->Confirming = false;
-			}), {}, {.Padding = {8, 0, 0, 0}});
-			auto Cancel = MButton::Create("Cancel", [Weak] {
+			}}), {}, {.Padding = {8, 0, 0, 0}});
+			auto Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) V->Owner.Worker.request_stop();
-			});
+			}});
 			for (const auto& Row : {Buttons, Consent})
 				Root->AddChild(Row, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});
 			Root->AddChild(Cancel, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});

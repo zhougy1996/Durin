@@ -60,7 +60,7 @@ namespace Durin::LevelEditor
 			auto Text = [&](std::string Label) { Box->AddChild(std::make_shared<MLabel>(std::move(Label))); };
 			auto Button = [&](std::string Label, auto Action) {
 				if (Context.bReadOnly) return;
-				auto Control = MButton::Create(Label, [Prepare, Action] { if (auto* Elements = Prepare()) Action(*Elements); });
+				auto Control = MNew<MButton>({.Caption = Label, .OnClick = [Prepare, Action] { if (auto* Elements = Prepare()) Action(*Elements); }});
 				Control->SetName(FName(Label));
 				Box->AddChild(Control);
 			};
@@ -135,7 +135,7 @@ namespace Durin::LevelEditor
 				const bool Multiple = Mixed(Get);
 				if (Index >= Names.size()) return Text(Label + "  Unknown");
 				if (Context.bReadOnly) return Text(Label + "  " + (Multiple ? "Multiple Values" : Names.at(Index)));
-				auto Combo = MComboBox::Create(MComboBox::FArguments{}.Caption(Label).Options(std::move(Names))
+				auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption(Label).Options(std::move(Names))
 					.Selection(Multiple ? std::nullopt : std::optional(Index)).FallbackText("Multiple Values")
 					.OnSelect([Prepare, Apply](size_t Next) {
 						if (auto* Elements = Prepare()) Apply(*Elements, Next);

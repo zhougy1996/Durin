@@ -49,29 +49,28 @@ namespace Durin
 		};
 	}
 
-	auto MSearchBox::Create(const FArguments& Args) -> std::shared_ptr<MSearchBox>
+	auto MSearchBox::Construct(const FArguments& Args) -> bool
 	{
-		auto Box = std::make_shared<MSearchBox>();
-		Box->AddChild(std::make_shared<MSearchIcon>(Args._SearchIcon), {},
+		AddChild(std::make_shared<MSearchIcon>(Args._SearchIcon), {},
 			{.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
 		auto Field = std::make_shared<MOverlay>();
-		Box->Input = std::make_shared<MEditableText>(Args._InitialText, MEditableText::FCommit{});
-		Box->Input->SetBubbleUnchangedEscape(true);
-		Field->AddChild(Box->Input);
-		auto Hint = std::make_shared<MSearchHint>(Args._HintText, Box->Input);
+		Input = std::make_shared<MEditableText>(Args._InitialText, MEditableText::FCommit{});
+		Input->SetBubbleUnchangedEscape(true);
+		Field->AddChild(Input);
+		auto Hint = std::make_shared<MSearchHint>(Args._HintText, Input);
 		Field->AddChild(Hint, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
-		Box->AddChild(Field, FMonaBoxSize::Fill());
-		auto Clear = std::make_shared<MClearSearch>(Box->Input);
+		AddChild(Field, FMonaBoxSize::Fill());
+		auto Clear = std::make_shared<MClearSearch>(Input);
 		Clear->SetName("Clear filter");
 		Clear->SetToolTipText("Clear search");
 		Clear->SetContent(std::make_shared<MSearchIcon>(Args._ClearIcon), {.Padding = {5, 5, 5, 5}});
-		Box->AddChild(Clear);
-		Hint->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Box->Input] { return !Input->GetCurrentText().empty(); }));
-		Clear->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Box->Input] { return Input->GetCurrentText().empty(); }));
-		Box->Input->SetOnTextChanged(Args._OnTextChanged);
-		Box->Input->SetOnEditFinished(Args._OnEditFinished);
-		Box->OnStyleChanged();
-		return Box;
+		AddChild(Clear);
+		Hint->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return !Input->GetCurrentText().empty(); }));
+		Clear->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return Input->GetCurrentText().empty(); }));
+		Input->SetOnTextChanged(Args._OnTextChanged);
+		Input->SetOnEditFinished(Args._OnEditFinished);
+		OnStyleChanged();
+		return true;
 	}
 
 	auto MSearchBox::OnInput(const FMonaInput& Event) -> FMonaReply

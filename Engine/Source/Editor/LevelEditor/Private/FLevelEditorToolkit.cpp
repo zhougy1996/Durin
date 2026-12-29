@@ -490,14 +490,14 @@ namespace Durin::LevelEditor
 		auto Scroll = std::make_shared<MScrollBox>();
 		auto Rows = std::make_shared<MVerticalBox>();
 		auto Add = [&](std::string Label, bool Current, std::function<void()> Select) {
-			auto Row = MButton::Create(std::move(Label), [this, Weak = weak_from_this(), Dialog = std::weak_ptr(ChoiceDialog),
+			auto Row = MNew<MButton>({.Caption = std::move(Label), .OnClick = [this, Weak = weak_from_this(), Dialog = std::weak_ptr(ChoiceDialog),
 				Target = TWeakObjectPtr<DWorld>(World), Select = std::move(Select)] {
 				auto Owner = Weak.lock();
 				if (!Owner || !ChoiceDialog || ChoiceDialog->bCancelled || Dialog.lock() != ChoiceDialog) return;
 				ChoiceDialog.reset();
 				if (Target.Get() && Target.Get() == Context->EditorHost->GetEditorWorld()
 					&& CanEditCurrentLevel() && !HasPendingOperation()) Select();
-			});
+			}});
 			if (Current) Row->SetStyleRole(&FMonaStyles::Primary);
 			Rows->AddChild(Row, {}, {.Padding = {0, 0, 0, 4}});
 		};
@@ -548,9 +548,9 @@ namespace Durin::LevelEditor
 		}
 		Scroll->AddChild(Rows);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-		ChoiceDialog->InitialFocus = MButton::Create("Cancel", [Weak = std::weak_ptr(ChoiceDialog)] {
+		ChoiceDialog->InitialFocus = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(ChoiceDialog)] {
 			if (auto Dialog = Weak.lock()) Dialog->bCancelled = true;
-		});
+		}});
 		Form->AddChild(ChoiceDialog->InitialFocus, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
 	}
 

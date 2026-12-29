@@ -215,8 +215,8 @@ namespace Durin
 		}
 		if (Panels.Preview)
 		{
-			Splitter = MSplitter::Create(EMonaOrientation::Horizontal, {
-				{Panels.Preview, 0.68f, 360}, {Inspector, 0.32f, 300}});
+			Splitter = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {
+				{Panels.Preview, 0.68f, 360}, {Inspector, 0.32f, 300}}});
 			Root->AddChild(Splitter, FMonaBoxSize::Fill());
 		}
 		else Root->AddChild(Inspector, FMonaBoxSize::Fill());

@@ -37,9 +37,9 @@ namespace Durin::LevelEditor
 
 		auto Buttons = std::make_shared<MHorizontalBox>();
 		auto Button = [&](const char* Text, EDecision Choice) {
-			auto Action = MButton::Create(Text, [Weak, Choice] {
+			auto Action = MNew<MButton>({.Caption = Text, .OnClick = [Weak, Choice] {
 				if (auto V = Weak.lock()) V->Decision = Choice;
-			});
+			}});
 			Buttons->AddChild(Action, {}, {.Padding = {8, 0, 0, 0}});
 			return Action;
 		};

@@ -1,4 +1,5 @@
 #include "Editor/ContentConfirmationTestHost.h"
+#include "Widgets/MListView.h"
 #include "Editor/ModalTestHost.h"
 #include "Panels/AssetCreationDialog.h"
 #include "ObjectTools.h"

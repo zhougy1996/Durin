@@ -34,7 +34,7 @@ namespace Durin
 		auto Find = [Reverse](auto& Self, MWidget& Node) -> MWidget* {
 			if (!Node.IsEnabled() || Node.IsCollapsed()) return nullptr;
 			if (!Reverse && Node.SupportsKeyboardFocus()) return &Node;
-			const auto& Children = Node.Children;
+			const auto& Children = Node.GetChildren();
 			for (size_t I = 0; I < Children.size(); ++I)
 				if (auto* Hit = Self(Self, *Children[Reverse ? Children.size() - 1 - I : I])) return Hit;
 			return Reverse && Node.SupportsKeyboardFocus() ? &Node : nullptr;
@@ -42,13 +42,13 @@ namespace Durin
 		if (Path.empty()) return Find(Find, Scope);
 
 		if (!Reverse)
-			for (const auto& Child : Path.front().Widget->Children)
+			for (const auto& Child : Path.front().Widget->GetChildren())
 				if (auto* Hit = Find(Find, *Child)) return Hit;
 
 		for (size_t I = 0; Path[I].Widget.get() != &Scope; ++I)
 		{
 			auto& Parent = *Path[I + 1].Widget;
-			const auto& Siblings = Parent.Children;
+			const auto& Siblings = Parent.GetChildren();
 			auto It = std::ranges::find(Siblings, Path[I].Widget);
 			if (It == Siblings.end()) return nullptr;
 			if (Reverse)
@@ -119,7 +119,7 @@ namespace Durin
 				Found = Next;
 				return true;
 			}
-			auto Request = Owner.RequestAdjacentRow(*Path[I - 1].Widget, Reverse);
+			auto Request = Owner.RequestAdjacentChild(*Path[I - 1].Widget, Reverse);
 			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds)) continue;
 
 			// A one-row viewport can recycle the source itself. The owner must

@@ -24,7 +24,7 @@ namespace Durin::PropertyEditor
 		});
 		std::vector<std::string> Labels;
 		for (const auto& Option : Editor.Binding->GetOptions()) Labels.push_back(Option.Label);
-		return MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Labels))
+		return MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Labels))
 			.Selection_Lambda([Choice] { return Choice->Index; })
 			.FallbackText_Lambda([Choice] { return Choice->Fallback; })
 			.OnSelect([Apply = Submit(Editor.Binding), Binding = Editor.Binding](size_t Index) {

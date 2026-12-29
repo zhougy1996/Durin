@@ -65,9 +65,9 @@ namespace Durin
 	{
 		auto Tools = std::make_shared<MHorizontalBox>();
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FDetailsAssetToolkit>(shared_from_this()));
-		auto Save = MButton::Create("Save", [Weak] {
+		auto Save = MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->CanSaveCurrent()) Self->SaveCurrent();
-		});
+		}});
 		Save->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
 			return Self && Self->CanSaveCurrent();

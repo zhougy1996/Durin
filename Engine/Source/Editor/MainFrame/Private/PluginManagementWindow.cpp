@@ -25,9 +25,9 @@ namespace Durin::MainFrame
             if (auto View = Weak.lock()) View->ApplyFilter();
         });
         Tools->AddChild(Search, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
-        auto Refresh = MButton::Create("Refresh", [Weak] {
+        auto Refresh = MNew<MButton>({.Caption = "Refresh", .OnClick = [Weak] {
             if (auto View = Weak.lock()) View->Reload();
-        });
+        }});
         Refresh->SetToolTipText("Rescan plugins and discard unsaved changes.");
         Tools->AddChild(Refresh);
         Root->AddChild(Tools, {}, {.Padding = {12, 0, 12, 6}});
@@ -37,34 +37,34 @@ namespace Durin::MainFrame
         auto Message = std::make_shared<MHorizontalBox>();
         Notice = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
         Message->AddChild(Notice, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-        Copy = MButton::Create("Copy diagnostic", [Weak] {
+        Copy = MNew<MButton>({.Caption = "Copy diagnostic", .OnClick = [Weak] {
             if (auto View = Weak.lock()) Clipboard::Copy(View->Diagnostic);
-        });
+        }});
         Message->AddChild(Copy);
         Root->AddChild(Message, {}, {.Padding = {12, 4, 12, 0}});
 
         auto Actions = std::make_shared<MHorizontalBox>();
         Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
         Actions->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-        Save = MButton::Create("Save", [Weak] {
+        Save = MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
             if (auto View = Weak.lock(); View && View->Session)
             {
                 View->Session->Save(View->Error);
                 View->Update();
             }
-        });
+        }});
         Save->SetStyleRole(&FMonaStyles::Primary);
-        Cancel = MButton::Create("Cancel", [Weak] {
+        Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
             if (auto View = Weak.lock(); View && View->Session)
             {
                 View->Session->Revert(View->Error);
                 View->Update();
             }
-        });
-        Restart = MButton::Create("Restart editor...", [Weak, RequestRestart = std::move(RequestRestart)] {
+        }});
+        Restart = MNew<MButton>({.Caption = "Restart editor...", .OnClick = [Weak, RequestRestart = std::move(RequestRestart)] {
             if (auto View = Weak.lock())
                 if (auto Project = View->CheckRestartReady()) RequestRestart(std::move(*Project));
-        });
+        }});
         Actions->AddChild(Save);
         Actions->AddChild(Cancel, {}, {.Padding = {6, 0, 6, 0}});
         Actions->AddChild(Restart);

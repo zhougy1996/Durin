@@ -8,18 +8,23 @@ namespace Durin
 	class MResponsiveToolbar final : public MFixedPanel
 	{
 	public:
-		static auto Create(const std::shared_ptr<MWidget>& Leading, const std::shared_ptr<MWidget>& Middle,
-			const std::shared_ptr<MWidget>& Trailing, float LeadingMin, float MiddleShrink) -> std::shared_ptr<MResponsiveToolbar>
+		struct FArguments
 		{
-			if (!std::isfinite(LeadingMin) || LeadingMin < 0 || !std::isfinite(MiddleShrink) || MiddleShrink < 0) return {};
-			auto Bar = std::shared_ptr<MResponsiveToolbar>(new MResponsiveToolbar);
-			if (!Bar->AppendChild(Leading) || !Bar->AppendChild(Middle) || !Bar->AppendChild(Trailing)) return {};
-			Bar->LeadingMinimum = LeadingMin;
-			Bar->ShrinkBudget = MiddleShrink;
-			return Bar;
-		}
+			std::shared_ptr<MWidget> Leading, Middle, Trailing;
+			float LeadingMinimum = 0, MiddleShrink = 0;
+		};
 
 	private:
+		friend struct FMonaBuilder;
+		auto Construct(FArguments Args) -> bool
+		{
+			if (!std::isfinite(Args.LeadingMinimum) || Args.LeadingMinimum < 0
+				|| !std::isfinite(Args.MiddleShrink) || Args.MiddleShrink < 0) return false;
+			LeadingMinimum = Args.LeadingMinimum;
+			ShrinkBudget = Args.MiddleShrink;
+			return AttachChildren({Args.Leading, Args.Middle, Args.Trailing});
+		}
+
 		MResponsiveToolbar() = default;
 		auto MinimumMiddleWidth() const -> float
 		{

@@ -49,10 +49,10 @@ namespace Durin::StaticMeshEditor
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FStaticMeshEditor>(shared_from_this()));
 		auto Tools = std::make_shared<MHorizontalBox>();
-		auto Frame = MButton::Create("Frame", [Weak] {
+		auto Frame = MNew<MButton>({.Caption = "Frame", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->ResetView();
-		});
+		}});
 		Frame->SetStyleRole(&FMonaStyles::Tool);
 		Tools->AddChild(Frame, {}, {.Padding = {2, 3, 0, 3}});
 		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
@@ -145,7 +145,7 @@ namespace Durin::StaticMeshEditor
 			for (uint32 Index = 0; Index < Count; ++Index) Options.push_back(std::format("LOD {}", Index));
 			if (!Count) { LODPicker->SetContent(nullptr); return; }
 			const auto Weak = std::weak_ptr(std::static_pointer_cast<FStaticMeshEditor>(shared_from_this()));
-			auto LOD = MComboBox::Create(MComboBox::FArguments{}.Caption("Sample").Options(std::move(Options))
+			auto LOD = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Sample").Options(std::move(Options))
 				.Selection_Weak(Weak, [](auto& Self) -> std::optional<size_t> {
 					if (auto* State = Self.CurrentState()) return State->SelectedLOD;
 					return {};

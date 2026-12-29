@@ -132,6 +132,7 @@ namespace Durin
 
 	private:
 		friend class MWidget;
+		friend class MContainerWidget;
 		friend struct FMonaEventRouter;
 		// An object can be remounted on the same surface before a callback returns.
 		struct FAttachment

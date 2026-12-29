@@ -125,9 +125,9 @@ namespace Durin
 	auto FDetailWidgetContext::Button(std::string Label, std::function<void()> Execute) const -> std::shared_ptr<MWidget>
 	{
 		if (bReadOnly) return std::make_shared<MLabel>(Label + " (read only)");
-		auto Button = MButton::Create(Label, [Prepare = PrepareWrite, Execute = std::move(Execute)] {
+		auto Button = MNew<MButton>({.Caption = Label, .OnClick = [Prepare = PrepareWrite, Execute = std::move(Execute)] {
 			if (Prepare && Prepare()) Execute();
-		});
+		}});
 		Button->SetName(FName(Label));
 		return Button;
 	}

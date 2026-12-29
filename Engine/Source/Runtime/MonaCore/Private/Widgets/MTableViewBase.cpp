@@ -1,4 +1,4 @@
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 
 namespace Durin
 {
@@ -97,12 +97,12 @@ namespace Durin
 
 	auto MTableViewBase::InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool
 	{
-		return EditChild(Edge == ERowEdge::Start ? EEdit::Prepend : EEdit::Append, std::move(Row));
+		return Edge == ERowEdge::Start ? PrependChild(Row) : AppendChild(Row);
 	}
 
 	auto MTableViewBase::RemoveRow(const std::shared_ptr<MWidget>& Row) -> bool
 	{
-		return EditChild(EEdit::Remove, Row);
+		return DetachChild(Row);
 	}
 
 	auto MTableViewBase::UpdateChildrenAfterLayout() -> void

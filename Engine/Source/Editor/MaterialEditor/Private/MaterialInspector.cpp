@@ -166,10 +166,10 @@ namespace Durin::MaterialEditor
 					[Current](FGuid Id) { if (auto C = Current()) C->SelectAndFrame(Id); },
 					[Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, Editor.ParameterPreview);
 				if (!NodeView.FunctionPath.empty())
-					Panel->AddChild(MButton::Create("Open function", [Current, Id = NodeView.Node.Id] {
+					Panel->AddChild(MNew<MButton>({.Caption = "Open function", .OnClick = [Current, Id = NodeView.Node.Id] {
 						if (auto C = Current())
 							if (auto* Node = C->ResolveSingleSelectedNode(); Node && Node->GetView().Node.Id == Id) C->OpenNode(*Node);
-					}));
+					}}));
 			}
 			Details->SetContent(Panel);
 		}
@@ -203,11 +203,11 @@ namespace Durin::MaterialEditor
 					auto C = Current();
 					return C && C->CheckCommand(MaterialEditing::RenameParameter(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, FName(Text)));
 				}), FMonaBoxSize::Fill());
-				Row->AddChild(MButton::Create("Find", [Current, Id] {
+				Row->AddChild(MNew<MButton>({.Caption = "Find", .OnClick = [Current, Id] {
 					if (auto C = Current())
 						for (const auto& Node : C->EditorGraph->GetNodes())
 							if (Node->GetView().Node.GetParameterId() == Id) { C->SelectAndFrame(Node->GetView().Node.Id); break; }
-				}));
+				}}));
 				Panel->AddChild(Row);
 				Controls::Parameter(*Panel, Definition, Definition.Value, [Current, Id](auto Value) {
 					auto C = Current();

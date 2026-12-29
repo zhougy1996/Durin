@@ -47,10 +47,11 @@ namespace Durin::PropertyEditor
 		};
 		auto Palette = std::make_shared<MHorizontalBox>();
 		Palette->SetCollapsed(true);
-		auto Toggle = std::make_shared<MButton>([Palette] { Palette->SetCollapsed(!Palette->IsCollapsed()); });
-		Toggle->SetName("DetailsColor");
 		auto Preview = std::make_shared<MImage>();
-		Toggle->SetContent(Preview);
+		auto Toggle = MNew<MButton>({
+			.OnClick = [Palette] { Palette->SetCollapsed(!Palette->IsCollapsed()); },
+			.Content = Preview});
+		Toggle->SetName("DetailsColor");
 		auto Input = std::make_shared<MEditableText>("", [Submit, UseAlpha](std::string_view Text, EMonaTextCommit) {
 			if (Text.starts_with('#')) Text.remove_prefix(1);
 			if (Text.size() != 6 && !(UseAlpha && Text.size() == 8)) return false;
@@ -83,9 +84,9 @@ namespace Durin::PropertyEditor
 		for (const FColor Color : {FColor(0, 0, 0), FColor(255, 255, 255), FColor(255, 0, 0), FColor(255, 255, 0),
 			FColor(0, 255, 0), FColor(0, 255, 255), FColor(0, 0, 255), FColor(255, 0, 255)})
 		{
-			auto Button = std::make_shared<MButton>([Submit, Color] { Submit(Color, false); });
+			auto Button = MNew<MButton>({.OnClick = [Submit, Color] { Submit(Color, false); },
+				.Content = std::make_shared<MImage>(Swatch(Color))});
 			Button->SetName(FName(HexRGB(Color)));
-			Button->SetContent(std::make_shared<MImage>(Swatch(Color)));
 			Palette->AddChild(Button, FMonaBoxSize::Fill());
 		}
 		Box->SetEnabled(!Context.bReadOnly && Binding->IsEditable());

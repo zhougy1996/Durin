@@ -483,7 +483,7 @@ namespace Durin::MainFrame
 			Body->AddChild(std::make_shared<MLabel>("Durin Engine", &FMonaStyles::Heading), {}, {.Padding = {20, 16, 20, 12}});
 			Body->AddChild(std::make_shared<MLabel>(std::format("Version  {}", GetEngineVersionString())), {}, {.Padding = {20, 0, 20, 6}});
 			Body->AddChild(std::make_shared<MLabel>(std::format("RHI Backend  {}", Name)), {}, {.Padding = {20, 0, 20, 0}});
-			Body->AddChild(MButton::Create("Close", [&Host] { Host.RequestClose(); }), FMonaBoxSize::Fill(),
+			Body->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [&Host] { Host.RequestClose(); }}), FMonaBoxSize::Fill(),
 				{.Padding = {20, 12, 20, 16}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 			return Body;
 		}

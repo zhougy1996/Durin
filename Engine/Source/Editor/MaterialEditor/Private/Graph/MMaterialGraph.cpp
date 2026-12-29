@@ -36,7 +36,7 @@ namespace Durin::MaterialEditor
 						++ListIndex;
 					}
 					const auto& A = Actions[I];
-					auto Row = MButton::Create(Caption(I, Matches.empty()), [Select = Choose, I] { Select(I); });
+					auto Row = MNew<MButton>({.Caption = Caption(I, Matches.empty()), .OnClick = [Select = Choose, I] { Select(I); }});
 					Row->SetToolTipText(A.Description);
 					Matches.push_back({I, Row, ListIndex++});
 					List->AddChild(Row);
@@ -184,7 +184,7 @@ namespace Durin::MaterialEditor
 		auto Box = std::make_shared<MVerticalBox>();
 		std::shared_ptr<MWidget> Focus;
 		auto Button = [&](std::string Label, auto Command) {
-			auto Row = MButton::Create(Label, [Run, Command] { Run(Command); });
+			auto Row = MNew<MButton>({.Caption = Label, .OnClick = [Run, Command] { Run(Command); }});
 			if (!Focus) Focus = Row;
 			Box->AddChild(Row);
 		};

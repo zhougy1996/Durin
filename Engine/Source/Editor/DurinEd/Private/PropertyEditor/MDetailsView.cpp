@@ -24,8 +24,6 @@ namespace Durin
 
 	auto CreateDetailView(FDetailsViewArgs Args) -> std::shared_ptr<IMonaDetailsView>
 	{
-		auto View = std::make_shared<MDetailsView>(std::move(Args));
-		View->Construct();
-		return View;
+		return MNew<MDetailsView>(std::move(Args));
 	}
 }

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Project/ProjectHistory.h"
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 
 namespace Durin
 {

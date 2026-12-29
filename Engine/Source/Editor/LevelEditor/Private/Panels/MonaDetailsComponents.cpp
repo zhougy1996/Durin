@@ -254,14 +254,14 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::AddComponentButton(MHorizontalBox& Bar) -> void
 	{
-		auto Button = MButton::Create("+ Add", [Weak = weak_from_this(), Header = CurrentHeader] {
+		auto Button = MNew<MButton>({.Caption = "+ Add", .OnClick = [Weak = weak_from_this(), Header = CurrentHeader] {
 			auto Self = Weak.lock();
 			if (!Self || Header.lock() != Self->CurrentHeader.lock()) return;
 			auto Add = Self->AddButton.lock();
 			if (!Add) return;
 			auto Bounds = Add->GetArrangedGeometry().Bounds;
 			Self->OpenComponents(Self->Selection.Component, true, Add, {Bounds.Min.x, Bounds.Max.y});
-		});
+		}});
 		Button->SetName("AddComponent");
 		Button->SetToolTipText("Add Component");
 		AddButton = Button;
@@ -296,7 +296,7 @@ namespace Durin::LevelEditor
 		}
 		else if (Add)
 		{
-			auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+			auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
 				.HintText("Search Components")

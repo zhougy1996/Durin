@@ -1,4 +1,5 @@
 #include "AssetCompatibilityWindow.h"
+#include "Widgets/MListView.h"
 #include "Application/MonaApplication.h"
 #include "AssetRegistry/Catalog.h"
 #include "Widgets/MControls.h"
@@ -121,7 +122,7 @@ namespace Durin::MainFrame
 
 		auto Button(const char* Caption, auto Execute) -> std::shared_ptr<MButton>
 		{
-			return MButton::Create(Caption, [Weak = weak_from_this(), Execute] {
+			return MNew<MButton>({.Caption = Caption, .OnClick = [Weak = weak_from_this(), Execute] {
 				Mona::FMonaApplication::Get().Defer([Weak, Execute] {
 					if (auto V = Weak.lock())
 					{
@@ -129,7 +130,7 @@ namespace Durin::MainFrame
 						V->Root->RequestWidgetUpdate();
 					}
 				});
-			});
+			}});
 		}
 
 		auto InvalidateRows() -> void
@@ -160,17 +161,17 @@ namespace Durin::MainFrame
 			Tools->AddChild(Check);
 			Progress = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 			Tools->AddChild(Progress, FMonaBoxSize::Fill(), {.Padding = {10, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-			auto Cancel = MButton::Create("Cancel Check", [Weak] {
+			auto Cancel = MNew<MButton>({.Caption = "Cancel Check", .OnClick = [Weak] {
 				if (auto V = Weak.lock())
 				{
 					if (V->Owner.PendingMaintenancePlan) V->Owner.bCancelMaintenance = true;
 					else V->Owner.Audit.Cancel();
 				}
-			});
+			}});
 			Tools->AddChild(Cancel);
-			auto Later = MButton::Create("Later", [Weak] {
+			auto Later = MNew<MButton>({.Caption = "Later", .OnClick = [Weak] {
 				if (auto V = Weak.lock(); V && V->Close) V->Close();
-			});
+			}});
 			auto Idle = TAttribute<bool>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V && !V->Owner.PendingMaintenancePlan && V->Owner.Audit.GetState() != EAssetCompatibilityAuditState::Running;
@@ -213,13 +214,13 @@ namespace Durin::MainFrame
 				const auto I = V->Indices[Index];
 				if (I >= Records.size()) return std::make_shared<MLabel>("");
 				const auto& R = Records[I];
-				auto Row = MButton::Create("", [Weak, Path = R.PackagePath] {
+				auto Row = MNew<MButton>({.Caption = "", .OnClick = [Weak, Path = R.PackagePath] {
 					if (auto Current = Weak.lock())
 					{
 						Current->Owner.SelectedPath = Path;
 						Current->ShowDetails();
 					}
-				});
+				}});
 				auto Text = std::make_shared<MVerticalBox>();
 				Text->AddChild(std::make_shared<MEllipsisLabel>(R.PackagePath.ToString()));
 				Text->AddChild(std::make_shared<MEllipsisLabel>(std::format("{} · {} · {} · {} findings · {} upgrades",
@@ -238,15 +239,15 @@ namespace Durin::MainFrame
 			Scroll->AddChild(Details);
 			Right->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {0, 4, 0, 4}});
 			auto Links = std::make_shared<MHorizontalBox>();
-			CopyDetails = MButton::Create("Copy diagnostics", [Weak] {
+			CopyDetails = MNew<MButton>({.Caption = "Copy diagnostics", .OnClick = [Weak] {
 				if (auto V = Weak.lock())
 					if (const auto* R = V->Owner.Audit.FindRecord(V->Owner.SelectedPath))
 						Clipboard::Copy(FormatAssetCompatibilityAuditDiagnostics(*R));
-			});
-			Browse = MButton::Create("Show in Browser", [Weak] {
+			}});
+			Browse = MNew<MButton>({.Caption = "Show in Browser", .OnClick = [Weak] {
 				if (auto V = Weak.lock(); V && V->Reveal && V->Owner.Audit.FindRecord(V->Owner.SelectedPath))
 					V->Reveal(V->Owner.SelectedPath);
-			});
+			}});
 			Links->AddChild(CopyDetails);
 			Links->AddChild(Browse, {}, {.Padding = {4, 0, 0, 0}});
 			Right->AddChild(Links);
@@ -254,12 +255,12 @@ namespace Durin::MainFrame
 			Results->AddChild(Panes, FMonaBoxSize::Fill());
 
 			auto Footer = std::make_shared<MHorizontalBox>();
-			auto Report = MButton::Create("Copy Check Report", [Weak] {
+			auto Report = MNew<MButton>({.Caption = "Copy Check Report", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) Clipboard::Copy(FormatAssetCompatibilityAuditReport(V->Owner.Audit.GetPresentationRecords()));
-			});
-			auto CopyResult = MButton::Create("Copy Upgrade Result", [Weak] {
+			}});
+			auto CopyResult = MNew<MButton>({.Caption = "Copy Upgrade Result", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) Clipboard::Copy(V->Owner.MaintenanceMessage);
-			});
+			}});
 			Report->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V && !V->Owner.Audit.GetPresentationRecords().empty();
@@ -304,10 +305,10 @@ namespace Durin::MainFrame
 			Preview->AddChild(MTableView::Create(Packages), FMonaBoxSize::Fill(), {.Padding = {0, 8, 0, 8}});
 			auto Actions = std::make_shared<MHorizontalBox>();
 			Actions->AddChild(Button("Discard Plan", [](FView& V) { V.Owner.DiscardPreview(); }));
-			Actions->AddChild(MButton::Create("Copy Plan Report", [Weak] {
+			Actions->AddChild(MNew<MButton>({.Caption = "Copy Plan Report", .OnClick = [Weak] {
 				if (auto V = Weak.lock(); V && V->Owner.PreviewMaintenancePlan)
 					Clipboard::Copy(SerializeAssetCanonicalResavePlanReport(*V->Owner.PreviewMaintenancePlan));
-			}), {}, {.Padding = {6, 0, 6, 0}});
+			}}), {}, {.Padding = {6, 0, 6, 0}});
 			auto Replan = Button("Re-plan", [](FView& V) { V.Owner.PreviewCanonicalResave(); });
 			Actions->AddChild(Replan);
 			Actions->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());

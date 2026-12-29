@@ -64,9 +64,9 @@ namespace Durin::LevelEditor
 
 			auto Action(const char* Name, std::function<void(const Target&)> Run)
 			{
-				auto Button = MButton::Create(Name, [Get = Current, Run] {
+				auto Button = MNew<MButton>({.Caption = Name, .OnClick = [Get = Current, Run] {
 					if (auto T = Get(); T.Client) Run(T);
-				});
+				}});
 				Add(Button, Name);
 				return Button;
 			}
@@ -129,7 +129,7 @@ namespace Durin::LevelEditor
 					Field(Settings) = Values[Index];
 					T.Client->SetViewSettings(Settings);
 				});
-				auto Combo = MComboBox::Create(std::move(Args));
+				auto Combo = MNew<MComboBox>(std::move(Args));
 				Add(Combo, Name);
 				return Combo;
 			}
@@ -194,9 +194,9 @@ namespace Durin::LevelEditor
 				auto Presets = std::make_shared<MHorizontalBox>();
 				for (float Speed : {1.f, 5.f, 25.f, 100.f})
 				{
-					auto Button = MButton::Create(std::format("{:g}", Speed), [Get = Current, Speed] {
+					auto Button = MNew<MButton>({.Caption = std::format("{:g}", Speed), .OnClick = [Get = Current, Speed] {
 						if (auto T = Get(); T.Editor && T.Access.bCanEditCamera) T.Editor->SetMovementSpeed(Speed);
-					});
+					}});
 					Presets->AddChild(Button, FMonaBoxSize::Fill());
 				}
 				Add(Presets, "Speed Presets");
@@ -235,7 +235,7 @@ namespace Durin::LevelEditor
 						if (T.Editor->IsBufferVisualizationModeSelected(Names[I])) return I;
 					return {};
 				};
-				auto Combo = MComboBox::Create(MComboBox::FArguments{}
+				auto Combo = MNew<MComboBox>(MComboBox::FArguments{}
 					.Caption("Buffer Visualization").Options(std::move(Channels.Labels)).FallbackText("Off")
 					.Selection(Bind<std::optional<size_t>>(SelectedChannel))
 					.OnSelect([Get = Current, Names = std::move(Channels.Names)](size_t I) {
@@ -275,9 +275,9 @@ namespace Durin::LevelEditor
 		const std::shared_ptr<MWidget>& Scene) -> void
 	{
 		View = Scene;
-		Button = MButton::Create("Render Options", [Weak = weak_from_this()] {
+		Button = MNew<MButton>({.Caption = "Render Options", .OnClick = [Weak = weak_from_this()] {
 			if (auto Self = Weak.lock()) Self->Open();
-		});
+		}});
 		Button->SetName("RenderOptions");
 		Button->SetStyleRole(&FMonaStyles::Tool);
 		Bar->AddChild(Button, {}, {.Padding = {2, 2, 2, 2}});
@@ -329,7 +329,7 @@ namespace Durin::LevelEditor
 			{
 				auto Slot = std::make_shared<MSizeBox>();
 				Form.Rows->AddChild(Slot);
-				auto Expand = MButton::Create("Buffer Visualization...", [Weak = weak_from_this(),
+				auto Expand = MNew<MButton>({.Caption = "Buffer Visualization...", .OnClick = [Weak = weak_from_this(),
 					Get = Form.Current, Box = std::weak_ptr(Slot), Focus = std::weak_ptr(Shading)] {
 					auto Self = Weak.lock();
 					auto Parent = Box.lock();
@@ -339,7 +339,7 @@ namespace Durin::LevelEditor
 					Parent->SetContent(Channels.Rows);
 					if (Combo) Combo->RequestFocus();
 					else if (auto Initial = Focus.lock()) Initial->RequestFocus();
-				});
+				}});
 				Expand->SetName("ShowBuffers");
 				Slot->SetContent(Expand, {.Padding = {2, 2, 6, 2}});
 			}
@@ -366,7 +366,7 @@ namespace Durin::LevelEditor
 		if (T.Access.bCanEditScene)
 		{
 			Form.Heading("Transform");
-			auto Space = MComboBox::Create(MComboBox::FArguments{}.Caption("Space").Options({"World", "Local", "Parent"})
+			auto Space = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Space").Options({"World", "Local", "Parent"})
 				.Selection(Form.Bind<std::optional<size_t>>([](const Target& T) { return size_t(T.Editor->GetTransformGizmo().GetSpace()); }))
 				.OnSelect([Get = Form.Current](size_t Index) {
 					if (auto T = Get(); T.Editor && T.Access.bCanEditScene)
@@ -403,7 +403,7 @@ namespace Durin::LevelEditor
 		auto Header = std::make_shared<MHorizontalBox>();
 		Header->AddChild(std::make_shared<MLabel>(T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
 			&FMonaStyles::Heading), FMonaBoxSize::Fill());
-		Header->AddChild(MButton::Create("Close", [Weak = std::weak_ptr(Layer)] { if (auto Menu = Weak.lock()) Menu->Close(); }));
+		Header->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [Weak = std::weak_ptr(Layer)] { if (auto Menu = Weak.lock()) Menu->Close(); }}));
 		Content->AddChild(Header);
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Form.Rows);

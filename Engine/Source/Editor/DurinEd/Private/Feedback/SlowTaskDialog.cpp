@@ -29,7 +29,7 @@ namespace Durin
 			AddChild(Track, {}, {.Padding = {22, 0, 22, 12}});
 			auto Footer = std::make_shared<MHorizontalBox>();
 			Footer->AddChild(Elapsed, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-			Cancel = MButton::Create("Cancel", [Weak = std::weak_ptr(SharedThis(this))] { if (auto View = Weak.lock()) View->RequestCancel(); });
+			Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(SharedThis(this))] { if (auto View = Weak.lock()) View->RequestCancel(); }});
 			Footer->AddChild(Cancel);
 			AddChild(Footer, {}, {.Padding = {18, 0, 18, 14}});
 		}

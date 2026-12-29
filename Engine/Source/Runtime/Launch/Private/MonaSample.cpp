@@ -50,7 +50,7 @@ namespace Durin::MonaSample
 				if (Event.Type == EMonaInput::Down)
 				{
 					Original = Value;
-					if (auto Window = Mona::FMonaApplication::FindWidgetWindow(AsWidget()))
+					if (auto Window = Mona::FMonaApplication::FindWidgetWindow(shared_from_this()))
 						Width = Window->GetWindowSize().x;
 					return {.bHandled = true, .bFocus = true, .bCapture = true};
 				}

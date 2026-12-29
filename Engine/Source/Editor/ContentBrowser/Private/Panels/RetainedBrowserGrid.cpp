@@ -1,4 +1,5 @@
 #include "Panels/RetainedBrowserGrid.h"
+#include "Widgets/MListView.h"
 
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/StaticTextureDisplaySource.h"

@@ -119,7 +119,7 @@ namespace Durin::MaterialEditor::Controls
 				const auto& Source = Link->GetOwningNode()->GetView();
 				if (!Pin.bActive) Label += " (unused)";
 				auto Title = std::format("{}  {}.{}", Label, Source.PrimaryLabel, Source.Outputs[Link->DisplayIndex].Name);
-				Panel.AddChild(MButton::Create(Title, [Navigate, Id = Source.Node.Id] { Navigate(Id); }));
+				Panel.AddChild(MNew<MButton>({.Caption = Title, .OnClick = [Navigate, Id = Source.Node.Id] { Navigate(Id); }}));
 				if (!Pin.bSupportsConstant) return;
 				Label += " when disconnected";
 			}

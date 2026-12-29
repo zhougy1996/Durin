@@ -48,15 +48,15 @@ namespace Durin::LevelEditor
 		Box->AddChild(std::make_shared<MLabel>("This action can be undone."));
 		auto Actions = std::make_shared<MHorizontalBox>();
 		auto Weak = std::weak_ptr(Layer);
-		auto Cancel = MButton::Create("Cancel", [Weak] { if (auto Host = Weak.lock()) Host->Close(); });
+		auto Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] { if (auto Host = Weak.lock()) Host->Close(); }});
 		Actions->AddChild(Cancel, FMonaBoxSize::Fill());
-		Actions->AddChild(MButton::Create("Delete", [Weak, Confirm = std::move(Confirm)] {
+		Actions->AddChild(MNew<MButton>({.Caption = "Delete", .OnClick = [Weak, Confirm = std::move(Confirm)] {
 			if (auto Host = Weak.lock())
 			{
 				Host->Close();
 				Confirm();
 			}
-		}), FMonaBoxSize::Fill());
+		}}), FMonaBoxSize::Fill());
 		Box->AddChild(Actions);
 		Layer->Open(Box, Cancel, Background, Restore);
 	}

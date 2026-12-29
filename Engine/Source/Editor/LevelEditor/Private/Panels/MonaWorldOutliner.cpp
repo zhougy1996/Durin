@@ -109,7 +109,7 @@ namespace Durin::LevelEditor
 
 			auto Button(const char* Label, const FMonaUICommand& Command) -> std::shared_ptr<MButton>
 			{
-				return MButton::Create(Label, [List = PanelCommands, Command] { List->TryExecuteAction(Command); });
+				return MNew<MButton>({.Caption = Label, .OnClick = [List = PanelCommands, Command] { List->TryExecuteAction(Command); }});
 			}
 
 		private:
@@ -434,7 +434,7 @@ namespace Durin::LevelEditor
 				}});
 			}
 			auto Filter = std::make_shared<MHorizontalBox>();
-			Search = MSearchBox::Create(MSearchBox::FArguments{}
+			Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
 				.OnTextChanged([Weak](std::string_view Text) {
@@ -467,13 +467,13 @@ namespace Durin::LevelEditor
 					if (auto Set = Owner.Commands.lock()) Set->Outliner.TryExecuteAction(Command);
 				}, CanExecute});
 			}
-			ToggleVisibility = MButton::Create("Hide selected", [Weak, Command = Commands.ToggleVisibility] {
+			ToggleVisibility = MNew<MButton>({.Caption = "Hide selected", .OnClick = [Weak, Command = Commands.ToggleVisibility] {
 				if (auto Self = Weak.lock())
 				{
 					Self->Root->TreeCommands->TryExecuteAction(Command);
 					Self->Tree->RequestFocus();
 				}
-			});
+			}});
 			ToggleVisibility->SetStyleRole(&FMonaStyles::Tool);
 			Footer->AddChild(ToggleVisibility, {}, {.Padding = {4, 0, 0, 0}});
 			Root->AddChild(Footer, {}, {.Padding = {6, 2, 6, 2}});

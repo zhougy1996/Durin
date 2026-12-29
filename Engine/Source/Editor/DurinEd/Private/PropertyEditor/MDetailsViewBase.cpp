@@ -70,8 +70,9 @@ namespace Durin
 		RequestRefresh();
 	}
 
-	auto MDetailsViewBase::Construct() -> void
+	auto MDetailsViewBase::Construct(FArguments InArgs) -> bool
 	{
+		Args = std::move(InArgs);
 		const auto Weak = WeakView();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
 			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event.MemberProperty);
@@ -80,6 +81,7 @@ namespace Durin
 			if (Event.Type == ETransactionObjectEventType::UndoRedo)
 				if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object);
 		});
+		return true;
 	}
 
 	auto MDetailsViewBase::Close() -> void
@@ -253,7 +255,7 @@ namespace Durin
 				Form->DisableHistory();
 				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption));
 			}
-			Form->Search = MSearchBox::Create(MSearchBox::FArguments{}
+			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
 				.InitialText(Filter)
@@ -283,7 +285,7 @@ namespace Durin
 				State.Dirty = true;
 			};
 			auto Toggle = [&](const char* Label, const char* Hint, MDetailsForm::FToggle Flag) {
-				auto Button = MButton::Create(Label, [Switch, Flag] { Switch(Flag); });
+				auto Button = MNew<MButton>({.Caption = Label, .OnClick = [Switch, Flag] { Switch(Flag); }});
 				Button->SetName(Label);
 				Button->SetToolTipText(Hint);
 				Form->Toggles.emplace_back(Button, Flag);
@@ -293,7 +295,7 @@ namespace Durin
 			Toggle("Modified", "Show only properties different from their defaults", &FFilters::Modified);
 			Toggle("Advanced", "Show all advanced properties", &FFilters::Advanced);
 			Area->AddChild(Tools, {0, 1}, {.Padding = {4, 0, 4, 1}});
-			Form->Options = MButton::Create("", [Weak = WeakView(), Host = std::weak_ptr(Form), Switch] {
+			Form->Options = MNew<MButton>({.Caption = "", .OnClick = [Weak = WeakView(), Host = std::weak_ptr(Form), Switch] {
 				auto Self = Weak.lock();
 				auto Panel = Host.lock();
 				if (!Self || !Panel || Self->Form != Panel || !Self->IsCurrent()) return;
@@ -313,7 +315,7 @@ namespace Durin
 				const auto Bounds = Panel->Options->GetArrangedGeometry().Bounds;
 				const PropertyEditor::FDetailMenuHost Menu{Panel, Panel->Menu, Panel->Search->GetInput()};
 				Menu.Open({Bounds.Min.x, Bounds.Max.y}, Panel->Options, std::move(Items));
-			});
+			}});
 			Form->Options->SetName("DetailsViewOptions");
 			Form->Options->SetToolTipText("View Options");
 			Form->Options->SetStyleRole(&FMonaStyles::Tool);
@@ -336,10 +338,10 @@ namespace Durin
 		auto History = std::make_shared<MHorizontalBox>();
 		for (const auto& Command : {Args.Commands->Undo, Args.Commands->Redo})
 		{
-			auto Button = MButton::Create(Command->Name, [Weak, Version, Command] {
+			auto Button = MNew<MButton>({.Caption = Command->Name, .OnClick = [Weak, Version, Command] {
 				if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration && Self->IsCurrent())
 					Self->Args.Commands->Actions->TryExecuteAction(Command);
-			});
+			}});
 			Button->SetCollapsed(TAttribute<bool>::CreateLambda([Actions = std::weak_ptr(Args.Commands->Actions), Command] {
 				const auto List = Actions.lock();
 				return !List || !List->CanExecuteAction(Command);

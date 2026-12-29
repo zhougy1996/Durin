@@ -91,7 +91,25 @@ Call `SetSurface` with logical extent and positive pixels per logical unit. Meas
 - `ClipToBounds` intersects the zone with the allocation. Scroll and table viewports, headers, editable text, splitters, dock stacks and live viewports establish boundaries. Popup roots start their own bounded subtree. An intentional popup shadow can still use a separate paint mask.
 - `OnDemand` adds the intersection when either measured dimension exceeds the allocation. Text, constrained panels and control content use this to prevent overflow. Changes affecting this decision require arrangement. The surface remains the outer limit. Pixel rounding remains in batching and binding.
 
-[Compound widgets and panels](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) keep one ordered child list. Each child has a weak parent, an FMonaSlot for padding and alignment, and placement data determined by the panel type. Call `AddChild(Child, Placement, Slot)` or `SetSlot(Child, Placement, Slot)` on a typed panel. SetSlot replaces both values. Deferred edits validate ownership on application. Removal clears both values. Compound widgets take only the common slot. Start, Center, End and Fill apply inside padding.
+### Construction and slots
+
+[Widget construction](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) uses `MNew<T>` or `MAssignNew(Out, ...)`. The widget defines `FArguments` for named values, attributes, events and content. An optional `FRequired` value precedes the arguments and goes to the C++ constructor. Keep work requiring shared ownership in a private `Construct` accessible to `FMonaBuilder`. It runs once after allocation and returns whether initialization succeeded. A rejected build returns null. Assignment publishes that result after initialization. For example, a button accepts either a caption or default content. The [responsive toolbar](../../../Engine/Source/Runtime/Mona/Public/Widgets/MResponsiveToolbar.h) requires distinct leading, middle and trailing content.
+
+```cpp
+std::shared_ptr<MButton> Apply;
+auto Row = MNew<MHorizontalBox>({.Slots = {
+    {MAssignNew(Apply, {.Caption = "Apply", .OnClick = OnApply})},
+    {Preview, FMonaBoxSize::Fill(), {.Padding = {.Left = 8}}}
+}});
+```
+
+[Containers](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaChildren.cpp) own an ordered sequence of stable slots. A child weakly references its incoming slot. Leaves expose an empty child view, compounds replace a single content slot and panels manage multiple slots. Treat child views as borrowed. Copy the elements when a callback may mutate the list. Validate a full batch before attaching any child. Reject windows, existing owners, cycles, duplicate content and invalid layout. Reorder an exact permutation with `SetChildOrder` to preserve focus, capture and slot identity.
+
+Derive from `TMonaPanel<Placement>` for public edits or `TMonaSlotPanel<Placement>` for a controlled API like the [pass diagram](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp). `SlotAt` exposes the content, typed value and common layout. Start, Center, End and Fill apply inside padding. An optional `IsValid()` on placement rejects invalid values. Placement changes request measurement by default. A placement type can supply `NeedsMeasure(Next)` to narrow invalidation to arrangement. The [list and table types](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListView.h) have a separate header.
+
+Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. `AddChild(Child, Placement, Layout)` and the corresponding `SetSlot` are literal shorthands. A slot's optional `Binding` returns `FSlotSettings` with both placement and layout. The panel samples it with widget attributes. A literal edit removes the previous getter. A weak `GetSlotHandle(Child)` follows the slot through reorders and expires on removal. Deferred edits to a retired slot cannot affect a later attachment of the same child. Keep binding captures weak when referencing an owner.
+
+### Layout controls
 
 [MSizeBox](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaLayout.cpp) measures one child. SetConstraints takes width and height independently. An explicit override, including zero, takes precedence over limits. Otherwise the padded desire is clamped to optional minimum and maximum. Missing or collapsed content measures zero. The parent still controls the actual allotment. Use a non-Fill parent alignment to honor a smaller desired extent.
 
@@ -119,7 +137,7 @@ update on attachment and release resources on detachment.
 
 The [root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) coordinates attachment, deferred edits and interaction ownership. Its [driver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) samples mounted widgets. [Arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaArrangement.cpp) indexes the same proxies used by the [publisher](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaPaintPublisher.cpp). The [router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.cpp) takes a temporary strong path during delivery. Stored paths and scheduled widget work expire on detach, even if the same object immediately returns to the same surface.
 
-On the application thread in a non-Shipping build, call [EnableTracing(true)](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetInspector.cpp) on one root before the mutation. Run the normal tick and update, then call `Inspect(Pixels)` outside dispatch and traversal. Like Pick it can resolve pending layout. The leaf-first result includes disabled hits, ancestor geometry with hit and paint clips, focus and capture, type, optional name, creation site and bound attribute assignment sites. The default creation site identifies base construction in the derived constructor. It may differ from the allocating caller. Inspection never calls getters to read their values.
+On the application thread in a non-Shipping build, call [EnableTracing(true)](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetInspector.cpp) on one root before the mutation. Run the normal tick and update, then call `Inspect(Pixels)` outside dispatch and traversal. Like Pick it can resolve pending layout. The leaf-first result includes disabled hits, ancestor geometry with hit and paint clips, focus and capture, type, optional name, creation site and bound attribute assignment sites. The typed construction helpers record the caller. Direct allocation can instead identify the derived constructor's base initialization. Inspection never calls getters to read their values.
 
 Drain recent events with `TakeTrace()`. Match widget ID and mount generation to distinguish lifetime from attachment. For a bound Outliner label, match the paint invalidation to the picked label, then match the binding owner, mount and site in the ancestor path. A column binding can update multiple child labels. Wake events identify queued widget updates. Structural changes, missing proxies, stale measurements and changed desired sizes explain full fallback. The per-root history discards oldest events at capacity. `EnableTracing(false)` clears it. Returned values hold no widgets, callbacks or render resources.
 
@@ -534,7 +552,7 @@ Use `GetCurrentText()` to read the visible draft or committed value. `SetOnTextC
 Use `MComboBox::FArguments` to bind an optional zero-based index and fallback text. Missing and out-of-range indices display the fallback. Only a user request calls `OnSelect`. Changing the selection from the model dismisses an open menu without invoking the handler.
 
 ```cpp
-auto Picker = MComboBox::Create(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"})
+auto Picker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"})
     .Selection_Weak(Weak, [](auto& Model) { return Model.ModeIndex; })
     .FallbackText("Custom")
     .OnSelect([Weak](size_t Index) {

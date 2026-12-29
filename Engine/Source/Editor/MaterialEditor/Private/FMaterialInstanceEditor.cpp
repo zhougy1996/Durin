@@ -198,18 +198,18 @@ namespace Durin::MaterialEditor
 		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
 		Scroll->AddChild(CreateInspector());
 		auto Bar = Controls::Toolbar(Weak);
-		Bar->AddChild(MButton::Create("Compile", [Weak] {
+		Bar->AddChild(MNew<MButton>({.Caption = "Compile", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
 				RequestMaterialRecompile(*Self->Source);
-		}));
-		Bar->AddChild(MButton::Create("Cancel compile", [Weak] {
+		}}));
+		Bar->AddChild(MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
 				Self->Source->CancelEditCompilation();
-		}));
-		Bar->AddChild(MButton::Create("Preferences", [Weak] {
+		}}));
+		Bar->AddChild(MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
-		}));
+		}}));
 		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
 	}
 
@@ -349,9 +349,9 @@ namespace Durin::MaterialEditor
 				auto Label = Entry.ParameterInfo.Name.ToString();
 				if (Entry.bOrphan)
 				{
-					Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry, Error] {
+					Panel->AddChild(MNew<MButton>({.Caption = "Remove orphan " + Label, .OnClick = [Current, Entry, Error] {
 						if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
-					}));
+					}}));
 					return;
 				}
 				if (!Entry.Definition) return;

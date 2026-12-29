@@ -128,7 +128,7 @@ namespace Durin
 			const auto Weak = std::weak_ptr(Row);
 			auto Indicator = std::make_shared<MStatusIndicator>();
 			auto Label = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-			auto Task = MButton::Create("", [Weak] { if (auto Self = Weak.lock()) Self->Execute(); });
+			auto Task = MNew<MButton>({.Caption = "", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Execute(); }});
 			Row->Task = Task;
 			Task->SetName("StatusAction");
 			Task->SetStyleRole(&FMonaStyles::Tool);
@@ -238,7 +238,7 @@ namespace Durin
 					return Self && Self->GetSurfaceSize().x < 300;
 				});
 			else if (Member == &FStatusBarSource::Activity) Args.Hint("Activity History");
-			auto Button = MEditorTool::Create(Entry(Member), Icon, Args);
+			auto Button = MNew<MEditorTool>({Entry(Member), Icon}, Args);
 			Row->AddChild(Button, {}, {.Padding = {4, 2, 4, 1}, .Vertical = EMonaAlign::Center});
 		};
 		Add(&FStatusBarSource::ContentDrawer, EEditorIcon::Folder);

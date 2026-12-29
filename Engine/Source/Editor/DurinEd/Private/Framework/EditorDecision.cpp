@@ -26,9 +26,9 @@ namespace Durin
 		auto Buttons = std::make_shared<MHorizontalBox>();
 		auto Add = [&](std::string Label, EEditorDecision Choice) {
 			if (Label.empty()) return;
-			auto Button = MButton::Create(std::move(Label), [Weak = std::weak_ptr(Prompt), Choice] {
+			auto Button = MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak = std::weak_ptr(Prompt), Choice] {
 				if (auto P = Weak.lock(); P && !P->Choice) P->Choice = Choice;
-			});
+			}});
 			if (Choice == EEditorDecision::Primary) Button->SetStyleRole(&FMonaStyles::Primary);
 			if (Choice == EEditorDecision::Cancel) Prompt->InitialFocus = Button;
 			Buttons->AddChild(Button, {}, {.Padding = {8, 0, 0, 0}});

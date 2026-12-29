@@ -15,12 +15,11 @@ namespace Durin
 	class MDetailsViewBase : public MCompoundWidget, public IDetailsViewPrivate
 	{
 	public:
-		explicit MDetailsViewBase(FDetailsViewArgs InArgs) : Args(std::move(InArgs)) {}
+		using FArguments = FDetailsViewArgs;
 		auto SetObject(DObject* Object, bool bForceRefresh) -> void override;
 		auto SetObjects(std::span<DObject* const> Objects, bool bForceRefresh) -> void override;
 		auto ForceRefresh() -> void override;
 		~MDetailsViewBase() override;
-		auto Construct() -> void override;
 		auto AsWidget() -> std::shared_ptr<MWidget> override { return shared_from_this(); }
 		auto FocusSearch() -> void override;
 		auto FinishActiveEdit(bool bCommit) -> bool override;
@@ -32,6 +31,8 @@ namespace Durin
 		std::vector<std::shared_ptr<IDetailLayoutBuilder>> DetailLayouts;
 
 	private:
+		friend struct FMonaBuilder;
+		auto Construct(FArguments InArgs) -> bool;
 		auto CanTick() const -> bool override { return true; }
 		auto Tick(const FMonaGeometry&, double, float) -> void override;
 		auto WeakView() -> std::weak_ptr<MDetailsViewBase> { return std::static_pointer_cast<MDetailsViewBase>(shared_from_this()); }

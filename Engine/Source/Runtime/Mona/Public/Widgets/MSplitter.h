@@ -41,7 +41,7 @@ namespace Durin
 
 	// Pane indices stay stable across collapse and expansion. Content-sized panes
 	// use nullopt and keep their desired length during fractional resizes.
-	class MSplitter final : public TMonaStyled<MFixedPanel, &FMonaStyles::Splitter>
+	class MSplitter final : public TMonaStyled<TMonaSlotPanel<FMonaSplitTrack>, &FMonaStyles::Splitter>
 	{
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
@@ -56,13 +56,19 @@ namespace Durin
 		// unbound splitter commits the drag itself.
 		using FOnResizeRequested = std::function<void(size_t Before, float BeforeShare, size_t After, float AfterShare)>;
 
-		MONA_API static auto Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FOnResizeRequested OnResizeRequested = {})
-			-> std::shared_ptr<MSplitter>;
+		using FRequired = EMonaOrientation;
+		struct FArguments
+		{
+			std::vector<FPane> Panes;
+			FOnResizeRequested OnResizeRequested;
+		};
 		// Restore owner state without committing a user gesture or replacing pane content.
 		MONA_API auto SetShare(size_t Index, float Share) -> bool;
-		auto GetShare(size_t Index) const -> std::optional<float> { return Sizes.at(Index).Share; }
+		auto GetShare(size_t Index) const -> std::optional<float> { return Index < PaneCount ? SlotAt(Index).Value.Share : std::nullopt; }
 
 	private:
+		friend struct FMonaBuilder;
+		MONA_API auto Construct(FArguments Args) -> bool;
 		class MHandle;
 		struct FLayout
 		{
@@ -102,7 +108,7 @@ namespace Durin
 
 		bool Horizontal;
 		FMonaSplitterStyle Style;
-		std::vector<FMonaSplitTrack> Sizes;
+		size_t PaneCount = 0;
 		FOnResizeRequested OnResizeRequested;
 		mutable FLayout Layout{};
 		std::optional<FDrag> Drag;

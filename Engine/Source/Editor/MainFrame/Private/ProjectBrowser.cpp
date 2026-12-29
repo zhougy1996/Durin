@@ -1,4 +1,5 @@
 #include "ProjectBrowser.h"
+#include "Widgets/MListView.h"
 #include "Application/MonaApplication.h"
 #include "Dialogs/FileDialog.h"
 #include "Widgets/MWindow.h"
@@ -66,11 +67,11 @@ namespace Durin::MainFrame
 		auto Header = std::make_shared<MHorizontalBox>();
 		Header->AddChild(std::make_shared<MLabel>("Recent Projects", &FMonaStyles::Heading), FMonaBoxSize::Fill(),
 			{.Vertical = EMonaAlign::Center});
-		Header->AddChild(MButton::Create("Open Other Project...", [Weak] {
+		Header->AddChild(MNew<MButton>({.Caption = "Open Other Project...", .OnClick = [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto V = Weak.lock(); V && V->IsMounted()) V->Browse();
 			});
-		}));
+		}}));
 		View->AddChild(Header, {}, {.Padding = {16, 16, 16, 8}});
 		if (!StartupError.empty())
 			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::ErrorText), {}, {.Padding = {16, 0, 16, 8}});
@@ -110,15 +111,15 @@ namespace Durin::MainFrame
 		View->Message = std::make_shared<MEllipsisLabel>("");
 		View->AddChild(View->Message, {}, {.Padding = {16, 6, 16, 6}});
 		auto Actions = std::make_shared<MHorizontalBox>();
-		View->Remove = MButton::Create("Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
+		View->Remove = MNew<MButton>({.Caption = "Remove from Recent", .OnClick = WithSelection(&FProjectBrowser::RemoveRecent)});
 		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
 		Actions->AddChild(View->Remove);
 		Actions->AddChild(std::make_shared<MLabel>(""), FMonaBoxSize::Fill());
 		if (View->Close)
-			Actions->AddChild(MButton::Create("Back to Current Project", [Weak] {
+			Actions->AddChild(MNew<MButton>({.Caption = "Back to Current Project", .OnClick = [Weak] {
 				if (auto V = Weak.lock()) V->Close();
-			}), {}, {.Padding = {0, 0, 8, 0}});
-		View->Open = MButton::Create("Open", List->Activate);
+			}}), {}, {.Padding = {0, 0, 8, 0}});
+		View->Open = MNew<MButton>({.Caption = "Open", .OnClick = List->Activate});
 		View->Open->SetStyleRole(&FMonaStyles::Primary);
 		Actions->AddChild(View->Open);
 		View->AddChild(Actions, {}, {.Padding = {16, 0, 16, 16}});

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Widgets/MListView.h"
 #include "Panels/ContentBrowserQuery.h"
 #include "Assets/ContentBrowserThumbnailView.h"
 #include "Widgets/MControls.h"

@@ -2023,7 +2023,7 @@ namespace
 		IRetainedWorkspace& Session = LevelToolkit;
 		FMonaWidgetRoot Surface;
 		ASSERT_TRUE(Surface.SetSurface({680, 360}, 2));
-		auto Background = MButton::Create("Workspace", [] {});
+		auto Background = MNew<MButton>({.Caption = "Workspace", .OnClick = [] {}});
 		auto Layer = std::make_shared<MModalLayer>();
 		auto Overlay = std::make_shared<MOverlay>();
 		Overlay->AddChild(Background);

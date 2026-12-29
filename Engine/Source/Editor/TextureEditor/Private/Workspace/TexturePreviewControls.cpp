@@ -40,12 +40,12 @@ namespace Durin::TextureEditor
 		Viewport->OnZoom = Zoom;
 		auto Box = std::make_shared<MVerticalBox>();
 		auto Line = std::make_shared<MHorizontalBox>();
-		Line->AddChild(MButton::Create("Fit", [Zoom, Weak = std::weak_ptr(Viewport)] {
+		Line->AddChild(MNew<MButton>({.Caption = "Fit", .OnClick = [Zoom, Weak = std::weak_ptr(Viewport)] {
 			if (auto Canvas = Weak.lock()) Canvas->ResetPan();
 			Zoom(0);
-		}));
-		Line->AddChild(MButton::Create("1:1", [Zoom] { Zoom(1); }));
-		auto Channel = MComboBox::Create(MComboBox::FArguments{}.Caption("Channel").Options({"RGBA", "Red", "Green", "Blue", "Alpha"})
+		}}));
+		Line->AddChild(MNew<MButton>({.Caption = "1:1", .OnClick = [Zoom] { Zoom(1); }}));
+		auto Channel = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Channel").Options({"RGBA", "Red", "Green", "Blue", "Alpha"})
 			.Selection(ReadSelection([](auto& Self, const auto& Id) {
 				return size_t(Self.Mode == ETextureEditorMode::Volume
 					? Self.VolumePreviewStates.at(Id).Channel : Self.PreviewStates.at(Id).SelectedChannel);
@@ -62,7 +62,7 @@ namespace Durin::TextureEditor
 		Line->AddChild(Channel, FMonaBoxSize::Fill());
 		if (Cast<DTexture2D>(&Texture))
 		{
-			auto Source = MComboBox::Create(MComboBox::FArguments{}.Caption("Data").Options({"Built", "Source"})
+			auto Source = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Data").Options({"Built", "Source"})
 				.Selection(ReadSelection([](auto& Self, const auto&) {
 					return size_t(Self.WorkspaceView->bUseSource);
 				}))
@@ -74,7 +74,7 @@ namespace Durin::TextureEditor
 				return Self && Self->WorkspaceView->bCanSwitchSource;
 			}));
 			Line->AddChild(Source, FMonaBoxSize::Fill());
-			auto Interpretation = MComboBox::Create(MComboBox::FArguments{}.Caption("Display").Options({"Auto", "Raw", "Normal"})
+			auto Interpretation = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Display").Options({"Auto", "Raw", "Normal"})
 				.Selection(ReadSelection([](auto& Self, const auto& Id) {
 					return size_t(Self.PreviewStates.at(Id).Interpretation);
 				}))
@@ -86,7 +86,7 @@ namespace Durin::TextureEditor
 		}
 		else
 		{
-			auto Axis = MComboBox::Create(MComboBox::FArguments{}.Caption("Axis").Options({"XY", "XZ", "YZ"})
+			auto Axis = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Axis").Options({"XY", "XZ", "YZ"})
 				.Selection(ReadSelection([](auto& Self, const auto& Id) {
 					return size_t(Self.VolumePreviewStates.at(Id).Axis);
 				}))

@@ -51,8 +51,8 @@ namespace Durin
 		FMonaWidgetRoot Root;
 		Root.SetStyleSource(Theme.GetSource());
 		auto Bar = std::make_shared<MClippingHorizontalBox>();
-		auto First = MButton::Create("Save", [] {});
-		auto Last = MButton::Create("Reimport from a different source file...", [] {});
+		auto First = MNew<MButton>({.Caption = "Save", .OnClick = [] {}});
+		auto Last = MNew<MButton>({.Caption = "Reimport from a different source file...", .OnClick = [] {}});
 		Bar->AddCommand(First);
 		Bar->AddCommand(Last);
 		int Uses = 0;
@@ -95,7 +95,7 @@ namespace Durin
 			.CanExecute = [&] { return Enabled; },
 			.IsChecked = [&] { return Playing; },
 			.IsVisible = [&] { return Visible; }}));
-		auto Tool = MEditorTool::Create(FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play,
+		auto Tool = MNew<MEditorTool>({FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play},
 			MEditorTool::FArguments{}.CheckedIcon(EEditorIcon::Stop));
 		FMonaWidgetRoot Root;
 		Root.SetSurface({200, 50}, 1);
@@ -305,7 +305,7 @@ namespace Durin
 		Floating.SetSurface({320, 300}, 1.5f);
 		Primary.SetStyleSource(Publisher.GetSource());
 		Floating.SetStyleSource(Publisher.GetSource());
-		auto Combo = MComboBox::Create("Window", {"Viewport", "Details"}, [](size_t) { ADD_FAILURE(); });
+		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Window").Options({"Viewport", "Details"}).OnSelect([](size_t) { ADD_FAILURE(); }));
 		auto Bar = std::make_shared<MVerticalBox>();
 		Bar->AddChild(Combo);
 		auto Edit = std::make_shared<MEditableText>("Draft", [](const std::string&, EMonaTextCommit) {

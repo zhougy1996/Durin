@@ -130,7 +130,7 @@ namespace Durin::MainFrame
 			Root->AddChild(Error);
 			auto Footer = std::make_shared<MHorizontalBox>();
 			Footer->AddChild(std::make_shared<MWrappedLabel>("Preferences save automatically. Use Apply for Maps."), FMonaBoxSize::Fill());
-			Footer->AddChild(MButton::Create("Close", std::move(Close)));
+			Footer->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = std::move(Close)}));
 			Root->AddChild(Footer, {}, {.Padding = {8, 4, 8, 8}});
 		}
 		Search->ResetText("");
@@ -175,14 +175,14 @@ namespace Durin::MainFrame
 				if (Page.bProject != Project) continue;
 				if (Heading) List->AddChild(std::make_shared<MLabel>(Project ? "Project" : "Editor", &FMonaStyles::Heading));
 				Heading = false;
-				auto Button = MButton::Create(Page.Label, [Weak = weak_from_this(), Id = Page.Id, Token = Generation] {
+				auto Button = MNew<MButton>({.Caption = Page.Label, .OnClick = [Weak = weak_from_this(), Id = Page.Id, Token = Generation] {
 					if (auto Self = Weak.lock(); Self && Self->Generation == Token
 						&& Self->SelectedPage != Id)
 					{
 						Self->SelectedPage = Id;
 						Self->Rebuild(true);
 					}
-				});
+				}});
 				if (Page.Id == SelectedPage) Button->SetStyleRole(&FMonaStyles::Primary);
 				List->AddChild(Button);
 			}
@@ -262,7 +262,7 @@ namespace Durin::MainFrame
 	{
 		Note(std::move(Label));
 		const bool Known = Index < Options.size();
-		auto Combo = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Options))
+		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Options))
 			.Selection(Known ? std::optional(Index) : std::nullopt).FallbackText("Custom")
 			.OnSelect([Current = Guard(), Save](size_t Next) {
 				if (auto Self = Current()) Self->Finish(Save(Next));
@@ -310,14 +310,14 @@ namespace Durin::MainFrame
 
 	auto FEditorSettingsWindow::Action(std::string Label, bool Enabled, std::function<bool(std::string&)> Execute) -> void
 	{
-		auto Button = MButton::Create(std::move(Label), [Current = Guard(), Execute] {
+		auto Button = MNew<MButton>({.Caption = std::move(Label), .OnClick = [Current = Guard(), Execute] {
 			if (auto Self = Current())
 			{
 				std::string Message;
 				const bool Accepted = Execute(Message);
 				Self->Finish(Accepted, std::move(Message));
 			}
-		});
+		}});
 		Button->SetEnabled(Enabled);
 		if (!Buttons)
 		{

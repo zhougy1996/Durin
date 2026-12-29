@@ -1,4 +1,5 @@
 #include "Widgets/MControls.h"
+#include "Widgets/MListView.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Fonts/MonaFontServices.h"
 
@@ -146,15 +147,20 @@ namespace Durin
 		PaintControl(Out, Bounds, Clip, Frame, *this, IsPressed() && IsHovered());
 	}
 
-	auto MButton::Create(TAttribute<std::string> Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style)
-		-> std::shared_ptr<MButton>
+	auto MButton::Construct(FArguments Args) -> bool
 	{
-		auto Button = std::make_shared<MButton>(std::move(OnClick));
-		auto Label = std::make_shared<MLabel>(std::move(Caption));
-		Button->CaptionLabel = Label;
-		Button->SetContent(Label);
-		Button->InitializeStyle(std::move(Style));
-		return Button;
+		if (Args.Caption && Args.Content) return false;
+		if (Args.Caption)
+		{
+			auto Label = std::make_shared<MLabel>(std::move(*Args.Caption));
+			CaptionLabel = Label;
+			Args.Content = std::move(Label);
+		}
+		if (!SetContent(Args.Content, Args.Layout)) return false;
+		Click = std::move(Args.OnClick);
+		HoverChanged = std::move(Args.OnHoverChanged);
+		InitializeStyle(std::move(Args.Style));
+		return true;
 	}
 
 	auto MButton::ApplyStyle(const FMonaButtonStyle& Style) -> void
@@ -290,42 +296,40 @@ namespace Durin
 		});
 	}
 
-	auto MFilterButton::Create(const FArguments& Args) -> std::shared_ptr<MFilterButton>
+	auto MFilterButton::Construct(const FArguments& Args) -> bool
 	{
-		if (Args._Labels.empty()) return {};
-		auto Button = std::make_shared<MFilterButton>();
-		Button->Artwork = Args._Icon;
-		Button->FilterCount = Args._Labels.size();
-		for (const auto& Label : Args._Labels) Button->Options.push_back({Label});
+		if (Args._Labels.empty()) return false;
+		Artwork = Args._Icon;
+		FilterCount = Args._Labels.size();
+		for (const auto& Label : Args._Labels) Options.push_back({Label});
 		if (!Args._ResetLabel.empty())
-			Button->Options.push_back({Args._ResetLabel, {.CanExecute = [CanReset = Args._CanReset] { return CanReset.Get(); }}});
-		Button->Select = [Count = Button->FilterCount, Choose = Args._OnSelect](size_t Index) {
+			Options.push_back({Args._ResetLabel, {.CanExecute = [CanReset = Args._CanReset] { return CanReset.Get(); }}});
+		Select = [Count = FilterCount, Choose = Args._OnSelect](size_t Index) {
 			if (Choose) Choose(Index == Count ? std::nullopt : std::optional(Index));
 		};
-		Button->Row = std::make_shared<MHorizontalBox>();
-		Button->Image = std::make_shared<MImage>();
-		Button->ValueLabel = std::make_shared<MEllipsisLabel>("");
-		Button->Arrow = std::make_shared<MStateImage>();
-		Button->Row->AddChild(Button->Image, {}, {.Vertical = EMonaAlign::Center});
-		Button->Row->AddChild(Button->ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
-		Button->Row->AddChild(Button->Arrow);
-		auto* Self = Button.get();
-		auto UpdateLabel = [Self] {
-			Self->ValueLabel->SetCollapsed(Self->Compact.Get() || !Self->Selected.Get().value_or(0));
+		Row = std::make_shared<MHorizontalBox>();
+		Image = std::make_shared<MImage>();
+		ValueLabel = std::make_shared<MEllipsisLabel>("");
+		Arrow = std::make_shared<MStateImage>();
+		Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
+		Row->AddChild(ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+		Row->AddChild(Arrow);
+		auto UpdateLabel = [this] {
+			ValueLabel->SetCollapsed(Compact.Get() || !Selected.Get().value_or(0));
 		};
-		auto Selection = Args._Selection.Transform([Count = Button->FilterCount](size_t Index) {
+		auto Selection = Args._Selection.Transform([Count = FilterCount](size_t Index) {
 			return std::optional<size_t>{Index < Count ? Index : 0};
 		});
-		Button->Selected.Assign(*Button, std::move(Selection), [Self, UpdateLabel](std::optional<size_t> Index) {
-			Self->DismissPopup();
-			const auto& Label = Self->Options[*Index].Label.Get();
-			Self->ValueLabel->SetText(Label);
-			Self->SetToolTipText(Label);
+		Selected.Assign(*this, std::move(Selection), [this, UpdateLabel](std::optional<size_t> Index) {
+			DismissPopup();
+			const auto& Label = Options[*Index].Label.Get();
+			ValueLabel->SetText(Label);
+			SetToolTipText(Label);
 			UpdateLabel();
-			Self->OnStyleChanged();
+			OnStyleChanged();
 		});
-		Button->Compact.Assign(*Button, Args._Compact, [UpdateLabel](bool) { UpdateLabel(); });
-		return Button;
+		Compact.Assign(*this, Args._Compact, [UpdateLabel](bool) { UpdateLabel(); });
+		return true;
 	}
 
 	auto MFilterButton::ApplyStyle(const FMonaComboStyle& Value) -> void
@@ -338,29 +342,21 @@ namespace Durin
 		Image->SetBrush(std::move(Brush));
 	}
 
-	auto MComboBox::Create(std::string Caption, std::vector<std::string> Options, FSelect Select, std::optional<FMonaComboStyle> Style)
-		-> std::shared_ptr<MComboBox>
+	auto MComboBox::Construct(FArguments Args) -> bool
 	{
-		return Create({._Caption = std::move(Caption), ._Options = std::move(Options),
-			._OnSelect = std::move(Select), ._Style = std::move(Style)});
-	}
-
-	auto MComboBox::Create(FArguments Args) -> std::shared_ptr<MComboBox>
-	{
-		auto Combo = std::shared_ptr<MComboBox>(new MComboBox);
-		for (auto& Text : Args._Options) Combo->Options.push_back({std::move(Text)});
-		Combo->Select = std::move(Args._OnSelect);
-		Combo->Row = std::make_shared<MHorizontalBox>();
-		Combo->Caption = std::make_shared<MLabel>(std::move(Args._Caption));
-		Combo->ValueLabel = std::make_shared<MEllipsisLabel>("");
-		Combo->Arrow = std::make_shared<MStateImage>();
-		Combo->Caption->SetCollapsed(Combo->Caption->GetText().empty());
-		Combo->Row->AddChild(Combo->Caption);
-		Combo->Row->AddChild(Combo->ValueLabel, FMonaBoxSize::Fill());
-		Combo->Row->AddChild(Combo->Arrow);
-		Combo->InitializeStyle(std::move(Args._Style));
-		Combo->SetSelection(std::move(Args._Selection), std::move(Args._FallbackText));
-		return Combo;
+		for (auto& Text : Args._Options) Options.push_back({std::move(Text)});
+		Select = std::move(Args._OnSelect);
+		Row = std::make_shared<MHorizontalBox>();
+		Caption = std::make_shared<MLabel>(std::move(Args._Caption));
+		ValueLabel = std::make_shared<MEllipsisLabel>("");
+		Arrow = std::make_shared<MStateImage>();
+		Caption->SetCollapsed(Caption->GetText().empty());
+		Row->AddChild(Caption);
+		Row->AddChild(ValueLabel, FMonaBoxSize::Fill());
+		Row->AddChild(Arrow);
+		InitializeStyle(std::move(Args._Style));
+		SetSelection(std::move(Args._Selection), std::move(Args._FallbackText));
+		return true;
 	}
 
 	auto MComboBox::SetFitOptions(bool Enabled) -> void
@@ -373,7 +369,7 @@ namespace Durin
 
 	auto MComboBox::ComputeDesiredSize() const -> FVector2f
 	{
-		auto Desired = MWidget::ComputeDesiredSize();
+		auto Desired = MContainerWidget::ComputeDesiredSize();
 		if (!OptionMeasure) return Desired;
 		auto& Measure = *OptionMeasure;
 		const auto& Text = GetComboStyle().Button.Label.Text;
@@ -666,7 +662,7 @@ namespace Durin
 
 	auto MMenuAnchor::MMenu::Option(size_t Index) const -> std::shared_ptr<MOption>
 	{
-		return std::static_pointer_cast<MOption>(GetChildren().at(Index));
+		return std::static_pointer_cast<MOption>(GetChildren()[Index]);
 	}
 
 	auto MMenuAnchor::MMenu::Deepest() -> std::shared_ptr<MMenu>

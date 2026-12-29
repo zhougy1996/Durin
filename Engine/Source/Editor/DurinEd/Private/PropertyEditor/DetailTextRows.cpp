@@ -66,7 +66,7 @@ namespace Durin
 						auto Columns = std::make_shared<PropertyEditor::MDetailColumns>(ColumnSize);
 						auto Line = std::make_shared<MHorizontalBox>();
 						Line->AddChild(Row.Value, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-						auto Copy = MButton::Create("Copy", [Text = Row.Value] { Clipboard::Copy(Text->GetText()); });
+						auto Copy = MNew<MButton>({.Caption = "Copy", .OnClick = [Text = Row.Value] { Clipboard::Copy(Text->GetText()); }});
 						Copy->SetName("CopyDetailValue");
 						Copy->SetStyleRole(&FMonaStyles::Tool);
 						Line->AddChild(Copy);

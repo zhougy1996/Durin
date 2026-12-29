@@ -6,9 +6,9 @@ namespace Durin::PropertyEditor
 {
 	auto MDetailRowBox::Reconcile(std::vector<std::shared_ptr<MWidget>> Order) -> void
 	{
-		if (Order == GetChildren()) return;
+		if (std::ranges::equal(Order, GetChildren())) return;
 		const std::unordered_set<std::shared_ptr<MWidget>> Keep(Order.begin(), Order.end());
-		const auto Previous = GetChildren();
+		const auto Previous = std::ranges::to<std::vector>(GetChildren());
 		for (const auto& Child : Previous)
 			if (!Keep.contains(Child)) RemoveChild(Child);
 		for (const auto& Child : Order)
@@ -51,13 +51,13 @@ namespace Durin::PropertyEditor
 		Title = Header;
 		if (Save)
 		{
-			auto Button = std::make_shared<MButton>([Weak = weak_from_this()] {
+			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
 				{
 					const bool Open = Self->Body->IsCollapsed();
 					Self->Expand(Open);
 				}
-			});
+			}});
 			Button->SetName("DetailsGroup");
 			Button->SetContent(Header);
 			Button->SetStyleRole(&FMonaStyles::Tool);

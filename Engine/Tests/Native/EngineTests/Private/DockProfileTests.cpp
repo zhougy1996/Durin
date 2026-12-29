@@ -15,7 +15,7 @@
 #include "Widgets/MWindow.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 #include "gtest/gtest.h"
 
 namespace Durin::MainFrame

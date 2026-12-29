@@ -537,7 +537,7 @@ namespace Durin
 		std::vector<bool> Changes;
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({160, 40}, 1));
-		auto Button = MButton::Create("Pass", [] {});
+		auto Button = MNew<MButton>({.Caption = "Pass", .OnClick = [] {}});
 		Button->SetOnHoverChanged([&](bool Inside) { Changes.push_back(Inside); });
 		ASSERT_TRUE(Root.SetContent(Button));
 		Root.Update();

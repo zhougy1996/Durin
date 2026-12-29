@@ -1,4 +1,5 @@
 #include "Panels/MActivityHistory.h"
+#include "Widgets/MListView.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
 #include "Widgets/MControls.h"
@@ -41,25 +42,25 @@ namespace Durin::MainFrame
 				// Completion must not turn a pending Cancel press into an action invocation.
 				if (Item.CanCancel())
 				{
-					Cancel = MButton::Create("Cancel", [Owner, Target = Id] {
+					Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Owner, Target = Id] {
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().RequestCancel(Target);
-					});
+					}});
 					Cancel->SetName("ActivityAction");
 					Body->AddChild(Cancel, {}, {.Vertical = EMonaAlign::Center});
 				}
 				if (Item.Action)
 				{
-					Action = MButton::Create(Item.Action->Label, [Owner, Target = Id] {
+					Action = MNew<MButton>({.Caption = Item.Action->Label, .OnClick = [Owner, Target = Id] {
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().InvokeAction(Target);
-					});
+					}});
 					Action->SetName("ActivityAction");
 					if (Item.Action->IsEnabled) Action->SetEnabled(TAttribute<bool>::CreateLambda(Item.Action->IsEnabled));
 					Body->AddChild(Action, {}, {.Vertical = EMonaAlign::Center});
 				}
 				if (Toast)
-					Body->AddChild(MButton::Create("Dismiss", [Owner, Target = Id] {
+					Body->AddChild(MNew<MButton>({.Caption = "Dismiss", .OnClick = [Owner, Target = Id] {
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().Dismiss(Target);
-					}), {}, {.Vertical = EMonaAlign::Center});
+					}}), {}, {.Vertical = EMonaAlign::Center});
 				Update(Item);
 			}
 
@@ -167,9 +168,9 @@ namespace Durin::MainFrame
 		auto Toolbar = std::make_shared<MHorizontalBox>();
 		Toolbar->AddChild(Summary = std::make_shared<MLabel>("No activity this session", &FMonaStyles::Heading),
 			FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		Clear = MButton::Create("Clear history", [Owner = Host] {
+		Clear = MNew<MButton>({.Caption = "Clear history", .OnClick = [Owner = Host] {
 			if (auto* Current = Owner.Get()) Current->GetNotificationManager().ClearHistory();
-		});
+		}});
 		Toolbar->AddChild(Clear);
 		AddChild(Toolbar);
 		List = std::make_shared<MListView>(56.f, [Owner = Host](int32 I, std::shared_ptr<MWidget>) {

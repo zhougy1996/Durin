@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Source audit complete at Durin `686236d42`. Stages 0 and 1 passed the correctness gates. Stage 2 is next on the widget path. The audit compared local UE 5.8.0, CL 53629095 (`Engine/Build/Build.version`), with Engine and Sandbox. UE paths below are relative to `Engine/Source/Runtime` under the inspected installation at `E:/Programs/Epic Games/UE_5.8`. The findings establish code paths and ownership. They do not measure performance or certify desktop behavior.
+Source audit complete at Durin `686236d42`. Stages 0 through 2 passed their correctness gates. Stage 3 is next on the widget path. The audit compared local UE 5.8.0, CL 53629095 (`Engine/Build/Build.version`), with Engine and Sandbox. UE paths below are relative to `Engine/Source/Runtime` under the inspected installation at `E:/Programs/Epic Games/UE_5.8`. The findings establish code paths and ownership. They do not measure performance or certify desktop behavior.
 
 The [migration roadmap](../Roadmaps/MonaRetainedEditorUI.md#m6-dependency-audit) records retirement of immediate editor implementations. Keep its outstanding host and performance checks, [UX replay](MonaEditorUXPolish.md#current-status) and [UI refinement](MonaEditorUIRefinement.md#current-status) independent. This plan owns runtime mechanisms and their consumer migrations. It does not reopen panel adoption or prescribe editor appearance.
 
@@ -27,8 +27,8 @@ Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typ
 
 | Priority | UE reference | Durin evidence and decision |
 | --- | --- | --- |
-| P0 · construction | `SlateCore/Public/Widgets/DeclarativeSyntaxSupport.h`, `SWidget.h`, `SCompoundWidget.h` | [Argument macros](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) cover arguments, attributes and events. [MWidget.cpp](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MWidget.cpp) has an empty base `Construct()`. Factories, constructors and post-allocation `Build` coexist. Establish one typed construction boundary with named content, slots, weak callbacks and source metadata. |
-| P0 · children | `SlateCore/Public/Layout/Children.h`, `SlotBase.h`, `Layout/WidgetSlotWithAttributeSupport.h` | [MWidget.h](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) stores parent slot and a closed `FPlacementData` variant on the child. It also declares panels, rows and lists. Move placement and its bindings into panel-owned typed slots. Keep attachment, cycle prevention and interaction retirement generic. |
+| P0 · construction | `SlateCore/Public/Widgets/DeclarativeSyntaxSupport.h`, `SWidget.h`, `SCompoundWidget.h` | [Argument macros](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) cover arguments, attributes and events. [MWidget.cpp](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MWidget.cpp) had an empty base `Construct()` at audit time. Stage 2 now provides a shared construction boundary for typed arguments, named content, slots, events and creation sites. |
+| P0 · children | `SlateCore/Public/Layout/Children.h`, `SlotBase.h`, `Layout/WidgetSlotWithAttributeSupport.h` | [MWidget.h](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) stored a closed `FPlacementData` variant on the child at audit time. Stage 2 moved placement and bindings into panel-owned typed slots and separated table declarations. Attachment, cycle prevention and interaction retirement remain generic. |
 | P0 · attributes | `SlateCore/Public/Types/SlateAttributeDescriptor.h`, `SlateAttributeMetaData.h` | [TAttribute and TMonaAttribute](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) support literals, weak getters, comparison and change handlers. `BindAttribute` keys registrations by member address. `Update` visits bound widgets before its clean return. Add typed dependency order, visibility prerequisites, movable slot registrations and explainable invalidation. An arbitrary getter still needs sampling unless its source can notify. |
 | P0 · scheduling | `SWidget::RegisterActiveTimer`, `SlateCore/Public/Application/SlateApplicationBase.h`, `Slate/Private/Framework/Application/SlateApplication.cpp` around `UpdateAnyActiveTimersArePending` | [TickWidgets and Update](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp) already distinguish frame ticks, coalesced requests, attribute evaluation and volatile paint. Menu delays and caret blink depend on updates. Add cancellable deadlines, explicit wake reasons and a common test clock. UI idleness cannot suspend game frames or viewport production. |
 | P0 · layout and invalidation | `SlateCore/Private/FastUpdate/SlateInvalidationRoot.cpp`, `SlateInvalidationWidgetList.h`, `Slate/Public/Widgets/SInvalidationPanel.h` | [Invalidation](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaInvalidationRoot.cpp) has proxies, dirty leaves, volatile membership and partial paint. Child order, visibility and scale can force full rebuilds. `ArrangeTree` rebuilds the hit grid. Separate invalidation processing from publication, localize work where correctness permits and retain a full reference path. |
@@ -90,10 +90,10 @@ Depends on 0. Outcome is an inspectable surface with one authoritative tree and 
 
 Depends on 1. Outcome is a reusable panel and control authoring model.
 
-- [ ] Introduce typed arguments, required constructor data, default and named content, event binding and an assign-to form. Invoke control initialization once after shared ownership exists. Reject ambiguous attachment before publishing partial children.
-- [ ] Give leaf, compound and panel widgets distinct child access. Move padding, alignment and placement into typed panel slots with stable binding lifetime. Remove the placement variant and table declarations from the base header. Keep the same slot APIs for runtime edits and construction.
-- [ ] Migrate box, overlay, grid, splitter and a custom editor panel. Finish callers in Engine and Sandbox before removing obsolete factories or empty lifecycle hooks.
-- [ ] Gate on a new panel with its own slot type requiring no base-widget edit, safe slot removal during callbacks, retained focus on reorder and correct paint, navigation and hit order. Check shared-header consumers and the core and viewport suites.
+- [x] Introduce typed arguments, required constructor data, default and named content, event binding and an assign-to form. Invoke control initialization once after shared ownership exists. Reject ambiguous attachment before publishing partial children.
+- [x] Give leaf, compound and panel widgets distinct child access. Move padding, alignment and placement into typed panel slots with stable binding lifetime. Remove the placement variant and table declarations from the base header. Keep the same slot APIs for runtime edits and construction.
+- [x] Migrate box, overlay, grid, splitter and a custom editor panel. Finish callers in Engine and Sandbox before removing obsolete factories or empty lifecycle hooks.
+- [x] Gate on a new panel with its own slot type requiring no base-widget edit, safe slot removal during callbacks, retained focus on reorder and correct paint, navigation and hit order. Check shared-header consumers and the core and viewport suites.
 
 ### Stage 3: Make attributes dependency-aware
 
@@ -214,11 +214,23 @@ In each of the four captures (level, level-full, play, play-full), all 600 sampl
 
 ### Stage 1 evidence
 
-The [surface guide](../Runtime/Application/MonaWidgets.md#inspecting-a-surface) describes the split and how to inspect a live row. Like Slate's weak paths, widget IDs and invalidation events, observations identify their source without owning it. The inspector is a programmatic development API. Allocation-site forwarding through typed construction belongs to Stage 2. A derived constructor can currently report its base construction site.
+The [surface guide](../Runtime/Application/MonaWidgets.md#inspecting-a-surface) describes the split and how to inspect a live row. Like Slate's weak paths, widget IDs and invalidation events, observations identify their source without owning it. The inspector is a programmatic development API. Stage 2 forwards the creation site from typed construction. Direct allocation can still report the base initialization site.
 
 [Retained tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) cover remounting during tick with a pending update, inspector ownership and clips, trace isolation, retirement, self-removal and cancellation on shutdown. [Outliner](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaWorldOutlinerTests.cpp) checks the direct actor setter through the disabled label's paint invalidation to the ancestor that owns the binding. The same suite exercises filtered visibility, undo and row reuse. The headless gate does not certify platform input or desktop appearance.
 
 Release `build all` passed. The five Stage 0 suites plus `EditorShellTests`, `InputActionTests` and `SandboxGameplayTests` passed with both fixture variables enabled. All 2640 paired observations in `verified.csv` matched the Stage 0 element counts. Counts are diagnostic only. The publication comparisons and interaction assertions are the correctness checks. Native window captures belong to Stage 0. No new foreground session was required for this refactor.
+
+### Stage 2 evidence
+
+The [widget guide](../Runtime/Application/MonaWidgets.md#construction-and-slots) describes typed construction, assignment and panel authoring. Shared ownership precedes control initialization. The required argument goes to the C++ constructor. Buttons, combo boxes, search, filter and editor tools now use the same entry point across Engine and Sandbox. Plain widgets can still use direct allocation.
+
+[Containers](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaChildren.cpp) validate complete batches and retain ordered slots. Box, overlay, grid, [splitter](../../Engine/Source/Runtime/Mona/Private/Widgets/MSplitter.cpp) and the editor [pass diagram](../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp) own placement. Bound slots use the current widget attribute driver. Dependency scheduling remains in Stage 3.
+
+[Retained tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) cover a custom panel, focus, navigation, paint and hit order after reordering, stale handles after reattachment, numeric desired size and removal during a getter. [Control tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) reject ambiguous default and named content without adopting siblings and exercise event delivery.
+
+Release `build all` and the separate `EditorGridVulkanTests` build passed. The eight Stage 1 suites plus `EditorPropertyTests` passed with both fixtures enabled. All 2640 paired observations in `slots2.csv` matched Stage 0 element counts. No desktop or GPU test ran in this stage.
+
+The full `EditorHostToolTests` run reproduced the known `FLevelMapLifecycleTests.SaveAllCancellationBelongsToOneEditorTask` failure. The [second save](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp) left the package dirty even in isolation. All remaining host cases passed together, including the migrated modal workspace test. The cancellation assertion is unchanged.
 
 ## Validation and handoff
 

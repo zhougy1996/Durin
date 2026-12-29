@@ -1,4 +1,5 @@
 #include "Panels/PythonScriptPanel.h"
+#include "Widgets/MListView.h"
 #include "Misc/FilePath.h"
 #include "DurinPythonModule.h"
 #include "Editor/EditorEngine.h"
@@ -140,14 +141,14 @@ namespace Durin::MainFrame
         View->Input->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Owner.IsBusy(); }, true));
         View->Input->SetToolTipText("Absolute path or path relative to the project directory");
         Row->AddChild(View->Input, FMonaBoxSize::Fill());
-        View->Run = MButton::Create("Run", [Weak] {
+        View->Run = MNew<MButton>({.Caption = "Run", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Run();
-        });
+        }});
         View->Run->SetStyleRole(&FMonaStyles::Primary);
         Row->AddChild(View->Run, {}, {.Padding = {8, 0, 4, 0}});
-        View->Cancel = MButton::Create("Cancel", [Weak] {
+        View->Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Cancel();
-        });
+        }});
         Row->AddChild(View->Cancel);
         Root->AddChild(Row, {}, {.Padding = {10, 4, 10, 8}});
         View->Notice = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
@@ -156,14 +157,14 @@ namespace Durin::MainFrame
         Header->AddChild(std::make_shared<MLabel>("Output", &FMonaStyles::Heading));
         View->Status = std::make_shared<MLabel>("", &FMonaStyles::Status);
         Header->AddChild(View->Status, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-        View->Copy = MButton::Create("Copy output", [Weak] {
+        View->Copy = MNew<MButton>({.Caption = "Copy output", .OnClick = [Weak] {
             auto Current = Weak.lock();
             if (!Current || !Current->Owner.Result) return;
             const auto& Result = *Current->Owner.Result;
             auto Text = Result.Output;
             if (!Text.empty() && !Text.ends_with('\n') && !Result.Error.empty()) Text += '\n';
             if (!Clipboard::Copy(Text + Result.Error)) Current->Owner.Message = "Could not copy script output.";
-        });
+        }});
         Header->AddChild(View->Copy);
         Root->AddChild(Header, {}, {.Padding = {10, 4, 10, 6}});
         View->List = std::make_shared<MListView>(26.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {

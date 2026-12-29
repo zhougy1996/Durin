@@ -61,10 +61,10 @@ namespace Durin::MaterialEditor
 		auto View = std::make_shared<MMaterialStatistics>();
 		View->Summary = std::make_shared<MWrappedLabel>("");
 		View->AddChild(View->Summary);
-		View->AddChild(MButton::Create("Measure source size", [Owner, Weak = std::weak_ptr(View)] {
+		View->AddChild(MNew<MButton>({.Caption = "Measure source size", .OnClick = [Owner, Weak = std::weak_ptr(View)] {
 			auto Editor = Owner.lock();
 			if (auto Self = Weak.lock(); Self && Editor && Editor->IsActiveEditor()) Self->bMeasure = true;
-		}));
+		}}));
 		return View;
 	}
 

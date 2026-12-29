@@ -4,9 +4,9 @@
 
 #include "Input/InputCoreTypes.h"
 #include "Math/Vector.h"
+#include "Misc/AssertionMacros.h"
 #include "Rendering/MonaDrawElements.h"
 #include "MonaCoreAPI.h"
-#include "Widgets/MListSelection.h"
 #include "Widgets/MonaAttribute.h"
 
 namespace Durin
@@ -69,6 +69,7 @@ namespace Durin
 			return Padding.Left >= 0 && Padding.Right >= 0 && Padding.Top >= 0 && Padding.Bottom >= 0
 				&& std::isfinite(Padding.Left + Padding.Right) && std::isfinite(Padding.Top + Padding.Bottom);
 		}
+		MONACORE_API auto Align(FVector2f Desired, FMonaRect Bounds) const -> FMonaRect;
 		auto operator==(const FMonaSlot&) const -> bool = default;
 	};
 
@@ -113,6 +114,7 @@ namespace Durin
 				&& (Rule == EMonaSizeRule::Auto || Rule == EMonaSizeRule::StretchContent
 					|| (Rule == EMonaSizeRule::Stretch && Grow > 0));
 		}
+		auto NeedsMeasure(const FMonaBoxSize& Next) const -> bool { return Limits != Next.Limits; }
 		auto operator==(const FMonaBoxSize&) const -> bool = default;
 	};
 
@@ -268,6 +270,37 @@ namespace Durin
 		size_t Value = SIZE_MAX;
 	};
 
+	struct FMonaChildSlot
+	{
+		explicit FMonaChildSlot(std::shared_ptr<MWidget> Child, FMonaSlot InLayout = {})
+			: Content(std::move(Child)), Layout(InLayout) {}
+		virtual ~FMonaChildSlot() = default;
+		const std::shared_ptr<MWidget> Content;
+		FMonaSlot Layout;
+		std::weak_ptr<MWidget> Owner;
+
+		virtual auto IsValid() const -> bool { return Layout.IsValid(); }
+		virtual auto Update(FMonaChildSlot& Proposal) -> EMonaInvalidateWidgetReason { return ApplyLayout(Proposal.Layout); }
+		auto ApplyLayout(FMonaSlot Next) -> EMonaInvalidateWidgetReason
+		{
+			if (Layout == Next) return EMonaInvalidateWidgetReason::None;
+			const bool Measure = Layout.Padding != Next.Padding;
+			Layout = Next;
+			return Measure ? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Arrange;
+		}
+	};
+
+	struct FMonaSlotContent
+	{
+		auto operator()(const std::shared_ptr<FMonaChildSlot>& Slot) const -> const std::shared_ptr<MWidget>&
+		{
+			return Slot->Content;
+		}
+	};
+	using FMonaChildView = std::ranges::transform_view<
+		std::ranges::ref_view<const std::vector<std::shared_ptr<FMonaChildSlot>>>, FMonaSlotContent>;
+
+
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
 	public:
@@ -278,11 +311,13 @@ namespace Durin
 #endif
 		DURIN_NONCOPYABLE(MWidget)
 		MONACORE_API virtual ~MWidget() = default;
-		MONACORE_API virtual auto Construct() -> void;
-		MONACORE_API virtual auto AsWidget() -> std::shared_ptr<MWidget>;
 		virtual auto IsWindow() -> bool { return false; }
 
-		auto GetParent() const -> std::shared_ptr<MWidget> { return ParentWidget.lock(); }
+		auto GetParent() const -> std::shared_ptr<MWidget>
+		{
+			auto Slot = Incoming.lock();
+			return Slot ? Slot->Owner.lock() : nullptr;
+		}
 		auto SetName(FName InName) -> MWidget* { Name = InName; return this; }
 		auto GetName() const -> FName { return Name; }
 		MONACORE_API auto SetToolTipText(std::string_view Text, std::string_view Shortcut = {}) -> void;
@@ -338,13 +373,13 @@ namespace Durin
 		virtual auto IsVerticalScrollOwner() const -> bool { return false; }
 		// Return the applied offset so outer owners can use the translated rectangle.
 		virtual auto RevealRect(FMonaRect) -> float { return 0; }
-		struct FRowRequest
+		struct FNavigationRequest
 		{
 			FMonaRect Bounds{};
-			// Losing focus during realization is valid only if the source row left the viewport.
+			// Realization may retire the source before the destination is ready.
 			std::function<std::shared_ptr<MWidget>(bool LostSource)> Resolve;
 		};
-		virtual auto RequestAdjacentRow(const MWidget&, bool) const -> FRowRequest { return {}; }
+		virtual auto RequestAdjacentChild(const MWidget&, bool) const -> FNavigationRequest { return {}; }
 		// Only registered peers of the active menu can bypass outside-press dismissal.
 		virtual auto GetMenuOwner() const -> std::shared_ptr<MWidget> { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.
@@ -362,15 +397,13 @@ namespace Durin
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		MONACORE_API auto CanChange() const -> bool;
-		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
+		MONACORE_API virtual auto GetChildren() const -> const FMonaChildView&;
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
 		// Only arranged subscribers run. Return true when this sample changes paint.
 		MONACORE_API auto SetVolatilePaint(bool Active) -> void;
 		virtual auto UpdateVolatilePaint(double TimeSeconds) -> bool { return true; }
-		// Reorder an exact permutation without detaching surviving interactive subtrees.
-		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
-		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
-		MONACORE_API virtual auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void;
+		virtual auto ComputeDesiredSize() const -> FVector2f { return {}; }
+		virtual auto OnArrangeChildren(FMonaRect, const FArrangeChild&) const -> void {}
 		// Root changes can occur during tree edits. Schedule structural work for the next update.
 		virtual auto OnRootChanged() -> void {}
 		MONACORE_API auto RequestWidgetUpdate() -> void;
@@ -419,27 +452,16 @@ namespace Durin
 		friend struct FMonaEventRouter;
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
-		friend class MPanel;
-		friend class MFixedPanel;
-		friend class MCompoundWidget;
-		friend class MTableViewBase;
-		template<typename> friend class TMonaPanel;
-		using FPlacementData = std::variant<std::monostate, FMonaBoxSize, int32, FMonaGridCell>;
-		virtual auto OnSlotsChanged() -> void {}
-		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
-		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}, FPlacementData Data = {}) -> bool;
-		MONACORE_API auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
+		friend struct FMonaBuilder;
+		friend class MContainerWidget;
+		template<typename> friend class TMonaSlotPanel;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
 		auto Measure() -> void;
 
 		FName Name;
 		std::shared_ptr<const FMonaToolTip> ToolTip;
-		std::weak_ptr<MWidget> ParentWidget;
-		// Each child has one incoming edge. Only its parent can configure this slot.
-		FMonaSlot ParentSlot;
-		FPlacementData PlacementData;
-		std::vector<std::shared_ptr<MWidget>> Children;
+		std::weak_ptr<FMonaChildSlot> Incoming;
 		template<typename, EMonaInvalidateWidgetReason, bool> friend class TMonaAttribute;
 		struct FAttributeBinding
 		{
@@ -480,26 +502,130 @@ namespace Durin
 		}, AffectsVisibility, Site);
 	}
 
-	class MCompoundWidget : public MWidget
+	// Construction publishes the result only once all required content has been accepted.
+	struct FMonaBuilder
 	{
-	protected:
-		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
+		template<typename T, typename... Required>
+		static auto Make(std::source_location Site, typename T::FArguments Args, Required&&... Values) -> std::shared_ptr<T>
 		{
-			return EditChild(EEdit::Replace, Child, Slot);
+			auto Result = std::shared_ptr<T>(new T(std::forward<Required>(Values)...));
+#if !DURIN_BUILD_SHIPPING
+			Result->CreationSite = Site;
+#endif
+			if (!Result->Construct(std::move(Args))) return {};
+			return Result;
 		}
 	};
 
-	class MFixedPanel : public MWidget
+	template<typename T>
+	auto MNew(typename T::FArguments Args, std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	{
+		return FMonaBuilder::Make<T>(Site, std::move(Args));
+	}
+
+	template<typename T>
+	auto MNew(typename T::FRequired Required, typename T::FArguments Args,
+		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	{
+		return FMonaBuilder::Make<T>(Site, std::move(Args), std::move(Required));
+	}
+
+	template<typename T>
+	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FArguments Args,
+		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	{
+		return Out = MNew<T>(std::move(Args), Site);
+	}
+
+	template<typename T>
+	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FRequired Required, typename T::FArguments Args,
+		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	{
+		return Out = MNew<T>(std::move(Required), std::move(Args), Site);
+	}
+
+	// Slots stay at fixed addresses. Reordering changes only the owning sequence.
+	class MContainerWidget : public MWidget
+	{
+		friend class MCompoundWidget;
+		friend class MFixedPanel;
+		template<typename> friend class TMonaSlotPanel;
+		using FSlots = std::vector<std::shared_ptr<FMonaChildSlot>>;
+		FSlots Slots;
+		FMonaChildView View{std::as_const(Slots), {}};
+		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
+		MONACORE_API auto Edit(EEdit Operation, std::shared_ptr<FMonaChildSlot> Slot) -> bool;
+		MONACORE_API auto Attach(FSlots Batch, bool Prepend = false) -> bool;
+		MONACORE_API auto CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool;
+		auto Remove(const std::shared_ptr<MWidget>& Child) -> bool
+		{
+			auto Slot = Child ? Child->Incoming.lock() : nullptr;
+			return Slot && Edit(EEdit::Remove, std::move(Slot));
+		}
+
+	protected:
+		virtual auto OnSlotsChanged() -> void {}
+		virtual auto BindSlot(const std::shared_ptr<FMonaChildSlot>&) -> void {}
+		auto SlotChanged(EMonaInvalidateWidgetReason Reason = EMonaInvalidateWidgetReason::ChildOrder) -> void
+		{
+			if (Reason == EMonaInvalidateWidgetReason::None) return;
+			OnSlotsChanged();
+			Invalidate(Reason);
+		}
+		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
+		auto GetChildren() const -> const FMonaChildView& final { return View; }
+		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+	};
+
+	class MCompoundWidget : public MContainerWidget
+	{
+	public:
+		struct FArguments
+		{
+			std::shared_ptr<MWidget> Content;
+			FMonaSlot Layout;
+		};
+
+	protected:
+		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
+		{
+			return Edit(EEdit::Replace, std::make_shared<FMonaChildSlot>(Child, Slot));
+		}
+
+	private:
+		friend struct FMonaBuilder;
+		auto Construct(FArguments Args) -> bool { return ReplaceContent(Args.Content, Args.Layout); }
+	};
+
+	class MFixedPanel : public MContainerWidget
 	{
 	protected:
-		auto AppendChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Append, Child); }
+		auto AppendChild(const std::shared_ptr<MWidget>& Child) -> bool
+		{
+			return Edit(EEdit::Append, std::make_shared<FMonaChildSlot>(Child));
+		}
+		auto PrependChild(const std::shared_ptr<MWidget>& Child) -> bool
+		{
+			return Edit(EEdit::Prepend, std::make_shared<FMonaChildSlot>(Child));
+		}
+		auto DetachChild(const std::shared_ptr<MWidget>& Child) -> bool
+		{
+			return Remove(Child);
+		}
+		auto AttachChildren(std::initializer_list<std::shared_ptr<MWidget>> Children) -> bool
+		{
+			FSlots Batch;
+			for (const auto& Child : Children) Batch.push_back(std::make_shared<FMonaChildSlot>(Child));
+			return Attach(std::move(Batch));
+		}
 	};
 
 	class MPanel : public MFixedPanel
 	{
 	public:
 		auto AddChild(const std::shared_ptr<MWidget>& Child) -> bool { return AppendChild(Child); }
-		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
+		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return DetachChild(Child); }
 	};
 
 	class MSizeBox : public MCompoundWidget
@@ -519,23 +645,165 @@ namespace Durin
 
 	// The panel type fixes which placement data may be submitted with a child.
 	template<typename Placement>
-	class TMonaPanel : public MWidget
+	class TMonaSlotPanel : public MContainerWidget
 	{
-	public:
-		auto AddChild(const std::shared_ptr<MWidget>& Child, Placement Value = {}, FMonaSlot Slot = {}) -> bool
+	protected:
+		struct FSlotSettings
 		{
-			return EditChild(EEdit::Append, Child, Slot, Value);
-		}
-		auto SetSlot(const std::shared_ptr<MWidget>& Child, Placement Value, FMonaSlot Slot = {}) -> bool
+			Placement Value{};
+			FMonaSlot Layout{};
+		};
+		using FGetSlot = std::function<FSlotSettings()>;
+		struct FSlotArguments
 		{
-			return EditChild(EEdit::Configure, Child, Slot, Value);
+			std::shared_ptr<MWidget> Content;
+			Placement Value{};
+			FMonaSlot Layout{};
+			FGetSlot Binding;
+		};
+		struct FArguments { std::vector<FSlotArguments> Slots; };
+
+		// A callback bound to a removed slot cannot edit a later attachment of the same child.
+		class FSlotHandle
+		{
+			friend class TMonaSlotPanel;
+			std::weak_ptr<FMonaChildSlot> Slot;
+
+		public:
+			auto Set(Placement Value, FMonaSlot Layout = {}) const -> bool
+			{
+				auto Live = Slot.lock();
+				auto Owner = Live ? Live->Owner.lock() : nullptr;
+				return Owner && static_cast<TMonaSlotPanel&>(*Owner).SetSlot(Live->Content, std::move(Value), Layout);
+			}
+			auto IsValid() const -> bool
+			{
+				auto Live = Slot.lock();
+				return Live && !Live->Owner.expired();
+			}
+		};
+
+		auto GetSlotHandle(const std::shared_ptr<MWidget>& Child) const -> FSlotHandle
+		{
+			FSlotHandle Handle;
+			if (Child && Child->GetParent().get() == this) Handle.Slot = Child->Incoming;
+			return Handle;
 		}
-		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
+		auto AddSlot(FSlotArguments Args) -> bool
+		{
+			return Edit(EEdit::Append, std::make_shared<FSlot>(std::move(Args)));
+		}
+		auto AddChild(const std::shared_ptr<MWidget>& Child, Placement Value = {}, FMonaSlot Layout = {}) -> bool
+		{
+			return AddSlot({Child, std::move(Value), Layout});
+		}
+		auto SetSlot(FSlotArguments Args) -> bool
+		{
+			return Edit(EEdit::Configure, std::make_shared<FSlot>(std::move(Args)));
+		}
+		auto SetSlot(const std::shared_ptr<MWidget>& Child, Placement Value, FMonaSlot Layout = {}) -> bool
+		{
+			return SetSlot({Child, std::move(Value), Layout});
+		}
+		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool
+		{
+			return Remove(Child);
+		}
 
 	protected:
-		static auto PlacementOf(const MWidget& Child) -> const Placement& { return std::get<Placement>(Child.PlacementData); }
-		static auto LayoutOf(const MWidget& Child) -> const FMonaSlot& { return Child.ParentSlot; }
-		static auto Align(const MWidget& Child, FMonaRect Bounds) -> FMonaRect { return Child.AlignIn(Bounds); }
+		struct FSlot final : FMonaChildSlot
+		{
+			explicit FSlot(FSlotArguments Args)
+				: FMonaChildSlot(std::move(Args.Content), Args.Layout), Value(std::move(Args.Value))
+			{
+				if (Args.Binding) Binding = std::make_shared<FGetSlot>(std::move(Args.Binding));
+			}
+			Placement Value;
+			std::shared_ptr<FGetSlot> Binding;
+
+			auto IsValid() const -> bool override
+			{
+				if constexpr (requires { Value.IsValid(); })
+					if (!Value.IsValid()) return false;
+				return Layout.IsValid();
+			}
+			auto Update(FMonaChildSlot& Proposal) -> EMonaInvalidateWidgetReason override
+			{
+				auto& Next = static_cast<FSlot&>(Proposal);
+				Binding = std::move(Next.Binding);
+				return Apply({std::move(Next.Value), Next.Layout});
+			}
+			auto Apply(FSlotSettings Next) -> EMonaInvalidateWidgetReason
+			{
+				if (!Next.Layout.IsValid()) return EMonaInvalidateWidgetReason::None;
+				if constexpr (requires { Next.Value.IsValid(); })
+					if (!Next.Value.IsValid()) return EMonaInvalidateWidgetReason::None;
+				auto Reason = ApplyLayout(Next.Layout);
+				if constexpr (std::equality_comparable<Placement>)
+					if (Value == Next.Value) return Reason;
+				bool Measure = true;
+				if constexpr (requires { Value.NeedsMeasure(Next.Value); }) Measure = Value.NeedsMeasure(Next.Value);
+				Value = std::move(Next.Value);
+				return Measure || Reason == EMonaInvalidateWidgetReason::Layout
+					? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Arrange;
+			}
+		};
+
+		auto SlotAt(size_t Index) const -> const FSlot& { return static_cast<const FSlot&>(*Slots.at(Index)); }
+		auto SlotAt(size_t Index) -> FSlot& { return static_cast<FSlot&>(*Slots.at(Index)); }
+		auto SlotCount() const -> size_t { return Slots.size(); }
+		auto SlotOf(const MWidget& Child) const -> const FSlot&
+		{
+			require(Child.GetParent().get() == this);
+			return static_cast<const FSlot&>(*Child.Incoming.lock());
+		}
+		auto Align(const MWidget& Child, FMonaRect Bounds) const -> FMonaRect
+		{
+			return SlotOf(Child).Layout.Align(Child.GetCachedDesiredSize(), Bounds);
+		}
+		auto AttachSlots(std::vector<FSlotArguments> Args) -> bool
+		{
+			FSlots Batch;
+			Batch.reserve(Args.size());
+			for (auto& Arg : Args) Batch.push_back(std::make_shared<FSlot>(std::move(Arg)));
+			return Attach(std::move(Batch));
+		}
+
+	private:
+		friend struct FMonaBuilder;
+		auto Construct(FArguments Args) -> bool { return AttachSlots(std::move(Args.Slots)); }
+
+		auto BindSlot(const std::shared_ptr<FMonaChildSlot>& BaseSlot) -> void final
+		{
+			auto Slot = std::static_pointer_cast<FSlot>(BaseSlot);
+			if (!Slot->Binding) return BindAttribute(Slot.get(), false, {}, {});
+			BindAttribute(Slot.get(), false, std::source_location::current(), [this, Weak = std::weak_ptr(Slot)] {
+				auto Live = Weak.lock();
+				if (!Live) return;
+				// The getter may remove this slot, rebind it or replace the entire surface.
+				const auto Source = Live->Binding;
+				const auto Mount = MountGeneration;
+				auto Sample = (*Source)();
+				if (Mount != MountGeneration || Source != Live->Binding || Live->Owner.lock().get() != this) return;
+				SlotChanged(Live->Apply(std::move(Sample)));
+			});
+		}
+	};
+
+	template<typename Placement>
+	class TMonaPanel : public TMonaSlotPanel<Placement>
+	{
+	public:
+		using Base = TMonaSlotPanel<Placement>;
+		using typename Base::FArguments;
+		using typename Base::FSlotArguments;
+		using typename Base::FSlotSettings;
+		using typename Base::FSlotHandle;
+		using Base::GetSlotHandle;
+		using Base::AddSlot;
+		using Base::AddChild;
+		using Base::SetSlot;
+		using Base::RemoveChild;
 	};
 
 	class MOverlay : public TMonaPanel<int32>
@@ -597,224 +865,11 @@ namespace Durin
 		MHorizontalBox() : MBoxPanel(true) {}
 	};
 
-	class MListView;
-	enum class EMonaItemDropZone { AboveItem, OntoItem, BelowItem };
-
-	// Optional direct child of a keyed list. Selection and keyboard focus belong to the list.
-	class MTableRowBase : public MCompoundWidget
+	class MLeafWidget : public MWidget
 	{
-		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
-
-	public:
-		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
-		MONACORE_API auto GetOwnerList() const -> std::shared_ptr<MListView>;
-		MONACORE_API auto GetIndexInList() const -> std::optional<int32>;
-		MONACORE_API auto GetItemId() const -> std::optional<FMonaListItemId>;
-		MONACORE_API auto IsItemSelected() const -> bool;
-		MONACORE_API auto IsItemSelectable() const -> bool;
-		MONACORE_API auto HasSelectorFocus() const -> bool;
-		MONACORE_API auto GetItemDropZone() const -> std::optional<EMonaItemDropZone>;
-
 	protected:
-		// Return the proposed zone, redirect it, or reject with nullopt. Commit only in OnAcceptDrop.
-		MONACORE_API virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const
-			-> std::optional<EMonaItemDropZone>;
-		MONACORE_API virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool;
-		auto OnDragLeave(const FMonaDragDropEvent&) -> void override { DropZone.reset(); }
-		MONACORE_API auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
-		MONACORE_API auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
-		MONACORE_API auto OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void override;
-		virtual auto InitializeRow() -> void {}
-		virtual auto ResetRow() -> void {}
-		MONACORE_API virtual auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation>;
-		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-
-	private:
-		friend class MListView;
-		MONACORE_API auto IsCaptureGeometryValid() const -> bool override;
-		auto ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>;
-		std::optional<EMonaItemDropZone> DropZone;
-		float HoverSeconds = 0;
-		std::weak_ptr<MListView> Owner;
-		int32 Index = -1;
-		FMonaListItemId Item;
-		FVector2f PressPosition{};
-		uint64 PressRevision = 0;
-		bool bDeferred = false;
+		auto GetChildren() const -> const FMonaChildView& final { return MWidget::GetChildren(); }
 	};
-
-	// Logical units. Offset and viewport describe the scrolling body only.
-	struct FMonaTableScrollMetrics
-	{
-		float Offset, Viewport, Content;
-		auto MaxOffset() const -> float { return std::max(0.f, Content - Viewport); }
-		auto ThumbFraction() const -> float { return Content > Viewport ? Viewport / Content : 1.f; }
-		auto Position() const -> float { return MaxOffset() > 0 ? std::clamp(Offset / MaxOffset(), 0.f, 1.f) : 0.f; }
-	};
-
-	// A vertical virtual viewport. Derived views map visible lines to model items and widgets.
-	class MTableViewBase : public MWidget
-	{
-	public:
-		using FOnScrolled = std::function<void(FMonaTableScrollMetrics)>;
-		auto GetOffset() const -> float { return Offset; }
-		auto GetLineHeight() const -> float { return LineHeight; }
-		auto IsPendingRefresh() const -> bool { return bRefresh; }
-		// Measured lists use the line height as a minimum and an offscreen estimate.
-		MONACORE_API auto GetLineOffset(int32 Index) const -> float;
-		MONACORE_API auto GetLineAtOffset(float Position) const -> int32;
-		MONACORE_API auto GetContentHeight() const -> float;
-		MONACORE_API auto GetScrollMetrics() const -> FMonaTableScrollMetrics;
-		MONACORE_API auto SetScrollOffset(float Value) -> bool;
-		MONACORE_API auto ScrollBy(float Delta) -> bool;
-		MONACORE_API auto SetOnScrolled(FOnScrolled Callback) -> void;
-		MONACORE_API auto ScrollAtEdge(FVector2f Position, float DeltaSeconds) -> bool;
-
-	protected:
-		MONACORE_API explicit MTableViewBase(float InLineHeight);
-		enum class ERowEdge { Start, End };
-		MONACORE_API auto InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool;
-		MONACORE_API auto RemoveRow(const std::shared_ptr<MWidget>& Row) -> bool;
-		MONACORE_API auto RequestListRefresh() -> void;
-		auto GetRefreshVersion() const -> uint64 { return Generation; }
-		MONACORE_API auto LineBounds(int32 Index) const -> FMonaRect;
-		virtual auto GetLineCount() const -> int32 = 0;
-		virtual auto ResolveOffset(bool Reset) -> float { return Offset; }
-		virtual auto OnManualScroll() -> void {}
-		virtual auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void = 0;
-		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
-		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
-		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-
-	private:
-		auto GetClipping() const -> EMonaClipping final { return EMonaClipping::ClipToBounds; }
-		auto IsVerticalScrollOwner() const -> bool final { return true; }
-		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
-		auto HasDynamicChildren() const -> bool final { return true; }
-		auto ApplyOffset(float Value) -> bool;
-		friend class MListView;
-		// Empty for uniform tables. Otherwise includes a trailing total-height sentinel.
-		std::vector<float> LineOffsets;
-		const float LineHeight;
-		float Offset = 0, PublishedOffset = 0;
-		uint64 Generation = 0;
-		bool bRefresh = false;
-		FOnScrolled OnScrolled;
-	};
-
-	// Fixed-height by default. A generator receives only detached widgets for recycling.
-	class MListView : public MTableViewBase
-	{
-	public:
-		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
-		using FGenerateItem = std::function<std::shared_ptr<MWidget>(FMonaListItemId, std::shared_ptr<MWidget>)>;
-		using FSource = std::shared_ptr<const FMonaListItemsSource>;
-		MONACORE_API MListView(float InRowHeight, FGenerate InGenerate);
-		MONACORE_API MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate);
-		// Count refresh resets index bindings. Snapshot refresh retains rows by identity.
-		MONACORE_API auto RefreshItems(int32 Count) -> bool;
-		MONACORE_API virtual auto RefreshItems(FSource Items) -> bool;
-		auto GetItemsSource() const -> FSource { return Source; }
-		// Keyed lists can retain measured heights across source refreshes.
-		MONACORE_API auto EnableMeasuredRows() -> void;
-		MONACORE_API auto RebuildList() -> void;
-
-		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
-		auto GetSelection() const -> const FMonaListSelectionModel& { return Selection; }
-		MONACORE_API auto GetSelectedItems() const -> std::vector<FMonaListItemId>;
-		MONACORE_API auto SetSelectionMode(EMonaSelectionMode Mode) -> bool;
-		MONACORE_API auto SetOnSelectionChanged(FSelectionChanged Callback) -> void;
-		// An owner may consume user gestures before the list changes membership.
-		enum class ESelectionIntent { Press, Release, Clear, SelectAll, Navigate, Activate };
-		enum class EPressResult { Reject, Handle, Defer };
-		using FSelectionIntent = std::function<EPressResult(ESelectionIntent, FMonaListItemId, EKeyModFlags)>;
-		MONACORE_API auto SetOnSelectionIntent(FSelectionIntent Callback) -> void;
-		using FOnMouseButtonDoubleClick = std::function<void(FMonaListItemId)>;
-		auto SetOnMouseButtonDoubleClick(FOnMouseButtonDoubleClick Callback) -> void
-		{
-			if (CanChange()) OnMouseButtonDoubleClick = std::move(Callback);
-		}
-		// Hosts may reserve Ctrl+Space for an enclosing command scope.
-		auto SetControlSpaceSelectionEnabled(bool Enabled) -> void
-		{
-			if (CanChange()) bControlSpaceSelection = Enabled;
-		}
-		auto SetSelectAllCommand(std::shared_ptr<const FMonaUICommandInfo> Command) -> void
-		{
-			if (CanChange()) SelectAllCommand = std::move(Command);
-		}
-		// Project unique IDs and cursor together. A local highlight is outside selectable ranges.
-		MONACORE_API auto SetSelectionProjection(std::span<const FMonaListItemId> Items, FMonaListItemId Cursor,
-			FMonaListItemId Local = {}) -> void;
-		// Selection commands return whether membership changed.
-		MONACORE_API auto SetSelection(FMonaListItemId Item) -> bool;
-		MONACORE_API auto SetItemSelection(FMonaListItemId Item, bool Selected) -> bool;
-		MONACORE_API auto SetItemsSelection(std::span<const FMonaListItemId> Items, bool Selected) -> bool;
-		MONACORE_API auto SelectRange(FMonaListItemId To, bool Additive = false) -> bool;
-		MONACORE_API auto SelectAll() -> bool;
-		MONACORE_API auto ClearSelection() -> bool;
-
-		MONACORE_API auto RequestScrollIntoView(FMonaListItemId Item) -> bool;
-		// Lookups describe mounted rows only. A pending refresh revokes the old mapping.
-		// Borrow the mounted rows only until the next layout or source change.
-		auto GetRealizedRows() const -> std::span<const std::shared_ptr<MWidget>>
-		{
-			if (IsPendingRefresh() || Source != BoundSource) return {};
-			return GetChildren();
-		}
-		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
-		MONACORE_API auto GetVisibleRow(FMonaListItemId Item) const -> std::shared_ptr<MWidget>;
-		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
-
-	protected:
-		auto NotifyDoubleClick(FMonaListItemId Item) -> void
-		{
-			if (auto Callback = OnMouseButtonDoubleClick) Callback(Item);
-		}
-		auto CancelRowPress() -> void { ++RowInteractionRevision; }
-		// Default table rows defer drag policy to the view. Custom row overrides take priority.
-		virtual auto BeginRowDrag(FMonaListItemId) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
-		virtual auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const -> bool { return false; }
-		virtual auto DropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool { return false; }
-		virtual auto UpdateRowHover(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId, float) -> void {}
-		MONACORE_API auto NavigationSelect(FMonaListItemId Item, const FMonaInput& Event) -> void;
-		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
-		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-
-	private:
-		MONACORE_API auto RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest override;
-		auto GetLineCount() const -> int32 override { return ItemCount(); }
-		auto OnManualScroll() -> void override { ScrollTarget.reset(); }
-		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
-		MONACORE_API auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override;
-		friend class MTableRowBase;
-		FOnMouseButtonDoubleClick OnMouseButtonDoubleClick;
-		uint64 RowInteractionRevision = 0;
-		auto MeasureRows() -> float;
-		auto UpdateRows(int32 Begin, int32 End, bool Reset) -> void;
-		auto SelectOnClick(FMonaListItemId Item, EKeyModFlags Mods) -> void;
-		auto RequestRefresh() -> void;
-		auto GenerateRow(int32 Index, std::shared_ptr<MWidget> Row) const -> std::shared_ptr<MWidget>;
-		using EOperation = FMonaListSelectionModel::EOperation;
-		auto SupportsKeyboardFocus() const -> bool override { return Selection.GetMode() != EMonaSelectionMode::None; }
-		auto ApplySelection(EOperation Operation, FMonaListItemId Item, EMonaSelectInfo Info) -> bool;
-		auto NotifySelection(bool Changed, EMonaSelectInfo Info, bool PresentationChanged = false) -> void;
-		FMonaListSelectionModel Selection;
-		FSelectionChanged OnSelectionChanged;
-		FSelectionIntent OnSelectionIntent;
-		std::shared_ptr<const FMonaUICommandInfo> SelectAllCommand;
-		FMonaListItemId LocalHighlight;
-		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
-		std::variant<FGenerate, FGenerateItem> Generate;
-		FSource Source, BoundSource;
-		std::vector<std::shared_ptr<MWidget>> SpareRows;
-		std::optional<FMonaListItemId> ScrollTarget;
-		int32 Count = 0;
-		int32 First = 0;
-		bool bControlSpaceSelection = true;
-	};
-
-	class MLeafWidget : public MWidget {};
 
 	class MBox : public MLeafWidget
 	{

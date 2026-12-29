@@ -21,7 +21,7 @@ namespace Durin::PropertyEditor
 		Line->AddChild(Buttons);
 		int32 Count = 0;
 		auto Button = [&, Apply = Submit(Binding)](const char* Text, Action Operation) {
-			auto Control = MButton::Create(Text, [Apply, Operation] { Apply(Operation); });
+			auto Control = MNew<MButton>({.Caption = Text, .OnClick = [Apply, Operation] { Apply(Operation); }});
 			Control->SetName(FName(std::string(Binding->IsMap() ? "Map" : "Array") + Text));
 			Buttons->SetColumnFill(Count % 2, 1);
 			Buttons->AddChild(Control, {Count % 2, Count / 2}, {.Padding = {2, 1, 2, 1}});

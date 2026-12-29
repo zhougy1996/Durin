@@ -1,4 +1,5 @@
 #include "Widgets/MTreeRow.h"
+#include "Widgets/MListView.h"
 #include "Widgets/MTreeExpander.h"
 
 namespace Durin
@@ -122,7 +123,7 @@ namespace Durin
 	auto MTreeMenu::MakeEntry(std::string Label, std::function<void()> Run, bool Enabled) -> std::shared_ptr<MButton>
 	{
 		std::weak_ptr<MTreeMenu> Weak = std::static_pointer_cast<MTreeMenu>(shared_from_this());
-		auto Button = MButton::Create(std::move(Label), [Weak, Run = std::move(Run)] {
+		auto Button = MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak, Run = std::move(Run)] {
 			auto Menu = Weak.lock();
 			if (!Menu || !Menu->IsMounted()) return;
 			auto Layer = Menu->Host.lock();
@@ -130,7 +131,7 @@ namespace Durin
 			// Restore the invoking tree before a command opens another popup or starts editing.
 			Layer->Close();
 			if (Run) Run();
-		});
+		}});
 		Button->SetStyleRole(&FMonaStyles::Tool);
 		Button->SetEnabled(Enabled);
 		if (!Initial && Enabled) Initial = Button;

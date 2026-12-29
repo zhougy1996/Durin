@@ -24,9 +24,12 @@ namespace Durin
 		return Start < 0 ? Start - Padding : End + Padding;
 	}
 
-	auto MWidget::Construct() -> void {}
-
-	auto MWidget::AsWidget() -> std::shared_ptr<MWidget> { return shared_from_this(); }
+	auto MWidget::GetChildren() const -> const FMonaChildView&
+	{
+		static const std::vector<std::shared_ptr<FMonaChildSlot>> Empty;
+		static const FMonaChildView View{Empty, {}};
+		return View;
+	}
 
 	auto MWidget::BindAttribute(const void* Member, bool AffectsVisibility, std::source_location Site, std::function<void()> Evaluate) -> void
 	{
@@ -110,7 +113,7 @@ namespace Durin
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};
 		Root = Owner;
-		for (const auto& Child : Children) Child->SetRoot(Owner);
+		for (const auto& Child : GetChildren()) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
 		OnRootChanged();
 	}
@@ -136,95 +139,7 @@ namespace Durin
 	auto MWidget::RefreshStyle() -> void
 	{
 		OnStyleChanged();
-		for (const auto& Child : Children) Child->RefreshStyle();
-	}
-
-	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot, FPlacementData Data) -> bool
-	{
-		if (!Slot.IsValid()) return false;
-		if (const auto* Size = std::get_if<FMonaBoxSize>(&Data); Size && !Size->IsValid()) return false;
-		if (const auto* Cell = std::get_if<FMonaGridCell>(&Data); Cell && !Cell->IsValid()) return false;
-		if (Root && (Root->bDispatch || Root->bTraversing))
-		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Edit, Child, Slot, Data] { Self->EditChild(Edit, Child, Slot, Data); });
-			return true;
-		}
-		if (Edit == EEdit::Replace && Children.empty() && !Child) return true;
-		if (Edit == EEdit::Configure || (Edit == EEdit::Replace && Child && Child->GetParent().get() == this))
-		{
-			if (!Child || Child->GetParent().get() != this) return false;
-			if (Child->ParentSlot == Slot && Child->PlacementData == Data) return true;
-			bool MeasureAgain = Child->ParentSlot.Padding != Slot.Padding;
-			if (Child->PlacementData != Data)
-			{
-				if (const auto* Size = std::get_if<FMonaBoxSize>(&Data))
-					MeasureAgain |= Size->Limits != std::get<FMonaBoxSize>(Child->PlacementData).Limits;
-				else MeasureAgain |= std::holds_alternative<FMonaGridCell>(Data);
-				OnSlotsChanged();
-			}
-			Child->ParentSlot = Slot;
-			Child->PlacementData = Data;
-			Invalidate(MeasureAgain ? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Arrange);
-			return true;
-		}
-		if (!Child && Edit != EEdit::Replace) return false;
-
-		if (Edit != EEdit::Remove && Child)
-		{
-			if (Child->Root || Child->GetParent() || Child->IsWindow() || weak_from_this().expired()) return false;
-			for (auto Ancestor = shared_from_this(); Ancestor; Ancestor = Ancestor->GetParent())
-				if (Ancestor == Child) return false;
-
-			// A loss callback on the previous child may try to adopt the replacement.
-			Child->ParentWidget = weak_from_this();
-			Child->ParentSlot = Slot;
-			Child->PlacementData = Data;
-			Child->SetRoot(Root);
-		}
-
-		if (Edit == EEdit::Replace || Edit == EEdit::Remove)
-		{
-			auto It = Edit == EEdit::Remove ? std::find(Children.begin(), Children.end(), Child) : Children.begin();
-			if (It == Children.end() && Edit == EEdit::Remove) return false;
-			if (It != Children.end())
-			{
-				auto Old = *It;
-				if (Root) Root->LoseOwnership(Old.get());
-				Old->SetRoot(nullptr);
-				Old->ParentWidget.reset();
-				Old->ParentSlot = {};
-				Old->PlacementData = {};
-				Children.erase(It);
-			}
-		}
-		if (Edit == EEdit::Prepend)
-			Children.insert(Children.begin(), std::move(Child));
-		else if (Edit != EEdit::Remove && Child)
-			Children.push_back(std::move(Child));
-		OnSlotsChanged();
-		Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
-		if (Root) Root->FlushEdits();
-		return true;
-	}
-
-	auto MWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
-	{
-		if (Root && (Root->bDispatch || Root->bTraversing))
-		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Order = std::move(Order)]() mutable {
-				Self->SetChildOrder(std::move(Order));
-			});
-			return true;
-		}
-		if (Children == Order) return true;
-		if (Children.size() != Order.size()) return false;
-		std::unordered_set<MWidget*> Seen;
-		for (const auto& Child : Order)
-			if (!Child || Child->GetParent().get() != this || !Seen.insert(Child.get()).second) return false;
-		Children.swap(Order);
-		OnSlotsChanged();
-		Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
-		return true;
+		for (const auto& Child : GetChildren()) Child->RefreshStyle();
 	}
 
 	auto MWidget::SetEnabled(TAttribute<bool> Value) -> void
@@ -342,50 +257,8 @@ namespace Durin
 			Desired = {};
 			return;
 		}
-		for (const auto& Child : Children) Child->Measure();
+		for (const auto& Child : GetChildren()) Child->Measure();
 		Desired = ComputeDesiredSize();
-	}
-
-	auto MWidget::ComputeDesiredSize() const -> FVector2f
-	{
-		FVector2f Result{};
-		for (const auto& Child : Children)
-		{
-			if (Child->IsCollapsed()) continue;
-			const auto Size = Child->Desired + Child->ParentSlot.Padding.Size();
-			Result.x = std::min(std::numeric_limits<float>::max(), std::max(Result.x, Size.x));
-			Result.y = std::min(std::numeric_limits<float>::max(), std::max(Result.y, Size.y));
-		}
-		return Result;
-	}
-
-	auto MWidget::AlignIn(FMonaRect Bounds) const -> FMonaRect
-	{
-		auto Align = [](float& Start, float& End, float Size, EMonaAlign Rule) {
-			const float Space = std::max(0.f, End - Start);
-			if (Rule == EMonaAlign::Fill || Size >= Space)
-			{
-				End = std::max(Start, End);
-				return;
-			}
-			if (Rule == EMonaAlign::Center) Start += (Space - Size) * 0.5f;
-			if (Rule == EMonaAlign::End) Start += Space - Size;
-			End = Start + Size;
-		};
-		const auto& P = ParentSlot.Padding;
-		Bounds.Min.x = std::min(Bounds.Max.x, Bounds.Min.x + P.Left);
-		Bounds.Min.y = std::min(Bounds.Max.y, Bounds.Min.y + P.Top);
-		Bounds.Max -= FVector2f{P.Right, P.Bottom};
-		Align(Bounds.Min.x, Bounds.Max.x, Desired.x, ParentSlot.Horizontal);
-		Align(Bounds.Min.y, Bounds.Max.y, Desired.y, ParentSlot.Vertical);
-		return Bounds;
-	}
-
-	auto MWidget::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
-	{
-		if (auto* Child = Arrange.Query) return Arrange(*Child, Child->AlignIn(Bounds));
-		for (const auto& Child : Children)
-			if (!Child->IsCollapsed()) Arrange(*Child, Child->AlignIn(Bounds));
 	}
 
 	auto MBox::SetSize(FVector2f Value) -> void

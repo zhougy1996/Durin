@@ -61,19 +61,26 @@ namespace Durin
 			MONA_ARGUMENT(float, Gap, 4)
 		};
 
-		static auto Create(FMonaMenuEntry Entry, EEditorIcon Icon, const FArguments& Args) -> std::shared_ptr<MEditorTool>
+		struct FRequired
 		{
-			auto Tool = std::shared_ptr<MEditorTool>(new MEditorTool(std::move(Entry), Icon, Args));
-			Tool->Initialize(Args._LabelStyle, Args._Gap);
-			Tool->Bind(Args);
-			return Tool;
-		}
+			FMonaMenuEntry Entry;
+			EEditorIcon Icon;
+		};
 
 	private:
-		MEditorTool(FMonaMenuEntry InEntry, EEditorIcon InIcon, const FArguments& Args)
-			: MIconButton([this] { Entry.Execute(); }), Entry(std::move(InEntry)), Icon(InIcon),
-			  CheckedIcon(Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon),
-			  Hint(Args._Hint), CheckedHint(Args._CheckedHint) {}
+		friend struct FMonaBuilder;
+		explicit MEditorTool(FRequired Required)
+			: MIconButton([this] { Entry.Execute(); }), Entry(std::move(Required.Entry)), Icon(Required.Icon) {}
+
+		auto Construct(const FArguments& Args) -> bool
+		{
+			CheckedIcon = Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon;
+			Hint = Args._Hint;
+			CheckedHint = Args._CheckedHint;
+			Initialize(Args._LabelStyle, Args._Gap);
+			Bind(Args);
+			return true;
+		}
 
 		auto Bind(const FArguments& Args) -> void
 		{

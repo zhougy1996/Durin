@@ -54,10 +54,10 @@ namespace Durin::LevelEditor
 		Scroll->AddChild(View->Error);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
 		auto Buttons = std::make_shared<MHorizontalBox>();
-		Buttons->AddChild(MButton::Create("Cancel", [Weak = std::weak_ptr(View)] {
+		Buttons->AddChild(MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(View)] {
 			if (auto Owner = Weak.lock()) Owner->bCancelled = true;
-		}));
-		auto Rename = MButton::Create("Rename", [Field = View->Field] { Field->bSubmitted = true; });
+		}}));
+		auto Rename = MNew<MButton>({.Caption = "Rename", .OnClick = [Field = View->Field] { Field->bSubmitted = true; }});
 		Rename->SetStyleRole(&FMonaStyles::Primary);
 		Buttons->AddChild(Rename, {}, {.Padding = {8, 0, 0, 0}});
 		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});

@@ -53,7 +53,7 @@ namespace Durin::LevelEditor
 						Pane->Scene->RequestFocus();
 						return true;
 					});
-					auto Tool = MEditorTool::Create(std::move(Entry), Icon, Args);
+					auto Tool = MNew<MEditorTool>({std::move(Entry), Icon}, Args);
 					Bar->AddChild(Tool, {}, {.Padding = {2, 2, 0, 2}});
 				};
 				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
@@ -66,9 +66,9 @@ namespace Durin::LevelEditor
 			Bar->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 			auto Weak = std::weak_ptr(Statistics);
-			FrameRate = std::make_shared<MButton>([Weak] {
+			FrameRate = MNew<MButton>({.OnClick = [Weak] {
 				if (auto State = Weak.lock()) State->Toggle = true;
-			});
+			}});
 			FrameRate->SetContent(Rate, {.Vertical = EMonaAlign::Center});
 			FrameRate->SetStyleRole(&FMonaStyles::Tool);
 			FrameRate->SetName("ViewportStatistics");
@@ -101,9 +101,9 @@ namespace Durin::LevelEditor
 				Metrics->AddChild(Row);
 			});
 			Rows->AddChild(Metrics);
-			auto Details = MButton::Create("Details...", [Weak] {
+			auto Details = MNew<MButton>({.Caption = "Details...", .OnClick = [Weak] {
 				if (auto State = Weak.lock()) State->OpenDetails = true;
-			});
+			}});
 			Details->SetName("OpenRenderingDiagnostics");
 			Rows->AddChild(Details, {}, {.Padding = {0, 4, 0, 0}});
 			auto Surface = std::make_shared<MBorder>();

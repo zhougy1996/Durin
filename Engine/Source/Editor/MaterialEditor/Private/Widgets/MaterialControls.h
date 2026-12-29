@@ -32,7 +32,7 @@ namespace Durin::MaterialEditor::Controls
 		std::string Fallback = {})
 		-> std::shared_ptr<MComboBox>
 	{
-		auto Box = MComboBox::Create(MComboBox::FArguments{}.Caption(Label).Options(std::move(Options))
+		auto Box = MNew<MComboBox>(MComboBox::FArguments{}.Caption(Label).Options(std::move(Options))
 			.Selection(Selected).FallbackText(std::move(Fallback)).OnSelect(std::move(Submit)));
 		Box->SetName(FName(Label));
 		return Box;
@@ -109,16 +109,16 @@ namespace Durin::MaterialEditor::Controls
 	auto Toolbar(const std::weak_ptr<T>& Weak) -> std::shared_ptr<MHorizontalBox>
 	{
 		auto Row = std::make_shared<MHorizontalBox>();
-		Row->AddChild(MButton::Create("Save", [Weak] {
+		Row->AddChild(MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->GetActiveAsset())
 				Self->SaveAsset(*Self->GetActiveAsset());
-		}));
-		Row->AddChild(MButton::Create("Undo", [Weak] {
+		}}));
+		Row->AddChild(MNew<MButton>({.Caption = "Undo", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Undo();
-		}));
-		Row->AddChild(MButton::Create("Redo", [Weak] {
+		}}));
+		Row->AddChild(MNew<MButton>({.Caption = "Redo", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Redo();
-		}));
+		}}));
 		return Row;
 	}
 }

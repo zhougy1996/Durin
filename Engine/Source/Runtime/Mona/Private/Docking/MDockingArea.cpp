@@ -498,9 +498,8 @@ namespace Durin
 				Tx.Replace(*Branch->Slots[I], nullptr, Branch->Children[I]->Widget());
 			}
 			const auto Axis = Kind == EKind::Horizontal ? EMonaOrientation::Horizontal : EMonaOrientation::Vertical;
-			Branch->Split = MSplitter::Create(Axis,
-				{{Branch->Slots[0], float(First), MinPaneSize}, {Branch->Slots[1], float(1 - First), MinPaneSize}},
-				[Area = DockArea, Owner = std::weak_ptr(Branch)](size_t A, float L, size_t B, float R) {
+			Branch->Split = MNew<MSplitter>(Axis, {.Panes = {{Branch->Slots[0], float(First), MinPaneSize}, {Branch->Slots[1], float(1 - First), MinPaneSize}},
+				.OnResizeRequested = [Area = DockArea, Owner = std::weak_ptr(Branch)](size_t A, float L, size_t B, float R) {
 					auto Tabs = ManagerOf(Area);
 					auto Parent = Owner.lock();
 					if (!Tabs || !Parent || L + R <= 0) return;
@@ -508,7 +507,7 @@ namespace Durin
 					Parent->Split->SetShare(A, L);
 					Parent->Split->SetShare(B, R);
 					Tabs->RequestSavePersistentLayout();
-				});
+				}});
 			return Branch->Split ? Branch : nullptr;
 		}
 

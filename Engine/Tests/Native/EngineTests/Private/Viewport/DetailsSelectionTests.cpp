@@ -3,7 +3,7 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Application/MonaInputBindingManager.h"
-#include "Widgets/MWidget.h"
+#include "Widgets/MListView.h"
 #include "Widgets/MControls.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"

@@ -146,19 +146,20 @@ namespace Durin
 	auto MSizeBox::ComputeDesiredSize() const -> FVector2f
 	{
 		if (GetChildren().empty() || GetChildren().front()->IsCollapsed()) return {};
-		const auto Size = MWidget::ComputeDesiredSize();
+		const auto Size = MContainerWidget::ComputeDesiredSize();
 		return {X.Resolve(Size.x), Y.Resolve(Size.y)};
 	}
 
 	auto MBoxPanel::ComputeDesiredSize() const -> FVector2f
 	{
 		double Main = 0, Cross = 0;
-		for (const auto& Child : GetChildren())
+		for (size_t I = 0; I < SlotCount(); ++I)
 		{
-			if (Child->IsCollapsed()) continue;
-			const auto Size = Child->GetCachedDesiredSize();
-			const auto Padding = LayoutOf(*Child).Padding.Size();
-			Main += double(PlacementOf(*Child).Limits.Clamp(bHorizontal ? Size.x : Size.y)) + (bHorizontal ? Padding.x : Padding.y);
+			const auto& Slot = SlotAt(I);
+			if (Slot.Content->IsCollapsed()) continue;
+			const auto Size = Slot.Content->GetCachedDesiredSize();
+			const auto Padding = Slot.Layout.Padding.Size();
+			Main += double(Slot.Value.Limits.Clamp(bHorizontal ? Size.x : Size.y)) + (bHorizontal ? Padding.x : Padding.y);
 			Cross = std::max(Cross, bHorizontal ? double(Size.y) + Padding.y : double(Size.x) + Padding.x);
 		}
 		return bHorizontal ? FVector2f{Logical(Main), Logical(Cross)} : FVector2f{Logical(Cross), Logical(Main)};
@@ -171,7 +172,7 @@ namespace Durin
 		auto Read = [&](size_t I) -> FTrack {
 			const auto& Child = *Children[I];
 			if (Child.IsCollapsed()) return {};
-			return {Axis(Child.GetCachedDesiredSize()), Axis(LayoutOf(Child).Padding.Size()), PlacementOf(Child)};
+			return {Axis(Child.GetCachedDesiredSize()), Axis(SlotAt(I).Layout.Padding.Size()), SlotAt(I).Value};
 		};
 		auto& Start = bHorizontal ? Bounds.Min.x : Bounds.Min.y;
 		auto& End = bHorizontal ? Bounds.Max.x : Bounds.Max.y;
@@ -193,7 +194,7 @@ namespace Durin
 		{
 			for (size_t I = 0; I < Children.size(); ++I) Order.push_back(I);
 			std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
-				return PlacementOf(*Children[A]) < PlacementOf(*Children[B]);
+				return SlotAt(A).Value < SlotAt(B).Value;
 			});
 		}
 		for (size_t I : Order)
@@ -250,12 +251,13 @@ namespace Durin
 	{
 		Columns.Desired.clear();
 		Rows.Desired.clear();
-		for (const auto& Child : GetChildren())
+		for (size_t I = 0; I < SlotCount(); ++I)
 		{
-			if (Child->IsCollapsed()) continue;
-			const auto& Cell = PlacementOf(*Child);
-			const auto Size = Child->GetCachedDesiredSize();
-			const auto Pad = LayoutOf(*Child).Padding.Size();
+			const auto& Slot = SlotAt(I);
+			if (Slot.Content->IsCollapsed()) continue;
+			const auto& Cell = Slot.Value;
+			const auto Size = Slot.Content->GetCachedDesiredSize();
+			const auto Pad = Slot.Layout.Padding.Size();
 			Columns.Contribute(Cell.Column, Cell.ColumnSpan, Logical(double(Size.x) + Pad.x));
 			Rows.Contribute(Cell.Row, Cell.RowSpan, Logical(double(Size.y) + Pad.y));
 		}
@@ -267,7 +269,7 @@ namespace Durin
 		const auto X = Columns.Edges(Bounds.Min.x, Bounds.Max.x);
 		const auto Y = Rows.Edges(Bounds.Min.y, Bounds.Max.y);
 		auto ArrangeCell = [&](MWidget& Child) {
-			const auto& Cell = PlacementOf(Child);
+			const auto& Cell = SlotOf(Child).Value;
 			const FMonaRect Area{{X[Cell.Column], Y[Cell.Row]}, {X[Cell.Column + Cell.ColumnSpan], Y[Cell.Row + Cell.RowSpan]}};
 			Arrange(Child, Align(Child, Area));
 		};

@@ -143,7 +143,7 @@ namespace Durin::MainFrame
 			return Bar && Bar->IsCompact();
 		});
 		auto Tool = [&](FMonaMenuEntry Entry, EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
-			auto Button = MEditorTool::Create(std::move(Entry), Icon, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
+			auto Button = MNew<MEditorTool>({std::move(Entry), Icon}, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
 			Toolbar->AddChild(Button, {}, {.Padding = {2, 3, 0, 3}});
 		};
 		auto Divider = [&] {

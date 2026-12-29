@@ -24,22 +24,22 @@ namespace Durin::PropertyEditor
 		if (!Label.empty()) Row->AddChild(std::make_shared<MEllipsisLabel>(std::move(Label)));
 		auto Line = std::make_shared<MHorizontalBox>();
 		const auto Weak = std::weak_ptr(Row);
-		Row->Value = MButton::Create(Initial.Label, [Weak] {
+		Row->Value = MNew<MButton>({.Caption = Initial.Label, .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Toggle();
-		});
+		}});
 		Row->AddChild(Row->Value);
 		if (OnLoad && std::holds_alternative<FSoftObjectPath>(Initial.Value))
 		{
-			Row->Load = MButton::Create("Load", [Weak, OnLoad = std::move(OnLoad)] {
+			Row->Load = MNew<MButton>({.Caption = "Load", .OnClick = [Weak, OnLoad = std::move(OnLoad)] {
 				if (auto Self = Weak.lock(); Self && Self->Load->HasFocus()) Self->Value->RequestFocus();
 				OnLoad();
-			});
+			}});
 			Line->AddChild(Row->Load, FMonaBoxSize::Fill());
 		}
 		Row->Empty = std::visit([](const auto& Ref) -> FReferenceValue {
 			return std::decay_t<decltype(Ref)>{};
 		}, Initial.Value);
-		Row->Clear = MButton::Create("Clear", [Weak] {
+		Row->Clear = MNew<MButton>({.Caption = "Clear", .OnClick = [Weak] {
 			if (auto Self = Weak.lock())
 			{
 				if (Self->IsCurrent && !Self->IsCurrent()) return;
@@ -49,11 +49,11 @@ namespace Durin::PropertyEditor
 				if (Picker.Clear(Request) && Self->Search) Self->Toggle();
 				if (!Request.Error.empty()) Self->Error(std::move(Request.Error));
 			}
-		});
+		}});
 		Line->AddChild(Row->Clear, FMonaBoxSize::Fill());
 		std::vector<std::string> Options{"Use Selected", "Browse to Target", "Copy Reference", "Paste Reference"};
 		if (Row->Actions.LockDetails) Options.push_back("Lock Details");
-		Row->Menu = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Options))
+		Row->Menu = MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Options))
 			.FallbackText("...")
 			.OnSelect([Weak](size_t Index) {
 				if (auto Self = Weak.lock()) Self->Execute(static_cast<EReferenceAction>(Index));
@@ -84,7 +84,7 @@ namespace Durin::PropertyEditor
 		const auto Prompt = Labels.empty() ? "No matches" : Search->IsTruncated() ? "First 64 matches"
 			: Actors ? "Choose actor" : "Choose asset";
 		auto Weak = weak_from_this();
-		Choices = MComboBox::Create(MComboBox::FArguments{}.Caption(Actors ? "Actors" : "Assets").Options(std::move(Labels))
+		Choices = MNew<MComboBox>(MComboBox::FArguments{}.Caption(Actors ? "Actors" : "Assets").Options(std::move(Labels))
 			.FallbackText(Prompt)
 			.OnSelect([Weak, Revision = ++ListRevision](size_t Index) {
 				auto Self = std::static_pointer_cast<MObjectReference>(Weak.lock());

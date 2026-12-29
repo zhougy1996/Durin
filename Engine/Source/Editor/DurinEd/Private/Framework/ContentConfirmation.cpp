@@ -55,13 +55,13 @@ namespace Durin
 		Scroll->AddChild(Body);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
 		auto Buttons = std::make_shared<MHorizontalBox>();
-		Dialog->InitialFocus = MButton::Create("Cancel", [Weak = std::weak_ptr(Dialog)] {
+		Dialog->InitialFocus = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(Dialog)] {
 			if (auto Prompt = Weak.lock()) Prompt->bCancelled = true;
-		});
+		}});
 		Buttons->AddChild(Dialog->InitialFocus);
-		auto Accept = MButton::Create(Reload ? "Reload" : "Delete", [Weak = std::weak_ptr(Dialog)] {
+		auto Accept = MNew<MButton>({.Caption = Reload ? "Reload" : "Delete", .OnClick = [Weak = std::weak_ptr(Dialog)] {
 			if (auto Prompt = Weak.lock()) Prompt->bAccepted = true;
-		});
+		}});
 		Accept->SetStyleRole(&FMonaStyles::Primary);
 		Buttons->AddChild(Accept, {}, {.Padding = {8, 0, 0, 0}});
 		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});

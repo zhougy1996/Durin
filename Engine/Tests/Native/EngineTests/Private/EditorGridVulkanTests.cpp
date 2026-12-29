@@ -1,4 +1,5 @@
 #include "NativeDerivedDataCacheEnvironment.h"
+#include "Widgets/MListView.h"
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "NativeTestEnvironments.h"
@@ -531,7 +532,7 @@ namespace Durin
 		std::vector<std::shared_ptr<MWidget>> Rows{
 			std::make_shared<MBox>(FVector2f{192, 40}, 0xff3377cc),
 			std::make_shared<MBox>(FVector2f{192, 40}, 0xffaa5522),
-			MButton::Create("Apply", [] {}),
+			MNew<MButton>({.Caption = "Apply", .OnClick = [] {}}),
 			MCheckBox::Create("Enabled", true, [](bool) {})
 		};
 		for (const auto& Row : Rows) ASSERT_TRUE(Stack->AddChild(Row, FMonaBoxSize::Fill()));
@@ -613,7 +614,7 @@ namespace Durin
 			}
 			++Index;
 		};
-		auto Button = MButton::Create("Apply", [] { ADD_FAILURE(); });
+		auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = [] { ADD_FAILURE(); }});
 		Root.SetContent(Button);
 		Capture(Theme.Raised);
 		Root.Dispatch({EMonaInput::Move, {24, 24}});

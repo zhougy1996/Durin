@@ -42,7 +42,7 @@ namespace Durin::TextureEditor
 			};
 		};
 		auto Add = [&](const char* Label, auto Execute) {
-			auto Button = MButton::Create(Label, Command(Execute));
+			auto Button = MNew<MButton>({.Caption = Label, .OnClick = Command(Execute)});
 			Button->SetName(Label);
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			Tools->AddChild(Button, {}, {.Padding = {2, 3, 2, 3}});

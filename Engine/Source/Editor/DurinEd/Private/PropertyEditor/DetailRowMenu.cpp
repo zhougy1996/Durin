@@ -39,12 +39,12 @@ namespace Durin::PropertyEditor
 				continue;
 			}
 			const bool Enabled = bool(Item.Execute);
-			auto Button = MButton::Create(Item.Label, [Weak = Layer, Run = std::move(Item.Execute)] {
+			auto Button = MNew<MButton>({.Caption = Item.Label, .OnClick = [Weak = Layer, Run = std::move(Item.Execute)] {
 				auto Active = Weak.lock();
 				if (!Active || Active->IsCollapsed() || !Run) return;
 				Active->Close();
 				Run();
-			});
+			}});
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			Button->SetEnabled(Enabled);
 			List->AddChild(Button);

@@ -114,12 +114,12 @@ namespace Durin::MainFrame
 		BrowserBody = std::make_shared<MWidgetDrawer>(CloseBrowser);
 		auto Header = std::make_shared<MHorizontalBox>();
 		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill());
-		Header->AddChild(MButton::Create("Dock in Layout", [Weak] {
+		Header->AddChild(MNew<MButton>({.Caption = "Dock in Layout", .OnClick = [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock(); Self && Self->ShowsBrowserDrawer()) Self->ToggleBrowserDock();
 			});
-		}));
-		Header->AddChild(MButton::Create("Close", CloseBrowser));
+		}}));
+		Header->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = CloseBrowser}));
 		Header->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
 			return !Self || !Self->ShowsBrowserDrawer();

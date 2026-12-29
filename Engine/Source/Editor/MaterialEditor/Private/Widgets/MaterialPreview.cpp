@@ -128,7 +128,7 @@ namespace Durin::MaterialEditor
 			auto Panel = std::make_shared<MVerticalBox>();
 			auto Row = std::make_shared<MHorizontalBox>();
 			auto Weak = weak_from_this();
-			auto MeshPicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Mesh").Options({"Sphere", "Box"})
+			auto MeshPicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mesh").Options({"Sphere", "Box"})
 				.Selection_Weak(Weak, [](auto& Self) {
 					return Self.bWaterInput || Self.Shape == EMaterialPreviewShape::Box ? 1 : 0;
 				})
@@ -142,9 +142,9 @@ namespace Durin::MaterialEditor
 				}));
 			MeshPicker->SetEnabled(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) { return !Self.bWaterInput; }));
 			Row->AddChild(MeshPicker, FMonaBoxSize::Fill());
-			Row->AddChild(MButton::Create("Frame", [Weak] {
+			Row->AddChild(MNew<MButton>({.Caption = "Frame", .OnClick = [Weak] {
 				if (auto Self = Weak.lock()) Self->ViewportClient->GetController().Reset();
-			}));
+			}}));
 			auto BloomEnabled = TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
 				return Self.ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
 			});
@@ -158,7 +158,7 @@ namespace Durin::MaterialEditor
 			}));
 			Panel->AddChild(Row);
 			Row = std::make_shared<MHorizontalBox>();
-			auto QualityPicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Quality").Options({"Low", "High"})
+			auto QualityPicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Quality").Options({"Low", "High"})
 				.Selection_Weak(Weak, [](auto& Self) {
 					return Self.PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1;
 				})
@@ -175,7 +175,7 @@ namespace Durin::MaterialEditor
 				Levels.push_back(Level);
 				Options.emplace_back(FeatureLevelLabel(Level));
 			}
-			auto FeaturePicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Feature").Options(std::move(Options))
+			auto FeaturePicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Feature").Options(std::move(Options))
 				.Selection_Weak(Weak, [Levels](auto& Self) {
 					return std::ranges::find(Levels, Self.PreviewFeatureLevel) - Levels.begin();
 				})
@@ -183,7 +183,7 @@ namespace Durin::MaterialEditor
 					if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Levels[Index], Self->PreviewQuality);
 				}));
 			Row->AddChild(FeaturePicker, FMonaBoxSize::Fill());
-			auto Resolution = MComboBox::Create(MComboBox::FArguments{}.Caption("Bloom").Options({"Half", "Quarter"})
+			auto Resolution = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Bloom").Options({"Half", "Quarter"})
 				.Selection_Weak(Weak, [](auto& Self) {
 					return Self.ViewportClient->GetViewSettings().PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
 				})

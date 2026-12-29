@@ -104,14 +104,14 @@ namespace Durin::StaticMeshEditor
 			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
 		}));
 		SourceRow->AddChild(Source, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		SourceRow->AddChild(BrowseButton = MButton::Create("Browse...", [Weak] {
+		SourceRow->AddChild(BrowseButton = MNew<MButton>({.Caption = "Browse...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
-		}));
+		}}));
 		Fields->AddChild(SourceRow, {}, {.Padding = {0, 6, 0, 12}});
 
 		using Model = FMeshCoordinateImportModel;
 		Fields->AddChild(std::make_shared<MLabel>("Coordinate system", &FMonaStyles::Heading));
-		auto Preset = MComboBox::Create(MComboBox::FArguments{}.Caption("Preset")
+		auto Preset = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Preset")
 			.Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
 			.Selection_Weak(Weak, [](auto& Self) { return size_t(Self.Coordinates.GetPreset()); })
 			.OnSelect([Weak](size_t Index) {
@@ -123,7 +123,7 @@ namespace Durin::StaticMeshEditor
 			return Self.Coordinates.GetPreset() != Model::EPreset::Custom;
 		}, true));
 		auto AddAxis = [&](const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
-			auto Axis = MComboBox::Create(MComboBox::FArguments{}.Caption(Label)
+			auto Axis = MNew<MComboBox>(MComboBox::FArguments{}.Caption(Label)
 				.Options({std::begin(Model::AxisNames), std::end(Model::AxisNames)})
 				.Selection_Weak(Weak, [Member](auto& Self) { return size_t(Self.Coordinates.GetSettings().*Member); })
 				.OnSelect([Weak, Member](size_t Value) {
@@ -143,19 +143,19 @@ namespace Durin::StaticMeshEditor
 			return Self && Self->Destination.SetPath(Text);
 		});
 		DestinationRow->AddChild(Path, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
-		DestinationRow->AddChild(MButton::Create("Choose...", [Weak] {
+		DestinationRow->AddChild(MNew<MButton>({.Caption = "Choose...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
-		}));
+		}}));
 		Fields->AddChild(DestinationRow);
 		Scroll->AddChild(Status = std::make_shared<MWrappedLabel>(""));
 		auto Actions = std::make_shared<MHorizontalBox>();
-		Actions->AddChild(Submit = MButton::Create("Import Static Mesh", [Weak] {
+		Actions->AddChild(Submit = MNew<MButton>({.Caption = "Import Static Mesh", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
-		}));
-		Actions->AddChild(Cancel = MButton::Create("Cancel", Root->Cancel), {}, {.Padding = {8, 0, 0, 0}});
-		Actions->AddChild(MButton::Create("Copy message", [Text = Status] {
+		}}));
+		Actions->AddChild(Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = Root->Cancel}), {}, {.Padding = {8, 0, 0, 0}});
+		Actions->AddChild(MNew<MButton>({.Caption = "Copy message", .OnClick = [Text = Status] {
 			Clipboard::Copy(Text->GetText());
-		}), {}, {.Padding = {8, 0, 0, 0}});
+		}}), {}, {.Padding = {8, 0, 0, 0}});
 		Root->AddChild(Actions, {}, {.Padding = {16, 0, 16, 12}});
 		return Root;
 	}

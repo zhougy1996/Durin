@@ -602,7 +602,7 @@ namespace Durin::LevelEditor
 		}
 		// An empty editable Actor still needs a Self row for the first paste.
 		if (Components.empty() && !CanEditComponents()) return;
-		auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
 			.ClearIcon(EditorIcon(EEditorIcon::Close))
 			.InitialText(ComponentFilter)
@@ -731,7 +731,7 @@ namespace Durin::LevelEditor
 			else Self->Locked = Self->Selection;
 			Self->View->ForceRefresh();
 		};
-		auto Lock = MButton::Create(Locked ? "Locked" : "Lock", ToggleLock);
+		auto Lock = MNew<MButton>({.Caption = Locked ? "Locked" : "Lock", .OnClick = ToggleLock});
 		Lock->SetStyleRole(Locked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 		Lock->SetName(Locked ? "UnlockDetails" : "LockDetails");
 		Lock->SetToolTipText(Locked ? "Unlock and follow selection" : "Lock Details to this selection");

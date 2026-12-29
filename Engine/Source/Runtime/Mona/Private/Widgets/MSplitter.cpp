@@ -96,30 +96,30 @@ namespace Durin
 		size_t Boundary;
 	};
 
-	auto MSplitter::Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FOnResizeRequested OnResizeRequested)
-		-> std::shared_ptr<MSplitter>
+	auto MSplitter::Construct(FArguments Args) -> bool
 	{
-		auto Result = std::shared_ptr<MSplitter>(new MSplitter(Orientation));
-		Result->OnResizeRequested = std::move(OnResizeRequested);
-		for (const auto& Pane : Panes)
+		PaneCount = Args.Panes.size();
+		OnResizeRequested = std::move(Args.OnResizeRequested);
+		std::vector<FSlotArguments> Slots;
+		for (auto& Pane : Args.Panes)
 		{
-			if (Pane.Share && (!std::isfinite(*Pane.Share) || *Pane.Share < 0)) return {};
-			if (!std::isfinite(Pane.Minimum) || Pane.Minimum < 0 || !Result->AppendChild(Pane.Content)) return {};
-			Result->Sizes.push_back({Pane.Share, Pane.Minimum});
+			if (Pane.Share && (!std::isfinite(*Pane.Share) || *Pane.Share < 0)) return false;
+			if (!std::isfinite(Pane.Minimum) || Pane.Minimum < 0) return false;
+			Slots.push_back({std::move(Pane.Content), {Pane.Share, Pane.Minimum}});
 		}
-		// Pane order is also keyboard order. Handles are retained above the panes.
-		for (size_t I = 1; I < Panes.size(); ++I)
-			Result->AppendChild(std::make_shared<MHandle>(I - 1));
-		return Result;
+		// Pane order is keyboard order. Handles paint above the panes.
+		for (size_t I = 1; I < PaneCount; ++I)
+			Slots.push_back({std::make_shared<MHandle>(I - 1)});
+		return AttachSlots(std::move(Slots));
 	}
 
 	auto MSplitter::SetShare(size_t Index, float Share) -> bool
 	{
-		if (!CanChange() || Drag || Index >= Sizes.size() || !Sizes[Index].Share || !std::isfinite(Share) || Share < 0)
+		if (!CanChange() || Drag || Index >= PaneCount || !SlotAt(Index).Value.Share || !std::isfinite(Share) || Share < 0)
 			return false;
-		if (Sizes[Index].Share != Share)
+		if (SlotAt(Index).Value.Share != Share)
 		{
-			Sizes[Index].Share = Share;
+			SlotAt(Index).Value.Share = Share;
 			Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		}
 		return true;
@@ -139,14 +139,14 @@ namespace Durin
 		double Length = 0;
 		float Across = 0;
 		bool First = true;
-		for (size_t I = 0; I < Sizes.size(); ++I)
+		for (size_t I = 0; I < PaneCount; ++I)
 		{
 			const auto& Child = GetChildren()[I];
 			if (Child->IsCollapsed()) continue;
 			if (!First) Length += Style.Thickness;
 			First = false;
 			const auto Size = Child->GetCachedDesiredSize();
-			Length += std::max(Main(Size), Sizes[I].Minimum);
+			Length += std::max(Main(Size), SlotAt(I).Value.Minimum);
 			Across = std::max(Across, Cross(Size));
 		}
 		return Point(float(std::min(Length, double(std::numeric_limits<float>::max()))), Across);
@@ -165,11 +165,11 @@ namespace Durin
 		auto& Tracks = State.Tracks;
 		Visible.clear();
 		Tracks.clear();
-		for (size_t I = 0; I < Sizes.size(); ++I)
+		for (size_t I = 0; I < PaneCount; ++I)
 		{
 			if (Children[I]->IsCollapsed()) continue;
 			Visible.push_back(I);
-			auto Track = Sizes[I];
+			auto Track = SlotAt(I).Value;
 			if (!Track.Share) Track.Desired = std::max(Track.Minimum, Main(Children[I]->GetCachedDesiredSize()));
 			Tracks.push_back(Track);
 		}
@@ -193,7 +193,7 @@ namespace Durin
 			const float End = Edge + Tracks[I].Length;
 			Arrange(*Children[Visible[I]], Rect(Edge, End));
 			if (I + 1 == Tracks.size()) break;
-			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);
+			auto& Handle = static_cast<MHandle&>(*Children[PaneCount + I]);
 			Edge = End + Style.Thickness;
 			if (Arrange.Query) continue;
 			Handle.Strip = Rect(End, Edge);
@@ -205,7 +205,7 @@ namespace Durin
 		if (Arrange.Query) return;
 		for (size_t I = 0; I + 1 < Tracks.size(); ++I)
 		{
-			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);
+			auto& Handle = static_cast<MHandle&>(*Children[PaneCount + I]);
 			const float Extra = Handle.Resizable ? (Style.HitWidth - Style.Thickness) * 0.5f : 0;
 			Arrange(Handle, Rect(Main(Handle.Strip.Min) - Extra, Main(Handle.Strip.Max) + Extra));
 		}
@@ -263,8 +263,8 @@ namespace Durin
 			if (OnResizeRequested) OnResizeRequested(Before, Left, After, Right);
 			else
 			{
-				Sizes[Before].Share = Left;
-				Sizes[After].Share = Right;
+				SlotAt(Before).Value.Share = Left;
+				SlotAt(After).Value.Share = Right;
 			}
 		}
 		return {.bHandled = true, .bRelease = true};

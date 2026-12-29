@@ -47,26 +47,27 @@ namespace Durin::MonaSample
 				Settings->Opacity = Value;
 				Refresh();
 			});
-		auto Fields = std::make_shared<MGridPanel>();
+		auto Fields = MNew<MGridPanel>({.Slots = {
+			{std::make_shared<MLabel>("字号   Font size", &FMonaStyles::Caption), {0, 0}},
+			{Size, {1, 0}},
+			{std::make_shared<MLabel>("不透明度   Opacity (%)", &FMonaStyles::Caption), {0, 1}},
+			{Opacity, {1, 1}}
+		}});
 		Fields->SetColumnFill(0, 1);
 		Fields->SetColumnFill(1, 1);
-		Fields->AddChild(std::make_shared<MLabel>("字号   Font size", &FMonaStyles::Caption), {0, 0});
-		Fields->AddChild(Size, {1, 0});
-		Fields->AddChild(std::make_shared<MLabel>("不透明度   Opacity (%)", &FMonaStyles::Caption), {0, 1});
-		Fields->AddChild(Opacity, {1, 1});
-		auto Reset = MButton::Create("恢复默认   Reset",
-			[Settings, Size, Opacity, Refresh] {
+		auto Reset = MNew<MButton>({.Caption = "恢复默认   Reset",
+			.OnClick = [Settings, Size, Opacity, Refresh] {
 				*Settings = {};
 				Size->SetValue(Settings->Size);
 				Opacity->SetValue(Settings->Opacity);
 				Refresh();
-			});
+			}});
 		Reset->SetStyleRole(&FMonaStyles::Primary);
 		Form->AddChild(Fields);
 		Form->AddChild(std::make_shared<MBox>(FVector2f{1, 16}, 0));
 		Form->AddChild(Reset);
 		Form->AddChild(std::make_shared<MLabel>("Esc 取消拖动   •   Enter 确认按钮", &FMonaStyles::Caption));
-		return MSplitter::Create(EMonaOrientation::Vertical, {{Form, 3.f, 120}, {Preview, 1.f, 48}});
+		return MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{Form, 3.f, 120}, {Preview, 1.f, 48}}});
 	}
 }
 #endif

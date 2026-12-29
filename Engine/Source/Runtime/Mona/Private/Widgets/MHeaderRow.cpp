@@ -102,8 +102,7 @@ namespace Durin
 				Button.reset();
 				if (Sort)
 				{
-					Button = std::make_shared<MButton>(std::move(Sort));
-					Button->SetContent(Label, Slot);
+					MAssignNew(Button, {.OnClick = std::move(Sort), .Content = Label, .Layout = Slot});
 					Overlay->AddChild(Button);
 				}
 				else Overlay->AddChild(Label, 0, Slot);

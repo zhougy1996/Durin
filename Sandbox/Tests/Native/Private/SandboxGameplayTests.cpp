@@ -375,7 +375,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	EXPECT_TRUE(Host.IsModal());
 	ASSERT_TRUE(Layers->RemoveChild(Field));
 	int Selections = 0;
-	auto Combo = MComboBox::Create("Mode", {"A", "B"}, [&](size_t) { ++Selections; });
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"}).OnSelect([&](size_t) { ++Selections; }));
 	Combo->SetSelection(0);
 	ASSERT_TRUE(Layers->AddChild(Combo, 3, {.Vertical = EMonaAlign::Start}));
 	Host.Paint(Size);

@@ -196,9 +196,9 @@ namespace Durin::LevelEditor
 						}
 						if (!Context.bReadOnly)
 						{
-							Clear = MButton::Create("Clear All Overrides", [Submit] {
+							Clear = MNew<MButton>({.Caption = "Clear All Overrides", .OnClick = [Submit] {
 								Submit([](const auto& Live, const auto& Report) { return Live.ClearOverrides(Report); });
-							});
+							}});
 							Clear->SetName("ClearMaterialOverrides");
 							Box->AddChild(Clear);
 						}
