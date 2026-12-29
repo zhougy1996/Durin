@@ -7,7 +7,7 @@ namespace Durin
 	requires CRDGParameters<ParameterStruct>
 		&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
-	auto FRDGBuilder::AddRasterPass(const FRDGEventName& Name, const ParameterStruct* Parameters,
+	auto FRDGBuilder::AddRasterPass(FRHIEventNameView Name, const ParameterStruct* Parameters,
 		ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options) -> FRDGPassHandle
 	{
 		return AddPassInternal(Name, ERDGPassType::Graphics, Parameters, std::forward<ExecuteFunction>(ExecuteCallback), &Options);
@@ -17,14 +17,14 @@ namespace Durin
 	requires CRDGParameters<ParameterStruct>
 		&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
 			|| RDGPrivate::CPassRecorder<ExecuteFunction>)
-	auto FRDGBuilder::AddPass(const FRDGEventName& Name, ERDGPassType Type,
+	auto FRDGBuilder::AddPass(FRHIEventNameView Name, ERDGPassType Type,
 		const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
 	{
 		return AddPassInternal(Name, Type, Parameters, std::forward<ExecuteFunction>(ExecuteCallback));
 	}
 
 	template<typename ParameterStruct, typename ExecuteFunction>
-	auto FRDGBuilder::AddPassInternal(const FRDGEventName& Name, ERDGPassType Type,
+	auto FRDGBuilder::AddPassInternal(FRHIEventNameView Name, ERDGPassType Type,
 		const ParameterStruct* Parameters, ExecuteFunction&& Callback, const FRDGRasterPassOptions* Raster,
 		const FRDGBufferTransfer* Transfer) -> FRDGPassHandle
 	{

@@ -74,6 +74,8 @@ namespace Durin::VulkanRHI
 		auto RHIEndFrame() -> void override;
 		auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override;
 		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override;
+		auto RHIBeginGPUTiming(FRHIGPUTimingQuery& Query) -> void override;
+		auto RHIEndGPUTiming(FRHIGPUTimingQuery& Query) -> void override;
 
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName Name) -> void override;
 

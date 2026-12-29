@@ -14,7 +14,7 @@ namespace Durin
 
 	// Only the destination interval is overwritten. Disjoint copies within one buffer
 	// require a graph allocator for temporary storage.
-	RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder& Graph, std::string_view Name,
+	RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder& Graph, FRHIEventNameView Name,
 		FRDGBufferRef Destination, uint32 DestinationOffset, FRDGBufferRef Source, uint32 SourceOffset, uint32 NumBytes) -> FRDGPassHandle;
 
 	// Record after the caller's completion predicate succeeds. The pass declares the source buffer for transfer read.

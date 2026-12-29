@@ -471,6 +471,16 @@ namespace Durin
 			WrappedContext->RHIEndBreadcrumbGPU(Node);
 		}
 
+		auto RHIBeginGPUTiming(FRHIGPUTimingQuery& Query) -> void override
+		{
+			WrappedContext->RHIBeginGPUTiming(Query);
+		}
+
+		auto RHIEndGPUTiming(FRHIGPUTimingQuery& Query) -> void override
+		{
+			WrappedContext->RHIEndGPUTiming(Query);
+		}
+
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
 		{
 			WrappedContext->RHISetReplayStorageOwner(std::move(Owner));

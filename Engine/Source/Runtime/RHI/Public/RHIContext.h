@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
-#include "RHIBreadcrumbs.h"
 
 #include "RHIShaderParameters.h"
 #include "RHIResources.h"
@@ -27,11 +26,27 @@ namespace Durin
 	class FRHIViewport;
 	class FRHITexture;
 	class FRHITextureUploadData;
-	// Borrowed by both replay edges. Only dynamic values require recording storage.
+	class FRHIBreadcrumbAllocator;
+
+	// The node's address identifies the event, including when names repeat.
+	// Recording ancestry is local to a list and can differ from replay nesting.
 	struct FRHIBreadcrumbNode final
 	{
-		FRHIBreadcrumbData Name;
-		FGPUTimingQueryRHIRef Query;
+		const std::string_view Name;
+		FRHIBreadcrumbNode(const FRHIBreadcrumbNode&) = delete;
+
+	private:
+		friend class FRHIBreadcrumbAllocator;
+		friend class FRHICommandStorage;
+		friend class FRHICommandListBase;
+
+		FRHIBreadcrumbNode(std::string_view InName, const FRHIBreadcrumbNode* InParent,
+			FRHIBreadcrumbAllocator& InAllocator, bool bInScoped)
+			: Name(InName), Parent(InParent), Allocator(InAllocator), bScoped(bInScoped) {}
+
+		const FRHIBreadcrumbNode* const Parent;
+		FRHIBreadcrumbAllocator& Allocator;
+		const bool bScoped;
 	};
 
 	namespace RHIValidation
@@ -94,6 +109,10 @@ namespace Durin
 		virtual auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void = 0;
 		virtual auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void = 0;
 		virtual auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void = 0;
+		virtual auto RHIBeginGPUTiming(FRHIGPUTimingQuery& Query) -> void
+		{ requiref(false, "This RHI context does not support GPU timing."); }
+		virtual auto RHIEndGPUTiming(FRHIGPUTimingQuery& Query) -> void
+		{ requiref(false, "This RHI context does not support GPU timing."); }
 		// GPU backends retain this opaque resource set in every touched payload,
 		// including intermediate submissions. Command storage retires separately.
 		// Copy borrowed spans during translation. CPU-only contexts need no lease.

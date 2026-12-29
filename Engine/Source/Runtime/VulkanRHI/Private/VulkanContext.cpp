@@ -373,11 +373,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void
 	{
 		CheckRecordingThread();
-		auto* Commands = GetCommandBuffer();
-		Commands->BeginDebugLabel(Node.Name);
-		if (Node.Query)
-			Device.GetGPUTimingManager().Begin(*Queue, *Commands,
-				*static_cast<FVulkanGPUTimingQuery*>(Node.Query.GetReference()));
+		GetCommandBuffer()->BeginDebugLabel(Node.Name);
 		Breadcrumbs.push_back(&Node);
 	}
 
@@ -385,14 +381,22 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 		require(!Breadcrumbs.empty() && Breadcrumbs.back() == &Node);
-		auto* Commands = GetCommandBuffer();
-		if (auto* Query = static_cast<FVulkanGPUTimingQuery*>(Node.Query.GetReference()))
-		{
-			Device.GetGPUTimingManager().End(*Queue, *Commands, *Query);
-			PendingTimingQueries.emplace_back(Query);
-		}
-		Commands->EndDebugLabel();
+		GetCommandBuffer()->EndDebugLabel();
 		Breadcrumbs.pop_back();
+	}
+
+	auto FVulkanCommandListContext::RHIBeginGPUTiming(FRHIGPUTimingQuery& Query) -> void
+	{
+		CheckRecordingThread();
+		Device.GetGPUTimingManager().Begin(*Queue, *GetCommandBuffer(), static_cast<FVulkanGPUTimingQuery&>(Query));
+	}
+
+	auto FVulkanCommandListContext::RHIEndGPUTiming(FRHIGPUTimingQuery& Query) -> void
+	{
+		CheckRecordingThread();
+		auto& Timing = static_cast<FVulkanGPUTimingQuery&>(Query);
+		Device.GetGPUTimingManager().End(*Queue, *GetCommandBuffer(), Timing);
+		PendingTimingQueries.emplace_back(&Timing);
 	}
 
 	auto FVulkanCommandListContext::RHIBeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName DebugName) -> void

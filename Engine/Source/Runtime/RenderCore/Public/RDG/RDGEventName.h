@@ -1,25 +1,21 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Misc/StaticStringView.h"
+#include "RHIEventName.h"
 
 namespace Durin
 {
-	// Borrow runtime views until AddPass. Formatted names own their result so
-	// callers can prepare them before declaring the pass.
+	// RDG_EVENT_NAME can be saved before AddPass. Derive the view on demand
+	// so copying or moving an owned short string never leaves a stale pointer.
 	class FRDGEventName final
 	{
 	public:
-		template<typename T>
-			requires std::convertible_to<T&, std::string_view>
-		constexpr FRDGEventName(T&& Value) : Text(std::string_view(Value)) {}
+		explicit FRDGEventName(std::string&& Value) : Owned(std::move(Value)) {}
+		explicit constexpr FRDGEventName(FRHIEventNameView Value) : View(Value) {}
 
-		FRDGEventName(std::string&& Value) : Text(std::move(Value)) {}
-		constexpr FRDGEventName(FStaticStringView Value) : Text(Value) {}
-
-		static consteval auto Make(std::string_view Name) -> FStaticStringView
+		static consteval auto Make(std::string_view Name) -> FRHIEventNameView
 		{
-			return FStaticStringView(Name);
+			return FRHIEventNameView::Static(Name);
 		}
 
 		template<typename... T>
@@ -29,17 +25,12 @@ namespace Durin
 			return std::format(Format, std::forward<T>(Args)...);
 		}
 
-		auto GetStaticName() const -> const FStaticStringView* { return std::get_if<FStaticStringView>(&Text); }
-
-		auto GetName() const -> std::string_view
-		{
-			if (const auto* Name = GetStaticName()) return Name->Get();
-			if (const auto* View = std::get_if<std::string_view>(&Text)) return *View;
-			return std::get<std::string>(Text);
-		}
+		operator FRHIEventNameView() const { return Owned.empty() ? View : FRHIEventNameView(Owned); }
+		auto GetName() const -> std::string_view { return FRHIEventNameView(*this).GetName(); }
 
 	private:
-		std::variant<FStaticStringView, std::string_view, std::string> Text;
+		FRHIEventNameView View;
+		std::string Owned;
 	};
 }
 

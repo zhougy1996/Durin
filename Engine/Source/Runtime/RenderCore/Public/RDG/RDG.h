@@ -218,7 +218,7 @@ namespace Durin
 		requires CRDGParameters<ParameterStruct>
 			&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
 				|| RDGPrivate::CPassRecorder<ExecuteFunction>)
-		auto AddPass(const FRDGEventName& Name, ERDGPassType Type,
+		auto AddPass(FRHIEventNameView Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
 		// RDG provides the attachment scope unless the callback requests manual control.
@@ -226,7 +226,7 @@ namespace Durin
 		requires CRDGParameters<ParameterStruct>
 			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
-		auto AddRasterPass(const FRDGEventName& Name, const ParameterStruct* Parameters,
+		auto AddRasterPass(FRHIEventNameView Name, const ParameterStruct* Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
@@ -255,7 +255,7 @@ namespace Durin
 
 	private:
 		auto GetTextureUploadDesc(FRDGTextureRef Texture) -> const FRHITextureDesc&;
-		friend RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder&, std::string_view, FRDGBufferRef, uint32,
+		friend RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder&, FRHIEventNameView, FRDGBufferRef, uint32,
 			FRDGBufferRef, uint32, uint32) -> FRDGPassHandle;
 		auto ValidateBufferView(const FRDGBufferView* View, EBufferUsageFlags AllowedUsage) -> void;
 		auto DeclareBuffer(const FRDGBufferDesc& Desc, std::string_view Name, ERHIAccess FinalAccess) -> FRDGBuffer*;
@@ -299,10 +299,10 @@ namespace Durin
 		};
 
 		template<typename ParameterStruct, typename ExecuteFunction>
-		auto AddPassInternal(const FRDGEventName& Name, ERDGPassType Type,
+		auto AddPassInternal(FRHIEventNameView Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
 			const FRDGRasterPassOptions* Raster = nullptr, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
-		RENDERCORE_API auto AddParameterizedPass(const FRDGEventName& Name, ERDGPassType Type,
+		RENDERCORE_API auto AddParameterizedPass(FRHIEventNameView Name, ERDGPassType Type,
 			const void* Parameters, const FRDGParameterLayout& Layout, RDGPrivate::FPassRecorder Recorder,
 			const FRDGRasterPassOptions* Raster, const FRDGBufferTransfer* Transfer) -> FRDGPassHandle;
 		auto VisualizePassOutputs(uint32 PassIndex) -> void;

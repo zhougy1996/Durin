@@ -1882,10 +1882,13 @@ namespace Durin::RHICommandListTest
 			Immediate.BeginBreadcrumb("Inner", Inner);
 			Immediate.EnqueueLambda([] {});
 			Immediate.EndBreadcrumb();
+			EXPECT_FALSE(Immediate.CanDispatchToRHIThread());
 			Immediate.EndBreadcrumb();
+			EXPECT_TRUE(Immediate.CanDispatchToRHIThread());
 			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"BeginBreadcrumb:Outer", "BeginBreadcrumb:Inner", "EndBreadcrumb", "EndBreadcrumb"}));
+				"BeginBreadcrumb:Outer", "BeginTiming", "BeginBreadcrumb:Inner", "BeginTiming",
+				"EndTiming", "EndBreadcrumb", "EndTiming", "EndBreadcrumb"}));
 			EXPECT_EQ(Context.TimingQueries, (std::vector<FRHIGPUTimingQuery*>{
 				Outer.GetReference(), Inner.GetReference(), Inner.GetReference(), Outer.GetReference()}));
 			EXPECT_EQ(Outer->GetResult().State, ERHIGPUTimingResultState::Invalid);
@@ -1900,14 +1903,23 @@ namespace Durin::RHICommandListTest
 	{
 		auto Query = MakeRefCount<FTestGPUTimingQuery>();
 		{
+			FRHICommandList Open;
+			Open.BeginBreadcrumb("Unclosed", Query);
+			EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
+		}
+		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+		EXPECT_EQ(Query->GetRefCount(), 1u);
+		{
 			FRHICommandList Commands;
 			Commands.BeginBreadcrumb("Query", Query);
 			EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
 			// This must execute even when Shipping removes check/checkf expressions.
 			EXPECT_FALSE(Query->TryReserveRecording());
 			Commands.EndBreadcrumb();
+			EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
 		}
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+		EXPECT_EQ(Query->GetRefCount(), 1u);
 		EXPECT_TRUE(Query->TryReserveRecording());
 		EXPECT_TRUE(Query->CommitRecording());
 		EXPECT_FALSE(Query->TryReserveRecording());
@@ -2936,8 +2948,8 @@ namespace Durin::RHICommandListTest
 		Parent.EndBreadcrumb();
 		Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 		EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{
-			"BeginBreadcrumb:Split", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2",
-			"EndRenderPass", "EndBreadcrumb"}));
+			"BeginBreadcrumb:Split", "BeginTiming", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2",
+			"EndRenderPass", "EndTiming", "EndBreadcrumb"}));
 		EXPECT_TRUE(Async.Operations.empty());
 	}
 
@@ -3100,6 +3112,16 @@ namespace Durin::RHICommandListTest
 		}, "nesting order");
 	}
 
+	TEST(FRHICommandListTests, ManualEndCannotCloseScopedBreadcrumb)
+	{
+		EXPECT_DEATH({
+			FRHICommandList List;
+			auto Query = MakeRefCount<FTestGPUTimingQuery>();
+			const FRHIBreadcrumbScope Scope(List, "Pass", Query);
+			List.EndBreadcrumb();
+		}, "through its owner");
+	}
+
 	TEST(FRHICommandListTests, TimedBreadcrumbBlocksDispatchThroughUntimedChildren)
 	{
 		FRecordingCommandContext Context;
@@ -3118,8 +3140,8 @@ namespace Durin::RHICommandListTest
 		Immediate.EndBreadcrumb();
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-			"BeginBreadcrumb:Outer", "BeginBreadcrumb:Timed", "BeginBreadcrumb:Child",
-			"EndBreadcrumb", "EndBreadcrumb", "EndBreadcrumb"}));
+			"BeginBreadcrumb:Outer", "BeginBreadcrumb:Timed", "BeginTiming", "BeginBreadcrumb:Child",
+			"EndBreadcrumb", "EndTiming", "EndBreadcrumb", "EndBreadcrumb"}));
 	}
 
 	TEST_F(FScheduledCommandListTests, BreadcrumbEndsReadAncestorNamesAfterRecordingSegmentsRetire)
@@ -3127,25 +3149,34 @@ namespace Durin::RHICommandListTest
 		static constexpr char Label[] = "Scene.StaticNameThatOutlivesRecording";
 		struct FNameContext final : FRecordingCommandContext
 		{
+			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
+			{
+				if (!Open.empty()) EXPECT_NE(Open.back(), &Node);
+				Open.push_back(&Node);
+			}
+
 			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 			{
-				std::string Scratch;
-				const auto Text = Node.Name.Render(Scratch);
-				if (Text == Label) EXPECT_EQ(Text.data(), Label);
-				Ended.emplace_back(Text);
+				ASSERT_FALSE(Open.empty());
+				EXPECT_EQ(Open.back(), &Node);
+				Open.pop_back();
+				if (Node.Name == Label) EXPECT_EQ(Node.Name.data(), Label);
+				Ended.emplace_back(Node.Name);
 			}
+			std::vector<const FRHIBreadcrumbNode*> Open;
 			std::vector<std::string> Ended;
 		};
 		ForEachReplayMode<FNameContext>([](FRHICommandListExecutor& Executor, FNameContext& Context, bool) {
 			auto& List = Executor.GetImmediateCommandList();
 			List.BeginBreadcrumb(Label);
-			std::vector<std::string> Expected{Label};
+			List.BeginBreadcrumb(Label);
+			std::vector<std::string> Expected{Label, Label};
 			for (uint32 Index = 0; Index < 8; ++Index)
 			{
 				std::string Name(2048 + Index, char('a' + Index));
 				if (Index % 2 == 0)
 				{
-					List.BeginBreadcrumb(RHIBreadcrumb<"Scene.View", "{}.Pass{:03}">(Name, Index));
+					List.BeginBreadcrumb(std::format("{}.Pass{:03}", Name, Index));
 					Expected.push_back(std::format("{}.Pass{:03}", Name, Index));
 				}
 				else
@@ -3162,7 +3193,35 @@ namespace Durin::RHICommandListTest
 				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			}
 			std::ranges::reverse(Expected);
+			EXPECT_TRUE(Context.Open.empty());
 			EXPECT_EQ(Context.Ended, Expected);
+		});
+	}
+
+	TEST_F(FScheduledCommandListTests, BreadcrumbsCanChangeOuterSegmentBeforeDispatch)
+	{
+		ForEachReplayMode([](FRHICommandListExecutor& Executor, FRecordingCommandContext& Context, bool) {
+			auto& List = Executor.GetImmediateCommandList();
+			List.BeginBreadcrumb("Root");
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			List.BeginBreadcrumb("Middle");
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+
+			List.BeginBreadcrumb("First");
+			List.EndBreadcrumb();
+			List.EndBreadcrumb();
+			List.BeginBreadcrumb("Second");
+			List.BeginBreadcrumb("Nested");
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			List.EndBreadcrumb();
+			List.EndBreadcrumb();
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			List.EndBreadcrumb();
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
+				"BeginBreadcrumb:Root", "BeginBreadcrumb:Middle", "BeginBreadcrumb:First",
+				"EndBreadcrumb", "EndBreadcrumb", "BeginBreadcrumb:Second", "BeginBreadcrumb:Nested",
+				"EndBreadcrumb", "EndBreadcrumb", "EndBreadcrumb"}));
 		});
 	}
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHIEventName.h"
 #include "RHITransition.h"
 
 #include "RHIAPI.h"
@@ -18,6 +19,7 @@
 namespace Durin
 {
 	RHI_API auto IsExecutingRHICommands() -> bool;
+
 	struct FRHITextureCreateDesc;
 	struct FRHIRenderPassInfo;
 
@@ -29,7 +31,6 @@ namespace Durin
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
-	struct FRecordedBreadcrumb;
 	struct FRHIReplayResources;
 	namespace RHIPrivate { class FTranslationExecutor; }
 	struct FRHIChildPublication;
@@ -114,7 +115,7 @@ namespace Durin
 		// Select one execution pipeline (or None) and return the previous selection.
 		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline;
 		auto GetPipeline() const -> ERHIPipeline { return ActivePipeline; }
-		RHI_API auto BeginBreadcrumb(FRHIBreadcrumbInitializer Name, FRHIGPUTimingQuery* Query = nullptr) -> void;
+		RHI_API auto BeginBreadcrumb(FRHIEventNameView Name, FRHIGPUTimingQuery* Query = nullptr) -> void;
 		RHI_API auto EndBreadcrumb() -> void;
 
 		// Owns the source through replay; leaves the written range in TransferWrite.
@@ -274,8 +275,12 @@ namespace Durin
 		bool bRenderPassChild = false;
 		struct FGPUSubmissionRecording;
 		std::unique_ptr<FGPUSubmissionRecording> ActiveGPUSubmission;
-		FRecordedBreadcrumb* CurrentBreadcrumb = nullptr;
-		auto HasTimedBreadcrumb() const -> bool;
+		const FRHIBreadcrumbNode* CurrentBreadcrumb = nullptr;
+		auto PushBreadcrumb(FRHIEventNameView Name, FRHIGPUTimingQuery* Query, bool bScoped)
+			-> const FRHIBreadcrumbNode*;
+		auto PopBreadcrumb() -> void;
+		struct FBeginGPUTimingCommand;
+		FBeginGPUTimingCommand* ActiveTiming = nullptr;
 
 		friend class FRHIBreadcrumbScope;
 		friend class FRHIComputeCommandList;
@@ -289,7 +294,7 @@ namespace Durin
 	class FRHIBreadcrumbScope final
 	{
 	public:
-		RHI_API FRHIBreadcrumbScope(FRHICommandListBase& List, FRHIBreadcrumbInitializer Name,
+		RHI_API FRHIBreadcrumbScope(FRHICommandListBase& List, FRHIEventNameView Name,
 			FRHIGPUTimingQuery* Query = nullptr);
 		RHI_API ~FRHIBreadcrumbScope();
 		FRHIBreadcrumbScope(const FRHIBreadcrumbScope&) = delete;
@@ -297,7 +302,7 @@ namespace Durin
 
 	private:
 		FRHICommandListBase& Commands;
-		const FRecordedBreadcrumb* Node = nullptr;
+		const FRHIBreadcrumbNode* Node = nullptr;
 	};
 
 	// Compute commands are also available on every graphics command list.

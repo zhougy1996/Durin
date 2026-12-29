@@ -24,7 +24,6 @@
 #include "Templates/GuardValue.h"
 #include "RHITaskPipe.h"
 #include <exception>
-#include <forward_list>
 #include <memory_resource>
 #include "Profiling/Profiling.h"
 
@@ -350,46 +349,40 @@ namespace Durin
 		}
 	};
 
-	class FRHIBreadcrumbAllocator;
-
-	struct FRecordedBreadcrumb final
-	{
-		FRHIBreadcrumbNode Node;
-		FRecordedBreadcrumb* const Parent;
-		FRHIBreadcrumbAllocator& Allocator;
-		const bool bInsideTiming;
-		bool bScoped = false;
-
-		FRecordedBreadcrumb(FRHIBreadcrumbAllocator& Owner, FRecordedBreadcrumb* InParent,
-			FRHIBreadcrumbData Name, FRHIGPUTimingQuery* Query)
-			: Node{Name, Query}, Parent(InParent), Allocator(Owner)
-			, bInsideTiming(Query || (Parent && Parent->bInsideTiming))
-		{
-			if (Query) requiref(Query->TryReserveRecording(), "GPU timing query is already recording or pending.");
-		}
-
-		~FRecordedBreadcrumb()
-		{
-			// A replayed end transfers the reference out of the arena.
-			if (Node.Query) Node.Query->CancelRecording();
-		}
-	};
-
 	// Only the recording segment allocates. Continuations pin the open nodes
 	// without retaining the command stream, its resources or unrelated segments.
 	class FRHIBreadcrumbAllocator final : public std::enable_shared_from_this<FRHIBreadcrumbAllocator>
 	{
 	public:
-		auto Allocate(FRecordedBreadcrumb* Parent, FRHIBreadcrumbInitializer Name, FRHIGPUTimingQuery* Query)
-			-> FRecordedBreadcrumb*
+		auto Allocate(const FRHIBreadcrumbNode* Parent, FRHIEventNameView Name, bool bScoped)
+			-> const FRHIBreadcrumbNode*
 		{
-			return &Nodes.emplace_front(*this, Parent, Name.Store(Memory), Query);
+			// All open nodes from this segment form one run. Starting a new run
+			// after closing the previous one can change its outer segment.
+			if (!Parent || &Parent->Allocator != this)
+				Outer = Parent ? &Parent->Allocator : nullptr;
+			static_assert(std::is_trivially_destructible_v<FRHIBreadcrumbNode>);
+			void* Storage = Memory.allocate(sizeof(FRHIBreadcrumbNode), alignof(FRHIBreadcrumbNode));
+			return ::new (Storage) FRHIBreadcrumbNode(StoreName(Name), Parent, *this, bScoped);
 		}
 
+		auto GetOuter() const -> FRHIBreadcrumbAllocator* { return Outer; }
+
 	private:
+		auto StoreName(FRHIEventNameView Name) -> std::string_view
+		{
+			const auto Text = Name.GetName();
+			if (Text.empty()) return "Unnamed";
+			if (Name.IsStatic()) return Text;
+			auto* Bytes = static_cast<char*>(Memory.allocate(Text.size(), alignof(char)));
+			std::memcpy(Bytes, Text.data(), Text.size());
+			return {Bytes, Text.size()};
+		}
+
+		// Borrowed from the recording segment's flat list of inherited owners.
+		FRHIBreadcrumbAllocator* Outer = nullptr;
 		alignas(std::max_align_t) std::byte Inline[1024];
 		std::pmr::monotonic_buffer_resource Memory{Inline, sizeof(Inline)};
-		std::pmr::forward_list<FRecordedBreadcrumb> Nodes{&Memory};
 	};
 
 	class FRHICommandStorage
@@ -460,23 +453,18 @@ namespace Durin
 		std::unique_ptr<FRHIAttachedPass> Resume;
 		FRHIAttachedPass* Suspend = nullptr; // Borrowed from the next segment.
 		auto IsEmpty() const -> bool { return CommandCount == 0 && AttachedCmdLists.empty(); }
-		explicit FRHICommandStorage(FRecordedBreadcrumb* Open = nullptr)
+		explicit FRHICommandStorage(const FRHIBreadcrumbNode* Open = nullptr)
 		{
-			// Open nodes from the same segment are contiguous on the parent chain.
-			// Keep a flat set of owners so repeated splits cannot form a release chain.
-			while (Open)
-			{
-				auto& Owner = Open->Allocator;
-				InheritedBreadcrumbs.push_back(Owner.shared_from_this());
-				do { Open = Open->Parent; } while (Open && &Open->Allocator == &Owner);
-			}
+			// Pin one owner per open segment without recursive destruction.
+			for (auto* Owner = Open ? &Open->Allocator : nullptr; Owner; Owner = Owner->GetOuter())
+				InheritedBreadcrumbs.push_back(Owner->shared_from_this());
 		}
 
-		auto AllocateBreadcrumb(FRecordedBreadcrumb* Parent, FRHIBreadcrumbInitializer Name, FRHIGPUTimingQuery* Query)
-			-> FRecordedBreadcrumb*
+		auto AllocateBreadcrumb(const FRHIBreadcrumbNode* Parent, FRHIEventNameView Name, bool bScoped)
+			-> const FRHIBreadcrumbNode*
 		{
 			if (!BreadcrumbAllocator) BreadcrumbAllocator = std::make_shared<FRHIBreadcrumbAllocator>();
-			return BreadcrumbAllocator->Allocate(Parent, Name, Query);
+			return BreadcrumbAllocator->Allocate(Parent, Name, bScoped);
 		}
 
 		FRHICommandStorage(const FRHICommandStorage&) = delete;
@@ -671,6 +659,34 @@ namespace Durin
 		~FGPUSubmissionRecording() { FRHIGPUSyncPointBackend::CancelUnassociated(Signal); }
 	};
 
+	// Open intervals cannot dispatch. Their begin commands therefore form a
+	// stable recording stack even when the command stream splits.
+	struct FRHICommandListBase::FBeginGPUTimingCommand
+	{
+		FGPUTimingQueryRHIRef Query;
+		const FRHIBreadcrumbNode* Event;
+		FBeginGPUTimingCommand* Parent;
+		bool bClosed = false;
+
+		FBeginGPUTimingCommand(FRHIGPUTimingQuery* InQuery, const FRHIBreadcrumbNode* InEvent,
+			FBeginGPUTimingCommand* InParent)
+			: Query(InQuery), Event(InEvent), Parent(InParent)
+		{
+			requiref(Query->TryReserveRecording(), "GPU timing query is already recording or pending.");
+		}
+
+		~FBeginGPUTimingCommand()
+		{
+			if (!bClosed) Query->CancelRecording();
+		}
+
+		auto Execute(FRHICommandListBase& List) -> void
+		{
+			require(bClosed);
+			List.GetQueueContext().RHIBeginGPUTiming(*List.Retain(Query));
+		}
+	};
+
 	struct FRHICommandListBase::FCommands
 	{
 		struct FBeginGPUSubmissionCommand final
@@ -724,31 +740,32 @@ namespace Durin
 		template<bool Begin>
 		struct TBreadcrumbCommand
 		{
-			FRHIBreadcrumbNode& Node;
+			const FRHIBreadcrumbNode& Node;
 
 			auto Execute(FRHICommandListBase& List) -> void
 			{
 				auto& Context = List.GetQueueContext();
-				if constexpr (Begin)
-				{
-					if (Node.Query)
-					{
-						auto Query = Node.Query;
-						List.Retain(Query);
-					}
-					Context.RHIBeginBreadcrumbGPU(Node);
-				}
-				else
-				{
-					Context.RHIEndBreadcrumbGPU(Node);
-					if (Node.Query)
-					{
-						// A backend that did not commit the reservation releases it now.
-						// A later arena teardown must never cancel a newer recording.
-						Node.Query->CancelRecording();
-						List.Retain(Node.Query);
-					}
-				}
+				if constexpr (Begin) Context.RHIBeginBreadcrumbGPU(Node);
+				else Context.RHIEndBreadcrumbGPU(Node);
+			}
+		};
+
+		struct FEndGPUTimingCommand
+		{
+			FGPUTimingQueryRHIRef Query;
+
+			explicit FEndGPUTimingCommand(FBeginGPUTimingCommand& Begin) : Query(Begin.Query)
+			{
+				Begin.bClosed = true;
+			}
+
+			~FEndGPUTimingCommand() { Query->CancelRecording(); }
+
+			auto Execute(FRHICommandListBase& List) -> void
+			{
+				auto KeepAlive = Query;
+				List.Retain(KeepAlive);
+				List.GetQueueContext().RHIEndGPUTiming(*Query);
 			}
 		};
 
@@ -2286,6 +2303,7 @@ namespace Durin
 		bRenderPassChild = Other.bRenderPassChild;
 		ActiveGPUSubmission = std::move(Other.ActiveGPUSubmission);
 		CurrentBreadcrumb = std::exchange(Other.CurrentBreadcrumb, nullptr);
+		ActiveTiming = std::exchange(Other.ActiveTiming, nullptr);
 		Other.ActivePipeline = ERHIPipeline::None;
 		Other.bHasActiveGraphicsPipelineState = false;
 		Other.ActiveComputePipelineState = nullptr;
@@ -2449,7 +2467,7 @@ namespace Durin
 		checkf(!ActiveRenderPass || bRenderPassChild,
 			"FinishRecording cannot seal a command list inside a render pass.");
 		requiref(!ActiveGPUSubmission, "FinishRecording requires a closed GPU submission.");
-		requiref(!HasTimedBreadcrumb(), "Cannot seal a command list with an open timed breadcrumb.");
+		requiref(!ActiveTiming, "Cannot seal a command list with an open timed breadcrumb.");
 		while (CurrentBreadcrumb) EndBreadcrumb();
 		RecordingState = ERecordingState::Finished;
 		PublishRecording();
@@ -2679,35 +2697,46 @@ namespace Durin
 		ActiveComputePipeline = {};
 	}
 
-	auto FRHICommandListBase::HasTimedBreadcrumb() const -> bool
+	auto FRHICommandListBase::BeginBreadcrumb(FRHIEventNameView Name, FRHIGPUTimingQuery* Query) -> void
 	{
-		return CurrentBreadcrumb && CurrentBreadcrumb->bInsideTiming;
+		PushBreadcrumb(Name, Query, false);
 	}
 
-	auto FRHICommandListBase::BeginBreadcrumb(FRHIBreadcrumbInitializer Name, FRHIGPUTimingQuery* Query) -> void
+	auto FRHICommandListBase::PushBreadcrumb(FRHIEventNameView Name, FRHIGPUTimingQuery* Query, bool bScoped)
+		-> const FRHIBreadcrumbNode*
 	{
 		require(Storage);
-		auto* Entry = Storage->AllocateBreadcrumb(CurrentBreadcrumb, Name, Query);
-		RecordCommand<FCommands::TBreadcrumbCommand<true>>(Entry->Node);
-		CurrentBreadcrumb = Entry;
+		const auto* Node = Storage->AllocateBreadcrumb(CurrentBreadcrumb, Name, bScoped);
+		RecordCommand<FCommands::TBreadcrumbCommand<true>>(*Node);
+		if (Query) ActiveTiming = RecordCommand<FBeginGPUTimingCommand>(Query, Node, ActiveTiming);
+		CurrentBreadcrumb = Node;
+		return Node;
 	}
 
 	auto FRHICommandListBase::EndBreadcrumb() -> void
 	{
 		if (!CurrentBreadcrumb) return;
 		requiref(!CurrentBreadcrumb->bScoped, "A scoped GPU breadcrumb must close through its owner.");
-		RecordCommand<FCommands::TBreadcrumbCommand<false>>(CurrentBreadcrumb->Node);
+		PopBreadcrumb();
+	}
+
+	auto FRHICommandListBase::PopBreadcrumb() -> void
+	{
+		if (ActiveTiming && ActiveTiming->Event == CurrentBreadcrumb)
+		{
+			RecordCommand<FCommands::FEndGPUTimingCommand>(*ActiveTiming);
+			ActiveTiming = ActiveTiming->Parent;
+		}
+		RecordCommand<FCommands::TBreadcrumbCommand<false>>(*CurrentBreadcrumb);
 		CurrentBreadcrumb = CurrentBreadcrumb->Parent;
 	}
 
-	FRHIBreadcrumbScope::FRHIBreadcrumbScope(FRHICommandListBase& List, FRHIBreadcrumbInitializer Name,
+	FRHIBreadcrumbScope::FRHIBreadcrumbScope(FRHICommandListBase& List, FRHIEventNameView Name,
 		FRHIGPUTimingQuery* Query)
 		: Commands(List)
 	{
 		if (!Query && !IsRHICommandDiagnosticsEnabled()) return;
-		Commands.BeginBreadcrumb(Name, Query);
-		Node = Commands.CurrentBreadcrumb;
-		Commands.CurrentBreadcrumb->bScoped = true;
+		Node = Commands.PushBreadcrumb(Name, Query, true);
 	}
 
 	FRHIBreadcrumbScope::~FRHIBreadcrumbScope()
@@ -2715,8 +2744,7 @@ namespace Durin
 		if (!Node) return;
 		requiref(Commands.CurrentBreadcrumb == Node,
 			"GPU breadcrumb scopes must close in nesting order.");
-		Commands.CurrentBreadcrumb->bScoped = false;
-		Commands.EndBreadcrumb();
+		Commands.PopBreadcrumb();
 	}
 
 	auto FRHICommandList::BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> void
@@ -3230,7 +3258,7 @@ namespace Durin
 
 	auto FRHICommandListImmediate::QueueCommandList(FRHICommandList&& CommandList) -> void
 	{
-		require(!ActiveRenderPass && !HasTimedBreadcrumb());
+		require(!ActiveRenderPass && !ActiveTiming);
 		if (!CommandList.IsFinished() || CommandList.bRenderPassChild || CommandList.DispatchEvent.IsValid())
 			RHITerminateOnFailure("QueueCommandList", "Command list is not finished or is a render-pass child");
 		if (CommandList.Storage->IsEmpty() && CommandList.Storage->DispatchPrerequisites.empty())
@@ -3243,7 +3271,7 @@ namespace Durin
 
 	auto FRHICommandListImmediate::QueueCommandList(FOwner CommandList) -> void
 	{
-		require(CommandList && CommandList->bRootRecording && !ActiveRenderPass && !HasTimedBreadcrumb());
+		require(CommandList && CommandList->bRootRecording && !ActiveRenderPass && !ActiveTiming);
 		Executor->QueueCommandList(std::move(CommandList));
 	}
 
@@ -3261,7 +3289,7 @@ namespace Durin
 	auto FRHICommandListImmediate::CanDispatchToRHIThread() const -> bool
 	{
 		return !ActiveRenderPass
-			&& !HasTimedBreadcrumb() && !HasOpenBufferLocks()
+			&& !ActiveTiming && !HasOpenBufferLocks()
 			&& !ActiveGPUSubmission;
 	}
 
@@ -3556,7 +3584,7 @@ namespace Durin
 			"Resource deletion requires a GPU submission boundary.");
 		if (CommandListImmediate.HasOpenBufferLocks()
 			|| CommandListImmediate.ActiveRenderPass
-			|| CommandListImmediate.HasTimedBreadcrumb())
+			|| CommandListImmediate.ActiveTiming)
 		{
 			RHITerminateOnFailure("RHI submission", "InvalidCommandList");
 		}

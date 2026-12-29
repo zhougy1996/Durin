@@ -30,7 +30,7 @@ namespace Durin
 
 	// One copy pass invokes the callback once. Empty slots stay null and declare no access.
 	template<size_t N, typename F>
-	auto AddEnqueueCopyPass(FRDGBuilder& Graph, const FRDGEventName& Name,
+	auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRHIEventNameView Name,
 		const std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, N>& Sources, F&& EnqueueCopy) -> FRDGPassHandle
 	{
 		using FParameters = RDGPrivate::TTextureReadbackParameters<N>;
@@ -54,12 +54,12 @@ namespace Durin
 
 	// Copy the requested mip-zero color rectangle before graph storage is reused.
 	// Completion may run on a backend thread and receives empty bytes on failure.
-	RENDERCORE_API auto AddReadbackTexturePass(FRDGBuilder& Graph, const FRDGEventName& Name, FRDGTextureRef Texture,
+	RENDERCORE_API auto AddReadbackTexturePass(FRDGBuilder& Graph, FRHIEventNameView Name, FRDGTextureRef Texture,
 		FRHITextureOffset3D Offset, FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion)
 		-> FRDGPassHandle;
 
 	// Records a readback on the immediate list with the declared source range in TransferRead.
-	RENDERCORE_API auto AddEnqueueCopyPass(FRDGBuilder& Graph, const FRDGEventName& Name,
+	RENDERCORE_API auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRHIEventNameView Name,
 		TRDGTextureAccess<ERHIAccess::TransferRead> Source,
 		TMoveOnlyFunction<void(FRHICommandListImmediate&, FRHITexture*, FRHITextureSubresourceRange)> EnqueueCopy)
 		-> FRDGPassHandle;

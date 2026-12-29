@@ -137,14 +137,21 @@ namespace Durin::RHICommandListTest
 		}
 		auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 		{
-			std::string Scratch;
-			Operations.emplace_back("BeginBreadcrumb:" + std::string(Node.Name.Render(Scratch)));
-			if (Node.Query) TimingQueries.push_back(Node.Query.GetReference());
+			Operations.emplace_back("BeginBreadcrumb:" + std::string(Node.Name));
 		}
-		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
+		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override
 		{
 			Operations.emplace_back("EndBreadcrumb");
-			if (Node.Query) TimingQueries.push_back(Node.Query.GetReference());
+		}
+		auto RHIBeginGPUTiming(FRHIGPUTimingQuery& Query) -> void override
+		{
+			Operations.emplace_back("BeginTiming");
+			TimingQueries.push_back(&Query);
+		}
+		auto RHIEndGPUTiming(FRHIGPUTimingQuery& Query) -> void override
+		{
+			Operations.emplace_back("EndTiming");
+			TimingQueries.push_back(&Query);
 		}
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& Info, FName) -> void override
 		{

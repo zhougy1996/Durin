@@ -1279,6 +1279,17 @@ namespace Durin
 		Builder.Execute(GetCommandList());
 	}
 
+	TEST_F(FRDGTests, FormattedEventNamesSurviveCopyAndMove)
+	{
+		auto Original = RDG_EVENT_NAME("Face{}", 3);
+		auto Copy = Original;
+		Original = RDG_EVENT_NAME("Other{}", 5);
+		const auto Moved = std::move(Copy);
+		EXPECT_EQ(Moved.GetName(), "Face3");
+		EXPECT_EQ(Original.GetName(), "Other5");
+		EXPECT_EQ(RDG_EVENT_NAME("{}", "").GetName(), "");
+	}
+
 	TEST_F(FRDGTests, PassNamesSurviveTemporaryInputsAndScopeChanges)
 	{
 		FRDGBuilder Graph;
@@ -1306,6 +1317,38 @@ namespace Durin
 		EXPECT_EQ(Passes[2].Name, "BorrowedName.Face3");
 		EXPECT_EQ(Passes[3].Name, "View[0]/Static");
 		EXPECT_EQ(Passes[4].Name, "View[0]/Dynamic7");
+	}
+
+	TEST_F(FRDGTests, BreadcrumbNamesSurviveGraphDestruction)
+	{
+		static constexpr char Bytes[] = "Scene.Fixed";
+		static constexpr std::string_view Label = Bytes;
+		struct FNameContext final : FBarrierRecordingContext
+		{
+			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
+			{
+				FBarrierRecordingContext::RHIBeginBreadcrumbGPU(Node);
+				if (Node.Name == Label) EXPECT_EQ(Node.Name.data(), Bytes);
+				Names.emplace_back(Node.Name);
+			}
+			std::vector<std::string> Names;
+		} Context;
+		FRHICommandListExecutor Executor(Context);
+		{
+			FRDGBuilder Graph;
+			auto* Inputs = Graph.AllocParameters<RDGTest::FEmpty>();
+			auto Record = [](FRHICommandListImmediate&) {};
+			Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME(Label), ERDGPassType::Copy, Inputs, Record));
+			Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Face{}", 2), ERDGPassType::Copy, Inputs, Record));
+			Graph.SetNameScope("View");
+			Graph.MarkPassRoot(Graph.AddPass("Depth", ERDGPassType::Copy, Inputs, Record));
+			Graph.Execute(Executor.GetImmediateCommandList());
+		}
+		Executor.Submit(ERHISubmitFlags::None);
+		EXPECT_EQ(Context.BreadcrumbDepth, 0u);
+		if (IsRHICommandDiagnosticsEnabled())
+			EXPECT_EQ(Context.Names, (std::vector<std::string>{"Scene.Fixed", "Face2", "View/Depth"}));
+		else EXPECT_TRUE(Context.Names.empty());
 	}
 
 	TEST_F(FRDGTests, UnexecutedPassRetainsItsCaptureUntilGraphDestruction)

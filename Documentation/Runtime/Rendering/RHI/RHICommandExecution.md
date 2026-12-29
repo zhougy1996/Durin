@@ -253,18 +253,24 @@ buffer. Only executor replay resolves the active context and invokes it. This
 keeps an immutable batch movable to another CPU thread without changing its
 payload or resource-lifetime contract.
 
-A GPU breadcrumb pairs two commands around one named event. Its optional
-query shares the same nesting and replay order. Each recording segment lazily
-creates a linear allocator for nodes, dynamic names and format arguments.
-Static names and format descriptors outlive the stream. Commands borrow nodes.
-An immediate dispatch or parallel pass split gives the continuation one
-reference per allocator on the open parent chain. Closed branches do not
+A GPU breadcrumb pairs two commands around one named event. Each recording
+segment lazily creates a linear allocator for trivially destructible nodes
+and dynamic names. Static names outlive
+the stream. Commands borrow nodes. An immediate dispatch or parallel pass
+split follows the open segments and gives the continuation one reference
+per allocator, regardless of nesting depth within a segment. Closed branches do not
 keep earlier command streams alive. Each allocator releases its blocks when
 the last referencing segment retires.
 
-The end command transfers the query to replay ownership so it can outlive
-the nodes through native execution. Discarding an unreplayed event cancels
-its reservation. Regular lists close remaining untimed events on finish.
+An optional timing interval uses its own pair of commands inside the label.
+Open timing begin commands form a stack on the recorder. Each identifies
+its enclosing event so closing an untimed child leaves the interval open.
+The stack moves with recording state across splits. Dispatch requires an
+empty timing stack, so a begin command cannot retire while still on it.
+Both timing commands retain the query through native execution. The begin command owns
+the reservation until the end command is recorded. Destroying the responsible
+command cancels any uncommitted reservation, including on discard or interrupted
+replay. Regular lists close remaining untimed events on finish.
 Timed events must close explicitly before dispatch. Reading a result does
 not submit GPU work. See
 [RHI Diagnostics and Conformance](RHIDiagnosticsAndConformance.md).

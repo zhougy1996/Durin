@@ -93,19 +93,25 @@ distinct logical view objects.
 
 `FRHICommandListBase::BeginBreadcrumb(Name, Query)` opens a named GPU event.
 The optional query measures that same event. `EndBreadcrumb()` closes the
-innermost event on the recording list. Both commands reference one
-`FRHIBreadcrumbNode` with an optional query reservation. Literals and
-`FStaticStringView` names borrow static storage. Pass runtime text
-as a string or string view. The recording segment copies its bytes.
+innermost event on the recording list. Both label commands borrow the same
+immutable `FRHIBreadcrumbNode`. Its address distinguishes simultaneous events
+with identical names. Backends track nesting in replay order because a child
+list can execute inside a scope opened on another list.
 
-Use `RHIBreadcrumb<"Scene.View", "Scene.View{}">(Index)` for a stable event
-name with a formatted label. The descriptor is static. Recording copies the
-numeric arguments and UTF-8 string contents into the segment allocator.
-Pass the expression directly to the recording call because its inputs are
-borrowed until then. Backends render the label only when emitting debug groups.
+`FRHIEventNameView` borrows the name until recording. Literals and named
+constants passed through `FRHIEventNameView::Static` keep their static storage.
+The recording segment copies runtime strings and string views.
 
-The validation context forwards the same node to the backend on both edges.
-Discarding recorded work releases uncommitted reservations.
+For a dynamic label, pass the final text directly to the recording call,
+as in `Commands.BeginBreadcrumb(std::format("Scene.View{}", Index))`.
+The input must remain valid until the call returns. Backends can reuse the
+recorded name across command buffer switches without formatting it again.
+
+The validation context preserves node identity on both edges.
+When the caller supplies a query, separate timing commands sample the GPU
+immediately after opening the label and immediately before closing it.
+Backends can skip debug labels without skipping the samples. Discarding
+recorded work releases uncommitted reservations.
 
 Use `FRHIBreadcrumbScope` for lexical scopes. Only its destructor can close
 the event. It verifies that

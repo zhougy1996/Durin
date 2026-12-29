@@ -34,15 +34,16 @@ recording. Captures are destroyed even if culling removes the pass or the
 builder is abandoned. A callback may run concurrently with another recorder
 even when their commands must replay in order.
 
-`FRDGEventName` belongs to RenderCore. Use `RDG_EVENT_NAME("Scene.Lighting")`
-for a constant or `RDG_EVENT_NAME("Scene.Shadow.Cascade{}", Index)` for a
-formatted name. Formatting happens once and the result belongs to the event.
+Pass declarations and RHI breadcrumbs accept the same `FRHIEventNameView`.
+Pass literals directly or use `RDG_EVENT_NAME(ScenePassName)` for a named
+constant. `RDG_EVENT_NAME("Scene.Shadow.Cascade{}", Index)` formats once.
+Keep the resulting `FRDGEventName` alive when preparing a name ahead of time.
 Runtime views must remain valid until `AddPass` returns.
 
-Unscoped constants marked with `RDG_EVENT_NAME` retain static storage. The graph
-stores dynamic names and scoped paths alongside the pass. Capture, CPU tracing
-and GPU labels use the same text. Only execution adapts the name for GPU
-recording, where dynamic bytes are copied so replay can outlive the graph.
+Unscoped static names retain their original storage. The graph stores dynamic
+names and scoped paths alongside the pass. Capture, CPU tracing and GPU labels
+use the same text. RHI copies dynamic bytes at recording so replay can outlive
+the graph.
 
 ## Ownership Boundary
 
