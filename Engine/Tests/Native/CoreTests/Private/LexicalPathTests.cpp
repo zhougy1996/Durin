@@ -46,6 +46,31 @@ TEST(FLexicalPathTests, NormalizesTrailingSeparatorsAndPlatformComponentCase)
 #endif
 }
 
+TEST(FLexicalPathTests, FileKeysAndComponentComparisonAgreeWithoutChangingSpelling)
+{
+	using Durin::FPaths;
+	const auto Folder = Root / std::filesystem::path(u8"Missing-\u00C4");
+	const auto Alternate = Root / std::filesystem::path(u8"missing-\u00E4");
+	const auto File = Folder / "MiXeD.dasset";
+	const std::unordered_set<std::filesystem::path> Keys{FPaths::MakePathComparisonKey(File)};
+	EXPECT_TRUE(Keys.contains(FPaths::MakePathComparisonKey((Folder / "Sub/../MiXeD.dasset").lexically_normal())));
+	EXPECT_FALSE(Keys.contains(FPaths::MakePathComparisonKey(Folder / "MiXeD.dbulk")));
+
+	std::filesystem::path Relative;
+	const bool Matches = FPaths::TryMakeLexicalRelativePath(File, Alternate, Relative);
+	EXPECT_EQ(Keys.contains(FPaths::MakePathComparisonKey(Alternate / File.filename())), Matches);
+#ifdef _WIN32
+	EXPECT_TRUE(Matches);
+	EXPECT_EQ(Relative, "MiXeD.dasset");
+	EXPECT_TRUE(Keys.contains(FPaths::MakePathComparisonKey(L"c:/workspace/content/missing-\u00C4/mixed.dasset")));
+#else
+	EXPECT_FALSE(Matches);
+	EXPECT_TRUE(Relative.empty());
+#endif
+	EXPECT_FALSE(FPaths::TryMakeLexicalRelativePath("Relative/File", Root, Relative));
+	EXPECT_FALSE(FPaths::TryMakeLexicalRelativePath(File, "Relative", Relative));
+}
+
 TEST(FLexicalPathTests, ResolvesContainedPathsAndNonexistentTails)
 {
 	const std::filesystem::path PhysicalRoot = std::filesystem::absolute(

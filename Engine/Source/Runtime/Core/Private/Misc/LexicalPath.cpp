@@ -1,6 +1,8 @@
 #include "Misc/Paths.h"
 
-#include <cwctype>
+#ifdef _WIN32
+#include "Windows/WindowsPlatform.h"
+#endif
 
 namespace Durin
 {
@@ -17,18 +19,40 @@ namespace Durin
 			return Path;
 		}
 
+		// Use the same mapping for whole keys and individual components, even
+		// if a caller changes the process locale while an index is populated.
+		auto ComparisonKey(const std::filesystem::path& Path) -> std::filesystem::path
+		{
+#ifdef _WIN32
+			const auto& Text = Path.native();
+			if (Text.empty()) return {};
+			const auto Map = [&](wchar_t* Output, int Capacity) {
+				return LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
+					Text.data(), static_cast<int>(Text.size()), Output, Capacity, nullptr, nullptr, 0);
+			};
+			const int Size = Map(nullptr, 0);
+			if (!Size) throw std::system_error(GetLastError(), std::system_category());
+			std::wstring Key(Size, L'\0');
+			if (!Map(Key.data(), Size)) throw std::system_error(GetLastError(), std::system_category());
+			return std::filesystem::path(std::move(Key));
+#else
+			return Path;
+#endif
+		}
+
 		auto ComponentsEqual(const std::filesystem::path& A, const std::filesystem::path& B) -> bool
 		{
 #ifdef _WIN32
-			const std::wstring AText = A.generic_wstring();
-			const std::wstring BText = B.generic_wstring();
-			return AText.size() == BText.size() && std::ranges::equal(AText, BText, [](wchar_t Left, wchar_t Right) {
-				return std::towlower(Left) == std::towlower(Right);
-			});
+			return A == B || ComparisonKey(A) == ComparisonKey(B);
 #else
 			return A == B;
 #endif
 		}
+	}
+
+	auto FPaths::MakePathComparisonKey(const std::filesystem::path& NormalizedPath) -> std::filesystem::path
+	{
+		return ComparisonKey(NormalizedPath);
 	}
 
 	auto FPaths::TryMakeLexicalRelativePath(

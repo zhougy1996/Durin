@@ -28,6 +28,11 @@ namespace Durin
 		static CORE_API auto EngineBinariesDir() -> std::string;
 		static CORE_API auto EngineThirdPartyRuntimeBinariesDir() -> std::string;
 
+		// Comparison and hashing only. Supply a normalized absolute physical path.
+		// No filesystem access or link resolution. Keep the original path for I/O.
+		static CORE_API auto MakePathComparisonKey(const std::filesystem::path& NormalizedPath)
+			-> std::filesystem::path;
+
 		// Inputs must be non-empty, absolute, and lexically normalized. The comparison is
 		// component-aware and follows the platform's native path case behavior.
 		static CORE_API auto TryMakeLexicalRelativePath(

@@ -4,7 +4,7 @@ Summary: Define physical-path validation, directory traversal, byte I/O, and ato
 
 Modules: Core
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 This document defines the repository-owned runtime contract for physical file
 paths and atomic byte publication.
@@ -202,6 +202,18 @@ Consumers can use `OnComplete` to trigger their own task event or schedule CPU w
 Render-local queue servicing belongs to the waiting caller. Package transforms explicitly bridge read completion to a CPU task.
 
 ## Physical Path Contract
+
+`FPaths::MakePathComparisonKey` takes a normalized absolute physical path
+and returns a key for equality and hashing. Windows uses invariant uppercase
+independent of the process locale. Other hosts preserve case. Keep the
+original path for file operations, diagnostics and display. The key performs
+no filesystem lookup and cannot establish whether two names alias one file.
+
+`TryMakeLexicalRelativePath` uses the same case rule for each component
+and preserves the candidate's suffix spelling. It accepts the root itself
+with an empty suffix. `IsLexicalDescendantPath` requires a strict descendant.
+Use `TryResolveContainedPath` when existing links must be resolved before
+checking strict containment.
 
 Runtime file APIs use `std::filesystem::path`. On Windows, operations that may
 cross the traditional `MAX_PATH` boundary receive normalized absolute
