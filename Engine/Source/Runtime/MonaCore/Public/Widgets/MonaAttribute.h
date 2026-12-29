@@ -71,7 +71,7 @@ namespace Durin
 		using FGetter = std::function<T()>;
 		TAttribute() = default;
 		template<typename U> requires std::convertible_to<U, T>
-		TAttribute(U&& Value) : Source(std::in_place_index<0>, std::forward<U>(Value)) {}
+		TAttribute(U&& Value) : Source(std::in_place_index<0>, static_cast<T>(std::forward<U>(Value))) {}
 		static auto CreateLambda(FGetter Read) -> TAttribute { return TAttribute(std::move(Read)); }
 		static auto CreateSignaled(const FMonaAttributeSignal& Signal, FGetter Read) -> TAttribute
 		{

@@ -297,7 +297,7 @@ TEST(FNotificationManagerTests, NonFiniteProgressUsesTheUnknownRepresentation)
 		ASSERT_NE(FindNotification(Manager, Id), nullptr);
 		EXPECT_FALSE(FindNotification(Manager, Id)->Progress);
 		EXPECT_FALSE(Manager.GetHistory().front().Progress);
-		Manager.UpdateProgress(Id, 2);
+		Manager.UpdateProgress(Id, 2.f);
 		Manager.Tick(0);
 		EXPECT_FLOAT_EQ(*FindNotification(Manager, Id)->Progress, 1);
 		Manager.UpdateProgress(Id, Invalid);

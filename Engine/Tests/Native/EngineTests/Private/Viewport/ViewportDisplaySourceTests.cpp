@@ -3648,7 +3648,7 @@ TEST(FMonaControls, RevealsClippedGridDescendantsInsideOutAndStopsWhenIdle)
 		auto ComputeDesiredSize() const -> FVector2f override { return {80, 50}; }
 	};
 	auto Outer = std::make_shared<MScrollBox>();
-	auto Inner = std::make_shared<MScrollBox>(100);
+	auto Inner = std::make_shared<MScrollBox>(100.f);
 	auto View = std::make_shared<FViewport>();
 	auto Grid = std::make_shared<MGridPanel>();
 	auto First = std::make_shared<FRevealTarget>(FVector2f{80, 10}, 1);
@@ -6380,7 +6380,7 @@ TEST(FMonaControls, MixedStateHoverAndKeyboardFocusPreserveHitGeometry)
 	Root.SetContent(Form);
 	FMonaStyles Styles;
 	Styles.CheckBox.Undetermined = FMonaBrush::Solid(0xff123456, {20, 3});
-	Styles.CheckBox.Button.Label.HorizontalPadding = 6;
+	Styles.CheckBox.Button.Label.HorizontalPadding = 6.f;
 	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
 	Root.Update();
 	const auto Size = Check->GetCachedDesiredSize();

@@ -83,6 +83,15 @@ namespace Durin
 		EXPECT_EQ(Uses, 4);
 	}
 
+	TEST(FEditorStyleTests, IntegerGapReplacesBoundSpacingWithAConstant)
+	{
+		MEditorTool::FArguments Args;
+		Args.Gap_Lambda([] { return 2.f; });
+		Args.Gap(5);
+		EXPECT_FALSE(Args._Gap.IsBound());
+		EXPECT_FLOAT_EQ(Args._Gap.Get(), 5.f);
+	}
+
 	TEST(FEditorStyleTests, ToolbarGapUpdatesItsSlotOnlyWhenSignaled)
 	{
 		FMonaInputBindingManager Manager;
