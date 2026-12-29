@@ -299,7 +299,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, ConsoleKeepsScrolledRowThroughEvictionUntilFollowResumes)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		TGuardValue<std::shared_ptr<FGenericApplication>> Restore(GApp, nullptr);
 		Testing::FModalTestHost::FSession Application;
 		auto Primary = std::make_shared<MWindow>();

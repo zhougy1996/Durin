@@ -12,7 +12,7 @@ namespace Durin
 			if (Work.bMeasure)
 			{
 				if (Root.Content) Root.Content->Measure();
-				for (auto& Menu : Root.MenuEntries()) Menu.Content->Measure();
+				for (auto& Menu : Root.MenuEntries()) if (!Menu->bHosted) Menu->Content->Measure();
 			}
 			if (!Work.bArrange && Work.Repairs.empty())
 			{
@@ -44,14 +44,23 @@ namespace Durin
 				Widgets.BeginArrangement(Work.bPreservePaint);
 				if (Root.Content) Widgets.Arrange(*Root.Content, {Root.Surface});
 				PopupStart = Entries.size();
-				for (auto& Menu : Root.MenuEntries())
+				for (auto& Entry : Root.MenuEntries())
 				{
+					auto& Menu = *Entry;
 					Menu.Start = Entries.size();
+					if (Menu.bHosted) continue;
 					auto Owner = Menu.Anchor.lock();
 					if (!Owner || !Owner->GetArrangedGeometry().IsArranged()) continue;
-					const auto Type = &Menu == &Root.Menus.Stack.front() ? EMonaPopupType::Menu : EMonaPopupType::SubMenu;
-					const auto Bounds = CalculatePopupWindowPosition(Owner->GetArrangedClip(), Menu.Content->Desired,
-						Root.PopupWorkArea.value_or(Root.Surface.Clip), Type);
+					auto Anchor = Owner->GetArrangedClip();
+					if (Menu.Summon)
+					{
+						Anchor.Min = FVector2f(Menu.Summon->Location - Root.DesktopOrigin) / Root.DesktopScale;
+						Anchor.Max = Anchor.Min + FVector2f(Menu.Summon->Size) / Root.DesktopScale;
+					}
+					Menu.Method = Root.GetPopupWorkArea() ? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow;
+					if (!Root.GetPopupWorkArea()) Menu.OwnedWindow.reset();
+					const auto Bounds = CalculatePopupWindowPosition(Anchor, Menu.Content->Desired,
+						Root.GetPopupWorkArea().value_or(Root.Surface.Clip), Menu.Effect.SlideDirection);
 					Widgets.Arrange(*Menu.Content, {{Bounds, Bounds, Root.Surface.PixelScale}});
 				}
 				Widgets.EndArrangement();
@@ -83,7 +92,7 @@ namespace Durin
 			// A reflow can temporarily clip the anchor while its scroll owner catches up.
 			if (!Root.Invalidation.NeedsLayout())
 				for (size_t I = 0; I < Root.GetMenuCount(); ++I)
-					if (!Root.Menus.Stack[I].Content->GetArrangedGeometry().IsArranged())
+					if (Root.Menus.Stack[I]->bHosted ? Root.Menus.Stack[I]->Host.expired() : !Root.Menus.Stack[I]->Content->GetArrangedGeometry().IsArranged())
 					{
 						Root.Menus.DismissFrom(Root, I);
 						break;

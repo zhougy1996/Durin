@@ -8,7 +8,7 @@
 #include "Engine/MapChange.h"
 #include "Client/SceneViewport.h"
 #include "Rendering/MonaNullRenderer.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Project/Project.h"
@@ -294,7 +294,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	FEditorEngineTestAccess::SetStartupViewport(*Editor, SceneViewport);
 	auto Window = std::make_shared<MWindow>();
 	FEditorEngineTestAccess::SetStartupWindow(*Editor, Window);
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	// Closing the last Mona window requests process exit, even for this offscreen host.
 	struct FRestoreApplication
 	{
@@ -302,12 +302,12 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 		bool bPreviousExit = GIsRequestingExit;
 		~FRestoreApplication()
 		{
-			Mona::FMonaApplication::Shutdown();
+			Mona::FSlateApplication::Shutdown();
 			GApp = std::move(Previous);
 			GIsRequestingExit = bPreviousExit;
 		}
 	} RestoreApplication;
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	struct FStartupRenderer final : Mona::FMonaNullRenderer
 	{
 		const MWindow* Shell = nullptr;
@@ -320,7 +320,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	};
 	auto Renderer = std::make_unique<FStartupRenderer>();
 	auto& Presented = *Renderer;
-	Mona::FMonaApplication::Get().InitializeRenderer(std::move(Renderer));
+	Mona::FSlateApplication::Get().InitializeRenderer(std::move(Renderer));
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Presented.Shell = Window.get();
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));

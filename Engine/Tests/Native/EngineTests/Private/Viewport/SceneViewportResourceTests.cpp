@@ -26,7 +26,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Viewport/LevelEditorViewportClient.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
@@ -1112,12 +1112,12 @@ namespace Durin
 			bool Exit = GIsRequestingExit;
 			FViewportApplication()
 			{
-				Mona::FMonaApplication::Create();
-				Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+				Mona::FSlateApplication::Create();
+				Mona::FSlateApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			}
 			~FViewportApplication()
 			{
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = Exit;
 			}
@@ -1139,15 +1139,15 @@ namespace Durin
 		{
 			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(Native);
-			return Window->SetContent(View) && Mona::FMonaApplication::Get().AddNativeWindow(Window, false);
+			return Window->SetContent(View) && Mona::FSlateApplication::Get().AddNativeWindow(Window, false);
 		}
 	}
 
 	TEST_F(FSceneViewportResourceTests, RightDragCapturesBeyondTheWindowAndRestoresOnReleaseOrFocusLoss)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		FViewportApplication Restore;
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Native = std::make_shared<FViewportHost>();
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
 		ASSERT_TRUE(MountViewport(Native, View));
@@ -1184,9 +1184,9 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		FViewportApplication Restore;
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto Native = std::make_shared<FViewportHost>();
@@ -1223,19 +1223,19 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, EmbeddedCaptureHandsBackOnlyFreshPressesToEditor)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		struct FRestoreApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
-			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+			~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GApp = std::move(Previous); }
 		} Restore;
 		class FHost final : public FGenericWindow
 		{
 		public:
 			auto IsFocused() const -> bool override { return true; }
 		};
-		Mona::FMonaApplication::Create();
-		auto& Application = Mona::FMonaApplication::Get();
+		Mona::FSlateApplication::Create();
+		auto& Application = Mona::FSlateApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
@@ -1313,7 +1313,7 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, MissingPlayRendererRestoresEditorWorldAndViewport)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto* World = Fixture.GetWorld();
@@ -1333,9 +1333,9 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, GameWindowRoutesReboundPlayCommandsOnlyWhileFocused)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		FViewportApplication Restore;
-		auto& Application = Mona::FMonaApplication::Get();
+		auto& Application = Mona::FSlateApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		FMonaInputBindingManager Registry;
@@ -1409,7 +1409,7 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		auto Window = std::make_shared<MWindow>();
 		auto Widget = std::make_shared<MViewport>();
 		FMonaWidgetRoot Root;
@@ -1421,15 +1421,15 @@ namespace Durin
 		Offscreen->SetSceneGeneration(17);
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
 		const auto PreviousApplication = GApp;
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		struct FRestoreApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous;
-			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+			~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GApp = std::move(Previous); }
 		} Restore{PreviousApplication};
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
-		Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
-		auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());
+		Mona::FSlateApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
+		auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FSlateApplication::Get().GetRenderer());
 		const auto Primary = MakeRefCount<FPresentationTestViewport>();
 		const auto Auxiliary = MakeRefCount<FPresentationTestViewport>();
 		const auto Replacement = MakeRefCount<FPresentationTestViewport>();
@@ -1501,14 +1501,14 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, ShutdownDrainsSubmittedSurfaceAndDropsUnsubmittedPacket)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		struct FRestore
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool PreviousExit = GIsRequestingExit;
 			~FRestore()
 			{
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = PreviousExit;
 			}
@@ -1521,8 +1521,8 @@ namespace Durin
 			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
 			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 		};
-		Mona::FMonaApplication::Create();
-		auto& App = Mona::FMonaApplication::Get();
+		Mona::FSlateApplication::Create();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Window = std::make_shared<MWindow>();
 		Window->SetNativeWindow(std::make_shared<FWindow>());
 		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{100, 100}, 1)));
@@ -1548,7 +1548,7 @@ namespace Durin
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));
 			Release.set_value();
 		});
-		Mona::FMonaApplication::Shutdown();
+		Mona::FSlateApplication::Shutdown();
 		EXPECT_EQ(Draws->load(), 1);
 		EXPECT_FALSE(Window->IsRetainedSurface());
 	}

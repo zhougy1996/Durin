@@ -4,7 +4,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Application/TextInputMethod.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -29,14 +29,14 @@ namespace Durin::ContentBrowser::Private
 		const std::filesystem::path& Root, int Files, void (*Settle)(FContentBrowserPanel&)) -> void
 	{
 		// Standalone roots otherwise recreate the platform font backend for every shaped label.
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		struct FRestoreApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool Exit = GIsRequestingExit;
-			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); GIsRequestingExit = Exit; }
+			~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GApp = std::move(Previous); GIsRequestingExit = Exit; }
 		} Restore;
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		// Publish the fixture before the first refresh can change the catalog.
 		{
 			FContentBrowserPanel Bootstrap({.LastDirectory = (Root / "Mixed").generic_string()}, {}, {.DataSubsystem = Data});

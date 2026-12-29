@@ -1,5 +1,5 @@
 #include "PluginManagementWindow.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Framework/EditorDecision.h"
 #include "MainFrameButtons.h"
 #include "Misc/Clipboard.h"
@@ -72,7 +72,7 @@ namespace Durin::MainFrame
         Search->SetToolTipText("Search by name, ID, version, dependency or platform");
         Header->AddChild(SearchBox, {.Limits = {240.f, 320.f}}, {.Padding = {0, 0, 8, 0}});
         Header->AddChild(MakeActionButton(EEditorIcon::Reset, "Refresh", [Weak] {
-            Mona::FMonaApplication::Get().Defer([Weak] {
+            Mona::FSlateApplication::Get().Defer([Weak] {
                 if (auto View = Weak.lock(); View && View->ConfirmLeave()) View->Reload();
             });
         }));

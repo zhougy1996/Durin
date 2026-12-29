@@ -77,7 +77,7 @@ namespace Durin
 		const FVector2f Size{std::min(Desired.x, Limit.x), std::min(Desired.y, Limit.y)};
 		const FVector2f Offset{12, 18};
 		const auto Placement = CalculatePopupWindowPosition({Anchor + FVector2f{Offset.x, -6}, Anchor + Offset},
-			Size + Padding * 2.f, Area, EMonaPopupType::ToolTip);
+			Size + Padding * 2.f, Area, FPopupTransitionEffect::None);
 		auto Publish = [&] {
 			if (!External) return View.Combined;
 			PopupLayer = {Placement, View.Combined};

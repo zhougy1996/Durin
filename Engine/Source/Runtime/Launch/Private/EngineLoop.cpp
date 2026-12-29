@@ -226,7 +226,7 @@ namespace Durin
 			? GetCurrentProject()->Name : "DurinGame");
 #endif
 		StartupWindow->ReshapeWindow({100.0f, 100.0f}, {1280.0f, 720.0f});
-		Mona::FMonaApplication::Get().AddWindow(StartupWindow, false);
+		Mona::FSlateApplication::Get().AddWindow(StartupWindow, false);
 		const std::shared_ptr<FGenericWindow> StartupNativeWindow =
 			StartupWindow->GetNativeWindow();
 		if (!StartupNativeWindow || !StartupNativeWindow->GetOSNativeWindowHandle())
@@ -242,7 +242,7 @@ namespace Durin
 			return static_cast<bool>(Result);
 		};
 #endif
-		Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>(Prepare));
+		Mona::FSlateApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>(Prepare));
 		if (!MonaSample::Initialize(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
 		return StartupWindow;
 	}
@@ -284,7 +284,7 @@ namespace Durin
 	auto FEngineLoop::Tick() -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.Tick");
-		auto& Application = Mona::FMonaApplication::Get();
+		auto& Application = Mona::FSlateApplication::Get();
 		const double WaitTimeout = GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, FTime::Seconds());
 		bool bTicked = false;
 		RunInteractiveFramePhases(
@@ -306,7 +306,7 @@ namespace Durin
 
 	auto FEngineLoop::GetHostFrameState() const -> FHostFrameState
 	{
-		auto& Application = Mona::FMonaApplication::Get();
+		auto& Application = Mona::FSlateApplication::Get();
 		return {
 			.bStartupReady = GEngine->GetStartupState() == EHostStartupState::Ready,
 			.bEditor = DURIN_WITH_EDITOR != 0,
@@ -323,7 +323,7 @@ namespace Durin
 	auto FEngineLoop::TickPostEventFrame(bool bAdvanceHost) -> bool
 	{
 		const double CurrentTime = FTime::Seconds();
-		auto& Application = Mona::FMonaApplication::Get();
+		auto& Application = Mona::FSlateApplication::Get();
 		// Input can change the pacing policy or wake earlier than the frame deadline.
 		const auto HostState = GetHostFrameState();
 		if (GetHostFrameWaitTimeout(HostState, LastTickTime, CurrentTime) > 0.0) return false;
@@ -392,7 +392,7 @@ namespace Durin
 	auto FEngineLoop::TickModalContinuation() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.ModalContinuation");
-		if (Mona::FMonaApplication::Get().GetActiveModalWindow()) return;
+		if (Mona::FSlateApplication::Get().GetActiveModalWindow()) return;
 		TryRunModalContinuationFrame(
 			bAllowModalContinuation,
 			IsEngineExitRequested(),

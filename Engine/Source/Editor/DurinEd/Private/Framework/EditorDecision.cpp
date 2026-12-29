@@ -1,6 +1,6 @@
 #include "Framework/EditorDecision.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "CoreGlobals.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Framework/WorkspaceDialogForm.h"
@@ -11,8 +11,8 @@ namespace Durin
 	auto ShowEditorDecision(std::string Title, std::string Message, std::string Primary, std::string Secondary)
 		-> EEditorDecision
 	{
-		if (!Mona::FMonaApplication::IsInitialized()) return EEditorDecision::Cancel;
-		auto& App = Mona::FMonaApplication::Get();
+		if (!Mona::FSlateApplication::IsInitialized()) return EEditorDecision::Cancel;
+		auto& App = Mona::FSlateApplication::Get();
 		if (!App.CanAddModalWindow()) return EEditorDecision::Cancel;
 		auto Parent = App.GetActiveModalWindow();
 		if (!Parent) Parent = App.GetActiveTopLevelWindow();

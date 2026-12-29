@@ -1,4 +1,4 @@
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Application/TextInputMethod.h"
 #include <exception>
 #include "Application/MonaPopupWindows.h"
@@ -56,19 +56,19 @@ namespace Durin::Mona
 		}
 	}
 
-	std::shared_ptr<FMonaApplication> FMonaApplication::CurrentApplication = nullptr;
+	std::shared_ptr<FSlateApplication> FSlateApplication::CurrentApplication = nullptr;
 
-	FMonaApplication::~FMonaApplication() = default;
+	FSlateApplication::~FSlateApplication() = default;
 
-	auto FMonaApplication::Create() -> void
+	auto FSlateApplication::Create() -> void
 	{
 		requiref(!CurrentApplication, "Mona application already initialized.");
-		CurrentApplication = std::shared_ptr<FMonaApplication>(new FMonaApplication());
+		CurrentApplication = std::shared_ptr<FSlateApplication>(new FSlateApplication());
 		FMonaFontServices::Initialize();
 		GApp = CurrentApplication;
 	}
 
-	auto FMonaApplication::Shutdown() -> void
+	auto FSlateApplication::Shutdown() -> void
 	{
 		if (!CurrentApplication) return;
 		CurrentApplication->CloseAllWindowsImmediately();
@@ -79,32 +79,32 @@ namespace Durin::Mona
 		DURIN_DEBUG(STR("Application shut down"));
 	}
 
-	auto FMonaApplication::Get() -> FMonaApplication&
+	auto FSlateApplication::Get() -> FSlateApplication&
 	{
 		return *CurrentApplication;
 	}
 
-	auto FMonaApplication::IsInitialized() -> bool
+	auto FSlateApplication::IsInitialized() -> bool
 	{
 		return CurrentApplication != nullptr;
 	}
 
-	auto FMonaApplication::Tick() -> void
+	auto FSlateApplication::Tick() -> void
 	{
 		PumpPlatformEvents();
 	}
 
-	auto FMonaApplication::PumpPlatformEvents() -> void
+	auto FSlateApplication::PumpPlatformEvents() -> void
 	{
 		PumpPlatformEvents(0.0);
 	}
 
-	auto FMonaApplication::GetActiveTopLevelWindow() -> std::shared_ptr<MWindow>
+	auto FSlateApplication::GetActiveTopLevelWindow() -> std::shared_ptr<MWindow>
 	{
 		return std::as_const(*this).GetActiveTopLevelWindow();
 	}
 
-	auto FMonaApplication::FDesktopUser::CloseToolTip() -> void
+	auto FSlateApplication::FDesktopUser::CloseToolTip() -> void
 	{
 		ToolTips.Close();
 		if (auto Popup = ActiveToolTipWindow.lock()) Popup->Hide();
@@ -122,7 +122,7 @@ namespace Durin::Mona
 
 		auto PopupWorkArea() const -> std::optional<FMonaRect>
 		{
-			if (!bNativePopups) return {};
+			if (!bNativePopups || !Root.AllowsNativeMenus()) return {};
 			FVector2f Point;
 			if (auto Anchor = Root.GetPopupAnchor()) Point = Anchor->GetArrangedGeometry().Clip.Min;
 			else if (auto Tip = Root.GetToolTipTarget()) Point = Tip->Position;
@@ -130,7 +130,7 @@ namespace Durin::Mona
 			const auto Origin = Window.GetScreenPosition();
 			FIntPoint Min, Max;
 			if (!Window.GetNativeWindow()->IsVisible()
-				|| !GetPopupWorkArea(FIntPoint(Origin + Point * DesktopScale), Min, Max)) return {};
+				|| !GetPopupWorkArea(FIntPoint(Root.GetSummonLocation().value_or(FVector2d(Origin + Point * DesktopScale))), Min, Max)) return {};
 			return FMonaRect{(FVector2f(Min) - Origin) / DesktopScale, (FVector2f(Max) - Origin) / DesktopScale};
 		}
 
@@ -162,6 +162,7 @@ namespace Durin::Mona
 			const auto Pixels = Window.GetViewportSize();
 			const float Ratio = Geometry.ClientSize.x > 0 && Pixels.x > 0 ? Pixels.x / Geometry.ClientSize.x : 1.f;
 			const bool ScaleChanged = DesktopScale != NewScale || PixelsPerClientUnit != Ratio;
+			Root.SetDesktopGeometry(std::static_pointer_cast<MWindow>(Window.shared_from_this()), FVector2d(Window.GetScreenPosition()), NewScale);
 			if (!ScaleChanged && Logical == Size) return;
 			Submission.reset();
 			if (ScaleChanged && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
@@ -189,14 +190,14 @@ namespace Durin::Mona
 		}
 	};
 
-	auto FMonaApplication::CanAddModalWindow() const -> bool
+	auto FSlateApplication::CanAddModalWindow() const -> bool
 	{
 		return GIsGameThreadIdInitialized && IsInGameThread() && CurrentApplication.get() == this && Renderer && !IsEngineExitRequested()
 			&& !bModalEntryBlocked
 			&& (Modals.empty() || Surfaces.contains(Modals.back().Window.get()));
 	}
 
-	auto FMonaApplication::IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool
+	auto FSlateApplication::IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool
 	{
 		if (Modals.empty()) return false;
 		const auto& ActiveModal = Modals.back().Window;
@@ -206,7 +207,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args) -> bool
+	auto FSlateApplication::AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args) -> bool
 	{
 		if (!CanAddModalWindow() || (Args.bSlowTaskWindow && Args.OnTick)
 			|| !Window || Window->IsPopupWindow() || Window->GetParentWindow()
@@ -259,7 +260,7 @@ namespace Durin::Mona
 		return !Args.bSlowTaskWindow;
 	}
 
-	auto FMonaApplication::RetireModalWindows() -> void
+	auto FSlateApplication::RetireModalWindows() -> void
 	{
 		const TGuardValue ChangingModal(bModalEntryBlocked, true);
 		while (!Modals.empty() && !Surfaces.contains(Modals.back().Window.get()))
@@ -277,7 +278,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::TickModalWindow(std::shared_ptr<MWindow> Window) -> void
+	auto FSlateApplication::TickModalWindow(std::shared_ptr<MWindow> Window) -> void
 	{
 		if (!CanAddModalWindow() || Modals.empty() || !Modals.back().bSlowTaskWindow || Modals.back().Window != Window) return;
 		const TGuardValue Updating(bModalEntryBlocked, true);
@@ -285,7 +286,7 @@ namespace Durin::Mona
 		if (!IsEngineExitRequested() && GetActiveModalWindow() == Window) PresentModalWindow(Window);
 	}
 
-	auto FMonaApplication::PresentModalWindow(const std::shared_ptr<MWindow>& Window) -> void
+	auto FSlateApplication::PresentModalWindow(const std::shared_ptr<MWindow>& Window) -> void
 	{
 		PrepareSurfaces();
 		if (IsEngineExitRequested() || !Surfaces.contains(Window.get())) return;
@@ -293,7 +294,7 @@ namespace Durin::Mona
 		Renderer->FlushCommands();
 	}
 
-	auto FMonaApplication::RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void
+	auto FSlateApplication::RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void
 	{
 		// A submission fence does not start another frame or pump engine tasks.
 		auto Live = [&] {
@@ -315,7 +316,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, bool bShow) -> bool
+	auto FSlateApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, bool bShow) -> bool
 	{
 		if (!Renderer || !Window || Window->GetParentWindow() || std::ranges::contains(Windows, Window)
 			|| Renderer->HasViewport(*Window)) return false;
@@ -331,7 +332,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::AddWindowAsNativeChild(const std::shared_ptr<MWindow>& Window,
+	auto FSlateApplication::AddWindowAsNativeChild(const std::shared_ptr<MWindow>& Window,
 		const std::shared_ptr<MWindow>& Parent, bool bShow) -> bool
 	{
 		auto It = Surfaces.find(Parent.get());
@@ -349,7 +350,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::AttachNativeSurface(const std::shared_ptr<MWindow>& Window) -> bool
+	auto FSlateApplication::AttachNativeSurface(const std::shared_ptr<MWindow>& Window) -> bool
 	{
 		if (!Renderer || !Window || Window->GetParentWindow() || Surfaces.contains(Window.get())
 			|| Renderer->HasViewport(*Window) || std::ranges::contains(WindowDestroyQueue, Window)) return false;
@@ -358,7 +359,7 @@ namespace Durin::Mona
 		return MountNativeSurface(Window, false);
 	}
 
-	auto FMonaApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool
+	auto FSlateApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool
 	{
 		// Mount locally so any failure unmounts the tree without retiring the platform window.
 		auto Surface = std::make_shared<FNativeSurface>(*Window, *this);
@@ -376,7 +377,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>
+	auto FSlateApplication::FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>
 	{
 		if (Surfaces.empty() || RetiredWindows.contains(Platform)) return {};
 		auto Window = FindWindowByPlatformWindow(Platform);
@@ -385,7 +386,7 @@ namespace Durin::Mona
 		return It == Surfaces.end() ? nullptr : It->second;
 	}
 
-	auto FMonaApplication::SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool
+	auto FSlateApplication::SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool
 	{
 		const auto It = Surfaces.find(Window.get());
 		if (It == Surfaces.end() || (Target && !Window->ContainsWidget(Target))) return false;
@@ -397,7 +398,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool
+	auto FSlateApplication::SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool
 	{
 		const auto It = Surfaces.find(Window.get());
 		if (It == Surfaces.end()) return false;
@@ -405,7 +406,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool
+	auto FSlateApplication::SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool
 	{
 		const auto It = Surfaces.find(Window.get());
 		if (It == Surfaces.end()) return false;
@@ -413,7 +414,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::SetDragPreview(FMonaPopupLayer Layer, FVector2f Desktop, float Scale) -> bool
+	auto FSlateApplication::SetDragPreview(FMonaPopupLayer Layer, FVector2f Desktop, float Scale) -> bool
 	{
 		auto Surface = User.PointerSurface.lock();
 		if (!Layer.Elements || Layer.MenuId || !IsDragDropping() || !Surface || !Surface->bNativePopups)
@@ -428,7 +429,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
+	auto FSlateApplication::PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
 		const FMonaPopupLayer& Layer, FVector2f Origin, float Scale, size_t Depth) -> bool
 	{
 		auto& Popups = Surface.Popups;
@@ -472,11 +473,12 @@ namespace Durin::Mona
 		});
 		if (!Popup) return false;
 		if (IsToolTip) User.ActiveToolTipWindow = Popup;
+		else Surface.Root.SetMenuWindow(Depth, Popup->Window);
 		Popup->Present(Layer, Logical, Position, Pixels);
 		return true;
 	}
 
-	auto FMonaApplication::PumpPlatformEvents(double WaitTimeoutSeconds) -> void
+	auto FSlateApplication::PumpPlatformEvents(double WaitTimeoutSeconds) -> void
 	{
 		FMonaWakeSchedule Work;
 		if (WaitTimeoutSeconds > 0.0)
@@ -512,7 +514,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::GetWakeSchedule(double Now) const -> FMonaWakeSchedule
+	auto FSlateApplication::GetWakeSchedule(double Now) const -> FMonaWakeSchedule
 	{
 		FMonaWakeSchedule Work;
 		if (Modals.empty() && !bModalEntryBlocked && !bProcessingDeferredEvents)
@@ -539,7 +541,7 @@ namespace Durin::Mona
 		return Work;
 	}
 
-	auto FMonaApplication::PrepareSurfaces() -> void
+	auto FSlateApplication::PrepareSurfaces() -> void
 	{
 		const TGuardValue Updating(bModalEntryBlocked, true);
 		FlushPendingWindowDestroys();
@@ -634,7 +636,7 @@ namespace Durin::Mona
 		FlushPendingWindowDestroys();
 	}
 
-	auto FMonaApplication::SubmitSurfaces() -> void
+	auto FSlateApplication::SubmitSurfaces() -> void
 	{
 		if (Surfaces.empty()) return;
 		const TGuardValue Updating(bModalEntryBlocked, true);
@@ -662,7 +664,7 @@ namespace Durin::Mona
 		if (!Draws.empty()) Renderer->DrawWindows(Draws);
 	}
 
-	auto FMonaApplication::AddWindow(std::shared_ptr<MWindow> InMonaWindow, const bool bShowImmediately) -> std::shared_ptr<MWindow>
+	auto FSlateApplication::AddWindow(std::shared_ptr<MWindow> InMonaWindow, const bool bShowImmediately) -> std::shared_ptr<MWindow>
 	{
 		if (InMonaWindow == nullptr)
 		{
@@ -699,7 +701,7 @@ namespace Durin::Mona
 		return InMonaWindow;
 	}
 
-	auto FMonaApplication::BindEmbeddedInput(const std::shared_ptr<FGenericWindow>& Window,
+	auto FSlateApplication::BindEmbeddedInput(const std::shared_ptr<FGenericWindow>& Window,
 		const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool
 	{
 		if (!Window || !Commands || RetiredWindows.contains(Window)) return false;
@@ -713,7 +715,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool
+	auto FSlateApplication::CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool
 	{
 		auto* Route = FindGameInput(Window);
 		if (!Modals.empty() || !Route || !User.HasFocus(Window) || Route->Commands.expired() || !Window->IsFocused()) return false;
@@ -732,7 +734,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void
+	auto FSlateApplication::ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
 		if (auto* Route = FindGameInput(Window))
 		{
@@ -742,7 +744,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
+	auto FSlateApplication::BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
 		const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool
 	{
 		if (!Window || !Commands || Surfaces.contains(Window.get()) || std::ranges::contains(WindowDestroyQueue, Window)) return false;
@@ -752,13 +754,13 @@ namespace Durin::Mona
 		return GameWindows.try_emplace(Native, FGameWindowInput{Commands}).second;
 	}
 
-	auto FMonaApplication::InitializeRenderer(std::unique_ptr<FMonaRenderer> InRenderer) -> void
+	auto FSlateApplication::InitializeRenderer(std::unique_ptr<FMonaRenderer> InRenderer) -> void
 	{
 		requiref(InRenderer && !Renderer, "Mona requires one renderer per application.");
 		Renderer = std::move(InRenderer);
 	}
 
-	auto FMonaApplication::RequestDestroyWindow(std::shared_ptr<MWindow> InWindow) -> void
+	auto FSlateApplication::RequestDestroyWindow(std::shared_ptr<MWindow> InWindow) -> void
 	{
 		if (InWindow == nullptr)
 		{
@@ -816,7 +818,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::CloseAllWindowsImmediately() -> void
+	auto FSlateApplication::CloseAllWindowsImmediately() -> void
 	{
 		// Queue owners with their children so shutdown never reactivates a closing parent.
 		const auto WindowsToDestroy = Windows;
@@ -828,7 +830,7 @@ namespace Durin::Mona
 		DestroyWindowsImmediately();
 	}
 
-	auto FMonaApplication::DestroyWindowsImmediately() -> void
+	auto FSlateApplication::DestroyWindowsImmediately() -> void
 	{
 		while (!WindowDestroyQueue.empty())
 		{
@@ -849,7 +851,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& PlatformWindow) -> void
+	auto FSlateApplication::OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& PlatformWindow) -> void
 	{
 		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		// Native intent is not authorization: the window owner may defer or cancel it.
@@ -880,12 +882,12 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::FlushPendingWindowDestroys() -> void
+	auto FSlateApplication::FlushPendingWindowDestroys() -> void
 	{
 		if (!WindowDestroyQueue.empty()) DestroyWindowsImmediately();
 	}
 
-	auto FMonaApplication::PollEvents() -> void
+	auto FSlateApplication::PollEvents() -> void
 	{
 		if (Windows.empty())
 		{
@@ -902,7 +904,7 @@ namespace Durin::Mona
 		FlushPendingWindowDestroys();
 	}
 
-	auto FMonaApplication::WaitForEvents(double TimeoutSeconds) const -> void
+	auto FSlateApplication::WaitForEvents(double TimeoutSeconds) const -> void
 	{
 		if (!Windows.empty())
 		{
@@ -912,7 +914,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::AreAllWindowsMinimized() const -> bool
+	auto FSlateApplication::AreAllWindowsMinimized() const -> bool
 	{
 		bool bHasMinimizedWindow = false;
 		for (const std::shared_ptr<MWindow>& Window : Windows)
@@ -940,17 +942,17 @@ namespace Durin::Mona
 		return bHasMinimizedWindow;
 	}
 
-	auto FMonaApplication::GetWindows() const -> const std::vector<std::shared_ptr<MWindow>>&
+	auto FSlateApplication::GetWindows() const -> const std::vector<std::shared_ptr<MWindow>>&
 	{
 		return Windows;
 	}
 
-	auto FMonaApplication::Defer(std::function<void()> Action) -> void
+	auto FSlateApplication::Defer(std::function<void()> Action) -> void
 	{
 		DeferredActions.push_back(std::move(Action));
 	}
 
-	auto FMonaApplication::DeferAfter(std::chrono::milliseconds Delay, std::function<void()> Action) -> FDelegateHandle
+	auto FSlateApplication::DeferAfter(std::chrono::milliseconds Delay, std::function<void()> Action) -> FDelegateHandle
 	{
 		const auto Handle = FDelegateHandle::GenerateNewHandle();
 		const auto Deadline = std::chrono::steady_clock::now() + std::max(Delay, std::chrono::milliseconds::zero());
@@ -958,14 +960,14 @@ namespace Durin::Mona
 		return Handle;
 	}
 
-	auto FMonaApplication::CancelDeferred(FDelegateHandle Handle) -> void
+	auto FSlateApplication::CancelDeferred(FDelegateHandle Handle) -> void
 	{
 		if (!Handle.IsValid()) return;
 		const auto It = std::ranges::find_if(DelayedActions, [Handle](const auto& Entry) { return Entry.second.Handle == Handle; });
 		if (It != DelayedActions.end()) DelayedActions.erase(It);
 	}
 
-	auto FMonaApplication::ProcessDeferredEvents() -> void
+	auto FSlateApplication::ProcessDeferredEvents() -> void
 	{
 		if ((DeferredActions.empty() && DelayedActions.empty()) || bProcessingDeferredEvents || bModalEntryBlocked || !Modals.empty()) return;
 		const TGuardValue Processing(bProcessingDeferredEvents, true);
@@ -985,7 +987,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::FindWidgetWindow(const std::shared_ptr<MWidget>& InWidget) -> std::shared_ptr<MWindow>
+	auto FSlateApplication::FindWidgetWindow(const std::shared_ptr<MWidget>& InWidget) -> std::shared_ptr<MWindow>
 	{
 		std::shared_ptr<MWidget> Curr = InWidget;
 		while (Curr)
@@ -1000,17 +1002,17 @@ namespace Durin::Mona
 		return nullptr;
 	}
 
-	auto FMonaApplication::GetRenderer() const -> FMonaRenderer*
+	auto FSlateApplication::GetRenderer() const -> FMonaRenderer*
 	{
 		return Renderer.get();
 	}
 
-	auto FMonaApplication::FindWindowByPlatformWindow(const std::shared_ptr<FGenericWindow>& InPlatformWindow) const -> std::shared_ptr<MWindow>
+	auto FSlateApplication::FindWindowByPlatformWindow(const std::shared_ptr<FGenericWindow>& InPlatformWindow) const -> std::shared_ptr<MWindow>
 	{
 		return FMonaWindowHelper::FindWindowByPlatformWindow(Windows, InPlatformWindow);
 	}
 
-	auto FMonaApplication::FindMonaWindowByNativeWindowHandle(void* InNativeWindowHandle) const -> std::shared_ptr<MWindow>
+	auto FSlateApplication::FindMonaWindowByNativeWindowHandle(void* InNativeWindowHandle) const -> std::shared_ptr<MWindow>
 	{
 		for (const auto& Window : Windows)
 		{
@@ -1023,7 +1025,7 @@ namespace Durin::Mona
 		return nullptr;
 	}
 
-	auto FMonaApplication::FindWindowByNativeWindowHandle(void* InNativeWindowHandle) -> std::shared_ptr<FGenericWindow>
+	auto FSlateApplication::FindWindowByNativeWindowHandle(void* InNativeWindowHandle) -> std::shared_ptr<FGenericWindow>
 	{
 		if (const std::shared_ptr<MWindow> Window = FindMonaWindowByNativeWindowHandle(InNativeWindowHandle))
 		{
@@ -1032,22 +1034,22 @@ namespace Durin::Mona
 		return nullptr;
 	}
 
-	auto FMonaApplication::SetGameEventHandler(std::unique_ptr<FMonaGameEventHandler> InHandler) -> void
+	auto FSlateApplication::SetGameEventHandler(std::unique_ptr<FMonaGameEventHandler> InHandler) -> void
 	{
 		GameEventHandler = std::move(InHandler);
 	}
 
-	auto FMonaApplication::GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>
+	auto FSlateApplication::GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>
 	{
 		return User.Focus.lock();
 	}
 
-	auto FMonaApplication::CancelDragDrop() -> void
+	auto FSlateApplication::CancelDragDrop() -> void
 	{
 		if (auto Target = User.PointerSurface.lock()) Target->Root.CancelDragDrop();
 	}
 
-	auto FMonaApplication::GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>
+	auto FSlateApplication::GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>
 	{
 		auto Window = GetFocusedWindow();
 		if (!Window) return {};
@@ -1059,13 +1061,13 @@ namespace Durin::Mona
 		return Surface && (CaptureRoot() == &Surface->Root || IsDragDropping()) ? Window : nullptr;
 	}
 
-	auto FMonaApplication::GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>
+	auto FSlateApplication::GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>
 	{
 		auto Native = GetFocusedWindow();
 		return Native ? GetRootWindow(FindWindowByPlatformWindow(Native)) : nullptr;
 	}
 
-	auto FMonaApplication::NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void
+	auto FSlateApplication::NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void
 	{
 		// Suspend gameplay before a UI callback can redirect focus or rebind the host.
 		if (!bFocused)
@@ -1088,7 +1090,7 @@ namespace Durin::Mona
 			GameEventHandler->OnWindowFocused(Window, true);
 	}
 
-	void FMonaApplication::OnWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused)
+	void FSlateApplication::OnWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused)
 	{
 		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (!Window) return;
@@ -1132,12 +1134,12 @@ namespace Durin::Mona
 		NotifyFocus(Window, true, Version);
 	}
 
-	FMonaApplication::FMonaApplication()
+	FSlateApplication::FSlateApplication()
 	{
 		MessageHandler = this;
 	}
 
-	auto FMonaApplication::MakeWindow(const std::shared_ptr<MWindow>& InMonaWindow, bool bInShowImmediately) -> std::shared_ptr<FGenericWindow>
+	auto FSlateApplication::MakeWindow(const std::shared_ptr<MWindow>& InMonaWindow, bool bInShowImmediately) -> std::shared_ptr<FGenericWindow>
 	{
 		std::shared_ptr<FGenericWindow> NewWindow = MakePlatformWindow();
 
@@ -1175,14 +1177,14 @@ namespace Durin::Mona
 		return NewWindow;
 	}
 
-	auto FMonaApplication::OnWindowMaximized(const std::shared_ptr<FGenericWindow>& PlatformWindow, bool bMaximized) -> void
+	auto FSlateApplication::OnWindowMaximized(const std::shared_ptr<FGenericWindow>& PlatformWindow, bool bMaximized) -> void
 	{
 		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (auto Window = FMonaWindowHelper::FindWindowByPlatformWindow(Windows, PlatformWindow))
 			if (auto Handler = Window->MaximizedChangedHandler) Handler(bMaximized);
 	}
 
-	auto FMonaApplication::OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
+	auto FSlateApplication::OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
 	{
 		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (bInWasMinimized) OnWindowFocus(InPlatformWindow, false);
@@ -1198,7 +1200,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
+	auto FSlateApplication::OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
 	{
 		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (bInWasMinimized) OnWindowFocus(InPlatformWindow, false);
@@ -1219,7 +1221,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::OnWindowMoved(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InX, int32 InY) -> void
+	auto FSlateApplication::OnWindowMoved(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InX, int32 InY) -> void
 	{
 		if (const std::shared_ptr<MWindow> Window = FMonaWindowHelper::FindWindowByPlatformWindow(Windows, InPlatformWindow))
 		{
@@ -1227,7 +1229,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture
+	auto FSlateApplication::GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture
 	{
 		const auto Owner = InputOwner(Window);
 		if (Owner == EInputOwner::Game) return {};
@@ -1235,13 +1237,13 @@ namespace Durin::Mona
 		return {};
 	}
 
-	auto FMonaApplication::FindGameInput(const std::shared_ptr<FGenericWindow>& Window) -> FGameWindowInput*
+	auto FSlateApplication::FindGameInput(const std::shared_ptr<FGenericWindow>& Window) -> FGameWindowInput*
 	{
 		auto It = GameWindows.find(Window);
 		return It == GameWindows.end() ? nullptr : &It->second;
 	}
 
-	auto FMonaApplication::InputOwner(const std::shared_ptr<FGenericWindow>& Window) const -> EInputOwner
+	auto FSlateApplication::InputOwner(const std::shared_ptr<FGenericWindow>& Window) const -> EInputOwner
 	{
 		if (RetiredWindows.contains(Window) || IsBlockedByModal(Window)) return EInputOwner::Blocked;
 		const auto It = GameWindows.find(Window);
@@ -1252,13 +1254,13 @@ namespace Durin::Mona
 		return Route.bEmbedded && !User.bGameCapture ? EInputOwner::Editor : EInputOwner::Game;
 	}
 
-	auto FMonaApplication::DispatchInput(EInputOwner Owner, auto&& Deliver) -> bool
+	auto FSlateApplication::DispatchInput(EInputOwner Owner, auto&& Deliver) -> bool
 	{
 		if (Owner == EInputOwner::Blocked || Owner == EInputOwner::Editor) return true;
 		return Modals.empty() && GameEventHandler && Deliver(*GameEventHandler);
 	}
 
-	auto FMonaApplication::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool
+	auto FSlateApplication::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (!User.HasFocus(InPlatformWindow)) return true;
@@ -1306,7 +1308,7 @@ namespace Durin::Mona
 		return DispatchInput(Owner, [&](FMonaGameEventHandler& Target) { return Target.OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat); });
 	}
 
-	auto FMonaApplication::OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool
+	auto FSlateApplication::OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		const auto Owner = InputOwner(InPlatformWindow);
@@ -1342,7 +1344,7 @@ namespace Durin::Mona
 		return DispatchInput(Owner, [&](FMonaGameEventHandler& Target) { return Target.OnKeyUp(InPlatformWindow, Key, Mods); });
 	}
 
-	auto FMonaApplication::GetTextInputContext(const std::shared_ptr<FGenericWindow>& Window)
+	auto FSlateApplication::GetTextInputContext(const std::shared_ptr<FGenericWindow>& Window)
 		-> std::shared_ptr<ITextInputMethodContext>
 	{
 		if (!User.HasFocus(Window) || IsBlockedByModal(Window) || InputOwner(Window) == EInputOwner::Game) return {};
@@ -1352,7 +1354,7 @@ namespace Durin::Mona
 		return Context && Context->IsTextInputActive() ? Context : nullptr;
 	}
 
-	auto FMonaApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool
+	auto FSlateApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (!User.HasFocus(InPlatformWindow)) return true;
@@ -1365,7 +1367,7 @@ namespace Durin::Mona
 		return DispatchInput(InputOwner(InPlatformWindow), [&](FMonaGameEventHandler& Target) { return Target.OnKeyChar(InPlatformWindow, Codepoint); });
 	}
 
-	auto FMonaApplication::FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>
+	auto FSlateApplication::FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>
 	{
 		auto IsVisible = [this](std::shared_ptr<MWindow> Host) {
 			for (; Host; Host = Host->GetParentWindow())
@@ -1395,7 +1397,7 @@ namespace Durin::Mona
 		return Fallback;
 	}
 
-	auto FMonaApplication::RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source,
+	auto FSlateApplication::RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source,
 		FVector2d Client, FMonaPointerEvent Pointer) -> bool
 	{
 		auto Event = Pointer.Input();
@@ -1463,7 +1465,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void
+	auto FSlateApplication::RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void
 	{
 		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return;
 		// Native capture stays with the focused source. Only the hit root owns a drop path.
@@ -1489,13 +1491,13 @@ namespace Durin::Mona
 		Destination->Root.Dispatch(Event);
 	}
 
-	auto FMonaApplication::OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, const FVector2d CursorPos) -> bool
+	auto FSlateApplication::OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, const FVector2d CursorPos) -> bool
 	{
 		if (RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Move})) return true;
 		return DispatchInput(InputOwner(InPlatformWindow), [&](FMonaGameEventHandler& Target) { return Target.OnMouseMove(InPlatformWindow, CursorPos); });
 	}
 
-	auto FMonaApplication::OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void
+	auto FSlateApplication::OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
 		if (auto Surface = FindSurface(Window))
 		{
@@ -1516,7 +1518,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
+	auto FSlateApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return;
 		// GLFW can deliver an enter without a subsequent move at the same pixel.
@@ -1526,7 +1528,7 @@ namespace Durin::Mona
 		if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseEnter(InPlatformWindow);
 	}
 
-	auto FMonaApplication::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
+	auto FSlateApplication::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return;
 		if (auto Surface = FindSurface(InPlatformWindow))
@@ -1543,7 +1545,7 @@ namespace Durin::Mona
 		if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseLeave(InPlatformWindow);
 	}
 
-	auto FMonaApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods) -> bool
+	auto FSlateApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods) -> bool
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
@@ -1562,7 +1564,7 @@ namespace Durin::Mona
 		return DispatchInput(Owner, [&](FMonaGameEventHandler& Target) { return Target.OnMouseDown(InPlatformWindow, Button, CursorPos, Mods); });
 	}
 
-	auto FMonaApplication::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
+	auto FSlateApplication::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (Button == EMouseButton::Left ? RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Up})
@@ -1585,7 +1587,7 @@ namespace Durin::Mona
 		return DispatchInput(Owner, [&](FMonaGameEventHandler& Target) { return Target.OnMouseUp(InPlatformWindow, Button, CursorPos); });
 	}
 
-	bool FMonaApplication::OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY)
+	bool FSlateApplication::OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY)
 	{
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)

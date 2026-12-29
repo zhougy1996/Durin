@@ -3,7 +3,7 @@
 #include "MainFrameButtons.h"
 #include "Misc/StringHelper.h"
 #include "Widgets/MSearchBox.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Dialogs/FileDialog.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
@@ -95,7 +95,7 @@ namespace Durin::MainFrame
 		View->Search->SetKeepDraftOnFocusLoss(true);
 		Header->AddChild(SearchBox, FMonaBoxSize::Fill(), {.Padding = {0, 0, 12, 0}});
 		Header->AddChild(MakeActionButton(EEditorIcon::DirectoryOpen, "Browse...", [Weak] {
-			Mona::FMonaApplication::Get().Defer([Weak] {
+			Mona::FSlateApplication::Get().Defer([Weak] {
 				if (auto V = Weak.lock(); V && V->IsMounted()) V->Browse();
 			});
 		}));
@@ -117,7 +117,7 @@ namespace Durin::MainFrame
 		auto WithSelection = [Weak](auto Execute) {
 			return [Weak, Execute] {
 				if (auto V = Weak.lock(); V && !V->Selection.empty())
-					Mona::FMonaApplication::Get().Defer([Weak, Execute, Path = V->Selection] {
+					Mona::FSlateApplication::Get().Defer([Weak, Execute, Path = V->Selection] {
 						if (auto Owner = Weak.lock(); Owner && Owner->IsMounted()) std::invoke(Execute, *Owner, Path);
 					});
 			};
@@ -244,7 +244,7 @@ namespace Durin::MainFrame
 
 	auto FProjectBrowser::Browse() -> void
 	{
-		auto Window = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
+		auto Window = Mona::FSlateApplication::FindWidgetWindow(shared_from_this());
 		if (!Window || !Window->GetNativeWindow()) return;
 		FFileDialogRequest Request;
 		Request.ParentWindowHandle = Window->GetNativeWindow()->GetOSNativeWindowHandle();

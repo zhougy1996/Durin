@@ -8,7 +8,7 @@
 #include "Widgets/MWidget.h"
 #include "Widgets/MonaAttribute.h"
 
-namespace Durin::Mona { class FMonaApplication; }
+namespace Durin::Mona { class FSlateApplication; }
 
 namespace Durin
 {
@@ -145,7 +145,7 @@ namespace Durin
 		MONA_API auto MinimizeWindow() -> void;
 
 	private:
-		friend class Mona::FMonaApplication;
+		friend class Mona::FSlateApplication;
 		bool bPopupWindow = false;
 		bool bInputTransparent = false;
 

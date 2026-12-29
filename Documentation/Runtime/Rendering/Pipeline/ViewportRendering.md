@@ -516,7 +516,7 @@ the quantized pixel extent used by both view construction and texture allocation
 The Level Editor finalizes its render snapshot using this retained scene
 viewport extent, while interaction matrices continue to use logical dimensions.
 
-For game window viewports, `FSceneViewport::UpdateRHIViewport()` asks `FMonaRenderer` for the `MWindow` resource via `GetViewportResource()`. Engine resolves this handle through the MonaRHIRenderer adapter. Native window resize events are handled by `FMonaApplication` and the renderer.
+For game window viewports, `FSceneViewport::UpdateRHIViewport()` asks `FMonaRenderer` for the `MWindow` resource via `GetViewportResource()`. Engine resolves this handle through the MonaRHIRenderer adapter. Native window resize events are handled by `FSlateApplication` and the renderer.
 
 Native window identity, Cocoa view/layer installation, and resize notification
 remain owned by the main/UI side. Vulkan surface creation/destruction and

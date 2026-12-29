@@ -14,7 +14,7 @@
 #include "Misc/CoreDelegates.h"
 #include "Dialogs/FileDialog.h"
 #include "Project/Project.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Window/GenericWindow.h"
 #include "Asset/Load.h"
 #include "Editor/EditorEngine.h"
@@ -110,8 +110,8 @@ namespace Durin
 				Integration->ImportHost = Invocation.Host;
 				Integration->ImportEditor = GetTransactionEditor();
 				FFileDialogRequest Request;
-				if (Mona::FMonaApplication::IsInitialized())
-					if (const auto Window = Mona::FMonaApplication::Get().GetFocusedWindow())
+				if (Mona::FSlateApplication::IsInitialized())
+					if (const auto Window = Mona::FSlateApplication::Get().GetFocusedWindow())
 						Request.ParentWindowHandle = Window->GetOSNativeWindowHandle();
 				Request.Title = "Import Textures From Files";
 				Request.bAllowMultiple = true;

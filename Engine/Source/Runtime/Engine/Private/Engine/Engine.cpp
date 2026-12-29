@@ -28,7 +28,7 @@
 #include "Modules/ModuleManager.h"
 #include "Interfaces/IProjectManager.h"
 #include "Profiling/Profiling.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Application/MonaGameEventHandler.h"
 #include "Asset/Asset.h"
 #include "Window/GenericWindow.h"
@@ -189,7 +189,7 @@ namespace Durin
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RendererReady);
 		if (bShutdownRequested) return false;
-		Mona::FMonaApplication::Get().SetGameEventHandler(std::make_unique<FEngineInputEventHandler>());
+		Mona::FSlateApplication::Get().SetGameEventHandler(std::make_unique<FEngineInputEventHandler>());
 		return true;
 	}
 
@@ -301,9 +301,9 @@ namespace Durin
 		(void)bIdleMode;
 		PumpCookedMeshLoadManager();
 		if (GameInputWindow.expired() && GameInputState.IsEnabled()) ClearGameInputWindow();
-		if (const auto Window = GameInputWindow.lock(); Window && Mona::FMonaApplication::IsInitialized())
+		if (const auto Window = GameInputWindow.lock(); Window && Mona::FSlateApplication::IsInitialized())
 		{
-			auto Capture = Mona::FMonaApplication::Get().GetInputCapture(Window);
+			auto Capture = Mona::FSlateApplication::Get().GetInputCapture(Window);
 			if (GameSurface && GameSurface->IsModal()) Capture = {true, true};
 			GameInputState.bKeyboardBlocked = Capture.bKeyboard;
 			GameInputState.bMouseBlocked = Capture.bMouse;

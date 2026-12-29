@@ -48,7 +48,7 @@ namespace Durin::MainFrame
 			Engine->SetFrameRateLimit(Settings.GetEffectiveFrameRateLimit());
 			Engine->SetBackgroundFrameRateLimit(Settings.GetEffectiveBackgroundFrameRateLimit());
 		}
-		if (auto* Renderer = Mona::FMonaApplication::Get().GetRenderer())
+		if (auto* Renderer = Mona::FSlateApplication::Get().GetRenderer())
 			Renderer->SetPresentationPolicyOverride(Settings.IsVSyncEnabled()
 				? EViewportPresentationPolicy::FramePaced : EViewportPresentationPolicy::Unsynchronized);
 	}

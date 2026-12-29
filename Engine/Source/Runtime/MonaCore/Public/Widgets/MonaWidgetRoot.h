@@ -4,7 +4,7 @@
 
 #include "Widgets/MonaInvalidationRoot.h"
 #include "Application/MonaApplicationBase.h"
-#include "Application/MonaMenuStack.h"
+#include "Framework/Application/MenuStack.h"
 
 namespace Durin
 {
@@ -13,15 +13,6 @@ namespace Durin
 	{
 		std::shared_ptr<const FMonaStyleSet> Current;
 	};
-
-	// Pinned for one route. Weak paths store only widget identity.
-	struct FMonaArrangedWidget
-	{
-		std::shared_ptr<MWidget> Widget;
-		FMonaGeometry Geometry;
-	};
-
-	using FMonaWidgetPath = std::vector<FMonaArrangedWidget>;
 
 	enum class EMonaWakeReason : uint32
 	{
@@ -71,12 +62,23 @@ namespace Durin
 		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
 		// No external work area means the popup shares this surface.
 		MONACORE_API auto SetPopupWorkArea(std::optional<FMonaRect> Area) -> void;
-		auto GetPopupWorkArea() const -> std::optional<FMonaRect> { return PopupWorkArea; }
+		auto GetPopupWorkArea() const -> std::optional<FMonaRect> { return AllowsNativeMenus() ? PopupWorkArea : std::nullopt; }
+		MONACORE_API auto SetDesktopGeometry(const std::shared_ptr<MWindow>& Window, FVector2d Origin, float Scale) -> void;
+		auto GetSummonLocation() const -> std::optional<FVector2d>
+		{
+			if (GetMenuCount() && Menus.Stack.front()->Summon) return Menus.Stack.front()->Summon->Location;
+			return {};
+		}
+		auto AllowsNativeMenus() const -> bool
+		{
+			return !GetMenuCount() || Menus.Stack.front()->RequestedMethod != EPopupMethod::UseCurrentWindow;
+		}
+		MONACORE_API auto SetMenuWindow(size_t Depth, const std::shared_ptr<MWindow>& Window) -> void;
 		auto GetPopupAnchor() const -> std::shared_ptr<MWidget> { return Menus.Owner == this ? Menus.Host() : nullptr; }
 		auto GetMenuCount() const -> size_t { return Menus.Owner == this ? Menus.Stack.size() : 0; }
 		auto GetPopupLayer(size_t Depth = 0) const -> FMonaPopupLayer
 		{
-			return Depth < GetMenuCount() ? Menus.Stack[Depth].Layer : FMonaPopupLayer{};
+			return Depth < GetMenuCount() ? Menus.Stack[Depth]->Layer : FMonaPopupLayer{};
 		}
 		// Coalesce requests until the next layout or publication boundary.
 		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void
@@ -144,7 +146,7 @@ namespace Durin
 	private:
 		friend class MWidget;
 		friend class MContainerWidget;
-		friend class FMonaMenuStack;
+		friend class FMenuStack;
 		friend class FMonaUser;
 		friend struct FMonaEventRouter;
 		// An object can be remounted on the same surface before a callback returns.
@@ -161,7 +163,6 @@ namespace Durin
 		};
 		auto FlushEdits() -> void;
 		// Leaf first, valid only while the current tree is stable.
-		using FWidgetPath = FMonaWidgetPath;
 		// Subtree edits revoke these paths before reparenting, even on immediate row reuse.
 		struct FWeakWidgetPath
 		{
@@ -210,7 +211,10 @@ namespace Durin
 			static const std::shared_ptr<const FMonaStyleSet> Empty;
 			return StyleSource ? StyleSource->Current : Empty;
 		}
-		FMonaMenuStack& Menus = Session.GetMenuStack();
+		std::weak_ptr<MWindow> HostWindow;
+		FVector2d DesktopOrigin{};
+		float DesktopScale = 1.f;
+		FMenuStack& Menus = Session.GetMenuStack();
 		auto MenuEntries() const { return std::span(Menus.Stack).first(GetMenuCount()); }
 		auto DesktopUser() const -> FMonaUser& { return Session.Users[0]; }
 		std::optional<FMonaRect> PopupWorkArea;

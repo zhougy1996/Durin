@@ -1,4 +1,4 @@
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Widgets/MControls.h"
@@ -216,19 +216,19 @@ namespace
 
 	TEST(MonaVirtualizedWidgetTests, RestoresViewportAcrossRefreshes)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		struct FRestoreApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool Exit = GIsRequestingExit;
 			~FRestoreApplication()
 			{
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = Exit;
 			}
 		} Restore;
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 
 		std::vector<FMonaListItemId> Items;
 		std::vector<FMonaTreeItemsSource::FItem> Nodes;

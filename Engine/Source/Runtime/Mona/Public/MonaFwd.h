@@ -13,7 +13,7 @@ namespace Durin
 
 namespace Durin::Mona
 {
-	class FMonaApplication;
+	class FSlateApplication;
 	class FMonaRenderer;
 	class FMonaNullRenderer;
 	struct FMonaWindowDraw;

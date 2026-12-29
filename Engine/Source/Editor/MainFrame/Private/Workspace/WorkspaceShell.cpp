@@ -1,7 +1,7 @@
 #include "Workspace/WorkspaceShell.h"
 
 #include "Window/GenericWindow.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
 #include "Docking/MDockingArea.h"
@@ -56,7 +56,7 @@ namespace Durin::MainFrame
 			Windows.Primary->SetActivationHandler({});
 			Windows.Primary->SetContent({});
 			if (Windows.Primary->IsRetainedSurface())
-				Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, {});
+				Mona::FSlateApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, {});
 		}
 	}
 
@@ -163,7 +163,7 @@ namespace Durin::MainFrame
 		Session->SetPanelOpener([Weak](std::string_view Panel) {
 			if (auto Self = Weak.lock()) Self->Open({Self->LevelTabs()->GetProfile().Scope, std::string(Panel)});
 		});
-		Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Primary, FileMenu);
+		Mona::FSlateApplication::Get().SetSurfaceDefaultFocus(Primary, FileMenu);
 		return true;
 	}
 
@@ -243,7 +243,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::ResetLevel() -> void
 	{
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this()] {
 			if (auto Self = Weak.lock()) Self->LevelTabs()->ResetLayout();
 		});
 	}
@@ -251,7 +251,7 @@ namespace Durin::MainFrame
 	auto FWorkspaceShell::Open(Dock::FKey Key) -> void
 	{
 		auto Current = LevelTabs()->CaptureProvider(Key);
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Key = std::move(Key), Current] {
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this(), Key = std::move(Key), Current] {
 			if (auto Self = Weak.lock(); Self && Current && Current()) Self->LevelTabs()->InvokeTab(Key);
 		});
 	}
@@ -315,7 +315,7 @@ namespace Durin::MainFrame
 				auto Previous = Frame->GetFocusedDescendant();
 				Modal->Open(Dialog->Content, Dialog->InitialFocus, Frame, Previous ? Previous : FileMenu);
 			}
-			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, Dialog ? Dialog->InitialFocus : FileMenu);
+			Mona::FSlateApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, Dialog ? Dialog->InitialFocus : FileMenu);
 			if (Dialog) Windows.Primary->GetNativeWindow()->Focus();
 		}
 	}

@@ -9,7 +9,7 @@ namespace Durin
 	{
 		friend class MWidget;
 		friend class FMonaWidgetRoot;
-		friend class FMonaMenuStack;
+		friend class FMenuStack;
 		friend class FMonaApplicationBase;
 		friend struct FMonaEventRouter;
 		FMonaWidgetRoot* FocusOwner = nullptr;

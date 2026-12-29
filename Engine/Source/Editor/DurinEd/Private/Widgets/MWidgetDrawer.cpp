@@ -1,6 +1,6 @@
 #include "Widgets/MWidgetDrawer.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "EditorToolbar.h"
 #include "Widgets/MWindow.h"
 
@@ -49,7 +49,7 @@ namespace Durin
 	auto MDrawerArea::OpenDrawer(const std::shared_ptr<MWidgetDrawer>& Content, std::function<bool()> CanYield) -> bool
 	{
 		if (!Content) return false;
-		auto Window = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
+		auto Window = Mona::FSlateApplication::FindWidgetWindow(shared_from_this());
 		if (!Window || !Window->GetNativeWindow()) return false;
 		if (Content != Active)
 		{
@@ -57,7 +57,7 @@ namespace Durin
 			if (!Slot->SetContent(Content)) return false;
 			if (!Active)
 			{
-				auto Focused = Mona::FMonaApplication::Get().GetFocusedWindow();
+				auto Focused = Mona::FSlateApplication::Get().GetFocusedWindow();
 				if (Focused != Window->GetNativeWindow()) PreviousWindow = Focused;
 				if (auto Target = GetFocusedDescendant(); Target && !StatusBar->ContainsWidget(Target)) ReturnTarget = Target;
 			}
@@ -87,7 +87,7 @@ namespace Durin
 	auto MDrawerArea::RequestDismiss(const std::shared_ptr<MWidgetDrawer>& Content) -> bool
 	{
 		if (!IsOpen(Content) || (CanDismiss && !CanDismiss())) return false;
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Drawer = std::weak_ptr(Content)] {
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this(), Drawer = std::weak_ptr(Content)] {
 			auto Self = std::static_pointer_cast<MDrawerArea>(Weak.lock());
 			if (Self && Self->IsOpen(Drawer.lock())) Self->DismissDrawer();
 		});
@@ -101,8 +101,8 @@ namespace Durin
 			if (Previous && !StatusBar->ContainsWidget(Previous) && ContainsWidget(Previous)) ReturnTarget = Previous;
 			return;
 		}
-		if (Active->ContainsWidget(Next) || StatusBar->ContainsWidget(Next) || !Mona::FMonaApplication::IsInitialized()) return;
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Drawer = std::weak_ptr(Active)] {
+		if (Active->ContainsWidget(Next) || StatusBar->ContainsWidget(Next) || !Mona::FSlateApplication::IsInitialized()) return;
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this(), Drawer = std::weak_ptr(Active)] {
 			auto Self = std::static_pointer_cast<MDrawerArea>(Weak.lock());
 			if (!Self || !Self->IsOpen(Drawer.lock()) || Self->Active->HasFocusWithin() || Self->StatusBar->HasFocusWithin()) return;
 			Self->DismissDrawer(false);

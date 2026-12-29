@@ -1,4 +1,4 @@
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/MListView.h"
 #include "Panels/BrowserName.h"
 #include "Panels/ContentBrowserPanel.h"
@@ -684,7 +684,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			if (Pending) return;
 			Pending = std::move(Action);
-			Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+			Mona::FSlateApplication::Get().Defer([Weak = weak_from_this()] {
 				if (auto V = Weak.lock(); V && V->Live())
 					if (auto Run = std::exchange(V->Pending, {})) Run();
 			});

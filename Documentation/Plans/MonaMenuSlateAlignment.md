@@ -9,7 +9,15 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stage 1 is next. Runtime behavior is unchanged. The sandbox double-click discrepancy remains documented for input validation.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stage 1 code and non-interactive coverage are in the working tree. Continue Stage 2 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+
+### Stage 1 evidence
+
+Working tree over `ff8bcf706`, macOS arm64 Debug DurinEditor. Public names and headers migrated across the workspace. `FSlateApplication` inherits the menu overloads from the application base so headless and desktop hosts share validation. The host supplies presentation for hosted menus. Native popups already composite alpha. The existing event-driven host has no separate Slate throttle manager.
+
+- The application ABI and widely included widget header changed. The all build passed. MonaViewportTests filter `*Menu*:*Popup*:*Combo*` passed 22 cases, including new desktop-coordinate, focus, hosted-content and dismissal coverage. Simulated work areas cover negative origins and scale changes.
+- MonaCoreBoundaryTests, MonaHeadlessTests, ViewportTests, EditorHostToolTests, EditorOperationTests, ContentBrowserWorkflowTests, EditorShellTests and SandboxGameplayTests passed. Reports under `Build/MenuStage1/`. Revalidate after further shared API changes.
+- Native macOS and Win64 interactive replay remains outstanding. No new desktop windows or permission prompts are authorized. Keep the final platform gate open. Rebased onto local dev at `03d4cfbb6` after the baseline. Recheck Details consumers with Stage 2.
 
 ## Goal
 
@@ -83,9 +91,9 @@ Exit when contracts permit the migration, each replaced symbol has an owner and 
 
 Depends on Stage 0. Use `Runtime/Slate/Private/Framework/Application/MenuStack.cpp` and `Widgets/Input/SMenuAnchor.cpp` under the same private root.
 
-- [ ] Migrate the application and stack APIs with their consumers. Replace the focused-anchor-only admission rule in [MonaMenuStack.cpp](../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp). Validate owner path, live parent and attachment at dispatch and deferred mount. Implement `IMenu::Dismiss`, `GetOnMenuDismissed`, window and content accessors. Preserve branch IDs, child-first cleanup and one notification per dismissal.
-- [ ] Carry the summon rectangle and effect through [arrangement](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaArrangement.cpp) and [work-area selection](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Select the monitor at the summon rectangle, convert once between screen and owner units and handle negative origins. Use `EPopupMethod::CreateNewWindow` or `UseCurrentWindow` throughout a branch.
-- [ ] Apply `FPopupTransitionEffect::TopMenu`, `ComboButton`, `ContextMenu`, `SubMenu` and `TypeInPopup` as appropriate. Measure content, cap menu height at 80% of work area or host client height in logical units, scroll overflow, flip and clamp at edges. Preserve tooltip independence and existing native window retirement.
+- [x] Migrate the application and stack APIs with their consumers. Replace the focused-anchor-only admission rule in [MonaMenuStack.cpp](../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp). Validate owner path, live parent and attachment at dispatch and deferred mount. Implement `IMenu::Dismiss`, `GetOnMenuDismissed`, window and content accessors. Preserve branch IDs, child-first cleanup and one notification per dismissal.
+- [x] Carry the summon rectangle and effect through [arrangement](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaArrangement.cpp) and [work-area selection](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Select the monitor at the summon rectangle, convert once between screen and owner units and handle negative origins. Use `EPopupMethod::CreateNewWindow` or `UseCurrentWindow` throughout a branch.
+- [x] Apply `FPopupTransitionEffect::TopMenu`, `ComboButton`, `ContextMenu`, `SubMenu` and `TypeInPopup` as appropriate. Measure content, cap menu height at 80% of work area or host client height in logical units, scroll overflow, flip and clamp at edges. Preserve tooltip independence and existing native window retirement.
 
 Exit when point and anchor menus work in both modes, including cross-monitor scale changes, nested left flips, owner removal, rejected pushes and stale native close events. A delayed close must leave a replacement menu intact.
 

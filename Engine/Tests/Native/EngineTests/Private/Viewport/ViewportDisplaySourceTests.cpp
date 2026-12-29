@@ -2,7 +2,7 @@
 #include "gtest/gtest.h"
 #include "Widgets/MListView.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "MonaTestRenderer.h"
 #include "MonaPublicationChecks.h"
@@ -243,7 +243,7 @@ namespace
 TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemainIndependent)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	auto Measure = []() -> std::shared_ptr<const FMonaTextMask> {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({500, 100}, 1);
@@ -258,7 +258,7 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 	ASSERT_TRUE(Reference);
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		APTTYPE Active{};
 		EXPECT_EQ(CoGetApartmentType(&Active, &Qualifier), S_OK);
 		if (Before == CO_E_NOTINITIALIZED)
@@ -267,7 +267,7 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 
 		auto First = Measure();
 		auto Second = Measure();
-		Mona::FMonaApplication::Shutdown();
+		Mona::FSlateApplication::Shutdown();
 		APTTYPE After{};
 		EXPECT_EQ(CoGetApartmentType(&After, &Qualifier), Before);
 		if (SUCCEEDED(Before)) EXPECT_EQ(After, BeforeType);
@@ -283,18 +283,18 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 TEST(FMonaApplicationLifetimeTests, FeatureMayReleaseWindowAfterApplicationShutdown)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	auto Window = std::make_shared<MWindow>();
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	Window->RequestDestroyWindow();
-	EXPECT_FALSE(Mona::FMonaApplication::IsInitialized());
+	EXPECT_FALSE(Mona::FSlateApplication::IsInitialized());
 }
 
 TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTargetReuse)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	auto Render = [] {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({1024, 256}, 1);
@@ -313,9 +313,9 @@ TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTarge
 	const auto Reference = Render();
 	ASSERT_EQ(Reference.size(), 5u);
 	ASSERT_GT(Reference[3]->Width, 256u);
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	const auto Actual = Render();
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	ASSERT_EQ(Actual.size(), Reference.size());
 	for (size_t I = 0; I < Actual.size(); ++I)
 	{
@@ -340,7 +340,7 @@ namespace
 TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	auto Caption = [](int32 Index) { return std::format("Camera {} X     ", Index); };
 	auto MakeFormat = [&](int32 Index) { return FMonaNumber{.Precision = 3, .Caption = Caption(Index)}; };
 	double Value = 0;
@@ -360,7 +360,7 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 		return std::pair{LineMask({Paint->at(1)}), LineMask({Paint->at(2)})};
 	};
 	auto Reference = Show(0);
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	auto Other = Show(1);
 	auto First = Show(0);
 	EXPECT_NE(First.first->Pixels, Other.first->Pixels);
@@ -369,7 +369,7 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 	Show(1);
 	auto Changed = Show(0);
 	EXPECT_NE(Changed.second->Pixels, First.second->Pixels);
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	Show(1);
 	auto Expected = Show(0);
 	EXPECT_EQ(First.first->Pixels, Reference.first->Pixels);
@@ -380,8 +380,8 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	std::weak_ptr<const FMonaTextMask> LastPage;
 	std::vector<std::weak_ptr<const FMonaTextMask>> Retired;
 	{
@@ -460,7 +460,7 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 		Packet = {};
 		EXPECT_TRUE(Pinned.expired());
 	}
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_TRUE(LastPage.expired());
 	for (const auto& Page : Retired) EXPECT_TRUE(Page.expired());
 }
@@ -664,8 +664,8 @@ TEST(FMonaControls, ExplicitLineMetricsAndUnicodeEditsFollowDisplayScale)
 TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot A, B, Reference;
 	const FVector2f Size{800, 80};
 	auto Check = [&](float Scale) {
@@ -701,14 +701,14 @@ TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 		EXPECT_TRUE(First.expired());
 	};
 	for (float Scale : {1.f, 1.25f, 1.5f, 2.f}) Check(Scale);
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 }
 
 TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	std::weak_ptr<const FMonaTextMask> Regular, Large;
 	{
 		const FVector2f Size{800, 100};
@@ -743,7 +743,7 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 	}
 	EXPECT_FALSE(Regular.expired());
 	EXPECT_FALSE(Large.expired());
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_TRUE(Regular.expired());
 	EXPECT_TRUE(Large.expired());
 }
@@ -751,8 +751,8 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	const FVector2f Size{400, 120};
 	auto Open = [&](FMonaWidgetRoot& Root, float FontSize, float Scale) {
 		auto Window = std::make_shared<MWindow>();
@@ -794,7 +794,7 @@ TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 	EXPECT_FALSE(Shared.expired());
 	B.SetContent(nullptr);
 	B.Update();
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_FALSE(Shared.expired());
 	Packet = {};
 	EXPECT_TRUE(Shared.expired());
@@ -803,7 +803,7 @@ TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 TEST(FMonaControls, AtlasHonorsFontAndApplicationLifetime)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	auto Measure = [](FMonaLabelStyle Style) {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({380, 80}, 1);
@@ -812,7 +812,7 @@ TEST(FMonaControls, AtlasHonorsFontAndApplicationLifetime)
 			MNumericDrag::FNumericEdit{}, FMonaNumericStyle{.Field = {.Label = Style}}));
 		return Root.Update()->back().GetText()->Mask;
 	};
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	auto First = Measure({});
 	EXPECT_EQ(First, Measure({.Text = {.Foreground = 0xff123456}, .Padding = 2}));
 	const auto Original = First->Pixels;
@@ -822,23 +822,23 @@ TEST(FMonaControls, AtlasHonorsFontAndApplicationLifetime)
 	Revision = First->Revision;
 	EXPECT_EQ(First, Measure({.Text = {.Family = "Arial"}}));
 	EXPECT_GT(First->Revision, Revision);
-	Mona::FMonaApplication::Shutdown();
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Shutdown();
+	Mona::FSlateApplication::Create();
 	auto Next = Measure({});
 	std::weak_ptr<const FMonaTextMask> Active = Next;
 	EXPECT_NE(First, Next);
 	EXPECT_EQ(Original, Next->Pixels);
 	Next.reset();
 	EXPECT_FALSE(Active.expired());
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_TRUE(Active.expired());
 }
 
 TEST(FMonaControls, AtlasGlyphsMatchDirectWriteAcrossScales)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	auto Check = [](const std::string& Text, float Size) {
 		SCOPED_TRACE(Text);
 		FMonaWidgetRoot Root, Plain;
@@ -868,14 +868,14 @@ TEST(FMonaControls, AtlasGlyphsMatchDirectWriteAcrossScales)
 	Check("Line one\nLine two", 14);
 	Check("位置 X=-8.125 m", 48);
 	Check("Ájgy 9.5", 48);
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 }
 
 TEST(FMonaControls, PhysicalInkBoundsSelectAtlasOrWholeLineAcrossDisplays)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root, Reference;
 	FMonaLabelStyle Style{.Text = {.FontSize = 64}};
 	auto Label = std::make_shared<MLabel>("", Style);
@@ -900,14 +900,14 @@ TEST(FMonaControls, PhysicalInkBoundsSelectAtlasOrWholeLineAcrossDisplays)
 	Check("位置 WÁjg", 1.75f, false);
 	Check("Ájgy 9.5", 2.f, false);
 	EXPECT_EQ(Check("位置 WÁjg", 1.5f, true), Page);
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 }
 
 TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root;
 	Root.SetSurface({4096, 1024}, 1);
 	auto Label = std::make_shared<MLabel>("ABC العربية", FMonaLabelStyle{.Text = {.FontSize = 32, .bUseGlyphAtlas = true}});
@@ -933,7 +933,7 @@ TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 	EXPECT_EQ(Oversized->front().GetText()->Mask->Pixels, Full->front().GetText()->Mask->Pixels);
 	Label->SetText("OK");
 	auto Next = Root.Update();
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_EQ(Next->front().GetText()->PixelSize, Next->front().GetText()->Size * 2.f);
 	ASSERT_EQ(RTL->size(), 1u);
 	EXPECT_TRUE(RTL->front().GetText()->Glyphs.empty());
@@ -946,8 +946,8 @@ TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	Mona::FMonaApplication::Create();
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 50}, 1);
 	FMonaLabelStyle Style{.Text = {.bUseGlyphAtlas = true}};
@@ -962,7 +962,7 @@ TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 	Style.Text.FontSize = 42;
 	Label->SetStyle(Style);
 	auto Large = Root.Update();
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	ASSERT_EQ(First->front().GetText()->Glyphs.size(), 2u);
 	ASSERT_EQ(Short->front().GetText()->Glyphs.size(), 1u);
 	ASSERT_EQ(Extended->front().GetText()->Glyphs.size(), 2u);
@@ -977,11 +977,11 @@ TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 80}, 1);
 	auto Drag = MNumericDrag::Create(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	auto Check = [&](std::string Caption, double Value, std::string Units) {
 		Root.SetContent({});
 		ASSERT_TRUE(Drag->RebindNumber(Value, {.Precision = 2, .Caption = Caption, .Units = Units}, {}));
@@ -1005,7 +1005,7 @@ TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
 	Check("FOV", 1.25, "deg");
 	Check("位置3", -1.25, "米");
 	Check("", 0, "");
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 }
 
 TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
@@ -3334,15 +3334,100 @@ TEST(FMonaControls, SubMenuIntentProtectsMatureBranchesInBothDirections)
 	}
 }
 
+TEST(FMonaControls, PointMenusFollowScreenCoordinatesAndRetireChildrenBeforeTheirParent)
+{
+	using namespace Durin;
+	FMonaHeadlessApplication App;
+	FMonaWidgetRoot Root(App);
+	auto Owner = std::make_shared<MVerticalBox>();
+	auto Invoker = MNew<MButton>({.Caption = "Invoker"});
+	Owner->AddChild(Invoker);
+	ASSERT_TRUE(Root.SetSurface({300, 200}, 2));
+	ASSERT_TRUE(Root.SetContent(Owner));
+	Root.SetDesktopGeometry({}, {-600, 40}, 2);
+	Root.SetPopupWorkArea(FMonaRect{{-200, -40}, {500, 300}});
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Invoker));
+	auto Action = MNew<MButton>({.Caption = "Action"});
+	EXPECT_FALSE(App.PushMenu(Owner, {{Invoker, {}}}, Action, {}, FPopupTransitionEffect::ContextMenu));
+	auto Menu = App.PushMenu(Owner, {}, Action, {-660, 100}, FPopupTransitionEffect::ContextMenu);
+	ASSERT_TRUE(Menu);
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Action);
+	EXPECT_EQ(Menu->GetPopupMethod(), EPopupMethod::CreateNewWindow);
+	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, (FVector2f{-30, 30}));
+	Root.SetDesktopGeometry({}, {-700, 70}, 1);
+	Root.Update();
+	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, (FVector2f{40, 30}));
+	auto ChildAction = MNew<MButton>({.Caption = "Child"});
+	auto Child = App.PushMenu(Menu, ChildAction, {-210, 100}, FPopupTransitionEffect::SubMenu);
+	ASSERT_TRUE(Child);
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), ChildAction);
+	EXPECT_LE(Root.GetPopupLayer(1).Bounds.Max.x, 490);
+	std::vector<int> Order;
+	Menu->GetOnMenuDismissed().AddLambda([&](auto) { Order.push_back(1); });
+	Child->GetOnMenuDismissed().AddLambda([&](auto) { Order.push_back(2); });
+	App.DismissMenuByWidget(Action);
+	EXPECT_EQ(Order, (std::vector<int>{2, 1}));
+	EXPECT_EQ(Root.GetFocus(), Invoker);
+	EXPECT_FALSE(App.PushMenu(Child, Action, {}, FPopupTransitionEffect::SubMenu));
+	auto Inline = App.PushMenu(Owner, {}, Action, {-680, 90}, FPopupTransitionEffect::ContextMenu,
+		true, {}, EPopupMethod::UseCurrentWindow);
+	ASSERT_TRUE(Inline);
+	Root.Update();
+	Menu->Dismiss();
+	EXPECT_EQ(Inline->GetPopupMethod(), EPopupMethod::UseCurrentWindow);
+	EXPECT_FALSE(Root.GetPopupLayer().Elements);
+	EXPECT_EQ(Action->GetArrangedGeometry().Bounds.Min, (FVector2f{20, 20}));
+	EXPECT_EQ(Root.GetFocus(), Action);
+	Root.CancelInteraction();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_FALSE(Action->IsMounted());
+	EXPECT_EQ(Order.size(), 2u);
+}
+
+TEST(FMonaControls, HostedMenuReturnsContentToItsHostAndClosesOnOwnerRemoval)
+{
+	using namespace Durin;
+	struct FHost : IMenuHost
+	{
+		int Closed = 0;
+		auto GetMenuWindow() const -> std::shared_ptr<MWindow> override { return {}; }
+		auto OnMenuDismissed() -> void override { ++Closed; }
+		auto UsingApplicationMenuStack() const -> bool override { return true; }
+	};
+	FMonaWidgetRoot Root;
+	auto Owner = std::make_shared<MVerticalBox>();
+	auto Content = MNew<MButton>({.Caption = "Hosted"});
+	auto Host = std::make_shared<FHost>();
+	ASSERT_TRUE(Root.SetSurface({150, 100}, 1));
+	ASSERT_TRUE(Root.SetContent(Owner));
+	Root.Update();
+	std::shared_ptr<MWidget> Wrapped;
+	auto Menu = Root.GetApplication().PushHostedMenu(Owner, {}, Host, Content, Wrapped,
+		FPopupTransitionEffect::ComboButton, EShouldThrottle::No);
+	ASSERT_TRUE(Menu);
+	EXPECT_EQ(Wrapped, Content);
+	EXPECT_FALSE(Content->IsMounted());
+	ASSERT_TRUE(Owner->AddChild(Wrapped));
+	Root.Update();
+	EXPECT_TRUE(Content->IsMounted());
+	ASSERT_TRUE(Root.SetContent({}));
+	EXPECT_EQ(Host->Closed, 1);
+	Menu->Dismiss();
+	EXPECT_EQ(Host->Closed, 1);
+}
+
 TEST(FMonaControls, PopupPlacementUsesWorkBoundsAndFlipsAtDesktopEdges)
 {
 	using namespace Durin;
 	const FMonaRect Area{{-500, -300}, {200, 120}};
-	EXPECT_EQ(CalculatePopupWindowPosition({{100, 90}, {170, 115}}, {180, 150}, Area, EMonaPopupType::Menu),
+	EXPECT_EQ(CalculatePopupWindowPosition({{100, 90}, {170, 115}}, {180, 150}, Area, FPopupTransitionEffect::ComboButton),
 		(FMonaRect{{20, -60}, {200, 90}}));
-	EXPECT_EQ(CalculatePopupWindowPosition({{-470, -280}, {-320, -250}}, {50, 600}, Area, EMonaPopupType::Menu),
-		(FMonaRect{{-470, -250}, {-320, 120}}));
-	EXPECT_EQ(CalculatePopupWindowPosition({{-600, 80}, {-600, 104}}, {90, 64}, Area, EMonaPopupType::ToolTip),
+	EXPECT_EQ(CalculatePopupWindowPosition({{-470, -280}, {-320, -250}}, {50, 600}, Area, FPopupTransitionEffect::ComboButton),
+		(FMonaRect{{-470, -250}, {-320, 86}}));
+	EXPECT_EQ(CalculatePopupWindowPosition({{-600, 80}, {-600, 104}}, {90, 64}, Area, FPopupTransitionEffect::None),
 		(FMonaRect{{-500, 16}, {-410, 80}}));
 }
 
@@ -3468,13 +3553,13 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 TEST(FMonaControls, PopupCanReopenAfterEditingAndClosesOnDetach)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestoreApplication
 	{
 		std::shared_ptr<FGenericApplication> Previous = GApp;
-		~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+		~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GApp = std::move(Previous); }
 	} Restore;
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({240, 200}, 1));
 	auto Stack = std::make_shared<MVerticalBox>();
@@ -4299,9 +4384,9 @@ TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
 	ASSERT_TRUE(Panel->AddChild(Leaf));
 	ASSERT_TRUE(Window->SetContent(Panel));
 	EXPECT_FALSE(Window->SetContent(Leaf));
-	EXPECT_EQ(Mona::FMonaApplication::FindWidgetWindow(Leaf), Window);
+	EXPECT_EQ(Mona::FSlateApplication::FindWidgetWindow(Leaf), Window);
 	ASSERT_TRUE(Window->SetContent(std::make_shared<MWidget>()));
-	EXPECT_EQ(Mona::FMonaApplication::FindWidgetWindow(Leaf), nullptr);
+	EXPECT_EQ(Mona::FSlateApplication::FindWidgetWindow(Leaf), nullptr);
 	EXPECT_EQ(Leaf->GetParent(), Panel);
 }
 
@@ -4344,32 +4429,32 @@ TEST(FMonaApplicationLifetimeTests, ClosesStartupWindowsWithoutRHIOrRenderAdmiss
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	ASSERT_EQ(GApp, nullptr);
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	const bool PreviousExit = GIsRequestingExit;
 	struct FRestoreApplication
 	{
 		bool PreviousExit;
-		~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore{PreviousExit};
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	auto Window = std::make_shared<MWindow>();
 	auto Native = std::make_shared<FTestClientAreaWindow>();
 	std::weak_ptr<FTestClientAreaWindow> WeakNative = Native;
 	Window->SetNativeWindow(Native);
 	Native.reset();
 	std::weak_ptr<MWindow> WeakWindow = Window;
-	Mona::FMonaApplication::Get().AddWindow(Window, false);
+	Mona::FSlateApplication::Get().AddWindow(Window, false);
 	Window.reset();
 	EXPECT_FALSE(WeakWindow.expired());
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 	EXPECT_TRUE(WeakWindow.expired());
 	EXPECT_TRUE(WeakNative.expired());
 	EXPECT_EQ(GApp, nullptr);
-	EXPECT_FALSE(Mona::FMonaApplication::IsInitialized());
+	EXPECT_FALSE(Mona::FSlateApplication::IsInitialized());
 	EXPECT_EQ(GDynamicRHI, nullptr);
-	Mona::FMonaApplication::Shutdown();
+	Mona::FSlateApplication::Shutdown();
 }
 
 TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdoptingForeignHandles)
@@ -4380,11 +4465,11 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
 	struct FRenderer final : Mona::FMonaNullRenderer
 	{
@@ -4406,8 +4491,8 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 	{
 		FForeignWindow() { OSNativeWindowHandle = this; }
 	};
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	auto Renderer = std::make_unique<FRenderer>();
 	auto& Capture = *Renderer;
 	App.InitializeRenderer(std::move(Renderer));
@@ -4445,15 +4530,15 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
 	GIsRequestingExit = false;
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	struct FNativeWindow final : FTestClientAreaWindow
 	{
@@ -4799,14 +4884,14 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 		auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 		auto GetCursorPosition() const -> FVector2d override { return {390, 95}; }
 	};
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	auto* Handler = App.GetMessageHandler();
 	auto Native = std::make_shared<FWindow>();
 	auto Window = std::make_shared<MWindow>();
@@ -4893,19 +4978,19 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 		auto IsVisible() const -> bool override { return true; }
 		auto IsHovered() const -> bool override { return true; }
 	};
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
 	if (!GIsGameThreadIdInitialized)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto Native = std::make_shared<FWindow>();
@@ -4999,8 +5084,8 @@ namespace
 				GIsGameThreadIdInitialized = true;
 			}
 			GIsRequestingExit = false;
-			Mona::FMonaApplication::Create();
-			auto& App = Mona::FMonaApplication::Get();
+			Mona::FSlateApplication::Create();
+			auto& App = Mona::FSlateApplication::Get();
 			auto Driver = std::make_unique<FRenderer>();
 			Renderer = Driver.get();
 			App.InitializeRenderer(std::move(Driver));
@@ -5014,14 +5099,14 @@ namespace
 		}
 		auto TearDown() -> void override
 		{
-			Mona::FMonaApplication::Shutdown();
+			Mona::FSlateApplication::Shutdown();
 			GIsRequestingExit = PreviousExit;
 		}
 	};
 
 	TEST_F(FMonaModalTests, ModalBlocksNewSiblingsAndOnlyLastIndependentCloseExits)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Make = [] {
 			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(std::make_shared<FWindow>());
@@ -5047,7 +5132,7 @@ namespace
 
 	TEST_F(FMonaModalTests, ModalClockExcludesTheOwnerAndStopsCaretOnFocusTransfer)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Dialog = std::make_shared<MWindow>();
 		auto Native = std::make_shared<FWindow>();
 		Dialog->SetNativeWindow(Native);
@@ -5086,7 +5171,7 @@ namespace
 
 	TEST_F(FMonaModalTests, NestedWindowsIsolateDispatchAndPreserveSuspendedSubmissions)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Outer = std::make_shared<MWindow>();
 		auto Native = std::make_shared<FWindow>();
 		Outer->SetNativeWindow(Native);
@@ -5147,7 +5232,7 @@ namespace
 
 	TEST_F(FMonaModalTests, SlowTaskReturnsToItsOwnerAndOnlyTheTopWindowCanPump)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Task = std::make_shared<MWindow>();
 		Task->SetNativeWindow(std::make_shared<FWindow>());
 		ASSERT_TRUE(Task->SetContent(std::make_shared<MLabel>("Working")));
@@ -5185,7 +5270,7 @@ namespace
 
 	TEST_F(FMonaModalTests, FailureVetoOwnerRetirementAndExitReleaseTheStack)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Make = [] {
 			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(std::make_shared<FWindow>());
@@ -5251,19 +5336,19 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 			return {.bHandled = true, .bCapture = Event.Type == EMonaInput::Down};
 		}
 	};
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
 	if (!GIsGameThreadIdInitialized)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto A = std::make_shared<FWindow>();
@@ -5400,19 +5485,19 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 		}
 		using MWidget::IsDragOverHandler;
 	};
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
 	if (!GIsGameThreadIdInitialized)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto A = std::make_shared<FWindow>();
@@ -5499,14 +5584,14 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackViewportFailure)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	struct FRenderer final : Mona::FMonaNullRenderer
 	{
 		bool bOwned = false;
@@ -5617,14 +5702,14 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 	}
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		bool PreviousExit = GIsRequestingExit;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore;
-	Mona::FMonaApplication::Create();
-	auto& App = Mona::FMonaApplication::Get();
+	Mona::FSlateApplication::Create();
+	auto& App = Mona::FSlateApplication::Get();
 	auto* Handler = App.GetMessageHandler();
 	auto Game = std::make_unique<FObserver>();
 	auto* Gameplay = Game.get();
@@ -6328,13 +6413,13 @@ TEST(FMonaControls, MixedStateHoverAndKeyboardFocusPreserveHitGeometry)
 TEST(FMonaControls, KeyboardNavigationRevealsFocusedRows)
 {
 	using namespace Durin;
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	struct FRestore
 	{
 		std::shared_ptr<FGenericApplication> Previous = GApp;
-		~FRestore() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+		~FRestore() { Mona::FSlateApplication::Shutdown(); GApp = std::move(Previous); }
 	} Restore;
-	Mona::FMonaApplication::Create();
+	Mona::FSlateApplication::Create();
 	struct FRow final : MLabel
 	{
 		FRow() : MLabel("") {}

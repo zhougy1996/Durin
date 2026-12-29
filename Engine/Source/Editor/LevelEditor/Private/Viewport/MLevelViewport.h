@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Viewport/LevelEditorViewportInput.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
@@ -159,7 +159,7 @@ namespace Durin::LevelEditor
 					if (!Input.bMoveForward && !Input.bMoveBackward && !Input.bMoveLeft
 						&& !Input.bMoveRight && !Input.bMoveUp && !Input.bMoveDown)
 						RightPress = Event.Position;
-					auto Host = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
+					auto Host = Mona::FSlateApplication::FindWidgetWindow(shared_from_this());
 					auto Native = Host ? Host->GetNativeWindow() : nullptr;
 					if (Native && Native->GetCursorMode() == ECursorMode::Free)
 					{

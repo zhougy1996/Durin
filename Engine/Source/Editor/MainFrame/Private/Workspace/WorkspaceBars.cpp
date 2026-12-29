@@ -1,6 +1,6 @@
 #include "Workspace/WorkspaceShell.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Application/MonaUICommandList.h"
 #include "Workspace/WorkspaceMenus.h"
 #include "Docking/MDockingArea.h"
@@ -123,7 +123,7 @@ namespace Durin::MainFrame
 					auto Text = std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100);
 					Entries.push_back({std::move(Text), {
 						.Execute = [WeakOwner = std::weak_ptr(Owner), Key, Id = Display.Id, Current = Tabs.CaptureProvider(Key)] {
-							Mona::FMonaApplication::Get().Defer([WeakOwner, Key, Id, Current] {
+							Mona::FSlateApplication::Get().Defer([WeakOwner, Key, Id, Current] {
 								if (auto Live = WeakOwner.lock(); Live && Live->FindArea(Key) && Current && Current()) Live->FloatTab(Key, Id);
 							});
 						},

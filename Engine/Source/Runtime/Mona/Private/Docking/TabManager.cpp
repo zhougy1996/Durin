@@ -1,7 +1,7 @@
 #include "Docking/TabManager.h"
 
 #include "Application/GenericApplication.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Docking/MDockingArea.h"
 #include "Docking/GlobalTabManager.h"
 #include "Window/GenericWindow.h"
@@ -169,13 +169,13 @@ namespace Durin::Dock
 		{
 			auto Parent = Args.ParentWindow.lock();
 			const auto* Display = ClampPlacement(Bounds, Env);
-			if (!Parent || !Display || !Mona::FMonaApplication::IsInitialized()) return {};
+			if (!Parent || !Display || !Mona::FSlateApplication::IsInitialized()) return {};
 			if (NewPanel && (Bounds.Width < NewPanel->MinWidth || Bounds.Height < NewPanel->MinHeight)) return {};
 			const FVector2f Point(float(Display->OriginX + Bounds.X * Display->Scale), float(Display->OriginY + Bounds.Y * Display->Scale));
 			const FVector2f Size(float(Bounds.Width), float(Bounds.Height));
 			Window = std::make_shared<MWindow>();
 			Window->ReshapeWindow(Point, Size);
-			if (!Mona::FMonaApplication::Get().AddWindowAsNativeChild(Window, Parent, false)) return {};
+			if (!Mona::FSlateApplication::Get().AddWindowAsNativeChild(Window, Parent, false)) return {};
 			Window->ReshapeWindow(Point, Size * float(Display->Scale));
 		}
 
@@ -362,9 +362,9 @@ namespace Durin::Dock
 				&& Destination.GetTabManager().get() == this && From->Host.ParentWindow.lock() == OldParent
 				&& Host.ParentWindow.lock() == NewParent && Source->HasCurrentProvider(Key)
 				&& (Target == FKey{} || Destination.HasCurrentProvider(Target))
-				&& (!Mona::FMonaApplication::IsInitialized()
-					|| (!Mona::FMonaApplication::Get().IsBlockedByModal(OldParent->GetNativeWindow())
-						&& !Mona::FMonaApplication::Get().IsBlockedByModal(NewParent->GetNativeWindow())));
+				&& (!Mona::FSlateApplication::IsInitialized()
+					|| (!Mona::FSlateApplication::Get().IsBlockedByModal(OldParent->GetNativeWindow())
+						&& !Mona::FSlateApplication::Get().IsBlockedByModal(NewParent->GetNativeWindow())));
 		};
 		const TGuardValue LockSource(From->bApplyingTransfer, true);
 		FIncoming Transfer{Key, Valid};
@@ -557,16 +557,16 @@ namespace Durin::Dock
 
 	auto FTabManager::ClearPendingLayoutSave() -> void
 	{
-		if (PendingLayoutSave.IsValid() && Mona::FMonaApplication::IsInitialized())
-			Mona::FMonaApplication::Get().CancelDeferred(PendingLayoutSave);
+		if (PendingLayoutSave.IsValid() && Mona::FSlateApplication::IsInitialized())
+			Mona::FSlateApplication::Get().CancelDeferred(PendingLayoutSave);
 		PendingLayoutSave.Reset();
 	}
 
 	auto FTabManager::ScheduleLayoutSave(std::chrono::milliseconds Delay) -> void
 	{
 		ClearPendingLayoutSave();
-		if (!Mona::FMonaApplication::IsInitialized()) return;
-		PendingLayoutSave = Mona::FMonaApplication::Get().DeferAfter(Delay, [Weak = weak_from_this()] {
+		if (!Mona::FSlateApplication::IsInitialized()) return;
+		PendingLayoutSave = Mona::FSlateApplication::Get().DeferAfter(Delay, [Weak = weak_from_this()] {
 			if (auto Manager = Weak.lock())
 			{
 				Manager->PendingLayoutSave.Reset();

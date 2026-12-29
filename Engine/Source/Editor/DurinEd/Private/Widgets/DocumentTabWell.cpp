@@ -1,6 +1,6 @@
 #include "Widgets/DocumentTabWell.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Misc/Clipboard.h"
 #include "Toolkits/AssetEditorToolkit.h"
 
@@ -40,7 +40,7 @@ namespace Durin
 			Label->AddChild(Row->Title, FMonaBoxSize::Fill());
 			Button->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
 			auto Close = std::make_shared<MTabCloseButton>([Editor, Key] {
-				Mona::FMonaApplication::Get().Defer([Editor, Key] {
+				Mona::FSlateApplication::Get().Defer([Editor, Key] {
 					if (auto Owner = Editor.lock(); Owner && Owner->IsActiveEditor())
 						if (auto* Object = Key.ResolveObjectPtr()) Owner->RequestCloseAsset(*Object);
 				});

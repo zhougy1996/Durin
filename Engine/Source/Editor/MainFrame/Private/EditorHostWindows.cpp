@@ -1,6 +1,6 @@
 #include "EditorHostWindows.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "EditorStyle.h"
 #include "Window/GenericWindow.h"
@@ -28,7 +28,7 @@ namespace Durin::MainFrame
 		FVector2f Desired, FVector2f Minimum) -> bool
 	{
 		PendingClose.reset();
-		auto Focus = Mona::FMonaApplication::Get().GetFocusedWindow();
+		auto Focus = Mona::FSlateApplication::Get().GetFocusedWindow();
 		if (!Window)
 		{
 			auto Panel = std::make_shared<MWindow>();
@@ -51,7 +51,7 @@ namespace Durin::MainFrame
 	{
 		if (!Window || PendingClose) return;
 		PendingClose = std::make_shared<bool>();
-		Mona::FMonaApplication::Get().Defer([this, Request = std::weak_ptr(PendingClose)] {
+		Mona::FSlateApplication::Get().Defer([this, Request = std::weak_ptr(PendingClose)] {
 			if (Request.expired()) return;
 			const bool Allowed = !CanClose || CanClose();
 			if (Request.expired()) return;
@@ -83,7 +83,7 @@ namespace Durin::MainFrame
 	{
 		Settings.Load();
 		ApplyDisplaySettings(Settings, &Engine);
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		if (!FEditorStyle::Get().Publish({})) return false;
 		Primary = std::move(Startup);
 		Primary->SetTitle(Title);
@@ -106,7 +106,7 @@ namespace Durin::MainFrame
 
 	auto FEditorHostWindows::RequestPlacementSave() -> void
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		App.CancelDeferred(PendingPlacementSave);
 		PendingPlacementSave = App.DeferAfter(std::chrono::milliseconds(500), [this] {
 			PendingPlacementSave.Reset();
@@ -123,7 +123,7 @@ namespace Durin::MainFrame
 			Primary->SetMaximizedChangedHandler({});
 			if (PendingPlacementSave.IsValid())
 			{
-				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().CancelDeferred(PendingPlacementSave);
+				if (Mona::FSlateApplication::IsInitialized()) Mona::FSlateApplication::Get().CancelDeferred(PendingPlacementSave);
 				PendingPlacementSave.Reset();
 				Settings.Save();
 			}

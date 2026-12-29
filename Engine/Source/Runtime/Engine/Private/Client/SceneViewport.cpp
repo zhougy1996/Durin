@@ -5,7 +5,7 @@
 #include "Rendering/ViewportPresentation.h"
 #include "DynamicRHI.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MViewport.h"
@@ -106,7 +106,7 @@ namespace Durin
 		if (IsWindowBacked()) return Window.lock();
 		const auto Widget = ViewportWidget.lock();
 		if (!Widget || !Widget->IsMounted() || Widget->IsEffectivelyCollapsed() || Widget->GetDisplaySource().get() != this) return {};
-		auto Host = Mona::FMonaApplication::FindWidgetWindow(Widget);
+		auto Host = Mona::FSlateApplication::FindWidgetWindow(Widget);
 		return Host && !Host->IsMinimized() ? Host : nullptr;
 	}
 
@@ -115,8 +115,8 @@ namespace Durin
 		if (!Generation || Generation != SceneGeneration) return EScenePresentationState::Pending;
 		if (OutputReceipt->HasFailed()) return EScenePresentationState::Failed;
 		const auto PresentingWindow = FindPresentationWindow();
-		if (!PresentingWindow || !Mona::FMonaApplication::IsInitialized()) return EScenePresentationState::Pending;
-		const auto* Renderer = Mona::FMonaApplication::Get().GetRenderer();
+		if (!PresentingWindow || !Mona::FSlateApplication::IsInitialized()) return EScenePresentationState::Pending;
+		const auto* Renderer = Mona::FSlateApplication::Get().GetRenderer();
 		return Renderer && Renderer->IsOutputPresented(*PresentingWindow, *OutputReceipt, Generation)
 			? EScenePresentationState::Presented : EScenePresentationState::Pending;
 	}
@@ -208,7 +208,7 @@ namespace Durin
 				return;
 			}
 
-			if (Mona::FMonaRenderer* Renderer = Mona::FMonaApplication::Get().GetRenderer())
+			if (Mona::FMonaRenderer* Renderer = Mona::FSlateApplication::Get().GetRenderer())
 			{
 				ViewportRHI = ResolveMonaResource<FRHIViewport>(Renderer->GetViewportResource(*WindowPtr));
 			}

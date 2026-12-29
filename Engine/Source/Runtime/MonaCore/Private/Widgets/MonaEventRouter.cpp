@@ -111,8 +111,8 @@ namespace Durin
 		if (!Path.empty() && Path.back().Widget != Content)
 		{
 			const auto MenusHere = MenuEntries();
-			const auto Menu = std::ranges::find(MenusHere, Path.back().Widget, &FMonaMenuStack::FMenu::Content);
-			if (Menu == MenusHere.end() || (Purpose == EPathPurpose::Focus && !Menu->bFocusable)) return {};
+			const auto Menu = std::ranges::find(MenusHere, Path.back().Widget, &FMenuStack::FMenu::Content);
+			if (Menu == MenusHere.end() || (Purpose == EPathPurpose::Focus && !(*Menu)->bFocusable)) return {};
 		}
 		return Path;
 	}

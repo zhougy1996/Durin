@@ -1,6 +1,6 @@
 #include "Docking/MDockingArea.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Fonts/MonaFontServices.h"
 #include "Rendering/MonaDrawContext.h"
 #include "Templates/GuardValue.h"
@@ -73,7 +73,7 @@ namespace Durin
 
 			auto OnDragged(const FMonaInput& Pointer, bool) -> void override
 			{
-				auto& App = Mona::FMonaApplication::Get();
+				auto& App = Mona::FSlateApplication::Get();
 				if (!Source() || !Pointer.DesktopPosition) return App.CancelDragDrop();
 				auto At = Placement(Environment, *Pointer.DesktopPosition, {1, 1});
 				if (!At)
@@ -103,8 +103,8 @@ namespace Durin
 
 			auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void override
 			{
-				if (!Mona::FMonaApplication::IsInitialized()) return;
-				auto& App = Mona::FMonaApplication::Get();
+				if (!Mona::FSlateApplication::IsInitialized()) return;
+				auto& App = Mona::FSlateApplication::Get();
 				App.SetDragPreview({});
 				if (Result == EMonaDropResult::Cancelled || !Pointer.DesktopPosition || !Source()) return;
 				const auto Point = *Pointer.DesktopPosition;
@@ -119,7 +119,7 @@ namespace Durin
 				const auto Screen = Target ? Target->GetWindowGeometryInScreen() : FMonaWindowGeometry{};
 				App.Defer([Source = Source, Key = Key, Point, Target, Screen, Dock = std::move(Dock)] {
 					auto Owner = Source();
-					if (!Owner || !Owner->CanDragTab(Key) || Mona::FMonaApplication::Get().FindPointerWindow(Point) != Target) return;
+					if (!Owner || !Owner->CanDragTab(Key) || Mona::FSlateApplication::Get().FindPointerWindow(Point) != Target) return;
 					if (!Target) Owner->FloatTabAt(Key, Point);
 					else if (Matches(Target, Screen)) Dock(Key, *Owner, Target);
 				});
@@ -143,7 +143,7 @@ namespace Durin
 				if (Event.Type == EMonaInput::DragDetected && Draggable)
 				{
 					auto Window = Tabs->WindowFor(Key);
-					if (!Window || !Mona::FMonaApplication::IsInitialized()) return {};
+					if (!Window || !Mona::FSlateApplication::IsInitialized()) return {};
 					auto Drag = std::make_shared<FTabDrag>(Key, GetManager, shared_from_this(), Window,
 						FMonaStyleSet::Resolve(GetStyleSet()));
 					return {.bHandled = true, .DragDrop = Drag};
@@ -568,8 +568,8 @@ namespace Durin
 		{
 			auto Owner = ManagerOf(DockArea);
 			if (!Owner || Owner->bApplyingTransfer) return false;
-			if (auto Parent = Owner->Host.ParentWindow.lock(); Parent && Mona::FMonaApplication::IsInitialized()
-				&& Mona::FMonaApplication::Get().IsBlockedByModal(Parent->GetNativeWindow())) return false;
+			if (auto Parent = Owner->Host.ParentWindow.lock(); Parent && Mona::FSlateApplication::IsInitialized()
+				&& Mona::FSlateApplication::Get().IsBlockedByModal(Parent->GetNativeWindow())) return false;
 			const TGuardValue Applying(Owner->bApplyingTransfer, true);
 			auto* Incoming = Owner->Incoming;
 			auto Begin = Owner->Host.BeginEdit;
@@ -645,7 +645,7 @@ namespace Durin
 				return Area->GetTabManager();
 			};
 			auto Button = std::make_shared<MDockTabButton>([GetManager, Key] {
-				Mona::FMonaApplication::Get().Defer([GetManager, Key] {
+				Mona::FSlateApplication::Get().Defer([GetManager, Key] {
 					if (auto Tabs = GetManager()) Tabs->ActivateTab(Key);
 				});
 			});
@@ -659,7 +659,7 @@ namespace Durin
 			if (Profile.Admit(Key, {EPlacement::Close}))
 			{
 				Close = std::make_shared<MTabCloseButton>([GetManager, Key] {
-					Mona::FMonaApplication::Get().Defer([GetManager, Key] {
+					Mona::FSlateApplication::Get().Defer([GetManager, Key] {
 						if (auto Tabs = GetManager()) Tabs->CloseTab(Key);
 					});
 				});
@@ -918,7 +918,7 @@ namespace Durin
 
 	auto MDockingArea::RequestClose() -> void
 	{
-		Mona::FMonaApplication::Get().Defer([View = State->DockArea] {
+		Mona::FSlateApplication::Get().Defer([View = State->DockArea] {
 			if (auto Area = View.lock())
 				if (auto Owner = Area->GetTabManager()) Owner->CloseArea(*Area);
 		});

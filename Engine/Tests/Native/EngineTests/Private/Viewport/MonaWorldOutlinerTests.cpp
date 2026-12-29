@@ -5,7 +5,7 @@
 #include "Components/SceneComponent.h"
 #include "Workspace/LevelEditorCommands.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -59,8 +59,8 @@ namespace Durin::LevelEditor
 
 			auto SetUp() -> void override
 			{
-				ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-				Mona::FMonaApplication::Create();
+				ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
+				Mona::FSlateApplication::Create();
 				OwnsApplication = true;
 				Context.EditorHost = Editor.GetEditor();
 				Context.SynchronizeActiveWorld();
@@ -72,7 +72,7 @@ namespace Durin::LevelEditor
 				Root.SetContent(nullptr);
 				Panel->Close();
 				if (!OwnsApplication) return;
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = PreviousExit;
 			}
@@ -1225,7 +1225,7 @@ namespace Durin::LevelEditor
 			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Target");
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-			auto& App = Mona::FMonaApplication::Get();
+			auto& App = Mona::FSlateApplication::Get();
 			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			auto* Input = App.GetMessageHandler();
 			auto Native = std::make_shared<FPlatformWindow>();

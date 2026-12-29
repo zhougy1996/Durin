@@ -54,7 +54,7 @@
 #include "Mona.h"
 #include "Client/SceneViewport.h"
 #include "Client/ViewportClient.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/MWindow.h"
 #include "Rendering/MonaRenderer.h"
 
@@ -275,8 +275,8 @@ namespace Durin
 		}
 		if (const auto Window = StartupWindow.lock())
 		{
-			const auto* Renderer = Mona::FMonaApplication::IsInitialized()
-				? Mona::FMonaApplication::Get().GetRenderer() : nullptr;
+			const auto* Renderer = Mona::FSlateApplication::IsInitialized()
+				? Mona::FSlateApplication::Get().GetRenderer() : nullptr;
 			if (!Renderer || !Renderer->IsWindowPresented(*Window)) return EHostStartupState::Pending;
 		}
 		else return EHostStartupState::Pending;
@@ -724,7 +724,7 @@ namespace Durin
 		ReleaseRetiredPlaySessions();
 		if (IsPlayingInNewWindow() && PlayWindow)
 		{
-			const auto& Windows = Mona::FMonaApplication::Get().GetWindows();
+			const auto& Windows = Mona::FSlateApplication::Get().GetWindows();
 			if (!std::ranges::contains(Windows, PlayWindow))
 			{
 				RequestStopPlaySession();
@@ -1017,7 +1017,7 @@ namespace Durin
 		GlobalPlayWorldActions = std::make_shared<FGlobalPlayWorldActions>(*this, Bindings);
 		if (Request.Destination == EPlayDestination::NewWindow)
 		{
-			if (!Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().GetRenderer())
+			if (!Mona::FSlateApplication::IsInitialized() || !Mona::FSlateApplication::Get().GetRenderer())
 			{
 				if (OutError) *OutError = "Play window requires a UI renderer.";
 				return false;
@@ -1027,7 +1027,7 @@ namespace Durin
 			PlayWindow = std::make_shared<MWindow>();
 			PlayWindow->SetTitle("Durin Play");
 			PlayWindow->ReshapeWindow({160.0f, 160.0f}, {1280.0f, 720.0f});
-			auto& Application = Mona::FMonaApplication::Get();
+			auto& Application = Mona::FSlateApplication::Get();
 			Application.AddWindow(PlayWindow, false);
 			if (!Application.GetRenderer()->CreateViewport(PlayWindow))
 			{
@@ -1094,8 +1094,8 @@ namespace Durin
 				SetMainSceneViewport(PreviousSceneViewport.lock());
 			if (PlayWindow)
 			{
-				const auto& Windows = Mona::FMonaApplication::Get().GetWindows();
-				if (std::ranges::contains(Windows, PlayWindow)) Mona::FMonaApplication::Get().RequestDestroyWindow(PlayWindow);
+				const auto& Windows = Mona::FSlateApplication::Get().GetWindows();
+				if (std::ranges::contains(Windows, PlayWindow)) Mona::FSlateApplication::Get().RequestDestroyWindow(PlayWindow);
 			}
 			PlayWindowViewport.reset();
 			PlayWindowViewportClient.reset();
@@ -1169,8 +1169,8 @@ namespace Durin
 		ReleasePlayMouseCapture();
 		ClearGameInputWindow();
 		if (!Window) return false;
-		if (Mona::FMonaApplication::IsInitialized() && (!GlobalPlayWorldActions ||
-			!Mona::FMonaApplication::Get().BindEmbeddedInput(Window,
+		if (Mona::FSlateApplication::IsInitialized() && (!GlobalPlayWorldActions ||
+			!Mona::FSlateApplication::Get().BindEmbeddedInput(Window,
 				std::shared_ptr<const FMonaUICommandList>(GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions))))
 			return false;
 		SetGameInputWindow(Window);
@@ -1200,7 +1200,7 @@ namespace Durin
 		if (bPlayStopRequested) return false;
 		if (IsPlayingInNewWindow() ? GameInputWindow.lock() != Window : !SetEmbeddedInputTarget(Window)) return false;
 		if (IsPlayMouseCaptured()) return CapturedMouseWindow.lock() == Window;
-		if (Mona::FMonaApplication::IsInitialized() && !Mona::FMonaApplication::Get().CaptureGameInput(Window)) return false;
+		if (Mona::FSlateApplication::IsInitialized() && !Mona::FSlateApplication::Get().CaptureGameInput(Window)) return false;
 		CapturedMouseWindow = Window;
 		Window->SetCursorMode(ECursorMode::Captured);
 		ResetGameInputMouse();
@@ -1214,8 +1214,8 @@ namespace Durin
 		const auto Window = CapturedMouseWindow.lock();
 		CapturedMouseWindow.reset();
 		MouseCaptureState = EMouseCaptureState::Released;
-		if (Window && Mona::FMonaApplication::IsInitialized())
-			Mona::FMonaApplication::Get().ReleaseGameInputCapture(Window);
+		if (Window && Mona::FSlateApplication::IsInitialized())
+			Mona::FSlateApplication::Get().ReleaseGameInputCapture(Window);
 		SetGameInputEnabled(false);
 		if (Window) Window->SetCursorMode(ECursorMode::Free);
 	}

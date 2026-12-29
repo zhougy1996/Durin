@@ -109,10 +109,11 @@ namespace Durin
 		FlushCopy();
 		for (size_t I = 0; I < Root.GetMenuCount(); ++I)
 		{
-			auto& Menu = Root.Menus.Stack[I];
-			const auto End = I + 1 < Root.GetMenuCount() ? Root.Menus.Stack[I + 1].Start : Entries.size();
+			auto& Menu = *Root.Menus.Stack[I];
+			if (Menu.bHosted) continue;
+			const auto End = I + 1 < Root.GetMenuCount() ? Root.Menus.Stack[I + 1]->Start : Entries.size();
 			Menu.Layer = {};
-			if (!Root.PopupWorkArea)
+			if (!Root.GetPopupWorkArea())
 			{
 				PaintTree(PaintTree, Menu.Start, End, *Output, true);
 				continue;

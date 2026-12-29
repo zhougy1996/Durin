@@ -40,7 +40,7 @@
 #include "RHIGlobals.h"
 #include "Profiling/Profiling.h"
 #include "Workspace/WorkspaceShell.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Transactions/Transactor.h"
 #include "Settings/EditorSettingsWindow.h"
 #include "Settings/GameMapsSettingsPage.h"
@@ -166,7 +166,7 @@ namespace Durin::MainFrame
 		auto ScheduleExit() -> void
 		{
 			if (!Exit.IsPending() || !Editor.IsValid() || Editor.Get()->IsSaveAllInProgress()) return;
-			Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+			Mona::FSlateApplication::Get().Defer([Weak = weak_from_this()] {
 				if (const auto Owner = Weak.lock()) Owner->ConfirmExit();
 			});
 		}
@@ -202,7 +202,7 @@ namespace Durin::MainFrame
 
 		auto PresentContentConfirmation(const std::shared_ptr<FContentConfirmation::FPrompt>& Prompt) -> bool
 		{
-			if (!CanWriteContent() || !Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().CanAddModalWindow()) return false;
+			if (!CanWriteContent() || !Mona::FSlateApplication::IsInitialized() || !Mona::FSlateApplication::Get().CanAddModalWindow()) return false;
 			auto Window = std::make_shared<MWindow>();
 			Window->SetTitle(Prompt->Title);
 			if (!MountEditorWindow(Window, Prompt->Content, {520, 350}, {380, 220}))
@@ -258,7 +258,7 @@ namespace Durin::MainFrame
 
 		auto RequestSettings(std::string Page) -> void
 		{
-			Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Page = std::move(Page)] {
+			Mona::FSlateApplication::Get().Defer([Weak = weak_from_this(), Page = std::move(Page)] {
 				auto Owner = Weak.lock();
 				if (!Owner || !Owner->CanOpenTools()) return;
 				if (!Owner->SettingsView)
@@ -303,7 +303,7 @@ namespace Durin::MainFrame
 
 		auto RevealBrowser() -> void
 		{
-			Mona::FMonaApplication::Get().Defer([Weak = std::weak_ptr(Shell)] {
+			Mona::FSlateApplication::Get().Defer([Weak = std::weak_ptr(Shell)] {
 				if (auto Workspace = Weak.lock()) Workspace->RevealBrowser();
 			});
 		}
@@ -456,7 +456,7 @@ namespace Durin::MainFrame
 			}
 			std::vector<std::string> Files;
 			const TWeakObjectPtr<DObject> Target(Object);
-			auto Parent = Mona::FMonaApplication::IsInitialized() ? Mona::FMonaApplication::Get().GetFocusedWindow() : nullptr;
+			auto Parent = Mona::FSlateApplication::IsInitialized() ? Mona::FSlateApplication::Get().GetFocusedWindow() : nullptr;
 			if (!SelectReimportFiles(*Object, Parent ? Parent->GetOSNativeWindowHandle() : nullptr, Files, Error))
 			{
 				if (!Error.empty() && ReportError) ReportError(std::move(Error));
@@ -500,7 +500,7 @@ namespace Durin::MainFrame
 		auto FrameAction(std::weak_ptr<FMainFrameContext> Weak, auto Execute)
 		{
 			return [Weak, Execute] {
-				Mona::FMonaApplication::Get().Defer([Weak, Execute] {
+				Mona::FSlateApplication::Get().Defer([Weak, Execute] {
 					if (auto Owner = Weak.lock(); Owner && Owner->CanOpenTools()) std::invoke(Execute, *Owner);
 				});
 			};

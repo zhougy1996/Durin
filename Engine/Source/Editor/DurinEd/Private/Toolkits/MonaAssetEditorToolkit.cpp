@@ -1,5 +1,5 @@
 #include "Toolkits/MonaAssetEditorToolkit.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorSession.h"
@@ -102,7 +102,7 @@ namespace Durin
 			return Self && Self->IsActiveEditor() ? Self->GetHistoryCommands().Actions : nullptr;
 		});
 		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
-			Mona::FMonaApplication::Get().Defer([Weak] {
+			Mona::FSlateApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock()) Self->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 			});
 		});
@@ -115,7 +115,7 @@ namespace Durin
 		if (!IsEditorOpen()) return;
 		if (!Window && (!Root || !Root->IsMounted()))
 		{
-			if (!Mona::FMonaApplication::IsInitialized() || bOpenFailed) return;
+			if (!Mona::FSlateApplication::IsInitialized() || bOpenFailed) return;
 			if (!TryOpenWorkspace([](const auto& Panel, const auto& Content) {
 				return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
 			})) return;

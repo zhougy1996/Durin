@@ -329,6 +329,10 @@ namespace Durin
 		std::weak_ptr<class MMultiBoxWidget> MenuOwner;
 		bool bOpenedByHover = false;
 		MONA_API auto GetMenuOwner() const -> std::shared_ptr<MWidget> override;
+		auto GetOpenPopupEffect() const -> FPopupTransitionEffect override
+		{
+			return bCommandMenu ? FPopupTransitionEffect::TopMenu : FPopupTransitionEffect::ComboButton;
+		}
 		auto HasMenuContent() const -> bool { return OnGetMenuContent || !Options.empty(); }
 		auto SupportsKeyboardFocus() const -> bool override { return HasMenuContent(); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;

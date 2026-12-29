@@ -1,5 +1,5 @@
 #include "Application/GenericApplication.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Docking/MDockingArea.h"
@@ -31,17 +31,17 @@ namespace Durin
 		bool Initialized = false;
 		auto SetUp() -> void override
 		{
-			ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+			ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 			if (!InitializeApplicationCore()) GTEST_SKIP() << "Desktop required";
 			Initialized = true;
 			Previous = GApp;
 			Exit = GIsRequestingExit;
-			Mona::FMonaApplication::Create();
+			Mona::FSlateApplication::Create();
 		}
 		auto TearDown() -> void override
 		{
 			if (!Initialized) return;
-			Mona::FMonaApplication::Shutdown();
+			Mona::FSlateApplication::Shutdown();
 			GApp = std::move(Previous);
 			GIsRequestingExit = Exit;
 			ShutdownApplicationCore();
@@ -51,7 +51,7 @@ namespace Durin
 #if defined(_WIN32) || defined(__APPLE__)
 	TEST_F(FEditorShellDesktopTests, CompactCommandPopupRoutesArrowsScrollAcceptAndEscape)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Window = std::make_shared<MWindow>();
 		Window->SetTitle("Durin command menu test");
 		Window->ReshapeWindow({100, 100}, {360, 190});
@@ -126,7 +126,7 @@ namespace Durin
 
 	TEST_F(FEditorShellDesktopTests, NativeWindowReselectsArtworkAndGlyphsOnMonitorTransfer)
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		const auto Displays = EnumerateMonitors();
 		const auto Other = std::ranges::find_if(Displays, [&](const auto& Display) {
 			return Display.DpiScale != Displays.front().DpiScale;
@@ -196,7 +196,7 @@ namespace Durin
 	TEST_F(FDockProfileTests, ChildFloatsFollowTheirMajorAndRetireOnClose)
 	{
 		using namespace Dock;
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 		auto Parent = std::make_shared<MWindow>();
 		Parent->ReshapeWindow({40, 80}, {720, 480});
@@ -244,7 +244,7 @@ namespace Durin
 	TEST_F(FDockProfileTests, ForeignFloatAndNestedDropsRequireLiveOwnership)
 	{
 		using namespace Dock;
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 		auto Parent = std::make_shared<MWindow>();
 		Parent->ReshapeWindow({40, 80}, {720, 480});
@@ -340,7 +340,7 @@ namespace Durin
 				return Window->IsPopupWindow() || !Reject;
 			}
 		};
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		auto Renderer = std::make_unique<FRenderer>();
 		auto* Output = Renderer.get();
 		App.InitializeRenderer(std::move(Renderer));
@@ -451,7 +451,7 @@ namespace Durin
 			auto CanYield() const -> bool override { return !Pending; }
 			auto FocusSearch() -> void override { Search->RequestFocus(); }
 		};
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 		auto Window = std::make_shared<MWindow>();
 		Window->ReshapeWindow({40, 80}, {720, 480});
@@ -569,7 +569,7 @@ namespace Durin
 		using namespace MainFrame;
 		const FKey Viewport{LevelEditor::LevelRootKey, "Viewport"};
 		const FKey Details{LevelEditor::LevelRootKey, "Details"};
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 		auto Parent = std::make_shared<MWindow>();
 		Parent->ReshapeWindow({40, 80}, {720, 480});

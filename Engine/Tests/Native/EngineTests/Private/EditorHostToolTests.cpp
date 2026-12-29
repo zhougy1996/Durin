@@ -5,7 +5,7 @@
 #include "Tools/EditorToolSubsystem.h"
 #include <gtest/gtest.h>
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "MainFrameExit.h"
@@ -78,21 +78,21 @@ namespace Durin::MainFrame
 
 	TEST(FMainFrameExitTests, PrimaryCloseCanBeCancelledThenApprovedWithIndependentWindows)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		struct FRestore
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool bExit = GIsRequestingExit;
 			~FRestore()
 			{
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = bExit;
 			}
 		} Restore;
 		GIsRequestingExit = false;
-		Mona::FMonaApplication::Create();
-		auto& App = Mona::FMonaApplication::Get();
+		Mona::FSlateApplication::Create();
+		auto& App = Mona::FSlateApplication::Get();
 		FMainFrameExit Exit;
 		auto Primary = std::make_shared<MWindow>();
 		auto Asset = std::make_shared<MWindow>();

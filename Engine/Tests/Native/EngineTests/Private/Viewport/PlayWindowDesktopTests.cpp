@@ -1,5 +1,5 @@
 #include "SceneViewportResourceFixture.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Client/SceneViewport.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
@@ -19,7 +19,7 @@ namespace Durin
 {
 	TEST_F(FSceneViewportResourceTests, PlayWindowFailureAndCloseLeaveEditorRegistered)
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		ASSERT_TRUE(InitializeApplicationCore());
 		struct FRestoreApplication
 		{
@@ -27,14 +27,14 @@ namespace Durin
 			bool bPreviousExit = GIsRequestingExit;
 			~FRestoreApplication()
 			{
-				Mona::FMonaApplication::Shutdown();
+				Mona::FSlateApplication::Shutdown();
 				GApp = std::move(Previous);
 				GIsRequestingExit = bPreviousExit;
 				ShutdownApplicationCore();
 			}
 		} Restore;
-		Mona::FMonaApplication::Create();
-		auto& Application = Mona::FMonaApplication::Get();
+		Mona::FSlateApplication::Create();
+		auto& Application = Mona::FSlateApplication::Get();
 		Application.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();

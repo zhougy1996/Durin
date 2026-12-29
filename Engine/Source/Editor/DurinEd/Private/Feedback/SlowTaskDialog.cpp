@@ -1,6 +1,6 @@
 #include "Feedback/ProgressTrack.h"
 #include "Feedback/SlowTaskDialog.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "CoreGlobals.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/EditorWindowPresentation.h"
@@ -88,20 +88,20 @@ namespace Durin
 		View.reset();
 		Owner = nullptr;
 		NextRefresh = 0;
-		if (!Panel || !Mona::FMonaApplication::IsInitialized() || !Panel->IsMounted()) return;
+		if (!Panel || !Mona::FSlateApplication::IsInitialized() || !Panel->IsMounted()) return;
 		Panel->RequestDestroyWindow();
-		Mona::FMonaApplication::Get().FlushPendingWindowDestroys();
+		Mona::FSlateApplication::Get().FlushPendingWindowDestroys();
 	}
 
 	auto FSlowTaskDialogPresenter::Update(const std::optional<FSlowTaskSnapshot>& Task, const FFeedbackContext* Context) -> bool
 	{
-		if (!Task || Task->Status != ESlowTaskStatus::Running || !Mona::FMonaApplication::IsInitialized()
+		if (!Task || Task->Status != ESlowTaskStatus::Running || !Mona::FSlateApplication::IsInitialized()
 			|| IsEngineExitRequested() || (!Mount && (!GEditor || GEditor->IsShutdownRequested() || !GEditor->GetCapabilities().bPresentWorkspace)))
 		{
 			Close();
 			return false;
 		}
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		if (Window && (!Window->IsMounted() || Owner != Context || View->Id != Task->Id)) Close();
 		if (Window)
 		{
@@ -158,7 +158,7 @@ namespace Durin
 		if (Update(Task, &Context)) Context.RequestCancel(Task->Id);
 		if (!Window) return;
 		NextRefresh = Now + 1. / 30.;
-		Mona::FMonaApplication::Get().TickModalWindow(Window);
+		Mona::FSlateApplication::Get().TickModalWindow(Window);
 		// Deliver a click before the caller checks cancellation or starts the next step.
 		Tick(Context);
 	}

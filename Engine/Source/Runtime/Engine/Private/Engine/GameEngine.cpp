@@ -14,7 +14,7 @@
 #include "Engine/Level.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Client/SceneViewport.h"
 #include "Client/GameSurface.h"
 #include "Logging/LogMacros.h"
@@ -36,7 +36,7 @@ namespace Durin
 		const auto& GameWindow = Context.StartupWindow;
 		if (!GameWindow || !GameWindow->GetNativeWindow())
 			return FailStartup("Game initialization requires a native startup window.");
-		auto& MonaApp = Mona::FMonaApplication::Get();
+		auto& MonaApp = Mona::FSlateApplication::Get();
 		if (!MonaApp.GetRenderer()->CreateViewport(GameWindow))
 			return FailStartup("Game viewport creation failed.");
 		MonaApp.AddWindow(GameWindow, true);

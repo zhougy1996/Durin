@@ -9,7 +9,7 @@
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/MonaGameEventHandler.h"
 #include "Application/MonaApplicationBase.h"
-#include "Application/MonaMenuStack.h"
+#include "Framework/Application/MenuStack.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MToolTip.h"
 
@@ -36,16 +36,16 @@ namespace Durin::Mona
 	};
 
 	// Owns the Mona window set and coordinates platform events, UI, and rendering.
-	class FMonaApplication : public FMonaApplicationBase, public FGenericApplication, public FGenericApplicationMessageHandler
+	class FSlateApplication : public FMonaApplicationBase, public FGenericApplication, public FGenericApplicationMessageHandler
 	{
 	public:
-		MONA_API ~FMonaApplication() override;
+		MONA_API ~FSlateApplication() override;
 
 		MONA_API static auto Create() -> void;
 
 		MONA_API static auto Shutdown() -> void;
 
-		MONA_API static auto Get() -> FMonaApplication&;
+		MONA_API static auto Get() -> FSlateApplication&;
 
 		MONA_API static auto IsInitialized() -> bool;
 
@@ -62,7 +62,7 @@ namespace Durin::Mona
 
 		// Reports admission. Ordinary dialogs wait for closure, slow task windows return immediately.
 		MONA_API auto CanAddModalWindow() const -> bool;
-		auto GetMenuStack() -> FMonaMenuStack& override { return MenuStack; }
+		auto GetMenuStack() -> FMenuStack& override { return MenuStack; }
 		MONA_API auto AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args = {}) -> bool;
 		MONA_API auto IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool;
 		auto GetActiveModalWindow() const -> std::shared_ptr<MWindow> { return Modals.empty() ? nullptr : Modals.back().Window; }
@@ -174,16 +174,16 @@ namespace Durin::Mona
 		auto OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY) -> bool override;
 
 	protected:
-		FMonaApplication();
+		FSlateApplication();
 
 		auto MakeWindow(const std::shared_ptr<MWindow>& InMonaWindow, bool bInShowImmediately) -> std::shared_ptr<FGenericWindow>;
 
-		static std::shared_ptr<FMonaApplication> CurrentApplication;
+		static std::shared_ptr<FSlateApplication> CurrentApplication;
 
 		// Strong ownership keeps all registered top-level and child windows alive.
 		std::vector<std::shared_ptr<MWindow>> Windows;
 
-		FMonaMenuStack MenuStack;
+		FMenuStack MenuStack;
 		struct FModalWindow
 		{
 			std::shared_ptr<MWindow> Window;

@@ -1,6 +1,6 @@
 #include "Panels/RenderingDiagnostics.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Client/SceneViewport.h"
 #include "Engine/EngineGlobals.h"
 #include "Misc/StringHelper.h"
@@ -237,8 +237,8 @@ namespace Durin::LevelEditor::Diagnostics
 
 			auto Display() -> void
 			{
-				if (!Mona::FMonaApplication::IsInitialized()) return;
-				auto& Application = Mona::FMonaApplication::Get();
+				if (!Mona::FSlateApplication::IsInitialized()) return;
+				auto& Application = Mona::FSlateApplication::Get();
 				if (auto* Renderer = Application.GetRenderer())
 				{
 					const bool bVSync = Renderer->GetPresentationPolicyOverride()

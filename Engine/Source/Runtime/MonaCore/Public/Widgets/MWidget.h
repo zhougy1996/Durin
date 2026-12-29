@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Framework/Application/IMenu.h"
 
 #include "Input/InputCoreTypes.h"
 #include "Math/Vector.h"
@@ -485,6 +486,7 @@ namespace Durin
 		MONACORE_API auto RequestSubMenuToggle() -> void;
 		MONACORE_API auto CancelPendingSubMenu() -> void;
 		virtual auto OnSubMenuToggle() -> void {}
+		virtual auto GetOpenPopupEffect() const -> FPopupTransitionEffect { return FPopupTransitionEffect::TypeInPopup; }
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto GetSurfaceSize() const -> FVector2f;
@@ -564,7 +566,7 @@ namespace Durin
 		friend class FMonaInvalidationRoot;
 		friend struct FMonaBuilder;
 		friend class MContainerWidget;
-		friend class FMonaMenuStack;
+		friend class FMenuStack;
 		friend class FMonaUser;
 		friend class FMonaFocusReturn;
 		template<typename> friend class TMonaSlotPanel;

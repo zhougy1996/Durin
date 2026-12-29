@@ -1,6 +1,6 @@
 #include "AssetCompatibilityWindow.h"
 #include "Widgets/MListView.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "AssetRegistry/Catalog.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MTableView.h"
@@ -123,7 +123,7 @@ namespace Durin::MainFrame
 		auto Button(const char* Caption, auto Execute) -> std::shared_ptr<MButton>
 		{
 			return MNew<MButton>({.Caption = Caption, .OnClick = [Weak = weak_from_this(), Execute] {
-				Mona::FMonaApplication::Get().Defer([Weak, Execute] {
+				Mona::FSlateApplication::Get().Defer([Weak, Execute] {
 					if (auto V = Weak.lock())
 					{
 						Execute(*V);

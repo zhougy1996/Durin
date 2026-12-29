@@ -1,6 +1,6 @@
 #include "AssetForge/Builtins/SceneImportDialogState.h"
 #include "AssetForge/Builtins/ImportFeedback.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Asset/AssetPicker.h"
 #include "Dialogs/FileDialog.h"
 #include "Editor/EditorWindowPresentation.h"
@@ -422,7 +422,7 @@ namespace Durin::AssetForge::Builtins
 				Panel->SetTitle(Gltf ? "Import glTF / GLB Assets" : "Import FBX Scene");
 				Panel->SetCloseRequestHandler(Root->Cancel);
 				if (!MountEditorWindow(Panel, Root, {720, 680}, {460, 340})) return false;
-				auto& App = Mona::FMonaApplication::Get();
+				auto& App = Mona::FSlateApplication::Get();
 				Panel->SetParentWindow(App.GetActiveTopLevelWindow());
 				App.SetSurfaceDefaultFocus(Panel, Browse);
 				Window = Panel;

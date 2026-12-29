@@ -4,7 +4,7 @@ Summary: Define session-owned action evaluation, context consumption, cancellati
 
 Modules: Engine, Mona, Sandbox
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Ownership and Evaluation
 
@@ -49,7 +49,7 @@ lower gameplay `Move`, and a UI modal context can reserve both domains. Context
 activation and removal are explicit owner operations. The existing editor
 shortcut collection is not automatically migrated or registered as contexts.
 
-Engine samples `FMonaApplication::GetInputCapture` before World evaluation.
+Engine samples `FSlateApplication::GetInputCapture` before World evaluation.
 Mounted editor surfaces and blocked windows reserve both devices. A focused
 game route releases both to gameplay unless a game modal blocks input.
 Mona forwards physical releases separately so that changing focus or

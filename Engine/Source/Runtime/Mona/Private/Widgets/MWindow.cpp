@@ -1,6 +1,6 @@
 #include "Widgets/MWindow.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 
 namespace Durin
 {
@@ -104,8 +104,8 @@ namespace Durin
 	auto MWindow::RequestDestroyWindow() -> void
 	{
 		// A module may release its last window after the application has retired all surfaces.
-		if (Mona::FMonaApplication::IsInitialized())
-			Mona::FMonaApplication::Get().RequestDestroyWindow(SharedThis(this));
+		if (Mona::FSlateApplication::IsInitialized())
+			Mona::FSlateApplication::Get().RequestDestroyWindow(SharedThis(this));
 	}
 
 	auto MWindow::GetTitle() const -> std::string

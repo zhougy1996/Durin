@@ -48,7 +48,7 @@ namespace Durin::MonaSample
 				if (Event.Type == EMonaInput::Down)
 				{
 					Original = Value;
-					if (auto Window = Mona::FMonaApplication::FindWidgetWindow(shared_from_this()))
+					if (auto Window = Mona::FSlateApplication::FindWidgetWindow(shared_from_this()))
 						Width = Window->GetWindowSize().x;
 					return {.bHandled = true, .bFocus = true, .bCapture = true};
 				}
@@ -151,12 +151,12 @@ namespace Durin::MonaSample
 				Stack->AddChild(Image);
 				Window->SetContent(Stack);
 			}
-			if (!Mona::FMonaApplication::Get().AddNativeWindow(Window))
+			if (!Mona::FSlateApplication::Get().AddNativeWindow(Window))
 			{
 				Shutdown();
 				return {};
 			}
-			if (Theme) Mona::FMonaApplication::Get().SetSurfaceStyleSet(Window, std::move(Theme));
+			if (Theme) Mona::FSlateApplication::Get().SetSurfaceStyleSet(Window, std::move(Theme));
 			// Keep a separate render target, but follow the host's approved destruction.
 			Owner->AddChildWindow(Window);
 			Sample->Window = Window;
@@ -178,7 +178,7 @@ namespace Durin::MonaSample
 			&& !FModuleManager::Get().LoadModule("Renderer")) return false;
 		auto Window = Open(Owner, ESample::Probe);
 		if (!Window || !Window->IsRetainedSurface()) return false;
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		for (int Frame = 0; Frame < 3; ++Frame) RenderEngineFrame();
 		FlushRenderingCommands();
 		const bool bPresented = App.GetRenderer()->IsWindowPresented(*Window);
@@ -219,7 +219,7 @@ namespace Durin::MonaSample
 		if (Sample->bReported) return;
 		if (!Sample->Scene)
 		{
-			if (Mona::FMonaApplication::Get().GetRenderer()->IsWindowPresented(*Window))
+			if (Mona::FSlateApplication::Get().GetRenderer()->IsWindowPresented(*Window))
 			{
 				Sample->bReported = true;
 				DURIN_INFO(STR("Mona settings presentation verified"));

@@ -1,13 +1,13 @@
-#include "Application/MonaMenuStack.h"
+#include "Framework/Application/MenuStack.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 namespace Durin
 {
-	auto FMonaMenuStack::Dismiss(uint64 MenuId) -> bool
+	auto FMenuStack::Dismiss(uint64 MenuId) -> bool
 	{
 		if (!Owner || Owner->bTraversing) return false;
 		auto* Root = Owner;
-		const auto Id = MenuId ? MenuId : Stack.front().Id;
+		const auto Id = MenuId ? MenuId : Stack.front()->Id;
 		auto It = std::ranges::find(Stack, Id, &FMenu::Id);
 		if (It == Stack.end()) return false;
 		if (Root->bDispatch)
@@ -20,37 +20,41 @@ namespace Durin
 		return true;
 	}
 
-	auto FMonaMenuStack::DismissOutside(FMonaWidgetRoot& Root, std::span<const FMonaArrangedWidget> Path,
+	auto FMenuStack::DismissOutside(FMonaWidgetRoot& Root, std::span<const FMonaArrangedWidget> Path,
 		FVector2f Position) -> bool
 	{
 		if (!Owner) return false;
 		if (Owner == &Root)
 		{
-			if (std::ranges::contains(Path, Host(), &FMonaArrangedWidget::Widget)) return false;
+			if (!Stack.front()->Summon && std::ranges::contains(Path, Host(), &FMonaArrangedWidget::Widget)) return false;
 			for (const auto& Entry : Path)
 				if (IsPeer(Entry.Widget)) return false;
 			for (const auto& Menu : Stack)
-				if (Menu.Content->GetArrangedGeometry().Contains(Position)) return false;
+				if (Menu->Content->GetArrangedGeometry().Contains(Position)) return false;
 		}
 		return Dismiss();
 	}
 
-	auto FMonaMenuStack::OwnerRemoved(FMonaWidgetRoot& Root, const MWidget* Subtree) -> void
+	auto FMenuStack::OwnerRemoved(FMonaWidgetRoot& Root, const MWidget* Subtree) -> void
 	{
 		if (Owner != &Root) return;
-		if (!Subtree) return DismissAll(Root);
+		if (!Subtree)
+		{
+			for (auto& Menu : Stack) Menu->Restore = {};
+			return DismissAll(Root);
+		}
 		for (size_t I = 0; I < Stack.size(); ++I)
-			if (Subtree->ContainsWidget(Stack[I].Anchor.lock())) return DismissFrom(Root, I);
+			if (Subtree->ContainsWidget(Stack[I]->Anchor.lock())) return DismissFrom(Root, I);
 	}
 
-	auto FMonaMenuStack::Find(const MWidget* Anchor) const -> size_t
+	auto FMenuStack::Find(const MWidget* Anchor) const -> size_t
 	{
 		for (size_t I = 0; I < Stack.size(); ++I)
-			if (Stack[I].Anchor.lock().get() == Anchor) return I;
+			if (Stack[I]->Anchor.lock().get() == Anchor) return I;
 		return Stack.size();
 	}
 
-	auto FMonaMenuStack::IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool
+	auto FMenuStack::IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool
 	{
 		auto Active = Host();
 		if (!Active || Active == Candidate) return false;
@@ -59,40 +63,260 @@ namespace Durin
 			&& Candidate->GetArrangedGeometry().IsArranged();
 	}
 
-	auto FMonaMenuStack::InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>
+	auto FMenuStack::InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>
 	{
 		if (Anchor->HasFocus() || IsPeer(Anchor)) return 0;
 		for (size_t I = Stack.size(); I > 0; --I)
-			if (Stack[I - 1].Content->ContainsWidget(Anchor)) return I;
+			if (Stack[I - 1]->Content->ContainsWidget(Anchor)) return I;
 		return {};
 	}
 
-	auto FMonaMenuStack::Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor,
-		const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus) -> void
+	auto FMenuStack::Push(const FWidgetPath& OwnerPath, const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation,
+		const FPopupTransitionEffect& Effect, bool FocusImmediately, FVector2d SummonLocationSize,
+		std::optional<EPopupMethod> Method, bool CollapsedByParent, bool EnablePerPixelTransparency,
+		int32 FocusUserIndex) -> std::shared_ptr<IMenu>
 	{
-		const auto Index = InsertionIndex(Anchor);
-		if (!Index || Anchor->Root != &Root || Content->Root || Content->GetParent()) return;
-		// Hover and keyboard switches arrive during dispatch. Transfer focus only
-		// after the destination has built a valid menu and still belongs to this bar.
-		if (InitialFocus && (*Index || !Content->ContainsWidget(InitialFocus))) return;
-		if (*Index == 0 && !Anchor->HasFocus() && !Root.SetFocus(Anchor)) return;
-		if (Owner && Owner != &Root)
+		// The renderer already composites alpha for every native popup.
+		(void)EnablePerPixelTransparency;
+		auto Menu = std::make_shared<FMenu>();
+		Menu->Content = Content;
+		Menu->Effect = Effect;
+		Menu->bCollapsedByParent = CollapsedByParent;
+		Menu->RequestedMethod = Method;
+		Menu->Summon = FMenu::FSummon{SummonLocation, SummonLocationSize};
+		return Open(OwnerPath, {}, Menu, FocusImmediately ? FindFocus(Content) : nullptr, FocusUserIndex);
+	}
+
+	auto FMenuStack::Push(const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation,
+		const FPopupTransitionEffect& Effect, bool FocusImmediately, FVector2d SummonLocationSize,
+		bool CollapsedByParent, bool EnablePerPixelTransparency, int32 FocusUserIndex) -> std::shared_ptr<IMenu>
+	{
+		if (!Parent) return {};
+		// The renderer already composites alpha for every native popup.
+		(void)EnablePerPixelTransparency;
+		auto Menu = std::make_shared<FMenu>();
+		Menu->Content = Content;
+		Menu->Effect = Effect;
+		Menu->bCollapsedByParent = CollapsedByParent;
+		Menu->Summon = FMenu::FSummon{SummonLocation, SummonLocationSize};
+		return Open({}, Parent, Menu, FocusImmediately ? FindFocus(Content) : nullptr, FocusUserIndex);
+	}
+
+	auto FMenuStack::PushHosted(const FWidgetPath& OwnerPath, const std::shared_ptr<IMenuHost>& Host,
+		const std::shared_ptr<MWidget>& Content, std::shared_ptr<MWidget>& OutWrappedContent,
+		const FPopupTransitionEffect& Effect, EShouldThrottle ShouldThrottle, bool CollapsedByParent) -> std::shared_ptr<IMenu>
+	{
+		OutWrappedContent.reset();
+		if (!Host || !Host->UsingApplicationMenuStack()) return {};
+		auto Menu = std::make_shared<FMenu>();
+		Menu->Content = Content;
+		Menu->Effect = Effect;
+		Menu->bCollapsedByParent = CollapsedByParent;
+		// The host paints the returned widget and schedules its own frame.
+		(void)ShouldThrottle;
+		Menu->Host = Host;
+		Menu->bHosted = true;
+		auto Result = Open(OwnerPath, {}, Menu, {}, -1);
+		if (Result) OutWrappedContent = Content;
+		return Result;
+	}
+
+	auto FMenuStack::PushHosted(const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<IMenuHost>& Host,
+		const std::shared_ptr<MWidget>& Content, std::shared_ptr<MWidget>& OutWrappedContent,
+		const FPopupTransitionEffect& Effect, EShouldThrottle ShouldThrottle, bool CollapsedByParent) -> std::shared_ptr<IMenu>
+	{
+		OutWrappedContent.reset();
+		if (!Host || !Host->UsingApplicationMenuStack()) return {};
+		if (!Parent) return {};
+		auto Menu = std::make_shared<FMenu>();
+		Menu->Content = Content;
+		Menu->Effect = Effect;
+		Menu->bCollapsedByParent = CollapsedByParent;
+		// The host paints the returned widget and schedules its own frame.
+		(void)ShouldThrottle;
+		Menu->Host = Host;
+		Menu->bHosted = true;
+		auto Result = Open({}, Parent, Menu, {}, -1);
+		if (Result) OutWrappedContent = Content;
+		return Result;
+	}
+
+	auto FMonaApplicationBase::PushMenu(const std::shared_ptr<MWidget>& ParentWidget, const FWidgetPath& OwnerPath,
+		const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation, const FPopupTransitionEffect& Effect,
+		bool FocusImmediately, FVector2d SummonLocationSize, std::optional<EPopupMethod> Method,
+		bool CollapsedByParent, int32 FocusUserIndex) -> std::shared_ptr<IMenu>
+	{
+		if (!ParentWidget || (!OwnerPath.empty() && OwnerPath.front().Widget != ParentWidget)) return {};
+		return GetMenuStack().Push(OwnerPath.empty() ? FWidgetPath{{ParentWidget, {}}} : OwnerPath, Content, SummonLocation, Effect,
+			FocusImmediately, SummonLocationSize, Method, CollapsedByParent, false, FocusUserIndex);
+	}
+
+	auto FMonaApplicationBase::PushMenu(const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation,
+		const FPopupTransitionEffect& Effect, bool FocusImmediately, FVector2d SummonLocationSize,
+		bool CollapsedByParent, int32 FocusUserIndex) -> std::shared_ptr<IMenu>
+	{
+		return GetMenuStack().Push(Parent, Content, SummonLocation, Effect, FocusImmediately, SummonLocationSize, CollapsedByParent, false,
+			FocusUserIndex);
+	}
+
+	auto FMonaApplicationBase::PushHostedMenu(const std::shared_ptr<MWidget>& ParentWidget, const FWidgetPath& OwnerPath,
+		const std::shared_ptr<IMenuHost>& Host, const std::shared_ptr<MWidget>& Content,
+		std::shared_ptr<MWidget>& OutWrappedContent, const FPopupTransitionEffect& Effect,
+		EShouldThrottle ShouldThrottle, bool CollapsedByParent) -> std::shared_ptr<IMenu>
+	{
+		OutWrappedContent.reset();
+		if (!ParentWidget || (!OwnerPath.empty() && OwnerPath.front().Widget != ParentWidget)) return {};
+		return GetMenuStack().PushHosted(OwnerPath.empty() ? FWidgetPath{{ParentWidget, {}}} : OwnerPath, Host, Content, OutWrappedContent, Effect,
+			ShouldThrottle, CollapsedByParent);
+	}
+
+	auto FMonaApplicationBase::PushHostedMenu(const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<IMenuHost>& Host,
+		const std::shared_ptr<MWidget>& Content, std::shared_ptr<MWidget>& OutWrappedContent,
+		const FPopupTransitionEffect& Effect, EShouldThrottle ShouldThrottle, bool CollapsedByParent) -> std::shared_ptr<IMenu>
+	{
+		return GetMenuStack().PushHosted(Parent, Host, Content, OutWrappedContent, Effect, ShouldThrottle, CollapsedByParent);
+	}
+
+	auto FMenuStack::FindFocus(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MWidget>
+	{
+		if (!Content || !Content->IsVisible() || !Content->IsEnabled()) return {};
+		if (Content->SupportsKeyboardFocus()) return Content;
+		for (const auto& Child : Content->GetChildren())
+			if (auto Focus = FindFocus(Child)) return Focus;
+		return {};
+	}
+
+	auto FMenuStack::ParentOf(const std::shared_ptr<MWidget>& Widget) const -> std::shared_ptr<IMenu>
+	{
+		for (auto& Menu : Stack | std::views::reverse)
+			if (Menu->Content->ContainsWidget(Widget)) return Menu;
+		return {};
+	}
+
+	auto FMenuStack::DismissFrom(const std::shared_ptr<IMenu>& Menu) -> void
+	{
+		if (std::ranges::contains(Stack, Menu)) Menu->Dismiss();
+	}
+
+	auto FMenuStack::DismissMenuByWidget(const std::shared_ptr<MWidget>& Widget) -> void
+	{
+		if (auto Menu = ParentOf(Widget)) Menu->Dismiss();
+	}
+
+	auto FMenuStack::FMenu::Dismiss() -> void
+	{
+		if (!Stack) return;
+		if (bAttached) Stack->Dismiss(Id);
+		else Retire();
+	}
+
+	auto FMenuStack::FMenu::Retire() -> void
+	{
+		if (!std::exchange(Stack, nullptr)) return;
+		OwnedWindow.reset();
+		if (auto Owner = Host.lock()) Owner->OnMenuDismissed();
+		OnDismissed.Broadcast(shared_from_this());
+	}
+
+	auto FMenuStack::Open(const FWidgetPath& Path, const std::shared_ptr<IMenu>& ExplicitParent,
+		const std::shared_ptr<FMenu>& Menu, const std::shared_ptr<MWidget>& InitialFocus,
+		int32 FocusUserIndex) -> std::shared_ptr<IMenu>
+	{
+		const auto& Content = Menu->Content;
+		if (!Content || Content->Root || Content->GetParent() || Content->IsWindow() || FocusUserIndex < -1) return {};
+		if (InitialFocus && (!Content->ContainsWidget(InitialFocus) || !InitialFocus->SupportsKeyboardFocus())) return {};
+		if (Menu->Summon)
 		{
-			if (*Index || !Dismiss() || Owner) return;
+			const auto& [Point, Size] = *Menu->Summon;
+			if (!std::isfinite(Point.x) || !std::isfinite(Point.y) || !std::isfinite(Size.x)
+				|| !std::isfinite(Size.y) || Size.x < 0 || Size.y < 0) return {};
 		}
-		DismissFrom(Root, *Index);
-		if ((Owner && Owner != &Root) || Anchor->Root != &Root || InsertionIndex(Anchor) != Index || !Anchor->IsEffectivelyEnabled()) return;
+		auto Anchor = Path.empty() ? nullptr : Path.front().Widget;
+		if (ExplicitParent)
+		{
+			if (!std::ranges::contains(Stack, ExplicitParent)) return {};
+			Anchor = ExplicitParent->GetContent();
+		}
+		if (!Anchor || !Anchor->Root || !Anchor->CanChange() || !Anchor->IsEffectivelyEnabled()) return {};
+		auto& Root = *Anchor->Root;
+		if (&Root.Menus != this) return {};
+		auto Current = Root.BuildPath(Anchor, FMonaWidgetRoot::EPathPurpose::Hit);
+		if (Current.empty() || Current.front().Widget != Anchor) return {};
+		if (Path.size() > 1 && !std::ranges::equal(Current, Path, {}, &FMonaArrangedWidget::Widget, &FMonaArrangedWidget::Widget)) return {};
+		auto Parent = ExplicitParent ? ExplicitParent : ParentOf(Anchor);
+		if (!Menu->Summon && !Menu->bHosted && !InsertionIndex(Anchor)) return {};
+		Menu->User = Root.ActiveId;
+		if (FocusUserIndex >= 0) Menu->User.User = uint32(FocusUserIndex);
+		Menu->Anchor = Anchor;
+		Menu->Stack = this;
+		Menu->Id = ++LastMenuId;
+		FMonaWidgetRoot::FWeakWidgetPath Mount;
+		Mount.Assign(Current);
+		auto Commit = [this, &Root, Mount = std::move(Mount), Menu, InitialFocus, Parent, Version = Root.HostVersion] {
+			FMonaWidgetRoot::FInputScope Scope(Root, Menu->User);
+			auto Live = Mount.Pin();
+			if (Menu->Stack && (Version != Root.HostVersion || Live.empty()
+				|| !Attach(Root, Menu, Live.front().Widget, InitialFocus, Parent))) Menu->Retire();
+		};
+		if (Root.bDispatch) Root.Pending.emplace_back(std::move(Commit));
+		else Commit();
+		return Menu->Stack ? Menu : nullptr;
+	}
+
+	auto FMenuStack::Attach(FMonaWidgetRoot& Root, const std::shared_ptr<FMenu>& Menu,
+		const std::shared_ptr<MWidget>& Anchor, const std::shared_ptr<MWidget>& InitialFocus,
+		const std::shared_ptr<IMenu>& Parent) -> bool
+	{
+		const auto& Content = Menu->Content;
+		const bool Anchored = !Menu->Summon && !Menu->bHosted;
+		auto Valid = [&] {
+			return Menu->Stack && Anchor->Root == &Root && Anchor->IsEffectivelyEnabled()
+				&& !Anchor->IsEffectivelyCollapsed() && !Content->Root && !Content->GetParent()
+				&& (!Menu->bHosted || !Menu->Host.expired());
+		};
+		if (!Valid()) return false;
+		size_t Depth = 0;
+		if (Parent)
+		{
+			auto It = std::ranges::find(Stack, Parent);
+			if (It == Stack.end() || Owner != &Root) return false;
+			Depth = size_t(It - Stack.begin()) + 1;
+		}
+		else if (Anchored && !Anchor->HasFocus() && (!IsPeer(Anchor) || !Root.SetFocus(Anchor))) return false;
+		if (Owner && Owner != &Root && (!Dismiss() || Owner)) return false;
+		// Replacement inherits the return target without briefly focusing the old invoker.
+		if (Depth < Stack.size() && InitialFocus && Menu->Summon && Stack[Depth]->bFocusable)
+			Menu->Restore = std::exchange(Stack[Depth]->Restore, {});
+		else if (Menu->Summon && InitialFocus) Menu->Restore = FMonaFocusReturn(Root.GetFocus());
+		DismissFrom(Root, Depth);
+		if (!Valid() || Depth != Stack.size() || (Depth && Stack.back() != Parent)) return false;
 		Root.DesktopUser().ClearToolTip();
 		Owner = &Root;
 		CancelPending();
-		Stack.push_back({.Anchor = Anchor, .Content = Content, .Id = ++LastMenuId,
-			.bFocusable = bool(InitialFocus), .HoverOpenedAt = HoverOpenTime});
+		Menu->bAttached = true;
+		Menu->bFocusable = bool(InitialFocus);
+		Menu->HoverOpenedAt = HoverOpenTime;
+		Menu->ParentWindow = Depth && Parent->GetOwnedWindow() ? Parent->GetOwnedWindow() : Root.HostWindow.lock();
+		if (Depth)
+		{
+			Menu->RequestedMethod = Stack.front()->RequestedMethod;
+			if (Anchored) Menu->Effect = FPopupTransitionEffect::SubMenu;
+		}
+		if (Menu->bHosted) Menu->RequestedMethod = EPopupMethod::UseCurrentWindow;
+		Menu->Method = Menu->RequestedMethod.value_or(Root.PopupWorkArea ? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow);
+		Stack.push_back(Menu);
+		if (Menu->bHosted)
+		{
+			Root.Invalidation.Invalidate(EMonaInvalidateWidgetReason::Arrange);
+			return true;
+		}
 		Content->SetRoot(&Root);
 		Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
-		if (InitialFocus && !Root.SetFocus(InitialFocus) && Anchor->GetOpenPopup() == Content) Anchor->DismissPopup();
+		if (InitialFocus && !Root.SetFocus(InitialFocus)) Menu->Dismiss();
+		return bool(Menu->Stack);
 	}
 
-	auto FMonaMenuStack::DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void
+	auto FMenuStack::DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void
 	{
 		if (Owner != &Root || Depth >= Stack.size()) return;
 		CancelPending();
@@ -102,17 +326,25 @@ namespace Durin
 			auto Old = std::move(Stack.back());
 			Stack.pop_back();
 			if (Stack.empty()) Owner = nullptr;
+			FMonaWidgetRoot::FInputScope Scope(Root, Old->User);
+			const bool Restore = Old->Content->ContainsWidget(Root.GetFocus()) || (!Root.GetFocus() && Stack.size() == Depth);
 			Root.ClearToolTipTarget();
-			Root.LoseOwnership(Old.Content.get());
-			Old.Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
-			Old.Content->SetRoot(nullptr);
+			if (!Old->bHosted)
+			{
+				Root.LoseOwnership(Old->Content.get());
+				Old->Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
+				Old->Content->SetRoot(nullptr);
+			}
 			Root.bDispatch = true;
-			if (auto Anchor = Old.Anchor.lock()) Anchor->OnPopupDismissed();
+			if (!Old->Summon && !Old->bHosted)
+				if (auto Anchor = Old->Anchor.lock()) Anchor->OnPopupDismissed();
+			if (Restore) Old->Restore.Restore();
+			Old->Retire();
 			Root.bDispatch = false;
 		}
 	}
 
-	auto FMonaMenuStack::RequestToggle(const std::shared_ptr<MWidget>& Row, float PointerX) -> void
+	auto FMenuStack::RequestToggle(const std::shared_ptr<MWidget>& Row, float PointerX) -> void
 	{
 		// Decide once on entry. More motion inside the same row must not restart its timer.
 		if (PendingRow.lock() == Row) return;
@@ -123,7 +355,7 @@ namespace Durin
 		double Deadline = MoveTime;
 		if (*Index < Stack.size())
 		{
-			const auto& Open = Stack[*Index];
+			const auto& Open = *Stack[*Index];
 			if (Open.Anchor.lock() == Row) return;
 			const auto Geometry = Open.Content->GetArrangedGeometry();
 			const bool Mature = !Open.HoverOpenedAt || MoveTime > *Open.HoverOpenedAt + SubMenuClobberMinLifetime;
@@ -138,7 +370,7 @@ namespace Durin
 		});
 	}
 
-	auto FMonaMenuStack::UpdatePending(FMonaWidgetRoot& Root, double Now) -> void
+	auto FMenuStack::UpdatePending(FMonaWidgetRoot& Root, double Now) -> void
 	{
 		// Reflow may have moved or recycled the candidate since the last pointer event.
 		Root.RefreshLayout();
@@ -167,25 +399,19 @@ namespace Durin
 
 	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus) -> bool
 	{
-		if (!Root || !CanChange() || !Root->Menus.InsertionIndex(shared_from_this()) || !Content || Content->Root
-			|| Content->GetParent() || Content->IsWindow()) return false;
-		if (InitialFocus && (!Content->ContainsWidget(InitialFocus) || !InitialFocus->SupportsKeyboardFocus())) return false;
-		auto Attach = [Owner = Root, Anchor = FMonaWidgetRoot::FAttachment(*this), Content, InitialFocus,
-			Id = Root->ActiveId, Host = Root->HostVersion] {
-			FMonaWidgetRoot::FInputScope Scope(*Owner, Id);
-			if (auto Self = Anchor.Pin(); Self && Host == Owner->HostVersion)
-				Owner->Menus.Push(*Owner, Self, Content, InitialFocus);
-		};
-		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Attach));
-		else Attach();
-		return true;
+		if (!Root) return false;
+		auto Menu = std::make_shared<FMenuStack::FMenu>();
+		Menu->Content = std::move(Content);
+		Menu->Effect = GetOpenPopupEffect();
+		return bool(Root->Menus.Open({{shared_from_this(), {}}}, {}, Menu, InitialFocus, -1));
 	}
 
 	auto MWidget::GetOpenPopup() const -> std::shared_ptr<MWidget>
 	{
 		if (!Root || !Root->GetMenuCount()) return {};
 		const auto Depth = Root->Menus.Find(this);
-		return Depth < Root->GetMenuCount() ? Root->Menus.Stack[Depth].Content : nullptr;
+		return Depth < Root->GetMenuCount() && !Root->Menus.Stack[Depth]->Summon && !Root->Menus.Stack[Depth]->bHosted
+			? Root->Menus.Stack[Depth]->Content : nullptr;
 	}
 
 	auto MWidget::DismissPopup() -> void

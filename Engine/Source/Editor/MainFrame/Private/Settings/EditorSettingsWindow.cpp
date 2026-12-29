@@ -1,5 +1,5 @@
 #include "Settings/EditorSettingsWindow.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 
 #include "EditorSlider.h"
 #include "EditorStyle.h"
@@ -253,7 +253,7 @@ namespace Durin::MainFrame
 		RebuildPending = true;
 		// Invalidate callbacks immediately, but never replace controls inside a commit.
 		++Generation;
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this()] {
 			if (auto Self = Weak.lock(); Self && Self->RebuildPending) Self->Rebuild(false);
 		});
 	}
@@ -295,7 +295,7 @@ namespace Durin::MainFrame
 			if (Page.bProject != IsProject() || !Matches(Page, Query)) continue;
 			auto Label = std::make_shared<MEllipsisLabel>(Page.Label);
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this(), Id = Page.Id, Token = Generation] {
-				Mona::FMonaApplication::Get().Defer([Weak, Id, Token] {
+				Mona::FSlateApplication::Get().Defer([Weak, Id, Token] {
 					if (auto Self = Weak.lock(); Self && Self->Generation == Token) Self->SelectPage(Id);
 				});
 			}, .Content = Label, .Layout = {.Padding = {10, 5, 10, 5}, .Vertical = EMonaAlign::Center}});
@@ -399,7 +399,7 @@ namespace Durin::MainFrame
 		if (!Accepted && Message.empty()) Message = "Could not save settings. Check the configuration directory.";
 		Error->SetText(std::move(Message));
 		// Describing a page can add dependent fields, but a commit never changes the category list.
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Form = std::weak_ptr(Fields)] {
+		Mona::FSlateApplication::Get().Defer([Weak = weak_from_this(), Form = std::weak_ptr(Fields)] {
 			if (auto Self = Weak.lock(); Self && !Self->RebuildPending && Self->Fields == Form.lock())
 				Self->RebuildFields();
 		});

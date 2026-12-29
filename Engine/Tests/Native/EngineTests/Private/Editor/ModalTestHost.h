@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "CoreGlobals.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "Widgets/MWindow.h"
@@ -28,10 +28,10 @@ namespace Durin::Testing
 		struct FSession
 		{
 			bool Exit = GIsRequestingExit;
-			FSession() { GIsRequestingExit = false; Mona::FMonaApplication::Create(); }
-			~FSession() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = Exit; }
+			FSession() { GIsRequestingExit = false; Mona::FSlateApplication::Create(); }
+			~FSession() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = Exit; }
 		} Session;
-		Mona::FMonaApplication& App = Mona::FMonaApplication::Get();
+		Mona::FSlateApplication& App = Mona::FSlateApplication::Get();
 		std::shared_ptr<MWindow> Owner = std::make_shared<MWindow>();
 		std::shared_ptr<FWindow> Native = std::make_shared<FWindow>();
 

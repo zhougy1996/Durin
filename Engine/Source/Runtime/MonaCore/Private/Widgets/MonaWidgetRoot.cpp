@@ -36,14 +36,14 @@ namespace Durin
 		if (Content) Content->SetRoot(nullptr);
 	}
 
-	auto CalculatePopupWindowPosition(FMonaRect Anchor, FVector2f Desired, FMonaRect Area, EMonaPopupType Type) -> FMonaRect
+	auto CalculatePopupWindowPosition(FMonaRect Anchor, FVector2f Desired, FMonaRect Area, FPopupTransitionEffect::ESlideDirection Type) -> FMonaRect
 	{
 		const auto Extent = Area.Max - Area.Min;
 		if (Extent.x <= 0 || Extent.y <= 0) return {};
-		if (Type == EMonaPopupType::SubMenu)
+		if (Type == FPopupTransitionEffect::SubMenu)
 		{
 			const float Width = std::clamp(Desired.x, 0.f, Extent.x);
-			const float Height = std::clamp(Desired.y, 0.f, Extent.y);
+			const float Height = std::clamp(Desired.y, 0.f, .8f * Extent.y);
 			const float Right = Area.Max.x - Anchor.Max.x;
 			const float Left = Anchor.Min.x - Area.Min.x;
 			const float Start = Width > Right && Left > Right ? Anchor.Min.x - Width : Anchor.Max.x;
@@ -51,16 +51,35 @@ namespace Durin
 			const float Y = std::clamp(Anchor.Min.y, Area.Min.y, std::max(Area.Min.y, Area.Max.y - Height));
 			return {{X, Y}, {X + Width, Y + Height}};
 		}
-		const bool Menu = Type == EMonaPopupType::Menu;
+		const bool Combo = Type == FPopupTransitionEffect::ComboButton;
+		const bool Menu = Type != FPopupTransitionEffect::None;
+		if (Menu) Desired.y = std::min(Desired.y, .8f * Extent.y);
 		const float Below = Area.Max.y - Anchor.Max.y;
 		const float Above = Anchor.Min.y - Area.Min.y;
 		const bool Flip = Desired.y > Below && Above > Below;
-		const float Width = std::clamp(std::max(Desired.x, Menu ? Anchor.Max.x - Anchor.Min.x : 0.f), 0.f, Extent.x);
-		const float Available = Menu ? std::clamp(std::max(Above, Below), 0.f, Extent.y) : Extent.y;
+		const float Width = std::clamp(std::max(Desired.x, Combo ? Anchor.Max.x - Anchor.Min.x : 0.f), 0.f, Extent.x);
+		const float Available = Combo ? std::clamp(std::max(Above, Below), 0.f, Extent.y) : Extent.y;
 		const float Height = std::clamp(Desired.y, 0.f, Available);
 		const float X = std::clamp(Anchor.Min.x, Area.Min.x, std::max(Area.Min.x, Area.Max.x - Width));
 		const float Y = std::clamp(Flip ? Anchor.Min.y - Height : Anchor.Max.y, Area.Min.y, std::max(Area.Min.y, Area.Max.y - Height));
 		return {{X, Y}, {X + Width, Y + Height}};
+	}
+
+	auto FMonaWidgetRoot::SetDesktopGeometry(const std::shared_ptr<MWindow>& Window, FVector2d Origin, float Scale) -> void
+	{
+		HostWindow = Window;
+		if (!std::isfinite(Scale) || Scale <= 0 || (DesktopOrigin == Origin && DesktopScale == Scale)) return;
+		DesktopOrigin = Origin;
+		DesktopScale = Scale;
+		if (GetSummonLocation()) Invalidation.Invalidate(EMonaInvalidateWidgetReason::Arrange);
+	}
+
+	auto FMonaWidgetRoot::SetMenuWindow(size_t Depth, const std::shared_ptr<MWindow>& Window) -> void
+	{
+		if (Depth >= GetMenuCount()) return;
+		auto& Menu = *Menus.Stack[Depth];
+		Menu.OwnedWindow = Window;
+		Menu.ParentWindow = Depth ? Menus.Stack[Depth - 1]->OwnedWindow : HostWindow;
 	}
 
 	auto FMonaWidgetRoot::SetPopupWorkArea(std::optional<FMonaRect> Area) -> void
@@ -122,7 +141,7 @@ namespace Durin
 			{
 				Style = RequestedStyle();
 				if (Content) Content->RefreshStyle();
-				for (auto& Menu : MenuEntries()) Menu.Content->RefreshStyle();
+				for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Menu->Content->RefreshStyle();
 			}
 			Arrangement.Arrange(*this);
 			if (!std::exchange(bRefreshHover, false)) return;
@@ -473,9 +492,17 @@ namespace Durin
 		Invalidation.RequestFullPaint();
 		if (auto Anchor = GetPopupAnchor(); Anchor && Previous)
 		{
-			const auto& Menu = MenuEntries().front();
-			if ((Previous == Anchor || Menu.Content->ContainsWidget(Previous)) && !Menu.Content->ContainsWidget(Next))
-				Anchor->DismissPopup();
+			if (auto Active = Menus.ParentOf(Next))
+			{
+				auto Child = std::ranges::find(Menus.Stack, Active) + 1;
+				for (; Child != Menus.Stack.end(); ++Child)
+					if ((*Child)->bCollapsedByParent)
+					{
+						(*Child)->Dismiss();
+						break;
+					}
+			}
+			else if (Previous == Anchor || Menus.ParentOf(Previous)) Menus.DismissAll();
 		}
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,
 			.Geometry = Previous->GetArrangedGeometry(), .Id = ActiveId});

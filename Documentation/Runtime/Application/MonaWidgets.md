@@ -129,11 +129,11 @@ the root timer. The callback receives both snapshots and separate reset
 flags. Failure preserves both requests for retry. Other children keep
 their own storage callbacks.
 
-`FMonaApplication::DeferAfter` schedules a one-shot callback on the UI thread
+`FSlateApplication::DeferAfter` schedules a one-shot callback on the UI thread
 using a monotonic clock. `CancelDeferred` removes a pending callback by handle.
 Due callbacks run after immediate actions outside modal pumps.
 
-Tab operations are synchronous. Input handlers use `FMonaApplication::Defer`
+Tab operations are synchronous. Input handlers use `FSlateApplication::Defer`
 to leave widget dispatch before moving bodies between windows.
 `ProcessDeferredEvents` drains the current batch in order outside modal pumps.
 The mounted host can supply `BeginEdit` to settle an edit before detaching
@@ -172,7 +172,7 @@ request `FloatTabAt`, which uses the same window creation path as
 gesture. After dispatch, recheck the source row and registration, window
 geometry, physical hit, target row and placement policy before transfer.
 
-`FMonaApplication::SetDragPreview` borrows the non-activating,
+`FSlateApplication::SetDragPreview` borrows the non-activating,
 input-transparent hint window. The drag positions a caption snapshot
 in desktop units using the pointer display's work area and scale.
 Renderers without native popups paint it inline. The preview owns no
@@ -496,7 +496,7 @@ and renderer know the backend type. The renderer reads the produced generation
 in command order and records a successful present against a viewport identity.
 Receipts can outlive the window without retaining its swapchain.
 
-[FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
+[FSlateApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
 can register a platform window before rendering starts. Install one
 [FMonaRenderer](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderer.h)
 with `InitializeRenderer` before mounting retained content. The application owns
@@ -590,7 +590,7 @@ The `Mona.Surface` program is registered for Game and Editor. The authored host 
 
 ### Synchronous modal windows
 
-Call `FMonaApplication::AddModalWindow` on the game thread after renderer
+Call `FSlateApplication::AddModalWindow` on the game thread after renderer
 initialization. Pass a new retained `MWindow` or a hidden surface already mounted by the host. `Parent` sets the
 lifetime owner and defaults to the current modal when nested. `InitialFocus`
 must belong to the dialog. In synchronous mode a true return means the window was admitted and
@@ -670,9 +670,9 @@ Styles.Combo.Option.Label.Padding = 12;
 Root.SetStyleSet(FMonaStyleSet::Create(std::move(Styles)));
 ```
 
-Select a set on an independent FMonaWidgetRoot or call `FMonaApplication::SetSurfaceStyleSet` for a registered window. Pass null to restore the built-in set. The root coalesces requests until the next layout or publication boundary. Theme changes reach the content and live popup outside input dispatch and traversal. Mounted rows inherit the current set. Detaching restores defaults for inherited roles before reuse. MonaCore only carries the opaque set and change notification. Custom `OnStyleChanged` implementations may update presentation values and existing slots. Keep child structure and model state unchanged.
+Select a set on an independent FMonaWidgetRoot or call `FSlateApplication::SetSurfaceStyleSet` for a registered window. Pass null to restore the built-in set. The root coalesces requests until the next layout or publication boundary. Theme changes reach the content and live popup outside input dispatch and traversal. Mounted rows inherit the current set. Detaching restores defaults for inherited roles before reuse. MonaCore only carries the opaque set and change notification. Custom `OnStyleChanged` implementations may update presentation values and existing slots. Keep child structure and model state unchanged.
 
-Use `SetStyleSource` or `FMonaApplication::SetSurfaceStyleSource` to follow one UI-thread publisher across roots. Only the publisher writes `FMonaStyleSource::Current`. Each root adopts the current immutable set at the same boundary as a direct assignment. Calling `SetStyleSet` replaces that binding. Native surface preparation copies the published window background into the submission. An absent background preserves the renderer's clear color. Game overlays load the existing target.
+Use `SetStyleSource` or `FSlateApplication::SetSurfaceStyleSource` to follow one UI-thread publisher across roots. Only the publisher writes `FMonaStyleSource::Current`. Each root adopts the current immutable set at the same boundary as a direct assignment. Calling `SetStyleSet` replaces that binding. Native surface preparation copies the published window background into the submission. An absent background preserves the renderer's clear color. Game overlays load the existing target.
 
 Omitting a control style inherits its role. Passing a value or calling `SetStyle` pins the entire role, even when equal to the current inherited value. `ClearStyle` resumes inheritance. `SetFrameStyle` and `ClearFrameStyle` override and restore just the frame. Generated captions use the parent control's label values. Custom child content retains its own bindings.
 
@@ -816,14 +816,16 @@ units once at the application boundary. A combo button supplies a minimum
 width. Point menus and ordinary pull-downs size to content. Hints reserve
 space around the pointer.
 
-The current anchor-only path uses the widget clip for both ownership geometry
-and placement. It still applies the anchor width to all root menus, flips above
-the anchor and constrains long lists to the larger side.
+Anchored popups follow the widget clip. Screen-positioned menus keep the
+summon rectangle in desktop coordinates across window moves and scale changes.
+The menu height limit is 80% of the available work area or inline client.
+Combo lists also fit the larger side of the anchor. Scroll long menu contents
+inside that allocation. Tooltips use their own sizing rules.
 
-[FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
-selects the monitor at the anchor and converts its work area using the owner's
+[FSlateApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
+selects the monitor at the summon point or anchor and converts its work area using the owner's
 scale. Each Win32 renderer-backed surface owns a [chain of menu windows](../../../Engine/Source/Runtime/Mona/Private/Application/MonaPopupWindows.h)
-and a reusable tooltip window. Each successful push receives a root-local
+and a reusable tooltip window. Each successful push receives an application-wide
 `MenuId` that survives repaint. The host preserves the common prefix of
 matching IDs. Replacing a sibling or reopening the same anchor creates a
 fresh native window and viewport. Zero identifies a tooltip layer.
@@ -885,14 +887,23 @@ The entire chain shares the work area selected at the top-level anchor.
 
 ### Menu stack
 
-The application owns one [FMonaMenuStack](../../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp).
+The application owns one [FMenuStack](../../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp).
 A live owner path establishes the lifetime of a root menu. For an independent
 summon point the owner need not take keyboard focus. Validate the path again
 before deferred attachment and discard requests whose owner has disappeared.
 A valid parent menu establishes the lifetime of a submenu. Restore focus only
 to a live invoker and respect focus assigned by the chosen command.
 
-The current `ShowPopup` path still requires a focused first anchor or a peer
+Use `FSlateApplication::PushMenu` with an owner and a leaf-first widget path
+(or an empty path to resolve the owner), content, desktop position and effect.
+The parent-menu overload inherits presentation. `EPopupMethod::UseCurrentWindow`
+keeps the chain inline. A native creation failure also falls back to inline.
+A rejected request returns an empty handle. A deferred push that loses its
+owner retires its handle. `IMenu::Dismiss` targets that instance and broadcasts
+`GetOnMenuDismissed` once. `PushHostedMenu` returns the content for an
+`IMenuHost` to mount and paint. The host removes it on dismissal.
+
+The anchored `ShowPopup` path requires a focused first anchor or a peer
 transfer. Its root arranges and paints the chain
 for both native and inline presentation. Another root can dismiss it with
 an outside press. Native close targets a menu ID and removes that branch only.

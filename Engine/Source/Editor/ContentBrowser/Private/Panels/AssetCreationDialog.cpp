@@ -1,6 +1,6 @@
 #include "Panels/AssetCreationDialog.h"
 #include "Panels/BrowserName.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "CoreGlobals.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Framework/WorkspaceDialogForm.h"
@@ -30,8 +30,8 @@ namespace Durin::ContentBrowser::Private
 			const FMountCreationWindow& Mount) -> void
 		{
 			auto Descriptor = Provider.lock();
-			if (!Descriptor || !Mona::FMonaApplication::IsInitialized()) return;
-			auto& App = Mona::FMonaApplication::Get();
+			if (!Descriptor || !Mona::FSlateApplication::IsInitialized()) return;
+			auto& App = Mona::FSlateApplication::Get();
 			if (!App.CanAddModalWindow()) return;
 			auto Parent = App.GetActiveModalWindow();
 			if (!Parent) Parent = App.GetActiveTopLevelWindow();

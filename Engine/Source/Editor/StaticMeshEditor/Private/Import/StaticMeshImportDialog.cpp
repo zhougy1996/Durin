@@ -20,7 +20,7 @@
 #include "Editor/EditorWindowPresentation.h"
 #include "Framework/WorkspaceDialogForm.h"
 #include "Widgets/MWindow.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Misc/Clipboard.h"
 #include "Window/GenericWindow.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
@@ -177,7 +177,7 @@ namespace Durin::StaticMeshEditor
 				SetError("Could not open the static mesh import window.");
 				return false;
 			}
-			auto& App = Mona::FMonaApplication::Get();
+			auto& App = Mona::FSlateApplication::Get();
 			Panel->SetParentWindow(App.GetActiveTopLevelWindow());
 			App.SetSurfaceDefaultFocus(Panel, BrowseButton);
 			Window = Panel;

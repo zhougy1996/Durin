@@ -1,6 +1,6 @@
 #include "Workspace/BrowserDock.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "Docking/GlobalTabManager.h"
 #include "EditorIcons.h"
@@ -38,7 +38,7 @@ namespace Durin::MainFrame
 		Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::WindowDock), "Dock in Layout", [Weak] {
-			Mona::FMonaApplication::Get().Defer([Weak] {
+			Mona::FSlateApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock(); Self && Self->IsOpen()) Self->ToggleDock();
 			});
 		}), {}, {.Padding = {0, 3, 2, 3}});
@@ -64,7 +64,7 @@ namespace Durin::MainFrame
 
 	auto FBrowserDock::Focus() -> void
 	{
-		if (auto Window = Mona::FMonaApplication::FindWidgetWindow(Body))
+		if (auto Window = Mona::FSlateApplication::FindWidgetWindow(Body))
 		{
 			Window->BringToFront();
 			Browser->FocusSearch();

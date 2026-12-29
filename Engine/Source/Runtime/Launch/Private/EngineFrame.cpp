@@ -4,7 +4,7 @@
 #include "Engine/Engine.h"
 #include "Engine/EngineGlobals.h"
 #include "Misc/Time.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Profiling/Profiling.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -63,7 +63,7 @@ namespace Durin
 			const double UIFrameBuildStarted = FTime::Seconds();
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.UIFrameBuild");
-				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().PrepareSurfaces();
+				if (Mona::FSlateApplication::IsInitialized()) Mona::FSlateApplication::Get().PrepareSurfaces();
 			}
 			const double SceneSubmissionStarted = FTime::Seconds();
 			{
@@ -74,7 +74,7 @@ namespace Durin
 			const double UISubmissionStarted = FTime::Seconds();
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.UISubmission");
-				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().SubmitSurfaces();
+				if (Mona::FSlateApplication::IsInitialized()) Mona::FSlateApplication::Get().SubmitSurfaces();
 			}
 			const double UISubmissionEnded = FTime::Seconds();
 

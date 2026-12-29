@@ -1,6 +1,6 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "Widgets/MListView.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaDrawContext.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "NativeTestEnvironments.h"
@@ -550,10 +550,10 @@ namespace Durin
 		ASSERT_TRUE(Resources);
 		FEditorStyle Publisher;
 		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		struct FShutdown
 		{
-			~FShutdown() { Mona::FMonaApplication::Shutdown(); }
+			~FShutdown() { Mona::FSlateApplication::Shutdown(); }
 		} Shutdown;
 		const FVector2f Logical{192, 160};
 		FMonaWidgetRoot Root;
@@ -613,7 +613,7 @@ namespace Durin
 		FEditorStyle Publisher;
 		FEditorTheme Theme;
 		ASSERT_TRUE(Publisher.Publish(Theme));
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		const FVector2f Stride{160, 34};
 		const FVector2f Inset{8, 7};
 		const FVector2f Logical = Stride * 4.f + FVector2f{8, 8};
@@ -715,7 +715,7 @@ namespace Durin
 		EXPECT_EQ(Row->GetItemDropZone(), EMonaItemDropZone::OntoItem);
 		Capture(Theme.Focus);
 		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
-		Mona::FMonaApplication::Shutdown();
+		Mona::FSlateApplication::Shutdown();
 
 		const auto Size = Logical * 2.f;
 		auto Packet = Mona::FMonaElementBatcher::AddElements(Matrix, Logical, Size);
@@ -759,7 +759,7 @@ namespace Durin
 			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
 		});
 		ASSERT_TRUE(Resources);
-		Mona::FMonaApplication::Create();
+		Mona::FSlateApplication::Create();
 		FVector2f Logical{256, 48};
 		FMonaWidgetRoot Root, Reference;
 		FMonaLabelStyle Style{.Padding = 5};
@@ -923,7 +923,7 @@ namespace Durin
 			EXPECT_EQ(DelayedTexture->GetRefCount(), 1u);
 		});
 		FlushRenderingCommands();
-		Mona::FMonaApplication::Shutdown();
+		Mona::FSlateApplication::Shutdown();
 	}
 #endif
 

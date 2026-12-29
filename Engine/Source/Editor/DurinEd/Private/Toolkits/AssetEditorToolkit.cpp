@@ -1,5 +1,5 @@
 #include "Toolkits/AssetEditorToolkit.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
 #include "Templates/GuardValue.h"
@@ -20,17 +20,17 @@ namespace Durin
 
 	auto FAssetEditorToolkit::CaptureCommandTarget() const -> FMonaUICommandList::FGuard
 	{
-		using Mona::FMonaApplication;
+		using Mona::FSlateApplication;
 		auto* Editors = GetAssetEditorSubsystem();
 		if (!Editors) return [] { return false; };
 		const auto Version = Editors->GetActivationVersion();
-		const auto Focus = FMonaApplication::IsInitialized() ? FMonaApplication::Get().GetFocusVersion() : 0;
+		const auto Focus = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetFocusVersion() : 0;
 		return [Weak = weak_from_this(), Version, Focus, Document = ActiveAsset] {
 			auto Self = Weak.lock();
 			auto* Owner = Self ? Self->GetAssetEditorSubsystem() : nullptr;
 			return Owner && Owner->GetActivationVersion() == Version && Self->IsActiveEditor()
 				&& Self->ActiveAsset == Document
-				&& (!FMonaApplication::IsInitialized() || FMonaApplication::Get().GetFocusVersion() == Focus);
+				&& (!FSlateApplication::IsInitialized() || FSlateApplication::Get().GetFocusVersion() == Focus);
 		};
 	}
 

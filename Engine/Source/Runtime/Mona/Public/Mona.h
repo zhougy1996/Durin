@@ -4,7 +4,7 @@
 
 #include "MonaCore.h"
 #include "MonaGlobals.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"

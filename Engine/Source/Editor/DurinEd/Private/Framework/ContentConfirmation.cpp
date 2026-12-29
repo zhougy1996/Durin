@@ -1,5 +1,5 @@
 #include "Framework/ContentConfirmation.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "CoreGlobals.h"
 #include "Widgets/MWindow.h"
 #include "Framework/WorkspaceDialogForm.h"
@@ -19,7 +19,7 @@ namespace Durin
 
 	auto FContentConfirmation::ShowModal(const std::shared_ptr<FPrompt>& Prompt, const std::shared_ptr<MWindow>& Window) -> bool
 	{
-		auto& App = Mona::FMonaApplication::Get();
+		auto& App = Mona::FSlateApplication::Get();
 		bool Accepted = false;
 		auto Parent = App.GetActiveModalWindow();
 		if (!Parent) Parent = App.GetActiveTopLevelWindow();

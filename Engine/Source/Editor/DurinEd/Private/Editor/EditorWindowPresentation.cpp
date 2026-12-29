@@ -1,6 +1,6 @@
 #include "Editor/EditorWindowPresentation.h"
 
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Application/GenericApplication.h"
 #include "Window/GenericWindow.h"
 #include "EditorStyle.h"
@@ -22,8 +22,8 @@ namespace Durin
 	auto MountEditorWindow(const std::shared_ptr<MWindow>& Panel,
 		const std::shared_ptr<MWidget>& Content, FVector2f Desired, FVector2f Minimum) -> bool
 	{
-		if (!Mona::FMonaApplication::IsInitialized()) return false;
-		auto& App = Mona::FMonaApplication::Get();
+		if (!Mona::FSlateApplication::IsInitialized()) return false;
+		auto& App = Mona::FSlateApplication::Get();
 		const auto Monitors = EnumerateMonitors();
 		if (Monitors.empty()) return false;
 		auto Monitor = Monitors.begin();

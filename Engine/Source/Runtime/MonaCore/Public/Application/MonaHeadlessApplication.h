@@ -1,16 +1,16 @@
 #pragma once
 
 #include "Application/MonaApplicationBase.h"
-#include "Application/MonaMenuStack.h"
+#include "Framework/Application/MenuStack.h"
 
 namespace Durin
 {
 	class FMonaHeadlessApplication final : public FMonaApplicationBase
 	{
 	public:
-		auto GetMenuStack() -> FMonaMenuStack& override { return MenuStack; }
+		auto GetMenuStack() -> FMenuStack& override { return MenuStack; }
 
 	private:
-		FMonaMenuStack MenuStack;
+		FMenuStack MenuStack;
 	};
 }

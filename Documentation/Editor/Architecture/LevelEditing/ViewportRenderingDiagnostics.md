@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Ownership
 
@@ -161,12 +161,12 @@ main-thread elapsed times for four non-overlapping call ranges:
 
 - `Engine tick`: `GEngine->Tick`, including editor/play world updates, before
   diagnostics, deferred work, async save polling, and asset compilation processing.
-- `UI frame build` measures `FMonaApplication::PrepareSurfaces` before viewport
+- `UI frame build` measures `FSlateApplication::PrepareSurfaces` before viewport
   redraw so scene submission observes current viewport sizes and visibility.
 - `Scene submission`: `GEngine->RedrawViewports`, preparing scene views and
   queuing viewport render commands. Render-thread RDG construction, compilation,
   and execution are not measured by this main-thread range.
-- `UI submission` measures `FMonaApplication::SubmitSurfaces` after scene
+- `UI submission` measures `FSlateApplication::SubmitSurfaces` after scene
   submission and before the render-frame end command and frame sync.
 
 These are elapsed times, including any waits or scheduling delays inside their

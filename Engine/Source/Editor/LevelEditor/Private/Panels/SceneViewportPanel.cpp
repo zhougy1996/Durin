@@ -17,7 +17,7 @@
 #include "Math/Operations.h"
 #include "Math/Vector.h"
 #include "Client/SceneViewport.h"
-#include "Application/MonaApplication.h"
+#include "Framework/Application/SlateApplication.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CameraPreviewViewportClient.h"
