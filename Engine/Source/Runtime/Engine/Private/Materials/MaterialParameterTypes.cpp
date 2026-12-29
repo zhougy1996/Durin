@@ -22,14 +22,6 @@ namespace Durin
 		Textures.resize(Program->TextureParameters.size());
 	}
 
-	auto FMaterialUniformInputs::FindNumeric(const FMaterialInputIndex& Input) const -> std::optional<FLanes>
-	{
-		if (!Program || Input.IsTexture() || Input.Index >= Numeric.size()) return {};
-		const auto& Declaration = Program->NumericParameters[Input.Index];
-		if (Declaration.Id != Input.Id || Declaration.Type != Input.Type || !std::isfinite(Numeric[Input.Index][0])) return {};
-		return Numeric[Input.Index];
-	}
-
 	auto FMaterialUniformInputs::Prepare(const FUniformExpressionSet& Expressions, const FMaterialInputIndex& Input,
 		const FMaterialParameterValue& Value) -> std::optional<FWrite>
 	{

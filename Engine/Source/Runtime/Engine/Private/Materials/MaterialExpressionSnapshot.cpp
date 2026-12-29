@@ -32,18 +32,19 @@ namespace Durin
 		FValueRef PreviewOutput)
 		-> MIR::FBuildResult
 	{
-		ModuleRoots.Domain = Domain;
+		if (Domain > EMaterialDomain::PostProcess) { Fail("Unsupported material domain."); return Finish(); }
+		Module.Domain = Domain;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
-		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
+		{ Fail("Disconnected material attributes input has an output selector."); return Finish(); }
 		const FAttributes* Aggregate = nullptr;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
 			Aggregate = Emitter.ResolveAttributes(Attributes);
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
-			auto& Root = ModuleRoots.Attribute(Definition.Property);
+			auto& Root = Module.Attribute(Definition.Property);
 			FValueRef Ref = nullptr;
 			if (!UseAttributes || !Demanded)
 			{
@@ -85,7 +86,7 @@ namespace Durin
 			Root.ExpressionIndex = *Index;
 			Root.bExpression = true;
 		}
-		return Finish({});
+		return Finish();
 	}
 
 	auto MIR::FGraphBuilderImpl::FunctionPreviewInput(EMaterialProgramValueType Type) -> FExpressionValue
@@ -128,12 +129,12 @@ namespace Durin
 	{
 		RootContext.Function = &Preview;
 		RegisterFunction(&Preview);
-		if (!Result.Diagnostics.empty()) return Finish({});
+		if (!Result.Diagnostics.empty()) return Finish();
 		auto* Terminal = Preview.FindOutputTerminal(OutputId);
 		if (!Terminal)
 		{
 			Fail("The preview output no longer exists.");
-			return Finish({});
+			return Finish();
 		}
 		const auto& Output = Terminal->Port;
 		const auto OutputValue = Resolve({Terminal});
@@ -142,13 +143,8 @@ namespace Durin
 		FValueRef PreviewValue = nullptr;
 		if (Roots.bUseMaterialAttributes) Roots.Attributes = {Terminal};
 		else PreviewValue = FunctionPreviewColor(OutputValue, Output.Type);
-		if (!Result.Diagnostics.empty()) return Finish({});
+		if (!Result.Diagnostics.empty()) return Finish();
 		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
-	}
-
-	auto MIR::BuildSurface(const FMaterialRootInputs& Outputs, FBuildEnvironment Environment, EMaterialDomain Domain) -> MIR::FBuildResult
-	{
-		return FGraphBuilderImpl(std::move(Environment)).FinishSurface(Outputs, Domain);
 	}
 
 	static auto FindExpressionOwner(const DMaterialInterface& Material) -> const DMaterial*
@@ -158,88 +154,45 @@ namespace Durin
 		return Cast<DMaterial>(Root);
 	}
 
-	enum class EMaterialCapturePurpose { Compilation, ParameterReachability };
-
-	static auto CaptureMaterialInputs(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
-		EMaterialCapturePurpose Purpose, FMaterialShaderMapLayoutPtr& Selection)
-		-> FMaterialCompilerSnapshotResult
+	static auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
 	{
 		check(IsInGameThread());
-		FMaterialCompilerSnapshotResult Result;
-		const auto* Owner = FindExpressionOwner(Material);
-		if (!Owner)
+		MIR::FGraphBuilderImpl Context(Environment);
+		if (const auto* Function = Owner.GetFunctionPreviewSource())
+			return Context.FinishFunctionPreview(*Function, Owner.GetFunctionPreviewOutput(), Demanded);
+		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
 		{
-			Result.Diagnostics.push_back({.Message = "Material has no typed expression owner."});
-			return Result;
+			const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression.Get());
+			if (!Output) continue;
+			const auto Name = Output->GetFunctionName();
+			if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
+				return {.Diagnostics = {{.NodeId = Output->Id,
+					.Message = std::format("{} is incompatible with the selected shading model.", Name)}}};
+			Context.BuildExpression(*Output);
 		}
-		// Authored requests already resolved the dependency closure when building their ID.
-		if (!Selection)
-		{
-			if (auto Resolved = ResolveMaterialExpressionDependencies(Material, Environment); !Resolved)
-			{
-				Result.Diagnostics.push_back({.Message = Resolved.error()});
-				return Result;
-			}
-		}
-		const auto* Function = Owner->GetFunctionPreviewSource();
-		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
-		const auto Properties = Selection ? Selection->ShaderProperties : Material.GetStaticProperties();
-		const auto Domain = Owner->GetDomain();
-		if (ForCompilation && !Selection)
-		{
-			Selection = AcquireMaterialShaderMapLayout(Properties, Environment.GetShaderSelection(), Domain);
-			Selection->SelectDependencies(Environment);
-		}
-		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
-		MIR::FGraphBuilderImpl Context({.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
-			.StaticBools = Environment.StaticBools});
-		if (!Function)
-		{
-			for (const auto& Expression : Owner->GetExpressionCollection().Expressions)
-			{
-				const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression.Get());
-				if (!Output) continue;
-				const auto Name = Output->GetFunctionName();
-				if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
-					return {.Diagnostics = {{.NodeId = Output->Id,
-						.Message = std::format("{} is incompatible with the selected shading model.", Name)}}};
-				Context.BuildExpression(*Output);
-			}
-		}
-		auto Built = Function ? Context.FinishFunctionPreview(*Function, Owner->GetFunctionPreviewOutput(), Demanded)
-			: Context.FinishSurface(*Owner, Domain, Demanded);
-		if (!Built)
-		{
-			Result.Diagnostics = std::move(Built.Diagnostics);
-			return Result;
-		}
-		if (!Function && Demanded)
+		auto Built = Context.FinishSurface(Owner, Owner.GetDomain(), Demanded);
+		if (Demanded && Built.Diagnostics.empty())
 		{
 			for (const auto& Family : Demanded->RequiredCustomOutputs)
 				for (const auto& Slot : Family.Outputs)
 					if (!std::ranges::contains(Built.IR.GetCustomOutputRoots(), Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID))
 						return {.Diagnostics = {{.Message = std::format("The selected shading model requires {}.", Family.FunctionName)}}};
 		}
-		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
-			.Collections = std::move(Built.Collections),
-			.StaticProperties = Properties}, std::move(Environment)};
-		Result.Snapshot.emplace(std::move(Snapshot));
-		return Result;
+		return Built;
 	}
 
-	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment)
-		-> FMaterialCompilerSnapshotResult
+	auto CaptureMaterialGraph(const DMaterialInterface& Material, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialShaderMapLayout& Selection) -> std::expected<MIR::FGraphSnapshot, std::vector<FMaterialProgramDiagnostic>>
 	{
-		FMaterialShaderMapLayoutPtr Selection;
-		return SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
+		const auto* Owner = FindExpressionOwner(Material);
+		if (!Owner)
+			return std::unexpected(std::vector<FMaterialProgramDiagnostic>{{.Message = "Material has no typed expression owner."}});
+		auto Built = BuildMaterialGraph(*Owner, Environment, &Selection.GraphRoots);
+		if (!Built.Diagnostics.empty()) return std::unexpected(std::move(Built.Diagnostics));
+		return MIR::FGraphSnapshot{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
+			.Collections = std::move(Built.Collections), .StaticProperties = Selection.ShaderProperties};
 	}
-
-	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
-		FMaterialShaderMapLayoutPtr& Selection) -> FMaterialCompilerSnapshotResult
-	{
-		return CaptureMaterialInputs(Material, std::move(Environment), EMaterialCapturePurpose::Compilation, Selection);
-	}
-
 
 	struct FMaterialCachedExpressionData
 	{
@@ -477,7 +430,7 @@ namespace Durin
 	}
 
 	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
-		FMaterialCompilerEnvironment& Environment, FMaterialShaderMapLayoutPtr& Selection,
+		const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) const -> std::shared_ptr<const FMaterialGraphCapture>
 	{
 		const auto* Base = GetMaterial();
@@ -485,11 +438,9 @@ namespace Durin
 		const auto Summary = Base->GetCachedExpressionData();
 		if (const auto Found = Summary->Captures.find(MapKey); Found != Summary->Captures.end())
 			if (auto Capture = Found->second.lock()) return Capture;
-		auto Snapshot = SnapshotMaterialCompilerInput(Owner, std::move(Environment), Selection);
-		if (!Snapshot) { Diagnostics = std::move(Snapshot.Diagnostics); return {}; }
-		auto& Captured = *Snapshot.Snapshot;
-		Environment = std::move(Captured.Environment);
-		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(Captured), Summary);
+		auto Graph = CaptureMaterialGraph(Owner, Environment, Selection);
+		if (!Graph) { Diagnostics = std::move(Graph.error()); return {}; }
+		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(*Graph), Summary);
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
 		Summary->Captures.insert_or_assign(MapKey, Cached);
 		return Cached;
@@ -519,11 +470,19 @@ namespace Durin
 		if (Data->Reachability) return Data->Reachability;
 
 		auto Result = std::make_shared<FMaterialParameterReachability>();
-		FMaterialShaderMapLayoutPtr Selection;
-		auto Capture = CaptureMaterialInputs(*Root, {}, EMaterialCapturePurpose::ParameterReachability, Selection);
-		Result->Validation = {.bSucceeded = static_cast<bool>(Capture), .Diagnostics = std::move(Capture.Diagnostics)};
-		if (!Capture) return Result;
-		const auto& Snapshot = *Capture.Snapshot;
+		FMaterialCompilerEnvironment Environment;
+		if (auto Resolved = ResolveMaterialExpressionDependencies(*Root, Environment); !Resolved)
+		{
+			Result->Validation.Diagnostics.push_back({.Message = Resolved.error()});
+			return Result;
+		}
+		auto Snapshot = BuildMaterialGraph(*Root, Environment, nullptr);
+		if (!Snapshot.Diagnostics.empty())
+		{
+			Result->Validation.Diagnostics = std::move(Snapshot.Diagnostics);
+			return Result;
+		}
+		Result->Validation.bSucceeded = true;
 		std::vector<uint32> Pending;
 		for (const auto& Input : Snapshot.IR.GetRoots())
 			if (Input.bExpression) Pending.push_back(Input.ExpressionIndex);

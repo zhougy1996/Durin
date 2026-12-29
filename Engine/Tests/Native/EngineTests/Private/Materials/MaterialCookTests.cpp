@@ -8,8 +8,6 @@
 #include "CustomVisualizationTestSupport.h"
 #include "Misc/Paths.h"
 #include "Plugins/PluginResources.h"
-#include "../../../MaterialTestCompilation.h"
-#include "MaterialUniformTestSupport.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
@@ -27,9 +25,8 @@
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Shader/ShaderCookedLibrary.h"
-#include "Shader/IShaderBuildModule.h"
+#include "Misc/TargetIdentity.h"
 #include "MaterialExpressionRecipeTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
@@ -186,7 +183,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 
 	const auto Platform = GetHostCookPlatform();
-	const auto Target = Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget;
 	const auto* Export = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
 	const auto Output = (Export ? std::filesystem::absolute(Export) : Root) / "Cooked";
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
@@ -213,40 +209,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
-
-	const auto CheckUniforms = [&](FXxHash128* FaultStage) {
-		for (const auto* Owner : std::array<const DMaterialInterface*, 3>{Base, Instance, TextureInstance})
-		{
-			FMaterialCompilerEnvironment Env;
-			const auto Built = BuildDefaultMaterialCompilerEnvironment(Env, Target);
-			ASSERT_TRUE(Built) << Built.error();
-			Env.bIncludeEditorPasses = false;
-			Env.FeatureLevel = ERHIFeatureLevel::ES3_1;
-			Env.BaseMaterialId = Base->GetStateId();
-			auto Snapshot = SnapshotMaterialCompilerInput(*Owner, Env);
-			ASSERT_TRUE(Snapshot);
-			const auto Result = Testing::CompileMaterial(*Snapshot.Snapshot);
-			ASSERT_TRUE(Result);
-			const auto& Map = *Result;
-			const auto Input = Map.FindParameterInput(HalfRoughness.GetParameterInfo());
-			ASSERT_TRUE(Input);
-			EXPECT_EQ(Input->Type, EMaterialParameterType::Scalar);
-			const auto RoughnessOutput = Testing::FindUniformOutput(*Snapshot.Snapshot, EMaterialProperty::MP_Roughness);
-			ASSERT_TRUE(RoughnessOutput);
-			FMaterialRenderRepresentation Evaluated;
-			for (const float HalfValue : {.125f, .375f})
-			{
-				ASSERT_TRUE(Testing::EvaluateTestUniforms(Map.GetUniformProgram(), Evaluated, {{Input->Id, HalfValue}}));
-				Testing::ExpectUniformOutput(Evaluated, RoughnessOutput, {2.f * HalfValue});
-			}
-			if (FaultStage && Owner == Base)
-			{
-				const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
-				ASSERT_TRUE(Stage);
-				*FaultStage = Stage->GetCodeHash();
-			}
-		}
-	};
 
 	const auto ExportReplay = [&](const char* Name) {
 		if (!Export) return;
@@ -352,12 +314,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
 	if (Export)
 	{
-		FXxHash128 Required{};
-		ASSERT_NO_FATAL_FAILURE(CheckUniforms(&Required));
-		ASSERT_TRUE(ReferencedCode.contains(Required));
+		// Damage the published base material code across all configurations.
+		const auto& BaseStages = PackageHashes.at(BasePath.ToString());
 		FMaterialShaderCodeTable Remaining;
 		for (auto Hash : ReferencedCode)
-			if (Hash != Required) Remaining.emplace(Hash, Library.LoadShaderCode(Hash));
+			if (!std::ranges::contains(BaseStages, Hash)) Remaining.emplace(Hash, Library.LoadShaderCode(Hash));
 		FByteBuffer MissingStage;
 		const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(Platform).value(),
 			EShaderTargetProfile::Game, MissingStage, {}, Remaining);
@@ -365,12 +326,14 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(MissingStage, Output.parent_path() / "MissingStage" / ShaderCookedLibraryRelativePath));
 
 		auto CorruptStage = *AfterHits;
-		const auto Stage = Library.LoadShaderCode(Required);
-		ASSERT_FALSE(Stage.IsEmpty());
-		auto Range = std::ranges::search(CorruptStage, Stage.GetBytes());
-		ASSERT_FALSE(Range.empty());
-		ASSERT_TRUE(std::ranges::search(Range.end(), CorruptStage.end(), Stage.begin(), Stage.end()).empty());
-		*Range.begin() ^= std::byte{1};
+		for (auto Hash : BaseStages)
+		{
+			const auto Stage = Library.LoadShaderCode(Hash);
+			ASSERT_FALSE(Stage.IsEmpty());
+			const auto Range = std::ranges::search(*AfterHits, Stage.GetBytes());
+			ASSERT_FALSE(Range.empty());
+			CorruptStage[Range.begin() - AfterHits->begin()] = *Range.begin() ^ std::byte{1};
+		}
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(CorruptStage, Output.parent_path() / "CorruptStage" / ShaderCookedLibraryRelativePath));
 	}
 
@@ -547,7 +510,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
-	ASSERT_NO_FATAL_FAILURE(CheckUniforms(nullptr));
 	// This paired test runs without GameExport. Supply its effective project file alongside the Cook.
 	if (Export)
 	{

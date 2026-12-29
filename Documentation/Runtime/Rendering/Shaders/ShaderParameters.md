@@ -28,8 +28,8 @@ and build/output trees are excluded. Exact file/test exceptions specify allowed
 coordinates and reasons; stale or changed exceptions fail. This is a source
 syntax guard; numeric provider changes still require review against reflection.
 
-Approved exceptions are independent low-level RHI/native fixtures and controlled
-Material/ContactShadow relocation cases. Native MSL buffer/texture/sampler
+Approved exceptions cover independent low-level RHI/native fixtures and
+controlled ContactShadow relocation cases. Native MSL buffer/texture/sampler
 indices and synthetic reflection/negative inputs are not production conventions.
 The executable exception table is authoritative; there is no directory exemption.
 

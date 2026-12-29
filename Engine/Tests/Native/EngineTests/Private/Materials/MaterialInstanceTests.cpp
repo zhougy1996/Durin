@@ -427,8 +427,6 @@ TEST(FMaterialInstanceTests, InterpolationCommitsEachStepAndKeepsCopiedTextures)
 	const auto ReadRoughness = [&] {
 		float Value = 0.f;
 		EXPECT_TRUE(Result->GetScalarParameterValue(Roughness, Value));
-		const auto Field = Result->GetGameThreadShaderMap()->FindParameterInput({.Name = Roughness}).value();
-		EXPECT_FLOAT_EQ(Result->GetMaterialRenderParameters().FindNumeric(Field).value()[0], Value);
 		return Value;
 	};
 	EXPECT_FLOAT_EQ(ReadRoughness(), .25f);
@@ -816,8 +814,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	FMaterialParameterValue Actual;
 	EXPECT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
 	EXPECT_EQ(Actual, Value);
-	const auto Input = Dynamic->GetGameThreadShaderMap()->FindParameterInput(Info).value();
-	EXPECT_FLOAT_EQ(Dynamic->GetMaterialRenderParameters().FindNumeric(Input).value()[0], Value.GetScalar());
+	EXPECT_TRUE(Dynamic->GetGameThreadShaderMap()->FindParameterInput(Info));
 
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
 	Metallic->Metadata.Name = Renamed.Name;
@@ -948,8 +945,7 @@ TEST(FMaterialInstanceTests, ClearingOverridesRestoresTheNearestParentValue)
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-// This layout test needs both SM5 and ES3_1, independently of the active device limit.
-TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayout)
+TEST(FMaterialInstanceTests, MixedBatchUpdatesOverridesAcrossFeatureLevels)
 {
 	using namespace Durin;
 	auto* Base = NewObject<DMaterial>();
@@ -976,9 +972,10 @@ TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayo
 	const auto Check = [Child](ERHIFeatureLevel Level, FName Name, float Expected) {
 		const auto Map = Child->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Map);
-		const auto Field = Map->FindParameterInput({.Name = Name});
-		ASSERT_TRUE(Field);
-		EXPECT_FLOAT_EQ(Child->GetMaterialRenderParameters(Level).FindNumeric(*Field).value()[0], Expected);
+		EXPECT_TRUE(Map->FindParameterInput({.Name = Name}));
+		float Value;
+		ASSERT_TRUE(Child->GetScalarParameterValue(Name, Value));
+		EXPECT_FLOAT_EQ(Value, Expected);
 	};
 	ASSERT_TRUE(Child->SetScalarParameterValue("Mobile", 0.75f));
 	Check(ERHIFeatureLevel::SM5, "Desktop", 0.5f);

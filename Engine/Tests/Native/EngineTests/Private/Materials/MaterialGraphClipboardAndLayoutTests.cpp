@@ -118,16 +118,16 @@ TEST(FMaterialGraphOperationsTests, PresentationSanitizationIsIndependentAndBoun
 	EXPECT_EQ(Sanitized.Nodes.front().X, 20);
 	EXPECT_EQ(Sanitized.Nodes.front().Y, 40);
 
-	std::vector<FGuid> MaximumIds;
-	FMaterialGraphPresentation MaximumPresentation;
-	for (uint32 Index = 0; Index < MaterialProgramMaxNodeCount; ++Index)
+	std::vector<FGuid> LargeIds;
+	FMaterialGraphPresentation LargePresentation;
+	for (uint32 Index = 0; Index < 320u; ++Index)
 	{
 		const FGuid Id(Index + 1, 0, 0, 1);
 		const auto Coordinate = static_cast<int32>(Index);
-		MaximumIds.push_back(Id);
-		MaximumPresentation.Nodes.push_back({Id, Coordinate * 10, Coordinate * -5});
+		LargeIds.push_back(Id);
+		LargePresentation.Nodes.push_back({Id, Coordinate * 10, Coordinate * -5});
 	}
-	EXPECT_EQ(SanitizeMaterialGraphPresentation(MaximumPresentation, MaximumIds).Nodes, MaximumPresentation.Nodes);
+	EXPECT_EQ(SanitizeMaterialGraphPresentation(LargePresentation, LargeIds).Nodes, LargePresentation.Nodes);
 }
 
 TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndTransactional)
@@ -269,12 +269,12 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresentationOnly)
+TEST(FMaterialGraphOperationsTests, LargeGraphLayoutIsDeterministicAndPresentationOnly)
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
-	while (Graph.Expressions.size() < MaterialProgramMaxNodeCount)
+	while (Graph.Expressions.size() < 320u)
 		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>().Get());
 	ASSERT_TRUE(Graph.Apply(*Material));
 	const uint64 SemanticRevision =
@@ -283,7 +283,7 @@ TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresenta
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->Layout({}, false));
 	EXPECT_EQ(Material->GetMaterialGraphPresentation().Nodes.size(),
-		MaterialProgramMaxNodeCount);
+		320u);
 	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 	const FMaterialGraphPresentation FirstLayout =
@@ -297,6 +297,22 @@ TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresenta
 
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FMaterialGraphOperationsTests, LayoutRejectsCyclesWithoutMovingNodes)
+{
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto A = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
+	auto B = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
+	A->Input = {B.Get()};
+	B->Input = {A.Get()};
+	const auto Applied = Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{A.Get(), B.Get()}, {});
+	ASSERT_TRUE(Applied) << FormatMaterialProgramDiagnostics(Applied.Diagnostics);
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
+	const auto Before = Material->GetMaterialGraphPresentation();
+	EXPECT_FALSE(Graph->Layout({}, false));
+	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
 }
 
 TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelectedCollisions)
@@ -998,9 +1014,6 @@ TEST(FMaterialGraphOperationsTests, LayoutRejectionsLeaveAuthoredPositionsUnchan
 	const auto MissingId = FGuid::NewGuid();
 	EXPECT_FALSE(AuthoringGraph->CalculateLayout(std::array{MissingId}, Candidate, &Error));
 	EXPECT_EQ(Error.find("A material graph layout node does not exist."), 0u);
-	const std::vector<FGuid> Oversized(MaterialProgramMaxNodeCount + 2u, Id);
-	EXPECT_FALSE(AuthoringGraph->CalculateLayout(Oversized, Candidate, &Error));
-	EXPECT_EQ(Error.find("The material graph layout request exceeds the node bound."), 0u);
 	EXPECT_FALSE(AuthoringGraph->MoveSelection(std::array{FMaterialGraphNodePosition{Id, MaterialGraphPresentationCoordinateLimit + 1, 0}}, false, &Error));
 	EXPECT_EQ(Error.find("A material graph position is outside the supported coordinate range."), 0u);
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);

@@ -1,4 +1,5 @@
 #include "Materials/MaterialShaderMap.h"
+#include "MaterialShaderSelection.h"
 #include "Materials/Material.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderData.h"
@@ -9,10 +10,7 @@
 namespace Durin
 {
 	FMaterialShaderMap::FMaterialShaderMap() = default;
-	FMaterialShaderMap::FMaterialShaderMap(FUniformProgram Program) { UniformProgram = std::move(Program); }
 	FMaterialShaderMap::~FMaterialShaderMap() = default;
-	FMaterialShaderMap::FMaterialShaderMap(const FMaterialShaderMap& Other)
-		: FMaterialShaderMapContent(Other) { ShaderContent.reset(); }
 	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
 	{
 		FResolvedMaterialProperties Properties;
@@ -62,14 +60,6 @@ namespace Durin
 	auto FMaterialShaderMap::GetShaderMapId() const -> FMaterialShaderMapId
 	{
 		return ShaderMapId;
-	}
-	auto FMaterialShaderMap::SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void
-	{
-		CompilationOutput.CollectionLayouts.assign(Collections.begin(), Collections.end());
-		for (auto& Schema : CompilationOutput.CollectionLayouts) {
-			Schema.AssetPath.clear(); Schema.AssetPath.shrink_to_fit();
-			Schema.DefaultPayload.clear(); Schema.DefaultPayload.shrink_to_fit();
-		}
 	}
 
 	namespace

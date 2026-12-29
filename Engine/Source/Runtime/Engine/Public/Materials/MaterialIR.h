@@ -73,8 +73,8 @@ namespace Durin::MIR
 #define DURIN_MIR_FRIEND(Name) friend struct F##Name;
 		DURIN_MIR_VALUES(DURIN_MIR_FRIEND)
 #undef DURIN_MIR_FRIEND
-		FValue(EValueKind InKind, EMaterialProgramValueType Type, EMaterialEvaluationStage Stages)
-			: ResultType(Type), LegalStages(Stages), Tag(InKind) {}
+		FValue(EValueKind InKind, EMaterialProgramValueType Type)
+			: ResultType(Type), LegalStages(EMaterialEvaluationStage::Both), Tag(InKind) {}
 		EValueKind Tag;
 	};
 
@@ -86,42 +86,37 @@ namespace Durin::MIR
 #undef DURIN_MIR_FRIEND
 		FInstruction(const FInstruction&) = default;
 		auto operator=(const FInstruction&) -> FInstruction& = default;
-		FInstruction(EValueKind InKind, EMaterialProgramValueType Type, EMaterialEvaluationStage Stages)
-			: FValue(InKind, Type, Stages) {}
+		FInstruction(EValueKind InKind, EMaterialProgramValueType Type)
+			: FValue(InKind, Type) {}
 	};
 
-	// Keep the supplied arity until signature validation.
-	// Oversized lists are rejected without copying or exposing a truncated prefix.
 	template<size_t Capacity>
 	class TArguments
 	{
 	public:
-		TArguments(std::initializer_list<uint32> Uses) : TArguments(std::span<const uint32>(Uses)) {}
-		TArguments(std::span<const uint32> Uses)
-		{
-			if (Uses.size() > Capacity) return;
-			Count = static_cast<uint8>(Uses.size());
-			std::ranges::copy(Uses, Indices.begin());
-		}
-		auto IsValid() const -> bool { return Count <= Capacity; }
-		auto View() const -> std::span<const uint32>
-		{
-			return std::span(Indices).first(IsValid() ? Count : 0);
-		}
+		auto View() const -> std::span<const uint32> { return std::span(Indices).first(Count); }
 		auto operator==(const TArguments&) const -> bool = default;
 
 	private:
+		friend class FValueBuilder;
+		auto Assign(std::span<const uint32> Uses) -> bool
+		{
+			if (Uses.size() > Capacity) return false;
+			Count = static_cast<uint8>(Uses.size());
+			std::ranges::copy(Uses, Indices.begin());
+			return true;
+		}
+
 		std::array<uint32, Capacity> Indices{};
 		static_assert(Capacity <= MaterialProgramMaxNodeInputCount);
-		uint8 Count = Capacity + 1;
+		uint8 Count = 0;
 	};
 
 	struct FConstant final : FValue
 	{
 		static constexpr auto Kind = EValueKind::Constant;
-		FConstant(EMaterialProgramValueType Type, FMaterialProgramLiteral InLiteral,
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FValue(Kind, Type, Stages), Literal(InLiteral)
+		FConstant(EMaterialProgramValueType Type, FMaterialProgramLiteral InLiteral)
+			: FValue(Kind, Type), Literal(InLiteral)
 		{
 			if (Type < EMaterialProgramValueType::Float4) Literal.W = 0;
 			if (Type < EMaterialProgramValueType::Float3) Literal.Z = 0;
@@ -134,9 +129,8 @@ namespace Durin::MIR
 	struct FParameter final : FValue
 	{
 		static constexpr auto Kind = EValueKind::Parameter;
-		FParameter(EMaterialProgramValueType Type, EParameter InOp, std::string_view InName,
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FValue(Kind, Type, Stages), Op(InOp), Id(InName) {}
+		FParameter(EMaterialProgramValueType Type, EParameter InOp, std::string_view InName)
+			: FValue(Kind, Type), Op(InOp), Id(InName) {}
 		auto operator==(const FParameter&) const -> bool = default;
 		EParameter Op;
 		auto GetId() const -> const FMaterialFieldKey& { return Id; }
@@ -149,9 +143,8 @@ namespace Durin::MIR
 	struct FCollectionParameter final : FValue
 	{
 		static constexpr auto Kind = EValueKind::CollectionParameter;
-		FCollectionParameter(EMaterialProgramValueType Type, FGuid InCollectionId, FGuid InParameterId,
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FValue(Kind, Type, Stages), CollectionId(InCollectionId), ParameterId(InParameterId) {}
+		FCollectionParameter(EMaterialProgramValueType Type, FGuid InCollectionId, FGuid InParameterId)
+			: FValue(Kind, Type), CollectionId(InCollectionId), ParameterId(InParameterId) {}
 		auto operator==(const FCollectionParameter&) const -> bool = default;
 		FGuid CollectionId;
 		FGuid ParameterId;
@@ -160,9 +153,8 @@ namespace Durin::MIR
 	struct FOperator final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::Operator;
-		FOperator(EMaterialProgramValueType Type, EOperator InOp, TArguments<3> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Op(InOp), Arguments(InArguments) {}
+		FOperator(EMaterialProgramValueType Type, EOperator InOp)
+			: FInstruction(Kind, Type), Op(InOp) {}
 		auto operator==(const FOperator&) const -> bool = default;
 		EOperator Op;
 		TArguments<3> Arguments;
@@ -171,9 +163,8 @@ namespace Durin::MIR
 	struct FComposite final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::Composite;
-		FComposite(EMaterialProgramValueType Type, EComposite InOp, TArguments<4> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Op(InOp), Arguments(InArguments) {}
+		FComposite(EMaterialProgramValueType Type, EComposite InOp)
+			: FInstruction(Kind, Type), Op(InOp) {}
 		auto operator==(const FComposite&) const -> bool = default;
 		EComposite Op;
 		TArguments<4> Arguments;
@@ -182,9 +173,8 @@ namespace Durin::MIR
 	struct FSwizzle final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::Swizzle;
-		FSwizzle(EMaterialProgramValueType Type, uint8 InLength, std::array<uint8, 4> InComponents, TArguments<1> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Length(InLength), Components(InComponents), Arguments(InArguments)
+		FSwizzle(EMaterialProgramValueType Type, uint8 InLength, std::array<uint8, 4> InComponents)
+			: FInstruction(Kind, Type), Length(InLength), Components(InComponents)
 		{
 			for (size_t I = Length; I < Components.size(); ++I) Components[I] = 0;
 		}
@@ -197,9 +187,8 @@ namespace Durin::MIR
 	struct FTextureRead final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::TextureRead;
-		FTextureRead(EMaterialProgramValueType Type, EMaterialTextureReadMode InMode, ETexture InOp, TArguments<4> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Mode(InMode), Op(InOp), Arguments(InArguments) {}
+		FTextureRead(EMaterialProgramValueType Type, EMaterialTextureReadMode InMode, ETexture InOp)
+			: FInstruction(Kind, Type), Mode(InMode), Op(InOp) {}
 		auto operator==(const FTextureRead&) const -> bool = default;
 		EMaterialTextureReadMode Mode;
 		ETexture Op;
@@ -209,9 +198,8 @@ namespace Durin::MIR
 	struct FSceneTextureRead final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::SceneTextureRead;
-		FSceneTextureRead(EMaterialProgramValueType Type, EMaterialSceneTextureId InSceneTextureId, EMaterialSceneTextureFilter InFilter, ESceneTexture InOp, TArguments<1> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), SceneTextureId(InSceneTextureId), Filter(InFilter), Op(InOp), Arguments(InArguments) {}
+		FSceneTextureRead(EMaterialProgramValueType Type, EMaterialSceneTextureId InSceneTextureId, EMaterialSceneTextureFilter InFilter, ESceneTexture InOp)
+			: FInstruction(Kind, Type), SceneTextureId(InSceneTextureId), Filter(InFilter), Op(InOp) {}
 		auto operator==(const FSceneTextureRead&) const -> bool = default;
 		EMaterialSceneTextureId SceneTextureId;
 		EMaterialSceneTextureFilter Filter;
@@ -222,9 +210,8 @@ namespace Durin::MIR
 	struct FTransform final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::Transform;
-		FTransform(EMaterialProgramValueType Type, ETransform InOp, FMaterialTransformPayload InSpaces, TArguments<1> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Op(InOp), Spaces(InSpaces), Arguments(InArguments) {}
+		FTransform(EMaterialProgramValueType Type, ETransform InOp, FMaterialTransformPayload InSpaces)
+			: FInstruction(Kind, Type), Op(InOp), Spaces(InSpaces) {}
 		auto operator==(const FTransform&) const -> bool = default;
 		ETransform Op;
 		FMaterialTransformPayload Spaces;
@@ -234,9 +221,8 @@ namespace Durin::MIR
 	struct FCustomDataRead final : FValue
 	{
 		static constexpr auto Kind = EValueKind::CustomDataRead;
-		FCustomDataRead(EMaterialProgramValueType Type, uint32 InIndex, ECustomData InOp,
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FValue(Kind, Type, Stages), Index(InIndex), Op(InOp) {}
+		FCustomDataRead(EMaterialProgramValueType Type, uint32 InIndex, ECustomData InOp)
+			: FValue(Kind, Type), Index(InIndex), Op(InOp) {}
 		auto operator==(const FCustomDataRead&) const -> bool = default;
 		uint32 Index;
 		ECustomData Op;
@@ -245,9 +231,8 @@ namespace Durin::MIR
 	struct FExternal final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::External;
-		FExternal(EMaterialProgramValueType Type, EExternal InOp, TArguments<1> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Op(InOp), Arguments(InArguments) {}
+		FExternal(EMaterialProgramValueType Type, EExternal InOp)
+			: FInstruction(Kind, Type), Op(InOp) {}
 		auto operator==(const FExternal&) const -> bool = default;
 		EExternal Op;
 		TArguments<1> Arguments;
@@ -256,9 +241,8 @@ namespace Durin::MIR
 	struct FVertexInterpolator final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::VertexInterpolator;
-		FVertexInterpolator(EMaterialProgramValueType Type, TArguments<1> InArguments = {},
-			EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both)
-			: FInstruction(Kind, Type, Stages), Arguments(InArguments) {}
+		explicit FVertexInterpolator(EMaterialProgramValueType Type)
+			: FInstruction(Kind, Type) {}
 		auto operator==(const FVertexInterpolator&) const -> bool = default;
 		TArguments<1> Arguments;
 	};
@@ -276,8 +260,8 @@ namespace Durin::MIR
 	struct FShaderFunctionCall final : FInstruction
 	{
 		static constexpr auto Kind = EValueKind::ShaderFunctionCall;
-		ENGINE_API FShaderFunctionCall(FShaderFunction Definition, TArguments<MaterialProgramMaxNodeInputCount> InArguments = {});
-		TArguments<MaterialProgramMaxNodeInputCount> Arguments;
+		explicit FShaderFunctionCall(FShaderFunction Definition);
+		TArguments<MaterialProgramMaxNodeInputCount> Arguments{};
 		auto GetDefinition() const -> const FShaderFunction& { return Function; }
 		auto GetIdentity() const -> std::string_view { return Identity; }
 		auto IsValid() const -> bool { return !Identity.empty(); }
@@ -329,19 +313,11 @@ namespace Durin::MIR
 		FValueList(const FValueList&) = delete;
 		auto operator=(const FValueList&) -> FValueList& = delete;
 		auto size() const -> size_t { return Values.size(); }
-		auto empty() const -> bool { return Values.empty(); }
 		auto operator[](size_t Index) const -> const FValue& { return *Values[Index]; }
-		auto at(size_t Index) const -> const FValue& { return *Values.at(Index); }
-		auto back() const -> const FValue& { return *Values.back(); }
-		auto front() const -> const FValue& { return *Values.front(); }
 		auto IndexOf(const FValue& Value) const -> std::optional<uint32>
 		{
 			if (Value.Ordinal >= size() || Values[Value.Ordinal] != &Value) return {};
 			return Value.Ordinal;
-		}
-		auto View() const
-		{
-			return Values | std::views::transform([](const FValue* Value) -> const FValue& { return *Value; });
 		}
 	private:
 		friend class FModuleBuilder;
@@ -367,16 +343,15 @@ namespace Durin::MIR
 			auto operator==(const FAttributeRoot&) const -> bool = default;
 		};
 		ENGINE_API auto GetDomain() const -> EMaterialDomain;
-		ENGINE_API auto GetValues() const -> const FValueList&;
-		ENGINE_API auto GetAttributeRoots() const -> const std::vector<FAttributeRoot>&;
-		ENGINE_API auto GetCustomOutputRoots() const -> const std::vector<FAttributeRoot>&;
+		auto GetValues() const -> const FValueList&;
+		auto GetAttributeRoots() const -> const std::vector<FAttributeRoot>&;
+		auto GetCustomOutputRoots() const -> const std::vector<FAttributeRoot>&;
 
 		auto GetRoots() const
 		{
 			using Span = std::span<const FAttributeRoot>;
 			return std::array{Span(GetAttributeRoots()), Span(GetCustomOutputRoots())} | std::views::join;
 		}
-		ENGINE_API auto GetCustomOutput(FGuid Id) const -> const FAttributeRoot&;
 		ENGINE_API FModule();
 		ENGINE_API auto GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&;
 
@@ -386,26 +361,5 @@ namespace Durin::MIR
 		explicit FModule(std::shared_ptr<const FStorage> InStorage) : Storage(std::move(InStorage)) {}
 		std::shared_ptr<const FStorage> Storage;
 	};
-}
-
-namespace Durin
-{
-	// Admissible operand types. Validation also checks values, references and stage compatibility.
-	struct FMaterialProgramNodeSignature
-	{
-		std::array<std::span<const EMaterialProgramValueType>, MaterialProgramMaxNodeInputCount> Inputs{};
-		uint8 InputCount = 0;
-	};
-
-	// Rejects unsupported kinds, metadata, result types and operand counts. Input spans have static lifetime.
-	ENGINE_API auto GetMaterialProgramNodeSignature(
-		const MIR::FValue& Instruction)
-		-> std::optional<FMaterialProgramNodeSignature>;
-
-	// Operands must include any casts inserted during authoring.
-	ENGINE_API auto ResolveMaterialProgramNodeSemantics(
-		const MIR::FValue& Instruction,
-		std::span<const FMaterialValueSemantics> Inputs)
-		-> std::expected<FMaterialValueSemantics, std::string>;
 }
 #endif

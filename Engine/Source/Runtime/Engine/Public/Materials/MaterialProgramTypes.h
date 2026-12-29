@@ -21,16 +21,10 @@ namespace Durin
 
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
-	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
-	inline constexpr uint32 MaterialProgramMaxReferencedParameterCount = 128;
 	inline constexpr uint32 MaterialProgramMaxNodeInputCount = 16;
 	inline constexpr uint32 MaterialProgramMaxDepth = 64;
-	inline constexpr uint32 MaterialProgramMaxDisplayNameBytes = 128;
 	inline constexpr uint32 MaterialProgramMaxStringBytes = 16 * 1024;
-	inline constexpr uint32 MaterialProgramMaxInputTextBytes = 1024 * 1024;
-	inline constexpr uint32 MaterialProgramMaxSourceBytes = 1024 * 1024;
 	inline constexpr uint32 MaterialProgramMaxDiagnosticCount = 64;
-	inline constexpr uint32 MaterialProgramMaxDiagnosticMessageBytes = 512;
 	inline constexpr uint32 CurrentMaterialGraphPresentationSchemaVersion = 2;
 	inline constexpr int32 MaterialGraphPresentationCoordinateLimit = 1024 * 1024;
 

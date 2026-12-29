@@ -110,8 +110,6 @@ namespace Durin
 
 	auto Private::ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
-		if (Expressions.size() > MaterialProgramMaxNodeCount)
-			return {.Diagnostics = {{.Message = "Function graph exceeds the node limit."}}};
 		std::unordered_set<FGuid> Ids;
 		for (auto* Expression : Expressions)
 		{

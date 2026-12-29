@@ -134,13 +134,10 @@ namespace Durin::MIR
 			return std::unexpected("Expression Build exceeds the expanded IR node or link bound.");
 		++Nodes;
 		Links += Inputs.size();
-		if (auto Charge = MaterialBuildPrivate::ChargeInputText(Value, RemainingText); !Charge)
-			return std::unexpected(Charge.error());
 
 		const auto& Values = Module.GetValues();
 		std::array<uint32, MaterialProgramMaxNodeInputCount> Indices;
-		if (Inputs.size() > Indices.size() || !Value.GetUses().empty())
-			return std::unexpected("Material builder requires direct operand references.");
+		if (Inputs.size() > Indices.size()) return std::unexpected("Too many material instruction inputs.");
 		for (size_t I = 0; I < Inputs.size(); ++I)
 		{
 			const auto Ref = Inputs[I];
@@ -148,11 +145,12 @@ namespace Durin::MIR
 			if (!Index) return std::unexpected("Material IR inputs must refer to an earlier expression.");
 			Indices[I] = *Index;
 		}
-		Value.Visit([&](auto& Node) {
-			if constexpr (requires { Node.Arguments; })
-				Node.Arguments = std::span<const uint32>(Indices).first(Inputs.size());
+		const bool Fits = Value.Visit([&]<class T>(T& Node) {
+			if constexpr (std::derived_from<T, FInstruction>)
+				return Node.Arguments.Assign(std::span<const uint32>(Indices).first(Inputs.size()));
+			else return Inputs.empty();
 		});
-		if (Value.GetUses().size() != Inputs.size()) return std::unexpected("Invalid material instruction arity.");
+		if (!Fits) return std::unexpected("Invalid material instruction arity.");
 		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Value, Values);
 		if (!Stages) return std::unexpected(Stages.error());
 		Value.LegalStages = *Stages;

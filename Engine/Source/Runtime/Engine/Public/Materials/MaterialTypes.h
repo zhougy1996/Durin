@@ -29,7 +29,6 @@ namespace Durin
 	using FMaterialRenderProxyOwner = std::unique_ptr<FMaterialRenderProxy, FMaterialRenderProxyDeleter>;
 
 	struct FMaterialParameterCollectionLayout;
-	using FMaterialCollectionBindings = std::shared_ptr<const std::vector<FMaterialParameterCollectionLayout>>;
 
 	DENUM()
 	enum class EMaterialDomain : uint8 { Surface = 0, PostProcess = 1 };

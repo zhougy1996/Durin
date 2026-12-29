@@ -3,71 +3,11 @@
 #include "CoreMinimal.h"
 
 #if DURIN_WITH_EDITOR
-#include "RHIDefinitions.h"
-#include "Shader/MaterialShader.h"
-#include "Shader/ShaderParameterSchema.h"
-#include "Shader/ShaderCompilerCore.h"
-
-#include "Materials/MaterialCustomOutput.h"
+#include "MaterialShaderMapLayout.h"
 #include "Materials/MaterialPreshader.h"
-#include "MaterialShaderSelection.h"
-#include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin
 {
-	class FVertexFactoryType;
-	struct FMaterialShaderEntryDescriptor;
-	struct FMaterialCompilationConfiguration;
-	struct FMaterialCachedExpressionData;
-	class DMaterialParameterCollection;
-	struct FMaterialGraphRoots
-	{
-		std::set<FGuid> Attributes;
-		// Required by the shading model even when its color pass is excluded.
-		std::vector<FMaterialCustomOutputDefinition> RequiredCustomOutputs;
-	};
-
-	inline constexpr std::string_view MaterialEnvironmentPath = "/Engine/MaterialCompilerEnvironment";
-	struct FMaterialShaderMapLayout
-	{
-		struct FEntry
-		{
-			FMaterialShaderEntryDescriptor Descriptor;
-			FMaterialEntryRootSelection Roots;
-			std::vector<std::string> SourceRoots;
-			auto UsesSource(std::string_view Path) const -> bool
-			{
-				return Path == MaterialEnvironmentPath || std::ranges::binary_search(SourceRoots, Path);
-			}
-			std::vector<FShaderMacroDefinition> Macros;
-		};
-		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
-		ENGINE_API auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
-		FXxHash128 ContractHash{};
-		FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
-			EMaterialDomain Domain);
-		FMaterialStaticProperties ShaderProperties;
-		std::map<FMaterialShaderVariant, FEntry> Entries;
-		FMaterialGraphRoots GraphRoots;
-		std::set<std::string> SourceRoots;
-		FShaderCompileOptions ManifestOptions;
-	private:
-		auto Select(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
-			EMaterialDomain Domain) -> void;
-		FMaterialShaderEntrySet Variants;
-	};
-	using FMaterialShaderMapLayoutPtr = std::shared_ptr<const FMaterialShaderMapLayout>;
-	auto ClearMaterialShaderMapLayouts() -> void;
-	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
-		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
-	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
-		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
-	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
-		FMaterialShaderMapLayoutPtr& Selection) -> FMaterialCompilerSnapshotResult;
-	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
-	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
-
 	struct FMaterialGraphCapture
 	{
 		FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary = {});
@@ -104,8 +44,6 @@ namespace Durin
 		// LiveNodes retains the validated MIR closure. Entry orders stop at CPU outputs.
 		std::vector<uint32> LiveNodes;
 		std::vector<std::optional<FPreshaderRange>> Outputs;
-		std::vector<uint32> VertexNodes;
-		FLinkedMaterialEntry WholePixel;
 		bool bVertexSuppliesSceneInstanceId = false;
 		std::map<FMaterialShaderVariant, FLinkedMaterialEntry> Entries;
 	};
@@ -121,42 +59,27 @@ namespace Durin
 	{
 		FUniformProgram UniformProgram;
 		std::vector<FShaderParameterField> ResourceDeclarations;
-		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
-		FMaterialShaderMapId Identity;
 		FShaderTargetIdentity Target;
-		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderMapLayoutPtr Selection;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		MIR::FModule IR;
 		FLinkedMaterialEvaluation Evaluation;
 		float CompileTime = 0;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		FMaterialResourceLimits ResourceLimits;
-
-		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok && UniformProgram; }
 	};
 
-	ENGINE_API auto GenerateWholeMaterialSlang(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult;
-	ENGINE_API auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation)
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation)
 		-> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>;
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>;
-	ENGINE_API auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection) -> FMaterialShaderMapId;
-
-	ENGINE_API auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
-	struct FMaterialProgramPreparationResult
+	struct FPreparedMaterialProgram
 	{
-		bool bSucceeded = false;
 		FLinkedMaterialEvaluation Evaluation;
 		FUniformProgram Uniforms;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-
-		explicit operator bool() const { return bSucceeded; }
 	};
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
+		const FMaterialShaderMapLayout& Selection) -> std::expected<FPreparedMaterialProgram, std::string>;
 	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FShaderCode> Stages,
 		std::span<const FShaderCompilerOutput> Products,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;

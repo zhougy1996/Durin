@@ -6,6 +6,7 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialTranslatedProgram.h"
 #include "MaterialShaderSelection.h"
+#include "MaterialPreshaderValidation.h"
 
 namespace Durin
 {
@@ -113,7 +114,7 @@ namespace Durin
 		const bool PostProcess = IR.GetDomain() == EMaterialDomain::PostProcess;
 		auto& Context = Evaluation.ModuleRequirements;
 		Context.bMaterialView = Context.bViewport = PostProcess;
-		auto& Whole = Evaluation.WholePixel;
+		FLinkedMaterialEntry Whole;
 		SelectRoots(IR, Selection, Whole);
 		const auto& Values = IR.GetValues();
 		std::vector<uint8> Live(Values.size());
@@ -161,16 +162,11 @@ namespace Durin
 							Evaluation.CustomDataSlots[Read->Op == MIR::ECustomData::InstanceCustomData][(Read->Index + Component) / 4] = true;
 				}
 				Live[Index] |= Bit;
-				if (Vertex) Evaluation.VertexNodes.push_back(Index);
-				else
+				if (!Vertex && Crossing)
 				{
-					Whole.Nodes.push_back(Index);
-					if (Crossing)
-					{
-						if (Evaluation.Interpolators.size() == MaterialProgramMaxVertexInterpolators)
-							Error = "Material exceeds the vertex interpolator bound.";
-						else Evaluation.Interpolators.push_back({Index, Node.GetUses().front(), Node.GetSemantics()});
-					}
+					if (Evaluation.Interpolators.size() == MaterialProgramMaxVertexInterpolators)
+						Error = "Material exceeds the vertex interpolator bound.";
+					else Evaluation.Interpolators.push_back({Index, Node.GetUses().front(), Node.GetSemantics()});
 				}
 			};
 			for (const auto* Group : {&Entry.AttributeRoots, &Entry.CustomOutputRoots})
@@ -217,7 +213,7 @@ namespace Durin
 				if (!Error.empty()) return std::unexpected(Error);
 			}
 		}
-		if (!Evaluation.Interpolators.empty() && Evaluation.VertexNodes.empty())
+		if (!Evaluation.Interpolators.empty() && std::ranges::none_of(Evaluation.Entries, [](const auto& Pair) { return Pair.second.bVertex; }))
 			return std::unexpected("Material interpolators require a vertex entry.");
 		return Evaluation;
 	}
@@ -235,11 +231,8 @@ namespace Durin
 		Result.StaticProperties = CanonicalizeMaterialShaderProperties(Properties);
 		Result.Requirements = Evaluation.ModuleRequirements;
 		Result.UniformProgram = std::move(Uniforms);
-		auto& Schemas = Result.CollectionLayouts;
-		Schemas.reserve(Collections.size());
-		for (const auto& Collection : Collections)
-			Schemas.push_back({.CollectionId = Collection.CollectionId, .UniformLayout = Collection.UniformLayout,
-				.SchemaVersion = Collection.SchemaVersion});
+		Result.CollectionLayouts = BuildCollectionSchemas(Collections);
+		const auto& Schemas = Result.CollectionLayouts;
 		Result.ResourceDeclarations = BuildMaterialResourceDeclarations(*Result.UniformProgram, Schemas);
 		for (const auto& [Name, Plan] : Evaluation.Entries)
 		{

@@ -141,26 +141,11 @@ working copy; they reach the source and its scene dependents only through Apply.
 
 ## Reachable parameter views
 
-The Diagnostics panel includes a Statistics section derived from Engine snapshots.
-Engine returns statistics only for a current installed map. The panel shows
-numeric inputs, texture-sampler pairs, Preshader instruction count,
-temporary bytes, output float4 count, total uniform bytes, shader bytes,
-dependencies and compilation time. Inputs count numeric declarations.
-Loads and constants precede arithmetic and do not count as instructions.
-A direct load can write an output with zero instructions and zero scratch.
-Output slots include padding and exclude the reserved header. Uniform
-bytes include that header. Scratch is the temporary float4 capacity of
-one execution. It excludes retained program and proxy bytes, local
-allocator overhead and the admission-only lane tracking tables.
+The Diagnostics panel reads the current installed map without submitting jobs.
+It shows texture-sampler pairs, Preshader instruction count, uniform bytes,
+shader count, compiled code bytes and compile time. Uniform bytes include
+the reserved header. Loads and constants do not count as instructions.
 See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
-A live MIR count appears only when the map provides it. Family counts include
-pending and failed owners even when the current program is unavailable.
-
-Refreshing the panel is read-only. **Measure source size** checks the displayed
-map ID, rebuilds the current request and generates whole-material Slang on
-demand. Stale or unavailable inputs produce no measurement. Inspection submits
-no ShaderBuild jobs. For the shared projection path, see
-[Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
 
 Instance Parameters reads `GetAuthoredParameterReachability` once per
 refresh. This query works before a shader map exists. Base Parameters lists

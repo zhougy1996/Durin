@@ -17,13 +17,11 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Load.h"
-#include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "CoreGlobals.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/SurfaceFunctionTestSupport.h"
 #include "Actors/SkyLightActor.h"
@@ -417,10 +415,7 @@ TEST_F(FAssetPackageReloadTests, InvalidSavedFunctionClosureCannotReplaceValidLi
 	ASSERT_EQ(Result.Diagnostics.size(), 1u);
 	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
 	EXPECT_EQ(Result.Diagnostics[0].ObjectPath, Function->GetObjectPath());
-	const auto* Details = dynamic_cast<const FMaterialPackageReloadDiagnosticDetails*>(Result.Diagnostics[0].Details.get());
-	ASSERT_NE(Details, nullptr);
-	ASSERT_FALSE(Details->Diagnostics.empty());
-	EXPECT_FALSE(Details->Diagnostics[0].Message.empty());
+	EXPECT_FALSE(FormatPackageReloadDiagnostic(Result.Diagnostics.front()).empty());
 	EXPECT_EQ(Handle.ResolveObjectPtr(), Function);
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 	EXPECT_EQ(Function->GetStateId(), LiveState);
@@ -780,41 +775,6 @@ TEST_F(FAssetPackageReloadTests, SkyLightUndoRedoAndPackageReopenPreserveSourceA
     EXPECT_EQ(Reopened->GetSkyLightComponent()->GetSourceMode(),ESkyLightSourceMode::CapturedSky);
     EXPECT_EQ(Reopened->GetSkyLightComponent()->GetIntensity(),3);
     ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST(FPackageReloadReceiptTests, MaterialDetailsSurviveResultCopiesAndKeepEveryDiagnostic)
-{
-	using namespace Durin;
-	FPackageReloadResult Retained;
-	{
-		auto Details = std::make_shared<FMaterialPackageReloadDiagnosticDetails>();
-		Details->CompileStatus = FMaterialResourceStatus{.State = EMaterialResourceState::Failed};
-		Details->Diagnostics.push_back({.Message = "First compiler failure."});
-		Details->Diagnostics.push_back({.Message = "Second compiler failure."});
-		FPackageReloadResult Original{.Status = EPackageReloadStatus::Failed,
-			.Failure = EPackageReloadFailure::ResourcePreparationFailed,
-			.Diagnostics = {{.ObjectPath = "/Test/Material.Material",
-				.Stage = EPackageReloadStage::PrepareRuntimeProducts, .Details = std::move(Details)}}};
-		Retained = Original;
-	}
-	ASSERT_EQ(Retained.Diagnostics.size(), 1u);
-	const auto& Diagnostic = Retained.Diagnostics.front();
-	const auto* Details = dynamic_cast<const FMaterialPackageReloadDiagnosticDetails*>(Diagnostic.Details.get());
-	ASSERT_NE(Details, nullptr);
-	ASSERT_TRUE(Details->CompileStatus);
-	EXPECT_EQ(Details->CompileStatus->State, EMaterialResourceState::Failed);
-	ASSERT_EQ(Details->Diagnostics.size(), 2u);
-	EXPECT_EQ(Details->Diagnostics[1].Message, "Second compiler failure.");
-	EXPECT_EQ(FormatPackageReloadDiagnostic(Diagnostic), "First compiler failure.");
-	FPackageReloadResourceReceipt Receipt;
-	ASSERT_TRUE(Receipt.SetFailed(Diagnostic));
-	Retained = {};
-	EXPECT_EQ(FormatPackageReloadDiagnostic(Receipt.GetFailure()), "First compiler failure.");
-	const auto Saved = Receipt.GetFailure();
-	EXPECT_EQ(Saved.ObjectPath, "/Test/Material.Material");
-	auto WithSummary = Saved;
-	WithSummary.Message = "Package-level explanation.";
-	EXPECT_EQ(FormatPackageReloadDiagnostic(WithSummary), "Package-level explanation.");
 }
 
 TEST(FPackageReloadReceiptTests, RetainsCauseWithoutRequiringDuplicateMessage)

@@ -231,7 +231,6 @@ namespace Durin::MaterialEditor
 		bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		if (NodeIds.size() > MaterialProgramMaxNodeCount) return RejectCommand("The removal selection exceeds the graph bound.");
 		if (!Owner) return RejectCommand("The material graph owner is no longer available.");
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
 		const std::unordered_set<FGuid> Selection(NodeIds.begin(), NodeIds.end());

@@ -14,7 +14,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
 #include "MaterialPreviewWorld.h"

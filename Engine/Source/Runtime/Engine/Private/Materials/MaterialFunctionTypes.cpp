@@ -52,7 +52,7 @@ namespace Durin
 				if (!Port.Id.IsValid() || !Ids.emplace(Port.Id).second)
 					Error("Function port GUID is missing or duplicated.");
 				if (!IsType(Port.Type) || Port.Name.empty()
-					|| Port.Name.size() > MaterialProgramMaxDisplayNameBytes)
+					|| Port.Name.size() > FName::StringBufferSize)
 					Error("Function port type or name is invalid.");
 				if (!IsValidMaterialFunctionValueConstraint(Port.Type, Port.Constraint))
 					Error("Function port has an invalid evaluation stage.");

@@ -281,9 +281,8 @@ presentation labels, relative positions, a weak source-owner identity, and an
 optional copied aggregate Surface binding. Its strong expression roots retain
 referenced textures and functions even if the source asset is unloaded. See the
 [clipboard definition](../../../../Engine/Source/Editor/MaterialEditor/Public/MaterialGraphOperations.h)
-for the payload fields and the
-[graph bounds](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
-for the node limit.
+for the payload fields. Selection and layout operate on the actual graph size.
+The compiler applies expansion limits only when building expressions.
 
 Copy returns an optional payload. It orders copied expressions
 by GUID, requires authored positions, and omits the material output terminal.
@@ -324,7 +323,7 @@ clipboard releases its retained expressions before editor module shutdown.
 `CalculateLayout` returns detached presentation data for the requested graph or
 selection. It uses stored links, including inactive root inputs, and stable
 ordering for repeatable placement. A selection-only layout accounts for
-unselected nodes as occupied space. An invalid selection or a bounded placement
+unselected nodes as occupied space. An invalid selection, a cycle or a placement
 failure leaves the owner untouched.
 
 `Layout` applies the completed positions as one presentation edit.

@@ -413,16 +413,6 @@ namespace Durin
 		return {};
 	}
 
-	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
-		uint32 PermutationId) const -> std::optional<size_t>
-	{
-		if (!ShaderContent) return {};
-		const auto* Domain = ShaderContent->GetContent(Factory);
-		const auto* Shader = Domain ? Domain->GetShader(&Type, PermutationId) : nullptr;
-		if (!Shader) return {};
-		return Shader->GetResourceIndex();
-	}
-
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
 		FMaterialShaders& Out) const -> bool
 	{

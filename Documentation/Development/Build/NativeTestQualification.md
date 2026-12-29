@@ -80,7 +80,7 @@ domain and `all` runs. Routine texture tests only check output and lifecycle beh
 Material feature targets retain correctness coverage without repeated latency
 sampling. Run `./DevTool test MaterialQualificationTests --report`
 explicitly (on Windows, use `.\DevTool.bat` as the launcher) for
-maximum-graph layout median/p95, graph-load timing, dynamic parameter updates
+256-node graph layout median/p95, graph-load timing, dynamic parameter updates
 and material object queries. These CPU qualification cases are excluded
 from ordinary domain and `all` runs.
 

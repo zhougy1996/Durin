@@ -1542,9 +1542,6 @@ TEST(FMaterialGraphOperationsTests, DocumentStructureRejectionsPreserveState)
 	const auto OutputId = AuthoringGraph->GetRootNode()->GetView().Node.Id;
 	const auto Output = AuthoringGraph->RemoveNodes(std::array{OutputId});
 	EXPECT_EQ(Output.Message.find("The material root cannot be removed."), 0u);
-	const std::vector<FGuid> Oversized(MaterialProgramMaxNodeCount + 1);
-	const auto Bounds = AuthoringGraph->RemoveNodes(Oversized);
-	EXPECT_EQ(Bounds.Message.find("The removal selection exceeds the graph bound."), 0u);
 	auto Replacement = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	const auto Missing = AuthoringGraph->ReplaceExpression(*Replacement);
 	EXPECT_EQ(Missing.Message.find("The expression no longer exists."), 0u);

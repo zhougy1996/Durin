@@ -1,7 +1,6 @@
 #include "Asset/PackageReload.h"
 #include "EditorSupportDelegates.h"
 #include "Misc/PackageFilePath.h"
-#include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "PackageLoadTransaction.h"
@@ -52,16 +51,6 @@ namespace Durin
 		using Reason = EReloadDiagnosticCode;
 		bool GPackageReloadActive = false;
 		auto DescribeFailure(Reason Code, const FPackageReloadDiagnostic& Diagnostic) -> std::string;
-
-		auto MakeMaterialDetails(std::optional<FMaterialResourceStatus> Status,
-			std::span<const FMaterialProgramDiagnostic> Diagnostics)
-			-> std::shared_ptr<const FPackageReloadDiagnosticDetails>
-		{
-			auto Details = std::make_shared<FMaterialPackageReloadDiagnosticDetails>();
-			Details->CompileStatus = std::move(Status);
-			Details->Diagnostics.assign(Diagnostics.begin(), Diagnostics.end());
-			return Details;
-		}
 
 		auto MakeResult(Status InStatus, Failure InFailure, Stage InStage,
 			const FPackagePath& Path, Reason Code, FPackageReloadDiagnostic Diagnostic = {}) -> FPackageReloadResult
@@ -217,7 +206,7 @@ namespace Durin
 						{
 							OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 								Stage::PrepareRuntimeProducts, {}, Reason::FunctionPreparation,
-								{.ObjectPath = Object->GetObjectPath(), .Details = MakeMaterialDetails({}, Validation.Diagnostics)});
+								{.ObjectPath = Object->GetObjectPath(), .Message = FormatMaterialProgramDiagnostics(Validation.Diagnostics)});
 							return false;
 						}
 					}
@@ -239,7 +228,7 @@ namespace Durin
 						OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 							Stage::PrepareRuntimeProducts, {},
 							Reason::MaterialPreparation, {.ObjectPath = Object->GetObjectPath(),
-							.Details = MakeMaterialDetails(Material->GetMaterialResourceStatus(), Material->GetMaterialResourceDiagnostics())});
+							.Message = FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics())});
 						return false;
 					}
 					if (auto* Texture2D = Cast<DTexture2D>(Object))
@@ -340,8 +329,6 @@ namespace Durin
 	{
 		auto DescribeFailure(Reason Code, const FPackageReloadDiagnostic& Diagnostic) -> std::string
 		{
-			if (Diagnostic.Details)
-				if (auto Summary = Diagnostic.Details->GetSummary(); !Summary.empty()) return Summary;
 			switch (Code)
 			{
 			case Reason::None: return {};
@@ -374,12 +361,7 @@ namespace Durin
 	{
 		if (!Diagnostic.Message.empty()) return Diagnostic.Message;
 		if (Diagnostic.Cause) return Diagnostic.Cause->ToString();
-		return Diagnostic.Details ? Diagnostic.Details->GetSummary() : std::string{};
-	}
-
-	auto FMaterialPackageReloadDiagnosticDetails::GetSummary() const -> std::string
-	{
-		return Diagnostics.empty() ? std::string{} : Diagnostics.front().Message;
+		return {};
 	}
 
 	struct FPackageReloadOperation::FState
@@ -402,7 +384,7 @@ namespace Durin
 	auto FPackageReloadResourceReceipt::SetFailed(FPackageReloadDiagnostic InError) -> bool
 	{
 		std::lock_guard Lock(Mutex);
-		if (State != EPackageReloadReceiptState::Pending || (InError.Message.empty() && !InError.Cause && !InError.Details)) return false;
+		if (State != EPackageReloadReceiptState::Pending || (InError.Message.empty() && !InError.Cause)) return false;
 		State = EPackageReloadReceiptState::Failed; Error = std::move(InError); return true;
 	}
 	auto FPackageReloadResourceReceipt::SetRetired() -> bool

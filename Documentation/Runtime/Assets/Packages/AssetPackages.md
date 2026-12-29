@@ -998,15 +998,10 @@ Editor consumers use `FormatPackageReloadDiagnostic` at display time; callers do
 not replay recovery based on diagnostic text. The coordinator retains candidate
 cleanup and post-commit dependency handling.
 
-Optional `FPackageReloadDiagnosticDetails` attachments own family-specific values.
-The common Reload header does not include Material compiler types.
-`Materials/MaterialPackageReloadDiagnostic.h` defines the Material attachment:
-function preparation retains every program diagnostic, and failed compilation also
-retains its compile-status snapshot. Copies of results and resource receipts share
-immutable details; they keep no candidate objects alive merely to explain a failure.
-Resource receipts accept an owned diagnostic only while pending, reject a failure
-with neither a message nor details, preserve the first terminal transition, and
-return a locked copy through `GetFailure`.
+Material and function preparation failures carry an owned message formatted
+from the compiler diagnostics. The material editor owns navigation data.
+Resource receipts accept a message or cause while pending, preserve the
+first terminal transition and return a locked copy through `GetFailure`.
 
 ## Construct-Free Inspection And Mutation
 

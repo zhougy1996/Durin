@@ -7,9 +7,6 @@
 
 namespace Durin::MaterialBuildPrivate
 {
-
-	auto ChargeInputText(const MIR::FValue& Node, size_t& RemainingText) -> std::expected<void, std::string>;
-
 	// Only stored edges contribute to the MIR depth.
 	inline auto InputDepth(std::span<const uint32> Uses, std::span<const uint32> Earlier) -> std::expected<uint32, std::string>
 	{

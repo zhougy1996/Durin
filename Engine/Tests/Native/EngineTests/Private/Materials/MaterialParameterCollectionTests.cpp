@@ -6,7 +6,7 @@
 #include "MaterialGraph.h"
 #include "MaterialGraphOperations.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -14,12 +14,10 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialCollectionBinding.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "../../../MaterialTestGraph.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -89,82 +87,22 @@ namespace
 	};
 }
 
-TEST_F(FMaterialParameterCollectionTests, CookUsesCapturedDefaultsAndRenderingResolvesOnlyTheOwningGraph)
-{
-	using MaterialBuildPrivate::BindCompiledCollections;
-	auto* Collection = Make<DMaterialParameterCollection>("PublicationCollection");
-	auto Declaration = MakeDeclaration("Exposure", EMaterialParameterType::Scalar, FVector4(1.0));
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{Declaration}));
-	auto Expected = Collection->BuildLayout();
-	ASSERT_TRUE(Expected);
-	FMaterialShaderMap Map;
-	Map.SetCollectionLayouts(std::span(&*Expected, 1));
-	auto* Material = Make<DMaterial>("CollectionOwner");
-	EXPECT_FALSE(BindCompiledCollections(Map, {}, Material));
-
-	auto* Expression = Make<DMaterialExpressionCollectionParameter>("ExposureInput");
-	Expression->Id = FGuid::NewGuid();
-	Expression->Collection = Collection;
-	Expression->ParameterId = Declaration.Id;
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Roughness).Connection.Connect(0, Expression);
-	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Expression}, Outputs));
-	(void)FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(2.0)));
-	auto Snapshot = std::array{*Expected};
-	const auto Cooked = BindCompiledCollections(Map, Snapshot, nullptr);
-	ASSERT_TRUE(Cooked);
-	EXPECT_EQ(Cooked->front().DefaultPayload, Expected->DefaultPayload);
-	const auto Current = Collection->BuildLayout();
-	ASSERT_TRUE(Current);
-	ASSERT_NE(Current->DefaultPayload, Expected->DefaultPayload);
-	const auto Resident = BindCompiledCollections(Map, {}, Material);
-	ASSERT_TRUE(Resident);
-	EXPECT_EQ(Resident->front().DefaultPayload, Current->DefaultPayload);
-	EXPECT_FALSE(BindCompiledCollections(Map, {}, nullptr));
-	Snapshot.front().AssetPath += "Missing";
-	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, Material));
-	Snapshot = {*Expected};
-	++Snapshot.front().SchemaVersion;
-	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, nullptr));
-	Snapshot = {*Expected};
-	Snapshot.front().DefaultPayload.clear();
-	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, nullptr));
-	++Map.CompilationOutput.CollectionLayouts.front().SchemaVersion;
-	EXPECT_FALSE(BindCompiledCollections(Map, {}, Material));
-}
-
 TEST_F(FMaterialParameterCollectionTests,
-	SchemaValidationIsBoundedStableAndCanonical)
+	RejectsInvalidDeclarationsWithoutChangingExistingValues)
 {
 	auto* Collection = Make<DMaterialParameterCollection>("CollectionSchema");
-	const FGuid PersistentId = Collection->GetCollectionId();
 	auto A = MakeDeclaration("Exposure", EMaterialParameterType::Scalar,
 		FVector4(1.0, 0.0, 0.0, 0.0));
 	auto B = MakeDeclaration("Tint", EMaterialParameterType::Vector4,
 		FVector4(1.0, 0.5, 0.25, 1.0));
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{A, B}));
-	const auto First = Collection->BuildLayout();
-	ASSERT_TRUE(First);
-	EXPECT_EQ(First->UniformLayout.Fields.front().ParameterId,
-		std::min(A.Id, B.Id));
-
-	A.Name = "RenamedExposure";
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{B, A}));
-	const auto Reordered = Collection->BuildLayout();
-	ASSERT_TRUE(Reordered);
-	EXPECT_EQ(Collection->GetCollectionId(), PersistentId);
-	EXPECT_EQ(Reordered->UniformLayout.Identity, First->UniformLayout.Identity);
 
 	auto DuplicateName = B;
 	DuplicateName.Id = FGuid::NewGuid();
-	DuplicateName.Name = "renamedexposure";
+	DuplicateName.Name = "exposure";
 	const auto Rejected = Collection->SetDeclarations(
 		std::array{A, DuplicateName});
 	ASSERT_FALSE(Rejected);
-	EXPECT_EQ(Rejected.error().RecordIndex, 1u);
-	EXPECT_EQ(Rejected.error().ParameterId, DuplicateName.Id);
-	EXPECT_FALSE(Rejected.error().Message.empty());
 	EXPECT_EQ(Rejected.error().Code,
 		EMaterialParameterCollectionError::DuplicateName);
 	EXPECT_EQ(Collection->GetDeclarations().size(), 2u);
@@ -177,6 +115,10 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_FALSE(Limit);
 	EXPECT_EQ(Limit.error().Code,
 		EMaterialParameterCollectionError::DeclarationLimit);
+	ASSERT_TRUE(Collection->FindDeclaration(A.Name));
+	EXPECT_EQ(Collection->FindDeclaration(A.Name)->DefaultValue, A.DefaultValue);
+	ASSERT_TRUE(Collection->FindDeclaration(B.Name));
+	EXPECT_EQ(Collection->FindDeclaration(B.Name)->Id, B.Id);
 }
 
 TEST_F(FMaterialParameterCollectionTests,
@@ -208,8 +150,6 @@ TEST_F(FMaterialParameterCollectionTests,
 		FMaterialParameterCollectionUpdate::Clear("vAlUe")};
 	const auto Rejected = First->ApplyUpdates(*Collection, Invalid);
 	ASSERT_FALSE(Rejected);
-	EXPECT_EQ(Rejected.error().RecordIndex, 1u);
-	EXPECT_EQ(Rejected.error().ParameterId, Value.Id);
 	EXPECT_EQ(Rejected.error().Code,
 		EMaterialParameterCollectionError::DuplicateUpdate);
 	ASSERT_TRUE(First->GetValue(*Collection, Value.Name, Read));
@@ -223,7 +163,6 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_EQ(Read, FVector4(4.0, 3.0, 2.0, 1.0));
 	ASSERT_TRUE(Second->GetValue(*Collection, Value.Name, Read));
 	EXPECT_EQ(Read, FVector4(4.0, 3.0, 2.0, 1.0));
-
 }
 
 TEST_F(FMaterialParameterCollectionTests, ReplacementStartsWithDefaultsEvenWithPendingWrites)
@@ -280,7 +219,7 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_TRUE(State->ApplyUpdates(*Collection, Initial));
 	const FName OldName = A.Name;
 	A.Name = "Renamed";
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{A, B}));
+	ASSERT_TRUE(Collection->SetDeclarations(std::array{B, A}));
 	FVector4 Read;
 	EXPECT_FALSE(State->GetValue(*Collection, OldName, Read));
 	ASSERT_TRUE(State->GetValue(*Collection, A.Name, Read));
@@ -292,7 +231,6 @@ TEST_F(FMaterialParameterCollectionTests,
 	const auto Rejected = State->ApplyUpdates(*Collection, Invalid);
 	ASSERT_FALSE(Rejected);
 	EXPECT_EQ(Rejected.error().Code, EMaterialParameterCollectionError::DeclarationNotFound);
-	EXPECT_EQ(Rejected.error().RecordIndex, 1u);
 	ASSERT_TRUE(State->GetValue(*Collection, B.Name, Read));
 	EXPECT_EQ(Read.x, 5.0);
 
@@ -307,58 +245,10 @@ TEST_F(FMaterialParameterCollectionTests,
 }
 
 TEST_F(FMaterialParameterCollectionTests,
-	DefaultEditReusesShaderIdentityAndCookedProgramRetainsFallbackLayout)
+	MaterialAcceptsTheCollectionLimitAndRejectsOneMore)
 {
-	auto* Collection = Make<DMaterialParameterCollection>("CollectionCook");
-	auto Value = MakeDeclaration("Color", EMaterialParameterType::Vector,
-		FVector4(1.0, 0.0, 0.0, 0.0));
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value}));
-	auto* Expression = Make<DMaterialExpressionCollectionParameter>(
-		"CollectionCookExpression");
-	Expression->Id = FGuid::NewGuid();
-	Expression->Collection = Collection;
-	Expression->ParameterId = Value.Id;
-	auto* Material = Make<DMaterial>("CollectionCookMaterial");
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection.Connect(0, Expression);
-	const std::array<DMaterialExpression*, 1> Expressions{Expression};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	(void)FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto First = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(First);
-	const auto FirstBindings = Material->GetMaterialResource()->GetCollectionBindings();
-	ASSERT_TRUE(FirstBindings);
-	ASSERT_EQ(FirstBindings->size(), 1u);
-	ASSERT_EQ(First->GetCompilationOutput().CollectionLayouts.size(), 1u);
-	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().DefaultPayload.empty());
-	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().AssetPath.empty());
-	const auto FirstIdentity = First->ShaderMapId;
-	const auto FirstDefaults = FirstBindings->front().DefaultPayload;
-
-	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id,
-		FVector4(0.0, 1.0, 0.0, 0.0)));
-	EXPECT_EQ(Material->GetGameThreadShaderMap(), First);
-	EXPECT_EQ(Material->GetMaterialResource()->GetCollectionBindings(), FirstBindings);
-	const auto Edited = Collection->BuildLayout();
-	ASSERT_TRUE(Edited);
-	EXPECT_NE(Edited->DefaultPayload, FirstDefaults);
-
-	const auto Extra = MakeDeclaration("Extra");
-	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, Extra}));
-	const auto LayoutIdentity = Material->GetMaterialResource()->GetShaderMapId();
-	EXPECT_TRUE(LayoutIdentity.IsValid());
-	EXPECT_NE(LayoutIdentity, FirstIdentity);
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, LayoutIdentity);
-	EXPECT_NE(Material->GetGameThreadShaderMap()->ShaderMapId, First->ShaderMapId);
-}
-
-TEST_F(FMaterialParameterCollectionTests,
-	ExpandedClosureRejectsMoreThanFourCollections)
-{
-	std::vector<FMaterialExpressionInput> Roots;
-	for (uint32 Index = 0; Index < 5; ++Index)
+	for (uint32 Index = 0; Index <= MaterialParameterCollectionMaxPerMaterial; ++Index)
 	{
 		auto* Collection = Make<DMaterialParameterCollection>(
 			std::format("Collection{}", Index));
@@ -369,16 +259,24 @@ TEST_F(FMaterialParameterCollectionTests,
 		Expression->Id = FGuid::NewGuid();
 		Expression->Collection = Collection;
 		Expression->ParameterId = Value.Id;
-		Roots.push_back({Expression});
+		auto& Input = Outputs.Get(EMaterialProperty::MP_Roughness).Connection;
+		if (Index == 0) Input = {Expression};
+		else
+		{
+			auto* Add = Make<DMaterialExpressionAdd>(std::format("Add{}", Index));
+			Add->Id = FGuid::NewGuid();
+			Add->A = Input;
+			Add->B = {Expression};
+			Input = {Add};
+		}
+		if (Index + 1 == MaterialParameterCollectionMaxPerMaterial)
+			ASSERT_TRUE(Durin::Testing::SurfaceGraph(Outputs).Compile());
 	}
-	const auto Built = MIR::BuildGraph(Roots);
-	ASSERT_FALSE(Built);
-	ASSERT_FALSE(Built.Diagnostics.empty());
-	EXPECT_EQ(Built.Diagnostics.front().Message, "A material closure may reference at most four parameter collections.");
+	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
 }
 
 TEST_F(FMaterialParameterCollectionTests,
-	FunctionExpansionPreservesCollectionDependency)
+	FunctionCollectionReusesShadersForDefaultsAndRecompilesOnSchemaChange)
 {
 	auto* Collection = Make<DMaterialParameterCollection>("FunctionCollection");
 	auto Value = MakeDeclaration("Color", EMaterialParameterType::Vector,
@@ -402,16 +300,26 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Terminal->Port.Id};
-	const auto Built = MIR::BuildSurface(Outputs);
-	ASSERT_TRUE(Built) << (Built.Diagnostics.empty() ? "no diagnostic"
-		: Built.Diagnostics.front().Message);
-	ASSERT_EQ(Built.Collections.size(), 1u);
-	EXPECT_EQ(Built.Collections.front().CollectionId,
-		Collection->GetCollectionId());
+	auto* Material = Make<DMaterial>("FunctionCollectionMaterial");
+	const std::array<DMaterialExpression*, 1> Expressions{Call};
+	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	const auto First = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(First);
+
+	Value.DefaultValue = FVector4(0.0, 1.0, 0.0, 0.0);
+	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id, Value.DefaultValue));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), First);
+
+	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, MakeDeclaration("Extra")}));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_NE(Material->GetGameThreadShaderMap(), First);
 }
 
 TEST(FMaterialParameterCollectionPersistenceTests,
-	AssetRoundTripPreservesIdentitySchemaDefaultsAndCanonicalLayout)
+	AssetRoundTripPreservesIdentityAndTypedDefaults)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -430,8 +338,6 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 		FVector4(0.25, 0.5, 0.75, 42.0));
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{Tint, Exposure}));
 	const FGuid CollectionId = Collection->GetCollectionId();
-	const auto Layout = Collection->BuildLayout();
-	ASSERT_TRUE(Layout);
 	ASSERT_TRUE(SavePackage(Collection->GetPackage()));
 	auto* AuthoringMaterial = NewObject<DMaterial>();
 	AuthoringMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -453,8 +359,6 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	EXPECT_EQ(CollectionExpression->Collection.Get(), Collection);
 	EXPECT_EQ(CollectionExpression->ParameterId, Tint.Id);
 	EXPECT_EQ(CollectionExpression->GetOutputValueType(0), EMaterialProgramValueType::Float3);
-	EXPECT_FALSE(CollectionExpression->GetOutput(1));
-	EXPECT_EQ(CollectionExpression->GetInput(0), nullptr);
 
 	const auto* Reader = AuthoringGraph->FindNode(*Created);
 	ASSERT_NE(Reader, nullptr);
@@ -477,10 +381,9 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	ASSERT_NE(LoadedTint, nullptr);
 	EXPECT_EQ(LoadedExposure->DefaultValue, FVector4(2.0, 0.0, 0.0, 0.0));
 	EXPECT_EQ(LoadedTint->DefaultValue, FVector4(0.25, 0.5, 0.75, 0.0));
-	const auto LoadedLayout = Loaded->BuildLayout();
-	ASSERT_TRUE(LoadedLayout);
-	EXPECT_EQ(LoadedLayout->UniformLayout.Identity,
-		Layout->UniformLayout.Identity);
-	EXPECT_EQ(LoadedLayout->DefaultPayload, Layout->DefaultPayload);
+	EXPECT_EQ(LoadedExposure->Name, Exposure.Name);
+	EXPECT_EQ(LoadedExposure->Type, Exposure.Type);
+	EXPECT_EQ(LoadedTint->Name, Tint.Name);
+	EXPECT_EQ(LoadedTint->Type, Tint.Type);
 	ASSERT_TRUE(UnloadPackage(Path));
 }

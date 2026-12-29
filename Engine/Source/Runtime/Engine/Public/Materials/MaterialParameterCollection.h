@@ -99,8 +99,6 @@ namespace Durin
 		[[nodiscard]] ENGINE_API auto Validate() const -> std::expected<void, FMaterialParameterCollectionError>;
 		[[nodiscard]] ENGINE_API auto BuildLayout() const
 			-> std::expected<FMaterialParameterCollectionLayout, FMaterialParameterCollectionError>;
-		[[nodiscard]] ENGINE_API auto BuildDefaultPayload() const
-			-> std::expected<FByteBuffer, FMaterialParameterCollectionError>;
 		[[nodiscard]] ENGINE_API auto SetDeclarations(
 			std::span<const FMaterialParameterCollectionDeclaration> InDeclarations)
 			-> std::expected<void, FMaterialParameterCollectionError>;

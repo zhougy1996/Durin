@@ -254,7 +254,7 @@ namespace Durin
 			SerializeValues(Ar, Layout.Identity.Version, Layout.Identity.Id, Layout.UniformPayloadSize);
 			SerializeRecords(Ar, Layout.Resources, MaterialRenderMaxResourceCount,
 				[](FArchive& Field, auto& Dimension) { Field << Dimension; });
-			SerializeRecords(Ar, Uniforms.NumericParameters, MaterialProgramMaxReferencedParameterCount,
+			SerializeRecords(Ar, Uniforms.NumericParameters, MaterialMaxParameterDefinitionCount,
 				[](FArchive& Field, auto& Parameter) {
 					SerializeFieldName(Field, Parameter.Id);
 					Field << Parameter.Type;
@@ -341,32 +341,38 @@ namespace Durin
 				return;
 			}
 			Map.UniformProgram = std::move(*Program);
-			Map.SetCollectionLayouts(Collections);
+			Output.CollectionLayouts = BuildCollectionSchemas(Collections);
 		}
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FMaterialCookedMapCodec::Encode(std::span<const std::shared_ptr<FMaterialResource>> Resources, ECookTargetPlatform Platform,
+	auto FMaterialCookedMapCodec::Encode(std::span<const FMaterialCookRequest> Requests, ECookTargetPlatform Platform,
 		FByteBuffer& Bytes) -> std::expected<void, std::string>
 	{
-		if (Resources.size() != MaterialCookedConfigurations.size())
+		if (Requests.size() != MaterialCookedConfigurations.size())
 			return std::unexpected("Incomplete cooked material configuration set.");
 		FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload);
 		uint32 Magic = MaterialCookedProgramMagic, Version = MaterialCookedMapSchemaVersion;
 		Ar << Magic << Version << Platform;
-		for (size_t Index = 0; Index < Resources.size(); ++Index)
+		for (size_t Index = 0; Index < Requests.size(); ++Index)
 		{
-			const auto& Resource = Resources[Index];
-			const auto& Program = Resource->GetGameThreadShaderMap();
+			const auto& Request = Requests[Index];
+			const auto& Program = Request.Resource->GetGameThreadShaderMap();
 			if (!Program || !Program->GetUniformProgram()) return std::unexpected("Missing cooked material shader map.");
 			const auto& Output = Program->GetCompilationOutput();
 			if (MaterialCookedConfigurations[Index] != std::pair{Output.FeatureLevel, Output.Quality})
 				return std::unexpected("Unexpected cooked material configuration.");
 			FByteBuffer Payload;
 			FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
-			const auto& Bound = Resource->GetCollectionBindings();
-			const std::vector<FMaterialParameterCollectionLayout> Empty;
-			SerializeMap(Writer, *Program, Bound ? *Bound : Empty);
+			std::vector<FMaterialParameterCollectionLayout> Collections;
+			for (const auto& Schema : Output.CollectionLayouts)
+			{
+				const auto Input = std::ranges::find(Request.Collections, Schema.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
+				if (Input == Request.Collections.end() || !Schema.HasCompatibleSchema(*Input))
+					return std::unexpected(std::format("Missing or incompatible Cook collection {}.", Schema.CollectionId.ToString()));
+				Collections.push_back(*Input);
+			}
+			SerializeMap(Writer, *Program, std::as_const(Collections));
 			if (Writer.IsError()) return std::unexpected(Writer.GetFailure()->Message);
 			SerializeValues(Ar, Output.FeatureLevel, Output.Quality);
 			SerializeByteBuffer(Ar, Payload, MaterialCookedProgramMaxPayloadBytes);

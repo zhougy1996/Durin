@@ -275,6 +275,7 @@ durin_add_native_test(MaterialCompilerTests
 	SOURCES
 		Private/MaterialCompilerTests/TestEnvironment.cpp
 		Private/Materials/MaterialCompilerTests.cpp Private/Materials/MaterialExpressionTests.cpp
+		Private/Materials/MaterialUniformProgramTests.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
@@ -502,13 +503,6 @@ durin_add_native_test(MaterialEditingPersistenceTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	EDITOR_ONLY
-)
-
-durin_add_native_test(MaterialUniformProgramTests
-	DOMAINS material material-runtime
-	MODULES engine
-	SOURCES Private/Materials/MaterialUniformProgramTests.cpp
-	LIBRARIES Core CoreDObject Engine RenderCore
 )
 
 durin_add_native_test(MaterialRuntimeTests

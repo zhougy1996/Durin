@@ -10,7 +10,6 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
 #include "TexturedSurfaceTestFixture.h"
 #include "NativeDObjectTestSupport.h"
@@ -82,9 +81,6 @@ TEST_F(FTexturedSurfaceTests, LegacyStaticSwitchRecoversNameAndOrphanCanBeRemove
 	auto& Legacy = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance)->StaticSwitchParameters;
 	EXPECT_FALSE(Instance->ClearOrphanedStaticBoolOverride(StaticBoolId));
 	Legacy.front().ParameterInfo = {};
-	Legacy.front().bOverride = true;
-	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Instance, {.CompilerIdentity = "LegacySwitch"}));
-	Legacy.front().bOverride = false;
 	const auto OrphanId = FGuid::NewGuid();
 	Legacy.push_back({OrphanId, false, {}, false});
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));

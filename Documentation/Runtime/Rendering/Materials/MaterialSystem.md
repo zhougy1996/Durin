@@ -158,11 +158,16 @@ ignore the change. Other scenes check captured material layouts and the
 default material because pass selection may fall back during command build.
 Removing an older definition cannot unregister a newer owner.
 Device initialization restores the live defaults. Shader maps provide the
-ordered collection IDs and schemas. Cook requests retain their captured
-payload for serialization. Cooked materials retain the loaded collections
-through reflected references because the editor expression graph is absent.
-Editing a default refreshes world instances
-without requesting a new shader map.
+ordered collection IDs and schemas. The Cook request retains captured values
+until encoding. Material resources keep no copies of collection defaults.
+Cooked materials retain loaded assets through reflected references because
+the editor expression graph is absent.
+
+Collection tests compile a material that reads a collection through a
+function. They check shader reuse after a default edit and recompilation
+after a schema edit. Vulkan readback checks that a changed default reaches
+the world without an override while the other world keeps its color.
+Game replay reads the cooked default by name before and after an override.
 
 Vertex and pixel shaders bind collection ranges directly. Material uniform
 resource tables contain one texture and one sampler per texture field. Mesh,
@@ -195,8 +200,8 @@ and presentation edits have separate notification paths. The authored map ID inc
 state ID, selected configuration, producer versions and source dependencies.
 It also keys weak capture sharing among concurrent requests on the same
 expression summary. No graph walk is needed to construct a second key.
-Detached validation checks declaration, instruction, text, depth, link and
-selection bounds directly. A shader-affecting edit advances the owner state
+[Expression construction](MaterialExpressionBuilding.md#validation-and-publication)
+validates MIR before publication. A shader-affecting edit advances the owner state
 even when the resulting stage requests can hit ShaderBuild's caches.
 Node GUIDs locate editor diagnostics. Function ports, static declarations and
 collection parameters retain their binding identities.
@@ -241,6 +246,13 @@ Use the [binary audit](../../../Development/Build/BuildSystem.md#material-bounda
 to verify capability changes across variants. Pair it with a fresh
 `MaterialCookTests` export and separate Editor and Game runs of
 `MaterialCookGameDrawTests` using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+
+Expression and compiler tests apply expressions to a material and request synchronous
+preparation through `DMaterialInterface::CacheResourceShadersForRendering`.
+They query the installed program for named parameters, available passes
+and vertex displacement after changes to the authored material. Engine
+owns key generation, cache lookup and compilation scheduling.
+
 A parameter override must reuse the immutable program and ShaderMap while
 changing the rendered result.
 
@@ -280,7 +292,7 @@ the resource returned by the render lookup, including inherited resources.
 4. `FMaterialShaderMap::ProcessCompilationResults` validates the stage records
    and assembles the map. A resident hit and a new result use the same
    resource validation and publication rules. The game thread checks shader
-   dependencies and binds the owner's collections and parameters
+   dependencies and verifies the owner's collection schemas and parameters
    before installing the result. The proxy publication is ordered on the render
    command stream.
 
@@ -305,8 +317,8 @@ starting or joining compilation. Each resource retains its compile ID,
 graph capture and layout until delivery or cancellation. Offline preparation
 finishes its resource synchronously. Cook owns a separate resource per
 configuration and polls only resources with a nonzero compile ID.
-It binds collections from the captured snapshot and encodes the installed
-maps without updating render proxies, tracking reloads or notifying assets.
+The encoder selects captured collections in installed map order and verifies
+their schemas. Cook skips proxy updates, reload tracking and asset notifications.
 The Cook batch validates the captured inputs before reuse.
 
 The last consumer to detach cancels unfinished work. Cook waits only for
@@ -322,21 +334,19 @@ permutation selection, graph roots, macros and source paths across matching
 configurations. Each compile environment supplies current source hashes.
 A full reload clears the layout cache before resolving IDs again.
 
-`FMaterial::BeginCacheShaders` reuses a matching live request or installed map
-without advancing the request ID. A new request advances the ID even on a
-resident hit. Edits detach obsolete consumers before scheduling replacement
-work. Failed, canceled and discarded requests can be retried.
+`FMaterial::BeginCacheShaders` reuses a matching live request or installed map.
+Edits detach obsolete consumers before scheduling replacement work.
+Failed, canceled and discarded requests can be retried.
 
 On success, the compiling map moves its validated `FMaterialShaderMapContent`
 into a read-only snapshot for registration. A resident hit reuses the existing
 snapshot. Failure and cancellation publish nothing. The manager queues the
 compile ID once for remaining consumers. Diagnostics stay on the compiling
 map until delivery. Slang generation reads the collection schemas from the
-compilation output. Each consumer resolves collection defaults separately.
+compilation output. Collection values come from the scene or collection asset.
 Delivery budgets count individual materials.
 Finishing a selected resource removes only that resource from the task's
-dependency list. Each resource receives program diagnostics and binds its
-collections. A resident hit
+dependency list. Each resource receives program diagnostics. A resident hit
 counts only after successful installation. Submission failure returns
 `false` and leaves diagnostics on the resource.
 Editor tracks the request through delivery. `HasPendingCompilation` checks
@@ -411,10 +421,8 @@ Diagnostics are borrowed until the next edit, request, result or release.
 Game retains messages. Editor also records available expression node IDs,
 function asset paths and output attribute GUIDs for navigation.
 See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
-for location contracts. Editor exposes request state via
-`GetMaterialCompileDebugInfo` and program details via
-`GetMaterialProgramStatistics`. Both targets can query loaded owners
-with `GetLoadedMaterialFamilyStatistics`. These queries submit no jobs.
+for location contracts. `GetMaterialProgramStatistics` reads the installed map
+without submitting jobs.
 
 ### Cook and compatibility
 
@@ -425,8 +433,11 @@ accepted authored versions.
 MIR lives only in memory. The
 [material build revisions](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialBuildVersion.h)
 track compiler semantics and Slang generation in the builder identity, with a
-separate adapter version for request and result changes. Preparation and
-translation reject stale producer or pass versions before reuse.
+separate adapter version for request and result changes. The compiler writes
+these revisions and the current pass version directly into the authored
+shader map key. Callers supply the target and configuration. ShaderBuild
+provides the producer identity and source fingerprints. The Cook reader
+checks the stored pass version before publishing a map.
 [`MaterialPassContractVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
 versions the pass contract shared by the compiler, shader maps and renderer.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
@@ -478,8 +489,11 @@ base properties and static switch overrides change. Edits confined to disabled
 switch records preserve the compiled inputs and schedule no shader work. Game
 loads the texture-override leaf in each snapshot and checks effective material
 properties, texture addressing, collection defaults, High and Low parameter
-resolution, and dynamic instance overrides. Missing and corrupt stages
-exercise rejection during preparation and first use. The nested material
+resolution, dynamic instance overrides and exclusion of editor hit proxies.
+The exporter uses the base package’s published shader hashes to produce
+missing and corrupt libraries. Missing code prevents preparation. Corrupt
+code fails on first use. Restoring the library lets the same assets prepare
+and render again. The nested material
 loads at both qualities without its source functions. Editor replay also
 checks same-platform transfer. Neither replay loads ShaderBuild.
 
@@ -505,15 +519,15 @@ permutation or a depth-write override that differs from its immediate parent.
 In cooked Game, a parameter-only instance inherits that resource and keeps
 its own proxy. An effective depth-only override gets a local resource on
 publication for each prepared configuration. It shares the permutation owner's
-map and collection bindings. A redundant override inherits the parent resource.
+map. A redundant override inherits the parent resource.
 Until a map is available, queries expose the permutation owner's pending work
 or failure diagnostics. Missing configurations stay unallocated on lookup.
 
 - `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
   `FUniformExpressionSet`. It carries exact stage requirements and bindings.
   Identical stage code can share storage across maps.
-- `FMaterial` owns the game-thread map, effective properties, resolved collection
-  bindings and pending shader layout. It installs the render-thread map and
+- `FMaterial` owns the game-thread map, effective properties and pending
+  shader layout. It installs the render-thread map and
   computes completeness when that map changes. Use `GetRenderingThreadShaderMap`
   and `IsRenderingThreadShaderMapComplete` only on the render thread. `GetShaderMapId` computes the
   authored identity or reads the installed cooked identity. `BeginCacheShaders`
@@ -606,28 +620,33 @@ their own GUID-based layout.
 
 ### Preshader evaluation
 
-Only Editor MIR lowering uses `FUniformExpressionBuilder`. It allocates
+Editor MIR lowering builds `FUniformExpressionData` directly. It allocates
 output lanes, emits bytecode and derives the physical layout and identity.
 The cooked reader decodes bounded fields directly into owned
 `FUniformExpressionData`. It preserves stored widths, payload size and
 identity for verification. The writer visits the immutable product in
 the same field order without cloning the map or the uniform program.
 
-Both paths transfer exclusive ownership to `FUniformProgramAdmission::Admit`.
-Candidates with outstanding writable references must be copied. Admission
-validates the complete candidate before publishing a read-only
+The compiler and cooked reader move their candidates into
+`FUniformProgramAdmission::Admit` inside Engine. Admission validates each
+candidate against device limits and publishes a read-only
 `FUniformExpressionSet`. A missing program cannot execute. An admitted
 empty program produces the reserved header. The fallback snapshot has no
-program. It obtains its header-only layout from the same layout identity
-function without admitting or executing a synthetic program. Collection schemas belong
-to the compilation output and remain independent of executable storage.
+program and uses the empty layout. Collection schemas belong to the
+compilation output and remain independent of executable storage.
 
 Translation, the ShaderMap and retained CPU snapshots share the admitted
-program. CPU evaluation can precede GPU readiness. A copied map must
-finalize its own shader content before registration. Shader completion
-cannot replace an installed program. Shader completion can check tighter
-device limits against the layout alone. Map inspection, resident reuse
-and owner binding do not walk the program again.
+program. CPU evaluation can precede GPU readiness. A ShaderMap is
+noncopyable. Compilation transfers completed content to a new map for
+publication. Map inspection, resident reuse and owner binding do not
+repeat program validation.
+
+`MaterialCompilerTests` compiles authored expressions to exercise concurrent
+evaluation, arithmetic failure, texture rebinding and recovery after missing
+inputs. Vulkan pixel readback checks numeric results. `MaterialCookGameDrawTests`
+replays the materials exported by `MaterialCookTests` in Game. It changes a
+dynamic parameter on a cooked instance and checks that the same render
+proxy rejects an overflowing result and accepts the corrected value.
 
 Each `FMaterialUniformInputs` set belongs to one admitted program, including
 empty programs. Publication checks the typed identity and converts each
@@ -796,11 +815,10 @@ a retry in response to an upload.
 Each proxy owns one `FUniformExpressionCache`. An immutable numeric
 snapshot retains the admitted program and obtains its layout from that
 program. The cache tracks the evaluated ShaderMap weakly. Reuse requires
-both the same live map and the same program. Even a copy of the map
-sharing the program needs its own evaluation. Replacing the material
-owner can preserve a result only when the same map stays installed with
-unchanged render state and resolved inputs. Separate proxies never share
-mutable cache state.
+both the same live map and the same program. Replacing the material owner
+can preserve a result only when the same map stays installed with unchanged
+render state and resolved inputs. Separate proxies never share mutable
+cache state.
 
 Numeric changes discard the snapshot. A program without texture slots
 needs no resource set. Otherwise an immutable binding set must be present

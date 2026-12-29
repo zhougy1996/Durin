@@ -125,8 +125,7 @@ namespace Durin
 		std::span<const FMaterialGraphNodePresentation> Positions,
 		uint64 ExpectedAuthoredRevision) -> EMaterialGraphPresentationResult
 	{
-		if (CompilationState.AuthoredRevision != ExpectedAuthoredRevision
-			|| Positions.size() > MaterialProgramMaxNodeCount)
+		if (CompilationState.AuthoredRevision != ExpectedAuthoredRevision)
 			return EMaterialGraphPresentationResult::Rejected;
 		std::unordered_set<FGuid> RequestedNodes;
 		std::vector<DMaterialExpression*> Targets;
@@ -383,7 +382,7 @@ namespace Durin
 			SerializeSequenceField(Record, {FName("Durin::DMaterial"),
 				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
 				FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct(RecordName))},
-				Values, MaterialProgramMaxNodeCount, [&](FStructuredArchive::FRecord& Item, FMaterialParameterDefinition& Definition) {
+				Values, MaterialMaxParameterDefinitionCount, [&](FStructuredArchive::FRecord& Item, FMaterialParameterDefinition& Definition) {
 					auto& Inner = Item.GetArchive();
 					auto Member = [&](const char* Name, auto& Value, FArchiveLogicalTypeDescriptor LogicalType) {
 						SerializeField(Item, {RecordName, FName(Name), std::move(LogicalType)}, Value);

@@ -6,9 +6,8 @@
 
 namespace Durin
 {
-	MIR::FShaderFunctionCall::FShaderFunctionCall(FShaderFunction Definition,
-		TArguments<MaterialProgramMaxNodeInputCount> InArguments)
-		: FInstruction(Kind, Definition.Result.Type, Definition.Result.Stages), Arguments(InArguments)
+	MIR::FShaderFunctionCall::FShaderFunctionCall(FShaderFunction Definition)
+		: FInstruction(Kind, Definition.Result.Type)
 	{
 		using Type = EMaterialProgramValueType;
 		if (!IsValidMaterialValueSemantics(Definition.Result) || Definition.Result.Type > Type::Float4
@@ -32,7 +31,13 @@ namespace Durin
 		Identity = Hash.Finalize().ToString();
 	}
 
-	auto GetMaterialProgramNodeSignature(
+	struct FMaterialProgramNodeSignature
+	{
+		std::array<std::span<const EMaterialProgramValueType>, MaterialProgramMaxNodeInputCount> Inputs{};
+		uint8 InputCount = 0;
+	};
+
+	static auto GetMaterialProgramNodeSignature(
 		const MIR::FValue& Instruction)
 		-> std::optional<FMaterialProgramNodeSignature>
 	{
@@ -44,11 +49,6 @@ namespace Durin
 		const auto One = [](Type Value) -> std::span<const Type> {
 			return {&Types[static_cast<size_t>(Value)], 1};
 		};
-		const bool ValidArguments = Instruction.Visit([]<class T>(const T& Node) {
-			if constexpr (std::derived_from<T, MIR::FInstruction>) return Node.Arguments.IsValid();
-			else return true;
-		});
-		if (!ValidArguments) return std::nullopt;
 		const bool bNumeric = ResultType >= Type::Float && ResultType <= Type::Float4;
 		FMaterialProgramNodeSignature Signature;
 		const auto Same = [&](uint8 Count, Type InputType) {
@@ -273,7 +273,7 @@ namespace Durin
 		return WithStages(Result, Inputs);
 	}
 
-	auto ResolveMaterialProgramNodeSemantics(const MIR::FValue& Instruction,
+	static auto ResolveMaterialProgramNodeSemantics(const MIR::FValue& Instruction,
 		std::span<const FMaterialValueSemantics> Inputs)
 		-> std::expected<FMaterialValueSemantics, std::string>
 	{
@@ -300,7 +300,6 @@ namespace Durin
 	auto MaterialBuildPrivate::ValidateInstruction(const MIR::FValue& Node, const MIR::FValueList& Nodes)
 		-> std::expected<EMaterialEvaluationStage, std::string>
 	{
-		// Both builders and detached validation check edges before indexing.
 		const auto Uses = Node.GetUses();
 		std::array<FMaterialValueSemantics, MaterialProgramMaxNodeInputCount> Inputs;
 		std::ranges::transform(Uses, Inputs.begin(), [&](uint32 Index) { return Nodes[Index].GetSemantics(); });

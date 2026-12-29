@@ -45,12 +45,12 @@ namespace
 
 }
 
-TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
+TEST(FMaterialQualificationTests, GraphLayoutLatency256Nodes)
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
-	while (Graph.Expressions.size() < MaterialProgramMaxNodeCount)
+	while (Graph.Expressions.size() < 256u)
 		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>().Get());
 	ASSERT_TRUE(Graph.Apply(*Material));
 
@@ -61,7 +61,7 @@ TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 	ASSERT_TRUE(First);
 	EXPECT_LT(Duration, std::chrono::seconds(1));
 	EXPECT_EQ(Material->GetMaterialGraphPresentation().Nodes.size(),
-		MaterialProgramMaxNodeCount);
+		256u);
 	const FMaterialGraphPresentation FirstLayout =
 		Material->GetMaterialGraphPresentation();
 	EXPECT_TRUE(EditorGraph->Layout({}, false));

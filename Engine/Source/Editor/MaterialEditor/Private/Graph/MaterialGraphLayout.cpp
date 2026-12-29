@@ -65,8 +65,6 @@ namespace Durin::MaterialEditor
 		if (OutError) OutError->clear();
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 		if (Positions.empty()) return true;
-		if (Positions.size() > MaterialProgramMaxNodeCount + (GetRootNode() ? 1u : 0u))
-			return FailWithError(OutError, "The material graph move request exceeds the node bound.");
 		return CommitPositions(Positions, bShouldTransact, false, "Move Material Nodes", OutError);
 	}
 
@@ -140,7 +138,14 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
 		std::vector<FMaterialGraphNodePosition>& Positions, std::string* OutError) const -> bool
 	{
-		struct FLayoutNode { FGuid Id; std::vector<FGuid> Inputs; float Width = 224.0f; float Height = 94.0f; };
+		struct FLayoutNode
+		{
+			FGuid Id;
+			std::vector<FGuid> Inputs;
+			float Width, Height;
+			size_t Pending = 0;
+			uint32 Distance = 0;
+		};
 		std::vector<FLayoutNode> Nodes;
 		for (const auto& GraphNode : GetNodes())
 		{
@@ -155,12 +160,12 @@ namespace Durin::MaterialEditor
 			else if (auto* Material = Cast<DMaterial>(Owner.Get())) FMaterialExpressionEditing::VisitRootConnections(*Material, AddInput);
 			Nodes.push_back(std::move(Node));
 		}
-		const auto FindLayoutNode = [&](const FGuid& Id) -> const FLayoutNode* {
-			const auto It = std::ranges::find(Nodes, Id, &FLayoutNode::Id);
-			return It == Nodes.end() ? nullptr : &*It;
+		std::unordered_map<FGuid, FLayoutNode*> ById;
+		for (auto& Node : Nodes) ById.emplace(Node.Id, &Node);
+		const auto FindLayoutNode = [&](const FGuid& Id) -> FLayoutNode* {
+			const auto It = ById.find(Id);
+			return It == ById.end() ? nullptr : It->second;
 		};
-		if (NodeIds.size() > MaterialProgramMaxNodeCount + (GetRootNode() ? 1u : 0u))
-			return FailWithError(OutError, "The material graph layout request exceeds the node bound.");
 		std::unordered_set<FGuid> Requested(NodeIds.begin(), NodeIds.end());
 		if (NodeIds.empty())
 			for (const FLayoutNode& Node : Nodes)
@@ -175,24 +180,33 @@ namespace Durin::MaterialEditor
 		for (const FLayoutNode& Node : Nodes)
 			for (const FGuid& Input : Node.Inputs)
 				Consumers[Input].push_back(Node.Id);
-		std::unordered_map<FGuid, uint32> DistanceToSink;
-		std::function<uint32(const FGuid&)> Visit = [&](const FGuid& Id) -> uint32 {
-			if (const auto It = DistanceToSink.find(Id); It != DistanceToSink.end())
-				return It->second;
-			uint32 Distance = 0;
-			if (const auto It = Consumers.find(Id); It != Consumers.end())
-				for (const FGuid& Consumer : It->second)
-					Distance = std::max(Distance, Visit(Consumer) + 1);
-			DistanceToSink.emplace(Id, Distance);
-			return Distance;
-		};
+		// Traverse from sinks so long chains do not consume the editor call stack.
+		std::vector<FLayoutNode*> Ready;
+		for (auto& Node : Nodes)
+			if (auto It = Consumers.find(Node.Id); It != Consumers.end())
+				Node.Pending = It->second.size();
+			else Ready.push_back(&Node);
 		uint32 MaximumDistance = 0;
-		for (const FLayoutNode& Node : Nodes)
-			MaximumDistance = std::max(MaximumDistance, Visit(Node.Id));
+		while (!Ready.empty())
+		{
+			const auto* Node = Ready.back();
+			Ready.pop_back();
+			const uint32 Distance = Node->Distance;
+			MaximumDistance = std::max(MaximumDistance, Distance);
+			for (const auto& Input : Node->Inputs)
+			{
+				auto* Source = FindLayoutNode(Input);
+				if (!Source) continue;
+				Source->Distance = std::max(Source->Distance, Distance + 1);
+				if (--Source->Pending == 0) Ready.push_back(Source);
+			}
+		}
+		if (std::ranges::any_of(Nodes, [](const auto& Node) { return Node.Pending != 0; }))
+			return FailWithError(OutError, "Material graph layout requires acyclic connections.");
 
 		std::map<uint32, std::vector<FGuid>> Columns;
 		for (const FGuid& Id : Requested)
-			Columns[MaximumDistance - DistanceToSink[Id]].push_back(Id);
+			Columns[MaximumDistance - ById.at(Id)->Distance].push_back(Id);
 		std::unordered_map<FGuid, uint32> NodeColumns;
 		std::unordered_map<FGuid, size_t> Ranks;
 		for (auto& [Column, Nodes] : Columns)
@@ -290,7 +304,7 @@ namespace Durin::MaterialEditor
 				const FLayoutNode* Node = FindLayoutNode(Id);
 				const float Height = Node ? Node->Height : Metrics.HeaderHeight;
 				const float X = Column * (Metrics.NodeWidth + Metrics.ColumnGap);
-				for (uint32 Attempt = 0; Attempt <= MaterialProgramMaxNodeCount; ++Attempt)
+				for (size_t Attempt = 0; Attempt <= Occupied.size(); ++Attempt)
 				{
 					const FRect Candidate{X, Y, X + (Node ? Node->Width : Metrics.NodeWidth), Y + Height};
 					const auto Collision = std::ranges::find_if(Occupied,
@@ -300,7 +314,7 @@ namespace Durin::MaterialEditor
 						});
 					if (Collision == Occupied.end()) break;
 					Y = Collision->MaxY + Metrics.RowGap;
-					if (Attempt == MaterialProgramMaxNodeCount)
+					if (Attempt == Occupied.size())
 						return FailWithError(OutError, "The selected material graph layout has no collision-free placement.");
 				}
 				Positions.push_back({Id, static_cast<int32>(std::round(X)),

@@ -274,14 +274,6 @@ namespace Durin
 		return Result;
 	}
 
-	auto DMaterialParameterCollection::BuildDefaultPayload() const
-		-> std::expected<FByteBuffer, FMaterialParameterCollectionError>
-	{
-		auto Layout = BuildLayout();
-		if (!Layout) return std::unexpected(Layout.error());
-		return Layout->DefaultPayload;
-	}
-
 	auto DMaterialParameterCollection::SetDeclarations(
 		std::span<const FMaterialParameterCollectionDeclaration> InDeclarations)
 		-> std::expected<void, FMaterialParameterCollectionError>

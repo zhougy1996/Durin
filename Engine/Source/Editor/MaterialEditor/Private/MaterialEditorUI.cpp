@@ -6,7 +6,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Widgets/MaterialParameterPanelModel.h"
@@ -56,15 +55,11 @@ namespace Durin::MaterialEditor
 		Group->EntryIndices.push_back(EntryIndex);
 	}
 
-	auto MMaterialStatistics::Create(std::weak_ptr<FAssetEditorToolkit> Owner) -> std::shared_ptr<MMaterialStatistics>
+	auto MMaterialStatistics::Create() -> std::shared_ptr<MMaterialStatistics>
 	{
 		auto View = std::make_shared<MMaterialStatistics>();
 		View->Summary = std::make_shared<MWrappedLabel>("");
 		View->AddChild(View->Summary);
-		View->AddChild(MNew<MButton>({.Caption = "Measure source size", .OnClick = [Owner, Weak = std::weak_ptr(View)] {
-			auto Editor = Owner.lock();
-			if (auto Self = Weak.lock(); Self && Editor && Editor->IsActiveEditor()) Self->bMeasure = true;
-		}}));
 		return View;
 	}
 
@@ -74,14 +69,13 @@ namespace Durin::MaterialEditor
 		if (!Material)
 		{
 			UntilSample = 0;
-			bMeasure = false;
 			return;
 		}
 		const auto Current = Material->GetMaterialResourceStatus().State;
 		// Other loaded owners may change independently. Sample those totals at most once
 		// per second while idle, but report local compile transitions immediately.
 		UntilSample -= DeltaSeconds;
-		if (UntilSample > 0 && !bMeasure && Target == FObjectKey(Material) && State == Current) return;
+		if (UntilSample > 0 && Target == FObjectKey(Material) && State == Current) return;
 		Target = FObjectKey(Material);
 		State = Current;
 		UntilSample = 1.f;
@@ -90,37 +84,13 @@ namespace Durin::MaterialEditor
 
 	auto MMaterialStatistics::Describe(const DMaterialInterface& Material) -> std::string
 	{
-		const auto Debug = Material.GetMaterialCompileDebugInfo();
 		const auto Stats = GetMaterialProgramStatistics(Material);
-		const auto Family = GetLoadedMaterialFamilyStatistics(Material);
-		std::string Text = std::format("Request {}   {}   {}{}\n", Debug.RequestId, Debug.Target,
-			Debug.CacheInfo.bRetainedHit ? "cached" : "uncached", Debug.CacheInfo.bSharedCompilation ? ", shared" : "");
-		const auto Current = Stats ? Stats->ProgramIdentity : FMaterialShaderMapId{};
-		if (Current != Displayed) Measurement.clear();
-		else if (bMeasure && Stats)
-		{
-			const auto Generated = GenerateMaterialProgramSlang(Material, Displayed);
-			Measurement = Generated ? std::format("Whole-material Slang: {} B\n", Generated.Source.size())
-				: "Whole-material Slang unavailable\n";
-		}
-		Displayed = Current;
-		bMeasure = false;
-		if (!Stats) Text += "No current program\n";
-		else
-		{
-			if (Stats->LiveValueCount) Text += std::format("{} live MIR values\n", *Stats->LiveValueCount);
-			Text += std::format("{} numeric inputs, {} texture-sampler pairs\n"
-				"{} Preshader instructions, {} B scratch, {} output float4s, {} B uniforms\n"
-				"{} shaders, {} B code{}, {} dependencies, {:.2f} ms\n",
-				Stats->NumericInputCount, Stats->TextureCount, Stats->PreshaderInstructionCount,
-				Stats->ScratchBytes, Stats->OutputSlotCount, Stats->UniformPayloadBytes,
-				Stats->CompiledShaderCount, Stats->CompiledCodeBytes, Stats->bSizeOverflow ? " (overflow)" : "",
-				Stats->DependencyCount, double(Stats->CompileTime) * 1000);
-			Text += Measurement;
-		}
-		return Text + std::format("{} owners, {} programs, {} configurations, {} pending, {} failed",
-			Family.LoadedOwnerCount, Family.DistinctProgramCount, Family.DistinctStaticConfigurationCount,
-			Family.PendingOwnerCount, Family.FailedOwnerCount);
+		if (!Stats) return "No current program";
+		return std::format("{} texture-sampler pairs, {} Preshader instructions, {} B uniforms\n"
+			"{} shaders, {} B code{}, {:.2f} ms",
+			Stats->TextureCount, Stats->PreshaderInstructionCount, Stats->UniformPayloadBytes,
+			Stats->CompiledShaderCount, Stats->CompiledCodeBytes, Stats->bSizeOverflow ? " (overflow)" : "",
+			double(Stats->CompileTime) * 1000);
 	}
 
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool

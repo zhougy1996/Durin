@@ -491,7 +491,7 @@ namespace Durin::MaterialEditor
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Diagnostics);
 		Scroll->AddChild(DiagnosticLinks = std::make_shared<MSizeBox>());
-		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
+		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		Scroll->AddChild(InspectorSlot);
 		auto Side = MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
 		return {Bar, GraphSlot, Status = std::make_shared<MLabel>(""), Side};

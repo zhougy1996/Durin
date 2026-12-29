@@ -65,7 +65,7 @@ namespace Durin
 		return Limits;
 	}
 
-	auto FUniformProgramAdmission::Admit(FUniformExpressionData Data, const FMaterialResourceLimits& Limits) -> FUniformProgramResult
+	auto FUniformProgramAdmission::Admit(FUniformExpressionData&& Data, const FMaterialResourceLimits& Limits) -> FUniformProgramResult
 	{
 		if (const auto Result = Data.Validate(Limits); !Result) return std::unexpected(Result);
 		return FUniformProgram(new const FUniformExpressionSet(std::move(Data)));

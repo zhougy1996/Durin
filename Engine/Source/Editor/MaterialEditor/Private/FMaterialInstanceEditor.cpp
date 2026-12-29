@@ -391,7 +391,7 @@ namespace Durin::MaterialEditor
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
-		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
+		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		auto Panel = std::make_shared<MInspector>();
 		Panel->Initialize(Weak);
 		Inspector = Panel;

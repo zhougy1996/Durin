@@ -8,14 +8,11 @@
 #include "MaterialTranslatedProgram.h"
 
 #include "DerivedDataRequestOwner.h"
-#include "MaterialTranslation.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Tasks/Task.h"
 
 namespace Durin
 {
-	using namespace MaterialBuildPrivate;
-
 	auto FMaterialShaderMap::FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>
 	{
 		auto& Manager = FShaderCompilingManager::Get();
@@ -40,12 +37,12 @@ namespace Durin
 	{
 		auto Run = [Compilation, Work = std::move(Work)] {
 			try {
-				if (Compilation->bCanceled) Compilation->CompleteCompilation(EMaterialProgramStatus::Canceled);
+				if (Compilation->bCanceled) Compilation->CompleteCompilation(EShaderBuildStatus::Canceled);
 				else Work();
 			}
 			catch (...) {
 				Compilation->CompileDiagnostics.push_back({.Message = "Unexpected exception during material compilation."});
-				Compilation->CompleteCompilation(EMaterialProgramStatus::Error);
+				Compilation->CompleteCompilation(EShaderBuildStatus::Error);
 			}
 		};
 		if (Compilation->Inline) Run();
@@ -144,24 +141,35 @@ namespace Durin
 	auto FMaterialShaderMap::Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialGraphCapture& Capture,
 		const FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout> Selection) -> void
 	{
-		auto Translation = TranslateValidatedMaterialGraph(Capture.Graph, Environment, std::move(Selection), Map->ShaderMapId);
-		if (!Translation)
-		{
-			Map->CompileDiagnostics = std::move(Translation.Diagnostics);
-			return Map->CompleteCompilation(Translation.Status);
-		}
-		if (Map->bCanceled) return Map->CompleteCompilation(EMaterialProgramStatus::Canceled);
-		FShaderCompilingManager::SubmitCompileJobs(Map, std::make_shared<FMaterialTranslatedProgram>(std::move(Translation)));
+		const auto Fail = [&](std::string Error) {
+			Map->CompileDiagnostics.push_back({.Message = std::move(Error)});
+			Map->CompleteCompilation(EShaderBuildStatus::Error);
+		};
+		const auto& Input = Capture.Graph;
+		auto Prepared = PrepareMaterialProgram(Input, Environment, *Selection);
+		if (!Prepared) return Fail(std::move(Prepared.error()));
+
+		auto Translation = std::make_shared<FMaterialTranslatedProgram>();
+		Translation->Selection = std::move(Selection);
+		Translation->Dependencies = Environment.Dependencies;
+		Translation->Target = Environment.Target;
+		Translation->IR = Input.IR;
+		Translation->Evaluation = std::move(Prepared->Evaluation);
+		auto Built = BuildMaterialCompilationOutput(*Translation, std::move(Prepared->Uniforms),
+			Prepared->ActiveCollections, Input.StaticProperties, Environment);
+		if (!Built) return Fail(std::move(Built.error()));
+		if (Map->bCanceled) return Map->CompleteCompilation(EShaderBuildStatus::Canceled);
+		FShaderCompilingManager::SubmitCompileJobs(Map, std::move(Translation));
 	}
 
-	auto FMaterialShaderMap::CompleteCompilation(EMaterialProgramStatus Status) -> void
+	auto FMaterialShaderMap::CompleteCompilation(EShaderBuildStatus Status) -> void
 	{
 		auto& Manager = FShaderCompilingManager::Get();
 		std::lock_guard Lock(Manager.MaterialMutex);
 		if (bFinalized) return;
 		const auto Id = ShaderMapId;
-		if (Status == EMaterialProgramStatus::Canceled) bCanceled = true;
-		if (!bCanceled && Status == EMaterialProgramStatus::Ok)
+		if (Status == EShaderBuildStatus::Canceled) bCanceled = true;
+		if (!bCanceled && Status == EShaderBuildStatus::Ok)
 		{
 			// Publish only the validated content. This map remains writable for delivery and cancellation.
 			auto Snapshot = std::make_shared<FMaterialShaderMap>();
@@ -177,56 +185,43 @@ namespace Durin
 		if (!CompilingMaterialDependencies.empty()) Manager.ShaderMapsToUpdate.push_back(CompilingId);
 	}
 
-	auto FMaterialShaderMap::ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerResult Output,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> EMaterialProgramStatus
+	auto FMaterialShaderMap::ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerResult Output)
+		-> EShaderBuildStatus
 	{
-		Diagnostics.clear();
-		if (Translation.Status == EMaterialProgramStatus::Canceled || Output.Status == EShaderBuildStatus::Canceled)
-			return EMaterialProgramStatus::Canceled;
-
-		Diagnostics = std::move(Translation.Diagnostics);
-		if (UniformProgram || !Translation) return EMaterialProgramStatus::Error;
+		if (Output.Status == EShaderBuildStatus::Canceled) return Output.Status;
+		auto& Diagnostics = CompileDiagnostics;
 		for (const auto& Diagnostic : Output.Errors) {
 			if (Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
 			Diagnostics.push_back({.Message = Diagnostic.GetErrorString()});
 		}
-		if (!Output) return EMaterialProgramStatus::Error;
+		if (!Output) return EShaderBuildStatus::Error;
 
-		if (!Translation.Selection || Output.CompiledShaders.empty() || Output.CompiledShaders.size() > Translation.Entries.size())
+		if (Output.CompiledShaders.empty() || Output.CompiledShaders.size() > Translation.Entries.size())
 		{
 			Diagnostics.push_back({.Message = "Material shader results do not match the selected entries."});
-			return EMaterialProgramStatus::Error;
-		}
-		if (!Translation.UniformProgram->FitsResourceLimits(Translation.ResourceLimits))
-		{
-			Diagnostics.push_back({.Message = std::string(GetMaterialLayoutErrorText(EMaterialLayoutError::ResourceLimit))});
-			return EMaterialProgramStatus::Error;
+			return EShaderBuildStatus::Error;
 		}
 		std::vector<FShaderCode> Stages;
 		Stages.reserve(Output.CompiledShaders.size());
 		for (const auto& Product : Output.CompiledShaders)
 			Stages.push_back(Product.GetShaderCode());
 		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Output.CompiledShaders, Diagnostics))
-			return EMaterialProgramStatus::Error;
+			return EShaderBuildStatus::Error;
 
 		UniformProgram = std::move(Translation.UniformProgram);
 		CompilationOutput = std::move(static_cast<FMaterialCompilationOutput&>(Translation));
 		Dependencies = std::move(Translation.Dependencies);
-		// Registered maps already expose their admitted ID to game-thread reload checks.
-		if (!CompilingId) ShaderMapId = Translation.Identity;
 		Target = std::move(Translation.Target);
-		PassContractVersion = Translation.PassContractVersion;
 		RequiredEntries = Translation.Selection->GetVariants();
-		LiveValueCount = static_cast<uint32>(Translation.Evaluation.LiveNodes.size());
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
 		if (auto Result = BuildShaderContent(nullptr); !Result)
 		{
 			UniformProgram.reset();
 			Diagnostics.push_back({.Message = std::move(Result.error())});
-			return EMaterialProgramStatus::Error;
+			return EShaderBuildStatus::Error;
 		}
-		return EMaterialProgramStatus::Ok;
+		return EShaderBuildStatus::Ok;
 	}
 
 }

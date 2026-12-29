@@ -7,6 +7,9 @@ namespace Durin
 {
 	struct FMaterialShaderEntryDescriptor;
 
+	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
+		const FMaterialShaderSelectionContext& Context) -> FMaterialShaderEntrySet;
+
 	struct FMaterialEntryRootSelection
 	{
 		std::vector<FGuid> Attributes;

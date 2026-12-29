@@ -340,6 +340,14 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		EXPECT_EQ(Repeated, Red);
 		ASSERT_TRUE(State->SetValue(*Inputs.Collection, "Color", FVector4(0, 1, 0, 0)));
 		GreenFixture.World->SendAllEndOfFrameUpdates();
+
+		const auto* Color = Inputs.Collection->FindDeclaration("Color");
+		ASSERT_TRUE(Color);
+		ASSERT_TRUE(Inputs.Collection->SetDefaultValue(Color->Id, FVector4(0, 0, 1, 0)));
+		RedFixture.World->SendAllEndOfFrameUpdates();
+		GreenFixture.World->SendAllEndOfFrameUpdates();
+		ASSERT_NO_FATAL_FAILURE(RenderCollection(RedWorld, Repeated));
+		EXPECT_EQ(Repeated, Blue);
 		ASSERT_NO_FATAL_FAILURE(RenderCollection(GreenWorld, Repeated));
 		EXPECT_EQ(Repeated, Green);
 

@@ -22,7 +22,6 @@ namespace Durin
 		TRefCountPtr<FRHISampler> Sampler;
 		EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D;
 		EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
-		auto operator==(const FMaterialRenderTexture&) const -> bool = default;
 	};
 
 	// Immutable after construction; no reflected object or raw resource pointer
@@ -34,16 +33,15 @@ namespace Durin
 		FMaterialRenderRepresentation(const FMaterialRenderRepresentation&) = default;
 		auto operator=(const FMaterialRenderRepresentation&) -> FMaterialRenderRepresentation& = default;
 
-		ENGINE_API auto GetProgram() const -> const FUniformExpressionSet*;
 		ENGINE_API auto GetLayout() const -> const FMaterialRenderLayout&;
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
 			-> std::span<const FMaterialRenderTexture>;
-		ENGINE_API auto operator==(const FMaterialRenderRepresentation& Other) const -> bool;
 
 	private:
 		friend struct FUniformExpressionSet;
 		friend struct FUniformExpressionCache;
+		auto GetProgram() const -> const FUniformExpressionSet*;
 		auto BindResources(const FMaterialUniformInputs& Parameters) -> void;
 		auto HasBindings() const -> bool { return Resources || GetLayout().Resources.empty(); }
 		std::shared_ptr<const std::vector<FMaterialRenderTexture>> Resources;
@@ -81,12 +79,12 @@ namespace Durin
 			Range.ResourceOwner = UniformBuffer->GetRHI();
 			return Range;
 		}
-		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
 		auto HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool;
+		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		FMaterialRenderRepresentation Representation;
 		std::weak_ptr<const FMaterialShaderMap> EvaluatedMap;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;

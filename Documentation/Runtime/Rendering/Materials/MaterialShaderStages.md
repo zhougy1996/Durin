@@ -125,19 +125,11 @@ after production. The admitted map carries the opaque ID, target, layout,
 stage identities and code references. Both profiles use the same resident
 registry. A cooked lookup reads the installed ID without rebuilding a key
 or consulting source freshness. Only Editor maps can carry source dependency
-manifests, live IR counts and compilation timing.
+manifests and compilation timing.
 
-The active translation owns the module and selected entry analysis. Published
-maps keep only runtime output, shader products, identities, dependencies and
-small statistics. The optional live value count can be absent on a cooked
-map. A missing count does not trigger compilation.
-
-The editor requests whole-material Slang with the material and displayed
-map ID. On the game thread, inspection checks current status and dependencies,
-rebuilds the request for the rendering configuration and compares its ID
-with the displayed ID. It captures and translates the current graph only on
-a match. Stale or unavailable inputs produce diagnostics and no source. Inspection submits no
-shader jobs and does not modify the installed map.
+The active translation owns the module and selected entry analysis.
+Each generated source targets one selected entry with its own macros,
+pass source and vertex factory imports.
 
 `PrepareMaterialShaderJobs` generates a request for each logical entry, assigns
 the entry its physical resource index and returns the unique requests in
@@ -170,12 +162,20 @@ trees. Equal requests share one compiler output. Each owner independently
 matches the output against its material, shader and frequency-specific VF fields.
 The cooked reader resolves each factory directly by its stable name and checks
 the complete inventory and every resource reference before publication.
-The source manifest uses a separate default inventory across materials.
+
+The compiler fingerprints the source roots selected for the material and
+its file-backed functions. ShaderBuild verifies the source closure.
+
+Compiler tests request both qualities on the same material. A missing
+factory binding prevents publication at Low while the High program remains
+available. Metal qualification cooks a base material, an instance and a
+masked material for macOS Game. It unloads ShaderBuild, reloads the cooked
+assets and creates their Metal stages without compiling source.
 
 During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
 roots in definition order and records dependencies before their users.
 Each entry references the original module. The unpruned union of live values
-supplies logical parameter declarations and MIR statistics. Only live uses
+supplies logical parameter declarations. Only live uses
 contribute domain restrictions and shared interpolator and custom-data slots. Preparation rejects excessive crossings
 before shader work.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
@@ -231,11 +231,6 @@ Both vertex and pixel stages name temporary values in local dependency order.
 Changing another entry's local numbering leaves their source intact. The shared
 uniform layout and varying slots can invalidate all affected requests. Selected coverage-only programs also
 remove unrelated parameters from their whole-module layout.
-
-Each generated Slang source, including its generated declarations and include
-directives, may contain up to 1 MiB. One byte over clears the source and fails
-request construction before job submission or publication. This limit is
-independent of the text in the [input module](MaterialExpressionBuilding.md).
 
 Stage virtual paths derive from evaluation source content independently of the
 whole-material identity. ShaderBuild additionally keys entry/frequency, effective
@@ -380,8 +375,14 @@ query selects one factory partition before looking up any stage.
 Every lookup in that partition uses the registered type and permutation.
 Publication validates each reference and builds the typed lookup domains.
 A failed query clears the entire selection. A shared fragment has a separate
-instance in each eligible partition. Those instances share the resource
-index for bytecode and lazy RHI creation.
+instance in each eligible partition. The instances can share bytecode and
+lazy RHI creation.
+
+Compiler tests request shaders by type, permutation and factory through
+`TryGetShaders`. They check the selected pass, submitted draw values and
+failure on unavailable variants. Resource indices, descriptor order and
+stage counts are internal to the map.
+
 Selection uses the prepared layout without creating device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.

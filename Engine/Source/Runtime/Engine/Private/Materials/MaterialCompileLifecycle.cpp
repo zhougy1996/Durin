@@ -1,7 +1,8 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialShaderReload.h"
-#include "MaterialCollectionBinding.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialTypes.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialEditCompileQueue.h"
 #include "Materials/MaterialInterface.h"
@@ -81,22 +82,6 @@ namespace Durin
 		return CompilationState.AuthoredRevision;
 	}
 
-	auto DMaterialInterface::GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo
-	{
-		CheckGameThread();
-		const auto& Configuration = GetRenderingConfiguration();
-		FMaterialCompileDebugInfo Info;
-		if (const auto Resource = GetCompilationResource(Configuration.FeatureLevel, Configuration.Quality)) {
-			Info.RequestId = Resource->RequestId;
-			Info.CacheInfo = Resource->CacheInfo;
-			if (const auto Program = Resource->ShaderMap)
-				Info.Target = GetMaterialTargetLabel(Program->Target);
-			if (const auto& Pending = Resource->PendingShaderMapLayout)
-				Info.Target = GetMaterialTargetLabel(Pending->ManifestOptions.Target);
-		}
-		return Info;
-	}
-
 	auto FMaterial::FinishCompilation() const -> void
 	{
 		CheckGameThread();
@@ -121,22 +106,29 @@ namespace Durin
 		const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries,
 		std::span<const FMaterialParameterCollectionLayout> Collections, FObjectCacheContext* Context) -> bool
 	{
+		const auto Fail = [&](std::string Message) {
+			Diagnostics.push_back({.Message = std::move(Message)});
+			RetireProgram(EMaterialResourceFailure::IncompatibleAsset, Context);
+			return false;
+		};
 		const auto& Output = Map->GetCompilationOutput();
 		if (Output.Quality != Configuration.Quality || Output.FeatureLevel != Configuration.FeatureLevel
 			|| Map->Target != Target || !Map->IsComplete(RequiredEntries) || (Owner && !Map->HasCompatibleParameters(*Owner)))
+			return Fail("Material parameters or compilation configuration differ from the shader map.");
+		if (Owner)
 		{
-			Diagnostics.push_back({.Message = "Material parameters or compilation configuration differ from the shader map."});
-			RetireProgram(EMaterialResourceFailure::IncompatibleAsset, Context);
-			return false;
+			for (const auto& Layout : Output.CollectionLayouts)
+			{
+				const auto Input = std::ranges::find(Collections, Layout.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
+				const std::string_view Path = Input == Collections.end() ? std::string_view{} : Input->AssetPath;
+				auto* Asset = FindMaterialUniformCollection(*Owner, Layout.CollectionId, Path);
+				if (!Asset) return Fail(std::format("Missing material parameter collection {} ({}).", Layout.CollectionId.ToString(), Path));
+				const auto Current = Asset->BuildLayout();
+				if (!Current || !Layout.HasCompatibleSchema(*Current))
+					return Fail(std::format("Material parameter collection {} schema differs from the shader map.", Layout.CollectionId.ToString()));
+			}
 		}
-		auto Bound = MaterialBuildPrivate::BindCompiledCollections(*Map, Collections, Owner);
-		if (!Bound)
-		{
-			Diagnostics.push_back({.Message = std::move(Bound.error())});
-			RetireProgram(EMaterialResourceFailure::IncompatibleAsset, Context);
-			return false;
-		}
-		SetGameThreadShaderMap(Owner, std::move(Map), std::move(*Bound), Context);
+		SetGameThreadShaderMap(Owner, std::move(Map), Context);
 		if (Owner) MaterialReload::Track(shared_from_this());
 		return true;
 	}
@@ -166,11 +158,10 @@ namespace Durin
 		BeginRequest(Owner);
 		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && IsMaterialCompilationAcceptingRequests())
 		{
-			CacheInfo = {.bRetainedHit = true};
 			return InstallCompiledShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, Context);
 		}
 		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
-		auto Snapshot = CaptureGraph(Owner, Id.Digest, Environment, Selection, CaptureErrors);
+		auto Snapshot = CaptureGraph(Owner, Id.Digest, Environment, *Selection, CaptureErrors);
 		if (!Snapshot)
 		{
 			Diagnostics = std::move(CaptureErrors);
@@ -186,10 +177,6 @@ namespace Durin
 		CheckMaterialCompileGameThread();
 		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this());
 
-		auto& NextId = Material.CompilationState.NextRequestId;
-		if (!++NextId) ++NextId;
-		RequestId = NextId;
-		CacheInfo = {};
 		if (Configuration == Material.GetRenderingConfiguration())
 		{
 			Material.CompilationState.SubmittedRevision = Material.CompilationState.AuthoredRevision;
@@ -231,10 +218,6 @@ namespace Durin
 		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
 		CompilationState.LastObservedShaderProperties =
 			CanonicalizeMaterialShaderProperties(GetStaticProperties());
-		if (const auto Resource = GetDefaultCompilationResource())
-		{
-			Resource->CacheInfo = {};
-		}
 		CompilationState.EditCompileDeadline.reset();
 		if (Mode == EMaterialEditCompileMode::Automatic)
 			CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
@@ -264,7 +247,8 @@ namespace Durin
 			RetireProgram(EMaterialResourceFailure::Compilation, Context);
 			return false;
 		};
-		if (auto Error = ValidateMaterialCompileRequest(Input, Environment); !Error.empty()) return Fail(std::move(Error));
+		if (auto Valid = ValidateMaterialConfiguration(Input.IR.GetDomain(), Input.StaticProperties); !Valid)
+			return Fail(Valid.error());
 		if (!Id.IsValid()) return Fail("Material compilation requires a valid shader map ID.");
 		if (!Manager.Accepting) return Fail("Shader compilation manager is stopped.");
 
@@ -274,7 +258,6 @@ namespace Durin
 		if (auto Resident = FMaterialShaderMap::FindId(Id))
 		{
 			Lock.unlock();
-			CacheInfo.bRetainedHit = true;
 			return InstallCompiledShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
 				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, Context);
 		}
@@ -286,7 +269,6 @@ namespace Durin
 			Map->ShaderMapId = Id;
 			FMaterialShaderMap::AcquireCompilingId(Map);
 		}
-		CacheInfo.bSharedCompilation = Joined;
 		SetCompilingShaderMap(*Map, std::move(Capture), std::move(Layout));
 		const auto Track = [&] {
 			Lock.unlock();
@@ -330,13 +312,7 @@ namespace Durin
 			return false;
 		}
 		const auto& Input = Capture->Graph;
-		for (const auto& Diagnostic : CompilingMap.CompileDiagnostics)
-		{
-			if (Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
-			auto& Local = Diagnostics.emplace_back(Diagnostic);
-			if (Local.Message.size() > MaterialProgramMaxDiagnosticMessageBytes)
-				Local.Message.resize(MaterialProgramMaxDiagnosticMessageBytes);
-		}
+		Diagnostics = CompilingMap.CompileDiagnostics;
 		if (!Result)
 		{
 			if (Diagnostics.empty()) Diagnostics.push_back({.Message = "Material compile request completed without a result."});

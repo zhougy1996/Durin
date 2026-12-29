@@ -20,17 +20,6 @@
 
 namespace Durin
 {
-	auto FShaderCompilingManager::BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
-		FMaterialShaderMapLayoutPtr Layout) -> std::shared_ptr<FMaterialResource>
-	{
-		const auto& Env = Input.Environment;
-		const auto Backend = IsMetalShaderTarget(Env.Target) ? ERHIBackend::Metal : ERHIBackend::Vulkan;
-		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Env.FeatureLevel, Env.Quality, Backend});
-		auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input));
-		Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout), Id);
-		return Resource;
-	}
-
 	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void
 	{
 		const auto Target = Preparation.GetPlatform();
@@ -40,19 +29,19 @@ namespace Durin
 
 		struct FMaterialCookWork
 		{
-			std::vector<std::shared_ptr<FMaterialResource>> Resources;
+			std::vector<FMaterialCookRequest> Requests;
 			// A canceled batch drains only tasks that lost their last consumer.
 			std::vector<uint64> Draining;
 
 			auto Cancel() -> void
 			{
 				auto& Manager = FShaderCompilingManager::Get();
-				for (const auto& Resource : Resources)
-					if (const auto Id = Manager.RemoveCompilingDependency(Resource)) Draining.push_back(Id);
+				for (const auto& Request : Requests)
+					if (const auto Id = Manager.RemoveCompilingDependency(Request.Resource)) Draining.push_back(Id);
 			}
 		};
 		auto Work = std::make_shared<FMaterialCookWork>();
-		Work->Resources.reserve(Count);
+		Work->Requests.reserve(Count);
 		Preparation.CancelWork = [Work] { Work->Cancel(); };
 		Preparation.WaitWork = [Work] {
 			for (const auto Id : Work->Draining) FShaderCompilingManager::Get().FinishCompilation(Id);
@@ -62,8 +51,9 @@ namespace Durin
 			if (Preparation.Result && !Preparation.CheckCancellation())
 			{
 				bool Pending = false;
-				for (const auto& Resource : Work->Resources)
+				for (const auto& Request : Work->Requests)
 				{
+					const auto& Resource = Request.Resource;
 					const auto Id = Resource->GetGameThreadCompilingShaderMapId();
 					if (Id && Manager.IsCompiling(Id)) { Pending = true; continue; }
 					if (Id) Resource->FinishCompilation();
@@ -85,13 +75,13 @@ namespace Durin
 				return true;
 			}
 			FByteBuffer Bytes;
-			const auto Encoded = FMaterialCookedMapCodec::Encode(Work->Resources, Platform, Bytes);
+			const auto Encoded = FMaterialCookedMapCodec::Encode(Work->Requests, Platform, Bytes);
 			if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
 			auto Bulk = FBulkData::TryCreateDetached(Bytes);
 			if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
 			Preparation.Primary = std::move(*Bulk);
-			for (const auto& Resource : Work->Resources)
-				for (const auto& Shader : Resource->GetGameThreadShaderMap()->CompiledShaders)
+			for (const auto& Request : Work->Requests)
+				for (const auto& Shader : Request.Resource->GetGameThreadShaderMap()->CompiledShaders)
 					Preparation.MaterialShaderCode.try_emplace(Shader.GetCodeHash(), Shader.GetCode());
 			return true;
 		};
@@ -111,15 +101,19 @@ namespace Durin
 				Work->Cancel();
 				return;
 			}
-			auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment), Selection);
+			auto Snapshot = CaptureMaterialGraph(*this, Environment, *Selection);
 			if (!Snapshot)
 			{
-				Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")};
+				Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.error(), "Material Cook snapshot failed.")};
 				Work->Cancel();
 				return;
 			}
-			auto& Resource = Work->Resources.emplace_back(FShaderCompilingManager::BeginMaterialCook(
-				std::move(*Snapshot.Snapshot), *Built, std::move(Selection)));
+			auto& Request = Work->Requests.emplace_back();
+			Request.Collections = Snapshot->Collections;
+			auto& Resource = Request.Resource;
+			Resource = std::make_shared<FMaterialResource>(Configuration);
+			auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(*Snapshot));
+			Resource->BeginCompileShaderMap(std::move(Capture), std::move(Environment), nullptr, std::move(Selection), *Built);
 			if (Resource->GetResourceStatus().State == EMaterialResourceState::Failed)
 			{
 				Preparation.Result = {EObjectCookError::Preparation,

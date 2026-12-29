@@ -2,7 +2,6 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "MaterialEditCompileQueue.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialTranslation.h"
 #endif
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -252,35 +251,6 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto GenerateMaterialProgramSlang(const DMaterialInterface& Material, FMaterialShaderMapId Displayed)
-		-> FMaterialSourceGenerationResult
-	{
-		CheckMaterialQueryThread();
-		const auto Unavailable = [](std::string Reason) -> FMaterialSourceGenerationResult {
-			return {.Diagnostics = {{.Message = std::move(Reason)}}};
-		};
-		const auto* Resource = Material.GetMaterialResource();
-		if (!Resource || !Resource->GetResourceStatus().IsReady() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
-			return Unavailable("Whole-material source requires a current authored request.");
-		const auto Map = Resource->GetGameThreadShaderMap();
-		if (Map->ShaderMapId != Displayed)
-			return Unavailable("The displayed material shader map is stale.");
-
-		FMaterialCompilerEnvironment Environment;
-		FMaterialShaderMapLayoutPtr Selection;
-		const auto Id = BuildMaterialShaderMapId(Environment, Material, Resource->Configuration, Selection);
-		if (!Id) return Unavailable(Id.error());
-		if (*Id != Displayed) return Unavailable("Current material inputs differ from the displayed shader map.");
-		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
-		if (!Snapshot) return {.Diagnostics = std::move(Snapshot.Diagnostics)};
-		const auto& Input = *Snapshot.Snapshot;
-		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
-			return Unavailable(std::move(Error));
-		auto Translation = MaterialBuildPrivate::TranslateValidatedMaterialGraph(Input, Input.Environment, std::move(Selection), *Id);
-		if (!Translation) return {.Diagnostics = std::move(Translation.Diagnostics)};
-		return GenerateWholeMaterialSlang(Translation);
-	}
-
 	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
 		-> std::optional<FMaterialProgramStatistics>
 	{
@@ -289,17 +259,11 @@ namespace Durin
 		if (!Resource || !Resource->GetResourceStatus().IsReady()) return {};
 		const auto& Program = Resource->GetGameThreadShaderMap();
 		FMaterialProgramStatistics Result;
-		Result.ProgramIdentity = Program->ShaderMapId;
-		Result.LiveValueCount = Program->LiveValueCount;
 		const auto& Uniforms = Program->GetUniformExpressionSet();
-		Result.NumericInputCount = Uniforms.NumericParameters.size();
 		Result.TextureCount = Uniforms.TextureParameters.size();
 		Result.PreshaderInstructionCount = Uniforms.Preshader.Instructions.size();
-		Result.OutputSlotCount = Uniforms.Layout.OutputSlotCount();
 		Result.UniformPayloadBytes = Uniforms.Layout.UniformPayloadSize;
-		Result.ScratchBytes = Uniforms.Preshader.ScratchSlots * 4 * sizeof(float);
 		Result.CompiledShaderCount = Program->CompiledShaders.size();
-		Result.DependencyCount = Program->Dependencies.size();
 		Result.CompileTime = Program->CompileTime;
 		for (const auto& Shader : Program->CompiledShaders)
 		{
@@ -315,41 +279,6 @@ namespace Durin
 		return Result;
 	}
 #endif
-	auto GetLoadedMaterialFamilyStatistics(const DMaterialInterface& Material)
-		-> FLoadedMaterialFamilyStatistics
-	{
-		CheckMaterialQueryThread();
-		FLoadedMaterialFamilyStatistics Result;
-		FResolvedMaterialProperties Resolved;
-		if (!ResolveMaterialProperties(Material, Resolved)) return Result;
-		auto* Root = Cast<DMaterialInterface>(Resolved.Root.ResolveObjectPtr());
-		if (!Root) return Result;
-		std::vector<FMaterialShaderMapId> Programs;
-		std::vector<FMaterialStaticProperties> StaticConfigurations;
-		for (const FObjectKey Key : GetLoadedMaterialDependents(Root))
-		{
-			auto* Owner = Cast<DMaterialInterface>(Key.ResolveObjectPtr());
-			if (!Owner || Owner->IsDynamicInstance()) continue;
-			++Result.LoadedOwnerCount;
-			const auto& Status = Owner->GetMaterialResourceStatus();
-			const bool bPending = Status.State == EMaterialResourceState::Preparing;
-			const bool bFailed = Status.State == EMaterialResourceState::Failed;
-			Result.PendingOwnerCount += bPending;
-			Result.FailedOwnerCount += bFailed;
-			const auto* Resource = Owner->GetMaterialResource();
-			if (!Resource || !Resource->GetGameThreadShaderMap()) continue;
-			const auto& Program = Resource->GetGameThreadShaderMap();
-			++Result.AcceptedOwnerCount;
-			if (!std::ranges::contains(Programs, Program->ShaderMapId))
-				Programs.push_back(Program->ShaderMapId);
-			const auto& Properties = Resource->GetEffectiveProperties();
-			if (!std::ranges::contains(StaticConfigurations, Properties))
-				StaticConfigurations.push_back(Properties);
-		}
-		Result.DistinctProgramCount = Programs.size();
-		Result.DistinctStaticConfigurationCount = StaticConfigurations.size();
-		return Result;
-	}
 
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInterface::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void

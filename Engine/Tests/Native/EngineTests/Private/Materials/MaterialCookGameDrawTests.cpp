@@ -18,15 +18,15 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Misc/FileHelper.h"
 #include "Yaml/Yaml.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCookedShaderTestSupport.h"
-#include "Shader/MaterialShader.h"
+#include "MaterialDrawBindings.h"
 #include "RendererModule.h"
-#include "Rendering/StaticMeshBatchBinding.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "InspectionMaterialTestSupport.h"
@@ -139,15 +139,8 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 			Base->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 			const auto Map = Base->GetGameThreadShaderMap(Level);
 			ASSERT_TRUE(Map);
-			const auto Local = FStaticMeshBatchBinding::StaticType();
-			ASSERT_TRUE(Local);
-			const auto& Types = FShaderType::GetTypeList();
-			const auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
-			ASSERT_NE(Shader, Types.end());
-			FMaterialShaderTypes FragmentType;
-			FragmentType.AddShaderType(*Shader);
-			FMaterialShaders Selected;
-			ASSERT_TRUE(Map->TryGetShaders(FragmentType, Local, Selected));
+			const auto Selected = Testing::SelectDrawShader(*Map, {"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
+			ASSERT_TRUE(Selected);
 #if DURIN_WITH_EDITOR
 			FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
 			const auto Copied = Transfer.AddPackage(Base->GetPackage());
@@ -190,6 +183,10 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 	{
 		ASSERT_TRUE(Material->GetMaterialResourceStatus(Level).IsReady())
 			<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Level));
+		const auto Program = Material->GetGameThreadShaderMap(Level);
+		ASSERT_TRUE(Program);
+		EXPECT_TRUE(Program->FindParameterInput({.Name = "HalfRoughness"}));
+		EXPECT_FALSE(Testing::SelectDrawShader(*Program, {"FHitProxyFragmentShader", 0, "LocalVertexFactory"}));
 		const auto& Properties = Material->GetStaticProperties();
 		if (Index != Parent)
 		{
@@ -224,7 +221,10 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 			auto* State = World->GetSubsystem<DMaterialParameterCollectionSubsystem>();
 			ASSERT_TRUE(State);
 			const FVector4 Override(-.8, 0, .6, 0);
+			const FVector4 ExpectedDefault(0.8, 0, 0.6, 0);
 			FVector4 Value;
+			ASSERT_TRUE(State->GetValue(*Defaults, "DefaultNormal", Value));
+			EXPECT_EQ(Value, ExpectedDefault);
 			ASSERT_TRUE(State->SetValue(*Defaults, "DefaultNormal", Override));
 			World->SendAllEndOfFrameUpdates();
 			ASSERT_TRUE(State->GetValue(*Defaults, "DefaultNormal", Value));
@@ -232,7 +232,7 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 			ASSERT_TRUE(State->ClearValue(*Defaults, "DefaultNormal"));
 			World->SendAllEndOfFrameUpdates();
 			ASSERT_TRUE(State->GetValue(*Defaults, "DefaultNormal", Value));
-			EXPECT_EQ(Value, Defaults->GetDeclarations().front().DefaultValue);
+			EXPECT_EQ(Value, ExpectedDefault);
 		};
 		VerifyUpdate();
 		World->CleanupWorld();
@@ -257,13 +257,19 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 		EXPECT_EQ(Local.GetScalar(), .5f);
 		ASSERT_TRUE(Dynamic->SetScalarParameterValue(Gain.Name, 0.f));
 		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Gain));
-		for (const float Value : {0.f, .25f})
-		{
+		const auto* Proxy = Dynamic->GetRenderProxy(Level, EMaterialQualityLevel::High);
+		ASSERT_TRUE(Proxy);
+		const auto CheckRoughness = [&](float Value, bool Expected) {
 			ASSERT_TRUE(Dynamic->SetScalarParameterValue("HalfRoughness", Value));
-			float Actual = 0.f;
-			ASSERT_TRUE(Dynamic->GetScalarParameterValue("HalfRoughness", Actual));
-			EXPECT_FLOAT_EQ(Actual, Value);
-		}
+			EnqueueRenderCommand("EvaluateCookedRoughness", [Proxy, Expected](FRHICommandListImmediate&) {
+				EXPECT_EQ(Proxy->EvaluateUniformExpressions_RenderThread(), Expected);
+			});
+			FlushRenderingCommands();
+		};
+		// The cooked graph adds HalfRoughness to itself. A finite input can still overflow.
+		CheckRoughness(0.f, true);
+		CheckRoughness(std::numeric_limits<float>::max(), false);
+		CheckRoughness(.25f, true);
 		ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(Gain));
 	}
 }

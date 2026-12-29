@@ -17,6 +17,14 @@ namespace Durin
 		return Keys;
 	}();
 
+#if DURIN_WITH_EDITOR
+	struct FMaterialCookRequest
+	{
+		std::shared_ptr<FMaterialResource> Resource;
+		std::vector<FMaterialParameterCollectionLayout> Collections;
+	};
+#endif
+
 	struct FDecodedMaterialMap
 	{
 		std::shared_ptr<const FMaterialShaderMap> Map;
@@ -26,13 +34,13 @@ namespace Durin
 	// Borrows the bulk read. Opening validates the envelope once, decoding admits one section.
 	struct FMaterialCookedMapCodec
 	{
-		ENGINE_API static auto Open(FByteView Bytes, ECookTargetPlatform Platform)
+		static auto Open(FByteView Bytes, ECookTargetPlatform Platform)
 			-> std::expected<FMaterialCookedMapCodec, std::string>;
-		ENGINE_API auto Decode(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const
+		auto Decode(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const
 			-> std::expected<FDecodedMaterialMap, std::string>;
 
 #if DURIN_WITH_EDITOR
-		ENGINE_API static auto Encode(std::span<const std::shared_ptr<FMaterialResource>> Resources,
+		static auto Encode(std::span<const FMaterialCookRequest> Requests,
 			ECookTargetPlatform Platform, FByteBuffer& Bytes) -> std::expected<void, std::string>;
 		auto CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>;
 #endif

@@ -434,13 +434,16 @@ TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatchAndSup
 {
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	auto& Source = Function->GetGraphChanges();
-	int FirstCalls = 0, DetachedCalls = 0;
-	FDelegateHandle Detached;
-	const auto First = Source.Subscribe(*Function.Get(), [&](const auto&) {
-		++FirstCalls;
-		Source.Unsubscribe(Detached);
+	int Calls = 0;
+	FDelegateHandle First, Second;
+	First = Source.Subscribe(*Function.Get(), [&](const auto&) {
+		++Calls;
+		Source.Unsubscribe(Second);
 	});
-	Detached = Source.Subscribe(*Function.Get(), [&](const auto&) { ++DetachedCalls; });
+	Second = Source.Subscribe(*Function.Get(), [&](const auto&) {
+		++Calls;
+		Source.Unsubscribe(First);
+	});
 	const auto Original = Function->GetFunctionPresentation();
 	auto Moved = Original;
 	Moved.Nodes[0].X += 40;
@@ -449,13 +452,13 @@ TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatchAndSup
 		ASSERT_TRUE(Function->SetFunctionPresentation(Moved));
 		ASSERT_TRUE(Function->SetFunctionPresentation(Original));
 	}
-	EXPECT_EQ(FirstCalls, 0);
+	EXPECT_EQ(Calls, 0);
 	ASSERT_TRUE(Function->SetFunctionPresentation(Moved));
-	EXPECT_EQ(FirstCalls, 1);
-	EXPECT_EQ(DetachedCalls, 0);
+	EXPECT_EQ(Calls, 1);
 	Source.Unsubscribe(First);
+	Source.Unsubscribe(Second);
 	ASSERT_TRUE(Function->SetFunctionPresentation(Original));
-	EXPECT_EQ(FirstCalls, 1);
+	EXPECT_EQ(Calls, 1);
 }
 
 TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)

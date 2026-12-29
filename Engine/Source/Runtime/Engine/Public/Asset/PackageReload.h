@@ -50,15 +50,6 @@ namespace Durin
 		Retire,
 	};
 
-	// Optional owned details supplied by an asset family. The common API has no
-	// dependency on that family's compiler or resource types.
-	class FPackageReloadDiagnosticDetails
-	{
-	public:
-		virtual ~FPackageReloadDiagnosticDetails() = default;
-		virtual auto GetSummary() const -> std::string = 0;
-	};
-
 	struct FPackageReloadDiagnostic
 	{
 		FPackagePath PackagePath;
@@ -70,7 +61,6 @@ namespace Durin
 		uint64 Actual = 0;
 		uint64 Maximum = 0;
 		std::string Message;
-		std::shared_ptr<const FPackageReloadDiagnosticDetails> Details;
 		std::optional<UnifiedError::FError> Cause;
 	};
 

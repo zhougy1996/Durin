@@ -33,14 +33,6 @@ namespace Durin
 		auto FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult;
 		auto CancelAllCompilation() -> void;
 
-		// Detached cook resources report submission errors and completion through their compile status.
-		static auto BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
-			std::shared_ptr<const FMaterialShaderMapLayout> Layout) -> std::shared_ptr<FMaterialResource>;
-
-		// Wait for the worker. Consumers keep the result registered until delivery or cancellation.
-		auto FinishCompilation(uint64 CompilingId) -> void;
-		auto IsCompiling(uint64 CompilingId) const -> bool;
-
 		auto Start() -> FAssetCompilerStartResult override;
 		auto GetNumRemainingAssets() const -> uint64 override;
 		auto ProcessAsyncTasks(const FAssetCompileProcessParams& Params) -> void override;
@@ -53,6 +45,9 @@ namespace Durin
 		friend class DMaterialInterface;
 		friend struct FMaterial;
 		friend ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
+		// Waiting for a worker leaves its result available to consumers until delivery or cancellation.
+		auto FinishCompilation(uint64 CompilingId) -> void;
+		auto IsCompiling(uint64 CompilingId) const -> bool;
 		FShaderCompilingManager();
 		struct FJobGroup;
 		auto FinishShaderJobs() -> void;

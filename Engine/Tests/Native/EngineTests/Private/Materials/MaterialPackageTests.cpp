@@ -5,7 +5,7 @@
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionArithmetic.h"

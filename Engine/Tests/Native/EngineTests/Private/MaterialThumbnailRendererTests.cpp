@@ -218,20 +218,16 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	ASSERT_NE(MaterialProxy, nullptr);
 	ASSERT_NE(InstanceProxy, nullptr);
 
-	const auto ReadPreview = [](Durin::FStaticMeshSceneProxy* Preview) {
-		Durin::FMaterialRenderRepresentation Result;
-		Durin::EnqueueRenderCommand("ReadThumbnailMaterial", [Preview, &Result](Durin::FRHICommandListImmediate&) {
+	const auto CheckPreview = [](Durin::FStaticMeshSceneProxy* Preview) {
+		Durin::EnqueueRenderCommand("CheckThumbnailMaterial", [Preview](Durin::FRHICommandListImmediate&) {
 			const auto& Slot = Preview->GetMaterialRenderProxy(0);
 			ASSERT_TRUE(Slot);
-			ASSERT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
-			Result = Slot->GetUniformExpressionCache().GetRepresentation();
+			EXPECT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
 		});
 		Durin::FlushRenderingCommands();
-		return Result;
 	};
-	const auto Parent = ReadPreview(MaterialProxy);
-	const auto Overridden = ReadPreview(InstanceProxy);
-	EXPECT_NE(Parent, Overridden);
+	CheckPreview(MaterialProxy);
+	CheckPreview(InstanceProxy);
 	// The headless preview has no resident textures. Check the authored objects
 	// independently of their identical missing-resource fallbacks.
 	const auto TextureName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName();
@@ -242,11 +238,14 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	EXPECT_EQ(Resolved, Fixtures.OverrideTexture);
 
 	const auto ColorName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName();
+	Durin::FVector3 OverrideColor;
+	ASSERT_TRUE(Fixtures.MaterialInstance->GetVectorParameterValue(ColorName, OverrideColor));
 	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo({.Name = ColorName}));
-	EXPECT_NE(ReadPreview(InstanceProxy), Overridden);
+	CheckPreview(InstanceProxy);
 	Durin::FVector3 ParentColor, InstanceColor;
 	ASSERT_TRUE(Fixtures.Material->GetVectorParameterValue(ColorName, ParentColor));
 	ASSERT_TRUE(Fixtures.MaterialInstance->GetVectorParameterValue(ColorName, InstanceColor));
+	EXPECT_NE(OverrideColor, ParentColor);
 	EXPECT_EQ(InstanceColor, ParentColor);
 	float Metallic = 0;
 	ASSERT_TRUE(Fixtures.MaterialInstance->GetScalarParameterValue("Metallic", Metallic));

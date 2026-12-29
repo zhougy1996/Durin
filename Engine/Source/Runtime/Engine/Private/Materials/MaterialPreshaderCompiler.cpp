@@ -2,16 +2,14 @@
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "MaterialNumericOperations.h"
-#include "MaterialUniformExpressionBuilder.h"
 #include "MaterialPreshaderValidation.h"
 
 namespace Durin
 {
-	auto FUniformExpressionBuilder::DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-		-> std::expected<FUniformExpressionBuilder, FMaterialLayoutValidationResult>
+	static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+		-> std::expected<FUniformExpressionData, FMaterialLayoutValidationResult>
 	{
-		FUniformExpressionBuilder Builder;
-		auto& Result = Builder.Data;
+		FUniformExpressionData Result;
 		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
 			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
 		for (const auto& Parameter : Parameters)
@@ -28,17 +26,23 @@ namespace Durin
 				Result.NumericParameters.push_back({Parameter.Id, Parameter.Type});
 			}
 		}
-		return Builder;
+		return Result;
 	}
 
-	auto FUniformExpressionBuilder::Finalize(const FMaterialResourceLimits& Limits) && -> FUniformProgramResult
+	// Pack widest first, leaving free lanes at the end of each slot.
+	static auto AllocateOutput(FMaterialPreshader& Program, uint8 Width) -> std::optional<uint16>
 	{
-		const auto Slots = Data.Preshader.OutputWidths.size();
-		if (Slots > FMaterialPreshader::MaxOutputs)
-			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
-		Data.Layout.UniformPayloadSize = MaterialUniformHeaderBytes + static_cast<uint32>(Slots) * 16;
-		Data.Layout.Identity = ComputeRenderLayoutIdentity(Data.Layout);
-		return FUniformProgramAdmission::Admit(std::move(Data), Limits);
+		auto& Widths = Program.OutputWidths;
+		const auto It = std::ranges::find_if(Widths, [Width](uint8 Used) { return Used + Width <= 4; });
+		if (It == Widths.end())
+		{
+			if (Widths.size() >= FMaterialPreshader::MaxOutputs) return {};
+			Widths.push_back(Width);
+			return static_cast<uint16>(4 * (Widths.size() - 1));
+		}
+		const auto Offset = static_cast<uint16>(4 * (It - Widths.begin()) + *It);
+		*It += Width;
+		return Offset;
 	}
 
 	namespace
@@ -92,7 +96,7 @@ namespace Durin
 		auto SelectShaderUses(const MIR::FValueList& Values, FLinkedMaterialEvaluation& Evaluation,
 			std::span<FValuePlan> Plans) -> void
 		{
-			std::vector<bool> Needed(Values.size()), Vertex(Values.size()), Pixel(Values.size());
+			std::vector<bool> Needed(Values.size());
 			for (auto& [Variant, Entry] : Evaluation.Entries)
 			{
 				std::fill(Needed.begin(), Needed.end(), false);
@@ -101,11 +105,9 @@ namespace Durin
 						if (Root.bExpression) Needed[Root.ExpressionIndex] = true;
 				if (Entry.bVertex)
 					for (const auto& Crossing : Evaluation.Interpolators) Needed[Crossing.VertexValue] = true;
-				auto& Stage = Entry.bVertex ? Vertex : Pixel;
 				for (const auto Index : Entry.Nodes | std::views::reverse)
 				{
 					if (!Needed[Index]) continue;
-					Stage[Index] = true;
 					if (Plans[Index].Dependency == EDependency::Parameter)
 						Plans[Index].bOutput = true;
 					else if (!Values[Index].As<MIR::FVertexInterpolator>())
@@ -113,8 +115,6 @@ namespace Durin
 				}
 				std::erase_if(Entry.Nodes, [&](uint32 Index) { return !Needed[Index]; });
 			}
-			std::erase_if(Evaluation.VertexNodes, [&](uint32 Index) { return !Vertex[Index]; });
-			std::erase_if(Evaluation.WholePixel.Nodes, [&](uint32 Index) { return !Pixel[Index]; });
 		}
 
 		// A physical range is reclaimed only after the last read of any of its views.
@@ -219,9 +219,10 @@ namespace Durin
 				for (const auto Input : Values[Index].GetUses()) Plans[Input].bNeeded = true;
 		}
 
-		auto Builder = FUniformExpressionBuilder::DeclareInputs(Inputs);
-		if (!Builder) return std::unexpected(Builder.error());
-		const auto& Uniforms = Builder->GetData();
+		auto Declared = DeclareInputs(Inputs);
+		if (!Declared) return std::unexpected(Declared.error());
+		auto& Uniforms = *Declared;
+		auto& Program = Uniforms.Preshader;
 		for (auto& [Variant, Entry] : Evaluation.Entries)
 			for (const auto Index : Entry.Nodes)
 				if (const auto* Parameter = Values[Index].As<MIR::FParameter>())
@@ -239,7 +240,7 @@ namespace Durin
 			{
 				auto& Plan = Plans[Index];
 				if (Plan.Owner != Index || !Plan.bOutput || Plan.Width != Width) continue;
-				const auto Offset = Builder->AllocateOutput(Width);
+				const auto Offset = AllocateOutput(Program, Width);
 				if (!Offset) return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
 				Plan.Offset = *Offset;
 			}
@@ -252,11 +253,11 @@ namespace Durin
 			if (!Plan.Width || Plan.Owner != Index || Plan.Opcode) continue;
 			if (!Plan.bOutput) Plan.Offset = Scratch.Allocate(Plan.Width);
 			if (Plan.Input)
-				Builder->AddLoad({*Plan.Input, Plan.Offset, Plan.FirstInputLane, Plan.Width});
+				Program.Loads.push_back({*Plan.Input, Plan.Offset, Plan.FirstInputLane, Plan.Width});
 			else
 			{
 				const auto& V = Values[Index].Get<MIR::FConstant>().Literal;
-				Builder->AddConstant({Plan.Offset, Plan.Width, {V.X, V.Y, V.Z, V.W}});
+				Program.Constants.push_back({Plan.Offset, Plan.Width, {V.X, V.Y, V.Z, V.W}});
 			}
 		}
 
@@ -282,10 +283,12 @@ namespace Durin
 					Instruction.Swizzle |= Mask->Components[I] << (2 * I);
 			if (!Plan.bOutput) Plan.Offset = Scratch.Allocate(Plan.Width);
 			Instruction.Destination = Plan.Offset;
-			Builder->AddInstruction(Instruction);
+			Program.Instructions.push_back(Instruction);
 		}
-		Builder->SetScratchSlots(static_cast<uint16>(Scratch.Occupied.size()));
-		return std::move(*Builder).Finalize(Limits);
+		Program.ScratchSlots = static_cast<uint16>(Scratch.Occupied.size());
+		Uniforms.Layout.UniformPayloadSize = MaterialUniformHeaderBytes + static_cast<uint32>(Program.OutputWidths.size()) * 16;
+		Uniforms.Layout.Identity = ComputeRenderLayoutIdentity(Uniforms.Layout);
+		return FUniformProgramAdmission::Admit(std::move(Uniforms), Limits);
 	}
 }
 #endif

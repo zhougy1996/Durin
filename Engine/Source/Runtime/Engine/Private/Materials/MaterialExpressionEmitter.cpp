@@ -20,7 +20,7 @@ namespace Durin::MIR
 			return Fail(std::format("Unregistered custom output definition for {}.", Definition.FunctionName));
 		if (Definition.Outputs.size() != Inputs.size())
 			return Fail(std::format("Invalid custom output arity for {}.", Definition.FunctionName));
-		auto& Roots = Builder.ModuleRoots;
+		auto& Roots = Builder.Module.CustomOutputs();
 		for (size_t Index = 0; Index < Inputs.size(); ++Index)
 		{
 			const auto& Slot = Definition.Outputs[Index];
@@ -28,9 +28,10 @@ namespace Durin::MIR
 			const auto Value = Input.IsConnected() ? ResolveValue(Input) : nullptr;
 			if (!Builder.Result.Diagnostics.empty()) return;
 			if (!Value && Input.OutputIndex != 0) return Fail("Disconnected custom output has an output selector.");
-			if (std::ranges::contains(Roots.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
+			if (std::ranges::contains(Roots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
 				return Fail(std::format("Duplicate custom output {}.", Definition.FunctionName));
-			auto& Root = Roots.CustomOutput(Slot.Id);
+			auto& Root = Roots.emplace_back(FModule::FAttributeRoot{.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
+				.LegalStages = Slot.Semantics.Stages, .Literal = Slot.DefaultValue});
 			if (!Value) continue;
 			const auto Actual = Value->GetSemantics();
 			if (Actual.Type != Slot.Semantics.Type
@@ -254,7 +255,7 @@ namespace Durin::MIR
 		const auto Existing = std::ranges::find(Result.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id);
 		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Builder.Fail("Parameter name has conflicting types.");
 		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
-		if (Result.Parameters.size() > MaterialProgramMaxReferencedParameterCount) return Builder.Fail("Expression parameter count exceeds the bound.");
+		if (Result.Parameters.size() > MaterialMaxParameterDefinitionCount) return Builder.Fail("Expression parameter count exceeds the bound.");
 		return Ref;
 	}
 

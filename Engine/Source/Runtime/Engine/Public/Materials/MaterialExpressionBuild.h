@@ -5,12 +5,10 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialIR.h"
 #include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialTypes.h"
-#include "RHIFeatureLevel.h"
 
 namespace Durin
 {
@@ -56,25 +54,6 @@ namespace Durin
 			}
 			struct FNodeRef { FValueRef Ref; bool bDecodeNormal; };
 			std::variant<FNodeRef, bool, const FAttributes*> Value = FNodeRef{};
-		};
-
-		struct FBuildEnvironment
-		{
-			EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
-			ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-			std::vector<FMaterialStaticBoolValue> StaticBools;
-		};
-		// Detached result. No expression, texture, or callee object is retained.
-		struct FBuildResult
-		{
-			// Completed outcome; diagnostics and payload emptiness do not define success.
-			bool bSucceeded = false;
-			FModule IR;
-			std::vector<uint32> Roots;
-			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-			std::vector<FMaterialParameterCollectionLayout> Collections;
-			std::vector<FMaterialProgramDiagnostic> Diagnostics;
-			explicit operator bool() const { return bSucceeded; }
 		};
 
 		class FGraphBuilderImpl;
@@ -147,13 +126,6 @@ namespace Durin
 				const FMaterialExpressionInput& Override = {}) -> FValueRef;
 			FGraphBuilderImpl& Builder;
 		};
-
-		// Follow connected inputs synchronously on the owning thread.
-		[[nodiscard]] ENGINE_API auto BuildSurface(const FMaterialRootInputs& Outputs,
-			FBuildEnvironment Environment = {}, EMaterialDomain Domain = EMaterialDomain::Surface) -> FBuildResult;
-		[[nodiscard]] ENGINE_API auto BuildGraph(
-			std::span<const FMaterialExpressionInput> Roots,
-			FBuildEnvironment Environment = {}) -> FBuildResult;
 	}
 }
 #endif

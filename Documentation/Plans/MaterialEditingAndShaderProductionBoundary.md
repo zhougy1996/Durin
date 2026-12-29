@@ -2,7 +2,7 @@
 
 Summary: Remove expression editing and shader production from Game while retaining reflected classes, cooked admission, parameter updates and rendering.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 Status: Active
 Completed:
@@ -11,6 +11,58 @@ Completed:
 
 Stages 1–5 complete. Stage 6 passed on Win64. Native macOS qualification
 remains open.
+
+### Stage 5 follow-up
+
+Expression, function and collection tests now compile authored materials at
+the requested quality and feature level. Removed the public snapshot API,
+the detached compiler input and the test graph capture helpers. The compiler
+environment and graph snapshot definitions are private to Engine. Launch
+uses the compile lifecycle header for warmup.
+
+Removed `MaterialTestCompilation.h`. Compiler and GPU tests now request
+rendering through material objects. Cook replay uses the published package
+hashes for fault injection. Metal qualification cooks and reloads assets
+with ShaderBuild unloaded during replay. Removed the manager's standalone
+Cook entry point and the default all-shader dependency inventory.
+
+The compiler now owns the build, adapter and pass revisions used by the
+authored key. Removed tests that edited dependency hashes and version
+fields. A missing factory binding exercises failure without publication.
+
+ShaderMap tests now use compiled materials, typed shader selection and
+named parameter queries. Removed synthetic map construction, raw stage
+lookup helpers and global cache resets from compiler tests.
+
+Removed the compiler test that encoded, edited and resealed material maps.
+The Cook codec and entry selection stay internal to Engine. Existing Game
+replay covers missing stages, recovery and corrupt code on first use.
+These five cleanups received static review only. The runs below predate them.
+
+Collection tests now use authored expressions, world updates, Vulkan
+readback and cooked Game replay. Removed synthetic map assembly and
+payload comparisons. Only Cook requests retain collection snapshots for
+encoding. See [world-scoped collections](../Runtime/Rendering/Materials/MaterialSystem.md#world-scoped-parameter-collections).
+
+Win64 Debug on the working tree based on `0713a4bf2` passed
+`MaterialRuntimeTests`, `MaterialRenderingVulkanTests`, `MaterialCompilerTests`,
+`MaterialCookTests` and `WorldTests` in Editor. Game passed
+`MaterialCookGameDrawTests` and `MaterialGamePreparationTests` using the
+fresh Cook export.
+
+The standalone Uniform test target and its private layout and bytecode
+fixtures have been retired. Editor tests now use compiled expressions.
+Game tests use the cooked instance and its render proxy. The
+[uniform program boundary](../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation)
+describes the current coverage.
+
+Win64 Debug on the working tree based on `ef11dfb55` passed
+`MaterialCompilerTests`, `MaterialRuntimeTests`, `MaterialSceneTests`,
+`MaterialThumbnailTests`, `MaterialSceneTexturesVulkanTests` and
+`MaterialCookTests` in Editor. Both Editor and Game passed
+`MaterialCookGameDrawTests` with that fresh Cook export, including
+overflow and recovery on the same proxy. Game also passed
+`MaterialGamePreparationTests`.
 
 ### Stage 6 result
 
@@ -65,9 +117,9 @@ counters, uniform walk tracing and the runtime inventory reset. Stage 3
 already removed the admission probe. Editor cache diagnostics and
 ShaderBuild profiling still have real consumers.
 
-`MaterialUniformProgramTests` covers immutable reuse, evaluation and
-malformed inputs in both builds. Fixtures share the private layout hash.
-Only Editor tests use the private Preshader codec to generate archives.
+At that revision, `MaterialUniformProgramTests` covered immutable reuse,
+evaluation and malformed inputs in both builds. Its fixtures shared the
+private layout hash. Only Editor tests used the private Preshader codec.
 Removed the exported serialization wrapper, shared representation fixture,
 cache byte assertions and diagnostic prose checks. Cooked startup and
 replay share module checks.

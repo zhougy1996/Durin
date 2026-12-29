@@ -77,16 +77,13 @@ namespace Durin
 
 	auto FMaterial::RetireProgram(EMaterialResourceFailure Reason, FObjectCacheContext* Context) -> void
 	{
-#if DURIN_WITH_EDITOR
-		CacheInfo.bRetainedHit = false;
-#endif
 		ClearAcceptedProgram();
 		Failure = Reason;
 		if (auto* Owner = GetMaterialInterface()) Owner->UpdateMaterialStructure(Context);
 	}
 
 	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-		std::vector<FMaterialParameterCollectionLayout> Bound, FObjectCacheContext* Context) -> void
+		FObjectCacheContext* Context) -> void
 	{
 		const bool MapChanged = this->ShaderMap != ShaderMap;
 		if (MapChanged)
@@ -94,7 +91,6 @@ namespace Durin
 			EffectiveProperties = ShaderMap->GetCompilationOutput().StaticProperties;
 			this->ShaderMap = std::move(ShaderMap);
 		}
-		CollectionBindings = Bound.empty() ? nullptr : std::make_shared<const std::vector<FMaterialParameterCollectionLayout>>(std::move(Bound));
 		Failure = EMaterialResourceFailure::None;
 		if (!Owner) return;
 
@@ -200,7 +196,7 @@ namespace Durin
 			return Fail(EMaterialResourceFailure::IncompatibleAsset, "Cooked material properties or parameters do not match the asset.");
 
 		// Decode already verified the target, permutation and ordered collection layouts.
-		for (auto& Collection : Decoded->Collections)
+		for (const auto& Collection : Decoded->Collections)
 		{
 			FSoftObjectPath Path;
 			auto* Asset = FSoftObjectPath::TryCreate(Collection.AssetPath, Path) ? LoadObject<DMaterialParameterCollection>(Path) : nullptr;
@@ -209,12 +205,11 @@ namespace Durin
 			auto Current = Asset->BuildLayout();
 			if (!Current || !Collection.HasCompatibleSchema(*Current))
 				return Fail(EMaterialResourceFailure::IncompatibleAsset, "Cooked material parameter collection schema differs from the shader map.");
-			Collection = std::move(*Current);
 			if (std::ranges::none_of(Owner.CookedCollections, [Asset](const auto& Item) { return Item.Get() == Asset; }))
 				Owner.CookedCollections.emplace_back(Asset);
 		}
 		Diagnostics.clear();
-		SetGameThreadShaderMap(&Owner, FMaterialShaderMap::Register(std::move(Decoded->Map)), std::move(Decoded->Collections), Context);
+		SetGameThreadShaderMap(&Owner, FMaterialShaderMap::Register(std::move(Decoded->Map)), Context);
 		return true;
 	}
 
@@ -259,12 +254,6 @@ namespace Durin
 		const auto Resource = DrawingOwner->GetCompilationResource(Key, false);
 		return Resource && Resource->ShaderMap == Program->ShaderMap ? Resource : nullptr;
 	}
-	auto DMaterialInterface::GetMaterialRenderParameters(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialUniformInputs
-	{
-		const auto* Resource = GetMaterialResource(Level, Quality);
-		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{};
-	}
-
 	auto DMaterialInterface::GetMaterialResourceStatus(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialResourceStatus
 	{
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality))
@@ -434,7 +423,6 @@ namespace Durin
 						Resource->EffectiveProperties = Program->ShaderMap->GetCompilationOutput().StaticProperties;
 					}
 					Resource->ShaderMap = Program->ShaderMap;
-					Resource->CollectionBindings = Program->CollectionBindings;
 					Resource->Failure = EMaterialResourceFailure::None;
 					Resource->Diagnostics.clear();
 				}

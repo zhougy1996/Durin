@@ -17,7 +17,7 @@ namespace Durin::MIR
 		FValueBuilder(const FValueBuilder&) = delete;
 		auto operator=(const FValueBuilder&) -> FValueBuilder& = delete;
 
-		ENGINE_API auto Emit(FValue&& Value, std::span<const FValueRef> Inputs = {})
+		auto Emit(FValue&& Value, std::span<const FValueRef> Inputs = {})
 			-> std::expected<FValueRef, std::string>;
 		auto Emit(FValue&& Value, std::initializer_list<FValueRef> Inputs)
 		{
@@ -37,7 +37,6 @@ namespace Durin::MIR
 		std::vector<uint32> Depths;
 		size_t Nodes = 0;
 		size_t Links = 0;
-		size_t RemainingText = MaterialProgramMaxInputTextBytes;
 	};
 }
 #endif

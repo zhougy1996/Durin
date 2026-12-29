@@ -127,8 +127,6 @@ namespace Durin
 			Result.Diagnostics.push_back({.NodeId = Id, .Message = std::move(Message)});
 			return Result;
 		};
-		if (Collection.Expressions.size() > MaterialProgramMaxNodeCount)
-			return Fail({}, "Material graph exceeds the node limit.");
 		std::unordered_set<FGuid> NodeIds;
 		for (const auto& Expression : Collection.Expressions)
 			if (!IsValid(Expression.Get()) || !Expression->Id.IsValid() || !NodeIds.insert(Expression->Id).second)

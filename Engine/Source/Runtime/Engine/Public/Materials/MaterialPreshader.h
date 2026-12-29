@@ -24,7 +24,6 @@ namespace Durin
 		uint16 Destination;
 		uint8 FirstLane;
 		uint8 Width;
-		auto operator==(const FMaterialNumericLoad&) const -> bool = default;
 	};
 
 	struct FPreshaderConstant
@@ -32,7 +31,6 @@ namespace Durin
 		uint16 Destination;
 		uint8 Width;
 		std::array<float, 4> Value;
-		auto operator==(const FPreshaderConstant&) const -> bool = default;
 	};
 
 	enum class EPreshaderOpcode : uint8
@@ -49,7 +47,6 @@ namespace Durin
 		std::array<FPreshaderRange, 4> Sources{};
 		uint8 Arity;
 		uint8 Swizzle = 0; // Two bits per result lane, low lane first. Zero also splats a scalar.
-		auto operator==(const FPreshaderInstruction&) const -> bool = default;
 	};
 
 	struct FMaterialPreshader
@@ -70,7 +67,6 @@ namespace Durin
 		std::vector<uint8> OutputWidths;
 		uint16 ScratchSlots = 0;
 
-		auto operator==(const FMaterialPreshader&) const -> bool = default;
 		// Five uint16 counts followed by fixed-width canonical records.
 		static constexpr auto RecordBytes(size_t Inputs, size_t Literals, size_t Ops, size_t Outputs) -> size_t
 		{

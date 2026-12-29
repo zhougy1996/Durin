@@ -1,5 +1,5 @@
 #include "MaterialGraph.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -43,8 +43,6 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextu
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
-	const auto Snapshot = SnapshotMaterialCompilerInput(*Preview, {.CompilerIdentity = "FunctionPreview"});
-	ASSERT_TRUE(Snapshot);
 	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
 	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);

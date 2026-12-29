@@ -75,8 +75,7 @@ namespace Durin
 		std::span<const FGuid> ExpressionIds) -> FMaterialGraphPresentation
 	{
 		FMaterialGraphPresentation Result;
-		Result.Nodes.reserve(std::min<size_t>(
-			Presentation.Nodes.size(), MaterialProgramMaxNodeCount));
+		Result.Nodes.reserve(std::min(Presentation.Nodes.size(), ExpressionIds.size()));
 		std::unordered_set<FGuid> LiveNodes;
 		LiveNodes.reserve(ExpressionIds.size());
 		for (const FGuid& Id : ExpressionIds)
@@ -85,7 +84,6 @@ namespace Durin
 		AddedNodes.reserve(Result.Nodes.capacity());
 		for (const FMaterialGraphNodePresentation& Node : Presentation.Nodes)
 		{
-			if (Result.Nodes.size() >= MaterialProgramMaxNodeCount) break;
 			if (!Node.NodeId.IsValid() || !LiveNodes.contains(Node.NodeId)
 				|| !AddedNodes.insert(Node.NodeId).second
 				|| Node.X < -MaterialGraphPresentationCoordinateLimit

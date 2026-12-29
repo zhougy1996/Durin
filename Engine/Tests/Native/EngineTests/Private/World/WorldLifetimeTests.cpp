@@ -945,9 +945,10 @@ TEST(FWorldTests, EditorAndPlayPublishTheSameCollectionToSeparateScenes)
 	EXPECT_EQ(Scene->CollectionUpdates, 1u);
 	Editor->SendAllEndOfFrameUpdates();
 	EXPECT_EQ(Scene->CollectionUpdates, 2u);
-	const auto Defaults = Collection->BuildDefaultPayload();
-	ASSERT_TRUE(Defaults);
-	EXPECT_EQ(Scene->Collection->Payload, *Defaults);
+	EXPECT_NE(Scene->Collection, EditorSnapshot);
+	FVector4 Current;
+	ASSERT_TRUE(State->GetValue(*Collection, Value.Name, Current));
+	EXPECT_EQ(Current.x, 4.0);
 	Editor->CleanupWorld();
 	MarkObjectHierarchyAsGarbage(Editor);
 	MarkObjectHierarchyAsGarbage(Play);

@@ -21,7 +21,6 @@
 #include "StaticMeshTestAccess.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"

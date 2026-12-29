@@ -388,7 +388,10 @@ transaction, such as the texture update protocol above. Device loss and RHI
 executor failure remain terminal.
 
 Engine render data retains the [finalized material map](../Materials/MaterialShaderStages.md#atomic-admission).
-Each material resource owns its collection bindings. Passes reuse both stages from one factory partition of the selected map. Renderer invalidation drops pass bindings and PSOs
+The map provides collection schemas. Scenes and collection assets provide
+the [bound values](../Materials/MaterialSystem.md#world-scoped-parameter-collections).
+Passes reuse both stages from one factory partition of the selected map.
+Renderer invalidation drops pass bindings and PSOs
 while the active RHI retains its shader modules. Rebuilding the pass does not
 require reading the material graph or recompiling generated code. Recorded
 consumers retain their resource references.

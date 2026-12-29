@@ -22,7 +22,7 @@ namespace Durin::MaterialEditor
 		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Owner.Get());
 		const auto& Presentation = Material ? Material->GetMaterialGraphPresentation().Nodes
 			: Cast<DMaterialFunction>(Owner.Get())->GetFunctionPresentation().Nodes;
-		if (NodeIds.empty() || NodeIds.size() > MaterialProgramMaxNodeCount + (Material ? 1u : 0u))
+		if (NodeIds.empty())
 			return std::nullopt;
 		std::unordered_set<FGuid> Selected(NodeIds.begin(), NodeIds.end());
 		if (Selected.size() != NodeIds.size()) return std::nullopt;
@@ -70,9 +70,7 @@ namespace Durin::MaterialEditor
 
 	auto DMaterialGraph::CanPaste(const FMaterialGraphClipboardPayload& Payload) const -> bool
 	{
-		if (!Owner.IsValid() || Payload.Nodes.empty() || Payload.Nodes.size() > MaterialProgramMaxNodeCount) return false;
-		if (FMaterialExpressionEditing::GetExpressions(*Owner.Get()).size() + Payload.Nodes.size() > MaterialProgramMaxNodeCount)
-			return false;
+		if (!Owner.IsValid() || Payload.Nodes.empty()) return false;
 		return std::ranges::all_of(Payload.Nodes, [&](const auto& Node) {
 			return Node.Expression.IsValid() && Node.Expression->IsAllowedIn(Owner.Get());
 		});

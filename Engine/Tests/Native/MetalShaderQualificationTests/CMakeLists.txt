@@ -29,8 +29,9 @@ durin_add_native_test(MetalShaderQualificationTests
 		Private/MetalShaderQualificationTests/TestEnvironment.cpp
 		Private/MetalShaderQualificationTests.mm
 		Private/MetalMaterialQualificationTests.mm
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer ShaderBuild Slang_Imported
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer ShaderBuild ShaderFormat Slang_Imported
 		${METAL_FRAMEWORK} ${FOUNDATION_FRAMEWORK} spirv-cross-c
+	INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
 	EDITOR_ONLY
 	DATA_FILES
 		"${DURIN_PROJECT_ROOT_DIR}/Shaders/Slang/InstanceCulling.slang"

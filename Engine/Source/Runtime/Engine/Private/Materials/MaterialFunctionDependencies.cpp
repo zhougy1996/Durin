@@ -200,8 +200,6 @@ namespace Durin
 			Height = ChildHeight + 1;
 			return Height;
 		};
-		if (Roots.size() > MaterialProgramMaxNodeCount)
-			return {.Diagnostics = {{.Message = "Function root count exceeds the authored node bound."}}};
 		for (auto* Root : Roots) if (!Visit(Visit, Root, 0)) return Result;
 		Result.bSucceeded = true;
 		return Result;

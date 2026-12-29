@@ -11,6 +11,17 @@ namespace Durin
 
 	auto GetMaterialResourceLimits(const FRHICapabilities* Capabilities) -> FMaterialResourceLimits;
 
+	inline auto BuildCollectionSchemas(std::span<const FMaterialParameterCollectionLayout> Collections)
+		-> std::vector<FMaterialParameterCollectionLayout>
+	{
+		std::vector<FMaterialParameterCollectionLayout> Schemas;
+		Schemas.reserve(Collections.size());
+		for (const auto& Collection : Collections)
+			Schemas.push_back({.CollectionId = Collection.CollectionId, .UniformLayout = Collection.UniformLayout,
+				.SchemaVersion = Collection.SchemaVersion});
+		return Schemas;
+	}
+
 	struct FMaterialParameterCollectionDeclaration;
 	auto BuildCollectionUniformLayout(std::span<const FMaterialParameterCollectionDeclaration> Ordered)
 		-> std::expected<FMaterialCollectionUniformLayout, FMaterialLayoutValidationResult>;
@@ -45,8 +56,7 @@ namespace Durin
 
 	struct FUniformProgramAdmission
 	{
-		// Move only exclusively owned records. Copy candidates with outstanding mutable references.
-		ENGINE_API static auto Admit(FUniformExpressionData Data, const FMaterialResourceLimits& Limits = {})
+		static auto Admit(FUniformExpressionData&& Data, const FMaterialResourceLimits& Limits)
 			-> FUniformProgramResult;
 	};
 }

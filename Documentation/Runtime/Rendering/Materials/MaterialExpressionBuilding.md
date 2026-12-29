@@ -53,9 +53,9 @@ function definition and the arguments for this invocation.
 
 `As<T>()` checks the kind before returning a concrete value. `Visit` covers
 all kinds. `GetUses()` enumerates only the supplied operands, in signature
-order. The builder checks operand references and stores module indices
-before publishing the value. A signature rejects excess capacity, missing
-operands and extra operands before any slot is accessed. Published indices
+order. Expressions pass value references to the emitter. Only the builder
+converts references to indices, checks operand capacity and infers stages.
+Signature validation checks arity before reading any slot. Published indices
 resolve only against earlier values in the same module. Emission checks the
 indices before following them. Graph walks and local value hashing use this same
 order. `FValueList::IndexOf` checks both the stored ordinal and the address
@@ -65,8 +65,7 @@ ordinal is part of a persisted shader map key.
 
 `FModuleBuilder` constructs accepted values in a monotonic arena. The
 pointer index can grow without moving values. `Freeze` consumes the builder,
-captures the domain and both root tables by value, and transfers the arena
-to the module. No mutable root reference points into the frozen tables.
+publishing its arena and root tables together as immutable module storage.
 Capture, workers and translation share that storage. Per-entry selection
 belongs to analysis. A request can outlive the authored objects. Shader jobs
 receive generated source and the effective compilation environment. Neither
@@ -75,9 +74,9 @@ the finished shader map nor the shader cache retains the MIR arena.
 On abort or last release the index supplies the list of objects to destroy
 before the arena frees its pages.
 
-Request admission checks the configuration and producer versions.
-`MIR::Validate` checks detached inputs against explicit parameter declarations,
-including unused values. Entry analysis requires a registered shader map
+Submission checks the material configuration. The compiler includes its
+current build and adapter revisions in the [shader map key](MaterialSystem.md#cook-and-compatibility).
+Entry analysis requires a registered shader map
 layout. Preparation walks the selected roots, builds the active binding layout
 and computes [program and map identities](MaterialSystem.md). Reflected
 expression descriptions supply the editor with creation and pin shapes.
@@ -372,9 +371,10 @@ See [material package versions](../../ObjectSystem/Versioning.md#material-packag
 
 ## Traversal and invocation state
 
-`MIR::BuildGraph` follows explicit roots. `MIR::BuildSurface` follows the named inputs
-of a surface. Both use the same private builder for bounded depth-first
-traversal, function expansion, diagnostics and publication of detached results.
+Material capture starts at the selected material properties and custom
+output terminals. Function previews start at the selected output. The private
+builder borrows the compiler environment for synchronous traversal, function
+expansion and diagnostics. Only a successful capture publishes a detached snapshot.
 `FEmitter` implements value operations, including input conversions, parameter
 reads, switches and attributes. It routes typed operations to one private
 `FValueBuilder` per build for validation, folding and sharing. Expressions
@@ -433,18 +433,15 @@ Builds run synchronously on the owning thread before graph edits or asynchronous
 Expression builders convert their operands before calling `FEmitter::Emit`.
 Emission checks the supplied operand types without inserting casts. Scalar
 expansion uses the same Splat2, Splat3 or Splat4 instruction as an explicit
-splat. Both forms produce identical MIR. Emission and
-detached validation share operand order and type checks,
-depth accounting, literal and swizzle checks, and stage inference. The emitter
-records the inferred stages and folds eligible constant operators. Detached
-validation requires explicit casts and checks the recorded stages against the
-inferred stages, including on unreachable instructions.
+splat. The value builder checks operand order, types and literals, infers
+stages and folds eligible constants. It accounts for expanded nodes, links
+and depth during construction. The size limit for native shader source applies
+to each function body.
 
-Detached validation bounds node, link and depth counts and checks root
-semantics before indexed access. The 1 MiB input text budget counts parameter
-names and native function body bytes per occurrence, including dead nodes,
-before live entry selection. [Generated Slang](MaterialShaderStages.md) has a
-separate limit.
+The builder initializes attribute roots from the definition map. Surface
+capture checks the domain and binds each root with its expected type and
+stage. Custom output terminals check registered slots and reject duplicates
+as they bind. Entry analysis checks live bindings against the request declarations.
 
 For example, `BinaryArithmetic` emits an `FOperator` with the Add selector
 and two ordered inputs. `FTextureRead` starts with the texture and coordinates.
@@ -477,8 +474,8 @@ Each emission returns an `FValueRef`, an alias for `const FValue*` that borrows
 a stable module value. Recursive expression traversal has its own limit.
 MIR depth is computed from stored operands only when inserting a new value.
 Folded paths and repeated references do not increase that depth.
-The builder charges every operation, operand and input text byte before
-simplification and charges each bound root separately. Only stored indices
+The builder counts operations and operands before simplification and charges
+each bound root separately. Only stored indices
 survive in operands and roots. The sharing table belongs to the build.
 Entry analysis preserves the original value indices and sharing.
 
@@ -509,23 +506,25 @@ Missing collection assets/declarations, incompatible types, malformed layouts, t
 source-located diagnostics and publish no partial result.
 See [Material diagnostics](MaterialSystem.md#results-and-diagnostics) for error and location contracts.
 
-The expression tests in `MaterialCompilerTests` cover multi-output sharing,
-function invocation isolation, stable output selectors, normal texture handling,
-pure-math folding and generated intrinsics, geometric semantic mismatches, cycle
-detection, and failed-result publication.
+Expression tests connect typed nodes to a transient `DMaterial` and request
+synchronous rendering at the chosen quality and feature level. A pixel or
+vertex consumer checks whether that material can publish a program.
+Component masks check the channels exposed to downstream nodes. Compiler
+tests inspect the published shader map, parameter lookup and draw bindings.
+Vulkan pixel readback checks arithmetic, mixed widths and channel ordering
+after parameter changes. Metal qualification loads the compiled MSL entry
+points and uses their binding maps for lit, unlit and masked draws.
+These tests pass the evaluated uniform payload to the GPU without decoding
+its layout. Invalid graphs are tested where the error is reported.
 
 ## Compiler input capture
 
-`SnapshotMaterialCompilerInput(Material, Environment)` returns one
-`FMaterialCompilerSnapshotResult`. Its optional `Snapshot` owns the detached
-`MIR::FCompilerInput` and the function-owner stamps used to capture it. Payload
-presence is the sole success condition; default and failed results have no
-payload and failures retain typed diagnostics. A failed retry cannot publish a
-partial input or a mismatched dependency list. A previously captured result
-remains independent of later capture attempts or owner edits.
+Engine resolves the material's dependencies and shader selection before
+capturing the graph. Rendering and Cook pass the selected layout and compiler
+environment by const reference. Capture returns either an owned graph or
+diagnostics. The environment stays with the request. Callers outside Engine
+use material preparation and query the installed program or resource errors.
 
-On the owning thread, capture selects shader entries from the material domain,
-the requested instance's effective static properties and the compiler environment.
 The resolved shader selection records each entry's attribute and custom
 output roots. Capture requests the union of selected attributes and checks
 the shading model's required custom output families even when the color pass

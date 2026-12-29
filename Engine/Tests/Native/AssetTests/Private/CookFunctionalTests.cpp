@@ -57,14 +57,12 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Serialization/BinaryFormat.h"
 #include "Serialization/CustomVersion.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Physics/BodySetup.h"
 
 #include <gtest/gtest.h>
-#include "../../../../Source/Runtime/Engine/Private/Materials/MaterialTranslation.h"
 #include "Shader/ShaderCompilingManager.h"
 
 namespace Durin::Testing

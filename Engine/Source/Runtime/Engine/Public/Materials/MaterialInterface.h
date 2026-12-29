@@ -16,6 +16,7 @@
 #include "Materials/MaterialTypes.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "Materials/MaterialCompileLifecycle.h"
+#include "Shader/MaterialShaderIdentity.h"
 #include "Materials/MaterialProgramTypes.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionInterface.h"
@@ -84,24 +85,10 @@ namespace Durin
 	[[nodiscard]] ENGINE_API auto ResolveMaterialProperties(const DMaterialInterface& Material,
 		FResolvedMaterialProperties& OutProperties) -> std::expected<void, std::string>;
 
-	// Current loaded authored family only. Dynamic instances are deliberately
-	// excluded, and the query never loads a package.
-	struct FLoadedMaterialFamilyStatistics
-	{
-		uint64 LoadedOwnerCount = 0;
-		uint64 AcceptedOwnerCount = 0;
-		uint64 DistinctProgramCount = 0;
-		uint64 DistinctStaticConfigurationCount = 0;
-		uint64 PendingOwnerCount = 0;
-		uint64 FailedOwnerCount = 0;
-	};
-
 #if DURIN_WITH_EDITOR
 	ENGINE_API auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
 		-> std::optional<FMaterialProgramStatistics>;
 #endif
-	ENGINE_API auto GetLoadedMaterialFamilyStatistics(const DMaterialInterface& Material)
-		-> FLoadedMaterialFamilyStatistics;
 
 	struct FMaterialCompilationConfiguration
 	{
@@ -133,9 +120,6 @@ namespace Durin
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Game-thread identity of the base material shared by this instance chain.
 		virtual auto GetMaterialId() const -> FGuid = 0;
-#if DURIN_WITH_EDITOR
-		ENGINE_API auto GetGameThreadCompilingShaderMapId() const -> uint64;
-#endif
 		const FMaterialCompilationConfiguration Configuration;
 		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
 		// Render-thread state changes in command order, independently of the game-thread map.
@@ -156,7 +140,6 @@ namespace Durin
 		virtual auto IsTwoSided() const -> bool = 0;
 		virtual auto GetDepthWritePolicy() const -> EMaterialDepthWritePolicy = 0;
 		virtual auto IsSky() const -> bool = 0;
-		auto GetCollectionBindings() const -> const FMaterialCollectionBindings& { return CollectionBindings; }
 #if DURIN_WITH_EDITOR
 		// The association survives worker completion until delivery or cancellation.
 		auto HasPendingPreparation() const -> bool { return GameThreadCompilingShaderMapId != 0; }
@@ -165,10 +148,10 @@ namespace Durin
 		auto GetResourceDiagnostics() const -> const std::vector<FMaterialProgramDiagnostic>& { return Diagnostics; }
 
 	private:
-		FMaterialCollectionBindings CollectionBindings;
 #if DURIN_WITH_EDITOR
 		friend class FShaderCompilingManager;
 		bool bForCooking = false;
+		auto GetGameThreadCompilingShaderMapId() const -> uint64;
 		uint64 GameThreadCompilingShaderMapId = 0;
 		// Each pending consumer keeps its input until delivery or cancellation.
 		std::shared_ptr<const FMaterialGraphCapture> PendingGraphCapture;
@@ -176,15 +159,10 @@ namespace Durin
 #endif
 		EMaterialResourceFailure Failure = EMaterialResourceFailure::None;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-#if DURIN_WITH_EDITOR
-		FMaterialCompileCacheInfo CacheInfo;
-		uint64 RequestId = 0;
-#endif
 		auto ClearAcceptedProgram() -> void
 		{
 			Failure = EMaterialResourceFailure::None;
 			ShaderMap.reset();
-			CollectionBindings.reset();
 			EffectiveProperties = {};
 			ReleasePSOPrecacheData();
 		}
@@ -218,14 +196,14 @@ namespace Durin
 #endif
 		auto LoadCookedShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool;
 		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
-			std::vector<FMaterialParameterCollectionLayout> Bound, FObjectCacheContext* Context) -> void;
+			FObjectCacheContext* Context) -> void;
 		auto RetireProgram(EMaterialResourceFailure Reason, FObjectCacheContext* Context) -> void;
 #if DURIN_WITH_EDITOR
 		auto InstallCompiledShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
 			const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries,
 			std::span<const FMaterialParameterCollectionLayout> Collections, FObjectCacheContext* Context) -> bool;
 		virtual auto CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
-			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
+			const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection,
 			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> = 0;
 #endif
 	};
@@ -252,7 +230,7 @@ namespace Durin
 		FWeakObjectPtr Material;
 #if DURIN_WITH_EDITOR
 		auto CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
-			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
+			const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection,
 			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> override;
 #endif
 	};
@@ -267,7 +245,6 @@ namespace Durin
 
 		uint64 AuthoredRevision = 1;
 		uint64 SubmittedRevision = 1;
-		uint64 NextRequestId = 0;
 		FMaterialStaticProperties LastObservedShaderProperties;
 		std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
 	};
@@ -360,7 +337,6 @@ namespace Durin
 #endif
 		ENGINE_API auto GetMaterialResourceStatus() const -> FMaterialResourceStatus;
 #if DURIN_WITH_EDITOR
-		ENGINE_API auto GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo;
 		ENGINE_API auto GetMaterialContentRevision() const -> uint64;
 #endif
 
@@ -385,8 +361,6 @@ namespace Durin
 		ENGINE_API auto GetMaterialResource(ERHIFeatureLevel Level,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> const FMaterialResource*;
 		ENGINE_API auto GetMaterialRenderParameters() const -> FMaterialUniformInputs;
-		ENGINE_API auto GetMaterialRenderParameters(ERHIFeatureLevel Level,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialUniformInputs;
 		ENGINE_API auto GetGameThreadShaderMap(ERHIFeatureLevel FeatureLevel,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API auto CacheResourceShadersForRendering(ERHIFeatureLevel FeatureLevel,

@@ -6,7 +6,6 @@
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "DerivedDataRequestOwner.h"
-#include "Materials/MaterialTranslation.h"
 
 namespace Durin
 {
@@ -291,7 +290,7 @@ namespace Durin
 		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerResult Output) {
 			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
 			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {
-				Map->CompleteCompilation(Map->ProcessCompilationResults(std::move(*Translation), std::move(Output), Map->CompileDiagnostics));
+				Map->CompleteCompilation(Map->ProcessCompilationResults(std::move(*Translation), std::move(Output)));
 			});
 		};
 		if (!Pending || Pending->empty())

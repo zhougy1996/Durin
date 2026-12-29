@@ -1,14 +1,16 @@
 #include "Shader/MaterialShader.h"
-#include "../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
+#include "../../MaterialTestGraph.h"
+#include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "NativeAssetEnvironment.h"
 #include "Shader/Shader.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
-#include "../../MaterialTestCompilation.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Tasks/TaskScheduler.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Renderers/MaterialSceneTextures.h"
 #include "Renderers/PostProcessMaterial.h"
 #include "Renderers/PostProcessMaterialInputs.h"
@@ -42,7 +44,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment> Environments;
 }
 
 namespace Durin
@@ -74,7 +76,6 @@ namespace Durin
 TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilteringSubrectResizeAndReversedDepth)
 {
 	using namespace Durin;
-	using Type = EMaterialProgramValueType;
 	Testing::FScopedTaskEnvironment Workers;
 	FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 	FShaderMapBase VertexMap;
@@ -85,7 +86,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
 		IdType::Roughness, IdType::WorldNormal, IdType::GeometricNormal, IdType::ShadingModelID, IdType::AmbientOcclusion};
 	constexpr uint32 Numeric = Linear + 1, Reduction = Numeric + 1, Packed = Reduction + 1;
-	constexpr uint32 ScalarBlend = Packed + 1, VectorBlend = ScalarBlend + 1, FirstChannel = VectorBlend + 1;
+	constexpr uint32 ScalarBlend = Packed + 1, VectorBlend = ScalarBlend + 1, Math = VectorBlend + 1;
+	constexpr uint32 MixedWidth = Math + 1, Swizzle = MixedWidth + 1, FirstChannel = Swizzle + 1;
 	std::array<std::shared_ptr<const FMaterialShaderMap>, FirstChannel + Channels.size()> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 	{
@@ -93,87 +95,146 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		const auto Id = Mode >= FirstChannel ? Channels[Mode - FirstChannel] : Mode == Raw ? EMaterialSceneTextureId::DeviceDepth
 			: Depth || Mode == Linear ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0;
 		SCOPED_TRACE(Mode);
-		MIR::FCompilerInput Input;
-		Testing::FDetachedGraph Graph;
-		Graph.Roots.Domain = EMaterialDomain::PostProcess;
-		Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
-		const auto EnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
-		ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
-		if (Mode >= 2 && Mode <= 5)
-			Graph.Append(MIR::FConstant{Type::Float2, {Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}});
+		Testing::FMaterialTestGraph Graph;
+		Graph.Config.Domain = EMaterialDomain::PostProcess;
+		Graph.Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+		const auto SetUV = [&](FMaterialNumericInput& Coordinates) {
+			if (Mode >= 2 && Mode <= 5)
+				Coordinates.SetConstant({Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f});
+		};
+		DMaterialExpression* Color;
+		if (Depth)
+		{
+			auto* Read = Graph.Add<DMaterialExpressionSceneDepth>();
+			SetUV(Read->Coordinates);
+			Color = Read;
+		}
 		else
-			Graph.Append(MIR::FExternal{Type::Float2, MIR::EExternal::ScreenPosition, {}, EMaterialEvaluationStage::Pixel});
-		Graph.Append(MIR::FSceneTextureRead{
-				Depth ? Type::Float3 : Type::Float4, Id, Id != IdType::PostProcessInput0 || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear,
-				Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture, {0}, EMaterialEvaluationStage::Pixel});
-		uint32 Color = 1;
-		if (!Depth) { Color = 2; Graph.Append(MIR::FSwizzle{Type::Float3, 3,{0,1,2}, {1}, EMaterialEvaluationStage::Pixel}); }
-		// Preserve negative components through the nonnegative emissive output.
+		{
+			auto* Read = Graph.Add<DMaterialExpressionSceneTexture>();
+			Read->SceneTextureId = Id;
+			Read->bFiltered = Id == IdType::PostProcessInput0 && Mode != 2;
+			SetUV(Read->Coordinates);
+			auto* RGB = Graph.Add<DMaterialExpressionComponentMask>();
+			RGB->G = RGB->B = true;
+			RGB->Input = {Read};
+			Color = RGB;
+		}
 		if (Id == IdType::WorldNormal || Id == IdType::GeometricNormal)
 		{
-			Graph.Append(MIR::FConstant{Type::Float3, FMaterialProgramLiteral{1.f,1.f,1.f}});
-			Graph.Append(MIR::FOperator{Type::Float3, MIR::EOperator::Add, {2,3}, EMaterialEvaluationStage::Pixel});
-			Color = 4;
+			auto* Shift = Graph.Add<DMaterialExpressionScalarConstant>();
+			Shift->Value = 1.f;
+			Color = Graph.Binary<DMaterialExpressionAdd>(Color, Shift);
 		}
 		if (Mode >= Numeric && Mode < FirstChannel)
 		{
-			// Keep the scene read on GPU. Only the tint expression is uniform.
-			const auto Scalar = [&](const std::string& Name) {
-				Input.Parameters.push_back({Name, EMaterialParameterType::Scalar});
-				return Graph.Add(MIR::FParameter{Type::Float, MIR::EParameter::Parameter, Name});
+			auto* Tint = Graph.Parameter("Tint");
+			auto* Gain = Graph.Parameter("Gain");
+			auto* Bias = Graph.Parameter("Bias");
+			const auto Vector = [&](auto* X, auto* Y, auto* Z) {
+				auto* Value = Graph.Add<DMaterialExpressionMakeVector3>();
+				Value->X.Connection = {X};
+				Value->Y.Connection = {Y};
+				Value->Z.Connection = {Z};
+				return Value;
 			};
-			const auto Tint = Scalar("Tint"), Gain = Scalar("Gain"), Bias = Scalar("Bias");
-			uint32 RGB;
-			if (Mode == ScalarBlend || Mode == VectorBlend)
+			DMaterialExpression* Scale;
+			if (Mode == Swizzle)
 			{
-				using enum MIR::EOperator;
-				const auto Negative = Graph.Add(MIR::FOperator{Type::Float, Negate, {Tint}});
-				const auto Magnitude = Graph.Add(MIR::FOperator{Type::Float, Absolute, {Negative}});
-				const auto Inverse = Graph.Add(MIR::FOperator{Type::Float, OneMinus, {Magnitude}});
-				const auto Low = Graph.Add(MIR::FOperator{Type::Float, Minimum, {Magnitude, Inverse}});
-				const auto High = Graph.Add(MIR::FOperator{Type::Float, Maximum, {Magnitude, Inverse}});
-				const auto Delta = Graph.Add(MIR::FOperator{Type::Float, Subtract, {Gain, Bias}});
-				const auto Clamped = Graph.Add(MIR::FOperator{Type::Float, Saturate, {Delta}});
-				const auto Vector = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Clamped, Low, High}});
-				const auto Reverse = Graph.Add(MIR::FSwizzle{Type::Float3, 3, {2, 1, 0}, {Vector}});
-				const auto Start = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Tint}});
+				auto* Source = Vector(Tint, Gain, Bias);
+				auto* RedGreen = Graph.Add<DMaterialExpressionComponentMask>();
+				RedGreen->Input = {Source};
+				RedGreen->SetChannels({true, true, false, false});
+				auto* Blue = Graph.Add<DMaterialExpressionComponentMask>();
+				Blue->Input = {Source};
+				Blue->SetChannels({false, false, true, false});
+				auto* Append = Graph.Add<DMaterialExpressionAppendVector>();
+				Append->A = {Blue};
+				Append->B = {RedGreen};
+				Scale = Append;
+			}
+			else if (Mode == MixedWidth)
+			{
+				auto* Pair = Graph.Add<DMaterialExpressionMakeVector2>();
+				Pair->X.Connection = {Tint};
+				Pair->Y.Connection = {Gain};
+				auto* Triple = Graph.Add<DMaterialExpressionMakeVector3>();
+				Triple->X.SetConstant({2.f});
+				Triple->Y.SetConstant({1.f});
+				Triple->Z.Connection = {Bias};
+				auto* Power = Graph.Add<DMaterialExpressionPow>();
+				Power->Base = {Pair};
+				Power->Exponent = {Triple};
+				auto* Remainder = Graph.Binary<DMaterialExpressionFmod>(Pair, Triple);
+				auto* Step = Graph.Add<DMaterialExpressionStep>();
+				Step->Y = {Pair};
+				Step->X = {Triple};
+				auto* Sum = Graph.Binary<DMaterialExpressionAdd>(Power, Remainder);
+				auto* Distance = Graph.Binary<DMaterialExpressionDistance>(Pair, Triple);
+				Scale = Graph.Binary<DMaterialExpressionAdd>(Graph.Binary<DMaterialExpressionAdd>(Sum, Step), Distance);
+			}
+			else if (Mode == Math)
+			{
+				auto* Sine = Graph.Add<DMaterialExpressionSine>();
+				Sine->Input = {Tint};
+				auto* Cosine = Graph.Add<DMaterialExpressionCosine>();
+				Cosine->Input = {Tint};
+				Cosine->Period = 4.f;
+				auto* Clamp = Graph.Add<DMaterialExpressionClamp>();
+				Clamp->Input = {Graph.Binary<DMaterialExpressionDivide>(Tint, Gain)};
+				Clamp->Min = {Bias};
+				Clamp->MaxDefault = .25f;
+				Scale = Vector(Sine, Cosine, Clamp);
+			}
+			else if (Mode == ScalarBlend || Mode == VectorBlend)
+			{
+				auto* Negative = Graph.Add<DMaterialExpressionNegate>();
+				Negative->Input.Connection = {Tint};
+				auto* Magnitude = Graph.Add<DMaterialExpressionAbsolute>();
+				Magnitude->Input = {Negative};
+				auto* Inverse = Graph.Add<DMaterialExpressionOneMinus>();
+				Inverse->Input = {Magnitude};
+				auto* Low = Graph.Binary<DMaterialExpressionMinimum>(Magnitude, Inverse);
+				auto* High = Graph.Binary<DMaterialExpressionMaximum>(Magnitude, Inverse);
+				auto* Clamped = Graph.Add<DMaterialExpressionSaturate>();
+				Clamped->Input = {Graph.Binary<DMaterialExpressionSubtract>(Gain, Bias)};
+				auto* Weights = Vector(High, Low, Clamped);
+				auto* Blend = Graph.Add<DMaterialExpressionLerp>();
 				if (Mode == ScalarBlend)
-					RGB = Graph.Add(MIR::FOperator{Type::Float3, Lerp, {Reverse, Start, Bias}});
+				{
+					Blend->A = {Weights};
+					Blend->B = {Tint};
+					Blend->Alpha = {Bias};
+				}
 				else
 				{
-					const auto End = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Gain}});
-					RGB = Graph.Add(MIR::FOperator{Type::Float3, Lerp, {Start, End, Reverse}});
+					Blend->A = {Tint};
+					Blend->B = {Gain};
+					Blend->Alpha = {Weights};
 				}
+				Scale = Blend;
 			}
-			else
+			else if (Mode == Reduction)
 			{
-				uint32 Scale;
-				if (Mode != Reduction)
-				{
-					const auto Product = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Multiply, {Tint, Gain}});
-					Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Add, {Product, Bias}});
-				}
-				else
-				{
-					// dot(cross((t, g, b), (0, 1, 0)), (0, 0, 1)) = t
-					const auto Vector = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Tint, Gain, Bias}});
-					const auto Y = Graph.Add(MIR::FConstant{Type::Float3, {0, 1, 0}});
-					const auto Z = Graph.Add(MIR::FConstant{Type::Float3, {0, 0, 1}});
-					const auto Cross = Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Cross, {Vector, Y}});
-					Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Dot, {Cross, Z}});
-				}
-				RGB = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Scale}});
+				auto* Y = Graph.Add<DMaterialExpressionVector3Constant>();
+				auto* Z = Graph.Add<DMaterialExpressionVector3Constant>();
+				Y->Value = {0, 1, 0};
+				Z->Value = {0, 0, 1};
+				auto* Cross = Graph.Binary<DMaterialExpressionCross>(Vector(Tint, Gain, Bias), Y);
+				Scale = Graph.Binary<DMaterialExpressionDot>(Cross, Z);
 			}
-			// A GPU lerp reads RGB and the same scalar bias consumed by the CPU add.
-			Color = Mode == Packed
-				? Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Lerp, {Color, RGB, Bias}})
-				: Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Multiply, {Color, RGB}});
+			else Scale = Graph.Binary<DMaterialExpressionAdd>(Graph.Binary<DMaterialExpressionMultiply>(Tint, Gain), Bias);
+			if (Mode == Packed)
+			{
+				auto* Blend = Graph.Binary<DMaterialExpressionLerp>(Color, Scale);
+				Blend->Alpha = {Bias};
+				Color = Blend;
+			}
+			else Color = Graph.Binary<DMaterialExpressionMultiply>(Color, Scale);
 		}
-		auto& Root = Graph.Roots.Attribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		Input.IR = Graph.Freeze();
-		const auto Compiled = Testing::CompileMaterial(Input, &Diagnostics);
-		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Diagnostics);
+		Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor).Connection = {Color};
+		const auto Compiled = Graph.Compile();
+		ASSERT_TRUE(Compiled);
 		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().UnloadModule("ShaderBuild", true); // GPU execution consumes cooked metadata and code only.
@@ -368,7 +429,18 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				const bool Valid = FUniformExpressionSet::Evaluate(
 					Program.GetUniformProgram(), Values, Representation);
 				ASSERT_TRUE(Valid);
-				if (MaterialMode == ScalarBlend)
+				if (MaterialMode == Swizzle)
+					NumericReference = {.125f, Clear ? .25f : .5f, 1.5f};
+				else if (MaterialMode == MixedWidth)
+				{
+					// The missing third component of (Tint, Gain) is zero.
+					const float Tint = Clear ? .25f : .5f;
+					const float Distance = std::sqrt((2.f - Tint) * (2.f - Tint) + .5f * .5f + .125f * .125f);
+					NumericReference = {Tint * Tint + Tint + 1.f + Distance, 2.f + Distance, 1.f + Distance};
+				}
+				else if (MaterialMode == Math)
+					NumericReference = Clear ? std::array{1.f, .9238795f, 1.f / 6.f} : std::array{0.f, .7071068f, .25f};
+				else if (MaterialMode == ScalarBlend)
 					NumericReference = Clear ? std::array{.6875f, .25f, .90625f} : std::array{.5f, .5f, .9375f};
 				else if (MaterialMode == VectorBlend)
 					NumericReference = Clear ? std::array{1.1875f, .5625f, 1.5f} : std::array{1.f, 1.f, 1.5f};

@@ -102,11 +102,4 @@ namespace Durin
 		if (!Resources) return {};
 		return *Resources;
 	}
-
-	auto FMaterialRenderRepresentation::operator==(const FMaterialRenderRepresentation& Other) const -> bool
-	{
-		return (Storage == Other.Storage || (GetLayout().Identity == Other.GetLayout().Identity
-			&& Storage->UniformPayload == Other.Storage->UniformPayload))
-			&& (Resources == Other.Resources || std::ranges::equal(GetResources(), Other.GetResources()));
-	}
 }

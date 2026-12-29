@@ -10,8 +10,8 @@
 
 namespace Durin::MIR
 {
-	FGraphBuilderImpl::FGraphBuilderImpl(FBuildEnvironment InEnvironment)
-		: Environment(std::move(InEnvironment))
+	FGraphBuilderImpl::FGraphBuilderImpl(const FMaterialCompilerEnvironment& InEnvironment)
+		: Environment(InEnvironment)
 	{
 		check(IsInGameThread());
 	}
@@ -70,35 +70,15 @@ namespace Durin::MIR
 		return Index;
 	}
 
-	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult
+	auto FGraphBuilderImpl::Finish() -> FBuildResult
 	{
-		if (Roots.size() > MaterialFunctionMaxOutputs) Fail("Expression root count exceeds the bound.");
-		for (const auto& Root : Roots)
-		{
-			if (!Result.Diagnostics.empty()) break;
-			const auto Index = BindRoot(Emitter.ResolveValue(Root));
-			if (!Index) break;
-			Result.Roots.push_back(*Index);
-		}
-		if (!Result.Diagnostics.empty())
-		{
-			Result.Roots.clear();
-			Result.Parameters.clear();
-			Result.Collections.clear();
-		}
-		else
+		if (Result.Diagnostics.empty())
 		{
 			std::ranges::sort(Result.Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 			std::ranges::sort(Result.Collections, {}, &FMaterialParameterCollectionLayout::CollectionId);
-			Result.IR = std::move(Module).Freeze(ModuleRoots);
-			Result.bSucceeded = true;
+			Result.IR = std::move(Module).Freeze();
 		}
 		return std::move(Result);
-	}
-
-	auto BuildGraph(std::span<const FMaterialExpressionInput> Roots, FBuildEnvironment Environment) -> FBuildResult
-	{
-		return FGraphBuilderImpl(std::move(Environment)).Finish(Roots);
 	}
 }
 #endif

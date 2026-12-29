@@ -19,8 +19,8 @@ EDITOR = {"Engine", "RenderCore", "ShaderFormat", "MaterialEditor", "ShaderBuild
 # Match capability families, independent of the expression catalog.
 PRODUCERS = (
     b"@MIR@", b"?Build@DMaterialExpression", b"?GetMenuCategory@DMaterialExpression",
-    b"?GetCreationName@DMaterialExpression", b"FUniformExpressionBuilder",
-    b"SnapshotMaterialCompilerInput", b"GenerateMaterialProgramSlang", b"FMaterialGraphCapture",
+    b"?GetCreationName@DMaterialExpression", b"?CompileMaterialPreshader@",
+    b"CaptureMaterialGraph", b"FMaterialGraphCapture",
     b"FMaterialCompilerEnvironment", b"PrepareMaterialShaderJobs", b"BuildMaterialShaderMapId",
     b"PrepareAuthoredShaders", b"RequestMaterialRecompile", b"BeginMaterialCook", b"Encode@FMaterialCookedMapCodec",
     b"IShaderBuildModule", b"FShaderCompilingManager", b"FShaderCompilerOutput",
@@ -77,7 +77,7 @@ def check_sources(build, objects, variant, editor):
     check_api(build, sources["MaterialInterface.cpp"], editor,
               [f"Materials/{h.name}" for h in sorted(materials.glob("*.h"))],
               [b"GetMaterialResourceStatus", b"DMaterialExpression", b"IsCompleteDefaultSurface"],
-              [b"GetMenuCategory", b"GetCreationName", b"MIR::FEmitter", b"GenerateMaterialProgramSlang"])
+              [b"GetMenuCategory", b"GetCreationName", b"MIR::FEmitter", b"StartMaterialCompilerEnvironmentWarmup"])
     check_api(build, sources["ShaderCookedLibrary.cpp"], editor,
               ["Shader/" + name + ".h" for name in ("Shader", "ShaderBuildRequest", "ShaderCompilerCore",
                "ShaderCompiledOutput", "ShaderCookedLibrary", "ShaderDiagnostics", "IShaderBuildModule")]
@@ -90,7 +90,7 @@ def check_sources(build, objects, variant, editor):
 def check_objects(build, objects, editor):
     controls = {DECODE, b"StaticClass@DMaterialFunction@", b"StaticClass@DMaterialExpression@"}
     if editor:
-        controls.update((b"?Build@DMaterialExpression", b"?DeclareInputs@FUniformExpressionBuilder@"))
+        controls.update((b"?Build@DMaterialExpression", b"?CompileMaterialPreshader@"))
     missing = controls.copy()
     referenced = False
     for batch, data in build.symbols(objects):

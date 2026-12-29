@@ -41,7 +41,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "DObject/DObjectGlobals.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Image/ImageEncoder.h"
 #include "Misc/FileHelper.h"
 #include "Modules/ModuleTestSupport.h"
@@ -667,14 +666,14 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			<< " resources=" << PbrProgram->GetUniformExpressionSet().Layout.Resources.size()
 			<< " uniform_fields=" << PbrProgram->GetUniformExpressionSet().Layout.OutputSlotCount()
 			<< " uniform_bytes=" << PbrProgram->GetUniformExpressionSet().Layout.UniformPayloadSize
-			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*PbrMaterial, PbrProgram->ShaderMapId).Source.size() << '\n';
+			<< '\n';
 		const auto ImportedProgram = ReloadedMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(ImportedProgram, nullptr);
 		std::cout << "[FunctionMigrationBaseline] case=imported-texture-and-factor"
 			<< " resources=" << ImportedProgram->GetUniformExpressionSet().Layout.Resources.size()
 			<< " uniform_fields=" << ImportedProgram->GetUniformExpressionSet().Layout.OutputSlotCount()
 			<< " uniform_bytes=" << ImportedProgram->GetUniformExpressionSet().Layout.UniformPayloadSize
-			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*ReloadedMaterial, ImportedProgram->ShaderMapId).Source.size() << '\n';
+			<< '\n';
 		ASSERT_TRUE(Durin::UnloadPackage(PbrMeshPath));
 		for (const auto& Output : PbrImport.Outputs)
 			if (Output.AssetClassName == Durin::DMaterial::StaticClass()->GetQualifiedName().ToString())
