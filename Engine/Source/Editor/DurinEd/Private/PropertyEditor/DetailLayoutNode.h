@@ -188,6 +188,8 @@ namespace Durin
 		auto GenerateStructChildren(const DStruct* Type) const -> void;
 		mutable std::weak_ptr<PropertyEditor::FDetailRowInstance> Widget;
 		mutable FDetailGroup PropertyGroup;
+		bool bArrayHeader = false;
+		std::shared_ptr<PropertyEditor::FCollectionPropertyEdit> ElementActions;
 		mutable std::optional<PropertyEditor::FRetainedPropertyRow> Editor;
 		mutable std::unique_ptr<FDetailWidgetRow> CustomWidget;
 		mutable std::vector<std::unique_ptr<FDetailItemNode>> Children;

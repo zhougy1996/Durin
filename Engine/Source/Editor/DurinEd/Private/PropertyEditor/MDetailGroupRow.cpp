@@ -83,6 +83,14 @@ namespace Durin::PropertyEditor
 		Header->AddChild(Caption, FMonaBoxSize::Fill(), {.Padding = {.Left = Save ? 0.f : Indent}});
 		OnStyleChanged();
 		if (Group.bInlineComponents) Band->ReplaceContent(Title);
+		else if (Depth)
+		{
+			auto Line = std::make_shared<MHorizontalBox>();
+			Line->AddChild(Title, FMonaBoxSize::Fill());
+			ActionSlot = std::make_shared<MSizeBox>();
+			Line->AddChild(ActionSlot);
+			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
+		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
 	}
 
@@ -125,8 +133,9 @@ namespace Durin::PropertyEditor
 		};
 	}
 
-	auto MDetailGroupRow::SetRows(std::vector<std::shared_ptr<MWidget>> Order) -> void
+	auto MDetailGroupRow::SetRows(std::vector<std::shared_ptr<MWidget>> Order, const std::shared_ptr<MWidget>& Actions) -> void
 	{
+		if (ActionSlot) ActionSlot->SetContent(Actions);
 		if (!Components) return Body->Reconcile(std::move(Order));
 		for (const auto& Cell : Order)
 			if (!Cell->GetParent()) Components->AddComponent(Cell, Reset);

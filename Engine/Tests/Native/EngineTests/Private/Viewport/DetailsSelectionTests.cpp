@@ -305,11 +305,11 @@ TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscri
 	Refresh();
 	EXPECT_EQ(Settings.ExposureEV, 8.f);
 	EXPECT_EQ(Exposure->GetNumber(), 8.);
-	auto Remove = FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("ArrayRemove"); });
-	ASSERT_TRUE(Remove);
+	auto Actions = FindControl<MMenuAnchor>(Root, [](auto& Menu) { return Menu.GetName() == FName("ArrayElementActions"); });
+	ASSERT_TRUE(Actions);
 	Settings.WeightedBlendables.clear();
 	Refresh();
-	EXPECT_FALSE(Remove->IsMounted());
+	EXPECT_FALSE(Actions->IsMounted());
 	EXPECT_TRUE(Exposure->IsMounted());
 	ASSERT_TRUE(History->Undo());
 	Refresh();

@@ -128,7 +128,7 @@ namespace Durin
 		auto IsBeginningPlay() const -> bool { return PlayState == EActorPlayState::BeginningPlay; }
 		auto IsEndingPlay() const -> bool { return PlayState == EActorPlayState::EndingPlay; }
 		auto IsBeingDestroyed() const -> bool { return DestructionState != EActorDestructionState::Alive; }
-		DPROPERTY(Edit, Category = "Tick")
+		DPROPERTY(Edit, Category = "Tick", MetaData = "AdvancedDisplay=true")
 		FActorTickFunction PrimaryActorTick;
 
 		auto IsActorTickEnabled() const -> bool { return PrimaryActorTick.IsTickFunctionEnabled(); }
@@ -252,7 +252,7 @@ namespace Durin
 		FGuid FolderId;
 
 		// Persistent script/application markers, independent of mutable display labels.
-		DPROPERTY(Edit, Category = "Actor")
+		DPROPERTY(Edit, Category = "Actor", MetaData = "AdvancedDisplay=true")
 		std::vector<FName> Tags;
 
 		// Called exactly once after Level accepts destruction and before EndPlay or component teardown.

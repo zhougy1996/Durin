@@ -58,9 +58,17 @@ namespace Durin::PropertyEditor
 			return {Control, Cell};
 		}
 
-		if (!Control->GetToolTip()) Control->SetToolTipText(Tip);
+		if (!Factory.bArrayHeader && !Control->GetToolTip()) Control->SetToolTipText(Tip);
 		auto Content = Reset ? MDetailColumns::WithResetSlot(Control, Reset) : Control;
 		if (Value.bWholeRow) return {Control, Content, Value.Supplement};
+
+		auto Surface = std::make_shared<MDetailSingleItemRow>();
+		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
+		if (Factory.ElementActions)
+		{
+			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Property.Label, Content));
+			return {Control, Surface, Value.Supplement};
+		}
 
 		auto Caption = Property.Label;
 		if (Factory.ParentGroup && Caption.starts_with(Factory.ParentGroup->Label + " "))
@@ -70,9 +78,7 @@ namespace Durin::PropertyEditor
 		Label->SetToolTipText(Tip);
 		auto Columns = std::make_shared<MDetailColumns>(Size);
 		Columns->SetCells(Label, Content);
-		auto Surface = std::make_shared<MDetailSingleItemRow>();
 		Surface->ReplaceContent(Columns);
-		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
 		return {Control, Surface, Value.Supplement};
 	}
 }

@@ -10,6 +10,7 @@
 #include "Viewport/TransformProxy.h"
 #include "IRendererModule.h"
 #include "DObject/Package.h"
+#include "Engine/World.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "DObject/Class.h"
@@ -104,6 +105,48 @@ TEST(FActorComponentDetailsTests, CachedActorLayoutRechecksOnlyItsOwnComponentDe
 	Both->ApplyRegisteredCustomizations(Actor);
 	ASSERT_TRUE(Other->Rename("RenamedCamera"));
 	EXPECT_FALSE(Both->IsCacheValid());
+}
+
+TEST(FActorComponentDetailsTests, SpatialLoadingFollowsTheActorsWorldPartition)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	FDetailCustomizationGuard Guard{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(
+		AActor::StaticClass(), CreateActorDetailsCustomization())};
+	ASSERT_TRUE(Guard.Handle);
+	Tests::FActorEditorFixture Fixture;
+	auto* Actor = Fixture.GetWorld()->SpawnActor<AActor>("PartitionActor");
+	ASSERT_TRUE(Actor);
+	FLevelEditorContext Context;
+	Tests::FLevelEditorModeTestHost Editor(Context);
+	auto Inspect = [&] {
+		auto Layout = CreateLevelDetailLayout(Editor, "bIsSpatiallyLoaded");
+		Layout->ApplyRegisteredCustomizations(Actor);
+		Layout->AddDefaultProperties(Actor, false);
+		return Layout;
+	};
+	const auto Before = Inspect();
+	EXPECT_EQ(Before->GetVisibleRowCount(), 0u);
+	ASSERT_TRUE(Before->IsCacheValid());
+	ASSERT_TRUE(Fixture.GetWorld()->CreateWorldPartition());
+	EXPECT_FALSE(Before->IsCacheValid());
+	EXPECT_EQ(Inspect()->GetVisibleRowCount(), 1u);
+}
+
+TEST(FActorComponentDetailsTests, CameraFramingPrecedesPostProcessing)
+{
+	using namespace Durin;
+	auto Layout = CreateDetailLayoutBuilder();
+	auto* Camera = NewObject<DCameraComponent>();
+	Layout->ApplyCustomization(Camera, *LevelEditor::CreateComponentDetailsCustomization());
+	Layout->AddDefaultProperties(Camera, false);
+	const auto Nodes = Layout->GetRootTreeNodes();
+	auto Category = [&](std::string_view Label) {
+		return std::ranges::find_if(Nodes, [&](const auto* Node) { return Node->GetGroup().Label == Label; });
+	};
+	ASSERT_NE(Category("Post Process"), Nodes.end());
+	EXPECT_LT(Category("Projection"), Category("View Distance"));
+	EXPECT_LT(Category("View Distance"), Category("Post Process"));
 }
 
 TEST(FActorComponentDetailsTests, ActorSearchFindsOwnedComponentsAndExcludesGeneratedOnes)

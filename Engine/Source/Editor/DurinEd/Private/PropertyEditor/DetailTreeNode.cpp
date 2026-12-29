@@ -22,9 +22,9 @@ namespace Durin
 			Child.Section.reset();
 		Child.Path.push_back(Group.Id);
 		for (auto* Node : GetChildren()) Node->GenerateWidgetForTableView(Child);
-		if (!Child.Order.empty())
+		if (Child.HeaderActions || !Child.Order.empty())
 		{
-			Child.Section->SetRows(std::move(Child.Order));
+			Child.Section->SetRows(std::move(Child.Order), Child.HeaderActions);
 			Context.Order.push_back(Child.Section);
 			GroupWidget = Child.Section;
 		}
@@ -77,12 +77,12 @@ namespace Durin
 				(const auto& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 				return Submit(Weak, Binding, Phase, Value);
 			};
-			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group};
+			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group, ElementActions, bArrayHeader};
 			Instance->Item = MDetailSingleItemRow::Create(*Editor, Target, Starred, Factory, Args.Menu, Args.ColumnSize,
 				Inline ? Context.Section.get() : nullptr);
 			Widget = Instance;
 		}
-		Context.AddItem(Instance);
+		Context.AddItem(Instance, bArrayHeader);
 	}
 
 	auto FDetailItemNode::GenerateCustomWidget(FDetailRowContext& Context) const -> void
@@ -113,13 +113,14 @@ namespace Durin
 
 namespace Durin::PropertyEditor
 {
-	auto FDetailRowContext::AddItem(const std::shared_ptr<FDetailRowInstance>& Instance) -> void
+	auto FDetailRowContext::AddItem(const std::shared_ptr<FDetailRowInstance>& Instance, bool Header) -> void
 	{
 		Instance->Bindings.Current = true;
 		List.Items.push_back(Instance);
 		Args.Rows.Include(Instance->Bindings);
 		if (Instance->Item.Supplement) Order.push_back(Instance->Item.Supplement);
-		Order.push_back(Instance->Item.Widget);
+		if (Header) HeaderActions = Instance->Item.Widget;
+		else Order.push_back(Instance->Item.Widget);
 	}
 
 	auto FDetailRowContext::Mount(bool Starred) -> void

@@ -253,14 +253,30 @@ namespace Durin
 			PropertyGroup = {(IsMap ? "Map:" : "Array:") + Field->NamePrivate.ToString(), std::string(Label), Collapsed};
 			auto Count = std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size);
 			Branch = std::make_unique<FBranch>(FBranch{&Owner, Handle, std::string(Label), std::string(Filter), Depth, Count});
-			AddChild().Editor.emplace(Owner, IsMap && Handle->GetNumPerObjectValues() > 1 ? "Common keys" : "Elements", Count);
+			auto& Summary = AddChild();
+			Summary.bArrayHeader = !IsMap;
+			if (!IsMap)
+				PropertyGroup.Label += Size->IsMixed() ? std::format(" ({}–{}, mixed)", Size->Minimum, Size->Maximum)
+					: std::format(" ({})", Size->Minimum);
+			Summary.Editor.emplace(Owner, IsMap && Handle->GetNumPerObjectValues() > 1 ? "Common keys" : "Elements", Count);
 			const uint64 CommonCount = Size->IsMixed() ? 0 : Size->Minimum;
 			for (uint64 Index = 0; Index < CommonCount; ++Index)
 			{
 				const auto Element = Collection->GetElement(Index);
 				if (!Element) continue;
 				const auto Item = std::format("[{}]", Index);
-				AddChild().Editor.emplace(Owner, Item, std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size, Index));
+				auto Actions = std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size, Index);
+				if (!IsMap)
+				{
+					if (auto Binding = BindScalar(Element))
+					{
+						auto& Row = AddChild();
+						Row.Editor.emplace(Owner, Item, std::move(*Binding));
+						Row.ElementActions = std::move(Actions);
+						continue;
+					}
+				}
+				AddChild().Editor.emplace(Owner, Item, std::move(Actions));
 				if (IsMap) AddPropertyChild(Owner, Element->GetKeyHandle(), Item + " Key", {}, Depth + 1);
 				AddPropertyChild(Owner, Element, IsMap ? Item + " Value" : Item, Filter, Depth + 1);
 			}

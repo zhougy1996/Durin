@@ -22,9 +22,10 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<MDetailGroupRow> Section;
 
 		bool Mounted = false;
+		std::shared_ptr<MWidget> HeaderActions;
 		std::vector<std::shared_ptr<MWidget>> Order;
 
 		auto Mount(bool Starred = false) -> void;
-		auto AddItem(const std::shared_ptr<FDetailRowInstance>& Instance) -> void;
+		auto AddItem(const std::shared_ptr<FDetailRowInstance>& Instance, bool Header = false) -> void;
 	};
 }

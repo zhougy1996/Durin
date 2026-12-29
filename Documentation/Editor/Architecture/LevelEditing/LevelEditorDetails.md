@@ -181,6 +181,16 @@ Moving a parent alone leaves the child's relative coordinates unchanged. Gizmo h
 
 ## Actor And Component Targets
 
+Enable **Advanced** or search for **Tags** or **Tick** to edit Actor
+markers or inspect the read-only tick group. **Is Spatially Loaded** appears only when
+the Actor's world has a World Partition. Changing that state invalidates
+the cached Actor layout.
+
+Transform stays first. Lights put intensity and color before shadow settings.
+Sky lights put intensity and source before capture. Cameras put projection
+and view distance before post processing. Volumetric clouds put activation
+and layer settings before density inputs.
+
 Actor `FinalizeDetails()` aggregates child layouts after customization target
 declarations. `ComponentDetailsTargets` chooses authored components, and an
 empty list disables aggregation. Omit the list to include all authored
