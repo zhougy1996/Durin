@@ -308,7 +308,7 @@ pixel below when any channel changes by more than two codes.
 | StudioSkyLight | Zero intensity changed all 31,167 floor pixels. Center RGB fell from (89, 100, 122) to (55, 55, 55). Background at (10, 10) stayed (144, 170, 202). |
 | Post processing | `Scene.PostProcess` ran. Disabling FXAA changed 4,418 pixels. EV +1 brightened the center to (137, 149, 171). |
 | Picking | Assign IDs 1–5 to floor, east, north, south and west. Require identical maps, a floor center and zero background at (10, 10). Counts were 31,167, 4,431, 4,172, 2,188 and 1,946 respectively, plus 186,496 background pixels. |
-| Culling | Repeat, GPU culling disabled and indirect draws disabled each reproduced the lit bytes exactly. The enabled view had one local direct submission and zero indirect submissions. The [statistics observer](../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshDrawCommandStats.h) cancels an empty candidate readback. No Graybox visibility count was measured. |
+| Culling | Repeat, GPU culling disabled and indirect draws disabled each reproduced the lit bytes exactly. The enabled view had one local direct submission and zero indirect submissions. The statistics observer (`MeshDrawCommandStats.h` at the time of measurement) cancels an empty candidate readback. No Graybox visibility count was measured. |
 
 For actual GPU work, `GPUCullingPreservesAttachmentsCountsAndFallback`
 passed all four Metal/MoltenVK and inline/threaded combinations with validation
