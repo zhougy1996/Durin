@@ -2,6 +2,7 @@
 #include "Backend/RHIShaderCache.h"
 #include "Backend/RHICreation.h"
 #include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "Backend/RHIValidation.h"
 #include "RHIContext.h"
 #include "MacOS/MacOSPresentationTarget.h"
@@ -40,32 +41,18 @@ namespace Durin
 		}
 	}
 
-	auto FMetalSharedBuffers::Allocate(ERHIMemoryAllocationClass Intent, uint64 Bytes, const void* Data) const
+	auto AllocateMetalSharedBuffer(MTL::Device* Device, uint64 Bytes, const void* Data)
 		-> NS::SharedPtr<MTL::Buffer>
 	{
-		require(Intent == ERHIMemoryAllocationClass::DynamicUpload || Intent == ERHIMemoryAllocationClass::TransferUpload
-			|| Intent == ERHIMemoryAllocationClass::TransferReadback);
 		auto Buffer = NS::TransferPtr(Data ? Device->newBuffer(Data, Bytes, MTL::ResourceStorageModeShared)
 			: Device->newBuffer(Bytes, MTL::ResourceStorageModeShared));
-		if (Diagnostics->bEnabled)
-		{
-			std::lock_guard Lock(Diagnostics->Mutex);
-			auto& Stats = Diagnostics->Memory.Classes[static_cast<uint32>(Intent)];
-			if (Buffer)
-			{
-				++Stats.AllocationCount;
-				Stats.AllocationBytes += Buffer->allocatedSize();
-				Stats.PeakAllocationBytes = std::max<uint64>(Stats.PeakAllocationBytes, Buffer->allocatedSize());
-			}
-			else ++Stats.AllocationFailureCount;
-		}
 		if (!Buffer) RHITerminateOnFailure("Metal shared buffer", "native allocation failed");
 		return Buffer;
 	}
 
-	FMetalUniformBuffer::FMetalUniformBuffer(std::shared_ptr<FMetalSharedBuffers> InBuffers, const FRHIUniformBufferLayout& Layout,
+	FMetalUniformBuffer::FMetalUniformBuffer(NS::SharedPtr<MTL::Device> InDevice, const FRHIUniformBufferLayout& Layout,
 		ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
-		: FRHIUniformBuffer(Layout, Usage, References), Buffers(std::move(InBuffers))
+		: FRHIUniformBuffer(Layout, Usage, References), Device(std::move(InDevice))
 	{
 		Allocate(Data, References);
 	}
@@ -82,7 +69,7 @@ namespace Durin
 		require(Data.size() == GetSize());
 		const FMetalAutoreleasePool Pool;
 		auto Next = std::make_shared<FMetalUniformAllocation>();
-		Next->Handle = Buffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Data.size(), Data.data());
+		Next->Handle = AllocateMetalSharedBuffer(Device.get(), Data.size(), Data.data());
 		// Replay owns resolved typed members. Only opaque sidecars have no binding of their own.
 		if (GetLayout().Resources.empty()) Next->Sidecars.assign(References.begin(), References.end());
 		Allocation = std::move(Next);
@@ -97,56 +84,40 @@ namespace Durin
 		{
 			struct FEntry { TRef Pipeline; uint64 LastUse; };
 			std::unordered_map<TKey, FEntry, THash> Entries;
-			mutable std::mutex Mutex;
-			FRHICacheStatistics Stats;
+			std::mutex Mutex;
+			const size_t Capacity;
 			uint64 Serial = 0;
 
 		public:
-			explicit TMetalPipelineCache(uint64 Capacity) { Stats.Capacity = Capacity; }
+			explicit TMetalPipelineCache(size_t InCapacity) : Capacity(InCapacity) {}
 
 			auto Find(const TKey& Key) -> TRef
 			{
 				std::lock_guard Lock(Mutex);
 				if (auto It = Entries.find(Key); It != Entries.end())
 				{
-					++Stats.Hits;
 					It->second.LastUse = ++Serial;
 					return It->second.Pipeline;
 				}
-				++Stats.Misses;
 				return {};
 			}
 
 			auto Publish(const TKey& Key, TRef Pipeline) -> TRef
 			{
 				std::lock_guard Lock(Mutex);
-				if (!Pipeline) { ++Stats.FailedCandidates; return {}; }
-				++Stats.NativeCreations;
+				if (!Pipeline) return {};
 				Entries.insert_or_assign(Key, FEntry{Pipeline, ++Serial});
-				if (Entries.size() > Stats.Capacity)
+				if (Entries.size() > Capacity)
 				{
 					Entries.erase(std::ranges::min_element(Entries, {}, [](const auto& Pair) { return Pair.second.LastUse; }));
-					++Stats.Evictions;
 				}
-				Stats.Occupancy = Entries.size();
 				return Pipeline;
 			}
 
-			auto GetStatistics() const -> FRHICacheStatistics
-			{
-				std::lock_guard Lock(Mutex);
-				return Stats;
-			}
-			void ResetStatistics()
-			{
-				std::lock_guard Lock(Mutex);
-				Stats = {.Capacity = Stats.Capacity, .Occupancy = Entries.size()};
-			}
 			void Clear()
 			{
 				std::lock_guard Lock(Mutex);
 				Entries.clear();
-				Stats.Occupancy = 0;
 			}
 		};
 
@@ -156,7 +127,7 @@ namespace Durin
 			auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout, ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
 				-> TRefCountPtr<FRHIUniformBuffer> override
 			{
-				return new FMetalUniformBuffer(State->SharedBuffers, Layout, Usage, Data, References);
+				return new FMetalUniformBuffer(Device, Layout, Usage, Data, References);
 			}
 			~FMetalDynamicRHI() override
 			{
@@ -246,45 +217,13 @@ namespace Durin
 
 			auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override
 			{
-				if (!State || !State->Diagnostics->bEnabled) return {};
-				std::lock_guard Lock(State->Mutex);
-				std::lock_guard StatsLock(State->Diagnostics->Mutex);
-				auto Result = State->Diagnostics->Memory;
-				Result.RetirementPendingCount = State->PendingCallbacks;
-				if (PrivateHeaps)
-					Result.Classes[static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)] = PrivateHeaps->Snapshot();
+				if (!Device) return {};
+				FRHIMemoryStatistics Result;
 				Result.HeapCount = 1;
 				Result.Heaps[0] = {Device->currentAllocatedSize(), Device->recommendedMaxWorkingSetSize()};
 				return Result;
 			}
 
-			void RHIResetMemoryStatistics() override
-			{
-				if (!State) return;
-				std::lock_guard Lock(State->Mutex);
-				std::lock_guard StatsLock(State->Diagnostics->Mutex);
-				if (PrivateHeaps) PrivateHeaps->ResetStatistics();
-				State->Diagnostics->Memory = {};
-				State->Diagnostics->Memory.RetirementHighWater = State->PendingCallbacks;
-			}
-
-			auto RHIGetDiagnosticSnapshot() const -> FRHIDiagnosticSnapshot override
-			{
-				auto Result = FDynamicRHI::RHIGetDiagnosticSnapshot();
-				const bool Enabled = State && State->Diagnostics->bEnabled;
-				Result.Availability = {.bRequested = Enabled, .bDebugUtilsSupported = true, .bDebugUtilsActive = Enabled};
-				return Result;
-			}
-
-			auto RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics override
-			{
-				return {.GraphicsPipelines = Graphics.GetStatistics(), .ComputePipelines = Compute.GetStatistics()};
-			}
-			void RHIResetPipelineCacheStatistics() override
-			{
-				Graphics.ResetStatistics();
-				Compute.ResetStatistics();
-			}
 			auto Shutdown() -> void override
 			{
 				CheckRHIExecutionThread();
@@ -320,7 +259,6 @@ namespace Durin
 				std::unique_lock Lock(State->Mutex);
 				if (Signal.GetState() == ERHIGPUSubmissionState::Submitted)
 				{
-					const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
 					const auto Done = [&] {
 						return Signal.GetState() != ERHIGPUSubmissionState::Submitted;
 					};
@@ -525,7 +463,7 @@ namespace Durin
 				}
 				NS::SharedPtr<MTL::Buffer> Buffer;
 				if (!FMetalPrivateHeapPool::IsPrivateBuffer(Desc))
-					Buffer = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Desc.Size);
+					Buffer = AllocateMetalSharedBuffer(Device.get(), Desc.Size);
 				else if (PrivateHeaps)
 				{
 					Buffer = PrivateHeaps->TryBuffer(Desc.Size);

@@ -951,18 +951,13 @@ disabled by default. See the
 
 ## Update and memory observations
 
-`FGPUScene::GetStatistics()` is render-thread only. `UploadBytes`, `UploadRanges`
-and `BufferRebuilds` accumulate successfully admitted update transactions;
-failed/canceled/abandoned updates do not increase those committed counters.
+`FGPUScene::GetStatistics()` is render-thread only.
 `CapacityBytes` counts the current three native attribute buffers and
 `MirrorCapacityBytes` counts capacity of the corresponding CPU attribute vectors.
 They exclude historical generations awaiting retirement, allocator overhead,
 lookup maps, geometry, pass attachments and transient ID/argument storage. They
-are capacity observations, not total GPU residency or per-view traffic. Snapshot
-differences cover submitted uploads and allow
-camera-only/additional-view zero-upload checks independently of uniform counters.
-RDG and RHI track transient ID storage and upload traffic independently
-of persistent GPUScene attributes.
+describe retained capacity. A successful update advances the resource generation
+once if it replaces any attribute buffer. In-place uploads preserve the generation.
 `CPUInstanceTransformPacks` counts explicit persistent instance packing attempts,
 including rows that become inactive. It excludes implicit and dynamic rows.
 `CPUPrimitiveUpdateVisits` counts queue entries visited, including stale entries

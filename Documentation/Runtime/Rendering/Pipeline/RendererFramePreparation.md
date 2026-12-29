@@ -441,7 +441,6 @@ imported boundary access without competing manual transitions.
 When requested, `FinishViews` reads the successful primary view's visibility, mesh and
 shadow results from their owners. Cloud passes populate the cloud statistics
 directly. Contact shadow passes record the executed route.
-Capacity, admitted upload traffic and backend residency are distinct measurements.
 RDG can reuse physical allocations for
 transient light grids, so grid capacity alone does not measure device memory growth.
 

@@ -1,7 +1,7 @@
 # RHI Diagnostics and Conformance
 
 Summary: Define optional Metal and Vulkan diagnostics, native naming and command regions,
-backend-neutral GPU timing and aggregate statistics, public-RHI conformance,
+backend-neutral GPU timing and memory queries, public-RHI conformance,
 and diagnostic shutdown ownership.
 
 Modules: RHI, VulkanRHI, MetalRHI, RenderCore, ApplicationCore
@@ -36,8 +36,8 @@ RDG pass regions and enable Metal command diagnostics in Debug and Release.
 RHI caches the exact value on first use. Other values and Shipping leave
 these diagnostics off. The switch is independent of portable validation,
 GPU timing sampling and Vulkan native facility negotiation. With diagnostics
-off, RDG records no automatic region commands. Metal skips native strings,
-group replay, diagnostic clock reads and diagnostic counter locks.
+off, RDG records no automatic region commands. Metal skips native strings
+and group replay.
 
 For a source editor launch, set `VulkanRHI.Validation` in the project's
 `Configs/DurinEditor.yaml` or in `Saved/Configs/DurinEditor.yaml` beside the
@@ -56,15 +56,14 @@ Shipping always disables these Vulkan diagnostics. The Khronos validation layer 
 Their absence or debug-messenger creation failure never prevents an otherwise
 supported backend from starting.
 
-`FRHIDiagnosticAvailability` distinguishes requested, supported, and active
-state for debug utils, validation, and the messenger. Vulkan publishes this
-state only after successful instance negotiation. One optional messenger is
+When the instance enables `VK_EXT_debug_utils`, Vulkan attempts to create a
+messenger and loads device naming and label functions independently of that
+attempt. The optional messenger is
 owned by `FVulkanDynamicRHI` and destroyed before its instance.
 
 The callback is safe for arbitrary driver threads, never mutates backend state,
 and returns `VK_FALSE`. It maps Vulkan severity to the engine log, bounds text
-to 4,096 bytes, and uses a thread-local recursion guard. Message delivery
-is independent of diagnostic snapshots and resets.
+to 4,096 bytes, and uses a thread-local recursion guard.
 
 Routine Vulkan startup emits one Info-level summary naming the selected GPU and
 its Vulkan API version. Device and queue configuration, swapchain creation,
@@ -208,55 +207,30 @@ no command buffer alive and inserts no GPU wait. Pending queries cannot be
 reused. Timing results do not replace completion markers for renderer
 update admission or resource retirement.
 
-## Aggregate Snapshot and Reset
+## Device Capabilities and Memory Budgets
 
-`RHIGetDiagnosticSnapshot` returns one backend-neutral value from the RHI owner
-thread. It composes each existing authority once and never waits for GPU work:
-
-| Section | Authority and stable meaning |
-| --- | --- |
-| Availability | requested/supported/active diagnostic configuration |
-| Graphics cache | existing capacities, occupancy, hits/misses, native creation, eviction/failure, descriptor and persistence observations |
-| Memory | existing allocation classes, heap budgets, transfer/wait pressure, arena gauges, and native retirement |
+`RHIGetCapabilities` exposes the device capabilities established at startup.
+`RHIGetMemoryStatistics` reports current usage and budget in bytes per heap
+without waiting for GPU completion. Vulkan queries [VMA heap budgets](VulkanMemoryAndGPUCompletion.md#heap-budgets) on demand.
 
 On Metal, heap zero reports `currentAllocatedSize` and
-`recommendedMaxWorkingSetSize` in bytes. The latter is advisory. These
-values do not measure physical residency. In [heap qualification modes](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
-the device-local arena reports the current capacity of all retained
-automatic and placement pages. Live usage combines automatic heap used
-sizes and native placement interval sizes counted once per chain. Free
-gaps and unoccupied page tails contribute only to capacity. The high-water mark samples successful
-allocations. Allocation classes separately count shared dynamic versions,
-upload staging and newly allocated readback buffers. Transfer counters cover staging
-uploads and CPU readbacks. GPU waits time explicit completion and readback
-waits, including timeouts. Pipeline creation and reuse come from the
-existing graphics and compute caches.
+`recommendedMaxWorkingSetSize` directly from the device, even when command
+diagnostics are disabled. The recommended working set is advisory. Neither
+value measures physical residency. In [heap qualification modes](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
+the private heap pool charges retained automatic and placement pages against
+its own budget until it releases them.
 
-GPU sync points expose submission and completion state independently of snapshots.
+GPU sync points expose submission and completion state.
 Metal resolves readbacks and timing, then releases dependencies before publishing
 completion on the direct queue timeline. Blocking reads hold their staging lease
 until the native wait returns and need no completion handler.
-No snapshot adds an idle wait.
-
-Counts are `uint64`, sizes are bytes, and durations are integer nanoseconds.
-`FormatRHIDiagnosticSnapshot` is deterministic text for explicit logs/captures;
-the value structs remain the machine-readable contract and no per-frame log is
-emitted by default.
-
-`RHIResetDiagnosticStatistics` delegates to reset-capable authorities on the
-same owner thread. It preserves diagnostic availability,
-cache capacity/occupancy, heap budgets, live allocations and arena
-bytes, completion tokens and pending work. Region stacks are independent of resets.
-GPU timing queries operate independently of diagnostic resets. High-water values
-restart from their corresponding live gauge. Repeated snapshots do not change
-rendering, submission, counters, or query state.
 
 ## Conformance Boundary
 
 Public functional results never depend on a Vulkan handle or test-only native
 callback. The GPU-serialized `VulkanRHIIntegrationTests` target owns paired
 inline/threaded resource, copy/readback, timing, named draw/pixel, failure,
-snapshot, stress, and WSI scenarios under the `durin-gpu` resource lock.
+memory budget, stress, and WSI scenarios under the `durin-gpu` resource lock.
 Backend-neutral validation and executor rejection/failure remain in focused
 headless RHI targets.
 

@@ -470,8 +470,6 @@ float4 FragmentMain() : SV_Target
 			0,
 			255);
 		FGraphicsPipelineStateRHIRef RecoveredPipeline = Payload->PipelineState;
-		const FRHIPipelineCacheStatistics CacheBeforeAllReload =
-			GDynamicRHI->RHIGetPipelineCacheStatistics();
 
 		const FConsoleCommandResult RefreshAll =
 			FConsoleCommandRegistry::Get().Execute(
@@ -482,21 +480,6 @@ float4 FragmentMain() : SV_Target
 		ASSERT_TRUE(Payload) << Query.Error;
 		EXPECT_EQ(Payload->PipelineState.GetReference(),
 			RecoveredPipeline.GetReference());
-		const FRHIPipelineCacheStatistics CacheAfterAllReload =
-			GDynamicRHI->RHIGetPipelineCacheStatistics();
-		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.Hits,
-			CacheBeforeAllReload.GraphicsPipelines.Hits + 1);
-		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.NativeCreations,
-			CacheBeforeAllReload.GraphicsPipelines.NativeCreations);
-		EXPECT_LT(CacheAfterAllReload.GraphicsPipelines.Occupancy,
-			CacheAfterAllReload.GraphicsPipelines.Capacity);
-		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.Evictions, 0u);
-		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Capacity, 0u);
-		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Occupancy,
-			CacheBeforeAllReload.StructuralLayouts.Occupancy);
-		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.NativeCreations,
-			CacheBeforeAllReload.StructuralLayouts.NativeCreations);
-		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Evictions, 0u);
 
 		FGraphicsPipelineStateInitializer PreparedPipeline;
 		FPSOPrecacheRequestResult PrewarmRequest;

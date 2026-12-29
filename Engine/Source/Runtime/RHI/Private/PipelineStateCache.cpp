@@ -7,8 +7,8 @@
 
 namespace Durin
 {
-	FPipelineState::FPipelineState(FPipelineCompilation&& InCompilation, std::shared_ptr<void> InMetadata)
-		: Compilation(std::make_unique<FPipelineCompilation>(std::move(InCompilation))), Metadata(std::move(InMetadata)) {}
+	FPipelineState::FPipelineState(FPipelineCompilation&& InCompilation)
+		: Compilation(std::make_unique<FPipelineCompilation>(std::move(InCompilation))) {}
 	FPipelineState::~FPipelineState() = default;
 	auto FPipelineState::GetState() const -> ERHIPipelineState { return Compilation->GetState(); }
 	auto FPipelineState::GetStateObservation() const -> FRHIPipelineStateObservation { return Compilation->GetStateObservation(); }
@@ -111,7 +111,6 @@ namespace Durin
 			std::weak_ptr<FPipelineCompilation::FState> Active;
 			FPipelineCompilation Retained;
 			size_t RetainCount = 0;
-			std::shared_ptr<void> Metadata;
 			bool CleanupQueued = false;
 		};
 		// The maps own stable nodes for the cache lifetime. IDs and cleanup
@@ -159,7 +158,6 @@ namespace Durin
 			{
 				using EType = FPSOPrecacheRequestID::EType;
 				Record.ID = {Records.size(), std::same_as<T, FGraphicsPipelineStateInitializer> ? EType::Graphics : EType::Compute};
-				Record.Metadata = Compilations.ReserveCacheMetadata(sizeof(FRecord) + GetPipelineKeyOwnedBytes(It->first));
 				Records.push_back(&Record);
 			}
 
@@ -227,10 +225,7 @@ namespace Durin
 			}
 			if (!Admission.Compilation) Admission = Compilations.Admit(*Key, Priority);
 			if (!Admission.Compilation) return TResult{};
-			uint64 Bytes = sizeof(TPipeline) + 256;
-			if constexpr (Graphics) Bytes += sizeof(FGraphicsMap::value_type);
-			else Bytes += sizeof(FComputeMap::value_type);
-			auto Pipeline = std::shared_ptr<TPipeline>(new TPipeline(std::move(Admission.Compilation), Compilations.ReserveCacheMetadata(Bytes)));
+			auto Pipeline = std::shared_ptr<TPipeline>(new TPipeline(std::move(Admission.Compilation)));
 			if constexpr (Graphics)
 			{
 				Pipeline->Shaders = {Initializer.BoundShaders.VertexShader, Initializer.BoundShaders.FragmentShader};
@@ -337,16 +332,6 @@ namespace Durin
 			State->Declarations.clear();
 		}
 		State->Compilations.Shutdown();
-	}
-	auto FRHIPipelineStateCache::GetStatistics() const -> FRHIPipelineCreationStatistics
-	{
-		std::lock_guard Lock(State->Mutex);
-		auto Result = State->Compilations.GetStatistics();
-		Result.GraphicsPrecacheRecords = State->GraphicsHistory.size();
-		Result.ComputePrecacheRecords = State->ComputeHistory.size();
-		Result.GraphicsRuntimeEntries = State->GraphicsStates.Current.size() + State->GraphicsStates.Previous.size();
-		Result.ComputeRuntimeEntries = State->ComputeStates.Current.size() + State->ComputeStates.Previous.size();
-		return Result;
 	}
 
 	namespace PipelineStateCache

@@ -1,5 +1,4 @@
 #include "RHIPipelineCreation.h"
-#include "Profiling/Profiling.h"
 #include "Tasks/Task.h"
 #include "Backend/RHICreation.h"
 #include "PendingPipelineCompilations.h"
@@ -12,29 +11,16 @@
 
 namespace Durin
 {
-	FRHIPipelineMetadataTracker::FRHIPipelineMetadataTracker()
-		: Used(std::make_shared<std::atomic<uint64>>(0))
-	{
-	}
-	auto FRHIPipelineMetadataTracker::Reserve(uint64 Bytes) -> std::shared_ptr<void>
-	{
-		Used->fetch_add(Bytes);
-		// On control-block allocation failure, shared_ptr also invokes this deleter.
-		return std::shared_ptr<void>(nullptr, [Counter = Used, Bytes](void*) { Counter->fetch_sub(Bytes); });
-	}
 	namespace
 	{
 		thread_local bool GInPipelineCreator = false;
 
 		using FKey = std::variant<FGraphicsPipelineStateKey, FComputePipelineStateKey>;
-
 	}
 
 	struct FPipelineCompilation::FState
 	{
-		explicit FState(FKey InIdentity, std::shared_ptr<void> InMetadata)
-			: Metadata(std::move(InMetadata)), Identity(std::move(InIdentity)) {}
-		std::shared_ptr<void> Metadata;
+		explicit FState(FKey InIdentity) : Identity(std::move(InIdentity)) {}
 		Tasks::FTask Publication;
 		const FKey Identity;
 		std::shared_ptr<std::atomic<ERHIPipelineState>> Outcome = std::make_shared<std::atomic<ERHIPipelineState>>(ERHIPipelineState::Pending);
@@ -108,8 +94,6 @@ namespace Durin
 		std::shared_ptr<FPipelineCompilation::FState> Compilation;
 		std::variant<std::unique_ptr<const FRHIGraphicsPipelineCreationInputs>,
 			std::unique_ptr<const FRHIComputePipelineCreationInputs>> Inputs;
-		uint64 Bytes = 0;
-		std::shared_ptr<void> Metadata;
 	};
 
 	// Compilation handles can outlive the device. A boost can temporarily pin
@@ -194,7 +178,6 @@ namespace Durin
 						std::lock_guard Lock(Owner.Mutex);
 						Job = Owner.Closed ? nullptr : Owner.Ready->PopLocked();
 						if (!Job) { Active = false; return; }
-						++Owner.Statistics.NativeRequests;
 					}
 					Owner.Execute(*Job);
 				}
@@ -205,9 +188,6 @@ namespace Durin
 		};
 
 		explicit FState(FRHIPipelineCompileBackend InBackend) : Backend(std::move(InBackend)) {}
-
-		auto Reserve(uint64 Bytes) -> std::shared_ptr<void>
-		{ return Backend.ReserveMetadata ? Backend.ReserveMetadata(Bytes) : Metadata.Reserve(Bytes); }
 
 		template<typename TKey>
 		auto Admit(const TKey& ValidatedKey, EPSOPrecachePriority Priority) -> FAdmission
@@ -224,21 +204,18 @@ namespace Durin
 				const auto& Existing = It->second.Compilation;
 				const auto* Key = std::get_if<TKey>(&Existing->Identity);
 				if (!Key || *Key != ValidatedKey) continue;
-				++Statistics.SharedPendingHits;
 				Result.Compilation.State = Existing;
 				Ready->BoostLocked(Existing, Priority);
 				return Result;
 			}
 
-			auto Shared = std::make_shared<FPipelineCompilation::FState>(
-				ValidatedKey, Reserve(GetPipelineKeyOwnedBytes(ValidatedKey) + 256));
+			auto Shared = std::make_shared<FPipelineCompilation::FState>(ValidatedKey);
 			Shared->Priority = Priority;
 			Shared->Ready = Ready;
 			Result.Compilation.State = Shared;
-			auto It = Pending.emplace(Hash, FJob{Hash, std::move(Shared), {}, 0, {}});
+			auto It = Pending.emplace(Hash, FJob{Hash, std::move(Shared), {}});
 			Result.NewJob = &It->second;
 			++Lookups;
-			++Statistics.UnfinishedRequests;
 			return Result;
 		}
 
@@ -256,15 +233,11 @@ namespace Durin
 			}();
 			if (!Resident && !Closed)
 			{
-				const uint64 Bytes = sizeof(Initializer) + Name.size();
-				Job.Metadata = Reserve(Bytes);
 				if constexpr (Graphics) Job.Inputs = std::make_unique<const FRHIGraphicsPipelineCreationInputs>(Initializer, Name, Purpose);
 				else Job.Inputs = std::make_unique<const FRHIComputePipelineCreationInputs>(Initializer, Name);
 				std::lock_guard Lock(Mutex);
 				if (!Closed)
 				{
-					Job.Bytes = Bytes + sizeof(FJob) + sizeof(FKey);
-					Statistics.UnfinishedDescriptionBytes += Job.Bytes;
 					Queue.Enqueue(*this, Job);
 					EndLookup();
 					return;
@@ -303,8 +276,6 @@ namespace Durin
 					if (Outcome == ERHIPipelineState::Ready) Shared.Pipeline = std::move(Native);
 				Shared.Outcome->store(Outcome, std::memory_order_release);
 				Event = std::move(Shared.Publication);
-				--Statistics.UnfinishedRequests;
-				Statistics.UnfinishedDescriptionBytes -= Job.Bytes;
 				const auto [Begin, End] = Pending.equal_range(Job.Hash);
 				auto It = std::find_if(Begin, End, [&](const auto& Pair) { return &Pair.second == &Job; });
 				check(It != End);
@@ -329,7 +300,6 @@ namespace Durin
 		}
 
 		FRHIPipelineCompileBackend Backend;
-		FRHIPipelineMetadataTracker Metadata;
 		std::atomic<bool> Closed = false;
 		const std::shared_ptr<FReadyQueue> Ready = std::make_shared<FReadyQueue>();
 		std::mutex& Mutex = Ready->Mutex;
@@ -337,15 +307,12 @@ namespace Durin
 		size_t Lookups = 0;
 		std::condition_variable Retired;
 		FPipelineCompileQueue Queue;
-		FRHIPipelineCreationStatistics Statistics;
 		std::once_flag Join;
 	};
 
 	FPendingPipelineCompilations::FPendingPipelineCompilations(FRHIPipelineCompileBackend Backend)
 		: State(std::make_unique<FState>(std::move(Backend))) {}
 	FPendingPipelineCompilations::~FPendingPipelineCompilations() { Shutdown(); }
-	auto FPendingPipelineCompilations::ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>
-	{ return State->Reserve(Bytes); }
 	auto FPendingPipelineCompilations::IsClosed() const -> bool { return State->Closed.load(); }
 	auto FPendingPipelineCompilations::CloseAdmission() -> void
 	{
@@ -361,11 +328,6 @@ namespace Durin
 	{ State->Start(Job, Initializer, Name, Purpose); }
 	auto FPendingPipelineCompilations::Start(FJob& Job, const FComputePipelineStateInitializer& Initializer, std::string_view Name) -> void
 	{ State->Start(Job, Initializer, Name); }
-	auto FPendingPipelineCompilations::GetStatistics() const -> FRHIPipelineCreationStatistics
-	{
-		std::lock_guard Lock(State->Mutex);
-		return State->Statistics;
-	}
 	auto FPendingPipelineCompilations::Shutdown() -> void
 	{
 		std::call_once(State->Join, [this] {

@@ -180,9 +180,7 @@ namespace Durin::VulkanRHI
 			return It->second.get();
 		}
 
-		auto Metadata = Device.ReserveNativeMetadata(512 + sizeof(FVulkanRenderPass) + sizeof(FVulkanRenderPassKey));
 		auto Candidate = std::make_unique<FVulkanRenderPass>(Device, Key);
-		Candidate->MetadataReservation = std::move(Metadata);
 		auto [It, bInserted] = RenderPasses.emplace(Key, std::move(Candidate));
 		check(bInserted);
 		It->second->bPublished = true;

@@ -485,7 +485,6 @@ namespace Durin::VulkanRHI
 			Device.GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
 		FVulkanTransferRange Staging = AcquireUploadRange(DataSize, Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
-		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
 		std::memcpy(Mapped, Upload.GetData().data(), DataSize);
 		Staging.Flush();
@@ -565,7 +564,6 @@ namespace Durin::VulkanRHI
 			: Context.AcquireSynchronousReadbackRange(Layout.DataSize, Alignment);
 		if (!Readback) return false;
 		FVulkanBuffer* ReadbackBuffer = Readback.GetBuffer();
-		GVulkanMemoryBaselineTracker.RecordReadback(Layout.DataSize);
 
 		const std::array PreCopyTransition{FRHITransitionInfo{
 			VulkanTexture, TransitionRange, OldAccess, ERHIAccess::TransferRead}};

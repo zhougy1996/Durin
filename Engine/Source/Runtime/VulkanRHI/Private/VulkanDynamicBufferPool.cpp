@@ -2,7 +2,6 @@
 
 #include "VulkanBuffer.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -18,7 +17,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicBufferPool::EnsureInitialPage() -> void
 	{
 		std::lock_guard Lock(GrowthMutex);
-		if (!Pool.GetPageCount()) EnsurePage(PageGranularity);
+		if (Pool.IsEmpty()) EnsurePage(PageGranularity);
 	}
 	auto FVulkanDynamicBufferPool::ProcessGrowthRequest() -> void
 	{
@@ -27,16 +26,15 @@ namespace Durin::VulkanRHI
 		{
 			// Frame pacing or releasing the previous active slice can have made space
 			// available since the recording-thread miss. Probe before allocating a page.
-			if (!Pool.CanAcquire(Requested, WriteAlignment)) EnsurePage(Requested);
+			if (!Pool.CanAcquireAligned(Requested, WriteAlignment)) EnsurePage(Requested);
 		}
 	}
 	auto FVulkanDynamicBufferPool::EnsurePage(uint32 Size) -> void
 	{
 		const uint64 MinimumCapacity = (uint64(Size) + PageGranularity - 1) / PageGranularity * PageGranularity;
-		uint64 Capacity = std::max<uint64>(MinimumCapacity, NextPageSize);
-		if (Capacity > UINT32_MAX || !Pool.CanAddPage(static_cast<uint32>(Capacity))) Capacity = MinimumCapacity;
-		if (Capacity > UINT32_MAX || !Pool.CanAddPage(static_cast<uint32>(Capacity))) return;
-		auto Desc = FRHIBufferCreateDesc::Create("VulkanDynamicBufferPage", static_cast<uint32>(Capacity), 0,
+		const uint32 Capacity = Pool.SelectPageSize(MinimumCapacity, NextPageSize);
+		if (!Capacity) return;
+		auto Desc = FRHIBufferCreateDesc::Create("VulkanDynamicBufferPage", Capacity, 0,
 			EBufferUsageFlags::Dynamic | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer
 				| EBufferUsageFlags::ShaderResource | EBufferUsageFlags::FormattedBuffer
 				| EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DrawIndirect);
@@ -49,22 +47,18 @@ namespace Durin::VulkanRHI
 		void* Mapped = (*Owner)->GetMappedPointer();
 		if (Mapped && Pool.AddPage(Owner, Mapped, Desc.Size))
 		{
-			NextPageSize = static_cast<uint32>(std::min<uint64>(Capacity * 2, MaxBytes));
+			NextPageSize = static_cast<uint32>(std::min<uint64>(uint64(Capacity) * 2, MaxBytes));
 		}
 	}
-	auto FVulkanDynamicBufferPool::TryAcquire(uint32 Size,
-		FRHIDynamicBufferWritePoolSnapshot* Snapshot) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
+	auto FVulkanDynamicBufferPool::TryAcquire(uint32 Size) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
 	{
-		auto Range = Pool.TryAcquire(Size, WriteAlignment, Snapshot);
-		if (!Range)
+		const FRHIDynamicBufferPagePool::FRequest Request(Size, WriteAlignment);
+		auto Range = Pool.TryAcquire(Request);
+		if (!Range && Request.PaddedSize)
 		{
-			const uint64 AlignedSize = (uint64(Size) + WriteAlignment - 1) / WriteAlignment * WriteAlignment;
-			if (AlignedSize <= UINT32_MAX)
-			{
-				uint32 Current = RequestedGrowth.load(std::memory_order_relaxed);
-				while (Current < AlignedSize && !RequestedGrowth.compare_exchange_weak(Current,
-					static_cast<uint32>(AlignedSize), std::memory_order_relaxed)) {}
-			}
+			uint32 Current = RequestedGrowth.load(std::memory_order_relaxed);
+			while (Current < Request.PaddedSize && !RequestedGrowth.compare_exchange_weak(Current,
+				Request.PaddedSize, std::memory_order_relaxed)) {}
 		}
 		return Range;
 	}

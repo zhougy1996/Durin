@@ -26,7 +26,6 @@
 #include "Texture/Texture2DBuildOperations.h"
 #endif
 #include "VulkanDynamicRHI.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
 #include "VulkanView.h"
@@ -581,9 +580,7 @@ namespace Durin
 
 	TEST(FVulkanUniformOverflowTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
 	{
-		// The allocation counts below require empty upload and readback arenas.
 		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
-		VulkanRHI::ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
 		{
@@ -766,60 +763,6 @@ namespace Durin
 		Sampler = nullptr;
 		RHICmdList.ImmediateFlush(
 			EImmediateFlushType::FlushRHIThreadFlushResources);
-		FRHIDiagnosticSnapshot ChurnSnapshot;
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			ChurnSnapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
-		});
-		EXPECT_LE(ChurnSnapshot.Memory.RetirementPendingCount, 64u);
-		EXPECT_LE(ChurnSnapshot.Memory.RetirementPendingCount,
-			ChurnSnapshot.Memory.RetirementHighWater);
-		EXPECT_GE(ChurnSnapshot.Memory.UploadOperationCount, 18u);
-		EXPECT_GE(ChurnSnapshot.Memory.ReadbackOperationCount, 17u);
-		for (const FRHIMemoryClassStatistics& Class :
-			ChurnSnapshot.Memory.Classes)
-		{
-			if (Class.ArenaCapacityBytes != 0)
-				EXPECT_LE(Class.ArenaLiveBytes, Class.ArenaCapacityBytes);
-		}
-
-		const VulkanRHI::FVulkanMemoryBaselineStatistics Baseline =
-			VulkanRHI::GetVulkanMemoryBaselineStatistics();
-		const auto ClassStats = [&Baseline](
-			VulkanRHI::EVulkanAllocationClassCandidate Candidate)
-			-> const VulkanRHI::FVulkanAllocationCandidateStatistics& {
-			return Baseline.AllocationClasses[static_cast<uint32>(Candidate)];
-		};
-		EXPECT_GE(Baseline.UploadOperationCount, 18u);
-		EXPECT_GE(Baseline.UploadBytes, 16u + 17u * 64u);
-		EXPECT_GE(Baseline.ReadbackOperationCount, 17u);
-		EXPECT_GE(Baseline.ReadbackBytes, 17u * 64u);
-		EXPECT_GT(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::DeviceLocal)
-			.AllocationCount, 0u);
-		EXPECT_EQ(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferUpload)
-			.AllocationCount, 1u);
-		EXPECT_EQ(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferReadback)
-			.AllocationCount, 1u);
-		EXPECT_EQ(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferUpload)
-			.ArenaCapacityBytes, 8ull * 1024 * 1024);
-		EXPECT_EQ(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferReadback)
-			.ArenaCapacityBytes, 4ull * 1024 * 1024);
-		EXPECT_GE(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferUpload)
-			.ArenaReuseCount, 17u);
-		EXPECT_GE(ClassStats(
-			VulkanRHI::EVulkanAllocationClassCandidate::TransferReadback)
-			.ArenaReuseCount, 16u);
-		EXPECT_GT(Baseline.DeferredDeleteHighWater, 0u);
-		EXPECT_GT(Baseline.HeapCount, 0u);
-		for (uint32 HeapIndex = 0; HeapIndex < Baseline.HeapCount; ++HeapIndex)
-		{
-			EXPECT_GT(Baseline.HeapBudgetBytes[HeapIndex], 0u);
-		}
 	}
 
 	using FVulkanThreadedTextureSamplingTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Threaded>;
@@ -1915,11 +1858,6 @@ namespace Durin
 				EXPECT_EQ(ImageBytes, Expected);
 				EXPECT_EQ(BufferBytes, Expected);
 				EXPECT_EQ(GraphicsBytes, Expected);
-				const FRHIPipelineCacheStatistics Stats =
-					GDynamicRHI->RHIGetPipelineCacheStatistics();
-				EXPECT_GE(Stats.ComputePipelines.NativeCreations, 1u);
-				EXPECT_GE(Stats.ComputePipelines.Hits, 1u);
-				EXPECT_GE(Stats.DescriptorSnapshots.NativeCreations, 3u);
 			});
 		}
 	}
@@ -2045,8 +1983,6 @@ namespace Durin
 			FComputePipelineStateRHIRef Pipeline =
 				GDynamicRHI->RHICreateComputePipelineState("VolumeTextureCompute", Initializer);
 			ASSERT_TRUE(Shader && Pipeline);
-			const FRHIMemoryStatistics MemoryBefore =
-				GDynamicRHI->RHIGetMemoryStatistics();
 
 			const FRHITextureCreateDesc InputDesc = FRHITextureCreateDesc::Create3D(
 				"SampledVolume").SetExtent(1, 1).SetDepth(2)
@@ -2123,9 +2059,6 @@ namespace Durin
 			EXPECT_EQ(OutputBytes, (Durin::FByteBuffer(
 				ExpectedSourceBytes.begin(), ExpectedSourceBytes.end())));
 			EXPECT_EQ(StorageBytes, OutputBytes);
-			const FRHIMemoryStatistics MemoryAfter =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			EXPECT_GE(MemoryAfter.UploadBytes - MemoryBefore.UploadBytes, Source.size());
 		});
 	}
 
@@ -2292,9 +2225,6 @@ namespace Durin
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 5u);
 
 		VulkanRHI::RunVulkanTestFrame([&] {
-			const auto& Backend = VulkanRHI::FVulkanDynamicRHI::Get();
-			ASSERT_TRUE(Backend.GetDiagnosticAvailability().bValidationLayerActive);
-			ASSERT_TRUE(Backend.GetDiagnosticAvailability().bMessengerActive);
 			bool bFragmentStoresSupported = false;
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 				VkPhysicalDeviceFeatures Features{};

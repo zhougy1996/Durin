@@ -22,6 +22,7 @@
 #include "VulkanTransition.h"
 #include "VulkanTexture.h"
 #include "VulkanTransferArena.h"
+#include "VulkanMemory.h"
 
 namespace Durin::VulkanRHI
 {
@@ -558,6 +559,7 @@ namespace Durin::VulkanRHI
 			// Matching physical coordinates must not confer ownership of a foreign reservation.
 			if (Graphics.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Invalid) return false;
 			if (Queue.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Timeout) return false;
+			if (Queue.WaitForSyncPoint(Signal, 1'000'000) != ERHIGPUWaitResult::Timeout) return false;
 			std::jthread Failure([&] {
 				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 				Queue.FailSubmission(Lost);

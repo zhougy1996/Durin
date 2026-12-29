@@ -19,18 +19,6 @@ namespace Durin
 	class FRHIPipelineStateCache;
 	// Monotonic shared-work priority; an executing native compile is not preempted.
 	enum class EPSOPrecachePriority : uint8 { Low, Medium, High, Highest, Num, NotSet = Num };
-	// Accounting control blocks are owned by RHI, so backend unload does not invalidate
-	// metadata-only request/layout handles retained after device shutdown.
-	// Logical CPU metadata only; accounting never rejects resource creation.
-	class RHI_API FRHIPipelineMetadataTracker
-	{
-	public:
-		FRHIPipelineMetadataTracker();
-		auto Reserve(uint64 Bytes) -> std::shared_ptr<void>;
-		auto GetUsedBytes() const -> uint64 { return Used->load(); }
-	private:
-		std::shared_ptr<std::atomic<uint64>> Used;
-	};
 	// Initializers borrow shader and declaration pointers. A collected description
 	// and a queued compile both have to outlive the objects that supplied them.
 	struct FRHIOwnedGraphicsPipelineInitializer
@@ -88,20 +76,6 @@ namespace Durin
 		friend class FPipelineCompilation;
 	};
 
-
-	struct FRHIPipelineCreationStatistics
-	{
-		uint32 UnfinishedRequests = 0;
-		uint64 UnfinishedDescriptionBytes = 0;
-		uint64 SharedPendingHits = 0;
-		uint64 NativeRequests = 0;
-		// Device history and both runtime generations, excluding external owners.
-		size_t GraphicsPrecacheRecords = 0;
-		size_t ComputePrecacheRecords = 0;
-		size_t GraphicsRuntimeEntries = 0;
-		size_t ComputeRuntimeEntries = 0;
-	};
-
 	struct FRHIPipelineCompileBackend
 	{
 		std::function<FGraphicsPipelineStateRHIRef(const FGraphicsPipelineStateKey&)> FindGraphics;
@@ -109,6 +83,5 @@ namespace Durin
 		std::function<FGraphicsPipelineStateRHIRef(const FRHIGraphicsPipelineCreationInputs&,
 			const FGraphicsPipelineStateKey&)> CreateGraphics;
 		std::function<FComputePipelineStateRHIRef(const FRHIComputePipelineCreationInputs&, const FComputePipelineStateKey&)> CreateCompute;
-		std::function<std::shared_ptr<void>(uint64)> ReserveMetadata;
 	};
 }

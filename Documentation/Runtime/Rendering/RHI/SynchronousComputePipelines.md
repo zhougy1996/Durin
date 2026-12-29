@@ -26,9 +26,6 @@ manager created before compilation, even after all compute PSOs are released.
 Use `Cached` to retain a precached compute result. The owner releases its
 reference explicitly, even when a dispatch has already used the result.
 See [Vulkan object lifetime](../Pipeline/RendererResourceRecovery.md).
-Compute and graphics PSO statistics are
-reported separately by `RHIGetPipelineCacheStatistics`; descriptor and
-structural-layout statistics remain shared.
 
 ## Recording and Dispatch
 

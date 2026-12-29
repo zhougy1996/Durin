@@ -2,7 +2,6 @@
 
 #include "Backend/RHICreation.h"
 
-#include "Profiling/Profiling.h"
 
 #include "RHICommandList.h"
 #include "VulkanBuffer.h"
@@ -42,15 +41,6 @@ namespace Durin::VulkanRHI
 		AppendShaderStageCreateInfo(ShaderStages, vk::ShaderStageFlagBits::eFragment, BoundShaders.FragmentShader);
 
 		return ShaderStages;
-	}
-
-	// Table/result keys retain shared descriptions, charged once by RHI.
-	template<typename T> static auto PipelineMetadataBytes(const T& Key) -> uint64
-	{
-		const uint64 Bytes = GetPipelineKeyOwnedBytes(Key) + 1024;
-		if constexpr (std::same_as<T, FGraphicsPipelineStateKey>)
-			return Bytes * 2 + sizeof(FVulkanGraphicsPipelineState); // Object and live index. The LRU holds no key.
-		return Bytes * 2 + 2 * sizeof(void*);
 	}
 
 	static auto ToVulkan_PrimitiveTopology(FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology) -> vk::PrimitiveTopology
@@ -232,7 +222,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanPipelineStateCacheManager::CompileGraphicsPipeline(
 		const FVulkanGraphicsPipelineInputs& Inputs, vk::PipelineLayout Layout) -> vk::ResultValue<vk::Pipeline>
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.CompileGraphicsPipeline");
 		const auto& Initializer = Inputs.Initializer;
 		checkf(Initializer.RenderTargetLayout.IsValid(), "Graphics pipeline render target layout is invalid.");
 		checkf(Initializer.BoundShaders.VertexShader != nullptr,
@@ -425,7 +414,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanPipelineStateCacheManager::CompileComputePipeline(
 		const FVulkanComputePipelineInputs& Inputs, vk::PipelineLayout Layout) -> vk::ResultValue<vk::Pipeline>
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.CompileComputePipeline");
 		const auto* Shader = static_cast<const FVulkanShader*>(Inputs.Initializer.ComputeShader);
 		vk::PipelineShaderStageCreateInfo StageInfo;
 		StageInfo.setStage(vk::ShaderStageFlagBits::eCompute)
@@ -481,43 +469,37 @@ namespace Durin::VulkanRHI
 		LRU.splice(LRU.begin(), LRU, *State.LRUNode);
 	}
 
-	void FVulkanPipelineStateCacheManager::LRURemove(FVulkanGraphicsPipelineState& State, FRHICacheStatistics& Stats)
+	void FVulkanPipelineStateCacheManager::LRURemove(FVulkanGraphicsPipelineState& State)
 	{
 		const auto Node = *State.LRUNode;
 		State.LRUNode.reset();
 		State.DeleteVkPipeline();
 		LRU.erase(Node);
-		++Stats.Evictions;
-		Stats.Occupancy = LRU.size();
 	}
 
-	void FVulkanPipelineStateCacheManager::LRUAdd(const TRefCountPtr<FVulkanGraphicsPipelineState>& State,
-		FRHICacheStatistics& Stats)
+	void FVulkanPipelineStateCacheManager::LRUAdd(const TRefCountPtr<FVulkanGraphicsPipelineState>& State)
 	{
 		check(!State->LRUNode && State->Pipeline);
-		if (LRU.size() >= Stats.Capacity) LRURemove(*LRU.back(), Stats);
+		if (LRU.size() >= GraphicsCapacity) LRURemove(*LRU.back());
 		LRU.push_front(State);
 		State->LRUNode = LRU.begin();
-		Stats.Occupancy = LRU.size();
 	}
 
-	auto FVulkanPipelineStateCacheManager::FindCompute(const FComputePipelineStateKey& Key, FRHICacheStatistics& Stats)
+	auto FVulkanPipelineStateCacheManager::FindCompute(const FComputePipelineStateKey& Key)
 		-> TRefCountPtr<FVulkanComputePipelineState>
 	{
 		const auto It = ComputePipelineEntries.find(Key);
 		if (It == ComputePipelineEntries.end() || !It->second->TryAddRef()) return {};
-		++Stats.Hits;
 		return {It->second, false};
 	}
 
 	void FVulkanPipelineStateCacheManager::NotifyDeletedComputePipeline(FVulkanComputePipelineState* State)
 	{
-		auto Access = Device.AccessPipelineCacheStatistics();
+		std::lock_guard Lock(CacheMutex);
 		const auto It = ComputePipelineEntries.find(State->GetKey());
 		// A deferred destructor must not unlink a newer object for the same key.
 		if (It == ComputePipelineEntries.end() || It->second != State) return;
 		ComputePipelineEntries.erase(It);
-		Access.Get().ComputePipelines.Occupancy = ComputePipelineEntries.size();
 	}
 
 	auto FVulkanPipelineStateCacheManager::FindOrAddLayout(const FRHIShader* First, const FRHIShader* Second)
@@ -527,15 +509,6 @@ namespace Durin::VulkanRHI
 		// layout even if the subsequent PSO compilation fails.
 		const auto [It, Inserted] = LayoutMap.try_emplace(FVulkanDescriptorSetsLayoutInfo(Device, First, Second));
 		if (Inserted) It->second.emplace(Device, It->first);
-		auto Access = Device.AccessPipelineCacheStatistics();
-		auto& Stats = Access.Get().StructuralLayouts;
-		if (Inserted)
-		{
-			++Stats.Misses;
-			++Stats.NativeCreations;
-			Stats.Occupancy = LayoutMap.size();
-		}
-		else ++Stats.Hits;
 		return *It->second;
 	}
 
@@ -547,8 +520,7 @@ namespace Durin::VulkanRHI
 		using FState = std::conditional_t<Graphics, FVulkanGraphicsPipelineState, FVulkanComputePipelineState>;
 		using FInputs = std::conditional_t<Graphics, FVulkanGraphicsPipelineInputs, FVulkanComputePipelineInputs>;
 		const bool Runtime = Purpose == EGraphicsPipelinePurpose::Runtime;
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		auto& Stats = Graphics ? StatsAccess.Get().GraphicsPipelines : StatsAccess.Get().ComputePipelines;
+		std::unique_lock CacheLock(CacheMutex);
 		auto Acquire = [&](TRefCountPtr<FState> State) {
 			if constexpr (Graphics)
 			{
@@ -557,7 +529,7 @@ namespace Durin::VulkanRHI
 					// Pin before eviction can detach the handle. Record outside the cache lock.
 					const auto Handle = State->Pipeline;
 					Recording->PinPipeline(Handle);
-					StatsAccess.unlock();
+					CacheLock.unlock();
 					Recording->BindPipeline(vk::PipelineBindPoint::eGraphics, Handle);
 				}
 			}
@@ -574,15 +546,14 @@ namespace Durin::VulkanRHI
 					LRUTouch(*Live);
 				}
 				else if (Purpose == EGraphicsPipelinePurpose::RetainedPrecache && !Live->Pipeline) return {};
-				++Stats.Hits;
 				return Live;
 			}
-			else return FindCompute(Key, Stats);
+			else return FindCompute(Key);
 		};
 		if (auto Ready = FindReady()) return Acquire(std::move(Ready));
-		StatsAccess.unlock();
+		CacheLock.unlock();
 		std::lock_guard CreatorLock(CreationMutex);
-		StatsAccess.lock();
+		CacheLock.lock();
 		if (auto Ready = FindReady()) return Acquire(std::move(Ready));
 
 		TRefCountPtr<FState> Candidate;
@@ -591,14 +562,12 @@ namespace Durin::VulkanRHI
 			Candidate = GraphicsIndex->Find(Key);
 			if (Candidate && Candidate->Pipeline)
 			{
-				++Stats.Hits;
-				LRUAdd(Candidate, Stats);
+				LRUAdd(Candidate);
 				return Acquire(std::move(Candidate));
 			}
-			if (Runtime && LRU.size() >= Stats.Capacity) ReservedGraphics = LRU.back().GetReference();
+			if (Runtime && LRU.size() >= GraphicsCapacity) ReservedGraphics = LRU.back().GetReference();
 		}
-		++Stats.Misses;
-		StatsAccess.unlock();
+		CacheLock.unlock();
 
 		const auto& Layout = [&]() -> const FVulkanLayout& {
 			if (Candidate) return Candidate->Layout;
@@ -620,10 +589,11 @@ namespace Durin::VulkanRHI
 			if (!IsVulkanPipelineCompilationFailure(Creation.result))
 				TerminateVulkanFailure(Creation.result, Graphics ? "Vulkan graphics pipeline creation" : "Vulkan compute pipeline creation");
 			DURIN_ERROR("Vulkan {} pipeline '{}' compilation failed (native={}).", Graphics ? "graphics" : "compute", DebugName, static_cast<int32>(Creation.result));
-			StatsAccess.lock();
-			++Stats.FailedCandidates;
-			if constexpr (Graphics) ReservedGraphics = nullptr;
-			StatsAccess.unlock();
+			if constexpr (Graphics)
+			{
+				std::lock_guard Lock(CacheMutex);
+				ReservedGraphics = nullptr;
+			}
 			return TRefCountPtr<FState>{};
 		}
 		auto& DebugUtils = Device.GetRHI().GetDebugUtils();
@@ -633,23 +603,16 @@ namespace Durin::VulkanRHI
 		});
 		if constexpr (Graphics)
 		{
-			if (!Candidate)
-			{
-				Candidate = new FState(Device, Inputs, Key, Layout, GraphicsIndex);
-				const uint64 Bytes = PipelineMetadataBytes(Key) + Candidate->Inputs.DebugName.capacity();
-				Candidate->MetadataReservation = Device.ReserveNativeMetadata(Bytes);
-			}
+			if (!Candidate) Candidate = new FState(Device, Inputs, Key, Layout, GraphicsIndex);
 			if (Purpose == EGraphicsPipelinePurpose::Precache) Native.reset();
 		}
 		else
 		{
 			Candidate = new FState(Device, Initializer.ComputeShader, Key, Layout, *Native);
 			Native.release();
-			Candidate->MetadataReservation = Device.ReserveNativeMetadata(PipelineMetadataBytes(Key));
 		}
 
-		StatsAccess.lock();
-		++Stats.NativeCreations;
+		CacheLock.lock();
 		if constexpr (Graphics)
 		{
 			ReservedGraphics = nullptr;
@@ -658,12 +621,11 @@ namespace Durin::VulkanRHI
 				std::lock_guard Lock(GraphicsIndex->Mutex);
 				GraphicsIndex->Objects.insert_or_assign(Key, Candidate.GetReference());
 			}
-			if (Runtime) LRUAdd(Candidate, Stats);
+			if (Runtime) LRUAdd(Candidate);
 		}
 		else
 		{
 			ComputePipelineEntries.insert_or_assign(Key, Candidate.GetReference());
-			Stats.Occupancy = ComputePipelineEntries.size();
 		}
 		return Acquire(std::move(Candidate));
 	}
@@ -694,14 +656,14 @@ namespace Durin::VulkanRHI
 	{
 		std::unique_lock CreatorLock(CreationMutex, std::try_to_lock);
 		if (!CreatorLock.owns_lock()) return;
-		auto Access = Device.AccessPipelineCacheStatistics();
+		std::lock_guard Lock(CacheMutex);
 		constexpr size_t MaxUnused = 64;
 		size_t Unused = 0;
 		for (auto It = LRU.begin(); It != LRU.end();)
 		{
 			auto& State = **It++;
 			if (State.GetRefCount() == 1 && ++Unused > MaxUnused)
-				LRURemove(State, Access.Get().GraphicsPipelines);
+				LRURemove(State);
 		}
 	}
 
@@ -709,10 +671,9 @@ namespace Durin::VulkanRHI
 	{
 		FRHIPipelineCompileBackend Backend;
 		Backend.FindGraphics = [this](const FGraphicsPipelineStateKey& Key) -> FGraphicsPipelineStateRHIRef {
-			auto Access = Device.AccessPipelineCacheStatistics();
+			std::lock_guard Lock(CacheMutex);
 			auto Live = GraphicsIndex->Find(Key);
 			if (!Live || !Live->Pipeline) return {};
-			++Access.Get().GraphicsPipelines.Hits;
 			return Live;
 		};
 		Backend.CreateGraphics = [this](const FRHIGraphicsPipelineCreationInputs& Inputs,
@@ -720,14 +681,13 @@ namespace Durin::VulkanRHI
 			return GetOrCreateGraphicsPipelineState(Inputs.Initializer, Key, Inputs.DebugName, Inputs.Purpose);
 		};
 		Backend.FindCompute = [this](const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
-			auto Access = Device.AccessPipelineCacheStatistics();
-			return FindCompute(Key, Access.Get().ComputePipelines);
+			std::lock_guard Lock(CacheMutex);
+			return FindCompute(Key);
 		};
 		Backend.CreateCompute = [this](const FRHIComputePipelineCreationInputs& Inputs,
 			const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
 			return GetOrCreateComputePipelineState(Inputs.Initializer, Key, Inputs.DebugName);
 		};
-		Backend.ReserveMetadata = [this](uint64 Bytes) { return Device.ReserveCacheMetadata(Bytes); };
 		return Backend;
 	}
 
@@ -776,15 +736,5 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> FComputePipelineStateRHIRef
 	{
 		return CreatePipelineState(*this, Device, DebugName, Initializer);
-	}
-
-	auto FVulkanDynamicRHI::RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics
-	{
-		return Device ? Device->GetPipelineCacheStatistics() : FRHIPipelineCacheStatistics{};
-	}
-
-	auto FVulkanDynamicRHI::RHIResetPipelineCacheStatistics() -> void
-	{
-		if (Device) Device->ResetPipelineCacheStatistics();
 	}
 } // namespace Durin::VulkanRHI

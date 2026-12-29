@@ -5,6 +5,7 @@
 #include "VulkanPlatform.h"
 
 #include "RHI.h"
+#include "DynamicRHI.h"
 #include "RHIGPUReadback.h"
 
 #include "VulkanExtensions.h"
@@ -60,8 +61,6 @@ namespace Durin::VulkanRHI
 		auto RHIExecuteCommandBufferForBackendIntegration(
 			std::function<void(vk::CommandBuffer)> Operation) -> void override;
 		auto IsInstanceExtensionEnabled(const char* ExtensionName) const -> bool;
-		auto GetDiagnosticAvailability() const
-			-> const FVulkanDiagnosticAvailability& { return DiagnosticAvailability; }
 		auto GetDebugUtils() -> FVulkanDebugUtils& { return DebugUtils; }
 
 		auto RHICreateViewport(const FRHIViewportCreateInfo& CreateInfo)
@@ -70,12 +69,7 @@ namespace Durin::VulkanRHI
 		auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override;
 		auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState> override;
 		auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery> override;
-		auto RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics override;
-		auto RHIResetPipelineCacheStatistics() -> void override;
 		auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override;
-		auto RHIResetMemoryStatistics() -> void override;
-		auto RHIGetDiagnosticSnapshot() const -> FRHIDiagnosticSnapshot override;
-		auto RHIResetDiagnosticStatistics() -> void override;
 		auto RHISupportsParallelTranslate() const -> bool override { return true; }
 		auto RHISupportsParallelRenderPasses() const -> bool override { return true; }
 		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override;
@@ -130,8 +124,6 @@ namespace Durin::VulkanRHI
 		vk::Instance Instance;
 		vk::DebugUtilsMessengerEXT DebugMessenger;
 		std::vector<std::string> InstanceExtensions;
-		std::vector<std::string> InstanceLayers;
-		FVulkanDiagnosticAvailability DiagnosticAvailability;
 		FVulkanDebugUtils DebugUtils;
 
 		FVulkanDevice* Device = nullptr;

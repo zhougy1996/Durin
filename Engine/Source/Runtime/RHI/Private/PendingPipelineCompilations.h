@@ -16,7 +16,6 @@ namespace Durin
 		auto CloseAdmission() -> void;
 		auto Shutdown() -> void;
 		auto IsClosed() const -> bool;
-		auto GetStatistics() const -> FRHIPipelineCreationStatistics;
 	private:
 		friend class FPipelineCompilation;
 		struct FReadyQueue;
@@ -31,7 +30,6 @@ namespace Durin
 		auto Start(FJob& Job, const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name,
 			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime) -> void;
 		auto Start(FJob& Job, const FComputePipelineStateInitializer& Initializer, std::string_view Name) -> void;
-		auto ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>;
 		friend class FRHIPipelineStateCache;
 		struct FState;
 		std::unique_ptr<FState> State;

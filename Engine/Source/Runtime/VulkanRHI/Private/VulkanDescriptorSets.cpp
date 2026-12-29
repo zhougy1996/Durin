@@ -57,9 +57,9 @@ namespace Durin::VulkanRHI
 
 	FVulkanDescriptorSetLayoutCache::~FVulkanDescriptorSetLayoutCache()
 	{
-		for (const auto& Entry : DLayoutMap | std::views::values)
+		for (const auto& Handle : DLayoutMap | std::views::values)
 		{
-			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::DescriptorSetLayout, Entry.Handle);
+			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::DescriptorSetLayout, Handle);
 		}
 	}
 
@@ -67,11 +67,7 @@ namespace Durin::VulkanRHI
 	{
 		std::lock_guard Lock(Mutex);
 
-		if (const auto It = DLayoutMap.find(Layout); It != DLayoutMap.end())
-		{
-			const FVulkanDescriptorSetLayoutEntry& FoundEntry = It->second;
-			return FoundEntry.Handle;
-		}
+		if (const auto It = DLayoutMap.find(Layout); It != DLayoutMap.end()) return It->second;
 		// Resident entries remain valid until all creation tasks have joined.
 		vk::DescriptorSetLayoutCreateInfo CreateInfo{};
 		std::vector<vk::DescriptorSetLayoutBinding> Native;
@@ -80,17 +76,16 @@ namespace Durin::VulkanRHI
 			Native.emplace_back(Binding.Slot, Binding.DescriptorType, Binding.ArraySize, ToVulkan_ShaderStageFlags(Binding.Stages));
 		CreateInfo.setBindings(Native);
 
-		FVulkanDescriptorSetLayoutEntry NewEntry;
-		NewEntry.MetadataReservation = Device.ReserveNativeMetadata(512 + Layout.LayoutBindings.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FBinding));
-		const auto Result = Device.GetHandle().createDescriptorSetLayout(&CreateInfo, nullptr, &NewEntry.Handle);
+		vk::DescriptorSetLayout Handle;
+		const auto Result = Device.GetHandle().createDescriptorSetLayout(&CreateInfo, nullptr, &Handle);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan descriptor set layout creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(NewEntry.Handle,
+		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
 			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("DescriptorSetLayout"); });
-		const auto [InsertedIt, bInserted] = DLayoutMap.emplace(Layout, NewEntry);
+		const auto [InsertedIt, bInserted] = DLayoutMap.emplace(Layout, Handle);
 		check(bInserted);
 
-		return NewEntry.Handle;
+		return Handle;
 	}
 
 	FVulkanDescriptorSetsLayout::FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& InInfo)
@@ -114,13 +109,6 @@ namespace Durin::VulkanRHI
 	FVulkanLayout::FVulkanLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& Desc)
 		: Device(InDevice), DSetsLayout(InDevice, Desc)
 	{
-		const auto& Sets = DSetsLayout.GetInfo().GetLayouts();
-		uint64 Bytes = 2048 + Sets.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FSetLayout)
-			+ DSetsLayout.GetLayoutHandles().capacity() * sizeof(vk::DescriptorSetLayout)
-			+ Sets.size() * sizeof(FVulkanDescriptorPoolUsage);
-		for (const auto& Set : Sets) Bytes += Set.LayoutBindings.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FBinding);
-		MetadataReservation = Device.ReserveNativeMetadata(Bytes);
-
 		vk::PipelineLayoutCreateInfo Info;
 		Info.setSetLayouts(DSetsLayout.GetLayoutHandles());
 		const auto Result = Device.GetHandle().createPipelineLayout(&Info, nullptr, &PipelineLayout);
@@ -152,17 +140,11 @@ namespace Durin::VulkanRHI
 		DescriptorPool = Device->GetHandle().createDescriptorPool(CreateInfo);
 		Device->GetRHI().GetDebugUtils().NameObjectLazy(DescriptorPool,
 			[&] { return Device->GetRHI().GetDebugUtils().MakeInternalName("DescriptorPool"); });
-		GVulkanMemoryBaselineTracker.RecordDescriptorPoolCreated(MaxDescriptorSets);
 	}
 
 	FVulkanDescriptorPool::~FVulkanDescriptorPool()
 	{
-		if (DescriptorPool)
-		{
-			GVulkanMemoryBaselineTracker.RecordDescriptorPoolDestroyed(
-				MaxDescriptorSets, NumAllocatedDescriptorSets);
-			Device->GetHandle().destroyDescriptorPool(DescriptorPool);
-		}
+		if (DescriptorPool) Device->GetHandle().destroyDescriptorPool(DescriptorPool);
 	}
 
 	auto FVulkanDescriptorPool::AllocateSets(std::span<const vk::DescriptorSetLayout> Layouts,
@@ -172,24 +154,17 @@ namespace Durin::VulkanRHI
 		if (Layouts.size() > MaxDescriptorSets - NumAllocatedDescriptorSets) return false;
 		vk::DescriptorSetAllocateInfo Info;
 		Info.setDescriptorPool(DescriptorPool).setSetLayouts(Layouts);
-		vk::Result Result;
-		{
-			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Allocate);
-			Result = Device->GetHandle().allocateDescriptorSets(&Info, OutSets.data());
-		}
+		const auto Result = Device->GetHandle().allocateDescriptorSets(&Info, OutSets.data());
 		if (Result == vk::Result::eErrorOutOfPoolMemory || Result == vk::Result::eErrorFragmentedPool)
 			return false;
 		if (Result != vk::Result::eSuccess) TerminateVulkanFailure(Result, "Vulkan descriptor allocation");
 		NumAllocatedDescriptorSets += static_cast<uint32>(Layouts.size());
-		GVulkanMemoryBaselineTracker.RecordDescriptorSetsAllocated(Layouts.size());
 		return true;
 	}
 
 	auto FVulkanDescriptorPool::Reset() -> void
 	{
 		Device->GetHandle().resetDescriptorPool(DescriptorPool);
-		GVulkanMemoryBaselineTracker.RecordDescriptorPoolReset(
-			NumAllocatedDescriptorSets);
 		NumAllocatedDescriptorSets = 0;
 	}
 
@@ -214,7 +189,6 @@ namespace Durin::VulkanRHI
 		requiref(Capacity + Sets <= MaxSetsPerContainer, "Vulkan descriptor pool capacity exceeded: {} + {}", Capacity, Sets);
 		auto& Pool = Pools.emplace_back(std::make_unique<FVulkanDescriptorPool>(
 			&Device, Requirements.ScaleToSetCapacity(static_cast<uint32>(Sets))));
-		if (Capacity) ++Device.AccessPipelineCacheStatistics().Get().DescriptorPoolExpansions;
 		Capacity += Sets;
 		const bool Allocated = Pool->AllocateSets(Layouts, OutSets);
 		requiref(Allocated, "Vulkan descriptor allocation failed in a fresh typed pool.");

@@ -36,21 +36,21 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(1, 64);
 		auto Memory = std::make_shared<std::array<std::byte, 64>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 64));
-		auto First = Pool.TryAcquire(3, 1), Hole = Pool.TryAcquire(13, 1), Last = Pool.TryAcquire(8, 1);
+		auto First = Pool.TryAcquire({3, 1}), Hole = Pool.TryAcquire({13, 1}), Last = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(First && Hole && Last);
 		Hole.reset();
-		auto Aligned = Pool.TryAcquire(1, 4);
+		auto Aligned = Pool.TryAcquire({1, 4});
 		ASSERT_TRUE(Aligned);
 		EXPECT_EQ(Aligned->GetOffset(), 4u);
-		auto Existing = Pool.TryAcquire(32, 1);
+		auto Existing = Pool.TryAcquire({32, 1});
 		ASSERT_TRUE(Existing);
 		EXPECT_EQ(Existing->GetOffset(), 24u);
-		auto Prefix = Pool.TryAcquire(1, 1), Suffix = Pool.TryAcquire(8, 1), Tail = Pool.TryAcquire(8, 1);
+		auto Prefix = Pool.TryAcquire({1, 1}), Suffix = Pool.TryAcquire({8, 1}), Tail = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(Prefix && Suffix && Tail);
 		EXPECT_EQ(Prefix->GetOffset(), 3u);
 		EXPECT_EQ(Suffix->GetOffset(), 8u);
 		EXPECT_EQ(Tail->GetOffset(), 56u);
-		EXPECT_FALSE(Pool.TryAcquire(1, 1));
+		EXPECT_FALSE(Pool.TryAcquire({1, 1}));
 	}
 
 	TEST(FRHIDynamicBufferPageTests, GrowthProbeReclaimsCompletedSlicesWithoutReservingSpace)
@@ -58,27 +58,42 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(1, 32);
 		auto Memory = std::make_shared<std::array<std::byte, 32>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
-		auto InFlight = Pool.TryAcquire(16, 16), Retained = Pool.TryAcquire(16, 16);
+		auto InFlight = Pool.TryAcquire({16, 16}), Retained = Pool.TryAcquire({16, 16});
 		ASSERT_TRUE(InFlight && Retained);
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 		auto Signal = Queue.CreateSyncPoint();
 		InFlight->AddGPUUse(Signal);
 		InFlight.reset();
-		EXPECT_FALSE(Pool.CanAcquire(16, 16));
+		EXPECT_FALSE(Pool.CanAcquireAligned(16, 16));
 		ASSERT_TRUE(Queue.MarkSubmitted(Signal));
 		ASSERT_TRUE(Queue.ObserveCompleted(Signal));
-		EXPECT_FALSE(Pool.CanAcquire(UINT32_MAX, 16));
-		EXPECT_TRUE(Pool.CanAcquire(16, 16));
-		EXPECT_TRUE(Pool.CanAcquire(16, 16));
-		FRHIDynamicBufferWritePoolSnapshot Snapshot;
-		auto Reused = Pool.TryAcquire(16, 16, &Snapshot);
+		EXPECT_TRUE(Pool.CanAcquireAligned(16, 16));
+		EXPECT_TRUE(Pool.CanAcquireAligned(16, 16));
+		auto Reused = Pool.TryAcquire({16, 16});
 		ASSERT_TRUE(Reused);
 		EXPECT_EQ(Reused->GetOffset(), 0u);
-		EXPECT_EQ(Snapshot.RangeCount, 1u);
-		EXPECT_EQ(Snapshot.FreeBytes, 16u);
-		EXPECT_EQ(Snapshot.RetainedRangeCount, 1u);
-		EXPECT_EQ(Snapshot.AwaitingRetirementRangeCount, 0u);
-		EXPECT_FALSE(Pool.CanAcquire(1, 1));
+		EXPECT_FALSE(Pool.CanAcquireAligned(1, 1));
+	}
+
+	TEST(FRHIDynamicBufferPageTests, GrowthAndPlacementUseTheSamePaddedSize)
+	{
+		FRHIDynamicBufferPagePool Pool(1, 18);
+		const FRHIDynamicBufferPagePool::FRequest Request(7, 6);
+		EXPECT_FALSE(Pool.TryAcquire(Request));
+		EXPECT_EQ(Request.PaddedSize, 12u);
+		EXPECT_EQ(FRHIDynamicBufferPagePool::FRequest(UINT32_MAX, 16).PaddedSize, 0u);
+		auto Memory = std::make_shared<std::array<std::byte, 18>>();
+		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 18));
+		auto Prefix = Pool.TryAcquire({1, 1});
+		ASSERT_TRUE(Prefix);
+		ASSERT_TRUE(Pool.CanAcquireAligned(Request.PaddedSize, Request.Alignment));
+		auto Range = Pool.TryAcquire(Request);
+		ASSERT_TRUE(Range);
+		EXPECT_EQ(Range->GetOffset(), 6u);
+		EXPECT_EQ(Range->GetSize(), 7u);
+		auto Gap = Pool.TryAcquire({5, 1});
+		ASSERT_TRUE(Gap);
+		EXPECT_FALSE(Pool.TryAcquire({1, 1}));
 	}
 
 	TEST(FRHIDynamicBufferPageTests, BuffersShareOnePageWithAlignedNonOverlappingSlices)
@@ -86,7 +101,7 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(2, 256);
 		auto Memory = std::make_shared<std::array<std::byte, 128>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 128));
-		auto First = Pool.TryAcquire(17, 16), Second = Pool.TryAcquire(9, 16);
+		auto First = Pool.TryAcquire({17, 16}), Second = Pool.TryAcquire({9, 16});
 		ASSERT_TRUE(First && Second);
 		EXPECT_EQ(First->GetOffset(), 0u);
 		EXPECT_EQ(First->GetSize(), 17u);
@@ -105,21 +120,16 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(1, 64);
 		auto Memory = std::make_shared<std::array<std::byte, 64>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 64));
-		auto First = Pool.TryAcquire(32, 16), Second = Pool.TryAcquire(32, 16);
+		auto First = Pool.TryAcquire({32, 16}), Second = Pool.TryAcquire({32, 16});
+		ASSERT_TRUE(First && Second);
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 		auto Signal = Queue.CreateSyncPoint();
 		First->AddGPUUse(Signal);
 		First.reset();
-		FRHIDynamicBufferWritePoolSnapshot Snapshot;
-		EXPECT_FALSE(Pool.TryAcquire(16, 16, &Snapshot));
-		EXPECT_EQ(Snapshot.PageCount, 1u);
-		EXPECT_EQ(Snapshot.ReservedBytes, 64u);
-		EXPECT_EQ(Snapshot.FreeBytes, 0u);
-		EXPECT_EQ(Snapshot.RetainedRangeCount, 1u);
-		EXPECT_EQ(Snapshot.AwaitingRetirementRangeCount, 1u);
+		EXPECT_FALSE(Pool.TryAcquire({16, 16}));
 		ASSERT_TRUE(Queue.MarkSubmitted(Signal));
 		ASSERT_TRUE(Queue.ObserveCompleted(Signal));
-		auto Reused = Pool.TryAcquire(32, 16);
+		auto Reused = Pool.TryAcquire({32, 16});
 		ASSERT_TRUE(Reused);
 		EXPECT_EQ(Reused->GetOffset(), 0u);
 	}
@@ -129,29 +139,48 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(1, 64);
 		auto Memory = std::make_shared<std::array<std::byte, 64>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 64));
-		auto First = Pool.TryAcquire(16, 16), Second = Pool.TryAcquire(16, 16), Third = Pool.TryAcquire(32, 16);
+		auto First = Pool.TryAcquire({16, 16}), Second = Pool.TryAcquire({16, 16}), Third = Pool.TryAcquire({32, 16});
 		First.reset(); Second.reset();
-		EXPECT_FALSE(Pool.TryAcquire(48, 16));
-		auto Combined = Pool.TryAcquire(32, 16);
+		EXPECT_FALSE(Pool.TryAcquire({48, 16}));
+		auto Combined = Pool.TryAcquire({32, 16});
 		ASSERT_TRUE(Combined);
 		EXPECT_EQ(Combined->GetOffset(), 0u);
 		Combined.reset(); Third.reset();
-		EXPECT_TRUE(Pool.TryAcquire(64, 16));
+		EXPECT_TRUE(Pool.TryAcquire({64, 16}));
 	}
 
-	TEST(FRHIDynamicBufferPageTests, PageAndByteLimitsRejectGrowthAndOversizedWrites)
+	TEST(FRHIDynamicBufferPageTests, PageSelectionFallsBackToMinimumWithoutReservingSpace)
+	{
+		FRHIDynamicBufferPagePool Pool(1, 96);
+		EXPECT_EQ(Pool.SelectPageSize(32, 64), 64u);
+		EXPECT_EQ(Pool.SelectPageSize(32, 128), 32u);
+		EXPECT_EQ(Pool.SelectPageSize(64, 32), 64u);
+		EXPECT_EQ(Pool.SelectPageSize(uint64(UINT32_MAX) + 1, 64), 0u);
+	}
+
+	TEST(FRHIDynamicBufferPageTests, PageLimitRejectsGrowthWithBytesRemaining)
+	{
+		FRHIDynamicBufferPagePool Pool(1, 64);
+		auto Memory = std::make_shared<std::array<std::byte, 64>>();
+		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
+		EXPECT_EQ(Pool.SelectPageSize(32, 32), 0u);
+		EXPECT_FALSE(Pool.AddPage(Memory, Memory->data() + 32, 32));
+	}
+
+	TEST(FRHIDynamicBufferPageTests, ByteLimitRejectsGrowthAndOversizedWrites)
 	{
 		FRHIDynamicBufferPagePool Pool(2, 96);
 		auto Memory = std::make_shared<std::array<std::byte, 128>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 64));
-		EXPECT_FALSE(Pool.CanAddPage(64));
+		EXPECT_EQ(Pool.SelectPageSize(33, 64), 0u);
+		EXPECT_FALSE(Pool.AddPage(Memory, Memory->data() + 64, 33));
+		EXPECT_EQ(Pool.SelectPageSize(32, 64), 32u);
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data() + 64, 32));
 		EXPECT_FALSE(Pool.AddPage(Memory, Memory->data() + 96, 16));
-		EXPECT_EQ(Pool.GetPageCount(), 2u);
-		EXPECT_FALSE(Pool.TryAcquire(UINT32_MAX, 256));
-		EXPECT_FALSE(Pool.TryAcquire(65, 16));
-		EXPECT_TRUE(Pool.TryAcquire(64, 16));
-		EXPECT_TRUE(Pool.TryAcquire(32, 16));
+		EXPECT_FALSE(Pool.TryAcquire({UINT32_MAX, 256}));
+		EXPECT_FALSE(Pool.TryAcquire({65, 16}));
+		EXPECT_TRUE(Pool.TryAcquire({64, 16}));
+		EXPECT_TRUE(Pool.TryAcquire({32, 16}));
 	}
 
 	TEST(FRHIDynamicBufferPageTests, EveryQueueUseMustCompleteBeforeReclaim)
@@ -161,13 +190,13 @@ namespace Durin
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
 		FRHIGPUQueueTimeline FirstQueue(FRHIQueueId{0}), SecondQueue(FRHIQueueId{1});
 		auto First = FirstQueue.CreateSyncPoint(), Second = SecondQueue.CreateSyncPoint();
-		auto Range = Pool.TryAcquire(32, 16);
+		auto Range = Pool.TryAcquire({32, 16});
 		Range->AddGPUUse(First); Range->AddGPUUse(Second); Range.reset();
 		ASSERT_TRUE(FirstQueue.MarkSubmitted(First));
 		ASSERT_TRUE(FirstQueue.ObserveCompleted(First));
-		EXPECT_FALSE(Pool.TryAcquire(32, 16));
+		EXPECT_FALSE(Pool.TryAcquire({32, 16}));
 		ASSERT_TRUE(SecondQueue.Cancel(Second));
-		EXPECT_TRUE(Pool.TryAcquire(32, 16));
+		EXPECT_TRUE(Pool.TryAcquire({32, 16}));
 	}
 
 	TEST(FRHIDynamicBufferPageTests, ConcurrentRecordingReservesDistinctSlices)
@@ -177,7 +206,7 @@ namespace Durin
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 128));
 		std::array<std::future<std::shared_ptr<FRHIDynamicBufferWriteRange>>, 4> Futures;
 		for (auto& Future : Futures)
-			Future = std::async(std::launch::async, [&] { return Pool.TryAcquire(32, 16); });
+			Future = std::async(std::launch::async, [&] { return Pool.TryAcquire({32, 16}); });
 		std::array<std::shared_ptr<FRHIDynamicBufferWriteRange>, 4> Ranges;
 		std::unordered_set<uint32> Offsets;
 		for (size_t Index = 0; Index < Ranges.size(); ++Index)
@@ -187,7 +216,7 @@ namespace Durin
 			Offsets.insert(Ranges[Index]->GetOffset());
 		}
 		EXPECT_EQ(Offsets.size(), 4u);
-		EXPECT_FALSE(Pool.TryAcquire(1, 16));
+		EXPECT_FALSE(Pool.TryAcquire({1, 16}));
 	}
 
 	TEST(FRHIDynamicBufferPageTests, FailedSubmissionsNeverAuthorizeNormalReuse)
@@ -196,9 +225,9 @@ namespace Durin
 		auto Memory = std::make_shared<std::array<std::byte, 32>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		auto Range = Pool.TryAcquire(32, 16);
+		auto Range = Pool.TryAcquire({32, 16});
 		Range->AddGPUUse(Queue.CreateSyncPoint()); Range.reset(); Queue.Fail(true);
-		EXPECT_FALSE(Pool.TryAcquire(32, 16));
+		EXPECT_FALSE(Pool.TryAcquire({32, 16}));
 	}
 
 	TEST(FRHIDynamicBufferWriteTests, CPUAndRecordingOwnersPreventReuse)
@@ -206,15 +235,15 @@ namespace Durin
 		FRHIDynamicBufferPagePool Pool(3, 24);
 		auto Memory = std::make_shared<std::array<std::byte, 8>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 8));
-		auto Lock = Pool.TryAcquire(8, 1);
+		auto Lock = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(Lock);
 		EXPECT_EQ(Lock->GetData(), Memory->data());
-		EXPECT_FALSE(Pool.TryAcquire(8, 1));
+		EXPECT_FALSE(Pool.TryAcquire({8, 1}));
 		auto Recording = Lock;
 		Lock.reset();
-		EXPECT_FALSE(Pool.TryAcquire(8, 1));
+		EXPECT_FALSE(Pool.TryAcquire({8, 1}));
 		Recording.reset(); // Unreplayed/canceled locks have no GPU prerequisite.
-		EXPECT_TRUE(Pool.TryAcquire(8, 1));
+		EXPECT_TRUE(Pool.TryAcquire({8, 1}));
 	}
 
 	TEST(FRHIDynamicBufferWriteTests, AllGPUUsesAndCurrentBindingsMustRetire)
@@ -225,22 +254,22 @@ namespace Durin
 		FRHIGPUQueueTimeline Graphics(FRHIQueueId{0});
 		FRHIGPUQueueTimeline Other(FRHIQueueId{1});
 		auto First = Graphics.CreateSyncPoint(), Second = Other.CreateSyncPoint();
-		auto Range = Pool.TryAcquire(8, 1);
+		auto Range = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(Range);
 		Range->AddGPUUse(First);
 		Range->AddGPUUse(Second);
 		Range.reset();
-		EXPECT_FALSE(Pool.TryAcquire(8, 1));
+		EXPECT_FALSE(Pool.TryAcquire({8, 1}));
 		ASSERT_TRUE(Graphics.MarkSubmitted(First));
 		ASSERT_TRUE(Graphics.ObserveCompleted(First));
-		EXPECT_FALSE(Pool.TryAcquire(8, 1));
+		EXPECT_FALSE(Pool.TryAcquire({8, 1}));
 		ASSERT_TRUE(Other.MarkSubmitted(Second));
 		ASSERT_TRUE(Other.ObserveCompleted(Second));
-		auto CurrentBinding = Pool.TryAcquire(8, 1);
+		auto CurrentBinding = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(CurrentBinding);
-		EXPECT_FALSE(Pool.TryAcquire(8, 1)); // Completion alone does not release bindings.
+		EXPECT_FALSE(Pool.TryAcquire({8, 1})); // Completion alone does not release bindings.
 		CurrentBinding.reset();
-		EXPECT_TRUE(Pool.TryAcquire(8, 1));
+		EXPECT_TRUE(Pool.TryAcquire({8, 1}));
 	}
 
 	TEST(FRHIDynamicBufferWriteTests, CanceledUsesRecycleButFailedGPUUsesDoNot)
@@ -252,13 +281,13 @@ namespace Durin
 			ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 8));
 			FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 			auto Signal = Queue.CreateSyncPoint();
-			auto Range = Pool.TryAcquire(8, 1);
+			auto Range = Pool.TryAcquire({8, 1});
 			ASSERT_TRUE(Range);
 			Range->AddGPUUse(Signal);
 			Range.reset();
 			if (Outcome) Queue.Fail(Outcome == 2);
 			else ASSERT_TRUE(Queue.Cancel(Signal));
-			EXPECT_EQ(static_cast<bool>(Pool.TryAcquire(8, 1)), Outcome == 0);
+			EXPECT_EQ(static_cast<bool>(Pool.TryAcquire({8, 1})), Outcome == 0);
 		}
 	}
 
@@ -271,48 +300,14 @@ namespace Durin
 			Bytes = std::make_shared<std::array<std::byte, 8>>();
 			ASSERT_TRUE(Pool.AddPage(Bytes, Bytes->data(), 8));
 		}
-		auto First = Pool.TryAcquire(8, 1), Second = Pool.TryAcquire(8, 1), Third = Pool.TryAcquire(8, 1);
+		auto First = Pool.TryAcquire({8, 1}), Second = Pool.TryAcquire({8, 1}), Third = Pool.TryAcquire({8, 1});
 		ASSERT_TRUE(First && Second && Third);
 		EXPECT_NE(First->GetData(), Second->GetData());
 		EXPECT_NE(Second->GetData(), Third->GetData());
-		EXPECT_FALSE(Pool.TryAcquire(8, 1));
+		EXPECT_FALSE(Pool.TryAcquire({8, 1}));
 		auto* Released = Second->GetData();
 		Second.reset();
-		EXPECT_EQ(Pool.TryAcquire(8, 1)->GetData(), Released);
-	}
-
-	TEST(FRHIDynamicBufferWriteTests, DiagnosticSnapshotCountsPreAcquisitionOccupancyWithoutChangingReuse)
-	{
-		FRHIDynamicBufferPagePool Pool(3, 24);
-		for (uint32 Index = 0; Index != 3; ++Index)
-		{
-			auto Memory = std::make_shared<std::array<std::byte, 8>>();
-			ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 8));
-		}
-		auto Retained = Pool.TryAcquire(8, 1), InFlight = Pool.TryAcquire(8, 1);
-		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		auto Signal = Queue.CreateSyncPoint();
-		InFlight->AddGPUUse(Signal);
-		InFlight.reset();
-		FRHIDynamicBufferWritePoolSnapshot Snapshot;
-		auto Acquired = Pool.TryAcquire(8, 1, &Snapshot);
-		ASSERT_TRUE(Acquired);
-		EXPECT_EQ(Snapshot.RangeCount, 2u);
-		EXPECT_EQ(Snapshot.RetainedRangeCount, 1u);
-		EXPECT_EQ(Snapshot.AwaitingRetirementRangeCount, 1u);
-		EXPECT_EQ(Snapshot.FreeBytes, 8u);
-		EXPECT_FALSE(Pool.TryAcquire(8, 1, &Snapshot));
-		EXPECT_EQ(Snapshot.RetainedRangeCount, 2u);
-		EXPECT_EQ(Snapshot.AwaitingRetirementRangeCount, 1u);
-		EXPECT_EQ(Snapshot.FreeBytes, 0u);
-		ASSERT_TRUE(Queue.MarkSubmitted(Signal));
-		ASSERT_TRUE(Queue.ObserveCompleted(Signal));
-		Acquired.reset();
-		EXPECT_TRUE(Pool.TryAcquire(8, 1, &Snapshot));
-		EXPECT_EQ(Snapshot.RetainedRangeCount, 1u);
-		EXPECT_EQ(Snapshot.AwaitingRetirementRangeCount, 0u);
-		EXPECT_EQ(Snapshot.RangeCount, 1u);
-		EXPECT_EQ(Snapshot.FreeBytes, 16u);
+		EXPECT_EQ(Pool.TryAcquire({8, 1})->GetData(), Released);
 	}
 
 	TEST(FRHICompletionTests, UnorderedRecordingsAcquireValuesOnlyAtSubmission)

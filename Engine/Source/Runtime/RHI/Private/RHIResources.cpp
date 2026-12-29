@@ -5,7 +5,6 @@
 #include "RHITransition.h"
 #include "RHITextureReference.h"
 #include "ShaderCore.h"
-#include "RHIPipelineCreation.h"
 #include "PipelineStateCache.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
@@ -470,16 +469,10 @@ namespace Durin
 
 	namespace
 	{
-		auto SharedDescriptionMetadata() -> FRHIPipelineMetadataTracker&
-		{
-			static FRHIPipelineMetadataTracker Metadata;
-			return Metadata;
-		}
-
 		// Weak indexes retain no description data. Equality checks resolve hash
-		// collisions; live keys retain the canonical object and its accounting lease.
+		// collisions. Live keys retain the canonical object.
 		template<typename T>
-		auto SharePipelineDescription(const T& Value, uint64 Bytes, uint64 Hash)
+		auto SharePipelineDescription(const T& Value, uint64 Hash)
 			-> std::shared_ptr<const T>
 		{
 			struct FPool
@@ -494,10 +487,7 @@ namespace Durin
 				if (auto Existing = It->second.lock(); Existing && *Existing == Value)
 					return Existing;
 			std::erase_if(Pool.Entries, [](const auto& Entry) { return Entry.second.expired(); });
-			struct FOwner { T Value; std::shared_ptr<void> Metadata; };
-			auto Lease = SharedDescriptionMetadata().Reserve(Bytes + sizeof(FOwner) + 128);
-			auto Owner = std::make_shared<FOwner>(Value, std::move(Lease));
-			std::shared_ptr<const T> Result(Owner, &Owner->Value);
+			auto Result = std::make_shared<const T>(Value);
 			Pool.Entries.emplace(Hash, Result);
 			return Result;
 		}
@@ -604,8 +594,7 @@ namespace Durin
 			}
 			FXxHash64Builder VertexHash;
 			HashVertexElements(VertexHash, VertexElements);
-			const auto VertexBytes = VertexElements.size() * sizeof(FRHIVertexElementIdentity);
-			Key.VertexElements = SharePipelineDescription(VertexElements, VertexBytes, VertexHash.Finalize().HashValue);
+			Key.VertexElements = SharePipelineDescription(VertexElements, VertexHash.Finalize().HashValue);
 			Key.RasterizerState = Initializer.RasterizerState->GetInitializer();
 			// Depth-bias values are dynamic draw state. Only whether the pipeline
 			// enables depth bias remains structural pipeline identity.
@@ -641,8 +630,7 @@ namespace Durin
 				}
 			FXxHash64Builder BlendHash;
 			HashColorBlendStates(BlendHash, ColorBlendStates);
-			const auto BlendBytes = ColorBlendStates.size() * sizeof(FRHIColorBlendState);
-			Key.ColorBlendStates = SharePipelineDescription(ColorBlendStates, BlendBytes, BlendHash.Finalize().HashValue);
+			Key.ColorBlendStates = SharePipelineDescription(ColorBlendStates, BlendHash.Finalize().HashValue);
 			Key.PrimitiveTopology = Initializer.PrimitiveTopology;
 			return Key;
 		}

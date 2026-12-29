@@ -127,7 +127,6 @@ namespace Durin::RHICommandListTest
 		Missing.BoundShaders.FragmentShader = nullptr;
 		EXPECT_FALSE(PipelineStateCache::PrecacheGraphicsPipelineState(Missing));
 		EXPECT_FALSE(PipelineStateCache::PrecacheComputePipelineState({}));
-		EXPECT_EQ(GDynamicRHI->RHIGetPipelineStateCache()->GetStatistics().NativeRequests, 0u);
 	}
 
 	TEST_F(FRHIPipelineCacheTests, DistinctRasterStatesSeparatePipelinesWhileEquivalentDeclarationsShareCompilation)

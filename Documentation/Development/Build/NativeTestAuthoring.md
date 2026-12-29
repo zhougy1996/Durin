@@ -467,8 +467,8 @@ a subsystem twice when its production module already owns the registration.
   ends the frame, waits for GPU completion and flushes released resources.
   Wait inside the callback when a check depends on replay or completion.
   Raw Vulkan handles must survive their last GPU use.
-  Use a local environment when switching device settings within a case or when
-  a single case requires cold allocation counters. Use `FVulkanValidationTests`
+  Use a local environment when switching device settings within a case or
+  controlling the rendering thread lifecycle. Use `FVulkanValidationTests`
   for a fresh threaded device with validation forced on in every build.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
   for hardware drawing. Request `GetRenderer()` only for scenes that need it.

@@ -7,9 +7,8 @@
 namespace Durin
 {
 	FMetalSubmissionState::FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue)
-		: SharedBuffers(std::make_shared<FMetalSharedBuffers>(InQueue->device(), Diagnostics))
-		, UploadPool(*SharedBuffers)
-		, ReadbackPool(*SharedBuffers)
+		: UploadPool(InQueue->device())
+		, ReadbackPool(InQueue->device())
 		, Timeline(std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0}))
 		, Queue(std::move(InQueue))
 	{}
@@ -102,13 +101,7 @@ namespace Durin
 
 	void FMetalPendingSubmission::Track(const std::shared_ptr<FMetalSubmissionState>& State)
 	{
-		auto& Stats = *State->Diagnostics;
 		++State->PendingCallbacks;
-		if (Stats.bEnabled)
-		{
-			std::lock_guard Lock(Stats.Mutex);
-			Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
-		}
 		Command->addCompletedHandler(MTL::HandlerFunction(
 			[State, Signal = Producer, Resources = std::move(Owners)](MTL::CommandBuffer* Completed) {
 				State->Complete(Signal, Resources.get(), Completed->status(), Completed);
@@ -135,8 +128,6 @@ namespace Durin
 	void FMetalSubmissionState::WaitForIdle()
 	{
 		std::unique_lock Lock(Mutex);
-		if (!PendingCallbacks) return;
-		const FMetalDiagnostics::FWait Wait(*Diagnostics);
 		Completion.wait(Lock, [this] { return PendingCallbacks == 0; });
 	}
 
@@ -178,12 +169,6 @@ namespace Durin
 				Timeline->ObserveCompleted(Producer);
 			else
 				Timeline->Fail();
-		}
-		auto& Stats = *Diagnostics;
-		if (Stats.bEnabled)
-		{
-			std::lock_guard StatsLock(Stats.Mutex);
-			++Stats.Memory.RetirementReleasedCount;
 		}
 		--PendingCallbacks;
 		Completion.notify_all();

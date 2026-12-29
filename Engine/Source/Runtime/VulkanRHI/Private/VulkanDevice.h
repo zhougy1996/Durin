@@ -11,7 +11,6 @@
 #include "RHICompletion.h"
 
 #include "RHIDefinitions.h"
-#include "RHIPipelineCreation.h"
 #include "VulkanMemory.h"
 #include "VulkanExtensions.h"
 
@@ -159,16 +158,11 @@ namespace Durin::VulkanRHI
 			FVulkanAllocation Allocation;
 		};
 
-		struct FDeletionBatch
-		{
-			std::vector<FEntry> Entries;
-			// Diagnostic only. Queue events govern native destruction.
-			uint64 MinGraphicsToken = UINT64_MAX;
-		};
+		using FDeletionBatch = std::vector<FEntry>;
 
 		void Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation = {});
 
-		auto ReleaseResourceImmediately(std::vector<FEntry>& InEntries) const -> void;
+		void ReleaseBatch(FDeletionBatch& Batch) const;
 
 		FVulkanDevice* Device;
 
@@ -183,7 +177,6 @@ namespace Durin::VulkanRHI
 		friend struct FVulkanPipelineCacheTestAccess;
 		// Written by ordered tasks, drained after device consumers stop.
 		std::vector<FDeletionBatch> Quarantine;
-		void ReleaseBatch(FDeletionBatch& Batch);
 	};
 
 	// Owns the selected physical/logical device and all device-scoped backend services.
@@ -264,40 +257,6 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto GetCurrentFrame() -> FVulkanFrame&;
 		auto SetCurrentFrameIndex(uint32 FrameIndex) -> void;
-		auto GetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics
-		{
-			std::lock_guard Lock(PipelineCacheStatisticsMutex);
-			auto Result = PipelineCacheStatistics;
-			const auto ComputeSets = ComputeSetCount.load(std::memory_order_relaxed);
-			Result.DescriptorSnapshots.Misses += ComputeSets;
-			Result.DescriptorSnapshots.NativeCreations += ComputeSets;
-			Result.DescriptorAllocations += ComputeSets;
-			Result.DescriptorSnapshots.Hits += GraphicsSetHits.load(std::memory_order_relaxed);
-			return Result;
-		}
-		void RecordComputeSets(size_t Count) { ComputeSetCount.fetch_add(Count, std::memory_order_relaxed); }
-		void RecordGraphicsSetHit() { GraphicsSetHits.fetch_add(1, std::memory_order_relaxed); }
-		// Descriptor-cache operations compose on replay; recursive ownership lets
-		// their nested accounting remain one coherent snapshot transaction.
-		class FPipelineStatisticsAccess : public std::unique_lock<std::recursive_mutex>
-		{
-		public:
-			explicit FPipelineStatisticsAccess(FVulkanDevice& Owner)
-				: std::unique_lock<std::recursive_mutex>(Owner.PipelineCacheStatisticsMutex),
-				Statistics(Owner.PipelineCacheStatistics) {}
-			auto Get() const -> FRHIPipelineCacheStatistics& { return Statistics; }
-		private:
-			FRHIPipelineCacheStatistics& Statistics;
-		};
-		auto AccessPipelineCacheStatistics() -> FPipelineStatisticsAccess
-		{
-			return FPipelineStatisticsAccess(*this);
-		}
-		auto ResetPipelineCacheStatistics() -> void;
-		VULKANRHI_API auto ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>;
-		auto ReserveNativeMetadata(uint64 Bytes) -> std::shared_ptr<void> { return NativeMetadata.Reserve(Bytes); }
-		auto GetCacheMetadataBytes() const -> uint64 { return CacheMetadata.GetUsedBytes(); }
-
 		auto NotifyDeleted_Image(vk::Image Image) -> void;
 		auto NotifyDeleted_GraphicsPipeline(
 			FVulkanGraphicsPipelineState* PipelineState) -> void;
@@ -346,14 +305,6 @@ namespace Durin::VulkanRHI
 
 		std::array<FVulkanFrame*, FrameInFlight> Frames = {};
 		uint32 CurrentFrameIndex = 0;
-
-		friend struct FVulkanPipelineCacheTestAccess;
-		FRHIPipelineMetadataTracker CacheMetadata;
-		FRHIPipelineMetadataTracker NativeMetadata;
-		FRHIPipelineCacheStatistics PipelineCacheStatistics;
-		std::atomic<uint64> ComputeSetCount{0};
-		std::atomic<uint64> GraphicsSetHits{0};
-		mutable std::recursive_mutex PipelineCacheStatisticsMutex;
 
 		FVulkanQueue* GraphicsQueue = nullptr;
 		FRHIQueueCapabilities QueueCapabilities;

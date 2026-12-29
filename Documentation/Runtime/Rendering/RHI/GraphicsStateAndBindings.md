@@ -119,7 +119,6 @@ Metal retains completed pipelines by their full RHI keys for the device
 lifetime, with LRU eviction at 512 graphics and 128 compute entries. Eviction
 releases the cache reference. Recorded work keeps its own references.
 The device reuses live shader objects for equivalent compiled stages.
-Cache counters are available through `RHIGetPipelineCacheStatistics`.
 
 Metal pipelines merge the sorted compiler-agreed stage maps into immutable
 binding operations before publication. Sparse logical addresses map to dense
@@ -232,12 +231,7 @@ complete set sequence and dynamic offsets separately for graphics and
 compute. Only an exact match skips a native bind. Viewport, scissor and
 depth bias follow the same recording boundary.
 
-`DescriptorSnapshots` counts individual sets. A hit reuses a graphics
-writer's current set. A miss creates a set, including each compute set.
-Occupancy counts selectable graphics sets and their binding values.
-Sealing drops occupancy even while the GPU still uses those sets. The capacity
-fields are zero because there is no separate descriptor LRU budget. Writer
-count follows the active pipeline layouts. The payload owns the native pools
+Writer count follows the active pipeline layouts. The payload owns the native pools
 through GPU completion.
 
 The Vulkan pipeline state cache manager owns one immutable pipeline layout
@@ -245,18 +239,6 @@ per canonical description until device teardown. Compatible graphics and
 compute pipelines borrow the same layout. The graphics LRU limits resident
 native pipelines to 2,048 by default. Eviction preserves the live PSO and
 its layout for reconstruction. See [Vulkan ownership](../Pipeline/RendererResourceRecovery.md).
-
-`RHIGetPipelineCacheStatistics` returns capacity, live occupancy, hits,
-misses, native creations, evictions, failed candidates, descriptor allocation
-and pool-expansion counts, and persistence counters without waiting for the
-GPU. Compute set allocations and graphics hits use relaxed counters, merged
-at snapshot time. Descriptor entry and retained-value occupancy follow the cache
-mutation that inserts or removes their owner; insertion, hits, and statistics
-reset do not rescan unrelated pipeline descriptor states. Debug/test cold
-boundaries may independently recompute the totals to check this invariant.
-Counters accumulate for the device lifetime.
-`RHIResetPipelineCacheStatistics` clears accumulated counters while preserving
-capacities and live occupancy.
 
 ## Vulkan Driver Pipeline Cache
 
@@ -268,16 +250,15 @@ one `vk::PipelineCache` shared by graphics and compute creation.
 It checks the wrapper schema and payload length, the exact Vulkan v1 header
 size and version, and both sets of vendor, device and pipeline-cache UUID
 fields. Missing, incompatible or driver-rejected data falls back to an
-empty cache. A persistent load counts accepted data. Only driver feedback
-can establish per-creation application cache hits.
+empty cache.
 
 The 300 MiB file budget includes the 36-byte wrapper and bounds allocation
 on read and snapshot. It does not limit live pipelines or driver memory.
 After creators drain, shutdown queries the size and requests one complete
 snapshot directly into the output buffer. If the payload matches the loaded
 XXH128 digest and the file still has the expected size, shutdown skips
-publication. Otherwise it publishes atomically. Only actual publications
-count as saves. Oversized or incomplete snapshots and write failures leave
+publication. Otherwise it publishes atomically. Oversized or incomplete
+snapshots and write failures leave
 the previous file in place. Persistence adds no device-idle wait.
 
 ## Ownership and Deferred Work

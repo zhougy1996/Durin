@@ -17,113 +17,20 @@
 
 namespace Durin
 {
-	// Reports occupancy and counters. Zero capacity means no fixed entry limit.
-	struct FRHICacheStatistics
-	{
-		uint64 Capacity = 0;
-		uint64 Occupancy = 0;
-		uint64 Hits = 0;
-		uint64 Misses = 0;
-		uint64 NativeCreations = 0;
-		uint64 Evictions = 0;
-		uint64 FailedCandidates = 0;
-	};
-
-	// Snapshots graphics cache, descriptor-pool, and persistence behavior without a GPU wait.
-	struct FRHIPipelineCacheStatistics
-	{
-		FRHICacheStatistics DescriptorSnapshots;
-		FRHICacheStatistics StructuralLayouts;
-		FRHICacheStatistics GraphicsPipelines;
-		FRHICacheStatistics ComputePipelines;
-		uint64 DescriptorValueCapacity = 0;
-		uint64 DescriptorValueOccupancy = 0;
-		uint64 DescriptorAllocations = 0;
-		uint64 DescriptorPoolExpansions = 0;
-		uint64 PersistentLoads = 0;
-		uint64 PersistentSaves = 0;
-		uint64 PersistentRejects = 0;
-		uint64 PersistentBytes = 0;
-	};
-
-	enum class ERHIMemoryAllocationClass : uint8
-	{
-		DeviceLocal,
-		DynamicUpload,
-		TransferUpload,
-		TransferReadback,
-		Count
-	};
-
-	// Reports live pressure and resettable lifetime counters for one memory intent.
-	struct FRHIMemoryClassStatistics
-	{
-		uint64 LiveAllocationCount = 0;
-		uint64 LiveBytes = 0;
-		uint64 PeakLiveBytes = 0;
-		uint64 AllocationCount = 0;
-		uint64 AllocationBytes = 0;
-		uint64 AllocationFailureCount = 0;
-		uint64 DedicatedAllocationCount = 0;
-		uint64 PeakAllocationBytes = 0;
-		uint64 ArenaCapacityBytes = 0;
-		uint64 ArenaLiveBytes = 0;
-		uint64 ArenaHighWaterBytes = 0;
-		uint64 ArenaReuseCount = 0;
-		uint64 ArenaOverflowCount = 0;
-		uint64 ArenaOversizeCount = 0;
-		uint64 ArenaWaitCount = 0;
-	};
-
 	struct FRHIMemoryHeapStatistics
 	{
 		uint64 UsageBytes = 0;
 		uint64 BudgetBytes = 0;
 	};
 
-	// Snapshots backend memory, transfer, wait, and retirement pressure without waiting.
+	// Snapshots backend memory usage without waiting.
 	struct FRHIMemoryStatistics
 	{
-		static constexpr uint32 AllocationClassCount =
-			static_cast<uint32>(ERHIMemoryAllocationClass::Count);
 		static constexpr uint32 MaxHeapCount = 16;
 
-		std::array<FRHIMemoryClassStatistics, AllocationClassCount> Classes = {};
 		std::array<FRHIMemoryHeapStatistics, MaxHeapCount> Heaps = {};
 		uint32 HeapCount = 0;
-		uint64 UploadOperationCount = 0;
-		uint64 UploadBytes = 0;
-		uint64 PeakUploadBytesPerFrame = 0;
-		uint64 ReadbackOperationCount = 0;
-		uint64 ReadbackBytes = 0;
-		uint64 PeakReadbackBytesPerFrame = 0;
-		uint64 GPUWaitCount = 0;
-		uint64 GPUWaitNanoseconds = 0;
-		uint64 RetirementPendingCount = 0;
-		uint64 RetirementHighWater = 0;
-		uint64 RetirementReleasedCount = 0;
-		uint64 RetirementMaxTokenLag = 0;
 	};
-
-	struct FRHIDiagnosticAvailability
-	{
-		bool bRequested = false;
-		bool bDebugUtilsSupported = false;
-		bool bDebugUtilsActive = false;
-		bool bValidationLayerSupported = false;
-		bool bValidationLayerActive = false;
-		bool bMessengerActive = false;
-	};
-
-	struct FRHIDiagnosticSnapshot
-	{
-		FRHIDiagnosticAvailability Availability;
-		FRHIPipelineCacheStatistics PipelineCache;
-		FRHIMemoryStatistics Memory;
-	};
-
-	RHI_API auto FormatRHIDiagnosticSnapshot(
-		const FRHIDiagnosticSnapshot& Snapshot) -> std::string;
 
 	// Describes one window-backed viewport.
 	struct FRHIViewportCreateInfo
@@ -172,18 +79,7 @@ namespace Durin
 		RHI_API virtual auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
 			std::span<FRHIResource* const> References) -> TRefCountPtr<FRHIUniformBuffer>;
-		// Counters accumulate for the device lifetime until explicitly reset.
-		RHI_API virtual auto RHIGetPipelineCacheStatistics() const
-			-> FRHIPipelineCacheStatistics;
-		// Clears accumulated counters while preserving capacities and live occupancy.
-		RHI_API virtual auto RHIResetPipelineCacheStatistics() -> void;
 		RHI_API virtual auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics;
-		RHI_API virtual auto RHIResetMemoryStatistics() -> void;
-		// Owner-thread snapshot; bounded and never waits for GPU completion.
-		RHI_API virtual auto RHIGetDiagnosticSnapshot() const
-			-> FRHIDiagnosticSnapshot;
-		// Owner-thread reset preserving capabilities, capacities, and live state.
-		RHI_API virtual auto RHIResetDiagnosticStatistics() -> void;
 		// Timestamp support is a precondition; supported creation grows storage as needed.
 		RHI_API virtual auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery>;
 		RHI_API virtual auto RHIGetGPUTimingResult(
@@ -343,7 +239,6 @@ namespace Durin
 		RHI_API auto RHIBlockUntilGPUIdle() -> void;
 
 		RHI_API virtual auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache*;
-		RHI_API virtual auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics;
 	protected:
 		RHI_API auto InitializePipelineStateCache(const FRHICapabilities& DeviceCapabilities, FRHIPipelineCompileBackend Backend) -> void;
 		RHI_API auto PublishCapabilities(FRHICapabilities InCapabilities) -> void;

@@ -13,9 +13,7 @@ namespace Durin::VulkanRHI
 		TRefCountPtr<FVulkanBuffer> Buffer;
 		std::shared_ptr<FVulkanUniformBufferAdmission::FReservation> Reservation;
 		uint64 Offset = 0;
-		uint64 Size = 0;
 		std::vector<TRefCountPtr<FRHIResource>> References;
-		~FVulkanUniformAllocation();
 	};
 
 	// Owns the current physical allocation; updates replace it on ordered RHI replay.

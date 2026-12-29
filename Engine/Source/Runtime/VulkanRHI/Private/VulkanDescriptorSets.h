@@ -153,14 +153,6 @@ namespace Durin::VulkanRHI
 		std::vector<FSetLayout> SetLayouts;
 	};
 
-	// Owns one cached Vulkan descriptor-set layout and its allocation requirements.
-	struct FVulkanDescriptorSetLayoutEntry
-	{
-		// The Vulkan descriptor set layout handle
-		vk::DescriptorSetLayout Handle{};
-		std::shared_ptr<void> MetadataReservation;
-	};
-
 	// Reuses Vulkan descriptor-set layouts with identical structural descriptions.
 	class FVulkanDescriptorSetLayoutCache
 	{
@@ -172,7 +164,7 @@ namespace Durin::VulkanRHI
 		auto GetOrCreateDescriptorSetLayout(const FVulkanDescriptorSetsLayoutInfo::FSetLayout& Layout) -> vk::DescriptorSetLayout;
 
 	private:
-		using FVulkanDescriptorSetLayoutMap = std::unordered_map<FVulkanDescriptorSetsLayoutInfo::FSetLayout, FVulkanDescriptorSetLayoutEntry, FVulkanDescriptorSetsLayoutInfo::FSetLayoutHasher>;
+		using FVulkanDescriptorSetLayoutMap = std::unordered_map<FVulkanDescriptorSetsLayoutInfo::FSetLayout, vk::DescriptorSetLayout, FVulkanDescriptorSetsLayoutInfo::FSetLayoutHasher>;
 
 		FVulkanDevice& Device;
 
@@ -215,7 +207,6 @@ namespace Durin::VulkanRHI
 	private:
 		FVulkanDevice& Device;
 		FVulkanDescriptorSetsLayout DSetsLayout;
-		std::shared_ptr<void> MetadataReservation;
 		vk::PipelineLayout PipelineLayout{};
 	};
 

@@ -269,7 +269,6 @@ namespace Durin::VulkanRHI
 			void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
 			void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
 				FClock::time_point, FClock::time_point) noexcept override {}
-			void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 		} Gate;
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 			Device.SetSubmissionObserver(&Gate);
@@ -505,7 +504,6 @@ namespace Durin::VulkanRHI
 					[&] { return Commands.CreateShaderResourceView(Buffer, BufferViewDesc); },
 					[&] { return Commands.CreateShaderResourceView(Texture, TextureViewDesc); }};
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-				const auto BeforeMemory = GDynamicRHI->RHIGetMemoryStatistics();
 				std::promise<void> Entered, Release;
 				auto EnteredFuture = Entered.get_future();
 				auto Released = Release.get_future().share();
@@ -532,12 +530,6 @@ namespace Durin::VulkanRHI
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
 					ReleaseCompletedVulkanResourcesForTesting();
 				});
-				const auto AfterMemory = GDynamicRHI->RHIGetMemoryStatistics();
-				for (size_t Index = 0; Index < BeforeMemory.Classes.size(); ++Index)
-				{
-					EXPECT_EQ(AfterMemory.Classes[Index].LiveAllocationCount, BeforeMemory.Classes[Index].LiveAllocationCount);
-					EXPECT_EQ(AfterMemory.Classes[Index].LiveBytes, BeforeMemory.Classes[Index].LiveBytes);
-				}
 				Buffer = nullptr; Texture = nullptr;
 			});
 		}
@@ -687,7 +679,6 @@ namespace Durin::VulkanRHI
 		RuntimeFactoriesCreateAndReuseResourcesOnTheSameRHIThread)
 	{
 		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
-		ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 
 		// This test records directly. A render queue would also record default
@@ -770,8 +761,6 @@ namespace Durin::VulkanRHI
 		Initializer.BoundShaders.FragmentShader = FragmentShader;
 		Initializer.VertexDeclaration = VertexDeclaration;
 		const FName PipelineName("RecoverableGraphicsPipeline");
-		const FRHIPipelineCacheStatistics CacheStatsBefore =
-			GDynamicRHI->RHIGetPipelineCacheStatistics();
 		FGraphicsPipelineStateRHIRef Pipeline =
 			GDynamicRHI->RHICreateGraphicsPipelineState(
 				PipelineName, Initializer);
@@ -919,14 +908,6 @@ namespace Durin::VulkanRHI
 			InvalidInitializer.RasterizerState = Durin::RHICreateRasterizerState(StateDesc);
 		}
 		EXPECT_DEATH((void)(GDynamicRHI->RHICreateGraphicsPipelineState("InvalidGraphicsPipeline", InvalidInitializer)), "RHI terminal failure");
-		const FRHIPipelineCacheStatistics CacheStatsAfterCreation =
-			GDynamicRHI->RHIGetPipelineCacheStatistics();
-		EXPECT_GE(CacheStatsAfterCreation.GraphicsPipelines.Hits,
-			CacheStatsBefore.GraphicsPipelines.Hits + 1);
-		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.NativeCreations,
-			CacheStatsBefore.GraphicsPipelines.NativeCreations + 8);
-		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.Occupancy,
-			CacheStatsBefore.GraphicsPipelines.Occupancy + 8);
 
 		FRHITextureCreateDesc RenderTargetDesc = FRHITextureCreateDesc::Create2D(
 			"RecoverableFramebufferTexture", 8, 8, EPixelFormat::RGBA8_UNORM);
@@ -1000,11 +981,6 @@ namespace Durin::VulkanRHI
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 			SubmitImmediateContextForTesting();
 		});
-		const FVulkanMemoryBaselineStatistics DescriptorBaseline =
-			GetVulkanMemoryBaselineStatistics();
-		EXPECT_GT(DescriptorBaseline.DescriptorPoolCount, 0u);
-		EXPECT_GT(DescriptorBaseline.DescriptorPoolSetCapacity, 0u);
-		EXPECT_GT(DescriptorBaseline.DescriptorPeakAllocatedSetCount, 0u);
 		FRHITextureCreateDesc MrtColorDesc = FRHITextureCreateDesc::Create2D(
 			"MrtStencilValidationColor", 8, 8, EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable
@@ -1067,12 +1043,5 @@ namespace Durin::VulkanRHI
 		MrtColor0 = nullptr;
 		Buffer = nullptr;
 		RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-		GDynamicRHI->RHIResetPipelineCacheStatistics();
-		const FRHIPipelineCacheStatistics ResetCacheStats =
-			GDynamicRHI->RHIGetPipelineCacheStatistics();
-		EXPECT_EQ(ResetCacheStats.GraphicsPipelines.Hits, 0u);
-		EXPECT_EQ(ResetCacheStats.GraphicsPipelines.NativeCreations, 0u);
-		EXPECT_EQ(ResetCacheStats.GraphicsPipelines.Occupancy,
-			CacheStatsAfterCreation.GraphicsPipelines.Occupancy);
 	}
 }

@@ -11,6 +11,7 @@
 #include "VulkanCommandBuffer.h"
 #include "VulkanDevice.h"
 #include "VulkanDiagnostics.h"
+#include "VulkanMemory.h"
 #include "VulkanContext.h"
 #include "VulkanDynamicBufferPool.h"
 #include "VulkanView.h"
@@ -169,7 +170,7 @@ namespace Durin::VulkanRHI
 	{
 		require(Size && Offset <= GetSize() && Size <= GetSize() - Offset);
 		auto Range = bSupportsMappedWrites
-			? Device.GetDynamicBufferPool().TryAcquire(GetSize(), nullptr)
+			? Device.GetDynamicBufferPool().TryAcquire(GetSize())
 			: std::shared_ptr<FRHIDynamicBufferWriteRange>{};
 		if (Range)
 		{
@@ -306,7 +307,6 @@ namespace Durin::VulkanRHI
 			Device.GetGpuProperties().limits.nonCoherentAtomSize);
 		FVulkanTransferRange Staging = Context.AcquireUploadRange(Data.GetSize(), Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
-		GVulkanMemoryBaselineTracker.RecordUpload(Data.GetSize());
 		Data.CopyTo(Staging.GetMappedPointer());
 		Staging.Flush();
 		Context.RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);

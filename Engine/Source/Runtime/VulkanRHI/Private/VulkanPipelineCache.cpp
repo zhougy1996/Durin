@@ -36,7 +36,6 @@ namespace Durin::VulkanRHI
 	{
 		FByteBuffer FileBytes;
 		FByteView InitialData;
-		FRHIPipelineCacheStatistics Stats;
 		const auto& Properties = Device.GetGpuProperties();
 		const std::filesystem::path Path = PipelineCachePath();
 		if (IFileManager::Get().FileExists(Path))
@@ -63,7 +62,6 @@ namespace Durin::VulkanRHI
 			}
 			if (!bCompatible)
 			{
-				++Stats.PersistentRejects;
 				InitialData = {};
 				DURIN_WARN("Ignoring incompatible Vulkan pipeline cache '{}'.", Path.generic_string());
 			}
@@ -79,23 +77,16 @@ namespace Durin::VulkanRHI
 			if (!InitialData.empty())
 			{
 				LoadedPipelineCacheHash = FXxHash128::HashBuffer(InitialData);
-				++Stats.PersistentLoads;
-				Stats.PersistentBytes = InitialData.size();
 			}
 		}
 		catch (const vk::SystemError& Error)
 		{
 			TerminateVulkanFailure(static_cast<vk::Result>(Error.code().value()), "Vulkan native allocation");
-			++Stats.PersistentRejects;
 			DURIN_WARN("Vulkan rejected persisted pipeline cache '{}': {}. Using an empty cache.", Path.generic_string(), Error.what());
 			GlobalPSOCache = Device.GetHandle().createPipelineCache({});
 			Device.GetRHI().GetDebugUtils().NameObject(
 				GlobalPSOCache, "Durin.GlobalPSOCache");
 		}
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		StatsAccess.Get().PersistentLoads += Stats.PersistentLoads;
-		StatsAccess.Get().PersistentRejects += Stats.PersistentRejects;
-		StatsAccess.Get().PersistentBytes = Stats.PersistentBytes;
 	}
 
 	auto FVulkanPipelineStateCacheManager::SavePSOCache() -> void
@@ -111,7 +102,6 @@ namespace Durin::VulkanRHI
 			if (Result != vk::Result::eSuccess || Size < PipelineCacheHeaderBytes
 				|| Size > PipelineCacheMaximumBytes - PipelineCachePrefixBytes)
 			{
-				++Device.AccessPipelineCacheStatistics().Get().PersistentRejects;
 				DURIN_WARN("Cannot persist Vulkan cache (result={}, payload={}, file limit={}).",
 					static_cast<int32>(Result), Size, PipelineCacheMaximumBytes);
 				return;
@@ -122,7 +112,6 @@ namespace Durin::VulkanRHI
 			Result = Handle.getPipelineCacheData(GlobalPSOCache, &Written, Payload);
 			if (Result != vk::Result::eSuccess || Written != Size)
 			{
-				++Device.AccessPipelineCacheStatistics().Get().PersistentRejects;
 				DURIN_WARN("Incomplete Vulkan cache snapshot (result={}, expected={}, written={}).",
 					static_cast<int32>(Result), Size, Written);
 				return;
@@ -141,17 +130,11 @@ namespace Durin::VulkanRHI
 			std::memcpy(Bytes.data() + 20, Properties.pipelineCacheUUID.data(), VK_UUID_SIZE);
 			if (auto Error = FFileHelper::SaveArrayToFileAtomically(Bytes, Path); !Error)
 			{
-				++Device.AccessPipelineCacheStatistics().Get().PersistentRejects;
 				DURIN_WARN("Could not save Vulkan pipeline cache: {}", Error.error().GetMessage());
-				return;
 			}
-			auto Access = Device.AccessPipelineCacheStatistics();
-			++Access.Get().PersistentSaves;
-			Access.Get().PersistentBytes = Size;
 		}
 		catch (const std::exception& Error)
 		{
-			++Device.AccessPipelineCacheStatistics().Get().PersistentRejects;
 			DURIN_WARN("Could not query Vulkan pipeline cache for persistence: {}", Error.what());
 		}
 	}

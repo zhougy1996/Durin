@@ -9,6 +9,7 @@
 #include "VulkanQueue.h"
 #include "VulkanExtensions.h"
 #include "VulkanDevice.h"
+#include "VulkanMemory.h"
 #include "VulkanPipeline.h"
 #include "VulkanTransferArena.h"
 #include "VulkanGPUTiming.h"
@@ -55,9 +56,7 @@ namespace Durin::VulkanRHI
 			throw std::runtime_error("Windowed Vulkan initialization requires ApplicationCore.");
 		CreateInstance(bWindowed);
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(Instance);
-		CreateDebugMessenger();
-		DebugUtils.SetExtensionActive(
-			DiagnosticAvailability.bDebugUtilsActive);
+		if (IsInstanceExtensionEnabled(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) CreateDebugMessenger();
 		SelectDevice(bWindowed);
 		DebugUtils.NameObject(Instance, "Durin.Instance");
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(Device->GetHandle());
@@ -143,14 +142,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::Shutdown() -> void
 	{
 		CheckRHIExecutionThread();
-		if (const char* CaptureBaseline =
-			std::getenv("DURIN_VULKAN_MEMORY_BASELINE");
-			CaptureBaseline && std::string_view(CaptureBaseline) == "1")
-		{
-			DURIN_INFO("Vulkan M4 baseline: {}",
-				FormatVulkanMemoryBaselineStatistics(
-					GetVulkanMemoryBaselineStatistics()));
-		}
 		// Render thread should already be stopped at this point.
 		ReleaseNativeResources();
 	}
@@ -168,8 +159,6 @@ namespace Durin::VulkanRHI
 			Instance = nullptr;
 		}
 		InstanceExtensions.clear();
-		InstanceLayers.clear();
-		DiagnosticAvailability = {};
 	}
 
 	auto FVulkanDynamicRHI::RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities&
@@ -232,7 +221,6 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		const uint32 FrameIndex = static_cast<uint32>(
 			Args.FrameNumber % FrameInFlight);
-		GVulkanMemoryBaselineTracker.BeginFrame();
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.BeginFrame.PollQueues");
 			Device->PollQueues();
@@ -272,34 +260,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHIGetMemoryStatistics() const
 		-> FRHIMemoryStatistics
 	{
-		return GetRHIMemoryStatistics();
-	}
-
-	auto FVulkanDynamicRHI::RHIResetMemoryStatistics() -> void
-	{
-		ResetVulkanMemoryBaselineStatistics();
-	}
-
-	auto FVulkanDynamicRHI::RHIGetDiagnosticSnapshot() const
-		-> FRHIDiagnosticSnapshot
-	{
-		CheckRHIExecutionThread();
-		auto Result = Device ? FDynamicRHI::RHIGetDiagnosticSnapshot() : FRHIDiagnosticSnapshot{};
-		Result.Availability = {
-				.bRequested = DiagnosticAvailability.bRequested,
-				.bDebugUtilsSupported = DiagnosticAvailability.bDebugUtilsSupported,
-				.bDebugUtilsActive = DiagnosticAvailability.bDebugUtilsActive,
-				.bValidationLayerSupported = DiagnosticAvailability.bValidationLayerSupported,
-				.bValidationLayerActive = DiagnosticAvailability.bValidationLayerActive,
-				.bMessengerActive = DiagnosticAvailability.bMessengerActive,
-		};
-		return Result;
-	}
-
-	auto FVulkanDynamicRHI::RHIResetDiagnosticStatistics() -> void
-	{
-		CheckRHIExecutionThread();
-		if (Device) FDynamicRHI::RHIResetDiagnosticStatistics();
+		return Device ? Device->GetMemoryManager().GetHeapBudgets() : FRHIMemoryStatistics{};
 	}
 
 	auto FVulkanDynamicRHI::RHIGetVkDevice() const -> vk::Device
@@ -392,28 +353,14 @@ namespace Durin::VulkanRHI
 		InstanceInfo.setPEnabledExtensionNames(ExtensionNames)
 			.setPEnabledLayerNames(LayerNames);
 
-		FVulkanDiagnosticAvailability AvailabilityCandidate;
-		AvailabilityCandidate.bRequested = ValidationPolicy.bRequestDiagnostics;
-		AvailabilityCandidate.bDebugUtilsSupported = std::ranges::contains(
-			NegotiationInput.AvailableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-		AvailabilityCandidate.bDebugUtilsActive = std::ranges::contains(
-			Negotiation.EnabledExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-		AvailabilityCandidate.bValidationLayerSupported = std::ranges::contains(
-			NegotiationInput.AvailableLayers, "VK_LAYER_KHRONOS_validation");
-		AvailabilityCandidate.bValidationLayerActive = std::ranges::contains(
-			Negotiation.EnabledLayers, "VK_LAYER_KHRONOS_validation");
 		vk::Instance InstanceCandidate = vk::createInstance(InstanceInfo);
 		InstanceExtensions = std::move(Negotiation.EnabledExtensions);
-		InstanceLayers = std::move(Negotiation.EnabledLayers);
-		DiagnosticAvailability = AvailabilityCandidate;
 		Instance = InstanceCandidate;
 	}
 
 	auto FVulkanDynamicRHI::CreateDebugMessenger() -> void
 	{
 		check(!DebugMessenger);
-		if (!DiagnosticAvailability.bDebugUtilsActive) return;
-
 		VkDebugUtilsMessengerCreateInfoEXT CreateInfo{};
 		CreateInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
 		CreateInfo.messageSeverity =
@@ -429,7 +376,6 @@ namespace Durin::VulkanRHI
 		try
 		{
 			DebugMessenger = Instance.createDebugUtilsMessengerEXT(CreateInfo);
-			DiagnosticAvailability.bMessengerActive = true;
 		}
 		catch (const std::exception& Exception)
 		{
@@ -444,7 +390,6 @@ namespace Durin::VulkanRHI
 		if (!DebugMessenger) return;
 		Instance.destroyDebugUtilsMessengerEXT(DebugMessenger);
 		DebugMessenger = nullptr;
-		DiagnosticAvailability.bMessengerActive = false;
 	}
 
 	auto FVulkanDynamicRHI::SelectDevice(bool bRequirePresentation) -> void

@@ -1,7 +1,6 @@
 #include "VulkanUniformBufferPool.h"
 
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
@@ -89,8 +88,6 @@ namespace Durin::VulkanRHI
 	FVulkanUniformBufferPool::~FVulkanUniformBufferPool()
 	{
 		CheckRHIExecutionThread();
-		for (const auto& [Index, Buffer] : Buffers)
-			if (Buffer) GVulkanMemoryBaselineTracker.RecordArenaPageFreed(EVulkanAllocationClassCandidate::DynamicUpload, Buffer->GetSize());
 	}
 
 	auto FVulkanUniformBufferPool::Upload(const FVulkanUniformBufferAdmission::FReservation& Reservation,
@@ -107,7 +104,6 @@ namespace Durin::VulkanRHI
 			const auto Usage = EBufferUsageFlags::Dynamic | EBufferUsageFlags::UniformBuffer;
 			Buffer = new FVulkanBuffer(Device, FRHIBufferCreateDesc::Create("UniformBindingPage",
 				static_cast<uint32>(Slot.PageSize), 0, Usage), true);
-			GVulkanMemoryBaselineTracker.RecordArenaPageAllocated(EVulkanAllocationClassCandidate::DynamicUpload, Slot.PageSize);
 		}
 		auto* Mapped = static_cast<std::byte*>(Buffer->GetMappedPointer());
 		require(Mapped && Slot.Offset <= Buffer->GetSize() && Slot.Size <= Buffer->GetSize() - Slot.Offset);

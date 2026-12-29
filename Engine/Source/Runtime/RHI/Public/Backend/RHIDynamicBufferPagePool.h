@@ -9,116 +9,107 @@ namespace Durin
 	// externally; acquisition only observes published GPU metadata and never waits.
 	class FRHIDynamicBufferPagePool final
 	{
+		static auto AlignUp(uint32 Value, uint32 Alignment) -> uint64
+		{
+			require(Alignment);
+			return (uint64(Value) + Alignment - 1) / Alignment * Alignment;
+		}
 	public:
+		struct FRequest
+		{
+			FRequest(uint32 InSize, uint32 InAlignment)
+				: Size(InSize), Alignment(InAlignment), PaddedSize(GetPaddedSize(InSize, InAlignment)) {}
+			const uint32 Size, Alignment, PaddedSize;
+		private:
+			static auto GetPaddedSize(uint32 Size, uint32 Alignment) -> uint32
+			{
+				require(Size);
+				const uint64 Padded = AlignUp(Size, Alignment);
+				return Padded <= UINT32_MAX ? static_cast<uint32>(Padded) : 0;
+			}
+		};
 		FRHIDynamicBufferPagePool(uint32 InMaxPages, uint64 InMaxBytes)
 			: MaxPages(InMaxPages), MaxBytes(InMaxBytes) {}
 		auto AddPage(std::shared_ptr<void> Owner, void* Data, uint32 Size) -> bool
 		{
 			require(Owner && Data && Size);
 			std::lock_guard Lock(Mutex);
-			if (Pages.size() >= MaxPages || Size > MaxBytes - ReservedBytes) return false;
-			Pages.push_back({std::move(Owner), static_cast<std::byte*>(Data), {{0, Size}}, {}});
+			if (!Size || Size > MaxPageSizeLocked()) return false;
+			Pages.emplace_back(std::move(Owner), static_cast<std::byte*>(Data), Size);
 			ReservedBytes += Size;
 			return true;
 		}
-		auto CanAddPage(uint32 Size) -> bool
+		// Returns zero if the minimum cannot fit. AddPage rechecks the limit after native allocation.
+		auto SelectPageSize(uint64 MinimumSize, uint32 PreferredSize) -> uint32
 		{
 			std::lock_guard Lock(Mutex);
-			return Size && Pages.size() < MaxPages && Size <= MaxBytes - ReservedBytes;
+			const uint32 Limit = MaxPageSizeLocked();
+			if (!MinimumSize || MinimumSize > Limit) return 0;
+			if (PreferredSize >= MinimumSize && PreferredSize <= Limit) return PreferredSize;
+			return static_cast<uint32>(MinimumSize);
 		}
-		auto GetPageCount() -> size_t { std::lock_guard Lock(Mutex); return Pages.size(); }
-		auto TryAcquire(uint32 Size, uint32 Alignment,
-			FRHIDynamicBufferWritePoolSnapshot* Snapshot = nullptr)
-			-> std::shared_ptr<FRHIDynamicBufferWriteRange>
+		auto IsEmpty() -> bool { std::lock_guard Lock(Mutex); return Pages.empty(); }
+		auto TryAcquire(FRequest Request) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
 		{
-			require(Size && Alignment);
+			if (!Request.PaddedSize) return {};
 			std::lock_guard Lock(Mutex);
-			if (Snapshot)
-			{
-				*Snapshot = {};
-				Snapshot->PageCount = static_cast<uint32>(Pages.size());
-				Snapshot->ReservedBytes = ReservedBytes;
-			}
-			ReclaimPages();
-			// Diagnostics count live slices, not hypothetical slots or free byte spans.
-			if (Snapshot)
-				for (const auto& Page : Pages)
-				{
-					for (const auto& Span : Page.Free) Snapshot->FreeBytes += Span.Size;
-					for (const auto& Allocation : Page.Allocations)
-					{
-						++Snapshot->RangeCount;
-						if (Allocation.Range.use_count() != 1) ++Snapshot->RetainedRangeCount;
-						else ++Snapshot->AwaitingRetirementRangeCount;
-					}
-				}
-			const auto Placement = FindFreeSpan(Size, Alignment);
+			const auto Placement = ReclaimAndFindFreeSpanLocked(Request.PaddedSize, Request.Alignment);
 			if (!Placement) return {};
-			auto& Page = *Placement->Page;
-			const size_t Index = Placement->Index;
-			const auto Span = Page.Free[Index];
-			const uint64 Start = Placement->Start, End = Start + Placement->PaddedSize;
-			const uint64 SpanEnd = uint64(Span.Offset) + Span.Size;
-			auto Range = std::make_shared<FRHIDynamicBufferWriteRange>(Page.Owner, Page.Data + Start);
-			Range->Offset = static_cast<uint32>(Start);
-			Range->Size = Size;
-			// Publish allocation ownership before modifying the free list.
-			Page.Allocations.push_back({Range->Offset, Placement->PaddedSize, Range});
-			if (Start == Span.Offset && End == SpanEnd)
-				Page.Free.erase(Page.Free.begin() + Index);
-			else
-			{
-				// Keep the previous erase-and-append first-fit order: other spans,
-				// then the prefix and suffix. Update the retained slot in place.
-				std::move(Page.Free.begin() + Index + 1, Page.Free.end(), Page.Free.begin() + Index);
-				if (Start > Span.Offset)
-				{
-					Page.Free.back() = {Span.Offset, static_cast<uint32>(Start - Span.Offset)};
-					if (End < SpanEnd) Page.Free.push_back({static_cast<uint32>(End), static_cast<uint32>(SpanEnd - End)});
-				}
-				else Page.Free.back() = {static_cast<uint32>(End), static_cast<uint32>(SpanEnd - End)};
-			}
-			return Range;
+			return Placement->Page->Acquire(Placement->Index, Placement->Start, Request);
 		}
 		// Reclaims completed slices but neither reserves a range nor changes the
 		// remaining free spans. Used to decide whether native growth is necessary.
-		auto CanAcquire(uint32 Size, uint32 Alignment) -> bool
+		auto CanAcquireAligned(uint32 PaddedSize, uint32 Alignment) -> bool
 		{
-			require(Size && Alignment);
+			require(PaddedSize && Alignment && PaddedSize % Alignment == 0);
 			std::lock_guard Lock(Mutex);
-			ReclaimPages();
-			return FindFreeSpan(Size, Alignment).has_value();
+			return ReclaimAndFindFreeSpanLocked(PaddedSize, Alignment).has_value();
 		}
 	private:
-		struct FSpan { uint32 Offset, Size; };
-		struct FAllocation { uint32 Offset, Size; std::shared_ptr<FRHIDynamicBufferWriteRange> Range; };
-		struct FPage
+		auto MaxPageSizeLocked() const -> uint32
 		{
-			std::shared_ptr<void> Owner;
-			std::byte* Data;
-			std::vector<FSpan> Free;
-			std::vector<FAllocation> Allocations;
-		};
-		struct FPlacement { FPage* Page; size_t Index; uint32 Start, PaddedSize; };
-		// Caller holds Mutex. Probe and acquisition use exactly the same fit rules.
-		auto FindFreeSpan(uint32 Size, uint32 Alignment) -> std::optional<FPlacement>
-		{
-			const uint64 PaddedSize = (uint64(Size) + Alignment - 1) / Alignment * Alignment;
-			for (auto& Page : Pages)
-				for (size_t Index = 0; Index < Page.Free.size(); ++Index)
-				{
-					const auto Span = Page.Free[Index];
-					const uint64 Start = (uint64(Span.Offset) + Alignment - 1) / Alignment * Alignment;
-					if (Start + PaddedSize <= uint64(Span.Offset) + Span.Size)
-						return FPlacement{&Page, Index, static_cast<uint32>(Start), static_cast<uint32>(PaddedSize)};
-				}
-			return {};
+			if (Pages.size() >= MaxPages) return 0;
+			return static_cast<uint32>(std::min<uint64>(MaxBytes - ReservedBytes, UINT32_MAX));
 		}
-		auto ReclaimPages() -> void
+		class FPage
 		{
-			for (auto& Page : Pages)
+		public:
+			FPage(std::shared_ptr<void> InOwner, std::byte* InData, uint32 Size)
+				: Owner(std::move(InOwner)), Data(InData), Free{{0, Size}} {}
+
+			struct FPlacement { FPage* Page; size_t Index; uint32 Start; };
+			auto FindFreeSpan(uint32 PaddedSize, uint32 Alignment) -> std::optional<FPlacement>
 			{
-				const auto Reclaimed = std::erase_if(Page.Allocations, [&](const FAllocation& Allocation) {
+				for (size_t Index = 0; Index < Free.size(); ++Index)
+				{
+					const auto Span = Free[Index];
+					const uint64 Start = AlignUp(Span.Offset, Alignment);
+					if (Start + PaddedSize <= uint64(Span.Offset) + Span.Size)
+						return FPlacement{this, Index, static_cast<uint32>(Start)};
+				}
+				return {};
+			}
+
+			auto Acquire(size_t Index, uint32 Start, FRequest Request) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
+			{
+				auto Range = std::make_shared<FRHIDynamicBufferWriteRange>(Owner, Data + Start);
+				Range->Offset = Start;
+				Range->Size = Request.Size;
+				// Publish allocation ownership before modifying the free list.
+				Allocations.push_back({Start, Request.PaddedSize, Range});
+				const auto Span = Free[Index];
+				const uint32 End = Start + Request.PaddedSize;
+				const uint32 SpanEnd = Span.Offset + Span.Size;
+				// Preserve first-fit order: untouched spans, then the prefix and suffix.
+				Free.erase(Free.begin() + Index);
+				if (Start > Span.Offset) Free.push_back({Span.Offset, Start - Span.Offset});
+				if (End < SpanEnd) Free.push_back({End, SpanEnd - End});
+				return Range;
+			}
+
+			auto Reclaim() -> void
+			{
+				const auto Reclaimed = std::erase_if(Allocations, [this](const FAllocation& Allocation) {
 					if (Allocation.Range.use_count() != 1) return false;
 					bool bReusable;
 					{
@@ -126,20 +117,36 @@ namespace Durin
 						bReusable = Allocation.Range.use_count() == 1 && Allocation.Range->Uses.IsRetirementEligible();
 					}
 					if (!bReusable) return false;
-					Page.Free.push_back({Allocation.Offset, Allocation.Size});
+					Free.push_back({Allocation.Offset, Allocation.Size});
 					return true;
 				});
-				if (!Reclaimed) continue;
-				std::ranges::sort(Page.Free, {}, &FSpan::Offset);
+				if (!Reclaimed) return;
+				std::ranges::sort(Free, {}, &FSpan::Offset);
 				size_t Count = 0;
-				for (const auto Span : Page.Free)
+				for (const auto Span : Free)
 				{
-					if (Count && uint64(Page.Free[Count - 1].Offset) + Page.Free[Count - 1].Size == Span.Offset)
-						Page.Free[Count - 1].Size += Span.Size;
-					else Page.Free[Count++] = Span;
+					if (Count && uint64(Free[Count - 1].Offset) + Free[Count - 1].Size == Span.Offset)
+						Free[Count - 1].Size += Span.Size;
+					else Free[Count++] = Span;
 				}
-				Page.Free.resize(Count);
+				Free.resize(Count);
 			}
+		private:
+			struct FSpan { uint32 Offset, Size; };
+			struct FAllocation { uint32 Offset, Size; std::shared_ptr<FRHIDynamicBufferWriteRange> Range; };
+			std::shared_ptr<void> Owner;
+			std::byte* Data;
+			std::vector<FSpan> Free;
+			std::vector<FAllocation> Allocations;
+		};
+
+		// The placement is valid only while the caller holds Mutex.
+		auto ReclaimAndFindFreeSpanLocked(uint32 PaddedSize, uint32 Alignment) -> std::optional<FPage::FPlacement>
+		{
+			for (auto& Page : Pages) Page.Reclaim();
+			for (auto& Page : Pages)
+				if (auto Placement = Page.FindFreeSpan(PaddedSize, Alignment)) return Placement;
+			return {};
 		}
 		std::mutex Mutex;
 		uint32 MaxPages;

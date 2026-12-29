@@ -125,8 +125,8 @@ Different material bindings or geometry still prevent merging. Generated
 storage uses eight bytes per packed item, eight per workgroup, four per
 visible ID slot and 20 per indexed argument. Each buffer is bounded
 by the device's storage range. Scene-buffer capacity is separate. No transform
-array is generated per view. Attribute upload bytes and retained scene capacity
-must accompany draw-count comparisons.
+array is generated per view. Include retained scene capacity when comparing
+draw counts.
 
 WPO reads use the same selected data before clip transformation; masked shadows,
 hit proxies and GBuffer share the accepted vertex product. WPO does not expand

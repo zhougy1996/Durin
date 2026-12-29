@@ -12,7 +12,6 @@
 #include "VulkanCommon.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanShader.h"
-#include "DynamicRHI.h"
 #include "RHIPipelineCreation.h"
 #include "Backend/RHIValidation.h"
 
@@ -47,7 +46,6 @@ namespace Durin::VulkanRHI
 		FVulkanDevice& Device;
 		const FVulkanLayout& Layout;
 		vk::Pipeline Pipeline{};
-		std::shared_ptr<void> MetadataReservation;
 		FComputePipelineStateKey Key;
 		friend struct FVulkanPipelineCacheTestAccess;
 		friend class FVulkanPipelineStateCacheManager;
@@ -98,7 +96,6 @@ namespace Durin::VulkanRHI
 		vk::Pipeline Pipeline{};
 		std::optional<FGraphicsLRU::iterator> LRUNode;
 		void DeleteVkPipeline();
-		std::shared_ptr<void> MetadataReservation;
 		FGraphicsPipelineStateKey Key;
 		friend struct FVulkanGraphicsIndex;
 		friend struct FVulkanPipelineCacheTestAccess;
@@ -137,9 +134,9 @@ namespace Durin::VulkanRHI
 		auto GetOrCreatePipeline(const TKey& Key, std::string_view DebugName, const TInitializer& Initializer,
 			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime, FVulkanCommandBuffer* Recording = nullptr);
 		void LRUTouch(FVulkanGraphicsPipelineState& State);
-		void LRUAdd(const TRefCountPtr<FVulkanGraphicsPipelineState>& State, FRHICacheStatistics& Stats);
-		void LRURemove(FVulkanGraphicsPipelineState& State, FRHICacheStatistics& Stats);
-		auto FindCompute(const FComputePipelineStateKey& Key, FRHICacheStatistics& Stats) -> TRefCountPtr<FVulkanComputePipelineState>;
+		void LRUAdd(const TRefCountPtr<FVulkanGraphicsPipelineState>& State);
+		void LRURemove(FVulkanGraphicsPipelineState& State);
+		auto FindCompute(const FComputePipelineStateKey& Key) -> TRefCountPtr<FVulkanComputePipelineState>;
 		friend class FVulkanGraphicsPipelineState;
 
 		auto InitAndLoad() -> void;
@@ -150,8 +147,11 @@ namespace Durin::VulkanRHI
 		// Layouts borrow their map key, which stays at a stable address until device teardown.
 		std::unordered_map<FVulkanDescriptorSetsLayoutInfo, std::optional<FVulkanLayout>, FVulkanDescriptorSetsLayoutInfo::FHasher> LayoutMap;
 		std::shared_ptr<FVulkanGraphicsIndex> GraphicsIndex;
+		// Protects native residency and publication. Release before waiting for CreationMutex.
+		std::recursive_mutex CacheMutex;
+		size_t GraphicsCapacity = 2048;
 		FGraphicsLRU LRU;
-		// Non-owning. The statistics lock serializes acquisition, replacement and destructor removal.
+		// Non-owning. CacheMutex serializes acquisition, replacement and destructor removal.
 		std::unordered_map<FComputePipelineStateKey, FVulkanComputePipelineState*, FComputePipelineStateKeyHasher> ComputePipelineEntries;
 		// Only the serialized creator can reserve a tail during a driver call.
 		FVulkanGraphicsPipelineState* ReservedGraphics = nullptr;

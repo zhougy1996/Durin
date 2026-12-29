@@ -29,7 +29,7 @@ swapchain backing can change during replay.
 Native graphics/compute PSO creation retains input copies and shader/declaration
 references. The Vulkan manager serializes PSO and layout misses under the same
 creator lock. Ready lookup, reference acquisition, LRU and publication use the
-cache/statistics lock. Driver calls run outside that lock. Synchronous misses
+cache mutex. Driver calls run outside that lock. Synchronous misses
 use the native manager directly. Ready hits require no replay submission.
 
 Vulkan derives its structural cache key from the compiled stages. The key
@@ -138,8 +138,8 @@ after a later batch failure; their references retire in command order. No batch
 failure rewinds submitted GPU work or publishes a partially initialized aggregate.
 
 VMA runs with internal synchronization enabled. Allocation handles and initial
-state trackers are object-local until publication; allocation statistics and
-heap snapshots use their existing mutex. Persistent
+state trackers are object-local until publication. Memory snapshots query
+VMA heap budgets directly. Persistent
 mapping does not grant concurrent access to the same byte range: mapped writes,
 normalization/flush/invalidation, transfer arenas, state trackers and reclaim
 remain governed by the existing recording/replay owner protocols. Construction
@@ -220,32 +220,17 @@ Ready records successful compilation. A graphics object may have no
 resident handle until bind. Unavailable precache acquisition returns empty.
 Required acquisition or required compilation failure is fatal.
 
-RHI interns canonical vertex-input and blend descriptions in
-weak CPU-only indexes without a live-description cap. Shared metadata accounting
-charges dynamic container capacities once, plus conservative object/node overhead.
-Keys retain immutable shared descriptions; the last strong
-description owner releases its accounting lease. Descriptions contain no device or
-shader resources and may survive backend shutdown.
+RHI interns canonical vertex-input and blend descriptions in weak CPU-only
+indexes. Keys retain the immutable descriptions directly. Descriptions
+contain no device or shader resources and may survive backend shutdown.
 
-The weak indexes above contain CPU descriptions only. The device owns
-history and both runtime generations strongly. `RHIGetPipelineCreationStatistics`
-counts history records and runtime entries by kind under the cache lock.
-Runtime counts exclude wrappers kept alive solely by callers or commands.
-Unfinished description bytes leave the pending counter at publication.
-The retiring job can still own inputs while notifying continuations.
+The device owns precache history and both runtime generations. Callers and
+recorded commands can retain a wrapper after it leaves the runtime cache.
+The retiring job keeps its inputs alive while notifying continuations.
 
-Vulkan tracks RHI metadata and native pipeline and dependency metadata
-separately. Neither counter rejects creation.
-Graphics residency defaults to 2,048 entries. Structural layout occupancy
-counts unique descriptions for the device lifetime. Capacity and evictions
-stay zero. Statistics reset preserves occupancy.
-Graphics occupancy counts LRU entries. Compute occupancy counts indexed
-keys until removal or replacement, including entries awaiting destruction.
-Compute capacity and eviction counts stay zero. Native creation counts
-include warm-ups and reconstruction.
-Descriptor-set layouts and render passes are interned until device teardown,
-without artificial live-object count limits. Accounting is logical CPU metadata,
-not an allocator/driver memory measurement.
+The Vulkan cache manager owns the graphics LRU and its 2,048-entry limit.
+The compute index holds non-owning references until removal or replacement.
+Descriptor-set layouts and render passes are interned until device teardown.
 
 `RHIExit` broadcasts resource release and flushes accepted draws before closing
 the PSO cache and joining compilation. After the RHI thread is joined, it

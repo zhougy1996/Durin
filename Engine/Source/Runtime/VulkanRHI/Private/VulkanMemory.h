@@ -7,11 +7,21 @@
 #include "VulkanRHIAPI.h"
 #include "VulkanQueue.h"
 
+namespace Durin { struct FRHIMemoryStatistics; }
+
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 	class FVulkanFenceManager;
-	enum class EVulkanAllocationClassCandidate : uint8;
+
+	// Selects the backend-private VMA placement and CPU access policy.
+	enum class EVulkanAllocationClassCandidate : uint8
+	{
+		DeviceLocal,
+		DynamicUpload,
+		TransferUpload,
+		TransferReadback,
+	};
 
 	struct FVulkanMappedRange
 	{
@@ -29,7 +39,6 @@ namespace Durin::VulkanRHI
 		VmaAllocation Handle = nullptr;
 		VmaAllocationInfo Info;
 		EVulkanAllocationClassCandidate Class;
-		bool bDedicated = false;
 
 		template<typename T = void>
 		auto GetMappedData() const -> T* { return static_cast<T*>(Info.pMappedData); }
@@ -82,7 +91,7 @@ namespace Durin::VulkanRHI
 
 		auto GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType;
 
-		auto RefreshBaselineHeapBudgets() const -> void;
+		auto GetHeapBudgets() const -> FRHIMemoryStatistics;
 
 		DURIN_NONCOPYABLE(FVulkanMemoryManager)
 	private:

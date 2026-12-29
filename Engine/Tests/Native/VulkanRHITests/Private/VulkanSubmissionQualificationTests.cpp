@@ -91,8 +91,8 @@ namespace Durin::VulkanRHI
 			const auto Key = std::format("{}_n{}_r{}", Forward ? "forward" : "ready", Count, Round);
 			std::string Raw;
 			for (const auto& [S, Drain] : Bursts)
-				Raw += std::format(" {},{},{},{},{},{},{},{},{},{}", Drain, S.Graphics.ParkedNs,
-					S.ScheduleNs, S.SubmitNs, S.AcceptanceNs, S.PeakDepth, S.Graphics.PeakDepth,
+				Raw += std::format(" {},{},{},{},{},{},{},{},{}", Drain, S.Graphics.ParkedNs,
+					S.ScheduleNs, S.SubmitNs, S.PeakDepth, S.Graphics.PeakDepth,
 					S.Graphics.OtherQueueCalls, S.CallsBeforeLastAdmission, S.InboxNs);
 			std::printf("[Submission.Raw] %s%s\n", Key.c_str(), Raw.c_str());
 			auto Metric = [&](const char* Name, auto Read) { ReportMetric(Key, Bursts, Name, Read); };
@@ -100,7 +100,6 @@ namespace Durin::VulkanRHI
 			Metric("parked_ns", [](const auto& B) { return B.Sample.Graphics.ParkedNs; });
 			Metric("schedule_ns", [](const auto& B) { return B.Sample.ScheduleNs; });
 			Metric("submit_ns", [](const auto& B) { return B.Sample.SubmitNs; });
-			Metric("acceptance_ns", [](const auto& B) { return B.Sample.AcceptanceNs; });
 			Metric("early_calls", [](const auto& B) { return B.Sample.CallsBeforeLastAdmission; });
 			std::fflush(stdout);
 		}
@@ -152,7 +151,7 @@ namespace Durin::VulkanRHI
 	{
 		struct FReplaySample
 		{
-			uint64 Fence, Replay, DriverOverlap, Acceptance, Driver;
+			uint64 Fence, Replay, DriverOverlap, Driver;
 		};
 
 		void ReportReplay(const std::vector<FReplaySample>& Samples, uint32 Uploads, uint32 Round, bool Join, bool Split)
@@ -160,12 +159,11 @@ namespace Durin::VulkanRHI
 			const auto Key = std::format("{}{}_u{}_r{}", Split ? "cross_" : "", Join ? "join" : "defer", Uploads, Round);
 			std::string Raw;
 			for (const auto& S : Samples)
-				Raw += std::format(" {},{},{},{},{}", S.Fence, S.Replay, S.DriverOverlap, S.Acceptance, S.Driver);
+				Raw += std::format(" {},{},{},{}", S.Fence, S.Replay, S.DriverOverlap, S.Driver);
 			std::printf("[Replay.Raw] %s%s\n", Key.c_str(), Raw.c_str());
 			ReportMetric(Key, Samples, "fence_ns", [](auto S) { return S.Fence; });
 			ReportMetric(Key, Samples, "replay_ns", [](auto S) { return S.Replay; });
 			ReportMetric(Key, Samples, "overlap_ns", [](auto S) { return S.DriverOverlap; });
-			ReportMetric(Key, Samples, "acceptance_ns", [](auto S) { return S.Acceptance; });
 			ReportMetric(Key, Samples, "driver_ns", [](auto S) { return S.Driver; });
 			std::fflush(stdout);
 		}
@@ -245,7 +243,7 @@ namespace Durin::VulkanRHI
 					ASSERT_EQ(S.WorkerCalls, 2u);
 					const auto Overlap = Probe.FirstDriverOverlap(Start, End);
 					if (Join) EXPECT_EQ(Overlap, 0u);
-					if (I >= 30) Results[Join].push_back({Fence, Ns(End - Start), Overlap, S.AcceptanceNs, S.SubmitNs});
+					if (I >= 30) Results[Join].push_back({Fence, Ns(End - Start), Overlap, S.SubmitNs});
 					Commands.BlockUntilGPUIdle();
 					Commands.PollReadbacks();
 					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();

@@ -1052,36 +1052,9 @@ namespace Durin
 			return Inner->RHICreateUniformBuffer(Layout, Usage, InitialData, References);
 		}
 
-		auto RHIGetPipelineCacheStatistics() const
-			-> FRHIPipelineCacheStatistics override
-		{
-			return Inner->RHIGetPipelineCacheStatistics();
-		}
-
-		auto RHIResetPipelineCacheStatistics() -> void override
-		{
-			return Inner->RHIResetPipelineCacheStatistics();
-		}
-
 		auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override
 		{
 			return Inner->RHIGetMemoryStatistics();
-		}
-
-		auto RHIResetMemoryStatistics() -> void override
-		{
-			return Inner->RHIResetMemoryStatistics();
-		}
-
-		auto RHIGetDiagnosticSnapshot() const
-			-> FRHIDiagnosticSnapshot override
-		{
-			return Inner->RHIGetDiagnosticSnapshot();
-		}
-
-		auto RHIResetDiagnosticStatistics() -> void override
-		{
-			return Inner->RHIResetDiagnosticStatistics();
 		}
 
 		auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery> override
@@ -1278,11 +1251,6 @@ namespace Durin
 		auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache* override
 		{
 			return Inner->RHIGetPipelineStateCache();
-		}
-
-		auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics override
-		{
-			return Inner->RHIGetPipelineCreationStatistics();
 		}
 	};
 #endif

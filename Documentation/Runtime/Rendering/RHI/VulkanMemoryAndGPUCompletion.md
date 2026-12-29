@@ -1,6 +1,6 @@
 # Vulkan Memory and GPU Completion
 
-Summary: Define stable RHI memory statistics and Vulkan allocation, transfer,
+Summary: Define VMA heap budgets and Vulkan allocation, transfer,
 GPU-completion, reuse, destruction, and shutdown contracts.
 
 Modules: RHI, VulkanRHI
@@ -450,16 +450,10 @@ logical resources before producing native descriptors. Logical range offsets
 never expose native page placement. Dynamic descriptors name the page at offset
 zero and select the allocation through their dynamic offset.
 
-`DynamicUpload` arena gauges include materialized binding pages and allocation
-ranges. Recorded uniform updates, graph sources, native buffer
-writes/uploads, and packed texture command arrays share observational CPU byte
-accounting described in
-[resource views](RHIResourceViewsAndTransfers.md#uniform-and-storage-buffers).
-
 ## Allocation Classes
 
 The public RHI describes resource intent while Vulkan keeps VMA policy private.
-Four stable statistics classes describe the selected intent:
+Four allocation classes select placement and host access:
 
 | Class | Vulkan policy |
 | --- | --- |
@@ -469,10 +463,10 @@ Four stable statistics classes describe the selected intent:
 | `TransferReadback` | Readback pages require host-visible, persistently mapped random host access and transfer-destination usage. |
 
 Successful host classes validate both the selected host-visible property and a
-non-null persistent mapping. Candidate failure publishes no partial resource
-and reports class, requested bytes, native result, and the current heap budget
-snapshot. VMA heap usage and budget are diagnostic pressure evidence, not a
-portable promise that a later allocation will succeed.
+non-null persistent mapping. The memory manager returns the native error
+to the caller if VMA fails. A failed allocation publishes no resource.
+Heap usage and budget describe current memory pressure. They cannot
+guarantee that a later allocation will succeed.
 
 Host-coherent writes skip explicit flush. Other flushes and invalidations
 use one mapped-range normalizer. It aligns the start down
@@ -505,8 +499,7 @@ fully free pages may be replaced for another queue.
 The upload arena tries available storage before polling queues. On a miss
 it polls, reclaims expired leases and retries before growing. Allocation
 never submits work or waits for a producer. Free intervals merge with
-adjacent neighbors in place. Each extra regular page increments the
-overflow counter. Collection trims free regular pages above four.
+adjacent neighbors in place. Collection trims free regular pages above four.
 
 Like UE 5.8's FStagingManager, the oversized upload path matches the
 exact size within one memory class and retains completed mappings for
@@ -519,8 +512,7 @@ pages immediately. Active pages are outside idle limits. Native destruction
 follows deferred deletion.
 
 Upload arena capacity counts logical page sizes including in-flight and
-cached dedicated pages. Oversize counts requests, including hits. Use the
-transfer upload allocation count to distinguish new backing allocations.
+cached dedicated pages.
 
 Dynamic bindings retain their own multiple-use tracking. Explicit byte
 budgets remain hard limits. Arena teardown drains submitted queues
@@ -602,8 +594,7 @@ admission and exact payload ownership govern their reuse.
 `Vulkan.BeginFrame.FrameSlotWait` includes completion processing as well as any
 GPU wait. `Vulkan.Completion.WaitNative` measures native timeline or
 fence waiting. `Vulkan.Completion.WaitInterrupt` measures waiting for the
-completion thread. The legacy internal FrameFenceWait counters cover these
-paths and feed GPUWaitCount and GPUWaitNanoseconds. `WaitForSyncPoint`
+completion thread. `WaitForSyncPoint`
 attaches the physical queue index and target token while Tracy is connected.
 Public uniform/storage ranges remain resource/offset/size values, and
 native backing offsets stay private.
@@ -663,36 +654,11 @@ borrower resets a retired buffer before beginning a new recording. A
 secondary remains retained by its parent payload until completion or
 discard. Submission fences return to their pool at completion.
 
-Live descriptor snapshot and retained-value occupancy belong to the command
-context and change in the same operation that commits insertion, eviction,
-frame clear, or context reset. Graphics pipeline deletion releases its pending
-parameters; context-owned compatible set snapshots survive until bounded eviction
-or clear. Failed candidates and cache
-hits are occupancy-neutral. Statistics reset preserves these exact live totals
-while clearing accumulated counters; production cache mutations do not derive
-them by traversing every pipeline state.
+## Heap Budgets
 
-## Statistics and Reset
-
-`FDynamicRHI::RHIGetMemoryStatistics` returns a non-waiting,
-backend-neutral `FRHIMemoryStatistics` snapshot. Per allocation class it
-reports live allocation count/bytes, peak live bytes, allocation count/bytes,
-failures, dedicated allocations, largest allocation, arena capacity/live/high-
-water bytes, reuse, overflow and oversize counts. Vulkan leaves the
-arena wait counter at zero. The snapshot also
-contains VMA heap usage/budget, upload/readback operations and bytes, GPU wait
-count/time, and native retirement pending/high-water/released/token-lag values.
-
-`RHIResetMemoryStatistics` clears interval counters without changing ordering
-or freeing resources. It preserves live allocation gauges, arena capacity/live
-bytes, descriptor live occupancy, retirement pending depth, and the current
-heap snapshot. Reset peaks restart from their corresponding live value.
-
-The consolidated `FRHIDiagnosticSnapshot` composes this value unchanged and
-mirrors its retirement fields into the Completion section for attribution. Its
-single reset boundary delegates back to this authority; it does not maintain a
-second memory counter store. See
-[RHI Diagnostics and Conformance](RHIDiagnosticsAndConformance.md).
+`FDynamicRHI::RHIGetMemoryStatistics` queries `vmaGetHeapBudgets` on demand
+and returns usage and budget in bytes for each physical memory heap.
+Allocation and release do not refresh a separate snapshot.
 
 ## Shutdown and Failure
 

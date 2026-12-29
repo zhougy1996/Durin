@@ -12,6 +12,7 @@
 #include "RHICapabilities.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "MetalBuffer.h"
+#include "MetalDiagnostics.h"
 #include "Backend/RHIValidation.h"
 #include "RHIContext.h"
 #include "MetalCppDevice.h"
@@ -238,22 +239,17 @@ TEST(FMetalPrivateHeapTests, SharedRangesWaitForNativeHandlesAndCoalesceUnderPre
 		ASSERT_TRUE(Handle);
 		EXPECT_EQ(Handle->heapOffset(), Bytes);
 		EXPECT_EQ(Handle->heap(), D->NewBuffer(Bytes)->heap());
-		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
 		B.reset();
 		C.reset();
 		EXPECT_FALSE(Reserve(2 * Bytes));
-		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 3 * Bytes);
 		Handle.reset();
 		auto Joined = Reserve(2 * Bytes);
 		ASSERT_TRUE(Joined);
 		EXPECT_EQ(Joined->Offset, Bytes);
-		EXPECT_EQ(Heaps.Snapshot().ArenaReuseCount, 4u);
 		Joined.reset();
 		A.reset();
 		D.reset();
-		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 0u);
 		Heaps.EndFrame();
-		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
 		auto Reused = Reserve(Bytes);
 		ASSERT_TRUE(Reused);
 		auto Pinned = Reused->NewBuffer(Bytes);
@@ -261,23 +257,19 @@ TEST(FMetalPrivateHeapTests, SharedRangesWaitForNativeHandlesAndCoalesceUnderPre
 		Reused.reset();
 		Heaps.EndFrame();
 		Heaps.EndFrame();
-		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, Bytes);
+		EXPECT_FALSE(Reserve(4 * Bytes));
 		Pinned.reset();
 		Heaps.EndFrame();
-		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
 		Heaps.EndFrame();
-		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 0u);
 		ASSERT_TRUE(Reserve(4 * Bytes));
 		// A different heap type must be able to reclaim the idle capacity.
 		auto Ordinary = Heaps.TryBuffer(Bytes);
 		ASSERT_TRUE(Ordinary);
 		EXPECT_EQ(Ordinary->heap()->type(), MTL::HeapTypeAutomatic);
 		for (uint32 Frame = 0; Frame < 60; ++Frame) Heaps.EndFrame();
-		EXPECT_GT(Heaps.Snapshot().ArenaCapacityBytes, 0u);
 		Ordinary.reset();
 		for (uint32 Frame = 0; Frame < 60; ++Frame) Heaps.EndFrame();
-		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 0u);
-		EXPECT_EQ(Heaps.Snapshot().ArenaHighWaterBytes, 4 * Bytes);
+		EXPECT_TRUE(Reserve(4 * Bytes));
 	});
 }
 
@@ -347,11 +339,10 @@ TEST(FMetalPrivateHeapTests, AutomaticPagesRespectNativeLifetimeAndPressure)
 			ASSERT_EQ(task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&Info), &Count), KERN_SUCCESS);
 			std::cout << "METAL_HEAP pool=" << bHeap << " live=" << Live
 				<< " deviceDelta=" << int64(Device.currentAllocatedSize()) - int64(Before)
-				<< " processRSS=" << Info.resident_size << " peak=" << Heaps.Snapshot().ArenaHighWaterBytes << '\n';
+				<< " processRSS=" << Info.resident_size << '\n';
 			if (!bHeap) continue;
 			auto* Page = Buffers.front()->heap();
 			ASSERT_NE(Page, nullptr);
-			EXPECT_EQ(Heaps.Snapshot().ArenaHighWaterBytes, Live);
 			auto Owner = Buffers[0];
 			Buffers[0].reset();
 			EXPECT_FALSE(Heaps.TryBuffer(Bytes));
@@ -363,9 +354,6 @@ TEST(FMetalPrivateHeapTests, AutomaticPagesRespectNativeLifetimeAndPressure)
 			EXPECT_TRUE(Heaps.TryBuffer(Bytes));
 			EXPECT_FALSE(Heaps.TryBuffer(FMetalPrivateHeapPool::PageBytes + 1));
 			Buffers = {};
-			EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 0u);
-			EXPECT_EQ(Heaps.Snapshot().ArenaOverflowCount, 1u);
-			EXPECT_EQ(Heaps.Snapshot().ArenaOversizeCount, 1u);
 		}
 	});
 }
@@ -690,10 +678,6 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				EXPECT_TRUE(Uploaded.IsComplete());
 				EXPECT_LT(Durin::FRHIGPUSyncPointBackend::GetPoint(Uploaded).Value,
 					Durin::FRHIGPUSyncPointBackend::GetPoint(Signal).Value);
-				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
-				EXPECT_EQ(Stats.Memory.UploadBytes, Durin::IsRHICommandDiagnosticsEnabled() ? Size : 0u);
-				const auto& Uploads = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::TransferUpload)];
-				EXPECT_EQ(Uploads.AllocationCount, Durin::IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 				Destination = nullptr;
 			});
 		}
@@ -859,9 +843,6 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				ASSERT_NE(Output, nullptr);
 				EXPECT_EQ(Output[0], 7u);
 				EXPECT_EQ(Output[1], 13u);
-				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
-				const auto& Versions = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::DynamicUpload)];
-				EXPECT_EQ(Versions.AllocationCount >= 2, Durin::IsRHICommandDiagnosticsEnabled());
 			});
 		}
 	}
@@ -1746,17 +1727,11 @@ TEST(FMetalRHITextureTests, RecordedBufferTextureRoundTripCompletesOnGPU)
 					static_cast<Durin::FMetalBuffer*>(Destination.GetReference())->GetHandle()->contents());
 				ASSERT_NE(Bytes, nullptr);
 				EXPECT_EQ(std::memcmp(Bytes, Pattern, ByteCount), 0);
-				auto ReadbackAllocations = [] {
-					const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
-					return Stats.Memory.Classes[static_cast<uint32_t>(Durin::ERHIMemoryAllocationClass::TransferReadback)].AllocationCount;
-				};
-				const auto BeforeBlockingRead = ReadbackAllocations();
 				Durin::FByteBuffer Readback;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, SecondTexture.GetReference(), 0, 0, Readback));
 				ASSERT_EQ(Readback.size(), ByteCount);
 				EXPECT_EQ(std::memcmp(Readback.data(), Pattern, ByteCount), 0);
-				EXPECT_EQ(ReadbackAllocations(), BeforeBlockingRead);
 				SecondTexture = nullptr;
 				Destination = nullptr;
 			});
@@ -3641,9 +3616,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 			EXPECT_EQ(Readback->GetState(), Durin::ERHITextureReadbackState::Pending);
 			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000),
 				Durin::ERHIGPUWaitResult::Timeout);
-			const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
 			EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Submitted);
-			EXPECT_EQ(Stats.Memory.GPUWaitNanoseconds > 0, Durin::IsRHICommandDiagnosticsEnabled());
 		});
 		if (bShutdownWhilePending)
 		{

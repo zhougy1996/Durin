@@ -102,7 +102,7 @@ namespace Durin
 			<< "resident_pipeline_cache=cold per lifetime; persisted_driver_cache=default and uncontrolled\n";
 		WriteCreationHost(Manifest);
 		std::ofstream Frames(Output / "frames.csv");
-		Frames << "round,frame,producer_begin_ns,render_begin_ns,render_end_ns,gpu_complete_ns,producer_complete_ns,prewarm_trigger_ns,submission_serials,graphics_native,compute_native"
+		Frames << "round,frame,producer_begin_ns,render_begin_ns,render_end_ns,gpu_complete_ns,producer_complete_ns,prewarm_trigger_ns,submission_serials"
 			<< CreationMemoryColumns << ",replay_complete_ns\n";
 		std::vector<FByteBuffer> FrozenShaders;
 		std::vector<uint64> FirstFrameNanoseconds;
@@ -160,7 +160,6 @@ namespace Durin
 			{
 				std::array<uint64, 4> RenderTimes{};
 				const auto BeforeSerial = GCommandListExecutor.GetLastSubmittedSerial();
-				const auto CacheBefore = GDynamicRHI->RHIGetPipelineCacheStatistics();
 				FCreationMemorySampler MemorySampler;
 				const auto ProducerStart = VulkanCreationTimestamp();
 				EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
@@ -194,10 +193,7 @@ namespace Durin
 				ASSERT_TRUE(Memory.bAvailable);
 				Frames << Round << ',' << Frame << ',' << ProducerStart << ',' << RenderTimes[0] << ','
 					<< RenderTimes[1] << ',' << RenderTimes[2] << ',' << ProducerEnd << ',' << PrewarmTrigger;
-				const auto CacheAfter = GDynamicRHI->RHIGetPipelineCacheStatistics();
-				Frames << ',' << GCommandListExecutor.GetLastSubmittedSerial() - BeforeSerial
-					<< ',' << CacheAfter.GraphicsPipelines.NativeCreations - CacheBefore.GraphicsPipelines.NativeCreations
-					<< ',' << CacheAfter.ComputePipelines.NativeCreations - CacheBefore.ComputePipelines.NativeCreations;
+				Frames << ',' << GCommandListExecutor.GetLastSubmittedSerial() - BeforeSerial;
 				WriteCreationMemorySample(Frames, Memory); Frames << ',' << RenderTimes[3] << '\n';
 				if (Frame == 0 || Frame == 120)
 				{

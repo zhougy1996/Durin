@@ -4,6 +4,7 @@
 #include "Backend/RHITextureUpload.h"
 #include "MetalCommandContext.h"
 #include "MetalCommandEncoder.h"
+#include "MetalDiagnostics.h"
 #include "RHIThread.h"
 #include "Backend/RHIValidation.h"
 #include "RHIContext.h"
@@ -465,7 +466,6 @@ namespace Durin
 				auto* Target = static_cast<FMetalBuffer*>(Buffer);
 				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.GetSize());
-				State->Diagnostics->RecordTransfer(true, Data.GetSize());
 				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				if (bImplicitUpload) SealRecording();
 			}
@@ -505,7 +505,6 @@ namespace Durin
 						Upload.GetLayer(),
 						Upload.GetMip(),
 						MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
-					State->Diagnostics->RecordTransfer(true, ByteCount);
 				});
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
@@ -521,12 +520,9 @@ namespace Durin
 				FMetalPendingSubmission Read(*State);
 				auto* Encoder = CurrentEncoder.TryBeginBlit(*Read.Command.get(), "ReadTexture");
 				if (!Encoder) return false;
-				EncodeTextureReadback(*Encoder, *Copy);
+				Copy->Encode(*Encoder);
 				CommitStandalone(Read);
-				{
-					const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
-					Read.Command->waitUntilCompleted();
-				}
+				Read.Command->waitUntilCompleted();
 				return Copy->Staging.Resolve(Read.Command->status(), OutData);
 			}
 			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
@@ -542,7 +538,6 @@ namespace Durin
 				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				auto* Native = static_cast<FMetalBuffer*>(Source)->GetHandle();
 				Encoder->copyFromBuffer(Native, Offset, Lease->GetHandle(), 0, NumBytes);
-				State->Diagnostics->RecordTransfer(false, NumBytes);
 				Active->GetOwners().Readbacks.push_back({std::move(*Lease), std::move(Request)});
 			}
 			auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override
@@ -551,8 +546,6 @@ namespace Durin
 				if (Active) return;
 				RHISubmitCommands();
 				std::unique_lock Lock(State->Mutex);
-				if (Request.GetState() != ERHIGPUReadbackState::Pending) return;
-				const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
 				State->Completion.wait(Lock, [&] { return Request.GetState() != ERHIGPUReadbackState::Pending; });
 			}
 
@@ -566,7 +559,7 @@ namespace Durin
 				auto Copy = FMetalTextureReadback::Prepare(State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) { Request->Fail(); return; }
 				EncodeTextureTransfer([&](FMetalPendingSubmission& Work) {
-					EncodeTextureReadback(*GetBlitEncoder(*Work.Command.get()), *Copy);
+					Copy->Encode(*GetBlitEncoder(*Work.Command.get()));
 					Work.GetOwners().Readbacks.push_back({std::move(Copy->Staging), std::move(Request)});
 				});
 			}
@@ -670,12 +663,6 @@ namespace Durin
 				if (auto* Encoder = CurrentEncoder.GetBlit()) return Encoder;
 				EndNonRenderEncoding();
 				return CurrentEncoder.BeginBlit(Command, "Blit");
-			}
-
-			void EncodeTextureReadback(MTL::BlitCommandEncoder& Encoder, const FMetalTextureReadback& Copy)
-			{
-				Copy.Encode(Encoder);
-				State->Diagnostics->RecordTransfer(false, Copy.Staging.GetSize());
 			}
 
 			template<typename FEncode>

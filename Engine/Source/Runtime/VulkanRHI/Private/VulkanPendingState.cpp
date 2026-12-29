@@ -8,7 +8,6 @@
 #include "VulkanContext.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanViewport.h"
 #include "VulkanPipeline.h"
 #include "VulkanRHIPrivate.h"
@@ -137,7 +136,6 @@ namespace Durin::VulkanRHI
 
 	void FVulkanDescriptorSetWriter::Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device)
 	{
-		FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Prepare);
 		requiref(!Missing, "Missing {} Vulkan shader bindings", Missing);
 		DynamicOffsets.clear();
 		for (size_t Index = 0; Index < Resources.size(); ++Index)
@@ -221,10 +219,7 @@ namespace Durin::VulkanRHI
 			Range.Dirty = false;
 		}
 		if (Count)
-		{
-			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Update);
 			Device.GetHandle().updateDescriptorSets(static_cast<uint32>(Count), Writes.data() + First, 0, nullptr);
-		}
 	}
 
 	auto FVulkanPendingComputeState::SetComputePipelineState(
@@ -270,7 +265,6 @@ namespace Durin::VulkanRHI
 		// Desktop Vulkan writes fresh sets for every dispatch, including indirect dispatches.
 		InContext.AllocateDescriptorSets(Layout.GetUsage(), Handles, Sets);
 		Writer.Write(Device, Sets);
-		Device.RecordComputeSets(Sets.size());
 		auto* CmdBuffer = InContext.GetCommandBuffer();
 		CmdBuffer->BindDescriptorSets(vk::PipelineBindPoint::eCompute,
 			CurrentPipelineState->GetPipelineLayout(), Sets, Writer.DynamicOffsets);
@@ -360,45 +354,16 @@ namespace Durin::VulkanRHI
 		CurrentWriter->Prepare(InContext, Device);
 		const bool Fresh = ResolvedDescriptorSets.empty();
 		if (Fresh) ResolvedDescriptorSets.resize(Handles.size());
-		uint32 Allocated = 0;
 		for (uint32 Index = 0; Index < Handles.size(); ++Index)
 		{
-			if (!Fresh && !CurrentWriter->IsDirty(Index))
-			{
-				Device.RecordGraphicsSetHit();
-				continue;
-			}
+			if (!Fresh && !CurrentWriter->IsDirty(Index)) continue;
 			auto Set = std::span(ResolvedDescriptorSets).subspan(Index, 1);
 			InContext.AllocateDescriptorSets(Layout.GetSetUsage(Index),
 				std::span(Handles).subspan(Index, 1), Set);
 			CurrentWriter->Write(Device, Set, Index);
-			++Allocated;
-		}
-		if (Allocated)
-		{
-			auto StatsAccess = Device.AccessPipelineCacheStatistics();
-			auto& Stats = StatsAccess.Get();
-			Stats.DescriptorSnapshots.Misses += Allocated;
-			Stats.DescriptorSnapshots.NativeCreations += Allocated;
-			Stats.DescriptorAllocations += Allocated;
-			if (Fresh)
-			{
-				Stats.DescriptorSnapshots.Occupancy += Allocated;
-				Stats.DescriptorValueOccupancy += CurrentWriter->Count();
-			}
 		}
 		CmdBuffer->BindDescriptorSets(vk::PipelineBindPoint::eGraphics,
 			CurrentPipelineState->GetPipelineLayout(), ResolvedDescriptorSets, CurrentWriter->DynamicOffsets);
-	}
-
-	auto FVulkanPendingGraphicsState::InvalidateDescriptorSets() -> void
-	{
-		if (ResolvedDescriptorSets.empty()) return;
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		auto& Stats = StatsAccess.Get();
-		Stats.DescriptorSnapshots.Occupancy -= ResolvedDescriptorSets.size();
-		Stats.DescriptorValueOccupancy -= CurrentWriter->Count();
-		ResolvedDescriptorSets.clear();
 	}
 
 	auto FVulkanPendingGraphicsState::NotifyDeletedPipeline(

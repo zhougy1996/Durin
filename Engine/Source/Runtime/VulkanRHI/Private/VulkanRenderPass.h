@@ -49,7 +49,6 @@ namespace Durin::VulkanRHI
 		vk::RenderPass RenderPass;
 		uint32 AttachmentCount = 0;
 		bool bPublished = false;
-		std::shared_ptr<void> MetadataReservation;
 		friend class FVulkanRenderPassManager;
 	};
 

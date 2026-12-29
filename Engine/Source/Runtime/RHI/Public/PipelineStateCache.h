@@ -35,10 +35,9 @@ namespace Durin
 		auto BoostPriority(EPSOPrecachePriority Priority) const -> void;
 		auto GetPriority() const -> EPSOPrecachePriority;
 	protected:
-		explicit FPipelineState(FPipelineCompilation&& InCompilation, std::shared_ptr<void> InMetadata);
+		explicit FPipelineState(FPipelineCompilation&& InCompilation);
 	private:
 		std::unique_ptr<FPipelineCompilation> Compilation;
-		std::shared_ptr<void> Metadata;
 		friend class FRHICommandListBase;
 		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
@@ -121,7 +120,6 @@ namespace Durin
 		auto BeginFrame() -> void;
 		// Close admission and join compilation. Owners release native PSO references before device teardown.
 		auto Shutdown() -> void;
-		auto GetStatistics() const -> FRHIPipelineCreationStatistics;
 	private:
 		friend auto PipelineStateCache::GetOrCreateVertexDeclaration(const FVertexDeclarationElementList&) -> FVertexDeclarationRHIRef;
 		struct FState;

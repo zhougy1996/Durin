@@ -1516,16 +1516,12 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 			const auto Ready = GDynamicRHI->RHIGetGPUTimingResult(Overflow);
 			ASSERT_EQ(Ready.State, ERHIGPUTimingResultState::Ready);
 			EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Overflow).DurationNanoseconds, Ready.DurationNanoseconds);
-			GDynamicRHI->RHIResetDiagnosticStatistics();
 			EXPECT_TRUE(Fence.IsComplete());
-			EXPECT_EQ(Overflow->GetResult().State, ERHIGPUTimingResultState::Ready);
 			Slots.clear();
 			Nested = nullptr;
 			Overflow = nullptr;
 			Query = nullptr;
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			const auto Released = GDynamicRHI->RHIGetDiagnosticSnapshot();
-			EXPECT_EQ(Released.Memory.RetirementPendingCount, 0u);
 			Query = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Query);
 			Commands.BeginGPUTimingQuery(Query);
@@ -1684,11 +1680,10 @@ TEST(FMetalRHIHeadlessTests, GraphResolvesStencilTestAfterIndependentDepthClear)
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Mask));
 		ASSERT_EQ(Mask.size(), 256u);
 		for (auto Byte : Mask) ASSERT_EQ(Byte, std::byte{255});
-		const auto Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
-		EXPECT_EQ(Snapshot.Memory.Heaps[0].UsageBytes > 0, IsRHICommandDiagnosticsEnabled());
-		EXPECT_EQ(Snapshot.Memory.ReadbackBytes >= Mask.size(), IsRHICommandDiagnosticsEnabled());
-		const auto& Reads = Snapshot.Memory.Classes[static_cast<uint32>(ERHIMemoryAllocationClass::TransferReadback)];
-		EXPECT_EQ(Reads.AllocationCount > 0, IsRHICommandDiagnosticsEnabled());
+		const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
+		ASSERT_EQ(Memory.HeapCount, 1u);
+		EXPECT_GT(Memory.Heaps[0].UsageBytes, 0u);
+		EXPECT_GT(Memory.Heaps[0].BudgetBytes, 0u);
 	});
 }
 #endif

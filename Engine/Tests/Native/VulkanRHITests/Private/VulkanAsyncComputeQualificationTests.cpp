@@ -211,8 +211,8 @@ namespace Durin::VulkanRHI
 			for (const auto& T : Frames)
 			{
 				const auto& S = T.CPU;
-				Raw += std::format(" {},{},{},{},{},{},{},{},{},{},{},{}", S.Calls, S.Payloads, S.Waits, S.Covered,
-					S.SubmitNs, S.FirstNs, S.ComputeNs, S.ReturnNs, S.BetweenNs, S.IdleNs, S.PublicationNs, S.NativeWaitNs);
+				Raw += std::format(" {},{},{},{},{},{},{},{},{}", S.Calls, S.Payloads, S.Waits, S.Covered,
+					S.SubmitNs, S.FirstNs, S.ComputeNs, S.ReturnNs, S.BetweenNs);
 			}
 			std::printf("[AsyncRDG.Host] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			Raw.clear();
@@ -221,7 +221,7 @@ namespace Durin::VulkanRHI
 			std::printf("[AsyncRDG.Schedule] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			Raw.clear();
 			for (const auto& T : Frames)
-				Raw += std::format(" {},{},{}", T.CPU.WorkerCalls, T.CPU.LaunchNs, T.CPU.AcceptanceNs);
+				Raw += std::format(" {},{}", T.CPU.WorkerCalls, T.CPU.LaunchNs);
 			std::printf("[AsyncRDG.Dispatch] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			Raw.clear();
 			for (const auto& T : Frames)
@@ -259,7 +259,6 @@ namespace Durin::VulkanRHI
 			Metric("inbox", [](const auto& T) { return T.CPU.InboxNs; });
 			CountMetric("worker_calls", &FSubmissionSample::WorkerCalls);
 			Metric("launch", [](const auto& T) { return T.CPU.LaunchNs; });
-			Metric("acceptance", [](const auto& T) { return T.CPU.AcceptanceNs; });
 			CountMetric("schedule", &FSubmissionSample::Schedules);
 			CountMetric("scheduled_payload", &FSubmissionSample::ScheduledPayloads);
 			Metric("schedule", [](const auto& T) { return T.CPU.ScheduleNs; });
@@ -272,9 +271,6 @@ namespace Durin::VulkanRHI
 			Metric("return", [](const auto& T) { return T.CPU.ReturnNs; });
 			Metric("submit", [](const auto& T) { return T.CPU.SubmitNs; });
 			Metric("between", [](const auto& T) { return T.CPU.BetweenNs; });
-			Metric("idle", [](const auto& T) { return T.CPU.IdleNs; });
-			Metric("publication", [](const auto& T) { return T.CPU.PublicationNs; });
-			Metric("native_wait", [](const auto& T) { return T.CPU.NativeWaitNs; });
 			Metric("frame", [](const auto& T) { return T.Frame; });
 			Metric("raster", [](const auto& T) { return T.RasterEnd - T.RasterBegin; });
 			Metric("compute", [](const auto& T) { return T.ComputeEnd - T.ComputeBegin; });

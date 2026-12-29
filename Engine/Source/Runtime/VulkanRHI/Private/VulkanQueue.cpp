@@ -6,7 +6,6 @@
 
 #include "VulkanDevice.h"
 #include "VulkanCommandBuffer.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanSubmission.h"
@@ -435,43 +434,29 @@ namespace Durin::VulkanRHI
 		if (Done()) return true;
 		if (!Timeout) return false;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitInterrupt");
-		const auto Start = std::chrono::steady_clock::now();
-		if (Timeout == UINT64_MAX) Published.wait(Lock, Done);
-		else Published.wait_for(Lock, std::chrono::nanoseconds(std::min<uint64>(Timeout, INT64_MAX / 2)), Done);
-		const bool Ready = Done();
-		Lock.unlock();
-		const auto End = std::chrono::steady_clock::now();
-		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(End - Start).count());
-		if (auto* Observer = Device->GetSubmissionObserver())
-			Observer->OnWait(IVulkanSubmissionObserver::EWait::Publication, Start, End);
-		return Ready;
+		if (Timeout != UINT64_MAX)
+			return Published.wait_for(Lock, std::chrono::nanoseconds(std::min<uint64>(Timeout, INT64_MAX / 2)), Done);
+		Published.wait(Lock, Done);
+		return true;
 	}
 
 	auto FVulkanQueue::WaitNative(uint64 Token, uint64 Timeout) -> bool
 	{
-		const auto Start = std::chrono::steady_clock::now();
-		const bool Complete = [&] {
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitNative");
-			if (!TimelineSemaphore)
-			{
-				// Inline retirement owns this FIFO. Submission can still be publishing
-				// its head, and a signaled fence can still have pending timestamps.
-				auto* Head = PendingInterrupt.Peek();
-				return !Head || bFailed
-					|| Device->GetFenceManager().WaitForFence(Head->Fence, Timeout);
-			}
-			vk::SemaphoreWaitInfo Info;
-			Info.setSemaphores(TimelineSemaphore).setValues(Token);
-			const auto Result = Device->GetGpuProperties().apiVersion >= VK_API_VERSION_1_2
-				? Device->GetHandle().waitSemaphores(Info, Timeout)
-				: Device->GetHandle().waitSemaphoresKHR(Info, Timeout);
-			return Result == vk::Result::eSuccess;
-		}();
-		const auto End = std::chrono::steady_clock::now();
-		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(End - Start).count());
-		if (auto* Observer = Device->GetSubmissionObserver())
-			Observer->OnWait(IVulkanSubmissionObserver::EWait::Native, Start, End);
-		return Complete;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitNative");
+		if (!TimelineSemaphore)
+		{
+			// Inline retirement owns this FIFO. Submission can still be publishing
+			// its head, and a signaled fence can still have pending timestamps.
+			auto* Head = PendingInterrupt.Peek();
+			return !Head || bFailed
+				|| Device->GetFenceManager().WaitForFence(Head->Fence, Timeout);
+		}
+		vk::SemaphoreWaitInfo Info;
+		Info.setSemaphores(TimelineSemaphore).setValues(Token);
+		const auto Result = Device->GetGpuProperties().apiVersion >= VK_API_VERSION_1_2
+			? Device->GetHandle().waitSemaphores(Info, Timeout)
+			: Device->GetHandle().waitSemaphoresKHR(Info, Timeout);
+		return Result == vk::Result::eSuccess;
 	}
 
 	auto FVulkanQueue::WaitForSyncPoint(const FRHIGPUSyncPointRef& SyncPoint,
@@ -492,7 +477,8 @@ namespace Durin::VulkanRHI
 			if (!bInterrupt) ProcessInterruptQueue();
 			auto State = SyncPoint.GetState();
 			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
-			const auto Start = std::chrono::steady_clock::now();
+			const auto Start = TimeoutNanoseconds == UINT64_MAX
+				? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
 			while (State == ERHIGPUSubmissionState::Submitted)
 			{
 				uint64 Remaining = TimeoutNanoseconds;

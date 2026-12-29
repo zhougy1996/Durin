@@ -17,7 +17,6 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "VulkanBuffer.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
@@ -191,8 +190,6 @@ namespace Durin::VulkanRHI
 					ASSERT_TRUE(Destination);
 					const auto Blocked = Commands.BeginGPUSubmission({.Queue = Queues.Compute});
 					Commands.EndGPUSubmission();
-					const auto UploadClass = static_cast<uint32>(ERHIMemoryAllocationClass::TransferUpload);
-					const auto Before = GDynamicRHI->RHIGetMemoryStatistics().Classes[UploadClass];
 					FRHICommandList Uploads;
 					const FByteBuffer Page(PageSize, std::byte{0x5a});
 					for (uint32 Index = 0; Index < ArenaConfig.MaxPageCount; ++Index)
@@ -207,12 +204,10 @@ namespace Durin::VulkanRHI
 					// Queue-scoped uploads can execute without a list pipeline.
 					EXPECT_EQ(Texture->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 					Commands.GetExecutor().ExecuteSynchronousOperation(false, [] {
-						GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetUploadArena().ReclaimCompleted();
+						auto& Arena = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetUploadArena();
+						Arena.ReclaimCompleted();
+						EXPECT_EQ(Arena.GetPageCount(), Arena.GetConfig().MaxPageCount);
 					});
-					const auto After = GDynamicRHI->RHIGetMemoryStatistics().Classes[UploadClass];
-					EXPECT_EQ(After.ArenaWaitCount, Before.ArenaWaitCount);
-					EXPECT_GT(After.ArenaOverflowCount, Before.ArenaOverflowCount);
-					EXPECT_EQ(After.ArenaCapacityBytes, ArenaConfig.PageSize * ArenaConfig.MaxPageCount);
 					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Blocked, 0), ERHIGPUWaitResult::Timeout);
 				});
 				const auto Result = RunVulkanCrossQueueWaitForTesting();
@@ -350,7 +345,6 @@ namespace Durin::VulkanRHI
 						++Plans;
 						if (FVulkanSubmissionCoordinator::IsSubmissionThread(Device)) ++WorkerPlans;
 					}
-					void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 					void OnSubmit(FRHIQueueId Queue, uint64 Value, std::span<const vk::SubmitInfo> Infos,
 						FClock::time_point, FClock::time_point) noexcept override
 					{
@@ -504,7 +498,6 @@ namespace Durin::VulkanRHI
 				bool Joined = false;
 				size_t Scheduled = 0;
 				void OnSchedule(size_t Count, FClock::time_point, FClock::time_point) noexcept override { Scheduled += Count; }
-				void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnRequestStart(size_t, FClock::time_point, FClock::time_point) noexcept override
 				{
 					Joined = !Returned.try_acquire_for(std::chrono::seconds(3));
@@ -555,7 +548,6 @@ namespace Durin::VulkanRHI
 				uint32 Calls = 0;
 				bool TimedOut = false;
 				void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
-				void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
 					FClock::time_point, FClock::time_point) noexcept override
 				{
@@ -617,7 +609,6 @@ namespace Durin::VulkanRHI
 					Started.release();
 					TimedOut = !Resume.try_acquire_for(std::chrono::seconds(3));
 				}
-				void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
 					FClock::time_point, FClock::time_point) noexcept override {}
@@ -671,7 +662,6 @@ namespace Durin::VulkanRHI
 				std::binary_semaphore Resume{0};
 				int Calls = 0;
 				bool TimedOut = false;
-				void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
 				void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
 					FClock::time_point, FClock::time_point) noexcept override
@@ -1658,69 +1648,6 @@ namespace Durin::VulkanRHI
 		EXPECT_NE(Requirements, Changed);
 	}
 
-	TEST(FVulkanMemoryBaselineTrackerTests, DescriptorPeakSurvivesReleaseBeforeFirstSnapshot)
-	{
-		FVulkanMemoryBaselineTracker Tracker;
-		Tracker.RecordDescriptorPoolCreated(32);
-		Tracker.RecordDescriptorSetsAllocated(9);
-		Tracker.RecordDescriptorPoolReset(9);
-		Tracker.RecordDescriptorSetsAllocated(3);
-		const auto Stats = Tracker.Snapshot();
-		EXPECT_EQ(Stats.DescriptorPeakAllocatedSetCount, 9u);
-		EXPECT_EQ(Stats.DescriptorAllocatedSetCount, 3u);
-		Tracker.ResetCounters();
-		EXPECT_EQ(Tracker.Snapshot().DescriptorPeakAllocatedSetCount, 3u);
-		Tracker.RecordDescriptorPoolDestroyed(32, 3);
-		EXPECT_EQ(Tracker.Snapshot().DescriptorAllocatedSetCount, 0u);
-	}
-
-	TEST(FVulkanMemoryBaselineTrackerTests,
-		SaturatesCountersAndResetsWithoutClearingLiveGauges)
-	{
-		EXPECT_EQ(FVulkanMemoryBaselineTracker::SaturatingAdd(
-			std::numeric_limits<uint64>::max() - 2, 3),
-			std::numeric_limits<uint64>::max());
-
-		FVulkanMemoryBaselineTracker Tracker;
-		Tracker.RecordDescriptorPoolCreated(256);
-		Tracker.RecordDescriptorSetsAllocated(3);
-		Tracker.RecordDeferredDeleteEnqueued();
-		const std::array<uint64, 2> HeapUsage{1024, 2048};
-		const std::array<uint64, 2> HeapBudget{4096, 8192};
-		Tracker.RecordHeapBudgets(HeapUsage, HeapBudget);
-		Tracker.RecordAllocation(EVulkanAllocationClassCandidate::DeviceLocal,
-			64, 128, false);
-		Tracker.RecordUpload(32);
-		Tracker.RecordReadback(16);
-		Tracker.RecordFrameFenceWait(7);
-		Tracker.RecordCommandBufferAllocation();
-		Tracker.RecordCommandBufferReuse();
-
-		Tracker.ResetCounters();
-		const FVulkanMemoryBaselineStatistics Statistics = Tracker.Snapshot();
-		EXPECT_EQ(Statistics.DescriptorPoolCount, 1u);
-		EXPECT_EQ(Statistics.DescriptorPoolSetCapacity, 256u);
-		EXPECT_EQ(Statistics.DescriptorAllocatedSetCount, 3u);
-		EXPECT_EQ(Statistics.DeferredDeletePendingCount, 1u);
-		Tracker.RecordDeferredDeletesReleased(1, 7);
-		const auto Released = Tracker.Snapshot();
-		EXPECT_EQ(Released.DeferredDeletePendingCount, 0u);
-		EXPECT_EQ(Released.DeferredDeleteReleasedCount, 1u);
-		EXPECT_EQ(Released.DeferredDeleteMaxGraphicsTokenLag, 7u);
-		EXPECT_EQ(Statistics.HeapCount, 2u);
-		EXPECT_EQ(Statistics.HeapUsageBytes[1], 2048u);
-		EXPECT_EQ(Statistics.HeapBudgetBytes[1], 8192u);
-		EXPECT_EQ(Statistics.AllocationClasses[0].AllocationCount, 0u);
-		EXPECT_EQ(Statistics.AllocationClasses[0].LiveAllocationCount, 1u);
-		EXPECT_EQ(Statistics.AllocationClasses[0].LiveBytes, 128u);
-		EXPECT_EQ(Statistics.AllocationClasses[0].PeakLiveBytes, 128u);
-		EXPECT_EQ(Statistics.UploadOperationCount, 0u);
-		EXPECT_EQ(Statistics.ReadbackOperationCount, 0u);
-		EXPECT_EQ(Statistics.FrameFenceWaitCount, 0u);
-		EXPECT_EQ(Statistics.CommandBufferAllocationCount, 0u);
-		EXPECT_EQ(Statistics.CommandBufferReuseCount, 0u);
-	}
-
 	TEST(FVulkanMappedRangeTests, AlignsToAtomsAndClampsAtAllocationEnd)
 	{
 		EXPECT_EQ(NormalizeVulkanMappedRange(17, 1, 1024, 64).Offset, 0u);
@@ -1752,18 +1679,14 @@ namespace Durin::VulkanRHI
 				Device->WaitUntilIdle();
 				const auto& Queue = *Device->GetGraphicsQueue();
 				EXPECT_EQ(Queue.GetCompletedTimelineSemaphoreValue(), Queue.GetLastSubmittedTimelineSemaphoreValue());
-				const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
-				EXPECT_EQ(Memory.RetirementPendingCount, 0u);
-				for (const auto& Class : Memory.Classes) EXPECT_EQ(Class.ArenaLiveBytes, 0u);
 			});
 		}
 	};
 
 	TEST_F(FInlineVulkanMemoryTest,
-		SelectsExplicitPropertiesAndPreservesLiveStatisticsAcrossReset)
+		SelectsExplicitMemoryPropertiesAndReportsHeapBudgets)
 	{
 		RunVulkanTestFrame([&] {
-			GDynamicRHI->RHIResetMemoryStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			auto CreateBuffer = [&Commands](const char* Name, EBufferUsageFlags Usage) {
 				return GDynamicRHI->RHICreateBuffer(Commands,
@@ -1809,25 +1732,10 @@ namespace Durin::VulkanRHI
 				EXPECT_NE(HostBuffer->GetMappedPointer(), nullptr);
 			}
 
-			const FRHIMemoryStatistics BeforeReset =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			EXPECT_GE(BeforeReset.Classes[static_cast<uint32>(
-				ERHIMemoryAllocationClass::DeviceLocal)].LiveAllocationCount, 2u);
-			EXPECT_GT(BeforeReset.HeapCount, 0u);
-			GDynamicRHI->RHIResetMemoryStatistics();
-			const FRHIMemoryStatistics AfterReset =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			for (uint32 ClassIndex = 0; ClassIndex < AfterReset.Classes.size();
-				++ClassIndex)
-			{
-				EXPECT_EQ(AfterReset.Classes[ClassIndex].LiveAllocationCount,
-					BeforeReset.Classes[ClassIndex].LiveAllocationCount);
-				EXPECT_EQ(AfterReset.Classes[ClassIndex].LiveBytes,
-					BeforeReset.Classes[ClassIndex].LiveBytes);
-				EXPECT_EQ(AfterReset.Classes[ClassIndex].AllocationCount, 0u);
-				EXPECT_EQ(AfterReset.Classes[ClassIndex].PeakLiveBytes,
-					AfterReset.Classes[ClassIndex].LiveBytes);
-			}
+			const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
+			ASSERT_GT(Memory.HeapCount, 0u);
+			for (uint32 Index = 0; Index < Memory.HeapCount; ++Index)
+				EXPECT_GT(Memory.Heaps[Index].BudgetBytes, 0u);
 		});
 	}
 
@@ -2016,7 +1924,6 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Arena.GetCapacity(), 0u);
 			}
 
-			GDynamicRHI->RHIResetMemoryStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			constexpr uint32 PageSize = 8 * 1024 * 1024;
 			Durin::FByteBuffer Bytes(PageSize, std::byte{0x5a});
@@ -2046,29 +1953,7 @@ namespace Durin::VulkanRHI
 				ERHISubmitFlags::SubmitToGPU);
 			WaitForAllVulkanSubmissionsForTesting();
 			Device->GetUploadArena().ReclaimCompleted();
-
-			const FRHIMemoryStatistics UploadStatistics =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			const auto& Upload = UploadStatistics.Classes[
-				static_cast<uint32>(ERHIMemoryAllocationClass::TransferUpload)];
-			EXPECT_EQ(Upload.ArenaCapacityBytes, 4ull * PageSize + Bytes.size());
-			EXPECT_EQ(Upload.ArenaLiveBytes, 0u);
-			EXPECT_GE(Upload.ArenaHighWaterBytes, 40ull * 1024 * 1024);
-			EXPECT_GE(Upload.ArenaOverflowCount, 1u);
-			EXPECT_GE(Upload.ArenaOversizeCount, 1u);
-			EXPECT_EQ(Upload.ArenaWaitCount, 0u);
-			GDynamicRHI->RHIResetMemoryStatistics();
-			const FRHIMemoryStatistics ResetStatistics =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			const auto& ResetUpload = ResetStatistics.Classes[
-				static_cast<uint32>(ERHIMemoryAllocationClass::TransferUpload)];
-			EXPECT_EQ(ResetUpload.ArenaCapacityBytes, Upload.ArenaCapacityBytes);
-			EXPECT_EQ(ResetUpload.ArenaLiveBytes, 0u);
-			EXPECT_EQ(ResetUpload.ArenaHighWaterBytes, 0u);
-			EXPECT_EQ(ResetUpload.ArenaReuseCount, 0u);
-			EXPECT_EQ(ResetUpload.ArenaOverflowCount, 0u);
-			EXPECT_EQ(ResetUpload.ArenaOversizeCount, 0u);
-			EXPECT_EQ(ResetUpload.ArenaWaitCount, 0u);
+			EXPECT_EQ(Device->GetUploadArena().GetCapacity(), 4ull * PageSize + Bytes.size());
 
 			const FRHITextureCreateDesc TextureDesc = FRHITextureCreateDesc::Create2D(
 				"ArenaReadbackTexture", 4, 4, EPixelFormat::RGBA8_UNORM)
@@ -2094,13 +1979,7 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Actual, (Durin::FByteBuffer(
 					ExpectedBytes.begin(), ExpectedBytes.end())));
 			}
-			const FRHIMemoryStatistics ReadbackStatistics =
-				GDynamicRHI->RHIGetMemoryStatistics();
-			const auto& Readback = ReadbackStatistics.Classes[
-				static_cast<uint32>(ERHIMemoryAllocationClass::TransferReadback)];
-			EXPECT_EQ(Readback.ArenaCapacityBytes, 4ull * 1024 * 1024);
-			EXPECT_EQ(Readback.ArenaLiveBytes, 0u);
-			EXPECT_GE(Readback.ArenaReuseCount, 2u);
+			EXPECT_EQ(Device->GetReadbackArena().GetPageCount(), 1u);
 		});
 	}
 
@@ -2331,7 +2210,6 @@ namespace Durin::VulkanRHI
 			EXPECT_GT(Queue.GetLastSubmittedTimelineSemaphoreValue(), TailValue);
 			Device.WaitUntilIdle();
 			EXPECT_TRUE(Tail.IsComplete());
-			EXPECT_EQ(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
 		});
 	}
 
@@ -2371,7 +2249,6 @@ namespace Durin::VulkanRHI
 			Commands.BlockUntilGPUIdle();
 			Delete();
 			Device.WaitUntilIdle();
-			const auto Baseline = GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount;
 			const auto Before = Queue.GetLastSubmittedTimelineSemaphoreValue();
 			auto Unused = std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint());
 			for (int Index = 0; Index < 16; ++Index)
@@ -2385,8 +2262,6 @@ namespace Durin::VulkanRHI
 			Device.WaitUntilIdle();
 			EXPECT_EQ(Queue.GetLastSubmittedTimelineSemaphoreValue(), Before + 1);
 			EXPECT_EQ(Unused->GetSyncPoint().GetState(), ERHIGPUSubmissionState::Pending);
-			EXPECT_EQ(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
-			EXPECT_GE(GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount, Baseline + 16);
 		});
 	}
 
@@ -2394,7 +2269,6 @@ namespace Durin::VulkanRHI
 		SubmissionPublishesTokenAndRetirementWaitsForItsFence)
 	{
 		RunVulkanTestFrame([&] {
-			ResetVulkanMemoryBaselineStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(Commands,
 				FRHIBufferCreateDesc::Create("CompletionTokenBuffer", 256, 16,
@@ -2432,14 +2306,12 @@ namespace Durin::VulkanRHI
 			Buffer = nullptr;
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources).Wait();
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());
-			EXPECT_GT(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
 			const auto Marker = Queue.GetLastSubmittedTimelineSemaphoreValue();
 			EXPECT_GT(Marker, Submitted);
 
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(SyncPoint, 1'000'000'000), ERHIGPUWaitResult::Complete);
 			ReleaseCompletedVulkanResourcesForTesting();
 			Device.WaitUntilIdle();
-			EXPECT_EQ(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
 			EXPECT_EQ(Queue.GetCompletedTimelineSemaphoreValue(), Marker);
 			EXPECT_EQ(SyncPoint.GetState(), ERHIGPUSubmissionState::Complete);
 			EXPECT_TRUE(SyncPoint.IsRetirementEligible());

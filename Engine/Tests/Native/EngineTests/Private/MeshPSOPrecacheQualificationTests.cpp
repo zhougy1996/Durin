@@ -4,11 +4,9 @@
 #include "NativeTestEnvironments.h"
 #include "RenderingTest.h"
 #include "AssetRegistry/Scan.h"
-#include "DynamicRHI.h"
 #include "Materials/Material.h"
 #include "Misc/MountPaths.h"
 #include "RHICommandList.h"
-#include "RHIGlobals.h"
 #include "RHIPipelineCreation.h"
 #include "PSOPrecache.h"
 #include "Tasks/Task.h"
@@ -97,8 +95,6 @@ namespace Durin::Testing
 
 		auto& Manager = FMaterialPSORequestManager::Get();
 		std::vector<Tasks::FTask> RequiredEvents;
-		const auto Initial = GDynamicRHI->RHIGetPipelineCreationStatistics();
-		const auto Before = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines;
 #ifdef _WIN32
 		const auto CPUStart = FSystemTimes::Read();
 #endif
@@ -108,7 +104,6 @@ namespace Durin::Testing
 		for (const auto& Input : Inputs)
 			(void)Manager.PrecachePSOs(Input, RequiredEvents);
 		const double Admission = Elapsed();
-		const auto Submitted = GDynamicRHI->RHIGetPipelineCreationStatistics();
 		ASSERT_TRUE(Tasks::Wait(RequiredEvents));
 		const double Required = Elapsed();
 		RequiredEvents.clear();
@@ -120,12 +115,8 @@ namespace Durin::Testing
 		CPU = FSystemTimes::Read().UsageSince(CPUStart);
 #endif
 		ASSERT_TRUE(Tasks::Wait(RequiredEvents));
-		const auto After = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines;
-		EXPECT_EQ(After.FailedCandidates, Before.FailedCandidates);
-		std::printf("[ChainScale] round=%u size=%u admission=%.3f required=%.3f repeat=%.3f initialBacklog=%u backlog=%u hits=%llu misses=%llu creations=%llu evictions=%llu cpu=%.2f\n",
-			Round, Size, Admission, Required, Repeat, Initial.UnfinishedRequests, Submitted.UnfinishedRequests,
-			After.Hits - Before.Hits, After.Misses - Before.Misses, After.NativeCreations - Before.NativeCreations,
-			After.Evictions - Before.Evictions, CPU);
+		std::printf("[ChainScale] round=%u size=%u admission=%.3f required=%.3f repeat=%.3f cpu=%.2f\n",
+			Round, Size, Admission, Required, Repeat, CPU);
 		std::fflush(stdout);
 		EnqueueRenderCommand("InvalidateChainScale", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
 		FlushRenderingCommands();
@@ -145,15 +136,6 @@ namespace Durin::Testing
 		Base->VertexFactoryData = FPSOPrecacheVertexFactoryData(FStaticMeshBatchBinding::StaticType());
 		const auto Layout = Base->VertexFactoryData.GetDefaultVertexElements();
 		ASSERT_TRUE(Layout && Layout->size() >= 3);
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-			const auto Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot().Availability;
-			std::printf("[ChainDiagnostics] requested=%d validation=%d tracy=%d\n",
-				Diagnostics.bRequested, Diagnostics.bValidationLayerActive, DURIN_WITH_TRACY);
-		});
-		const auto Cache = GDynamicRHI->RHIGetPipelineCacheStatistics();
-		std::printf("[ChainConfig] capacity=%llu loads=%llu rejects=%llu bytes=%llu\n",
-			Cache.GraphicsPipelines.Capacity, Cache.PersistentLoads, Cache.PersistentRejects,
-			Cache.PersistentBytes);
 		uint32 Counter = 1;
 		std::array Sizes{4096u, 1024u, 256u, 64u};
 		for (uint32 Round = 0; Round <= 5; ++Round)

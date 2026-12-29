@@ -24,13 +24,11 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandListContext;
 	class FVulkanGPUTimingQuery;
 
-	// The native producer schedules and submits. Host waits
-	// run on the RHI owner. No callback may retain views or reenter.
+	// The native producer schedules and submits. Callbacks cannot retain views or reenter.
 	class IVulkanSubmissionObserver
 	{
 	public:
 		using FClock = std::chrono::steady_clock;
-		enum class EWait { Native, Publication, DeviceIdle, Acceptance };
 		// Only waits that survive a planning pass count as parked. Depth
 		// includes the blocked head and its entire physical queue suffix.
 		enum class EStall { Park, Grow, Wake, Abandon };
@@ -39,7 +37,6 @@ namespace Durin::VulkanRHI
 		virtual void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
 		virtual void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
 			FClock::time_point Begin, FClock::time_point End) noexcept = 0;
-		virtual void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
 	protected:
 		~IVulkanSubmissionObserver() = default;
 	};

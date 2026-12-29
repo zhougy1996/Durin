@@ -24,9 +24,9 @@ namespace Durin::VulkanRHI
 		uint64 Requests = 0, PeakDepth = 0, InboxNs = 0, WorkerPlans = 0;
 		FQueueStallSample Graphics, Compute;
 		uint64 CallsBeforeLastAdmission = 0;
-		uint64 WorkerCalls = 0, LaunchNs = 0, AcceptanceNs = 0;
+		uint64 WorkerCalls = 0, LaunchNs = 0;
 		uint64 FirstNs = 0, ComputeNs = 0, ReturnNs = 0;
-		uint64 SubmitNs = 0, BetweenNs = 0, IdleNs = 0, PublicationNs = 0, NativeWaitNs = 0;
+		uint64 SubmitNs = 0, BetweenNs = 0;
 	};
 
 	// One graphics and at most one compute queue. Use only across drained frames.
@@ -52,7 +52,6 @@ namespace Durin::VulkanRHI
 			LastAdmission = {};
 			PlanEnd = {};
 			Invalid = false;
-			FirstHostWait = FClock::time_point::max();
 		}
 
 		void WaitForDriver()
@@ -72,9 +71,6 @@ namespace Durin::VulkanRHI
 		auto Snapshot() const -> FSubmissionSample
 		{
 			EXPECT_FALSE(Invalid) << "Unexpected submit layout or probe capacity exceeded";
-			// Waiting for one queue may overlap another queue's driver call.
-			// The frame must already have handed off all of its requests.
-			EXPECT_GE(FirstHostWait, Sample.Requests ? LastAdmission : LastEnd);
 			EXPECT_GT(Sample.Calls, 0u);
 			EXPECT_EQ(Sample.WorkerCalls, Device.GetSubmissionCoordinator().UsesSubmissionThread() ? Sample.Calls : 0u);
 			if (Device.UseMinimalSubmits()) EXPECT_EQ(Sample.Covered, 0u);
@@ -193,25 +189,12 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept override
-		{
-			if (Kind != EWait::Acceptance) FirstHostWait = std::min(FirstHostWait, Begin);
-			switch (Kind)
-			{
-			case EWait::Acceptance: Sample.AcceptanceNs += Ns(End - Begin); break;
-			case EWait::DeviceIdle: Sample.IdleNs += Ns(End - Begin); break;
-			case EWait::Publication: Sample.PublicationNs += Ns(End - Begin); break;
-			case EWait::Native: Sample.NativeWaitNs += Ns(End - Begin); break;
-			}
-		}
-
 		FVulkanDevice& Device;
 		FSubmissionSample Sample;
 		std::array<FPayload, 32> Payloads{};
 		std::array<FClock::time_point, 32> Returns{};
 		std::array<FClock::time_point, 2> ParkedAt{};
 		FClock::time_point FirstDriverEntry{}, PlanEnd{}, LastEnd{}, LastAdmission{};
-		FClock::time_point FirstHostWait = FClock::time_point::max();
 		bool Invalid = false;
 	};
 }

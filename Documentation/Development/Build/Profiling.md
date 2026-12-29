@@ -385,8 +385,7 @@ include their nested zones; invocation counts are not frame-wide totals.
 
 Ordinary Vulkan captures retain frame preparation, RHI batch replay, native
 submission, blocking fence waits, image acquisition and presentation.
-Inspect descriptor snapshot hits, misses and native creations through the
-backend pipeline cache statistics. Render-pass boundaries, barriers, compute
+Render-pass boundaries, barriers, compute
 dispatches and descriptor writes contribute to their enclosing CPU zones.
 Use GPU timestamps to measure device execution.
 

@@ -59,7 +59,7 @@ namespace Durin
 		auto Release = [&](auto& Page, bool bEmpty) {
 			if (bEmpty && (Mode == ETrim::Pressure || Page.bIdle))
 			{
-				Stats.ArenaCapacityBytes -= Page.Heap->size();
+				CapacityBytes -= Page.Heap->size();
 				return true;
 			}
 			Page.bIdle = bEmpty;
@@ -86,23 +86,15 @@ namespace Durin
 
 	auto FMetalPrivateHeapPool::NewHeap(MTL::HeapType Type, uint64 Size) -> NS::SharedPtr<MTL::Heap>
 	{
-		if (Size > Budget - Stats.ArenaCapacityBytes) TrimEmptyPages(ETrim::Pressure);
-		const auto Available = Budget - Stats.ArenaCapacityBytes;
-		if (Size > Available)
-		{
-			++Stats.ArenaOverflowCount;
-			return {};
-		}
+		if (Size > Budget - CapacityBytes) TrimEmptyPages(ETrim::Pressure);
+		const auto Available = Budget - CapacityBytes;
+		if (Size > Available) return {};
 		auto Desc = NS::TransferPtr(MTL::HeapDescriptor::alloc()->init());
 		Desc->setType(Type);
 		Desc->setResourceOptions(Options);
 		Desc->setSize(Size);
 		auto Heap = NS::TransferPtr(Device.newHeap(Desc.get()));
-		if (!Heap || Heap->size() < Size || Heap->size() > Available)
-		{
-			++Stats.AllocationFailureCount;
-			return {};
-		}
+		if (!Heap || Heap->size() < Size || Heap->size() > Available) return {};
 		return Heap;
 	}
 
@@ -114,9 +106,6 @@ namespace Durin
 			auto Range = std::make_shared<FMetalPlacement>(Page, Offset, Layout.size);
 			Page->Ranges.insert(Position, Range);
 			Page->bIdle = false;
-			++Stats.AllocationCount;
-			Stats.AllocationBytes += Layout.size;
-			Stats.ArenaHighWaterBytes = std::max(Stats.ArenaHighWaterBytes, LiveBytes());
 			return Range;
 		};
 		for (const auto& Page : Placements)
@@ -134,7 +123,6 @@ namespace Durin
 				const uint64 Pad = (Layout.align - Offset % Layout.align) % Layout.align;
 				if (Pad <= Limit - Offset && Layout.size <= Limit - Offset - Pad)
 				{
-					++Stats.ArenaReuseCount;
 					return Reserve(Page, It, Offset + Pad);
 				}
 				if (!Next) break;
@@ -146,7 +134,7 @@ namespace Durin
 		Page->Heap = NewHeap(MTL::HeapTypePlacement, Size);
 		if (!Page->Heap) return {};
 		Placements.push_back(Page);
-		Stats.ArenaCapacityBytes += Page->Heap->size();
+		CapacityBytes += Page->Heap->size();
 		return Reserve(Page, Page->Ranges.end(), 0);
 	}
 
@@ -164,56 +152,17 @@ namespace Durin
 			| E::CPUWriteDiscard | E::KeepCPUAccessible | E::Shared | E::ReservedResource | E::UniformBuffer);
 	}
 
-	auto FMetalPrivateHeapPool::LiveBytes() const -> uint64
-	{
-		uint64 Total = 0;
-		for (const auto& Page : Pages) Total += Page.Heap->usedSize();
-		for (const auto& Page : Placements)
-			for (const auto& Weak : Page->Ranges)
-				if (auto Range = Weak.lock()) Total += Range->Size;
-		return Total;
-	}
-
-	auto FMetalPrivateHeapPool::Snapshot() const -> FRHIMemoryClassStatistics
-	{
-		std::lock_guard Lock(Mutex);
-		auto Result = Stats;
-		Result.ArenaLiveBytes = LiveBytes();
-		return Result;
-	}
-
-	void FMetalPrivateHeapPool::ResetStatistics()
-	{
-		std::lock_guard Lock(Mutex);
-		Stats = {.ArenaCapacityBytes = Stats.ArenaCapacityBytes, .ArenaHighWaterBytes = LiveBytes()};
-	}
-
 	template<class Resource, class Factory>
 	auto FMetalPrivateHeapPool::TryAllocate(MTL::SizeAndAlign Layout, Factory Create) -> NS::SharedPtr<Resource>
 	{
 		std::lock_guard Lock(Mutex);
-		if (!Layout.size || !Layout.align || Layout.size > PageBytes || Layout.align > PageBytes)
-		{
-			++Stats.ArenaOversizeCount;
-			return {};
-		}
-		auto Allocate = [&](MTL::Heap* Page) {
-			auto Handle = NS::TransferPtr(Create(Page));
-			if (Handle)
-			{
-				++Stats.AllocationCount;
-				Stats.AllocationBytes += Layout.size;
-				Stats.ArenaHighWaterBytes = std::max(Stats.ArenaHighWaterBytes, LiveBytes());
-			}
-			return Handle;
-		};
+		if (!Layout.size || !Layout.align || Layout.size > PageBytes || Layout.align > PageBytes) return {};
 		for (auto& Page : Pages)
 		{
 			if (Page.Heap->maxAvailableSize(Layout.align) < Layout.size) continue;
-			if (auto ResourceHandle = Allocate(Page.Heap.get()))
+			if (auto ResourceHandle = NS::TransferPtr(Create(Page.Heap.get())))
 			{
 				Page.bIdle = false;
-				++Stats.ArenaReuseCount;
 				return ResourceHandle;
 			}
 		}
@@ -221,13 +170,12 @@ namespace Durin
 		auto Page = NewHeap(MTL::HeapTypeAutomatic, std::max<uint64>(Layout.size, std::min(Target, Budget)));
 		if (!Page) return {};
 		Pages.push_back({Page});
-		if (auto Handle = Allocate(Page.get()))
+		if (auto Handle = NS::TransferPtr(Create(Page.get())))
 		{
-			Stats.ArenaCapacityBytes += Page->size();
+			CapacityBytes += Page->size();
 			return Handle;
 		}
 		Pages.pop_back();
-		++Stats.AllocationFailureCount;
 		return {};
 	}
 

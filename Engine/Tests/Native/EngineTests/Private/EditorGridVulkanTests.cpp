@@ -1286,10 +1286,8 @@ namespace Durin
 		const auto Static = FStaticMeshBatchBinding::StaticType();
 		const auto WarmPipeline = CaptureNative(Static);
 		ASSERT_TRUE(WarmPipeline);
-		const auto WarmCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
 		Invalidate(ERendererResourceInvalidationCause::ManualRetry);
 		EXPECT_EQ(CaptureNative(Static), WarmPipeline);
-		EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmCreations);
 		EXPECT_TRUE(CaptureNative(FSplineMeshBatchBinding::StaticType()));
 		Invalidate(ERendererResourceInvalidationCause::ShaderChanged);
 		EXPECT_TRUE(CaptureNative(Static));

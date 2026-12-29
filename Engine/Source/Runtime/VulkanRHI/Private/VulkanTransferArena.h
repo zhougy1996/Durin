@@ -5,7 +5,7 @@
 #include "RHI.h"
 
 #include "RHICompletion.h"
-#include "VulkanDiagnostics.h"
+#include "VulkanMemory.h"
 #include "VulkanRHIAPI.h"
 
 namespace Durin::VulkanRHI
@@ -110,7 +110,6 @@ namespace Durin::VulkanRHI
 			FRHIQueueId Queue;
 			uint64 Size = 0;
 			bool bOversize = false;
-			bool bHasServedAllocation = false;
 			uint64 FreeFrame = 0;
 			std::vector<FFreeRange> FreeRanges;
 			std::vector<FRetiredRange> RetiredRanges;
@@ -130,7 +129,6 @@ namespace Durin::VulkanRHI
 		auto Cancel(FVulkanTransferRange& Range) -> void;
 		auto Retire(FVulkanTransferRange& Range) -> void;
 		auto InsertFreeRange(FPage& Page, FFreeRange Range) -> void;
-		auto DestroyPage(FPage& Page) -> void;
 
 		FVulkanDevice& Device;
 		FVulkanTransferArenaConfig Config;

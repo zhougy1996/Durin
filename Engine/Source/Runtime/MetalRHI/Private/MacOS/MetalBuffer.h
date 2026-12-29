@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "MetalAutoreleasePool.h"
-#include "MetalDiagnostics.h"
 #include "RHIResources.h"
 
 #include <Metal/Metal.hpp>
@@ -12,17 +11,8 @@ namespace Durin
 	struct FMetalPlacement;
 
 	// CPU-visible staging and uniform versions never enter a private heap.
-	class FMetalSharedBuffers final
-	{
-	public:
-		FMetalSharedBuffers(MTL::Device* InDevice, std::shared_ptr<FMetalDiagnostics> InDiagnostics)
-			: Device(NS::RetainPtr(InDevice)), Diagnostics(std::move(InDiagnostics)) {}
-		auto Allocate(ERHIMemoryAllocationClass Intent, uint64 Bytes, const void* Data = nullptr) const
-			-> NS::SharedPtr<MTL::Buffer>;
-	private:
-		NS::SharedPtr<MTL::Device> Device;
-		std::shared_ptr<FMetalDiagnostics> Diagnostics;
-	};
+	auto AllocateMetalSharedBuffer(MTL::Device* Device, uint64 Bytes, const void* Data = nullptr)
+		-> NS::SharedPtr<MTL::Buffer>;
 
 	// Immutable native parameter data. Slots borrow the handle from a captured version.
 	struct FMetalUniformAllocation
@@ -42,7 +32,7 @@ namespace Durin
 	class FMetalUniformBuffer final : public FRHIUniformBuffer
 	{
 	public:
-		FMetalUniformBuffer(std::shared_ptr<FMetalSharedBuffers> InBuffers, const FRHIUniformBufferLayout& Layout,
+		FMetalUniformBuffer(NS::SharedPtr<MTL::Device> InDevice, const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References);
 		auto UpdateContents(FByteView Data, std::span<FRHIResource* const> References) -> void override;
 		auto GetAllocation() const -> const std::shared_ptr<FMetalUniformAllocation>& { return Allocation; }
@@ -55,7 +45,7 @@ namespace Durin
 		}
 	private:
 		auto Allocate(FByteView Data, std::span<FRHIResource* const> References) -> void;
-		std::shared_ptr<FMetalSharedBuffers> Buffers;
+		NS::SharedPtr<MTL::Device> Device;
 		std::shared_ptr<FMetalUniformAllocation> Allocation;
 		size_t LastCaptureIndex = 0;
 	};

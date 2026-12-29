@@ -5,7 +5,6 @@
 #include "MetalAutoreleasePool.h"
 #include "MetalBuffer.h"
 #include "MetalGPUTiming.h"
-#include "MetalDiagnostics.h"
 #include "MetalReadback.h"
 #include "MetalUpload.h"
 #include "Backend/RHICompletionBackend.h"
@@ -28,8 +27,6 @@ namespace Durin
 		void Submit(FBatches Batches) override;
 		void Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners* Owners,
 			MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr);
-		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
-		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
 		FMetalUploadPool UploadPool;
 		FMetalReadbackPool ReadbackPool;
 		~FMetalSubmissionState()

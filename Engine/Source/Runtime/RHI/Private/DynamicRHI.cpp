@@ -136,36 +136,11 @@ namespace Durin
 			PipelineStateCache = std::make_unique<FRHIPipelineStateCache>(DeviceCapabilities, std::move(Backend));
 	}
 
-	auto FDynamicRHI::RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics
-	{
-		return PipelineStateCache ? PipelineStateCache->GetStatistics() : FRHIPipelineCreationStatistics{};
-	}
-
 	auto FDynamicRHI::RHICollectCompletedResources() -> void
 	{
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
 			RHIFlushDeferredResources();
 		});
-	}
-
-	auto FormatRHIDiagnosticSnapshot(
-		const FRHIDiagnosticSnapshot& S) -> std::string
-	{
-		return std::format(
-			"availability(requested={},debugUtils={},validation={},messenger={}) "
-			"retirement(pending={},highWater={},released={},maxTokenLag={}) "
-			"memory(heap0Bytes={},uploads={},readbacks={},waits={},waitNs={}) "
-			"pipelines(graphicsCreated={},graphicsHits={},computeCreated={},computeHits={})",
-			S.Availability.bRequested, S.Availability.bDebugUtilsActive,
-			S.Availability.bValidationLayerActive, S.Availability.bMessengerActive,
-			S.Memory.RetirementPendingCount,
-			S.Memory.RetirementHighWater,
-			S.Memory.RetirementReleasedCount,
-			S.Memory.RetirementMaxTokenLag,
-			S.Memory.Heaps[0].UsageBytes, S.Memory.UploadBytes, S.Memory.ReadbackBytes,
-			S.Memory.GPUWaitCount, S.Memory.GPUWaitNanoseconds,
-			S.PipelineCache.GraphicsPipelines.NativeCreations, S.PipelineCache.GraphicsPipelines.Hits,
-			S.PipelineCache.ComputePipelines.NativeCreations, S.PipelineCache.ComputePipelines.Hits);
 	}
 
 	auto FDynamicRHI::RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery>
@@ -177,21 +152,6 @@ namespace Durin
 		const FRHIGPUTimingQuery* Query) const -> FRHIGPUTimingResult
 	{
 		return Query ? Query->GetResult() : FRHIGPUTimingResult{};
-	}
-
-	auto FDynamicRHI::RHIGetDiagnosticSnapshot() const
-		-> FRHIDiagnosticSnapshot
-	{
-		FRHIDiagnosticSnapshot Result;
-		Result.PipelineCache = RHIGetPipelineCacheStatistics();
-		Result.Memory = RHIGetMemoryStatistics();
-		return Result;
-	}
-
-	auto FDynamicRHI::RHIResetDiagnosticStatistics() -> void
-	{
-		RHIResetPipelineCacheStatistics();
-		RHIResetMemoryStatistics();
 	}
 
 	auto CreateShaderBufferView(FRHICommandListBase& RHICmdList, FRHIBuffer* Buffer, ERHIBindingType Type, uint64 Offset, uint64 Size, EPixelFormat Format)
@@ -259,23 +219,9 @@ namespace Durin
 		RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 	}
 
-	auto FDynamicRHI::RHIGetPipelineCacheStatistics() const
-		-> FRHIPipelineCacheStatistics
-	{
-		return {};
-	}
-
-	auto FDynamicRHI::RHIResetPipelineCacheStatistics() -> void
-	{
-	}
-
 	auto FDynamicRHI::RHIGetMemoryStatistics() const -> FRHIMemoryStatistics
 	{
 		return {};
-	}
-
-	auto FDynamicRHI::RHIResetMemoryStatistics() -> void
-	{
 	}
 
 	auto FDynamicRHI::PublishCapabilities(FRHICapabilities InCapabilities) -> void

@@ -290,8 +290,7 @@ last owner releases it. Ordinary buffers retain no permanent CPU upload copy.
 and `WriteBuffer` return void. Invalid ranges, resource types,
 or cyclic Uniform resource ownership violate enforced preconditions. Native creation
 uses the [required-success contract](RHICommandExecution.md#required-success-resource-creation).
-Native allocation failures are terminal at creation and during update replay. Queue diagnostics count the owned upload bytes through replay
-and capture retirement.
+Native allocation failures are terminal at creation and during update replay.
 
 ## Binding and Attachment Ownership
 

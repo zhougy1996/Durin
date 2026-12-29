@@ -46,16 +46,4 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 Size = 0;
 	};
-
-	// A disjoint occupancy snapshot, taken before selecting the next write range.
-	struct FRHIDynamicBufferWritePoolSnapshot final
-	{
-		uint32 RangeCount = 0;
-		uint32 RetainedRangeCount = 0;
-		uint32 AwaitingRetirementRangeCount = 0;
-		uint32 PageCount = 0;
-		uint64 ReservedBytes = 0;
-		uint64 FreeBytes = 0;
-	};
-
 }

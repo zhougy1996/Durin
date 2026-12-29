@@ -17,7 +17,6 @@ namespace Durin
 		FBufferRHIRef Primitive, Instance, Payload;
 		FGPUSceneResourceParameters Parameters;
 		uint64 ResourceGeneration = 0;
-		bool bRebuilt = false;
 		bool bCompleted = false;
 
 		auto BelongsTo(const FRDGBuilder& Builder) const -> bool
@@ -653,20 +652,20 @@ namespace Durin
 		State->Pending = Transaction;
 		FGPUSceneUpdateResult Result;
 		Result.Update = Transaction; Result.Revision = State->Revision;
+		bool bRebuilt = false;
 		auto Upload = [&]<typename T>(const std::vector<T>& Values, FState::FDirtyRecords& Dirty,
 			const FBufferRHIRef& Existing, const FBufferRHIRef& Destination, const char* Name) -> FRDGBufferSRVRef
 		{
 			constexpr auto ReadAccess = ERHIAccess::GraphicsShaderRead;
 			const bool Rebuild = Destination != Existing;
 			const auto Buffer = Graph.RegisterExternalBuffer(Destination, Name, Rebuild ? ERHIAccess::None : ReadAccess, ReadAccess);
-			const uint32 Bytes = Destination->GetSize();
 			if (Rebuild)
 			{
-				FByteBuffer Initial(Bytes);
+				FByteBuffer Initial(Destination->GetSize());
 				const auto Source = std::as_bytes(std::span(Values));
 				std::ranges::copy(Source, Initial.begin());
 				Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Initial));
-				Result.UploadBytes += Bytes; ++Result.UploadRanges; ++Result.BufferRebuilds;
+				bRebuilt = true;
 			}
 			else
 			{
@@ -678,7 +677,6 @@ namespace Durin
 					while (Cursor < Dirty.Indices.size() && Dirty.Indices[Cursor] == End) { ++Cursor; ++End; }
 					const auto Data = std::as_bytes(std::span(Values).subspan(Begin, End - Begin));
 					Graph.QueueBufferUpload(Buffer, Begin * sizeof(T), Data);
-					Result.UploadBytes += Data.size(); ++Result.UploadRanges;
 				}
 			}
 			return Graph.CreateSRV(Buffer);
@@ -688,8 +686,7 @@ namespace Durin
 		Result.Parameters.GPUSceneInstancePayloadData = Upload(State->Payload, State->PayloadDirty, State->PayloadBuffer, Transaction->Payload, PayloadName);
 		Result.Parameters.GPUSceneNumAllocatedPrimitives = static_cast<uint32>(State->Primitives.size());
 		Result.Parameters.GPUSceneNumAllocatedInstances = static_cast<uint32>(State->Instances.size());
-		Transaction->bRebuilt = Result.BufferRebuilds != 0;
-		Result.Parameters.GPUSceneResourceGeneration = State->ResourceGeneration + (Transaction->bRebuilt ? 1u : 0u);
+		Result.Parameters.GPUSceneResourceGeneration = State->ResourceGeneration + (bRebuilt ? 1u : 0u);
 		Transaction->Parameters = Result.Parameters;
 		return Result;
 	}
@@ -721,15 +718,12 @@ namespace Durin
 		}
 		require(Pending->Primitive && Pending->Instance && Pending->Payload);
 		State->PrimitiveBuffer = Pending->Primitive; State->InstanceBuffer = Pending->Instance; State->PayloadBuffer = Pending->Payload;
-		if (Pending->bRebuilt) ++State->ResourceGeneration;
+		State->ResourceGeneration = Pending->Parameters.GPUSceneResourceGeneration;
 		State->CommittedNumPrimitives = Pending->Parameters.GPUSceneNumAllocatedPrimitives;
 		State->CommittedNumInstances = Pending->Parameters.GPUSceneNumAllocatedInstances;
 		State->PrimitiveDirty.Clear();
 		State->InstanceDirty.Clear();
 		State->PayloadDirty.Clear();
-        State->Statistics.UploadBytes += Result.UploadBytes;
-        State->Statistics.UploadRanges += Result.UploadRanges;
-        State->Statistics.BufferRebuilds += Result.BufferRebuilds;
 		return true;
 	}
 

@@ -406,9 +406,6 @@ namespace Durin
 		EXPECT_FALSE(Backend->RHICreateGPUTimingQuery());
 		EXPECT_EQ(Backend->RHIGetGPUTimingResult(nullptr).State,
 			ERHIGPUTimingResultState::Unsupported);
-		const FRHIDiagnosticSnapshot Snapshot = Backend->RHIGetDiagnosticSnapshot();
-		EXPECT_FALSE(Snapshot.Availability.bRequested);
-		Backend->RHIResetDiagnosticStatistics();
 
 		Backend->Shutdown();
 		EXPECT_TRUE(Observation.bCapabilitiesClearedAtShutdown);

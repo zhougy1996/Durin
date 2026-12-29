@@ -5,7 +5,6 @@
 
 namespace Durin
 {
-	class FMetalSharedBuffers;
 	class FRHITexture;
 	class FMetalReadbackPool;
 
@@ -34,7 +33,7 @@ namespace Durin
 	class FMetalReadbackPool final
 	{
 	public:
-		explicit FMetalReadbackPool(FMetalSharedBuffers& InBuffers) : Buffers(InBuffers) {}
+		explicit FMetalReadbackPool(MTL::Device* InDevice) : Device(NS::RetainPtr(InDevice)) {}
 		~FMetalReadbackPool();
 		auto TryAcquireBuffer(uint64 Bytes) -> std::optional<FMetalReadbackLease>;
 		auto AcquireTexture(uint64 Bytes) -> FMetalReadbackLease;
@@ -48,7 +47,7 @@ namespace Durin
 		};
 		auto TakeCached(uint64 Bytes, uint64 MaxCapacity) -> NS::SharedPtr<MTL::Buffer>;
 		void Return(FMetalReadbackLease& Lease);
-		FMetalSharedBuffers& Buffers;
+		NS::SharedPtr<MTL::Device> Device;
 		std::mutex Mutex;
 		std::array<FCached, 8> Cached;
 		uint64 CachedBytes = 0;

@@ -35,14 +35,8 @@ namespace Durin::VulkanRHI
 	auto GetVulkanDeviceDescriptionForTiming() -> std::string
 	{
 		const auto& Props = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetGpuProperties();
-		FRHIDiagnosticAvailability Availability;
-		auto CaptureAvailability = [&] { Availability = GDynamicRHI->RHIGetDiagnosticSnapshot().Availability; };
-		if (GRHIThread && !IsInRHIThread())
-			GCommandListExecutor.ExecuteSynchronousOperation(false, CaptureAvailability);
-		else CaptureAvailability();
-		return std::format("gpu={}\nvendor={}\ndevice={}\ndriver={}\napi={}\nvalidation_active={}\ndebug_utils_active={}\n",
-			Props.deviceName.data(), Props.vendorID, Props.deviceID, Props.driverVersion, Props.apiVersion,
-			Availability.bValidationLayerActive, Availability.bDebugUtilsActive);
+		return std::format("gpu={}\nvendor={}\ndevice={}\ndriver={}\napi={}\n",
+			Props.deviceName.data(), Props.vendorID, Props.deviceID, Props.driverVersion, Props.apiVersion);
 	}
 	auto GetVulkanDeviceLuidForTiming() -> std::optional<std::array<std::byte, 8>>
 	{

@@ -28,7 +28,6 @@ namespace Durin::VulkanRHI
 		void Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device);
 		void Write(FVulkanDevice& Device, std::span<const vk::DescriptorSet> Sets, uint32 FirstSet = 0);
 		bool IsDirty(uint32 Set) const { return Ranges[Set].Dirty; }
-		size_t Count() const { return Resources.size(); }
 		std::vector<uint32> DynamicOffsets;
 	private:
 		struct FSlot
@@ -105,7 +104,7 @@ namespace Durin::VulkanRHI
 
 		auto PrepareForDraw(FVulkanCommandListContext& InContext) -> void;
 
-		auto InvalidateDescriptorSets() -> void;
+		void InvalidateDescriptorSets() { ResolvedDescriptorSets.clear(); }
 
 		// Removes non-owning state before a graphics PSO can be deleted or its
 		// address reused by a later pipeline.

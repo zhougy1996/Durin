@@ -51,13 +51,8 @@ namespace Durin
 		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
 
-    // Cumulative admitted uploads plus current native capacity. Failed/abandoned
-    // transactions do not increase committed counters; capacity is not traffic.
     struct FGPUSceneStatistics
     {
-        uint64 UploadBytes = 0;
-        uint64 UploadRanges = 0;
-        uint64 BufferRebuilds = 0;
         uint64 CapacityBytes = 0;
         uint64 MirrorCapacityBytes = 0;
         uint64 CPUPrimitiveUpdateVisits = 0;
@@ -76,9 +71,6 @@ namespace Durin
 	{
 		FGPUSceneResourceParameters Parameters;
 		uint64 Revision = 0;
-		uint64 UploadBytes = 0;
-		uint32 UploadRanges = 0;
-		uint32 BufferRebuilds = 0;
 		auto IsValid() const -> bool { return Update != nullptr; }
 	private:
 		friend class FGPUScene;

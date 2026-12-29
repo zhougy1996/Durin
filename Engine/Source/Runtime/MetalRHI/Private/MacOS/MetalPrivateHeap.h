@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "DynamicRHI.h"
+#include "RHIFwd.h"
 #include <Metal/Metal.hpp>
 
 namespace Durin
@@ -40,17 +40,15 @@ namespace Durin
 		void EndFrame();
 		auto TryTexture(MTL::TextureDescriptor& Desc) -> NS::SharedPtr<MTL::Texture>;
 		auto TryBuffer(uint32 Bytes) -> NS::SharedPtr<MTL::Buffer>;
-		auto Snapshot() const -> FRHIMemoryClassStatistics;
-		void ResetStatistics();
 		static auto IsPrivateBuffer(const FRHIBufferCreateDesc& Desc) -> bool;
 		static constexpr auto Options = MTL::ResourceOptions(MTL::ResourceStorageModePrivate
 			| MTL::ResourceHazardTrackingModeTracked);
 	private:
 		template<class Resource, class Factory>
 		auto TryAllocate(MTL::SizeAndAlign Layout, Factory Create) -> NS::SharedPtr<Resource>;
-		auto LiveBytes() const -> uint64;
 		MTL::Device& Device;
 		const uint64 Budget;
+		uint64 CapacityBytes = 0;
 		auto NewHeap(MTL::HeapType Type, uint64 Size) -> NS::SharedPtr<MTL::Heap>;
 		enum class ETrim { Placement, All, Pressure };
 		void TrimEmptyPages(ETrim Mode);
@@ -63,6 +61,5 @@ namespace Durin
 		std::vector<std::shared_ptr<FMetalPlacementPage>> Placements;
 		mutable std::mutex Mutex;
 		std::vector<FAutomaticPage> Pages;
-		FRHIMemoryClassStatistics Stats;
 	};
 }

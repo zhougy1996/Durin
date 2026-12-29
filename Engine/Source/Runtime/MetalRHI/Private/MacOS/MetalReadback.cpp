@@ -67,7 +67,7 @@ namespace Durin
 		++PendingCount;
 		PendingBytes += Lease.ReservedBytes;
 		Lock.unlock();
-		if (!Lease.Buffer) Lease.Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferReadback, Bytes);
+		if (!Lease.Buffer) Lease.Buffer = AllocateMetalSharedBuffer(Device.get(), Bytes);
 		return Lease;
 	}
 
@@ -78,7 +78,7 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			Lease.Buffer = TakeCached(Bytes, Bytes);
 		}
-		if (!Lease.Buffer) Lease.Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferReadback, Bytes);
+		if (!Lease.Buffer) Lease.Buffer = AllocateMetalSharedBuffer(Device.get(), Bytes);
 		return Lease;
 	}
 

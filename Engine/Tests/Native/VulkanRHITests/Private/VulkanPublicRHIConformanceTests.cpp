@@ -27,7 +27,7 @@ namespace Durin::VulkanRHI
 {
 	using FVulkanPublicRHIConformanceTests = FVulkanIntegrationTest;
 
-	TEST_F(FVulkanPublicRHIConformanceTests, DynamicOffsetsReuseSparseArrayDescriptorsAndSelectCorrectPixels)
+	TEST_F(FVulkanPublicRHIConformanceTests, DynamicOffsetsSelectCorrectPixelsForSparseArrays)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -117,17 +117,12 @@ namespace Durin::VulkanRHI
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
 				constexpr auto Color = ERHIAccess::ColorAttachmentReadWrite;
-				uint64 InitialCreations = 0;
 				auto DrawColors = [&](FRHICommandList& List) {
 					List.BeginRenderPass(Pass, "DynamicOffsetArrays");
 					List.SetGraphicsPipelineState(*Pipeline);
 					List.SetViewport(0, 0, 0, 4, 8, 1);
 					List.SetShaderParameters(Fragment, First);
 					List.Draw({.VertexCount = 3});
-					if (!DeferredPair && !Deferred)
-						List.EnqueueLambda([&InitialCreations] {
-							InitialCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations;
-						});
 					if (DeferredPair && Variant == 2)
 					{
 						// The second pass must preserve the left half from the first.
@@ -141,10 +136,6 @@ namespace Durin::VulkanRHI
 					List.SetViewport(4, 0, 0, 8, 8, 1);
 					List.SetShaderParameters(Fragment, Second);
 					List.Draw({.VertexCount = 3});
-					if (!DeferredPair && !Deferred)
-						List.EnqueueLambda([&InitialCreations] {
-							EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations, InitialCreations);
-						});
 					List.EndRenderPass();
 				};
 				constexpr auto Read = ERHIAccess::GraphicsShaderRead;
@@ -222,7 +213,7 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanValidationTests, DescriptorWritersReuseUnchangedSetsWithinEachPipeline)
+	TEST_F(FVulkanValidationTests, DescriptorWritersPreserveBindingsAcrossDrawsAndRecordings)
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
@@ -331,13 +322,6 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Pixels[Pixel + 1], Column == 1 ? std::byte{255} : std::byte{0});
 					EXPECT_EQ(Pixels[Pixel + 2], std::byte{0});
 				}
-				FRHIDiagnosticSnapshot Snapshot;
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
-				});
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 0u);
-				EXPECT_GT(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 0u);
 
 				// Readback sealed the serial payload. Both serial and independent recordings start fresh.
 				std::array<FRHICommandList, 4> Chunks;
@@ -491,7 +475,7 @@ namespace Durin::VulkanRHI
 	}
 
 	TEST_F(FVulkanPublicRHIConformanceTests,
-		PublicRHIConformanceDrawMatchesPixelsAndDiagnosticsAcrossModes)
+		PublicRHIConformanceDrawMatchesPixelsAcrossModes)
 	{
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_TEST_DATA_DIR)
@@ -605,11 +589,6 @@ namespace Durin::VulkanRHI
 				Commands.SetShaderParameters(FragmentShader, TextureParameters);
 				Commands.SetShaderParameters(FragmentShader, SamplerParameters);
 				Commands.Draw({.VertexCount = 3});
-				for (uint32 SnapshotIndex = 1; SnapshotIndex <= 512; ++SnapshotIndex)
-				{
-					Commands.SetShaderParameters(FragmentShader, SamplerParameters);
-					Commands.Draw({.VertexCount = 3});
-				}
 				Commands.EndRenderPass();
 				Commands.EndGPUTimingQuery(Timing);
 				Commands.EndDiagnosticRegion();
@@ -628,27 +607,12 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Replacement);
 				Commands.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
-				FRHIDiagnosticSnapshot Snapshot;
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
+				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
 					PollVulkanGPUTimingForTest(
 						*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
-					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
 				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Timing).State,
 					ERHIGPUTimingResultState::Ready);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 0u);
-				EXPECT_GE(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 513u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Evictions, 0u);
-
-				FRHIDiagnosticSnapshot StatisticsReset;
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-					GDynamicRHI->RHIResetDiagnosticStatistics();
-					StatisticsReset = GDynamicRHI->RHIGetDiagnosticSnapshot();
-				});
-				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
-				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorValueOccupancy, 0u);
-				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Hits, 0u);
 			});
 		}
 

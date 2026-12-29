@@ -1,7 +1,6 @@
 #include "VulkanUniformBuffer.h"
 #include "VulkanUniformBufferPool.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanDynamicRHI.h"
 #include "RHIThread.h"
 
@@ -12,12 +11,6 @@ namespace Durin::VulkanRHI
 		-> TRefCountPtr<FRHIUniformBuffer>
 	{
 		return new FVulkanUniformBuffer(*Device, Layout, Usage, Data, References);
-	}
-
-	FVulkanUniformAllocation::~FVulkanUniformAllocation()
-	{
-		if (Size) GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(
-			EVulkanAllocationClassCandidate::DynamicUpload, Size);
 	}
 
 	FVulkanUniformBuffer::FVulkanUniformBuffer(FVulkanDevice& InDevice, const FRHIUniformBufferLayout& Layout,
@@ -42,9 +35,6 @@ namespace Durin::VulkanRHI
 		Next->Buffer = Pool.Upload(*Next->Reservation, Data);
 		Next->Offset = Next->Reservation->Slot.Offset;
 		for (auto* Reference : References) Next->References.emplace_back(Reference);
-		Next->Size = Next->Reservation->Slot.Size;
-		GVulkanMemoryBaselineTracker.RecordArenaRangeAllocated(
-			EVulkanAllocationClassCandidate::DynamicUpload, Next->Size, false, false);
 		Allocation = std::move(Next);
 	}
 }

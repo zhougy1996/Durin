@@ -5,6 +5,7 @@
 #include "Backend/RHICompletionBackend.h"
 #include "VulkanCompletion.h"
 #include "VulkanDiagnostics.h"
+#include "VulkanMemory.h"
 #include "Profiling/Profiling.h"
 
 #include "RHICommandList.h"
@@ -24,11 +25,6 @@
 
 namespace Durin::VulkanRHI
 {
-	auto FVulkanDevice::ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>
-	{
-		return CacheMetadata.Reserve(Bytes);
-	}
-
 	namespace
 	{
 		auto HasExtension(const std::vector<std::string>& Extensions, std::string_view Name) -> bool
@@ -173,8 +169,8 @@ namespace Durin::VulkanRHI
 		FDeletionBatch Batch;
 		{
 			std::lock_guard Lock(Mutex);
-			if (Incoming.Entries.empty()) return;
-			std::swap(Batch, Incoming);
+			if (Incoming.empty()) return;
+			Batch.swap(Incoming);
 		}
 		if (bDeleteImmediately)
 		{
@@ -186,15 +182,6 @@ namespace Durin::VulkanRHI
 				Quarantine.push_back(std::move(Batch));
 			else ReleaseBatch(Batch);
 		});
-	}
-
-	void FDeferredDeletionQueue::ReleaseBatch(FDeletionBatch& Batch)
-	{
-		const auto* Graphics = Device->GetGraphicsQueue();
-		const uint64 Watermark = Graphics ? Graphics->GetCompletedTimelineSemaphoreValue() : 0;
-		const uint64 MaxTokenLag = Watermark - std::min(Batch.MinGraphicsToken, Watermark);
-		ReleaseResourceImmediately(Batch.Entries);
-		GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(Batch.Entries.size(), MaxTokenLag);
 	}
 
 	auto FDeferredDeletionQueue::Clear() -> void
@@ -228,8 +215,6 @@ namespace Durin::VulkanRHI
 
 	void FDeferredDeletionQueue::Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation)
 	{
-		const auto* Queue = Device->GetGraphicsQueue();
-		const uint64 Token = Queue ? Queue->GetLastSubmittedTimelineSemaphoreValue() : 0;
 		std::lock_guard Lock(Mutex);
 		if (Type == EType::Pipeline)
 		{
@@ -240,9 +225,7 @@ namespace Durin::VulkanRHI
 				return;
 			}
 		}
-		Incoming.Entries.push_back({Type, Handle, Allocation});
-		Incoming.MinGraphicsToken = std::min(Incoming.MinGraphicsToken, Token);
-		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
+		Incoming.push_back({Type, Handle, Allocation});
 	}
 
 #define DURIN_VK_DESTROY_CASE(Type, ...)                                                 \
@@ -257,12 +240,12 @@ namespace Durin::VulkanRHI
 		MemoryManager.Destroy##Type(Entry.Allocation, vk::Type{reinterpret_cast<Vk##Type>(Entry.Handle)}); \
 		break
 
-	auto FDeferredDeletionQueue::ReleaseResourceImmediately(std::vector<FEntry>& InEntries) const -> void
+	void FDeferredDeletionQueue::ReleaseBatch(FDeletionBatch& Batch) const
 	{
 		const vk::Device DeviceHandle = Device->GetHandle();
 		FVulkanMemoryManager& MemoryManager = Device->GetMemoryManager();
 
-		for (FEntry& Entry : InEntries)
+		for (FEntry& Entry : Batch)
 		{
 			if (Entry.Allocation.IsValid())
 			{
@@ -395,7 +378,6 @@ namespace Durin::VulkanRHI
 		PipelineStateCache = new FVulkanPipelineStateCacheManager(*this);
 		DescriptorSetCache = new FVulkanDescriptorSetLayoutCache(*this);
 		DescriptorPoolsManager = new FVulkanDescriptorPoolsManager();
-		PipelineCacheStatistics.GraphicsPipelines.Capacity = 2048;
 
 		for (auto& Frame : Frames)
 		{
@@ -410,27 +392,6 @@ namespace Durin::VulkanRHI
 			InterruptThread = std::make_unique<FVulkanInterruptThread>(*this);
 			if (!InterruptThread->Start()) InterruptThread.reset();
 		}
-	}
-
-	auto FVulkanDevice::ResetPipelineCacheStatistics() -> void
-	{
-		std::lock_guard Lock(PipelineCacheStatisticsMutex);
-		const uint64 DescriptorOccupancy = PipelineCacheStatistics.DescriptorSnapshots.Occupancy;
-		const uint64 DescriptorValueOccupancy = PipelineCacheStatistics.DescriptorValueOccupancy;
-		const uint64 LayoutOccupancy = PipelineCacheStatistics.StructuralLayouts.Occupancy;
-		const uint64 PipelineOccupancy = PipelineCacheStatistics.GraphicsPipelines.Occupancy;
-		const uint64 ComputePipelineOccupancy =
-			PipelineCacheStatistics.ComputePipelines.Occupancy;
-		PipelineCacheStatistics = {};
-		ComputeSetCount.store(0, std::memory_order_relaxed);
-		GraphicsSetHits.store(0, std::memory_order_relaxed);
-		PipelineCacheStatistics.DescriptorSnapshots.Occupancy = DescriptorOccupancy;
-		PipelineCacheStatistics.DescriptorValueOccupancy = DescriptorValueOccupancy;
-		PipelineCacheStatistics.StructuralLayouts.Occupancy = LayoutOccupancy;
-		PipelineCacheStatistics.GraphicsPipelines.Capacity = 2048;
-		PipelineCacheStatistics.GraphicsPipelines.Occupancy = PipelineOccupancy;
-		PipelineCacheStatistics.ComputePipelines.Occupancy =
-			ComputePipelineOccupancy;
 	}
 
 	auto FVulkanDevice::CreateDevice() -> void
@@ -499,7 +460,8 @@ namespace Durin::VulkanRHI
 		}
 
 		Device = Gpu.createDevice(DeviceInfo);
-		RHI->GetDebugUtils().InitializeDevice(Device);
+		if (RHI->IsInstanceExtensionEnabled(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+			RHI->GetDebugUtils().InitializeDevice(Device);
 		RHI->GetDebugUtils().NameObject(Device, "Durin.LogicalDevice");
 		RHI->GetDebugUtils().NameObject(Gpu, "Durin.PhysicalDevice");
 
@@ -540,11 +502,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDevice::WaitUntilIdle() const -> void
 	{
 		CheckRHIExecutionThread();
-		auto* Observer = GetSubmissionObserver();
-		using FClock = IVulkanSubmissionObserver::FClock;
-		const auto Begin = Observer ? FClock::now() : FClock::time_point{};
 		for (auto* Queue : PhysicalQueues) Queue->WaitForAll();
-		if (Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::DeviceIdle, Begin, FClock::now());
 		if (SubmissionCoordinator && std::ranges::none_of(PhysicalQueues, &FVulkanQueue::HasFailed))
 			SubmissionCoordinator->WaitForEndOfPipe();
 	}

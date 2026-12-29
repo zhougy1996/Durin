@@ -19,7 +19,7 @@ namespace Durin
 			if (Count) Buffer = std::move(Idle[--Count]);
 		}
 		if (!Buffer)
-			Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferUpload, std::max(Bytes, BlockBytes));
+			Buffer = AllocateMetalSharedBuffer(Device.get(), std::max(Bytes, BlockBytes));
 		Batch.push_back(std::move(Buffer));
 		return Batch.back().get();
 	}

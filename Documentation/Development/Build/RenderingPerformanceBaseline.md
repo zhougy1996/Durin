@@ -40,7 +40,7 @@ with a smaller worker pool provides no timing baseline.
 | `RDGQualificationTests` | Synthetic and production-shaped graph execution with CPU-backed resources | compile median and p95 |
 | `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, native submission counts |
 | `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
-| `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
+| `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, submission serial deltas and memory samples |
 | `MaterialQualificationTests` | Material graph layout and loading, dynamic instance updates and object queries | Layout median/p95, load time, individual and batched edits, fresh and reused query contexts |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples |
 | `GPUScenePerformanceVulkanTests` | 64 colored box instances and an optional wrapped dispatch benchmark | Mean batch wall time per rendered frame and optional dispatch CSV |
@@ -168,12 +168,11 @@ For submission-thread measurements run the threaded timeline fixture
 with `DURIN_VULKAN_SUBMISSION_THREAD=on` and `off`. Keep both batching
 switches fixed. Check `worker` in the policy log and `submission_thread`
 in JUnit. Each `[AsyncRDG.Dispatch]` tuple gives native calls executed
-on the device worker, nanoseconds from group collection to first native
-entry (launch), and RHI nanoseconds joining the worker (acceptance).
+on the device worker and nanoseconds from group collection to first native
+entry (launch).
 Launch includes submit-info preparation. With worker-side planning it
 excludes inbox residence and scheduling. Older launch measurements
-included the thread handoff. Acceptance includes scheduling and driver
-work that overlaps the join. Do not add it to submit time.
+included the thread handoff.
 
 Each `[AsyncRDG.Inbox]` tuple records started requests, peak FIFO
 depth at request start (including the active request), groups prepared by the worker and total
@@ -188,7 +187,7 @@ Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
 size, round and frame index. The first four fields count calls, submit infos,
 timeline waits and waits numerically covered by a prior wait on the same
 queue with the same stage mask. This last count assumes exactly one possible
-opposite queue in the fixture. The remaining eight fields are nanoseconds.
+opposite queue in the fixture. The remaining five fields are nanoseconds.
 
 | Field | Host measurement |
 | --- | --- |
@@ -197,16 +196,9 @@ opposite queue in the fixture. The remaining eight fields are nanoseconds.
 | compute_submit | Subsequent compute submits |
 | return | Subsequent graphics submits |
 | between | Sum of gaps from call return to next call entry, including observer overhead |
-| idle | Wall time for all physical queue waits at frame drain, including publication and native waits |
-| publication | RHI thread blocking for completion publication |
-| native_wait | Direct fence or timeline wait on the RHI thread |
 
 Read `[AsyncRDG.Counts]` for the per-frame counts, checked for consistency
-within a round. The probe rejects overflow and GPU waits that begin
-before the last request is handed off. With inline submission, the last
-driver return marks that handoff. The worker can submit another queue
-while the owner waits for an earlier point. Historical idle values timed
-the native device idle call alone. Counts carry no performance thresholds.
+within a round. The probe rejects overflow. Counts carry no performance thresholds.
 The host steady clock and GPU timestamps have independent origins. Do not
 subtract one from the other or add the drain to the GPU frame duration.
 
@@ -243,7 +235,6 @@ p95 per round. Several intervals overlap across threads.
 | parked | First blocked sweep through successful wait recheck |
 | schedule | Sum of scheduling intervals for ready queue groups |
 | submit | Sum of successful driver calls |
-| acceptance | Time spent joining the worker at drain |
 | inbox peak | Maximum FIFO depth sampled at request start |
 | parked peak | Maximum graphics suffix depth, including its head |
 | other calls | Compute driver returns while graphics was parked |
@@ -278,7 +269,7 @@ per size. After the timed CPU fence the fixture drains the submission
 worker before reading its probe. GPU idle, polling and byte verification
 follow.
 
-Each `[Replay.Raw]` tuple contains five steady-clock intervals in
+Each `[Replay.Raw]` tuple contains four steady-clock intervals in
 nanoseconds. `[Submission]` reports nearest-rank median and p95 by
 arm, upload count and round.
 
@@ -287,12 +278,9 @@ arm, upload count and round.
 | fence | Calling SubmitFence through return from its CPU wait |
 | replay | RHI markers around the updates and transitions |
 | overlap | Intersection of replay with the first native driver call |
-| acceptance | RHI time spent in blocking acceptance joins |
 | driver | Sum of both native calls |
 
-The acceptance counter here and in `[AsyncRDG.Dispatch]` measures only
-blocking joins on the RHI thread. The readback sample includes the
-post-fence drain in this counter. The CPU fence interval excludes it.
+The CPU fence interval excludes the post-fence drain.
 Older measurements that required driver acceptance at CPU close use a
 different fence definition.
 
@@ -339,8 +327,7 @@ replace those measurements.
 across the suite. The binding workload uses layouts derived from its compiled
 shaders. The former synthetic PSO rounds added unused bindings to vary cache
 keys and have been retired. Resource batches
-reuse the device and release each batch before the next round. Queue peaks
-and cache metadata reflect the shared lifetime. Compare measurements only
+reuse the device and release each batch before the next round. Compare measurements only
 with the same selection and order of cases. Earlier per-device rounds used
 different cache and memory baselines.
 
@@ -368,9 +355,7 @@ parameter-update time, producer command-recording time, queue/replay completion
 time, and combined CPU time in nanoseconds. The combined interval includes
 render-pass/pipeline setup and RHI-thread replay; GPU idle waits and readback
 are outside it. Producer columns do not isolate backend parameter-update or
-native encoding time from replay. `device.txt` also records the cold combined
-graphics/compute pipeline creation duration and total device cache metadata;
-these are observations, not isolated prepared-operation storage measurements.
+native encoding time from replay.
 
 Set `DURIN_TEST_KEEP_WORK=1` when collecting a receipt; successful tests otherwise
 remove their work directories and raw samples. Preserve the printed work path

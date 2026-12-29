@@ -1451,11 +1451,6 @@ namespace Durin
 		RHI_API auto operator()(const FComputePipelineStateKey& Key) const -> size_t;
 	};
 
-	inline auto GetPipelineKeyOwnedBytes(const FGraphicsPipelineStateKey& Key) -> uint64
-	{ return sizeof(Key) + Key.VertexEntryPoint.capacity() + Key.FragmentEntryPoint.capacity() + 2; }
-	inline auto GetPipelineKeyOwnedBytes(const FComputePipelineStateKey& Key) -> uint64
-	{ return sizeof(Key) + Key.EntryPoint.capacity() + 1; }
-
 	enum class ERHIComputePipelineError : uint8
 	{
 		MissingShader,

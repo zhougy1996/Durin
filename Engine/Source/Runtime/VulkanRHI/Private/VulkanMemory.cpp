@@ -6,7 +6,7 @@
 
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
-#include "VulkanDiagnostics.h"
+#include "DynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -105,21 +105,10 @@ namespace Durin::VulkanRHI
 			&OutAllocation.Info
 		);
 
-		if (Result != VK_SUCCESS)
-		{
-			GVulkanMemoryBaselineTracker.RecordAllocationFailure(Candidate);
-			return static_cast<vk::Result>(Result);
-		}
+		if (Result != VK_SUCCESS) return static_cast<vk::Result>(Result);
 
 		OutImage = RawImage;
 		OutAllocation.Class = Candidate;
-		VmaAllocationInfo2 AllocationInfo{};
-		vmaGetAllocationInfo2(Allocator, OutAllocation.Handle, &AllocationInfo);
-		OutAllocation.bDedicated = AllocationInfo.dedicatedMemory == VK_TRUE;
-		GVulkanMemoryBaselineTracker.RecordAllocation(
-			Candidate, OutAllocation.Info.size, OutAllocation.Info.size,
-			OutAllocation.bDedicated);
-		RefreshBaselineHeapBudgets();
 
 		if (DebugName)
 		{
@@ -172,11 +161,7 @@ namespace Durin::VulkanRHI
 			&OutAllocation.Info
 		);
 
-		if (Result != VK_SUCCESS)
-		{
-			GVulkanMemoryBaselineTracker.RecordAllocationFailure(Candidate);
-			return static_cast<vk::Result>(Result);
-		}
+		if (Result != VK_SUCCESS) return static_cast<vk::Result>(Result);
 
 		OutBuffer = RawBuffer;
 		OutAllocation.Class = Candidate;
@@ -192,13 +177,6 @@ namespace Durin::VulkanRHI
 				"VMA did not persistently map allocation class {}.",
 				static_cast<uint32>(Candidate));
 		}
-		VmaAllocationInfo2 AllocationInfo{};
-		vmaGetAllocationInfo2(Allocator, OutAllocation.Handle, &AllocationInfo);
-		OutAllocation.bDedicated = AllocationInfo.dedicatedMemory == VK_TRUE;
-		GVulkanMemoryBaselineTracker.RecordAllocation(
-			Candidate, BufferCreateInfo.size, OutAllocation.Info.size,
-			OutAllocation.bDedicated);
-		RefreshBaselineHeapBudgets();
 
 		if (DebugName)
 		{
@@ -230,8 +208,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanMemoryManager::DestroyImage(FVulkanAllocation& InAllocation, vk::Image InImage) const -> void
 	{
 		check(InImage && InAllocation.Handle != VK_NULL_HANDLE);
-		GVulkanMemoryBaselineTracker.RecordAllocationFreed(
-			InAllocation.Class, InAllocation.GetSize());
 		vmaDestroyImage(Allocator, InImage, InAllocation.Handle);
 
 		InAllocation.Handle = nullptr;
@@ -241,8 +217,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanMemoryManager::DestroyBuffer(FVulkanAllocation& InAllocation, vk::Buffer InBuffer) const -> void
 	{
 		check(InBuffer && InAllocation.Handle != VK_NULL_HANDLE);
-		GVulkanMemoryBaselineTracker.RecordAllocationFreed(
-			InAllocation.Class, InAllocation.GetSize());
 		vmaDestroyBuffer(Allocator, InBuffer, InAllocation.Handle);
 
 		InAllocation.Handle = nullptr;
@@ -291,21 +265,19 @@ namespace Durin::VulkanRHI
 		return GetMemoryType(Allocation.GetMemoryTypeIndex());
 	}
 
-	auto FVulkanMemoryManager::RefreshBaselineHeapBudgets() const -> void
+	auto FVulkanMemoryManager::GetHeapBudgets() const -> FRHIMemoryStatistics
 	{
+		static_assert(VK_MAX_MEMORY_HEAPS <= FRHIMemoryStatistics::MaxHeapCount);
+		if (!Allocator) return {};
 		std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> Budgets{};
 		vmaGetHeapBudgets(Allocator, Budgets.data());
-		std::array<uint64, VK_MAX_MEMORY_HEAPS> UsageBytes{};
-		std::array<uint64, VK_MAX_MEMORY_HEAPS> BudgetBytes{};
-		for (uint32 HeapIndex = 0; HeapIndex < MemoryProperties.memoryHeapCount;
-			++HeapIndex)
+		FRHIMemoryStatistics Result;
+		Result.HeapCount = MemoryProperties.memoryHeapCount;
+		for (uint32 Index = 0; Index < Result.HeapCount; ++Index)
 		{
-			UsageBytes[HeapIndex] = Budgets[HeapIndex].usage;
-			BudgetBytes[HeapIndex] = Budgets[HeapIndex].budget;
+			Result.Heaps[Index] = {.UsageBytes = Budgets[Index].usage, .BudgetBytes = Budgets[Index].budget};
 		}
-		GVulkanMemoryBaselineTracker.RecordHeapBudgets(
-			std::span(UsageBytes).first(MemoryProperties.memoryHeapCount),
-			std::span(BudgetBytes).first(MemoryProperties.memoryHeapCount));
+		return Result;
 	}
 
 	FVulkanFence::FVulkanFence(FVulkanDevice& InDevice, FVulkanFenceManager& Owner, bool bInCreateSignaled)

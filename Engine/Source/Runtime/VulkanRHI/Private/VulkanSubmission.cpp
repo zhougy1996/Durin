@@ -105,15 +105,11 @@ namespace Durin::VulkanRHI
 			if (Failure) Rethrow(Lock);
 			// Only the RHI owner appends requests. The worker keeps the
 			// active request at the front until driver acceptance.
-			auto* Observer = Owner.Device.GetSubmissionObserver();
 			if (Reached()) return;
-			const bool Waiting = !Pending.empty();
-			const auto Begin = Waiting && Observer ? FClock::now() : FClock::time_point{};
 			Progress.wait(Lock, [&] { return Pending.empty() || Failure || Reached(); });
 			if (Failure) Rethrow(Lock);
 			const bool CheckGaps = !Reached();
 			Lock.unlock();
-			if (Waiting && Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::Acceptance, Begin, FClock::now());
 			if (CheckGaps && Owner.HasPendingSubmissions())
 			{
 				Owner.AbandonSubmissions();

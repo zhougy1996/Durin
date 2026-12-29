@@ -12,7 +12,7 @@ namespace Durin::VulkanRHI
 		explicit FVulkanDynamicBufferPool(FVulkanDevice& InDevice);
 		auto EnsureInitialPage() -> void;
 		auto ProcessGrowthRequest() -> void;
-		auto TryAcquire(uint32 Size, FRHIDynamicBufferWritePoolSnapshot* Snapshot)
+		auto TryAcquire(uint32 Size)
 			-> std::shared_ptr<FRHIDynamicBufferWriteRange>;
 	private:
 		static constexpr uint32 PageGranularity = 64 * 1024;

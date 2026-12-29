@@ -16,7 +16,6 @@
 #include "VulkanCreationQualificationSupport.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanQueue.h"
 #include "VulkanSubmission.h"
 #include "VulkanSubmissionTestSupport.h"
@@ -145,11 +144,8 @@ namespace Durin::VulkanRHI
 		GraphicsInit.BoundShaders = {Shaders[1], Shaders[2]};
 		GraphicsInit.VertexDeclaration = Declaration;
 		GraphicsInit.RenderTargetLayout = TargetLayout;
-		const auto PreparationStart = VulkanCreationTimestamp();
 		auto Compute = GDynamicRHI->RHICreateComputePipelineState("BindingTimingCompute", ComputeInit);
 		auto Graphics = GDynamicRHI->RHICreateGraphicsPipelineState("BindingTimingGraphics", GraphicsInit);
-		Hardware << "pipeline_creation_ns=" << VulkanCreationTimestamp() - PreparationStart
-			<< " cache_metadata_bytes=" << GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetCacheMetadataBytes() << '\n';
 		ASSERT_TRUE(Compute && Graphics);
 		for (const bool bCompute : {false, true})
 		{
@@ -193,8 +189,6 @@ namespace Durin::VulkanRHI
 				};
 				std::vector<std::array<std::vector<uint64>, 5>> Timings(Runs);
 				for (auto& Run : Timings) for (auto& Metric : Run) Metric.reserve(Samples);
-				const bool Detailed = std::getenv("DURIN_DESCRIPTOR_TIMING") != nullptr;
-				if (Detailed) GCommandListExecutor.ExecuteSynchronousOperation(false, [] { ExchangeDescriptorTimings(true); });
 				for (uint32 Run = 0; Run < Runs; ++Run)
 				for (uint32 Sample = 0; Sample < Warmup + Samples; ++Sample)
 				{
@@ -256,16 +250,6 @@ namespace Durin::VulkanRHI
 						Raw << bCompute << ',' << bIndirect << ',' << Scenario << ',' << Run << ','
 							<< Sample - Warmup << ',' << UpdateTime << ',' << SubmitTime << ',' << Finished - ReplayStart << ',' << Finished - Started << ',' << Drain << '\n';
 					}
-				}
-				if (Detailed)
-				{
-					FVulkanDescriptorTimings Counters;
-					GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Counters = ExchangeDescriptorTimings(false); });
-					constexpr std::array Names{"pool_lookup", "allocate", "prepare", "update", "bind"};
-					static_assert(Names.size() == FVulkanDescriptorTimings::Count);
-					for (size_t Index = 0; Index < Names.size(); ++Index)
-						std::cout << std::format("DescriptorTiming compute={} indirect={} scenario={} phase={} calls={} ns={}\n",
-							bCompute, bIndirect, Scenario, Names[Index], Counters.Calls[Index], Counters.Nanoseconds[Index]);
 				}
 				constexpr std::array MetricNames{"producer_update", "producer_submit", "queue_replay", "combined", "drain"};
 				for (uint32 Run = 0; Run < Runs; ++Run)

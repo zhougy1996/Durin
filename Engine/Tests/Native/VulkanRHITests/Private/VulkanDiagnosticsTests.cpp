@@ -22,18 +22,6 @@ namespace Durin::VulkanRHI
 {
 	using FVulkanDiagnosticsIntegrationTests = FVulkanIntegrationTest;
 
-	namespace
-	{
-		auto ReadDiagnosticSnapshot() -> FRHIDiagnosticSnapshot
-		{
-			FRHIDiagnosticSnapshot Snapshot;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
-			});
-			return Snapshot;
-		}
-	}
-
 	TEST(FVulkanDebugUtilsTests, UnavailableNamingDoesNotEvaluateNameFactories)
 	{
 		FVulkanDebugUtils DebugUtils;
@@ -122,23 +110,6 @@ namespace Durin::VulkanRHI
 		ExpectMessage(ELogLevel::Error, std::string(4096, 'x'));
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests, OptionalDiagnosticsFollowValidationPolicy)
-	{
-		for (const std::string_view Policy : {"", "off", "on", "auto"})
-		{
-			SCOPED_TRACE(Policy);
-			ASSERT_TRUE(ValidationConfig.Set(Policy));
-			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				const auto& Availability = Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDiagnosticAvailability();
-				const bool Requested = Policy == "on" && !DURIN_BUILD_SHIPPING;
-				EXPECT_EQ(Availability.bRequested, Requested);
-				EXPECT_EQ(Availability.bDebugUtilsActive, Requested && Availability.bDebugUtilsSupported);
-				EXPECT_EQ(Availability.bMessengerActive, Availability.bDebugUtilsActive);
-			});
-		}
-	}
-
 	TEST_F(FVulkanValidationTests,
 		PublicBufferNamingAndNestedDiagnosticRegionsRemainBalanced)
 	{
@@ -152,6 +123,7 @@ namespace Durin::VulkanRHI
 			std::string Utf8BoundaryName(254, 'a');
 			Utf8BoundaryName += "\xc3\xa9";
 			auto* VulkanRHI = Durin::GetDynamicRHI<FVulkanDynamicRHI>();
+			ASSERT_TRUE(VulkanRHI->GetDebugUtils().CanNameObjects());
 			VulkanRHI->GetDebugUtils().NameObject(
 				static_cast<FVulkanBuffer*>(Buffer.GetReference())->GetHandle(),
 				Utf8BoundaryName);
@@ -167,7 +139,6 @@ namespace Durin::VulkanRHI
 				auto* Context = GDynamicRHI->RHIGetDefaultContext();
 				Context->RHIBeginDiagnosticRegion("NativeOuter");
 				Context->RHIBeginDiagnosticRegion("NativeInner");
-				GDynamicRHI->RHIResetDiagnosticStatistics();
 				Context->RHISubmitCommands();
 				Context->RHIEndDiagnosticRegion();
 				Context->RHIEndDiagnosticRegion();
@@ -392,44 +363,6 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanValidationTests,
-		DiagnosticSnapshotComposesAuthoritiesAndResetPreservesLiveState)
-	{
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			FRHIDiagnosticSnapshot Before;
-			FRHIDiagnosticSnapshot After;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-				Before = GDynamicRHI->RHIGetDiagnosticSnapshot();
-				GDynamicRHI->RHIResetDiagnosticStatistics();
-				After = GDynamicRHI->RHIGetDiagnosticSnapshot();
-			});
-
-			EXPECT_TRUE(Before.Availability.bRequested);
-			EXPECT_TRUE(Before.Availability.bDebugUtilsActive);
-			EXPECT_TRUE(Before.Availability.bValidationLayerActive);
-			EXPECT_TRUE(Before.Availability.bMessengerActive);
-
-			EXPECT_EQ(After.Availability.bDebugUtilsActive,
-				Before.Availability.bDebugUtilsActive);
-			EXPECT_EQ(After.PipelineCache.GraphicsPipelines.Capacity,
-				Before.PipelineCache.GraphicsPipelines.Capacity);
-			EXPECT_EQ(After.PipelineCache.GraphicsPipelines.Occupancy,
-				Before.PipelineCache.GraphicsPipelines.Occupancy);
-			EXPECT_EQ(After.Memory.RetirementPendingCount,
-				Before.Memory.RetirementPendingCount);
-			for (uint32 ClassIndex = 0;
-				ClassIndex < FRHIMemoryStatistics::AllocationClassCount; ++ClassIndex)
-			{
-				EXPECT_EQ(After.Memory.Classes[ClassIndex].LiveAllocationCount,
-					Before.Memory.Classes[ClassIndex].LiveAllocationCount);
-				EXPECT_EQ(After.Memory.Classes[ClassIndex].LiveBytes,
-					Before.Memory.Classes[ClassIndex].LiveBytes);
-				EXPECT_EQ(After.Memory.Classes[ClassIndex].ArenaLiveBytes,
-					Before.Memory.Classes[ClassIndex].ArenaLiveBytes);
-			}
-		});
-	}
-
 	TEST_F(FVulkanDiagnosticsIntegrationTests,
 		DisabledValidationPreservesCapabilitiesAndOptionalRegionsAcrossModes)
 	{
@@ -442,9 +375,7 @@ namespace Durin::VulkanRHI
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Query);
-				const auto Snapshot = ReadDiagnosticSnapshot();
-				EXPECT_FALSE(Snapshot.Availability.bRequested);
-				EXPECT_FALSE(Snapshot.Availability.bDebugUtilsActive);
+				EXPECT_FALSE(FVulkanDynamicRHI::Get().GetDebugUtils().CanNameObjects());
 				Query = nullptr;
 				FRHICommandListImmediate::Get().ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);

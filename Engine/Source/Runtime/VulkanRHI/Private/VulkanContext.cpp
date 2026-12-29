@@ -10,7 +10,6 @@
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
 #include "VulkanDescriptorSets.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanCommandBuffer.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanPipeline.h"
@@ -1001,7 +1000,6 @@ namespace Durin::VulkanRHI
 		if (PendingReadbacks.size() >= 8 || !Source || !NumBytes || Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
 		auto Range = TryAcquireReadbackRange(NumBytes, std::max<uint64>(16, Device.GetGpuProperties().limits.nonCoherentAtomSize));
 		if (!Range) { Request->Fail(); return; }
-		GVulkanMemoryBaselineTracker.RecordReadback(NumBytes);
 		const std::array Before{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::Discard, ERHIAccess::TransferWrite}};
 		GetHighestLevelContext().RHITransition(Before);
 		const std::array Regions{FRHIBufferCopyRegion{Offset, Range.GetOffset(), NumBytes}};
@@ -1397,12 +1395,8 @@ namespace Durin::VulkanRHI
 	void FVulkanCommandListContext::AllocateDescriptorSets(const FVulkanDescriptorPoolUsage& Usage,
 		std::span<const vk::DescriptorSetLayout> Layouts, std::span<vk::DescriptorSet> OutSets)
 	{
-		auto* Pool = [&] {
-			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::PoolLookup);
-			auto& Cached = TypedDescriptorPoolSets[Usage.GetTypesUsageID()];
-			if (!Cached) Cached = &GetDescriptorPoolSetContainer().AcquireTypedPoolSet(Usage);
-			return Cached;
-		}();
+		auto& Pool = TypedDescriptorPoolSets[Usage.GetTypesUsageID()];
+		if (!Pool) Pool = &GetDescriptorPoolSetContainer().AcquireTypedPoolSet(Usage);
 		Pool->AllocateDescriptorSets(Device, Layouts, OutSets);
 	}
 
