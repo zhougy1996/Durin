@@ -31,6 +31,7 @@
 #include "VulkanTexture.h"
 #include "VulkanView.h"
 #include "VulkanDevice.h"
+#include "VulkanQueue.h"
 #include "VulkanSubmissionProbe.h"
 #include "VulkanContext.h"
 #include "VulkanBuffer.h"
@@ -774,8 +775,6 @@ namespace Durin
 			ChurnSnapshot.Memory.RetirementHighWater);
 		EXPECT_GE(ChurnSnapshot.Memory.UploadOperationCount, 18u);
 		EXPECT_GE(ChurnSnapshot.Memory.ReadbackOperationCount, 17u);
-		EXPECT_LE(ChurnSnapshot.Timing.LiveIntervals,
-			ChurnSnapshot.Timing.IntervalCapacity);
 		for (const FRHIMemoryClassStatistics& Class :
 			ChurnSnapshot.Memory.Classes)
 		{
@@ -1510,16 +1509,16 @@ namespace Durin
 			RHICmdList.CopyBuffer(FirstBuffer, SecondBuffer,
 				std::array{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{16, 16, 16}});
 			auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
-			auto Snapshot = [&] {
-				VulkanRHI::FVulkanCompletionTestStats Stats;
+			auto ReadSubmittedToken = [&] {
+				uint64 Token = 0;
 				RHICmdList.GetExecutor().ExecuteSynchronousOperation(false, [&] {
 					Device->GetSubmissionCoordinator().DrainSubmissions();
-					Stats = VulkanRHI::GetVulkanCompletionTestStats();
+					Token = Device->GetGraphicsQueue()->GetLastSubmittedTimelineSemaphoreValue();
 				});
-				return Stats;
+				return Token;
 			};
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-			const auto Before = Snapshot();
+			const auto Before = ReadSubmittedToken();
 			VulkanRHI::FSubmissionSample Collected;
 			{
 				VulkanRHI::FVulkanSubmissionProbe Submits(*Device);
@@ -1543,13 +1542,12 @@ namespace Durin
 			EXPECT_EQ(Collected.Calls, Collected.Schedules);
 			const auto Signals = Timeline && Device->UseMinimalSubmits() ? Collected.Schedules : Collected.ScheduledPayloads;
 			EXPECT_EQ(Collected.Payloads, Signals);
-			const auto Ready = Snapshot();
-			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + Signals);
+			const auto Ready = ReadSubmittedToken();
+			EXPECT_EQ(Ready, Before + Signals);
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-			const auto Submitted = Snapshot();
+			const auto Submitted = ReadSubmittedToken();
 			// The explicit submit owns only the tail.
-			EXPECT_EQ(Submitted.LastSubmittedToken, Ready.LastSubmittedToken + 1);
-			EXPECT_LE(Submitted.PendingSubmissionCount, Ready.PendingSubmissionCount + 1);
+			EXPECT_EQ(Submitted, Ready + 1);
 			RHICmdList.Transition({FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 			RHICmdList.CopyBufferToTexture(SecondBuffer, FinalTexture, BufferTextureRegion);
 			RHICmdList.Transition({FinalTexture, WholeColor, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
@@ -2523,6 +2521,5 @@ namespace Durin
 				}
 			}
 		});
-		EXPECT_EQ(VulkanRHI::FVulkanDynamicRHI::Get().GetDebugMessageStatistics().ErrorCount, 0u);
 	}
 }

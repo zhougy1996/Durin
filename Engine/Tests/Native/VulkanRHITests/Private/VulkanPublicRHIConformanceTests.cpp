@@ -507,7 +507,6 @@ namespace Durin::VulkanRHI
 		ASSERT_EQ(CompileOutput.CompiledShaders.size(), 2u);
 
 		std::array<Durin::FByteBuffer, 2> ModePixels;
-		std::array<FRHIDiagnosticSnapshot, 2> ModeSnapshots;
 		const std::array Modes{"inline", "threaded"};
 		ASSERT_TRUE(ValidationConfig.Set("on"));
 		for (size_t ModeIndex = 0; ModeIndex < Modes.size(); ++ModeIndex)
@@ -629,25 +628,18 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Replacement);
 				Commands.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
+				FRHIDiagnosticSnapshot Snapshot;
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 					PollVulkanGPUTimingForTest(
 						*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
-					ModeSnapshots[ModeIndex] =
-						GDynamicRHI->RHIGetDiagnosticSnapshot();
+					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
 				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Timing).State,
 					ERHIGPUTimingResultState::Ready);
-				EXPECT_GT(ModeSnapshots[ModeIndex].Naming.LabelBegins, 0u);
-				EXPECT_GT(ModeSnapshots[ModeIndex].Timing.ReadyResultCount, 0u);
-				EXPECT_EQ(ModeSnapshots[ModeIndex].Naming.ActiveRegionDepth, 0u);
-				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Occupancy, 0u);
-				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorValueOccupancy, 0u);
-				EXPECT_GE(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Hits, 513u);
-				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Evictions, 0u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 0u);
+				EXPECT_GE(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 513u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Evictions, 0u);
 
 				FRHIDiagnosticSnapshot StatisticsReset;
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
@@ -661,7 +653,5 @@ namespace Durin::VulkanRHI
 		}
 
 		EXPECT_EQ(ModePixels[0], ModePixels[1]);
-		EXPECT_EQ(ModeSnapshots[0].Naming.ActiveRegionDepth,
-			ModeSnapshots[1].Naming.ActiveRegionDepth);
 	}
 }

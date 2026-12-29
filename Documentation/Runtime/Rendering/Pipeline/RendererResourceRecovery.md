@@ -139,7 +139,7 @@ failure rewinds submitted GPU work or publishes a partially initialized aggregat
 
 VMA runs with internal synchronization enabled. Allocation handles and initial
 state trackers are object-local until publication; allocation statistics and
-heap snapshots use their existing mutex. Naming counters are atomic. Persistent
+heap snapshots use their existing mutex. Persistent
 mapping does not grant concurrent access to the same byte range: mapped writes,
 normalization/flush/invalidation, transfer arenas, state trackers and reclaim
 remain governed by the existing recording/replay owner protocols. Construction

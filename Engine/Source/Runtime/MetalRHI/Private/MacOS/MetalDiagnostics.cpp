@@ -3,75 +3,44 @@
 
 namespace Durin
 {
-	void FMetalEncoderLabels::PushNative(NS::String* Name)
-	{
-		Current->pushDebugGroup(Name);
-		auto& Stats = Diagnostics->Naming;
-		++Stats.LabelBegins;
-		++Stats.ActiveRegionDepth;
-		Stats.RegionHighWater = std::max(Stats.RegionHighWater, Stats.ActiveRegionDepth);
-	}
-
-	void FMetalEncoderLabels::PopNative()
-	{
-		Current->popDebugGroup();
-		++Diagnostics->Naming.LabelEnds;
-		--Diagnostics->Naming.ActiveRegionDepth;
-	}
-
 	void FMetalEncoderLabels::Push(std::string_view Name)
 	{
-		if (!Diagnostics) return;
+		if (!bEnabled) return;
 		const FMetalAutoreleasePool Pool;
 		auto Label = NS::TransferPtr(NS::String::alloc()->init(std::string(Name).c_str(), NS::UTF8StringEncoding));
 		if (!Label) Label = NS::RetainPtr(NS::String::string("Unnamed", NS::UTF8StringEncoding));
 		Groups.push_back(std::move(Label));
-		if (Current)
-		{
-			std::lock_guard Lock(Diagnostics->Mutex);
-			PushNative(Groups.back().get());
-		}
+		if (Current) Current->pushDebugGroup(Groups.back().get());
 	}
 
 	void FMetalEncoderLabels::Pop()
 	{
-		if (!Diagnostics) return;
+		if (!bEnabled) return;
 		require(!Groups.empty());
-		if (Current)
-		{
-			std::lock_guard Lock(Diagnostics->Mutex);
-			PopNative();
-		}
+		if (Current) Current->popDebugGroup();
 		Groups.pop_back();
 	}
 
 	void FMetalEncoderLabels::Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder,
 		const char* Kind, FName Pass)
 	{
-		if (!Diagnostics) return;
+		if (!bEnabled) return;
 		require(!Current);
 		Current = &Encoder;
 		std::string Name(Kind);
 		if (!Groups.empty()) Name.append(": ").append(Groups.back()->utf8String());
 		else if (!Pass.IsNone()) Name.append(": ").append(Pass.ToString());
 		auto* Label = NS::String::string(Name.c_str(), NS::UTF8StringEncoding);
-		std::lock_guard Lock(Diagnostics->Mutex);
-		if (!Command.label())
-		{
-			Command.setLabel(Label);
-			++Diagnostics->Naming.NamingAttempts;
-		}
+		if (!Command.label()) Command.setLabel(Label);
 		Encoder.setLabel(Label);
-		++Diagnostics->Naming.NamingAttempts;
-		for (const auto& Group : Groups) PushNative(Group.get());
+		for (const auto& Group : Groups) Current->pushDebugGroup(Group.get());
 	}
 
 	void FMetalEncoderLabels::Detach()
 	{
-		if (!Diagnostics) return;
+		if (!bEnabled) return;
 		require(Current);
-		std::lock_guard Lock(Diagnostics->Mutex);
-		for (size_t Index = Groups.size(); Index; --Index) PopNative();
+		for (size_t Index = Groups.size(); Index; --Index) Current->popDebugGroup();
 		Current = nullptr;
 	}
 }

@@ -1,4 +1,6 @@
+#include "Logging/Logger.h"
 #include "NativeRHIExecutionTestSupport.h"
+#include "NativeTestSupport.h"
 #include "RHITransition.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanTestSupport.h"
@@ -29,48 +31,6 @@ namespace Durin::VulkanRHI
 			});
 			return Snapshot;
 		}
-
-		struct FDebugMessageCapture
-		{
-			EVulkanDebugMessageSeverity Severity =
-				EVulkanDebugMessageSeverity::Information;
-			bool bGeneral = false;
-			bool bValidation = false;
-			bool bPerformance = false;
-			bool bTruncated = false;
-			std::string Message;
-		};
-
-		auto CaptureDebugMessage(
-			const FVulkanClassifiedDebugMessage& Message, void* UserData) -> void
-		{
-			auto& Capture = *static_cast<FDebugMessageCapture*>(UserData);
-			Capture = {
-				.Severity = Message.Severity,
-				.bGeneral = Message.bGeneral,
-				.bValidation = Message.bValidation,
-				.bPerformance = Message.bPerformance,
-				.bTruncated = Message.bTruncated,
-				.Message = std::string(Message.Message),
-			};
-		}
-
-		struct FRecursiveDebugMessageContext
-		{
-			FVulkanDebugCallbackState* State = nullptr;
-			uint32 SinkCallCount = 0;
-		};
-
-		auto ReenterDebugMessage(
-			const FVulkanClassifiedDebugMessage&, void* UserData) -> void
-		{
-			auto& Context = *static_cast<FRecursiveDebugMessageContext*>(UserData);
-			++Context.SinkCallCount;
-			Context.State->HandleMessage(
-				vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo,
-				vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral,
-				"recursive", &ReenterDebugMessage, &Context);
-		}
 	}
 
 	TEST(FVulkanDebugUtilsTests, UnavailableNamingDoesNotEvaluateNameFactories)
@@ -82,25 +42,18 @@ namespace Durin::VulkanRHI
 			return "UnavailableBuffer";
 		};
 		DebugUtils.NameObjectLazy(vk::Buffer{}, MakeName);
-		EXPECT_EQ(DebugUtils.Snapshot().NamingAttemptCount, 0u);
 		DebugUtils.NameObjectLazy(vk::Buffer(reinterpret_cast<VkBuffer>(uintptr_t{1})), MakeName);
 		EXPECT_FALSE(bEvaluated);
-		const auto Statistics = DebugUtils.Snapshot();
-		EXPECT_EQ(Statistics.NamingAttemptCount, 1u);
-		EXPECT_EQ(Statistics.NamingUnavailableSkipCount, 1u);
-		EXPECT_EQ(Statistics.NamingFailureCount, 0u);
 	}
 
-	TEST(FVulkanDebugUtilsTests, UnavailableNameMarkersAreCountedAndNonFatal)
+	TEST(FVulkanDebugUtilsTests, UnavailableLabelsAreSkipped)
 	{
 		FVulkanDebugUtils DebugUtils;
 		const auto CommandBuffer = vk::CommandBuffer(
 			reinterpret_cast<VkCommandBuffer>(uintptr_t{1}));
 		DebugUtils.InsertNameLabel(CommandBuffer, FName{});
-		EXPECT_EQ(DebugUtils.Snapshot().LabelUnavailableSkipCount, 0u);
 		DebugUtils.InsertNameLabel(CommandBuffer, FName("Pass_42"));
-		EXPECT_EQ(DebugUtils.Snapshot().LabelUnavailableSkipCount, 1u);
-		EXPECT_EQ(DebugUtils.Snapshot().LabelBeginCount, 0u);
+		EXPECT_FALSE(DebugUtils.BeginLabel(CommandBuffer, "Region"));
 	}
 
 	TEST(FVulkanGPUTimingTests, ConvertsMaskedWrappedAndFractionalDurations)
@@ -123,60 +76,48 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(ConvertVulkanTimestampDuration(0, 1, 64, 0.0, bOverflow), 0u);
 	}
 
-	TEST(FVulkanDebugCallbackTests,
-		ClassifiesBoundsCountsAndRejectsRecursiveDelivery)
+	TEST_F(FVulkanValidationTests, DebugMessengerRoutesBoundedMessagesToEngineLog)
 	{
-		FVulkanDebugCallbackState State;
-		FDebugMessageCapture Capture;
-		State.HandleMessage(
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning,
-			vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation
-				| vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance,
-			"validation warning", &CaptureDebugMessage, &Capture);
-		EXPECT_EQ(Capture.Severity, EVulkanDebugMessageSeverity::Warning);
-		EXPECT_FALSE(Capture.bGeneral);
-		EXPECT_TRUE(Capture.bValidation);
-		EXPECT_TRUE(Capture.bPerformance);
-		EXPECT_EQ(Capture.Message, "validation warning");
+		auto& Logger = FLogger::Get();
+		FLogSettings Settings;
+		Settings.ConsoleLevel = ELogLevel::Fatal;
+		Settings.LogDirectory = (Testing::GetTestWorkDirectory() / "VulkanMessengerLogs").generic_string();
+		ASSERT_TRUE(Logger.Initialize(Settings));
+		struct FScopedLoggerShutdown
+		{
+			~FScopedLoggerShutdown() { FLogger::Get().Shutdown(); }
+		} LoggerShutdown;
 
-		std::string Oversized(
-			FVulkanClassifiedDebugMessage::MaximumMessageBytes + 1, 'x');
-		State.HandleMessage(
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
-			{}, Oversized.c_str(), &CaptureDebugMessage, &Capture);
-		EXPECT_EQ(Capture.Severity, EVulkanDebugMessageSeverity::Error);
-		EXPECT_TRUE(Capture.bGeneral);
-		EXPECT_TRUE(Capture.bTruncated);
-		EXPECT_EQ(Capture.Message.size(),
-			FVulkanClassifiedDebugMessage::MaximumMessageBytes);
-
-		State.HandleMessage(
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose,
-			vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral, "verbose");
-		State.HandleMessage(
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo,
-			vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral, "info");
-		FRecursiveDebugMessageContext Recursive{.State = &State};
-		State.HandleMessage(
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo,
-			vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral,
-			"outer", &ReenterDebugMessage, &Recursive);
-
-		const FVulkanDebugMessageStatistics Statistics = State.Snapshot();
-		EXPECT_EQ(Statistics.TotalCount, 5u);
-		EXPECT_EQ(Statistics.VerboseCount, 1u);
-		EXPECT_EQ(Statistics.InformationCount, 2u);
-		EXPECT_EQ(Statistics.WarningCount, 1u);
-		EXPECT_EQ(Statistics.ErrorCount, 1u);
-		EXPECT_EQ(Statistics.GeneralCount, 4u);
-		EXPECT_EQ(Statistics.ValidationCount, 1u);
-		EXPECT_EQ(Statistics.PerformanceCount, 1u);
-		EXPECT_EQ(Statistics.TruncatedCount, 1u);
-		EXPECT_EQ(Statistics.RecursionDropCount, 1u);
-		EXPECT_EQ(Recursive.SinkCallCount, 1u);
-
-		State.Reset();
-		EXPECT_EQ(State.Snapshot().TotalCount, 0u);
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
+				const auto Instance = static_cast<VkInstance>(GetDynamicRHI<IVulkanDynamicRHI>()->RHIGetVkInstance());
+				const auto Submit = reinterpret_cast<PFN_vkSubmitDebugUtilsMessageEXT>(
+					vkGetInstanceProcAddr(Instance, "vkSubmitDebugUtilsMessageEXT"));
+				ASSERT_NE(Submit, nullptr);
+				VkDebugUtilsMessengerCallbackDataEXT Data{};
+				Data.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT;
+				Data.pMessage = "messenger info";
+				Submit(Instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT,
+					VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, &Data);
+				Data.pMessage = "messenger warning";
+				Submit(Instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+					VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &Data);
+				const std::string Oversized(4097, 'x');
+				Data.pMessage = Oversized.c_str();
+				Submit(Instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+					VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &Data);
+			});
+		});
+		Logger.Flush();
+		const auto Records = Logger.ReadRecords(0).Records;
+		auto ExpectMessage = [&](ELogLevel Level, const std::string& Text) {
+			const auto It = std::ranges::find(Records, "Vulkan diagnostic: " + Text, &FLogRecord::Message);
+			ASSERT_NE(It, Records.end());
+			EXPECT_EQ(It->Level, Level);
+		};
+		ExpectMessage(ELogLevel::Trace, "messenger info");
+		ExpectMessage(ELogLevel::Warn, "messenger warning");
+		ExpectMessage(ELogLevel::Error, std::string(4096, 'x'));
 	}
 
 	TEST_F(FVulkanDiagnosticsIntegrationTests, OptionalDiagnosticsFollowValidationPolicy)
@@ -200,8 +141,6 @@ namespace Durin::VulkanRHI
 		PublicBufferNamingAndNestedDiagnosticRegionsRemainBalanced)
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDebugUtils().ResetStatistics();
-
 			FRHICommandListImmediate& Immediate = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(
 				Immediate, FRHIBufferCreateDesc::Create(
@@ -226,19 +165,12 @@ namespace Durin::VulkanRHI
 				auto* Context = GDynamicRHI->RHIGetDefaultContext();
 				Context->RHIBeginDiagnosticRegion("NativeOuter");
 				Context->RHIBeginDiagnosticRegion("NativeInner");
+				GDynamicRHI->RHIResetDiagnosticStatistics();
 				Context->RHISubmitCommands();
 				Context->RHIEndDiagnosticRegion();
 				Context->RHIEndDiagnosticRegion();
 				Context->RHISubmitCommands();
 			});
-
-			const auto BeforePass = VulkanRHI->GetDebugUtils().Snapshot();
-			EXPECT_GE(BeforePass.NamingAttemptCount, 2u);
-			EXPECT_EQ(BeforePass.NamingFailureCount, 0u);
-			EXPECT_EQ(BeforePass.LabelBeginCount, 6u);
-			EXPECT_EQ(BeforePass.LabelEndCount, 6u);
-			EXPECT_EQ(BeforePass.ActiveLabelDepth, 0u);
-			EXPECT_GE(BeforePass.LabelHighWater, 2u);
 
 			FRHITextureCreateDesc RenderTargetDesc = FRHITextureCreateDesc::Create2D(
 				"Stage2RegionRenderTarget", 4, 4, EPixelFormat::RGBA8_UNORM);
@@ -265,11 +197,6 @@ namespace Durin::VulkanRHI
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 			Immediate.EndDiagnosticRegion();
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-			const auto AfterPass = VulkanRHI->GetDebugUtils().Snapshot();
-			EXPECT_EQ(AfterPass.LabelBeginCount - BeforePass.LabelBeginCount, 3u);
-			EXPECT_EQ(AfterPass.LabelEndCount - BeforePass.LabelEndCount, 3u);
-			EXPECT_EQ(AfterPass.LabelInsertCount - BeforePass.LabelInsertCount, 1u);
-			EXPECT_EQ(AfterPass.ActiveLabelDepth, 0u);
 
 			Buffer = nullptr;
 			RenderTarget = nullptr;
@@ -408,7 +335,6 @@ namespace Durin::VulkanRHI
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 
-				const auto ReadyBefore = ReadDiagnosticSnapshot().Timing.ReadyResultCount;
 				FGPUTimingQueryRHIRef Orphaned =
 					GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Orphaned);
@@ -417,65 +343,50 @@ namespace Durin::VulkanRHI
 				// Replay without submitting, then drop the caller's last reference.
 				// The Vulkan context must own the recorded interval until submission.
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				EXPECT_GT(Orphaned->GetRefCount(), 1u);
 				Orphaned = nullptr;
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
-					ERHISubmitFlags::SubmitToGPU);
-				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
-				{
-					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
-						PollVulkanGPUTimingForTest(
-							*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
-					});
-					// Pending is also zero before the worker accepts this query.
-					if (ReadDiagnosticSnapshot().Timing.ReadyResultCount > ReadyBefore) break;
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				}
+				const auto Done = Immediate.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Immediate.EndGPUSubmission();
+				SubmitAndWaitForDriver(Immediate.GetExecutor());
+				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Done, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
-				const auto Retired = ReadDiagnosticSnapshot().Timing;
-				EXPECT_EQ(Retired.ReadyResultCount, ReadyBefore + 1);
-				EXPECT_EQ(Retired.PendingIntervals, 0u);
-				EXPECT_EQ(Retired.LiveIntervals, 0u);
 			});
 		}
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
+	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueriesResolveAcrossPagesAndAfterRelease)
 	{
 		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			std::vector<FGPUTimingQueryRHIRef> Queries;
-			Queries.push_back(GDynamicRHI->RHICreateGPUTimingQuery());
-			ASSERT_TRUE(Queries.back());
-			const auto Initial = ReadDiagnosticSnapshot().Timing;
-			ASSERT_EQ(Initial.LiveIntervals, 1u);
-			ASSERT_GT(Initial.IntervalCapacity, 0u);
-			while (Queries.size() <= Initial.IntervalCapacity)
+			auto& Commands = FRHICommandListImmediate::Get();
+			for (int Round = 0; Round < 2; ++Round)
 			{
-				Queries.push_back(GDynamicRHI->RHICreateGPUTimingQuery());
-				ASSERT_TRUE(Queries.back());
-			}
-			const auto Grown = ReadDiagnosticSnapshot().Timing;
-			EXPECT_GT(Grown.IntervalCapacity, Initial.IntervalCapacity);
-			EXPECT_GE(Grown.IntervalCapacity, Queries.size());
-			EXPECT_EQ(Grown.LiveIntervals, Queries.size());
-			EXPECT_EQ(Grown.IntervalHighWater, Grown.LiveIntervals);
-			EXPECT_EQ(Grown.ExhaustionCount, Initial.ExhaustionCount);
+				SCOPED_TRACE(Round);
+				std::array<FGPUTimingQueryRHIRef, 129> Queries;
+				for (auto& Query : Queries)
+				{
+					Query = GDynamicRHI->RHICreateGPUTimingQuery();
+					ASSERT_TRUE(Query);
+				}
 
-			Queries.clear();
-			FRHICommandListImmediate::Get().ImmediateFlush(
-				EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_EQ(ReadDiagnosticSnapshot().Timing.LiveIntervals, 0u);
-			FGPUTimingQueryRHIRef Reused =
-				GDynamicRHI->RHICreateGPUTimingQuery();
-			ASSERT_TRUE(Reused);
-			const auto ReusedStats = ReadDiagnosticSnapshot().Timing;
-			EXPECT_GT(ReusedStats.ReuseCount, Grown.ReuseCount);
-			EXPECT_EQ(ReusedStats.IntervalCapacity, Grown.IntervalCapacity);
-			Reused = nullptr;
-			FRHICommandListImmediate::Get().ImmediateFlush(
-				EImmediateFlushType::FlushRHIThreadFlushResources);
+				const auto Done = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				for (const auto& Query : Queries)
+				{
+					Commands.BeginGPUTimingQuery(Query);
+					Commands.EndGPUTimingQuery(Query);
+				}
+				Commands.EndGPUSubmission();
+				SubmitAndWaitForDriver(Commands.GetExecutor());
+				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Done, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				for (auto& Query : Queries)
+				{
+					EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
+					Query = nullptr;
+				}
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			}
 		});
 	}
 
@@ -483,14 +394,10 @@ namespace Durin::VulkanRHI
 		DiagnosticSnapshotComposesAuthoritiesAndResetPreservesLiveState)
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
-			ASSERT_TRUE(Query);
 			FRHIDiagnosticSnapshot Before;
-			FRHIDiagnosticSnapshot Repeated;
 			FRHIDiagnosticSnapshot After;
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 				Before = GDynamicRHI->RHIGetDiagnosticSnapshot();
-				Repeated = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				GDynamicRHI->RHIResetDiagnosticStatistics();
 				After = GDynamicRHI->RHIGetDiagnosticSnapshot();
 			});
@@ -499,15 +406,6 @@ namespace Durin::VulkanRHI
 			EXPECT_TRUE(Before.Availability.bDebugUtilsActive);
 			EXPECT_TRUE(Before.Availability.bValidationLayerActive);
 			EXPECT_TRUE(Before.Availability.bMessengerActive);
-			EXPECT_GE(Before.Timing.IntervalCapacity, Before.Timing.LiveIntervals);
-			EXPECT_EQ(Before.Timing.LiveIntervals, 1u);
-			EXPECT_GT(Before.Naming.NamingAttempts, 0u);
-			EXPECT_EQ(Repeated.Completion.LastSubmittedToken,
-				Before.Completion.LastSubmittedToken);
-			EXPECT_EQ(Repeated.Messages.Total, Before.Messages.Total);
-			EXPECT_EQ(Repeated.Naming.NamingAttempts, Before.Naming.NamingAttempts);
-			EXPECT_EQ(Repeated.Timing.ResultPollCount,
-				Before.Timing.ResultPollCount);
 
 			EXPECT_EQ(After.Availability.bDebugUtilsActive,
 				Before.Availability.bDebugUtilsActive);
@@ -515,10 +413,6 @@ namespace Durin::VulkanRHI
 				Before.PipelineCache.GraphicsPipelines.Capacity);
 			EXPECT_EQ(After.PipelineCache.GraphicsPipelines.Occupancy,
 				Before.PipelineCache.GraphicsPipelines.Occupancy);
-			EXPECT_EQ(After.Completion.LastSubmittedToken,
-				Before.Completion.LastSubmittedToken);
-			EXPECT_EQ(After.Completion.PendingSubmissions,
-				Before.Completion.PendingSubmissions);
 			EXPECT_EQ(After.Memory.RetirementPendingCount,
 				Before.Memory.RetirementPendingCount);
 			for (uint32 ClassIndex = 0;
@@ -531,22 +425,6 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(After.Memory.Classes[ClassIndex].ArenaLiveBytes,
 					Before.Memory.Classes[ClassIndex].ArenaLiveBytes);
 			}
-			EXPECT_EQ(After.Timing.AllocatedPages, Before.Timing.AllocatedPages);
-			EXPECT_EQ(After.Timing.IntervalCapacity, Before.Timing.IntervalCapacity);
-			EXPECT_EQ(After.Timing.LiveIntervals, Before.Timing.LiveIntervals);
-			EXPECT_EQ(After.Timing.IntervalHighWater, Before.Timing.LiveIntervals);
-			EXPECT_EQ(After.Timing.ExhaustionCount, 0u);
-			EXPECT_EQ(After.Messages.Total, 0u);
-			EXPECT_EQ(After.Naming.NamingAttempts, 0u);
-			EXPECT_EQ(After.Naming.ActiveRegionDepth, 0u);
-
-			Query = nullptr;
-			FRHICommandListImmediate::Get().ImmediateFlush(
-				EImmediateFlushType::FlushRHIThreadFlushResources);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-				After = GDynamicRHI->RHIGetDiagnosticSnapshot();
-			});
-			EXPECT_EQ(After.Timing.LiveIntervals, 0u);
 		});
 	}
 
@@ -565,7 +443,6 @@ namespace Durin::VulkanRHI
 				const auto Snapshot = ReadDiagnosticSnapshot();
 				EXPECT_FALSE(Snapshot.Availability.bRequested);
 				EXPECT_FALSE(Snapshot.Availability.bDebugUtilsActive);
-				EXPECT_EQ(Snapshot.Timing.LiveIntervals, 1u);
 				Query = nullptr;
 				FRHICommandListImmediate::Get().ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
@@ -578,10 +455,6 @@ namespace Durin::VulkanRHI
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndDiagnosticRegion();
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				const auto Stats = Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDebugUtils().Snapshot();
-				EXPECT_EQ(Stats.LabelBeginCount, 0u);
-				EXPECT_EQ(Stats.LabelEndCount, 0u);
-				EXPECT_EQ(Stats.ActiveLabelDepth, 0u);
 			});
 		}
 	}

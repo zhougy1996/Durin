@@ -408,7 +408,6 @@ namespace Durin
 			ERHIGPUTimingResultState::Unsupported);
 		const FRHIDiagnosticSnapshot Snapshot = Backend->RHIGetDiagnosticSnapshot();
 		EXPECT_FALSE(Snapshot.Availability.bRequested);
-		EXPECT_EQ(Snapshot.Timing.IntervalCapacity, 0u);
 		Backend->RHIResetDiagnosticStatistics();
 
 		Backend->Shutdown();

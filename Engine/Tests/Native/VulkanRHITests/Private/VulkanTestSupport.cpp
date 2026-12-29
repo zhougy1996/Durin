@@ -33,6 +33,14 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	auto SubmitAndWaitForDriver(FRHICommandListExecutor& Executor) -> void
+	{
+		Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+		Executor.ExecuteSynchronousOperation(false, [] {
+			GetTestDevice()->GetSubmissionCoordinator().DrainSubmissions();
+		});
+	}
+
 	auto TestVulkanUniformBufferAdmission() -> bool
 	{
 		constexpr uint64 PageSize = 4ull * 1024 * 1024;
@@ -372,7 +380,6 @@ namespace Durin::VulkanRHI
 				const auto Alias = FRHIGPUSyncPoint::Create();
 				require(First->AddSyncPoint(Alias));
 				Last->AddCompletionWait(Alias);
-				const auto Pending = Graphics.GetPendingSubmissionCount();
 				const auto BeforeGraphics = Graphics.GetLastSubmittedTimelineSemaphoreValue();
 				const auto BeforeCompute = Compute.GetLastSubmittedTimelineSemaphoreValue();
 				std::vector<std::unique_ptr<FVulkanPayload>> Batch;
@@ -383,7 +390,6 @@ namespace Durin::VulkanRHI
 				Result.bBatchIgnoresUnassignedRecording =
 					FRHIGPUSyncPointBackend::GetPoint(FirstSyncPoint).Value == BeforeGraphics + 1
 					&& FRHIGPUSyncPointBackend::GetPoint(LastSyncPoint).Value == BeforeGraphics + 2
-					&& Graphics.GetPendingSubmissionCount() == Pending + 2
 					&& FRHIGPUSyncPointBackend::GetPoint(IndependentSyncPoint).Value == BeforeCompute + 1
 					&& FRHIGPUSyncPointBackend::GetPoint(Unrelated->GetSyncPoint()).Value == 0
 					&& Unrelated->GetSyncPoint().GetState() == ERHIGPUSubmissionState::Pending;
@@ -508,10 +514,8 @@ namespace Durin::VulkanRHI
 				// Submitting a new context recording drains its sealed predecessor too.
 				auto& Coordinator = Device.GetSubmissionCoordinator();
 				const auto Last = Coordinator.EnqueueContext(Context);
-				const auto Pending = Queue.GetPendingSubmissionCount();
 				Context.GetHighestLevelContext().RHISubmitCommands();
 				Queue.WaitForSubmission();
-				bPassed &= Queue.GetPendingSubmissionCount() == Pending + 2;
 				bPassed &= FRHIGPUSyncPointBackend::GetPoint(Last).Value > FRHIGPUSyncPointBackend::GetPoint(Queued).Value;
 				// Each reservation is independently waitable.
 				bPassed &= Queue.WaitForSyncPoint(Queued, 1'000'000'000) == ERHIGPUWaitResult::Complete;
@@ -631,7 +635,6 @@ namespace Durin::VulkanRHI
 			if ((Index + 1) % 16 == 0)
 			{
 				if (Queue.WaitForSyncPoint(Signals.back(), 3'000'000'000) != ERHIGPUWaitResult::Complete
-					|| Queue.GetPendingSubmissionCount() != 0
 					|| Queue.GetCompletedTimelineSemaphoreValue() != Queue.GetLastSubmittedTimelineSemaphoreValue())
 					return false;
 			}
@@ -670,25 +673,9 @@ namespace Durin::VulkanRHI
 				bPassed &= Queue.WaitForSyncPoint(First, 1'000'000'000) == ERHIGPUWaitResult::Complete;
 				bPassed &= First->IsComplete() && Second->IsComplete();
 			}
-			bPassed &= Queue.GetPendingSubmissionCount() == 0;
 		}
 		// Neither the queue nor a retired payload retains these logical signals.
 		return bPassed && std::ranges::all_of(Observers, [](const auto& Point) { return Point->GetRefCount() == 1; });
-	}
-
-	auto GetVulkanCompletionTestStats() -> FVulkanCompletionTestStats
-	{
-		CheckRHIExecutionThread();
-		FVulkanDevice* Device = GetTestDevice();
-		if (!Device)
-		{
-			return {};
-		}
-		auto& Queue = *Device->GetGraphicsQueue();
-		return {
-			.LastSubmittedToken = Queue.GetLastSubmittedTimelineSemaphoreValue(),
-			.CompletedToken = Queue.GetCompletedTimelineSemaphoreValue(),
-			.PendingSubmissionCount = Queue.GetPendingSubmissionCount()};
 	}
 
 	auto SubmitImmediateContextForTesting() -> uint64

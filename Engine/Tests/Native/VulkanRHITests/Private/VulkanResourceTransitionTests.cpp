@@ -769,11 +769,6 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Bytes[Index + 3], std::byte{255});
 				}
 			}
-			FRHIDiagnosticSnapshot Diagnostics;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot();
-			});
-			EXPECT_EQ(Diagnostics.Messages.Error, 0u);
 		});
 	}
 

@@ -5,17 +5,14 @@
 #include "RHIDefinitions.h"
 #include "Backend/RHICompletionBackend.h"
 
+namespace Durin { class FRHICommandListExecutor; }
+
 namespace Durin::VulkanRHI
 {
 	class FVulkanDynamicRHI;
 
+	auto SubmitAndWaitForDriver(FRHICommandListExecutor& Executor) -> void;
 	auto PollVulkanGPUTimingForTest(FVulkanDynamicRHI& RHI) -> void;
-	struct FVulkanCompletionTestStats
-	{
-		uint64 LastSubmittedToken = 0;
-		uint64 CompletedToken = 0;
-		uint64 PendingSubmissionCount = 0;
-	};
 
 	auto GetLastVulkanSyncPointForTesting() -> FRHIGPUSyncPointRef;
 	auto TestVulkanInterruptProgress(bool Enabled) -> bool;
@@ -68,8 +65,6 @@ namespace Durin::VulkanRHI
 		bool bOwnershipMatched = false;
 	};
 	auto RunVulkanQueueHandoffForTesting(bool bSynchronization2) -> FVulkanQueueHandoffTestResult;
-	auto GetVulkanCompletionTestStats()
-		-> FVulkanCompletionTestStats;
 	auto SubmitImmediateContextForTesting() -> uint64;
 	auto WaitForAllVulkanSubmissionsForTesting() -> void;
 	auto ReleaseCompletedVulkanResourcesForTesting() -> void;

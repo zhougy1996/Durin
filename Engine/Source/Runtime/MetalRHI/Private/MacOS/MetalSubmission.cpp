@@ -103,24 +103,22 @@ namespace Durin
 	void FMetalPendingSubmission::Track(const std::shared_ptr<FMetalSubmissionState>& State)
 	{
 		auto& Stats = *State->Diagnostics;
-		auto& Payload = GetOwners();
 		++State->PendingCallbacks;
 		if (Stats.bEnabled)
 		{
 			std::lock_guard Lock(Stats.Mutex);
 			Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
-			Payload.CommitTime = FMetalDiagnostics::FClock::now();
 		}
 		Command->addCompletedHandler(MTL::HandlerFunction(
 			[State, Signal = Producer, Resources = std::move(Owners)](MTL::CommandBuffer* Completed) {
-				State->Complete(Signal, *Resources, Completed->status(), Completed);
+				State->Complete(Signal, Resources.get(), Completed->status(), Completed);
 			}));
 	}
 
 	void FMetalPendingSubmission::CommitStandalone(const std::shared_ptr<FMetalSubmissionState>& State)
 	{
-		// A blocking read owns its lease on the stack and needs no callback without diagnostics.
-		if (Owners || State->Diagnostics->bEnabled)
+		// Blocking reads keep their staging lease on the stack until completion.
+		if (Owners)
 		{
 			std::lock_guard Lock(State->Mutex);
 			Track(State);
@@ -163,23 +161,16 @@ namespace Durin
 				Submission.Commit();
 				require(Timeline->MarkSubmitted(Producer));
 			}
-			if (Diagnostics->bEnabled)
-			{
-				std::lock_guard StatsLock(Diagnostics->Mutex);
-				Diagnostics->Completion.LastSubmittedToken =
-					FRHIGPUSyncPointBackend::GetPoint(Sealed.Submissions.back().Producer).Value;
-			}
 		}
 		Sealed.Submissions.clear();
 	}
 
-	void FMetalSubmissionState::Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
+	void FMetalSubmissionState::Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners* Owners,
 		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
 	{
 		const FMetalAutoreleasePool Pool;
 		// Drop replay references before publishing completion or allowing shutdown to return.
-		const auto CommitTime = Owners.CommitTime;
-		Owners.Retire(UploadPool, Status, Completed);
+		if (Owners) Owners->Retire(UploadPool, Status, Completed);
 		std::lock_guard Lock(Mutex);
 		if (Producer)
 		{
@@ -192,15 +183,6 @@ namespace Durin
 		if (Stats.bEnabled)
 		{
 			std::lock_guard StatsLock(Stats.Mutex);
-			auto& Counters = Stats.Completion;
-			if (Status == MTL::CommandBufferStatusCompleted) ++Counters.CompletedCommandBuffers;
-			else ++Counters.FailedCommandBuffers;
-			if (CommitTime != FMetalDiagnostics::FClock::time_point{})
-			{
-				const auto Latency = FMetalDiagnostics::Elapsed(CommitTime);
-				Counters.CompletionLatencyNanoseconds += Latency;
-				Counters.MaxCompletionLatencyNanoseconds = std::max(Counters.MaxCompletionLatencyNanoseconds, Latency);
-			}
 			++Stats.Memory.RetirementReleasedCount;
 		}
 		--PendingCallbacks;

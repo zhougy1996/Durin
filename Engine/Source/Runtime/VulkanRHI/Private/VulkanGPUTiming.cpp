@@ -53,7 +53,7 @@ namespace Durin::VulkanRHI
 
 	FVulkanGPUTimingQuery::~FVulkanGPUTimingQuery()
 	{
-		Manager.ReleaseSlot(PageIndex, IntervalIndex, Generation, bCountedReady);
+		Manager.ReleaseSlot(PageIndex, IntervalIndex, Generation);
 	}
 
 	FVulkanGPUTimingManager::FVulkanGPUTimingManager(FVulkanDevice& InDevice)
@@ -64,35 +64,11 @@ namespace Durin::VulkanRHI
 
 	FVulkanGPUTimingManager::~FVulkanGPUTimingManager()
 	{
-		check(Statistics.PendingIntervals == 0);
 		for (const FPage& Page : Pages)
 		{
 			check(Page.Used.none());
 			Device.GetHandle().destroyQueryPool(Page.Handle);
 		}
-	}
-
-	auto FVulkanGPUTimingManager::Snapshot() const
-		-> FVulkanGPUTimingStatistics
-	{
-		std::lock_guard Lock(Mutex);
-		return Statistics;
-	}
-
-	auto FVulkanGPUTimingManager::ResetStatistics() -> void
-	{
-		std::lock_guard Lock(Mutex);
-		const uint64 PagesValue = Statistics.AllocatedPages;
-		const uint64 Live = Statistics.LiveIntervals;
-		const uint64 Pending = Statistics.PendingIntervals;
-		const uint64 Ready = Statistics.ReadyIntervals;
-		Statistics = {};
-		Statistics.IntervalCapacity = Pages.size() * IntervalsPerPage;
-		Statistics.AllocatedPages = PagesValue;
-		Statistics.LiveIntervals = Live;
-		Statistics.PendingIntervals = Pending;
-		Statistics.ReadyIntervals = Ready;
-		Statistics.IntervalHighWater = Live;
 	}
 
 	auto FVulkanGPUTimingManager::AddPage() -> void
@@ -106,9 +82,6 @@ namespace Durin::VulkanRHI
 			Device.GetRHI().GetDebugUtils().NameObjectLazy(Page.Handle,
 				[&] { return std::format("Durin.TimestampQueryPool.{}", Pages.size()); });
 			Pages.push_back(std::move(Page));
-
-		Statistics.AllocatedPages = Pages.size();
-		Statistics.IntervalCapacity = Pages.size() * IntervalsPerPage;
 	}
 
 	auto FVulkanGPUTimingManager::CreateQuery() noexcept -> TRefCountPtr<FVulkanGPUTimingQuery>
@@ -125,11 +98,6 @@ namespace Durin::VulkanRHI
 					if (Page.Used.test(Interval)) continue;
 					Page.Used.set(Interval);
 					const uint32 Generation = ++Page.Generations[Interval];
-					++Statistics.LiveIntervals;
-					Statistics.IntervalHighWater = std::max(
-						Statistics.IntervalHighWater, Statistics.LiveIntervals
-					);
-					if (Generation > 1) ++Statistics.ReuseCount;
 					return new FVulkanGPUTimingQuery(
 						*this, PageIndex, Interval, Generation
 					);
@@ -146,12 +114,6 @@ namespace Durin::VulkanRHI
 		Query.TimestampValidBits = Device.GetQueueFamilyProperties(Queue.GetFamilyIndex()).timestampValidBits;
 		require(Query.TimestampValidBits > 0 && !Query.bNeedsResult);
 		Query.RecordingQueue = Queue.GetId();
-		if (Query.bCountedReady)
-		{
-			Query.bCountedReady = false;
-			check(Statistics.ReadyIntervals != 0);
-			--Statistics.ReadyIntervals;
-		}
 		FPage& Page = Pages[Query.PageIndex];
 		const uint32 First = Query.IntervalIndex * 2;
 		CommandBuffer.GetHandle().resetQueryPool(Page.Handle, First, 2);
@@ -181,7 +143,6 @@ namespace Durin::VulkanRHI
 			require(Query->bNeedsResult && !Query->bSubmitted);
 			Query->EndSubmissionValue = Value;
 			Query->bSubmitted = true;
-			++Statistics.PendingIntervals;
 		}
 	}
 
@@ -193,7 +154,6 @@ namespace Durin::VulkanRHI
 		{
 			const auto& Query = Queries.back();
 			require(Query->bNeedsResult && Query->bSubmitted);
-			++Statistics.ResultPollCount;
 			const FPage& Page = Pages[Query->PageIndex];
 			std::array<uint64, 2> Values{};
 			const VkResult Result = vkGetQueryPoolResults(
@@ -203,7 +163,6 @@ namespace Durin::VulkanRHI
 			if (Result == VK_NOT_READY) return false;
 			Query->bNeedsResult = false;
 			Query->bSubmitted = false;
-			--Statistics.PendingIntervals;
 			if (Result != VK_SUCCESS)
 			{
 				Query->SetInvalid();
@@ -215,10 +174,6 @@ namespace Durin::VulkanRHI
 			Query->SetReady(ConvertVulkanTimestampDuration(
 				Values[0], Values[1], Query->TimestampValidBits,
 				NanosecondsPerTick, bOverflow));
-			++Statistics.ReadyIntervals;
-			++Statistics.ReadyResultCount;
-			if (bOverflow) ++Statistics.ConversionOverflowCount;
-			Query->bCountedReady = true;
 			Queries.pop_back();
 		}
 		return true;
@@ -230,7 +185,6 @@ namespace Durin::VulkanRHI
 		for (const auto& Query : Queries)
 		{
 			if (!Query->bNeedsResult) continue;
-			if (Query->bSubmitted) --Statistics.PendingIntervals;
 			Query->bSubmitted = false;
 			Query->bNeedsResult = false;
 			Query->SetInvalid();
@@ -238,7 +192,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanGPUTimingManager::ReleaseSlot(uint32 PageIndex,
-		uint32 IntervalIndex, uint32 Generation, bool bWasReady) -> void
+		uint32 IntervalIndex, uint32 Generation) -> void
 	{
 		std::lock_guard Lock(Mutex);
 		CheckRHIExecutionThread();
@@ -247,12 +201,5 @@ namespace Durin::VulkanRHI
 		check(Page.Generations[IntervalIndex] == Generation);
 		check(Page.Used.test(IntervalIndex));
 		Page.Used.reset(IntervalIndex);
-		check(Statistics.LiveIntervals != 0);
-		--Statistics.LiveIntervals;
-		if (bWasReady)
-		{
-			check(Statistics.ReadyIntervals != 0);
-			--Statistics.ReadyIntervals;
-		}
 	}
 }

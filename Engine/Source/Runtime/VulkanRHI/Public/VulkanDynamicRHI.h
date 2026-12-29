@@ -62,8 +62,6 @@ namespace Durin::VulkanRHI
 		auto IsInstanceExtensionEnabled(const char* ExtensionName) const -> bool;
 		auto GetDiagnosticAvailability() const
 			-> const FVulkanDiagnosticAvailability& { return DiagnosticAvailability; }
-		auto GetDebugMessageStatistics() const
-			-> FVulkanDebugMessageStatistics { return DebugCallbackState.Snapshot(); }
 		auto GetDebugUtils() -> FVulkanDebugUtils& { return DebugUtils; }
 
 		auto RHICreateViewport(const FRHIViewportCreateInfo& CreateInfo)
@@ -72,8 +70,6 @@ namespace Durin::VulkanRHI
 		auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override;
 		auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState> override;
 		auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery> override;
-		auto RHIGetGPUTimingResult(const FRHIGPUTimingQuery* Query) const
-			-> FRHIGPUTimingResult override;
 		auto RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics override;
 		auto RHIResetPipelineCacheStatistics() -> void override;
 		auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override;
@@ -136,7 +132,6 @@ namespace Durin::VulkanRHI
 		std::vector<std::string> InstanceExtensions;
 		std::vector<std::string> InstanceLayers;
 		FVulkanDiagnosticAvailability DiagnosticAvailability;
-		FVulkanDebugCallbackState DebugCallbackState;
 		FVulkanDebugUtils DebugUtils;
 
 		FVulkanDevice* Device = nullptr;

@@ -39,7 +39,6 @@ namespace Durin::VulkanRHI
 		// Logical queue progress also covers fence fallback. Completion includes payload release.
 		uint64 GetLastSubmittedTimelineSemaphoreValue() const { return LastSubmittedValue.load(); }
 		uint64 GetCompletedTimelineSemaphoreValue() const { return Timeline.GetCompletedValue(); }
-		VULKANRHI_API auto GetPendingSubmissionCount() const -> uint64;
 		VULKANRHI_API auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
 		bool Owns(const FRHIGPUSyncPointRef& Signal) const { return Timeline.Owns(Signal); }

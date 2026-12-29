@@ -115,49 +115,11 @@ namespace Durin
 		bool bMessengerActive = false;
 	};
 
-	struct FRHIDiagnosticMessageStatistics
-	{
-		uint64 Total = 0, Error = 0, Warning = 0, Information = 0, Verbose = 0;
-		uint64 General = 0, Validation = 0, Performance = 0;
-		uint64 Truncation = 0, RecursionDrop = 0;
-	};
-
-	struct FRHIDiagnosticNamingStatistics
-	{
-		uint64 NamingAttempts = 0, NamingFailures = 0, NamingUnavailableSkips = 0;
-		uint64 LabelBegins = 0, LabelEnds = 0, LabelUnavailableSkips = 0;
-		uint64 ActiveRegionDepth = 0, RegionHighWater = 0;
-	};
-
-	struct FRHICompletionDiagnosticStatistics
-	{
-		uint64 LastSubmittedToken = 0;
-		uint64 CompletedToken = 0;
-		uint64 PendingSubmissions = 0;
-		// Native command buffers, including untokened transfers and presentation.
-		uint64 CompletedCommandBuffers = 0, FailedCommandBuffers = 0;
-		uint64 CompletionLatencyNanoseconds = 0, MaxCompletionLatencyNanoseconds = 0;
-	};
-
-	struct FRHIGPUTimingStatistics
-	{
-		uint64 IntervalCapacity = 0, AllocatedPages = 0, LiveIntervals = 0;
-		uint64 PendingIntervals = 0, ReadyIntervals = 0, IntervalHighWater = 0;
-		uint64 ExhaustionCount = 0, AllocationFailureCount = 0;
-		uint64 ReuseCount = 0;
-		uint64 ResultPollCount = 0, ReadyResultCount = 0;
-		uint64 ConversionOverflowCount = 0, InvalidResultCount = 0;
-	};
-
 	struct FRHIDiagnosticSnapshot
 	{
 		FRHIDiagnosticAvailability Availability;
 		FRHIPipelineCacheStatistics PipelineCache;
 		FRHIMemoryStatistics Memory;
-		FRHICompletionDiagnosticStatistics Completion;
-		FRHIDiagnosticMessageStatistics Messages;
-		FRHIDiagnosticNamingStatistics Naming;
-		FRHIGPUTimingStatistics Timing;
 	};
 
 	RHI_API auto FormatRHIDiagnosticSnapshot(

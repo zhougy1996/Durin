@@ -247,12 +247,11 @@ registration. An ambiguous native failure quarantines the entire attempted
 group. Each queue publishes only its contiguous completed prefix. Only the last payload in a group publishes its value, after
 all member command buffers and retained owners have retired and all timing
 results have resolved. Later work blocked by a semaphore
-can remain pending while earlier payloads retire. Diagnostic
-`PendingSubmissions` counts queued payloads, including those
-sharing a native call. Submission failure publishes no completion and is
-terminal. Each physical `FVulkanQueue` owns its timeline, PendingInterrupt
-FIFO and publication state directly. Aliased roles share the same queue
-and the same completion authority. Queue IDs route exact waits.
+can remain pending while earlier payloads retire. Submission failure publishes
+no completion and is terminal. Each physical `FVulkanQueue` owns its timeline,
+PendingInterrupt FIFO and publication state directly. Aliased roles share the same
+queue and the same completion authority. Queue IDs route exact waits.
+
 Timeline object identity verifies ownership even when two timelines
 have identical queue indices and values. The queue retains no numeric
 device generation. Polling and

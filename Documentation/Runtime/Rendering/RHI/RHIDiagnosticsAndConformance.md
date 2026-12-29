@@ -59,14 +59,12 @@ supported backend from starting.
 `FRHIDiagnosticAvailability` distinguishes requested, supported, and active
 state for debug utils, validation, and the messenger. Vulkan publishes this
 state only after successful instance negotiation. One optional messenger is
-owned by `FVulkanDynamicRHI`; its callback state remains valid until the
-messenger is destroyed, and the messenger is destroyed before its instance.
+owned by `FVulkanDynamicRHI` and destroyed before its instance.
 
 The callback is safe for arbitrary driver threads, never mutates backend state,
-and returns `VK_FALSE`. It maps Vulkan severity to the engine log, counts every
-set message-type bit, bounds text to 4,096 UTF-8 bytes, and uses a thread-local
-recursion guard. Message content remains in the ordinary log; only saturating
-counters are retained by the diagnostic snapshot.
+and returns `VK_FALSE`. It maps Vulkan severity to the engine log, bounds text
+to 4,096 bytes, and uses a thread-local recursion guard. Message delivery
+is independent of diagnostic snapshots and resets.
 
 Routine Vulkan startup emits one Info-level summary naming the selected GPU and
 its Vulkan API version. Device and queue configuration, swapchain creation,
@@ -82,8 +80,7 @@ resource, view, descriptor, render-pass, framebuffer, pipeline, or cache
 identity. Public descriptor names propagate to their native resource family;
 internal objects use deterministic `Durin.<role>[.<stable-index>]` names without
 addresses, frame numbers, CPU serials, or completion tokens. Native names are bounded
-to 255 UTF-8 bytes at a code-point boundary. Unavailable debug utils is a
-counted no-op.
+to 255 UTF-8 bytes at a code-point boundary. Vulkan skips unavailable debug utils calls.
 
 Automatically synthesized buffer and texture views are keyed by their parent
 resource, backend allocation identity, and complete portable view description.
@@ -114,13 +111,10 @@ its command buffer. Each render, compute, transfer or timestamp encoder
 gets an operation label with the innermost region or render pass name when
 available. It pushes the full stack in order and pops it before ending.
 Region changes within an open render encoder update both stacks. A new
-encoder reopens the remaining logical names. Native begin/end counts and
-depth describe the encoder stack, including reopen operations.
+encoder reopens the remaining logical names.
 
 Vulkan closes native region labels before sealing a command buffer and reopens
 the owned logical names in nesting order when the next command buffer begins.
-Native begin/end statistics count those close/reopen operations; point markers
-have separate insertion accounting. Missing debug utils remains a counted no-op.
 Open regions still forbid changing physical queues. GPU timing intervals retain
 their existing pairing, dispatch, submission, and physical-queue restrictions;
 relaxing label metadata does not relax query lifetime or synchronization.
@@ -165,9 +159,9 @@ its recording command buffer, retained by the exact submission payload, and
 read without a wait flag after the payload timeline value or fallback fence
 completes, before publishing the
 payload's logical sync points as successfully complete. Threaded Vulkan
-serializes interrupt-side resolution with recording, statistics and slot
+serializes interrupt-side resolution with recording and slot
 reuse. A result may already be ready by the time submission returns.
-The timing manager owns query slots, conversion and statistics; it does not
+The timing manager owns query slots and timestamp conversion. It does not
 maintain a separate completion timeline or pending-query owner list. Slot reuse requires
 completion and a released query generation. Growth does not wait for the GPU;
 native allocation failure or host OOM terminates through the common RHI boundary.
@@ -190,11 +184,9 @@ either extension, ordinary duration queries remain available. See the
 [Vulkan timestamp query rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
 and the [RDG measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
 
-Metal grows shared buffers of 256 interval pairs. All pages belong to one
-device generation. Replay checks this identity even for slots beyond the
-first page. Diagnostics track live slots, replayed intervals, query polls,
-reused slots and invalid completions. Queries retain their
-slots through backend shutdown. Markers use the start of a nonempty blit
+Metal grows shared buffers of 256 interval pairs. Each query retains its
+page until destruction. Completed results remain readable after backend
+shutdown. Markers use the start of a nonempty blit
 encoder outside a render pass. On the admitted Apple GPU path, resolved
 counter timestamps are host nanoseconds. The published period is 1 ns.
 Do not apply the CPU Mach timebase to these values.
@@ -226,10 +218,6 @@ thread. It composes each existing authority once and never waits for GPU work:
 | Availability | requested/supported/active diagnostic configuration |
 | Graphics cache | existing capacities, occupancy, hits/misses, native creation, eviction/failure, descriptor and persistence observations |
 | Memory | existing allocation classes, heap budgets, transfer/wait pressure, arena gauges, and native retirement |
-| Completion | submitted/completed tokens, pending submissions, successful and failed native buffers, total and maximum completion latency |
-| Messages | saturating severity/type, truncation, and recursion-drop counters |
-| Naming/regions | naming/label attempts, failures/skips, active depth, and high-water |
-| Timing | fixed capacity, allocated pages, live/pending/ready intervals, high-water, failure/reuse/poll/result/overflow counters |
 
 On Metal, heap zero reports `currentAllocatedSize` and
 `recommendedMaxWorkingSetSize` in bytes. The latter is advisory. These
@@ -244,12 +232,10 @@ uploads and CPU readbacks. GPU waits time explicit completion and readback
 waits, including timeouts. Pipeline creation and reuse come from the
 existing graphics and compute caches.
 
-Metal completion tokens refer to the direct queue timeline. Pending,
-completed and failed command buffer counts also include standalone uploads,
-readbacks and presentation. Latency measures host time from commit through
-completion handling and payload release, including queue delay. GPU duration
-comes from the independent timestamp query. The completion callback reports
-readbacks and timing before releasing dependencies and publishing retirement.
+GPU sync points expose submission and completion state independently of snapshots.
+Metal resolves readbacks and timing, then releases dependencies before publishing
+completion on the direct queue timeline. Blocking reads hold their staging lease
+until the native wait returns and need no completion handler.
 No snapshot adds an idle wait.
 
 Counts are `uint64`, sizes are bytes, and durations are integer nanoseconds.
@@ -260,8 +246,8 @@ emitted by default.
 `RHIResetDiagnosticStatistics` delegates to reset-capable authorities on the
 same owner thread. It preserves diagnostic availability,
 cache capacity/occupancy, heap budgets, live allocations and arena
-bytes, completion tokens and pending work, active region depth, timing pages,
-and live/pending/ready queries. Interval counters clear; high-water values
+bytes, completion tokens and pending work. Region stacks are independent of resets.
+GPU timing queries operate independently of diagnostic resets. High-water values
 restart from their corresponding live gauge. Repeated snapshots do not change
 rendering, submission, counters, or query state.
 

@@ -377,13 +377,12 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
 		auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
-		FMetalDiagnostics Stats;
-		FMetalEncoderLabels Labels(Stats);
+		FMetalEncoderLabels Labels;
 		FMetalCommandEncoder Encoder(Labels);
 		Labels.Push("Graph");
 		Labels.Push("VisibleInstances");
 		auto* Compute = Encoder.BeginCompute(*Command.get());
-		if (Stats.bEnabled)
+		if (IsRHICommandDiagnosticsEnabled())
 		{
 			EXPECT_STREQ(Command->label()->utf8String(), "Compute: VisibleInstances");
 			EXPECT_STREQ(Compute->label()->utf8String(), "Compute: VisibleInstances");
@@ -391,14 +390,11 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 		Encoder.EndEncoding();
 		Labels.Pop();
 		auto* Blit = Encoder.BeginBlit(*Command.get(), "CopyBuffer");
-		if (Stats.bEnabled) EXPECT_STREQ(Blit->label()->utf8String(), "CopyBuffer: Graph");
+		if (IsRHICommandDiagnosticsEnabled()) EXPECT_STREQ(Blit->label()->utf8String(), "CopyBuffer: Graph");
 		Labels.Push("Readback");
 		Labels.Pop();
 		Encoder.EndEncoding();
 		Labels.Pop();
-		EXPECT_EQ(Stats.Naming.LabelBegins > 0, Stats.bEnabled);
-		EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
-		EXPECT_EQ(Stats.Naming.ActiveRegionDepth, 0u);
 		Command->commit();
 		Command->waitUntilCompleted();
 		EXPECT_EQ(Command->status(), MTL::CommandBufferStatusCompleted);
@@ -487,7 +483,7 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	auto FailedBuffer = NS::RetainPtr(Lease->GetHandle());
 	Owners.Readbacks.push_back({std::move(*Lease), Request});
 	State.PendingCallbacks = 1;
-	State.Complete(Signal, Owners, MTL::CommandBufferStatusError);
+	State.Complete(Signal, &Owners, MTL::CommandBufferStatusError);
 	EXPECT_TRUE(Payload.expired());
 	EXPECT_TRUE(Other.expired());
 	FMetalSubmissionOwners Next;
@@ -499,7 +495,6 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	EXPECT_NE(Replacement->GetHandle(), FailedBuffer.get());
 	EXPECT_TRUE(State.ReadbackPool.TryAcquireBuffer(64 * 1024 * 1024 - 4));
 	EXPECT_EQ(State.PendingCallbacks, 0u);
-	EXPECT_EQ(State.Diagnostics->Completion.FailedCommandBuffers, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 	EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Failed);
 	EXPECT_EQ(Later.GetState(), ERHIGPUSubmissionState::Failed);
 	EXPECT_FALSE(Signal.IsRetirementEligible());
@@ -569,10 +564,6 @@ TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
 		Query->Complete(true, Later.get());
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
-		const auto Stats = GDynamicRHI->RHIGetDiagnosticSnapshot().Timing;
-		EXPECT_EQ(Stats.PendingIntervals, 0u);
-		EXPECT_EQ(Stats.ReadyIntervals, 0u);
-		EXPECT_EQ(Stats.InvalidResultCount, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 
 		// Reusing the slot must forget the failed contribution and the earlier extended span.
 		ASSERT_TRUE(Query->TryReserveRecording());
@@ -703,7 +694,6 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				EXPECT_EQ(Stats.Memory.UploadBytes, Durin::IsRHICommandDiagnosticsEnabled() ? Size : 0u);
 				const auto& Uploads = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::TransferUpload)];
 				EXPECT_EQ(Uploads.AllocationCount, Durin::IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
-				EXPECT_EQ(Stats.Naming.LabelBegins, Stats.Naming.LabelEnds);
 				Destination = nullptr;
 			});
 		}
@@ -872,8 +862,6 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
 				const auto& Versions = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::DynamicUpload)];
 				EXPECT_EQ(Versions.AllocationCount >= 2, Durin::IsRHICommandDiagnosticsEnabled());
-				EXPECT_EQ(Stats.Naming.LabelBegins > 0, Durin::IsRHICommandDiagnosticsEnabled());
-				EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
 			});
 		}
 	}
@@ -1270,8 +1258,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			// Exercise rejection at the cache boundary. RHI replay treats invalid updates as fatal.
 			using namespace Durin;
 			const FMetalAutoreleasePool NativePool;
-			FMetalDiagnostics Diagnostics;
-			FMetalEncoderLabels Labels(Diagnostics);
+			FMetalEncoderLabels Labels;
 			FMetalCommandEncoder Encoder(Labels);
 			FMetalStateCache Cache(Encoder);
 			FMetalUniformAllocations Uniforms;
@@ -3655,7 +3642,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000),
 				Durin::ERHIGPUWaitResult::Timeout);
 			const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
-			EXPECT_EQ(Stats.Completion.PendingSubmissions > 0, Durin::IsRHICommandDiagnosticsEnabled());
+			EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Submitted);
 			EXPECT_EQ(Stats.Memory.GPUWaitNanoseconds > 0, Durin::IsRHICommandDiagnosticsEnabled());
 		});
 		if (bShutdownWhilePending)

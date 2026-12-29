@@ -551,10 +551,4 @@ namespace Durin::VulkanRHI
 		const auto Result = WaitForSyncPoint(Tail, UINT64_MAX);
 		require(Result == ERHIGPUWaitResult::Complete || bFailed);
 	}
-
-	auto FVulkanQueue::GetPendingSubmissionCount() const -> uint64
-	{
-		CheckRHIExecutionThread();
-		return PendingInterrupt.Count.load();
-	}
 } // namespace Durin::VulkanRHI

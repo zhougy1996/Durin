@@ -26,7 +26,7 @@ namespace Durin
 		auto GetQueue() const -> MTL::CommandQueue* { return Queue.get(); }
 		void WaitForIdle();
 		void Submit(FBatches Batches) override;
-		void Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
+		void Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners* Owners,
 			MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr);
 		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
 		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
@@ -51,7 +51,6 @@ namespace Durin
 	// It deliberately contains no command buffer, avoiding a handler ownership cycle.
 	struct FMetalSubmissionOwners
 	{
-		FMetalDiagnostics::FClock::time_point CommitTime;
 		struct FReadback
 		{
 			FMetalReadbackLease Staging;

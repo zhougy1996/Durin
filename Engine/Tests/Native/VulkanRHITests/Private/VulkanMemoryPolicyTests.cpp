@@ -44,14 +44,6 @@ namespace Durin::VulkanRHI
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FOwnershipReadParameters)
 
-		void SubmitAndWaitForDriver(FRHICommandListExecutor& Executor)
-		{
-			Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-			Executor.ExecuteSynchronousOperation(false, [] {
-				GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetSubmissionCoordinator().DrainSubmissions();
-			});
-		}
-
 		auto CheckNativeComputeWait(const char* Policy, bool bSameFamily, std::optional<bool> TransferSync2 = {}, bool bRHITransfer = false, bool bThreaded = false, bool bFinite = false) -> void
 		{
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
@@ -1393,7 +1385,6 @@ namespace Durin::VulkanRHI
 				auto Drain = [&] {
 					Executor.ExecuteSynchronousOperation(false, [] {
 						WaitForAllVulkanSubmissionsForTesting();
-						EXPECT_EQ(GetVulkanCompletionTestStats().PendingSubmissionCount, 0u);
 					});
 				};
 				SubmitAndWaitForDriver(Executor);
@@ -1759,9 +1750,8 @@ namespace Durin::VulkanRHI
 				Device->GetReadbackArena().ReclaimCompleted();
 				GDynamicRHI->RHICollectCompletedResources();
 				Device->WaitUntilIdle();
-				const auto Completion = GetVulkanCompletionTestStats();
-				EXPECT_EQ(Completion.PendingSubmissionCount, 0u);
-				EXPECT_EQ(Completion.CompletedToken, Completion.LastSubmittedToken);
+				const auto& Queue = *Device->GetGraphicsQueue();
+				EXPECT_EQ(Queue.GetCompletedTimelineSemaphoreValue(), Queue.GetLastSubmittedTimelineSemaphoreValue());
 				const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
 				EXPECT_EQ(Memory.RetirementPendingCount, 0u);
 				for (const auto& Class : Memory.Classes) EXPECT_EQ(Class.ArenaLiveBytes, 0u);
@@ -2419,14 +2409,14 @@ namespace Durin::VulkanRHI
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 				ERHISubmitFlags::SubmitToGPU);
 
-			const FVulkanCompletionTestStats Submitted =
-				GetVulkanCompletionTestStats();
-			EXPECT_GT(Submitted.LastSubmittedToken, 0u);
-			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Pending).Value, Submitted.LastSubmittedToken);
-			EXPECT_GT(Submitted.PendingSubmissionCount, 0u);
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			const auto& Queue = *Device.GetGraphicsQueue();
+			const auto Submitted = Queue.GetLastSubmittedTimelineSemaphoreValue();
+			EXPECT_GT(Submitted, 0u);
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Pending).Value, Submitted);
 			const auto SyncPoint = GetLastVulkanSyncPointForTesting();
 			EXPECT_EQ(SyncPoint.GetState(), ERHIGPUSubmissionState::Submitted);
-			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value, Submitted.LastSubmittedToken);
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value, Submitted);
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			ASSERT_EQ(Queues.Queues.size(), 1u);
 			EXPECT_EQ(Queues.Graphics, Queues.Compute);
@@ -2438,23 +2428,19 @@ namespace Durin::VulkanRHI
 			// Only the caller owns the wrapper. Its allocation is protected
 			// independently by the physical queue's end-of-pipe cut.
 			EXPECT_EQ(Buffer->GetRefCount(), 1u);
-			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 
 			Buffer = nullptr;
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources).Wait();
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());
 			EXPECT_GT(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
-			const auto Marker = Device.GetGraphicsQueue()->GetLastSubmittedTimelineSemaphoreValue();
-			EXPECT_GT(Marker, Submitted.LastSubmittedToken);
+			const auto Marker = Queue.GetLastSubmittedTimelineSemaphoreValue();
+			EXPECT_GT(Marker, Submitted);
 
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(SyncPoint, 1'000'000'000), ERHIGPUWaitResult::Complete);
 			ReleaseCompletedVulkanResourcesForTesting();
 			Device.WaitUntilIdle();
 			EXPECT_EQ(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 0u);
-			const FVulkanCompletionTestStats Completed =
-				GetVulkanCompletionTestStats();
-			EXPECT_EQ(Completed.CompletedToken, Marker);
-			EXPECT_EQ(Completed.PendingSubmissionCount, 0u);
+			EXPECT_EQ(Queue.GetCompletedTimelineSemaphoreValue(), Marker);
 			EXPECT_EQ(SyncPoint.GetState(), ERHIGPUSubmissionState::Complete);
 			EXPECT_TRUE(SyncPoint.IsRetirementEligible());
 		});
@@ -2465,7 +2451,8 @@ namespace Durin::VulkanRHI
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
-			uint64 PreviousSubmittedToken = GetVulkanCompletionTestStats().LastSubmittedToken;
+			const auto& Queue = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetGraphicsQueue();
+			uint64 PreviousSubmittedToken = Queue.GetLastSubmittedTimelineSemaphoreValue();
 			for (uint32 Frame = 0; Frame < 5; ++Frame)
 			{
 				// The executor owns the monotonic frame number used in production.
@@ -2473,19 +2460,15 @@ namespace Durin::VulkanRHI
 					ERHISubmitFlags::BeginFrame);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::EndFrame | ERHISubmitFlags::DeleteResources);
-				const FVulkanCompletionTestStats Statistics =
-					GetVulkanCompletionTestStats();
-				EXPECT_GT(Statistics.LastSubmittedToken, PreviousSubmittedToken);
-				EXPECT_LE(Statistics.CompletedToken, Statistics.LastSubmittedToken);
-				PreviousSubmittedToken = Statistics.LastSubmittedToken;
+				const auto Submitted = Queue.GetLastSubmittedTimelineSemaphoreValue();
+				EXPECT_GT(Submitted, PreviousSubmittedToken);
+				EXPECT_LE(Queue.GetCompletedTimelineSemaphoreValue(), Submitted);
+				PreviousSubmittedToken = Submitted;
 			}
 
 			WaitForAllVulkanSubmissionsForTesting();
-			const FVulkanCompletionTestStats Completed =
-				GetVulkanCompletionTestStats();
-			EXPECT_EQ(Completed.LastSubmittedToken, PreviousSubmittedToken);
-			EXPECT_EQ(Completed.CompletedToken, PreviousSubmittedToken);
-			EXPECT_EQ(Completed.PendingSubmissionCount, 0u);
+			EXPECT_EQ(Queue.GetLastSubmittedTimelineSemaphoreValue(), PreviousSubmittedToken);
+			EXPECT_EQ(Queue.GetCompletedTimelineSemaphoreValue(), PreviousSubmittedToken);
 		});
 	}
 } // namespace Durin::VulkanRHI

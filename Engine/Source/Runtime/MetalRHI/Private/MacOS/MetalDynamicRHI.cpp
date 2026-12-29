@@ -191,7 +191,7 @@ namespace Durin
 #endif
 				auto Supported = Profile.Capabilities();
 				if (bPlacement) Supported.MinTransientBufferAliasingBytes = 16u << 10;
-				State->TimingPool = FMetalGPUTimingPool::Create(*Device.get(), State->Diagnostics);
+				State->TimingPool = FMetalGPUTimingPool::Create(*Device.get());
 				if (State->TimingPool)
 				{
 					Supported.bSupportsGPUTimestamps = true;
@@ -219,7 +219,7 @@ namespace Durin
 						}
 					if (!Pool->Next)
 					{
-						Pool->Next = FMetalGPUTimingPool::Create(*Device.get(), State->Diagnostics);
+						Pool->Next = FMetalGPUTimingPool::Create(*Device.get());
 						if (!Pool->Next) RHITerminateOnFailure("Metal timestamp pool growth", "counter set unavailable");
 					}
 					auto Next = Pool->Next;
@@ -244,21 +244,11 @@ namespace Durin
 				return Backend;
 			}
 
-			auto RHIGetGPUTimingResult(const FRHIGPUTimingQuery* Query) const -> FRHIGPUTimingResult override
+			auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override
 			{
-				const auto Result = FDynamicRHI::RHIGetGPUTimingResult(Query);
-				if (State && State->Diagnostics->bEnabled)
-				{
-					auto& Stats = *State->Diagnostics;
-					std::lock_guard Lock(Stats.Mutex);
-					++Stats.Timing.ResultPollCount;
-					if (Result.State == ERHIGPUTimingResultState::Ready) ++Stats.Timing.ReadyResultCount;
-				}
-				return Result;
-			}
-
-			auto CaptureMemoryLocked() const -> FRHIMemoryStatistics
-			{
+				if (!State || !State->Diagnostics->bEnabled) return {};
+				std::lock_guard Lock(State->Mutex);
+				std::lock_guard StatsLock(State->Diagnostics->Mutex);
 				auto Result = State->Diagnostics->Memory;
 				Result.RetirementPendingCount = State->PendingCallbacks;
 				if (PrivateHeaps)
@@ -266,14 +256,6 @@ namespace Durin
 				Result.HeapCount = 1;
 				Result.Heaps[0] = {Device->currentAllocatedSize(), Device->recommendedMaxWorkingSetSize()};
 				return Result;
-			}
-
-			auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override
-			{
-				if (!State || !State->Diagnostics->bEnabled) return {};
-				std::lock_guard Lock(State->Mutex);
-				std::lock_guard StatsLock(State->Diagnostics->Mutex);
-				return CaptureMemoryLocked();
 			}
 
 			void RHIResetMemoryStatistics() override
@@ -288,40 +270,10 @@ namespace Durin
 
 			auto RHIGetDiagnosticSnapshot() const -> FRHIDiagnosticSnapshot override
 			{
-				if (!State || !State->Diagnostics->bEnabled)
-				{
-					auto Result = FDynamicRHI::RHIGetDiagnosticSnapshot();
-					Result.Availability.bDebugUtilsSupported = true;
-					return Result;
-				}
-				FRHIDiagnosticSnapshot Result;
-				Result.Availability = {.bRequested = true, .bDebugUtilsSupported = true, .bDebugUtilsActive = true};
-				Result.PipelineCache = RHIGetPipelineCacheStatistics();
-				auto& Stats = *State->Diagnostics;
-				std::lock_guard Lock(State->Mutex);
-				std::lock_guard StatsLock(Stats.Mutex);
-				Result.Memory = CaptureMemoryLocked();
-				Result.Naming = Stats.Naming;
-				Result.Timing = Stats.Timing;
-				Result.Completion = Stats.Completion;
-				Result.Completion.CompletedToken = State->Timeline->GetCompletedValue();
-				Result.Completion.PendingSubmissions = State->PendingCallbacks;
+				auto Result = FDynamicRHI::RHIGetDiagnosticSnapshot();
+				const bool Enabled = State && State->Diagnostics->bEnabled;
+				Result.Availability = {.bRequested = Enabled, .bDebugUtilsSupported = true, .bDebugUtilsActive = Enabled};
 				return Result;
-			}
-
-			void RHIResetDiagnosticStatistics() override
-			{
-				FDynamicRHI::RHIResetDiagnosticStatistics();
-				if (!State) return;
-				auto& Stats = *State->Diagnostics;
-				std::lock_guard Lock(Stats.Mutex);
-				const auto Depth = Stats.Naming.ActiveRegionDepth;
-				Stats.Naming = {.LabelBegins = Depth, .ActiveRegionDepth = Depth, .RegionHighWater = Depth};
-				const auto& T = Stats.Timing;
-				Stats.Timing = {.IntervalCapacity = T.IntervalCapacity, .AllocatedPages = T.AllocatedPages,
-					.LiveIntervals = T.LiveIntervals, .PendingIntervals = T.PendingIntervals,
-					.ReadyIntervals = T.ReadyIntervals, .IntervalHighWater = T.LiveIntervals};
-				Stats.Completion = {.LastSubmittedToken = Stats.Completion.LastSubmittedToken};
 			}
 
 			auto RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics override

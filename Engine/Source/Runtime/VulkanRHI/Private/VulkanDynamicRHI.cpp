@@ -261,12 +261,6 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
-	auto FVulkanDynamicRHI::RHIGetGPUTimingResult(
-		const FRHIGPUTimingQuery* Query) const -> FRHIGPUTimingResult
-	{
-		return Query ? Query->GetResult() : FRHIGPUTimingResult{};
-	}
-
 	auto FVulkanDynamicRHI::RHIEndFrame() -> void
 	{
 		CheckRHIExecutionThread();
@@ -290,7 +284,7 @@ namespace Durin::VulkanRHI
 		-> FRHIDiagnosticSnapshot
 	{
 		CheckRHIExecutionThread();
-		FRHIDiagnosticSnapshot Result;
+		auto Result = Device ? FDynamicRHI::RHIGetDiagnosticSnapshot() : FRHIDiagnosticSnapshot{};
 		Result.Availability = {
 				.bRequested = DiagnosticAvailability.bRequested,
 				.bDebugUtilsSupported = DiagnosticAvailability.bDebugUtilsSupported,
@@ -299,70 +293,13 @@ namespace Durin::VulkanRHI
 				.bValidationLayerActive = DiagnosticAvailability.bValidationLayerActive,
 				.bMessengerActive = DiagnosticAvailability.bMessengerActive,
 		};
-		if (!Device) return Result;
-		Result.PipelineCache = Device->GetPipelineCacheStatistics();
-		Result.Memory = GetRHIMemoryStatistics();
-		const auto& Graphics = *Device->GetGraphicsQueue();
-		Result.Completion = {
-				.LastSubmittedToken = Graphics.GetLastSubmittedTimelineSemaphoreValue(),
-				.CompletedToken = Graphics.GetCompletedTimelineSemaphoreValue(),
-				.PendingSubmissions = Graphics.GetPendingSubmissionCount(),
-		};
-		const FVulkanDebugMessageStatistics Messages =
-			DebugCallbackState.Snapshot();
-		Result.Messages = {
-				.Total = Messages.TotalCount,
-				.Error = Messages.ErrorCount,
-				.Warning = Messages.WarningCount,
-				.Information = Messages.InformationCount,
-				.Verbose = Messages.VerboseCount,
-				.General = Messages.GeneralCount,
-				.Validation = Messages.ValidationCount,
-				.Performance = Messages.PerformanceCount,
-				.Truncation = Messages.TruncatedCount,
-				.RecursionDrop = Messages.RecursionDropCount,
-		};
-		const FVulkanDebugUtilsStatistics Naming = DebugUtils.Snapshot();
-		Result.Naming = {
-				.NamingAttempts = Naming.NamingAttemptCount,
-				.NamingFailures = Naming.NamingFailureCount,
-				.NamingUnavailableSkips = Naming.NamingUnavailableSkipCount,
-				.LabelBegins = Naming.LabelBeginCount,
-				.LabelEnds = Naming.LabelEndCount,
-				.LabelUnavailableSkips = Naming.LabelUnavailableSkipCount,
-				.ActiveRegionDepth = Naming.ActiveLabelDepth,
-				.RegionHighWater = Naming.LabelHighWater,
-		};
-		const FVulkanGPUTimingStatistics Timing =
-			Device->GetGPUTimingManager().Snapshot();
-		Result.Timing = {
-				.IntervalCapacity = Timing.IntervalCapacity,
-				.AllocatedPages = Timing.AllocatedPages,
-				.LiveIntervals = Timing.LiveIntervals,
-				.PendingIntervals = Timing.PendingIntervals,
-				.ReadyIntervals = Timing.ReadyIntervals,
-				.IntervalHighWater = Timing.IntervalHighWater,
-				.ExhaustionCount = Timing.ExhaustionCount,
-				.AllocationFailureCount = Timing.AllocationFailureCount,
-				.ReuseCount = Timing.ReuseCount,
-				.ResultPollCount = Timing.ResultPollCount,
-				.ReadyResultCount = Timing.ReadyResultCount,
-				.ConversionOverflowCount = Timing.ConversionOverflowCount,
-		};
 		return Result;
 	}
 
 	auto FVulkanDynamicRHI::RHIResetDiagnosticStatistics() -> void
 	{
 		CheckRHIExecutionThread();
-		if (Device)
-		{
-			Device->ResetPipelineCacheStatistics();
-			ResetVulkanMemoryBaselineStatistics();
-			Device->GetGPUTimingManager().ResetStatistics();
-		}
-		DebugCallbackState.Reset();
-		DebugUtils.ResetStatistics();
+		if (Device) FDynamicRHI::RHIResetDiagnosticStatistics();
 	}
 
 	auto FVulkanDynamicRHI::RHIGetVkDevice() const -> vk::Device
@@ -489,7 +426,6 @@ namespace Durin::VulkanRHI
 			| VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
 			| VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
 		CreateInfo.pfnUserCallback = &VulkanDebugUtilsCallback;
-		CreateInfo.pUserData = &DebugCallbackState;
 		try
 		{
 			DebugMessenger = Instance.createDebugUtilsMessengerEXT(CreateInfo);

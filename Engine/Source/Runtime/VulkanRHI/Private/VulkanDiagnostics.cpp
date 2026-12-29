@@ -23,8 +23,6 @@ namespace Durin::VulkanRHI
 
 	namespace
 	{
-		thread_local bool GInsideVulkanDebugCallback = false;
-
 		auto BoundUtf8(std::string_view Text) -> std::array<char, 256>
 		{
 			std::array<char, 256> Buffer{};
@@ -35,26 +33,6 @@ namespace Durin::VulkanRHI
 					--End;
 			if (End != 0) std::memcpy(Buffer.data(), Text.data(), End);
 			return Buffer;
-		}
-
-		auto LogVulkanDebugMessage(
-			const FVulkanClassifiedDebugMessage& Message, void*) -> void
-		{
-			switch (Message.Severity)
-			{
-			case EVulkanDebugMessageSeverity::Verbose:
-				DURIN_TRACE("Vulkan diagnostic: {}", Message.Message);
-				break;
-			case EVulkanDebugMessageSeverity::Information:
-				DURIN_TRACE("Vulkan diagnostic: {}", Message.Message);
-				break;
-			case EVulkanDebugMessageSeverity::Warning:
-				DURIN_WARN("Vulkan diagnostic: {}", Message.Message);
-				break;
-			case EVulkanDebugMessageSeverity::Error:
-				DURIN_ERROR("Vulkan diagnostic: {}", Message.Message);
-				break;
-			}
 		}
 
 		auto GetAllocationSizeBucket(uint64 Size) -> uint32
@@ -70,22 +48,6 @@ namespace Durin::VulkanRHI
 			}
 			return Bucket;
 		}
-	}
-
-	auto FVulkanDebugCallbackState::SaturatingIncrement(
-		std::atomic<uint64>& Counter) -> void
-	{
-		uint64 Current = Counter.load(std::memory_order_relaxed);
-		while (Current != std::numeric_limits<uint64>::max()
-			&& !Counter.compare_exchange_weak(Current, Current + 1,
-				std::memory_order_relaxed, std::memory_order_relaxed))
-		{
-		}
-	}
-
-	auto FVulkanDebugUtils::Increment(std::atomic<uint64>& Counter) -> void
-	{
-		FVulkanDebugCallbackState::SaturatingIncrement(Counter);
 	}
 
 	auto FVulkanDebugUtils::SetExtensionActive(bool bActive) -> void
@@ -120,29 +82,17 @@ namespace Durin::VulkanRHI
 	auto FVulkanDebugUtils::NameObjectRaw(
 		vk::ObjectType Type, uint64 Handle, std::string_view Name) -> void
 	{
-		Increment(NamingAttemptCount);
-		if (!Device || !SetObjectName)
-		{
-			Increment(NamingUnavailableSkipCount);
-			return;
-		}
+		if (!CanNameObjects()) return;
 		const auto BoundedName = BoundUtf8(Name);
 		VkDebugUtilsObjectNameInfoEXT Info{
 			VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr,
 			static_cast<VkObjectType>(Type), Handle, BoundedName.data()};
-		const VkResult Result = SetObjectName(
-			static_cast<VkDevice>(Device), &Info);
-		if (Result != VK_SUCCESS) Increment(NamingFailureCount);
+		SetObjectName(static_cast<VkDevice>(Device), &Info);
 	}
 
 	auto FVulkanDebugUtils::InsertNameLabel(vk::CommandBuffer CommandBuffer, FName Name) -> void
 	{
-		if (!CommandBuffer || Name.IsNone()) return;
-		if (!InsertCommandLabel)
-		{
-			Increment(LabelUnavailableSkipCount);
-			return;
-		}
+		if (!CommandBuffer || !InsertCommandLabel || Name.IsNone()) return;
 		char Buffer[FName::StringBufferSize];
 		size_t Length = 0;
 		require(Name.TryWriteString(Buffer, Length));
@@ -150,44 +100,23 @@ namespace Durin::VulkanRHI
 		const VkDebugUtilsLabelEXT Label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
 			nullptr, BoundedName.data(), {0.18f, 0.55f, 0.95f, 1.0f}};
 		InsertCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer), &Label);
-		Increment(LabelInsertCount);
 	}
 
 	auto FVulkanDebugUtils::BeginLabel(
 		vk::CommandBuffer CommandBuffer, std::string_view Name) -> bool
 	{
-		if (!CommandBuffer) return false;
-		if (!BeginCommandLabel)
-		{
-			Increment(LabelUnavailableSkipCount);
-			return false;
-		}
+		if (!CommandBuffer || !BeginCommandLabel || !EndCommandLabel) return false;
 		const auto BoundedName = BoundUtf8(Name.empty() ? std::string_view("Unnamed") : Name);
 		VkDebugUtilsLabelEXT Label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
 			nullptr, BoundedName.data(), {0.18f, 0.55f, 0.95f, 1.0f}};
 		BeginCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer), &Label);
-		Increment(LabelBeginCount);
-		const uint64 Depth = ActiveLabelDepth.fetch_add(
-			1, std::memory_order_relaxed) + 1;
-		uint64 HighWater = LabelHighWater.load(std::memory_order_relaxed);
-		while (HighWater < Depth && !LabelHighWater.compare_exchange_weak(
-			HighWater, Depth, std::memory_order_relaxed,
-			std::memory_order_relaxed)) {}
 		return true;
 	}
 
 	auto FVulkanDebugUtils::EndLabel(vk::CommandBuffer CommandBuffer) -> void
 	{
-		if (!CommandBuffer || !EndCommandLabel)
-		{
-			Increment(LabelUnavailableSkipCount);
-			return;
-		}
+		if (!CommandBuffer || !EndCommandLabel) return;
 		EndCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer));
-		Increment(LabelEndCount);
-		const uint64 PreviousDepth = ActiveLabelDepth.fetch_sub(
-			1, std::memory_order_relaxed);
-		check(PreviousDepth != 0);
 	}
 
 	auto FVulkanDebugUtils::MakeInternalName(std::string_view Role) -> std::string
@@ -197,152 +126,36 @@ namespace Durin::VulkanRHI
 		return std::format("Durin.{}.{}", Role, Index);
 	}
 
-	auto FVulkanDebugUtils::Snapshot() const -> FVulkanDebugUtilsStatistics
-	{
-		return {
-			.NamingAttemptCount = NamingAttemptCount.load(std::memory_order_relaxed),
-			.NamingFailureCount = NamingFailureCount.load(std::memory_order_relaxed),
-			.NamingUnavailableSkipCount = NamingUnavailableSkipCount.load(std::memory_order_relaxed),
-			.LabelBeginCount = LabelBeginCount.load(std::memory_order_relaxed),
-			.LabelEndCount = LabelEndCount.load(std::memory_order_relaxed),
-			.LabelInsertCount = LabelInsertCount.load(std::memory_order_relaxed),
-			.LabelUnavailableSkipCount = LabelUnavailableSkipCount.load(std::memory_order_relaxed),
-			.ActiveLabelDepth = ActiveLabelDepth.load(std::memory_order_relaxed),
-			.LabelHighWater = LabelHighWater.load(std::memory_order_relaxed),
-		};
-	}
-
-	auto FVulkanDebugUtils::ResetStatistics() -> void
-	{
-		NamingAttemptCount.store(0, std::memory_order_relaxed);
-		NamingFailureCount.store(0, std::memory_order_relaxed);
-		NamingUnavailableSkipCount.store(0, std::memory_order_relaxed);
-		LabelBeginCount.store(0, std::memory_order_relaxed);
-		LabelEndCount.store(0, std::memory_order_relaxed);
-		LabelInsertCount.store(0, std::memory_order_relaxed);
-		LabelUnavailableSkipCount.store(0, std::memory_order_relaxed);
-		LabelHighWater.store(
-			ActiveLabelDepth.load(std::memory_order_relaxed),
-			std::memory_order_relaxed);
-	}
-
-	auto FVulkanDebugCallbackState::HandleMessage(
-		vk::DebugUtilsMessageSeverityFlagBitsEXT Severity,
-		vk::DebugUtilsMessageTypeFlagsEXT Types,
-		const char* Message,
-		FVulkanDebugMessageSink Sink,
-		void* SinkUserData) -> void
-	{
-		if (GInsideVulkanDebugCallback)
-		{
-			SaturatingIncrement(RecursionDropCount);
-			return;
-		}
-		struct FRecursionScope
-		{
-			FRecursionScope() { GInsideVulkanDebugCallback = true; }
-			~FRecursionScope() { GInsideVulkanDebugCallback = false; }
-		} RecursionScope;
-
-		FVulkanClassifiedDebugMessage Classified;
-		switch (Severity)
-		{
-		case vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose:
-			Classified.Severity = EVulkanDebugMessageSeverity::Verbose;
-			SaturatingIncrement(VerboseCount);
-			break;
-		case vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning:
-			Classified.Severity = EVulkanDebugMessageSeverity::Warning;
-			SaturatingIncrement(WarningCount);
-			break;
-		case vk::DebugUtilsMessageSeverityFlagBitsEXT::eError:
-			Classified.Severity = EVulkanDebugMessageSeverity::Error;
-			SaturatingIncrement(ErrorCount);
-			break;
-		case vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo:
-		default:
-			Classified.Severity = EVulkanDebugMessageSeverity::Information;
-			SaturatingIncrement(InformationCount);
-			break;
-		}
-		SaturatingIncrement(TotalCount);
-
-		Classified.bGeneral = static_cast<bool>(
-			Types & vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral);
-		Classified.bValidation = static_cast<bool>(
-			Types & vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation);
-		Classified.bPerformance = static_cast<bool>(
-			Types & vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance);
-		if (!Classified.bGeneral && !Classified.bValidation
-			&& !Classified.bPerformance)
-		{
-			Classified.bGeneral = true;
-		}
-		if (Classified.bGeneral) SaturatingIncrement(GeneralCount);
-		if (Classified.bValidation) SaturatingIncrement(ValidationCount);
-		if (Classified.bPerformance) SaturatingIncrement(PerformanceCount);
-
-		const char* SafeMessage = Message ? Message : "<no message>";
-		size_t MessageLength = 0;
-		while (MessageLength <= FVulkanClassifiedDebugMessage::MaximumMessageBytes
-			&& SafeMessage[MessageLength] != '\0')
-		{
-			++MessageLength;
-		}
-		if (MessageLength > FVulkanClassifiedDebugMessage::MaximumMessageBytes)
-		{
-			MessageLength = FVulkanClassifiedDebugMessage::MaximumMessageBytes;
-			Classified.bTruncated = true;
-			SaturatingIncrement(TruncatedCount);
-		}
-		Classified.Message = std::string_view(SafeMessage, MessageLength);
-		if (Sink) Sink(Classified, SinkUserData);
-	}
-
-	auto FVulkanDebugCallbackState::Snapshot() const
-		-> FVulkanDebugMessageStatistics
-	{
-		return {
-			.TotalCount = TotalCount.load(std::memory_order_relaxed),
-			.VerboseCount = VerboseCount.load(std::memory_order_relaxed),
-			.InformationCount = InformationCount.load(std::memory_order_relaxed),
-			.WarningCount = WarningCount.load(std::memory_order_relaxed),
-			.ErrorCount = ErrorCount.load(std::memory_order_relaxed),
-			.GeneralCount = GeneralCount.load(std::memory_order_relaxed),
-			.ValidationCount = ValidationCount.load(std::memory_order_relaxed),
-			.PerformanceCount = PerformanceCount.load(std::memory_order_relaxed),
-			.TruncatedCount = TruncatedCount.load(std::memory_order_relaxed),
-			.RecursionDropCount = RecursionDropCount.load(std::memory_order_relaxed),
-		};
-	}
-
-	auto FVulkanDebugCallbackState::Reset() -> void
-	{
-		TotalCount.store(0, std::memory_order_relaxed);
-		VerboseCount.store(0, std::memory_order_relaxed);
-		InformationCount.store(0, std::memory_order_relaxed);
-		WarningCount.store(0, std::memory_order_relaxed);
-		ErrorCount.store(0, std::memory_order_relaxed);
-		GeneralCount.store(0, std::memory_order_relaxed);
-		ValidationCount.store(0, std::memory_order_relaxed);
-		PerformanceCount.store(0, std::memory_order_relaxed);
-		TruncatedCount.store(0, std::memory_order_relaxed);
-		RecursionDropCount.store(0, std::memory_order_relaxed);
-	}
-
 	VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDebugUtilsCallback(
 		VkDebugUtilsMessageSeverityFlagBitsEXT Severity,
-		VkDebugUtilsMessageTypeFlagsEXT Types,
+		VkDebugUtilsMessageTypeFlagsEXT,
 		const VkDebugUtilsMessengerCallbackDataEXT* CallbackData,
-		void* UserData)
+		void*)
 	{
-		if (auto* State = static_cast<FVulkanDebugCallbackState*>(UserData))
+		static thread_local bool InsideCallback = false;
+		if (InsideCallback) return VK_FALSE;
+		struct FRecursionScope
 		{
-			State->HandleMessage(
-				static_cast<vk::DebugUtilsMessageSeverityFlagBitsEXT>(Severity),
-				static_cast<vk::DebugUtilsMessageTypeFlagsEXT>(Types),
-				CallbackData ? CallbackData->pMessage : nullptr,
-				&LogVulkanDebugMessage);
+			FRecursionScope() { InsideCallback = true; }
+			~FRecursionScope() { InsideCallback = false; }
+		} RecursionScope;
+
+		constexpr size_t MaximumMessageBytes = 4096;
+		const char* Text = CallbackData && CallbackData->pMessage ? CallbackData->pMessage : "<no message>";
+		size_t Length = 0;
+		while (Length < MaximumMessageBytes && Text[Length] != '\0') ++Length;
+		const std::string_view Message(Text, Length);
+		switch (Severity)
+		{
+		case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
+			DURIN_ERROR("Vulkan diagnostic: {}", Message);
+			break;
+		case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
+			DURIN_WARN("Vulkan diagnostic: {}", Message);
+			break;
+		default:
+			DURIN_TRACE("Vulkan diagnostic: {}", Message);
+			break;
 		}
 		return VK_FALSE;
 	}

@@ -48,7 +48,7 @@ namespace Durin
 		{
 		public:
 			explicit FMetalCommandContext(std::shared_ptr<FMetalSubmissionState> InState)
-				: State(std::move(InState)), Labels(*State->Diagnostics) {}
+				: State(std::move(InState)) {}
 
 			~FMetalCommandContext() override
 			{
@@ -113,9 +113,8 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && State->TimingPool
-					&& Timing->Pool->Diagnostics == State->Diagnostics,
-					"Metal timing requires a live device query outside a render pass.");
+				requiref(Timing && State->TimingPool,
+					"Metal timing requires a Metal query and GPU timestamp support.");
 				RecordTimingSample(*Timing, false);
 			}
 			auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
