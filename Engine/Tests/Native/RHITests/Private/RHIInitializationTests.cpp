@@ -49,8 +49,8 @@ namespace Durin
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
 			auto Submit(FBatches) -> void override {}
 			auto RHIEndFrame() -> void override {}
-			auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override {}
-			auto RHIEndDiagnosticRegion() -> void override {}
+			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
+			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo& InInfo, FName InName) -> void override {}
 			auto RHIEndRenderPass() -> void override {}
 			auto RHIBeginDrawingViewport(FRHIViewport* InViewport, FRHITexture* InRenderTargetRHI) -> void override {}

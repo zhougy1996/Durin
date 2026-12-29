@@ -7,8 +7,6 @@
 
 #include "VulkanPlatform.h"
 
-#include "VulkanRHIAPI.h"
-
 #include "VulkanCommon.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanShader.h"
@@ -47,7 +45,6 @@ namespace Durin::VulkanRHI
 		const FVulkanLayout& Layout;
 		vk::Pipeline Pipeline{};
 		FComputePipelineStateKey Key;
-		friend struct FVulkanPipelineCacheTestAccess;
 		friend class FVulkanPipelineStateCacheManager;
 	};
 
@@ -98,7 +95,6 @@ namespace Durin::VulkanRHI
 		void DeleteVkPipeline();
 		FGraphicsPipelineStateKey Key;
 		friend struct FVulkanGraphicsIndex;
-		friend struct FVulkanPipelineCacheTestAccess;
 
 		friend class FVulkanPipelineStateCacheManager;
 	};
@@ -111,11 +107,11 @@ namespace Durin::VulkanRHI
 		~FVulkanPipelineStateCacheManager();
 
 		auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend;
-		VULKANRHI_API auto GetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
+		auto GetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
 			const FGraphicsPipelineStateKey& Key, std::string_view DebugName,
 			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime)
 			-> TRefCountPtr<FVulkanGraphicsPipelineState>;
-		VULKANRHI_API auto GetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer,
+		auto GetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer,
 			const FComputePipelineStateKey& Key, std::string_view DebugName)
 			-> TRefCountPtr<FVulkanComputePipelineState>;
 
@@ -149,7 +145,7 @@ namespace Durin::VulkanRHI
 		std::shared_ptr<FVulkanGraphicsIndex> GraphicsIndex;
 		// Protects native residency and publication. Release before waiting for CreationMutex.
 		std::recursive_mutex CacheMutex;
-		size_t GraphicsCapacity = 2048;
+		static constexpr size_t GraphicsCapacity = 2048;
 		FGraphicsLRU LRU;
 		// Non-owning. CacheMutex serializes acquisition, replacement and destructor removal.
 		std::unordered_map<FComputePipelineStateKey, FVulkanComputePipelineState*, FComputePipelineStateKeyHasher> ComputePipelineEntries;
@@ -158,8 +154,6 @@ namespace Durin::VulkanRHI
 		vk::PipelineCache GlobalPSOCache{};
 		std::optional<FXxHash128> LoadedPipelineCacheHash;
 		std::mutex CreationMutex;
-		const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE* PipelineDispatch;
-		friend struct FVulkanPipelineCacheTestAccess;
 	};
 
 }

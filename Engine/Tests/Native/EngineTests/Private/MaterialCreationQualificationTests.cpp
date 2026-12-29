@@ -113,7 +113,8 @@ namespace Durin
 		{
 			FMaterialMeasurementLifetime Life;
 
-			if (Round == 0) Manifest << GetVulkanDeviceDescriptionForTiming();
+			const FCreationAdapter Adapter;
+			if (Round == 0) Adapter.Write(Manifest);
 
 
 			EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
@@ -160,7 +161,7 @@ namespace Durin
 			{
 				std::array<uint64, 4> RenderTimes{};
 				const auto BeforeSerial = GCommandListExecutor.GetLastSubmittedSerial();
-				FCreationMemorySampler MemorySampler;
+				FCreationMemorySampler MemorySampler(Adapter.Luid);
 				const auto ProducerStart = VulkanCreationTimestamp();
 				EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
 					RenderTimes[0] = VulkanCreationTimestamp();

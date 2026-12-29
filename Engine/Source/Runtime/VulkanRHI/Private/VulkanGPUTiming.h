@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 
 #include "RHI.h"
 
@@ -15,30 +14,13 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanCommandBuffer;
 	class FVulkanDevice;
-	class FVulkanDynamicRHI;
 	class FVulkanQueue;
 	class FVulkanGPUTimingManager;
-
-	VULKANRHI_API auto ConvertVulkanTimestampDuration(
-		uint64 Begin, uint64 End, uint32 ValidBits, double NanosecondsPerTick,
-		bool& bOutOverflow) -> uint64;
-
-	// Comparable only on the same logical device, within one common counter period.
-	struct FVulkanDeviceInterval
-	{
-		FRHIQueueId Queue;
-		uint64 Begin;
-		uint64 End;
-		uint32 ValidBits;
-		double NanosecondsPerTick;
-		uint64 EndSubmissionValue = 0;
-	};
 
 	class FVulkanGPUTimingQuery final : public FRHIGPUTimingQuery
 	{
 	public:
 		~FVulkanGPUTimingQuery() override;
-		VULKANRHI_API auto GetDeviceInterval() const -> std::optional<FVulkanDeviceInterval>;
 
 	private:
 		FVulkanGPUTimingQuery(FVulkanGPUTimingManager& InManager,
@@ -50,13 +32,10 @@ namespace Durin::VulkanRHI
 		uint32 Generation = 0;
 		FRHIQueueId RecordingQueue;
 		uint32 TimestampValidBits = 0;
-		uint64 EndSubmissionValue = 0;
-		std::array<uint64, 2> Ticks{};
 		bool bNeedsResult = false;
-		bool bSubmitted = false;
-		auto SetReady(uint64 DurationNanoseconds) -> void
+		auto SetReady(const std::array<uint64, 2>& Ticks, double Period, bool bSharedClock) -> void
 		{
-			PublishReady(DurationNanoseconds);
+			PublishTimestamps(RecordingQueue, Ticks[0], Ticks[1], TimestampValidBits, Period, bSharedClock);
 		}
 		auto SetInvalid() -> void { PublishInvalid(); }
 
@@ -69,12 +48,11 @@ namespace Durin::VulkanRHI
 		explicit FVulkanGPUTimingManager(FVulkanDevice& InDevice);
 		~FVulkanGPUTimingManager();
 
-		VULKANRHI_API auto CreateQuery() noexcept -> TRefCountPtr<FVulkanGPUTimingQuery>;
+		auto CreateQuery() noexcept -> TRefCountPtr<FVulkanGPUTimingQuery>;
 		auto Begin(FVulkanQueue& Queue, FVulkanCommandBuffer& CommandBuffer,
 			FVulkanGPUTimingQuery& Query) -> void;
 		auto End(FVulkanQueue& Queue, FVulkanCommandBuffer& CommandBuffer,
 			FVulkanGPUTimingQuery& Query) -> void;
-		auto MarkSubmitted(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries, uint64 Value) -> void;
 		auto ResolveCompleted(std::vector<TRefCountPtr<FVulkanGPUTimingQuery>>& Queries) -> bool;
 		auto Discard(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void;
 

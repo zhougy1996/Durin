@@ -6,7 +6,7 @@ and diagnostic shutdown ownership.
 
 Modules: RHI, VulkanRHI, MetalRHI, RenderCore, ApplicationCore
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Portable RHI validation
 
@@ -58,8 +58,8 @@ supported backend from starting.
 
 When the instance enables `VK_EXT_debug_utils`, Vulkan attempts to create a
 messenger and loads device naming and label functions independently of that
-attempt. The optional messenger is
-owned by `FVulkanDynamicRHI` and destroyed before its instance.
+attempt. The device owns naming and label dispatch. `FVulkanDynamicRHI`
+owns the optional messenger and destroys it before its instance.
 
 The callback is safe for arbitrary driver threads, never mutates backend state,
 and returns `VK_FALSE`. It maps Vulkan severity to the engine log, bounds text
@@ -89,34 +89,37 @@ buffers must change backend allocation identity when their backing set is
 recreated. Explicit view factories remain uncached for callers that request
 distinct logical view objects.
 
-`FRHICommandListBase::BeginDiagnosticRegion` and `EndDiagnosticRegion` record
-owned names and replay identically inline or on the RHI thread. Names and nesting
-depth do not gate admission. Empty names use `Unnamed`; Vulkan bounds native names
-to 255 UTF-8 bytes at a code-point boundary. The recorder ignores unmatched
-ends in all builds, including Shipping. Regular and render-pass subcommand lists
-append matching ends for any open regions before sealing. A
-child cannot close or leak regions into its parent. Immediate-list regions may
-remain open across dispatch, regular-list insertion, and GPU submissions on the
-same physical queue; names remain owned by the backend logical stack after replay.
+## GPU Breadcrumbs
 
-Regions may cross render-pass boundaries. Vulkan emits render-pass names as point
-markers, independently of public region nesting. Internal transfer labels remain
-nested pairs. RDG records the retained pass name around immediate, owned
-and upload work. Pass markers follow pipeline selection and remain local
-to the recording list.
+`FRHICommandListBase::BeginBreadcrumb(Name, Query)` opens a named GPU event.
+The optional query measures that same event. `EndBreadcrumb()` closes the
+innermost event on the recording list. Both commands reference one
+`FRHIBreadcrumbNode` with an owned name and an optional query reservation.
+The validation context forwards the same node to the backend on both edges.
+Discarding recorded work releases uncommitted reservations.
 
-Metal keeps logical names on the command context. The first encoder labels
-its command buffer. Each render, compute, transfer or timestamp encoder
-gets an operation label with the innermost region or render pass name when
-available. It pushes the full stack in order and pops it before ending.
-Region changes within an open render encoder update both stacks. A new
-encoder reopens the remaining logical names.
+Use `FRHIBreadcrumbScope` for lexical scopes. Its destructor verifies that
+the current node is the one it opened, even when nested names match. It skips
+untimed markers when command diagnostics are disabled. An explicit query still records. RDG uses
+the scope around immediate, owned and upload pass work after pipeline
+selection. Each list owns its nesting. Empty names become `Unnamed` and
+unmatched ends are ignored. Regular and render-pass child lists close open
+untimed markers at finish. An open timed event prevents sealing, dispatch
+and insertion of another list even inside an untimed child.
 
-Vulkan closes native region labels before sealing a command buffer and reopens
-the owned logical names in nesting order when the next command buffer begins.
-Open regions still forbid changing physical queues. GPU timing intervals retain
-their existing pairing, dispatch, submission, and physical-queue restrictions;
-relaxing label metadata does not relax query lifetime or synchronization.
+Untimed events can cross render passes, immediate dispatch and submissions on
+the same physical queue. Vulkan writes point labels for render-pass names
+and nested labels for internal transfers. Native names are limited to 255
+UTF-8 bytes at code-point boundaries. At command buffer switches, Vulkan
+closes and reopens labels from the active nodes without restarting queries.
+All events must close before a physical queue change.
+
+Metal keeps the optional encoder label and timing sample together in each
+stack entry. Each render, compute, transfer or timestamp encoder pushes the
+active groups in order and pops them before ending. The first encoder labels
+its command buffer. The operation label includes the innermost group or
+render pass when available. Timed entries retain the samples required by
+each command buffer they span even with labels disabled.
 
 ## GPU Timing
 
@@ -160,26 +163,30 @@ completes, before publishing the
 payload's logical sync points as successfully complete. Threaded Vulkan
 serializes interrupt-side resolution with recording and slot
 reuse. A result may already be ready by the time submission returns.
-The timing manager owns query slots and timestamp conversion. It does not
+The Vulkan timing manager owns query slots and reads completed timestamps. It does not
 maintain a separate completion timeline or pending-query owner list. Slot reuse requires
 completion and a released query generation. Growth does not wait for the GPU;
 native allocation failure or host OOM terminates through the common RHI boundary.
-Capacity statistics describe currently allocated storage.
 
-Each interval captures its recording queue's timestamp width and requires its
-end on the same physical queue. Timestamp subtraction masks both samples to
-that width and uses
-modular unsigned subtraction. Conversion multiplies once in extended precision,
-rounds to the nearest nanosecond, and saturates on overflow. Native ticks,
-query-pool handles, and queue properties remain backend-private.
+Each interval begins and ends on the same physical queue. The backend can
+publish a duration directly or submit both timestamps with the queue identity,
+counter width, tick period and shared-clock availability. RHI uses modular
+subtraction at the recording queue's width for individual durations, rounds
+to the nearest nanosecond and saturates on overflow. Native query pools stay
+in the backend. Consumers see durations and relative intervals only.
+
+`FRHIGPUProfiler::ResolveTimeline` reads completed queries from one capture
+before the caller reuses them. It never submits or waits for GPU work.
+On `Ready`, each `FRHIGPUInterval` identifies its physical queue and gives
+nanosecond offsets from the first query's start. The profiler uses the
+narrowest participating counter width and rejects endpoints outside the
+first half of that period. Compare intervals from the same capture to
+measure overlap, gap and union duration. Duration-only results yield
+`Unsupported` for timeline comparisons.
 
 For comparisons across submissions Vulkan enables `VK_KHR_calibrated_timestamps`
-when available, with `VK_EXT_calibrated_timestamps` as fallback. Only a ready
-query on such a device exposes a backend-private device interval. The timing
-manager snapshots the raw endpoints, queue identity, valid width and period
-under its resolution lock. Consumers compare intervals from one logical device
-using the narrowest participating width and a bounded capture window. Without
-either extension, ordinary duration queries remain available. See the
+when available, with `VK_EXT_calibrated_timestamps` as fallback.
+Without either extension, Vulkan publishes ordinary durations only. See the
 [Vulkan timestamp query rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
 and the [RDG measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
 
@@ -270,6 +277,8 @@ same ordering.
 ## Related Code
 
 - `Engine/Source/Runtime/RHI/Public/DynamicRHI.h`
+- `Engine/Source/Runtime/RHI/Public/GPUProfiler.h`
+- `Engine/Source/Runtime/RHI/Private/GPUProfiler.cpp`
 - `Engine/Source/Runtime/RHI/Public/RHICommandList.h`
 - `Engine/Source/Runtime/RHI/Public/RHIResources.h`
 - `Engine/Source/Runtime/RHI/Private/DynamicRHI.cpp`

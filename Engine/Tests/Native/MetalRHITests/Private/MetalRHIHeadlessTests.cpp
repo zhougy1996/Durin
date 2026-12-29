@@ -359,10 +359,10 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			EXPECT_EQ(Edge->GetDstPipelines(), Durin::ERHIPipeline::Graphics);
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			const auto First = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
-			Commands.BeginDiagnosticRegion("Metal optional diagnostics");
-			Commands.BeginDiagnosticRegion("Nested region");
-			Commands.EndDiagnosticRegion();
-			Commands.EndDiagnosticRegion();
+			Commands.BeginBreadcrumb("Metal optional diagnostics");
+			Commands.BeginBreadcrumb("Nested region");
+			Commands.EndBreadcrumb();
+			Commands.EndBreadcrumb();
 			Commands.BeginTransition(Edge);
 			Commands.EndGPUSubmission();
 			const auto Second = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
@@ -1458,12 +1458,12 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 			ASSERT_TRUE(Output);
 			for (uint32 Iteration = 0; Iteration < 3; ++Iteration)
 			{
-				Commands.BeginGPUTimingQuery(Query);
+				Commands.BeginBreadcrumb("Query", Query);
 				Commands.BeginGPUSubmission({.Queue=Queue});
 				// Both query boundaries must close an active transfer before sampling.
 				const std::array<uint32, 2> Values{Iteration + 1, Iteration + 10};
 				Commands.WriteBuffer(Output.GetReference(), &Values[0], sizeof(uint32), 0);
-				Commands.BeginGPUTimingQuery(Nested);
+				Commands.BeginBreadcrumb("Nested", Nested);
 				// Exercise both a marker pair in one buffer and two partial buffers.
 				if (Iteration == 1)
 				{
@@ -1471,9 +1471,9 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 					Commands.BeginGPUSubmission({.Queue=Queue});
 				}
 				Commands.WriteBuffer(Output.GetReference(), &Values[1], sizeof(uint32), sizeof(uint32));
-				Commands.EndGPUTimingQuery(Nested);
+				Commands.EndBreadcrumb();
 				Commands.EndGPUSubmission();
-				Commands.EndGPUTimingQuery(Query);
+				Commands.EndBreadcrumb();
 				const auto Signal = Commands.BeginGPUSubmission({.Queue=Queue});
 				Commands.EndGPUSubmission();
 				Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
@@ -1500,12 +1500,12 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 			}
 			auto Overflow = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Overflow);
-			Commands.BeginDiagnosticRegion("Outer");
-			Commands.BeginDiagnosticRegion("Page2");
-			Commands.BeginGPUTimingQuery(Overflow);
-			Commands.EndGPUTimingQuery(Overflow);
-			Commands.EndDiagnosticRegion();
-			Commands.EndDiagnosticRegion();
+			Commands.BeginBreadcrumb("Outer");
+			Commands.BeginBreadcrumb("Page2");
+			Commands.BeginBreadcrumb("Overflow", Overflow);
+			Commands.EndBreadcrumb();
+			Commands.EndBreadcrumb();
+			Commands.EndBreadcrumb();
 			const auto Fence = Commands.BeginGPUSubmission({.Queue=Queue});
 			Commands.EndGPUSubmission();
 			Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
@@ -1524,8 +1524,8 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			Query = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Query);
-			Commands.BeginGPUTimingQuery(Query);
-			Commands.EndGPUTimingQuery(Query);
+			Commands.BeginBreadcrumb("Query", Query);
+			Commands.EndBreadcrumb();
 			Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
 		});
 		DeviceScope.reset();

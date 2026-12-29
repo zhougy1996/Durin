@@ -55,7 +55,8 @@ namespace Durin
 			{
 				const FMetalAutoreleasePool Pool;
 				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
-				for (const auto& Sample : OpenTimingQueries) Sample.Query->Complete(false);
+				for (const auto& Entry : Breadcrumbs.Active())
+					if (Entry.Timing.Query) Entry.Timing.Query->Complete(false);
 			}
 
 			auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
@@ -110,25 +111,29 @@ namespace Durin
 
 				bFrameOpen = false;
 			}
-			auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
+			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 			{
 				CheckRHIExecutionThread();
-				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
+				Breadcrumbs.Push(Node.Name);
+				if (!Node.Query) return;
+				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Node.Query.GetReference());
 				requiref(Timing && State->TimingPool,
 					"Metal timing requires a Metal query and GPU timestamp support.");
 				RecordTimingSample(*Timing, false);
 			}
-			auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
+			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 			{
 				CheckRHIExecutionThread();
-				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && !OpenTimingQueries.empty() && OpenTimingQueries.back().Query == Timing,
-					"Metal timing intervals must end in nesting order.");
-				require(Timing->CommitRecording());
-				RecordTimingSample(*Timing, true);
+				require(!Breadcrumbs.Active().empty());
+				auto* Timing = Breadcrumbs.Active().back().Timing.Query.GetReference();
+				require(Timing == Node.Query.GetReference());
+				if (Timing)
+				{
+					require(Timing->CommitRecording());
+					RecordTimingSample(*Timing, true);
+				}
+				Breadcrumbs.Pop();
 			}
-			auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override { CheckRHIExecutionThread(); Labels.Push(Name); }
-			auto RHIEndDiagnosticRegion() -> void override { CheckRHIExecutionThread(); Labels.Pop(); }
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> void override
 			{
 				CheckRHIExecutionThread();
@@ -693,8 +698,10 @@ namespace Durin
 				require(Active);
 				EndNonRenderEncoding();
 				// An interval still open at seal spans this buffer and keeps its end reservation.
-				for (auto& Sample : OpenTimingQueries)
+				for (auto& Entry : Breadcrumbs.Active())
 				{
+					auto& Sample = Entry.Timing;
+					if (!Sample.Query) continue;
 					Sample.Query->AddSubmission();
 					Active->GetOwners().TimingSamples.push_back(Sample);
 					Sample.bWholeBuffer = true;
@@ -712,15 +719,15 @@ namespace Durin
 				const bool bStandalone = !Active;
 				if (bStandalone) BeginRecording();
 				CurrentEncoder.EncodeTimestamp(*Active->Command.get(), Query, bEnd);
+				auto& Sample = Breadcrumbs.Active().back().Timing;
 				if (bEnd)
 				{
-					Active->GetOwners().TimingSamples.push_back({std::move(OpenTimingQueries.back().Query), bStandalone});
-					OpenTimingQueries.pop_back();
+					Active->GetOwners().TimingSamples.push_back({std::move(Sample.Query), bStandalone});
 				}
 				else
 				{
 					Query.BeginInterval();
-					OpenTimingQueries.push_back({&Query, bStandalone});
+					Sample = {&Query, bStandalone};
 				}
 				if (bStandalone) SealRecording();
 			}
@@ -732,15 +739,14 @@ namespace Durin
 			std::shared_ptr<void> ReplayOwner;
 			std::optional<FMetalPendingSubmission> Active;
 			bool bImplicitRenderSubmission = false;
-			FMetalEncoderLabels Labels;
-			FMetalCommandEncoder CurrentEncoder{Labels};
+			FMetalBreadcrumbs Breadcrumbs;
+			FMetalCommandEncoder CurrentEncoder{Breadcrumbs};
 			bool bFrameOpen = false;
 			FRHIRenderTargetLayout CurrentRenderTargetLayout;
 			bool bHasStencilPlane = false;
 			uint32 RenderWidth = 0;
 			uint32 RenderHeight = 0;
 			FMetalStateCache StateCache{CurrentEncoder};
-			std::vector<FMetalTimingSample> OpenTimingQueries;
 		};
 
 	}

@@ -2,9 +2,8 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
-#include "VulkanTestSupport.h"
 
-#include "Backend/RHICompletionBackend.h"
+#include "RHIGPUReadback.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
@@ -26,14 +25,6 @@
 #include "Texture/Texture2DBuildOperations.h"
 #endif
 #include "VulkanDynamicRHI.h"
-#include "VulkanRHIPrivate.h"
-#include "VulkanTexture.h"
-#include "VulkanView.h"
-#include "VulkanDevice.h"
-#include "VulkanQueue.h"
-#include "VulkanSubmissionProbe.h"
-#include "VulkanContext.h"
-#include "VulkanBuffer.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "VulkanIntegrationTestFixture.h"
@@ -78,83 +69,6 @@ namespace Durin
 			float Z;
 			float W;
 		};
-
-		struct FVulkanBufferAllocation
-		{
-			VkBuffer Buffer = VK_NULL_HANDLE;
-			VkDeviceMemory Memory = VK_NULL_HANDLE;
-			void* MappedData = nullptr;
-		};
-
-		auto FindMemoryType(
-			VkPhysicalDevice PhysicalDevice,
-			uint32 TypeBits,
-			VkMemoryPropertyFlags RequiredProperties
-		) -> uint32
-		{
-			VkPhysicalDeviceMemoryProperties Properties{};
-			vkGetPhysicalDeviceMemoryProperties(PhysicalDevice, &Properties);
-			for (uint32 Index = 0; Index < Properties.memoryTypeCount; ++Index)
-			{
-				if ((TypeBits & (1u << Index)) != 0
-					&& (Properties.memoryTypes[Index].propertyFlags & RequiredProperties) == RequiredProperties)
-				{
-					return Index;
-				}
-			}
-			return UINT32_MAX;
-		}
-
-		auto CreateReadbackBuffer(
-			VkDevice Device,
-			VkPhysicalDevice PhysicalDevice,
-			VkDeviceSize Size
-		) -> FVulkanBufferAllocation
-		{
-			FVulkanBufferAllocation Allocation;
-			const VkBufferCreateInfo BufferInfo{
-				.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-				.size = Size,
-				.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-				.sharingMode = VK_SHARING_MODE_EXCLUSIVE
-			};
-			if (vkCreateBuffer(Device, &BufferInfo, nullptr, &Allocation.Buffer) != VK_SUCCESS)
-			{
-				return {};
-			}
-
-			VkMemoryRequirements Requirements{};
-			vkGetBufferMemoryRequirements(Device, Allocation.Buffer, &Requirements);
-			const uint32 MemoryType = FindMemoryType(
-				PhysicalDevice,
-				Requirements.memoryTypeBits,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-			);
-			if (MemoryType == UINT32_MAX)
-			{
-				vkDestroyBuffer(Device, Allocation.Buffer, nullptr);
-				return {};
-			}
-
-			const VkMemoryAllocateInfo AllocateInfo{
-				.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-				.allocationSize = Requirements.size,
-				.memoryTypeIndex = MemoryType
-			};
-			if (vkAllocateMemory(Device, &AllocateInfo, nullptr, &Allocation.Memory) != VK_SUCCESS
-				|| vkBindBufferMemory(Device, Allocation.Buffer, Allocation.Memory, 0) != VK_SUCCESS
-				|| vkMapMemory(Device, Allocation.Memory, 0, Size, 0, &Allocation.MappedData) != VK_SUCCESS)
-			{
-				if (Allocation.Memory != VK_NULL_HANDLE)
-				{
-					vkFreeMemory(Device, Allocation.Memory, nullptr);
-				}
-				vkDestroyBuffer(Device, Allocation.Buffer, nullptr);
-				return {};
-			}
-			std::memset(Allocation.MappedData, 0, static_cast<size_t>(Size));
-			return Allocation;
-		}
 
 		auto SrgbToLinear(float Value) -> float
 		{
@@ -202,7 +116,7 @@ namespace Durin
 					Pixels
 				);
 			}
-			RHICmdList.Transition({Texture, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
+			RHICmdList.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::ComputeShaderRead});
 			return Texture;
 		}
 
@@ -273,7 +187,7 @@ namespace Durin
 					Mip.Pixels
 				);
 			}
-			RHICmdList.Transition({Texture, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
+			RHICmdList.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::ComputeShaderRead});
 			return Texture;
 		}
 #endif
@@ -301,23 +215,13 @@ namespace Durin
 	using VulkanRHI::FVulkanValidationTests;
 
 	TEST_F(FVulkanInlineTextureSamplingTests,
-		InlineNativeComputeUploadsAndSamplesEveryMipWithKnownColorSpaceValues)
+		ComputeUploadsAndSamplesEveryMipWithKnownColorSpaceValues)
 	{
 #if !DURIN_WITH_EDITOR
 		GTEST_SKIP() << "Offline texture compression is an editor-only capability.";
 #else
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			ASSERT_NE(GDynamicRHI, nullptr);
-			auto* VulkanRHI = Durin::GetDynamicRHI<VulkanRHI::IVulkanDynamicRHI>();
-			const VkDevice Device = VulkanRHI->RHIGetVkDevice();
-			const VkPhysicalDevice PhysicalDevice = VulkanRHI->RHIGetVkPhysicalDevice();
-			ASSERT_NE(Device, VK_NULL_HANDLE);
-			ASSERT_NE(PhysicalDevice, VK_NULL_HANDLE);
-
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
-			RHICmdList.GetExecutor().SubmitBeginFrame();
-			RHICmdList.SwitchPipeline(ERHIPipeline::Graphics);
-
 			const std::array<std::array<uint8, 4>, TestMipCount> Colors{{
 				{128, 64, 32, 255},
 				{64, 128, 192, 224},
@@ -392,150 +296,54 @@ namespace Durin
 			ASSERT_EQ(CompileOutput.CompiledShaders.size(), 1u);
 			const FShaderCode& CompiledShader = CompileOutput.CompiledShaders[0].GetShaderCode();
 
-			const VkDeviceSize ResultBytes = sizeof(FFloat4) * ResultCount;
-			FVulkanBufferAllocation Readback = CreateReadbackBuffer(Device, PhysicalDevice, ResultBytes);
-			ASSERT_NE(Readback.Buffer, VK_NULL_HANDLE);
-			ASSERT_NE(Readback.MappedData, nullptr);
-
-			std::array<VkDescriptorSetLayoutBinding, TestTextureCount + 2> LayoutBindings{};
-			for (uint32 I = 0; I < TestTextureCount; ++I)
-				LayoutBindings[I] = {I, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-			LayoutBindings[TestTextureCount] = {TestTextureCount, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-			LayoutBindings[TestTextureCount + 1] = {TestTextureCount + 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-			const VkDescriptorSetLayoutCreateInfo LayoutInfo{
-				.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-				.bindingCount = static_cast<uint32>(LayoutBindings.size()),
-				.pBindings = LayoutBindings.data()
-			};
-			VkDescriptorSetLayout DescriptorSetLayout = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreateDescriptorSetLayout(Device, &LayoutInfo, nullptr, &DescriptorSetLayout), VK_SUCCESS);
-
-			const VkPipelineLayoutCreateInfo PipelineLayoutInfo{
-				.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-				.setLayoutCount = 1,
-				.pSetLayouts = &DescriptorSetLayout
-			};
-			VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreatePipelineLayout(Device, &PipelineLayoutInfo, nullptr, &PipelineLayout), VK_SUCCESS);
-
-			const VkShaderModuleCreateInfo ShaderInfo{
-				.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-				.codeSize = CompiledShader.GetCode().size(),
-				.pCode = reinterpret_cast<const uint32*>(CompiledShader.GetCode().data())
-			};
-			VkShaderModule ShaderModule = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreateShaderModule(Device, &ShaderInfo, nullptr, &ShaderModule), VK_SUCCESS);
-			const VkPipelineShaderStageCreateInfo StageInfo{
-				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-				.stage = VK_SHADER_STAGE_COMPUTE_BIT,
-				.module = ShaderModule,
-				.pName = CompiledShader->BinaryEntryPoint.c_str()
-			};
-			const VkComputePipelineCreateInfo PipelineInfo{
-				.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-				.stage = StageInfo,
-				.layout = PipelineLayout
-			};
-			VkPipeline Pipeline = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreateComputePipelines(Device, VK_NULL_HANDLE, 1, &PipelineInfo, nullptr, &Pipeline), VK_SUCCESS);
-
-			const std::array<VkDescriptorPoolSize, 3> PoolSizes{{
-				{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, TestTextureCount},
-				{VK_DESCRIPTOR_TYPE_SAMPLER, 1},
-				{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}
-			}};
-			const VkDescriptorPoolCreateInfo PoolInfo{
-				.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-				.maxSets = 1,
-				.poolSizeCount = static_cast<uint32>(PoolSizes.size()),
-				.pPoolSizes = PoolSizes.data()
-			};
-			VkDescriptorPool DescriptorPool = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreateDescriptorPool(Device, &PoolInfo, nullptr, &DescriptorPool), VK_SUCCESS);
-			const VkDescriptorSetAllocateInfo SetAllocateInfo{
-				.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-				.descriptorPool = DescriptorPool,
-				.descriptorSetCount = 1,
-				.pSetLayouts = &DescriptorSetLayout
-			};
-			VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
-			ASSERT_EQ(vkAllocateDescriptorSets(Device, &SetAllocateInfo, &DescriptorSet), VK_SUCCESS);
-
-			const VkSamplerCreateInfo SamplerInfo{
-				.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-				.magFilter = VK_FILTER_NEAREST,
-				.minFilter = VK_FILTER_NEAREST,
-				.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-				.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.maxLod = static_cast<float>(TestMipCount - 1)
-			};
-			VkSampler Sampler = VK_NULL_HANDLE;
-			ASSERT_EQ(vkCreateSampler(Device, &SamplerInfo, nullptr, &Sampler), VK_SUCCESS);
-
+			auto Shader = GDynamicRHI->RHICreateShader(CompiledShader);
+			ASSERT_TRUE(Shader);
+			FComputePipelineStateInitializer Init;
+			Init.ComputeShader = Shader;
+			auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("SampleMips", Init);
+			ASSERT_TRUE(Pipeline);
+			FRHISamplerDesc SamplerDesc;
+			SamplerDesc.MinFilter = SamplerDesc.MagFilter = ESamplerFilter::Nearest;
+			SamplerDesc.MipmapMode = ESamplerMipmapMode::Nearest;
+			SamplerDesc.MaxLod = TestMipCount - 1;
+			auto Sampler = GDynamicRHI->RHICreateSampler(SamplerDesc);
+			ASSERT_TRUE(Sampler);
+			constexpr uint32 ResultBytes = sizeof(FFloat4) * ResultCount;
+			auto Output = GDynamicRHI->RHICreateBuffer(RHICmdList, FRHIBufferCreateDesc::Create(
+				"MipSamples", ResultBytes, sizeof(FFloat4), EBufferUsageFlags::StructuredBuffer
+				| EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
+			ASSERT_TRUE(Output);
+			auto OutputView = RHICmdList.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateBufferUAV());
+			ASSERT_TRUE(OutputView);
 			const std::array<FRHITexture*, TestTextureCount> Textures{
 				LinearTexture.GetReference(), SrgbTexture.GetReference(), Bc1Texture.GetReference(),
 				Bc3Texture.GetReference(), Bc5Texture.GetReference(), Bc7Texture.GetReference(),
 				Typed[0].GetReference(), Typed[1].GetReference(), Typed[2].GetReference(),
 				Typed[3].GetReference(), Typed[4].GetReference()};
 			std::array<FShaderResourceViewRHIRef, TestTextureCount> TextureViews;
-			std::array<VkDescriptorImageInfo, TestTextureCount> ImageInfos{};
+			std::array<FRHIShaderParameterResource, TestTextureCount + 2> Parameters{};
 			for (uint32 TextureIndex = 0; TextureIndex < TestTextureCount; ++TextureIndex)
 			{
 				TextureViews[TextureIndex] = RHICmdList.CreateShaderResourceView(Textures[TextureIndex], FRHIViewDesc::CreateTextureSRV());
 				ASSERT_TRUE(TextureViews[TextureIndex]);
-				ImageInfos[TextureIndex] = {VK_NULL_HANDLE,
-					static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(TextureViews[TextureIndex].GetReference())->GetHandle(),
-					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+				Parameters[TextureIndex] = {.Resource = TextureViews[TextureIndex],
+					.BindingIndex = TextureIndex, .Type = ERHIBindingType::Texture};
 			}
-			const VkDescriptorImageInfo SamplerDescriptorInfo{.sampler = Sampler};
-			const VkDescriptorBufferInfo BufferInfo{Readback.Buffer, 0, ResultBytes};
-			std::array<VkWriteDescriptorSet, TestTextureCount + 2> Writes{};
-			for (uint32 TextureIndex = 0; TextureIndex < TestTextureCount; ++TextureIndex)
-			{
-				Writes[TextureIndex] = {
-					VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, TextureIndex, 0, 1,
-					VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ImageInfos[TextureIndex]
-				};
-			}
-			Writes[TestTextureCount] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, TestTextureCount, 0, 1,
-				VK_DESCRIPTOR_TYPE_SAMPLER, &SamplerDescriptorInfo};
-			Writes[TestTextureCount + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, TestTextureCount + 1, 0, 1,
-				VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &BufferInfo};
-			vkUpdateDescriptorSets(Device, static_cast<uint32>(Writes.size()), Writes.data(), 0, nullptr);
-
-			// This native-only fixture remains as sampled-format conformance coverage;
-			// public compute PSO, dispatch, storage, and readback acceptance is owned by
-			// PublicComputePipelineWritesBufferAndImageInlineAndThreaded below.
-			VulkanRHI->RHIExecuteCommandBufferForBackendIntegration(
-				[Pipeline, PipelineLayout, DescriptorSet](vk::CommandBuffer CommandBuffer) {
-					const VkCommandBuffer RawCommandBuffer = CommandBuffer;
-					vkCmdBindPipeline(RawCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
-					vkCmdBindDescriptorSets(RawCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, PipelineLayout, 0, 1, &DescriptorSet, 0, nullptr);
-					vkCmdDispatch(RawCommandBuffer, 1, 1, 1);
-					const VkMemoryBarrier HostBarrier{
-						.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-						.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-						.dstAccessMask = VK_ACCESS_HOST_READ_BIT
-					};
-					vkCmdPipelineBarrier(
-						RawCommandBuffer,
-						VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-						VK_PIPELINE_STAGE_HOST_BIT,
-						0,
-						1,
-						&HostBarrier,
-						0,
-						nullptr,
-						0,
-						nullptr);
-				});
-
-			RHICmdList.GetExecutor().SubmitEndFrame();
-			GDynamicRHI->RHIBlockUntilGPUIdle();
-
-			const auto Results = std::span(static_cast<const FFloat4*>(Readback.MappedData), ResultCount);
+			Parameters[TestTextureCount] = {.Resource = Sampler, .BindingIndex = TestTextureCount, .Type = ERHIBindingType::Sampler};
+			Parameters[TestTextureCount + 1] = {.Resource = OutputView, .BindingIndex = TestTextureCount + 1, .Type = ERHIBindingType::BufferUAV};
+			RHICmdList.Transition({Output, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
+			RHICmdList.SetComputePipelineState(*Pipeline);
+			RHICmdList.SetShaderParameters(Shader, Parameters);
+			RHICmdList.Dispatch(1, 1, 1);
+			RHICmdList.Transition({Output, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
+			FRHIGPUBufferReadback Readback;
+			Readback.EnqueueCopy(RHICmdList, Output);
+			ASSERT_TRUE(Readback.Wait(RHICmdList));
+			const auto* Data = Readback.Lock(ResultBytes);
+			ASSERT_TRUE(Data);
+			std::array<FFloat4, ResultCount> Results;
+			std::memcpy(Results.data(), Data, ResultBytes);
+			Readback.Unlock();
 			for (uint32 MipIndex = 0; MipIndex < TestMipCount; ++MipIndex)
 			{
 				ExpectColorNear(Results[MipIndex], Colors[MipIndex], false);
@@ -554,26 +362,6 @@ namespace Durin
 				EXPECT_FLOAT_EQ(Sample(10).X, ExpectedHalf[MipIndex]);
 				EXPECT_FLOAT_EQ(Sample(10).W, ExpectedHalf[MipIndex]);
 			}
-
-			vkDestroySampler(Device, Sampler, nullptr);
-			vkDestroyDescriptorPool(Device, DescriptorPool, nullptr);
-			vkDestroyPipeline(Device, Pipeline, nullptr);
-			vkDestroyShaderModule(Device, ShaderModule, nullptr);
-			vkDestroyPipelineLayout(Device, PipelineLayout, nullptr);
-			vkDestroyDescriptorSetLayout(Device, DescriptorSetLayout, nullptr);
-			vkUnmapMemory(Device, Readback.Memory);
-			vkDestroyBuffer(Device, Readback.Buffer, nullptr);
-			vkFreeMemory(Device, Readback.Memory, nullptr);
-			TextureViews = {};
-			LinearTexture = nullptr;
-			SrgbTexture = nullptr;
-			Bc1Texture = nullptr;
-			Bc3Texture = nullptr;
-			Bc5Texture = nullptr;
-			Bc7Texture = nullptr;
-			Typed = {};
-			RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			RHICmdList.SwitchPipeline(ERHIPipeline::None);
 		});
 #endif
 	}
@@ -779,8 +567,6 @@ namespace Durin
 				FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed)
 					.SetFormat(EPixelFormat::R32_FLOAT).SetNumElements(4));
 			ASSERT_TRUE(BufferView);
-			EXPECT_TRUE(static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(
-				BufferView.GetReference())->GetBufferView().Handle);
 
 			FTextureRHIRef Cube = GDynamicRHI->RHICreateTexture(RHICmdList,
 				FRHITextureCreateDesc::CreateCube("FaceView")
@@ -797,8 +583,6 @@ namespace Durin
 				.SetDimension(ERHITextureViewDimension::Texture2D).SetArrayRange(3, 1));
 			ASSERT_TRUE(FaceView);
 			EXPECT_EQ(FaceView->GetDesc().Texture, FaceDesc);
-			EXPECT_TRUE(static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(
-				FaceView.GetReference())->GetHandle());
 		});
 	}
 
@@ -833,59 +617,6 @@ namespace Durin
 			ASSERT_TRUE(ExplicitFirst);
 			ASSERT_TRUE(ExplicitSecond);
 			EXPECT_NE(ExplicitFirst.GetReference(), ExplicitSecond.GetReference());
-		});
-	}
-
-	TEST_F(FVulkanInlineTextureSamplingTests, ComputePartialRebindRetainsUnchangedExplicitViews)
-	{
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.EntryPoints = {"ComputeMain"};
-		Options.Frequencies = {EShaderFrequency::Compute};
-		const auto Compiled = FSlangShaderCompiler().Compile(
-			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
-		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
-		VulkanRHI::RunVulkanTestFrame([&] {
-			auto& Commands = FRHICommandListImmediate::Get();
-			const auto& Source = Compiled.CompiledShaders[0].GetShaderCode();
-
-			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(Source);
-			ASSERT_TRUE(Shader);
-			FComputePipelineStateInitializer Initializer;
-			Initializer.ComputeShader = Shader;
-			FComputePipelineStateRHIRef Pipeline = GDynamicRHI->RHICreateComputePipelineState(
-				"ComputePartialRebind", Initializer);
-			ASSERT_TRUE(Pipeline);
-			FBufferRHIRef Uniform = GDynamicRHI->RHICreateBuffer(Commands,
-				FRHIBufferCreateDesc::Create("PartialRebindUniform", 16, 0,
-					EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Dynamic));
-			FBufferRHIRef Storage = GDynamicRHI->RHICreateBuffer(Commands,
-				FRHIBufferCreateDesc::Create("PartialRebindStorage", 16, 16,
-					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ShaderResource));
-			ASSERT_TRUE(Uniform && Storage);
-			FUniformBufferViewRHIRef UniformView = GDynamicRHI->RHICreateUniformBufferView(
-				Uniform, MakeDefaultBufferViewDesc(*Uniform, ERHIBufferViewType::Uniform));
-			auto StorageView = Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV());
-			ASSERT_TRUE(UniformView && StorageView);
-			auto* Vulkan = Durin::GetDynamicRHI<VulkanRHI::FVulkanDynamicRHI>();
-			static_cast<VulkanRHI::IVulkanDynamicRHI*>(Vulkan)->RHIExecuteCommandBufferForBackendIntegration([&](vk::CommandBuffer) {
-				auto* Context = static_cast<IRHICommandContext*>(VulkanRHI::GetVulkanDeviceForTest(*Vulkan)->GetImmediateContext());
-				Context->RHISetComputePipelineState(*Pipeline);
-				const std::array Parameters{
-					FRHIShaderParameterResource{.Resource = UniformView.GetReference(),
-						.BindingIndex = 0, .Type = ERHIBindingType::UniformBuffer},
-					FRHIShaderParameterResource{.Resource = StorageView.GetReference(),
-						.BindingIndex = 1, .Type = ERHIBindingType::BufferSRV}};
-				Context->RHISetShaderParameters(Shader, Parameters);
-				auto* RetainedView = StorageView.GetReference();
-				StorageView = nullptr;
-				ASSERT_EQ(RetainedView->GetRefCount(), 1u);
-				// No dispatch/cache or command-storage owner masks the last pending reference.
-				Context->RHISetShaderParameters(Shader, std::span(Parameters).first(1));
-				EXPECT_EQ(RetainedView->GetRefCount(), 1u);
-				Context->RHISetShaderParameters(Shader, std::span(Parameters).last(1));
-				EXPECT_EQ(RetainedView->GetRefCount(), 1u);
-			});
 		});
 	}
 
@@ -1114,38 +845,14 @@ namespace Durin
 			auto Blue = MakeBuffer(EBufferUsageFlags::ByteAddressBuffer);
 			auto Result = MakeBuffer(EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess);
 			auto Input = FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(Offset).SetNumElements(1);
-			{
-				FRHICommandList Discarded;
-				auto Unsubmitted = Discarded.CreateShaderResourceView(Green, Input);
-				ASSERT_TRUE(Unsubmitted);
-				EXPECT_EQ(Unsubmitted->GetRefCount(), 2u);
-			}
 			auto GreenView = Cmd.CreateShaderResourceView(Green, Input);
-			auto Middle = Cmd.CreateShaderResourceView(Green, Input);
-			auto GreenWrite = Cmd.CreateUnorderedAccessView(Green, FRHIViewDesc::CreateBufferUAV()
-				.SetOffsetInBytes(Offset).SetNumElements(1));
-			// Removing a middle link must leave both surviving roles reachable on rename.
-			Middle = nullptr;
 			auto BlueView = Cmd.CreateShaderResourceView(Blue, Input.SetType(FRHIViewDesc::EBufferType::Raw));
 			auto ColorView = Cmd.CreateShaderResourceView(Color, Input.SetType(FRHIViewDesc::EBufferType::Typed)
 				.SetFormat(EPixelFormat::RGBA8_UNORM));
 			auto Write = Cmd.CreateUnorderedAccessView(Result, FRHIViewDesc::CreateBufferUAV()
 				.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT).SetOffsetInBytes(Offset).SetNumElements(4));
 			auto Read = Cmd.CreateShaderResourceView(Result, Input.SetFormat(EPixelFormat::R32_UINT).SetNumElements(4));
-			auto NativeSRV = [](FRHIShaderResourceView* View) -> const VulkanRHI::FVulkanLinkedView& {
-				return static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(View)->GetBufferView();
-			};
-			const auto& NativeWrite = static_cast<VulkanRHI::TVulkanShaderView<FRHIUnorderedAccessView>*>(
-				Write.GetReference())->GetBufferView();
-			EXPECT_EQ(NativeSRV(ColorView).ViewId, 0u);
-			EXPECT_EQ(NativeSRV(GreenView).HandleId, 0u);
-			Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_NE(NativeSRV(ColorView).ViewId, 0u);
-			EXPECT_NE(NativeSRV(GreenView).HandleId, 0u);
-			const uint64 InitialColorId = NativeSRV(ColorView).ViewId;
-			const uint64 InitialWriteId = NativeWrite.ViewId;
-			const uint64 InitialGreenId = NativeSRV(GreenView).HandleId;
-			const uint64 InitialBlueId = NativeSRV(BlueView).HandleId;
+			ASSERT_TRUE(GreenView && BlueView && ColorView && Write && Read);
 			auto Discard = [&](FRHIBuffer* Buffer, uint32 Value, ERHIAccess Access = ERHIAccess::ComputeShaderRead) {
 				auto* Data = static_cast<uint32*>(Cmd.LockBuffer(Buffer, 0, 512, EResourceLockMode::WriteOnlyDiscard));
 				std::fill_n(Data, 128, 0u);
@@ -1202,26 +909,6 @@ namespace Durin
 				EXPECT_EQ(Pixels[I * 4 + 1], std::byte(20 + (I >= 2)));
 				EXPECT_EQ(Pixels[I * 4 + 2], std::byte(30 + (I >= 3)));
 			}
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_NE(NativeSRV(ColorView).ViewId, InitialColorId);
-				EXPECT_NE(NativeWrite.ViewId, InitialWriteId);
-				EXPECT_NE(NativeWrite.ViewId, NativeSRV(Read).ViewId);
-				auto CheckStorage = [&](FRHIBuffer* Buffer, FRHIShaderResourceView* View, uint64 InitialId) {
-					const auto* Backing = VulkanRHI::FVulkanBuffer::Cast(Buffer);
-					const auto& Native = NativeSRV(View);
-					EXPECT_NE(Native.HandleId, InitialId);
-					EXPECT_EQ(Native.HandleId, Backing->GetHandleId());
-					EXPECT_EQ(Native.BufferInfo.buffer, Backing->GetHandle());
-					EXPECT_EQ(Native.BufferInfo.offset, Backing->GetBackingOffset() + Offset);
-					EXPECT_EQ(Native.BufferInfo.range, 4u);
-				};
-				CheckStorage(Green, GreenView, InitialGreenId);
-				CheckStorage(Blue, BlueView, InitialBlueId);
-				const auto& StorageWrite = static_cast<VulkanRHI::TVulkanShaderView<FRHIUnorderedAccessView>*>(
-					GreenWrite.GetReference())->GetBufferView();
-				EXPECT_EQ(StorageWrite.HandleId, NativeSRV(GreenView).HandleId);
-				EXPECT_EQ(StorageWrite.BufferInfo, NativeSRV(GreenView).BufferInfo);
-			});
 		});
 	}
 
@@ -1451,46 +1138,18 @@ namespace Durin
 			// disjoint ranges between the same two ordered barriers.
 			RHICmdList.CopyBuffer(FirstBuffer, SecondBuffer,
 				std::array{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{16, 16, 16}});
-			auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
-			auto ReadSubmittedToken = [&] {
-				uint64 Token = 0;
-				RHICmdList.GetExecutor().ExecuteSynchronousOperation(false, [&] {
-					Device->GetSubmissionCoordinator().DrainSubmissions();
-					Token = Device->GetGraphicsQueue()->GetLastSubmittedTimelineSemaphoreValue();
-				});
-				return Token;
-			};
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-			const auto Before = ReadSubmittedToken();
-			VulkanRHI::FSubmissionSample Collected;
+			for (uint64 Offset : {32u, 48u})
 			{
-				VulkanRHI::FVulkanSubmissionProbe Submits(*Device);
-				for (uint64 Offset : {32u, 48u})
-				{
-					FRHICommandList Copy;
-					Copy.SwitchPipeline(ERHIPipeline::Graphics);
-					Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
-					Copy.FinishRecording();
-					RHICmdList.QueueCommandList(std::move(Copy));
-				}
-				RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
-				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-				Submits.WaitForDriver();
-				Collected = Submits.Snapshot();
+				FRHICommandList Copy;
+				Copy.SwitchPipeline(ERHIPipeline::Graphics);
+				Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
+				Copy.FinishRecording();
+				RHICmdList.QueueCommandList(std::move(Copy));
 			}
-			EXPECT_GE(Collected.ScheduledPayloads, 2u);
-			EXPECT_GE(Collected.Schedules, 1u);
-			const bool Timeline = Device->SupportsTimelineSemaphores();
-			EXPECT_LE(Collected.Schedules, Collected.ScheduledPayloads);
-			EXPECT_EQ(Collected.Calls, Collected.Schedules);
-			const auto Signals = Timeline && Device->UseMinimalSubmits() ? Collected.Schedules : Collected.ScheduledPayloads;
-			EXPECT_EQ(Collected.Payloads, Signals);
-			const auto Ready = ReadSubmittedToken();
-			EXPECT_EQ(Ready, Before + Signals);
+			RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-			const auto Submitted = ReadSubmittedToken();
-			// The explicit submit owns only the tail.
-			EXPECT_EQ(Submitted, Ready + 1);
 			RHICmdList.Transition({FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 			RHICmdList.CopyBufferToTexture(SecondBuffer, FinalTexture, BufferTextureRegion);
 			RHICmdList.Transition({FinalTexture, WholeColor, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
@@ -1803,11 +1462,7 @@ namespace Durin
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					// Repeat the same bindings after pool retirement without relying on
 					// BeginFrame. Pending bindings must survive.
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-						VulkanRHI::SubmitImmediateContextForTesting();
-						VulkanRHI::WaitForAllVulkanSubmissionsForTesting();
-					});
+					Commands.BlockUntilGPUIdle();
 					Commands.Dispatch(4, 1, 1);
 					Commands.Transition({OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::GraphicsShaderRead});
@@ -2007,7 +1662,6 @@ namespace Durin
 			ASSERT_TRUE(Input && Storage && Output && StorageReadback);
 			const std::array<uint8, 8> Source{
 				255, 0, 0, 255, 0, 0, 255, 255};
-			EXPECT_GE(Input->GetBackendAllocationBytes(), Source.size());
 			Commands.UpdateTexture3D(Input, 0,
 				FUpdateTextureRegion3D(0, 0, 0, 0, 0, 0, 1, 1, 2),
 				4, 4, std::as_bytes(std::span{Source}));

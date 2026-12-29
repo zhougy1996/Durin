@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 
 #include "RHI.h"
 
@@ -21,15 +20,15 @@ namespace Durin::VulkanRHI
 	class FVulkanQueue
 	{
 	public:
-		VULKANRHI_API FVulkanQueue(FVulkanDevice* InDevice, uint32 InFamilyIndex, uint32 InQueueIndex, FRHIQueueId InId);
-		VULKANRHI_API ~FVulkanQueue();
+		FVulkanQueue(FVulkanDevice* InDevice, uint32 InFamilyIndex, uint32 InQueueIndex, FRHIQueueId InId);
+		~FVulkanQueue();
 
 		auto AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&;
 		auto ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void;
 
-		VULKANRHI_API auto GetHandle() const -> vk::Queue;
+		auto GetHandle() const -> vk::Queue;
 
-		VULKANRHI_API auto GetFamilyIndex() const -> uint32;
+		auto GetFamilyIndex() const -> uint32;
 
 		auto GetIndex() const -> uint32 { return QueueIndex; }
 		auto GetId() const -> FRHIQueueId { return Id; }
@@ -38,15 +37,14 @@ namespace Durin::VulkanRHI
 
 		// Logical queue progress also covers fence fallback. Completion includes payload release.
 		uint64 GetLastSubmittedTimelineSemaphoreValue() const { return LastSubmittedValue.load(); }
-		uint64 GetCompletedTimelineSemaphoreValue() const { return Timeline.GetCompletedValue(); }
-		VULKANRHI_API auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
-		VULKANRHI_API auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
+		auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
+		auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
 		bool Owns(const FRHIGPUSyncPointRef& Signal) const { return Timeline.Owns(Signal); }
 		bool HasFailed() const { return bFailed; }
-		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& Signal, uint64 TimeoutNanoseconds)
+		auto WaitForSyncPoint(const FRHIGPUSyncPointRef& Signal, uint64 TimeoutNanoseconds)
 			-> ERHIGPUWaitResult;
-		VULKANRHI_API void WaitForSubmission();
-		VULKANRHI_API void WaitForAll();
+		void WaitForSubmission();
+		void WaitForAll();
 
 	private:
 		friend class FVulkanDevice;
@@ -57,19 +55,16 @@ namespace Durin::VulkanRHI
 		// owner takes over after the worker has stopped consuming requests.
 		std::deque<std::unique_ptr<FVulkanPayload>> PendingSubmission;
 		size_t NextWait = 0;
-		size_t ReportedDepth = 0;
 		void CancelUnsubmitted(const FVulkanPayload& Payload);
 		void CollectReady(std::vector<std::unique_ptr<FVulkanPayload>>& Batch);
 		auto SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool;
-		void ReportDepth(size_t Depth, bool Abandon = false);
 
 		friend class FVulkanInterruptThread;
-		friend bool TestVulkanInterruptFailure();
 		// Retire the ready prefix and return the next timeline value, or zero.
 		auto ProcessInterruptQueue() -> uint64;
 		bool WaitForPublication(uint64 Token, uint64 Timeout);
 		bool WaitNative(uint64 Token, uint64 Timeout);
-		VULKANRHI_API void FailSubmission(bool bDeviceLost = false);
+		void FailSubmission(bool bDeviceLost = false);
 		void ReleaseAfterDeviceStopped();
 
 		auto FreePools(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool*&

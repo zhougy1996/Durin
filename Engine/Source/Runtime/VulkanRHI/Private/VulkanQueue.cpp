@@ -100,18 +100,6 @@ namespace Durin::VulkanRHI
 		}
 	};
 
-	void FVulkanQueue::ReportDepth(size_t Depth, bool Abandon)
-	{
-		if (Depth == ReportedDepth) return;
-		using EStall = IVulkanSubmissionObserver::EStall;
-		const auto Event = Depth ? (ReportedDepth ? EStall::Grow : EStall::Park)
-			: (Abandon ? EStall::Abandon : EStall::Wake);
-		ReportedDepth = Depth;
-		DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeQueueDepth(Id.Index, Depth, Abandon));
-		if (auto* Observer = Device->GetSubmissionObserver())
-			Observer->OnQueueStall(Id, Event, Depth, IVulkanSubmissionObserver::FClock::now());
-	}
-
 	void FVulkanQueue::CollectReady(std::vector<std::unique_ptr<FVulkanPayload>>& Batch)
 	{
 		// Only earlier signals in this queue's current group can satisfy a
@@ -138,7 +126,6 @@ namespace Durin::VulkanRHI
 				}
 				else if (State != ERHIGPUSubmissionState::Submitted && State != ERHIGPUSubmissionState::Complete)
 					throw std::runtime_error("Vulkan queue dependency cannot complete successfully.");
-				ReportDepth(0);
 			}
 
 			auto AddSignal = [&](const FRHIGPUSyncPointRef& Signal) {
@@ -241,12 +228,7 @@ namespace Durin::VulkanRHI
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.QueueSubmit");
-			auto* Observer = Device->GetSubmissionObserver();
-			using FClock = IVulkanSubmissionObserver::FClock;
-			const auto Begin = Observer ? FClock::now() : FClock::time_point{};
 			Queue.submit(SubmitInfos, SubmitFence);
-			if (Observer)
-				Observer->OnSubmit(Id, Payloads.front()->TimelineSemaphoreValue, SubmitInfos, Begin, FClock::now());
 			DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeSubmit(static_cast<uint32>(Payloads.size())));
 		}
 		catch (const vk::SystemError& Error)
@@ -262,11 +244,7 @@ namespace Durin::VulkanRHI
 			throw;
 		}
 		for (const auto& Payload : Payloads)
-		{
 			std::ranges::for_each(Payload->CommandBuffers, &FVulkanCommandBuffer::SetSubmitted);
-			if (!Payload->TimingQueries.empty())
-				Device->GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries, Payload->TimelineSemaphoreValue);
-		}
 		{
 			std::lock_guard Lock(SubmissionMutex);
 			if (!bFailed)

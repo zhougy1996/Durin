@@ -1,7 +1,7 @@
 #include "VulkanUniformBuffer.h"
 #include "VulkanUniformBufferPool.h"
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "RHIThread.h"
 
 namespace Durin::VulkanRHI

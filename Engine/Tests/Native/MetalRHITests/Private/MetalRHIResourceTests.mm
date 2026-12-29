@@ -365,7 +365,7 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
 		auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
-		FMetalEncoderLabels Labels;
+		FMetalBreadcrumbs Labels;
 		FMetalCommandEncoder Encoder(Labels);
 		Labels.Push("Graph");
 		Labels.Push("VisibleInstances");
@@ -635,18 +635,18 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 					Durin::FRHICommandList Abandoned;
 					Abandoned.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 					Canceled = Abandoned.BeginGPUSubmission({.Queue = Queue});
-					Abandoned.BeginDiagnosticRegion("Canceled");
+					Abandoned.BeginBreadcrumb("Canceled");
 					Abandoned.WriteBuffer(Source.GetReference(), Initial, Size, 0);
-					Abandoned.EndDiagnosticRegion();
+					Abandoned.EndBreadcrumb();
 					Abandoned.EndGPUSubmission();
 				}
 				EXPECT_EQ(Canceled.GetState(), Durin::ERHIGPUSubmissionState::Canceled);
 				Durin::FRHICommandList Upload;
 				Upload.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				const auto Uploaded = Upload.BeginGPUSubmission({.Queue = Queue});
-				Upload.BeginDiagnosticRegion("Upload");
+				Upload.BeginBreadcrumb("Upload");
 				Upload.WriteBuffer(Source.GetReference(), Pattern, Size, 0);
-				Upload.EndDiagnosticRegion();
+				Upload.EndBreadcrumb();
 				Upload.EndGPUSubmission();
 				Upload.FinishRecording();
 				Commands.QueueCommandList(std::move(Upload));
@@ -815,7 +815,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), Parameters);
-				Commands.BeginDiagnosticRegion("DispatchPair");
+				Commands.BeginBreadcrumb("DispatchPair");
 				Commands.Dispatch(1, 1, 1);
 				Values[0] = 13;
 				Values[1] = 1;
@@ -826,7 +826,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Commands.TransitionInternal({Result.GetReference(),
 					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
 				Commands.Dispatch(1, 1, 1);
-				Commands.EndDiagnosticRegion();
+				Commands.EndBreadcrumb();
 				Commands.EndGPUSubmission();
 				Uniform = nullptr;
 				View = nullptr;
@@ -1239,7 +1239,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			// Exercise rejection at the cache boundary. RHI replay treats invalid updates as fatal.
 			using namespace Durin;
 			const FMetalAutoreleasePool NativePool;
-			FMetalEncoderLabels Labels;
+			FMetalBreadcrumbs Labels;
 			FMetalCommandEncoder Encoder(Labels);
 			FMetalStateCache Cache(Encoder);
 			FMetalUniformAllocations Uniforms;
@@ -1469,7 +1469,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Commands.BeginDiagnosticRegion("WriteSampleDraw");
+			Commands.BeginBreadcrumb("WriteSampleDraw");
 			Commands.TransitionInternal({Texture.GetReference(),
 				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
 			Commands.SetComputePipelineState(*WritePipeline);
@@ -1493,7 +1493,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 			Commands.Draw({.VertexCount = 3});
 			Commands.EndRenderPass();
 			auto ColorRead = Commands.EnqueueTextureReadback(Color.GetReference());
-			Commands.EndDiagnosticRegion();
+			Commands.EndBreadcrumb();
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 				Durin::ERHISubmitFlags::SubmitToGPU);

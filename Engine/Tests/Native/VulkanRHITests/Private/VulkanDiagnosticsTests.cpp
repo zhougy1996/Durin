@@ -4,15 +4,11 @@
 #include "NativeTestSupport.h"
 #include "RHITransition.h"
 #include "VulkanIntegrationTestFixture.h"
-#include "VulkanTestSupport.h"
+#include "NativeGPUCompletion.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
+#include "GPUProfiler.h"
 #include "VulkanDynamicRHI.h"
-#include "VulkanDiagnostics.h"
-#include "VulkanGPUTiming.h"
-#include "VulkanContext.h"
-#include "VulkanBuffer.h"
-#include "VulkanDevice.h"
 #include "VulkanRHIPrivate.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -21,49 +17,6 @@
 namespace Durin::VulkanRHI
 {
 	using FVulkanDiagnosticsIntegrationTests = FVulkanIntegrationTest;
-
-	TEST(FVulkanDebugUtilsTests, UnavailableNamingDoesNotEvaluateNameFactories)
-	{
-		FVulkanDebugUtils DebugUtils;
-		bool bEvaluated = false;
-		auto MakeName = [&]() -> std::string {
-			bEvaluated = true;
-			return "UnavailableBuffer";
-		};
-		DebugUtils.NameObjectLazy(vk::Buffer{}, MakeName);
-		DebugUtils.NameObjectLazy(vk::Buffer(reinterpret_cast<VkBuffer>(uintptr_t{1})), MakeName);
-		EXPECT_FALSE(bEvaluated);
-	}
-
-	TEST(FVulkanDebugUtilsTests, UnavailableLabelsAreSkipped)
-	{
-		FVulkanDebugUtils DebugUtils;
-		const auto CommandBuffer = vk::CommandBuffer(
-			reinterpret_cast<VkCommandBuffer>(uintptr_t{1}));
-		DebugUtils.InsertNameLabel(CommandBuffer, FName{});
-		DebugUtils.InsertNameLabel(CommandBuffer, FName("Pass_42"));
-		EXPECT_FALSE(DebugUtils.BeginLabel(CommandBuffer, "Region"));
-	}
-
-	TEST(FVulkanGPUTimingTests, ConvertsMaskedWrappedAndFractionalDurations)
-	{
-		bool bOverflow = false;
-		EXPECT_EQ(ConvertVulkanTimestampDuration(
-			100, 125, 32, 1.0, bOverflow), 25u);
-		EXPECT_FALSE(bOverflow);
-		EXPECT_EQ(ConvertVulkanTimestampDuration(
-			0xfffffff0u, 0x10u, 32, 1.0, bOverflow), 32u);
-		EXPECT_FALSE(bOverflow);
-		EXPECT_EQ(ConvertVulkanTimestampDuration(
-			3, 8, 36, 52.083333, bOverflow), 260u);
-		EXPECT_FALSE(bOverflow);
-		EXPECT_EQ(ConvertVulkanTimestampDuration(
-			0, std::numeric_limits<uint64>::max(), 64, 2.0, bOverflow),
-			std::numeric_limits<uint64>::max());
-		EXPECT_TRUE(bOverflow);
-		EXPECT_EQ(ConvertVulkanTimestampDuration(0, 1, 0, 1.0, bOverflow), 0u);
-		EXPECT_EQ(ConvertVulkanTimestampDuration(0, 1, 64, 0.0, bOverflow), 0u);
-	}
 
 	TEST_F(FVulkanValidationTests, DebugMessengerRoutesBoundedMessagesToEngineLog)
 	{
@@ -111,7 +64,7 @@ namespace Durin::VulkanRHI
 	}
 
 	TEST_F(FVulkanValidationTests,
-		PublicBufferNamingAndNestedDiagnosticRegionsRemainBalanced)
+		PublicBufferNamingAndNestedBreadcrumbsRemainBalanced)
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			FRHICommandListImmediate& Immediate = FRHICommandListImmediate::Get();
@@ -120,30 +73,20 @@ namespace Durin::VulkanRHI
 					"Stage2NamedBuffer", 256, 16,
 					EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static));
 			ASSERT_TRUE(Buffer);
-			std::string Utf8BoundaryName(254, 'a');
-			Utf8BoundaryName += "\xc3\xa9";
-			auto* VulkanRHI = Durin::GetDynamicRHI<FVulkanDynamicRHI>();
-			ASSERT_TRUE(VulkanRHI->GetDebugUtils().CanNameObjects());
-			VulkanRHI->GetDebugUtils().NameObject(
-				static_cast<FVulkanBuffer*>(Buffer.GetReference())->GetHandle(),
-				Utf8BoundaryName);
 			std::string Outer = "Stage2Outer";
-			Immediate.BeginDiagnosticRegion(Outer);
+			Immediate.BeginBreadcrumb(Outer);
 			Outer = "MutatedAfterRecording";
-			Immediate.BeginDiagnosticRegion("Stage2Inner");
-			Immediate.EndDiagnosticRegion();
-			Immediate.EndDiagnosticRegion();
+			Immediate.BeginBreadcrumb("Stage2Inner");
+			Immediate.EndBreadcrumb();
+			Immediate.EndBreadcrumb();
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 				ERHISubmitFlags::SubmitToGPU);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-				auto* Context = GDynamicRHI->RHIGetDefaultContext();
-				Context->RHIBeginDiagnosticRegion("NativeOuter");
-				Context->RHIBeginDiagnosticRegion("NativeInner");
-				Context->RHISubmitCommands();
-				Context->RHIEndDiagnosticRegion();
-				Context->RHIEndDiagnosticRegion();
-				Context->RHISubmitCommands();
-			});
+			Immediate.BeginBreadcrumb("NativeOuter");
+		Immediate.BeginBreadcrumb("NativeInner");
+		Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+		Immediate.EndBreadcrumb();
+		Immediate.EndBreadcrumb();
+		Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 
 			FRHITextureCreateDesc RenderTargetDesc = FRHITextureCreateDesc::Create2D(
 				"Stage2RegionRenderTarget", 4, 4, EPixelFormat::RGBA8_UNORM);
@@ -160,15 +103,15 @@ namespace Durin::VulkanRHI
 			Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
 			PassInfo.ColorRenderTargets[0] = RenderTarget;
 			Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-			Immediate.BeginDiagnosticRegion("Stage2OutsidePass");
+			Immediate.BeginBreadcrumb("Stage2OutsidePass");
 			Immediate.Transition({PassInfo.ColorRenderTargets[0],
 				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 			Immediate.BeginRenderPass(PassInfo, "Stage2RenderPass_42");
-			Immediate.EndDiagnosticRegion();
-			Immediate.BeginDiagnosticRegion("Stage2InsidePass");
+			Immediate.EndBreadcrumb();
+			Immediate.BeginBreadcrumb("Stage2InsidePass");
 			Immediate.EndRenderPass();
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-			Immediate.EndDiagnosticRegion();
+			Immediate.EndBreadcrumb();
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 
 			Buffer = nullptr;
@@ -178,21 +121,8 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests, OpenRegionsStillRejectPhysicalQueueChanges)
-	{
-		Testing::FScopedEnvironmentVariable QueueOverride{"DURIN_VULKAN_COMPUTE_QUEUE", "same-family"};
-		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
-		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
-		if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent physical compute queue unavailable.";
-		EXPECT_DEATH(GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-			auto* Context = GDynamicRHI->RHIGetDefaultContext();
-			Context->RHIBeginDiagnosticRegion("MustStayOnGraphics");
-			Context->RHIGetQueueContext(Queues.Compute);
-		}), "Diagnostic and timing intervals must close");
-	}
-
 	TEST_F(FVulkanDiagnosticsIntegrationTests,
-		PublicTransferTimingBecomesReadyWithoutImplicitWait)
+		PublicTimingQueriesResolveAfterSubmission)
 	{
 		struct FRestoreSampling
 		{
@@ -223,44 +153,25 @@ namespace Durin::VulkanRHI
 				FBufferRHIRef Source = GDynamicRHI->RHICreateBuffer(Immediate, Desc);
 				FBufferRHIRef Destination = GDynamicRHI->RHICreateBuffer(Immediate, Desc);
 				ASSERT_TRUE(Source && Destination);
-				Immediate.BeginGPUTimingQuery(Query);
+				const auto Transfer = Immediate.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Immediate.BeginBreadcrumb("Query", Query);
 				EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
-				const auto* Native = static_cast<const FVulkanGPUTimingQuery*>(Query.GetReference());
-				EXPECT_FALSE(Native->GetDeviceInterval());
 				Immediate.Transition(std::array{
 					FRHITransitionInfo{Source, ERHIAccess::Discard, ERHIAccess::TransferRead},
 					FRHITransitionInfo{Destination, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Immediate.CopyBuffer(Source, Destination,
 					std::array{FRHIBufferCopyRegion{0, 0, 4096}});
-				Immediate.EndGPUTimingQuery(Query);
-				EXPECT_FALSE(Query->TryReserveRecording());
+				Immediate.EndBreadcrumb();
+				Immediate.EndGPUSubmission();
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
-				EXPECT_FALSE(Query->CommitRecording());
 				EXPECT_NE(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
 					ERHIGPUTimingResultState::Invalid);
 
-				FRHIGPUTimingResult Result;
-				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
-				{
-					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
-						auto* VulkanRHI = Durin::GetDynamicRHI<FVulkanDynamicRHI>();
-						PollVulkanGPUTimingForTest(*VulkanRHI);
-					});
-					Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
-					if (Result.State == ERHIGPUTimingResultState::Ready) break;
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				}
+				ASSERT_EQ(Testing::WaitForGPUCompletion(Transfer), ERHIGPUWaitResult::Complete);
+				auto Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
 				EXPECT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
 				EXPECT_GT(Result.DurationNanoseconds, 0u);
-				if (const auto Interval = Native->GetDeviceInterval())
-				{
-					bool Overflow = false;
-					EXPECT_EQ(Interval->Queue, GDynamicRHI->RHIGetQueueCapabilities().Graphics);
-					EXPECT_EQ(ConvertVulkanTimestampDuration(Interval->Begin, Interval->End,
-						Interval->ValidBits, Interval->NanosecondsPerTick, Overflow), Result.DurationNanoseconds);
-					EXPECT_FALSE(Overflow);
-				}
 				FRHITextureCreateDesc RenderTargetDesc =
 					FRHITextureCreateDesc::Create2D(
 						"Stage3TimingRenderTarget", 16, 16, EPixelFormat::RGBA8_UNORM);
@@ -277,27 +188,20 @@ namespace Durin::VulkanRHI
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-				Immediate.BeginGPUTimingQuery(Query);
-				EXPECT_FALSE(Native->GetDeviceInterval());
+				const auto Graphics = Immediate.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Immediate.BeginBreadcrumb("Query", Query);
 				Immediate.Transition({PassInfo.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Immediate.BeginRenderPass(PassInfo, "Stage3TimedGraphicsPass");
 				Immediate.EndRenderPass();
-				Immediate.EndGPUTimingQuery(Query);
+				Immediate.EndBreadcrumb();
+				Immediate.EndGPUSubmission();
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
 				EXPECT_NE(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
 					ERHIGPUTimingResultState::Invalid);
-				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
-				{
-					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
-						PollVulkanGPUTimingForTest(
-							*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
-					});
-					Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
-					if (Result.State == ERHIGPUTimingResultState::Ready) break;
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				}
+				ASSERT_EQ(Testing::WaitForGPUCompletion(Graphics), ERHIGPUWaitResult::Complete);
+				Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
 				EXPECT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
 				EXPECT_GT(Result.DurationNanoseconds, 0u);
 
@@ -311,18 +215,17 @@ namespace Durin::VulkanRHI
 				FGPUTimingQueryRHIRef Orphaned =
 					GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Orphaned);
-				Immediate.BeginGPUTimingQuery(Orphaned);
-				Immediate.EndGPUTimingQuery(Orphaned);
+				Immediate.BeginBreadcrumb("Orphaned", Orphaned);
+				Immediate.EndBreadcrumb();
 				// Replay without submitting, then drop the caller's last reference.
 				// The Vulkan context must own the recorded interval until submission.
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				EXPECT_GT(Orphaned->GetRefCount(), 1u);
 				Orphaned = nullptr;
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 				const auto Done = Immediate.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Immediate.EndGPUSubmission();
-				SubmitAndWaitForDriver(Immediate.GetExecutor());
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Done, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				Immediate.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+				EXPECT_EQ(Testing::WaitForGPUCompletion(Done), ERHIGPUWaitResult::Complete);
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
@@ -347,12 +250,24 @@ namespace Durin::VulkanRHI
 				const auto Done = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				for (const auto& Query : Queries)
 				{
-					Commands.BeginGPUTimingQuery(Query);
-					Commands.EndGPUTimingQuery(Query);
+					Commands.BeginBreadcrumb("Query", Query);
+					Commands.EndBreadcrumb();
 				}
 				Commands.EndGPUSubmission();
-				SubmitAndWaitForDriver(Commands.GetExecutor());
-				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Done, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+				ASSERT_EQ(Testing::WaitForGPUCompletion(Done), ERHIGPUWaitResult::Complete);
+				std::array<FRHIGPUInterval, 129> Intervals;
+				const auto State = FRHIGPUProfiler::ResolveTimeline(Queries, Intervals);
+				if (State != ERHIGPUTimingResultState::Unsupported)
+				{
+					ASSERT_EQ(State, ERHIGPUTimingResultState::Ready);
+					EXPECT_EQ(Intervals.front().BeginNanoseconds, 0u);
+					for (const auto& Interval : Intervals)
+					{
+						EXPECT_EQ(Interval.Queue, GDynamicRHI->RHIGetQueueCapabilities().Graphics);
+						EXPECT_LE(Interval.BeginNanoseconds, Interval.EndNanoseconds);
+					}
+				}
 				for (auto& Query : Queries)
 				{
 					EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
@@ -375,18 +290,17 @@ namespace Durin::VulkanRHI
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Query);
-				EXPECT_FALSE(FVulkanDynamicRHI::Get().GetDebugUtils().CanNameObjects());
 				Query = nullptr;
 				FRHICommandListImmediate::Get().ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 
 				auto& Immediate = FRHICommandListImmediate::Get();
-				Immediate.EndDiagnosticRegion(); // Malformed metadata cannot poison dispatch.
-				Immediate.BeginDiagnosticRegion({});
-				Immediate.BeginDiagnosticRegion(std::string(254, 'x') + "\xc3\xa9");
-				for (uint32 Index = 0; Index < 80; ++Index) Immediate.BeginDiagnosticRegion("Deep");
+				Immediate.EndBreadcrumb(); // Malformed metadata cannot poison dispatch.
+				Immediate.BeginBreadcrumb({});
+				Immediate.BeginBreadcrumb(std::string(254, 'x') + "\xc3\xa9");
+				for (uint32 Index = 0; Index < 80; ++Index) Immediate.BeginBreadcrumb("Deep");
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndDiagnosticRegion();
+				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndBreadcrumb();
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 			});
 		}

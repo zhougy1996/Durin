@@ -1,5 +1,7 @@
 #include "VulkanDiagnostics.h"
 
+#include "VulkanCommandBuffer.h"
+#include "VulkanDevice.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -17,12 +19,19 @@ namespace Durin::VulkanRHI
 			if (End != 0) std::memcpy(Buffer.data(), Text.data(), End);
 			return Buffer;
 		}
+
+		auto WriteLabel(auto Write, vk::CommandBuffer Handle,
+			std::string_view Name) -> void
+		{
+			const auto BoundedName = BoundUtf8(Name);
+			const VkDebugUtilsLabelEXT Label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+				nullptr, BoundedName.data(), {0.18f, 0.55f, 0.95f, 1.0f}};
+			Write(static_cast<VkCommandBuffer>(Handle), &Label);
+		}
 	}
 
-	auto FVulkanDebugUtils::InitializeDevice(vk::Device InDevice) -> void
+	auto FVulkanDevice::LoadDebugMarkers() -> void
 	{
-		Device = InDevice;
-		if (!Device) return;
 		const VkDevice NativeDevice = static_cast<VkDevice>(Device);
 		SetObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
 			vkGetDeviceProcAddr(NativeDevice, "vkSetDebugUtilsObjectNameEXT"));
@@ -34,19 +43,9 @@ namespace Durin::VulkanRHI
 			vkGetDeviceProcAddr(NativeDevice, "vkCmdInsertDebugUtilsLabelEXT"));
 	}
 
-	auto FVulkanDebugUtils::ResetDevice() -> void
-	{
-		Device = nullptr;
-		SetObjectName = nullptr;
-		BeginCommandLabel = nullptr;
-		EndCommandLabel = nullptr;
-		InsertCommandLabel = nullptr;
-	}
-
-	auto FVulkanDebugUtils::NameObjectRaw(
+	auto FVulkanDevice::NameObjectRaw(
 		vk::ObjectType Type, uint64 Handle, std::string_view Name) -> void
 	{
-		if (!CanNameObjects()) return;
 		const auto BoundedName = BoundUtf8(Name);
 		VkDebugUtilsObjectNameInfoEXT Info{
 			VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr,
@@ -54,40 +53,44 @@ namespace Durin::VulkanRHI
 		SetObjectName(static_cast<VkDevice>(Device), &Info);
 	}
 
-	auto FVulkanDebugUtils::InsertNameLabel(vk::CommandBuffer CommandBuffer, FName Name) -> void
+	auto FVulkanDevice::MakeDebugName(std::string_view Role, const char* Name) -> std::string
 	{
-		if (!CommandBuffer || !InsertCommandLabel || Name.IsNone()) return;
-		char Buffer[FName::StringBufferSize];
-		size_t Length = 0;
-		require(Name.TryWriteString(Buffer, Length));
-		const auto BoundedName = BoundUtf8(std::string_view(Buffer, Length));
-		const VkDebugUtilsLabelEXT Label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
-			nullptr, BoundedName.data(), {0.18f, 0.55f, 0.95f, 1.0f}};
-		InsertCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer), &Label);
+		if (!SetObjectName) return {};
+		return Name ? std::string(Name) : MakeInternalName(Role);
 	}
 
-	auto FVulkanDebugUtils::BeginLabel(
-		vk::CommandBuffer CommandBuffer, std::string_view Name) -> bool
-	{
-		if (!CommandBuffer || !BeginCommandLabel || !EndCommandLabel) return false;
-		const auto BoundedName = BoundUtf8(Name.empty() ? std::string_view("Unnamed") : Name);
-		VkDebugUtilsLabelEXT Label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
-			nullptr, BoundedName.data(), {0.18f, 0.55f, 0.95f, 1.0f}};
-		BeginCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer), &Label);
-		return true;
-	}
-
-	auto FVulkanDebugUtils::EndLabel(vk::CommandBuffer CommandBuffer) -> void
-	{
-		if (!CommandBuffer || !EndCommandLabel) return;
-		EndCommandLabel(static_cast<VkCommandBuffer>(CommandBuffer));
-	}
-
-	auto FVulkanDebugUtils::MakeInternalName(std::string_view Role) -> std::string
+	auto FVulkanDevice::MakeInternalName(std::string_view Role) -> std::string
 	{
 		const uint64 Index = NextInternalNameIndex.fetch_add(
 			1, std::memory_order_relaxed) + 1;
 		return std::format("Durin.{}.{}", Role, Index);
+	}
+
+	auto FVulkanCommandBuffer::InsertDebugLabel(FName Name) -> void
+	{
+		if (!Device.InsertCommandLabel || Name.IsNone()) return;
+		char Buffer[FName::StringBufferSize];
+		size_t Length = 0;
+		require(Name.TryWriteString(Buffer, Length));
+		WriteLabel(Device.InsertCommandLabel, Handle, std::string_view(Buffer, Length));
+	}
+
+	auto FVulkanCommandBuffer::BeginDebugLabel(std::string_view Name) -> void
+	{
+		CheckRecordingThread();
+		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
+		if (!Device.BeginCommandLabel || !Device.EndCommandLabel) return;
+		WriteLabel(Device.BeginCommandLabel, Handle, Name.empty() ? std::string_view("Unnamed") : Name);
+		++DebugLabelDepth;
+	}
+
+	auto FVulkanCommandBuffer::EndDebugLabel() -> void
+	{
+		CheckRecordingThread();
+		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
+		if (DebugLabelDepth == 0) return;
+		Device.EndCommandLabel(static_cast<VkCommandBuffer>(Handle));
+		--DebugLabelDepth;
 	}
 
 	VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDebugUtilsCallback(

@@ -117,8 +117,8 @@ namespace Durin
 			{
 				return {};
 			}
-			auto RHIBeginDiagnosticRegion(std::string_view) -> void override {}
-			auto RHIEndDiagnosticRegion() -> void override {}
+			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
+			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override {}
 			auto RHIEndRenderPass() -> void override {}
 			auto RHIBeginDrawingViewport(FRHIViewport*, FRHITexture*) -> void override {}

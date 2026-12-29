@@ -3,7 +3,7 @@
 #include "VulkanShader.h"
 
 #include "RHICommandList.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanDevice.h"
 #include "VulkanRHIPrivate.h"
 
@@ -125,9 +125,7 @@ namespace Durin::VulkanRHI
 		createInfo.setCode(Code);
 		OutResult = Device.GetHandle().createShaderModule(&createInfo, nullptr, &ShaderModule);
 		if (OutResult != vk::Result::eSuccess) { ShaderModule = nullptr; return; }
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(ShaderModule,
-			[&] { return !Shader.DebugName.empty() ? Shader.DebugName
-					: Device.GetRHI().GetDebugUtils().MakeInternalName("ShaderModule"); });
+		Device.NameInternalObject(ShaderModule, "ShaderModule", Shader.DebugName);
 	}
 
 	FVulkanShader::~FVulkanShader()

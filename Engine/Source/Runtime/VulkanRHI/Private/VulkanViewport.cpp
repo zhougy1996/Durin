@@ -5,7 +5,7 @@
 
 #include "RHICommandList.h"
 #include "VulkanCommon.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanDevice.h"
 #include "VulkanPresentationSupport.h"
 #include "VulkanView.h"
@@ -188,8 +188,7 @@ namespace Durin::VulkanRHI
 		if (!Surface) throw std::runtime_error("Vulkan window surface creation failed.");
 		try
 		{
-			Device.GetRHI().GetDebugUtils().NameObjectLazy(Surface,
-				[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Surface"); });
+			Device.NameInternalObject(Surface, "Surface");
 			bSwapchainNeedsRecreate = true;
 			bSwapchainRetryEligible = true;
 			uint64 SwapchainUs = 0;
@@ -497,8 +496,7 @@ namespace Durin::VulkanRHI
 			const auto& CandidateImages = CandidateSwapchain->GetImages();
 			for (uint32 ImageIndex = 0; ImageIndex < CandidateImages.size(); ++ImageIndex)
 			{
-				Device.GetRHI().GetDebugUtils().NameObjectLazy(CandidateImages[ImageIndex],
-					[&] { return std::format("Durin.SwapchainImage.{}", ImageIndex); });
+				Device.NameObjectf(CandidateImages[ImageIndex], "Durin.SwapchainImage.{}", ImageIndex);
 			}
 
 			vk::ImageViewCreateInfo ImageViewCreateInfo;
@@ -511,8 +509,7 @@ namespace Durin::VulkanRHI
 				const vk::Image Image = CandidateImages[ImageIndex];
 				ImageViewCreateInfo.setImage(Image);
 				CandidateViews.emplace_back(Image, Device.GetHandle().createImageView(ImageViewCreateInfo));
-				Device.GetRHI().GetDebugUtils().NameObjectLazy(CandidateViews.back().ImageView,
-					[&] { return std::format("Durin.SwapchainImageView.{}", ImageIndex); });
+				Device.NameObjectf(CandidateViews.back().ImageView, "Durin.SwapchainImageView.{}", ImageIndex);
 			}
 
 			CandidateFrameResources.resize(CandidateImages.size());
@@ -522,8 +519,7 @@ namespace Durin::VulkanRHI
 				if (Device.SupportsSwapchainMaintenance1())
 				{
 					FrameResource.PresentFence = Device.GetHandle().createFence(vk::FenceCreateInfo());
-					Device.GetRHI().GetDebugUtils().NameObjectLazy(FrameResource.PresentFence,
-						[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("PresentFence"); });
+					Device.NameInternalObject(FrameResource.PresentFence, "PresentFence");
 				}
 			}
 		}

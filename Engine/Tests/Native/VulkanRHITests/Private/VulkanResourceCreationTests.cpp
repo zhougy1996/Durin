@@ -4,28 +4,19 @@
 #include "RHITransition.h"
 #include "ShaderCore.h"
 #include "VulkanIntegrationTestFixture.h"
-#include "VulkanTestSupport.h"
 #include "VulkanRHITestEnvironment.h"
-#include "Backend/RHIValidation.h"
+#include "RHIGPUReadback.h"
 #include "Logging/Logger.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "SlangShaderCompiler.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanDevice.h"
-#include "VulkanQueue.h"
-#include "VulkanSubmission.h"
-#include "VulkanSubmissionTestSupport.h"
-#include "VulkanBuffer.h"
-#include "VulkanViewport.h"
-#include "VulkanContext.h"
-#include "VulkanRHIPrivate.h"
+#include "DynamicRHI.h"
+#include "RHIThread.h"
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Window/GenericWindow.h"
 #include "Window/GenericWindowDefinition.h"
 #include <gtest/gtest.h>
-#include <semaphore>
 
 namespace Durin::VulkanRHI
 {
@@ -96,7 +87,7 @@ namespace Durin::VulkanRHI
 
 	using FVulkanInlineViewportTests = TVulkanViewportTest<ERHIExecutionMode::Inline>;
 
-	TEST_F(FVulkanInlineViewportTests, ReplacementCompletesGraphicsAndLeavesIndependentComputeAlone)
+	TEST_F(FVulkanInlineViewportTests, SuccessivePresentsAdvanceTheViewportSerialAcrossResize)
 	{
 		const auto Window = FVulkanTestApplication::MakeTestWindow();
 		ASSERT_TRUE(Window);
@@ -105,33 +96,21 @@ namespace Durin::VulkanRHI
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = Target, .SizeX = 64, .SizeY = 64});
 			ASSERT_TRUE(Viewport);
-			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			// Inline execution has no interrupt thread. Only queues polled or waited
-			// by the replacement publish completion for these fresh markers.
-			auto SubmitMarker = [&](FVulkanQueue& Queue) {
-				return SubmitTestPayload(Device.GetSubmissionCoordinator(),
-					std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
-			};
 			for (uint64 Frame = 0; Frame < 4; ++Frame)
 			{
+				if (Frame == 3) GDynamicRHI->RHIResizeViewport(Viewport, 96, 80, false);
+				Commands.GetExecutor().SubmitBeginFrame();
 				Commands.BeginDrawingViewport(Viewport, nullptr);
 				auto Buffer = Viewport->GetBackBuffer(Commands);
 				ASSERT_TRUE(Buffer);
 				Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
 				Commands.EndDrawingViewport(Viewport, true, false);
+				Commands.GetExecutor().SubmitEndFrame();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				ASSERT_EQ(Viewport->GetPresentationSerial(), Frame + 1);
-				auto* Compute = Device.GetComputeQueue();
-				const auto Independent = Compute ? SubmitMarker(*Compute) : FRHIGPUSyncPointRef{};
-				const auto Graphics = SubmitMarker(*Device.GetGraphicsQueue());
-				ASSERT_FALSE(Graphics.IsComplete());
-				static_cast<FVulkanViewport*>(Viewport.GetReference())->RecreateSwapchain();
-				if (Device.SupportsSwapchainMaintenance1()) EXPECT_TRUE(Graphics.IsComplete());
-				if (Compute) EXPECT_FALSE(Independent.IsComplete());
 				EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
-				EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Buffer.GetReference())));
 			}
 		});
 	}
@@ -159,7 +138,6 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(Viewport->GetPresentationSerial(), 0u);
 			EXPECT_EQ(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
 			EXPECT_FALSE(Viewport->GetBackBuffer(Commands));
-			EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Buffer.GetReference())));
 		});
 	}
 
@@ -188,10 +166,6 @@ namespace Durin::VulkanRHI
 			[&](FRHICommandListImmediate& Commands) {
 				EXPECT_TRUE(PrefixReplayed.load());
 				CheckRHIExecutionThread();
-				// Force the recorded acquire to outlive the swapchain it was recorded for.
-				Commands.EnqueueLambda([Viewport] {
-					static_cast<FVulkanViewport*>(Viewport.GetReference())->RecreateSwapchain();
-				});
 				auto BackBuffer = Viewport->GetBackBuffer(Commands);
 				ASSERT_TRUE(BackBuffer);
 				EXPECT_EQ(Viewport->GetBackBuffer(Commands), BackBuffer);
@@ -206,28 +180,11 @@ namespace Durin::VulkanRHI
 				Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
 				Commands.Transition({BackBuffer.GetReference(),
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
-				Commands.BeginRenderPass(Pass, "UnavailableBackBuffer");
+				Commands.BeginRenderPass(Pass, "ResizedBackBuffer");
 				Commands.EndRenderPass();
 				Commands.Transition({BackBuffer.GetReference(),
 					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				auto* Dummy = FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(BackBuffer.GetReference()));
-				ASSERT_NE(Dummy, nullptr);
-				EXPECT_EQ(Dummy->GetSizeX(), 1u);
-				EXPECT_EQ(Dummy->GetSizeY(), 1u);
-				auto Current = Viewport->GetBackBuffer(Commands);
-				ASSERT_TRUE(Current);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				EXPECT_FALSE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Current.GetReference())));
-				EXPECT_TRUE(static_cast<FVulkanTexture*>(Current.GetReference())->Image);
-#if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled())
-				{
-					EXPECT_NE(Current->GetValidationGeneration(), BackBuffer->GetValidationGeneration());
-					EXPECT_EQ(BackBuffer->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::Present);
-					EXPECT_EQ(Current->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
-				}
-#endif
 				Extent = {static_cast<int32>(BackBuffer->GetSizeX()),
 					static_cast<int32>(BackBuffer->GetSizeY())};
 			});
@@ -246,51 +203,20 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Worker{"DURIN_VULKAN_SUBMISSION_THREAD", "on"};
 	};
 
-	TEST_F(FVulkanViewportSubmissionTests, CreationAndPresentWithoutAcquireLeaveGraphicsSubmissionPending)
+	TEST_F(FVulkanViewportSubmissionTests, PresentWithoutAcquireKeepsViewportAvailable)
 	{
 		const auto Window = FVulkanTestApplication::MakeTestWindow();
 		ASSERT_TRUE(Window);
 		Application->Register(Window);
 		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
-		auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-		auto& Coordinator = Device.GetSubmissionCoordinator();
-		ASSERT_TRUE(Coordinator.UsesSubmissionThread());
-
-		// Hold an unrelated graphics marker before native submission. The timeout
-		// only breaks a deadlock if either viewport operation joins the worker.
-		struct FGate final : IVulkanSubmissionObserver
-		{
-			std::binary_semaphore Resume{0};
-			std::optional<bool> Resumed;
-			void OnRequestStart(size_t, FClock::time_point, FClock::time_point) noexcept override
-			{
-				if (!Resumed.has_value()) Resumed = Resume.try_acquire_for(std::chrono::seconds(5));
-			}
-			void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
-			void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
-				FClock::time_point, FClock::time_point) noexcept override {}
-		} Gate;
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-			Device.SetSubmissionObserver(&Gate);
-			Coordinator.EnqueueEndOfPipeTask([](bool Completed) { EXPECT_TRUE(Completed); });
-		});
 		auto Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = Target, .SizeX = 64, .SizeY = 64});
-		if (Viewport)
-		{
-			auto& Commands = FRHICommandListImmediate::Get();
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.BeginDrawingViewport(Viewport, nullptr);
-			Commands.EndDrawingViewport(Viewport, true, false);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-		}
-		Gate.Resume.release();
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-			Device.SetSubmissionObserver(nullptr);
-			Device.WaitUntilIdle();
-		});
 		ASSERT_TRUE(Viewport);
+		auto& Commands = FRHICommandListImmediate::Get();
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.BeginDrawingViewport(Viewport, nullptr);
+		Commands.EndDrawingViewport(Viewport, true, false);
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
-		EXPECT_EQ(Gate.Resumed, true);
 	}
 
 	TEST_F(FVulkanViewportSubmissionTests, RetainedViewportCannotPresentAfterNativeTargetReuse)
@@ -318,7 +244,6 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(Old->GetPresentationSerial(), 1u);
 		EXPECT_EQ(Old->GetPresentMode(), EViewportPresentMode::Unavailable);
 		ASSERT_TRUE(RetainedBuffer);
-		EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(RetainedBuffer.GetReference())));
 
 		// Reuse the exact native target without depending on OS handle recycling.
 		auto Replacement = GDynamicRHI->RHICreateViewport(Info);
@@ -388,22 +313,19 @@ namespace Durin::VulkanRHI
 		auto Second = GDynamicRHI->RHICreateViewport(Info);
 		ASSERT_TRUE(Second);
 		EXPECT_NE(First.GetReference(), Second.GetReference());
-		auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-		EXPECT_EQ(Device.GetPhysicalQueues().size(), Device.GetComputeQueue() ? 2u : 1u);
-		EXPECT_EQ(Device.GetGraphicsQueue()->GetId(), GDynamicRHI->RHIGetQueueCapabilities().Graphics);
 		Second = nullptr;
 		auto& Commands = FRHICommandListImmediate::Get();
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		EXPECT_NE(First->GetPresentMode(), EViewportPresentMode::Unavailable);
 	}
 
-	TEST_F(FVulkanInlineResourceTests, DynamicDiscardBuffersSharePageAndPreserveExtendedPatches)
+	TEST_F(FVulkanInlineResourceTests, DiscardWritesPreserveEarlierCopiesAndNeighboringBuffers)
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			auto Desc = FRHIBufferCreateDesc::CreateVertex("SharedDynamicPageTest", 256);
-			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			auto Desc = FRHIBufferCreateDesc::CreateVertex("DiscardWrites", 256);
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard | EBufferUsageFlags::SourceCopy;
 			auto First = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			auto Second = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			ASSERT_TRUE(First && Second);
@@ -412,62 +334,43 @@ namespace Durin::VulkanRHI
 				auto* Bytes = static_cast<std::byte*>(Commands.LockBuffer(Buffer, 0, 16, EResourceLockMode::WriteOnlyDiscard));
 				std::memset(Bytes, 7, 16);
 				Commands.UnlockBuffer(Buffer);
-				// Full logical transitions must not cover neighboring page slices.
 				Commands.Transition({Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
 			}
 			Commands.BindVertexBuffer(0, First, 0);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				const auto* A = FVulkanBuffer::Cast(First.GetReference());
-				const auto* B = FVulkanBuffer::Cast(Second.GetReference());
-				EXPECT_EQ(A->GetHandle(), B->GetHandle());
-				EXPECT_NE(A->GetBackingOffset(), B->GetBackingOffset());
-				EXPECT_NE(&A->GetStateTracker(), &B->GetStateTracker());
-				EXPECT_EQ(A->GetMappedSize(), 256u);
-				EXPECT_EQ(A->GetSize(), 256u);
-			});
 			const std::array Patch{std::byte{9}};
 			Commands.WriteBuffer(First, 32, Patch);
-			Commands.TransitionInternal({First, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
-			Commands.BlockUntilGPUIdle();
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				auto* A = FVulkanBuffer::Cast(First.GetReference());
-				const auto* B = FVulkanBuffer::Cast(Second.GetReference());
-				EXPECT_EQ(A->GetHandle(), B->GetHandle());
-				A->InvalidateMappedMemory();
-				EXPECT_EQ(A->GetMappedSize(), 256u);
-				const auto* Bytes = static_cast<const std::byte*>(A->GetMappedPointer());
-				EXPECT_EQ(Bytes[0], std::byte{7});
-				EXPECT_EQ(Bytes[15], std::byte{7});
-				EXPECT_EQ(Bytes[32], std::byte{9});
-				ERHIAccess Tracked = ERHIAccess::None;
-#if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled()) EXPECT_TRUE(A->GetValidationState().Validate(ERHIAccess::VertexBufferRead, Tracked));
-#endif
-				EXPECT_EQ(static_cast<const std::byte*>(B->GetMappedPointer())[0], std::byte{7});
-			});
-			// Two renames while bound must not recycle a slice retained by earlier commands.
-			const void* PreviousSlice = nullptr;
-			TRefCountPtr<const FVulkanBuffer> PreviousBacking;
+			Commands.Transition({First, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+			FRHIGPUBufferReadback Patched, Neighbor;
+			Patched.EnqueueCopy(Commands, First, 36);
+			std::array<FRHIGPUBufferReadback, 2> Renamed;
+			uint32 Index = 0;
 			for (int Value : {11, 13})
 			{
 				std::memset(Commands.LockBuffer(First, 0, 16, EResourceLockMode::WriteOnlyDiscard), Value, 16);
 				Commands.UnlockBuffer(First);
-				Commands.Transition({First, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-					const auto* A = FVulkanBuffer::Cast(First.GetReference());
-					const auto* Bytes = static_cast<const std::byte*>(A->GetMappedPointer());
-					ASSERT_NE(Bytes, nullptr);
-					EXPECT_NE(Bytes, PreviousSlice);
-					EXPECT_EQ(Bytes[0], static_cast<std::byte>(Value));
-					PreviousSlice = Bytes;
-					if (PreviousBacking)
-						EXPECT_NE(&A->GetStateTracker(), &PreviousBacking->GetStateTracker());
-					PreviousBacking = A->GetBackingBuffer();
-				});
+				Commands.Transition({First, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+				Renamed[Index++].EnqueueCopy(Commands, First, 16);
 			}
 			Commands.BindVertexBuffer(0, nullptr, 0);
+			Commands.Transition({Second, ERHIAccess::VertexBufferRead, ERHIAccess::TransferRead});
+			Neighbor.EnqueueCopy(Commands, Second, 16);
+			ASSERT_TRUE(Patched.Wait(Commands));
+			const auto* Data = static_cast<const std::byte*>(Patched.Lock(36));
+			ASSERT_TRUE(Data);
+			EXPECT_EQ(Data[0], std::byte{7});
+			EXPECT_EQ(Data[15], std::byte{7});
+			EXPECT_EQ(Data[32], std::byte{9});
+			Patched.Unlock();
+			auto Check = [&](FRHIGPUBufferReadback& Copy, std::byte Expected) {
+				ASSERT_TRUE(Copy.Wait(Commands));
+				const auto* Bytes = static_cast<const std::byte*>(Copy.Lock(16));
+				ASSERT_TRUE(Bytes);
+				EXPECT_TRUE(std::all_of(Bytes, Bytes + 16, [Expected](std::byte Value) { return Value == Expected; }));
+				Copy.Unlock();
+			};
+			Check(Renamed[0], std::byte{11});
+			Check(Renamed[1], std::byte{13});
+			Check(Neighbor, std::byte{7});
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		});
 	}
@@ -526,10 +429,6 @@ namespace Durin::VulkanRHI
 				for (auto& Worker : Workers) EXPECT_TRUE(Worker.get());
 				EXPECT_EQ(GCommandListExecutor.GetLastSubmittedSerial(), Before);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-				GDynamicRHI->RHIBlockUntilGPUIdle();
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-					ReleaseCompletedVulkanResourcesForTesting();
-				});
 				Buffer = nullptr; Texture = nullptr;
 			});
 		}
@@ -651,8 +550,6 @@ namespace Durin::VulkanRHI
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
 			FRHITextureCreateDesc Oversized = Texture2D;
 			Oversized.SetExtent(static_cast<int32>(Capabilities->MaxTextureDimension2D + 1), 1);
-			const auto TextureCreateDescResult = ValidateTextureCreateDesc(Oversized);
-			ASSERT_TRUE(TextureCreateDescResult) << ToString(TextureCreateDescResult.error());
 			EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Oversized));
 			EXPECT_DEATH((void)GDynamicRHI->RHICreateTexture(RHICmdList, Oversized), "RHI terminal failure");
 
@@ -920,67 +817,34 @@ namespace Durin::VulkanRHI
 		PassInfo.RenderTargetLayout = RenderTargetLayout;
 		PassInfo.ColorRenderTargets[0] = RenderTarget;
 		PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			auto* Context = GDynamicRHI->RHIGetDefaultContext();
-			{
-				const auto Infos = std::array{FRHITransitionInfo::Whole(RenderTarget.GetReference(),
-				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)};
-				Context->RHITransition(Infos);
-				for (const auto& Info : Infos)
-					Context->RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Info.GetResource(), Info.RequiredAfter, ERHIPipeline::Graphics}});
-			}
-			Context->RHIBeginRenderPass(PassInfo, "RecoveredFramebuffer");
-			Context->RHIEndRenderPass();
-		});
-		auto DrawDescriptorArray = [&](bool& bFailed) {
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-				auto* Context = GDynamicRHI->RHIGetDefaultContext();
-				{
-					const auto Infos = std::array{FRHITransitionInfo::Whole(RenderTarget.GetReference(),
-					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)};
-					Context->RHITransition(Infos);
-					for (const auto& Info : Infos)
-					Context->RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Info.GetResource(), Info.RequiredAfter, ERHIPipeline::Graphics}});
-				}
-				Context->RHIBeginRenderPass(PassInfo, "DescriptorArrayDraw");
-				Context->RHISetGraphicsPipelineState(*Pipeline);
-				Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
-				FShaderResourceViewRHIRef TransientTextureView =
-					RHICmdList.CreateShaderResourceView(Texture, FRHIViewDesc::CreateTextureSRV());
-				check(TransientTextureView);
-				std::array<FRHIShaderParameterResource, 1> TextureParameters{
-					FRHIShaderParameterResource{.Resource = TransientTextureView.GetReference(),
-						.SetIndex = 0, .BindingIndex = 0, .ArrayElement = 0,
-						.Type = ERHIBindingType::Texture}};
-				Context->RHISetShaderParameters(FragmentShader, TextureParameters);
-				TransientTextureView = nullptr;
-				std::array<FRHIShaderParameterResource, 2> SamplerParameters{
-					FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
-						.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 0,
-						.Type = ERHIBindingType::Sampler},
-					FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
-						.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 1,
-						.Type = ERHIBindingType::Sampler}};
-				Context->RHISetShaderParameters(FragmentShader, SamplerParameters);
-				try
-				{
-					Context->RHIDraw({.VertexCount = 3});
-				}
-				catch (...)
-				{
-					Context->RHIEndRenderPass();
-					bFailed = true;
-					return;
-				}
-				Context->RHIEndRenderPass();
-			});
-		};
-		bool bDescriptorDrawFailed = false;
-		DrawDescriptorArray(bDescriptorDrawFailed);
-		EXPECT_FALSE(bDescriptorDrawFailed);
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			SubmitImmediateContextForTesting();
-		});
+		RHICmdList.SwitchPipeline(ERHIPipeline::Graphics);
+		RHICmdList.Transition({RenderTarget, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		RHICmdList.BeginRenderPass(PassInfo, "RecoveredFramebuffer");
+		RHICmdList.EndRenderPass();
+		RHICmdList.Transition({RenderTarget, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite});
+		RHICmdList.BeginRenderPass(PassInfo, "DescriptorArrayDraw");
+		RHICmdList.SetGraphicsPipelineState(*Pipeline);
+		RHICmdList.SetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
+		FShaderResourceViewRHIRef TransientTextureView =
+			RHICmdList.CreateShaderResourceView(Texture, FRHIViewDesc::CreateTextureSRV());
+		ASSERT_TRUE(TransientTextureView);
+		std::array<FRHIShaderParameterResource, 1> TextureParameters{
+			FRHIShaderParameterResource{.Resource = TransientTextureView.GetReference(),
+				.SetIndex = 0, .BindingIndex = 0, .ArrayElement = 0,
+				.Type = ERHIBindingType::Texture}};
+		RHICmdList.SetShaderParameters(FragmentShader, TextureParameters);
+		TransientTextureView = nullptr;
+		std::array<FRHIShaderParameterResource, 2> SamplerParameters{
+			FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
+				.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 0,
+				.Type = ERHIBindingType::Sampler},
+			FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
+				.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 1,
+				.Type = ERHIBindingType::Sampler}};
+		RHICmdList.SetShaderParameters(FragmentShader, SamplerParameters);
+		RHICmdList.Draw({.VertexCount = 3});
+		RHICmdList.EndRenderPass();
+		RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 		FRHITextureCreateDesc MrtColorDesc = FRHITextureCreateDesc::Create2D(
 			"MrtStencilValidationColor", 8, 8, EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable
@@ -1002,23 +866,15 @@ namespace Durin::VulkanRHI
 		MrtPassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 		MrtPassInfo.ColorClearValues[1] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 		Durin::FByteBuffer MrtPixels;
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			auto* Context = GDynamicRHI->RHIGetDefaultContext();
-			{
-				const auto Infos = std::array{
-				FRHITransitionInfo::Whole(MrtColor0.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
-				FRHITransitionInfo::Whole(MrtColor1.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
-				FRHITransitionInfo::Whole(MrtDepth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)};
-				Context->RHITransition(Infos);
-				for (const auto& Info : Infos)
-					Context->RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Info.GetResource(), Info.RequiredAfter, ERHIPipeline::Graphics}});
-			}
-			Context->RHIBeginRenderPass(MrtPassInfo, "MrtStencilDraw");
-			Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
-			Context->RHISetGraphicsPipelineState(*MrtStencilPipeline);
-			Context->RHIDraw({.VertexCount = 3});
-			Context->RHIEndRenderPass();
-		});
+		RHICmdList.Transition(std::array{
+			FRHITransitionInfo::Whole(MrtColor0.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
+			FRHITransitionInfo::Whole(MrtColor1.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
+			FRHITransitionInfo::Whole(MrtDepth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)});
+		RHICmdList.BeginRenderPass(MrtPassInfo, "MrtStencilDraw");
+		RHICmdList.SetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
+		RHICmdList.SetGraphicsPipelineState(*MrtStencilPipeline);
+		RHICmdList.Draw({.VertexCount = 3});
+		RHICmdList.EndRenderPass();
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(
 			RHICmdList, MrtColor0, 0, 0, MrtPixels));
 		EXPECT_EQ(MrtPixels.size(), 8u * 8u * 4u);

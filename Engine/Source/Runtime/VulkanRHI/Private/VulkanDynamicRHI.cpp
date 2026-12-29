@@ -1,4 +1,4 @@
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "Backend/RHICreation.h"
 
 #include "Backend/RHIValidation.h"
@@ -58,7 +58,7 @@ namespace Durin::VulkanRHI
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(Instance);
 		if (IsInstanceExtensionEnabled(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) CreateDebugMessenger();
 		SelectDevice(bWindowed);
-		DebugUtils.NameObject(Instance, "Durin.Instance");
+		Device->NameObject(Instance, "Durin.Instance");
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(Device->GetHandle());
 
 		auto ToRHISampleCounts = [](vk::SampleCountFlags Flags) {
@@ -151,7 +151,6 @@ namespace Durin::VulkanRHI
 		ClearCapabilities();
 		delete Device;
 		Device = nullptr;
-		DebugUtils.ResetDevice();
 		DestroyDebugMessenger();
 		if (Instance)
 		{

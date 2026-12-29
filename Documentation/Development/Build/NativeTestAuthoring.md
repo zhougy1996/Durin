@@ -1,6 +1,6 @@
 # Native Test Authoring
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 This document defines native-test source ownership, target declarations,
 deployment, writable sandboxes, lifecycle isolation, and resource policy.
@@ -205,9 +205,10 @@ shutdown retain control over that lifecycle. Use
 `LoadAssetBuildModulesForTests()` directly when the target owns compiler
 teardown. Including a support header never selects an environment.
 
-Link `VulkanRHITestSupport` only for the device, timing identity or compute
-gate helpers in `VulkanDeviceTestSupport.h`. Submission, queue and memory
-probes in `VulkanTestSupport.h` are private to VulkanRHIIntegrationTests.
+Use the command list executor to submit recorded GPU work. After the replay
+fence returns, `Testing::WaitForGPUCompletion` in `NativeGPUCompletion.h` waits
+for publication and completion of the requested RHI point within one second.
+It does not submit work or wait for the entire device.
 
 Targets are case-parallel by default. Add `SERIAL` only when cases from the
 same target cannot overlap. Use `TIMEOUT <seconds>` to override the

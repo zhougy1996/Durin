@@ -6,6 +6,7 @@
 
 #include "RHIAPI.h"
 #include "RHIAccess.h"
+#include "RHICompletion.h"
 #include "RHITransition.h"
 #include "RHIFwd.h"
 #include "RHIShaderBindingLayout.h"
@@ -234,15 +235,29 @@ namespace Durin
 
 	protected:
 		RHI_API ~FRHIGPUTimingQuery() override = default;
-		RHI_API auto PublishReady(uint64 InDurationNanoseconds) -> void;
+		// Backends with a shared device clock can also publish comparable timestamps.
+		RHI_API auto PublishTimestamps(FRHIQueueId Queue, uint64 Begin, uint64 End,
+			uint32 ValidBits, double NanosecondsPerTick, bool bSharedClock) -> void;
+		RHI_API auto PublishReady(uint64 DurationNanoseconds) -> void;
 		RHI_API auto PublishInvalid() -> void;
 
 	private:
-		enum class ERecordingState : uint8 { Idle, Recorded, Committed };
-		std::atomic<ERecordingState> RecordingState = ERecordingState::Idle;
-		std::atomic<ERHIGPUTimingResultState> ResultState =
-			ERHIGPUTimingResultState::Invalid;
-		std::atomic<uint64> DurationNanoseconds = 0;
+		friend class FRHIGPUProfiler;
+		struct FSample
+		{
+			FRHIQueueId Queue;
+			uint32 ValidBits = 0;
+			uint64 Begin = 0;
+			uint64 End = 0;
+			double NanosecondsPerTick = 0;
+		};
+
+		enum class EState : uint8 { Invalid, Recorded, Committed, Ready };
+		auto ReadResult() const -> FRHIGPUTimingResult;
+		mutable std::mutex ResultMutex;
+		EState State = EState::Invalid;
+		uint64 Duration = 0;
+		FSample Sample;
 	};
 
 	struct FRHIStaticUniformBinding

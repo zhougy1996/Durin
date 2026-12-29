@@ -116,10 +116,6 @@ namespace Durin
             std::array<uint32,4> Dispatch{};
             FVector4f Filter{0};
         };
-        BEGIN_RDG_PARAMETERS(FSkyCaptureTimingParameters)
-        END_RDG_PARAMETERS();
-        DEFINE_RDG_PARAMETERS(FSkyCaptureTimingParameters)
-
         BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
             RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
             RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
@@ -247,7 +243,6 @@ namespace Durin
                 const auto& Sky = Resolved.Entries[static_cast<size_t>(RendererPrivate::EMeshPipelinePass::Sky)];
                 if (Sky && !Sky->DispatchInstanceSetup(Graph, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
-            // Transfer lists must be queued before the timing scope spanning all six faces.
             for (auto& Face : Faces)
             {
                 Face.Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
@@ -255,11 +250,6 @@ namespace Durin
                 if (auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
                     Sky && !Sky->BuildRenderingCommands(Graph, Face.Parameters->InstanceCulling)) return {};
             }
-            if (Query)
-                Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
-                    Graph.AllocParameters<FSkyCaptureTimingParameters>(),
-                    [Query](FRHICommandListImmediate& Cmd) { Cmd.BeginGPUTimingQuery(Query); }));
-
             FRDGRasterPassOptions Raster;
             Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
             for (uint32 Face = 0; Face < Faces.size(); ++Face)
@@ -282,10 +272,12 @@ namespace Durin
                             EMeshBasePass::Opaque, View, &Params.InstanceCulling);
                     }, Raster);
             }
+            // The caller closes this scope after filtering all six captured faces.
+            if (Query) Commands.BeginBreadcrumb("Sky.CaptureAndFilter", Query);
             Graph.Execute(Commands, &Allocator);
             if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, &FCaptureFace::bComplete))
             {
-                if (Query) Commands.EndGPUTimingQuery(Query);
+                if (Query) Commands.EndBreadcrumb();
                 return {};
             }
             return Cube;
@@ -621,7 +613,7 @@ namespace Durin
             if (!Capture) return;
             Source = Capture;
         }
-        else if (Query) Commands.BeginGPUTimingQuery(Query);
+        else if (Query) Commands.BeginBreadcrumb("Sky.Filter", Query);
         auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Source),"Sky.Source",
             ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
         auto LightingSource = Graph.CreateSRV(Input, {ERHITextureAspect::Color, 0, Source->GetNumMips(), 0, 6});
@@ -651,7 +643,7 @@ namespace Durin
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
         Graph.Execute(Commands, &Resources.RDGAllocator);
-        if (Query) Commands.EndGPUTimingQuery(Query);
+        if (Query) Commands.EndBreadcrumb();
         Commands.SwitchPipeline(ERHIPipeline::Graphics);
         auto Completion = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
         Commands.EndGPUSubmission();

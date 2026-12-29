@@ -6,11 +6,10 @@
 
 #include "RHICommandList.h"
 #include "Profiling/Profiling.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanCommandBuffer.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
 #include "VulkanContext.h"
 #include "VulkanDynamicBufferPool.h"
@@ -41,9 +40,7 @@ namespace Durin::VulkanRHI
 		bool bUniformPage, vk::Result* OutResult, FVulkanBuffer* AliasSource)
 		: FRHIBuffer(InCreateDesc)
 		, Device(InDevice)
-		, DebugName(Device.GetRHI().GetDebugUtils().CanNameObjects()
-			? (InCreateDesc.DebugName ? std::string(InCreateDesc.DebugName)
-				: Device.GetRHI().GetDebugUtils().MakeInternalName("Buffer")) : std::string{})
+		, DebugName(Device.MakeDebugName("Buffer", InCreateDesc.DebugName))
 		, bUniformBacking(bUniformPage)
 	{
 		vk::BufferCreateInfo BufferInfo;
@@ -106,7 +103,7 @@ namespace Durin::VulkanRHI
 			Allocation = {};
 			if (!OutResult) TerminateVulkanFailure(Result, "Vulkan buffer allocation");
 		}
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Buffer, [&] { return std::string_view(DebugName); });
+		Device.NameObject(Buffer, DebugName);
 	}
 
 	FVulkanBuffer::FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InDesc,
@@ -226,8 +223,7 @@ namespace Durin::VulkanRHI
 		vk::BufferView Handle;
 		const auto Status = Device.GetHandle().createBufferView(&Info, nullptr, &Handle);
 		if (Status != vk::Result::eSuccess) TerminateVulkanFailure(Status, "Vulkan texel view creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
-			[&] { return std::format("{}.BufferView", GetDebugName()); });
+		Device.NameObjectf(Handle, "{}.BufferView", GetDebugName());
 		if (View.Handle)
 			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::BufferView, View.Handle);
 		static std::atomic<uint64> NextViewId{1};
@@ -328,14 +324,6 @@ namespace Durin::VulkanRHI
 		return Backing->PageBuffer
 			? static_cast<std::byte*>(Backing->PageBuffer->GetMappedPointer()) + Backing->PageOffset
 			: Backing->Allocation.GetMappedData();
-	}
-
-	auto FVulkanBuffer::GetMemoryPropertyFlags() const
-		-> vk::MemoryPropertyFlags
-	{
-		const auto* Backing = GetBackingBuffer();
-		return Backing->PageBuffer ? Backing->PageBuffer->GetMemoryPropertyFlags()
-			: Device.GetMemoryManager().GetMemoryType(Backing->Allocation).propertyFlags;
 	}
 
 	auto FVulkanBuffer::FlushMappedMemory(uint32 Offset, uint32 Size) -> void

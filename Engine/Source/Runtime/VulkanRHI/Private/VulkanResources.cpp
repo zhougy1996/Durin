@@ -1,7 +1,7 @@
 #include "VulkanResources.h"
 #include "Backend/RHICreation.h"
 
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 
 namespace Durin::VulkanRHI
 {

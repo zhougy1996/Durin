@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
-#include "VulkanRHIAPI.h"
 
 #include "RHI.h"
 
@@ -73,10 +72,8 @@ namespace Durin::VulkanRHI
 		auto RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 	public:
 		auto RHIEndFrame() -> void override;
-		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override;
-		auto RHIEndDiagnosticRegion() -> void override;
-		auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override;
-		auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override;
+		auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override;
+		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override;
 
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName Name) -> void override;
 
@@ -141,7 +138,7 @@ namespace Durin::VulkanRHI
 			uint32 GroupCountZ) -> void override;
 		auto RHIDispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset) -> void override;
 
-		VULKANRHI_API auto GetCommandBuffer() -> FVulkanCommandBuffer*;
+		auto GetCommandBuffer() -> FVulkanCommandBuffer*;
 
 		auto RHISetShaderUniformBuffer(FRHIShader* InShader, uint32 SetIndex, uint32 BindIndex, FRHIBuffer* InUniformBuffer) -> void;
 
@@ -162,22 +159,21 @@ namespace Durin::VulkanRHI
 		auto NotifyDeleted_ComputePipeline(
 			FVulkanComputePipelineState* PipelineState) -> void;
 
-		VULKANRHI_API FVulkanDescriptorPoolSetContainer& GetDescriptorPoolSetContainer();
-		VULKANRHI_API void AllocateDescriptorSets(const FVulkanDescriptorPoolUsage& Usage,
+		FVulkanDescriptorPoolSetContainer& GetDescriptorPoolSetContainer();
+		void AllocateDescriptorSets(const FVulkanDescriptorPoolUsage& Usage,
 			std::span<const vk::DescriptorSetLayout> Layouts, std::span<vk::DescriptorSet> OutSets);
 
 		// Seals and transfers ownership; native submission is coordinator-owned.
-		VULKANRHI_API auto Finalize() -> std::unique_ptr<FVulkanPayload>;
+		auto Finalize() -> std::unique_ptr<FVulkanPayload>;
 		auto HasPendingCommands() const -> bool { return bool(ActivePayload); }
-		VULKANRHI_API auto GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef;
-		VULKANRHI_API auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void;
+		auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void;
 		auto RetainWriteRange(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> void;
 		auto RefreshBufferBindings(FRHIBuffer* LogicalBuffer) -> void;
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
-		VULKANRHI_API void UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range);
-		VULKANRHI_API void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
+		void UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range);
+		void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
 
 	protected:
 		void RecordBarriers(const FVulkanTransitionBatch& Batch);
@@ -239,8 +235,8 @@ namespace Durin::VulkanRHI
 		const FRHIReplayResourceView* ReplayView = nullptr;
 		std::shared_ptr<void> ReplayStorageOwner;
 		bool bInsideGPUSubmission = false;
-		std::vector<std::string> DiagnosticRegions;
-		std::vector<FRHIGPUTimingQuery*> ActiveTimingQueries;
+		// The matching end command owns its node across payload splits.
+		std::vector<const FRHIBreadcrumbNode*> Breadcrumbs;
 		// Own recorded intervals until submission transfers them to the timing
 		// manager; the caller may release its query after recording ends.
 		std::vector<TRefCountPtr<FVulkanGPUTimingQuery>> PendingTimingQueries;

@@ -4,7 +4,7 @@
 #include "Shader/Shader.h"
 #include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
-#include "VulkanTestSupport.h"
+#include "DynamicRHI.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "Application/GenericApplication.h"
@@ -12,13 +12,7 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "SlangShaderCompiler.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
-#include "VulkanContext.h"
-#include "VulkanSwapchain.h"
-#include "VulkanViewport.h"
-#include "VulkanRHIPrivate.h"
+#include "RHICapabilities.h"
 #include "Window/GenericWindow.h"
 #include "Window/GenericWindowDefinition.h"
 #include <gtest/gtest.h>
@@ -71,7 +65,7 @@ namespace Durin::VulkanRHI
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
 				const std::array Colors{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
-				const uint32 Alignment = static_cast<uint32>(GetVulkanDeviceForTest(*Durin::GetDynamicRHI<FVulkanDynamicRHI>())->GetGpuProperties().limits.minUniformBufferOffsetAlignment);
+				const uint32 Alignment = GDynamicRHI->RHIGetCapabilities()->MinUniformBufferOffsetAlignment;
 				const uint32 Stride = std::max(Alignment, 16u);
 				auto Buffer = Deferred ? TRefCountPtr<FRHIBuffer>{} : GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
 					"DynamicOffsetColors", Stride * 3, 16, EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Static));
@@ -340,11 +334,7 @@ namespace Durin::VulkanRHI
 				}
 				for (uint32 Index = 0; Index < Chunks.size(); ++Index)
 				{
-					if (Index > 1)
-						GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-							SubmitImmediateContextForTesting();
-							WaitForAllVulkanSubmissionsForTesting();
-						});
+					if (Index > 1) Commands.BlockUntilGPUIdle();
 					Commands.QueueCommandList(std::move(Chunks[Index]));
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 					ASSERT_EQ(Pixels.size(), 256u);
@@ -564,8 +554,7 @@ namespace Durin::VulkanRHI
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
 				Pass.ColorClearValues[0] = FClearValueBinding(0, 0, 0, 1);
-				Commands.BeginDiagnosticRegion("PublicRHI.Conformance.Draw");
-				Commands.BeginGPUTimingQuery(Timing);
+				Commands.BeginBreadcrumb("PublicRHI.Conformance.Draw", Timing);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.Transition({Pass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
@@ -590,8 +579,7 @@ namespace Durin::VulkanRHI
 				Commands.SetShaderParameters(FragmentShader, SamplerParameters);
 				Commands.Draw({.VertexCount = 3});
 				Commands.EndRenderPass();
-				Commands.EndGPUTimingQuery(Timing);
-				Commands.EndDiagnosticRegion();
+				Commands.EndBreadcrumb();
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(
 					Commands, Target, 0, 0, ModePixels[ModeIndex]));
 				ASSERT_EQ(ModePixels[ModeIndex].size(), 8u * 8u * 4u);
@@ -607,10 +595,6 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Replacement);
 				Commands.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-					PollVulkanGPUTimingForTest(
-						*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
-				});
 				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Timing).State,
 					ERHIGPUTimingResultState::Ready);
 			});

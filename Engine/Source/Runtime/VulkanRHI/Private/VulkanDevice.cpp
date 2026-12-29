@@ -4,13 +4,12 @@
 #include "VulkanDevice.h"
 #include "Backend/RHICompletionBackend.h"
 #include "VulkanCompletion.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
 #include "Profiling/Profiling.h"
 
 #include "RHICommandList.h"
 #include "Threading/RunnableThread.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanExtensions.h"
 #include "VulkanContext.h"
 #include "VulkanRenderPass.h"
@@ -461,20 +460,20 @@ namespace Durin::VulkanRHI
 
 		Device = Gpu.createDevice(DeviceInfo);
 		if (RHI->IsInstanceExtensionEnabled(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
-			RHI->GetDebugUtils().InitializeDevice(Device);
-		RHI->GetDebugUtils().NameObject(Device, "Durin.LogicalDevice");
-		RHI->GetDebugUtils().NameObject(Gpu, "Durin.PhysicalDevice");
+			LoadDebugMarkers();
+		NameObject(Device, "Durin.LogicalDevice");
+		NameObject(Gpu, "Durin.PhysicalDevice");
 
 		PhysicalQueues.reserve(2);
 		GraphicsQueue = new FVulkanQueue(this, GraphicsQueueFamilyIndex, 0, {0});
 		PhysicalQueues.push_back(GraphicsQueue);
-		RHI->GetDebugUtils().NameObject(
+		NameObject(
 			GraphicsQueue->GetHandle(), "Durin.Queue.GraphicsPresent");
 		if (ComputeQueueFamilyIndex != GraphicsQueueFamilyIndex || ComputeQueueIndex != 0)
 		{
 			ComputeQueue = new FVulkanQueue(this, ComputeQueueFamilyIndex, ComputeQueueIndex, {1});
 			PhysicalQueues.push_back(ComputeQueue);
-			RHI->GetDebugUtils().NameObject(ComputeQueue->GetHandle(), "Durin.Queue.Compute");
+			NameObject(ComputeQueue->GetHandle(), "Durin.Queue.Compute");
 		}
 		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}; transfer and presentation use graphics.",
 			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores);
@@ -489,14 +488,6 @@ namespace Durin::VulkanRHI
 			return false;
 		}
 		return true;
-	}
-
-	void FVulkanDevice::SetSubmissionObserver(IVulkanSubmissionObserver* InObserver)
-	{
-		CheckRHIExecutionThread();
-		SubmissionCoordinator->DrainSubmissions();
-		require(!SubmissionObserver || !InObserver);
-		SubmissionObserver = InObserver;
 	}
 
 	auto FVulkanDevice::WaitUntilIdle() const -> void

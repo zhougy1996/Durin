@@ -1,7 +1,6 @@
 #include "VulkanRHITestEnvironment.h"
 #include "VulkanAliasImageAllocator.h"
 #include "PCH.VulkanRHI.h"
-#include "VulkanTexture.h"
 #include "../../RDGTestParameters.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "Backend/RHICompletionBackend.h"

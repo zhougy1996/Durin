@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 
 #include "RHI.h"
 
@@ -43,12 +42,12 @@ namespace Durin::VulkanRHI
 		}
 		// Nullable factories check OutResult before publication. Required internal
 		// allocations omit it and propagate native failures.
-		VULKANRHI_API FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InCreateDesc,
+		FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InCreateDesc,
 			bool bUniformPage = false, vk::Result* OutResult = nullptr, FVulkanBuffer* AliasSource = nullptr);
 
-		VULKANRHI_API ~FVulkanBuffer() override;
+		~FVulkanBuffer() override;
 		// CPU-only logical slice; no native allocation or mapping calls.
-		VULKANRHI_API FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& Desc,
+		FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& Desc,
 			TRefCountPtr<FVulkanBuffer> Page, uint32 Offset, uint32 MappedSize);
 
 		auto GetHandle() const -> vk::Buffer
@@ -56,8 +55,8 @@ namespace Durin::VulkanRHI
 		auto GetBackingOffset() const -> uint32 { return GetBackingBuffer()->PageOffset; }
 		auto GetMappedSize() const -> uint32
 		{ const auto* Backing = GetBackingBuffer(); return Backing->PageBuffer ? Backing->PageSize : Backing->GetSize(); }
-		VULKANRHI_API auto GetBackingBuffer() -> FVulkanBuffer*;
-		VULKANRHI_API auto GetBackingBuffer() const -> const FVulkanBuffer*;
+		auto GetBackingBuffer() -> FVulkanBuffer*;
+		auto GetBackingBuffer() const -> const FVulkanBuffer*;
 		auto GetWriteRange() const -> const std::shared_ptr<FRHIDynamicBufferWriteRange>& { return ActiveWriteRange; }
 		auto GetHandleId() const -> uint64
 		{
@@ -78,19 +77,9 @@ namespace Durin::VulkanRHI
 		auto IsUniformPage() const -> bool { return bUniformBacking; }
 		bool SupportsQueueHandoffs() const override { return !IsUniformPage(); }
 		auto IsAliasable() const -> bool { return bAllowAliasing; }
-		auto SharesBackingAllocationWith(const FVulkanBuffer& Other) const -> bool
-		{ return Allocation.IsValid() && Allocation.Handle == Other.Allocation.Handle; }
-
-		VULKANRHI_API auto GetMappedPointer() const -> void*;
-		auto GetAllocationClass() const -> EVulkanAllocationClassCandidate
-		{
-			const auto* Backing = GetBackingBuffer();
-			return Backing->PageBuffer ? Backing->PageBuffer->GetAllocationClass() : Backing->Allocation.Class;
-		}
-		VULKANRHI_API auto GetMemoryPropertyFlags() const -> vk::MemoryPropertyFlags;
-
-		VULKANRHI_API auto FlushMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
-		VULKANRHI_API auto InvalidateMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
+		auto GetMappedPointer() const -> void*;
+		auto FlushMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
+		auto InvalidateMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 
 		auto Write(FVulkanCommandListContext& Context, uint32 Offset, const FRHIBufferUploadData& Data) -> void;
 

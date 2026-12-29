@@ -12,12 +12,10 @@
 #include "RHICommandList.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderCompilingManager.h"
+#include "Shader/ShaderData.h"
 #include "Shader/Shader.h"
 #include "RDG/RDG.h"
-#include "VulkanDeviceTestSupport.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanSubmissionProbe.h"
-#include "VulkanGPUTiming.h"
+#include "GPUProfiler.h"
 #include "VulkanSharedReadParameters.h"
 #include "VulkanValidationTestConfig.h"
 #include <gtest/gtest.h>
@@ -52,11 +50,6 @@ namespace Durin::VulkanRHI
 			FShaderRHIRef ComputeShader;
 		};
 
-		auto Read(const FGPUTimingQueryRHIRef& Query)
-		{
-			return static_cast<FVulkanGPUTimingQuery*>(Query.GetReference())->GetDeviceInterval();
-		}
-
 		struct FFrame
 		{
 			uint32 Size;
@@ -82,7 +75,7 @@ namespace Durin::VulkanRHI
 				}
 			}
 
-			void Record(const FReaders& Readers, const FVariant& Variant, FVulkanSubmissionProbe& Probe)
+			void Record(const FReaders& Readers, const FVariant& Variant)
 			{
 				auto& Commands = FRHICommandListImmediate::Get();
 				FRDGBuilder Graph;
@@ -106,12 +99,11 @@ namespace Durin::VulkanRHI
 				CS->Output = Graph.CreateUAV(Import(Storage, "Storage"), Whole);
 				const auto Dispatch = Graph.AddPass("Compute", ERDGPassType::Compute, CS,
 					[&](FRHICommandListImmediate& List, const FSharedComputeParameters& P) {
-						List.BeginGPUTimingQuery(Compute);
+						const FRHIBreadcrumbScope Scope(List, "AsyncRDG.Compute", Compute);
 						List.SetComputePipelineState(*Readers.Compute);
 						List.SetShaderParameters(Readers.ComputeShader, std::array{Sample(P.Input), FRHIShaderParameterResource{
 							.Resource = P.Output->GetRHI(), .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}});
 						List.Dispatch(Size / 8, Size / 8, 1);
-						List.EndGPUTimingQuery(Compute);
 					});
 				if (Variant.bAsync) Graph.SetPassAsyncComputeEligible(Dispatch);
 				auto PS = Graph.AllocParameters<FSharedRasterParameters>();
@@ -121,25 +113,23 @@ namespace Durin::VulkanRHI
 					[&](FRHICommandListImmediate& List, const FSharedRasterParameters& P) {
 						const auto Info = FRDGBuilder::GetRenderPassInfo(List);
 						// The Vulkan query reset must be outside the native render pass.
-						List.BeginGPUTimingQuery(Raster);
+						const FRHIBreadcrumbScope Scope(List, "AsyncRDG.Raster", Raster);
 						List.BeginRenderPass(Info->Info, Info->Name);
 						List.SetGraphicsPipelineState(*Readers.Raster);
 						List.SetViewport(0, 0, 0, Size, Size, 1);
 						List.SetShaderParameters(Readers.FragmentShader, std::array{Sample(P.Input)});
 						List.Draw({.VertexCount = 3});
 						List.EndRenderPass();
-						List.EndGPUTimingQuery(Raster);
 					}, {.bManualRenderPass = true});
 				if (Variant.bOrdered) Graph.AddPassDependency(Dispatch, Draw);
 
-				Commands.EnqueueLambda([&Probe] { Probe.Reset(); });
 				Commands.GetExecutor().SubmitBeginFrame();
 				// A query cannot remain open across RDG submission boundaries.
-				Commands.BeginGPUTimingQuery(Start);
-				Commands.EndGPUTimingQuery(Start);
+				Commands.BeginBreadcrumb("Start", Start);
+				Commands.EndBreadcrumb();
 				Graph.Execute(Commands);
-				Commands.BeginGPUTimingQuery(Finish);
-				Commands.EndGPUTimingQuery(Finish);
+				Commands.BeginBreadcrumb("Finish", Finish);
+				Commands.EndBreadcrumb();
 				Commands.GetExecutor().SubmitEndFrame();
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -164,69 +154,20 @@ namespace Durin::VulkanRHI
 			}
 		};
 
-		// The frame bounds both readers. Reject ambiguous wraps and out-of-frame points.
 		struct FTimeline
 		{
-			uint64 Frame, RasterBegin, RasterEnd, ComputeBegin, ComputeEnd;
-			FSubmissionSample CPU{};
-
-			auto Overlap() const -> uint64
-			{
-				const auto Begin = std::max(RasterBegin, ComputeBegin);
-				const auto End = std::min(RasterEnd, ComputeEnd);
-				return End > Begin ? End - Begin : 0;
-			}
+			uint64 Frame;
+			FRHIGPUInterval Raster, Compute;
 		};
-
-		auto Resolve(const FVulkanDeviceInterval& Start, const FVulkanDeviceInterval& Raster,
-			const FVulkanDeviceInterval& Compute, const FVulkanDeviceInterval& Finish) -> std::optional<FTimeline>
-		{
-			const uint32 Bits = std::min({Start.ValidBits, Raster.ValidBits, Compute.ValidBits, Finish.ValidBits});
-			if (!Bits || Bits > 64 || Finish.Queue != Start.Queue || Raster.Queue != Start.Queue) return {};
-			const uint64 Half = uint64{1} << (Bits - 1);
-			const uint64 Mask = Half + (Half - 1);
-			if (((Finish.End - Start.Begin) & Mask) >= Half) return {};
-			bool Invalid = false;
-			const auto Offset = [&](uint64 Tick) {
-				bool Overflow = false;
-				const auto Ns = ConvertVulkanTimestampDuration(Start.Begin, Tick, Bits, Start.NanosecondsPerTick, Overflow);
-				Invalid |= Overflow;
-				return Ns;
-			};
-			FTimeline T{Offset(Finish.End), Offset(Raster.Begin), Offset(Raster.End),
-				Offset(Compute.Begin), Offset(Compute.End)};
-			if (Invalid || !T.Frame || T.RasterBegin > T.RasterEnd || T.ComputeBegin > T.ComputeEnd
-				|| T.RasterEnd > T.Frame || T.ComputeEnd > T.Frame) return {};
-			return T;
-		}
 
 		void Report(const char* Policy, uint32 Size, uint32 Run, const std::vector<FTimeline>& Frames)
 		{
 			const auto Key = std::format("s{}_r{}", Size, Run);
 			std::string Raw;
 			for (const auto& T : Frames)
-				Raw += std::format(" {},{},{},{},{}", T.Frame, T.RasterBegin, T.RasterEnd, T.ComputeBegin, T.ComputeEnd);
+				Raw += std::format(" {},{},{},{},{}", T.Frame, T.Raster.BeginNanoseconds, T.Raster.EndNanoseconds,
+					T.Compute.BeginNanoseconds, T.Compute.EndNanoseconds);
 			std::printf("[AsyncRDG.Raw] policy=%s %s ns%s\n", Policy, Key.c_str(), Raw.c_str());
-			Raw.clear();
-			for (const auto& T : Frames)
-			{
-				const auto& S = T.CPU;
-				Raw += std::format(" {},{},{},{},{},{},{},{},{}", S.Calls, S.Payloads, S.Waits, S.Covered,
-					S.SubmitNs, S.FirstNs, S.ComputeNs, S.ReturnNs, S.BetweenNs);
-			}
-			std::printf("[AsyncRDG.Host] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
-			Raw.clear();
-			for (const auto& T : Frames)
-				Raw += std::format(" {},{},{}", T.CPU.Schedules, T.CPU.ScheduledPayloads, T.CPU.ScheduleNs);
-			std::printf("[AsyncRDG.Schedule] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
-			Raw.clear();
-			for (const auto& T : Frames)
-				Raw += std::format(" {},{}", T.CPU.WorkerCalls, T.CPU.LaunchNs);
-			std::printf("[AsyncRDG.Dispatch] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
-			Raw.clear();
-			for (const auto& T : Frames)
-				Raw += std::format(" {},{},{},{}", T.CPU.Requests, T.CPU.PeakDepth, T.CPU.WorkerPlans, T.CPU.InboxNs);
-			std::printf("[AsyncRDG.Inbox] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			const auto Metric = [&](const char* Name, auto Read) {
 				std::vector<uint64> Values;
 				for (const auto& T : Frames) Values.push_back(Read(T));
@@ -238,79 +179,22 @@ namespace Durin::VulkanRHI
 				testing::Test::RecordProperty(Key + "_" + Name + "_median_ns", std::to_string(Median));
 				testing::Test::RecordProperty(Key + "_" + Name + "_p95_ns", std::to_string(P95));
 			};
-			const auto& First = Frames.front().CPU;
-			std::printf("[AsyncRDG.Counts] policy=%s %s calls=%llu payloads=%llu waits=%llu covered=%llu\n",
-				Policy, Key.c_str(), static_cast<unsigned long long>(First.Calls), static_cast<unsigned long long>(First.Payloads),
-				static_cast<unsigned long long>(First.Waits), static_cast<unsigned long long>(First.Covered));
-			const auto CountMetric = [&](const char* Name, auto Member) {
-				EXPECT_TRUE(std::ranges::all_of(Frames, [&](const auto& T) { return T.CPU.*Member == First.*Member; }));
-				testing::Test::RecordProperty(Key + "_" + Name + "_count", std::to_string(First.*Member));
-			};
-			EXPECT_GT(First.Schedules, 0u);
-			// EndFrame retirement markers participate in ordinary queue scheduling.
-			EXPECT_EQ(First.Payloads, First.ScheduledPayloads);
-			EXPECT_EQ(First.WorkerPlans, First.WorkerCalls ? First.Schedules : 0u);
-			EXPECT_LE(First.PeakDepth, First.Requests);
-			if (First.WorkerCalls) EXPECT_GE(First.Requests, 2u);
-			else EXPECT_EQ(First.Requests, 0u);
-			EXPECT_EQ(First.Calls, First.Schedules);
-			CountMetric("worker_plans", &FSubmissionSample::WorkerPlans);
-			CountMetric("requests", &FSubmissionSample::Requests);
-			Metric("inbox", [](const auto& T) { return T.CPU.InboxNs; });
-			CountMetric("worker_calls", &FSubmissionSample::WorkerCalls);
-			Metric("launch", [](const auto& T) { return T.CPU.LaunchNs; });
-			CountMetric("schedule", &FSubmissionSample::Schedules);
-			CountMetric("scheduled_payload", &FSubmissionSample::ScheduledPayloads);
-			Metric("schedule", [](const auto& T) { return T.CPU.ScheduleNs; });
-			CountMetric("submit", &FSubmissionSample::Calls);
-			CountMetric("payload", &FSubmissionSample::Payloads);
-			CountMetric("wait", &FSubmissionSample::Waits);
-			CountMetric("covered", &FSubmissionSample::Covered);
-			Metric("first", [](const auto& T) { return T.CPU.FirstNs; });
-			Metric("compute_submit", [](const auto& T) { return T.CPU.ComputeNs; });
-			Metric("return", [](const auto& T) { return T.CPU.ReturnNs; });
-			Metric("submit", [](const auto& T) { return T.CPU.SubmitNs; });
-			Metric("between", [](const auto& T) { return T.CPU.BetweenNs; });
 			Metric("frame", [](const auto& T) { return T.Frame; });
-			Metric("raster", [](const auto& T) { return T.RasterEnd - T.RasterBegin; });
-			Metric("compute", [](const auto& T) { return T.ComputeEnd - T.ComputeBegin; });
-			Metric("overlap", [](const auto& T) { return T.Overlap(); });
-			Metric("gap", [](const auto& T) {
-				const auto Begin = std::max(T.RasterBegin, T.ComputeBegin);
-				const auto End = std::min(T.RasterEnd, T.ComputeEnd);
-				return Begin > End ? Begin - End : 0;
-			});
-			const auto Count = std::ranges::count_if(Frames, [](const auto& T) { return T.Overlap() > 0; });
+			Metric("raster", [](const auto& T) { return T.Raster.Duration(); });
+			Metric("compute", [](const auto& T) { return T.Compute.Duration(); });
+			Metric("overlap", [](const auto& T) { return T.Raster.Overlap(T.Compute); });
+			Metric("gap", [](const auto& T) { return T.Raster.Gap(T.Compute); });
+			const auto Count = std::ranges::count_if(Frames, [](const auto& T) { return T.Raster.Overlap(T.Compute) > 0; });
 			testing::Test::RecordProperty(Key + "_overlap_count", std::to_string(Count));
 			std::printf("[AsyncRDG] policy=%s %s overlap_count=%lld\n", Policy, Key.c_str(), static_cast<long long>(Count));
 			Metric("outside", [](const auto& T) {
-				const auto Union = (T.RasterEnd - T.RasterBegin - T.Overlap()) + (T.ComputeEnd - T.ComputeBegin);
-				return T.Frame - Union;
+				return T.Frame - T.Raster.UnionDuration(T.Compute);
 			});
 			// Flush buffered samples before device shutdown logs arrive on stderr.
 			std::fflush(stdout);
 		}
 
 		class FAsyncComputeQualification : public testing::TestWithParam<FVariant> {};
-	}
-
-	TEST(FAsyncTimeline, CommonWidthWrapAndIntersection)
-	{
-		const FVulkanDeviceInterval Start{{0}, 250, 251, 64, 2.0}, Finish{{0}, 270, 271, 64, 2.0};
-		const FVulkanDeviceInterval Raster{{0}, 252, 265, 64, 2.0};
-		FVulkanDeviceInterval Compute{{1}, 2, 12, 8, 2.0};
-		auto T = Resolve(Start, Raster, Compute, Finish);
-		ASSERT_TRUE(T);
-		EXPECT_EQ(T->Frame, 42u);
-		EXPECT_EQ(T->Overlap(), 14u);
-		Compute.Begin = 9;
-		T = Resolve(Start, Raster, Compute, Finish);
-		ASSERT_TRUE(T);
-		EXPECT_EQ(T->Overlap(), 0u);
-		Compute.End = 16;
-		EXPECT_FALSE(Resolve(Start, Raster, Compute, Finish));
-		Compute.ValidBits = 5;
-		EXPECT_FALSE(Resolve(Start, Raster, Compute, Finish));
 	}
 
 	TEST_P(FAsyncComputeQualification, SharedTexture)
@@ -339,10 +223,11 @@ namespace Durin::VulkanRHI
 		for (const auto& Info : Queues.Queues)
 			std::printf("[AsyncRDG.Queue] id=%u family=%u\n", Info.Id.Index, Info.OwnershipDomain);
 
-		FShaderCompileOptions GraphicsOptions(VulkanShaderTarget);
+		const auto Target = GetRuntimeShaderTarget();
+		FShaderCompileOptions GraphicsOptions(Target);
 		GraphicsOptions.EntryPoints = {"VertexMain", "FragmentMain"};
 		GraphicsOptions.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-		FShaderCompileOptions ComputeOptions(VulkanShaderTarget);
+		FShaderCompileOptions ComputeOptions(Target);
 		ComputeOptions.EntryPoints = {"ComputeMain"};
 		ComputeOptions.Frequencies = {EShaderFrequency::Compute};
 		const auto Compile = [](const auto& Options) {
@@ -373,38 +258,34 @@ namespace Durin::VulkanRHI
 			const FReaders Readers{GDynamicRHI->RHICreateGraphicsPipelineState("AsyncRaster", Raster),
 				GDynamicRHI->RHICreateComputePipelineState("AsyncCompute", Dispatch), Fragment, Shader};
 			ASSERT_TRUE(Readers.Raster && Readers.Compute);
-			auto* Native = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-			ASSERT_TRUE(Native);
-			RecordProperty("minimal_submits", Native->UseMinimalSubmits() ? "on" : "off");
-			RecordProperty("submission_thread", Native->GetSubmissionCoordinator().UsesSubmissionThread() ? "on" : "off");
-			RecordProperty("batch_transitions", Native->BatchTransitions() ? "on" : "off");
-			std::printf("[AsyncRDG.Policy] policy=%s minimal=%d batch_transitions=%d worker=%d\n", Variant.Name,
-				Native->UseMinimalSubmits(), Native->BatchTransitions(), Native->GetSubmissionCoordinator().UsesSubmissionThread());
-			FVulkanSubmissionProbe Probe(*Native);
 			for (uint32 Size : {8u, 1024u, 2048u})
 			{
 				FFrame Frame;
 				ASSERT_NO_FATAL_FAILURE(Frame.Initialize(Size));
-				ASSERT_NO_FATAL_FAILURE(Frame.Record(Readers, Variant, Probe));
+				ASSERT_NO_FATAL_FAILURE(Frame.Record(Readers, Variant));
 				ASSERT_NO_FATAL_FAILURE(Frame.CheckPixels());
-				ASSERT_EQ(Frame.Start->GetResult().State, ERHIGPUTimingResultState::Ready);
-				if (!Read(Frame.Start)) GTEST_SKIP() << "No calibrated device timeline";
+				const std::array Queries{Frame.Start, Frame.Raster, Frame.Compute, Frame.Finish};
+				std::array<FRHIGPUInterval, 4> Intervals;
+				const auto State = FRHIGPUProfiler::ResolveTimeline(Queries, Intervals);
+				if (State == ERHIGPUTimingResultState::Unsupported) GTEST_SKIP() << "No shared GPU clock";
+				ASSERT_EQ(State, ERHIGPUTimingResultState::Ready);
 				for (uint32 Run = 1; Run <= Runs; ++Run)
 				{
 					std::vector<FTimeline> Frames;
 					Frames.reserve(Samples);
 					for (uint32 I = 0; I < Warmup + Samples; ++I)
 					{
-						Frame.Record(Readers, Variant, Probe);
-						const auto Start = Read(Frame.Start), Finish = Read(Frame.Finish);
-						const auto Draw = Read(Frame.Raster), DispatchTime = Read(Frame.Compute);
-						ASSERT_TRUE(Start && Finish && Draw && DispatchTime);
-						ASSERT_EQ(Start->Queue, Queues.Graphics);
-						ASSERT_EQ(DispatchTime->Queue, Queues.Compute);
-						auto Timeline = Resolve(*Start, *Draw, *DispatchTime, *Finish);
-						ASSERT_TRUE(Timeline);
-						Timeline->CPU = Probe.Snapshot();
-						if (I >= Warmup) Frames.push_back(*Timeline);
+						Frame.Record(Readers, Variant);
+						ASSERT_EQ(FRHIGPUProfiler::ResolveTimeline(Queries, Intervals), ERHIGPUTimingResultState::Ready);
+						const auto& [Start, Draw, DispatchTime, Finish] = Intervals;
+						ASSERT_EQ(Start.Queue, Queues.Graphics);
+						ASSERT_EQ(Draw.Queue, Queues.Graphics);
+						ASSERT_EQ(DispatchTime.Queue, Queues.Compute);
+						ASSERT_EQ(Finish.Queue, Queues.Graphics);
+						ASSERT_GT(Finish.EndNanoseconds, 0u);
+						ASSERT_LE(Draw.EndNanoseconds, Finish.EndNanoseconds);
+						ASSERT_LE(DispatchTime.EndNanoseconds, Finish.EndNanoseconds);
+						if (I >= Warmup) Frames.push_back({Finish.EndNanoseconds, Draw, DispatchTime});
 					}
 					Report(Variant.Name, Size, Run, Frames);
 					ASSERT_NO_FATAL_FAILURE(Frame.CheckPixels());

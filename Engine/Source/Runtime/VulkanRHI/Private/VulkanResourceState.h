@@ -107,13 +107,12 @@ namespace Durin::VulkanRHI
 			uint64 Offset, Size;
 			auto operator==(const FRange&) const -> bool = default;
 		};
-		VULKANRHI_API explicit FVulkanQueueOwnershipTracker(uint64 Size);
-		VULKANRHI_API auto CanUse(uint64 Offset, uint64 Size, uint32 Family) const -> bool;
-		VULKANRHI_API auto IsReleased(uint64 Offset, uint64 Size) const -> bool;
-		VULKANRHI_API auto Claim(uint64 Offset, uint64 Size, uint32 Family) -> bool;
-		VULKANRHI_API auto ReleaseRanges(std::span<const FRange> Ranges, uint32 Source,
+		explicit FVulkanQueueOwnershipTracker(uint64 Size);
+		auto CanUse(uint64 Offset, uint64 Size, uint32 Family) const -> bool;
+		auto Claim(uint64 Offset, uint64 Size, uint32 Family) -> bool;
+		auto ReleaseRanges(std::span<const FRange> Ranges, uint32 Source,
 			uint32 Destination, uint64 TransferId) -> bool;
-		VULKANRHI_API auto AcquireRanges(std::span<const FRange> Ranges, uint32 Source,
+		auto AcquireRanges(std::span<const FRange> Ranges, uint32 Source,
 			uint32 Destination, uint64 TransferId) -> bool;
 
 	private:
@@ -136,7 +135,7 @@ namespace Durin::VulkanRHI
 		std::unordered_map<uint64, FTransfer> Transfers;
 	};
 
-	class VULKANRHI_API FVulkanTextureOwnership
+	class FVulkanTextureOwnership
 	{
 	public:
 		FVulkanTextureOwnership(uint32 NumMips, uint32 NumLayers);

@@ -1790,7 +1790,7 @@ namespace Durin
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Replay, (std::vector<size_t>{0, 1}));
 		ASSERT_EQ(Context.Uploads.size(), 1u);
-		EXPECT_EQ(Context.DiagnosticDepth, 0u);
+		EXPECT_EQ(Context.BreadcrumbDepth, 0u);
 
 	}
 

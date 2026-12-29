@@ -38,7 +38,7 @@ with a smaller worker pool provides no timing baseline.
 | Target | Workload and authority | Primary observations |
 | --- | --- | --- |
 | `RDGQualificationTests` | Synthetic and production-shaped graph execution with CPU-backed resources | compile median and p95 |
-| `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, native submission counts |
+| `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time |
 | `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, submission serial deltas and memory samples |
 | `MaterialQualificationTests` | Material graph layout and loading, dynamic instance updates and object queries | Layout median/p95, load time, individual and batched edits, fresh and reused query contexts |
@@ -137,158 +137,19 @@ shader execution. Evaluate frame time separately. These frames exclude swapchain
 presentation and scene rendering. Keep production policy decisions open until
 a representative renderer workload also passes the quiet-lane protocol.
 
-### Vulkan submission measurements
+### Vulkan submission policy comparisons
 
 For a submission policy comparison, run the same non-shipping executable
 twice under the same conditions. Set `DURIN_VULKAN_MINIMAL_SUBMITS=off` for
 the reference and `on` for grouping. Verify `[AsyncRDG.Policy]` and preserve
-each full log and JUnit file before the next run. The historical `payloads`
-field in `[AsyncRDG.Counts]` counts native submit infos.
-The reference may contain numerically covered waits. Grouping checks that
-none remain in this single-call-per-leg fixture.
+each full log and JUnit file before the next run.
 
 To isolate transition recording, keep `DURIN_VULKAN_MINIMAL_SUBMITS=on`
 and vary `DURIN_VULKAN_BATCH_TRANSITIONS=off` and `on` in separate
 non-shipping processes. Check `batch_transitions` in the policy log.
 The default groups acquire prefixes and release suffixes inside explicit
 GPU submissions. Command buffer counts may change here. Compare reader
-timestamps and verify both output images across configurations. Use
-submission counts to explain timing changes. The compiler can change
-which native submission carries a particular reader.
-
-Each `[AsyncRDG.Schedule]` tuple gives the number of ready physical queue
-groups, their original payload count and total host scheduling time in
-nanoseconds. Counts include the end-of-frame retirement markers, one
-per physical queue. Each ready group makes one native call. Each interval starts at request dispatch or the end of the
-previous group and ends before native preparation. It includes routing
-and queue-head dependency checks. The between-call interval can include
-scheduling of the next queue group.
-
-For submission-thread measurements run the threaded timeline fixture
-with `DURIN_VULKAN_SUBMISSION_THREAD=on` and `off`. Keep both batching
-switches fixed. Check `worker` in the policy log and `submission_thread`
-in JUnit. Each `[AsyncRDG.Dispatch]` tuple gives native calls executed
-on the device worker and nanoseconds from group collection to first native
-entry (launch).
-Launch includes submit-info preparation. With worker-side planning it
-excludes inbox residence and scheduling. Older launch measurements
-included the thread handoff.
-
-Each `[AsyncRDG.Inbox]` tuple records started requests, peak FIFO
-depth at request start (including the active request), groups prepared by the worker and total
-nanoseconds from admission to request start. This includes waiting behind
-earlier requests in the FIFO.
-Use `inbox`, `schedule` and `launch` to distinguish these host intervals.
-The worker counts are zero in direct mode. The schedule metric only
-records productive queue visits, excluding visits that remain blocked.
-The one-frame drained fixture exposes little replay to overlap.
-
-Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
-size, round and frame index. The first four fields count calls, submit infos,
-timeline waits and waits numerically covered by a prior wait on the same
-queue with the same stage mask. This last count assumes exactly one possible
-opposite queue in the fixture. The remaining five fields are nanoseconds.
-
-| Field | Host measurement |
-| --- | --- |
-| submit | Sum of successful queue submit calls |
-| first | First graphics submit |
-| compute_submit | Subsequent compute submits |
-| return | Subsequent graphics submits |
-| between | Sum of gaps from call return to next call entry, including observer overhead |
-
-Read `[AsyncRDG.Counts]` for the per-frame counts, checked for consistency
-within a round. The probe rejects overflow. Counts carry no performance thresholds.
-The host steady clock and GPU timestamps have independent origins. Do not
-subtract one from the other or add the drain to the GPU frame duration.
-
-### Cross-batch submission
-
-The [RDG async qualification target](#rdg-async-compute) also runs
-`FVulkanSubmissionQualification.CrossBatchProgress`. This native fixture
-forces threaded submission on two same-family queues and disables both
-validation layers. Keep tracing off for timing. It uses timeline signals
-without command buffers to isolate host scheduling. Each burst has N
-independent compute calls, a compute producer and one graphics call with N
-submit infos. Only the graphics head waits on the producer. The same N + 1
-requests carry the same 2N + 1 payloads in two arrival patterns.
-
-- Ready places all graphics payloads after the producer in the final request.
-- Forward adds one graphics payload to each independent compute request.
-  The blocked graphics FIFO grows to N entries and wakes once. The first independent
-  call precedes stall reporting. The other N - 1 independent calls and
-  the producer return before the graphics head wakes.
-
-Use N of 1, 4 and 15 to compare increasing burst sizes. Each of
-three rounds alternates which pattern runs first in each pair. Each pattern
-gets 30 warm-ups and 120 measured bursts. The RHI thread constructs the
-batches before the clock starts. It waits for device idle after timing each
-burst. No sleeps or artificial producer gates participate.
-
-Each `[Submission.Raw]` tuple contains these fields in order. Times use
-steady-clock nanoseconds. `[Submission]` reports nearest-rank median and
-p95 per round. Several intervals overlap across threads.
-
-| Field | Meaning |
-| --- | --- |
-| drain | First request handoff through return from the acceptance drain |
-| parked | First blocked sweep through successful wait recheck |
-| schedule | Sum of scheduling intervals for ready queue groups |
-| submit | Sum of successful driver calls |
-| inbox peak | Maximum FIFO depth sampled at request start |
-| parked peak | Maximum graphics suffix depth, including its head |
-| other calls | Compute driver returns while graphics was parked |
-| early calls | Driver returns strictly before final request admission |
-| inbox | Sum of admission-to-request-start intervals across requests |
-
-The current tuple omits the former full-inbox, backpressure and
-block-handoff fields. Queue residence sums overlapping intervals
-across requests and can exceed wall-clock latency.
-
-Early calls establish progress before producer admission. Other calls can
-include work performed while the producer waits in the inbox. Neither
-metric measures GPU completion. See [queue tracing](Profiling.md#rendertracing)
-to investigate a stalled FIFO separately.
-
-### Readback acceptance and replay
-
-`FVulkanSubmissionQualification.ReadbackReplayOverlap` runs in the
-[async qualification target](#rdg-async-compute) with threaded RHI and
-Vulkan submission enabled and both validation modes disabled. Each
-sample queues one asynchronous 8×8 RGBA8 texture readback followed by
-1, 8 or 32 updates of that texture and corresponding transitions. Both
-arms require two worker requests and two native calls. The join control
-explicitly drains after the readback. The deferred arm allows replay
-to continue. The `join` and `defer` cases use a single executor submission.
-The `cross_join` and `cross_defer` cases close the readback with
-`SubmitFence(None)`, queue a prerecorded graphics list and wait for
-`SubmitFence(SubmitToGPU)`. The timed interval includes both submissions
-and the wait for ordered CPU retirement. The fixture alternates arm
-order, warms up 30 pairs and measures 120 pairs in each of three rounds
-per size. After the timed CPU fence the fixture drains the submission
-worker before reading its probe. GPU idle, polling and byte verification
-follow.
-
-Each `[Replay.Raw]` tuple contains four steady-clock intervals in
-nanoseconds. `[Submission]` reports nearest-rank median and p95 by
-arm, upload count and round.
-
-| Field | Interval |
-| --- | --- |
-| fence | Calling SubmitFence through return from its CPU wait |
-| replay | RHI markers around the updates and transitions |
-| overlap | Intersection of replay with the first native driver call |
-| driver | Sum of both native calls |
-
-The CPU fence interval excludes the post-fence drain.
-Older measurements that required driver acceptance at CPU close use a
-different fence definition.
-
-Overlap excludes inbox residence, native preparation and GPU execution.
-The control requires zero intersection. Scheduling can also produce zero
-in an individual deferred sample. These measurements include host thread
-scheduling variability. Do not add overlapping intervals or extrapolate
-CPU fence savings to GPU frame time.
+timestamps and verify both output images across configurations.
 
 ### Binding Update and Submission Workload
 

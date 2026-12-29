@@ -87,14 +87,12 @@ namespace Durin::VulkanRHI
 
 		auto Invalidate(const FVulkanAllocation& Allocation, vk::DeviceSize Offset = 0, vk::DeviceSize Size = VK_WHOLE_SIZE) const -> void;
 
-		auto GetMemoryType(uint32 MemoryTypeIndex) const -> vk::MemoryType;
-
-		auto GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType;
-
 		auto GetHeapBudgets() const -> FRHIMemoryStatistics;
 
 		DURIN_NONCOPYABLE(FVulkanMemoryManager)
 	private:
+		auto GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType;
+
 		FVulkanDevice* Device;
 
 		vk::PhysicalDeviceMemoryProperties MemoryProperties;

@@ -10,7 +10,6 @@
 
 #include "RHICompletion.h"
 #include "VulkanCommon.h"
-#include "VulkanRHIAPI.h"
 #include "VulkanResourceState.h"
 
 namespace Durin::VulkanRHI
@@ -25,8 +24,8 @@ namespace Durin::VulkanRHI
 	{
 		std::span<const FRHITransitionInfo> Infos;
 
-		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
-		VULKANRHI_API void CommitBarrier(uint32 Family) const;
+		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
+		void CommitBarrier(uint32 Family) const;
 	};
 
 	// Replay leases keep the captured physical trackers alive across logical buffer renames.
@@ -40,14 +39,14 @@ namespace Durin::VulkanRHI
 		};
 		std::vector<FVulkanBufferOwnership*> Buffers;
 		std::vector<FImageRange> Images;
-		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
+		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
 		void CommitOwnership(uint32 Family);
 	};
 
 	class FVulkanTransition final : public FRHITransition
 	{
 	public:
-		VULKANRHI_API static auto Create(FVulkanDevice& Device, FRHITransitionDesc Desc,
+		static auto Create(FVulkanDevice& Device, FRHITransitionDesc Desc,
 			bool bUseSynchronization2 = true) -> std::shared_ptr<FVulkanTransition>;
 		~FVulkanTransition() override;
 		auto GetOrCreateEvent() -> vk::Event;

@@ -1,6 +1,5 @@
 #include "VulkanSubmission.h"
 #include "Backend/RHICompletionBackend.h"
-#include "RenderTracing.h"
 
 #include "VulkanCommandBuffer.h"
 #include "VulkanDevice.h"
@@ -28,20 +27,12 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	void FVulkanSubmissionCoordinator::AbandonSubmissions()
-	{
-		for (auto* Queue : Device.GetPhysicalQueues())
-		{
-			Queue->ReportDepth(0, true);
-			Queue->NextWait = 0;
-		}
-	}
-
 	void FVulkanSubmissionCoordinator::DiscardQueued()
 	{
 		CheckRHIExecutionThread();
 		for (auto* Queue : Device.GetPhysicalQueues())
 		{
+			Queue->NextWait = 0;
 			Queue->PendingSubmission.clear();
 			Queue->LastEnqueued = Queue->GetLastAssignedSyncPoint();
 		}
@@ -51,13 +42,6 @@ namespace Durin::VulkanRHI
 	// driver calls and cancellation all run outside its lock.
 	class FVulkanSubmissionCoordinator::FSubmissionThread final : public FRunnable
 	{
-	private:
-		using FClock = IVulkanSubmissionObserver::FClock;
-		struct FRequest
-		{
-			FBatch Payloads;
-			FClock::time_point Enqueued;
-		};
 	public:
 		explicit FSubmissionThread(FVulkanSubmissionCoordinator& InOwner) : Owner(InOwner) {}
 
@@ -84,8 +68,7 @@ namespace Durin::VulkanRHI
 			std::unique_lock Lock(Mutex);
 			if (Failure) Rethrow(Lock);
 			const bool Wake = Pending.empty();
-			const auto Enqueued = Owner.Device.GetSubmissionObserver() ? FClock::now() : FClock::time_point{};
-			Pending.push_back({std::move(Batch), Enqueued});
+			Pending.push_back(std::move(Batch));
 			Lock.unlock();
 			if (Wake) Work.notify_one();
 		}
@@ -112,7 +95,6 @@ namespace Durin::VulkanRHI
 			Lock.unlock();
 			if (CheckGaps && Owner.HasPendingSubmissions())
 			{
-				Owner.AbandonSubmissions();
 				Owner.DiscardQueued();
 				throw std::runtime_error("Vulkan submission closed with a missing producer or dependency cycle.");
 			}
@@ -123,7 +105,7 @@ namespace Durin::VulkanRHI
 		{
 			// The worker has stopped consuming. Cancel all unaccepted owners
 			// on the RHI thread after releasing the queue lock.
-			std::deque<FRequest> Rejected;
+			std::deque<FBatch> Rejected;
 			Rejected.swap(Pending);
 			auto Error = std::exchange(Failure, {});
 			Lock.unlock();
@@ -142,18 +124,14 @@ namespace Durin::VulkanRHI
 
 				// Appending preserves the front reference. Only this worker
 				// touches the active payloads until it hands back a failure.
-				auto& Request = Pending.front();
-				const auto Depth = Pending.size();
+				auto& Batch = Pending.front();
 				Lock.unlock();
 				try
 				{
-					if (auto* Observer = Owner.Device.GetSubmissionObserver())
-						Observer->OnRequestStart(Depth, Request.Enqueued, FClock::now());
-					Owner.SubmitQueued(Request.Payloads);
+					Owner.SubmitQueued(Batch);
 				}
 				catch (...)
 				{
-					Owner.AbandonSubmissions();
 					Lock.lock();
 					Failure = std::current_exception();
 					Progress.notify_one();
@@ -171,22 +149,19 @@ namespace Durin::VulkanRHI
 		std::unique_ptr<FRunnableThread> Worker;
 		std::mutex Mutex;
 		std::condition_variable Work, Progress;
-		std::deque<FRequest> Pending;
+		std::deque<FBatch> Pending;
 		std::exception_ptr Failure;
 		bool Stopping = false;
 	};
 
 	void FVulkanSubmissionCoordinator::SubmitQueued(FBatch& Batch)
 	{
-		auto* Observer = Device.GetSubmissionObserver();
-		using FClock = IVulkanSubmissionObserver::FClock;
-		auto Begin = Observer ? FClock::now() : FClock::time_point{};
 		for (auto& Payload : Batch)
 		{
 			require(Payload && Device.FindQueue(Payload->Queue.GetId()) == &Payload->Queue);
 			Payload->Queue.PendingSubmission.push_back(std::move(Payload));
 		}
-		// Reuse the request for each ready group. On failure it returns
+		// Reuse the batch for each ready group. On failure it returns
 		// to the RHI owner along with the remaining queue contents.
 		Batch.clear();
 		bool Progress;
@@ -198,17 +173,12 @@ namespace Durin::VulkanRHI
 				if (Queue->PendingSubmission.empty()) continue;
 				Queue->CollectReady(Batch);
 				if (Batch.empty()) continue;
-				if (Observer) Observer->OnSchedule(Batch.size(), Begin, FClock::now());
 				if (Queue->SubmitPayloads(Batch)) Device.KickInterruptThread();
 				if (Thread) Thread->NotifySubmission();
 				Batch.clear();
 				Progress = true;
-				if (Observer) Begin = FClock::now();
 			}
 		} while (Progress && HasPendingSubmissions());
-
-		for (auto* Queue : Device.GetPhysicalQueues())
-			Queue->ReportDepth(Queue->PendingSubmission.size());
 	}
 
 	FVulkanSubmissionCoordinator::FVulkanSubmissionCoordinator(FVulkanDevice& InDevice) : Device(InDevice) {}
@@ -393,7 +363,6 @@ namespace Durin::VulkanRHI
 		}
 		catch (...)
 		{
-			AbandonSubmissions();
 			DiscardQueued();
 			throw;
 		}

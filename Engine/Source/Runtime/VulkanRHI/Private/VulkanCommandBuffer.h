@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 
 #include "VulkanPlatform.h"
 
@@ -21,11 +20,11 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandBuffer
 	{
 	public:
-		VULKANRHI_API FVulkanCommandBuffer(FVulkanDevice& InDevice, FVulkanCommandBufferPool* InPool);
+		FVulkanCommandBuffer(FVulkanDevice& InDevice, FVulkanCommandBufferPool* InPool);
 
-		VULKANRHI_API ~FVulkanCommandBuffer();
+		~FVulkanCommandBuffer();
 
-		VULKANRHI_API auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr, bool bIndependent = false) -> void;
+		auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr, bool bIndependent = false) -> void;
 		auto InvalidateCachedState() -> void;
 		void PinPipeline(vk::Pipeline Pipeline);
 		auto BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void;
@@ -44,8 +43,8 @@ namespace Durin::VulkanRHI
 		auto SetSubmitted() -> void;
 
 		auto BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void;
-		auto BeginDiagnosticRegion(std::string_view Name) -> void;
-		auto EndDiagnosticRegion() -> void;
+		auto BeginDebugLabel(std::string_view Name) -> void;
+		auto EndDebugLabel() -> void;
 
 		auto EndRenderPass() -> void;
 
@@ -66,6 +65,7 @@ namespace Durin::VulkanRHI
 		};
 
 	private:
+		auto InsertDebugLabel(FName Name) -> void;
 		auto CheckRecordingThread() const -> void;
 		auto Reset() -> void;
 		auto AllocMemory() -> void;
@@ -99,7 +99,7 @@ namespace Durin::VulkanRHI
 			std::vector<uint32> DynamicOffsets;
 		};
 		std::array<FDescriptorBinding, 2> RecordedDescriptors;
-		uint32 DiagnosticRegionDepth = 0;
+		uint32 DebugLabelDepth = 0;
 
 		friend class FVulkanQueue;
 		friend class FVulkanCommandBufferPool;
@@ -109,8 +109,8 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandBufferPool
 	{
 	public:
-		VULKANRHI_API FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel = vk::CommandBufferLevel::ePrimary);
-		VULKANRHI_API ~FVulkanCommandBufferPool();
+		FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel = vk::CommandBufferLevel::ePrimary);
+		~FVulkanCommandBufferPool();
 
 		auto GetLevel() const -> vk::CommandBufferLevel { return Level; }
 		auto GetHandle() const -> vk::CommandPool { return Handle; }

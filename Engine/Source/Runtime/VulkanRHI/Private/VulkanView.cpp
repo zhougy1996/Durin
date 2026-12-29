@@ -1,7 +1,6 @@
 #include "VulkanView.h"
 
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanResourceState.h"
 #include "VulkanRenderPass.h"
 #include "VulkanRHIPrivate.h"
@@ -28,8 +27,7 @@ namespace Durin::VulkanRHI
 				InDesc.Range.FirstArrayLayer, InDesc.Range.NumArrayLayers));
 		const auto Result = Device.GetHandle().createImageView(&CreateInfo, nullptr, &ImageView);
 		if (Result != vk::Result::eSuccess) { ImageView = nullptr; return Result; }
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(ImageView,
-			[&] { return std::format("{}.ImageView", GetDebugName()); });
+		Device.NameObjectf(ImageView, "{}.ImageView", GetDebugName());
 		return Result;
 	}
 }

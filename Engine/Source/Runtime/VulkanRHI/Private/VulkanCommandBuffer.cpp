@@ -4,8 +4,6 @@
 #include "VulkanDevice.h"
 #include "VulkanCompletion.h"
 #include "VulkanSubmission.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
 #include "VulkanRenderPass.h"
 #include "VulkanFramebuffer.h"
@@ -167,7 +165,7 @@ namespace Durin::VulkanRHI
 			return;
 		}
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
-		check(DiagnosticRegionDepth == 0);
+		check(DebugLabelDepth == 0);
 		Handle.end();
 		State = EState::HasEnded;
 	}
@@ -183,8 +181,7 @@ namespace Durin::VulkanRHI
 			.setLevel(Pool->GetLevel());
 
 		Handle = Device.GetHandle().allocateCommandBuffers(AllocInfo)[0];
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("CommandBuffer"); });
+		Device.NameInternalObject(Handle, "CommandBuffer");
 
 		State = EState::ReadyForBegin;
 	}
@@ -204,7 +201,7 @@ namespace Durin::VulkanRHI
 		check(Handle != nullptr);
 		vk::CommandBufferResetFlags ResetFlags = vk::CommandBufferResetFlagBits::eReleaseResources;
 		Handle.reset(ResetFlags);
-		DiagnosticRegionDepth = 0;
+		DebugLabelDepth = 0;
 		State = EState::ReadyForBegin;
 	}
 
@@ -230,7 +227,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 		check(State == EState::IsInsideBegin);
-		Device.GetRHI().GetDebugUtils().InsertNameLabel(Handle, DebugName);
+		InsertDebugLabel(DebugName);
 		vk::RenderPassBeginInfo BeginInfo;
 
 		BeginInfo
@@ -250,23 +247,6 @@ namespace Durin::VulkanRHI
 		check(State == EState::IsInsideRenderPass);
 		Handle.endRenderPass();
 		State = EState::IsInsideBegin;
-	}
-
-	auto FVulkanCommandBuffer::BeginDiagnosticRegion(std::string_view Name) -> void
-	{
-		CheckRecordingThread();
-		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
-		if (Device.GetRHI().GetDebugUtils().BeginLabel(Handle, Name))
-			++DiagnosticRegionDepth;
-	}
-
-	auto FVulkanCommandBuffer::EndDiagnosticRegion() -> void
-	{
-		CheckRecordingThread();
-		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
-		if (DiagnosticRegionDepth == 0) return;
-		Device.GetRHI().GetDebugUtils().EndLabel(Handle);
-		--DiagnosticRegionDepth;
 	}
 
 	FVulkanCommandBufferPool::FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel)
@@ -290,8 +270,7 @@ namespace Durin::VulkanRHI
 			.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer);
 
 		Handle = Device.GetHandle().createCommandPool(CmdPoolInfo);
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("CommandPool"); });
+		Device.NameInternalObject(Handle, "CommandPool");
 	}
 
 	auto FVulkanCommandBufferPool::Create() -> FVulkanCommandBuffer*

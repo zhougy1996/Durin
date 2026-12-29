@@ -249,7 +249,7 @@ releases encoder bindings before signaling its CPU fence. Vulkan owns
 the pending copy independently. Presentation and device idle join
 driver acceptance inside the backend.
 
-Try holding the submission worker just before it publishes acceptance.
+The submission worker can still be waiting for driver acceptance when replay continues.
 A second CPU fence can still finish. The readback remains unavailable
 until the worker proceeds and the GPU completes the copy.
 
@@ -333,8 +333,7 @@ end at CPU close. This is a host-side result for a controlled workload.
 It gives no direct estimate of GPU overlap or game FPS. Also inspect the
 32-upload rows in the report. Repetition A's p95 rose from 160.1 to 263.4.
 
-For a new comparison, follow the [GPU protocol](../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute)
-and [replay protocol](../Development/Build/RenderingPerformanceBaseline.md#readback-acceptance-and-replay).
+For a new comparison, follow the [GPU protocol](../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
 Keep queue topology, inputs and validation settings fixed within each pair.
 Record the output check, sample count, median and tail together.
 
@@ -432,7 +431,7 @@ first become false. These tests isolate different parts of the same story.
 | --- | --- | --- |
 | Did both readers get the same fork and join? | [RDGTransitionTests.cpp](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTransitionTests.cpp) · `SharedTransitionParticipantsReplayOneObjectPerForkAndJoin` | Compare transition identity across participants and count the joins. |
 | What holds up a later replay? | [RHICommandListTests.cpp](../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp) · NestedReplayDelaysLaterReplayAndNativeCommands | Check the serial before and after the nested task completes. |
-| Can a readback overlap useful work? | [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) · `ReadbackCopiesOutliveTheExecutorFence` | Check both CPU fences while the worker is blocked. |
+| When can a readback be consumed? | [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) · `ThreadedTextureAndBufferReadbacksPreserveBytes` | Compare the executor fence with the GPU completion and byte checks. |
 | Can a wrapper die before the last native use? | In the same file, `SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes` | Compare wrapper destruction with native allocation release. |
 | Can a new recording prolong an old deletion batch? | In the same file, `DeleteBatchesCaptureOnlyRecordingsPresentAtTheirCut` | Cancel recordings on either side of the snapshot separately. |
 

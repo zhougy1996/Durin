@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 #include "VulkanBuffer.h"
 
 namespace Durin::VulkanRHI
@@ -20,10 +19,10 @@ namespace Durin::VulkanRHI
 			auto operator=(const FReservation&) -> FReservation& = delete;
 			std::shared_ptr<FVulkanUniformBufferAdmission> Owner;
 			FSlot Slot{};
-			VULKANRHI_API ~FReservation();
+			~FReservation();
 		};
 		explicit FVulkanUniformBufferAdmission(uint64 InAlignment) : Alignment(InAlignment) {}
-		VULKANRHI_API auto Reserve(uint64 Size) -> std::shared_ptr<FReservation>;
+		auto Reserve(uint64 Size) -> std::shared_ptr<FReservation>;
 	private:
 		// Sorted, disjoint half-open intervals. A packed page has only its free tail.
 		struct FRange { uint64 Begin, End; };
@@ -44,8 +43,8 @@ namespace Durin::VulkanRHI
 	class FVulkanUniformBufferPool
 	{
 	public:
-		VULKANRHI_API explicit FVulkanUniformBufferPool(FVulkanDevice& InDevice);
-		VULKANRHI_API ~FVulkanUniformBufferPool();
+		explicit FVulkanUniformBufferPool(FVulkanDevice& InDevice);
+		~FVulkanUniformBufferPool();
 		auto Reserve(uint64 Size) -> std::shared_ptr<FVulkanUniformBufferAdmission::FReservation> { return Admission->Reserve(Size); }
 		auto Upload(const FVulkanUniformBufferAdmission::FReservation& Reservation, FByteView Data)
 			-> TRefCountPtr<FVulkanBuffer>;

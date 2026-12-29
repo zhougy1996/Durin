@@ -16,7 +16,6 @@
 
 namespace Durin::VulkanRHI
 {
-	class IVulkanSubmissionObserver;
 	class FVulkanSubmissionCoordinator;
 	class FVulkanInterruptThread;
 	struct FVulkanQueueFamilyCandidate
@@ -145,7 +144,7 @@ namespace Durin::VulkanRHI
 			Enqueue(Type, reinterpret_cast<uint64>(RawHandle), Allocation);
 		}
 
-		VULKANRHI_API auto ReleaseResources(bool bDeleteImmediately = false) -> void;
+		auto ReleaseResources(bool bDeleteImmediately = false) -> void;
 
 		// Teardown only, after all native consumers have stopped.
 		auto Clear() -> void;
@@ -174,7 +173,6 @@ namespace Durin::VulkanRHI
 			bool bDeletePending = false;
 		};
 		std::unordered_map<VkPipeline, FRecordingUse> RecordedPipelines;
-		friend struct FVulkanPipelineCacheTestAccess;
 		// Written by ordered tasks, drained after device consumers stop.
 		std::vector<FDeletionBatch> Quarantine;
 	};
@@ -196,12 +194,42 @@ namespace Durin::VulkanRHI
 
 		auto ValidatePresentSupport(vk::SurfaceKHR InSurface) const -> bool;
 
-		VULKANRHI_API auto WaitUntilIdle() const -> void;
+		auto WaitUntilIdle() const -> void;
 
-		VULKANRHI_API auto GetHandle() const -> vk::Device;
-		auto GetRHI() const -> FVulkanDynamicRHI& { return *RHI; }
+		template<typename HandleType>
+		auto NameObject(HandleType Handle, std::string_view Name) -> void
+		{
+			if (!Handle || !SetObjectName || Name.empty()) return;
+			using NativeType = typename HandleType::NativeType;
+			const NativeType NativeHandle = static_cast<NativeType>(Handle);
+			uint64 Value = 0;
+			if constexpr (std::is_pointer_v<NativeType>)
+				Value = reinterpret_cast<uint64>(NativeHandle);
+			else
+				Value = static_cast<uint64>(NativeHandle);
+			NameObjectRaw(HandleType::objectType, Value, Name);
+		}
 
-		VULKANRHI_API auto GetGpu() const -> vk::PhysicalDevice;
+		template<typename HandleType>
+		auto NameInternalObject(HandleType Handle, std::string_view Role, std::string_view Name = {}) -> void
+		{
+			if (!Handle || !SetObjectName) return;
+			if (Name.empty()) NameObject(Handle, MakeInternalName(Role));
+			else NameObject(Handle, Name);
+		}
+
+		template<typename HandleType, typename... Args>
+		auto NameObjectf(HandleType Handle, std::format_string<Args...> Format, Args&&... Values) -> void
+		{
+			if (Handle && SetObjectName)
+				NameObject(Handle, std::format(Format, std::forward<Args>(Values)...));
+		}
+
+		auto MakeDebugName(std::string_view Role, const char* Name = nullptr) -> std::string;
+
+		auto GetHandle() const -> vk::Device;
+
+		auto GetGpu() const -> vk::PhysicalDevice;
 
 		auto GetGpuProperties() const -> const vk::PhysicalDeviceProperties& { return GpuProps; }
 		auto GetQueueFamilyProperties(uint32 FamilyIndex) const
@@ -213,8 +241,8 @@ namespace Durin::VulkanRHI
 
 		auto GetRenderPassManager() const -> FVulkanRenderPassManager&;
 
-		VULKANRHI_API auto GetImmediateContext() const -> FVulkanCommandListContext*;
-		VULKANRHI_API auto GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*;
+		auto GetImmediateContext() const -> FVulkanCommandListContext*;
+		auto GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*;
 
 		auto SupportsSwapchainMaintenance1() const -> bool { return bSupportsSwapchainMaintenance1; }
 		auto SupportsShaderDrawParameters() const -> bool { return bSupportsShaderDrawParameters; }
@@ -231,10 +259,8 @@ namespace Durin::VulkanRHI
 		auto GetPhysicalQueues() const -> const std::vector<FVulkanQueue*>& { return PhysicalQueues; }
 		bool UsesInterruptThread() const { return InterruptThread != nullptr; }
 		void KickInterruptThread();
-		VULKANRHI_API auto PollQueues() const -> void;
+		auto PollQueues() const -> void;
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
-		VULKANRHI_API void SetSubmissionObserver(IVulkanSubmissionObserver* InObserver);
-		auto GetSubmissionObserver() const -> IVulkanSubmissionObserver* { return SubmissionObserver; }
 		auto GetSubmissionCoordinator() const -> FVulkanSubmissionCoordinator& { return *SubmissionCoordinator; }
 		auto GetMemoryManager() -> FVulkanMemoryManager& { return MemoryManager; }
 
@@ -255,7 +281,7 @@ namespace Durin::VulkanRHI
 
 		auto GetDeferredDeletionQueue() -> FDeferredDeletionQueue& { return DeferredDeletionQueue; }
 
-		VULKANRHI_API auto GetCurrentFrame() -> FVulkanFrame&;
+		auto GetCurrentFrame() -> FVulkanFrame&;
 		auto SetCurrentFrameIndex(uint32 FrameIndex) -> void;
 		auto NotifyDeleted_Image(vk::Image Image) -> void;
 		auto NotifyDeleted_GraphicsPipeline(
@@ -264,12 +290,20 @@ namespace Durin::VulkanRHI
 			FVulkanComputePipelineState* PipelineState) -> void;
 
 	private:
+		auto LoadDebugMarkers() -> void;
+		auto MakeInternalName(std::string_view Role) -> std::string;
+		auto NameObjectRaw(vk::ObjectType Type, uint64 Handle, std::string_view Name) -> void;
+		PFN_vkSetDebugUtilsObjectNameEXT SetObjectName = nullptr;
+		std::atomic<uint64> NextInternalNameIndex = 0;
 		auto Destroy() -> void;
 
 	public:
 		FVulkanDynamicRHI* RHI;
 
 		vk::Device Device;
+		PFN_vkCmdBeginDebugUtilsLabelEXT BeginCommandLabel = nullptr;
+		PFN_vkCmdEndDebugUtilsLabelEXT EndCommandLabel = nullptr;
+		PFN_vkCmdInsertDebugUtilsLabelEXT InsertCommandLabel = nullptr;
 
 		vk::PhysicalDevice Gpu;
 
@@ -323,7 +357,6 @@ namespace Durin::VulkanRHI
 
 		FVulkanCommandListContext* ImmediateContext = nullptr;
 		FVulkanCommandListContext* ComputeContext = nullptr;
-		IVulkanSubmissionObserver* SubmissionObserver = nullptr;
 		std::unique_ptr<FVulkanSubmissionCoordinator> SubmissionCoordinator;
 
 		EGpuVendorId VendorId = EGpuVendorId::Unknown;

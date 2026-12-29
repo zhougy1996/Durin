@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-29
 
 ## Scope and Ownership
 
@@ -541,8 +541,8 @@ its own receiver parameters. Without sky, Forward owns the first load action.
 Hybrid sky, water depth, water shading and sorted translucency
 each start offsets at zero in a separate stream. A delayed later pass
 cannot block GBuffer ID upload. Standalone sky capture prepares all six
-face streams before opening the shared GPU timing query. This keeps
-transfer lists outside the measured raster work.
+face streams before opening the timed breadcrumb. With timing enabled the
+capture graph records uploads inline on the same list as the six faces.
 
 `FPassProcessorManager::CreateMeshPassProcessor` returns a processor owned by
 the caller. Bind a draw-list context at creation or with `SetDrawListContext`

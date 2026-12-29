@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Authoring and source selection
 
@@ -115,6 +115,9 @@ exclude exports and are not used as this budget. Backpressure is a distinct
 Details diagnostic. Each job dispatches an asynchronous GPU submission before
 another scene is admitted; normal updates perform no synchronous CPU readback.
 Optional GPU timing queries do not control admission or publication.
+For captured skies the timed breadcrumb covers both graph executions,
+including capture uploads, six raster faces and filtering. A supplied
+cubemap measures filtering only.
 
 Published generations replaced or removed by an authority change enter the
 renderer's retirement collection with a new ordered marker covering all prior

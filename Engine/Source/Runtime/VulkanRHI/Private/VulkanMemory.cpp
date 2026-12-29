@@ -5,7 +5,7 @@
 #include "vma/vk_mem_alloc.h"
 
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "DynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
@@ -254,15 +254,11 @@ namespace Durin::VulkanRHI
 				vk::to_string(static_cast<vk::Result>(Result))));
 	}
 
-	auto FVulkanMemoryManager::GetMemoryType(uint32 MemoryTypeIndex) const -> vk::MemoryType
-	{
-		check(MemoryTypeIndex < MemoryProperties.memoryTypeCount);
-		return MemoryProperties.memoryTypes[MemoryTypeIndex];
-	}
-
 	auto FVulkanMemoryManager::GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType
 	{
-		return GetMemoryType(Allocation.GetMemoryTypeIndex());
+		const uint32 Index = Allocation.GetMemoryTypeIndex();
+		check(Index < MemoryProperties.memoryTypeCount);
+		return MemoryProperties.memoryTypes[Index];
 	}
 
 	auto FVulkanMemoryManager::GetHeapBudgets() const -> FRHIMemoryStatistics
@@ -293,8 +289,7 @@ namespace Durin::VulkanRHI
 		}
 
 		Handle = Device.GetHandle().createFence(fenceInfo);
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Fence"); });
+		Device.NameInternalObject(Handle, "Fence");
 	}
 
 	FVulkanFence::~FVulkanFence()
@@ -438,8 +433,7 @@ namespace Durin::VulkanRHI
 		: Device(InDevice)
 	{
 		Semaphore = Device.GetHandle().createSemaphore(vk::SemaphoreCreateInfo());
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Semaphore,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Semaphore"); });
+		Device.NameInternalObject(Semaphore, "Semaphore");
 	}
 
 	FVulkanSemaphore::~FVulkanSemaphore()

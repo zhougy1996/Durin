@@ -9,10 +9,9 @@
 
 #include "RHICommandList.h"
 #include "VulkanBuffer.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
 #include "VulkanContext.h"
 #include "VulkanCommandBuffer.h"
@@ -113,9 +112,7 @@ namespace Durin::VulkanRHI
 		, Format(ToVulkan_PixelFormat(InCreateDesc.Format))
 		, CreateFlags(InCreateDesc.Flags)
 		, StateTracker(InCreateDesc.NumMips, InCreateDesc.ArraySize)
-		, DebugName(Device.GetRHI().GetDebugUtils().CanNameObjects()
-			? (InCreateDesc.DebugName ? std::string(InCreateDesc.DebugName)
-				: Device.GetRHI().GetDebugUtils().MakeInternalName("Image")) : std::string{})
+		, DebugName(Device.MakeDebugName("Image", InCreateDesc.DebugName))
 	{
 		const bool bDepthStencil = EnumHasAnyFlags(InCreateDesc.Flags, ETextureCreateFlags::DepthStencilTargetable);
 		const bool bStorage = EnumHasAnyFlags(InCreateDesc.Flags, ETextureCreateFlags::Storage);
@@ -162,7 +159,7 @@ namespace Durin::VulkanRHI
 		}
 		if (OutResult) *OutResult = ImageResult;
 		else if (ImageResult != vk::Result::eSuccess) TerminateVulkanFailure(ImageResult, "Vulkan default image view creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Image, [&] { return std::string_view(DebugName); });
+		Device.NameObject(Image, DebugName);
 	}
 
 	FVulkanTexture::FVulkanTexture(FVulkanDevice& InDevice, vk::Image InImage)
@@ -171,11 +168,10 @@ namespace Durin::VulkanRHI
 		, OwnerType(EImageOwnerType::ExternalOwner)
 		, CreateFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
 		, StateTracker(1, 1)
-		, DebugName(Device.GetRHI().GetDebugUtils().CanNameObjects()
-			? Device.GetRHI().GetDebugUtils().MakeInternalName("SwapchainImage") : std::string{})
+		, DebugName(Device.MakeDebugName("SwapchainImage"))
 	{
 		Flags = CreateFlags;
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Image, [&] { return std::string_view(DebugName); });
+		Device.NameObject(Image, DebugName);
 	}
 
 	FVulkanTexture::~FVulkanTexture()
@@ -216,12 +212,6 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanTexture::GetMemoryPropertyFlags() const
-		-> vk::MemoryPropertyFlags
-	{
-		return Device.GetMemoryManager().GetMemoryType(Allocation).propertyFlags;
-	}
-
 	FVulkanSampler::FVulkanSampler(FVulkanDevice& InDevice, const FRHISamplerDesc& InDesc, vk::Result& OutResult)
 		: Device(InDevice)
 	{
@@ -246,8 +236,7 @@ namespace Durin::VulkanRHI
 
 		OutResult = Device.GetHandle().createSampler(&SamplerInfo, nullptr, &Sampler);
 		if (OutResult != vk::Result::eSuccess) { Sampler = nullptr; return; }
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Sampler,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Sampler"); });
+		Device.NameInternalObject(Sampler, "Sampler");
 	}
 
 	FVulkanSampler::~FVulkanSampler()

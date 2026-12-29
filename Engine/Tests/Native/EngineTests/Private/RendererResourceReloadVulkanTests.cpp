@@ -10,15 +10,10 @@
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
-#include "VulkanDeviceTestSupport.h"
+#include "NativeGPUCompletion.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include <vulkan/vulkan.hpp>
-#include "VulkanRHIPrivate.h"
-#include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanSubmission.h"
 
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
@@ -173,42 +168,27 @@ float4 FragmentMain() : SV_Target
 					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, Graph.GetGPUCompletion()};
 				};
-				// Exact waits cannot advance a Pending point. Drain driver submission, not GPU execution.
-				const auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point, uint64 Timeout) {
+
+				const auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point) {
 					auto& Executor = Commands.GetExecutor();
 					Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-					Executor.ExecuteSynchronousOperation(false, [] {
-						using namespace VulkanRHI;
-						GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetSubmissionCoordinator().DrainSubmissions();
-					});
-					return GDynamicRHI->RHIWaitForCompletion(Point, Timeout);
+					return Testing::WaitForGPUCompletion(Point);
 				};
 				const auto First = Record();
 				const auto Second = Record();
 				EXPECT_NE(First.first, Second.first);
 				EXPECT_EQ(First.second.GetState(), ERHIGPUSubmissionState::Pending);
-				EXPECT_EQ(SubmitAndWait(Second.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				EXPECT_EQ(SubmitAndWait(Second.second), ERHIGPUWaitResult::Complete);
 #if ENABLE_RHI_VALIDATION
 				if (RHIValidation::IsEnabled())
 					EXPECT_FALSE(RHIValidation::FResourceIdentity(Observed, 0, 64).Validate(
 						ERHIAccess::Discard, ERHIPipeline::None));
 #endif
 				const auto Third = Record();
-				EXPECT_EQ(SubmitAndWait(Third.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
-				VulkanRHI::RunVulkanComputeGateForTesting([&](const std::function<void()>& Release) {
-					const auto Blocked = Record();
-					EXPECT_EQ(SubmitAndWait(Blocked.second, 0), ERHIGPUWaitResult::Timeout);
-					EXPECT_EQ(Blocked.second.GetState(), ERHIGPUSubmissionState::Submitted);
-					const auto WhileBlocked = Record();
-					EXPECT_NE(WhileBlocked.first, Blocked.first);
-					Release();
-					EXPECT_EQ(SubmitAndWait(WhileBlocked.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
-					const auto Reused = Record();
-					EXPECT_EQ(SubmitAndWait(Reused.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
-				});
+				EXPECT_EQ(SubmitAndWait(Third.second), ERHIGPUWaitResult::Complete);
 				FBufferRHIRef Export;
 				const auto Promoted = Record(&Export);
-				EXPECT_EQ(SubmitAndWait(Promoted.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				EXPECT_EQ(SubmitAndWait(Promoted.second), ERHIGPUWaitResult::Complete);
 				ASSERT_TRUE(Export);
 				EXPECT_EQ(Export, Observed);
 #if ENABLE_RHI_VALIDATION

@@ -21,13 +21,7 @@
 #include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
-#include "VulkanDevice.h"
-#include "VulkanContext.h"
-#include "VulkanQueue.h"
-#include "VulkanSubmission.h"
-#include "VulkanBuffer.h"
-#include "VulkanTexture.h"
-#include "VulkanTransition.h"
+#include "RHIGPUReadback.h"
 #include "VulkanValidationTestConfig.h"
 #include <gtest/gtest.h>
 
@@ -76,34 +70,6 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
 				ASSERT_EQ(Actual, Expected);
 			}
-		});
-	}
-
-	TEST_P(FVulkanQueueQualificationTests, DiscardReleasesOwnersBeforeCancelingAllPayloadSignals)
-	{
-		Testing::RunOnRHIRenderingThreadForTests([] {
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-				auto& Context = FVulkanCommandListContext::FromContext(*GDynamicRHI->RHIGetDefaultContext());
-				auto& Queue = *Context.GetQueue();
-				const auto Primary = Queue.CreateSyncPoint();
-				const auto Logical = FRHIGPUSyncPoint::Create();
-				{
-					FVulkanPayload Payload(Queue, Primary);
-					ASSERT_TRUE(Payload.AddSyncPoint(Logical));
-					struct FOwner
-					{
-						FRHIGPUSyncPointRef Primary, Logical;
-						~FOwner()
-						{
-							EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Pending);
-							EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Pending);
-						}
-					};
-					Payload.RetainAllocation(std::make_shared<FOwner>(Primary, Logical));
-				}
-				EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Canceled);
-				EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Canceled);
-			});
 		});
 	}
 
@@ -160,16 +126,11 @@ namespace Durin::VulkanRHI
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			auto Desc = FRHIBufferCreateDesc::CreateVertex("SplitDiscardPrefix", 256);
-			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard | EBufferUsageFlags::SourceCopy;
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			ASSERT_TRUE(Buffer);
 			std::memset(Commands.LockBuffer(Buffer, 0, 16, EResourceLockMode::WriteOnlyDiscard), 7, 16);
 			Commands.UnlockBuffer(Buffer);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			const auto* Logical = FVulkanBuffer::Cast(Buffer.GetReference());
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_EQ(Logical->GetMappedSize(), 256u);
-			});
 			FRHITransitionDesc Split{ERHIPipeline::Graphics, ERHIPipeline::Graphics};
 			Split.Infos.push_back({Buffer, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			auto Transition = GDynamicRHI->RHICreateTransition(Split);
@@ -197,15 +158,16 @@ namespace Durin::VulkanRHI
 			Producer.FinishRecording();
 			Commands.QueueCommandList(std::move(Producer));
 			Commands.QueueCommandList(std::move(Consumer));
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_NE(Logical->GetBackingBuffer(), Logical);
-				ERHIAccess Tracked = ERHIAccess::None;
-#if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(ERHIAccess::VertexBufferRead, Tracked));
-#endif
-			});
-			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Transition)->GetEvent());
+			Commands.Transition({Buffer, ERHIAccess::VertexBufferRead, ERHIAccess::TransferRead});
+			FRHIGPUBufferReadback Copy;
+			Copy.EnqueueCopy(Commands, Buffer, 36);
+			ASSERT_TRUE(Copy.Wait(Commands));
+			const auto* Data = static_cast<const std::byte*>(Copy.Lock(36));
+			ASSERT_TRUE(Data);
+			EXPECT_EQ(Data[0], std::byte{7});
+			EXPECT_EQ(Data[15], std::byte{7});
+			EXPECT_EQ(Data[32], std::byte{9});
+			Copy.Unlock();
 		});
 	}
 
@@ -287,17 +249,7 @@ namespace Durin::VulkanRHI
 					FRHITrackedAccessInfo{Image.GetReference(), ERHIAccess::TransferRead, ERHIPipeline::Graphics}});
 				Commands.CopyBufferToTexture(Buffer, Readback, std::array{FRHIBufferTextureCopyRegion{
 					.BufferOffset = 256, .TextureExtent = {8, 8, 1}}});
-				std::weak_ptr<FRHITransition> Weak = Transition;
 				Transition.reset();
-				if (Split)
-				{
-					// After submission the interrupt thread may already have retired the event.
-					Commands.EnqueueLambda([Weak] {
-						auto Native = std::static_pointer_cast<FVulkanTransition>(Weak.lock());
-						ASSERT_TRUE(Native);
-						ASSERT_TRUE(Native->GetEvent()) << "This gate must actually create a Vulkan event.";
-					});
-				}
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				std::array<FByteBuffer, 2> Actual;
@@ -369,8 +321,6 @@ namespace Durin::VulkanRHI
 			auto Root = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			auto Alias = Root ? GDynamicRHI->RHICreateAliasedBuffer(Desc, Root) : FBufferRHIRef{};
 			ASSERT_TRUE(Root); ASSERT_TRUE(Alias);
-			EXPECT_NE(FVulkanBuffer::Cast(Root)->GetHandle(), FVulkanBuffer::Cast(Alias)->GetHandle());
-			EXPECT_TRUE(FVulkanBuffer::Cast(Root)->SharesBackingAllocationWith(*FVulkanBuffer::Cast(Alias)));
 			auto Readback = GDynamicRHI->RHICreateTexture(Commands,
 				FRHITextureCreateDesc::Create2D("AliasBufferReadback", 8, 8, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));

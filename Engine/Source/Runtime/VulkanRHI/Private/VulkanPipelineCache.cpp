@@ -4,7 +4,6 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -72,7 +71,7 @@ namespace Durin::VulkanRHI
 		try
 		{
 			GlobalPSOCache = Device.GetHandle().createPipelineCache(CreateInfo);
-			Device.GetRHI().GetDebugUtils().NameObject(
+			Device.NameObject(
 				GlobalPSOCache, "Durin.GlobalPSOCache");
 			if (!InitialData.empty())
 			{
@@ -84,7 +83,7 @@ namespace Durin::VulkanRHI
 			TerminateVulkanFailure(static_cast<vk::Result>(Error.code().value()), "Vulkan native allocation");
 			DURIN_WARN("Vulkan rejected persisted pipeline cache '{}': {}. Using an empty cache.", Path.generic_string(), Error.what());
 			GlobalPSOCache = Device.GetHandle().createPipelineCache({});
-			Device.GetRHI().GetDebugUtils().NameObject(
+			Device.NameObject(
 				GlobalPSOCache, "Durin.GlobalPSOCache");
 		}
 	}

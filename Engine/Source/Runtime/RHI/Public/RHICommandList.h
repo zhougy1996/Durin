@@ -9,6 +9,7 @@
 #include "DynamicRHI.h"
 #include "RHIDefinitions.h"
 #include "RHIResources.h"
+#include "RHIContext.h"
 #include "RHIBufferUploadData.h"
 #include "RHIShaderParameters.h"
 #include "RHIGPUReadback.h"
@@ -112,10 +113,8 @@ namespace Durin
 		// Select one execution pipeline (or None) and return the previous selection.
 		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline;
 		auto GetPipeline() const -> ERHIPipeline { return ActivePipeline; }
-		RHI_API auto BeginDiagnosticRegion(std::string_view Name) -> void;
-		RHI_API auto EndDiagnosticRegion() -> void;
-		RHI_API auto BeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void;
-		RHI_API auto EndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void;
+		RHI_API auto BeginBreadcrumb(std::string_view Name, FRHIGPUTimingQuery* Query = nullptr) -> void;
+		RHI_API auto EndBreadcrumb() -> void;
 
 		// Owns the source through replay; leaves the written range in TransferWrite.
 		RHI_API auto WriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void;
@@ -274,15 +273,30 @@ namespace Durin
 		bool bRenderPassChild = false;
 		struct FGPUSubmissionRecording;
 		std::unique_ptr<FGPUSubmissionRecording> ActiveGPUSubmission;
-		uint32 DiagnosticRegionDepth = 0;
-		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
-		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;
+		std::vector<std::shared_ptr<FRHIBreadcrumbNode>> Breadcrumbs;
+		auto HasTimedBreadcrumb() const -> bool;
 
+		friend class FRHIBreadcrumbScope;
 		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
 		friend class FRHICommandListImmediate;
 		friend class FRHICommandListExecutor;
+	};
+
+	// Automatic markers obey the diagnostics switch. Explicit timing always records.
+	class FRHIBreadcrumbScope final
+	{
+	public:
+		RHI_API FRHIBreadcrumbScope(FRHICommandListBase& List, std::string_view Name,
+			FRHIGPUTimingQuery* Query = nullptr);
+		RHI_API ~FRHIBreadcrumbScope();
+		FRHIBreadcrumbScope(const FRHIBreadcrumbScope&) = delete;
+		auto operator=(const FRHIBreadcrumbScope&) -> FRHIBreadcrumbScope& = delete;
+
+	private:
+		FRHICommandListBase& Commands;
+		std::shared_ptr<const FRHIBreadcrumbNode> Node;
 	};
 
 	// Compute commands are also available on every graphics command list.

@@ -461,24 +461,14 @@ namespace Durin
 			WrappedContext->RHISetShaderParameters(InShader, InResourceParameters);
 		}
 
-		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override
+		auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 		{
-			WrappedContext->RHIBeginDiagnosticRegion(Name);
+			WrappedContext->RHIBeginBreadcrumbGPU(Node);
 		}
 
-		auto RHIEndDiagnosticRegion() -> void override
+		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 		{
-			WrappedContext->RHIEndDiagnosticRegion();
-		}
-
-		auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
-		{
-			WrappedContext->RHIBeginGPUTimingQuery(Query);
-		}
-
-		auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
-		{
-			WrappedContext->RHIEndGPUTimingQuery(Query);
+			WrappedContext->RHIEndBreadcrumbGPU(Node);
 		}
 
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override

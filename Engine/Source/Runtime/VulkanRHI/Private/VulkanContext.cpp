@@ -7,7 +7,7 @@
 #include "RHIResources.h"
 #include "RHITransition.h"
 
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanDevice.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanCommandBuffer.h"
@@ -279,8 +279,8 @@ namespace Durin::VulkanRHI
 		require(Target);
 		if (Target != this)
 		{
-			requiref(DiagnosticRegions.empty() && ActiveTimingQueries.empty(),
-				"Diagnostic and timing intervals must close before changing physical queues.");
+			requiref(Breadcrumbs.empty(),
+				"GPU breadcrumbs must close before changing physical queues.");
 			if (HasPendingCommands()) Device.GetSubmissionCoordinator().EnqueueContext(*this);
 		}
 		return Target;
@@ -303,8 +303,8 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		requiref(bInsideGPUSubmission, "GPU submission end requires a matching begin.");
 		if (Queue != Device.GetGraphicsQueue())
-			requiref(DiagnosticRegions.empty() && ActiveTimingQueries.empty(),
-				"Diagnostic and timing intervals must close before returning to graphics.");
+			requiref(Breadcrumbs.empty(),
+				"GPU breadcrumbs must close before returning to graphics.");
 		requiref(CurrentPayload().AddSyncPoint(Signal),
 			"GPU submission signal must be unassociated and live.");
 		bInsideGPUSubmission = false;
@@ -370,37 +370,29 @@ namespace Durin::VulkanRHI
 		FrameEndSignal = {};
 	}
 
-	auto FVulkanCommandListContext::RHIBeginDiagnosticRegion(
-		std::string_view Name) -> void
+	auto FVulkanCommandListContext::RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void
 	{
-		CheckRHIExecutionThread();
-		GetCommandBuffer()->BeginDiagnosticRegion(Name);
-		DiagnosticRegions.emplace_back(Name);
+		CheckRecordingThread();
+		auto* Commands = GetCommandBuffer();
+		Commands->BeginDebugLabel(Node.Name);
+		if (Node.Query)
+			Device.GetGPUTimingManager().Begin(*Queue, *Commands,
+				*static_cast<FVulkanGPUTimingQuery*>(Node.Query.GetReference()));
+		Breadcrumbs.push_back(&Node);
 	}
 
-	auto FVulkanCommandListContext::RHIEndDiagnosticRegion() -> void
+	auto FVulkanCommandListContext::RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void
 	{
-		CheckRHIExecutionThread();
-		require(!DiagnosticRegions.empty());
-		GetCommandBuffer()->EndDiagnosticRegion();
-		DiagnosticRegions.pop_back();
-	}
-
-	auto FVulkanCommandListContext::RHIBeginGPUTimingQuery(
-		FRHIGPUTimingQuery* Query) -> void
-	{
-		Device.GetGPUTimingManager().Begin(*Queue, *GetCommandBuffer(),
-			*static_cast<FVulkanGPUTimingQuery*>(Query));
-		ActiveTimingQueries.push_back(Query);
-	}
-
-	auto FVulkanCommandListContext::RHIEndGPUTimingQuery(
-		FRHIGPUTimingQuery* Query) -> void
-	{
-		auto* VulkanQuery = static_cast<FVulkanGPUTimingQuery*>(Query);
-		Device.GetGPUTimingManager().End(*Queue, *GetCommandBuffer(), *VulkanQuery);
-		std::erase(ActiveTimingQueries, Query);
-		PendingTimingQueries.emplace_back(VulkanQuery);
+		CheckRecordingThread();
+		require(!Breadcrumbs.empty() && Breadcrumbs.back() == &Node);
+		auto* Commands = GetCommandBuffer();
+		if (auto* Query = static_cast<FVulkanGPUTimingQuery*>(Node.Query.GetReference()))
+		{
+			Device.GetGPUTimingManager().End(*Queue, *Commands, *Query);
+			PendingTimingQueries.emplace_back(Query);
+		}
+		Commands->EndDebugLabel();
+		Breadcrumbs.pop_back();
 	}
 
 	auto FVulkanCommandListContext::RHIBeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName DebugName) -> void
@@ -520,10 +512,10 @@ namespace Durin::VulkanRHI
 				uint64(Destination->GetBackingOffset()) + Region.DestinationOffset, Region.Size);
 		}
 		auto* CommandBuffer = GetCommandBuffer();
-		CommandBuffer->BeginDiagnosticRegion("Durin.Transfer.BufferCopy");
+		CommandBuffer->BeginDebugLabel("Durin.Transfer.BufferCopy");
 		CommandBuffer->GetHandle().copyBuffer(
 			Source->GetHandle(), Destination->GetHandle(), static_cast<uint32>(Regions.size()), NativeRegions);
-		CommandBuffer->EndDiagnosticRegion();
+		CommandBuffer->EndDebugLabel();
 	}
 
 	auto FVulkanCommandListContext::RHICopyBufferToTexture(FRHIBuffer* SourceRHI, FRHITexture* DestinationRHI,
@@ -559,10 +551,10 @@ namespace Durin::VulkanRHI
 				vk::Extent3D(Region.TextureExtent.Width, Region.TextureExtent.Height, Region.TextureExtent.Depth));
 		}
 		auto* CommandBuffer = GetCommandBuffer();
-		CommandBuffer->BeginDiagnosticRegion("Durin.Transfer.BufferToTexture");
+		CommandBuffer->BeginDebugLabel("Durin.Transfer.BufferToTexture");
 		CommandBuffer->GetHandle().copyBufferToImage(Source->GetHandle(), Destination->Image,
 			vk::ImageLayout::eTransferDstOptimal, NativeRegions);
-		CommandBuffer->EndDiagnosticRegion();
+		CommandBuffer->EndDebugLabel();
 	}
 
 	auto FVulkanCommandListContext::RHICopyTextureToBuffer(FRHITexture* SourceRHI, FRHIBuffer* DestinationRHI,
@@ -598,10 +590,10 @@ namespace Durin::VulkanRHI
 				vk::Extent3D(Region.TextureExtent.Width, Region.TextureExtent.Height, Region.TextureExtent.Depth));
 		}
 		auto* CommandBuffer = GetCommandBuffer();
-		CommandBuffer->BeginDiagnosticRegion("Durin.Readback.TextureToBuffer");
+		CommandBuffer->BeginDebugLabel("Durin.Readback.TextureToBuffer");
 		CommandBuffer->GetHandle().copyImageToBuffer(Source->Image,
 			vk::ImageLayout::eTransferSrcOptimal, Destination->GetHandle(), NativeRegions);
-		CommandBuffer->EndDiagnosticRegion();
+		CommandBuffer->EndDebugLabel();
 	}
 
 	auto FVulkanCommandListContext::RHICopyTexture(FRHITexture* SourceRHI, FRHITexture* DestinationRHI,
@@ -638,10 +630,10 @@ namespace Durin::VulkanRHI
 				vk::Extent3D(Region.Extent.Width, Region.Extent.Height, Region.Extent.Depth));
 		}
 		auto* CommandBuffer = GetCommandBuffer();
-		CommandBuffer->BeginDiagnosticRegion("Durin.Transfer.TextureCopy");
+		CommandBuffer->BeginDebugLabel("Durin.Transfer.TextureCopy");
 		CommandBuffer->GetHandle().copyImage(Source->Image, vk::ImageLayout::eTransferSrcOptimal,
 			Destination->Image, vk::ImageLayout::eTransferDstOptimal, NativeRegions);
-		CommandBuffer->EndDiagnosticRegion();
+		CommandBuffer->EndDebugLabel();
 	}
 
 	auto FVulkanCommandListContext::RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void
@@ -1408,8 +1400,8 @@ namespace Durin::VulkanRHI
 		if (!Payload.CommandBuffers.empty())
 		{
 			auto* Commands = Payload.CommandBuffers.back();
-			for (size_t Index = DiagnosticRegions.size(); Index > 0; --Index)
-				Commands->EndDiagnosticRegion();
+			for (size_t Index = Breadcrumbs.size(); Index > 0; --Index)
+				Commands->EndDebugLabel();
 			Commands->End();
 		}
 		auto Result = std::move(ActivePayload);
@@ -1453,7 +1445,7 @@ namespace Durin::VulkanRHI
 		FVulkanCommandBuffer* NewCmdBuffer = Pool->Create();
 		InPayload.CommandBuffers.push_back(NewCmdBuffer);
 		NewCmdBuffer->Begin(nullptr, bIndependentPrimary);
-		for (const auto& Name : DiagnosticRegions) NewCmdBuffer->BeginDiagnosticRegion(Name);
+		for (const auto* Node : Breadcrumbs) NewCmdBuffer->BeginDebugLabel(Node->Name);
 		RestoreCommandBufferState(*NewCmdBuffer, InPayload);
 	}
 
@@ -1483,12 +1475,6 @@ namespace Durin::VulkanRHI
 				uint64(BoundIndexBufferOffset) + FVulkanBuffer::Cast(BoundIndexBuffer.GetReference())->GetBackingOffset(),
 				DeduceIndexType(BoundIndexBuffer->GetStride()));
 		}
-	}
-
-	auto FVulkanCommandListContext::GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef
-	{
-		CheckRecordingThread();
-		return ActivePayload ? ActivePayload->GetSyncPoint() : FRHIGPUSyncPointRef{};
 	}
 
 	void FVulkanCommandListContext::AddTransitionWait(const FVulkanTransition& Transition)

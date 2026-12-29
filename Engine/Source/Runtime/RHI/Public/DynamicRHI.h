@@ -136,7 +136,6 @@ namespace Durin
 		friend class FRHICommandListExecutor;
 		friend class RHIPrivate::FTranslationExecutor;
 		friend class FValidationRHI;
-		friend struct FRHISubmissionTestAccess;
 
 		// Only the executor can create independent recordings or close a deletion boundary.
 		virtual auto RHIGetCommandContext(ERHIPipeline) noexcept -> FRecordingContext { return {}; }

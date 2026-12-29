@@ -7,6 +7,7 @@
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIDynamicBufferWrite.h"
 #include "RHICommandList.h"
+#include "RHIGlobals.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHITransitionResolution.h"
@@ -656,73 +657,27 @@ namespace Durin
 		{
 			auto Execute(FRHICommandListBase& List) -> void;
 		};
-		struct FBeginDiagnosticRegionCommand
+		template<bool Begin>
+		struct TBreadcrumbCommand
 		{
-			explicit FBeginDiagnosticRegionCommand(std::string_view InName)
-				: Name(InName)
+			explicit TBreadcrumbCommand(std::shared_ptr<FRHIBreadcrumbNode> InNode)
+				: Node(std::move(InNode)) {}
+
+			auto Execute(FRHICommandListBase& List) -> void
 			{
+				// Only the query needs to outlive translation. The two commands
+				// keep the node alive even across immediate segment boundaries.
+				if (Node->Query)
+				{
+					auto Query = Node->Query;
+					List.Retain(Query);
+				}
+				auto& Context = List.GetQueueContext();
+				if constexpr (Begin) Context.RHIBeginBreadcrumbGPU(*Node);
+				else Context.RHIEndBreadcrumbGPU(*Node);
 			}
 
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList
-					.GetQueueContext()
-					.RHIBeginDiagnosticRegion(Name);
-			}
-
-
-			std::string Name;
-		};
-
-		struct FEndDiagnosticRegionCommand
-		{
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList
-					.GetQueueContext()
-					.RHIEndDiagnosticRegion();
-			}
-		};
-
-		struct FGPUTimingRecordingReservation
-		{
-			explicit FGPUTimingRecordingReservation(FRHIGPUTimingQuery* InQuery)
-				: Query(InQuery) {}
-			~FGPUTimingRecordingReservation()
-			{
-				if (Query) Query->CancelRecording();
-			}
-			TRefCountPtr<FRHIGPUTimingQuery> Query;
-		};
-
-		struct FBeginGPUTimingQueryCommand
-		{
-			explicit FBeginGPUTimingQueryCommand(
-				std::shared_ptr<FGPUTimingRecordingReservation> InReservation)
-				: Reservation(std::move(InReservation)) {}
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList.Retain(Reservation);
-				ExecutingList
-					.GetQueueContext()
-					.RHIBeginGPUTimingQuery(Reservation->Query.GetReference());
-			}
-			std::shared_ptr<FGPUTimingRecordingReservation> Reservation;
-		};
-
-		struct FEndGPUTimingQueryCommand
-		{
-			explicit FEndGPUTimingQueryCommand(
-				std::shared_ptr<FGPUTimingRecordingReservation> InReservation)
-				: Reservation(std::move(InReservation)) {}
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList.Retain(Reservation);
-				ExecutingList
-					.GetQueueContext()
-					.RHIEndGPUTimingQuery(Reservation->Query.GetReference());
-			}
-			std::shared_ptr<FGPUTimingRecordingReservation> Reservation;
+			std::shared_ptr<FRHIBreadcrumbNode> Node;
 		};
 
 		struct FEndRenderPassCommand
@@ -1414,7 +1369,7 @@ namespace Durin
 
 			static auto GetScope(const FRHICommandListBase& Parent) -> EScope
 			{
-				if (Parent.DiagnosticRegionDepth || !Parent.ActiveGPUTimingQueries.empty()) return EScope::Serial;
+				if (!Parent.Breadcrumbs.empty()) return EScope::Serial;
 				if (!Parent.ActiveGPUSubmission) return EScope::Unrestricted;
 				return GDynamicRHI && Parent.ActiveGPUSubmission->Queue == GDynamicRHI->RHIGetQueueCapabilities().Graphics
 					? EScope::GraphicsSubmission : EScope::Serial;
@@ -2258,16 +2213,11 @@ namespace Durin
 		ActiveRenderPass = std::move(Other.ActiveRenderPass);
 		bRenderPassChild = Other.bRenderPassChild;
 		ActiveGPUSubmission = std::move(Other.ActiveGPUSubmission);
-		DiagnosticRegionDepth = Other.DiagnosticRegionDepth;
-		ActiveGPUTimingQueries = std::move(Other.ActiveGPUTimingQueries);
-		ActiveGPUTimingReservations =
-			std::move(Other.ActiveGPUTimingReservations);
+		Breadcrumbs = std::move(Other.Breadcrumbs);
+		Other.Breadcrumbs.clear();
 		Other.ActivePipeline = ERHIPipeline::None;
 		Other.bHasActiveGraphicsPipelineState = false;
 		Other.ActiveComputePipelineState = nullptr;
-		Other.DiagnosticRegionDepth = 0;
-		Other.ActiveGPUTimingQueries.clear();
-		Other.ActiveGPUTimingReservations.clear();
 	}
 
 	auto FRHICommandListBase::AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*
@@ -2428,9 +2378,8 @@ namespace Durin
 		checkf(!ActiveRenderPass || bRenderPassChild,
 			"FinishRecording cannot seal a command list inside a render pass.");
 		requiref(!ActiveGPUSubmission, "FinishRecording requires a closed GPU submission.");
-		while (DiagnosticRegionDepth != 0) EndDiagnosticRegion();
-		checkf(ActiveGPUTimingQueries.empty(),
-			"FinishRecording cannot seal a command list with an open GPU timing query.");
+		requiref(!HasTimedBreadcrumb(), "Cannot seal a command list with an open timed breadcrumb.");
+		while (!Breadcrumbs.empty()) EndBreadcrumb();
 		RecordingState = ERecordingState::Finished;
 		PublishRecording();
 	}
@@ -2659,42 +2608,52 @@ namespace Durin
 		ActiveComputePipeline = {};
 	}
 
-	auto FRHICommandListBase::BeginDiagnosticRegion(std::string_view Name) -> void
+	FRHIBreadcrumbNode::FRHIBreadcrumbNode(std::string_view InName, FRHIGPUTimingQuery* InQuery)
+		: Name(InName.empty() ? "Unnamed" : InName), Query(InQuery)
 	{
-		RecordCommand<FCommands::FBeginDiagnosticRegionCommand>(Name.empty() ? std::string_view("Unnamed") : Name);
-		++DiagnosticRegionDepth;
+		if (Query) requiref(Query->TryReserveRecording(), "GPU timing query is already recording or pending.");
 	}
 
-	auto FRHICommandListBase::EndDiagnosticRegion() -> void
+	FRHIBreadcrumbNode::~FRHIBreadcrumbNode()
 	{
-		if (DiagnosticRegionDepth == 0) return;
-		RecordCommand<FCommands::FEndDiagnosticRegionCommand>();
-		--DiagnosticRegionDepth;
+		// CommitRecording transfers a replayed reservation to the backend.
+		if (Query) Query->CancelRecording();
 	}
 
-	auto FRHICommandListBase::BeginGPUTimingQuery(
-		FRHIGPUTimingQuery* Query) -> void
+	auto FRHICommandListBase::HasTimedBreadcrumb() const -> bool
 	{
-		requiref(Query, "BeginGPUTimingQuery requires a query.");
-		requiref(Query->TryReserveRecording(),
-			"GPU timing query is already recording or pending.");
-		auto Reservation = std::make_shared<FCommands::FGPUTimingRecordingReservation>(Query);
-		RecordCommand<FCommands::FBeginGPUTimingQueryCommand>(Reservation);
-		ActiveGPUTimingQueries.push_back(Query);
-		ActiveGPUTimingReservations.push_back(std::move(Reservation));
+		return std::ranges::any_of(Breadcrumbs, [](const auto& Node) { return bool(Node->Query); });
 	}
 
-	auto FRHICommandListBase::EndGPUTimingQuery(
-		FRHIGPUTimingQuery* Query) -> void
+	auto FRHICommandListBase::BeginBreadcrumb(std::string_view Name, FRHIGPUTimingQuery* Query) -> void
 	{
-		requiref(Query && !ActiveGPUTimingQueries.empty()
-			&& ActiveGPUTimingQueries.back() == Query,
-			"EndGPUTimingQuery requires the innermost active query on this command list.");
-		auto Reservation = std::static_pointer_cast<FCommands::FGPUTimingRecordingReservation>(
-			ActiveGPUTimingReservations.back());
-		RecordCommand<FCommands::FEndGPUTimingQueryCommand>(std::move(Reservation));
-		ActiveGPUTimingQueries.pop_back();
-		ActiveGPUTimingReservations.pop_back();
+		auto Node = std::make_shared<FRHIBreadcrumbNode>(Name, Query);
+		RecordCommand<FCommands::TBreadcrumbCommand<true>>(Node);
+		Breadcrumbs.push_back(std::move(Node));
+	}
+
+	auto FRHICommandListBase::EndBreadcrumb() -> void
+	{
+		if (Breadcrumbs.empty()) return;
+		RecordCommand<FCommands::TBreadcrumbCommand<false>>(std::move(Breadcrumbs.back()));
+		Breadcrumbs.pop_back();
+	}
+
+	FRHIBreadcrumbScope::FRHIBreadcrumbScope(FRHICommandListBase& List, std::string_view Name,
+		FRHIGPUTimingQuery* Query)
+		: Commands(List)
+	{
+		if (!Query && !IsRHICommandDiagnosticsEnabled()) return;
+		Commands.BeginBreadcrumb(Name, Query);
+		Node = Commands.Breadcrumbs.back();
+	}
+
+	FRHIBreadcrumbScope::~FRHIBreadcrumbScope()
+	{
+		if (!Node) return;
+		requiref(!Commands.Breadcrumbs.empty() && Commands.Breadcrumbs.back() == Node,
+			"GPU breadcrumb scopes must close in nesting order.");
+		Commands.EndBreadcrumb();
 	}
 
 	auto FRHICommandList::BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> void
@@ -3208,7 +3167,7 @@ namespace Durin
 
 	auto FRHICommandListImmediate::QueueCommandList(FRHICommandList&& CommandList) -> void
 	{
-		require(!ActiveRenderPass && ActiveGPUTimingQueries.empty());
+		require(!ActiveRenderPass && !HasTimedBreadcrumb());
 		if (!CommandList.IsFinished() || CommandList.bRenderPassChild || CommandList.DispatchEvent.IsValid())
 			RHITerminateOnFailure("QueueCommandList", "Command list is not finished or is a render-pass child");
 		if (CommandList.Storage->IsEmpty() && CommandList.Storage->DispatchPrerequisites.empty())
@@ -3221,7 +3180,7 @@ namespace Durin
 
 	auto FRHICommandListImmediate::QueueCommandList(FOwner CommandList) -> void
 	{
-		require(CommandList && CommandList->bRootRecording && !ActiveRenderPass && ActiveGPUTimingQueries.empty());
+		require(CommandList && CommandList->bRootRecording && !ActiveRenderPass && !HasTimedBreadcrumb());
 		Executor->QueueCommandList(std::move(CommandList));
 	}
 
@@ -3239,7 +3198,7 @@ namespace Durin
 	auto FRHICommandListImmediate::CanDispatchToRHIThread() const -> bool
 	{
 		return !ActiveRenderPass
-			&& ActiveGPUTimingQueries.empty() && !HasOpenBufferLocks()
+			&& !HasTimedBreadcrumb() && !HasOpenBufferLocks()
 			&& !ActiveGPUSubmission;
 	}
 
@@ -3534,7 +3493,7 @@ namespace Durin
 			"Resource deletion requires a GPU submission boundary.");
 		if (CommandListImmediate.HasOpenBufferLocks()
 			|| CommandListImmediate.ActiveRenderPass
-			|| !CommandListImmediate.ActiveGPUTimingQueries.empty())
+			|| CommandListImmediate.HasTimedBreadcrumb())
 		{
 			RHITerminateOnFailure("RHI submission", "InvalidCommandList");
 		}

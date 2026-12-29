@@ -106,7 +106,7 @@ types always use the same typed command representation:
   `InsertParallelRenderPass()` transfers ownership of children to their parent in
   array order, including command storage, resource ownership and pipeline creation
   dependencies. It preserves the parent's single clear,
-  load/store, diagnostic and timing scopes without a flush or GPU submission.
+  load/store, GPU breadcrumbs without a flush or GPU submission.
 - `FRHIIndependentSubCommandList` exposes draws, vertex/index buffers, dynamic
   raster state, a ready native graphics pipeline and graphics-stage
   `SetShaderParameters`. Recording checks backend support for the canonical bindings before
@@ -165,7 +165,7 @@ completion wait nor native GPU submission. This dispatch consumes zero frame slo
 queries the owning executor mode without collecting statistics.
 `CanDispatchToRHIThread()` checks for open render passes, GPU timing
 queries, buffer locks and GPU submissions before an opportunistic dispatch.
-Diagnostic regions can span dispatch. Their nesting survives segmentation
+Untimed GPU breadcrumbs can span dispatch. Their nesting survives segmentation
 and enclosed ordinary lists stay serial. Queueing a regular list alone does
 not dispatch it.
 
@@ -253,13 +253,11 @@ buffer. Only executor replay resolves the active context and invokes it. This
 keeps an immutable batch movable to another CPU thread without changing its
 payload or resource-lifetime contract.
 
-Recorded diagnostic regions and GPU timing begin/end commands follow the same
-ownership and replay rules. Region names and timing queries are retained by the
-command batch. Diagnostic regions may cross render-pass and same-queue
-submission boundaries; regular lists close their own unbalanced regions when
-finished. Timing intervals retain their stricter pairing and admission rules.
-Timing result reads are nonblocking observations, not
-synchronous-result operations. See
+A GPU breadcrumb pairs two commands around one named event. Its optional
+query shares the same nesting and replay order. The query stays alive through
+native execution. Regular lists close remaining untimed events on finish.
+Timed events must close explicitly before dispatch. Reading a result does
+not submit GPU work. See
 [RHI Diagnostics and Conformance](RHIDiagnosticsAndConformance.md).
 
 Regular recorders follow `Recording -> Finished -> Admitted` or
@@ -511,7 +509,7 @@ ordered. Within an open GPU submission only raster lists on the graphics
 queue qualify.
 Waits stay on the owner's earlier payload and the signal follows the ordered
 primary on that same queue. External attachments, queue operations, manual
-transitions, split and alias barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported
+transitions, split and alias barriers, GPU breadcrumbs, readbacks, lambdas and unsupported
 bindings stay serial. Serial Graphics lists record directly into the default
 context. A finite list has its own active pipeline, while native binding state
 belongs to the shared encoder. Each list must establish the bindings it needs.
@@ -648,7 +646,7 @@ backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available. Asynchronous readback copies seal their commands at the copy site.
-The CPU fence covers handoff, allowing [later replay to overlap submission](../../../Development/Build/RenderingPerformanceBaseline.md#readback-acceptance-and-replay).
+The CPU fence covers handoff, allowing later replay to overlap native submission.
 Synchronous reads join before returning. Upload allocation never triggers submission.
 All paths use the Vulkan submission coordinator.
 
@@ -1061,7 +1059,7 @@ Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsS
 and [readback limits](RHIResourceViewsAndTransfers.md).
 
 Vulkan can coalesce consecutive scopes on one queue without interrupting
-diagnostic or GPU-timing scopes. Transition participants order cross-queue
+GPU breadcrumbs. Transition participants order cross-queue
 payloads through private timeline waits and release/acquire barriers.
 The coordinator can order sealed payloads without an intervening CPU wait.
 

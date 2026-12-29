@@ -2,7 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "VulkanDeviceTestSupport.h"
+#include "RHICommandList.h"
+#include "VulkanDynamicRHI.h"
 #include "PCH.VulkanRHI.h"
 #include "VulkanExtensions.h"
 #include "VulkanValidationTestConfig.h"
@@ -91,21 +92,39 @@ namespace Durin::VulkanRHI
 		uint64 NonLocalVideoBytesPeak = 0;
 	};
 
+	struct FCreationAdapter
+	{
+		VkPhysicalDeviceProperties Properties{};
+		std::optional<LUID> Luid;
+
+		FCreationAdapter()
+		{
+			VkPhysicalDeviceIDProperties Id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+			VkPhysicalDeviceProperties2 Info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &Id};
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				vkGetPhysicalDeviceProperties2(GetDynamicRHI<IVulkanDynamicRHI>()->RHIGetVkPhysicalDevice(), &Info);
+			});
+			Properties = Info.properties;
+			static_assert(sizeof(LUID) == VK_LUID_SIZE);
+			if (Id.deviceLUIDValid) std::memcpy(&Luid.emplace(), Id.deviceLUID, sizeof(LUID));
+		}
+
+		void Write(std::ostream& Output) const
+		{
+			Output << std::format("gpu={}\nvendor={}\ndevice={}\ndriver={}\napi={}\n",
+				Properties.deviceName, Properties.vendorID, Properties.deviceID, Properties.driverVersion, Properties.apiVersion);
+		}
+	};
+
 	// Joins its 1 ms observer before the associated device can be destroyed.
 	class FCreationMemorySampler
 	{
 	public:
-		FCreationMemorySampler()
+		explicit FCreationMemorySampler(std::optional<LUID> Luid)
 		{
-			const auto Id = GetVulkanDeviceLuidForTiming();
 			Microsoft::WRL::ComPtr<IDXGIFactory4> Factory;
-			if (Id && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&Factory))))
-			{
-				LUID Luid{};
-				static_assert(sizeof(Luid) == 8);
-				std::memcpy(&Luid, Id->data(), sizeof(Luid));
-				Factory->EnumAdapterByLuid(Luid, IID_PPV_ARGS(&Adapter));
-			}
+			if (Luid && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&Factory))))
+				Factory->EnumAdapterByLuid(*Luid, IID_PPV_ARGS(&Adapter));
 			Samples.bAvailable = Adapter != nullptr;
 			Sample();
 			Worker = std::jthread([this](std::stop_token Token) {

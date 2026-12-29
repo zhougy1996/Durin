@@ -1,7 +1,6 @@
 #include "VulkanSwapchain.h"
 
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanQueue.h"
 #include "VulkanRHIPrivate.h"
 #include "Profiling/Profiling.h"
@@ -223,8 +222,7 @@ namespace Durin::VulkanRHI
 			.setCompositeAlpha(Configuration.CompositeAlpha)
 			.setOldSwapchain(InOldSwapchain);
 		Swapchain = Device.GetHandle().createSwapchainKHR(SwapchainInfo);
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Swapchain,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Swapchain"); });
+		Device.NameInternalObject(Swapchain, "Swapchain");
 		bOutNativeSwapchainCreated = true;
 
 		try

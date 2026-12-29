@@ -131,11 +131,8 @@ durin_add_native_test(RendererResourceReloadVulkanTests
 		ShaderBuild
 		Slang_Imported
 		VulkanRHI
-		VulkanRHITestSupport
-		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
@@ -645,7 +642,6 @@ durin_add_native_test(MaterialCreationQualificationTests
 		RenderCore
 		Renderer
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private

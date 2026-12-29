@@ -7,7 +7,6 @@
 #include "VulkanPlatform.h"
 
 #include "RHIResources.h"
-#include "VulkanRHIAPI.h"
 #include "VulkanTexture.h"
 
 namespace Durin::VulkanRHI
@@ -88,7 +87,7 @@ namespace Durin::VulkanRHI
 			uint32 InSizeY,
 			bool bInIsFullScreen) -> void;
 
-		VULKANRHI_API auto BeginDrawing() -> void;
+		auto BeginDrawing() -> void;
 		auto RequestPresentationPolicy(EViewportPresentationPolicy Policy) -> void override
 		{
 			RequestedPresentationPolicy.store(Policy, std::memory_order_relaxed);
@@ -98,7 +97,7 @@ namespace Durin::VulkanRHI
 			return PublishedPresentMode.load(std::memory_order_relaxed);
 		}
 
-		VULKANRHI_API auto RecreateSwapchain() -> void;
+		auto RecreateSwapchain() -> void;
 
 		auto GetSwapchain() const -> FVulkanSwapchain* { return Swapchain; }
 

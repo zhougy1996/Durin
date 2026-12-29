@@ -79,23 +79,6 @@ namespace Durin
 {
 	using namespace RDGPrivate;
 
-	namespace
-	{
-		struct FPassDiagnosticScope
-		{
-			FPassDiagnosticScope(FRHICommandListBase& List, std::string_view Name)
-				: Commands(IsRHICommandDiagnosticsEnabled() ? &List : nullptr)
-			{
-				if (Commands) Commands->BeginDiagnosticRegion(Name);
-			}
-			~FPassDiagnosticScope()
-			{
-				if (Commands) Commands->EndDiagnosticRegion();
-			}
-			FRHICommandListBase* Commands;
-		};
-	}
-
 	auto FGraphUniformBuffer::CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void
 	{
 		const auto& Layout = *Parameters.GetMetadata()->UniformLayout;
@@ -556,7 +539,7 @@ namespace Durin
 				PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(*Storage->Compiled->ScheduledQueues[Pass.DeclarationIndex]));
 			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
 			if (Pass.bRaster) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
-			const FPassDiagnosticScope Diagnostics(PassCommands, Pass.Name);
+			const FRHIBreadcrumbScope Breadcrumb(PassCommands, Pass.Name);
 			if (Pass.bRaster)
 			{
 				RecordBarriers(PassCommands, PassIndex);
@@ -706,7 +689,7 @@ namespace Durin
 					const FRDGPassResources Resources(*State, UploadIndex);
 					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, UploadIndex, Uploads, Pass.Name));
-					const FPassDiagnosticScope Diagnostics(Uploads, Pass.Name);
+					const FRHIBreadcrumbScope Breadcrumb(Uploads, Pass.Name);
 					Body.Execute(Uploads);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
 					// Return on the same list before the next upload borrows the object.
@@ -765,7 +748,7 @@ namespace Durin
 					const auto& Body = Declaration;
 					const FRDGPassResources Resources(*State, Index);
 					FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
-					const FPassDiagnosticScope Diagnostics(CommandList, Pass.Name);
+					const FRHIBreadcrumbScope Breadcrumb(CommandList, Pass.Name);
 					const bool Manual = Body.Raster && Body.Raster->bManualRenderPass;
 					require(Body.Mode == FRDGPass::EMode::Immediate);
 					if (Pass.bRasterBegin && !Manual)

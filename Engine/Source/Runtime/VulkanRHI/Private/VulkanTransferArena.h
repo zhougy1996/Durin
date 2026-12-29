@@ -6,7 +6,6 @@
 
 #include "RHICompletion.h"
 #include "VulkanMemory.h"
-#include "VulkanRHIAPI.h"
 
 namespace Durin::VulkanRHI
 {
@@ -30,7 +29,7 @@ namespace Durin::VulkanRHI
 	};
 
 	// A mapped buffer interval reserved for one queue submission.
-	class VULKANRHI_API FVulkanTransferRange
+	class FVulkanTransferRange
 	{
 	public:
 		FVulkanTransferRange() = default;
@@ -69,7 +68,7 @@ namespace Durin::VulkanRHI
 	};
 
 	// Owns mapped pages; range reuse follows CPU and payload lease release.
-	class VULKANRHI_API FVulkanTransferArena
+	class FVulkanTransferArena
 	{
 	public:
 		FVulkanTransferArena(FVulkanDevice& InDevice,
@@ -84,15 +83,10 @@ namespace Durin::VulkanRHI
 		auto AcquireSynchronousReadback(uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto ReclaimCompleted() -> void;
-		auto GetConfig() const -> const FVulkanTransferArenaConfig&
-		{
-			return Config;
-		}
-		auto GetPageCount() const -> uint32;
-		auto GetCapacity() const -> uint64;
 
 	private:
 		friend class FVulkanTransferRange;
+	auto GetCapacity() const -> uint64;
 		struct FFreeRange
 		{
 			uint64 Offset = 0;

@@ -2,14 +2,21 @@
 
 #include "CoreMinimal.h"
 #include "RHIGlobals.h"
+#include "MetalGPUTiming.h"
 #include <Metal/Metal.hpp>
 
 namespace Durin
 {
-	// Logical regions span encoder switches within one context.
-	class FMetalEncoderLabels
+	// One logical stack survives encoder and command buffer switches.
+	class FMetalBreadcrumbs
 	{
 	public:
+		struct FEntry
+		{
+			NS::SharedPtr<NS::String> Label;
+			FMetalTimingSample Timing;
+		};
+		auto Active() -> std::span<FEntry> { return Groups; }
 		void Push(std::string_view Name);
 		void Pop();
 		void Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder, const char* Kind, FName Pass = {});
@@ -18,6 +25,6 @@ namespace Durin
 	private:
 		const bool bEnabled = IsRHICommandDiagnosticsEnabled();
 		MTL::CommandEncoder* Current = nullptr;
-		std::vector<NS::SharedPtr<NS::String>> Groups;
+		std::vector<FEntry> Groups;
 	};
 }

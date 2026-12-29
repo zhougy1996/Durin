@@ -5,7 +5,6 @@
 #include "VulkanCommandBuffer.h"
 #include "VulkanContext.h"
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanFramebuffer.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
@@ -134,8 +133,7 @@ namespace Durin::VulkanRHI
 		const auto Result = Device.GetHandle().createRenderPass(&CreateInfo, nullptr, &RenderPass);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan render pass creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(RenderPass,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("RenderPass"); });
+		Device.NameInternalObject(RenderPass, "RenderPass");
 	}
 
 	FVulkanRenderPass::~FVulkanRenderPass()

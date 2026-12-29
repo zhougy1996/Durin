@@ -38,14 +38,6 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanQueueOwnershipTracker::IsReleased(uint64 Offset, uint64 Size) const -> bool
-	{
-		if (!InBounds(Offset, Size)) return true;
-		return std::ranges::any_of(Intervals, [&](const auto& Interval) {
-			return Interval.Offset < Offset + Size && Offset < Interval.Offset + Interval.Size && Interval.TransferId != 0;
-		});
-	}
-
 	auto FVulkanQueueOwnershipTracker::Assign(uint64 Offset, uint64 Size, uint32 Family, uint64 TransferId) -> void
 	{
 		std::vector<FInterval> Updated;

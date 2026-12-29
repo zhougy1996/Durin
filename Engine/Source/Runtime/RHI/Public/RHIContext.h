@@ -26,7 +26,17 @@ namespace Durin
 	class FRHIViewport;
 	class FRHITexture;
 	class FRHITextureUploadData;
-	class FRHIGPUTimingQuery;
+	// Both GPU edges reference the same owned name and optional timing reservation.
+	struct FRHIBreadcrumbNode final
+	{
+		FRHIBreadcrumbNode(std::string_view InName, FRHIGPUTimingQuery* InQuery);
+		~FRHIBreadcrumbNode();
+		FRHIBreadcrumbNode(const FRHIBreadcrumbNode&) = delete;
+		auto operator=(const FRHIBreadcrumbNode&) -> FRHIBreadcrumbNode& = delete;
+
+		const std::string Name;
+		const FGPUTimingQueryRHIRef Query;
+	};
 
 	namespace RHIValidation
 	{
@@ -86,10 +96,8 @@ namespace Durin
 		virtual auto RHIDispatchIndirect(FRHIBuffer*, uint64) -> void
 		{ checkf(false, "This RHI context does not support indirect dispatch."); }
 		virtual auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void = 0;
-		virtual auto RHIBeginDiagnosticRegion(std::string_view Name) -> void = 0;
-		virtual auto RHIEndDiagnosticRegion() -> void = 0;
-		virtual auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery*) -> void {}
-		virtual auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery*) -> void {}
+		virtual auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void = 0;
+		virtual auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void = 0;
 		// GPU backends retain this opaque resource set in every touched payload,
 		// including intermediate submissions. Command storage retires separately.
 		// Copy borrowed spans during translation. CPU-only contexts need no lease.
@@ -200,7 +208,6 @@ namespace Durin
 		friend class FRHICommandListBase;
 		friend class FRHICommandListExecutor;
 		friend class RHIPrivate::FTranslationExecutor;
-		friend struct FRHISubmissionTestAccess;
 
 		// Seal only this encoder, preserving the logical submission and other queue tails.
 		virtual auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }

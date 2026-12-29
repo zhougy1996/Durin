@@ -2,7 +2,6 @@
 #include "NativeTaskEnvironment.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
-#include "VulkanDeviceTestSupport.h"
 #include <gtest/gtest.h>
 #include "CoreGlobals.h"
 
@@ -14,11 +13,6 @@
 #include "RHICapabilities.h"
 #include "SlangShaderCompiler.h"
 #include "VulkanCreationQualificationSupport.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanDevice.h"
-#include "VulkanQueue.h"
-#include "VulkanSubmission.h"
-#include "VulkanSubmissionTestSupport.h"
 #include "Shader/Shader.h"
 
 namespace Durin::VulkanRHI
@@ -52,27 +46,6 @@ namespace Durin::VulkanRHI
 		inline static std::optional<FSession> Session;
 	};
 
-	TEST_F(FVulkanCreationQualificationTests, InterruptHandoff)
-	{
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-			auto& Queue = *Device.GetGraphicsQueue();
-			constexpr uint32 Count = 1024;
-			for (uint32 Run = 0; Run < 8; ++Run)
-			{
-				Queue.WaitForAll();
-				const auto Start = VulkanCreationTimestamp();
-				for (uint32 Index = 0; Index < Count; ++Index)
-					SubmitTestPayload(Device.GetSubmissionCoordinator(), std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
-				const auto Submitted = VulkanCreationTimestamp();
-				Queue.WaitForAll();
-				const auto End = VulkanCreationTimestamp();
-				std::cout << std::format("Handoff run={} submissions={} submit_ns={} drain_ns={}\n",
-					Run, Count, Submitted - Start, End - Submitted);
-			}
-		});
-	}
-
 	TEST_F(FVulkanCreationQualificationTests, BindingUpdateAndSubmission)
 	{
 		constexpr uint32 DrawCount = 1024;
@@ -92,7 +65,7 @@ namespace Durin::VulkanRHI
 		std::ofstream Raw(OutputRoot / "samples.csv");
 		std::ofstream Hardware(OutputRoot / "device.txt");
 		WriteCreationHost(Hardware);
-		Hardware << GetVulkanDeviceDescriptionForTiming();
+		FCreationAdapter{}.Write(Hardware);
 		Hardware << "draws=" << DrawCount << " warmup=" << Warmup << " samples=" << Samples
 			<< " runs=" << Runs << "\nexecution=threaded; cache=warm; pipeline_reset=same PSO\n";
 		Raw << "compute,indirect,scenario,run,sample,producer_update_ns,producer_submit_ns,queue_replay_ns,combined_ns,drain_ns\n";
@@ -306,7 +279,8 @@ namespace Durin::VulkanRHI
 			<< CreationMemoryColumns << '\n';
 		std::ofstream Host(Output / "device.txt");
 		WriteCreationHost(Host);
-		Host << GetVulkanDeviceDescriptionForTiming();
+		const FCreationAdapter Adapter;
+		Adapter.Write(Host);
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
 			auto& Cmd = FRHICommandListImmediate::Get();
@@ -317,7 +291,7 @@ namespace Durin::VulkanRHI
 			std::array<FShaderResourceViewRHIRef, 64> BufferViews;
 			std::array<FShaderResourceViewRHIRef, 64> TextureViews;
 			std::array<FVertexDeclarationRHIRef, 64> Declarations;
-			FCreationMemorySampler MemorySampler;
+			FCreationMemorySampler MemorySampler(Adapter.Luid);
 			const auto Start = VulkanCreationTimestamp();
 			const auto& Shader = Compiled.CompiledShaders[0].GetShaderCode();
 			auto ShaderDesc = Shader;

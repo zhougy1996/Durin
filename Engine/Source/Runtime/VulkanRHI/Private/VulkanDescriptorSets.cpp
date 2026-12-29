@@ -4,8 +4,6 @@
 #include "Backend/RHICreation.h"
 
 #include "VulkanDevice.h"
-#include "VulkanDiagnostics.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -80,8 +78,7 @@ namespace Durin::VulkanRHI
 		const auto Result = Device.GetHandle().createDescriptorSetLayout(&CreateInfo, nullptr, &Handle);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan descriptor set layout creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("DescriptorSetLayout"); });
+		Device.NameInternalObject(Handle, "DescriptorSetLayout");
 		const auto [InsertedIt, bInserted] = DLayoutMap.emplace(Layout, Handle);
 		check(bInserted);
 
@@ -114,8 +111,7 @@ namespace Durin::VulkanRHI
 		const auto Result = Device.GetHandle().createPipelineLayout(&Info, nullptr, &PipelineLayout);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan pipeline layout creation");
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(PipelineLayout,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("PipelineLayout"); });
+		Device.NameInternalObject(PipelineLayout, "PipelineLayout");
 	}
 
 	FVulkanLayout::~FVulkanLayout()
@@ -138,8 +134,7 @@ namespace Durin::VulkanRHI
 			.setPoolSizes(PoolSizes)
 			.setMaxSets(MaxDescriptorSets);
 		DescriptorPool = Device->GetHandle().createDescriptorPool(CreateInfo);
-		Device->GetRHI().GetDebugUtils().NameObjectLazy(DescriptorPool,
-			[&] { return Device->GetRHI().GetDebugUtils().MakeInternalName("DescriptorPool"); });
+		Device->NameInternalObject(DescriptorPool, "DescriptorPool");
 	}
 
 	FVulkanDescriptorPool::~FVulkanDescriptorPool()

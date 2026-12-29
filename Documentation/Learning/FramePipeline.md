@@ -526,9 +526,9 @@ at 14.5 ms. The last required event determines when the waiter can run.
   drawing commands leave the executor and the point where its frame
   number advances.
 - In [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp),
-  inspect `ReadbackCopiesOutliveTheExecutorFence`. Identify
-  the evidence for useful CPU overlap and the separate proof needed to
-  access the result.
+  inspect `ThreadedTextureAndBufferReadbacksPreserveBytes`. Compare the
+  executor fence with the GPU completion and readback checks that allow
+  access to the result.
 
 Return to the original camera movement. The sealed family identifies
 which pose was used. The viewport receipt identifies which output reached

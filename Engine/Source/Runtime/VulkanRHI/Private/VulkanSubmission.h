@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanRHIAPI.h"
 
 #include "RHI.h"
 #include "RHIContext.h"
@@ -24,23 +23,6 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandListContext;
 	class FVulkanGPUTimingQuery;
 
-	// The native producer schedules and submits. Callbacks cannot retain views or reenter.
-	class IVulkanSubmissionObserver
-	{
-	public:
-		using FClock = std::chrono::steady_clock;
-		// Only waits that survive a planning pass count as parked. Depth
-		// includes the blocked head and its entire physical queue suffix.
-		enum class EStall { Park, Grow, Wake, Abandon };
-		virtual void OnQueueStall(FRHIQueueId Queue, EStall Event, size_t Depth, FClock::time_point At) noexcept {}
-		virtual void OnRequestStart(size_t Depth, FClock::time_point Enqueued, FClock::time_point Started) noexcept {}
-		virtual void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
-		virtual void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
-			FClock::time_point Begin, FClock::time_point End) noexcept = 0;
-	protected:
-		~IVulkanSubmissionObserver() = default;
-	};
-
 	// Owns one queue submission's command buffers, waits, signals, and completion fence.
 	class FVulkanPayload
 	{
@@ -50,12 +32,12 @@ namespace Durin::VulkanRHI
 		friend class FVulkanSubmissionCoordinator;
 
 	public:
-		VULKANRHI_API FVulkanPayload(FVulkanQueue& InQueue, FRHIGPUSyncPointRef InSyncPoint);
-		VULKANRHI_API ~FVulkanPayload();
+		FVulkanPayload(FVulkanQueue& InQueue, FRHIGPUSyncPointRef InSyncPoint);
+		~FVulkanPayload();
 		FVulkanPayload(const FVulkanPayload&) = delete;
 		auto operator=(const FVulkanPayload&) -> FVulkanPayload& = delete;
 		auto GetSyncPoint() const -> const FRHIGPUSyncPointRef& { return SyncPoint; }
-		VULKANRHI_API auto AddSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool;
+		auto AddSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool;
 		bool HasSyncPoint(const FRHIGPUSyncPointRef& Point) const
 		{
 			return SyncPoint == Point || std::ranges::contains(SyncPoints, Point);
@@ -123,24 +105,22 @@ namespace Durin::VulkanRHI
 		~FVulkanSubmissionCoordinator() override;
 		void StartThread();
 		// The task runs in chain order even on failure. Only published markers authorize deletion.
-		VULKANRHI_API void EnqueueEndOfPipeTask(TMoveOnlyFunction<void(bool)> Task);
+		void EnqueueEndOfPipeTask(TMoveOnlyFunction<void(bool)> Task);
 		void PollInlineEndOfPipe();
 		void WaitForEndOfPipe();
 		void StopThread();
-		VULKANRHI_API void DrainSubmissions();
+		void DrainSubmissions();
 		void WaitForSubmission(const FVulkanQueue& Queue, const FRHIGPUSyncPointRef& Target);
-		bool UsesSubmissionThread() const { return Thread != nullptr; }
-		VULKANRHI_API static bool IsSubmissionThread(const FVulkanDevice& Device);
-		VULKANRHI_API auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
-		VULKANRHI_API auto DiscardPending() -> void;
-		VULKANRHI_API void Submit(FBatches Batches) override;
+		static bool IsSubmissionThread(const FVulkanDevice& Device);
+		auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
+		auto DiscardPending() -> void;
+		void Submit(FBatches Batches) override;
 	private:
 		friend class FVulkanCommandListContext;
 		auto FinalizePendingContexts(FVulkanCommandListContext& CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		using FBatch = std::vector<std::unique_ptr<FVulkanPayload>>;
 		bool HasPendingSubmissions() const;
 		void SubmitQueued(FBatch& Batch);
-		void AbandonSubmissions();
 		void DiscardQueued();
 		class FSubmissionThread;
 		std::unique_ptr<FSubmissionThread> Thread;
@@ -166,7 +146,7 @@ namespace Durin::VulkanRHI
 		explicit FVulkanFrame(FVulkanDevice& Device);
 		~FVulkanFrame() = default;
 
-		VULKANRHI_API auto Prepare() -> void;
+		auto Prepare() -> void;
 
 		auto SetRetirementUses(FRHIRetirementPrerequisites Uses) -> void;
 

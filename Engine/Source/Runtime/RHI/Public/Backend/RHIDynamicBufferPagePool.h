@@ -55,7 +55,7 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			const auto Placement = ReclaimAndFindFreeSpanLocked(Request.PaddedSize, Request.Alignment);
 			if (!Placement) return {};
-			return Placement->Page->Acquire(Placement->Index, Placement->Start, Request);
+			return FPage::Acquire(*Placement, Request.Size);
 		}
 		// Reclaims completed slices but neither reserves a range nor changes the
 		// remaining free spans. Used to decide whether native growth is necessary.
@@ -73,11 +73,12 @@ namespace Durin
 		}
 		class FPage
 		{
+			struct FSpan { uint32 Offset, Size; };
 		public:
 			FPage(std::shared_ptr<void> InOwner, std::byte* InData, uint32 Size)
 				: Owner(std::move(InOwner)), Data(InData), Free{{0, Size}} {}
 
-			struct FPlacement { FPage* Page; size_t Index; uint32 Start; };
+			struct FPlacement { FPage& Page; size_t Index; FSpan Span; };
 			auto FindFreeSpan(uint32 PaddedSize, uint32 Alignment) -> std::optional<FPlacement>
 			{
 				for (size_t Index = 0; Index < Free.size(); ++Index)
@@ -85,42 +86,47 @@ namespace Durin
 					const auto Span = Free[Index];
 					const uint64 Start = AlignUp(Span.Offset, Alignment);
 					if (Start + PaddedSize <= uint64(Span.Offset) + Span.Size)
-						return FPlacement{this, Index, static_cast<uint32>(Start)};
+						return FPlacement{*this, Index, {static_cast<uint32>(Start), PaddedSize}};
 				}
 				return {};
 			}
 
-			auto Acquire(size_t Index, uint32 Start, FRequest Request) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
+			static auto Acquire(const FPlacement& Placement, uint32 Size) -> std::shared_ptr<FRHIDynamicBufferWriteRange>
 			{
-				auto Range = std::make_shared<FRHIDynamicBufferWriteRange>(Owner, Data + Start);
-				Range->Offset = Start;
-				Range->Size = Request.Size;
+				const auto& [Page, Index, Span] = Placement;
+				auto Range = std::make_shared<FRHIDynamicBufferWriteRange>(Page.Owner, Page.Data, Span.Offset, Size);
 				// Publish allocation ownership before modifying the free list.
-				Allocations.push_back({Start, Request.PaddedSize, Range});
-				const auto Span = Free[Index];
-				const uint32 End = Start + Request.PaddedSize;
-				const uint32 SpanEnd = Span.Offset + Span.Size;
-				// Preserve first-fit order: untouched spans, then the prefix and suffix.
-				Free.erase(Free.begin() + Index);
-				if (Start > Span.Offset) Free.push_back({Span.Offset, Start - Span.Offset});
-				if (End < SpanEnd) Free.push_back({End, SpanEnd - End});
+				Page.Allocations.push_back({Span.Size, Range});
+				Page.ConsumeFreeSpan(Index, Span);
 				return Range;
 			}
 
 			auto Reclaim() -> void
 			{
 				const auto Reclaimed = std::erase_if(Allocations, [this](const FAllocation& Allocation) {
-					if (Allocation.Range.use_count() != 1) return false;
-					bool bReusable;
-					{
-						std::lock_guard RangeLock(Allocation.Range->Mutex);
-						bReusable = Allocation.Range.use_count() == 1 && Allocation.Range->Uses.IsRetirementEligible();
-					}
-					if (!bReusable) return false;
-					Free.push_back({Allocation.Offset, Allocation.Size});
+					if (!FRHIDynamicBufferWriteRange::IsReusable(Allocation.Range)) return false;
+					Free.push_back({Allocation.Range->GetOffset(), Allocation.PaddedSize});
 					return true;
 				});
-				if (!Reclaimed) return;
+				if (Reclaimed) CoalesceFreeSpans();
+			}
+		private:
+			struct FAllocation { uint32 PaddedSize; std::shared_ptr<FRHIDynamicBufferWriteRange> Range; };
+
+			auto ConsumeFreeSpan(size_t Index, FSpan Consumed) -> void
+			{
+				const auto Span = Free[Index];
+				const uint32 End = Consumed.Offset + Consumed.Size;
+				const uint32 SpanEnd = Span.Offset + Span.Size;
+				// Preserve first-fit order: untouched spans, then the prefix and suffix.
+				Free.erase(Free.begin() + Index);
+				if (Consumed.Offset > Span.Offset) Free.push_back({Span.Offset, Consumed.Offset - Span.Offset});
+				if (End < SpanEnd) Free.push_back({End, SpanEnd - End});
+			}
+
+			auto CoalesceFreeSpans() -> void
+			{
+				if (Free.size() < 2) return;
 				std::ranges::sort(Free, {}, &FSpan::Offset);
 				size_t Count = 0;
 				for (const auto Span : Free)
@@ -131,9 +137,7 @@ namespace Durin
 				}
 				Free.resize(Count);
 			}
-		private:
-			struct FSpan { uint32 Offset, Size; };
-			struct FAllocation { uint32 Offset, Size; std::shared_ptr<FRHIDynamicBufferWriteRange> Range; };
+
 			std::shared_ptr<void> Owner;
 			std::byte* Data;
 			std::vector<FSpan> Free;

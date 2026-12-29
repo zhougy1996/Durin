@@ -5,7 +5,7 @@
 
 namespace Durin
 {
-	class FMetalEncoderLabels;
+	class FMetalBreadcrumbs;
 	class FMetalGPUTimingQuery;
 	class FMetalGraphicsPipelineState;
 	class FMetalComputePipelineState;
@@ -22,7 +22,7 @@ namespace Durin
 	class FMetalCommandEncoder final
 	{
 	public:
-		explicit FMetalCommandEncoder(FMetalEncoderLabels& InLabels) : Labels(InLabels) {}
+		explicit FMetalCommandEncoder(FMetalBreadcrumbs& InLabels) : Labels(InLabels) {}
 		FMetalCommandEncoder(const FMetalCommandEncoder&) = delete;
 		auto operator=(const FMetalCommandEncoder&) -> FMetalCommandEncoder& = delete;
 
@@ -45,7 +45,7 @@ namespace Durin
 
 	private:
 		void Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder* Encoder, const char* Kind, FName Pass = {});
-		FMetalEncoderLabels& Labels;
+		FMetalBreadcrumbs& Labels;
 		NS::SharedPtr<MTL::CommandEncoder> Current;
 		MTL::RenderCommandEncoder* Render = nullptr;
 		MTL::ComputeCommandEncoder* Compute = nullptr;

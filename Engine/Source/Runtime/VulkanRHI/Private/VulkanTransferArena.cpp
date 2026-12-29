@@ -274,11 +274,6 @@ namespace Durin::VulkanRHI
 		CachedUploads.erase(CachedUploads.begin(), FirstKept);
 	}
 
-	auto FVulkanTransferArena::GetPageCount() const -> uint32
-	{
-		return static_cast<uint32>(Pages.size());
-	}
-
 	auto FVulkanTransferArena::GetCapacity() const -> uint64
 	{
 		uint64 Bytes = CachedUploadBytes;

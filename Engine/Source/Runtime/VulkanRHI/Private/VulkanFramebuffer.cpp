@@ -3,7 +3,6 @@
 
 #include "RHIResources.h"
 #include "VulkanDevice.h"
-#include "VulkanDynamicRHI.h"
 #include "VulkanRenderPass.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
@@ -80,8 +79,7 @@ namespace Durin::VulkanRHI
 			.setHeight(Extent.height)
 			.setLayers(1);
 		Framebuffer = Device.GetHandle().createFramebuffer(CreateInfo);
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(Framebuffer,
-			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Framebuffer"); });
+		Device.NameInternalObject(Framebuffer, "Framebuffer");
 	}
 
 	FVulkanFramebuffer::~FVulkanFramebuffer()

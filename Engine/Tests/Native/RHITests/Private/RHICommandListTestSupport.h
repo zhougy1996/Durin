@@ -135,23 +135,15 @@ namespace Durin::RHICommandListTest
 				ObservedResourceAliveAtEndFrame = !*ResourceDestroyed;
 			}
 		}
-		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override
+		auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 		{
-			Operations.emplace_back("BeginRegion:" + std::string(Name));
+			Operations.emplace_back("BeginBreadcrumb:" + Node.Name);
+			if (Node.Query) TimingQueries.push_back(Node.Query.GetReference());
 		}
-		auto RHIEndDiagnosticRegion() -> void override
+		auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
 		{
-			Operations.emplace_back("EndRegion");
-		}
-		auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
-		{
-			Operations.emplace_back("BeginTiming");
-			TimingQueries.push_back(Query);
-		}
-		auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
-		{
-			Operations.emplace_back("EndTiming");
-			TimingQueries.push_back(Query);
+			Operations.emplace_back("EndBreadcrumb");
+			if (Node.Query) TimingQueries.push_back(Node.Query.GetReference());
 		}
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& Info, FName) -> void override
 		{

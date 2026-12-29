@@ -22,10 +22,13 @@ namespace Durin
 	// current bindings and submissions; completion metadata covers every GPU use.
 	class FRHIDynamicBufferWriteRange final
 	{
-		friend class FRHIDynamicBufferPagePool;
 	public:
-		FRHIDynamicBufferWriteRange(std::shared_ptr<void> InOwner, void* InData)
-			: Owner(std::move(InOwner)), Data(InData) { require(Owner && Data); }
+		FRHIDynamicBufferWriteRange(std::shared_ptr<void> InOwner, std::byte* PageData, uint32 InOffset, uint32 InSize)
+			: Owner(std::move(InOwner)), Offset(InOffset), Size(InSize)
+		{
+			require(Owner && PageData && Size);
+			Data = PageData + Offset;
+		}
 		auto GetData() const -> void* { return Data; }
 		auto GetOwner() const -> const std::shared_ptr<void>& { return Owner; }
 		auto GetOffset() const -> uint32 { return Offset; }
@@ -38,12 +41,19 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			require(Uses.Add(Signal));
 		}
+		// The page must hold the only strong reference. Borrow it without incrementing the count.
+		static auto IsReusable(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> bool
+		{
+			if (Range.use_count() != 1) return false;
+			std::lock_guard Lock(Range->Mutex);
+			return Range.use_count() == 1 && Range->Uses.IsRetirementEligible();
+		}
 	private:
 		std::shared_ptr<void> Owner;
 		void* Data;
 		std::mutex Mutex;
 		FRHIRetirementPrerequisites Uses;
-		uint32 Offset = 0;
-		uint32 Size = 0;
+		const uint32 Offset;
+		const uint32 Size;
 	};
 }

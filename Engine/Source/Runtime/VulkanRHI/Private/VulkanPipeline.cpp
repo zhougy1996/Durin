@@ -7,7 +7,7 @@
 #include "VulkanBuffer.h"
 #include "VulkanCommandBuffer.h"
 #include "VulkanContext.h"
-#include "VulkanDynamicRHI.h"
+#include "VulkanDynamicRHIPrivate.h"
 #include "VulkanDevice.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanRenderPass.h"
@@ -383,7 +383,7 @@ namespace Durin::VulkanRHI
 			.setBasePipelineIndex(-1);
 
 		vk::Pipeline Pipeline{};
-		const auto Result = Device.GetHandle().createGraphicsPipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
+		const auto Result = Device.GetHandle().createGraphicsPipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline);
 		return {Result, Pipeline};
 	}
 
@@ -422,7 +422,7 @@ namespace Durin::VulkanRHI
 		vk::ComputePipelineCreateInfo Info;
 		Info.setStage(StageInfo).setLayout(Layout);
 		vk::Pipeline Pipeline{};
-		const auto Result = Device.GetHandle().createComputePipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
+		const auto Result = Device.GetHandle().createComputePipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline);
 		return {Result, Pipeline};
 	}
 
@@ -447,7 +447,7 @@ namespace Durin::VulkanRHI
 	}
 
 	FVulkanPipelineStateCacheManager::FVulkanPipelineStateCacheManager(FVulkanDevice& InDevice)
-		: Device(InDevice), GraphicsIndex(std::make_shared<FVulkanGraphicsIndex>()), PipelineDispatch(&VULKAN_HPP_DEFAULT_DISPATCHER)
+		: Device(InDevice), GraphicsIndex(std::make_shared<FVulkanGraphicsIndex>())
 	{
 		InitAndLoad();
 	}
@@ -596,11 +596,7 @@ namespace Durin::VulkanRHI
 			}
 			return TRefCountPtr<FState>{};
 		}
-		auto& DebugUtils = Device.GetRHI().GetDebugUtils();
-		DebugUtils.NameObjectLazy(*Native, [&] {
-			return DebugName.empty() ? DebugUtils.MakeInternalName(Graphics ? "GraphicsPipeline" : "ComputePipeline")
-				: std::string(DebugName);
-		});
+		Device.NameInternalObject(*Native, Graphics ? "GraphicsPipeline" : "ComputePipeline", DebugName);
 		if constexpr (Graphics)
 		{
 			if (!Candidate) Candidate = new FState(Device, Inputs, Key, Layout, GraphicsIndex);

@@ -1,0 +1,121 @@
+#pragma once
+
+#include "VulkanDynamicRHI.h"
+#include "RHIGPUReadback.h"
+
+namespace Durin::VulkanRHI
+{
+	class FVulkanDevice;
+	class FVulkanViewport;
+	class FVulkanCommandListContext;
+
+	// Owns the Vulkan instance and device and implements the backend-neutral RHI contract.
+	class FVulkanDynamicRHI final: public IVulkanDynamicRHI
+	{
+	public:
+		FVulkanDynamicRHI();
+		~FVulkanDynamicRHI() override;
+
+		static auto Get() -> FVulkanDynamicRHI& { return *GetDynamicRHI<FVulkanDynamicRHI>(); }
+
+		auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
+			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
+			std::span<FRHIResource* const> References) -> TRefCountPtr<FRHIUniformBuffer> override;
+		auto Init(ERHIInitializationMode Mode) -> void override;
+		auto Shutdown() -> void override;
+		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override;
+		auto RHICreateTransition(FRHITransitionDesc Desc) -> std::shared_ptr<FRHITransition> override;
+		auto RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
+			-> ERHIGPUSubmissionState override;
+		auto RHIWaitForCompletion(const FRHIGPUSyncPointRef& SyncPoint,
+			uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult override;
+
+		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override;
+		auto RHIEndFrame() -> void override;
+
+		auto RHIGetVkDevice() const -> vk::Device override;
+		auto RHIGetVkInstance() const -> vk::Instance override;
+		auto RHIGetVkPhysicalDevice() const -> vk::PhysicalDevice override;
+		auto RHIExecuteCommandBufferForBackendIntegration(
+			std::function<void(vk::CommandBuffer)> Operation) -> void override;
+		auto IsInstanceExtensionEnabled(const char* ExtensionName) const -> bool;
+
+		auto RHICreateViewport(const FRHIViewportCreateInfo& CreateInfo)
+			-> FViewportRHIRef override;
+		auto RHIResizeViewport(FRHIViewport* InViewport, uint32 InSizeX, uint32 InSizeY, bool bInIsFullscreen) -> void override;
+		auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override;
+		auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState> override;
+		auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery> override;
+		auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override;
+		auto RHISupportsParallelTranslate() const -> bool override { return true; }
+		auto RHISupportsParallelRenderPasses() const -> bool override { return true; }
+		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override;
+	private:
+		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> FRecordingContext override;
+		auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override;
+		auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override;
+		void RHIProcessDeleteQueue() override;
+		auto RHIGetDefaultContext() -> IRHICommandContext* override;
+	public:
+		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
+
+		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override;
+		auto RHIIsTypedBufferViewSupported(const FRHIBuffer* Buffer, const FRHIViewDesc& Desc) const -> bool override;
+		auto RHIIsTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool override;
+		auto RHICreateTexture(FRHICommandListBase& RHICmdList, const FRHITextureCreateDesc& CreateDesc) noexcept -> FTextureRHIRef override;
+		auto RHISupportsTransientAliasing() const -> bool override { return true; }
+		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override;
+		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override;
+		auto RHICollectCompletedResources() -> void override;
+		auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> override;
+		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override;
+		auto RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override;
+		auto RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef override;
+		auto RHICreateShader(const FShaderCode& InCreateDesc) noexcept -> FShaderRHIRef override;
+
+
+		auto InitializeTexture(FVulkanCommandListContext& Context, FRHITexture* Texture) -> void;
+		auto ReadTexture2D(
+			FVulkanCommandListContext& Context,
+			FRHITexture* Texture,
+			uint32 MipIndex,
+			uint32 ArraySlice,
+			FByteBuffer& OutData,
+			std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest = {}
+		) -> bool;
+
+
+	protected:
+		auto CreateInstance(bool bWindowed) -> void;
+		auto CreateDebugMessenger() -> void;
+		auto DestroyDebugMessenger() -> void;
+		auto SelectDevice(bool bRequirePresentation) -> void;
+
+	private:
+		// Releases native ownership after failed initialization or normal shutdown.
+		auto ReleaseNativeResources() -> void;
+
+		// Internal support query for structurally validated, normalized descriptions.
+		auto IsNormalizedTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool;
+
+		vk::Instance Instance;
+		vk::DebugUtilsMessengerEXT DebugMessenger;
+		std::vector<std::string> InstanceExtensions;
+
+		FVulkanDevice* Device = nullptr;
+	};
+
+	extern FVulkanDynamicRHI* GVulkanRHI;
+
+	// Factory only; RHI owns the backend lifetime independently of module shutdown.
+	class FVulkanDynamicRHIModule : public IDynamicRHIModule
+	{
+	public:
+		auto CreateRHI() -> FDynamicRHI* override
+		{
+			GVulkanRHI = new FVulkanDynamicRHI();
+			return GVulkanRHI;
+		}
+	};
+
+}

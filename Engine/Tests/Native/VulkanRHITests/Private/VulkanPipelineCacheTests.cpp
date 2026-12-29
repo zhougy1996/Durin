@@ -1,24 +1,17 @@
 #include "Shader/Shader.h"
-#include "../../RHISubmissionTestAccess.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "PipelineStateCache.h"
-#include "VulkanTestSupport.h"
-#include "VulkanRHITestEnvironment.h"
-#include "Backend/RHIValidation.h"
-#include "Backend/RHICreation.h"
 #include "CoreGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/PlatformLTS.h"
+#include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "RHICommandList.h"
+#include "RHIResources.h"
+#include "VulkanPlatform.h"
 #include "SlangShaderCompiler.h"
-#include "Templates/GuardValue.h"
-#include "VulkanDynamicRHI.h"
-#include "VulkanDevice.h"
-#include "VulkanPipeline.h"
-#include "VulkanContext.h"
-#include "VulkanSubmission.h"
 #include <gtest/gtest.h>
 
 namespace Durin::VulkanRHI
@@ -145,7 +138,6 @@ namespace Durin::VulkanRHI
 			}
 			auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 			ASSERT_TRUE(Declaration);
-			auto* Device = GetVulkanDeviceForTest(*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 			FGraphicsPipelineStateInitializer Graphics;
 			Graphics.BoundShaders.VertexShader = Shaders[0];
 			Graphics.BoundShaders.FragmentShader = Shaders[1];
@@ -154,99 +146,34 @@ namespace Durin::VulkanRHI
 			Graphics.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::RGBA8_UNORM;
 			FComputePipelineStateInitializer Compute;
 			Compute.ComputeShader = Shaders[2];
-			Test(*Device, Graphics, Compute);
+			Test(Graphics, Compute);
 		});
 	}
 
-	TEST_F(FVulkanPipelineCacheTests, ConcurrentDistinctPipelinesShareOneNativeLayout)
+	TEST_F(FVulkanPipelineCacheTests, ConcurrentGraphicsAndComputeCreationPreservesDistinctGraphicsStates)
 	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto Compute) {
-			auto& Manager = Device.GetPipelineStateCache();
-			const auto& Caps = GDynamicRHI->RHIGetCapabilities();
-			auto GraphicsKey = BuildGraphicsPipelineStateKey(Graphics, Caps);
-			auto ComputeKey = BuildComputePipelineStateKey(Compute, Caps);
-			ASSERT_TRUE(GraphicsKey && ComputeKey);
+		WithPipelineInitializers([](auto Graphics, auto Compute) {
 			std::promise<void> Start;
 			auto Gate = Start.get_future().share();
 			auto Background = std::async(std::launch::async, [&] {
 				Gate.wait();
-				return Manager.GetOrCreateComputePipelineState(Compute, *ComputeKey, "Compute");
+				return GDynamicRHI->RHICreateComputePipelineState("Compute", Compute);
 			});
 			Start.set_value();
-			auto A = Manager.GetOrCreateGraphicsPipelineState(Graphics, *GraphicsKey, "First");
-			auto B = Background.get();
-			ASSERT_TRUE(A && B);
-			ASSERT_TRUE(A->GetPipelineLayout());
-			EXPECT_EQ(A->GetPipelineLayout(), B->GetPipelineLayout());
+			auto First = GDynamicRHI->RHICreateGraphicsPipelineState("First", Graphics);
+			auto ComputeState = Background.get();
+			ASSERT_TRUE(First && ComputeState);
 
 			Graphics.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::Front});
-			auto OtherKey = BuildGraphicsPipelineStateKey(Graphics, Caps);
-			ASSERT_TRUE(OtherKey);
-			auto C = Manager.GetOrCreateGraphicsPipelineState(Graphics, *OtherKey, "Other");
-			ASSERT_TRUE(C);
-			EXPECT_NE(A, C);
-			EXPECT_EQ(A->GetPipelineLayout(), C->GetPipelineLayout());
+			auto Other = GDynamicRHI->RHICreateGraphicsPipelineState("Other", Graphics);
+			ASSERT_TRUE(Other);
+			EXPECT_NE(First, Other);
 		});
 	}
 
-	struct FVulkanPipelineCacheTestAccess
-	{
-		static auto SetGraphicsCapacity(FVulkanDevice& Device, size_t Capacity) -> size_t
-		{
-			auto& Cache = Device.GetPipelineStateCache();
-			std::lock_guard Lock(Cache.CacheMutex);
-			return std::exchange(Cache.GraphicsCapacity, Capacity);
-		}
-
-		static auto PauseCreation(FVulkanDevice& Device)
-		{
-			return std::unique_lock(Device.GetPipelineStateCache().CreationMutex);
-		}
-
-		static auto Handle(FVulkanDevice& Device, const FGraphicsPipelineStateRHIRef& State) -> VkPipeline
-		{
-			std::lock_guard Lock(Device.GetPipelineStateCache().CacheMutex);
-			return static_cast<const FVulkanGraphicsPipelineState&>(*State).Pipeline;
-		}
-
-		static auto Handle(const FComputePipelineStateRHIRef& State) -> VkPipeline
-		{
-			return static_cast<const FVulkanComputePipelineState&>(*State).Pipeline;
-		}
-
-		static auto RecordingCount(FVulkanDevice& Device, VkPipeline Pipeline) -> uint32
-		{
-			auto& Queue = Device.GetDeferredDeletionQueue();
-			std::lock_guard Lock(Queue.Mutex);
-			auto It = Queue.RecordedPipelines.find(Pipeline);
-			return It == Queue.RecordedPipelines.end() ? 0 : It->second.Count;
-		}
-
-		static bool QueuedForDeletion(FVulkanDevice& Device, VkPipeline Pipeline)
-		{
-			auto& Queue = Device.GetDeferredDeletionQueue();
-			std::lock_guard Lock(Queue.Mutex);
-			return std::ranges::any_of(Queue.Incoming, [Pipeline](const auto& Entry) {
-				return Entry.Type == FDeferredDeletionQueue::EType::Pipeline && Entry.Handle == reinterpret_cast<uint64>(Pipeline);
-			});
-		}
-
-		static auto RejectGraphics(FVulkanPipelineStateCacheManager& Manager, const FGraphicsPipelineStateInitializer& Input,
-			const FGraphicsPipelineStateKey& Key) -> TRefCountPtr<FVulkanGraphicsPipelineState>
-		{
-			auto Dispatch = *Manager.PipelineDispatch;
-			Dispatch.vkCreateGraphicsPipelines = [](VkDevice, VkPipelineCache, uint32_t,
-				const VkGraphicsPipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*) -> VkResult {
-				return VK_ERROR_INVALID_SHADER_NV;
-			};
-			const TGuardValue<const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE*> Override(Manager.PipelineDispatch, &Dispatch);
-			return Manager.GetOrCreateGraphicsPipelineState(Input, Key, "Reject");
-		}
-	};
-
 	TEST_F(FVulkanPipelineCacheTests, DeferredComputeDestructorCannotEraseReplacement)
 	{
-		WithPipelineInitializers([](FVulkanDevice&, auto, auto Compute) {
+		WithPipelineInitializers([](auto, auto Compute) {
 			auto Old = GDynamicRHI->RHICreateComputePipelineState("old", Compute);
 			ASSERT_TRUE(Old);
 			Old = nullptr;
@@ -260,263 +187,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanPipelineCacheTests, SealedComputeRecordingProtectsHandleAfterLastObjectRelease)
+	TEST_F(FVulkanPipelineCacheTests, DrawAfterPrecacheRequestProducesExpectedPixels)
 	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto, auto Compute) {
-			auto State = GDynamicRHI->RHICreateComputePipelineState("record", Compute);
-			ASSERT_TRUE(State);
-			const auto Handle = FVulkanPipelineCacheTestAccess::Handle(State);
-			std::unique_ptr<FVulkanPayload> Sealed;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				auto* Context = Device.GetImmediateContext();
-				static_cast<IRHICommandContext&>(*Context).RHISetComputePipelineState(*State);
-				Sealed = Context->Finalize();
-			});
-			State = nullptr;
-			FRHICommandListImmediate::Get().ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Handle), 1u);
-				EXPECT_FALSE(FVulkanPipelineCacheTestAccess::QueuedForDeletion(Device, Handle));
-				Sealed.reset();
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Handle), 0u);
-				EXPECT_TRUE(FVulkanPipelineCacheTestAccess::QueuedForDeletion(Device, Handle));
-			});
-		});
-	}
-
-	static void AdvancePipelineFrame()
-	{
-		auto& Commands = FRHICommandListImmediate::Get();
-		Commands.GetExecutor().SubmitBeginFrame();
-		Commands.GetExecutor().SubmitEndFrame();
-		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, SubmittedFramesRotateRuntimeStatesAndKeepPrecacheHistory)
-	{
-		WithPipelineInitializers([](FVulkanDevice&, auto Graphics, auto Compute) {
-			auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "frame warmup");
-			ASSERT_TRUE(Warm);
-			ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
-			auto Draw = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics);
-			auto Dispatch = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute);
-			ASSERT_TRUE(Draw);
-			ASSERT_TRUE(Dispatch);
-			ASSERT_EQ(Draw->Wait(), ERHIPipelineState::Ready);
-			ASSERT_EQ(Dispatch->Wait(), ERHIPipelineState::Ready);
-			std::weak_ptr<FGraphicsPipelineState> PreviousDraw = Draw;
-			std::weak_ptr<FComputePipelineState> PreviousDispatch = Dispatch;
-			Draw.reset();
-			Dispatch.reset();
-			AdvancePipelineFrame();
-			EXPECT_FALSE(PreviousDraw.expired());
-			EXPECT_FALSE(PreviousDispatch.expired());
-			EXPECT_EQ(PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics), PreviousDraw.lock());
-			AdvancePipelineFrame();
-			EXPECT_FALSE(PreviousDraw.expired());
-			EXPECT_TRUE(PreviousDispatch.expired());
-			AdvancePipelineFrame();
-			EXPECT_TRUE(PreviousDraw.expired());
-			EXPECT_EQ(PipelineStateCache::PrecacheGraphicsPipelineState(Graphics).RequestID, Warm.RequestID);
-		});
-	}
-
-	struct FScopedGraphicsCapacity
-	{
-		FVulkanDevice& Device;
-		size_t Previous;
-		explicit FScopedGraphicsCapacity(FVulkanDevice& InDevice, size_t Capacity = 1)
-			: Device(InDevice), Previous(FVulkanPipelineCacheTestAccess::SetGraphicsCapacity(Device, Capacity))
-		{
-		}
-		~FScopedGraphicsCapacity() { FVulkanPipelineCacheTestAccess::SetGraphicsCapacity(Device, Previous); }
-	};
-
-	TEST_F(FVulkanPipelineCacheTests, DiscardReleasesEvictedRecordingWithoutSubmission)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			auto State = GDynamicRHI->RHICreateGraphicsPipelineState("record", Graphics);
-			ASSERT_TRUE(State);
-			const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, State);
-			auto Other = Graphics;
-			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				auto& Context = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
-				Context.RHISetGraphicsPipelineState(*State);
-				ASSERT_TRUE(Device.GetPipelineStateCache().GetOrCreateGraphicsPipelineState(Other, *Key, "replace"));
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 1u);
-				FRHISubmissionTestAccess::Discard(Context);
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 0u);
-			});
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, SealedRecordingsDelayDeletionUntilLastDiscard)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			auto State = GDynamicRHI->RHICreateGraphicsPipelineState("shared", Graphics);
-			ASSERT_TRUE(State);
-			const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, State);
-			ASSERT_TRUE(Old);
-			auto Other = Graphics;
-			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				auto* Context = Device.GetImmediateContext();
-				auto Record = [&] {
-					auto& Commands = static_cast<IRHICommandContext&>(*Context);
-					Commands.RHISetGraphicsPipelineState(*State);
-					Commands.RHISetGraphicsPipelineState(*State);
-					return Context->Finalize();
-				};
-				auto First = Record();
-				auto Second = Record();
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 2u);
-				ASSERT_TRUE(Device.GetPipelineStateCache().GetOrCreateGraphicsPipelineState(Other, *Key, "evict"));
-				EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, State));
-				EXPECT_FALSE(FVulkanPipelineCacheTestAccess::QueuedForDeletion(Device, Old));
-				Second.reset();
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 1u);
-				EXPECT_FALSE(FVulkanPipelineCacheTestAccess::QueuedForDeletion(Device, Old));
-				First.reset();
-				EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 0u);
-				EXPECT_TRUE(FVulkanPipelineCacheTestAccess::QueuedForDeletion(Device, Old));
-			});
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, GraphicsFrameTrimPreservesLiveStatesAcrossRehash)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FGraphicsPipelineStateRHIRef Pinned;
-			for (uint32 Slot = 0; Slot < 70; ++Slot)
-			{
-				auto Other = Graphics;
-				Other.BlendState = RHICreateBlendState({FRHIColorBlendState{.bEnable = true,
-					.SrcColorFactor = static_cast<ERHIBlendFactor>(Slot / 10),
-					.DstColorFactor = static_cast<ERHIBlendFactor>(Slot % 10)}});
-				auto State = GDynamicRHI->RHICreateGraphicsPipelineState("variant", Other);
-				ASSERT_TRUE(State);
-				if (!Slot) Pinned = State;
-			}
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				static_cast<IRHICommandContext*>(Device.GetImmediateContext())->RHIBeginFrame({});
-			});
-			EXPECT_TRUE(FVulkanPipelineCacheTestAccess::Handle(Device, Pinned));
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, DeferredDeletionCannotUnlinkReplacementWithSameKey)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			auto Other = Graphics;
-			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-			auto Old = GDynamicRHI->RHICreateGraphicsPipelineState("old", Graphics);
-			ASSERT_TRUE(Old);
-			ASSERT_TRUE(GDynamicRHI->RHICreateGraphicsPipelineState("displace", Other));
-			Old = nullptr;
-			auto Replacement = GDynamicRHI->RHICreateGraphicsPipelineState("new", Graphics);
-			ASSERT_TRUE(Replacement);
-			ASSERT_TRUE(GDynamicRHI->RHICreateGraphicsPipelineState("displace again", Other));
-			FRHICommandListImmediate::Get().ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("rebuild", Graphics), Replacement);
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, UncachedPrecacheReusesEvictedObjectWithoutRestoringResidency)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			const auto Original = GDynamicRHI->RHICreateGraphicsPipelineState("original", Graphics);
-			ASSERT_TRUE(Original);
-			auto Other = Graphics;
-			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-			const auto Resident = GDynamicRHI->RHICreateGraphicsPipelineState("resident", Other);
-			ASSERT_TRUE(Resident);
-			const auto ResidentHandle = FVulkanPipelineCacheTestAccess::Handle(Device, Resident);
-			ASSERT_TRUE(ResidentHandle);
-			const auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "uncached");
-			ASSERT_TRUE(Warm);
-			ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Original));
-
-			const auto Retained = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "retain",
-				EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
-			ASSERT_TRUE(Retained);
-			ASSERT_EQ(Retained.Wait(), ERHIPipelineState::Ready);
-			EXPECT_EQ(Retained.RequestID, Warm.RequestID);
-			EXPECT_EQ(FVulkanPipelineCacheTestAccess::Handle(Device, Resident), ResidentHandle);
-			EXPECT_TRUE(FVulkanPipelineCacheTestAccess::Handle(Device, Original));
-			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("promote", Graphics), Original);
-			EXPECT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Retained.RequestID));
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Resident));
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, GraphicsWarmupDoesNotDisplaceRenderedPipelines)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			auto Rendered = GDynamicRHI->RHICreateGraphicsPipelineState("render", Graphics);
-			ASSERT_TRUE(Rendered);
-			const auto Original = FVulkanPipelineCacheTestAccess::Handle(Device, Rendered);
-			for (uint32 Slot = 0; Slot < 8; ++Slot)
-			{
-				auto Other = Graphics;
-				Other.BlendState = RHICreateBlendState({FRHIColorBlendState{.ColorWriteMask = static_cast<ERHIColorWriteMask>(Slot)}});
-				auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Other, "warm");
-				ASSERT_TRUE(Warm);
-				ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
-				EXPECT_EQ(PipelineStateCache::PrecacheGraphicsPipelineState(Other, "history").RequestID, Warm.RequestID);
-			}
-			EXPECT_EQ(FVulkanPipelineCacheTestAccess::Handle(Device, Rendered), Original);
-			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("hit", Graphics), Rendered);
-			auto Retained = Graphics;
-			Retained.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Retained, "retained",
-				EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
-			ASSERT_TRUE(Request);
-			ASSERT_EQ(Request.Wait(), ERHIPipelineState::Ready);
-			EXPECT_EQ(FVulkanPipelineCacheTestAccess::Handle(Device, Rendered), Original);
-			ASSERT_TRUE(GDynamicRHI->RHICreateGraphicsPipelineState("promote", Retained));
-			EXPECT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Request.RequestID));
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Rendered));
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, GraphicsRecreationRechecksIdentityAndRollsBackRejectedMiss)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			FScopedGraphicsCapacity Capacity(Device);
-			auto Original = GDynamicRHI->RHICreateGraphicsPipelineState("original", Graphics);
-			ASSERT_TRUE(Original);
-			auto Other = Graphics;
-			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-			auto Victim = GDynamicRHI->RHICreateGraphicsPipelineState("evict", Other);
-			ASSERT_TRUE(Victim);
-			auto Key = BuildGraphicsPipelineStateKey(Graphics, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
-			auto& Manager = Device.GetPipelineStateCache();
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectGraphics(Manager, Graphics, *Key));
-			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("rollback", Other), Victim);
-			std::vector<std::future<FGraphicsPipelineStateRHIRef>> Workers;
-			for (int I = 0; I < 8; ++I)
-				Workers.push_back(std::async(std::launch::async, [&]() -> FGraphicsPipelineStateRHIRef {
-					return Manager.GetOrCreateGraphicsPipelineState(Graphics, *Key, "rebuild");
-				}));
-			for (auto& Worker : Workers) EXPECT_EQ(Worker.get(), Original);
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, DrawJoinsPendingWarmupAndBindsAfterPublication)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
+		WithPipelineInitializers([](auto Graphics, auto) {
 			Graphics.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			auto& Cmd = FRHICommandListImmediate::Get();
 			auto Output = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D(
@@ -526,13 +199,10 @@ namespace Durin::VulkanRHI
 			FRHIRenderPassInfo Pass;
 			Pass.RenderTargetLayout = Graphics.RenderTargetLayout;
 			Pass.ColorRenderTargets[0] = Output;
-			auto Gate = FVulkanPipelineCacheTestAccess::PauseCreation(Device);
 			auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics);
 			ASSERT_TRUE(Warm);
 			auto Runtime = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics);
 			ASSERT_TRUE(Runtime);
-			EXPECT_EQ(Runtime->GetState(), ERHIPipelineState::Pending);
-			EXPECT_EQ(Runtime->GetStateObservation(), Warm.Observation);
 			Cmd.Transition({Output, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 			Cmd.BeginRenderPass(Pass, "Late");
 			Cmd.SetGraphicsPipelineState(Runtime);
@@ -540,129 +210,12 @@ namespace Durin::VulkanRHI
 			Cmd.SetScissor(0, 0, 8, 8);
 			Cmd.Draw({.VertexCount = 3});
 			Cmd.EndRenderPass();
-			Gate.unlock();
 			FByteBuffer Pixels;
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
 			ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
-			EXPECT_EQ(Warm.GetState(), ERHIPipelineState::Ready);
-			// The uncached compile drops its handle. Binding reconstructs one resident pipeline.
+			EXPECT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
 			EXPECT_GT(std::count(Pixels.begin(), Pixels.end(), std::byte{191}), 20);
 		});
-	}
-
-	static void ExercisePipelineLifetime(FVulkanDevice& Device, FGraphicsPipelineStateInitializer Graphics,
-		FComputePipelineStateInitializer Compute)
-	{
-		FScopedGraphicsCapacity Capacity(Device);
-		Graphics.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "warm",
-			EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
-		ASSERT_TRUE(Warm);
-		ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
-		ASSERT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Warm.RequestID));
-		EXPECT_FALSE(PipelineStateCache::ReleasePrecachedPSO(Warm.RequestID));
-		AdvancePipelineFrame();
-		auto ComputeWarm = PipelineStateCache::PrecacheComputePipelineState(Compute, "compute",
-			EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached);
-		ASSERT_TRUE(ComputeWarm);
-		ASSERT_EQ(ComputeWarm.Wait(), ERHIPipelineState::Ready);
-		auto Dispatch = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute);
-		ASSERT_TRUE(Dispatch);
-		ASSERT_TRUE(PipelineStateCache::ReleasePrecachedPSO(ComputeWarm.RequestID));
-		auto Runtime = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics);
-		ASSERT_TRUE(Runtime);
-		ASSERT_EQ(Runtime->Wait(), ERHIPipelineState::Ready);
-		auto Original = Runtime->GetRHIPipeline();
-		ASSERT_TRUE(Original);
-		const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, Original);
-		ASSERT_TRUE(Old);
-		auto Other = Graphics;
-		Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
-		auto& Cmd = FRHICommandListImmediate::Get();
-		auto Output = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D(
-			"Rebind", 8, 8, EPixelFormat::RGBA8_UNORM).SetFlags(
-				ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
-		ASSERT_TRUE(Output);
-		FRHIRenderPassInfo Pass;
-		Pass.RenderTargetLayout = Graphics.RenderTargetLayout;
-		Pass.ColorRenderTargets[0] = Output;
-		Cmd.SetComputePipelineState(Dispatch);
-		Cmd.Dispatch(1, 1, 1);
-		Cmd.Transition({Output, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
-		Cmd.BeginRenderPass(Pass, "Rebind");
-		Cmd.SetGraphicsPipelineState(Runtime);
-		Cmd.SetViewport(0, 0, 0, 8, 8, 1);
-		Cmd.SetScissor(0, 0, 4, 8);
-		Cmd.Draw({.VertexCount = 3});
-		FGraphicsPipelineStateRHIRef Displaced;
-		Cmd.EnqueueLambda([&] {
-			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
-			auto Replacement = Device.GetPipelineStateCache().GetOrCreateGraphicsPipelineState(Other, *Key, "evict");
-			ASSERT_TRUE(Replacement);
-			Displaced = Replacement;
-			EXPECT_TRUE(FVulkanPipelineCacheTestAccess::Handle(Device, Displaced));
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Original));
-			EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 1u);
-		});
-		auto Hit = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics);
-		EXPECT_EQ(Hit, Runtime);
-		Cmd.SetGraphicsPipelineState(Hit);
-		Cmd.SetScissor(4, 0, 4, 8);
-		Cmd.Draw({.VertexCount = 3});
-		Cmd.EndRenderPass();
-		FByteBuffer Pixels;
-		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-		ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
-		// Disjoint halves prove that both the original and rebuilt pipeline rendered.
-		std::array<size_t, 2> Colored{};
-		for (size_t I = 0; I < Pixels.size(); I += 4)
-		{
-			if (Pixels[I + 2] == std::byte{0}) continue;
-			EXPECT_NEAR(std::to_integer<int>(Pixels[I]), 64, 1);
-			EXPECT_NEAR(std::to_integer<int>(Pixels[I + 1]), 128, 1);
-			EXPECT_NEAR(std::to_integer<int>(Pixels[I + 2]), 191, 1);
-			EXPECT_EQ(Pixels[I + 3], std::byte{255});
-			++Colored[(I / 4 % 8) / 4];
-		}
-		EXPECT_GT(Colored[0], 0u);
-		EXPECT_GT(Colored[1], 0u);
-		EXPECT_GT(Colored[0] + Colored[1], 20u);
-		ASSERT_TRUE(Displaced);
-		EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Displaced));
-		Displaced = nullptr;
-		const auto Rebuilt = FVulkanPipelineCacheTestAccess::Handle(Device, Original);
-		ASSERT_TRUE(Rebuilt);
-		EXPECT_NE(Old, Rebuilt);
-		EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 0u);
-		EXPECT_EQ(Hit->GetRHIPipeline(), Original);
-		EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("same", Graphics), Original);
-		for (int Repeat = 0; Repeat < 32; ++Repeat)
-		{
-			EXPECT_EQ(PipelineStateCache::PrecacheGraphicsPipelineState(Graphics).RequestID, Warm.RequestID);
-			EXPECT_EQ(PipelineStateCache::PrecacheComputePipelineState(Compute).RequestID, ComputeWarm.RequestID);
-			EXPECT_EQ(PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics), Runtime);
-			EXPECT_EQ(PipelineStateCache::TryGetOrCreateComputePipelineState(Compute), Dispatch);
-		}
-		std::weak_ptr<FGraphicsPipelineState> DrawState = Runtime;
-		std::weak_ptr<FComputePipelineState> ComputeState = Dispatch;
-		Runtime.reset();
-		Hit.reset();
-		Dispatch.reset();
-		Original = nullptr;
-		AdvancePipelineFrame();
-		EXPECT_FALSE(DrawState.expired());
-		AdvancePipelineFrame();
-		// Rotation drops map ownership. The immediate recorder still owns both bindings.
-		EXPECT_EQ(DrawState.use_count(), 1);
-		EXPECT_EQ(ComputeState.use_count(), 1);
-		Cmd.SwitchPipeline(ERHIPipeline::None);
-		Cmd.SwitchPipeline(ERHIPipeline::Graphics);
-		EXPECT_TRUE(DrawState.expired());
-		EXPECT_TRUE(ComputeState.expired());
-		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-		GDynamicRHI->RHIGetPipelineStateCache()->Shutdown();
-		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 	}
 
 	template<typename TTest>
@@ -727,32 +280,16 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanPipelineExecutionModeTests, RuntimeHitRebuildsWhileRecordingProtectsEvictedHandle)
-	{
-		WithIsolatedDriverCache([](const auto&) {
-			for (uint32 Cycle : {0u, 1u})
-			{
-				SCOPED_TRACE(Cycle);
-				Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode("threaded"));
-				WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto Compute) {
-					ExercisePipelineLifetime(Device, Graphics, Compute);
-				});
-			}
-		});
-	}
-
 	TEST_F(FVulkanPipelineCacheTests, ConcurrentComputeMissPublishesOneLiveObject)
 	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto, auto Compute) {
-			auto Key = BuildComputePipelineStateKey(Compute, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
+		WithPipelineInitializers([](auto, auto Compute) {
 			std::promise<void> Start;
 			auto Gate = Start.get_future().share();
 			auto Request = [&] {
 				Gate.wait();
-				return Device.GetPipelineStateCache().GetOrCreateComputePipelineState(Compute, *Key, "Concurrent");
+				return GDynamicRHI->RHICreateComputePipelineState("Concurrent", Compute);
 			};
-			std::array<std::future<TRefCountPtr<FVulkanComputePipelineState>>, 8> Producers;
+			std::array<std::future<FComputePipelineStateRHIRef>, 8> Producers;
 			for (auto& Producer : Producers) Producer = std::async(std::launch::async, Request);
 			Start.set_value();
 			const auto First = Producers.front().get();

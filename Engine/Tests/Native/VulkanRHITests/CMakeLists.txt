@@ -1,7 +1,6 @@
 set(_vulkan_integration_sources
 	Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
 	Private/VulkanRHITestEnvironment.cpp
-	Private/VulkanTestSupport.cpp
 	Private/VulkanStartupTests.cpp
 	Private/VulkanDiagnosticsTests.cpp
 	Private/VulkanResourceCreationTests.cpp
@@ -18,22 +17,10 @@ if(NOT WIN32)
 		${_vulkan_integration_sources}
 		Private/VulkanQueueQualificationTests.cpp
 		Private/VulkanAsyncComputeQualificationTests.cpp
-		Private/VulkanSubmissionQualificationTests.cpp
 		Private/VulkanCreationQualificationTests.cpp
 	)
 	return()
 endif()
-
-add_library(VulkanRHITestSupport STATIC EXCLUDE_FROM_ALL
-	"${CMAKE_SOURCE_DIR}/Engine/Tests/VulkanRHITestSupport/VulkanDeviceTestSupport.cpp"
-)
-durin_target_apply_common_definitions(VulkanRHITestSupport VulkanRHITestSupport)
-target_include_directories(VulkanRHITestSupport PUBLIC
-	"${CMAKE_SOURCE_DIR}/Engine/Tests/VulkanRHITestSupport"
-	PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
-)
-target_link_libraries(VulkanRHITestSupport PRIVATE Core RHI RenderCore VulkanRHI Vulkan::Vulkan)
-set_target_properties(VulkanRHITestSupport PROPERTIES FOLDER "Tests/Infrastructure")
 
 # Headless RHI/RDG correctness does not require the window/application fixture.
 durin_add_native_test(VulkanQueueQualificationTests
@@ -55,8 +42,7 @@ durin_add_native_test(VulkanAsyncComputeQualificationTests
     MODULES engine rhi rendercore shaderbuild vulkan-rhi
     BACKENDS vulkan
     SOURCES Private/VulkanAsyncComputeQualificationTests.cpp
-            Private/VulkanSubmissionQualificationTests.cpp
-    LIBRARIES VulkanRHITestSupport NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
+    LIBRARIES NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
     EDITOR_ONLY
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
@@ -96,7 +82,6 @@ durin_add_native_test(VulkanRHIIntegrationTests
 		RenderCore
 		ShaderBuild
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 		Slang_Imported
 		TextureCompressor
@@ -130,7 +115,6 @@ durin_add_native_test(VulkanCreationQualificationTests
 		RenderCore
 		ShaderBuild
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 		Slang_Imported
 		dxgi
