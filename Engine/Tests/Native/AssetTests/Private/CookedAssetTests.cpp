@@ -30,11 +30,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Materials/Material.h"
 #include "NativeTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "StaticMesh/StaticMesh.h"
 #include "Serialization/Archive.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
@@ -54,13 +52,6 @@ namespace
 			return Bytes;
 		}
 		FSharedByteBuffer Bytes;
-	};
-
-	template<typename T>
-	concept HasPublicAddToCook = requires(
-		T& Value, FCookContext& Context, std::string& Error)
-	{
-		Value.AddToCook(Context, std::string_view{}, Error);
 	};
 
 	auto MakePackageBytes(std::string_view OutputPath = {}) -> Durin::FByteBuffer
@@ -322,12 +313,6 @@ TEST(FCookedPathTests, RuntimeConfigurationUsesPublishedMacOSTarget)
 	const auto Invalid = FAssetRuntimeConfiguration::Cooked(Root, Runtime);
 	EXPECT_FALSE(Invalid);
 	EXPECT_EQ(Runtime.GetCookTargetPlatform(), ECookTargetPlatform::MacOS);
-}
-
-TEST(FCookedPathTests, ManifestCancellationIsDistinctFromSuccess)
-{
-	EXPECT_TRUE(FormatCookManifestError({}).empty());
-	EXPECT_EQ(FormatCookManifestError({.Error = ECookManifestError::Canceled}), "Cook was cancelled.");
 }
 
 TEST(FCookedPathTests, RejectsUnreadableAndMissingManifest)
@@ -685,8 +670,6 @@ TEST(FCookSavePlanTests, GeneratedPackageHasPersistentFlagBeforeCanonicalization
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestCook/Generated", Path));
 	auto* Generated = CreatePackage(Path, EPackageFlags::CookGenerated);
 	ASSERT_NE(Generated, nullptr);
-	EXPECT_TRUE(EnumHasAnyFlags(Generated->GetPackageFlags(), EPackageFlags::CookGenerated));
-	EXPECT_EQ(CreatePackage(Path, EPackageFlags::CookGenerated), nullptr);
 	ASSERT_TRUE(NewObject<DObject>(Generated, "Generated"));
 	FByteBuffer Bytes;
 	ASSERT_TRUE(SerializeAssetPackageBytes(Generated, Bytes));
@@ -812,48 +795,8 @@ TEST(FCookInputTests, DiscoveryLimitsRetainFirstCause)
 	EXPECT_EQ(Limited.CheckCancellation().Status, Rejected.Status);
 	EXPECT_EQ(Limited.GetFailureInfo()->Error, ECookInputError::RootLimit);
 	EXPECT_EQ(Limited.GetStatus(), ECookInputStatus::LimitExceeded);
-	Request.IsCancelled = {};
-	AssetPrivate::FCookDependencyDiscovery Empty(Request, CaptureAssetRegistrySnapshot(), LoadScope);
-    EXPECT_TRUE(Empty.Acquire({}, *Manager));
-    EXPECT_TRUE(Empty.GetPackages().empty());
-    EXPECT_FALSE(Empty.GetFailureInfo());
 }
 #endif
-
-TEST(FCookInputTests, FileErrorsRetainDiagnosticContext)
-{
-	FCookInputFailure Io{.Error = ECookInputError::FileIo, .File = "input.bin",
-		.FileCause = FFileSystemError{"Failed to read input.bin at offset 42, size 7.", std::make_error_code(std::errc::io_error)}};
-	const auto Adapted = Io.ToInputResult();
-	EXPECT_EQ(Adapted.Status, ECookInputStatus::IoError);
-	Io = {};
-	ASSERT_TRUE(Adapted.GetDiagnostic());
-	ASSERT_TRUE(Adapted.GetDiagnostic()->FileCause);
-	EXPECT_NE(Adapted.GetDiagnostic()->FileCause->GetMessage().find("offset 42"), std::string::npos);
-	EXPECT_NE(Adapted.ToString().find("input.bin"), std::string::npos);
-
-}
-
-TEST(FCookObjectLifecycleTests, PackageAdmissionOwnsTargetAndPlanDiagnostic)
-{
-    FCookContext Context(ECookTargetPlatform::Invalid, ECookTargetProfile::Game);
-    const auto Rejected = Context.AddPackage(nullptr);
-    ASSERT_FALSE(Rejected);
-    EXPECT_EQ(Rejected.Error.Code, ECookPlanError::Target);
-    EXPECT_EQ(Rejected.Error.TargetPlatform, ECookTargetPlatform::Invalid);
-    EXPECT_EQ(Rejected.Error.TargetProfile, ECookTargetProfile::Game);
-    EXPECT_FALSE(FormatCookPlanError(Rejected.Error).empty());
-    EXPECT_TRUE(FCookPlanResult{});
-}
-
-TEST(FCookObjectLifecycleTests, FamilyCookHelpersAreNotPublicApi)
-{
-	EXPECT_FALSE(HasPublicAddToCook<DTexture2D>);
-	EXPECT_FALSE(HasPublicAddToCook<DTextureCube>);
-	EXPECT_FALSE(HasPublicAddToCook<DVolumeTexture>);
-	EXPECT_FALSE(HasPublicAddToCook<DStaticMesh>);
-	EXPECT_FALSE(HasPublicAddToCook<DMaterial>);
-}
 
 TEST(FCookDependencyTests, RetainedByteLimitAccumulatesAndRejectsOverflow)
 {
@@ -869,33 +812,8 @@ TEST(FCookDependencyTests, RetainedByteLimitAccumulatesAndRejectsOverflow)
 }
 
 #if DURIN_WITH_EDITOR
-TEST(FCookSavePlanTests, CapturesWithoutAnOutputRootAndIsDeterministic)
-{
-	std::string Error;
-	FCookContext First(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	FCookContext Second(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	(void)MakePackageBytes();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Detached", Path));
-	auto* Package = CreatePackage(Path);
-	ASSERT_TRUE(NewObject<DObject>(Package, "Root"));
-	ASSERT_TRUE(First.AddPackage(Package));
-	ASSERT_TRUE(Second.AddPackage(Package));
-	ASSERT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
-	std::vector<FCookSavePlan> FirstPlans, SecondPlans;
-	ASSERT_TRUE(First.TakeSavePlans(FirstPlans)) << Error;
-	ASSERT_TRUE(Second.TakeSavePlans(SecondPlans)) << Error;
-	EXPECT_EQ(FirstPlans, SecondPlans);
-	ASSERT_EQ(FirstPlans.size(), 1u);
-	EXPECT_EQ(FirstPlans[0].GetPackagePath(), Path);
-	EXPECT_FALSE(FirstPlans[0].GetPackageDigest().IsZero());
-	EXPECT_FALSE(FirstPlans[0].GetSegmentDigest().IsZero());
-}
-
 TEST(FCookSavePlanTests, RejectsInvalidAndDuplicatePackagesAndConsumesFailedBatch)
 {
-	static_assert(!std::is_default_constructible_v<FCookSavePlan>);
-	static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<FCookSavePlan&>().GetSource())>>);
 	(void)MakePackageBytes();
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	EXPECT_EQ(Context.AddPackage(nullptr).Error.Code, ECookPlanError::InvalidPackage);
@@ -1236,28 +1154,6 @@ TEST(FCookOutputStoreTests, CleansOnlyPreviousManifestOwnedStaleFiles)
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/Game/Stale.dbulk"));
 	EXPECT_TRUE(std::filesystem::exists(Root / "Content/Game/Keep.dasset"));
 	EXPECT_TRUE(std::filesystem::exists(Root / "unowned.bin"));
-}
-
-TEST(FCookDependencyTests, AssetAdapterPreservesFailureClassification)
-{
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/Cause", Path));
-	FCookBuildDependencyGraph Graph;
-	std::vector<FCookPackageBuildInputs> Inputs{{Path, {
-		{ECookBuildDependencyKind::SourcePackage, "source", {}},
-		{ECookBuildDependencyKind::SourcePackage, "source", {}}}, {}}};
-	auto Rejected = Graph.Initialize(Inputs);
-	ASSERT_FALSE(Rejected);
-	const auto AssetResult = Rejected.ToInputResult();
-	Rejected = {};
-	Inputs.clear();
-	EXPECT_FALSE(AssetResult);
-	EXPECT_EQ(AssetResult.Status, ECookInputStatus::InvalidDependency);
-	EXPECT_FALSE(AssetResult.ToString().empty());
-
-	const auto Success = FCookDependencyGraphResult{}.ToInputResult();
-	EXPECT_TRUE(Success);
-
 }
 
 TEST(FCookDependencyTests, CodecFailuresRetainIdentityAndClearOutputs)

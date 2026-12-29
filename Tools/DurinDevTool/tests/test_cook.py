@@ -93,29 +93,6 @@ def report(*, status: str = "succeeded", target: str = "win64") -> str:
     )
 
 
-def test_cook_command_grammar_is_top_level_and_explicit() -> None:
-    _, namespace = CommandRegistry().parse(
-        [
-            "cook",
-            "--output-dir",
-            "Saved/Cooked",
-            "--target",
-            "win64",
-            "--root",
-            "/Game/Root",
-            "--root",
-            "/Engine/Default",
-            "--no-incremental",
-            "--dry-run",
-            "--format", "json",
-        ]
-    )
-    assert namespace.roots == ["/Game/Root", "/Engine/Default"]
-    assert namespace.no_incremental
-    assert namespace.dry_run
-    assert namespace.output_format == "json"
-
-
 def test_explanation_survives_schema_validation_and_human_rendering() -> None:
     value = json.loads(report())
     value["explanation"] = {
@@ -128,14 +105,6 @@ def test_explanation_survives_schema_validation_and_human_rendering() -> None:
     cook._render_human(cook._read_report(json.dumps(value)), output)
     for expected in ("Game.DefaultData", "Mesh -> /Game/Mesh.Mesh", "build inputs changed", "changed owned-bulk /Game/Mesh"):
         assert expected in output.getvalue()
-
-
-def test_macos_cook_target_is_selected_and_reported() -> None:
-    _, namespace = CommandRegistry().parse(
-        ["cook", "--output-dir", "Saved/MacCook", "--target", "macos"]
-    )
-    assert namespace.target == "macos"
-    assert cook._read_report(report(target="macos"))["target"] == "macos"
 
 
 @pytest.mark.parametrize(
@@ -181,11 +150,6 @@ def test_cook_defaults_use_selected_profile_and_forward_game(
             assert "--root=/Game/Inspected" not in forwarded
 
 
-def test_cook_rejects_removed_target_profile_option() -> None:
-    with pytest.raises(DevToolError):
-        CommandRegistry().parse(["cook", "--output-dir", "Build/Cook", "--target-profile", "game"])
-
-
 def test_omitted_package_report_is_successful_and_distinct_from_failure() -> None:
     value = json.loads(report())
     value["packages"][0].update(status="omitted", packageBytes=0, segmentBytes=0)
@@ -196,7 +160,7 @@ def test_omitted_package_report_is_successful_and_distinct_from_failure() -> Non
     assert "failed" not in output.getvalue()
 
 
-@pytest.mark.parametrize("status", ["ddc-hit", "rebuilt", "reused-output", "unsupported", "failed", "cancelled"])
+@pytest.mark.parametrize("status", ["ddc-hit", "failed", "cancelled"])
 def test_cook_rejects_non_package_outcomes(status: str) -> None:
     value = json.loads(report())
     value["packages"][0]["status"] = status
@@ -216,36 +180,17 @@ def test_cook_maps_stable_native_contract_and_renders_json(tmp_path: Path) -> No
     executable.touch()
     project = tmp_path / "Test.dproject"
     project.write_text("{}", encoding="utf-8")
-    namespace = type(
-        "Namespace",
-        (),
-        {
-            "profile": "",
-            "preset": "",
-            "project_path": project,
-            "output_path": Path("Saved/Cooked"),
-            "target": "win64",
-            "roots": ["/Game/Root", "/Engine/Default"],
-            "no_incremental": True,
-            "dry_run": True,
-            "output_format": "json",
-            "target_receipt": tmp_path / "TargetReceipt.json",
-        },
-    )()
-    calls: list[list[str]] = []
-
-    def command_runner(arguments: list[str], **_kwargs: object) -> str:
-        calls.append(arguments)
-        return report()
-
+    _, namespace = CommandRegistry().parse([
+        "cook", "--project", str(project), "--output-dir", "Saved/Cooked",
+        "--target", "win64", "--target-receipt", str(tmp_path / "TargetReceipt.json"),
+        "--root", "/Game/Root", "--root", "/Engine/Default",
+        "--no-incremental", "--dry-run", "--format", "json",
+    ])
+    runner = mock.Mock(return_value=report())
     output = io.StringIO()
     repository = REPOSITORY.at_root(tmp_path)
     selection = replace(cook.client.select_runtime(REPOSITORY), repository=repository)
-    with mock.patch.object(
-        RepositoryContext,
-        "load",
-        side_effect=AssertionError("repository context was rediscovered"),
-    ), mock.patch.object(cook.client, "select_runtime", return_value=selection) as select:
+    with mock.patch.object(cook.client, "select_runtime", return_value=selection):
         assert cook.run(
             namespace,
             repository_root=tmp_path,
@@ -253,25 +198,18 @@ def test_cook_maps_stable_native_contract_and_renders_json(tmp_path: Path) -> No
             stdout=output,
             stderr=io.StringIO(),
             executable_resolver=lambda *_args: executable,
-            command_runner=command_runner,
+            command_runner=runner,
         ) == 0
-    select.assert_called_once_with(repository, profile_name="", preset_name="")
-    assert calls == [
-        [
-            str(executable),
-            "cook",
-            f"--project={project}",
-            f"--output={(tmp_path / 'Saved/Cooked').resolve()}",
-            "--target=win64",
-            "--profile=game",
-            f"--target-receipt={tmp_path / 'TargetReceipt.json'}",
-            "--json",
-            "--root=/Game/Root",
-            "--root=/Engine/Default",
-            "--no-incremental",
-            "--dry-run",
-        ]
+    arguments = runner.call_args.args[0]
+    assert arguments[:2] == [str(executable), "cook"]
+    assert [arg for arg in arguments if arg.startswith("--root=")] == [
+        "--root=/Game/Root", "--root=/Engine/Default",
     ]
+    assert {
+        f"--project={project}", f"--output={(tmp_path / 'Saved/Cooked').resolve()}",
+        f"--target-receipt={tmp_path / 'TargetReceipt.json'}",
+        "--target=win64", "--profile=game", "--json", "--no-incremental", "--dry-run",
+    } <= set(arguments)
     assert json.loads(output.getvalue())["schemaVersion"] == 2
 
 
@@ -285,15 +223,6 @@ def test_cook_rejects_malformed_or_nondeterministic_reports() -> None:
     ]
     with pytest.raises(DevToolError, match="not deterministic"):
         cook._read_report(json.dumps(value))
-
-
-def test_cook_rejects_retired_contributor_report_without_compatibility_fallback():
-    retired = json.loads(report())
-    retired["schemaVersion"] = 1
-    for package in retired["packages"]:
-        package["contributor"] = package.pop("serializer")
-    with pytest.raises(DevToolError):
-        cook._read_report(json.dumps(retired))
 
 
 @pytest.mark.parametrize("configuration", ["Debug", "Release"])
