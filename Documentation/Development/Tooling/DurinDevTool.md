@@ -2,7 +2,7 @@
 
 Summary: Define command output, the interactive shell, repository path discovery, and workspace scaffolding.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 For documentation and lifecycle commands, see [DocTool](DocTool.md).
 
@@ -21,7 +21,9 @@ batches. A rebuild cleans and configures once for the entire selection.
 
 Pass application arguments after `run --`. Options before
 the separator select DevTool context, and everything after it reaches the
-application unchanged.
+application unchanged. On macOS, `./DevTool run` launches DurinEditor through
+its [worktree-specific application bundle](../Build/BuildAndRun.md#macos-editor-bundle)
+by default and prints the bundle path.
 
 Options may appear between multiple positional selections, for example
 `asset resave /Game/A --dry-run /Game/B`. Values belonging to an option still

@@ -148,6 +148,7 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
         RuntimeProcessPolicy,
         RuntimeSelection,
         invoke_runtime_program,
+        locate_executable,
     )
 
     paths = _context_paths(context)
@@ -162,6 +163,7 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
         project = context.request.project_path or repository.root / "Sandbox/Sandbox.dproject"
         arguments = [f"--project={(repository.root / project).resolve()}", "--source-game", f"--engine-root={repository.root / 'Engine'}"]
     arguments.extend(context.request.run_arguments)
+    editor_image = None
     with output.stage("Run"):
         try:
             policy = RuntimeProcessPolicy(
@@ -172,12 +174,19 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
             if runtime_variant != "DurinEditor":
                 invoke_runtime_program(selection, description, arguments, output=output, policy=policy)
                 return
+            bundle_entry = None
+            if context.profile.host == "macos":
+                from .macos_bundle import prepare_editor_bundle
+
+                editor_image = locate_executable(selection, description)
+                bundle_entry = prepare_editor_bundle(repository.root, editor_image)
+                output.raw_line(f"Editor bundle: {bundle_entry.parents[2]}")
             with tempfile.TemporaryDirectory(prefix="durin-relaunch-") as directory:
                 request_file = Path(directory) / "arguments.json"
                 while True:
                     invoke_runtime_program(
                         selection, description, [*arguments, f"--relaunch-request={request_file}"],
-                        output=output, policy=policy,
+                        output=output, policy=policy, executable_override=bundle_entry,
                     )
                     try:
                         arguments = json.loads(request_file.read_text(encoding="utf-8"))
@@ -192,7 +201,7 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
             if error.exit_code is None or not error.command:
                 raise
             artifact = discover_current_crash(
-                Path(error.command[0]), runtime_variant, error.process_id,
+                editor_image or Path(error.command[0]), runtime_variant, error.process_id,
                 error.started_at_utc, error.ended_at_utc,
             )
             windows = context.profile.host == "windows"

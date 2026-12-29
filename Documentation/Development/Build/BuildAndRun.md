@@ -202,6 +202,33 @@ input and close behavior, multi-monitor and multi-viewport interaction, `.app` b
 signing, notarization, and distribution remain under qualification. Track the
 current boundary in the [macOS Platform Enablement Roadmap](../../Roadmaps/Archive/2026-08/MacOSPlatformEnablement.md).
 
+### macOS editor bundle
+
+After building, use `./DevTool run --project Sandbox/Sandbox.dproject` for a
+visible editor, or `./DevTool run` for the usual project selection. DevTool
+prepares a development bundle on the first run and prints its absolute path.
+For desktop automation, select that path to distinguish windows with the
+same project title.
+
+- The bundle lives at `<runtime>/DurinEditor-<key>.app`, where
+  `./DevTool path runtime` reports the preset's runtime directory.
+- The bundle identifier is `org.durin.editor.<key>`. The key uses the first
+  16 hexadecimal digits of SHA-256 over the canonical checkout path. Worktrees
+  with identical directory names have distinct identities. Branch changes
+  preserve the identity. Moving the checkout changes it.
+- DevTool directly runs `Contents/MacOS/DurinEditor` and waits for the process.
+  This relative symbolic link follows the current build. The engine resolves
+  the original binary for module discovery, settings, logs and crash reports.
+  Keep the bundle beside its binary. It depends on this checkout.
+- Keep using DevTool for project arguments, relaunch, logs, exit status and
+  checkout locking. Close the editor before rebuilding. Different worktrees
+  still need separate writable project files for concurrent editing.
+
+If a generated bundle has unexpected contents, move that bundle aside while
+the editor is closed and run the same command again. DevTool leaves the
+existing runtime and its `Saved` directory in place. Game, tool and native
+test launches keep their existing entry points.
+
 ## macOS Worktree Terminals
 
 Install iTerm2 in Applications, then run `python3 Tools/OpenWorktrees.py` to open all

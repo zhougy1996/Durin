@@ -252,9 +252,11 @@ def test_run_offers_delayed_apple_analysis_without_invoking_tools(tmp_path):
     path.write_text(path.read_text().replace("UnhandledSEH", "POSIXSignal")
                     .replace(str(artifact.dump_path), "SystemDiagnosticReports"))
     (tmp_path / "DurinEditor").touch()
-    failure = BuildToolError("failed", command=[str(tmp_path / "DurinEditor")], exit_code=-10,
+    entry = tmp_path / "Editor.app/Contents/MacOS/DurinEditor"
+    failure = BuildToolError("failed", command=[str(entry)], exit_code=-10,
                              process_id=42, started_at_utc=now, ended_at_utc=now)
     with (mock.patch.object(runtime_program, "runtime_executable_path", return_value=tmp_path / "DurinEditor"),
+          mock.patch("durin_dev_tool.build.macos_bundle.prepare_editor_bundle", return_value=entry),
           mock.patch.object(runtime_program, "run_command", side_effect=failure),
           pytest.raises(BuildToolError) as raised):
         runtime.run_application(context, output)
