@@ -13,7 +13,7 @@ namespace Durin::MaterialEditor
 	FMaterialGraphCommands::FMaterialGraphCommands()
 	{
 		Bindings.RegisterContext({"MaterialGraph"});
-		auto Register = [&](std::string Name, FMonaInputChord Chord = {}, std::string Label = {}) {
+		auto Register = [&](std::string Name, FInputChord Chord = {}, std::string Label = {}) {
 			return Bindings.RegisterCommand("MaterialGraph", std::move(Name), Chord, std::move(Label));
 		};
 #if defined(__APPLE__)
@@ -45,11 +45,11 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphCommands::Bind(const std::shared_ptr<MMaterialGraph>& Graph,
-		std::weak_ptr<const FMonaUICommandList> Parent) const -> std::shared_ptr<FMonaUICommandList>
+		std::weak_ptr<const FUICommandList> Parent) const -> std::shared_ptr<FUICommandList>
 	{
 		using FCanvas = FMaterialGraphCanvas;
-		auto Actions = std::make_shared<FMonaUICommandList>(std::move(Parent));
-		auto Map = [&, Weak = std::weak_ptr(Graph)](const FMonaUICommand& Command, auto Execute, auto CanExecute) {
+		auto Actions = std::make_shared<FUICommandList>(std::move(Parent));
+		auto Map = [&, Weak = std::weak_ptr(Graph)](const std::shared_ptr<const FUICommandInfo>& Command, auto Execute, auto CanExecute) {
 			Actions->MapAction(Command, {
 				[Weak, Execute] {
 					auto View = Weak.lock();

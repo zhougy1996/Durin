@@ -244,7 +244,7 @@ namespace Durin
 		if (Current.empty() || Current.front().Widget != Anchor) return {};
 		if (Path.size() > 1 && !std::ranges::equal(Current, Path, {}, &FMonaArrangedWidget::Widget, &FMonaArrangedWidget::Widget)) return {};
 		auto Parent = ExplicitParent ? ExplicitParent : ParentOf(Anchor);
-		if (!Menu->Summon && !Menu->bHosted && !InsertionIndex(Anchor)) return {};
+		if (!Menu->Summon && !Menu->bHosted && !InsertionIndex(Anchor) && FocusUserIndex < 0) return {};
 		Menu->User = Root.ActiveId;
 		if (FocusUserIndex >= 0) Menu->User.User = uint32(FocusUserIndex);
 		Menu->Anchor = Anchor;
@@ -282,12 +282,12 @@ namespace Durin
 			if (It == Stack.end() || Owner != &Root) return false;
 			Depth = size_t(It - Stack.begin()) + 1;
 		}
-		else if (Anchored && !Anchor->HasFocus() && (!IsPeer(Anchor) || !Root.SetFocus(Anchor))) return false;
+		else if (Anchored && !Anchor->HasFocus() && !Root.SetFocus(Anchor)) return false;
 		if (Owner && Owner != &Root && (!Dismiss() || Owner)) return false;
 		// Replacement inherits the return target without briefly focusing the old invoker.
 		if (Depth < Stack.size() && InitialFocus && Menu->Summon && Stack[Depth]->bFocusable)
 			Menu->Restore = std::exchange(Stack[Depth]->Restore, {});
-		else if (Menu->Summon && InitialFocus) Menu->Restore = FMonaFocusReturn(Root.GetFocus());
+		else if (InitialFocus) Menu->Restore = FMonaFocusReturn(Root.GetFocus());
 		DismissFrom(Root, Depth);
 		if (!Valid() || Depth != Stack.size() || (Depth && Stack.back() != Parent)) return false;
 		Root.DesktopUser().ClearToolTip();
@@ -313,6 +313,7 @@ namespace Durin
 		Content->SetRoot(&Root);
 		Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
 		if (InitialFocus && !Root.SetFocus(InitialFocus)) Menu->Dismiss();
+		if (Menu->Stack && Anchored) Anchor->OnPopupOpened();
 		return bool(Menu->Stack);
 	}
 
@@ -397,13 +398,13 @@ namespace Durin
 		if (Root && Root->Menus.PendingRow.lock().get() == this) Root->Menus.CancelPending();
 	}
 
-	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus) -> bool
+	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus, int32 FocusUserIndex) -> bool
 	{
 		if (!Root) return false;
 		auto Menu = std::make_shared<FMenuStack::FMenu>();
 		Menu->Content = std::move(Content);
 		Menu->Effect = GetOpenPopupEffect();
-		return bool(Root->Menus.Open({{shared_from_this(), {}}}, {}, Menu, InitialFocus, -1));
+		return bool(Root->Menus.Open({{shared_from_this(), {}}}, {}, Menu, InitialFocus, FocusUserIndex));
 	}
 
 	auto MWidget::GetOpenPopup() const -> std::shared_ptr<MWidget>
@@ -414,15 +415,31 @@ namespace Durin
 			? Root->Menus.Stack[Depth]->Content : nullptr;
 	}
 
+	auto MWidget::FinishMenuAction(bool CloseSelfOnly, std::function<void()> Execute) -> void
+	{
+		if (!Root || !Root->GetMenuCount()) return;
+		auto Target = CloseSelfOnly ? Root->Menus.ParentOf(shared_from_this()) : Root->Menus.Stack.front();
+		if (!Target) return;
+		// Dismissal queues focus restoration. Run after those edits so the command can safely own the next popup.
+		auto Finish = [Owner = Root, Target, Execute = std::move(Execute), Version = Root->HostVersion]() mutable {
+			if (!std::ranges::contains(Owner->Menus.Stack, Target)) return;
+			Target->Dismiss();
+			if (Execute) Owner->Pending.emplace_back([Owner, Version, Run = std::move(Execute)] {
+				if (Owner->HostVersion == Version) Run();
+			});
+		};
+		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Finish));
+		else
+		{
+			auto* Owner = Root;
+			Finish();
+			Owner->FlushEdits();
+		}
+	}
+
 	auto MWidget::DismissPopup() -> void
 	{
-		auto Target = GetOpenPopup();
-		if (!Target || !CanChange()) return;
-		if (Root->bDispatch)
-			Root->Pending.emplace_back([Self = shared_from_this(), Target] {
-				if (Self->GetOpenPopup() == Target) Self->DismissPopup();
-			});
-		else Root->Menus.DismissFrom(*Root, Root->Menus.Find(this));
+		if (CanChange() && GetOpenPopup()) Root->Menus.Stack[Root->Menus.Find(this)]->Dismiss();
 	}
 
 }

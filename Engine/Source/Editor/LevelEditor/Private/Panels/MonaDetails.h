@@ -20,7 +20,7 @@ namespace Durin
 	class MTreeView;
 	class MTreeRow;
 	class MLabel;
-	class FMonaUICommandList;
+	class FUICommandList;
 }
 
 namespace Durin::LevelEditor
@@ -145,7 +145,7 @@ namespace Durin::LevelEditor
 		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}, bool Focus = true) -> void;
 		auto PartTargets(FPart Part) const -> std::vector<DActorComponent*>;
 		auto BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point = {})
-			-> std::shared_ptr<FMonaUICommandList>;
+			-> std::shared_ptr<FUICommandList>;
 		auto CanRunPart(EPartAction Action, FPart Part) -> bool;
 		auto EditPart(EPartAction Action, FPart Part, FPart Parent = {}, TObjectKey<DClass> Type = {}) -> bool;
 		auto OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot = {}) -> void;

@@ -1,7 +1,7 @@
 #include "Widgets/MonaWidgetRoot.h"
 #include "MonaEventRouter.h"
 #include "Misc/Time.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 
 namespace Durin
 {
@@ -236,14 +236,14 @@ namespace Durin
 		}
 
 		// Snapshot the initiating scope before a focused control can redirect activation.
-		std::shared_ptr<const FMonaUICommandList> Commands;
+		std::shared_ptr<const FUICommandList> Commands;
 		if (Event.Type == EMonaInput::KeyDown && !OldCapture && !Root.GetMenuCount())
 		{
 			for (const auto& Entry : Path)
 				if ((Commands = Entry.Widget->GetCommandList())) break;
 			if (Path.empty() && Root.Content) Commands = Root.Content->GetCommandList();
 		}
-		const auto Current = Commands ? Commands->CaptureTarget() : FMonaUICommandList::FGuard{};
+		const auto Current = Commands ? Commands->CaptureTarget() : FUICommandList::FGuard{};
 		Root.bDispatch = true;
 		FMonaReply Reply;
 		// Qualify the second press, but only its original recipient may observe the pair.

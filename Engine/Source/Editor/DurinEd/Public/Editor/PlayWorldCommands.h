@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "DurinEdAPI.h"
 
 namespace Durin
@@ -21,9 +21,9 @@ namespace Durin
 	// Register before descendant editor contexts so workspace play shortcuts cannot collide with them.
 	struct FPlayWorldBindings
 	{
-		FMonaUICommand Toggle, NewWindow, Pause, Step;
+		std::shared_ptr<const FUICommandInfo> Toggle, NewWindow, Pause, Step;
 
-		explicit FPlayWorldBindings(FMonaInputBindingManager& Manager)
+		explicit FPlayWorldBindings(FInputBindingManager& Manager)
 		{
 			Manager.RegisterContext({"PlayWorld"});
 			Toggle = Manager.RegisterCommand("PlayWorld", "Toggle", {EKey::F5}, "Play", "Stop");
@@ -51,12 +51,12 @@ namespace Durin
 		DURINED_API auto IsRuntimePhysicsEnabled() const -> bool;
 		DURINED_API auto SetRuntimePhysicsEnabled(bool bEnabled) -> void;
 		DURINED_API auto GetBindings() const -> FPlayWorldBindings;
-		DURINED_API auto Bind(const std::shared_ptr<FMonaUICommandList>& Workspace,
+		DURINED_API auto Bind(const std::shared_ptr<FUICommandList>& Workspace,
 			std::function<bool()> CanRoute = {}) -> void;
 		DURINED_API ~FPlayWorldCommands();
 		FPlayWorldCommands(const FPlayWorldCommands&) = delete;
 		auto operator=(const FPlayWorldCommands&) -> FPlayWorldCommands& = delete;
-		using FControl = FMonaUICommand FPlayWorldBindings::*;
+		using FControl = std::shared_ptr<const FUICommandInfo> FPlayWorldBindings::*;
 		auto CanInvoke(FControl Control) const -> bool { return Actions && Actions->CanExecuteAction(Bindings.*Control); }
 		auto Invoke(FControl Control) const -> bool { return Actions && Actions->TryExecuteAction(Bindings.*Control); }
 
@@ -68,7 +68,7 @@ namespace Durin
 		FReportError ReportError;
 		FPlayWorldOptions Options;
 		FPlayWorldBindings Bindings;
-		std::shared_ptr<FMonaUICommandList> Actions;
-		std::vector<FMonaUICommand> Mapped;
+		std::shared_ptr<FUICommandList> Actions;
+		std::vector<std::shared_ptr<const FUICommandInfo>> Mapped;
 	};
 }

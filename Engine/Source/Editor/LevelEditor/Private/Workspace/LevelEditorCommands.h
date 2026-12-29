@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
 #include "Editor/PlayWorldCommands.h"
@@ -41,22 +41,22 @@ namespace Durin::LevelEditor
 	// One typed command set per workspace. Both window backends read the same live handles.
 	struct FLevelEditorCommands
 	{
-		FMonaInputBindingManager Bindings;
+		FInputBindingManager Bindings;
 		FPlayWorldBindings Play{Bindings};
-		std::weak_ptr<const FMonaUICommandList> WorkspaceCommands;
-		auto CaptureTarget() const -> FMonaUICommandList::FGuard
+		std::weak_ptr<const FUICommandList> WorkspaceCommands;
+		auto CaptureTarget() const -> FUICommandList::FGuard
 		{
 			if (auto Workspace = WorkspaceCommands.lock()) return Workspace->CaptureTarget();
 			return {};
 		}
-		FMonaUICommandList Viewport;
-		FMonaUICommandList Outliner;
-		FMonaUICommand Translate, Rotate, Scale, Cancel, InsertElement;
-		FMonaUICommand FocusSelection, Search, ExpandAll, CollapseAll, ClearFilter, SelectAll;
-		FMonaUICommand Rename, ToggleVisibility, ShowAll, Copy, Paste, Duplicate, DeleteSelection;
-		FMonaUICommand ComponentSelectAll, ComponentRename, ComponentBackspace, ComponentDetach, ComponentMakeRoot, ComponentAdd;
+		FUICommandList Viewport;
+		FUICommandList Outliner;
+		std::shared_ptr<const FUICommandInfo> Translate, Rotate, Scale, Cancel, InsertElement;
+		std::shared_ptr<const FUICommandInfo> FocusSelection, Search, ExpandAll, CollapseAll, ClearFilter, SelectAll;
+		std::shared_ptr<const FUICommandInfo> Rename, ToggleVisibility, ShowAll, Copy, Paste, Duplicate, DeleteSelection;
+		std::shared_ptr<const FUICommandInfo> ComponentSelectAll, ComponentRename, ComponentBackspace, ComponentDetach, ComponentMakeRoot, ComponentAdd;
 
-		auto ResolveActorEdit(const FMonaUICommand& Command) const -> std::optional<EActorSelectionEdit>
+		auto ResolveActorEdit(const std::shared_ptr<const FUICommandInfo>& Command) const -> std::optional<EActorSelectionEdit>
 		{
 			if (!Command) return {};
 			if (Command == Copy) return EActorSelectionEdit::Copy;
@@ -111,7 +111,7 @@ namespace Durin::LevelEditor
 			ComponentDetach = Bindings.RegisterCommand("Components", "Detach", {}, "Detach (Keep World)");
 			ComponentMakeRoot = Bindings.RegisterCommand("Components", "MakeRoot", {}, "Make Root");
 			ComponentAdd = Bindings.RegisterCommand("Components", "Add", {}, "Add Component...");
-			auto Register = [this](const char* Name, FMonaInputChord Chord = {}) {
+			auto Register = [this](const char* Name, FInputChord Chord = {}) {
 				return Bindings.RegisterCommand("Outliner", Name, Chord);
 			};
 			Search = Register("Search", {EKey::F, Ctrl});

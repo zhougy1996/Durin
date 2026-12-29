@@ -9,7 +9,13 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stage 1 code and non-interactive coverage are in the working tree. Continue Stage 2 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1 and 2 have passed non-interactive coverage. Continue Stage 3 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+
+### Stage 2 evidence
+
+- Shared command handles, input bindings, builders and anchors migrated across Engine and Sandbox. The main frame builds its bar from command sections. Named menus live in DurinEd. The editor context surfaces migrate in Stages 4 and 5.
+- On macOS arm64 Debug, EditorShellTests, EditorPropertyTests, EditorHierarchyTests, MaterialEditorInteractionTests, AssetEditorFamilyTests, SandboxGameplayTests, MonaCoreBoundaryTests, MonaHeadlessTests, ViewportTests, EditorHostToolTests, EditorOperationTests and ContentBrowserWorkflowTests passed together. MonaViewportTests passed separately outside the sandbox. Reports are under `Build/MenuStage1/stage2{all,viewport}.xml`.
+- New EditorStyle tests exercise per-open targets, revoked registrations, deferred submenus, keep-open checks, command-created replacement menus and programmatic close with focus return. Repeat the all build after the remaining shared header edits.
 
 ### Stage 1 evidence
 
@@ -101,9 +107,9 @@ Exit when point and anchor menus work in both modes, including cross-monitor sca
 
 Depends on Stage 1. Use `MultiBoxBuilder.h` and `SMenuEntryBlock.cpp` from the interface table.
 
-- [ ] Migrate command and anchor consumers. Route menu bar, overflow, combo and context entries through shared presentation. Support `BeginSection`, `EndSection`, `AddMenuEntry`, `AddMenuSeparator`, `AddSubMenu` and `MakeWidget`. Build submenu contents on demand. Suppress empty sections and redundant separators.
-- [ ] Align check marks, icons, labels, rebound shortcut hints and submenu arrows. Handle disabled, hidden and checked state changes while open. Keep labels readable in narrow spaces. Preserve selected combo values, keyboard navigation, hover intent and independent level scrolling.
-- [ ] Implement the named menu APIs needed by the editor. Bind extension lifetime and per-open context without persisting selected objects in menu definitions. Recheck current command targets. Complete requested branch or stack dismissal before running an action that may open another menu, dialog or editor. Respect keep-open actions and checkboxes.
+- [x] Migrate command and anchor consumers. Route menu bar, overflow, combo and context entries through shared presentation. Support `BeginSection`, `EndSection`, `AddMenuEntry`, `AddMenuSeparator`, `AddSubMenu` and `MakeWidget`. Build submenu contents on demand. Suppress empty sections and redundant separators.
+- [x] Align check marks, icons, labels, rebound shortcut hints and submenu arrows. Handle disabled, hidden and checked state changes while open. Keep labels readable in narrow spaces. Preserve selected combo values, keyboard navigation, hover intent and independent level scrolling.
+- [x] Implement the named menu APIs needed by the editor. Bind extension lifetime and per-open context without persisting selected objects in menu definitions. Recheck current command targets. Complete requested branch or stack dismissal before running an action that may open another menu, dialog or editor. Respect keep-open actions and checkboxes.
 
 Exit when the same command has matching state and shortcut in the bar, overflow and context menu, unloaded extensions cannot execute, and a command-created popup survives old-stack cleanup.
 

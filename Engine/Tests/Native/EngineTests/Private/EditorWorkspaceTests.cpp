@@ -1,5 +1,5 @@
 #include "NativeTaskEnvironment.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -44,30 +44,30 @@ TEST(FWorkspaceCommandTests, OnlyAbsentChordsContinueAndRemovedBindingsCannotExe
 {
 	using namespace Durin;
 	using enum EMonaCommandResult;
-	FMonaInputBindingManager Registry;
+	FInputBindingManager Registry;
 	ASSERT_TRUE(Registry.RegisterContext({"Application"}));
 	ASSERT_TRUE(Registry.RegisterContext({"Panel"}));
-	const FMonaInputChord Chord{EKey::Delete};
+	const FInputChord Chord{EKey::Delete};
 	const auto Outer = Registry.RegisterCommand("Application", "Global", Chord);
 	const auto Local = Registry.RegisterCommand("Panel", "Delete", Chord);
-	auto Application = std::make_shared<FMonaUICommandList>();
-	auto Workspace = std::make_shared<FMonaUICommandList>(Application);
-	FMonaUICommandList Panel(Workspace);
+	auto Application = std::make_shared<FUICommandList>();
+	auto Workspace = std::make_shared<FUICommandList>(Application);
+	FUICommandList Panel(Workspace);
 	int Calls = 0;
-	ASSERT_TRUE(Application->MapAction(Outer, {[&] { ++Calls; }}));
+	ASSERT_TRUE(Application->TryMapAction(Outer, {[&] { ++Calls; }}));
 	EXPECT_EQ(Panel.DispatchChord({EKey::X}, false), Absent);
-	ASSERT_TRUE(Panel.MapAction(Local, {[&] { ++Calls; }, [] { return false; }}));
+	ASSERT_TRUE(Panel.TryMapAction(Local, {[&] { ++Calls; }, [] { return false; }}));
 	EXPECT_FALSE(Panel.CanExecuteAction(Local));
 	EXPECT_EQ(Panel.DispatchChord(Chord, false), Blocked);
 	EXPECT_EQ(Panel.Dispatch(Local), Blocked);
 	Panel.UnmapAction(Local);
-	ASSERT_TRUE(Panel.MapAction(Local, {[&] { ++Calls; }, [&] { return Panel.UnmapAction(Local); }}));
+	ASSERT_TRUE(Panel.TryMapAction(Local, {[&] { ++Calls; }, [&] { return Panel.UnmapAction(Local); }}));
 	EXPECT_EQ(Panel.DispatchChord(Chord, false), Blocked);
 	EXPECT_EQ(Calls, 0);
 	EXPECT_EQ(Panel.DispatchChord(Chord, false), Executed);
 	EXPECT_EQ(Calls, 1);
 	bool bCurrent = true;
-	ASSERT_TRUE(Panel.MapAction(Local, {[&] { ++Calls; }, [&] { bCurrent = false; return true; }}));
+	ASSERT_TRUE(Panel.TryMapAction(Local, {[&] { ++Calls; }, [&] { bCurrent = false; return true; }}));
 	EXPECT_EQ(Panel.Dispatch(Local, [&] { return bCurrent; }), Blocked);
 	EXPECT_EQ(Calls, 1);
 }

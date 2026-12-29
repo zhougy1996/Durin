@@ -17,7 +17,7 @@ namespace Durin::PropertyEditor
 		if (!ShowActions) return Line;
 
 		const auto Index = *Binding->GetIndex();
-		FMonaMenu Items;
+		FMenuEntries Items;
 		auto Add = [&, Apply = Submit(Binding)](const char* Text, Action Operation) {
 			Items.push_back({Text, {.Execute = [Apply, Operation] { Apply(Operation); }}});
 		};
@@ -25,7 +25,7 @@ namespace Durin::PropertyEditor
 		if (Index > 0) Add("Move Up", Action::Up);
 		if (Index + 1 < Binding->Read()->Minimum) Add("Move Down", Action::Down);
 		Add("Remove", Action::Remove);
-		auto Actions = MMenuAnchor::CreateMenu("…", std::move(Items));
+		auto Actions = SMenuAnchor::CreateMenu("…", std::move(Items));
 		Actions->SetName("ArrayElementActions");
 		Actions->SetToolTipText("Element actions " + Label);
 		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
@@ -45,9 +45,9 @@ namespace Durin::PropertyEditor
 		const auto Apply = Submit(Binding);
 		if (Index)
 		{
-			FMonaMenu Items;
+			FMenuEntries Items;
 			Items.push_back({"Remove", {.Execute = [Apply] { Apply(Action::Remove); }}});
-			auto Menu = MMenuAnchor::CreateMenu("…", std::move(Items));
+			auto Menu = SMenuAnchor::CreateMenu("…", std::move(Items));
 			Menu->SetName("MapEntryActions");
 			Menu->SetToolTipText("Entry actions " + Label);
 			return Menu;
@@ -60,9 +60,9 @@ namespace Durin::PropertyEditor
 		Actions->AddChild(Add);
 		if (Binding->IsMap()) return Actions;
 
-		FMonaMenu Items;
+		FMenuEntries Items;
 		Items.push_back({"Clear All", {.Execute = [Apply] { Apply(Action::Clear); }}});
-		auto More = MMenuAnchor::CreateMenu("…", std::move(Items));
+		auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
 		More->SetName("ArrayActions");
 		More->SetToolTipText("Array actions");
 		// Keep Add under the pointer when the first element appears.

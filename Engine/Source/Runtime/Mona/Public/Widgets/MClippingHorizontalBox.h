@@ -16,7 +16,7 @@ namespace Durin
 			Commands.push_back(Child);
 			return true;
 		}
-		auto SetOverflow(const std::shared_ptr<MMenuAnchor>& Menu, bool StretchLastCommand = false) -> bool
+		auto SetOverflow(const std::shared_ptr<SMenuAnchor>& Menu, bool StretchLastCommand = false) -> bool
 		{
 			if (!Menu || !AddCommand(Menu, {.Vertical = EMonaAlign::Center})) return false;
 			Overflow = Menu;
@@ -78,7 +78,7 @@ namespace Durin
 			if (Restore && Destination) Destination->RequestFocus();
 		}
 		std::vector<std::shared_ptr<MWidget>> Commands;
-		std::shared_ptr<MMenuAnchor> Overflow;
+		std::shared_ptr<SMenuAnchor> Overflow;
 		bool bStretchLast = false;
 	};
 }

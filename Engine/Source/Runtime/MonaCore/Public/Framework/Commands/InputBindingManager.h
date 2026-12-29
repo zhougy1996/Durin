@@ -6,28 +6,28 @@
 
 namespace Durin
 {
-	struct FMonaInputChord
+	struct FInputChord
 	{
 		EKey Key = EKey::None;
 		EKeyModFlags Mods = EKeyModFlags::None;
 		MONACORE_API auto ToString() const -> std::string;
-		auto operator==(const FMonaInputChord&) const -> bool = default;
+		auto operator==(const FInputChord&) const -> bool = default;
 	};
 
-	inline constexpr FMonaInputChord MonaSelectAllChord{EKey::A, EKeyModFlags::Control};
+	inline constexpr FInputChord MonaSelectAllChord{EKey::A, EKeyModFlags::Control};
 
-	struct FMonaBindingContext
+	struct FBindingContext
 	{
 		std::string Name;
 		std::string Parent;
 	};
 
-	struct FMonaUICommandInfo
+	struct FUICommandInfo
 	{
 		std::string Context;
 		std::string Name;
-		FMonaInputChord DefaultChord;
-		FMonaInputChord ActiveChord;
+		FInputChord DefaultChord;
+		FInputChord ActiveChord;
 		bool bRegistered = true;
 		std::string Label;
 		std::string CheckedLabel;
@@ -37,21 +37,20 @@ namespace Durin
 			return Label.empty() ? Name : Label;
 		}
 	};
-	using FMonaUICommand = std::shared_ptr<const FMonaUICommandInfo>;
 
 	// The workspace owns registration. Lists retain command identity, never a copy of the active chord.
-	class FMonaInputBindingManager final
+	class FInputBindingManager final
 	{
 	public:
-		FMonaInputBindingManager() = default;
-		FMonaInputBindingManager(const FMonaInputBindingManager&) = delete;
-		auto operator=(const FMonaInputBindingManager&) -> FMonaInputBindingManager& = delete;
-		~FMonaInputBindingManager()
+		FInputBindingManager() = default;
+		FInputBindingManager(const FInputBindingManager&) = delete;
+		auto operator=(const FInputBindingManager&) -> FInputBindingManager& = delete;
+		~FInputBindingManager()
 		{
 			for (auto& Command : Commands) Command->bRegistered = false;
 		}
 
-		auto RegisterContext(FMonaBindingContext Context) -> bool
+		auto RegisterContext(FBindingContext Context) -> bool
 		{
 			if (Context.Name.empty() || FindContext(Context.Name)
 				|| (!Context.Parent.empty() && !FindContext(Context.Parent))) return false;
@@ -72,26 +71,26 @@ namespace Durin
 			return true;
 		}
 
-		auto RegisterCommand(std::string Context, std::string Name, FMonaInputChord Default = {},
-			std::string Label = {}, std::string CheckedLabel = {}) -> FMonaUICommand
+		auto RegisterCommand(std::string Context, std::string Name, FInputChord Default = {},
+			std::string Label = {}, std::string CheckedLabel = {}) -> std::shared_ptr<const FUICommandInfo>
 		{
 			if (!FindContext(Context) || Name.empty() || FindCommand(Context, Name)
 				|| !Available(Context, Default, nullptr)) return {};
-			auto Command = std::make_shared<FMonaUICommandInfo>(std::move(Context), std::move(Name), Default, Default);
+			auto Command = std::make_shared<FUICommandInfo>(std::move(Context), std::move(Name), Default, Default);
 			Command->Label = std::move(Label);
 			Command->CheckedLabel = std::move(CheckedLabel);
 			Commands.push_back(Command);
 			return Command;
 		}
 
-		auto FindCommand(std::string_view Context, std::string_view Name) const -> FMonaUICommand
+		auto FindCommand(std::string_view Context, std::string_view Name) const -> std::shared_ptr<const FUICommandInfo>
 		{
 			for (const auto& Command : Commands)
 				if (Command->Context == Context && Command->Name == Name) return Command;
 			return {};
 		}
 
-		auto FindCommand(std::string_view Context, FMonaInputChord Chord) const -> FMonaUICommand
+		auto FindCommand(std::string_view Context, FInputChord Chord) const -> std::shared_ptr<const FUICommandInfo>
 		{
 			if (Chord.Key == EKey::None) return {};
 			for (const auto& Command : Commands)
@@ -100,7 +99,7 @@ namespace Durin
 		}
 
 		// Input follows the active context toward the root. Sibling contexts never participate.
-		auto ResolveChord(std::string_view Context, FMonaInputChord Chord) const -> FMonaUICommand
+		auto ResolveChord(std::string_view Context, FInputChord Chord) const -> std::shared_ptr<const FUICommandInfo>
 		{
 			for (auto* Entry = FindContext(Context); Entry; Entry = FindContext(Entry->Parent))
 				if (auto Command = FindCommand(Entry->Name, Chord)) return Command;
@@ -108,7 +107,7 @@ namespace Durin
 		}
 
 		// An empty chord unbinds keyboard input. Direct invocation remains available.
-		auto SetActiveChord(const FMonaUICommand& Command, FMonaInputChord Chord) -> bool
+		auto SetActiveChord(const std::shared_ptr<const FUICommandInfo>& Command, FInputChord Chord) -> bool
 		{
 			if (!Command) return false;
 			for (auto& Entry : Commands)
@@ -122,7 +121,7 @@ namespace Durin
 		}
 
 	private:
-		auto FindContext(std::string_view Name) const -> const FMonaBindingContext*
+		auto FindContext(std::string_view Name) const -> const FBindingContext*
 		{
 			for (const auto& Entry : Contexts)
 				if (Entry.Name == Name) return &Entry;
@@ -136,7 +135,7 @@ namespace Durin
 			return false;
 		}
 
-		auto Available(std::string_view Context, FMonaInputChord Chord, const FMonaUICommandInfo* Existing) const -> bool
+		auto Available(std::string_view Context, FInputChord Chord, const FUICommandInfo* Existing) const -> bool
 		{
 			if (Chord.Key == EKey::None) return Chord.Mods == EKeyModFlags::None;
 			for (const auto& Other : Commands)
@@ -148,7 +147,7 @@ namespace Durin
 			return true;
 		}
 
-		std::vector<FMonaBindingContext> Contexts;
-		std::vector<std::shared_ptr<FMonaUICommandInfo>> Commands;
+		std::vector<FBindingContext> Contexts;
+		std::vector<std::shared_ptr<FUICommandInfo>> Commands;
 	};
 }

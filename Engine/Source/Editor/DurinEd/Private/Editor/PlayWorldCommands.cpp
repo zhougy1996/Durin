@@ -88,7 +88,7 @@ namespace Durin
 		for (const auto& Command : Mapped) Actions->UnmapAction(Command);
 	}
 
-	auto FPlayWorldCommands::Bind(const std::shared_ptr<FMonaUICommandList>& Workspace,
+	auto FPlayWorldCommands::Bind(const std::shared_ptr<FUICommandList>& Workspace,
 		std::function<bool()> CanRoute) -> void
 	{
 		if (Actions || !Workspace) return;
@@ -97,7 +97,7 @@ namespace Durin
 			&FPlayWorldBindings::Pause, &FPlayWorldBindings::Step})
 		{
 			const auto Command = Bindings.*Member;
-			if (Actions->MapAction(Command, {
+			if (Actions->TryMapAction(Command, {
 				[this, Member] {
 					if (auto Global = Editor.GlobalPlayWorldActions)
 						Global->Actions.TryExecuteAction(Global->Bindings.*Member);

@@ -315,9 +315,9 @@ TEST_P(FMonaMaterialGraphTests, GraphCommandsFollowTheMountedDocumentAndRespectR
 	const auto Editable = Widget->GetCommandList();
 	ASSERT_TRUE(Editable->CanExecuteAction(Commands->Delete));
 	auto ReadOnly = std::make_shared<MMaterialGraph>(Canvas, true);
-	auto Parent = std::make_shared<FMonaUICommandList>();
+	auto Parent = std::make_shared<FUICommandList>();
 	bool FellThrough = false;
-	ASSERT_TRUE(Parent->MapAction(Commands->Delete, {[&] { FellThrough = true; }}));
+	ASSERT_TRUE(Parent->TryMapAction(Commands->Delete, {[&] { FellThrough = true; }}));
 	ASSERT_TRUE(Root.SetContent(ReadOnly->WithMenu(Commands, Parent)));
 	EXPECT_FALSE(Editable->TryExecuteAction(Commands->Delete));
 	const auto Actions = ReadOnly->GetCommandList();

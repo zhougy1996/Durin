@@ -4,7 +4,7 @@
 
 #include "ApplicationCoreGlobals.h"
 #include "MonaCore.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
 
@@ -3498,8 +3498,8 @@ TEST_F(FMonaRetainedTests, CommandsWaitForStableUnhandledFocusAndNoCapture)
 			if (Redirect) Redirect();
 			return {bConsume};
 		}
-		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override { return Actions; }
-		std::shared_ptr<FMonaUICommandList> Actions = std::make_shared<FMonaUICommandList>();
+		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override { return Actions; }
+		std::shared_ptr<FUICommandList> Actions = std::make_shared<FUICommandList>();
 	};
 	FMonaWidgetRoot Root;
 	auto Box = std::make_shared<MVerticalBox>();
@@ -3510,7 +3510,7 @@ TEST_F(FMonaRetainedTests, CommandsWaitForStableUnhandledFocusAndNoCapture)
 	ASSERT_TRUE(Root.SetSurface({120, 120}, 1));
 	ASSERT_TRUE(Root.SetContent(Box));
 	ASSERT_TRUE(Root.SetFocus(A));
-	FMonaInputBindingManager Registry;
+	FInputBindingManager Registry;
 	Registry.RegisterContext({"Editor"});
 	auto Command = Registry.RegisterCommand("Editor", "Delete", {EKey::Delete});
 	int Count = 0;
@@ -3535,23 +3535,23 @@ TEST_F(FMonaRetainedTests, CommandsWaitForStableUnhandledFocusAndNoCapture)
 TEST_F(FMonaRetainedTests, CommandScopesShadowDisabledBindingsAndRespectExactChords)
 {
 	using namespace Durin;
-	FMonaInputBindingManager Registry;
+	FInputBindingManager Registry;
 	ASSERT_TRUE(Registry.RegisterContext({"Viewport"}));
 	ASSERT_TRUE(Registry.RegisterContext({"Tree"}));
 	const auto Focus = Registry.RegisterCommand("Viewport", "Focus", {EKey::F});
 	const auto Local = Registry.RegisterCommand("Tree", "Focus", {EKey::F});
 	ASSERT_TRUE(Focus && Local);
-	auto Parent = std::make_shared<FMonaUICommandList>();
-	FMonaUICommandList List(Parent);
+	auto Parent = std::make_shared<FUICommandList>();
+	FUICommandList List(Parent);
 	int Count = 0;
 	bool Enabled = false;
-	ASSERT_TRUE(Parent->MapAction(Focus, {[&] { ++Count; }}));
+	ASSERT_TRUE(Parent->TryMapAction(Focus, {[&] { ++Count; }}));
 	EXPECT_TRUE(List.ProcessCommandBindings(Focus->ActiveChord, false));
 	EXPECT_FALSE(List.ProcessCommandBindings(Focus->ActiveChord, true));
 	EXPECT_FALSE(List.ProcessCommandBindings({EKey::F, EKeyModFlags::Control}, false));
-	ASSERT_TRUE(List.MapAction(Local, {[&] { Count += 10; }, [&] { return Enabled; }, true}));
-	EXPECT_FALSE(List.MapAction(Focus, {[] {}}));
-	EXPECT_FALSE(List.MapAction(Local, {[] {}}));
+	ASSERT_TRUE(List.TryMapAction(Local, {[&] { Count += 10; }, [&] { return Enabled; }, true}));
+	EXPECT_FALSE(List.TryMapAction(Focus, {[] {}}));
+	EXPECT_FALSE(List.TryMapAction(Local, {[] {}}));
 	EXPECT_FALSE(List.CanExecuteAction(Local));
 	EXPECT_FALSE(List.TryExecuteAction(Local));
 	EXPECT_FALSE(List.ProcessCommandBindings(Focus->ActiveChord, false));
@@ -3570,12 +3570,12 @@ TEST_F(FMonaRetainedTests, CommandScopesShadowDisabledBindingsAndRespectExactCho
 TEST_F(FMonaRetainedTests, UnboundCommandsRequireExplicitInvocationAndCanUnmapThemselves)
 {
 	using namespace Durin;
-	FMonaUICommandList List;
-	FMonaInputBindingManager Registry;
+	FUICommandList List;
+	FInputBindingManager Registry;
 	ASSERT_TRUE(Registry.RegisterContext({"Panel"}));
 	const auto Close = Registry.RegisterCommand("Panel", "Close");
-	ASSERT_TRUE(List.MapAction(Close, {[&] { EXPECT_TRUE(List.UnmapAction(Close)); }}));
-	ASSERT_TRUE(List.MapAction(Registry.RegisterCommand("Panel", "Clear"), {[] {}}));
+	ASSERT_TRUE(List.TryMapAction(Close, {[&] { EXPECT_TRUE(List.UnmapAction(Close)); }}));
+	ASSERT_TRUE(List.TryMapAction(Registry.RegisterCommand("Panel", "Clear"), {[] {}}));
 	EXPECT_FALSE(List.ProcessCommandBindings({}, false));
 	EXPECT_TRUE(List.TryExecuteAction(Close));
 	EXPECT_FALSE(List.TryExecuteAction(Close));
@@ -3584,15 +3584,15 @@ TEST_F(FMonaRetainedTests, UnboundCommandsRequireExplicitInvocationAndCanUnmapTh
 TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
 {
 	using namespace Durin;
-	FMonaInputBindingManager Manager;
+	FInputBindingManager Manager;
 	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
 	auto Toggle = Manager.RegisterCommand("Workspace", "Toggle", {EKey::F5}, "Play", "Stop");
 	ASSERT_TRUE(Toggle);
 	bool Current = true;
-	auto Outer = std::make_shared<FMonaUICommandList>();
-	FMonaUICommandList List(Outer, [&] { return [&] { return Current; }; });
+	auto Outer = std::make_shared<FUICommandList>();
+	FUICommandList List(Outer, [&] { return [&] { return Current; }; });
 	int Queries = 0;
-	ASSERT_TRUE(Outer->MapAction(Toggle, {[] { ADD_FAILURE(); }, [] { return false; }, false,
+	ASSERT_TRUE(Outer->TryMapAction(Toggle, {[] { ADD_FAILURE(); }, [] { return false; }, false,
 		[&] { ++Queries; return true; }}));
 	EXPECT_EQ(Toggle->GetLabel(), "Play");
 	const auto State = List.QueryActionState(Toggle);
@@ -3614,11 +3614,11 @@ TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
 TEST_F(FMonaRetainedTests, CommandStateDiscardsBindingRetiredDuringQuery)
 {
 	using namespace Durin;
-	FMonaInputBindingManager Manager;
+	FInputBindingManager Manager;
 	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
 	auto Toggle = Manager.RegisterCommand("Workspace", "Toggle");
-	FMonaUICommandList List;
-	ASSERT_TRUE(List.MapAction(Toggle, {[] {}, {}, false, [&] {
+	FUICommandList List;
+	ASSERT_TRUE(List.TryMapAction(Toggle, {[] {}, {}, false, [&] {
 		List.UnmapAction(Toggle);
 		return true;
 	}}));
@@ -3630,7 +3630,7 @@ TEST_F(FMonaRetainedTests, CommandStateDiscardsBindingRetiredDuringQuery)
 TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)
 {
 	using namespace Durin;
-	FMonaInputBindingManager Registry;
+	FInputBindingManager Registry;
 	EXPECT_FALSE(Registry.RegisterContext({"Tree", "Editor"}));
 	ASSERT_TRUE(Registry.RegisterContext({"Editor"}));
 	ASSERT_TRUE(Registry.RegisterContext({"Tree", "Editor"}));
@@ -3645,9 +3645,9 @@ TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)
 	EXPECT_FALSE(Registry.SetActiveChord(Focus, Search->ActiveChord));
 	EXPECT_FALSE(Registry.SetActiveChord(Search, Focus->ActiveChord));
 	EXPECT_EQ(Search->ActiveChord, Search->DefaultChord);
-	FMonaUICommandList List;
+	FUICommandList List;
 	int Count = 0;
-	ASSERT_TRUE(List.MapAction(Search, {[&] { ++Count; }}));
+	ASSERT_TRUE(List.TryMapAction(Search, {[&] { ++Count; }}));
 	ASSERT_TRUE(Registry.SetActiveChord(Search, {EKey::G}));
 	EXPECT_FALSE(List.ProcessCommandBindings(Search->DefaultChord, false));
 	EXPECT_TRUE(List.ProcessCommandBindings({EKey::G}, false));

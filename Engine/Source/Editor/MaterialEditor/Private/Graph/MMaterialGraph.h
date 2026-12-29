@@ -21,8 +21,8 @@ namespace Durin::MaterialEditor
 		auto Refresh() -> void;
 		auto ReleasePreviews() -> void { VisibleTextures.clear(); Previews.clear(); }
 		auto WithMenu(std::shared_ptr<const FMaterialGraphCommands> InCommands,
-			std::weak_ptr<const FMonaUICommandList> Parent) -> std::shared_ptr<MWidget>;
-		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override { return Actions; }
+			std::weak_ptr<const FUICommandList> Parent) -> std::shared_ptr<MWidget>;
+		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override { return Actions; }
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
@@ -35,7 +35,7 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MModalLayer> Menu;
 		friend struct FMaterialGraphCommands;
 		std::shared_ptr<const FMaterialGraphCommands> Commands;
-		std::shared_ptr<FMonaUICommandList> Actions;
+		std::shared_ptr<FUICommandList> Actions;
 		auto OpenPalette() -> void;
 		auto Repaint() -> void { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		struct FPreview

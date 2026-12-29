@@ -27,8 +27,8 @@ namespace Durin
 		std::weak_ptr<FTimer> Timer;
 	};
 
-	struct FMonaUICommandInfo;
-	class FMonaUICommandList;
+	struct FUICommandInfo;
+	class FUICommandList;
 	class FMonaWidgetRoot;
 	class MWidget;
 	class FMonaStyleSet;
@@ -479,7 +479,7 @@ namespace Durin
 		// Only registered peers of the active menu can bypass outside-press dismissal.
 		virtual auto GetMenuOwner() const -> std::shared_ptr<MWidget> { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.
-		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus = {}) -> bool;
+		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, std::shared_ptr<MWidget> InitialFocus = {}, int32 FocusUserIndex = -1) -> bool;
 		MONACORE_API auto DismissPopup() -> void;
 		MONACORE_API auto GetOpenPopup() const -> std::shared_ptr<MWidget>;
 		// Menu rows request a single hover transition. The stack owns its lifetime.
@@ -487,6 +487,8 @@ namespace Durin
 		MONACORE_API auto CancelPendingSubMenu() -> void;
 		virtual auto OnSubMenuToggle() -> void {}
 		virtual auto GetOpenPopupEffect() const -> FPopupTransitionEffect { return FPopupTransitionEffect::TypeInPopup; }
+		virtual auto OnPopupOpened() -> void {}
+		MONACORE_API auto FinishMenuAction(bool CloseSelfOnly, std::function<void()> Execute) -> void;
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto GetSurfaceSize() const -> FVector2f;
@@ -516,7 +518,7 @@ namespace Durin
 		virtual auto OnPaintAfterChildren(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnPreviewInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
-		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
+		virtual auto GetCommandList() const -> std::shared_ptr<const FUICommandList> { return {}; }
 		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
 		virtual auto OnDragLeave(const FMonaDragDropEvent&) -> void {}
 		virtual auto OnDragOver(const FMonaDragDropEvent&) -> bool { return false; }

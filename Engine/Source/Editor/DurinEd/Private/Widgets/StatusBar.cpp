@@ -57,7 +57,7 @@ namespace Durin
 		};
 
 		std::weak_ptr<const FStatusBarSource> Source;
-		std::weak_ptr<FMonaUICommandList> Actions;
+		std::weak_ptr<FUICommandList> Actions;
 		TMonaAttribute<FMessage, EMonaInvalidateWidgetReason::None> Message;
 		std::shared_ptr<MButton> Task;
 
@@ -119,7 +119,7 @@ namespace Durin
 		}
 
 	public:
-		static auto Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FMonaUICommandList> Actions)
+		static auto Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FUICommandList> Actions)
 			-> std::shared_ptr<MStatusMessage>
 		{
 			auto Row = std::make_shared<MStatusMessage>();
@@ -176,7 +176,7 @@ namespace Durin
 		}
 	};
 
-	auto MStatusBar::Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FMonaUICommandList> Actions,
+	auto MStatusBar::Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FUICommandList> Actions,
 		std::shared_ptr<MWidget> Document) -> std::shared_ptr<MStatusBar>
 	{
 		auto Bar = std::make_shared<MStatusBar>();
@@ -201,7 +201,7 @@ namespace Durin
 				(Manager ? Manager->GetActiveProgressCount() : 0) + Host->SlowTask.has_value()};
 		}), [this, Badge](const FCounts& Value) {
 			auto Host = Source.lock();
-			auto Caption = [](const FMonaUICommand& Command, size_t Count) {
+			auto Caption = [](const std::shared_ptr<const FUICommandInfo>& Command, size_t Count) {
 				return Command && Count ? std::format("{} ({})", Command->GetLabel(), Count) : std::string{};
 			};
 			ConsoleLabel = Host ? Caption(Host->Console, Value.Unread) : std::string{};
@@ -211,7 +211,7 @@ namespace Durin
 		auto Entry = [this, Weak](auto Member) {
 			auto Host = Source.lock();
 			auto Command = Host ? (*Host).*Member : nullptr;
-			auto Item = FMonaMenuEntry::FromCommand(Actions, Command, [Weak] {
+			auto Item = FMenuEntryBlock::FromCommand(Actions, Command, [Weak] {
 				auto Self = Weak.lock();
 				return Self && Self->IsBound() && Self->IsMounted();
 			});
@@ -247,10 +247,10 @@ namespace Durin
 			return !Self || !Self->IsCompact() || !Self->Counts.Get().Unread;
 		}));
 		Row->AddChild(Badge, {}, {.Vertical = EMonaAlign::Center});
-		auto Overflow = MMenuAnchor::CreateMenu("More", {Entry(&FStatusBarSource::Console), Entry(&FStatusBarSource::Activity)},
+		auto Overflow = SMenuAnchor::CreateMenu("More", {Entry(&FStatusBarSource::Console), Entry(&FStatusBarSource::Activity)},
 			[Commands = Actions] {
 				auto List = Commands.lock();
-				return List ? List->CaptureTarget() : FMonaUICommandList::FGuard{};
+				return List ? List->CaptureTarget() : FUICommandList::FGuard{};
 			});
 		Overflow->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();

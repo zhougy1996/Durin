@@ -196,9 +196,9 @@ namespace Durin::LevelEditor
 		Commands = InCommands;
 		GizmoActions.reset();
 		if (!InCommands) return;
-		GizmoActions = std::make_shared<FMonaUICommandList>();
+		GizmoActions = std::make_shared<FUICommandList>();
 		const TWeakObjectPtr<DCombinedTransformGizmo> Target(TransformGizmo.Get());
-		auto Bind = [&](const FMonaUICommand& Command, ETransformGizmoMode Mode) {
+		auto Bind = [&](const std::shared_ptr<const FUICommandInfo>& Command, ETransformGizmoMode Mode) {
 			GizmoActions->MapAction(Command, {
 				.Execute = [Target, Mode] { if (auto* Gizmo = Target.Get()) Gizmo->SetMode(Mode); },
 				.CanExecute = [Target] {
@@ -215,7 +215,7 @@ namespace Durin::LevelEditor
 		Bind(InCommands->Scale, ETransformGizmoMode::Scale);
 	}
 
-	auto FLevelEditorViewportClient::TryGizmoCommand(const FMonaUICommand& Command) -> bool
+	auto FLevelEditorViewportClient::TryGizmoCommand(const std::shared_ptr<const FUICommandInfo>& Command) -> bool
 	{
 		return GizmoActions && GizmoActions->TryExecuteAction(Command);
 	}

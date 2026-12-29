@@ -1,4 +1,5 @@
 #include "Widgets/MControls.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MListView.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Fonts/MonaFontServices.h"
@@ -335,7 +336,7 @@ namespace Durin
 	{
 		auto Style = Value;
 		if (Selected.Get().value_or(0)) Style.Button = FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool;
-		MMenuAnchor::ApplyStyle(Style);
+		SMenuAnchor::ApplyStyle(Style);
 		auto Brush = Artwork;
 		Brush.Tint = Style.Button.Label.Text.Foreground;
 		Image->SetBrush(std::move(Brush));
@@ -399,18 +400,18 @@ namespace Durin
 		});
 	}
 
-	auto FMonaMenuEntry::FromCommand(std::weak_ptr<const FMonaUICommandList> List, FMonaUICommand Command,
-		std::function<bool()> Prepare) -> FMonaMenuEntry
+	auto FMenuEntryBlock::FromCommand(std::weak_ptr<const FUICommandList> List, std::shared_ptr<const FUICommandInfo> Command,
+		std::function<bool()> Prepare) -> FMenuEntryBlock
 	{
 		if (!Command) return {"Unavailable", {.CanExecute = [] { return false; }}};
-		FMonaMenuEntry Entry;
+		FMenuEntryBlock Entry;
 		Entry.Command = std::move(Command);
 		Entry.CommandList = std::move(List);
 		Entry.Prepare = std::move(Prepare);
 		return Entry;
 	}
 
-	auto FMonaMenuEntry::GetState() const -> FMonaUIActionState
+	auto FMenuEntryBlock::GetState() const -> FUIActionState
 	{
 		if (IsRegistered && !IsRegistered()) return {.bVisible = false};
 		if (Command)
@@ -421,7 +422,7 @@ namespace Durin
 		return Action.QueryState([] { return true; });
 	}
 
-	auto FMonaMenuEntry::Execute(const FMonaUICommandList::FGuard& Current) const -> void
+	auto FMenuEntryBlock::Execute(const FUICommandList::FGuard& Current) const -> void
 	{
 		auto Live = [this, &Current] { return (!Current || Current()) && (!IsRegistered || IsRegistered()); };
 		if (!Live()) return;
@@ -430,26 +431,30 @@ namespace Durin
 			if (auto Actions = CommandList.lock(); Actions && (!Prepare || Prepare()))
 				Actions->Dispatch(Command, Live);
 		}
-		else if (Action.Execute) Action.Execute();
+		else if (Action.Execute)
+		{
+			const auto State = Action.QueryState(Live);
+			if (State.bEnabled && State.bVisible && Live()) Action.Execute();
+		}
 	}
 
-	auto FMonaMenuEntry::GetLabel(bool Checked) const -> std::string
+	auto FMenuEntryBlock::GetLabel(bool Checked) const -> std::string
 	{
-		return Command && !Label.IsBound() ? Command->GetLabel(Checked) : Label.Get();
+		return UsesCommandLabel() ? Command->GetLabel(Checked) : Label.Get();
 	}
 
-	auto MMenuAnchor::CreateMenu(std::string Text, FOnGetMenuContent Generate, FCapture Capture)
-		-> std::shared_ptr<MMenuAnchor>
+	auto SMenuAnchor::CreateMenu(std::string Text, FOnGetEntries Generate, FCapture Capture)
+		-> std::shared_ptr<SMenuAnchor>
 	{
-		auto Anchor = CreateMenu(std::move(Text), FMonaMenu{}, std::move(Capture));
-		Anchor->OnGetMenuContent = std::move(Generate);
+		auto Anchor = CreateMenu(std::move(Text), FMenuEntries{}, std::move(Capture));
+		Anchor->OnGetEntries = std::move(Generate);
 		return Anchor;
 	}
 
-	auto MMenuAnchor::CreateMenu(std::string Text, FMonaMenu Entries, FCapture Capture)
-		-> std::shared_ptr<MMenuAnchor>
+	auto SMenuAnchor::CreateMenu(std::string Text, FMenuEntries Entries, FCapture Capture)
+		-> std::shared_ptr<SMenuAnchor>
 	{
-		auto Anchor = std::shared_ptr<MMenuAnchor>(new MMenuAnchor);
+		auto Anchor = std::shared_ptr<SMenuAnchor>(new SMenuAnchor);
 		Anchor->Options = std::move(Entries);
 		Anchor->bCommandMenu = true;
 		Anchor->Caption = std::make_shared<MLabel>(std::move(Text));
@@ -458,23 +463,30 @@ namespace Durin
 		return Anchor;
 	}
 
-	class MMenuAnchor::MMenu final : public MScrollBox
+	class SMenuPanel final : public MScrollBox
 	{
 	public:
-		std::weak_ptr<MMenuAnchor> Host;
-		std::weak_ptr<MOption> ParentOption;
+		std::weak_ptr<SMenuAnchor> Host;
+		std::weak_ptr<SMenuEntryBlock> ParentOption;
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> TargetCurrent{true};
-		FSelect Select;
+		SMenuAnchor::FSelect Select;
 		std::optional<size_t> Selected;
 		size_t Highlight = 0;
 		FMonaComboStyle Style;
 
-		auto Initialize(const std::shared_ptr<MMenuAnchor>& Anchor, const FMonaMenu& Entries, bool Commands = true) -> void;
+		auto Initialize(const std::shared_ptr<SMenuAnchor>& Anchor, const FMenuEntries& Entries, bool Commands = true) -> void;
 		auto ApplyStyle(const FMonaComboStyle& Value) -> void;
 		auto Advance(int Direction) -> void;
 		auto Choose(size_t Index, bool Hover = false) -> void;
-		auto Option(size_t Index) const -> std::shared_ptr<MOption>;
-		auto Deepest() -> std::shared_ptr<MMenu>;
+		auto Option(size_t Index) const -> std::shared_ptr<SMenuEntryBlock>;
+		auto Deepest() -> std::shared_ptr<SMenuPanel>;
+		auto RefreshSections() -> void;
+		auto SupportsKeyboardFocus() const -> bool override { return ParentOption.expired(); }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnStyleChanged() -> void override
+		{
+			if (Host.expired()) ApplyStyle(FMonaStyleSet::Resolve(GetStyleSet()).Menu);
+		}
 
 	private:
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect) const -> void override
@@ -488,16 +500,17 @@ namespace Durin
 		}
 	};
 
-	class MMenuAnchor::MOption final : public MHorizontalBox
+	class SMenuEntryBlock final : public MHorizontalBox
 	{
 	public:
 		using MWidget::DismissPopup;
 		using MWidget::ShowPopup;
-		auto Child() const -> std::shared_ptr<MMenu> { return std::static_pointer_cast<MMenu>(GetOpenPopup()); }
+		auto Child() const -> std::shared_ptr<SMenuPanel> { return std::dynamic_pointer_cast<SMenuPanel>(GetOpenPopup()); }
 
-		FMonaMenuEntry Entry;
-		std::shared_ptr<const FMonaMenu> Branch;
-		auto Available() const -> bool { return State.Get().bEnabled && State.Get().bVisible; }
+		FMenuEntryBlock Entry;
+		std::shared_ptr<const FMenuEntries> Branch;
+		auto HasBranch() const -> bool { return Branch || Entry.BuildSubMenu; }
+		auto Available() const -> bool { return Entry.Type == EMultiBlockType::MenuEntry && State.Get().bEnabled && State.Get().bVisible; }
 
 		auto IsCurrent() -> bool
 		{
@@ -510,12 +523,20 @@ namespace Durin
 			return false;
 		}
 
-		auto Initialize(const std::shared_ptr<MMenu>& Anchor, size_t InIndex, const FMonaMenuEntry& InEntry, bool Commands) -> void
+		auto Initialize(const std::shared_ptr<SMenuPanel>& Anchor, size_t InIndex, const FMenuEntryBlock& InEntry, bool Commands) -> void
 		{
 			Owner = Anchor;
 			Index = InIndex;
 			Entry = InEntry;
+			if (Entry.Type != EMultiBlockType::MenuEntry)
+			{
+				SetEnabled(false);
+				if (Entry.Type == EMultiBlockType::Heading)
+					AddChild(std::make_shared<MEllipsisLabel>(Entry.Label, &FMonaStyles::Caption), FMonaBoxSize::Fill(), {.Padding = {.Left = 8}});
+				return;
+			}
 			Branch = Entry.SubMenu.Get();
+			SetToolTipText(Entry.ToolTip.Get());
 			Label = std::make_shared<MEllipsisLabel>("", Anchor->Style.Option.Label);
 			AddChild(Label, {.Rule = EMonaSizeRule::StretchContent});
 			if (Commands)
@@ -524,40 +545,43 @@ namespace Durin
 				BranchIcon = std::make_shared<MStateImage>();
 				AddChild(BranchIcon, {}, {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center});
 				AddChild(Hint, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
-				BranchIcon->SetCollapsed(!Branch);
+				BranchIcon->SetCollapsed(!HasBranch());
 				Hint->SetCollapsed(true);
 				auto SetHint = [this](const std::string& Text) {
 					Hint->SetText(Text);
 					Hint->SetCollapsed(Text.empty());
 				};
 				if (Entry.Command)
-					Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
-						[SetHint](FMonaInputChord Value) { SetHint(Value.ToString()); });
-				else if (!Branch) Shortcut.Assign(*this, Entry.Shortcut, SetHint);
+					Chord.Assign(*this, TAttribute<FInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
+						[SetHint](FInputChord Value) { SetHint(Value.ToString()); });
+				else if (!HasBranch()) Shortcut.Assign(*this, Entry.Shortcut, SetHint);
 			}
 			const bool Empty = (Branch && Branch->empty()) || (!Branch && Entry.SubMenu.IsBound());
-			const auto Initial = Empty ? FMonaUIActionState{} : Entry.GetState();
-			if (Entry.Command && !Entry.Label.IsBound()) Label->SetText(Entry.GetLabel(Initial.bChecked));
+			const auto Initial = Empty ? FUIActionState{} : Entry.GetState();
+			if (Entry.UsesCommandLabel()) Label->SetText(Entry.GetLabel(Initial.bChecked));
 			else Label->SetText(Entry.Label);
-			auto Apply = [this](const FMonaUIActionState& Next) {
+			auto Apply = [this](const FUIActionState& Next) {
 				SetEnabled(Next.bEnabled);
 				SetCollapsed(!Next.bVisible);
-				if (Entry.Command && !Entry.Label.IsBound()) Label->SetText(Entry.GetLabel(Next.bChecked));
+				if (Entry.UsesCommandLabel()) Label->SetText(Entry.GetLabel(Next.bChecked));
 				Invalidate(EMonaInvalidateWidgetReason::Paint);
 				if (!Available()) CancelPendingSubMenu();
-				if (auto List = Owner.lock(); IsMounted() && List && !List->Option(List->Highlight)->Available())
-					List->Advance(1);
+				if (auto List = Owner.lock(); IsMounted() && List)
+				{
+					List->RefreshSections();
+					if (!List->Option(List->Highlight)->Available()) List->Advance(1);
+				}
 			};
 			State.Assign(*this, Initial, Apply);
 			if (!Empty && Entry.HasDynamicState())
-				State.Assign(*this, TAttribute<FMonaUIActionState>::CreateLambda([this] { return Entry.GetState(); }), Apply);
+				State.Assign(*this, TAttribute<FUIActionState>::CreateLambda([this] { return Entry.GetState(); }), Apply);
 			OnStyleChanged();
 		}
 		std::shared_ptr<MLabel> Label;
 
 	private:
-		TMonaAttribute<FMonaUIActionState, EMonaInvalidateWidgetReason::None, true> State{FMonaUIActionState{true}};
-		TMonaAttribute<FMonaInputChord, EMonaInvalidateWidgetReason::None> Chord;
+		TMonaAttribute<FUIActionState, EMonaInvalidateWidgetReason::None, true> State{FUIActionState{true}};
+		TMonaAttribute<FInputChord, EMonaInvalidateWidgetReason::None> Chord;
 		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Shortcut;
 		std::shared_ptr<MLabel> Hint;
 		std::shared_ptr<MStateImage> BranchIcon;
@@ -575,6 +599,7 @@ namespace Durin
 		}
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
+			if (Entry.Type == EMultiBlockType::Separator) return {1, 5};
 			auto Size = MHorizontalBox::ComputeDesiredSize();
 			if (auto Anchor = Owner.lock())
 			{
@@ -594,16 +619,25 @@ namespace Durin
 		{
 			if (auto Combo = Owner.lock())
 			{
+				if (Entry.Type == EMultiBlockType::Separator)
+				{
+					const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
+					FMonaStyleSet::Resolve(GetStyleSet()).Separator.Paint(Out, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y + 1}}, Clip);
+					return;
+				}
+				if (Entry.Type == EMultiBlockType::Heading) return;
 				const auto& Option = Combo->Style.Option;
 				const bool Active = Pressed && IsHovered();
 				const auto& Brush = IsEffectivelyEnabled() && !Active && Combo->Highlight == Index
 					? Option.Highlight : Option.Frame.Resolve(*this, Active);
 				Brush.Paint(Out, Bounds, Clip);
 				if (Combo->Selected == Index) Option.Selected.PaintLeft(Out, Bounds, Clip);
-				if (State.Get().bChecked)
+				const auto& Icon = State.Get().bChecked ? Mark : Entry.Icon;
+				if (Icon.Draw != EMonaBrushDraw::None)
 				{
-					const FVector2f Min{Bounds.Min.x + 4, (Bounds.Min.y + Bounds.Max.y - Mark.Size.y) * .5f};
-					Mark.Paint(Out, {Min, Min + Mark.Size}, Clip, GetSurfaceScale());
+					const auto Size = State.Get().bChecked ? Mark.Size : FVector2f{Mark.Size.x, Mark.Size.x};
+					const FVector2f Min{Bounds.Min.x + 4, (Bounds.Min.y + Bounds.Max.y - Size.y) * .5f};
+					Icon.Paint(Out, {Min, Min + Size}, Clip, GetSurfaceScale());
 				}
 			}
 		}
@@ -615,12 +649,12 @@ namespace Durin
 			const bool Inside = Event.Geometry.Contains(Event.Position);
 			if (Inside && Event.Type == EMonaInput::Move && !Pressed)
 			{
-				if (Branch || Combo->Option(Combo->Highlight)->Child())
+				if (HasBranch() || Combo->Option(Combo->Highlight)->Child())
 					RequestSubMenuToggle();
 				else Combo->Choose(Index, true);
 			}
 			if (Event.Type == EMonaInput::CaptureLost)
-				if (auto Host = Combo->Host.lock()) Host->DismissPopup();
+				FinishMenuAction(false, {});
 			auto Reply = HandlePress(Event, Pressed, Inside, [&] { Combo->Choose(Index); });
 			Reply.bFocus = false;
 			return Reply;
@@ -636,12 +670,12 @@ namespace Durin
 			if (auto List = Owner.lock()) List->Choose(Index, true);
 		}
 
-		std::weak_ptr<MMenu> Owner;
+		std::weak_ptr<SMenuPanel> Owner;
 		size_t Index;
 		bool Pressed = false;
 	};
 
-	auto MMenuAnchor::ApplyStyle(const FMonaComboStyle& Value) -> void
+	auto SMenuAnchor::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		ApplyFrame(Value.Button.Frame);
 		if (Style == Value && !GetChildren().empty()) return;
@@ -663,52 +697,54 @@ namespace Durin
 		SetContent(Row, {.Padding = Pad});
 	}
 
-	auto MMenuAnchor::GetMenu() const -> std::shared_ptr<MMenu>
+	auto SMenuAnchor::GetMenu() const -> std::shared_ptr<SMenuPanel>
 	{
-		return std::static_pointer_cast<MMenu>(GetOpenPopup());
+		return std::dynamic_pointer_cast<SMenuPanel>(GetOpenPopup());
 	}
 
-	auto MMenuAnchor::MMenu::Option(size_t Index) const -> std::shared_ptr<MOption>
+	auto SMenuPanel::Option(size_t Index) const -> std::shared_ptr<SMenuEntryBlock>
 	{
-		return std::static_pointer_cast<MOption>(GetChildren()[Index]);
+		return std::static_pointer_cast<SMenuEntryBlock>(GetChildren()[Index]);
 	}
 
-	auto MMenuAnchor::MMenu::Deepest() -> std::shared_ptr<MMenu>
+	auto SMenuPanel::Deepest() -> std::shared_ptr<SMenuPanel>
 	{
-		auto Level = std::static_pointer_cast<MMenu>(shared_from_this());
+		auto Level = std::static_pointer_cast<SMenuPanel>(shared_from_this());
 		while (auto Child = Level->Option(Level->Highlight)->Child()) Level = Child;
 		return Level;
 	}
 
-	auto MMenuAnchor::MMenu::ApplyStyle(const FMonaComboStyle& Value) -> void
+	auto SMenuPanel::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		Style = Value;
-		for (size_t I = 0; I < GetChildren().size(); ++I) Option(I)->Label->SetStyle(Style.Option.Label);
+		for (size_t I = 0; I < GetChildren().size(); ++I)
+			if (auto Label = Option(I)->Label) Label->SetStyle(Style.Option.Label);
 		if (auto Child = Option(Highlight)->Child()) Child->ApplyStyle(Value);
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
-	auto MMenuAnchor::MMenu::Initialize(const std::shared_ptr<MMenuAnchor>& Anchor, const FMonaMenu& Entries, bool Commands) -> void
+	auto SMenuPanel::Initialize(const std::shared_ptr<SMenuAnchor>& Anchor, const FMenuEntries& Entries, bool Commands) -> void
 	{
 		Host = Anchor;
-		if (ParentOption.expired() && Anchor->Current)
+		if (Anchor && ParentOption.expired() && Anchor->Current)
 			TargetCurrent.Assign(*this, TAttribute<bool>::CreateLambda(Anchor->Current), [this](bool Valid) {
 				if (auto Menu = Host.lock(); !Valid && Menu) Menu->DismissPopup();
 			});
-		Style = Anchor->Style;
-		auto Self = std::static_pointer_cast<MMenu>(shared_from_this());
+		Style = Anchor ? Anchor->Style : FMonaStyleSet::Resolve(GetStyleSet()).Menu;
+		auto Self = std::static_pointer_cast<SMenuPanel>(shared_from_this());
 		for (size_t I = 0; I < Entries.size(); ++I)
 		{
-			auto Item = std::make_shared<MOption>();
+			auto Item = std::make_shared<SMenuEntryBlock>();
 			Item->Initialize(Self, I, Entries[I], Commands);
 			AddChild(Item);
 		}
+		RefreshSections();
 		Highlight = Selected.value_or(0);
 		if (!Option(Highlight)->Available()) Advance(1);
 		else RevealRow(Highlight);
 	}
 
-	auto MMenuAnchor::MMenu::Advance(int Direction) -> void
+	auto SMenuPanel::Advance(int Direction) -> void
 	{
 		Option(Highlight)->DismissPopup();
 		for (size_t I = 0; I < GetChildren().size(); ++I)
@@ -720,13 +756,12 @@ namespace Durin
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
-	auto MMenuAnchor::MMenu::Choose(size_t Index, bool Hover) -> void
+	auto SMenuPanel::Choose(size_t Index, bool Hover) -> void
 	{
 		auto Anchor = Host.lock();
-		if (!Anchor) return;
-		if (Anchor->Current && !Anchor->Current()) return Anchor->DismissPopup();
+		if (Anchor && Anchor->Current && !Anchor->Current()) return Anchor->DismissPopup();
 		auto Row = Option(Index);
-		if (Hover && Highlight == Index && (!Row->Branch || Row->Child())) return;
+		if (Hover && Highlight == Index && (!Row->HasBranch() || Row->Child())) return;
 		if (!Row->IsCurrent()) return;
 		if (Highlight != Index)
 		{
@@ -734,24 +769,115 @@ namespace Durin
 			Highlight = Index;
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
-		if (auto Model = Row->Branch)
+		if (Row->HasBranch())
 		{
-			if (Row->Child() || Model->empty()) return;
-			auto Child = std::make_shared<MMenu>();
+			if (Row->Child() || (Hover && Row->Entry.bOpenOnClick)) return;
+			auto Model = Row->Branch;
+			if (Row->Entry.BuildSubMenu) Model = std::make_shared<const FMenuEntries>(Row->Entry.BuildSubMenu());
+			if (!Model || Model->empty() || !Row->IsCurrent()) return;
+			auto Child = std::make_shared<SMenuPanel>();
 			Child->ParentOption = Row;
 			Child->Initialize(Anchor, *Model);
 			Row->ShowPopup(Child);
 		}
 		else if (!Hover)
 		{
-			auto Current = Anchor->Current;
-			Anchor->DismissPopup();
-			if (!Select) Row->Entry.Execute(Current);
-			else if (Index != Selected) Select(Index);
+			auto Current = Anchor ? Anchor->Current : FUICommandList::FGuard{};
+			auto Run = [Entry = Row->Entry, Current, Select = Select, Index, Selected = Selected] {
+				if (!Select) Entry.Execute(Current);
+				else if (Index != Selected) Select(Index);
+			};
+			if (Row->Entry.bCloseAfterSelection) FinishMenuAction(Row->Entry.bCloseSelfOnly, std::move(Run));
+			else Run();
 		}
 	}
 
-	auto MMultiBoxWidget::SwitchAdjacent(const MMenuAnchor& From, int Direction) -> bool
+	auto SMenuPanel::RefreshSections() -> void
+	{
+		// Only a nonempty section contributes a heading. Between visible groups keep one divider.
+		std::shared_ptr<SMenuEntryBlock> Heading, Separator;
+		bool HaveAction = false;
+		for (size_t I = 0; I < GetChildren().size(); ++I)
+		{
+			auto Row = Option(I);
+			switch (Row->Entry.Type)
+			{
+			case EMultiBlockType::Heading:
+				if (Heading) Heading->SetCollapsed(true);
+				Heading = Row;
+				break;
+			case EMultiBlockType::Separator:
+				if (Heading) Heading->SetCollapsed(true);
+				Heading.reset();
+				if (Separator) Separator->SetCollapsed(true);
+				Separator = Row;
+				break;
+			default:
+				if (Row->IsCollapsed()) break;
+				if (Heading) Heading->SetCollapsed(false);
+				if (Separator) Separator->SetCollapsed(!HaveAction);
+				Heading.reset();
+				Separator.reset();
+				HaveAction = true;
+				break;
+			}
+		}
+		if (Heading) Heading->SetCollapsed(true);
+		if (Separator) Separator->SetCollapsed(true);
+	}
+
+	auto SMenuPanel::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		const auto Direction = Event.GetNavigation();
+		const auto Action = Event.GetAction();
+		if (Direction == EMonaNavigation::None && Action == EMonaAction::None) return MScrollBox::OnInput(Event);
+		auto Level = Deepest();
+		if (Action == EMonaAction::Back || Direction == EMonaNavigation::Left)
+		{
+			if (auto Parent = Level->ParentOption.lock()) Parent->DismissPopup();
+			else FinishMenuAction(false, {});
+		}
+		else if (Direction == EMonaNavigation::Down || Direction == EMonaNavigation::Up)
+			Level->Advance(Direction == EMonaNavigation::Down ? 1 : -1);
+		else if (Action == EMonaAction::Accept || (Direction == EMonaNavigation::Right && Level->Option(Level->Highlight)->HasBranch()))
+			Level->Choose(Level->Highlight);
+		return {.bHandled = true};
+	}
+
+	auto FMenuBuilder::MakeWidget() const -> std::shared_ptr<MWidget>
+	{
+		if (std::ranges::none_of(Entries, [](const auto& Entry) {
+			return Entry.Type == EMultiBlockType::MenuEntry && Entry.GetState().bVisible;
+		})) return {};
+		auto Panel = std::make_shared<SMenuPanel>();
+		Panel->Initialize({}, Entries);
+		return Panel;
+	}
+
+	auto SComboButton::Create(std::string Text, FOnGetContent Content, FOnIsOpenChanged Changed) -> std::shared_ptr<SComboButton>
+	{
+		auto Button = std::make_shared<SComboButton>();
+		Button->Caption = std::make_shared<MLabel>(std::move(Text));
+		Button->SetOnGetMenuContent(std::move(Content));
+		Button->SetOnMenuOpenChanged(std::move(Changed));
+		Button->InitializeStyle({});
+		return Button;
+	}
+
+	auto SMenuAnchor::SetIsOpen(bool Open, bool FocusMenu, int32 User) -> void
+	{
+		if (Open == IsOpen()) return;
+		if (Open) OpenMenu(FocusMenu, User);
+		else DismissPopup();
+	}
+
+	auto SMenuAnchor::OnPopupOpened() -> void
+	{
+		if (Arrow) Arrow->SetAlternate(true);
+		if (OnMenuOpenChanged) OnMenuOpenChanged(true);
+	}
+
+	auto MMultiBoxWidget::SwitchAdjacent(const SMenuAnchor& From, int Direction) -> bool
 	{
 		const auto& Items = GetCommands();
 		const auto It = std::ranges::find(Items, &From, &std::shared_ptr<MWidget>::get);
@@ -760,7 +886,7 @@ namespace Durin
 		for (size_t Step = 1; Step < Items.size(); ++Step)
 		{
 			Index = (Index + (Direction > 0 ? 1 : Items.size() - 1)) % Items.size();
-			auto Menu = std::dynamic_pointer_cast<MMenuAnchor>(Items[Index]);
+			auto Menu = std::dynamic_pointer_cast<SMenuAnchor>(Items[Index]);
 			if (!Menu || !Menu->IsEffectivelyEnabled() || !Menu->GetArrangedGeometry().IsArranged()) continue;
 			Menu->OpenMenu();
 			return true;
@@ -768,41 +894,54 @@ namespace Durin
 		return false;
 	}
 
-	auto MMenuAnchor::GetMenuOwner() const -> std::shared_ptr<MWidget>
+	auto SMenuAnchor::GetMenuOwner() const -> std::shared_ptr<MWidget>
 	{
 		return MenuOwner.lock();
 	}
 
-	auto MMenuAnchor::OpenMenu() -> void
+	auto SMenuAnchor::OpenMenu(bool FocusMenu, int32 User) -> void
 	{
 		bOpenedByHover = false;
 		if (Capture) Current = Capture();
 		if (Current && !Current()) return;
-		auto List = std::make_shared<MMenu>();
-		List->Selected = Selected.Get();
-		List->Select = Select;
-		auto Self = std::static_pointer_cast<MMenuAnchor>(shared_from_this());
 		if (OnGetMenuContent)
 		{
-			auto Entries = OnGetMenuContent();
+			auto Content = OnGetMenuContent();
+			if (Content && (!Current || Current()))
+				ShowPopup(Content, FocusMenu && std::dynamic_pointer_cast<SMenuPanel>(Content) ? Content : nullptr, User);
+			return;
+		}
+		if (!HasMenuContent()) return;
+		auto List = std::make_shared<SMenuPanel>();
+		List->Selected = Selected.Get();
+		List->Select = Select;
+		auto Self = std::static_pointer_cast<SMenuAnchor>(shared_from_this());
+		if (OnGetEntries)
+		{
+			auto Entries = OnGetEntries();
 			if (Entries.empty() || (Current && !Current())) return;
 			List->Initialize(Self, Entries);
 		}
 		else List->Initialize(Self, Options, bCommandMenu);
-		if (ShowPopup(List) && Arrow) Arrow->SetAlternate(true);
+		ShowPopup(List, {}, User);
 	}
 
-	auto MMenuAnchor::OnPopupDismissed() -> void
+	auto SMenuAnchor::OnPopupDismissed() -> void
 	{
 		Current = {};
 		bOpenedByHover = false;
 		if (Arrow) Arrow->SetAlternate(false);
+		if (OnMenuOpenChanged) OnMenuOpenChanged(false);
 	}
 
-	auto MMenuAnchor::Activate(EMonaInputSource Source) -> void
+	auto SMenuAnchor::Activate(EMonaInputSource Source) -> void
 	{
 		auto List = GetMenu();
-		if (!List) return OpenMenu();
+		if (!List)
+		{
+			if (IsOpen()) return DismissPopup();
+			return OpenMenu();
+		}
 		if (Source == EMonaInputSource::Pointer)
 		{
 			// A click can follow the move which just switched to this heading.
@@ -813,7 +952,7 @@ namespace Durin
 		Active->Choose(Active->Highlight);
 	}
 
-	auto MMenuAnchor::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto SMenuAnchor::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (!HasMenuContent()) return {};
 		auto List = GetMenu();
@@ -844,7 +983,7 @@ namespace Durin
 		if (List && Direction == EMonaNavigation::Right)
 		{
 			auto Active = List->Deepest();
-			if (Active->Option(Active->Highlight)->Branch) Active->Choose(Active->Highlight);
+			if (Active->Option(Active->Highlight)->HasBranch()) Active->Choose(Active->Highlight);
 			else if (auto Bar = MenuOwner.lock()) Bar->SwitchAdjacent(*this, 1);
 			return {.bHandled = true};
 		}

@@ -141,7 +141,7 @@ namespace Durin::MaterialEditor
 	}
 
 	auto MMaterialGraph::WithMenu(std::shared_ptr<const FMaterialGraphCommands> InCommands,
-		std::weak_ptr<const FMonaUICommandList> Parent) -> std::shared_ptr<MWidget>
+		std::weak_ptr<const FUICommandList> Parent) -> std::shared_ptr<MWidget>
 	{
 		Commands = std::move(InCommands);
 		Actions = Commands->Bind(std::static_pointer_cast<MMaterialGraph>(shared_from_this()), std::move(Parent));
@@ -189,7 +189,7 @@ namespace Durin::MaterialEditor
 			if (!Focus) Focus = Row;
 			Box->AddChild(Row);
 		};
-		auto CommandButton = [&](const FMonaUICommand& Command) {
+		auto CommandButton = [&](const std::shared_ptr<const FUICommandInfo>& Command) {
 			if (!Actions->CanExecuteAction(Command)) return;
 			Button(Command->GetLabel(), [List = Actions, Command](FCanvas&, auto*) {
 				List->TryExecuteAction(Command);

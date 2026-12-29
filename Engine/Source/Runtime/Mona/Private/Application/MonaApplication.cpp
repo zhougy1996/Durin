@@ -6,7 +6,7 @@
 #include "Templates/GuardValue.h"
 #include "Threading/RunnableThread.h"
 #include "Rendering/MonaElementBatcher.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 
 #include "Profiling/Profiling.h"
 
@@ -702,7 +702,7 @@ namespace Durin::Mona
 	}
 
 	auto FSlateApplication::BindEmbeddedInput(const std::shared_ptr<FGenericWindow>& Window,
-		const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool
+		const std::shared_ptr<const FUICommandList>& Commands) -> bool
 	{
 		if (!Window || !Commands || RetiredWindows.contains(Window)) return false;
 		std::erase_if(GameWindows, [](const auto& Entry) { return Entry.first.expired(); });
@@ -745,7 +745,7 @@ namespace Durin::Mona
 	}
 
 	auto FSlateApplication::BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
-		const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool
+		const std::shared_ptr<const FUICommandList>& Commands) -> bool
 	{
 		if (!Window || !Commands || Surfaces.contains(Window.get()) || std::ranges::contains(WindowDestroyQueue, Window)) return false;
 		const auto Native = Window->GetNativeWindow();

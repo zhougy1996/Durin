@@ -4,7 +4,7 @@
 #include "DObject/WeakObjectPtr.h"
 namespace Durin { class DEditorEngine; }
 
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Client/ViewportClient.h"
 #include "BufferVisualizationCapture.h"
 #include "SceneViewProjection.h"
@@ -35,8 +35,8 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		auto BindCommands(const std::shared_ptr<const FLevelEditorCommands>& InCommands) -> void;
 		auto GetCommands() const { return Commands.lock(); }
-		auto GetGizmoActions() const -> std::weak_ptr<const FMonaUICommandList> { return GizmoActions; }
-		auto TryGizmoCommand(const FMonaUICommand& Command) -> bool;
+		auto GetGizmoActions() const -> std::weak_ptr<const FUICommandList> { return GizmoActions; }
+		auto TryGizmoCommand(const std::shared_ptr<const FUICommandInfo>& Command) -> bool;
 		static constexpr float DefaultNearClip = static_cast<float>(SceneViewProjection::DefaultPerspectiveNearClip);
 		static constexpr float DefaultFarClip = static_cast<float>(SceneViewProjection::DefaultPerspectiveFarClip);
 		static constexpr float DefaultViewFadeStart = static_cast<float>(SceneViewProjection::DefaultViewFadeStart);
@@ -106,7 +106,7 @@ namespace Durin::LevelEditor
 
 	private:
 		std::weak_ptr<const FLevelEditorCommands> Commands;
-		std::shared_ptr<FMonaUICommandList> GizmoActions;
+		std::shared_ptr<FUICommandList> GizmoActions;
 		std::shared_ptr<FBufferVisualizationCapture> PendingCapture;
 		FIntPoint CaptureExtent{};
 		std::string CaptureStatus;

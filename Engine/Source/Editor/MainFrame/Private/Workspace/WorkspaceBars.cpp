@@ -1,7 +1,7 @@
 #include "Workspace/WorkspaceShell.h"
 
 #include "Framework/Application/SlateApplication.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Workspace/WorkspaceMenus.h"
 #include "Docking/MDockingArea.h"
 #include "EditorHostWindows.h"
@@ -9,7 +9,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MMultiBoxWidget.h"
-#include "Widgets/MonaMultiBoxBuilder.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 
 namespace Durin::MainFrame
 {
@@ -21,7 +21,7 @@ namespace Durin::MainFrame
 			Compact.Assign(*this, TAttribute<bool>::CreateLambda([this] { return GetSurfaceSize().x < 620; }));
 		}
 		auto IsCompact() const -> bool { return Compact.Get(); }
-		FMonaMultiBoxBuilder::FExtension Playback;
+		FMultiBoxBuilder::FExtension Playback;
 
 	private:
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None, true> Compact;
@@ -32,55 +32,47 @@ namespace Durin::MainFrame
 		const auto Weak = weak_from_this();
 		auto Root = std::make_shared<MVerticalBox>();
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-		auto Commands = std::make_shared<MMultiBoxWidget>();
-		Menus->AddChild(Commands, FMonaBoxSize::Fill(), {.Padding = {5, 2, 5, 2}});
 		const auto Manager = LevelTabs();
 		auto Toolbar = std::make_shared<MWorkspaceToolbar>(DockArea == Manager->GetPrimaryArea());
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id) {
-			return FMonaMenuEntry::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
+			return FMenuEntryBlock::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
 				auto Self = Weak.lock();
 				return Self && Self->Activate();
 			});
 		};
 
-		FMonaMultiBoxBuilder::FOverflowItems Overflow;
+		FMenuBarBuilder Bar(Actions);
 		auto Assets = std::make_shared<FWorkspaceAssetMenus>();
-		auto Menu = [&](std::string Title, auto Items) {
-			return MMenuAnchor::CreateMenu(std::move(Title), std::move(Items),
-				[Actions, Assets, Owner = Toolkit] {
-					if (auto Session = Owner.lock())
-						if (auto* Host = Session->GetAssetEditorSubsystem()) Assets->Capture(*Host);
-					return Actions->CaptureTarget();
-				});
-		};
-		auto SubMenu = [Assets](const char* Label, auto Member) -> FMonaMenuEntry {
-			return {.Label = Label, .SubMenu = TAttribute<std::shared_ptr<const FMonaMenu>>::CreateLambda(
+		Bar.SetCapture([Actions, Assets, Owner = Toolkit] {
+			if (auto Session = Owner.lock())
+				if (auto* Host = Session->GetAssetEditorSubsystem()) Assets->Capture(*Host);
+			return Actions->CaptureTarget();
+		});
+		auto SubMenu = [Assets](const char* Label, auto Member) -> FMenuEntryBlock {
+			return {.Label = Label, .SubMenu = TAttribute<std::shared_ptr<const FMenuEntries>>::CreateLambda(
 				[Assets, Member] { return Assets.get()->*Member; })};
 		};
-		auto Group = [&](std::string Title, FMonaMenu Entries) {
-			auto Branch = std::make_shared<const FMonaMenu>(std::move(Entries));
-			auto Anchor = Menu(Title, [Branch] { return *Branch; });
-			if (Commands->AddMenu(Anchor))
-				Overflow.emplace_back(Anchor, FMonaMenuEntry{.Label = std::move(Title), .SubMenu = Branch});
-			return Anchor;
+		auto Group = [&](std::string Title, FMenuEntries Entries) {
+			Bar.AddPullDownMenu(std::move(Title), {}, [Entries = std::move(Entries)](FMenuBuilder& Builder) {
+				for (const auto& Entry : Entries) Builder.AddMenuEntry(Entry);
+			});
 		};
 		const auto Save = Command("EditorHistory", "SaveCurrent");
 		const auto Undo = Command("EditorHistory", "Undo"), Redo = Command("EditorHistory", "Redo");
 		const auto Play = Command("PlayWorld", "Toggle"), Pause = Command("PlayWorld", "Pause");
 		const auto Step = Command("PlayWorld", "Step");
-		FMonaMultiBoxBuilder Tools;
+		FMultiBoxBuilder Tools;
 		Tools.AddSection("History", {Save, Undo, Redo});
 		Tools.AddSection("Play", {Play});
 		Toolbar->Playback = Tools.Extend("Play", {Pause, Step});
-		auto File = Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
+		Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
 			Command("LevelEditor", "CloseLevel"), SubMenu("Recent Assets", &FWorkspaceAssetMenus::Recent),
 			Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
-		if (!DockArea->GetManagedWindow()) FileMenu = File;
-		FMonaMenu Level{Command("LevelEditor", "EditLevel"), Command("LevelEditor", "RootGameMode"),
+		FMenuEntries Level{Command("LevelEditor", "EditLevel"), Command("LevelEditor", "RootGameMode"),
 			Command("LevelEditor", "EnableWorldPartition")};
 		Group("Edit", {Undo, Redo, Command("LevelEditor", "EditMode"),
-			{.Label = "Level", .SubMenu = std::make_shared<const FMonaMenu>(std::move(Level))},
+			{.Label = "Level", .SubMenu = std::make_shared<const FMenuEntries>(std::move(Level))},
 			Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"), Command("MainFrame", "Plugins")});
 		auto Playback = Tools.MakeMenu("Play");
 		Playback.insert(Playback.end(), {Command("LevelEditor", "StartAtCamera"),
@@ -89,7 +81,7 @@ namespace Durin::MainFrame
 		Group("Play", std::move(Playback));
 		Group("Tools", {Command("MainFrame", "Python"), Command("MainFrame", "Upgrade")});
 
-		FMonaMenu Panels;
+		FMenuEntries Panels;
 		for (const auto& Panel : Manager->GetProfile().Panels)
 		{
 			if (Panel.Role == Dock::ETabRole::Nomad) continue;
@@ -108,7 +100,7 @@ namespace Durin::MainFrame
 		Panels.push_back(Command("MainFrame", "Activity"));
 		Panels.push_back(SubMenu("Editors", &FWorkspaceAssetMenus::Editors));
 		auto FloatMenu = [Weak] {
-			FMonaMenu Entries;
+			FMenuEntries Entries;
 			auto Self = Weak.lock();
 			if (!Self) return Entries;
 			auto& Tabs = *Self->LevelTabs();
@@ -135,21 +127,23 @@ namespace Durin::MainFrame
 			}
 			return Entries;
 		};
-		Panels.push_back({.Label = "Float Panel", .SubMenu = TAttribute<std::shared_ptr<const FMonaMenu>>::CreateLambda(
-			[FloatMenu] { return std::make_shared<const FMonaMenu>(FloatMenu()); })});
-		FMonaMenu Reset{
+		Panels.push_back({.Label = "Float Panel", .SubMenu = TAttribute<std::shared_ptr<const FMenuEntries>>::CreateLambda(
+			[FloatMenu] { return std::make_shared<const FMenuEntries>(FloatMenu()); })});
+		FMenuEntries Reset{
 			{"Level Editor", {[Weak] { if (auto Self = Weak.lock()) Self->ResetLevel(); }}},
 			Command("MainFrame", "ResetHost"), SubMenu("Asset Editor", &FWorkspaceAssetMenus::Reset)};
-		Panels.push_back({.Label = "Reset Layout", .SubMenu = std::make_shared<const FMonaMenu>(std::move(Reset))});
+		Panels.push_back({.Label = "Reset Layout", .SubMenu = std::make_shared<const FMenuEntries>(std::move(Reset))});
 		Group("Window", std::move(Panels));
 		Group("Help", {Command("MainFrame", "About")});
-		Commands->SetOverflow(Menu("Commands", FMonaMultiBoxBuilder::MakeOverflow(std::move(Overflow))));
+		auto Commands = std::static_pointer_cast<MMultiBoxWidget>(Bar.MakeWidget());
+		if (!DockArea->GetManagedWindow()) FileMenu = Commands->GetFirstMenu();
+		Menus->AddChild(Commands, FMonaBoxSize::Fill(), {.Padding = {5, 2, 5, 2}});
 
 		auto Compact = TAttribute<bool>::CreateLambda([WeakBar = std::weak_ptr(Toolbar)] {
 			auto Bar = WeakBar.lock();
 			return Bar && Bar->IsCompact();
 		});
-		auto Buttons = Tools.MakeToolBar([&](const FMonaMenuEntry& Entry) {
+		auto Buttons = Tools.MakeToolBar([&](const FMenuEntryBlock& Entry) {
 			auto Tool = [&](EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
 				return MNew<MEditorTool>({Entry, Icon}, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
 			};

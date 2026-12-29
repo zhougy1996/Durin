@@ -4,7 +4,7 @@
 #include "EditorToolbar.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MViewport.h"
-#include "Widgets/MonaMultiBoxBuilder.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Viewport/MLevelViewport.h"
 #include "Viewport/ViewportContextMenu.h"
 #include "Viewport/ViewportStatistics.h"
@@ -32,7 +32,7 @@ namespace Durin::LevelEditor
 	{
 	public:
 		auto Build(const std::shared_ptr<MLevelViewport>& Image, const std::shared_ptr<MCameraPreview>& Camera,
-			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FMonaUICommandList> Gizmo,
+			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FUICommandList> Gizmo,
 			const std::shared_ptr<FViewportRenderOptions>& Options) -> void
 		{
 			Scene = Image;
@@ -43,15 +43,15 @@ namespace Durin::LevelEditor
 			Options->Attach(Bar, Stack, Scene);
 			auto Tools = std::make_shared<MClippingHorizontalBox>();
 			Bar->AddChild(Tools, FMonaBoxSize::Fill());
-			FMonaMultiBoxBuilder::FOverflowItems Overflow;
+			FMultiBoxBuilder::FOverflowItems Overflow;
 			if (Commands)
 			{
 				auto Owner = std::weak_ptr(std::static_pointer_cast<MLevelViewportPane>(shared_from_this()));
 				auto Args = MEditorTool::FArguments{}
 					.Compact_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->Compact; })
 					.IsEnabled_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; });
-				auto Add = [&](FMonaUICommand Command, EEditorIcon Icon, std::weak_ptr<const FMonaUICommandList> List) {
-					auto Entry = FMonaMenuEntry::FromCommand(List, Command, [Owner] {
+				auto Add = [&](std::shared_ptr<const FUICommandInfo> Command, EEditorIcon Icon, std::weak_ptr<const FUICommandList> List) {
+					auto Entry = FMenuEntryBlock::FromCommand(List, Command, [Owner] {
 						auto Pane = Owner.lock();
 						if (!Pane || !Pane->AllowExecution || !Pane->Scene->IsMounted()) return false;
 						Pane->Scene->RequestFocus();
@@ -67,7 +67,7 @@ namespace Durin::LevelEditor
 				Add(Commands->Scale, EEditorIcon::Scale, Gizmo);
 				Tools->AddCommand(std::make_shared<MEditorDivider>(), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 				Add(Commands->FocusSelection, EEditorIcon::Frame,
-					std::shared_ptr<const FMonaUICommandList>(Commands, &Commands->Viewport));
+					std::shared_ptr<const FUICommandList>(Commands, &Commands->Viewport));
 			}
 			auto Readouts = std::make_shared<MHorizontalBox>();
 			auto Flexible = std::make_shared<MSizeBox>();
@@ -87,10 +87,10 @@ namespace Durin::LevelEditor
 			Readouts->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}},
 				{.Vertical = EMonaAlign::Center});
 			Tools->AddCommand(Readouts);
-			Overflow.emplace_back(Readouts, FMonaMenuEntry{
+			Overflow.emplace_back(Readouts, FMenuEntryBlock{
 				.Label = TAttribute<std::string>::CreateLambda([Rate = Rate] { return Rate->GetText(); }),
 				.Action = {ToggleSummary}});
-			auto More = MMenuAnchor::CreateMenu("…", FMonaMultiBoxBuilder::MakeOverflow(std::move(Overflow)));
+			auto More = SMenuAnchor::CreateMenu("…", FMultiBoxBuilder::MakeOverflow(std::move(Overflow)));
 			More->SetName("ViewportOverflow");
 			More->SetToolTipText("More viewport actions");
 			Tools->SetOverflow(More, true);

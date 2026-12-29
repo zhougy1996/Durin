@@ -586,7 +586,7 @@ namespace Durin::MaterialEditor
 		auto Tools = std::make_shared<MHorizontalBox>();
 		if (!GraphCommands) GraphCommands = std::make_shared<FMaterialGraphCommands>();
 		auto Graph = GraphWidget->WithMenu(GraphCommands, GetHistoryCommands().Actions);
-		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const FMonaUICommand& Command) {
+		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const std::shared_ptr<const FUICommandInfo>& Command) {
 			Tools->AddChild(MNew<MButton>({.Caption = Command->GetLabel(), .OnClick = [Actions, Command] { Actions->TryExecuteAction(Command); }}));
 		};
 		if (!IsReadOnly())

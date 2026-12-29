@@ -76,7 +76,7 @@ namespace Durin::LevelEditor
 		class MComponentTree final : public MVerticalBox
 		{
 		public:
-			std::shared_ptr<FMonaUICommandList> Commands;
+			std::shared_ptr<FUICommandList> Commands;
 			static constexpr float RowHeight = MTreeRow::CompactHeight;
 			std::shared_ptr<MSizeBox> Box = std::make_shared<MSizeBox>();
 			std::shared_ptr<MTreeView> Tree;
@@ -99,7 +99,7 @@ namespace Durin::LevelEditor
 				if (std::exchange(RestoreFocus, false)) Tree->RequestFocus();
 			}
 
-			auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
+			auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
 			{
 				return Tree->HasFocus() ? Commands : nullptr;
 			}
@@ -790,7 +790,7 @@ namespace Durin::LevelEditor
 		Header->AddChild(Toolbar, {}, {.Padding = PanelToolbarPadding});
 		auto Search = Selection.bMultiple ? nullptr : BuildTree(*Actor, Header);
 		auto Buttons = std::make_shared<MHorizontalBox>();
-		FMonaMenu Items;
+		FMenuEntries Items;
 		if (Search)
 		{
 			auto Toggle = [Search] {
@@ -823,7 +823,7 @@ namespace Durin::LevelEditor
 			Buttons->AddChild(Button);
 			Items.push_back({"Add Component", {Add}});
 		}
-		auto More = MMenuAnchor::CreateMenu("…", std::move(Items));
+		auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
 		More->SetToolTipText("Actor actions");
 		Toolbar->SetContent(MNew<MResponsiveRow>({.Field = Bar, .Choices = {{Buttons, 90, Lock}, {More, 44}}}));
 		ReplayScroll.reset();

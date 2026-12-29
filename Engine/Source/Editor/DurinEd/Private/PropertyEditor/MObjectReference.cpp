@@ -24,8 +24,8 @@ namespace Durin::PropertyEditor
 	public:
 		std::shared_ptr<MSizeBox> Preview = std::make_shared<MSizeBox>();
 		std::shared_ptr<MHorizontalBox> Tools = std::make_shared<MHorizontalBox>();
-		std::shared_ptr<MMenuAnchor> Menu;
-		FMonaMenu Commands;
+		std::shared_ptr<SMenuAnchor> Menu;
+		FMenuEntries Commands;
 		float CompactSize = 24.f;
 
 	private:
@@ -127,8 +127,8 @@ namespace Durin::PropertyEditor
 		auto ActionsRow = Presentation.ResetLabel.empty() ? Line : std::make_shared<MHorizontalBox>();
 		ActionsRow->AddChild(Line->Tools, {}, {.Vertical = EMonaAlign::Center});
 		Row->ResetLabel = std::move(Presentation.ResetLabel);
-		Row->Menu = MMenuAnchor::CreateMenu("…", [Weak, Host = std::weak_ptr(Line)] {
-			FMonaMenu Items;
+		Row->Menu = SMenuAnchor::CreateMenu("…", [Weak, Host = std::weak_ptr(Line)] {
+			FMenuEntries Items;
 			auto Self = Weak.lock();
 			if (!Self) return Items;
 			if (auto Line = Host.lock(); Line && Line->Tools->IsCollapsed()) Items = Line->Commands;

@@ -1,5 +1,5 @@
 #include "Widgets/MListView.h"
-#include "Application/MonaInputBindingManager.h"
+#include "Framework/Commands/InputBindingManager.h"
 
 namespace Durin
 {
@@ -287,7 +287,7 @@ namespace Durin
 		const bool KeyDown = Event.Type == EMonaInput::KeyDown;
 		const auto SelectAllChord = SelectAllCommand ? SelectAllCommand->ActiveChord : MonaSelectAllChord;
 		if (KeyDown && Multi && (!SelectAllCommand || SelectAllCommand->bRegistered)
-			&& Event.Key != EKey::None && SelectAllChord == FMonaInputChord{Event.Key, Event.Mods})
+			&& Event.Key != EKey::None && SelectAllChord == FInputChord{Event.Key, Event.Mods})
 		{
 			if (!Event.bRepeat)
 			{

@@ -109,12 +109,12 @@ namespace Durin
 	auto MDocumentTabWell::Create(FAssetEditorToolkit& Owner) -> std::shared_ptr<MDocumentTabWell>
 	{
 		auto Well = std::shared_ptr<MDocumentTabWell>(new MDocumentTabWell(Owner));
-		Well->Menu = MMenuAnchor::CreateMenu("Documents", [Weak = std::weak_ptr(Well)] {
+		Well->Menu = SMenuAnchor::CreateMenu("Documents", [Weak = std::weak_ptr(Well)] {
 			auto Self = Weak.lock();
-			return Self ? Self->MakeMenu() : FMonaMenu{};
+			return Self ? Self->MakeMenu() : FMenuEntries{};
 		}, [Weak = Well->Editor] {
 			if (auto Owner = Weak.lock()) return Owner->CaptureCommandTarget();
-			return FMonaUICommandList::FGuard([] { return false; });
+			return FUICommandList::FGuard([] { return false; });
 		});
 		Well->Menu->SetName("Documents");
 		Well->AddChild(Well->Menu, {}, {.Vertical = EMonaAlign::Center});
@@ -181,11 +181,11 @@ namespace Durin
 		else Menu->RequestFocus();
 	}
 
-	auto MDocumentTabWell::MakeMenu() const -> FMonaMenu
+	auto MDocumentTabWell::MakeMenu() const -> FMenuEntries
 	{
 		auto Owner = Editor.lock();
 		if (!Owner || !Owner->IsActiveEditor()) return {};
-		FMonaMenu Entries;
+		FMenuEntries Entries;
 		for (const auto& Tab : Tabs)
 		{
 			const auto Key = Tab->Key;

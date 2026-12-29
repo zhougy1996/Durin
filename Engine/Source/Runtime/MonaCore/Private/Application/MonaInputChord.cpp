@@ -1,8 +1,8 @@
-#include "Application/MonaInputBindingManager.h"
+#include "Framework/Commands/InputBindingManager.h"
 
 namespace Durin
 {
-	auto FMonaInputChord::ToString() const -> std::string
+	auto FInputChord::ToString() const -> std::string
 	{
 		if (Key == EKey::None) return {};
 		std::string Text;

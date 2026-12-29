@@ -16,7 +16,7 @@
 namespace Durin
 {
 	class FMonaStyleSet;
-	class FMonaUICommandList;
+	class FUICommandList;
 	class MWidget;
 }
 
@@ -80,10 +80,10 @@ namespace Durin::Mona
 		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
 		// Isolate a native game viewport from UI input. Only the supplied host actions precede gameplay.
 		MONA_API auto BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
-			const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool;
+			const std::shared_ptr<const FUICommandList>& Commands) -> bool;
 		// A shared host loans both devices to its viewport only during capture.
 		MONA_API auto BindEmbeddedInput(const std::shared_ptr<FGenericWindow>& Window,
-			const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool;
+			const std::shared_ptr<const FUICommandList>& Commands) -> bool;
 		MONA_API auto CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool;
 		MONA_API auto ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void;
 		MONA_API auto PrepareSurfaces() -> void;
@@ -244,7 +244,7 @@ namespace Durin::Mona
 
 		struct FGameWindowInput
 		{
-			std::weak_ptr<const FMonaUICommandList> Commands;
+			std::weak_ptr<const FUICommandList> Commands;
 			bool bEmbedded = false;
 			// A press stays with its original recipient through release, even across a pause.
 			enum class EOwner : uint8 { Game, Editor, Consumed };

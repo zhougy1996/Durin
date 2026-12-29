@@ -18,7 +18,7 @@ namespace Durin
 {
 	FAssetEditorToolkit::FAssetEditorToolkit() = default;
 
-	auto FAssetEditorToolkit::CaptureCommandTarget() const -> FMonaUICommandList::FGuard
+	auto FAssetEditorToolkit::CaptureCommandTarget() const -> FUICommandList::FGuard
 	{
 		using Mona::FSlateApplication;
 		auto* Editors = GetAssetEditorSubsystem();
@@ -276,10 +276,10 @@ namespace Durin
 		OwningAssetEditor.Reset(Editor);
 		AssetEditors = Args.OpenArgs.AssetEditors;
 		HistoryCommands.emplace(
-			FMonaUIAction{[this] { Undo(); }, [this] { return CanUndo(); }},
-			FMonaUIAction{[this] { Redo(); }, [this] { return CanRedo(); }},
-			FMonaUIAction{[this] { SaveCurrent(); }, [this] { return CanSaveCurrent(); }},
-			AssetEditors.Get()->GetApplicationCommands(), [Weak = weak_from_this()]() -> FMonaUICommandList::FGuard {
+			FUIAction{[this] { Undo(); }, [this] { return CanUndo(); }},
+			FUIAction{[this] { Redo(); }, [this] { return CanRedo(); }},
+			FUIAction{[this] { SaveCurrent(); }, [this] { return CanSaveCurrent(); }},
+			AssetEditors.Get()->GetApplicationCommands(), [Weak = weak_from_this()]() -> FUICommandList::FGuard {
 				if (auto Toolkit = Weak.lock()) return Toolkit->CaptureCommandTarget();
 				return [] { return false; };
 			});

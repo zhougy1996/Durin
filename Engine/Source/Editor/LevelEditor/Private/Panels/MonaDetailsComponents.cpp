@@ -136,13 +136,13 @@ namespace Durin::LevelEditor
 	}
 
 	auto FMonaDetails::BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point)
-		-> std::shared_ptr<FMonaUICommandList>
+		-> std::shared_ptr<FUICommandList>
 	{
-		auto List = std::make_shared<FMonaUICommandList>(Commands.Actions);
+		auto List = std::make_shared<FUICommandList>(Commands.Actions);
 		const auto Weak = weak_from_this();
 		// A menu can outlive the row that opened it. Share one captured selection across its bindings.
 		const auto Parts = std::make_shared<const std::vector<FPart>>(SelectedParts);
-		auto Bind = [&](const FMonaUICommand& Command, EPartAction Action) {
+		auto Bind = [&](const std::shared_ptr<const FUICommandInfo>& Command, EPartAction Action) {
 			List->MapAction(Command, {
 				[Weak, Part, Action, Restore, Point] {
 					auto Self = Weak.lock();
@@ -315,7 +315,7 @@ namespace Durin::LevelEditor
 		{
 			const auto Count = PartTargets(Part).size();
 			auto Actions = BindPartCommands(Part, Restore, Point);
-			auto Command = [&](const FMonaUICommand& Handle, bool ShowCount = false) {
+			auto Command = [&](const std::shared_ptr<const FUICommandInfo>& Handle, bool ShowCount = false) {
 				auto Caption = Handle->GetLabel();
 				if (ShowCount && Count > 1) Caption = std::format("{} {} selected", Caption, Count);
 				const bool Enabled = Actions->CanExecuteAction(Handle);

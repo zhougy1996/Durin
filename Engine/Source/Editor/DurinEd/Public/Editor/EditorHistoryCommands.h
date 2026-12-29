@@ -1,19 +1,19 @@
 #pragma once
 
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 
 namespace Durin
 {
 	// The workspace owns the bindings. Child panels inherit them after local input handling.
 	struct FEditorHistoryCommands
 	{
-		FMonaInputBindingManager Bindings;
-		FMonaUICommand Undo, Redo, Save;
-		std::shared_ptr<FMonaUICommandList> Actions;
+		FInputBindingManager Bindings;
+		std::shared_ptr<const FUICommandInfo> Undo, Redo, Save;
+		std::shared_ptr<FUICommandList> Actions;
 
-		FEditorHistoryCommands(FMonaUIAction InUndo, FMonaUIAction InRedo, FMonaUIAction InSave = {},
-			std::weak_ptr<const FMonaUICommandList> Application = {}, FMonaUICommandList::FCapture Capture = {})
-			: Actions(std::make_shared<FMonaUICommandList>(std::move(Application), std::move(Capture)))
+		FEditorHistoryCommands(FUIAction InUndo, FUIAction InRedo, FUIAction InSave = {},
+			std::weak_ptr<const FUICommandList> Application = {}, FUICommandList::FCapture Capture = {})
+			: Actions(std::make_shared<FUICommandList>(std::move(Application), std::move(Capture)))
 		{
 			Bindings.RegisterContext({"EditorHistory"});
 			Undo = Bindings.RegisterCommand("EditorHistory", "Undo", {EKey::Z, EKeyModFlags::Control});

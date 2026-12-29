@@ -595,22 +595,22 @@ namespace Durin::MainFrame
 		}
 		struct FMainFrameCommands
 		{
-			FMonaInputBindingManager Bindings;
-			std::shared_ptr<FMonaUICommandList> Application;
-			std::vector<FMonaUICommand> Mapped;
+			FInputBindingManager Bindings;
+			std::shared_ptr<FUICommandList> Application;
+			std::vector<std::shared_ptr<const FUICommandInfo>> Mapped;
 
 			explicit FMainFrameCommands(const std::shared_ptr<FMainFrameContext>& Context)
 				: Application(Context->AssetEditors.Get()->GetApplicationCommands())
 			{
 				const auto Host = std::weak_ptr(Context);
 				Bindings.RegisterContext({"MainFrame"});
-				auto Add = [&](const char* Id, const char* Label, std::function<void()> Execute, FMonaInputChord Chord = {},
+				auto Add = [&](const char* Id, const char* Label, std::function<void()> Execute, FInputChord Chord = {},
 					std::function<bool()> Enabled = {}, std::function<bool()> Checked = {}) {
 					auto Command = Bindings.RegisterCommand("MainFrame", Id, Chord, Label);
-					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
+					if (Application->TryMapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
 						Mapped.push_back(Command);
 				};
-				auto AddTool = [&](const char* Id, const char* Label, auto Execute, auto IsShown, FMonaInputChord Chord = {}) {
+				auto AddTool = [&](const char* Id, const char* Label, auto Execute, auto IsShown, FInputChord Chord = {}) {
 					Add(Id, Label, FrameAction(Host, [Execute](FMainFrameContext& Owner) {
 						if (Owner.Shell) std::invoke(Execute, *Owner.Shell);
 					}), Chord, {}, [Weak = Host, IsShown] {
@@ -693,7 +693,7 @@ namespace Durin::MainFrame
 				for (const auto& Command : Mapped) Application->UnmapAction(Command);
 			}
 
-			auto Command(const char* Id) const -> FMonaUICommand { return Bindings.FindCommand("MainFrame", Id); }
+			auto Command(const char* Id) const -> std::shared_ptr<const FUICommandInfo> { return Bindings.FindCommand("MainFrame", Id); }
 		};
 	}
 
@@ -781,7 +781,7 @@ namespace Durin
 		Context.Windows.Primary->SetCloseRequestHandler([WeakContext] {
 			if (const auto Context = WeakContext.lock()) Context->RequestExit();
 		});
-		Context.Windows.Primary->SetCommandSource([WeakContext]() -> std::shared_ptr<const FMonaUICommandList> {
+		Context.Windows.Primary->SetCommandSource([WeakContext]() -> std::shared_ptr<const FUICommandList> {
 			auto Owner = WeakContext.lock();
 			if (!Owner || Owner->Exit.IsPending() || (Owner->Shell && Owner->Shell->HasDialog()) || !Owner->LevelEditorModule
 				|| !Owner->AssetEditors.IsValid() || !GEditor || !GEditor->GetCapabilities().bPresentWorkspace) return {};

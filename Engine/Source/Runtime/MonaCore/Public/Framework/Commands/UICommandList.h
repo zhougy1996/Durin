@@ -1,18 +1,19 @@
 #pragma once
 
-#include "Application/MonaInputBindingManager.h"
+#include "CoreMinimal.h"
+#include "Framework/Commands/InputBindingManager.h"
 
 namespace Durin
 {
-	struct FMonaUIActionState
+	struct FUIActionState
 	{
 		bool bEnabled = false;
 		bool bChecked = false;
 		bool bVisible = true;
-		auto operator==(const FMonaUIActionState&) const -> bool = default;
+		auto operator==(const FUIActionState&) const -> bool = default;
 	};
 
-	struct FMonaUIAction
+	struct FUIAction
 	{
 		std::function<void()> Execute;
 		std::function<bool()> CanExecute;
@@ -20,7 +21,7 @@ namespace Durin
 		std::function<bool()> IsChecked;
 		std::function<bool()> IsVisible;
 
-		auto QueryState(const auto& Current) const -> FMonaUIActionState
+		auto QueryState(const auto& Current) const -> FUIActionState
 		{
 			if (IsVisible)
 			{
@@ -40,22 +41,27 @@ namespace Durin
 	enum class EMonaCommandResult { Absent, Blocked, Executed };
 
 	// Each list has one fixed enclosing scope. Only absence continues to the parent.
-	class FMonaUICommandList final
+	class FUICommandList final
 	{
 	public:
 		using FGuard = std::function<bool()>;
 		using FCapture = std::function<FGuard()>;
 
-		explicit FMonaUICommandList(std::weak_ptr<const FMonaUICommandList> InParent = {}, FCapture InCapture = {})
+		explicit FUICommandList(std::weak_ptr<const FUICommandList> InParent = {}, FCapture InCapture = {})
 			: Parent(std::move(InParent)), Capture(std::move(InCapture)) {}
-		~FMonaUICommandList()
+		~FUICommandList()
 		{
 			for (auto& Binding : Bindings) Binding->bMapped = false;
 		}
-		FMonaUICommandList(const FMonaUICommandList&) = delete;
-		auto operator=(const FMonaUICommandList&) -> FMonaUICommandList& = delete;
+		FUICommandList(const FUICommandList&) = delete;
+		auto operator=(const FUICommandList&) -> FUICommandList& = delete;
 
-		auto MapAction(FMonaUICommand Command, FMonaUIAction Action) -> bool
+		auto MapAction(const std::shared_ptr<const FUICommandInfo>& Command, const FUIAction& Action) -> void
+		{
+			TryMapAction(Command, Action);
+		}
+
+		auto TryMapAction(std::shared_ptr<const FUICommandInfo> Command, FUIAction Action) -> bool
 		{
 			if (!Command || !Command->bRegistered || !Action.Execute) return false;
 			for (const auto& Binding : Bindings)
@@ -65,7 +71,7 @@ namespace Durin
 			return true;
 		}
 
-		auto UnmapAction(const FMonaUICommand& Command) -> bool
+		auto UnmapAction(const std::shared_ptr<const FUICommandInfo>& Command) -> bool
 		{
 			return std::erase_if(Bindings, [&](const auto& Binding) {
 				if (Binding->Command != Command) return false;
@@ -74,13 +80,13 @@ namespace Durin
 			}) != 0;
 		}
 
-		auto CanExecuteAction(const FMonaUICommand& Command, const FGuard& Current = {}) const -> bool
+		auto CanExecuteAction(const std::shared_ptr<const FUICommandInfo>& Command, const FGuard& Current = {}) const -> bool
 		{
 			return Resolve(Command, false, Current).has_value();
 		}
 
 		// Read presentation from one binding. Each delegate can retire its target.
-		auto QueryActionState(const FMonaUICommand& Command) const -> FMonaUIActionState
+		auto QueryActionState(const std::shared_ptr<const FUICommandInfo>& Command) const -> FUIActionState
 		{
 			const auto Guard = CaptureTarget();
 			if (Guard && !Guard()) return {};
@@ -96,7 +102,7 @@ namespace Durin
 			return Outer ? Outer->CaptureTarget() : FGuard{};
 		}
 
-		auto FindCommand(std::string_view Context, std::string_view Name) const -> FMonaUICommand
+		auto FindCommand(std::string_view Context, std::string_view Name) const -> std::shared_ptr<const FUICommandInfo>
 		{
 			for (const auto& Binding : Bindings)
 				if (Binding->Command->bRegistered && Binding->Command->Context == Context && Binding->Command->Name == Name)
@@ -105,23 +111,23 @@ namespace Durin
 			return Outer ? Outer->FindCommand(Context, Name) : nullptr;
 		}
 
-		auto Dispatch(const FMonaUICommand& Command, const FGuard& Current = {}) const -> EMonaCommandResult
+		auto Dispatch(const std::shared_ptr<const FUICommandInfo>& Command, const FGuard& Current = {}) const -> EMonaCommandResult
 		{
 			return Invoke(Resolve(Command, false, Current));
 		}
 
-		auto DispatchChord(FMonaInputChord Chord, bool bRepeat, const FGuard& Current = {}) const -> EMonaCommandResult
+		auto DispatchChord(FInputChord Chord, bool bRepeat, const FGuard& Current = {}) const -> EMonaCommandResult
 		{
 			if (Chord.Key == EKey::None) return EMonaCommandResult::Absent;
 			return Invoke(Resolve(Chord, bRepeat, Current));
 		}
 
-		auto TryExecuteAction(const FMonaUICommand& Command) const -> bool
+		auto TryExecuteAction(const std::shared_ptr<const FUICommandInfo>& Command) const -> bool
 		{
 			return Dispatch(Command) == EMonaCommandResult::Executed;
 		}
 
-		auto ProcessCommandBindings(FMonaInputChord Chord, bool bRepeat) const -> bool
+		auto ProcessCommandBindings(FInputChord Chord, bool bRepeat) const -> bool
 		{
 			return DispatchChord(Chord, bRepeat) == EMonaCommandResult::Executed;
 		}
@@ -129,8 +135,8 @@ namespace Durin
 	private:
 		struct FBinding
 		{
-			FMonaUICommand Command;
-			FMonaUIAction Action;
+			std::shared_ptr<const FUICommandInfo> Command;
+			FUIAction Action;
 			bool bMapped = true;
 
 			auto CanExecute() const -> bool { return !Action.CanExecute || Action.CanExecute(); }
@@ -139,7 +145,7 @@ namespace Durin
 				return bMapped && Command->bRegistered && (!Current || Current()) && (!Guard || Guard());
 			}
 		};
-		std::weak_ptr<const FMonaUICommandList> Parent;
+		std::weak_ptr<const FUICommandList> Parent;
 		FCapture Capture;
 		std::vector<std::shared_ptr<FBinding>> Bindings;
 
@@ -158,7 +164,7 @@ namespace Durin
 			for (const auto& Binding : Bindings)
 			{
 				if (!Binding->Command->bRegistered) continue;
-				if constexpr (std::is_same_v<T, FMonaInputChord>)
+				if constexpr (std::is_same_v<T, FInputChord>)
 				{
 					if (Binding->Command->ActiveChord == Key) return Binding;
 				}
@@ -180,7 +186,7 @@ namespace Durin
 			// Pin callbacks, but never execute a removed binding or a stale target.
 			if ((bRepeat && !Binding->Action.bRepeat) || !Binding->CanExecute()
 				|| !Binding->IsCurrent(Guard, Current)) return std::unexpected(Blocked);
-			if constexpr (std::is_same_v<T, FMonaInputChord>)
+			if constexpr (std::is_same_v<T, FInputChord>)
 				if (Binding->Command->ActiveChord != Key) return std::unexpected(Blocked);
 			return Binding;
 		}

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Application/TextInputMethod.h"
 #include "MonaAPI.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Fonts/MonaTextMetrics.h"
 #include "Math/NumericValue.h"
 #include "Styling/MonaStyle.h"
@@ -271,26 +271,40 @@ namespace Durin
 		TMonaAttribute<std::optional<bool>, EMonaInvalidateWidgetReason::None> Checked{false};
 	};
 
-	struct FMonaMenuEntry;
-	using FMonaMenu = std::vector<FMonaMenuEntry>;
+	class FMenuBuilder;
+	class SMenuPanel;
+	class SMenuEntryBlock;
+	using FNewMenuDelegate = std::function<void(FMenuBuilder&)>;
+	enum class EUserInterfaceActionType : uint8 { Button, ToggleButton, RadioButton, Check };
+	enum class EMultiBlockType : uint8 { MenuEntry, Heading, Separator };
+	struct FMenuEntryBlock;
+	using FMenuEntries = std::vector<FMenuEntryBlock>;
 
 	// Structure is captured on open. An entry uses either a mapped command or a direct action.
-	struct FMonaMenuEntry
+	struct FMenuEntryBlock
 	{
 		TAttribute<std::string> Label;
-		FMonaUIAction Action;
-		TAttribute<std::shared_ptr<const FMonaMenu>> SubMenu;
+		FUIAction Action;
+		TAttribute<std::shared_ptr<const FMenuEntries>> SubMenu;
 		TAttribute<std::string> Shortcut;
-		FMonaUICommand Command;
-		std::weak_ptr<const FMonaUICommandList> CommandList;
+		std::shared_ptr<const FUICommandInfo> Command;
+		std::weak_ptr<const FUICommandList> CommandList;
 		std::function<bool()> Prepare;
 		std::function<bool()> IsRegistered;
+		TAttribute<std::string> ToolTip;
+		FMonaBrush Icon;
+		EMultiBlockType Type = EMultiBlockType::MenuEntry;
+		bool bCloseAfterSelection = true;
+		bool bCloseSelfOnly = false;
+		bool bOpenOnClick = false;
+		std::function<FMenuEntries()> BuildSubMenu;
 
-		MONA_API static auto FromCommand(std::weak_ptr<const FMonaUICommandList> List, FMonaUICommand Command,
-			std::function<bool()> Prepare = {}) -> FMonaMenuEntry;
-		MONA_API auto GetState() const -> FMonaUIActionState;
-		MONA_API auto Execute(const FMonaUICommandList::FGuard& Current = {}) const -> void;
+		MONA_API static auto FromCommand(std::weak_ptr<const FUICommandList> List, std::shared_ptr<const FUICommandInfo> Command,
+			std::function<bool()> Prepare = {}) -> FMenuEntryBlock;
+		MONA_API auto GetState() const -> FUIActionState;
+		MONA_API auto Execute(const FUICommandList::FGuard& Current = {}) const -> void;
 		MONA_API auto GetLabel(bool Checked) const -> std::string;
+		auto UsesCommandLabel() const -> bool { return Command && !Label.IsBound() && Label.Get().empty(); }
 		auto HasDynamicState() const -> bool
 		{
 			return IsRegistered || Command || Action.CanExecute || Action.IsChecked || Action.IsVisible;
@@ -298,25 +312,30 @@ namespace Durin
 	};
 
 	// Popup content belongs to the surface. The anchor retains keyboard focus.
-	class MMenuAnchor : public TMonaStyled<MPressable, &FMonaStyles::Combo>
+	class SMenuAnchor : public TMonaStyled<MPressable, &FMonaStyles::Combo>
 	{
 	public:
 		using FSelect = std::function<void(size_t)>;
-		using FCapture = FMonaUICommandList::FCapture;
-		using FOnGetMenuContent = std::function<FMonaMenu()>;
-		MONA_API static auto CreateMenu(std::string Caption, FOnGetMenuContent OnGetMenuContent, FCapture Capture = {})
-			-> std::shared_ptr<MMenuAnchor>;
-		MONA_API static auto CreateMenu(std::string Caption, FMonaMenu Entries, FCapture Capture = {})
-			-> std::shared_ptr<MMenuAnchor>;
+		using FCapture = FUICommandList::FCapture;
+		using FOnGetEntries = std::function<FMenuEntries()>;
+		MONA_API static auto CreateMenu(std::string Caption, FOnGetEntries OnGetEntries, FCapture Capture = {})
+			-> std::shared_ptr<SMenuAnchor>;
+		MONA_API static auto CreateMenu(std::string Caption, FMenuEntries Entries, FCapture Capture = {})
+			-> std::shared_ptr<SMenuAnchor>;
+		using FOnGetContent = std::function<std::shared_ptr<MWidget>()>;
+		using FOnIsOpenChanged = std::function<void(bool)>;
+		auto SetOnGetMenuContent(FOnGetContent Get) -> void { OnGetMenuContent = std::move(Get); }
+		auto SetOnMenuOpenChanged(FOnIsOpenChanged Changed) -> void { OnMenuOpenChanged = std::move(Changed); }
+		MONA_API virtual auto SetIsOpen(bool Open, bool FocusMenu = true, int32 FocusUserIndex = 0) -> void;
 		auto IsOpen() const -> bool { return bool(GetOpenPopup()); }
 
 	protected:
-		MMenuAnchor() = default;
+		SMenuAnchor() = default;
 		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		auto GetComboStyle() const -> const FMonaComboStyle& { return Style; }
 		using MBorder::SetContent;
 		using MWidget::DismissPopup;
-		FMonaMenu Options;
+		FMenuEntries Options;
 		FSelect Select;
 		TMonaAttribute<std::optional<size_t>, EMonaInvalidateWidgetReason::None> Selected;
 		std::shared_ptr<MLabel> Caption, ValueLabel;
@@ -324,6 +343,8 @@ namespace Durin
 		std::shared_ptr<MStateImage> Arrow;
 
 	private:
+		friend class SMenuPanel;
+		friend class SMenuEntryBlock;
 		friend class MClippingHorizontalBox;
 		friend class MMultiBoxWidget;
 		std::weak_ptr<class MMultiBoxWidget> MenuOwner;
@@ -333,25 +354,33 @@ namespace Durin
 		{
 			return bCommandMenu ? FPopupTransitionEffect::TopMenu : FPopupTransitionEffect::ComboButton;
 		}
-		auto HasMenuContent() const -> bool { return OnGetMenuContent || !Options.empty(); }
+		auto HasMenuContent() const -> bool { return OnGetMenuContent || OnGetEntries || !Options.empty(); }
 		auto SupportsKeyboardFocus() const -> bool override { return HasMenuContent(); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		class MOption;
-		class MMenu;
-		auto OpenMenu() -> void;
-		auto GetMenu() const -> std::shared_ptr<MMenu>;
+		auto OpenMenu(bool FocusMenu = true, int32 User = -1) -> void;
+		MONA_API auto OnPopupOpened() -> void override;
+		auto GetMenu() const -> std::shared_ptr<SMenuPanel>;
 		MONA_API auto OnPopupDismissed() -> void override;
 		FMonaComboStyle Style;
 		bool bCommandMenu = false;
-		FOnGetMenuContent OnGetMenuContent;
+		FOnGetEntries OnGetEntries;
+		FOnGetContent OnGetMenuContent;
+		FOnIsOpenChanged OnMenuOpenChanged;
 		FCapture Capture;
-		FMonaUICommandList::FGuard Current;
+		FUICommandList::FGuard Current;
+	};
+
+	class SComboButton : public SMenuAnchor
+	{
+	public:
+		MONA_API static auto Create(std::string Caption, FOnGetContent Content, FOnIsOpenChanged Changed = {})
+			-> std::shared_ptr<SComboButton>;
 	};
 
 	// The first option represents an unfiltered view. An optional final command
 	// can reset additional filters owned by the host.
-	class MFilterButton final : public MMenuAnchor
+	class MFilterButton final : public SComboButton
 	{
 	public:
 		// A missing index requests a reset. Index zero only clears the type.
@@ -377,7 +406,7 @@ namespace Durin
 		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 	};
 
-	class MComboBox final : public MMenuAnchor
+	class MComboBox final : public SComboButton
 	{
 	public:
 		struct FArguments

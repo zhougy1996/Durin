@@ -5,7 +5,7 @@
 #include "Widgets/MTableView.h"
 #include "Widgets/MTileView.h"
 #include "Widgets/MWidgetSwitcher.h"
-#include "Widgets/MonaMultiBoxBuilder.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MTreeExpander.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -142,10 +142,10 @@ namespace
 	TEST(MonaVirtualizedWidgetTests, NarrowToolbarRunsClippedCommandsThroughOverflow)
 	{
 		int Calls = 0;
-		FMonaMultiBoxBuilder Builder;
+		FMultiBoxBuilder Builder;
 		ASSERT_TRUE(Builder.AddSection("Document", {{"Save current document", {.Execute = [&] { ++Calls; }}}}));
 		std::shared_ptr<MButton> Button;
-		auto Bar = Builder.MakeToolBar([&](const FMonaMenuEntry& Entry) {
+		auto Bar = Builder.MakeToolBar([&](const FMenuEntryBlock& Entry) {
 			Button = MNew<MButton>({.Caption = Entry.GetLabel(false), .OnClick = [Entry] { Entry.Execute(); }});
 			return Button;
 		});
@@ -169,7 +169,7 @@ namespace
 
 	TEST(MonaVirtualizedWidgetTests, ScopedCommandsExpireInExistingMenusAndStayLocalToTheWindow)
 	{
-		FMonaMultiBoxBuilder A, B;
+		FMultiBoxBuilder A, B;
 		ASSERT_TRUE(A.AddSection("File", {}));
 		ASSERT_TRUE(B.AddSection("File", {}));
 		int Calls = 0;

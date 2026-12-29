@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 
 namespace Durin { class DClass; }
 
@@ -12,13 +12,13 @@ namespace Durin::MaterialEditor
 	struct FMaterialGraphCommands
 	{
 		FMaterialGraphCommands();
-		auto Bind(const std::shared_ptr<MMaterialGraph>& Graph, std::weak_ptr<const FMonaUICommandList> Parent) const
-			-> std::shared_ptr<FMonaUICommandList>;
+		auto Bind(const std::shared_ptr<MMaterialGraph>& Graph, std::weak_ptr<const FUICommandList> Parent) const
+			-> std::shared_ptr<FUICommandList>;
 
-		FMonaInputBindingManager Bindings;
-		FMonaUICommand SelectAll, Copy, Cut, Paste, Duplicate, Delete, Backspace, Frame, AddNode, Layout;
+		FInputBindingManager Bindings;
+		std::shared_ptr<const FUICommandInfo> SelectAll, Copy, Cut, Paste, Duplicate, Delete, Backspace, Frame, AddNode, Layout;
 
 	private:
-		std::vector<std::pair<FMonaUICommand, DClass*>> Creation;
+		std::vector<std::pair<std::shared_ptr<const FUICommandInfo>, DClass*>> Creation;
 	};
 }

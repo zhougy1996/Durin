@@ -38,8 +38,8 @@ namespace Durin::LevelEditor
 				return Set && Snapshot->Matches(Context) ? Set : nullptr;
 			};
 			auto Box = std::make_shared<MActorMenu>();
-			auto Action = [&](const char* Label, FMonaUICommand Command) {
-				auto Actions = [Command](const FLevelEditorCommands& Set) -> const FMonaUICommandList& {
+			auto Action = [&](const char* Label, std::shared_ptr<const FUICommandInfo> Command) {
+				auto Actions = [Command](const FLevelEditorCommands& Set) -> const FUICommandList& {
 					return Command == Set.FocusSelection ? Set.Viewport : Set.Outliner;
 				};
 				Box->AddChild(Box->MakeEntry(Label, [Current, Command, Actions] {

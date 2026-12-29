@@ -920,9 +920,23 @@ before their parents. Deferred dismissals target the original popup instance.
 Submenus prefer the right edge of the row and flip left when space is limited.
 An outside press dismisses the chain and consumes the press.
 
-Pass an `FMonaMenu` of entries to `MMenuAnchor::CreateMenu` or supply
-`FOnGetMenuContent` to build the entries each time the menu opens. Use
-`FMonaMenuEntry::FromCommand` for a mapped command or supply an `FMonaUIAction`
+Build levels with `FMenuBuilder` and headings with `FMenuBarBuilder`. Use
+`BeginSection` and `EndSection` for groups. `MakeWidget` creates an
+`SMenuPanel` with `SMenuEntryBlock` rows. Empty groups and redundant
+separators are suppressed. `AddSubMenu` defers child construction until
+the branch opens. Use `SComboButton::Create` for a fresh widget on each open.
+Check actions can stay open. Closing actions run after stack dismissal and
+focus restoration so a replacement popup can take focus.
+
+Editor modules can register and extend named menus with
+[UToolMenus](../../../Engine/Source/Editor/DurinEd/Public/ToolMenus.h).
+Pass transient targets through `FToolMenuContext` to `GenerateWidget`.
+The generated rows check the definition chain and context lifetime at use.
+Keep persistent definitions free of captured selections.
+
+Pass `FMenuEntries` to `SMenuAnchor::CreateMenu` or supply
+`FOnGetEntries` to build the entries each time the menu opens. Use
+`FMenuEntryBlock::FromCommand` for a mapped command or supply an `FUIAction`
 for a direct action. Each row resolves its `SubMenu` once when its level opens.
 The main frame shares these definitions with the overflow menu. Open rows bind
 their action state through Mona attributes. A row hides its shortcut when the
@@ -930,7 +944,7 @@ label and shortcut cannot fit together. Hiding or disabling a parent closes
 its branch. Hover, Right and Enter open a child. Left and Escape return one level.
 Leaf activation checks the current path and captured target before dispatch.
 
-Use a [FMonaMultiBoxBuilder](../../../Engine/Source/Runtime/Mona/Public/Widgets/MonaMultiBoxBuilder.h)
+Use a [FMultiBoxBuilder](../../../Engine/Source/Runtime/Mona/Public/Framework/MultiBox/MultiBoxBuilder.h)
 per window. Add named command sections with `AddSection`. Keep the handle
 returned by `Extend` for the lifetime of the contribution. Dropping its last
 reference revokes commands even in open menus. Build a fresh snapshot after
@@ -1004,13 +1018,13 @@ The button binds the action state once and tracks the active chord separately.
 The toolbar owns the compact layout decision. Bind `Compact` to that decision
 so a width change can hide captions while keeping the actions available.
 
-[MMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
+[SMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
 
-Register command definitions once per workspace with [FMonaInputBindingManager](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaInputBindingManager.h). Register parent contexts first. Names are unique within each context. A default chord cannot collide with defaults or active chords in the same context or its ancestors and descendants. Unrelated scopes can reuse chords. `FindCommand` searches one named context. `ResolveChord` starts with the active context and follows its parents without visiting siblings. A registration identifies a command. The receiving action list decides whether it can run. Set up separate command lists for those scopes.
+Register command definitions once per workspace with [FInputBindingManager](../../../Engine/Source/Runtime/MonaCore/Public/Framework/Commands/InputBindingManager.h). Register parent contexts first. Names are unique within each context. A default chord cannot collide with defaults or active chords in the same context or its ancestors and descendants. Unrelated scopes can reuse chords. `FindCommand` searches one named context. `ResolveChord` starts with the active context and follows its parents without visiting siblings. A registration identifies a command. The receiving action list decides whether it can run. Set up separate command lists for those scopes.
 
 `SetActiveChord` checks live conflicts before changing the binding. Pass an empty chord to remove keyboard access or the command's `DefaultChord` to request restoration. A conflict leaves the previous binding intact. Remove child contexts first. Unregistering a context or destroying its manager retires all its handles. Reusing the same names never reactivates old mappings.
 
-Map registered handles to actions on [FMonaUICommandList](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaUICommandList.h). `MapAction` rejects missing or retired commands, duplicate local mappings, duplicate active chords and missing executors. Keep `CanExecute` queries side-effect free. Buttons and menus use `CanExecuteAction` and `TryExecuteAction` with the same handle. A list can use `SetSelectAllCommand` to override its default Ctrl+A while retaining selection intent handling.
+Map registered handles to actions on [FUICommandList](../../../Engine/Source/Runtime/MonaCore/Public/Framework/Commands/UICommandList.h). Use `TryMapAction` when the caller needs a result. Both it and `MapAction` reject missing or retired commands, duplicate local mappings, duplicate active chords and missing executors. Keep `CanExecute` queries side-effect free. Buttons and menus use `CanExecuteAction` and `TryExecuteAction` with the same handle. A list can use `SetSelectAllCommand` to override its default Ctrl+A while retaining selection intent handling.
 
 Pass unhandled chords to `DispatchChord` or invoke a live handle with `Dispatch`. Both return `EMonaCommandResult`. Only `Absent` permits further editor lookup. A disabled match, prohibited repeat, stale target or removal during eligibility returns `Blocked`. `Executed` means the callback ran. An operation can still decline a save or a play request. `ProcessCommandBindings` and `TryExecuteAction` report only execution. Use `FindCommand(Context, Name)` on a list to retrieve its currently mapped handle.
 

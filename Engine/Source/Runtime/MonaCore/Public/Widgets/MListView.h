@@ -169,7 +169,7 @@ namespace Durin
 		{
 			if (CanChange()) bControlSpaceSelection = Enabled;
 		}
-		auto SetSelectAllCommand(std::shared_ptr<const FMonaUICommandInfo> Command) -> void
+		auto SetSelectAllCommand(std::shared_ptr<const FUICommandInfo> Command) -> void
 		{
 			if (CanChange()) SelectAllCommand = std::move(Command);
 		}
@@ -240,7 +240,7 @@ namespace Durin
 		FSelectionChanged OnSelectionChanged;
 		FRowReleased OnRowReleased;
 		FSelectionIntent OnSelectionIntent;
-		std::shared_ptr<const FMonaUICommandInfo> SelectAllCommand;
+		std::shared_ptr<const FUICommandInfo> SelectAllCommand;
 		FMonaListItemId LocalHighlight;
 		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
 		FGenerator Generate;

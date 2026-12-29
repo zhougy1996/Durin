@@ -107,21 +107,21 @@ namespace Durin::LevelEditor
 		class MOutlinerRoot final : public MVerticalBox
 		{
 		public:
-			explicit MOutlinerRoot(std::weak_ptr<const FMonaUICommandList> Workspace)
-				: PanelCommands(std::make_shared<FMonaUICommandList>(std::move(Workspace))),
-				  TreeCommands(std::make_shared<FMonaUICommandList>(PanelCommands)) {}
+			explicit MOutlinerRoot(std::weak_ptr<const FUICommandList> Workspace)
+				: PanelCommands(std::make_shared<FUICommandList>(std::move(Workspace))),
+				  TreeCommands(std::make_shared<FUICommandList>(PanelCommands)) {}
 
 			std::weak_ptr<MTreeView> Tree;
-			std::shared_ptr<FMonaUICommandList> PanelCommands;
-			std::shared_ptr<FMonaUICommandList> TreeCommands;
+			std::shared_ptr<FUICommandList> PanelCommands;
+			std::shared_ptr<FUICommandList> TreeCommands;
 
-			auto Button(const char* Label, const FMonaUICommand& Command) -> std::shared_ptr<MButton>
+			auto Button(const char* Label, const std::shared_ptr<const FUICommandInfo>& Command) -> std::shared_ptr<MButton>
 			{
 				return MNew<MButton>({.Caption = Label, .OnClick = [List = PanelCommands, Command] { List->TryExecuteAction(Command); }});
 			}
 
 		private:
-			auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
+			auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
 			{
 				auto Target = Tree.lock();
 				return Target && Target->HasFocus() ? TreeCommands : PanelCommands;
@@ -224,9 +224,9 @@ namespace Durin::LevelEditor
 
 		template<class TRule, size_t N>
 		auto RuleMenu(TRule FWorldOutlinerTreeDragDrop::* Field, const std::array<const char*, N>& Names)
-			-> std::shared_ptr<FMonaMenu>
+			-> std::shared_ptr<FMenuEntries>
 		{
-			auto Rules = std::make_shared<FMonaMenu>();
+			auto Rules = std::make_shared<FMenuEntries>();
 			for (size_t I = 0; I < N; ++I)
 				Rules->push_back({Names[I], {
 					.Execute = [Weak = weak_from_this(), Field, I] {
@@ -237,21 +237,21 @@ namespace Durin::LevelEditor
 			return Rules;
 		}
 
-		auto BuildOptions(const FLevelEditorCommands& Commands) -> FMonaMenu
+		auto BuildOptions(const FLevelEditorCommands& Commands) -> FMenuEntries
 		{
 			using FDrop = FWorldOutlinerTreeDragDrop;
 			auto Attach = RuleMenu(&FDrop::AttachmentRule, FDrop::AttachNames);
 			auto Detach = RuleMenu(&FDrop::DetachmentRule, FDrop::DetachNames);
-			FMonaMenu Items;
+			FMenuEntries Items;
 			for (const auto& Command : {Commands.ExpandAll, Commands.CollapseAll, Commands.ShowAll})
-				Items.push_back(FMonaMenuEntry::FromCommand(Root->TreeCommands, Command));
+				Items.push_back(FMenuEntryBlock::FromCommand(Root->TreeCommands, Command));
 			auto Editable = [Weak = weak_from_this()] {
 				auto View = Weak.lock();
 				return View && View->RulesEditable;
 			};
 			Items.push_back({"Attach", {.CanExecute = Editable}, Attach});
 			Items.push_back({"Detach", {.CanExecute = Editable}, Detach});
-			auto Toggle = FMonaMenuEntry::FromCommand(Root->TreeCommands, Commands.ToggleVisibility);
+			auto Toggle = FMenuEntryBlock::FromCommand(Root->TreeCommands, Commands.ToggleVisibility);
 			Toggle.Label = TAttribute<std::string>::CreateLambda([Weak = weak_from_this()] {
 				auto Self = Weak.lock();
 				return Self ? Self->ToggleVisibility->GetCaption() : std::string{};
@@ -277,7 +277,7 @@ namespace Durin::LevelEditor
 			Targets = FOutlinerActorTargets::Capture(Context);
 			auto Box = std::make_shared<MActorMenu>();
 			auto Weak = weak_from_this();
-			auto Action = [&](const char* Name, FMonaUICommand Command) {
+			auto Action = [&](const char* Name, std::shared_ptr<const FUICommandInfo> Command) {
 				auto Button = Box->MakeEntry(Name, [Weak, &Owner, Command] {
 					auto Self = Weak.lock();
 					if (!Self) return;
@@ -468,8 +468,8 @@ namespace Durin::LevelEditor
 			Search->GetInput()->SetName("Search Outliner");
 			Search->GetInput()->SetToolTipText("Search actors and folders");
 			auto Items = BuildOptions(Commands);
-			auto Options = MMenuAnchor::CreateMenu("Options", Items);
-			auto More = MMenuAnchor::CreateMenu("…", std::move(Items));
+			auto Options = SMenuAnchor::CreateMenu("Options", Items);
+			auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
 			for (auto& Button : {Options, More}) Button->SetToolTipText("Outliner options");
 			Root->AddChild(MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 112}, {More, MSearchBox::MinWidth}}}),
 				{}, {.Padding = PanelToolbarPadding});

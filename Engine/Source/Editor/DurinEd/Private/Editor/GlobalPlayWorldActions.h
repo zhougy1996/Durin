@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Editor/PlayWorldCommands.h"
 
 namespace Durin
@@ -9,8 +9,8 @@ namespace Durin
 	struct FGlobalPlayWorldActions
 	{
 		FGlobalPlayWorldActions(DEditorEngine& Editor, const FPlayWorldBindings* Workspace);
-		FMonaInputBindingManager Defaults;
+		FInputBindingManager Defaults;
 		FPlayWorldBindings Bindings;
-		FMonaUICommandList Actions;
+		FUICommandList Actions;
 	};
 }

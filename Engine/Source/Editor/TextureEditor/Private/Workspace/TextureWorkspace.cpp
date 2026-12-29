@@ -49,10 +49,10 @@ namespace Durin::TextureEditor
 			return Button;
 		};
 		auto Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
-		std::shared_ptr<MMenuAnchor> SourceMenu;
+		std::shared_ptr<SMenuAnchor> SourceMenu;
 		if (Editor.Mode == ETextureEditorMode::Texture2D)
 		{
-			FMonaMenu Entries;
+			FMenuEntries Entries;
 			for (bool ChooseFile : {false, true})
 				Entries.push_back({ChooseFile ? "Reimport From File..." : "Reimport", {
 					.Execute = Command([ChooseFile](auto& Self, auto& Texture) {
@@ -69,9 +69,9 @@ namespace Durin::TextureEditor
 						const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
 						return File && !File->Hint.empty();
 					}}});
-			SourceMenu = MMenuAnchor::CreateMenu("Source", std::move(Entries), [Weak = Owner] {
+			SourceMenu = SMenuAnchor::CreateMenu("Source", std::move(Entries), [Weak = Owner] {
 				if (auto Self = Weak.lock()) return Self->CaptureCommandTarget();
-				return FMonaUICommandList::FGuard([] { return false; });
+				return FUICommandList::FGuard([] { return false; });
 			});
 			Tools->AddChild(SourceMenu, {}, {.Vertical = EMonaAlign::Center});
 		}

@@ -18,14 +18,14 @@ namespace Durin
 
 	private:
 		explicit MDocumentTabWell(FAssetEditorToolkit& Owner);
-		auto MakeMenu() const -> FMonaMenu;
+		auto MakeMenu() const -> FMenuEntries;
 		auto ComputeDesiredSize() const -> FVector2f override;
 		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		auto UpdateChildrenAfterLayout() -> void override;
 
 		std::weak_ptr<FAssetEditorToolkit> Editor;
-		std::shared_ptr<MMenuAnchor> Menu;
+		std::shared_ptr<SMenuAnchor> Menu;
 		TMonaAttribute<FObjectKey, EMonaInvalidateWidgetReason::Arrange> Active;
 		bool RestoreFocus = false;
 	};

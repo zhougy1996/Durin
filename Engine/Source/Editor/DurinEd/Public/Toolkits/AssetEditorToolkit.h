@@ -84,7 +84,7 @@ namespace Durin
 		DURINED_API auto CanSaveCurrent() const -> bool;
 		DURINED_API auto SaveCurrent() -> bool;
 		auto GetHistoryCommands() const -> const FEditorHistoryCommands& { return *HistoryCommands; }
-		DURINED_API auto CaptureCommandTarget() const -> FMonaUICommandList::FGuard;
+		DURINED_API auto CaptureCommandTarget() const -> FUICommandList::FGuard;
 		auto CanUndo() const -> bool { return IsEditorOpen() && !IsReadOnly() && OnCanUndo(); }
 		auto CanRedo() const -> bool { return IsEditorOpen() && !IsReadOnly() && OnCanRedo(); }
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }

@@ -50,7 +50,7 @@ namespace Durin
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 		EXPECT_TRUE(World->GetCurrentLevel());
 		Application.DestroyWindowsImmediately();
-		FMonaInputBindingManager Registry;
+		FInputBindingManager Registry;
 		FPlayWorldBindings Play(Registry);
 		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Out) {
 			Out = Request;

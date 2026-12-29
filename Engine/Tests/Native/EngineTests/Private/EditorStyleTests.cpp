@@ -1,13 +1,15 @@
 #include <gtest/gtest.h>
 
 #include "EditorStyle.h"
+#include "ToolMenus.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "Styling/MonaColor.h"
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Widgets/MClippingHorizontalBox.h"
-#include "Application/MonaInputBindingManager.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/InputBindingManager.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Widgets/MControls.h"
 
 namespace Durin
@@ -37,6 +39,101 @@ namespace Durin
 		}
 	}
 
+	TEST(FEditorStyleTests, MenuBuildersDeferBranchesAndFinishDismissalBeforeActions)
+	{
+		FMonaWidgetRoot Root;
+		auto& App = Root.GetApplication();
+		int Builds = 0;
+		bool Checked = false;
+		std::vector<bool> Changes;
+		std::shared_ptr<SComboButton> Button;
+		auto Replacement = MNew<MButton>({.Caption = "Replacement"});
+		Button = SComboButton::Create("Add", [&] {
+			FMenuBuilder Menu(true, {});
+			Menu.BeginSection("Empty", "Unused");
+			Menu.EndSection();
+			Menu.BeginSection("Actions", "Actions");
+			Menu.AddMenuEntry("Check", {}, {}, {.Execute = [&] { Checked = !Checked; }, .IsChecked = [&] { return Checked; }},
+				{}, EUserInterfaceActionType::Check);
+			Menu.AddMenuSeparator();
+			Menu.AddMenuSeparator();
+			Menu.AddSubMenu("More", {}, [&](FMenuBuilder& Child) {
+				++Builds;
+				Child.AddMenuEntry("Replace", {}, {}, {[&] {
+					EXPECT_EQ(Root.GetMenuCount(), 0u);
+					EXPECT_FALSE(Button->IsOpen());
+					EXPECT_TRUE(App.PushMenu(Button, {}, Replacement, {10, 20}, FPopupTransitionEffect::ContextMenu));
+				}});
+			});
+			Menu.EndSection();
+			return Menu.MakeWidget();
+		}, [&](bool Open) { Changes.push_back(Open); });
+		ASSERT_TRUE(Root.SetSurface({400, 240}, 1));
+		auto Strip = std::make_shared<MVerticalBox>();
+		Strip->AddChild(Button);
+		ASSERT_TRUE(Root.SetContent(Strip));
+		Root.Update();
+		ASSERT_TRUE(Button->GetArrangedGeometry().IsArranged());
+		Button->SetIsOpen(true);
+		Root.Update();
+		ASSERT_TRUE(Button->IsOpen());
+		auto Key = [&](EKey Code) {
+			EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Code}));
+			Root.Update();
+		};
+		Key(EKey::Enter);
+		EXPECT_TRUE(Checked);
+		EXPECT_TRUE(Button->IsOpen());
+		Key(EKey::Down);
+		EXPECT_EQ(Builds, 0);
+		Key(EKey::Right);
+		EXPECT_EQ(Builds, 1);
+		EXPECT_EQ(Root.GetMenuCount(), 2u);
+		Key(EKey::Enter);
+		EXPECT_EQ(Changes, (std::vector<bool>{true, false}));
+		EXPECT_EQ(Root.GetFocus(), Replacement);
+		App.DismissAllMenus();
+		EXPECT_EQ(Root.GetFocus(), Button);
+		Button->SetIsOpen(true);
+		Root.Update();
+		Button->SetIsOpen(false);
+		EXPECT_EQ(Root.GetFocus(), Button);
+	}
+
+	TEST(FEditorStyleTests, NamedMenuInstancesRespectRegistrationAndPerOpenTargets)
+	{
+		UToolMenus Menus;
+		auto Definition = Menus.RegisterMenu("Test.Actions");
+		ASSERT_TRUE(Definition);
+		int Calls = 0;
+		Definition->AddSection("Main").AddMenuEntry("Common", "Common", {}, {}, {[&] { ++Calls; }});
+		Menus.RegisterMenu("Test.Child", "Test.Actions");
+		Menus.ExtendMenu("Test.Child")->FindOrAddSection("Main").AddMenuEntry("Extra", "Extra", {}, {}, {[&] { Calls += 10; }});
+		FMonaWidgetRoot Root;
+		auto Owner = std::make_shared<MVerticalBox>();
+		ASSERT_TRUE(Root.SetSurface({320, 240}, 1));
+		ASSERT_TRUE(Root.SetContent(Owner));
+		Root.Update();
+		auto Open = [&](int Target) {
+			auto Content = Menus.GenerateWidget("Test.Child", {.Populate = [&, Target](UToolMenu& Menu) {
+				Menu.FindOrAddSection("Main").AddMenuEntry("Target", "Target", {}, {}, {[&, Target] { Calls += Target; }});
+			}});
+			ASSERT_TRUE(Content);
+			ASSERT_TRUE(Root.GetApplication().PushMenu(Owner, {}, Content, {10, 10}, FPopupTransitionEffect::ContextMenu));
+			Root.Update();
+			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up});
+		};
+		Open(3);
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		EXPECT_EQ(Calls, 3);
+		Open(7);
+		Menus.UnregisterMenu("Test.Child");
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		EXPECT_EQ(Calls, 3);
+		Root.GetApplication().DismissAllMenus();
+		EXPECT_FALSE(Menus.GenerateWidget("Test.Child", {}));
+	}
+
 	TEST(FEditorStyleTests, MeasuredOverflowKeepsWholeCommandsAndKeyboardAccessAcrossScales)
 	{
 		FEditorStyle Theme;
@@ -49,7 +146,7 @@ namespace Durin
 		Bar->AddCommand(First);
 		Bar->AddCommand(Last);
 		int Uses = 0;
-		auto Menu = MMenuAnchor::CreateMenu("More", {{"Reimport", {[&] { ++Uses; }}, {}, "Ctrl+R"}});
+		auto Menu = SMenuAnchor::CreateMenu("More", {{"Reimport", {[&] { ++Uses; }}, {}, "Ctrl+R"}});
 		ASSERT_TRUE(Bar->SetOverflow(Menu));
 		ASSERT_TRUE(Root.SetContent(Bar));
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -87,13 +184,13 @@ namespace Durin
 
 	TEST(FEditorStyleTests, ToolbarGapTracksBoundSpacing)
 	{
-		FMonaInputBindingManager Manager;
+		FInputBindingManager Manager;
 		ASSERT_TRUE(Manager.RegisterContext({"Toolbar"}));
 		auto Command = Manager.RegisterCommand("Toolbar", "Play", {EKey::F5}, "Play", "Stop");
-		auto List = std::make_shared<FMonaUICommandList>();
-		ASSERT_TRUE(List->MapAction(Command, {.Execute = [] {}}));
+		auto List = std::make_shared<FUICommandList>();
+		ASSERT_TRUE(List->TryMapAction(Command, {.Execute = [] {}}));
 		float Gap = 4;
-		auto Tool = MNew<MEditorTool>({FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play},
+		auto Tool = MNew<MEditorTool>({FMenuEntryBlock::FromCommand(List, Command), EEditorIcon::Play},
 			MEditorTool::FArguments{}.Gap_Lambda([&] { return Gap; }));
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({300, 60}, 1));
@@ -107,17 +204,17 @@ namespace Durin
 
 	TEST(FEditorStyleTests, ToolbarFollowsMappedCommandAndRetiresHiddenActions)
 	{
-		FMonaInputBindingManager Manager;
+		FInputBindingManager Manager;
 		ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
 		auto Command = Manager.RegisterCommand("Workspace", "Toggle", {EKey::F5}, "Play", "Stop");
-		auto List = std::make_shared<FMonaUICommandList>();
+		auto List = std::make_shared<FUICommandList>();
 		bool Playing = false, Enabled = false, Visible = true;
-		ASSERT_TRUE(List->MapAction(Command, {
+		ASSERT_TRUE(List->TryMapAction(Command, {
 			.Execute = [&] { Playing = !Playing; },
 			.CanExecute = [&] { return Enabled; },
 			.IsChecked = [&] { return Playing; },
 			.IsVisible = [&] { return Visible; }}));
-		auto Tool = MNew<MEditorTool>({FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play},
+		auto Tool = MNew<MEditorTool>({FMenuEntryBlock::FromCommand(List, Command), EEditorIcon::Play},
 			MEditorTool::FArguments{}.CheckedIcon(EEditorIcon::Stop));
 		FMonaWidgetRoot Root;
 		Root.SetSurface({200, 50}, 1);

@@ -8,7 +8,7 @@
 namespace Durin
 {
 	class MButton;
-	class MMenuAnchor;
+	class SMenuAnchor;
 	class MEllipsisLabel;
 	class AActor;
 	class DClass;
@@ -49,7 +49,7 @@ namespace Durin::PropertyEditor
 		FReferenceActions Actions;
 		FReferenceAssetFilter Filter;
 		FReferenceValue Current;
-		std::shared_ptr<MMenuAnchor> Menu;
+		std::shared_ptr<SMenuAnchor> Menu;
 		const DClass* Required = nullptr;
 		TObjectKey<AActor> ContextActor;
 		FReferenceValue Empty;

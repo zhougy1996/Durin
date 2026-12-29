@@ -33,7 +33,7 @@ namespace Durin::LevelEditor
 		}
 
 		auto RouteViewportCommand(ILevelEditor& Host, FLevelEditorViewportClient& Client, FLevelEditorSelectionSet& Selection,
-			const FLevelEditorCommands& Commands, FMonaInputChord Chord) -> bool
+			const FLevelEditorCommands& Commands, FInputChord Chord) -> bool
 		{
 			const auto Selected = FindElementVisualizer(Selection.GetSelectedComponent());
 			const auto Command = Commands.Bindings.ResolveChord(Selected ? "ComponentVisualizer" : "Viewport", Chord);

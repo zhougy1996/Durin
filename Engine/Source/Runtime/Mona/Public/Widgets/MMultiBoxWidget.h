@@ -8,20 +8,25 @@ namespace Durin
 	class MMultiBoxWidget final : public MClippingHorizontalBox
 	{
 	public:
-		auto AddMenu(const std::shared_ptr<MMenuAnchor>& Menu) -> bool { return Register(Menu, false); }
-		auto SetOverflow(const std::shared_ptr<MMenuAnchor>& Menu) -> bool { return Register(Menu, true); }
+		auto AddMenu(const std::shared_ptr<SMenuAnchor>& Menu) -> bool { return Register(Menu, false); }
+		auto SetOverflow(const std::shared_ptr<SMenuAnchor>& Menu) -> bool { return Register(Menu, true); }
 
-		auto GetOpenMenu() const -> std::shared_ptr<MMenuAnchor>
+		auto GetFirstMenu() const -> std::shared_ptr<MWidget>
 		{
-			auto Anchor = std::dynamic_pointer_cast<MMenuAnchor>(GetFocusedDescendant());
+			return GetCommands().empty() ? nullptr : GetCommands().front();
+		}
+
+		auto GetOpenMenu() const -> std::shared_ptr<SMenuAnchor>
+		{
+			auto Anchor = std::dynamic_pointer_cast<SMenuAnchor>(GetFocusedDescendant());
 			return Anchor && Anchor->IsOpen() ? Anchor : nullptr;
 		}
 
-		MONA_API auto SwitchAdjacent(const MMenuAnchor& From, int Direction) -> bool;
+		MONA_API auto SwitchAdjacent(const SMenuAnchor& From, int Direction) -> bool;
 
 	private:
 		using MClippingHorizontalBox::AddCommand;
-		auto Register(const std::shared_ptr<MMenuAnchor>& Menu, bool IsOverflow) -> bool
+		auto Register(const std::shared_ptr<SMenuAnchor>& Menu, bool IsOverflow) -> bool
 		{
 			if (!Menu || !Menu->bCommandMenu || !Menu->HasMenuContent()) return false;
 			if (!(IsOverflow ? MClippingHorizontalBox::SetOverflow(Menu) : AddCommand(Menu))) return false;

@@ -2,7 +2,7 @@
 #include "MonaPublicationChecks.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
-#include "Application/MonaInputBindingManager.h"
+#include "Framework/Commands/InputBindingManager.h"
 #include "Widgets/MListView.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MControls.h"
@@ -38,7 +38,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Workspace/LevelEditorContext.h"
 #include "DObject/DObjectGlobals.h"
 
@@ -351,7 +351,7 @@ TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscri
 	Refresh();
 	EXPECT_EQ(Settings.ExposureEV, 8.f);
 	EXPECT_EQ(Exposure->GetNumber(), 8.);
-	auto Actions = FindControl<MMenuAnchor>(Root, [](auto& Menu) { return Menu.GetName() == FName("ArrayElementActions"); });
+	auto Actions = FindControl<SMenuAnchor>(Root, [](auto& Menu) { return Menu.GetName() == FName("ArrayElementActions"); });
 	ASSERT_TRUE(Actions);
 	Settings.WeightedBlendables.clear();
 	Refresh();
@@ -1580,7 +1580,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	bool bAllowStart = false;
 	int PrepareCalls = 0;
 	FPlayRequest LastRequest;
-	FMonaInputBindingManager Registry;
+	FInputBindingManager Registry;
 	FPlayWorldBindings Play(Registry);
 	FPlayWorldCommands Commands(EditorHost, Play, [&](FPlayRequest& Request)
 	{
@@ -1591,7 +1591,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 		Request.CameraTarget = {0.0, 0.0, 0.0};
 		return bAllowStart;
 	}, [](std::string Error) { ADD_FAILURE() << Error; });
-	Commands.Bind(std::make_shared<FMonaUICommandList>());
+	Commands.Bind(std::make_shared<FUICommandList>());
 	Commands.GetOptions().StartLocation = EPlayStartLocation::EditorCamera;
 	Commands.GetOptions().bSimulatePhysics = false;
 

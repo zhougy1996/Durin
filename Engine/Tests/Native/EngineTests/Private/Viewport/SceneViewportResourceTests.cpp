@@ -218,7 +218,7 @@ namespace Durin
 		ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Rotate, {}));
 		ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Scale, {EKey::R, EKeyModFlags::Control}));
 		int Frames = 0;
-		ASSERT_TRUE(Commands->Viewport.MapAction(Commands->FocusSelection, {[&] { ++Frames; }}));
+		ASSERT_TRUE(Commands->Viewport.TryMapAction(Commands->FocusSelection, {[&] { ++Frames; }}));
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
 		auto Preview = std::make_shared<MCameraPreview>();
@@ -1338,14 +1338,14 @@ namespace Durin
 		auto& Application = Mona::FSlateApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
-		FMonaInputBindingManager Registry;
+		FInputBindingManager Registry;
 		FPlayWorldBindings Play(Registry);
 		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Request) {
 			Request.SourceLevel = Fixture.GetWorld()->GetPersistentLevel();
 			Request.GameMode = nullptr;
 			return true;
 		}, [](std::string Message) { ADD_FAILURE() << Message; });
-		auto Actions = std::make_shared<FMonaUICommandList>();
+		auto Actions = std::make_shared<FUICommandList>();
 		Commands.Bind(Actions);
 		ASSERT_TRUE(Commands.Start());
 

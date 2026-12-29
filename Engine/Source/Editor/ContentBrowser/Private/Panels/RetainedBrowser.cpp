@@ -1204,7 +1204,7 @@ namespace Durin::ContentBrowser::Private
 			if (CurrentPath.parent_path().has_relative_path())
 			{
 				auto Parents = std::make_shared<MClippingHorizontalBox>();
-				FMonaMenu Destinations;
+				FMenuEntries Destinations;
 				for (const auto& Part : CurrentPath.parent_path().relative_path())
 				{
 					Path /= Part;
@@ -1218,7 +1218,7 @@ namespace Durin::ContentBrowser::Private
 					Group->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Expand), {}, {.Vertical = EMonaAlign::Center});
 					Parents->AddCommand(Group);
 				}
-				auto Menu = MMenuAnchor::CreateMenu("…", std::move(Destinations));
+				auto Menu = SMenuAnchor::CreateMenu("…", std::move(Destinations));
 				Menu->SetToolTipText("Parent folders");
 				Parents->SetOverflow(Menu);
 				Line->AddChild(Parents, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 32.f}});

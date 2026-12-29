@@ -1,6 +1,6 @@
 #include "Notifications/Notification.h"
 #include "Widgets/StatusBar.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MonaAttribute.h"
@@ -363,7 +363,7 @@ TEST(FEditorStatusBarTests, MountedBarTracksNotificationsAndUnreadRecordsWithout
 	uint32 Unread = 0;
 	Source->Unread = TAttribute<uint32>::CreateLambda([&] { return Unread; });
 	Source->Notifications = &Notifications;
-	auto Actions = std::make_shared<FMonaUICommandList>();
+	auto Actions = std::make_shared<FUICommandList>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(MStatusBar::Create(Source, Actions)));

@@ -22,7 +22,7 @@ namespace Durin
 		explicit MDetailsForm(const FEditorHistoryCommands* Commands) { if (Commands) History = Commands->Actions; }
 		auto DisableHistory() -> void { History.reset(); }
 		std::shared_ptr<MSearchBox> Search;
-		std::shared_ptr<MMenuAnchor> Options;
+		std::shared_ptr<SMenuAnchor> Options;
 		bool FiltersActive = false;
 		auto OnStyleChanged() -> void override
 		{
@@ -37,12 +37,12 @@ namespace Durin
 		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 
 	private:
-		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
+		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
 		{
 			return Results && Results->HasCapturedRow() ? nullptr : History.lock();
 		}
 
-		std::weak_ptr<const FMonaUICommandList> History;
+		std::weak_ptr<const FUICommandList> History;
 	};
 
 	MDetailsViewBase::~MDetailsViewBase() { Close(); }
@@ -289,7 +289,7 @@ namespace Durin
 				State.Dirty = true;
 			};
 			auto Menu = [Weak = WeakView(), Host = std::weak_ptr(Form), Switch] {
-				FMonaMenu Items;
+				FMenuEntries Items;
 				auto Self = Weak.lock();
 				auto Panel = Host.lock();
 				if (!Self || !Panel || Self->Form != Panel || !Self->IsCurrent()) return Items;
@@ -318,10 +318,10 @@ namespace Durin
 			Toggle("Favorites", "Show only favorites. Right-click a property to add it.", EEditorIcon::Favorite, &FFilters::Favorites);
 			Toggle("Modified", "Show only properties different from their defaults", EEditorIcon::Modified, &FFilters::Modified);
 			Toggle("Advanced", "Show all advanced properties", EEditorIcon::Advanced, &FFilters::Advanced);
-			auto FullOptions = MMenuAnchor::CreateMenu("…", Menu);
+			auto FullOptions = SMenuAnchor::CreateMenu("…", Menu);
 			FullOptions->SetToolTipText("View Options");
 			Tools->AddChild(FullOptions);
-			Form->Options = MMenuAnchor::CreateMenu("…", std::move(Menu));
+			Form->Options = SMenuAnchor::CreateMenu("…", std::move(Menu));
 			Form->Options->SetName("DetailsViewOptions");
 			Form->Options->SetToolTipText("View Options");
 			Form->AddChild(MNew<MResponsiveRow>({.Field = Form->Search,

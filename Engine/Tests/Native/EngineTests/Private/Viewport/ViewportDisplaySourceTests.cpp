@@ -19,12 +19,12 @@
 #include "Rendering/MonaResourceBindings.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
-#include "Application/MonaInputBindingManager.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/InputBindingManager.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MMultiBoxWidget.h"
-#include "Widgets/MonaMultiBoxBuilder.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MToolTip.h"
 #include "Widgets/MHeaderRow.h"
 #include "Widgets/MSplitter.h"
@@ -3045,12 +3045,12 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 	FMonaWidgetRoot Root;
 	auto Bar = std::make_shared<MMultiBoxWidget>();
 	auto Make = [](const char* Name) {
-		return MMenuAnchor::CreateMenu(Name, {{"Action"}});
+		return SMenuAnchor::CreateMenu(Name, {{"Action"}});
 	};
 	auto File = Make("File"), Edit = Make("Edit"), Disabled = Make("Disabled"), Help = Make("Help");
-	auto Overflow = FMonaMultiBoxBuilder::MakeOverflow({
+	auto Overflow = FMultiBoxBuilder::MakeOverflow({
 		{File, {"File"}}, {Edit, {"Edit"}}, {Disabled, {"Disabled"}}, {Help, {"Help"}}});
-	auto More = MMenuAnchor::CreateMenu("Commands", Overflow), Other = Make("Other");
+	auto More = SMenuAnchor::CreateMenu("Commands", Overflow), Other = Make("Other");
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(Edit) && Bar->AddMenu(Disabled) && Bar->AddMenu(Help));
 	ASSERT_TRUE(Bar->SetOverflow(More));
 	Disabled->SetEnabled(false);
@@ -3141,22 +3141,22 @@ TEST(FMonaControls, OpenMenuFollowsCommandAvailabilityAndVisibility)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({360, 240}, 1);
-	auto List = std::make_shared<FMonaUICommandList>();
-	FMonaInputBindingManager Manager;
+	auto List = std::make_shared<FUICommandList>();
+	FInputBindingManager Manager;
 	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
 	auto Command = Manager.RegisterCommand("Workspace", "Toggle", {}, "Play", "Stop");
 	bool Enabled = true, Checked = false, Visible = true;
 	int Calls = 0;
-	ASSERT_TRUE(List->MapAction(Command, {
+	ASSERT_TRUE(List->TryMapAction(Command, {
 		.Execute = [&] { ++Calls; }, .CanExecute = [&] { return Enabled; },
 		.IsChecked = [&] { return Checked; }, .IsVisible = [&] { return Visible; }}));
 	bool SwitchTarget = false;
 	int Target = 0;
-	auto Toggle = FMonaMenuEntry::FromCommand(List, Command, [&] {
+	auto Toggle = FMenuEntryBlock::FromCommand(List, Command, [&] {
 		if (SwitchTarget) ++Target;
 		return true;
 	});
-	auto Menu = MMenuAnchor::CreateMenu("Commands", {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
+	auto Menu = SMenuAnchor::CreateMenu("Commands", {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
 		[&] { return [&, Opened = Target] { return Target == Opened; }; });
 	auto Bar = std::make_shared<MVerticalBox>();
 	Bar->AddChild(Menu);
@@ -3199,11 +3199,11 @@ TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 		if (Native) Root.SetPopupWorkArea(FMonaRect{{-100, -100}, {800, 600}});
 		int Calls = 0;
 		bool Enabled = true;
-		auto Leaves = std::make_shared<const FMonaMenu>(FMonaMenu{
+		auto Leaves = std::make_shared<const FMenuEntries>(FMenuEntries{
 			{"Unavailable", {.CanExecute = [] { return false; }}}, {"Action", {[&] { ++Calls; }}}});
-		auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{
+		auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{
 			{"Tools", {.CanExecute = [&] { return Enabled; }}, Leaves}});
-		auto Anchor = MMenuAnchor::CreateMenu("Main", {{"Window", {}, Branch}});
+		auto Anchor = SMenuAnchor::CreateMenu("Main", {{"Window", {}, Branch}});
 		auto Bar = std::make_shared<MVerticalBox>();
 		Bar->AddChild(Anchor);
 		ASSERT_TRUE(Root.SetContent(Bar));
@@ -3245,14 +3245,14 @@ TEST(FMonaControls, MenuStackReplacesHoveredSiblingAndGuardsTheWholeChain)
 	Root.SetPopupWorkArea(FMonaRect{{-500, -400}, {200, 600}});
 	int Chosen = -1;
 	bool Current = true;
-	FMonaMenu Entries;
+	FMenuEntries Entries;
 	for (int I = 0; I < 2; ++I)
 	{
-		auto Actions = std::make_shared<const FMonaMenu>(FMonaMenu{
+		auto Actions = std::make_shared<const FMenuEntries>(FMenuEntries{
 			{"Long command title", {[&, I] { Chosen = I; }}}});
 		Entries.push_back({.Label = "Group", .SubMenu = Actions});
 	}
-	auto Anchor = MMenuAnchor::CreateMenu("Main", std::move(Entries),
+	auto Anchor = SMenuAnchor::CreateMenu("Main", std::move(Entries),
 		[&] { return [&] { return Current; }; });
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
@@ -3296,8 +3296,8 @@ TEST(FMonaControls, SubMenuIntentProtectsMatureBranchesInBothDirections)
 		FMonaWidgetRoot Root;
 		Root.SetSurface({160, 60}, 1.5f);
 		Root.SetPopupWorkArea(FMonaRect{{-500, -400}, {Left ? 170.f : 700.f, 600}});
-		auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{{"Long command title"}});
-		auto Anchor = MMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}, {"Group", {}, Model}});
+		auto Model = std::make_shared<const FMenuEntries>(FMenuEntries{{"Long command title"}});
+		auto Anchor = SMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}, {"Group", {}, Model}});
 		ASSERT_TRUE(Root.SetContent(Anchor));
 		ASSERT_TRUE(Root.SetFocus(Anchor));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}, 0));
@@ -3922,8 +3922,8 @@ TEST(FMonaControls, ResponsiveRowKeepsDraftAndRetiresHiddenMenus)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	auto Search = MNew<MSearchBox>({});
-	auto Options = MMenuAnchor::CreateMenu("Options", FMonaMenu{{"Action", {[] {}}}});
-	auto More = MMenuAnchor::CreateMenu("…", FMonaMenu{{"Action", {[] {}}}});
+	auto Options = SMenuAnchor::CreateMenu("Options", FMenuEntries{{"Action", {[] {}}}});
+	auto More = SMenuAnchor::CreateMenu("…", FMenuEntries{{"Action", {[] {}}}});
 	auto Row = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 120}, {More, 48}}});
 	ASSERT_TRUE(Root.SetSurface({360, 80}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -4770,8 +4770,8 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 	FMonaWidgetRoot Root;
 	Root.SetSurface({320, 240}, 1);
 	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {1000, 800}});
-	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{{"Leaf"}, {"Leaf"}});
-	auto Anchor = MMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}, {"Group", {}, Branch}});
+	auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{{"Leaf"}, {"Leaf"}});
+	auto Anchor = SMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}, {"Group", {}, Branch}});
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -4999,10 +4999,10 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto Bar = std::make_shared<MMultiBoxWidget>();
 	int Pick = -1;
-	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{
+	auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{
 		{"Child", {[&] { Pick = 0; }}}, {"Child", {[&] { Pick = 1; }}}});
-	auto File = MMenuAnchor::CreateMenu("File", {{"Action"}});
-	auto More = MMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}});
+	auto File = SMenuAnchor::CreateMenu("File", {{"Action"}});
+	auto More = SMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}});
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(More));
 	Stack->AddChild(Bar);
 	ASSERT_TRUE(Window->SetContent(Stack));
@@ -5137,8 +5137,8 @@ namespace
 		auto Native = std::make_shared<FWindow>();
 		Dialog->SetNativeWindow(Native);
 		auto Edit = std::make_shared<MEditableText>("text", [](const auto&, auto) { return true; });
-		auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{{"Command"}});
-		auto Menu = MMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}});
+		auto Model = std::make_shared<const FMenuEntries>(FMenuEntries{{"Command"}});
+		auto Menu = SMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}});
 		auto Row = std::make_shared<MHorizontalBox>();
 		ASSERT_TRUE(Row->AddChild(Edit, FMonaBoxSize::Fill()));
 		ASSERT_TRUE(Row->AddChild(Menu, {}, {.Vertical = EMonaAlign::Start}));

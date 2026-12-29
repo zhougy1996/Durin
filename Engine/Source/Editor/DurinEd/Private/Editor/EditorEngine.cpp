@@ -1034,7 +1034,7 @@ namespace Durin
 				if (OutError) *OutError = "Play viewport creation failed.";
 				return false;
 			}
-			if (!Application.BindGameWindowInput(PlayWindow, std::shared_ptr<const FMonaUICommandList>(
+			if (!Application.BindGameWindowInput(PlayWindow, std::shared_ptr<const FUICommandList>(
 				GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions)))
 			{
 				if (OutError) *OutError = "Play window input registration failed.";
@@ -1171,7 +1171,7 @@ namespace Durin
 		if (!Window) return false;
 		if (Mona::FSlateApplication::IsInitialized() && (!GlobalPlayWorldActions ||
 			!Mona::FSlateApplication::Get().BindEmbeddedInput(Window,
-				std::shared_ptr<const FMonaUICommandList>(GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions))))
+				std::shared_ptr<const FUICommandList>(GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions))))
 			return false;
 		SetGameInputWindow(Window);
 		return true;

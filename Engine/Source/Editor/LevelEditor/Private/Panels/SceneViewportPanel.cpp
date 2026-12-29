@@ -471,7 +471,7 @@ namespace Durin::LevelEditor
 		if (Input.ViewportSize.x <= 0 || Input.ViewportSize.y <= 0) return;
 		if (auto Commands = ViewportClient->GetCommands())
 		{
-			auto Pressed = [&](const FMonaUICommand& Command) {
+			auto Pressed = [&](const std::shared_ptr<const FUICommandInfo>& Command) {
 				return Command->ActiveChord.Mods == Input.GetKeyModifiers()
 					&& std::ranges::contains(Input.PressedKeys, Command->ActiveChord.Key);
 			};

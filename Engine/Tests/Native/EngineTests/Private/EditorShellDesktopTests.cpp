@@ -56,12 +56,12 @@ namespace Durin
 		Window->SetTitle("Durin command menu test");
 		Window->ReshapeWindow({100, 100}, {360, 190});
 		std::vector<size_t> Calls;
-		FMonaMenu Entries;
+		FMenuEntries Entries;
 		for (size_t I = 0; I < 24; ++I)
 			Entries.push_back({std::format("Action {}", I), {
 				.Execute = [&, I] { Calls.push_back(I); }, .CanExecute = [I] { return I != 1; },
 				.IsChecked = [I] { return I == 2; }}, {}, "F5"});
-		auto Menu = MMenuAnchor::CreateMenu("Commands", std::move(Entries));
+		auto Menu = SMenuAnchor::CreateMenu("Commands", std::move(Entries));
 		auto Box = std::make_shared<MVerticalBox>();
 		Box->AddChild(Menu);
 		ASSERT_TRUE(Window->SetContent(Box));

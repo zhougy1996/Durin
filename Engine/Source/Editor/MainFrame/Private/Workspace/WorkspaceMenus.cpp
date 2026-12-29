@@ -28,7 +28,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceAssetMenus::Capture(DAssetEditorSubsystem& Subsystem) -> void
 	{
-		FMonaMenu Assets, Open, Layouts;
+		FMenuEntries Assets, Open, Layouts;
 		for (const auto& Target : Subsystem.GetRecentAssets())
 			Assets.push_back({Target.AssetPath.ToString(), {
 				[Weak = TWeakObjectPtr<DAssetEditorSubsystem>(&Subsystem), Target] {
@@ -40,7 +40,7 @@ namespace Durin::MainFrame
 				+ (Owner->GetOpenMethod() == EAssetOpenMethod::View ? " (View)" : "")
 				+ (Owner->GetInstanceKey().empty() ? "" : " [" + std::string(Owner->GetInstanceKey()) + "]");
 			const auto Weak = std::weak_ptr(Owner);
-			FMonaMenuEntry Entry{Label, {
+			FMenuEntryBlock Entry{Label, {
 				.CanExecute = [Weak] {
 					auto Current = Weak.lock();
 					return Current && Current->IsEditorOpen() && Current->GetAssetEditorSubsystem();
@@ -62,8 +62,8 @@ namespace Durin::MainFrame
 				Layouts.push_back(std::move(Entry));
 			}
 		}
-		Recent = std::make_shared<const FMonaMenu>(std::move(Assets));
-		Editors = std::make_shared<const FMonaMenu>(std::move(Open));
-		Reset = std::make_shared<const FMonaMenu>(std::move(Layouts));
+		Recent = std::make_shared<const FMenuEntries>(std::move(Assets));
+		Editors = std::make_shared<const FMenuEntries>(std::move(Open));
+		Reset = std::make_shared<const FMenuEntries>(std::move(Layouts));
 	}
 }

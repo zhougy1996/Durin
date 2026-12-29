@@ -4,8 +4,8 @@
 #include "Docking/GlobalTabManager.h"
 #include "Misc/FileHelper.h"
 #include "NativeTestSupport.h"
-#include "Application/MonaInputBindingManager.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/InputBindingManager.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Docking/MDockingArea.h"
 #include "Docking/TabManager.h"
 #include "Widgets/MWindow.h"
@@ -127,13 +127,13 @@ namespace Durin::MainFrame
 
 		TEST(WorkspaceCommands, RetainedWindowRoutesOneDrawerRequestToTheApplication)
 		{
-			FMonaInputBindingManager Registry;
+			FInputBindingManager Registry;
 			Registry.RegisterContext({"MainFrame"});
 			auto Drawer = Registry.RegisterCommand("MainFrame", "ContentDrawer", {EKey::Space, EKeyModFlags::Control});
 			int Requests = 0;
-			auto Application = std::make_shared<FMonaUICommandList>();
-			ASSERT_TRUE(Application->MapAction(Drawer, {[&] { ++Requests; }}));
-			auto Commands = std::make_shared<FMonaUICommandList>(Application);
+			auto Application = std::make_shared<FUICommandList>();
+			ASSERT_TRUE(Application->TryMapAction(Drawer, {[&] { ++Requests; }}));
+			auto Commands = std::make_shared<FUICommandList>(Application);
 			auto Window = std::make_shared<MWindow>();
 			Window->SetCommandSource([Commands] { return Commands; });
 			FMonaWidgetRoot Root;

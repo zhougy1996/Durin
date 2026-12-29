@@ -84,7 +84,7 @@ namespace Durin
 
 		struct FRequired
 		{
-			FMonaMenuEntry Entry;
+			FMenuEntryBlock Entry;
 			EEditorIcon Icon;
 		};
 
@@ -120,12 +120,12 @@ namespace Durin
 		auto Bind(const FArguments& Args) -> void
 		{
 			auto Read = [this, Enabled = Args._IsEnabled, Visible = Args._IsVisible] {
-				if (!Visible.Get()) return FMonaUIActionState{.bVisible = false};
+				if (!Visible.Get()) return FUIActionState{.bVisible = false};
 				auto Value = Entry.GetState();
 				Value.bEnabled = Value.bEnabled && Enabled.Get();
 				return Value;
 			};
-			auto Apply = [this](const FMonaUIActionState& Value) {
+			auto Apply = [this](const FUIActionState& Value) {
 				SetCollapsed(!Value.bVisible);
 				SetEnabled(Value.bEnabled);
 				if (!bTabIndicator) SetChecked(Value.bChecked);
@@ -135,15 +135,15 @@ namespace Durin
 				UpdateText();
 			};
 			if (Entry.HasDynamicState() || Args._IsEnabled.IsBound() || Args._IsVisible.IsBound())
-				State.Assign(*this, TAttribute<FMonaUIActionState>::CreateLambda(std::move(Read)), Apply);
+				State.Assign(*this, TAttribute<FUIActionState>::CreateLambda(std::move(Read)), Apply);
 			else State.Assign(*this, Read());
 			Apply(State.Get());
 			Compact.Assign(*this, Args._Compact, [this](bool Value) { SetCompact(Value); });
 			if (Entry.Label.IsBound())
 				Label.Assign(*this, Entry.Label, [this](const std::string&) { UpdateText(); });
 			if (Entry.Command)
-				Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
-					[this](FMonaInputChord) { UpdateHint(); });
+				Chord.Assign(*this, TAttribute<FInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
+					[this](FInputChord) { UpdateHint(); });
 			else Shortcut.Assign(*this, Entry.Shortcut, [this](const std::string&) { UpdateHint(); });
 		}
 
@@ -172,13 +172,13 @@ namespace Durin
 			SetToolTipText(Tip.empty() ? GetCaption() : Tip, Entry.Command ? Chord.Get().ToString() : Shortcut.Get());
 		}
 
-		FMonaMenuEntry Entry;
+		FMenuEntryBlock Entry;
 		EEditorIcon Icon, CheckedIcon;
 		bool bTabIndicator = false;
 		std::string Hint, CheckedHint;
-		TMonaAttribute<FMonaUIActionState> State;
+		TMonaAttribute<FUIActionState> State;
 		TMonaAttribute<bool> Compact;
 		TMonaAttribute<std::string> Label, Shortcut;
-		TMonaAttribute<FMonaInputChord> Chord;
+		TMonaAttribute<FInputChord> Chord;
 	};
 }

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Editor/EditorSubsystem.h"
-#include "Application/MonaUICommandList.h"
+#include "Framework/Commands/UICommandList.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/AssetPath.h"
@@ -57,7 +57,7 @@ namespace Durin
 			const FAssetOpenArgs& Args,
 			std::span<DObject* const> Assets) -> bool;
 		auto GetActivationVersion() const -> uint64 { return ActivationVersion; }
-		auto GetApplicationCommands() const -> std::shared_ptr<FMonaUICommandList> { return ApplicationCommands; }
+		auto GetApplicationCommands() const -> std::shared_ptr<FUICommandList> { return ApplicationCommands; }
 		DURINED_API auto ActivateAssetToolkit(FAssetEditorToolkit& Toolkit) -> bool;
 		DURINED_API auto GetActiveAssetToolkit() const -> std::shared_ptr<FAssetEditorToolkit>;
 		// Subscribers may withdraw subscriptions or close other editors. They must not
@@ -115,7 +115,7 @@ namespace Durin
 		std::weak_ptr<FAssetEditorToolkit> ActiveToolkit;
 		uint64 ActivationVersion = 0;
 		bool bChangingToolkit = false;
-		std::shared_ptr<FMonaUICommandList> ApplicationCommands = std::make_shared<FMonaUICommandList>();
+		std::shared_ptr<FUICommandList> ApplicationCommands = std::make_shared<FUICommandList>();
 		// A non-window shell owns only its presentation hosts, never toolkits/editors.
 		std::vector<std::shared_ptr<IToolkitHost>> FallbackHosts;
 		std::function<std::shared_ptr<IToolkitHost>(const FAssetOpenArgs&)> ToolkitHostFactory;

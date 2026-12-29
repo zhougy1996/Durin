@@ -368,7 +368,7 @@ namespace Durin::MainFrame
 			{"Show source", &FConsoleDisplayOptions::bShowSource},
 			{"Wrap lines", &FConsoleDisplayOptions::bWrapLines}
 		};
-		FMonaMenu Entries;
+		FMenuEntries Entries;
 		Entries.push_back({"Copy row", {
 			.Execute = [Weak, Rows] {
 				auto S = Weak.lock();
@@ -392,7 +392,7 @@ namespace Durin::MainFrame
 					}
 				},
 				.IsChecked = [WeakView, Field] { auto View = WeakView.lock(); return View && View->Display.*Field; }}});
-		auto Actions = MMenuAnchor::CreateMenu("⋯", std::move(Entries));
+		auto Actions = SMenuAnchor::CreateMenu("⋯", std::move(Entries));
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
 		Tools->AddChild(Actions, {.Limits = {.Min = 28.f}}, {.Padding = {4, 4, 8, 4}});

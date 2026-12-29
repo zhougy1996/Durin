@@ -60,9 +60,9 @@ namespace Durin
 
 		MONA_API auto GetChildWindows() const -> const std::vector<std::shared_ptr<MWindow>>&;
 
-		using FCommandSource = std::function<std::shared_ptr<const FMonaUICommandList>()>;
+		using FCommandSource = std::function<std::shared_ptr<const FUICommandList>()>;
 		auto SetCommandSource(FCommandSource Source) -> void { CommandSource = std::move(Source); }
-		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
+		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
 		{
 			return CommandSource ? CommandSource() : nullptr;
 		}
