@@ -27,7 +27,7 @@ namespace Durin
 				H -= std::floor(H);
 			}
 
-			auto RGB(float Alpha) const -> FLinearColor
+			auto ToLinearColor(float Alpha) const -> FLinearColor
 			{
 				auto Channel = [&](float Offset) {
 					const float K = std::fmod(H * 6 + Offset, 6.f);
@@ -46,7 +46,7 @@ namespace Durin
 			for (uint32 I = 0; I < N; ++I)
 			{
 				const float T = float(I) / (N - 1);
-				const auto C = (Kind == ERamp::Hue ? FHSV{T, 1, 1}.RGB(1) :
+				const auto C = (Kind == ERamp::Hue ? FHSV{T, 1, 1}.ToLinearColor(1) :
 					Kind == ERamp::White ? FLinearColor(1, 1, 1, 1 - T) : FLinearColor(0, 0, 0, T)).QuantizeRound();
 				Pixels[4 * I] = C.R;
 				Pixels[4 * I + 1] = C.G;
@@ -96,7 +96,7 @@ namespace Durin
 				if (bHue) Out.push_back({Bounds, Clip, 0xffffffff, Hue});
 				else
 				{
-					Out.push_back({Bounds, Clip, Packed(FHSV{Value.H, 1, 1}.RGB(1))});
+					Out.push_back({Bounds, Clip, Packed(FHSV{Value.H, 1, 1}.ToLinearColor(1))});
 					Out.push_back({Bounds, Clip, 0xffffffff, White});
 					Out.push_back({Bounds, Clip, 0xffffffff, Black});
 				}
@@ -179,7 +179,7 @@ namespace Durin
 				{
 					auto Plane = std::make_shared<MColorPlane>(Hue);
 					Plane->Changed = [Weak](FHSV Next) {
-						if (auto Self = Weak.lock()) Self->Change(Next.RGB(Self->Current.A), Next);
+						if (auto Self = Weak.lock()) Self->Change(Next.ToLinearColor(Self->Current.A), Next);
 					};
 					Planes->AddChild(Plane, Hue ? FMonaBoxSize{} : FMonaBoxSize::Fill(), {.Padding = {.Left = Hue ? 10.f : 0.f}});
 					Fields[Hue] = Plane;
