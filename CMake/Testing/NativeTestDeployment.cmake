@@ -1,5 +1,4 @@
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/../Project/TargetDependencyClosure.cmake")
 
 function(durin_test_get_sandbox_dir target property_name out_var)
 	get_target_property(sandbox_dir ${target} ${property_name})
@@ -10,192 +9,136 @@ function(durin_test_get_sandbox_dir target property_name out_var)
 	set(${out_var} "${sandbox_dir}" PARENT_SCOPE)
 endfunction()
 
-# Extra targets are modules loaded without an ordinary link edge.
-function(durin_test_collect_runtime_dependency_closure target out_targets out_files)
-	durin_collect_target_dependency_closure(_durin_visited_targets "${target}")
-	foreach(_durin_runtime_only_target IN LISTS ARGN)
-		if(NOT TARGET "${_durin_runtime_only_target}")
-			message(FATAL_ERROR "${target} names missing runtime-only target ${_durin_runtime_only_target}.")
+# Validate every reference before adding any commands to the build graph.
+function(durin_apply_native_test_deployment path)
+	file(READ "${path}" plan)
+	string(JSON version GET "${plan}" schemaVersion)
+	if(NOT version STREQUAL "2")
+		message(FATAL_ERROR "Unsupported native-test deployment plan version ${version}")
+	endif()
+	string(JSON writers GET "${plan}" writers)
+	string(JSON count LENGTH "${writers}")
+	set(writer_ids "")
+	while(count GREATER 0)
+		math(EXPR count "${count} - 1")
+		string(JSON id MEMBER "${writers}" ${count})
+		if(TARGET "${id}" OR NOT id MATCHES "^DurinTestDeploy(Target|File)_[A-Za-z0-9_]+$")
+			message(FATAL_ERROR "Invalid native-test writer ${id}")
 		endif()
-		durin_normalize_target_alias(_durin_runtime_only_target "${_durin_runtime_only_target}")
-		if(_durin_runtime_only_target IN_LIST _durin_visited_targets)
-			message(FATAL_ERROR
-				"${target} lists linked target ${_durin_runtime_only_target} as "
-				"runtime-only. Remove the exception and use the ordinary link closure.")
-		endif()
-	endforeach()
-
-	if(ARGN)
-		durin_extend_target_dependency_closure(_durin_visited_targets ${ARGN})
-	endif()
-
-	set(_durin_deploy_targets)
-	set(_durin_deploy_files)
-	foreach(_durin_dependency IN LISTS _durin_visited_targets)
-		get_target_property(_durin_runtime_files
-			"${_durin_dependency}" DURIN_RUNTIME_DEPLOY_FILES)
-		if(NOT _durin_runtime_files MATCHES "-NOTFOUND$")
-			foreach(_durin_runtime_file IN LISTS _durin_runtime_files)
-				if(_durin_runtime_file MATCHES "\\$<")
-					message(FATAL_ERROR
-						"Target ${_durin_dependency} publishes unsupported runtime "
-						"file expression '${_durin_runtime_file}'.")
-				endif()
-				get_filename_component(_durin_runtime_file
-					"${_durin_runtime_file}" ABSOLUTE)
-				cmake_path(NORMAL_PATH _durin_runtime_file)
-				list(APPEND _durin_deploy_files "${_durin_runtime_file}")
-			endforeach()
-		endif()
-
-		get_target_property(_durin_dependency_type
-			"${_durin_dependency}" TYPE)
-		get_target_property(_durin_dependency_imported
-			"${_durin_dependency}" IMPORTED)
-		if(NOT "${_durin_dependency}" STREQUAL "${target}"
-			AND NOT _durin_dependency_imported
-			AND (_durin_dependency_type STREQUAL "SHARED_LIBRARY"
-				OR _durin_dependency_type STREQUAL "MODULE_LIBRARY"))
-			list(APPEND _durin_deploy_targets "${_durin_dependency}")
-		endif()
-	endforeach()
-
-	list(REMOVE_DUPLICATES _durin_deploy_targets)
-	list(SORT _durin_deploy_targets)
-	list(REMOVE_DUPLICATES _durin_deploy_files)
-	list(SORT _durin_deploy_files)
-	set(${out_targets} "${_durin_deploy_targets}" PARENT_SCOPE)
-	set(${out_files} "${_durin_deploy_files}" PARENT_SCOPE)
-endfunction()
-
-function(durin_test_register_runtime_dependency_closure target)
-	durin_test_collect_runtime_dependency_closure(
-		"${target}" _durin_derived_targets _durin_derived_files ${ARGN})
-	durin_test_get_sandbox_dir("${target}" DURIN_TEST_BIN_DIR _durin_test_bin_dir)
-	foreach(_durin_deploy_target IN LISTS _durin_derived_targets)
-		durin_test_get_target_binary_deployment(
-			"${_durin_deploy_target}"
-			"${_durin_test_bin_dir}"
-			_durin_deployment_target
-		)
-		add_dependencies("${target}" "${_durin_deployment_target}")
-	endforeach()
-	foreach(_durin_deploy_file IN LISTS _durin_derived_files)
-		durin_test_get_runtime_file_deployment(
-			"${_durin_deploy_file}"
-			"${_durin_test_bin_dir}"
-			_durin_deployment_target
-		)
-		add_dependencies("${target}" "${_durin_deployment_target}")
-	endforeach()
-endfunction()
-
-function(durin_test_get_target_binary_deployment dependent_target test_bin_dir out_var)
-	if(NOT TARGET ${dependent_target})
-		message(FATAL_ERROR
-			"Cannot deploy missing native-test dependency target ${dependent_target}.")
-	endif()
-
-	get_target_property(aliased_target ${dependent_target} ALIASED_TARGET)
-	if(aliased_target)
-		set(deployment_source_target "${aliased_target}")
-	else()
-		set(deployment_source_target "${dependent_target}")
-	endif()
-
-	string(SHA256 deployment_hash
-		"${test_bin_dir}|target|${deployment_source_target}")
-	string(SUBSTRING "${deployment_hash}" 0 12 deployment_hash)
-	string(MAKE_C_IDENTIFIER "${deployment_source_target}" deployment_label)
-	set(deployment_target
-		"DurinTestDeployTarget_${deployment_label}_${deployment_hash}")
-
-	if(NOT TARGET ${deployment_target})
-		set(deployment_stamp
-			"${CMAKE_CURRENT_BINARY_DIR}/${deployment_target}.stamp")
-		add_custom_command(
-			OUTPUT "${deployment_stamp}"
-			COMMAND ${CMAKE_COMMAND} -E make_directory
-			"${test_bin_dir}"
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different
-			"$<TARGET_FILE:${deployment_source_target}>"
-			"${test_bin_dir}/$<TARGET_FILE_NAME:${deployment_source_target}>"
-			COMMAND ${CMAKE_COMMAND} -E touch
-			"${deployment_stamp}"
-			DEPENDS ${deployment_source_target}
-			COMMENT "Deploying shared test binary target: ${deployment_source_target}"
-			VERBATIM
-		)
-		add_custom_target(${deployment_target}
-			DEPENDS "${deployment_stamp}"
-		)
-		set_target_properties(${deployment_target} PROPERTIES
-			FOLDER "Tests/Infrastructure/Runtime"
-		)
-	endif()
-
-	set(${out_var} "${deployment_target}" PARENT_SCOPE)
-endfunction()
-
-function(durin_test_get_runtime_file_deployment file_path test_bin_dir out_var)
-	get_filename_component(source_path "${file_path}" ABSOLUTE)
-	cmake_path(NORMAL_PATH source_path)
-	get_filename_component(file_name "${source_path}" NAME)
-	set(destination_path "${test_bin_dir}/${file_name}")
-
-	set(destination_identity "${destination_path}")
-	if(WIN32)
-		string(TOLOWER "${destination_identity}" destination_identity)
-	endif()
-	string(SHA256 destination_hash "${destination_identity}")
-	set(source_property
-		"DURIN_TEST_RUNTIME_DEPLOYMENT_SOURCE_${destination_hash}")
-	get_property(source_registered GLOBAL PROPERTY "${source_property}" SET)
-	if(source_registered)
-		get_property(existing_source GLOBAL PROPERTY "${source_property}")
-		set(existing_source_identity "${existing_source}")
-		set(source_identity "${source_path}")
+		list(APPEND writer_ids "${id}")
+		string(JSON record GET "${writers}" "${id}")
+		string(JSON bin_${id} GET "${record}" bin)
+		set(destination_${id} "${bin_${id}}")
 		if(WIN32)
-			string(TOLOWER "${existing_source_identity}" existing_source_identity)
-			string(TOLOWER "${source_identity}" source_identity)
+			string(TOLOWER "${bin_${id}}" destination_${id})
 		endif()
-		if(NOT existing_source_identity STREQUAL source_identity)
-			message(FATAL_ERROR
-				"Native-test runtime deployment collision for ${destination_path}:\n"
-				"  ${existing_source}\n"
-				"  ${source_path}")
+		if(id MATCHES "^DurinTestDeployTarget_")
+			string(JSON source_${id} GET "${record}" target)
+			if(NOT TARGET "${source_${id}}")
+				message(FATAL_ERROR "Missing native-test deployment target ${source_${id}}")
+			endif()
+		else()
+			string(JSON source_${id} GET "${record}" file)
+			if(NOT IS_ABSOLUTE "${source_${id}}")
+				message(FATAL_ERROR "Invalid native-test deployment file ${source_${id}}")
+			endif()
 		endif()
-	else()
-		set_property(GLOBAL PROPERTY "${source_property}" "${source_path}")
+	endwhile()
+
+	get_property(targets GLOBAL PROPERTY DURIN_REGISTERED_TEST_TARGETS)
+	list(LENGTH targets expected)
+	string(JSON tests GET "${plan}" tests)
+	string(JSON count LENGTH "${tests}")
+	if(NOT count EQUAL expected)
+		message(FATAL_ERROR "Expected ${expected} native-test deployment entries, got ${count}")
 	endif()
 
-	string(SUBSTRING "${destination_hash}" 0 12 deployment_hash)
-	string(MAKE_C_IDENTIFIER "${file_name}" deployment_label)
-	set(deployment_target
-		"DurinTestDeployFile_${deployment_label}_${deployment_hash}")
+	# Groups contain writers only. Consumers can reference writers directly
+	# or through one group, with the same destination check on both edges.
+	string(JSON groups GET "${plan}" groups)
+	string(JSON count LENGTH "${groups}")
+	set(group_ids "")
+	while(count GREATER 0)
+		math(EXPR count "${count} - 1")
+		string(JSON group MEMBER "${groups}" ${count})
+		if(TARGET "${group}" OR NOT group MATCHES "^DurinTestGroup_[0-9a-f]+$")
+			message(FATAL_ERROR "Invalid native-test group ${group}")
+		endif()
+		list(APPEND group_ids "${group}")
+	endwhile()
 
-	if(NOT TARGET ${deployment_target})
-		get_filename_component(test_bin_dir "${destination_path}" DIRECTORY)
-		add_custom_command(
-			OUTPUT "${destination_path}"
-			COMMAND ${CMAKE_COMMAND} -E make_directory
-			"${test_bin_dir}"
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different
-			"${source_path}"
-			"${destination_path}"
-			DEPENDS "${source_path}"
-			COMMENT "Deploying shared test runtime file: ${file_name}"
-			VERBATIM
-		)
-		add_custom_target(${deployment_target}
-			DEPENDS "${destination_path}"
-		)
-		set_target_properties(${deployment_target} PROPERTIES
-			FOLDER "Tests/Infrastructure/Runtime"
-		)
-	endif()
+	foreach(target IN LISTS group_ids targets)
+		if(target IN_LIST group_ids)
+			string(JSON deps GET "${groups}" "${target}")
+			set(allowed ${writer_ids})
+			set(destination "")
+		else()
+			set(allowed ${writer_ids} ${group_ids})
+			string(JSON deps GET "${tests}" "${target}")
+			durin_test_get_sandbox_dir("${target}" DURIN_TEST_BIN_DIR destination)
+			cmake_path(NORMAL_PATH destination)
+			if(WIN32)
+				string(TOLOWER "${destination}" destination)
+			endif()
+		endif()
+		string(JSON count LENGTH "${deps}")
+		if(target IN_LIST group_ids AND count LESS 2)
+			message(FATAL_ERROR "Incomplete native-test group ${target}")
+		endif()
+		set(dependencies_${target} "")
+		while(count GREATER 0)
+			math(EXPR count "${count} - 1")
+			string(JSON id GET "${deps}" ${count})
+			if(NOT id IN_LIST allowed)
+				message(FATAL_ERROR "Invalid native-test writer reference ${target} -> ${id}")
+			endif()
+			if(destination STREQUAL "")
+				set(destination "${destination_${id}}")
+			elseif(NOT destination_${id} STREQUAL destination)
+				message(FATAL_ERROR "Wrong native-test destination for ${target} -> ${id}")
+			endif()
+			list(APPEND dependencies_${target} "${id}")
+		endwhile()
+		if(target IN_LIST group_ids)
+			set(destination_${target} "${destination}")
+		endif()
+	endforeach()
 
-	set(${out_var} "${deployment_target}" PARENT_SCOPE)
+	foreach(id IN LISTS writer_ids)
+		set(bin "${bin_${id}}")
+		set(source "${source_${id}}")
+		if(id MATCHES "^DurinTestDeployTarget_")
+			set(output "${CMAKE_CURRENT_BINARY_DIR}/${id}.stamp")
+			add_custom_command(OUTPUT "${output}"
+				COMMAND ${CMAKE_COMMAND} -E make_directory "${bin}"
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					"$<TARGET_FILE:${source}>" "${bin}/$<TARGET_FILE_NAME:${source}>"
+				COMMAND ${CMAKE_COMMAND} -E touch "${output}"
+				DEPENDS "${source}"
+				COMMENT "Deploying shared test binary target: ${source}"
+				VERBATIM)
+		else()
+			get_filename_component(name "${source}" NAME)
+			set(output "${bin}/${name}")
+			add_custom_command(OUTPUT "${output}"
+				COMMAND ${CMAKE_COMMAND} -E make_directory "${bin}"
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}" "${output}"
+				DEPENDS "${source}"
+				COMMENT "Deploying shared test runtime file: ${name}"
+				VERBATIM)
+		endif()
+		add_custom_target("${id}" DEPENDS "${output}")
+		set_property(TARGET "${id}" PROPERTY FOLDER "Tests/Infrastructure/Runtime")
+	endforeach()
+	foreach(group IN LISTS group_ids)
+		add_custom_target("${group}")
+		set_property(TARGET "${group}" PROPERTY FOLDER "Tests/Infrastructure/Runtime")
+	endforeach()
+	foreach(target IN LISTS group_ids targets)
+		if(dependencies_${target})
+			add_dependencies("${target}" ${dependencies_${target}})
+		endif()
+	endforeach()
 endfunction()
 
 function(durin_test_deploy_files_to_data target file_list)

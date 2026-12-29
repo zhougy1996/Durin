@@ -1,5 +1,6 @@
 # Public declaration and executable setup. Only the declaration parses TEST_* arguments.
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestDeployment.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NativeTestGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistration.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistry.cmake")
 
@@ -96,7 +97,7 @@ function(durin_add_native_test target_name)
 		"${TEST_BACKENDS}" "${_locks}" "${TEST_PRIVATE_SOURCE_OWNER}")
 
 	durin_resolve_native_test_execution_policy(_case_labels _target_labels "${target_name}" "${_kind}")
-	durin_test_register_runtime_dependency_closure("${target_name}" ${TEST_RUNTIME_ONLY_TARGETS})
+	durin_capture_native_test_graph("${target_name}" ${TEST_RUNTIME_ONLY_TARGETS})
 	_durin_discover_native_test("${target_name}" "${_host}" "${_locks}"
 		"${_case_labels}" "${_target_labels}" "${TEST_TIMEOUT}" "${TEST_PROCESSORS}")
 endfunction()

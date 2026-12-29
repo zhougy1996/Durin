@@ -46,11 +46,15 @@ mount registries instead of loading a second copy from the runtime directory.
 The harness parses flags in a private argument-pointer array, preserving the
 process's original `argv` for lazy macOS Foundation initialization.
 
-`durin_add_native_test(...)` derives each test's deployable runtime closure during
-its internal registration
-from the final `LINK_LIBRARIES` and `INTERFACE_LINK_LIBRARIES` target graph before
-it registers GoogleTest discovery. Shared and module libraries contribute their
-binaries; static, object, and interface targets are traversed without a copy.
+`durin_add_native_test(...)` records the links visible through `LINK_LIBRARIES`
+and `INTERFACE_LINK_LIBRARIES` at declaration time. At workspace finalization,
+DBT computes each test's runtime closure and checks external file destinations.
+CMake attaches the selected copies as build dependencies so binaries are ready
+for discovery. DBT can group tests with identical deployment inputs in the
+same Bin directory. Each test still builds and runs independently and keeps
+its own Data and Work directories. Shared and module libraries contribute
+their binaries. DBT follows static, object and interface targets without
+copying them.
 Imported targets contribute files published through
 `DURIN_RUNTIME_DEPLOY_FILES`, so the target which introduces Assimp, Slang, or
 another external runtime owns its deployment metadata. Test declarations do
@@ -265,9 +269,9 @@ Python checks source ownership and explicit exclusions before publishing the reg
 Source paths, project descriptors and exclusion lists stay out of the registry.
 CMake resolves the execution host when registering tests with CTest.
 
-Keep the complete target setup in `durin_add_native_test(...)`. Its internal
-registration is the runtime-closure
-finalization point as well as the test-policy and discovery point. Configuration
+Keep the complete target setup in `durin_add_native_test(...)`. Registration
+freezes the dependency inputs for that test and sets its execution and
+discovery policy. Configuration
 fails when a target-bearing link expression cannot be resolved for the active
 preset, a referenced runtime target is missing, or two external files claim the
 same destination name from different sources.
@@ -291,7 +295,7 @@ In the unavailable branch, pass exact paths to
 Directory and pattern exclusions are unsupported.
 
 Use `RUNTIME_ONLY_TARGETS VulkanRHI` for a module loaded dynamically without
-a CMake link edge. Registration rejects targets already in the link closure.
+a CMake link edge. DBT rejects targets already in the link closure.
 Publish external runtime files on the dependency via `DURIN_RUNTIME_DEPLOY_FILES`.
 Use `DATA_FILES` for test inputs.
 

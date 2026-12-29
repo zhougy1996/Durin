@@ -19,8 +19,9 @@ The main build entrypoints are:
 - `CMake/Project/ProjectTargets.cmake`
 
 The root loads test declarations only when `BUILD_TESTING` is enabled.
-[NativeTestDeployment.cmake](../../../CMake/Testing/NativeTestDeployment.cmake)
-collects runtime dependencies and populates test sandboxes.
+[NativeTestGraph.cmake](../../../CMake/Testing/NativeTestGraph.cmake)
+captures direct links and runtime inputs in the declaring directory before
+GoogleTest discovery is registered.
 The root loads runtime file helpers and project registration functions from
 `CMake/Deployment/` before adding projects. Once all targets exist, it uses
 the returned project list for Cook compatibility and generates plugin inventories,
@@ -34,9 +35,19 @@ owns execution hosts, resource locks and CTest registration.
 collects configured test declarations, source inventories and exclusions.
 At configure time, CMake passes these records to DurinBuildTool's
 [`native-test-registry` command](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/native_test_registry.py).
-It validates source ownership, test kinds and metadata lists in one batch before
-replacing the DevTool registry. Changes to the DBT entry point or the registry
-module trigger reconfiguration.
+In the same batch that validates source ownership, test kinds and metadata,
+DBT resolves each declaration's dependency graph and
+[plans shared copies](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/native_test_deployment.py).
+Each writer identifies its source and destination. When two or more tests use
+the same complete set of at least two writers, DBT gives them one shared
+dependency group. Other tests depend directly on their writers. Partial
+overlap never expands a test's inputs.
+[NativeTestDeployment.cmake](../../../CMake/Testing/NativeTestDeployment.cmake)
+checks references and destinations before creating copy rules, command-free
+group targets and per-test dependencies. Groups depend only on writers.
+The deployment plan is private to configuration. DevTool
+continues to read the test registry. Changes to the registry, graph or planner
+implementation trigger reconfiguration.
 
 ## DurinBuildTool
 

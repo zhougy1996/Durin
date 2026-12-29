@@ -40,6 +40,7 @@ set(_dbt_workspace_inputs
     SCHEMAS durin-workspace.schema.json durin-project.schema.json)
 _durin_declare_dbt_inputs(WORKSPACE MODULES commands/workspace ${_dbt_workspace_inputs})
 _durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES cmake_records commands/native_tests native_test_registry)
+_durin_declare_dbt_inputs(NATIVE_TEST_GRAPH MODULES native_test_graph target_graph native_test_deployment file_utils)
 _durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES build_identity cmake_records commands/game_receipt game_receipt_inputs SHARED deployment_paths)
 # The completed receipt also fingerprints its planner.
 _durin_declare_dbt_inputs(GAME_RECEIPT MODULES build_identity cmake_records commands/game_receipt game_receipt_inputs target_receipt file_utils SHARED deployment_paths build_depfile)

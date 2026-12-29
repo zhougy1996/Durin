@@ -1,0 +1,8 @@
+get_filename_component(label "${CMAKE_CURRENT_BINARY_DIR}" NAME)
+project(${label} NONE)
+add_library(local INTERFACE IMPORTED)
+add_library(local_alias ALIAS local)
+add_library(${label}Leaf INTERFACE)
+target_link_libraries(local INTERFACE ${label}Leaf)
+set_property(TARGET local PROPERTY DURIN_RUNTIME_DEPLOY_FILES "${label} runtime.dll")
+probe(${label}Test local_alias)

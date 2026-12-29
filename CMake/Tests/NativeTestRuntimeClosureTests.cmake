@@ -19,6 +19,12 @@ set(_durin_fixture_root
 function(run_closure_probe probe expected_success expected_text)
 	set(_durin_probe_binary "${_durin_fixture_root}/${probe}")
 	file(REMOVE_RECURSE "${_durin_probe_binary}")
+	if(probe MATCHES "^dbt-")
+		set(outputs registry.json DurinNativeTestDeployment.json)
+		foreach(output IN LISTS outputs)
+			file(WRITE "${_durin_probe_binary}/${output}" "previous")
+		endforeach()
+	endif()
 	set(_durin_configure_command
 		"${CMAKE_COMMAND}"
 		-S "${_durin_fixture_source}"
@@ -56,6 +62,17 @@ function(run_closure_probe probe expected_success expected_text)
 				"Closure probe '${probe}' did not report '${expected_text}':\n"
 				"${_durin_probe_text}")
 		endif()
+		if(probe MATCHES "^dbt-")
+			if(NOT _durin_probe_text MATCHES "DurinBuildTool: .*DurinNativeTestGraph.tsv:")
+				message(FATAL_ERROR "Expected a DBT graph diagnostic: ${_durin_probe_text}")
+			endif()
+			foreach(output IN LISTS outputs)
+				file(READ "${_durin_probe_binary}/${output}" contents)
+				if(NOT contents STREQUAL "previous")
+					message(FATAL_ERROR "${probe} changed ${output} after failure")
+				endif()
+			endforeach()
+		endif()
 	endif()
 endfunction()
 
@@ -65,8 +82,9 @@ run_closure_probe("forbidden-alias" FALSE "includes forbidden dependency")
 run_closure_probe(
 	"missing-runtime-target" FALSE "missing runtime-only target")
 run_closure_probe(
-	"linked-runtime-only" FALSE "lists linked target shared_leaf as runtime-only")
-run_closure_probe(
 	"unknown-expression" FALSE "unsupported target-bearing link expression")
-run_closure_probe(
-	"destination-collision" FALSE "runtime deployment collision")
+run_closure_probe("invalid-writer" FALSE "Invalid native-test writer reference")
+run_closure_probe("dbt-missing" FALSE "Missing target runtime_module")
+run_closure_probe("dbt-linked" FALSE "lists linked target shared_leaf as runtime-only")
+run_closure_probe("dbt-expression" FALSE "invalid runtime path")
+run_closure_probe("dbt-collision" FALSE "runtime deployment collision")

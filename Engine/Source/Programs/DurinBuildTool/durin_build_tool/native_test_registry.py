@@ -109,9 +109,21 @@ def read_declarations(records: Path) -> list[dict]:
     return targets
 
 
-def publish(records: Path, output: Path, source: str, binary: str, preset: str = "") -> None:
+def publish(records: Path, output: Path, source: str, binary: str, preset: str = "", *,
+            graph: Path | None = None, plan_output: Path | None = None, windows: bool = False) -> None:
     targets = read_declarations(records)
     targets.sort(key=lambda target: target["name"])
+    if graph is not None and plan_output is not None:
+        from .file_utils import write_if_changed
+        from .native_test_deployment import plan_deployment
+        from .native_test_graph import resolve_tests
+
+        resolved = resolve_tests(graph)
+        difference = resolved.keys() ^ {target["name"] for target in targets}
+        if difference:
+            raise ValueError(f"{graph}: test roots differ from registry: {sorted(difference)}")
+        plan = plan_deployment(resolved, windows=windows)
+        write_if_changed(plan_output, json.dumps(plan, sort_keys=True, separators=(",", ":")) + "\n")
     registry = {
         "schemaVersion": 10,
         "identity": {"sourceDir": source, "binaryDir": binary, "preset": preset or Path(binary).name},

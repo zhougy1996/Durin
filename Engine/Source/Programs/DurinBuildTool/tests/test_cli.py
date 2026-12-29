@@ -89,8 +89,11 @@ durin_generate_native_test_registry("${{CMAKE_BINARY_DIR}}/DurinNativeTestRegist
     command = ["ninja", "-C", build]
     marker = b"Generated native-test registry"
     assert marker not in subprocess.check_output(command)
-    (package / "commands/cook.py").touch()
-    assert marker not in subprocess.check_output(command)
+    for unused in ("commands/cook.py", "target_graph.py", "native_test_graph.py"):
+        (package / unused).touch()
+        assert marker not in subprocess.check_output(command)
+    assert not (build / "DurinNativeTestGraph.tsv").exists()
+    assert not (build / "DurinNativeTestDeployment.json").exists()
     for dependency in (
         rules / "BuildRecords.cmake", package / "cli.py", package / "commands/__init__.py",
         package / "commands/native_tests.py", package / "cmake_records.py", package / "native_test_registry.py",

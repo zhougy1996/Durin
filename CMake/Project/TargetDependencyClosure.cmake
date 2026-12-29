@@ -39,22 +39,19 @@ endfunction()
 function(_durin_link_expression_contains_target out_var link_item)
 	string(REGEX MATCHALL "[A-Za-z_][A-Za-z0-9_.:+-]*"
 		_durin_expression_tokens "${link_item}")
-	foreach(_durin_expression_token IN LISTS _durin_expression_tokens)
-		if(TARGET "${_durin_expression_token}")
-			set(${out_var} TRUE PARENT_SCOPE)
-			return()
-		endif()
-	endforeach()
 	string(REGEX MATCHALL "[:,][A-Za-z_][A-Za-z0-9_.:+-]*"
 		_durin_expression_arguments "${link_item}")
-	foreach(_durin_expression_argument IN LISTS _durin_expression_arguments)
-		string(SUBSTRING "${_durin_expression_argument}" 1 -1
-			_durin_expression_argument)
-		if(TARGET "${_durin_expression_argument}")
+	list(TRANSFORM _durin_expression_arguments REPLACE "^[:,]" "")
+	foreach(_durin_token IN LISTS _durin_expression_tokens _durin_expression_arguments)
+		if(TARGET "${_durin_token}")
 			set(${out_var} TRUE PARENT_SCOPE)
 			return()
 		endif()
 	endforeach()
+	if(_durin_watch_property)
+		set_property(DIRECTORY APPEND PROPERTY "${_durin_watch_property}"
+			${_durin_expression_tokens} ${_durin_expression_arguments})
+	endif()
 
 	if(link_item MATCHES
 		"\\$<(TARGET_NAME|TARGET_PROPERTY|TARGET_FILE|LINK_ONLY|LINK_LIBRARY|LINK_GROUP):")
@@ -111,6 +108,8 @@ function(durin_resolve_target_link_item out_var owning_target link_item)
 				"${_durin_optional_target}"
 			)
 			list(APPEND _durin_resolved_targets "${_durin_optional_target}")
+		elseif(_durin_watch_property)
+			set_property(DIRECTORY APPEND PROPERTY "${_durin_watch_property}" "${_durin_optional_target}")
 		endif()
 	elseif(link_item MATCHES "^\\$<BUILD_INTERFACE:(.*)>$")
 		durin_resolve_target_link_item(
@@ -181,6 +180,8 @@ function(durin_resolve_target_link_item out_var owning_target link_item)
 				"Target ${owning_target} has unsupported target-bearing link "
 				"expression '${link_item}'.")
 		endif()
+	elseif(_durin_watch_property)
+		set_property(DIRECTORY APPEND PROPERTY "${_durin_watch_property}" "${link_item}")
 	endif()
 
 	list(REMOVE_DUPLICATES _durin_resolved_targets)
@@ -191,7 +192,11 @@ endfunction()
 # Reuse only concrete links in the same directory (imported targets and aliases
 # can be local). Read both properties on every visit: links can still be added,
 # and a previously unknown name or generator expression can resolve differently.
+# An optional directory property collects failed name lookups, including
+# nested expressions. A later declaration can detect changes in visibility
+# without resolving expressions belonging to unreachable targets.
 function(durin_get_target_link_dependencies out_var target)
+	set(_durin_watch_property "${ARGV2}")
 	get_property(_durin_private_links TARGET "${target}" PROPERTY LINK_LIBRARIES)
 	get_property(_durin_public_links TARGET "${target}" PROPERTY INTERFACE_LINK_LIBRARIES)
 	string(SHA256 _durin_key "${_durin_private_links};${_durin_public_links}")
