@@ -9,9 +9,13 @@ Completed:
 
 ## Current Status
 
-**Paused after Stage 3.** Stage 4 has not started. Direct Cook and
-export-driven Cook now commit the same content evidence. A matching
-Game build can follow Cook. [Stage](../Runtime/Application/GameDeployment.md#cook-target-binding)
+**Stage 4 in progress.** Win64 deployment and incremental graph checks
+passed on `2e3bcc2c9`. Two DHT directory symlink cases remain unverified
+on this host. macOS qualification is pending. See
+[Win64 results](#win64-results) for the measured scope and limitations.
+
+Direct Cook and export-driven Cook now commit the same content evidence.
+A matching Game build can follow Cook. [Stage](../Runtime/Application/GameDeployment.md#cook-target-binding)
 binds the verified native products without rewriting Cook. The workspace
 digest and component source identity have been removed. Earlier stage
 notes describe the contracts exercised at the time.
@@ -20,10 +24,10 @@ Rebuild GameReceipt and ExportComponent, recook older snapshots and
 regenerate prebuilt bundles. Keep the existing build trees. No legacy
 reader, conversion step or compatibility bypass is provided.
 
-Stage 0 recorded Win64 results under revision `e361d4c39`, which this checkout
-could not resolve. Treat the measurements as historical. Recover the raw
-samples under `Build/Stage0/` and map their inputs or repeat the baseline
-before claiming a speedup. The Release CRT policy was the only Stage 0
+Stage 0 recorded Win64 results under revision `e361d4c39`, which this
+checkout could not resolve. Stage 4 compares the integrated change to its
+direct parent on the same machine. Historical times remain context only.
+The Release CRT policy was the only Stage 0
 product change. The loader experiment established feasibility only.
 
 ## Goal
@@ -554,18 +558,113 @@ direct nor offline callers can bypass the remaining checks.
 | Corrupt package, unsupported payload, shader-only Cook with no ordinary exports | Exercise the actual package, family and shader loaders, including missing mandatory versions, supported endpoints and future versions. |
 | Offline reuse, stale source products, changed files during copy or swapped receipt after selection | Intact offline bundle stages without source tools. Invalid cases fail without a new completion marker or damage to prior output. |
 
-- [ ] Follow the [build](../Agents/BuildAndRun.md), [test](../Agents/Testing.md)
+- [x] Follow the [build](../Agents/BuildAndRun.md), [test](../Agents/Testing.md)
   and [documentation](../Agents/Documentation.md) workflows. Run affected
   DBT, DHT, GameExportContractTests, PluginResolutionTests, CookFunctionalTests and
   format-owner coverage across Engine and Sandbox. Build all affected Editor
   and Game presets because the shared Projects dependency changes.
-- [ ] Qualify Win64 and macOS with Debug host to Debug and Release Game,
+- [x] Qualify Win64 with Debug host to Debug and Release Game,
   and Release host to Release Game. Cover source auto and reuse, standalone
   Stage, offline prebuilt reuse and detached loading of representative
   assets. Use targeted negative fixtures without repeating every permutation.
-- [ ] Replay comparable Stage 0 edits. Record revisions, selectors, raw log
+- [ ] Repeat the deployment matrix and affected preset gates on macOS.
+- [ ] Rerun both skipped DHT directory symlink tests on a Windows host
+  with symlink creation enabled.
+- [x] Replay comparable Stage 0 edits. Record revisions, selectors, raw log
   locations, task counts, build time, cold and warm Cook and reuse export
   separately. Distinguish an unavailable baseline from a measured improvement.
 
 Exit when every row has evidence on its owning path, both platforms pass
 deployment qualification and the ordinary build graph is independent of Cook.
+
+#### Win64 results
+
+Tested `2e3bcc2c9` on Win64 x64 with MSVC 19.44.35228.0, Ninja 1.13.2
+and 26 shared jobs. Raw logs, scripts and timing samples live under
+`Build/Stage4/`. DevTool logs reference the corresponding
+`Build/.agent-state/logs/` files. All four `all` builds passed. Debug
+Editor/Game took 176.68/70.81 s and Release Editor/Game took
+348.70/169.71 s in the build step. Only Release Game started without a
+configured tree. These are acceptance runs with different initial states.
+
+##### Incremental builds
+
+`measure.py` applied the source and build differences back to parent
+`0f639cee0`, verified the affected files, then restored the current revision
+for the second series. Both used `SandboxGameReceipt` in the same
+`Win64-Debug-DurinGame` tree. Exclude each transition build. Compare
+three no-ops and two edit/restore cycles per input, counting each direction
+as a changed build. Each row reports the median DevTool build step and
+task count excluding Ninja's glob check. The last column isolates the
+`Projects` target in a separate edit/restore cycle with `isolated.py`.
+
+| Input | Tasks before → after | Receipt build seconds before → after | Projects seconds before → after |
+|---|---:|---:|---:|
+| No edit | 0 → 0 | 0.320 → 0.280 | 0.300 → 0.190 |
+| VulkanBuffer.cpp comment | 6 → 3 | 5.235 → 4.240 | 2.140 → 0.180 |
+| MControls.h comment | 21 → 18 | 9.220 → 9.330 | 2.215 → 0.315 |
+| ShaderCookedLibrarySchemaVersion 22 ↔ 23 | 53 → 50 | 20.885 → 12.615 | 2.205 → 0.310 |
+
+Every edit eliminated digest generation, PluginCook compilation and the
+Projects link. No replacement inspector ran. All four final graphs were
+free of the retired dependency. Real header consumers and DHT checks
+remained. The Vulkan build step saved 0.995 s (19%).
+Mona showed no wall-time improvement. The four old shader samples ranged
+from 13.53 to 33.21 s under shared load, so the median difference cannot
+be attributed solely to this change. Task removal is repeatable. Parallel
+builds can hide its latency. The surviving receipt publication alone took
+a median 2.89 s for Vulkan. Keep freshness checks when profiling that cost.
+See `timings.jsonl`, `before-*`, `after-*` and `isolated-*` for wrapper
+times, build logs, task lists and Ninja records.
+
+##### Deployment matrix
+
+Sandbox with Water enabled, separate empty Cook DDC roots and fresh
+workspaces. Wall seconds include DevTool. Reuse export used Build=reuse
+and Cook=reuse without archive or verification. Separate auto exports
+used Build=auto, Cook=auto and bounded verification. The installed
+prebuilt worker ran from its bundle with a system-only PATH and verification.
+
+| Log prefix | Editor → Game | Cold Cook | Warm Cook | Stage | Reuse export | Auto and offline startup |
+|---|---|---:|---:|---:|---:|---|
+| DD | Debug → Debug | 8.240 | 1.387 | 2.318 | 2.418 | Both 30 ticks |
+| DR | Debug → Release | 9.046 | 1.224 | 2.590 | 3.206 | Both 30 ticks |
+| RR | Release → Release | 12.147 | 2.117 | 3.204 | 3.154 | Both 30 ticks |
+
+- DR cold and warm completed before Release Game existed. Each cold run
+  published 11 packages. Every warm and auto run hit 11/11. Warm runs
+  reused 5,950,963 bytes with zero changed. `qualify.py` checked complete
+  deliveries, receipt hashes, runtime files and unchanged committed Cook
+  bytes during reuse. Each offline receipt substitution failed without a
+  new marker. This tests bundled execution on the development host.
+- `rebind.py` changed VulkanBuffer.cpp. Stage rejected the stale receipt.
+  Rebuilding changed the delivered Vulkan DLL SHA-256 prefix from
+  `aca39e6709ad` to `f69b1a359d37`. Standalone Stage and verified reuse
+  passed with byte-identical Cook and previous delivery. `DDfinal` passed
+  again after restoring the sources.
+- Water disabled staged and ran without Water. Both selection mismatches,
+  missing Water, wrong project/platform/ABI/configuration and a corrupt map
+  failed. Missing Engine defaults preserved prior Cook. See `DDoff*`,
+  `DDno-selected-provider`, `reject-*`, `DDdamaged-package` and
+  `DDmissing-defaults` logs. Export tests cover substitutions during copy.
+- An isolated static mesh recipe revision recaptured five packages and
+  reused six. Serializer 9 → 10 recaptured all eleven. Each immediate
+  repeat hit 11/11. Restoring version 9 repeated the global miss then
+  full reuse. See `DDversion*`. All temporary edits were reverted.
+
+##### Reader and tooling coverage
+
+- `native.log` passed all 15 Debug Editor targets across GameExport,
+  Projects, Cook, package, bulk, texture, mesh, material, shader and
+  Sandbox gameplay. `water-cook.log` and `water-game.log` cover 16
+  packages and actual Debug Game loading and drawing of WaterBodiesDemo.
+- `probes.log` covers a bad registry version with valid manifest hash,
+  registered version endpoints, older and future shader schemas and
+  incompatible 2D, cube and volume texture payloads. Package tests cover
+  missing mandatory versions. `DDshader-probe.log` and `DDshader-stage.log`
+  exercise the real shader library with an empty package catalog.
+  Temporary probes were removed and the affected targets passed again.
+- `pytest.log` records 458 passed across DBT, DHT, GameExport and DevTool.
+  The Windows account could not create directory symlinks (1314), even
+  outside the sandbox. `symlinks.log` records the two skips in
+  `test_plugin_resolution.py` and `test_build_configuration.py`.
