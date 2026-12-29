@@ -32,10 +32,10 @@ namespace Durin::MainFrame
 		const Dock::FKey BrowserKey{"Host", "Content Browser"};
 		const Dock::FKey LevelKey{"Host", LevelEditor::LevelRootKey};
 
-		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MWidget>
+		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
 		{
 			auto Frame = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, 5}});
+			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, BottomInset}});
 			return Frame;
 		}
 
@@ -154,7 +154,7 @@ namespace Durin::MainFrame
 			}
 		})) return false;
 		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(InsetWorkspace(HostTabs->GetPrimaryArea()));
+		Overlay->AddChild(InsetWorkspace(HostTabs->GetPrimaryArea(), 0));
 		if (Toasts)
 		{
 			auto Stack = std::make_shared<MSizeBox>();
@@ -326,7 +326,7 @@ namespace Durin::MainFrame
 		auto Content = BuildAreaContent(Area);
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Content.MenuBar);
-		Body->AddChild(InsetWorkspace(Content.Level), FMonaBoxSize::Fill());
+		Body->AddChild(InsetWorkspace(Content.Level, 5), FMonaBoxSize::Fill());
 		return Body;
 	}
 

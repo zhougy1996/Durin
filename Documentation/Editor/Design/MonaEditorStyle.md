@@ -120,7 +120,7 @@ Details category headers keep three units of space above a transparent row.
 A one-unit rule at half opacity separates the title from its fields. The whole
 row toggles the group. Hover brightens only the disclosure arrow and text.
 Keyboard focus adds a leading mark. Filtered categories stay open without a
-disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the quarter-opacity grid line. The column divider uses 35 percent opacity at rest and full feedback during hover and drag. Hover spans the label and value. History tools appear together when available.
+disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the quarter-opacity grid line. Details applies the same name inset to custom rows, including material slots. Rows with their own property columns already provide this inset. The column divider uses 35 percent opacity at rest and full feedback during hover and drag. Hover spans the label and value. History tools appear together when available.
 
 Scalar and read-only text rows share a draggable divider. The initial split is equal, with at least 96 units for the name and 156 for the value. Resettable fields keep a 26-unit slot even when the arrow is hidden. Labels omit a repeated category prefix and keep the full name in search and help. Below 280 logical units the label moves above the value. Vector and rotation axes stay visible while their parent group is open,
 unless a property explicitly requests a collapsed default. Each vector or
@@ -159,7 +159,10 @@ wrapped line adds 18 units. Level labels use weight 600. Fatal uses weight
 
 ## Status bar
 
-The footer uses the menu surface without a top rule. Content Browser, Console
+The footer uses the menu surface without a top rule. The primary workspace
+meets the footer directly so its controls sit midway between the panels and
+the window edge. Floating workspaces retain a five-unit bottom margin.
+Content Browser, Console
 and Activity Log sit on the left with muted Caption text, matching 16-unit
 catalog icons and a five-unit gap. The command frame supplies hover, focus,
 pressed and checked states. A short accent marks the active drawer.

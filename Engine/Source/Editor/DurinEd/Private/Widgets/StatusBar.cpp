@@ -256,7 +256,7 @@ namespace Durin
 			auto Self = Weak.lock();
 			return !Self || !Self->IsBound() || !Self->IsCompact();
 		}));
-		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddChild(Overflow, {}, {.Padding = {3, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 		if (Document)
 		{
 			Row->AddChild(std::make_shared<MEditorDivider>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});

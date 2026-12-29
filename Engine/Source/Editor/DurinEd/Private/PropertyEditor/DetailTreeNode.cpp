@@ -96,14 +96,20 @@ namespace Durin
 			Instance = std::make_shared<FDetailRowInstance>();
 			auto Control = CustomWidget->Create(Args.WidgetContext(*Object, Instance));
 			if (!Control) return;
+			Instance->Item = {Control, Control};
 			if (auto Columns = std::dynamic_pointer_cast<MDetailColumnGroup>(Control))
 			{
 				Columns->ColumnSize = Args.ColumnSize;
 				Columns->Menu = Args.Menu;
 			}
+			else
+			{
+				auto Row = std::make_shared<MSizeBox>();
+				Row->SetContent(Control, {.Padding = {FDetailColumnSizeData::NameInset, 1, 2, 2}});
+				Instance->Item.Widget = Row;
+			}
 			Context.Mount();
 			Instance->Parent = Context.Section;
-			Instance->Item = {Control, Control};
 			Widget = Instance;
 		}
 		else Context.Mount();

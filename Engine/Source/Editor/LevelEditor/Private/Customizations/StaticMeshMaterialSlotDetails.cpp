@@ -163,7 +163,7 @@ namespace Durin::LevelEditor
 				}), [Box = Host.get(), Array, Handle, Context](std::optional<bool> Any) {
 					if (!*Any)
 					{
-						Box->SetContent(std::make_shared<MLabel>("No material overrides"));
+						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"));
 						return;
 					}
 					auto Header = MMaterialsHeader::Create("Materials");
@@ -207,7 +207,7 @@ namespace Durin::LevelEditor
 						auto Header = MMaterialsHeader::Create(std::format("Materials ({})", Entries.size()));
 						Box->AddChild(Header);
 						if (Entries.empty())
-							Box->AddChild(std::make_shared<MLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
+							Box->AddChild(std::make_shared<MWrappedLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
 								: "Assign a static mesh to edit its material slots."));
 						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
 						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
@@ -245,7 +245,7 @@ namespace Durin::LevelEditor
 									});
 								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions, {},
 								{.Caption = std::move(Caption), .ResetLabel = "Reset Override"});
-							Box->AddChild(Row.Picker, {}, {.Padding = {2, 3, 2, 3}});
+							Box->AddChild(Row.Picker, {}, {.Padding = {0, 3, 0, 3}});
 						}
 						if (!Context.bReadOnly)
 						{

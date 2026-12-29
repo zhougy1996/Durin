@@ -17,7 +17,7 @@ namespace Durin::PropertyEditor
 	auto MDetailColumns::SetCells(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<MWidget>& Value) -> void
 	{
 		Label = std::move(InLabel);
-		Grid->AddChild(Label, {}, {.Padding = {9, 0, 1, 0}, .Vertical = EMonaAlign::Center});
+		Grid->AddChild(Label, {}, {.Padding = {FDetailColumnSizeData::NameInset, 0, 1, 0}, .Vertical = EMonaAlign::Center});
 		Handle = std::make_shared<MDetailColumnHandle>(Size);
 		Grid->AddChild(Handle, {1, 0});
 		Grid->AddChild(Value);

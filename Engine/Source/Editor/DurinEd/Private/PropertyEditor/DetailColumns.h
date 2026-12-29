@@ -12,6 +12,7 @@ namespace Durin::PropertyEditor
 	// overwriting the user's choice when the dock grows again.
 	struct FDetailColumnSizeData
 	{
+		static constexpr float NameInset = 9.f;
 		static constexpr float MinName = 96.f;
 		static constexpr float MinValue = 156.f;
 		float NameShare = 0.5f;
