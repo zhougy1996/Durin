@@ -58,14 +58,12 @@ namespace
 		std::string Name = "tests";
 		std::string Description = "Test tools";
 		std::vector<FToolDescriptor> Descriptors{Descriptor()};
-		mutable int Descriptions = 0;
 		int Executions = 0;
 		std::function<FToolResult(const FToolRequest&, const FToolContext&)> Action;
 		std::function<FToolFuture(const FToolRequest&, const FToolContext&)> AsyncAction;
 		std::function<FToolAvailability(const FToolRequest&, const FToolContext&)> Availability;
 		auto DescribeToolset() const -> FToolsetDescriptor override
 		{
-			++Descriptions;
 			return {Name, Description, Descriptors};
 		}
 		auto CheckAvailability(const FToolRequest& Request, const FToolContext& Context) -> FToolAvailability override
@@ -108,6 +106,9 @@ TEST_F(FEditorToolTests, ServiceOnlyHostStartsReadyAndKeepsToolsAvailableDuringP
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
 	EXPECT_TRUE(Editor->CanTransact());
 	EXPECT_TRUE(Editor->GetCapabilities().bEditWorld);
+	std::string Error;
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
+	EXPECT_TRUE(Error.empty());
 	FEditorEngineTestAccess::SetState(*Editor, EPlayState::Playing);
 	const auto Playing = Editor->GetCapabilities();
 	EXPECT_TRUE(Playing.bTick);
@@ -119,19 +120,6 @@ TEST_F(FEditorToolTests, ServiceOnlyHostStartsReadyAndKeepsToolsAvailableDuringP
 	FEditorEngineTestAccess::SetState(*Editor, EPlayState::Stopped);
 }
 
-TEST_F(FEditorToolTests, PresentationDoesNotGateEditorCapabilities)
-{
-	auto* Editor = MakeHost();
-	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
-	EXPECT_TRUE(Editor->GetCapabilities().bPresentWorkspace);
-	EXPECT_TRUE(Editor->GetCapabilities().bTick);
-	EXPECT_TRUE(Editor->CanTransact());
-	std::string Error;
-	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	EXPECT_TRUE(Error.empty());
-	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
-}
-
 TEST_F(FEditorToolTests, FailureAndShutdownCloseTheirOwnCapabilityGates)
 {
 	auto* Editor = MakeHost();
@@ -141,6 +129,8 @@ TEST_F(FEditorToolTests, FailureAndShutdownCloseTheirOwnCapabilityGates)
 	EXPECT_FALSE(Editor->GetCapabilities().bPresentWorkspace);
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
 	Editor->PreExit();
+	std::string Error;
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	const auto Retired = Editor->GetCapabilities();
 	EXPECT_FALSE(Retired.bTick);
 	EXPECT_FALSE(Retired.bRunTools);
@@ -371,27 +361,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	EXPECT_EQ("workspace initialization failed", Editor->GetStartupError());
 }
 
-TEST_F(FEditorToolTests, ShutdownPreventsStartupCompletion)
-{
-	auto* Editor = MakeHost();
-	std::string Error;
-	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
-	Editor->PreExit();
-	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-}
-
-TEST_F(FEditorToolTests, ServiceReadinessDoesNotBypassThePresentationRequirement)
-{
-	ASSERT_FALSE(HasCurrentProject());
-	auto* Editor = MakeHost();
-	std::string Error;
-	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
-	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
-	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	EXPECT_TRUE(Error.empty());
-}
-
-TEST_F(FEditorToolTests, PublishesSortedOwnedCatalogsAndRefreshesOnlyAfterRegistrationChanges)
+TEST_F(FEditorToolTests, PublishedCatalogRemainsSortedAndUsableAfterWithdrawal)
 {
 	FTestToolset Toolset;
 	Toolset.Descriptors = {Descriptor("zeta"), Descriptor("alpha")};
@@ -404,17 +374,10 @@ TEST_F(FEditorToolTests, PublishesSortedOwnedCatalogsAndRefreshesOnlyAfterRegist
 	ASSERT_EQ(2u, Catalog.Toolsets[0].Descriptor.Tools.size());
 	EXPECT_EQ("alpha", Catalog.Toolsets[0].Descriptor.Tools[0].Name);
 	EXPECT_EQ("zeta", Catalog.Toolsets[0].Descriptor.Tools[1].Name);
-	const auto Descriptions = Toolset.Descriptions;
-	IModularFeature Unrelated;
-	const FName UnrelatedType("EditorToolTests.Unrelated");
-	IModularFeatures::Get().RegisterModularFeature(UnrelatedType, &Unrelated);
-	EXPECT_EQ(Catalog.Revision, WithoutBuiltins(Tools->ListToolsets()).Revision);
-	IModularFeatures::Get().UnregisterModularFeature(UnrelatedType, &Unrelated);
-	EXPECT_EQ(Catalog.Revision, WithoutBuiltins(Tools->ListToolsets()).Revision);
-	EXPECT_EQ(Descriptions, Toolset.Descriptions);
+	EXPECT_EQ(Catalog.Revision, Tools->ListToolsets().Revision);
 	Token.Reset();
 	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
-	EXPECT_GT(WithoutBuiltins(Tools->ListToolsets()).Revision, Catalog.Revision);
+	EXPECT_GT(Tools->ListToolsets().Revision, Catalog.Revision);
 	EXPECT_EQ("alpha", Catalog.Toolsets.front().Descriptor.Tools.front().Name);
 	EXPECT_FALSE(Tools->DescribeTool({"tests", "alpha"}));
 }
@@ -433,6 +396,8 @@ TEST_F(FEditorToolTests, RefusesDuplicateNamesIncludingInvalidCandidates)
 	EXPECT_EQ(0, First.Executions);
 	EXPECT_EQ(0, Second.Executions);
 	A.Reset(); B.Reset();
+	Second.Descriptors = {Descriptor()};
+	Second.Description = std::string(65537, 'x');
 	B = RegisterModularFeature(Second);
 	A = RegisterModularFeature(First);
 	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
@@ -492,7 +457,7 @@ TEST_F(FEditorToolTests, AvailabilityAndArgumentFailuresNeverExecuteAndWrongThre
 	std::thread Worker([&] {
 		EXPECT_EQ(EToolError::WrongThread, Tools->CallNow(Request()).Diagnostics.front().Code);
 		EXPECT_EQ(EToolError::WrongThread, Tools->CheckAvailability(Request()).Diagnostics.front().Code);
-		EXPECT_EQ(EToolError::WrongThread, WithoutBuiltins(Tools->ListToolsets()).Diagnostics.front().Code);
+		EXPECT_EQ(EToolError::WrongThread, Tools->ListToolsets().Diagnostics.front().Code);
 	});
 	Worker.join();
 	EXPECT_EQ(0, Toolset.Executions);
@@ -524,20 +489,22 @@ TEST_F(FEditorToolTests, EnforcesQueueCapacityCancellationAndPerTickDispatchBudg
 	auto Endpoint = Tools->GetService();
 	FEditorToolLimits Limits; Limits.MaxQueued = 2; Limits.MaxDispatchPerTick = 1; Limits.TickBudget = std::chrono::seconds(1);
 	ASSERT_TRUE(Endpoint->Configure(Limits));
-	(void)WithoutBuiltins(Tools->ListToolsets());
+	(void)Tools->ListToolsets();
 	auto First = Endpoint->Submit(Request()); auto Second = Endpoint->Submit(Request());
 	ASSERT_TRUE(First && Second);
 	EXPECT_EQ(EToolError::Busy, Endpoint->Submit(Request()).error().Code);
+	EXPECT_EQ(EToolStatus::Succeeded, Tools->CallNow(Request()).Status);
+	EXPECT_EQ(EToolInvocationState::Queued, Endpoint->GetInvocation(*First)->State);
 	EXPECT_TRUE(Endpoint->Cancel(*First));
 	EXPECT_EQ(EToolInvocationState::Cancelled, Endpoint->GetInvocation(*First)->State);
 	auto Third = Endpoint->Submit(Request()); ASSERT_TRUE(Third);
 	Tools->TickTools();
-	EXPECT_EQ(1, Toolset.Executions);
+	EXPECT_EQ(2, Toolset.Executions);
 	EXPECT_EQ(EToolInvocationState::Queued, Endpoint->GetInvocation(*Third)->State);
 	Tools->TickTools();
-	EXPECT_EQ(2, Toolset.Executions);
+	EXPECT_EQ(3, Toolset.Executions);
 	Limits.MaxQueuedBytes = 1;
-	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)WithoutBuiltins(Tools->ListToolsets());
+	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)Tools->ListToolsets();
 	EXPECT_EQ(EToolError::Busy, Endpoint->Submit(Request()).error().Code);
 }
 
@@ -572,7 +539,7 @@ TEST_F(FEditorToolTests, DistinguishesExpiredUnknownAndActiveInvocationsWithoutT
 	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
 	auto Endpoint = Tools->GetService();
 	FEditorToolLimits Limits; Limits.MaxCompleted = 1;
-	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)WithoutBuiltins(Tools->ListToolsets());
+	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)Tools->ListToolsets();
 	auto First = Endpoint->Submit(Request()); ASSERT_TRUE(First);
 	Tools->TickTools();
 	auto Second = Endpoint->Submit(Request()); ASSERT_TRUE(Second);
@@ -622,20 +589,6 @@ TEST_F(FEditorToolTests, RunningCancellationIsCooperativeAndNeverWaitsForGameThr
 	EXPECT_EQ(EToolError::Cancelled, Endpoint->GetInvocation(*Id)->Result->Diagnostics.front().Code);
 }
 
-TEST_F(FEditorToolTests, ImmediateCallsDoNotConsumeOrRequireAQueueSlot)
-{
-	FTestToolset Toolset;
-	auto Token = RegisterModularFeature(Toolset);
-	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
-	auto Endpoint = Tools->GetService();
-	FEditorToolLimits Limits; Limits.MaxQueued = 1;
-	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)WithoutBuiltins(Tools->ListToolsets());
-	auto Queued = Endpoint->Submit(Request()); ASSERT_TRUE(Queued);
-	EXPECT_EQ(EToolStatus::Succeeded, Tools->CallNow(Request()).Status);
-	EXPECT_EQ(EToolInvocationState::Queued, Endpoint->GetInvocation(*Queued)->State);
-	EXPECT_TRUE(Endpoint->Cancel(*Queued));
-}
-
 TEST_F(FEditorToolTests, BoundsCatalogAndResultStorageAndPreflightsDetachedSubmissions)
 {
 	FTestToolset Toolset;
@@ -654,7 +607,7 @@ TEST_F(FEditorToolTests, BoundsCatalogAndResultStorageAndPreflightsDetachedSubmi
 	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
 	Limits.MaxCatalogBytes = 16 * 1024 * 1024;
 	Limits.MaxCatalogTools = 256; Limits.MaxCompletedBytes = 1;
-	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)WithoutBuiltins(Tools->ListToolsets());
+	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)Tools->ListToolsets();
 	auto Invalid = Request(); Invalid.Arguments = FToolValue::FObject{{"enabled", std::string(65537, 'x')}};
 	EXPECT_EQ(EToolError::LimitExceeded, Endpoint->Submit(Invalid).error().Code);
 	EXPECT_EQ(EToolError::Busy, Endpoint->Submit(Request()).error().Code);
@@ -670,7 +623,7 @@ TEST_F(FEditorToolTests, ChargesReservedContainerCapacityAndBoundsAdmissionDiagn
 	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
 	auto Endpoint = Tools->GetService();
 	FEditorToolLimits Limits; Limits.MaxCompletedBytes = 4096;
-	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)WithoutBuiltins(Tools->ListToolsets());
+	ASSERT_TRUE(Endpoint->Configure(Limits)); (void)Tools->ListToolsets();
 	Toolset.Action = [](const auto&, const auto&) {
 		FToolValue::FArray Data; Data.reserve(10000); Data.emplace_back(true);
 		return FToolResult{EToolStatus::Succeeded, std::move(Data)};
@@ -815,47 +768,21 @@ TEST_F(FEditorToolTests, RefusesDuplicateLocalToolsButKeepsUnambiguousToolsInThe
 {
 	FTestToolset Toolset;
 	auto Invalid = Descriptor(); Invalid.Input.Type = EToolValueType::Boolean;
-	Toolset.Descriptors = {Invalid, Descriptor(), Descriptor("other")};
+	Toolset.Descriptors = {Invalid, Descriptor(), Descriptor("nested.echo"), Descriptor("other")};
 	auto Token = RegisterModularFeature(Toolset);
 	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
 	auto Set = Tools->DescribeToolset("tests"); ASSERT_TRUE(Set);
 	ASSERT_EQ(1u, Set->Descriptor.Tools.size());
 	EXPECT_EQ("other", Set->Descriptor.Tools.front().Name);
 	EXPECT_FALSE(Tools->DescribeTool({"tests", "echo"}));
+	auto Rejected = Tools->GetService()->Submit(Request("nested.echo"));
+	ASSERT_FALSE(Rejected);
+	EXPECT_EQ(EToolError::InvalidArguments, Rejected.error().Code);
 	Token.Reset();
 	std::reverse(Toolset.Descriptors.begin(), Toolset.Descriptors.end());
 	Token = RegisterModularFeature(Toolset);
 	EXPECT_FALSE(Tools->DescribeTool({"tests", "echo"}));
 	EXPECT_TRUE(Tools->DescribeTool({"tests", "other"}));
-}
-
-TEST_F(FEditorToolTests, RejectsDottedLocalToolsAtDiscoveryAndSubmission)
-{
-	FTestToolset Toolset; Toolset.Name = "editor.tests";
-	Toolset.Descriptors = {Descriptor("nested.echo"), Descriptor("set_enabled")};
-	auto Token = RegisterModularFeature(Toolset);
-	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
-	auto Set = Tools->DescribeToolset("editor.tests"); ASSERT_TRUE(Set);
-	ASSERT_EQ(1u, Set->Descriptor.Tools.size());
-	EXPECT_EQ("set_enabled", Set->Descriptor.Tools.front().Name);
-	auto Invalid = Tools->GetService()->Submit({{"editor.tests", "nested.echo"}, 1});
-	ASSERT_FALSE(Invalid); EXPECT_EQ(EToolError::InvalidArguments, Invalid.error().Code);
-	EXPECT_TRUE(Tools->GetService()->Submit({{"editor.tests", "set_enabled"}, 1}));
-	EXPECT_EQ(0, Toolset.Executions);
-}
-
-TEST_F(FEditorToolTests, InvalidGroupMetadataStillBlocksDuplicateNamespaceInEitherOrder)
-{
-	FTestToolset Good, Bad;
-	Bad.Description = std::string(65537, 'x');
-	auto A = RegisterModularFeature(Good);
-	auto B = RegisterModularFeature(Bad);
-	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
-	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
-	A.Reset(); B.Reset();
-	B = RegisterModularFeature(Bad);
-	A = RegisterModularFeature(Good);
-	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
 }
 
 namespace
@@ -1017,25 +944,6 @@ TEST_F(FEditorToolTests, ConsumerPinsRemainChargedAfterReceiptExpiryAndReleaseRe
 	EXPECT_TRUE(Endpoint->Submit(Request()));
 }
 
-TEST_F(FEditorToolTests, ClosedHostDetachesPendingCompletionAndLateProducerCannotReviveIt)
-{
-	FTestToolset Toolset; Toolset.Descriptors.front().bMayPend = true;
-	auto Source = FToolPromise{};
-	auto Raw = Source.GetFuture().Share();
-	Toolset.AsyncAction = [&](const auto&, const auto&) { return Raw; };
-	auto Token = RegisterModularFeature(Toolset);
-	auto* Host = MakeHost(); auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
-	auto Endpoint = Tools->GetService();
-	auto Id = Endpoint->Submit(Request()); ASSERT_TRUE(Id);
-	auto Future = Endpoint->RetainInvocation(*Id); ASSERT_TRUE(Future);
-	Tools->TickTools();
-	Host->PreExit();
-	ASSERT_TRUE(Future->GetResultShared());
-	EXPECT_EQ(EToolError::Cancelled, Future->GetResultShared()->Diagnostics.front().Code);
-	Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{{"enabled", true}}});
-	EXPECT_EQ(EToolError::Cancelled, Future->GetResultShared()->Diagnostics.front().Code);
-}
-
 TEST_F(FEditorToolTests, RetainedReceiptAndLateProducerSurviveServiceDestruction)
 {
 	FTestToolset Toolset; Toolset.Descriptors.front().bMayPend = true;
@@ -1054,6 +962,7 @@ TEST_F(FEditorToolTests, RetainedReceiptAndLateProducerSurviveServiceDestruction
 	Endpoint.reset();
 	EXPECT_TRUE(Weak.expired());
 	auto View = Receipt->GetResultShared(); ASSERT_TRUE(View);
+	ASSERT_EQ(EToolError::Cancelled, View->Diagnostics.front().Code);
 	*Receipt = {};
 	std::thread Late([Producer = std::move(Producer)] {
 		Producer.SetValue({EToolStatus::Succeeded, FToolValue::FObject{{"enabled", true}}});

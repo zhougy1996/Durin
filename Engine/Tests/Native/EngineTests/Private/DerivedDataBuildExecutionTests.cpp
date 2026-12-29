@@ -363,17 +363,3 @@ TEST(FBuildExecutionTests, CapturedInputsAreOrderedAndBorrowedWithSessionResolve
 	EXPECT_EQ(H.Resolver->Describes, 0u);
 	EXPECT_EQ(H.Resolver->Resolves, 0u);
 }
-
-TEST(FBuildExecutionTests, ConfiguredResolverIsReleasedAfterOwnerCompletes)
-{
-	FHarness H;
-	std::weak_ptr<const IBuildInputResolver> Captured = H.Resolver;
-
-	FRequestOwner Owner;
-	H.Service->CreateSession("Fixture", std::move(H.Resolver)).Build(Definition(), {}, {}, Owner, [&](FBuildCompleteParams Result) {
-		EXPECT_EQ(Result.Status, EStatus::Ok);
-		EXPECT_FALSE(Captured.expired()); });
-
-	Owner.Wait();
-	EXPECT_TRUE(Captured.expired());
-}

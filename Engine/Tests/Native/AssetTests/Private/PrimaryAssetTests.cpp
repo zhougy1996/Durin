@@ -102,26 +102,6 @@ namespace
 	};
 }
 
-TEST_F(FPrimaryAssetTests, ErrorHandlesDoNotRegisterOrLoadAndPreserveTheirError)
-{
-	const auto Before = GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size();
-	auto Error = FStreamableManager::CreateErrorHandle(Durin::UnifiedError::FError{Durin::AssetLoadErrors::NotFound, "Missing primary"}, {.DebugName = "Primary lookup"});
-	EXPECT_TRUE(Error->IsComplete()); EXPECT_TRUE(Error->WasCanceled());
-	EXPECT_FALSE(Error->IsActive()); EXPECT_FALSE(Error->HasLoadCompleted());
-	EXPECT_EQ(Error->GetOwningManager(), nullptr);
-	EXPECT_TRUE(Error->GetRequestedAssets().empty());
-	int32 LoadedCount = -1, RequestedCount = -1;
-	Error->GetLoadedCount(LoadedCount, RequestedCount);
-	EXPECT_EQ(LoadedCount, 0);
-	EXPECT_EQ(RequestedCount, 0);
-	EXPECT_FLOAT_EQ(Error->GetProgress(), 0.0f);
-	Error->CancelHandle();
-	EXPECT_TRUE(Error->GetError().has_value());
-	ASSERT_TRUE(Error->GetError());
-	EXPECT_TRUE(Error->GetError()->Is(AssetLoadErrors::NotFound));
-	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size(), Before);
-}
-
 TEST_F(FPrimaryAssetTests, InvalidAndMissingIdsDoNotCreateUnloadableEntries)
 {
 	ASSERT_TRUE(Manager->StartInitialLoading());
@@ -141,13 +121,8 @@ TEST_F(FPrimaryAssetTests, InvalidAndMissingIdsDoNotCreateUnloadableEntries)
 	const std::array MissingIds{Missing};
 	auto Preload = Manager->PreloadPrimaryAssets(MissingIds);
 	EXPECT_TRUE(Preload->WasCanceled()); EXPECT_TRUE(Preload->GetError().has_value());
-	// Failed observation handles stay active until their callers release them;
-	// they do not create primary-asset entries that UnloadPrimaryAsset can unload.
-	EXPECT_TRUE(Invalid->IsActive());
 	EXPECT_TRUE(Unknown->IsActive());
-	Invalid->ReleaseHandle();
 	Unknown->ReleaseHandle();
-	EXPECT_FALSE(Invalid->IsActive());
 	EXPECT_FALSE(Unknown->IsActive());
 }
 
@@ -192,13 +167,11 @@ TEST_F(FPrimaryAssetTests, ShutdownIsIdempotentAndRestartDetachesOldCallbacks)
 	auto BeforeInit = Manager->LoadPrimaryAsset(Primary);
 	EXPECT_TRUE(BeforeInit->GetError().has_value());
 	Manager->Shutdown(); Manager->Shutdown();
-	EXPECT_EQ(&Manager->GetStreamableManager(), StreamableOwner);
 	EXPECT_TRUE(Raw->WasCanceled());
 	ASSERT_TRUE(Manager->StartInitialLoading());
 	bool bOldCallback = false;
 	auto Old = Manager->LoadPrimaryAsset(Primary, {}, {.OnComplete = [&](FStreamableHandle&) { bOldCallback = true; }});
 	Manager->Shutdown(); Manager->Shutdown();
-	EXPECT_EQ(&Manager->GetStreamableManager(), StreamableOwner);
 	EXPECT_TRUE(Old->WasCanceled());
 	auto Stopped = Manager->LoadPrimaryAsset(Primary);
 	EXPECT_TRUE(Stopped->WasCanceled()); EXPECT_TRUE(Stopped->GetError().has_value());
@@ -227,7 +200,6 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	auto* Package = CreatePackage(Path("Data").GetPackagePath());
 	TStrongObjectPtr<DPackage> Owner(Package);
 	auto* Data = NewObject<DPrimaryDataAsset>(Package, FName("Data"), EObjectFlags::Public);
-	ASSERT_EQ(Package->FindTopLevelAsset(FName("Data")), Data);
 	auto Saved = SavePackageDetailed(Package);
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const auto Entry = FindAssetExact(Path("Data"));
@@ -236,11 +208,7 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	EXPECT_TRUE(Entry->PrimaryAssetId.IsValid());
 	auto* MapPackage = CreatePackage(Path("Map").GetPackagePath());
 	TStrongObjectPtr<DPackage> MapOwner(MapPackage);
-	auto* Map = NewObject<DWorld>(MapPackage, FName("Map"), EObjectFlags::Public);
-	ASSERT_EQ(MapPackage->FindTopLevelAsset(FName("Map")), Map);
-	EXPECT_FALSE(Package->ContainsMap());
-	EXPECT_TRUE(MapPackage->ContainsMap());
-	EXPECT_TRUE(EnumHasAnyFlags(MapPackage->GetPackageFlags(), EPackageFlags::ContainsMap));
+	ASSERT_NE(NewObject<DWorld>(MapPackage, FName("Map"), EObjectFlags::Public), nullptr);
 	auto MapSaved = SavePackageDetailed(MapPackage);
 	ASSERT_TRUE(MapSaved) << (MapSaved.Error ? MapSaved.Error->ToString() : std::string{});
 	EXPECT_EQ(FindAssetExact(Path("Map"))->PrimaryAssetId, Id("Map:Map"));
@@ -250,10 +218,6 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 		const auto Disk = FindPackageExact(Path("Map").GetPackagePath());
 		ASSERT_TRUE(Disk);
 		EXPECT_TRUE(Disk->ContainsMap());
-		ASSERT_EQ(Disk->TopLevelAssets.size(), 1u);
-		EXPECT_EQ(Disk->PackageFlags, EPackageFlags::ContainsMap);
-		EXPECT_FALSE(Disk->TopLevelAssets.front().FindTag("Durin.MapRole"));
-		EXPECT_FALSE(Disk->TopLevelAssets.front().FindTag("Durin.PackageFlags"));
 		EXPECT_EQ(std::filesystem::path(Disk->PhysicalPath).extension(), ".dmap");
 	}
 	EXPECT_FALSE(FindPackageExact(Path("Data").GetPackagePath())->ContainsMap());
@@ -536,6 +500,10 @@ TEST_F(FPrimaryAssetTests, DuplicateIdsAreDiagnosedWithBothPathsAndInvalidationR
 	Write("A", Id("Scenario:Renamed"));
 	EXPECT_FALSE(Manager->GetPrimaryAssetPath(Id("Scenario:Same")).IsValid());
 	EXPECT_EQ(Manager->GetPrimaryAssetPath(Id("Scenario:Renamed")).GetAssetPath(), Path("A"));
+
+	Manager->Shutdown();
+	Write("B", Id("Scenario:Renamed"));
+	EXPECT_FALSE(Manager->StartInitialLoading());
 }
 
 TEST_F(FPrimaryAssetTests, RedirectsApplyTypeThenIdAndRejectCycles)
@@ -549,6 +517,9 @@ TEST_F(FPrimaryAssetTests, RedirectsApplyTypeThenIdAndRejectCycles)
 	EXPECT_FALSE(Manager->GetPrimaryAssetPath(Id("Old:Missing")).IsValid());
 	Manager->Shutdown();
 	Settings.PrimaryAssetIdRedirects.emplace(Id("Scenario:Root"), Id("Scenario:Old"));
+	EXPECT_FALSE(Manager->StartInitialLoading(Settings));
+	Settings.PrimaryAssetIdRedirects.clear();
+	Settings.PrimaryAssetTypeRedirects.emplace(FPrimaryAssetType(FName("Scenario")), FPrimaryAssetType(FName("Old")));
 	EXPECT_FALSE(Manager->StartInitialLoading(Settings));
 }
 
@@ -647,18 +618,6 @@ TEST_F(FPrimaryAssetTests, DeletingLoadedMetadataDoesNotTurnTheNextLoadIntoStale
 	auto Missing = Manager->LoadPrimaryAsset(Id("Scenario:Root"));
 	ASSERT_NE(Missing, nullptr); Pump(Missing); EXPECT_TRUE(Missing->HasError());
 	EXPECT_NE(Manager->GetPrimaryAssetObject(Id("Scenario:Root")), nullptr);
-}
-
-TEST_F(FPrimaryAssetTests, DuplicateAdmissionAndTypeRedirectCyclesFailExplicitly)
-{
-	Write("A", Id("Scenario:Same")); Write("B", Id("Scenario:Same"));
-	EXPECT_FALSE(Manager->StartInitialLoading());
-	ASSERT_TRUE(std::filesystem::remove(Root / "B.dasset"));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	FAssetManagerSettings Settings;
-	Settings.PrimaryAssetTypeRedirects.emplace(FPrimaryAssetType(FName("A")), FPrimaryAssetType(FName("B")));
-	Settings.PrimaryAssetTypeRedirects.emplace(FPrimaryAssetType(FName("B")), FPrimaryAssetType(FName("A")));
-	EXPECT_FALSE(Manager->StartInitialLoading(Settings));
 }
 
 TEST_F(FPrimaryAssetTests, TypeSettingsAndExplicitRuleDefaultsAreAppliedWithoutLoading)

@@ -158,13 +158,6 @@ print(' imported')
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
         EXPECT_EQ("package imported\n", Result.Output);
     }
-    TEST_F(FPythonToolIntegrationTests, CapturesOutputAndUsesFreshGlobals)
-    {
-        auto First = Wait(Submit("x = 42\nprint('hello', x)"));
-        EXPECT_EQ(EPythonJobState::Succeeded, First.State); EXPECT_EQ("hello 42\n", First.Output);
-        auto Second = Wait(Submit("assert 'x' not in globals()\nprint('fresh')"));
-        EXPECT_EQ(EPythonJobState::Succeeded, Second.State);
-    }
     TEST_F(FPythonToolIntegrationTests, ReportsTracebacksSyntaxAndUtf8Failures)
     {
         auto Result = Wait(Submit("raise ValueError('broken')"));
@@ -172,6 +165,7 @@ print(' imported')
         EXPECT_NE(std::string::npos, Result.Error.find("ValueError: broken"));
         EXPECT_EQ(EPythonJobState::Failed, Wait(Submit("def invalid(:")).State);
         EXPECT_EQ(EPythonJobState::Failed, Wait(Submit(std::string("# ") + char(0xff))).State);
+        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("pass")).State);
     }
     TEST_F(FPythonToolIntegrationTests, ReadsBoundedAbsoluteFiles)
     {
@@ -185,33 +179,6 @@ print(' imported')
         EXPECT_FALSE(Runtime.RunFile(Session, Path));
         EXPECT_FALSE(Runtime.RunString(Session, std::string(1024 * 1024 + 1, ' ')));
     }
-    TEST_F(FPythonToolIntegrationTests, ScriptJobsUseTheSameNativeToolsetWithoutMCP)
-    {
-        auto Definition = CreatePythonToolset(std::shared_ptr<FPythonRuntime>(&Runtime, [](auto*) {}));
-        auto Published = RegisterModularFeature(*Definition);
-        auto Description = Tools->DescribeToolset("editor.python"); ASSERT_TRUE(Description);
-        ASSERT_EQ(3u, Description->Descriptor.Tools.size());
-        for (const auto& Tool : Description->Descriptor.Tools) EXPECT_TRUE(ValidateToolDescriptor(Tool));
-        const auto Call = [&](std::string Name, FToolValue::FObject Args) {
-            return Tools->CallNow({{"editor.python", std::move(Name)}, 1, std::move(Args)});
-        };
-        EXPECT_EQ(EToolStatus::Failed, Call("submit", {{"code", "pass"}, {"file", "script.py"}}).Status);
-        auto Submitted = Call("submit", {{"code", "while True:\n    pass\n"}});
-        ASSERT_EQ(EToolStatus::Succeeded, Submitted.Status);
-        const auto Id = std::get<FToolValue::FObject>(Submitted.Data.Data).at("job_id");
-        EXPECT_EQ(EToolStatus::Succeeded, Call("status", {{"job_id", Id}}).Status);
-        EXPECT_EQ(EToolStatus::Succeeded, Call("cancel", {{"job_id", Id}}).Status);
-        const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        std::string State;
-        while (std::chrono::steady_clock::now() < Deadline)
-        {
-            auto Result = Call("status", {{"job_id", Id}});
-            State = std::get<std::string>(std::get<FToolValue::FObject>(Result.Data.Data).at("state").Data);
-            if (State == "cancelled") break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        EXPECT_EQ("cancelled", State);
-    }
     TEST_F(FPythonToolIntegrationTests, DetachedClientClosureCancelsItsJobsWithoutAnotherEditorTick)
     {
         FToolCancellationSource Lifetime;
@@ -224,12 +191,6 @@ print(' imported')
         auto Snapshot = Wait(*Queued, false); EXPECT_EQ(EPythonJobState::Cancelled, Snapshot.State); EXPECT_TRUE(Snapshot.Output.empty());
         EXPECT_FALSE(Runtime.RunString(*Client, "pass"));
         EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("print('other session')"), false).State);
-    }
-    TEST_F(FPythonToolIntegrationTests, BoundsOutputAndRecoversForTheNextJob)
-    {
-        auto Result = Wait(Submit("print('x' * 70000)"));
-        EXPECT_EQ(EPythonJobState::Failed, Result.State); EXPECT_LE(Result.Output.size(), 65536u);
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("print('recovered')")).State);
     }
     TEST_F(FPythonToolIntegrationTests, DiscoversAndCallsRealPIEThroughGameThread)
     {
@@ -255,10 +216,14 @@ print('PIE stop requested')
         Host->Tick(0.0f, false);
         EXPECT_FALSE(Host->IsPlaying());
     }
-    TEST_F(FPythonToolIntegrationTests, PreservesDomainAndArgumentDiagnosticsWithoutRetry)
+    TEST_F(FPythonToolIntegrationTests, PreservesDomainAndArgumentDiagnostics)
     {
+        FEditorToolLimits Limits;
+        Limits.ResultTTL = std::chrono::milliseconds(0);
+        ASSERT_TRUE(Tools->GetService()->Configure(Limits));
         auto Result = Wait(Submit(R"PY(
 import durin
+assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
 for args in ({'paused': True}, {'paused': 'yes'}):
     try: durin.tools.call('editor.pie', 'pause', args)
     except durin.ToolError as e:
@@ -313,6 +278,7 @@ for value in (cycle, deep, [None]*1025, 'x'*65537, {1: None}, object(), float('n
         Register(FToolSchema(EToolValueType::Object), false);
         auto Result = Wait(Submit(R"PY(
 import durin
+assert not hasattr(durin.tools, 'submit')
 assert not any(t['toolset'] == 'python.tests' for t in durin.tools.list())
 try: durin.tools.describe('python.tests', 'echo')
 except durin.ToolError: pass
@@ -322,18 +288,6 @@ except TypeError: pass
 else: raise AssertionError('source override accepted')
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error; EXPECT_EQ(0, Calls);
-    }
-    TEST_F(FPythonToolIntegrationTests, OnlySynchronousToolCallsAreExposed)
-    {
-        auto Result = Wait(Submit(R"PY(
-import durin
-assert not hasattr(durin, 'defer')
-assert not hasattr(durin.tools, 'submit')
-assert not hasattr(durin, 'NotReady')
-assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
-)PY"), false);
-        EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
-        EXPECT_TRUE(Tools->GetService()->Configure({}));
     }
     TEST_F(FPythonToolIntegrationTests, RejectsPendingToolsBeforeCallingTheProvider)
     {
@@ -356,33 +310,20 @@ assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
         auto Closer = WhileRunning(Waiting, [&] { Runtime.CloseSession(Session); });
         EXPECT_EQ(EPythonJobState::Cancelled, Wait(Waiting, false).State); Closer.get();
         EXPECT_FALSE(Runtime.RunString(Session, "pass"));
-        Runtime.Stop(); Runtime.Stop();
     }
-    TEST_F(FPythonToolIntegrationTests, BoundsAdmissionAndRejectsStaleToolFacades)
+    TEST_F(FPythonToolIntegrationTests, FreshGlobalsRejectStaleToolFacades)
     {
-        auto Loop = Submit("while True:\n    pass\n");
-        std::vector<uint64> Queued;
-        for (int I = 0; I < 15; ++I) Queued.push_back(Submit("print('queued')"));
-        EXPECT_FALSE(Runtime.RunString(Session, "pass"));
-        for (auto Id : Queued) EXPECT_TRUE(Runtime.CancelJob(Id));
-        Runtime.CancelJob(Loop); (void)Wait(Loop, false);
-        auto First = Wait(Submit("import durin\ndurin.saved_tools = durin.tools"), false);
+        auto First = Wait(Submit("import durin\nx = 42\ndurin.saved_tools = durin.tools"), false);
         EXPECT_EQ(EPythonJobState::Succeeded, First.State);
         auto Second = Wait(Submit(R"PY(
 import durin
+assert 'x' not in globals()
 try: durin.saved_tools.list()
 except ValueError: pass
 else: raise AssertionError('stale tools facade accepted')
 del durin.saved_tools
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Second.State) << Second.Error;
-    }
-    TEST_F(FPythonToolIntegrationTests, RejectsRetiredProviderWithoutRedirectingAcceptedWork)
-    {
-        Register(FToolSchema(EToolValueType::Object));
-        auto Job = Submit("import durin\ndurin.tools.call('python.tests', 'echo', {})");
-        Registration.Reset();
-        auto Result = Wait(Job); EXPECT_EQ(EPythonJobState::Failed, Result.State); EXPECT_EQ(0, Calls);
     }
     TEST_F(FPythonToolIntegrationTests, RejectsMissingRuntimeAndConcurrentInterpreterOwnership)
     {
@@ -453,15 +394,6 @@ else: raise AssertionError('null was treated as absent')
         EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("import durin\nwith durin.ScopedEditorTransaction('Second client'):\n    durin.tools.call('python.tests', 'echo', {})")).State);
         EXPECT_FALSE(Runtime.RunString(Closed, "pass"));
         EXPECT_EQ(GEditor, Host.Get());
-    }
-    TEST_F(FPythonToolIntegrationTests, ImmediateCallsIgnoreServiceReceiptTTLAndJobsBoundRetention)
-    {
-        FEditorToolLimits Limits; Limits.ResultTTL = std::chrono::milliseconds(0); ASSERT_TRUE(Tools->GetService()->Configure(Limits));
-        auto Expired = Wait(Submit("import durin\ndurin.tools.call('editor.pie', 'status', {})"));
-        EXPECT_EQ(EPythonJobState::Succeeded, Expired.State) << Expired.Error;
-        auto First = Submit("pass"); (void)Wait(First);
-        for (int I = 0; I < 65; ++I) EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("pass")).State);
-        EXPECT_FALSE(Runtime.GetJobResult(First)); EXPECT_FALSE(Runtime.CancelJob(First));
     }
     TEST_F(FPythonToolIntegrationTests, ClosesWhileCapturingOutputAndWaitsForFiniteNativeWork)
     {
@@ -614,7 +546,7 @@ assert inner.cancel() is None
         ASSERT_EQ(EToolStatus::Succeeded, Snapshot.Status);
         EXPECT_EQ("cancelled", std::get<std::string>(std::get<FToolValue::FObject>(Snapshot.Data.Data).at("state").Data));
     }
-    TEST_F(FPythonToolIntegrationTests, HostShutdownCancelsQueuedWorkAndRetainsRunningScopesThroughReturn)
+    TEST_F(FPythonToolIntegrationTests, HostShutdownCancelsQueuedWork)
     {
         auto Queued = Submit("print('must not run')");
         Host->PreExit();

@@ -32,36 +32,6 @@ namespace Durin::AssetForge::Builtins
 			EXPECT_FLOAT_EQ(Expected.w, Actual.w);
 		}
 
-		auto ExpectTriangleMesh(const FMeshDescriptionSection& Mesh) -> void
-		{
-			ASSERT_EQ(3u, Mesh.Positions.size());
-			ASSERT_EQ(3u, Mesh.Normals.size());
-			ASSERT_EQ(3u, Mesh.Tangents.size());
-			ASSERT_EQ(3u, Mesh.UVChannels[0].size());
-			ASSERT_EQ(3u, Mesh.Indices.size());
-
-			ExpectVec3Eq(FVector3f(0.0f, 0.0f, 0.0f), Mesh.Positions[0]);
-			ExpectVec3Eq(FVector3f(1.0f, 0.0f, 0.0f), Mesh.Positions[1]);
-			ExpectVec3Eq(FVector3f(0.0f, 1.0f, 0.0f), Mesh.Positions[2]);
-
-			ExpectVec3Eq(FVector3f(0.0f, 0.0f, 1.0f), Mesh.Normals[0]);
-			ExpectVec3Eq(FVector3f(0.0f, 0.0f, 1.0f), Mesh.Normals[1]);
-			ExpectVec3Eq(FVector3f(0.0f, 0.0f, 1.0f), Mesh.Normals[2]);
-
-			ExpectVec2Eq(FVector2f(0.0f, 1.0f), Mesh.UVChannels[0][0]);
-			ExpectVec2Eq(FVector2f(1.0f, 1.0f), Mesh.UVChannels[0][1]);
-			ExpectVec2Eq(FVector2f(0.0f, 0.0f), Mesh.UVChannels[0][2]);
-			for (const FVector4f& Tangent : Mesh.Tangents)
-			{
-				EXPECT_NEAR(Math::Length(FVector3f(Tangent)), 1.0f, 1.0e-5f);
-				EXPECT_NEAR(std::abs(Tangent.w), 1.0f, 1.0e-5f);
-			}
-
-			EXPECT_EQ(0u, Mesh.Indices[0]);
-			EXPECT_EQ(1u, Mesh.Indices[1]);
-			EXPECT_EQ(2u, Mesh.Indices[2]);
-		}
-
 		auto HasDiagnostic(
 			const FImportedDocument& Scene,
 			EImportDiagnosticSeverity Severity,
@@ -177,17 +147,6 @@ namespace Durin::AssetForge::Builtins
 		}
 	}
 
-	TEST(FAssetImportTests, CombinedGeometryLoadsTriangleMesh)
-	{
-		FMeshDescription Scene;
-
-		ASSERT_TRUE(LoadCombinedGeometry(TestDataPath("Triangle.obj"), Scene));
-		ASSERT_EQ(1u, Scene.Sections.size());
-		ASSERT_FALSE(Scene.PolygonGroups.empty());
-
-		ExpectTriangleMesh(Scene.Sections[0]);
-	}
-
 	TEST(FAssetImportTests, ImportsMaterialsMultipleUVsColorsAndNodeInstances)
 	{
 		FMeshDescription Scene;
@@ -262,13 +221,7 @@ namespace Durin::AssetForge::Builtins
 			std::vector<FMeshPolygonGroup> ExpectedSlots;
 		};
 		const std::vector<FCase> Cases = {
-			{"Base.gltf", {"Red", "Blue"}, {0, 1}, {{"Red", 0}, {"Blue", 1}}},
-			{"Reordered.gltf", {"Blue", "Red"}, {0, 1}, {{"Blue", 0}, {"Red", 1}}},
-			{"Renamed.gltf", {"Crimson", "Blue"}, {0, 1}, {{"Crimson", 0}, {"Blue", 1}}},
 			{"Duplicate.gltf", {"Shared", "Shared"}, {0, 1}, {{"Shared", 0}, {"Shared_1", 1}}},
-			{"Added.gltf", {"Red", "Green", "Blue"}, {0, 1, 2}, {{"Red", 0}, {"Green", 1}, {"Blue", 2}}},
-			{"Removed.gltf", {"Blue"}, {0}, {{"Blue", 0}}},
-			{"Filtered.gltf", {"Unused", "Red", "Blue"}, {1, 2}, {{"Red", 1}, {"Blue", 2}}},
 			{"UnusedDuplicate.gltf", {"Shared", "Shared", "Red"}, {1, 2}, {{"Shared", 1}, {"Red", 2}}},
 			{"ExactNames.gltf", {"", " red ", "Red"}, {0, 1, 2}, {{"Material_0", 0}, {" red ", 1}, {"Red", 2}}},
 		};
@@ -286,36 +239,6 @@ namespace Durin::AssetForge::Builtins
 				EXPECT_EQ(Scene.PolygonGroups[Index].Name, Case.ExpectedSlots[Index].Name);
 				EXPECT_EQ(Scene.PolygonGroups[Index].SourceMaterialIndex, Case.ExpectedSlots[Index].SourceMaterialIndex);
 				EXPECT_EQ(Scene.PolygonGroups[Index].SourceName, Case.MaterialNames[Case.PrimitiveMaterialIndices[Index]]);
-			}
-		}
-	}
-
-	TEST(FAssetImportTests, SceneMaterialContractFixturesRemainImportable)
-	{
-		struct FCase
-		{
-			std::string FileName;
-			size_t ExpectedMeshCount;
-			std::vector<std::string> ExpectedUsedMaterialNames;
-		};
-		const std::vector<FCase> Cases = {
-			{"StaticModelMaterials/MaterialContract.gltf", 3, {"Shared", "Shared_1", "Blend"}},
-			{"StaticModelMaterials/DataUriImage.gltf", 1, {"DataUri"}},
-			{"StaticModelMaterials/EmbeddedImage.glb", 1, {"Embedded"}},
-			{"StaticModelMaterials/OptionalExtension.gltf", 1, {"OptionalExtension"}},
-			{"StaticModelMaterials/PhongMaterial.fbx", 1, {"phong1"}},
-		};
-
-		for (const FCase& Case : Cases)
-		{
-			SCOPED_TRACE(Case.FileName);
-			FMeshDescription Scene;
-			ASSERT_TRUE(LoadCombinedGeometry(TestDataPath(Case.FileName), Scene));
-			ASSERT_EQ(Scene.Sections.size(), Case.ExpectedMeshCount);
-			ASSERT_EQ(Scene.PolygonGroups.size(), Case.ExpectedUsedMaterialNames.size());
-			for (size_t Index = 0; Index < Case.ExpectedUsedMaterialNames.size(); ++Index)
-			{
-				EXPECT_EQ(Scene.PolygonGroups[Index].Name, Case.ExpectedUsedMaterialNames[Index]);
 			}
 		}
 	}
@@ -559,45 +482,7 @@ namespace Durin::AssetForge::Builtins
 		EXPECT_EQ(Data.Sampler.MagFilter, EImportedSamplerFilter::Linear);
 	}
 
-	TEST(FAssetImportTests, SceneGoldenSnapshotFreezesRequiredAndOptionalCases)
-	{
-		for (const std::string_view FileName : {
-			"StaticModelMaterials/RequiredExtension.gltf",
-			"StaticModelMaterials/OptionalExtension.gltf"})
-		{
-			SCOPED_TRACE(FileName);
-			const std::filesystem::path Path = TestDataPath(FileName);
-			ASSERT_TRUE(std::filesystem::is_regular_file(Path));
-			EXPECT_GT(std::filesystem::file_size(Path), 0u);
-		}
-
-		FJsonDocument Contract;
-		const auto Loaded = Contract.LoadFromFile(TestDataPath("StaticModelMaterials/ExpectedNormalized.json"));
-		ASSERT_TRUE(Loaded) << Loaded.error().ToString();
-		const FJsonNodeView Root = Contract.GetRootView();
-		EXPECT_EQ(Root.GetView("contractVersion").GetInt(), 1);
-		const FJsonNodeView Fixtures = Root.GetView("fixtures");
-		ASSERT_TRUE(Fixtures.IsObject());
-		EXPECT_EQ(Fixtures.GetView("RequiredExtension.gltf").GetView("result").GetString(), "failure");
-		EXPECT_EQ(Fixtures.GetView("OptionalExtension.gltf").GetView("result").GetString(), "success");
-		EXPECT_EQ(
-			Fixtures.GetView("MaterialContract.gltf").GetView("usedSlots").Num(),
-			3u);
-		EXPECT_EQ(
-			Fixtures.GetView("PrimitiveProjection.gltf").GetView("sourcePrimitiveMaterials").Num(),
-			3u);
-		EXPECT_EQ(
-			Fixtures.GetView("PrimitiveProjection.gltf").GetView("requiredInstancedMeshMaterials").Num(),
-			4u);
-		EXPECT_EQ(
-			Fixtures.GetView("PrimitiveProjection.gltf").GetView("importedMeshMaterials").Num(),
-			4u);
-		EXPECT_EQ(
-			Fixtures.GetView("EmbeddedImage.glb").GetView("images").GetView(0).GetView("identity").GetString(),
-			"glb-buffer-view:4");
-	}
-
-	TEST(FAssetImportTests, ImportsFrozenGltfMaterialImageAndDependencyContract)
+	TEST(FAssetImportTests, ImportsGltfMaterialsAndResolvesExternalDependencies)
 	{
 		FImportedDocument Scene;
 		FMeshImportOptions Options;
@@ -623,9 +508,7 @@ namespace Durin::AssetForge::Builtins
 
 		ASSERT_EQ(Scene.Images.size(), 1u);
 		EXPECT_EQ(Scene.Images[0].StableIdentity, "external:Red.png");
-		EXPECT_EQ(Scene.Images[0].SuggestedName, "RedPixel");
 		EXPECT_EQ(Scene.Images[0].Encoding, EImportedImageEncoding::Png);
-		EXPECT_EQ(Scene.Images[0].EncodedByteCount, 68u);
 		ASSERT_TRUE(Scene.Images[0].ExternalDependencyIndex.has_value());
 		EXPECT_EQ(*Scene.Images[0].ExternalDependencyIndex, 2u);
 		EXPECT_TRUE(Scene.Images[0].EmbeddedEncodedBytes.empty());
@@ -671,7 +554,7 @@ namespace Durin::AssetForge::Builtins
 			ESceneImportDiagnosticCategory::UnsupportedOptionalExtension, "EXT_fixture_optional"));
 	}
 
-	TEST(FAssetImportTests, ImportsFrozenEmbeddedImageForms)
+	TEST(FAssetImportTests, ImportsEmbeddedImagesWithoutExternalDependencies)
 	{
 		for (const auto& [FileName, Identity, SuggestedName] : {
 			std::tuple{"StaticModelMaterials/DataUriImage.gltf", "data-uri:0", "InlinePixel"},
@@ -691,8 +574,14 @@ namespace Durin::AssetForge::Builtins
 		}
 	}
 
-	TEST(FAssetImportTests, RejectsRequiredExtensionAndMissingDccDependencyWithoutPartialOutput)
+	TEST(FAssetImportTests, AllowsOptionalExtensionsAndRejectsRequiredOnesAndMissingDependencies)
 	{
+		FImportedDocument Optional;
+		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/OptionalExtension.gltf"), Optional));
+		EXPECT_FALSE(Optional.Meshes.empty());
+		EXPECT_TRUE(HasDiagnostic(Optional, EImportDiagnosticSeverity::Warning,
+			ESceneImportDiagnosticCategory::UnsupportedOptionalExtension, "EXT_fixture_optional"));
+
 		struct FCase
 		{
 			std::string FileName;

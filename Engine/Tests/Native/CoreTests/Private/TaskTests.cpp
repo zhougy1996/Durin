@@ -40,14 +40,6 @@ namespace Durin
 	static_assert(!std::is_copy_constructible_v<Tasks::FCancellationToken>);
 	static_assert(!std::is_move_constructible_v<Tasks::FCancellationToken>);
 
-	TEST(FCancellationTokenTests, CancellationIsAnIdempotentFlag)
-	{
-		Tasks::FCancellationToken Token;
-		EXPECT_FALSE(Token.IsCanceled());
-		Token.Cancel(); Token.Cancel();
-		EXPECT_TRUE(Token.IsCanceled());
-	}
-
 	TEST(FCancellationTokenTests, NestedScopesPreserveTheInstallingScope)
 	{
 		using Tasks::FCancellationTokenScope;
@@ -62,6 +54,7 @@ namespace Durin
 				FCancellationTokenScope Same(&Token);
 				FCancellationTokenScope Null(nullptr);
 				EXPECT_EQ(FCancellationTokenScope::GetCurrentCancellationToken(), &Token);
+				Token.Cancel();
 				Token.Cancel();
 				EXPECT_TRUE(FCancellationTokenScope::IsCurrentWorkCanceled());
 			}

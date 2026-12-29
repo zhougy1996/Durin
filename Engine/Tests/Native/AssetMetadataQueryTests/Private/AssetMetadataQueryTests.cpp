@@ -11,6 +11,7 @@
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/PackageTypes.h"
 #include "AssetRegistry/Publication.h"
+#include "AssetRegistry/RegistryResult.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -87,40 +88,6 @@ namespace
 		Publication.bReferenceIndexComplete = true;
 	}
 
-	TEST(FAssetMetadataQueryTests, SnapshotOwnsExactMetadataWithoutEngine)
-	{
-		Durin::Testing::FScopedMountRegistryFixture Mounts;
-		Durin::Testing::RegisterMountPointForTests(
-			"/MetadataTests/", "MetadataTests/");
-		Durin::FPackagePath Path;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/MetadataTests/Textures/Brick", Path));
-		FTopLevelAssetPath TexturePath, MaterialPath;
-		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Texture", TexturePath));
-		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Material", MaterialPath));
-
-		FAssetCatalogSnapshot Snapshot{
-			.Revision = 17,
-			.Assets = {{Path, FPackageData{
-				.PackagePath = Path,
-				.PhysicalPath = "Content/Textures/Brick.dasset",
-				.TopLevelAssets = {{TexturePath, "Durin::DTexture2D", {}},
-					{MaterialPath, "Durin::DMaterial", {}}},
-				.FormatVersion = Durin::ObjectPackage::DastFormatVersion}}}};
-
-		const FPackageData* Data = Snapshot.FindExact(Path);
-		ASSERT_NE(Data, nullptr);
-		EXPECT_EQ(Snapshot.Revision, 17u);
-		EXPECT_EQ(Data->PackagePath, Path);
-		EXPECT_EQ(Data->TopLevelAssets.front().AssetClassName, "Durin::DTexture2D");
-		EXPECT_EQ(Data->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
-		const FAssetData* Texture = Snapshot.FindAssetExact(TexturePath);
-		const FAssetData* Material = Snapshot.FindAssetExact(MaterialPath);
-		ASSERT_NE(Texture, nullptr);
-		ASSERT_NE(Material, nullptr);
-		EXPECT_EQ(Texture->AssetClassName, "Durin::DTexture2D");
-		EXPECT_EQ(Material->AssetClassName, "Durin::DMaterial");
-	}
-
 	TEST(FAssetMetadataQueryTests, PublishesWholeStateAgainstExpectedRevision)
 	{
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
@@ -140,6 +107,7 @@ namespace
 		Stale.ExpectedRevision = Revision;
 		const auto Rejected = PublishAssetRegistryPublication(std::move(Stale));
 		EXPECT_EQ(Rejected.Error, EAssetRegistryError::StaleData);
+		EXPECT_TRUE(ToError(Rejected).Is({"AssetRegistry", "StaleData"}));
 		EXPECT_EQ(Rejected.Context.Reason, EAssetRegistryFailure::PublicationRevision);
 		EXPECT_EQ(Rejected.Context.Actual, Revision + 1);
 		EXPECT_EQ(Rejected.Context.Expected, Revision);
@@ -176,14 +144,6 @@ namespace
 		Second.join();
 		EXPECT_EQ(Successes.load(), 1u);
 		EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);
-		FAssetRegistryPublication Stale = CaptureAssetRegistryPublication();
-		Stale.ExpectedRevision = Revision;
-		const auto Rejected = PublishAssetRegistryPublication(std::move(Stale));
-		EXPECT_EQ(Rejected.Error, EAssetRegistryError::StaleData);
-		EXPECT_EQ(Rejected.Context.Reason, EAssetRegistryFailure::PublicationRevision);
-		EXPECT_EQ(Rejected.Context.Actual, Revision + 1);
-		EXPECT_EQ(Rejected.Context.Expected, Revision);
-
 		const FAssetRegistrySnapshot Snapshot = CaptureAssetRegistrySnapshot();
 		EXPECT_EQ(Snapshot.Revision, Snapshot.Catalog.Revision);
 		EXPECT_EQ(Snapshot.Revision, Snapshot.References.GetRevision());

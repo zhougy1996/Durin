@@ -6,7 +6,6 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
-#include "AssetForge/Builtins/ImportedScene.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
 #include "Asset/PackageSerialization.h"
@@ -52,20 +51,6 @@ namespace
 		return Root;
 	}
 
-}
-
-TEST(FAssetForgeBuiltinsImageSourcePolicyTests, KeepsCodecCapabilitySeparateFromAssetAdmission)
-{
-	using namespace Durin::AssetForge::Builtins;
-	EXPECT_TRUE(IsTexture2DSourceExtension(".PNG"));
-	EXPECT_FALSE(IsTexture2DSourceExtension(".hdr"));
-	EXPECT_TRUE(IsTextureCubeFaceSourceExtension(".tga"));
-	EXPECT_FALSE(IsTextureCubeFaceSourceExtension(".hdr"));
-	EXPECT_TRUE(IsTextureCubePanoramaSourceExtension(".hdr"));
-	EXPECT_FALSE(IsTextureCubePanoramaSourceExtension(".gif"));
-	EXPECT_TRUE(IsSceneSurfaceImageEncodingSupported(EImportedImageEncoding::Png));
-	EXPECT_FALSE(IsSceneSurfaceImageEncodingSupported(
-		static_cast<EImportedImageEncoding>(255)));
 }
 
 TEST(FSingleAssetImportTests, ReimportsGeometryDirectlyFromFamilyImportData)

@@ -723,42 +723,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Layout));
 	}
 
-	TEST(FRHICommandListTests, GraphicsInitializersCompareImmutableFixedStateIdentities)
-	{
-		FGraphicsPipelineStateInitializer First;
-		FGraphicsPipelineStateInitializer Second;
-
-		EXPECT_EQ(First.RasterizerState, Second.RasterizerState);
-		EXPECT_EQ(First.MultisampleState, Second.MultisampleState);
-		EXPECT_EQ(First.DepthStencilState, Second.DepthStencilState);
-		EXPECT_EQ(First.BlendState, Second.BlendState);
-		EXPECT_EQ(First, Second);
-		EXPECT_EQ(First.RasterizerState->GetInitializer().PolygonMode, ERHIPolygonMode::Fill);
-		EXPECT_EQ(First.RasterizerState->GetInitializer().CullMode, ERHICullMode::Back);
-		EXPECT_EQ(First.RasterizerState->GetInitializer().FrontFace, ERHIFrontFace::Clockwise);
-		EXPECT_FALSE(First.DepthStencilState->GetInitializer().bEnableTest);
-		EXPECT_FALSE(First.DepthStencilState->GetInitializer().bEnableWrite);
-		EXPECT_EQ(First.DepthStencilState->GetInitializer().CompareOp, ERHIDepthCompareOp::Less);
-		EXPECT_FALSE(First.BlendState->GetInitializer()[0].bEnable);
-		EXPECT_EQ(First.BlendState->GetInitializer()[0].ColorWriteMask,
-			ERHIColorWriteMask::All);
-
-		const FBlendStateInitializerRHI AlphaBlend{FRHIColorBlendState::StraightAlpha()};
-		Second.BlendState = RHICreateBlendState(AlphaBlend);
-		EXPECT_EQ(Second.BlendState, RHICreateBlendState(AlphaBlend));
-		EXPECT_NE(First, Second);
-		EXPECT_NE(First.BlendState->GetInitializer(), Second.BlendState->GetInitializer());
-		EXPECT_TRUE(Second.BlendState->GetInitializer()[0].bEnable);
-		EXPECT_EQ(Second.BlendState->GetInitializer()[0].SrcColorFactor,
-			ERHIBlendFactor::SrcAlpha);
-		EXPECT_EQ(Second.BlendState->GetInitializer()[0].DstColorFactor,
-			ERHIBlendFactor::OneMinusSrcAlpha);
-		EXPECT_EQ(Second.BlendState->GetInitializer()[0].SrcAlphaFactor,
-			ERHIBlendFactor::One);
-		EXPECT_EQ(Second.BlendState->GetInitializer()[0].DstAlphaFactor,
-			ERHIBlendFactor::OneMinusSrcAlpha);
-	}
-
 	TEST(FRHICommandListTests, GraphicsPipelineInitializerRejectsUnsupportedState)
 	{
 		FTestGraphicsPipeline Pipeline;

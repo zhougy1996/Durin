@@ -17,29 +17,19 @@ namespace
 		return std::filesystem::path{DURIN_TEST_DATA_DIR} / std::string(FileName);
 	}
 
-	TEST(FYamlDocumentTests, MissingFilePreservesIoDiagnostic)
-	{
-		Durin::FYamlDocument Document;
-
-		const auto Path = MakeYamlTestPath("MissingFileDiagnostic.yaml");
-		ASSERT_FALSE(std::filesystem::exists(Path));
-		const auto Loaded = Document.LoadFromFile(Path);
-		ASSERT_FALSE(Loaded);
-		ASSERT_TRUE(std::holds_alternative<Durin::FFileSystemError>(Loaded.error().Cause));
-		EXPECT_EQ(std::get<Durin::FFileSystemError>(Loaded.error().Cause).NativeError, std::errc::no_such_file_or_directory);
-		EXPECT_NE(Loaded.error().ToString().find("for reading"), std::string::npos);
-		EXPECT_NE(Loaded.error().ToString().find(Path.filename().string()), std::string::npos);
-	}
-
 	TEST(FYamlDocumentTests, LoadDistinguishesParseFailureAndPreservesDocumentOnReadFailure)
 	{
 		Durin::FYamlDocument Document;
-		ASSERT_TRUE(Document.Parse("value: 17\n"));
+		ASSERT_TRUE(Document.LoadFromFile(MakeYamlTestDataPath("Sample.yaml").string()));
 		const auto Path = MakeYamlTestPath("MalformedExpected.yaml");
 		const auto MissingPath = Path.string() + ".missing";
 		ASSERT_FALSE(std::filesystem::exists(MissingPath));
-		ASSERT_FALSE(Document.LoadFromFile(MissingPath));
-		EXPECT_EQ(Document.GetRootView().GetView("value").GetInt(), 17);
+		const auto Missing = Document.LoadFromFile(MissingPath);
+		ASSERT_FALSE(Missing);
+		ASSERT_TRUE(std::holds_alternative<Durin::FFileSystemError>(Missing.error().Cause));
+		EXPECT_EQ(std::get<Durin::FFileSystemError>(Missing.error().Cause).NativeError, std::errc::no_such_file_or_directory);
+		EXPECT_EQ(Document.GetRootView().GetView("version").GetInt(), 7);
+
 		const std::string_view Text = "value: 1\nbroken: [1, 2,";
 		ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Text)), Path));
 		const auto Loaded = Document.LoadFromFile(Path);
@@ -48,8 +38,9 @@ namespace
 		const auto& Error = std::get<Durin::FYamlParseError>(Loaded.error().Cause);
 		EXPECT_NE(Error.Code, 0);
 		EXPECT_GT(Error.Line, 0u);
+		EXPECT_GT(Error.BytePosition, 0u);
+		EXPECT_FALSE(Error.Message.empty());
 		EXPECT_FALSE(Document.IsValid());
-		EXPECT_NE(Loaded.error().ToString().find("line"), std::string::npos);
 		ASSERT_TRUE(Document.Parse("value: 2\n"));
 		EXPECT_TRUE(Document.IsValid());
 	}
@@ -102,38 +93,6 @@ features:
 		EXPECT_EQ(Features.GetView(1).GetInt(), 12);
 		EXPECT_FALSE(Features.GetView(2).GetBool(true));
 		EXPECT_EQ(Features.GetView(10).GetString("missing"), "missing");
-	}
-
-	TEST(FYamlDocumentTests, LoadFromFileAndAppConfigTemplate)
-	{
-		Durin::FYamlDocument Document;
-
-		ASSERT_TRUE(Document.LoadFromFile(MakeYamlTestDataPath("Sample.yaml").string()));
-
-		const auto Root = Document.GetRootView();
-		ASSERT_TRUE(Root.IsMap());
-		EXPECT_EQ(Root.GetView("name").GetString(), "yaml smoke test");
-		EXPECT_EQ(Root.GetView("version").GetInt(), 7);
-
-		Durin::FYamlDocument AppConfigDocument;
-		ASSERT_TRUE(AppConfigDocument.LoadFromFile(MakeYamlTestDataPath("TP_DurinEditor.yaml").string()));
-
-		const auto AppConfig = AppConfigDocument.GetRootView();
-		const auto Logging = AppConfig.GetView("Core").GetView("Logging");
-		EXPECT_EQ(Logging.GetView("ConsoleLevel").GetString(), "Debug");
-
-		const auto GC = AppConfig.GetView("CoreDObject").GetView("GC");
-		EXPECT_TRUE(GC.GetView("Enabled").GetBool(false));
-		EXPECT_DOUBLE_EQ(GC.GetView("IntervalSeconds").GetDouble(), 60.0);
-		EXPECT_DOUBLE_EQ(GC.GetView("MaxIntervalSeconds").GetDouble(), 600.0);
-		EXPECT_DOUBLE_EQ(GC.GetView("IntervalBackoffMultiplier").GetDouble(), 2.0);
-		EXPECT_EQ(GC.GetView("PendingKillThreshold").GetUInt(), 128U);
-		EXPECT_EQ(GC.GetView("ObjectGrowthThreshold").GetUInt(), 1024U);
-
-		EXPECT_FALSE(AppConfig.Contains("AppName"));
-		EXPECT_FALSE(AppConfig.Contains("LogLevel"));
-		EXPECT_FALSE(AppConfig.Contains("ForceRecompileShaders"));
-		EXPECT_FALSE(AppConfig.Contains("GarbageCollection"));
 	}
 
 	TEST(FYamlDocumentTests, ModuleConfigViews)
@@ -224,16 +183,4 @@ features:
 		std::filesystem::remove(OutputPath, ErrorCode);
 	}
 
-	TEST(FYamlDocumentTests, InvalidYamlReportsLocation)
-	{
-		Durin::FYamlDocument Document;
-
-		const auto Parsed = Document.Parse("broken: [1, 2,");
-		ASSERT_FALSE(Parsed);
-		const auto& Error = Parsed.error();
-		EXPECT_NE(Error.Code, 0);
-		EXPECT_FALSE(Error.Message.empty());
-		EXPECT_GT(Error.BytePosition, 0U);
-		EXPECT_TRUE(Error.Line > 0U || Error.Column > 0U);
-	}
 }

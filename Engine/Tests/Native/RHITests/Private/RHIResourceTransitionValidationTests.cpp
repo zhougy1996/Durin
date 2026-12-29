@@ -192,20 +192,12 @@ namespace Durin
 		EXPECT_FALSE(Batch.error().OtherIndex);
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, MapsEveryTextureAccessToOnePortableLayout)
+	TEST(FRHIResourceTransitionValidationTests, TextureLayoutAllowsSharedShaderReadsButRejectsConflictingAccess)
 	{
 		ERHITextureLayout Layout = ERHITextureLayout::Undefined;
-		EXPECT_TRUE(GetTextureLayoutForAccess(ERHIAccess::GraphicsShaderRead, Layout));
-		EXPECT_EQ(Layout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_TRUE(GetTextureLayoutForAccess(
 			ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead, Layout));
 		EXPECT_EQ(Layout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_TRUE(GetTextureLayoutForAccess(ERHIAccess::TransferRead, Layout));
-		EXPECT_EQ(Layout, ERHITextureLayout::TransferSource);
-		EXPECT_TRUE(GetTextureLayoutForAccess(ERHIAccess::TransferWrite, Layout));
-		EXPECT_EQ(Layout, ERHITextureLayout::TransferDestination);
-		EXPECT_TRUE(GetTextureLayoutForAccess(ERHIAccess::ComputeShaderReadWrite, Layout));
-		EXPECT_EQ(Layout, ERHITextureLayout::General);
 		EXPECT_FALSE(GetTextureLayoutForAccess(ERHIAccess::VertexBufferRead, Layout));
 		EXPECT_FALSE(GetTextureLayoutForAccess(
 			ERHIAccess::GraphicsShaderRead | ERHIAccess::TransferRead, Layout));

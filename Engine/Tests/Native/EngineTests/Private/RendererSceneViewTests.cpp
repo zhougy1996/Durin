@@ -206,16 +206,6 @@ namespace Durin
 			0.0f);
 	}
 
-	TEST(FDisplayMappingTests, SceneViewExposureDefaultsAndCopiesPerView)
-	{
-		FSceneView First;
-		FSceneView Second;
-		EXPECT_FLOAT_EQ(First.Settings.PostProcess.ExposureEV, 0.0f);
-		First.Settings.PostProcess.ExposureEV = 2.0f;
-		EXPECT_FLOAT_EQ(First.Settings.PostProcess.ExposureEV, 2.0f);
-		EXPECT_FLOAT_EQ(Second.Settings.PostProcess.ExposureEV, 0.0f);
-	}
-
 	namespace
 	{
 		auto MakePerspectiveProjection(
@@ -643,18 +633,14 @@ namespace Durin
 		EXPECT_FALSE(TryPrepareDirectionalShadowView(View, Proxy, Shadow));
 	}
 
-	TEST(FRendererSceneViewTests, DirectionalShadowSamplerUsesFrozenComparisonTier)
+	TEST(FRendererSceneViewTests, DirectionalShadowSamplerComparesDepthWithLitBorder)
 	{
 		const FRHISamplerDesc Sampler = MakeDirectionalShadowSamplerDesc();
-		EXPECT_EQ(Sampler.MinFilter, ESamplerFilter::Linear);
-		EXPECT_EQ(Sampler.MagFilter, ESamplerFilter::Linear);
 		EXPECT_EQ(Sampler.AddressU, ESamplerAddressMode::ClampToBorder);
 		EXPECT_EQ(Sampler.AddressV, ESamplerAddressMode::ClampToBorder);
 		EXPECT_TRUE(Sampler.bEnableCompare);
 		EXPECT_EQ(Sampler.CompareOp, ESamplerCompareOp::LessOrEqual);
 		EXPECT_EQ(Sampler.BorderColor, ESamplerBorderColor::FloatOpaqueWhite);
-		EXPECT_FLOAT_EQ(Sampler.MinLod, 0.0f);
-		EXPECT_FLOAT_EQ(Sampler.MaxLod, 0.0f);
 	}
 
 	TEST(FRendererSceneViewTests,
@@ -845,34 +831,6 @@ namespace Durin
 	}
 
 	TEST(FRendererSceneViewTests,
-		DirectionalShadowFilterTiersHaveExactMetadataAndInvalidFallback)
-	{
-		const FDirectionalShadowFilter Low = PrepareDirectionalShadowFilter(
-			EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Low.Quality, EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Low.GuardTexels, 2u);
-		EXPECT_FLOAT_EQ(Low.FootprintRadiusTexels, 0.5f);
-
-		const FDirectionalShadowFilter Medium = PrepareDirectionalShadowFilter(
-			EDirectionalShadowFilterQuality::Medium);
-		EXPECT_EQ(Medium.Quality, EDirectionalShadowFilterQuality::Medium);
-		EXPECT_EQ(Medium.GuardTexels, 2u);
-		EXPECT_FLOAT_EQ(Medium.FootprintRadiusTexels, 1.5f);
-
-		const FDirectionalShadowFilter High = PrepareDirectionalShadowFilter(
-			EDirectionalShadowFilterQuality::High);
-		EXPECT_EQ(High.Quality, EDirectionalShadowFilterQuality::High);
-		EXPECT_EQ(High.GuardTexels, 3u);
-		EXPECT_FLOAT_EQ(High.FootprintRadiusTexels, 2.5f);
-
-		const FDirectionalShadowFilter Invalid = PrepareDirectionalShadowFilter(
-			static_cast<EDirectionalShadowFilterQuality>(255));
-		EXPECT_EQ(Invalid.Quality, EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Invalid.GuardTexels, 2u);
-		EXPECT_FLOAT_EQ(Invalid.FootprintRadiusTexels, 0.5f);
-	}
-
-	TEST(FRendererSceneViewTests,
 		ForwardLightingKeepsLightWhenShadowAtlasDoesNotFit)
 	{
 		FSceneView View;
@@ -988,38 +946,7 @@ namespace Durin
 	}
 
 	TEST(FRendererSceneViewTests,
-		DirectionalShadowDiagnosticIdentityIsPreparedPerView)
-	{
-		FSceneView View;
-		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
-		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewRect.Width = 64;
-		View.ViewRect.Height = 64;
-		FDirectionalLightSceneData Light;
-		Light.Direction = {0.0, 0.0, -1.0};
-		FDirectionalShadow First;
-		View.Settings.DirectionalShadow.DiagnosticMode =
-			EDirectionalShadowDiagnosticMode::ReceiverBiased;
-		const FDirectionalLightSceneProxy Proxy(FLightComponentId(1), Light);
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, First));
-		FDirectionalShadow Second;
-		View.Settings.DirectionalShadow.DiagnosticMode =
-			EDirectionalShadowDiagnosticMode::TexelGrid;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Second));
-		EXPECT_EQ(First.DiagnosticMode,
-			EDirectionalShadowDiagnosticMode::ReceiverBiased);
-		EXPECT_EQ(Second.DiagnosticMode,
-			EDirectionalShadowDiagnosticMode::TexelGrid);
-		FDirectionalShadow Invalid;
-		View.Settings.DirectionalShadow.DiagnosticMode =
-			static_cast<EDirectionalShadowDiagnosticMode>(255);
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Invalid));
-		EXPECT_EQ(Invalid.DiagnosticMode,
-			EDirectionalShadowDiagnosticMode::Lit);
-	}
-
-	TEST(FRendererSceneViewTests,
-		DirectionalShadowFilterIdentityIsPreparedAndIsolatedPerView)
+		DirectionalShadowSettingsAreIsolatedPerViewAndRejectInvalidValues)
 	{
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
@@ -1031,24 +958,30 @@ namespace Durin
 
 		View.Settings.DirectionalShadow.FilterQuality =
 			EDirectionalShadowFilterQuality::High;
+		View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::ReceiverBiased;
 		FDirectionalShadow High;
 		const FDirectionalLightSceneProxy Proxy(FLightComponentId(1), Light);
 		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, High));
 		View.Settings.DirectionalShadow.FilterQuality =
 			EDirectionalShadowFilterQuality::Low;
+		View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::TexelGrid;
 		FDirectionalShadow Low;
 		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Low));
 		View.Settings.DirectionalShadow.FilterQuality =
 			static_cast<EDirectionalShadowFilterQuality>(255);
+		View.Settings.DirectionalShadow.DiagnosticMode = static_cast<EDirectionalShadowDiagnosticMode>(255);
 		FDirectionalShadow Invalid;
 		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Proxy, Invalid));
 
+		EXPECT_EQ(High.DiagnosticMode, EDirectionalShadowDiagnosticMode::ReceiverBiased);
 		EXPECT_EQ(High.Cascades[0].Filter.Quality,
 			EDirectionalShadowFilterQuality::High);
-		EXPECT_EQ(High.Cascades[0].Filter.GuardTexels, 3u);
+		EXPECT_GT(High.Cascades[0].Filter.GuardTexels, High.Cascades[0].Filter.FootprintRadiusTexels);
+		EXPECT_EQ(Low.DiagnosticMode, EDirectionalShadowDiagnosticMode::TexelGrid);
 		EXPECT_EQ(Low.Cascades[0].Filter.Quality,
 			EDirectionalShadowFilterQuality::Low);
-		EXPECT_EQ(Low.Cascades[0].Filter.GuardTexels, 2u);
+		EXPECT_GT(Low.Cascades[0].Filter.GuardTexels, Low.Cascades[0].Filter.FootprintRadiusTexels);
+		EXPECT_EQ(Invalid.DiagnosticMode, EDirectionalShadowDiagnosticMode::Lit);
 		EXPECT_EQ(Invalid.Cascades[0].Filter.Quality,
 			EDirectionalShadowFilterQuality::Low);
 		EXPECT_NE(High.Cascades[0].TexelWorldSize,

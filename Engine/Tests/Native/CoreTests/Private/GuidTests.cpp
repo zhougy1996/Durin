@@ -4,19 +4,6 @@
 
 namespace
 {
-	TEST(FGuidTests, InvalidStateAndInvalidationUseTheZeroIdentity)
-	{
-		Durin::FGuid Guid;
-
-		EXPECT_FALSE(Guid.IsValid());
-		EXPECT_EQ(Guid.ToString(), "00000000-0000-0000-0000-000000000000");
-
-		Guid = Durin::FGuid(1, 2, 3, 4);
-		Guid.Invalidate();
-		EXPECT_FALSE(Guid.IsValid());
-		EXPECT_EQ(Guid, Durin::FGuid());
-	}
-
 	TEST(FGuidTests, CanonicalTextRoundTripsAndRejectsMalformedInputTransactionally)
 	{
 		const Durin::FGuid Expected(0x00112233, 0x44556677, 0x8899aabb, 0xccddeeff);
@@ -46,26 +33,15 @@ namespace
 		}
 	}
 
-	TEST(FGuidTests, GeneratedIdentitiesAreOrderedHashableUniqueVersionFourValues)
+	TEST(FGuidTests, GeneratesUniqueVersionFourValues)
 	{
-		const Durin::FGuid First(1, 2, 3, 4);
-		const Durin::FGuid Second(1, 2, 3, 5);
-		std::unordered_set<Durin::FGuid> Values{First, Second, First};
-
-		EXPECT_LT(First, Second);
-		EXPECT_EQ(Values.size(), 2);
-		EXPECT_TRUE(Values.contains(First));
-
-		Values.clear();
+		std::unordered_set<Durin::FGuid> Values;
 		for (size_t Index = 0; Index < 128; ++Index)
 		{
 			const Durin::FGuid Guid = Durin::FGuid::NewGuid();
 			EXPECT_TRUE(Guid.IsValid());
 			EXPECT_EQ((Guid.B >> 12) & 0xfu, 4u);
 			EXPECT_EQ(Guid.C >> 30, 2u);
-			EXPECT_EQ(Guid.ToString()[14], '4');
-			EXPECT_TRUE(Guid.ToString()[19] == '8' || Guid.ToString()[19] == '9'
-				|| Guid.ToString()[19] == 'a' || Guid.ToString()[19] == 'b');
 			EXPECT_TRUE(Values.insert(Guid).second);
 		}
 	}

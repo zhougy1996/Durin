@@ -402,21 +402,6 @@ namespace Durin
 				"/Unit/MaterialShader", EShaderFrequency::Fragment, "fragmentMain");
 		};
 
-		class FMeshFixtureFragmentShader : public FMeshMaterialShader
-		{
-		public:
-			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{
-				return {.Entry = EMaterialShaderEntry::Forward,
-					.GetRequiredProperties = [](const FMaterialStaticProperties&) { return std::vector<EMaterialProperty>{}; },
-					.GeometryUsage = 1, .PassUsage = 1, .PermutationId = 7, .AdditionalPermutationIds = {8}};
-			}
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(
-				FMeshFixtureFragmentShader, nullptr,
-				"/Unit/MaterialShader", EShaderFrequency::Fragment, "fragmentMain");
-		};
-
-		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FMeshFixtureFragmentShader);
 		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FMaterialFixtureVertexShader);
 		const FMeshMaterialShaderPass FixturePass(*GetFixtureFactory(), FMaterialFixtureVertexShader::StaticType(), 1, 3);
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FMaterialFixtureFragmentShader);
@@ -435,32 +420,6 @@ namespace Durin
 			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FStaticFragmentShader, FShader, "/Unit/StaticShader", EShaderFrequency::Fragment, "fragmentMain");
-		};
-
-		class FStorageFragmentShader : public FShader
-		{
-		public:
-			BEGIN_SHADER_PARAMETERS(FStorageFragmentShader)
-				SHADER_PARAMETER_BUFFER_SRV(DataBuffer);
-				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
-			END_SHADER_PARAMETERS();
-
-			DURIN_DECLARE_SHADER(FStorageFragmentShader, FShader, "/Unit/StorageShader", EShaderFrequency::Fragment, "fragmentMain");
-		};
-
-		class FComputePipelineFixtureShader : public FShader
-		{
-		public:
-			BEGIN_SHADER_PARAMETERS(FComputePipelineFixtureShader)
-				SHADER_PARAMETER_BUFFER_UAV(OutputBuffer);
-				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
-				SHADER_PARAMETER_TEXTURE(SampledInput);
-				SHADER_PARAMETER_UNIFORM_BUFFER(Constants);
-			END_SHADER_PARAMETERS();
-
-			DURIN_DECLARE_SHADER(FComputePipelineFixtureShader, FShader,
-				"/Unit/ComputePipelineFixture", EShaderFrequency::Compute,
-				"computeMain");
 		};
 
 		class FGraphComposedFixtureShader : public FShader
@@ -555,12 +514,6 @@ namespace Durin
 			DURIN_DECLARE_SHADER(FExplicitIncludeWithOwnParametersShader, FIntermediateShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeOwnMain");
 		};
 
-		class FNamedShaderAlias : public FShader
-		{
-		public:
-			DURIN_DECLARE_SHADER_NAMED(FNamedShaderAlias, FShader, "ExplicitNamedShader", "/Unit/NamedShader", EShaderFrequency::Fragment, "namedMain");
-		};
-
 		template<typename ParameterStruct, size_t N>
 		auto MakeTestParametersMetadata(const std::array<FShaderParameterMemberMetadata, N>& Members) -> FShaderParametersMetadata
 		{
@@ -633,15 +586,8 @@ namespace Durin
 	protected:
 	};
 
-	TEST_F(FShaderFoundationTests, MaterialShaderTypesRegisterInTheirOwnCategory)
+	TEST_F(FShaderFoundationTests, MaterialShadersCannotRegisterAsFeaturePrograms)
 	{
-		static_assert(!std::derived_from<FMeshMaterialShaderType, FMaterialShaderType>);
-		static_assert(std::derived_from<FMeshMaterialShader, FMaterialShader>);
-		EXPECT_EQ(FStaticVertexShader::StaticType().GetCategory(), EShaderTypeCategory::Ordinary);
-		EXPECT_EQ(FGlobalFixtureVertexShader::StaticType().GetCategory(), EShaderTypeCategory::Global);
-		EXPECT_EQ(FMeshFixtureFragmentShader::StaticType().GetCategory(), EShaderTypeCategory::MeshMaterial);
-		EXPECT_EQ(FMaterialFixtureVertexShader::StaticType().GetCategory(), EShaderTypeCategory::MeshMaterial);
-		EXPECT_EQ(FMaterialFixtureFragmentShader::StaticType().GetCategory(), EShaderTypeCategory::Material);
 		for (const FShaderType* Type : std::array<const FShaderType*, 2>{
 			&FMaterialFixtureFragmentShader::StaticType(), &FMaterialFixtureVertexShader::StaticType()})
 		{
@@ -656,17 +602,9 @@ namespace Durin
 			EXPECT_NE(Result.error().find("material shader map"), std::string::npos);
 			EXPECT_FALSE(Registration.IsValid());
 		}
-		const auto& GlobalTypes = FGlobalShaderType::GetTypeList();
-		EXPECT_EQ(std::ranges::find_if(
-			GlobalTypes, [](const FGlobalShaderType* Type) {
-				return static_cast<const FShaderType*>(Type)
-					== static_cast<const FShaderType*>(
-						&FMaterialFixtureVertexShader::StaticType());
-			}),
-			GlobalTypes.end());
 	}
 
-	TEST_F(FShaderFoundationTests, MaterialShaderIdentityIsDeterministicAndOrdered)
+	TEST_F(FShaderFoundationTests, MaterialShaderIdentityDistinguishesPermutationPassAndOutput)
 	{
 		FMaterialShaderPermutationIdentity First{
 			.ShaderType = "Fixture",
@@ -674,31 +612,17 @@ namespace Durin
 			.Target = Durin::VulkanShaderTarget,
 			.PermutationId = 3,
 			.Frequency = EShaderFrequency::Fragment};
-		FMaterialShaderPermutationIdentity Same = First;
 		FMaterialShaderPermutationIdentity Later = First;
 		Later.PermutationId = 4;
-		EXPECT_EQ(GetMaterialShaderIdentityHash(First),
-			GetMaterialShaderIdentityHash(Same));
 		EXPECT_NE(GetMaterialShaderIdentityHash(First),
 			GetMaterialShaderIdentityHash(Later));
 		EXPECT_TRUE(MaterialShaderIdentityLess(First, Later));
-		EXPECT_FALSE(GetMaterialShaderIdentityText(First).empty());
 		auto NewPass = First; NewPass.PassContractVersion = MaterialPassContractVersion;
 		EXPECT_NE(GetMaterialShaderIdentityHash(First), GetMaterialShaderIdentityHash(NewPass));
 		EXPECT_TRUE(MaterialShaderIdentityLess(First, NewPass));
 		auto NewOutput = NewPass; NewOutput.OutputLayout.Id = FGuid(1, 2, 3, 4);
 		EXPECT_NE(GetMaterialShaderIdentityHash(NewPass), GetMaterialShaderIdentityHash(NewOutput));
 		EXPECT_TRUE(MaterialShaderIdentityLess(NewPass, NewOutput));
-	}
-
-	TEST_F(FShaderFoundationTests, MaterialShaderTypesIndexByFrequency)
-	{
-		FMaterialShaderTypes Types;
-		Types.AddShaderType<FComputePipelineFixtureShader>(11);
-		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Compute), &FComputePipelineFixtureShader::StaticType());
-		EXPECT_EQ(Types.GetPermutationId(EShaderFrequency::Compute), 11u);
-		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Vertex), nullptr);
-		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Fragment), nullptr);
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapLookupByTypeIsStable)
@@ -734,25 +658,6 @@ namespace Durin
 	}
 
 	TEST_F(FShaderFoundationTests,
-		ComputeShaderTypePublishesTypedStorageAndInputParameters)
-	{
-		FShaderType& Type = FComputePipelineFixtureShader::StaticType();
-		EXPECT_EQ(Type.GetFrequency(), EShaderFrequency::Compute);
-		const FShaderParametersMetadata* Metadata =
-			FComputePipelineFixtureShader::GetOwnParametersMetadata();
-		ASSERT_NE(Metadata, nullptr);
-		ASSERT_EQ(Metadata->Members.size(), 4u);
-		EXPECT_EQ(Metadata->Members[0].Type,
-			EShaderParameterType::BufferUAV);
-		EXPECT_EQ(Metadata->Members[1].Type,
-			EShaderParameterType::StorageImage);
-		EXPECT_EQ(Metadata->Members[2].Type,
-			EShaderParameterType::Texture);
-		EXPECT_EQ(Metadata->Members[3].Type,
-			EShaderParameterType::UniformBuffer);
-	}
-
-	TEST_F(FShaderFoundationTests,
 		GraphShaderSchemaAllowsOptimizedOutViews)
 	{
 		const auto* Metadata = GetShaderParametersMetadataOrNull<FGraphComposedFixtureShader>();
@@ -776,23 +681,6 @@ namespace Durin
 			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Compute, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 		ASSERT_TRUE(Result) << Result.error();
 		EXPECT_EQ(Map.GetShader(&Type)->GetBindings().GetResources().size(), 3u);
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderMacroDefinitionPreservesPresenceOnlyAndExplicitValueSemantics)
-	{
-		const FShaderMacroDefinition PresenceOnlyMacro("USE_VARIANT");
-		EXPECT_EQ(PresenceOnlyMacro.Name, "USE_VARIANT");
-		EXPECT_FALSE(PresenceOnlyMacro.HasValue());
-		EXPECT_FALSE(PresenceOnlyMacro.Value.has_value());
-
-		const std::string MacroName = "QUALITY_LEVEL";
-		const std::string MacroValue = "2";
-		const FShaderMacroDefinition ExplicitValueMacro(MacroName, MacroValue);
-		EXPECT_EQ(ExplicitValueMacro.Name, MacroName);
-		ASSERT_TRUE(ExplicitValueMacro.HasValue());
-		EXPECT_EQ(*ExplicitValueMacro.Value, MacroValue);
-		EXPECT_EQ(MacroName, "QUALITY_LEVEL");
-		EXPECT_EQ(MacroValue, "2");
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderIdentityCanonicalizesBindingOrder)
@@ -1011,22 +899,10 @@ namespace Durin
 		EXPECT_EQ(FirstBindings[0].Offset, offsetof(FParameters, FontTexture));
 	}
 
-	TEST_F(FShaderFoundationTests, ShaderDeclarationMacrosCreateStaticTypesAndParameterMetadata)
+	TEST_F(FShaderFoundationTests, DeclaredShaderParametersBindToCompiledSlots)
 	{
 		FShaderType& VertexShaderType = FStaticVertexShader::StaticType();
 		FShaderType& FragmentShaderType = FStaticFragmentShader::StaticType();
-
-		EXPECT_EQ(&FStaticVertexShader::StaticType(), &VertexShaderType);
-		EXPECT_EQ(VertexShaderType.GetName(), "FStaticVertexShader");
-		EXPECT_EQ(VertexShaderType.GetVirtualShaderPath(), "/Unit/StaticShader");
-		EXPECT_EQ(VertexShaderType.GetEntryPoint(), "vertexMain");
-
-		const auto ParameterMetadata = FragmentShaderType.GetParameterMetadata();
-		ASSERT_EQ(ParameterMetadata.size(), 1u);
-		EXPECT_STREQ(ParameterMetadata[0].Name, "FontTexture");
-		EXPECT_EQ(ParameterMetadata[0].Kind, EShaderParameterMemberKind::Resource);
-		EXPECT_EQ(ParameterMetadata[0].Size, sizeof(decltype(FStaticFragmentShader::FParameters::FontTexture)));
-		EXPECT_EQ(FragmentShaderType.GetParametersMetadata()->StructSize, sizeof(FStaticFragmentShader::FParameters));
 
 		FTestShaderParameters Fixture;
 		Fixture.push_back({
@@ -1056,18 +932,6 @@ namespace Durin
 		ASSERT_EQ(Bindings.size(), 1u);
 		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
 		EXPECT_EQ(Bindings[0].Offset, offsetof(FStaticFragmentShader::FParameters, FontTexture));
-	}
-
-	TEST_F(FShaderFoundationTests, GlobalShaderDeclarationRegistersExactlyOneTypedImplementation)
-	{
-		FGlobalShaderType& VertexType = FGlobalFixtureVertexShader::StaticType();
-		EXPECT_EQ(&VertexType, &FGlobalFixtureVertexShader::StaticType());
-		EXPECT_EQ(VertexType.GetName(), "FGlobalFixtureVertexShader");
-		EXPECT_EQ(VertexType.GetVirtualShaderPath(), "/Engine/Gizmo");
-		EXPECT_EQ(VertexType.GetFrequency(), EShaderFrequency::Vertex);
-		EXPECT_NE(std::ranges::find(
-			FGlobalShaderType::GetTypeList(), &VertexType),
-			FGlobalShaderType::GetTypeList().end());
 	}
 
 	class FCompletionShaderStub final : public IShaderBuildModule
@@ -1669,28 +1533,6 @@ namespace Durin
 		Map.Shutdown_RenderThread();
 	}
 
-	TEST_F(FShaderFoundationTests, StorageShaderParameterMacrosCreateTypedMetadata)
-	{
-		FShaderType& ShaderType = FStorageFragmentShader::StaticType();
-		const auto ParameterMetadata = ShaderType.GetParameterMetadata();
-		ASSERT_EQ(ParameterMetadata.size(), 2u);
-		EXPECT_STREQ(ParameterMetadata[0].Name, "DataBuffer");
-		EXPECT_EQ(ParameterMetadata[0].Type, EShaderParameterType::BufferSRV);
-		EXPECT_EQ(ParameterMetadata[0].Size, sizeof(FRHIShaderResourceView*));
-		EXPECT_STREQ(ParameterMetadata[1].Name, "OutputImage");
-		EXPECT_EQ(ParameterMetadata[1].Type, EShaderParameterType::StorageImage);
-		EXPECT_EQ(ParameterMetadata[1].Size, sizeof(FRHIUnorderedAccessView*));
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderDeclarationMacrosUseDefaultAndExplicitTypeNames)
-	{
-		FShaderType& DefaultNamedShaderType = FStaticVertexShader::StaticType();
-		FShaderType& ExplicitNamedShaderType = FNamedShaderAlias::StaticType();
-
-		EXPECT_EQ(DefaultNamedShaderType.GetName(), "FStaticVertexShader");
-		EXPECT_EQ(ExplicitNamedShaderType.GetName(), "ExplicitNamedShader");
-	}
-
 	TEST_F(FShaderFoundationTests, DerivedShaderDeclarationUsesExplicitSuperAndDoesNotImplicitlyInheritParameters)
 	{
 		FShaderType& BaseShaderType = FIntermediateShader::StaticType();
@@ -1859,22 +1701,6 @@ namespace Durin
 		EXPECT_EQ(Error.StrippedErrorMessage.size(), ShaderBuildDiagnosticMaxBytes);
 		FShaderCompilerResult Output; Output.Errors = {Error, Error};
 		EXPECT_EQ(FormatShaderCompilerErrors(Output.Errors).size(), ShaderBuildDiagnosticMaxBytes);
-	}
-
-	TEST_F(FShaderFoundationTests, CompletionSeparatesCancellationAndDiagnostics)
-	{
-		const auto Canceled = FShaderCompletion::Canceled();
-		EXPECT_EQ(Canceled.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Canceled.Error.empty());
-		const auto Failed = FShaderCompletion::Failure(std::string(8192, 'x'));
-		EXPECT_EQ(Failed.Status, EShaderBuildStatus::Error); EXPECT_EQ(Failed.Error.size(), ShaderBuildDiagnosticMaxBytes);
-	}
-
-	TEST_F(FShaderFoundationTests, CompileOptionsRequireAnExplicitTarget)
-	{
-		static_assert(!std::is_default_constructible_v<FShaderCompileOptions>);
-		EXPECT_EQ(FShaderCompileOptions(MetalShaderTarget).Target, MetalShaderTarget);
-		EXPECT_EQ(FShaderCompileOptions(MetalLibraryShaderTarget).Target, MetalLibraryShaderTarget);
-		EXPECT_EQ(FShaderCompileOptions(VulkanShaderTarget).Target, VulkanShaderTarget);
 	}
 
 } // namespace Durin

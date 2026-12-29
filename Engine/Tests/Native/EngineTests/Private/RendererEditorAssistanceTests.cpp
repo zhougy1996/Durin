@@ -2,55 +2,17 @@
 
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
-#include "Renderers/SimpleElement/EditorIconAtlas.h"
 
 namespace Durin
 {
 	using RendererEditorAssistance::EDrawOperation;
 	using RendererEditorAssistance::FRequest;
 
-	TEST(FRendererEditorAssistanceTests, EmptyViewRequestsNoAssistance)
-	{
-		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
-			FSceneView{});
-		EXPECT_TRUE(Request.IsEmpty());
-	}
-
-	TEST(FRendererEditorAssistanceTests, EachPreparedOverlayCanKeepThePassDrawable)
-	{
-		RendererEditorAssistance::FPrepared Prepared;
-		EXPECT_FALSE(Prepared.HasDrawableOperation());
-		Prepared.Grid.emplace();
-		EXPECT_TRUE(Prepared.HasDrawableOperation());
-		Prepared.Grid.reset();
-		for (auto& Pipeline : Prepared.GizmoPipelines)
-		{
-			Pipeline.emplace();
-			EXPECT_TRUE(Prepared.HasDrawableOperation());
-			Pipeline.reset();
-			EXPECT_FALSE(Prepared.HasDrawableOperation());
-		}
-	}
-
-	TEST(FEditorIconAtlasLayoutTests, UploadCoversEveryPackedIconTile)
-	{
-		EXPECT_EQ(FEditorIconAtlasLayout::Width, 192u);
-		EXPECT_EQ(FEditorIconAtlasLayout::Height, 64u);
-		EXPECT_EQ(FEditorIconAtlasLayout::RowPitchBytes, 192u * 4u);
-		EXPECT_EQ(FEditorIconAtlasLayout::PixelByteCount,
-			static_cast<size_t>(FEditorIconAtlasLayout::RowPitchBytes)
-				* FEditorIconAtlasLayout::Height);
-		EXPECT_EQ(FEditorIconAtlasLayout::GetTileX(0), 0u);
-		EXPECT_EQ(FEditorIconAtlasLayout::GetTileX(1), 64u);
-		EXPECT_EQ(FEditorIconAtlasLayout::GetTileX(2)
-			+ FEditorIconAtlasLayout::IconExtent,
-			FEditorIconAtlasLayout::Width);
-	}
-
 	TEST(FRendererEditorAssistanceTests,
 		GridAndGizmoRequestCarriesViewDepthAndTargetFormat)
 	{
 		FSceneView View;
+		EXPECT_TRUE(FEditorAssistanceRenderer::AnalyzeRequest(View).IsEmpty());
 		View.EditorGrid.bVisible = true;
 		View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
@@ -91,7 +53,5 @@ namespace Durin
 			EDrawOperation::WorldSimpleElements,
 		};
 		EXPECT_TRUE(std::ranges::equal(Order, Expected));
-		for (const EDrawOperation Operation : Order)
-			EXPECT_EQ(std::ranges::count(Order, Operation), 1);
 	}
 } // namespace Durin

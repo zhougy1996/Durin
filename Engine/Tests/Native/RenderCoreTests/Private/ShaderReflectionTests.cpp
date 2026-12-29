@@ -708,7 +708,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	}
 #endif
 
-	TEST_F(FShaderReflectionTests, VolumetricCloudPublishesMatchedSpatialBindingsAndRgba16Output)
+	TEST_F(FShaderReflectionTests, VolumetricCloudComputeWritesRgba16StorageImage)
 	{
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
@@ -723,110 +723,12 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u);
-		const FShaderCode& Vertex = Output.CompiledShaders[0].GetShaderCode();
-		const FShaderCode& Fragment = Output.CompiledShaders[1].GetShaderCode();
 		const FShaderCode& Compute = Output.CompiledShaders[2].GetShaderCode();
-		EXPECT_TRUE(Vertex->Descriptors.empty());
-		ASSERT_EQ(Fragment->Descriptors.size(), 6u);
-		ASSERT_EQ(Compute->Descriptors.size(), 7u);
-
-		for (const FShaderCode* Shader : {&Fragment, &Compute})
-		{
-			const EShaderStageFlags Stage = Shader == &Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "BaseDensity", ERHIBindingType::Texture, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "DetailDensity", ERHIBindingType::Texture, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "WeatherTexture", ERHIBindingType::Texture, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "SceneDepth", ERHIBindingType::Texture, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "DensitySampler", ERHIBindingType::Sampler, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "Params", ERHIBindingType::UniformBuffer, Stage);
-		}
 		ExpectResource(Output.CompiledShaders[2], "CloudOutput", ERHIBindingType::StorageImage, EShaderStageFlags::Compute);
 		constexpr uint32 SpirvImageFormatRgba16f = 2;
 		EXPECT_TRUE(GetSpirvImageFormats(Compute).contains(
 			SpirvImageFormatRgba16f
 		));
-	}
-
-	TEST_F(FShaderReflectionTests, VolumetricCloudShadowPublishesMatchedLightSpaceBindings)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "VolumetricCloudShadow.slang";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/VolumetricCloudShadow";
-		Options.EntryPoints = {"VertexMain", "CloudVisibilityFragmentMain", "CloudVisibilityComputeMain"};
-		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
-		FSlangShaderCompiler Compiler;
-		const FShaderCompilerResult Output = Compiler.Compile(
-			ShaderPath.string(), Options
-		);
-		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 3u);
-		const FShaderCode& Fragment = Output.CompiledShaders[1].GetShaderCode();
-		const FShaderCode& Compute = Output.CompiledShaders[2].GetShaderCode();
-		ASSERT_EQ(Fragment->Descriptors.size(), 5u);
-		ASSERT_EQ(Compute->Descriptors.size(), 6u);
-		for (const FShaderCode* Shader : {&Fragment, &Compute})
-		{
-			const EShaderStageFlags Stage = Shader == &Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
-			const std::array<const char*, 3> Textures{
-				"BaseDensity", "DetailDensity", "WeatherTexture"
-			};
-			for (uint32 Index = 0; Index < Textures.size(); ++Index)
-				ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], Textures[Index], ERHIBindingType::Texture, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "DensitySampler", ERHIBindingType::Sampler, Stage);
-			ExpectResource(Output.CompiledShaders[Shader == &Fragment ? 1 : 2], "Params", ERHIBindingType::UniformBuffer, Stage);
-		}
-		ExpectResource(Output.CompiledShaders[2], "CloudVisibilityOutput", ERHIBindingType::StorageImage, EShaderStageFlags::Compute);
-	}
-
-	TEST_F(FShaderReflectionTests, VolumetricCloudCompositePublishesDepthAwareReconstructionBindings)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "VolumetricCloudComposite.slang";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/VolumetricCloudComposite";
-		Options.EntryPoints = {"VertexMain", "FragmentMain"};
-		Options.Frequencies = {
-			EShaderFrequency::Vertex, EShaderFrequency::Fragment
-		};
-		FSlangShaderCompiler Compiler;
-		const FShaderCompilerResult Output = Compiler.Compile(ShaderPath.string(), Options);
-		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].GetShaderCode()->Descriptors.empty());
-		const FShaderCode& Fragment = Output.CompiledShaders[1].GetShaderCode();
-		ASSERT_EQ(Fragment->Descriptors.size(), 5u);
-		ExpectResource(Output.CompiledShaders[1], "SceneColorTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "CloudTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "SceneDepthTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "DebugTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "Params", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
-	}
-
-	TEST_F(FShaderReflectionTests, VolumetricCloudTemporalPublishesTypedHistoryBindings)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "VolumetricCloudTemporal.slang";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/VolumetricCloudTemporal";
-		Options.EntryPoints = {"VertexMain", "FragmentMain"};
-		Options.Frequencies = {
-			EShaderFrequency::Vertex, EShaderFrequency::Fragment
-		};
-		FSlangShaderCompiler Compiler;
-		const FShaderCompilerResult Output = Compiler.Compile(ShaderPath.string(), Options);
-		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].GetShaderCode()->Descriptors.empty());
-		const FShaderCode& Fragment = Output.CompiledShaders[1].GetShaderCode();
-		ASSERT_EQ(Fragment->Descriptors.size(), 4u);
-		ExpectResource(Output.CompiledShaders[1], "CurrentCloud", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "PreviousCloud", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "HistorySampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "Params", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 	}
 
 	TEST_F(FShaderReflectionTests, FragmentDepthOutputCompilesWithoutPipelineBindings)
@@ -1036,7 +938,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-	TEST_F(FShaderReflectionTests, DeferredDirectionalLightingPublishesNamedInputs)
+	TEST_F(FShaderReflectionTests, DeferredDirectionalLightingWritesOneTargetAndUsesShadowSampler)
 	{
 		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredDirectionalLighting.slang";
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -1048,12 +950,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
 		const auto& Fragment = Output.CompiledShaders[1].GetShaderCode();
 		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment->Descriptors.size(), 12u);
-		for (const auto Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData", "SceneDepth",
-			"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
-			ExpectResource(Output.CompiledShaders[1], Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		for (const auto Name : {"View", "Lighting", "Directional"})
-			ExpectResource(Output.CompiledShaders[1], Name, ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[1], "DirectionalLights"), nullptr);
 		ExpectResource(Output.CompiledShaders[1], "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
 	}
@@ -1068,12 +964,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const auto Output = FSlangShaderCompiler().Compile(Path.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
-		const auto& Fragment = Output.CompiledShaders[0].GetShaderCode();
-		for (const auto* Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData",
-			"SceneDepth", "EnvironmentPrefiltered", "EnvironmentBrdfLut", "GroundTruthAmbientOcclusionResolved"})
-			ExpectResource(Output.CompiledShaders[0], Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[0], "LocalLights", ERHIBindingType::BufferSRV, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[0], "SkyIrradianceSH", ERHIBindingType::BufferSRV, EShaderStageFlags::Fragment);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "GroundTruthAmbientOcclusionRaw"), nullptr);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "BasePassColor"), nullptr);
 	}

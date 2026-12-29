@@ -16,29 +16,19 @@ namespace
 		return std::filesystem::path{DURIN_TEST_DATA_DIR} / std::string(FileName);
 	}
 
-	TEST(FJsonDocumentTests, MissingFilePreservesIoDiagnostic)
-	{
-		Durin::FJsonDocument Document;
-
-		const auto Path = MakeJsonTestPath("MissingFileDiagnostic.json");
-		ASSERT_FALSE(std::filesystem::exists(Path));
-		const auto Loaded = Document.LoadFromFile(Path);
-		ASSERT_FALSE(Loaded);
-		ASSERT_TRUE(std::holds_alternative<Durin::FFileSystemError>(Loaded.error().Cause));
-		EXPECT_EQ(std::get<Durin::FFileSystemError>(Loaded.error().Cause).NativeError, std::errc::no_such_file_or_directory);
-		EXPECT_NE(Loaded.error().ToString().find("for reading"), std::string::npos);
-		EXPECT_NE(Loaded.error().ToString().find(Path.filename().string()), std::string::npos);
-	}
-
 	TEST(FJsonDocumentTests, LoadDistinguishesParseFailureAndPreservesDocumentOnReadFailure)
 	{
 		Durin::FJsonDocument Document;
-		ASSERT_TRUE(Document.Parse("{\"value\": 17}"));
+		ASSERT_TRUE(Document.LoadFromFile(MakeJsonTestDataPath("Sample.json").string()));
 		const auto Path = MakeJsonTestPath("MalformedExpected.json");
 		const auto MissingPath = Path.string() + ".missing";
 		ASSERT_FALSE(std::filesystem::exists(MissingPath));
-		ASSERT_FALSE(Document.LoadFromFile(MissingPath));
-		EXPECT_EQ(Document.GetRootView().GetView("value").GetInt(), 17);
+		const auto Missing = Document.LoadFromFile(MissingPath);
+		ASSERT_FALSE(Missing);
+		ASSERT_TRUE(std::holds_alternative<Durin::FFileSystemError>(Missing.error().Cause));
+		EXPECT_EQ(std::get<Durin::FFileSystemError>(Missing.error().Cause).NativeError, std::errc::no_such_file_or_directory);
+		EXPECT_EQ(Document.GetRootView().GetView("version").GetInt(), 1);
+
 		const std::string_view Text = "{\n\"broken\": [1, 2, }";
 		ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Text)), Path));
 		const auto Loaded = Document.LoadFromFile(Path);
@@ -47,39 +37,11 @@ namespace
 		const auto& Error = std::get<Durin::FJsonParseError>(Loaded.error().Cause);
 		EXPECT_NE(Error.Code, 0);
 		EXPECT_GT(Error.Line, 0u);
+		EXPECT_GT(Error.BytePosition, 0u);
+		EXPECT_FALSE(Error.Message.empty());
 		EXPECT_FALSE(Document.IsValid());
-		EXPECT_NE(Loaded.error().ToString().find("line"), std::string::npos);
 		ASSERT_TRUE(Document.Parse("{}"));
 		EXPECT_TRUE(Document.IsValid());
-	}
-
-	TEST(FJsonDocumentTests, ParseObjectFromString)
-	{
-		Durin::FJsonDocument Document;
-
-		ASSERT_TRUE(Document.Parse(R"({
-			"name": "yyjson smoke test",
-			"version": 1,
-			"flags": {
-				"enabled": true,
-				"threshold": 0.75
-			}
-		})"));
-
-		const Durin::FJsonNodeView Root = Document.GetRootView();
-		ASSERT_TRUE(Root.IsObject());
-		EXPECT_TRUE(Root.Contains("flags"));
-		std::string Name;
-		int64 Version = 0;
-		EXPECT_TRUE(Root.GetChildValue("name", Name));
-		EXPECT_TRUE(Root.GetChildValue("version", Version));
-		EXPECT_EQ(Name, "yyjson smoke test");
-		EXPECT_EQ(Version, 1);
-
-		const Durin::FJsonNodeView Flags = Root.GetView("flags");
-		ASSERT_TRUE(Flags.IsObject());
-		EXPECT_TRUE(Flags.GetView("enabled").GetBool());
-		EXPECT_DOUBLE_EQ(Flags.GetView("threshold").GetDouble(), 0.75);
 	}
 
 	TEST(FJsonDocumentTests, SelectsCompactOutputWithoutChangingTheDefaultFormat)
@@ -132,41 +94,6 @@ namespace
 		}
 	}
 
-	TEST(FJsonDocumentTests, ParseArrayAndDefaults)
-	{
-		Durin::FJsonDocument Document;
-		ASSERT_TRUE(Document.Parse(R"(["parse", 12, false])"));
-
-		const Durin::FJsonNodeView Root = Document.GetRootView();
-		ASSERT_TRUE(Root.IsArray());
-		ASSERT_EQ(Root.Num(), 3U);
-
-		EXPECT_EQ(Root.GetView(0).GetString(), "parse");
-		EXPECT_EQ(Root.GetView(1).GetInt(), 12);
-		EXPECT_FALSE(Root.GetView(2).GetBool(true));
-
-		EXPECT_EQ(Root.GetView(10).GetString("missing"), "missing");
-		EXPECT_EQ(Root.GetView(10).GetInt(42), 42);
-	}
-
-	TEST(FJsonDocumentTests, LoadFromFile)
-	{
-		Durin::FJsonDocument Document;
-
-		ASSERT_TRUE(Document.LoadFromFile(MakeJsonTestDataPath("Sample.json").string()));
-
-		const Durin::FJsonNodeView Root = Document.GetRootView();
-		ASSERT_TRUE(Root.IsObject());
-		EXPECT_EQ(Root.GetView("name").GetString(), "yyjson smoke test");
-
-		const Durin::FJsonNodeView Features = Root.GetView("features");
-		ASSERT_TRUE(Features.IsArray());
-		ASSERT_EQ(Features.Num(), 3U);
-		EXPECT_EQ(Features.GetView(0).GetString(), "parse");
-		EXPECT_EQ(Features.GetView(1).GetString(), "load-file");
-		EXPECT_EQ(Features.GetView(2).GetString(), "errors");
-	}
-
 	TEST(FJsonDocumentTests, BuildModifyAndRoundTripObjectRoot)
 	{
 		Durin::FJsonDocument Document;
@@ -217,6 +144,7 @@ namespace
 		const Durin::FJsonNodeView ReloadedFeatures = ReloadedRoot.GetView("features");
 		ASSERT_TRUE(ReloadedFeatures.IsArray());
 		ASSERT_EQ(ReloadedFeatures.Num(), 6U);
+		EXPECT_EQ(ReloadedFeatures.GetView(10).GetInt(42), 42);
 		EXPECT_EQ(ReloadedFeatures.GetView(0).GetString(), "parse");
 		EXPECT_EQ(ReloadedFeatures.GetView(1).GetInt(), 12);
 		EXPECT_FALSE(ReloadedFeatures.GetView(2).GetBool(true));
@@ -303,17 +231,4 @@ namespace
 		EXPECT_EQ(ReloadedRoot.GetView("items").GetView(2).GetInt(), 3);
 	}
 
-	TEST(FJsonDocumentTests, InvalidJsonReportsErrorLocation)
-	{
-		Durin::FJsonDocument Document;
-
-		const auto Parsed = Document.Parse("{\"broken\": [1, 2, }");
-		ASSERT_FALSE(Parsed);
-		const auto& Error = Parsed.error();
-		EXPECT_NE(Error.Code, 0);
-		EXPECT_FALSE(Error.Message.empty());
-		EXPECT_GT(Error.BytePosition, 0U);
-		EXPECT_GT(Error.Line, 0U);
-		EXPECT_GT(Error.Column, 0U);
-	}
 }

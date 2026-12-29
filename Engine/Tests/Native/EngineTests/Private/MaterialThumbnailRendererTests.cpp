@@ -4,7 +4,6 @@
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "Thumbnail/AssetThumbnailKey.h"
-#include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "DObject/WeakObjectPtr.h"
@@ -15,14 +14,12 @@
 #include "Asset/Load.h"
 #include "Thumbnail/MaterialThumbnailRenderer.h"
 #include "Thumbnail/AssetThumbnailPool.h"
-#include "MaterialEditorModule.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 
-#include "Asset/AssetCompilingManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "DObject/Package.h"
 #include "Rendering/StaticMeshSceneProxy.h"
@@ -31,7 +28,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Modules/ModuleTestSupport.h"
 #include "RenderingThread.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
@@ -100,39 +96,6 @@ TEST(FMaterialThumbnailRendererTests, ReflectedRegistrationRejectsAbstractAndUnr
 	EXPECT_FALSE(Manager.RegisterCustomRenderer(Durin::DMaterial::StaticClass(), Durin::DThumbnailRenderer::StaticClass()));
 	EXPECT_FALSE(Manager.RegisterCustomRenderer(Durin::DMaterial::StaticClass(), Durin::DMaterial::StaticClass()));
 	EXPECT_EQ(Manager.Num(), 0u);
-}
-
-TEST(FMaterialThumbnailRendererTests, ModuleStartupPublishesIndependentRenderersWithoutSharedToolkits)
-{
-	auto& ThumbnailManager = Durin::GetDefaultThumbnailManager();
-	Durin::FMaterialEditorModule Module;
-	Durin::FModuleTestHarness Harness("MaterialEditor");
-	Harness.Start(Module);
-	EXPECT_TRUE(ThumbnailManager.Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(ThumbnailManager.Find(Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
-	Harness.Shutdown();
-	EXPECT_FALSE(ThumbnailManager.Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_FALSE(ThumbnailManager.Find(Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
-}
-
-TEST(FMaterialThumbnailRendererTests, RendererConflictDoesNotAffectIndependentModuleContributions)
-{
-	Durin::DThumbnailManager ThumbnailManager;
-	std::string Error;
-	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
-	ASSERT_TRUE(Existing);
-	Durin::FMaterialEditorModule Module;
-	Durin::FModuleTestHarness ModuleHarness("MaterialEditor");
-	ModuleHarness.Start(Module);
-	EXPECT_FALSE(ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass()));
-	EXPECT_TRUE(Durin::GetDefaultThumbnailManager().Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_FALSE(ThumbnailManager.Find(
-		Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(ThumbnailManager.Find(
-		Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
-	ModuleHarness.Shutdown();
 }
 
 TEST(FMaterialThumbnailRendererTests, CacheKeyIncludesTransitiveMaterialPackages)

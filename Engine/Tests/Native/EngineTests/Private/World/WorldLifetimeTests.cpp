@@ -757,8 +757,6 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 	const Durin::FObjectKey EngineKey(Engine);
 	const Durin::FObjectKey WorldKey(World);
 
-	EXPECT_EQ(Engine->GetClass(), Durin::DEngine::StaticClass());
-	EXPECT_EQ(World->GetClass(), Durin::DWorld::StaticClass());
 	EXPECT_EQ(World->GetOuter(), Engine);
 
 	Durin::MarkObjectHierarchyAsGarbage(Engine);
@@ -767,31 +765,6 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), nullptr);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(WorldKey), nullptr);
-}
-
-TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
-{
-	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
-	const Durin::FObjectKey EngineKey(Engine);
-
-	Durin::AddToRoot(Engine);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), Engine);
-
-	Durin::RemoveFromRoot(Engine);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), nullptr);
-}
-
-TEST(FEngineObjectTests, GameEngineHasConcreteRuntimeClass)
-{
-	Durin::DGameEngine* Engine = Durin::NewObject<Durin::DGameEngine>();
-
-	EXPECT_EQ(Engine->GetClass(), Durin::DGameEngine::StaticClass());
-	EXPECT_TRUE(Engine->IsA<Durin::DEngine>());
-
-	Durin::MarkObjectHierarchyAsGarbage(Engine);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 namespace

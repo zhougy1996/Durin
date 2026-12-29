@@ -90,7 +90,6 @@ namespace Durin
 		mutable std::function<void(const ContentBrowser::FContentBrowserDataFilter&)> BeforeCompile;
 		std::function<void(const Tasks::FCancellationToken&)> BeforeCapture;
 		std::function<void(const ContentBrowser::FContentBrowserOperationContext&)> InspectBindingPolicy;
-		mutable int DiskSizeReads = 0;
 		mutable std::function<void()> BeforePhysicalPath;
 		class FValueCapture final : public ContentBrowser::IContentBrowserDataCompiledFilter
 		{
@@ -125,7 +124,6 @@ namespace Durin
 			using namespace ContentBrowser::ContentBrowserItemAttributes;
 			Out={};
 			if (Data.GetOwnerDataSource()!=this) return false;
-			if (Key==ItemDiskSize) ++DiskSizeReads;
 			if (Key==ItemTypeDisplayName) Out=ContentBrowser::FContentBrowserItemDataAttributeValue("Memory object");
 			else if (!PreviewPath.empty() && Key==ItemDiskSize) Out=ContentBrowser::FContentBrowserItemDataAttributeValue(int64(128));
 			else if (!PreviewPath.empty() && Key==Extension) Out=ContentBrowser::FContentBrowserItemDataAttributeValue(".png");

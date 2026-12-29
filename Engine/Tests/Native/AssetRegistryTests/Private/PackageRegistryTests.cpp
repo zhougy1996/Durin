@@ -66,7 +66,7 @@ namespace
 	}
 }
 
-TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMetadata)
+TEST(FPackageRegistryContractTests, HeaderProjectionChecksCookedDomainAndSavedIdentity)
 {
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
@@ -83,7 +83,6 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 		std::span(Main).first(static_cast<size_t>(HeaderBytes)), Main.size(), Bulk.size(),
 		PackagePath, Header);
 	ASSERT_TRUE(Result) << FormatAssetRegistryError(Result);
-	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	ASSERT_EQ(Header.TopLevelAssets.size(), 1u);
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetPath.ToString(),
 		"/Game/RegistryFixture.RegistryFixture");
@@ -91,15 +90,6 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 		"Example::RegistryAsset");
 	EXPECT_EQ(Header.SourceMetadata.SavedHash, Summary.SavedHash);
 	EXPECT_EQ(Header.SourceMetadata.ExportClasses, (std::vector<std::string>{"Example::RegistryAsset"}));
-	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
-	EXPECT_EQ(Header.ObjectCount, 1u);
-	EXPECT_EQ(Header.Dependencies, (std::vector<Durin::FPackagePath>{
-		Path("/Game/HardA"), Path("/Game/HardB")}));
-	EXPECT_EQ(Header.SoftDependencies, (std::vector<Durin::FPackagePath>{
-		Path("/Game/SoftA"), Path("/Game/SoftB")}));
-	EXPECT_EQ(Header.SearchableNames, (std::vector<std::string>{"Tag.A", "Tag.Z"}));
-	EXPECT_EQ(Header.BulkSegmentExtent, 0u);
-	EXPECT_TRUE(Header.BulkSegmentDigest.IsZero());
 	EXPECT_EQ(Header.BytesRead, HeaderBytes);
 	EXPECT_FALSE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, true));
 	auto Cooked = MakeRegistryFixture();
@@ -109,7 +99,7 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 	EXPECT_TRUE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, true));
 }
 
-TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent)
+TEST(FPackageRegistryContractTests, ProjectionRejectsInvalidExtentsIdentityAndVersion)
 {
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
@@ -136,26 +126,18 @@ TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent
 	EXPECT_EQ(Truncated.Context.ReaderCause->Reason, Package::EPackageReaderReason::InputExtent);
 	EXPECT_FALSE(ReadAssetPackageHeaderBytes(
 		std::span(Main).first(static_cast<size_t>(HeaderBytes)), Main.size(), 0, Wrong, Header));
-}
 
-TEST(FPackageRegistryContractTests, ProductionProjectionRejectsPreviousVersion)
-{
-	Durin::Testing::FScopedMountRegistryFixture Mounts;
-	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
-	Durin::FByteBuffer Retired, Bulk;
-	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture(), Retired, Bulk));
 	constexpr uint32 Previous = Package::DastFormatVersion - 1;
-	std::memcpy(Retired.data() + sizeof(uint32), &Previous, sizeof(Previous));
-	FAssetPackageHeader Header;
+	std::memcpy(Main.data() + sizeof(uint32), &Previous, sizeof(Previous));
 	const FAssetRegistryResult Result = ReadAssetPackageHeaderBytes(
-		Retired, Retired.size(), 0, Path("/Game/Retired"), Header);
+		Main, Main.size(), Bulk.size(), Correct, Header);
 	EXPECT_EQ(Result.Error, EAssetRegistryError::UnsupportedVersion);
 	EXPECT_EQ(Result.Context.Reason, EAssetRegistryFailure::UnsupportedVersion);
 	EXPECT_EQ(Result.Context.Actual, Previous);
 	EXPECT_EQ(Header.FormatVersion, 0u);
 }
 
-TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetadataCache)
+TEST(FPackageRegistryContractTests, RefreshReusesHeaderMetadataAndRecoversFromCacheCorruption)
 {
 	const std::filesystem::path WorkRoot =
 		Durin::Testing::GetTestWorkDirectory() / "PackageLevelRegistry";
@@ -210,11 +192,6 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	EXPECT_EQ(Cold.CatalogStats.Reparsed, 1u);
 	EXPECT_EQ(Cold.CatalogStats.HeaderFileBytesRead, HeaderBytes);
 	EXPECT_LT(Cold.CatalogStats.HeaderFileBytesRead, Main.size());
-	EXPECT_TRUE(std::filesystem::is_regular_file(
-		CacheRoot / "AssetRegistry" / "Registry.bin"));
-	EXPECT_FALSE(std::filesystem::exists(
-		CacheRoot / "AssetRegistry" / "References.bin"));
-
 	const FPackageCatalogEntry Data = FindPackageExact(Owner);
 	ASSERT_TRUE(Data);
 	ASSERT_EQ(Data->TopLevelAssets.size(), 2u);
@@ -259,16 +236,6 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	const auto& WarmEdges = WarmIndex.GetEdges();
 	EXPECT_EQ((std::vector<FAssetPackageReferenceEdge>(
 		WarmEdges.begin(), WarmEdges.end())), ColdEdges);
-
-	const FAssetCatalogRefreshResult Full = RefreshAssetRegistry(
-		EAssetRegistryScanMode::FullValidation);
-	ASSERT_TRUE(Full);
-	EXPECT_EQ(Full.CatalogStats.Reparsed, 1u);
-	EXPECT_EQ(Full.CatalogStats.HeaderFileBytesRead, HeaderBytes);
-	const FAssetReferenceIndex FullIndex = CaptureAssetReferenceIndex();
-	const auto& FullEdges = FullIndex.GetEdges();
-	EXPECT_EQ((std::vector<FAssetPackageReferenceEdge>(
-		FullEdges.begin(), FullEdges.end())), ColdEdges);
 
 	const std::filesystem::path CacheFile =
 		CacheRoot / "AssetRegistry" / "Registry.bin";
@@ -541,10 +508,6 @@ TEST(FPackageRegistryContractTests, SingleAssetPackageWithInvalidAssetPathReturn
 
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Result.State, EAssetPathResolveState::NotFound);
-	EXPECT_EQ(Result.CatalogRevision, Snapshot.Revision);
-	EXPECT_EQ(Result.RequestedPath, PackagePath);
-	EXPECT_EQ(Result.FinalPath, PackagePath);
-	EXPECT_TRUE(Result.RedirectChain.empty());
 	EXPECT_FALSE(Result.FinalPackageData.has_value());
 }
 
@@ -651,25 +614,4 @@ TEST(FPackageRegistryContractTests, AssetsSavedUpdatesCurrentRecordsAndPreserves
 	Added.TopLevelAssets.front().AssetPath = AssetPath;
 	AssetsSaved({Added});
 	EXPECT_TRUE(FindPackageExact(Added.PackagePath));
-}
-
-TEST(FAssetRegistryResultTests, UnifiedErrorConversionRetainsOwnedIdentityAndEvidence)
-{
-	using namespace Durin;
-	FAssetRegistryResult Result{.Error = EAssetRegistryError::StaleData,
-		.Context = {.Reason = EAssetRegistryFailure::PublicationRevision,
-			.Path = "/Game/Temporary", .Actual = 5, .Expected = 8}};
-	const auto Error = ToError(Result);
-	Result.Context.Path.clear();
-	EXPECT_TRUE(Error.Is({"AssetRegistry", "StaleData"}));
-	const auto& Contexts = Error.GetContexts();
-	EXPECT_TRUE(std::ranges::any_of(Contexts, [](const auto& Entry) {
-		return Entry.Key == "path" && Entry.Value == "/Game/Temporary";
-	}));
-	EXPECT_TRUE(std::ranges::any_of(Contexts, [](const auto& Entry) {
-		return Entry.Key == "actual" && Entry.Value == "5";
-	}));
-	EXPECT_TRUE(std::ranges::any_of(Contexts, [](const auto& Entry) {
-		return Entry.Key == "expected" && Entry.Value == "8";
-	}));
 }

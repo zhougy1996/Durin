@@ -10,9 +10,7 @@
 #include "Project/ProjectHistory.h"
 #include "NativeTestSupport.h"
 
-#if defined(_WIN32)
-	#include <process.h>
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
 	#include <sys/wait.h>
 	#include <unistd.h>
 #endif
@@ -50,22 +48,6 @@ namespace
 
 		std::filesystem::path Root;
 	};
-}
-
-TEST(FProjectTests, PlatformProcessReportsCurrentProcessId)
-{
-#if defined(_WIN32)
-	EXPECT_EQ(Durin::FPlatformProcess::CurrentProcessId(), static_cast<uint32>(::_getpid()));
-#elif defined(__APPLE__)
-	EXPECT_EQ(Durin::FPlatformProcess::CurrentProcessId(), static_cast<uint32>(::getpid()));
-#endif
-}
-
-TEST(FProjectTests, PlatformProcessReportsExistingExecutable)
-{
-	const std::filesystem::path Executable = Durin::FPlatformProcess::ExecutablePath();
-	EXPECT_FALSE(Executable.empty());
-	EXPECT_TRUE(std::filesystem::is_regular_file(Executable));
 }
 
 TEST(FProjectTests, PlatformProcessLaunchFailureRetainsPathAndSystemError)

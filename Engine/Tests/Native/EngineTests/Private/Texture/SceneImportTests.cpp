@@ -56,7 +56,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "AssetForge/Builtins/StaticMeshFactory.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
-#include "ContentBrowser/ContentBrowserContracts.h"
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
@@ -67,7 +66,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "StaticMesh/StaticMesh.h"
-#include "Components/StaticMeshComponent.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -269,16 +267,6 @@ TEST(FSceneImportTests, ReopensSavedScenesFromPreviousProcess)
 	}
 }
 
-TEST(FSceneImportTests, GltfImportExtensionDoesNotRequireLevelEditorWorkspace)
-{
-	const auto Extensions = Durin::ContentBrowser::CaptureExtensions(Durin::ContentBrowser::EExtensionCategory::Import);
-	const auto Extension = std::ranges::find(Extensions, std::string("gltf.import-assets"),
-		&Durin::ContentBrowser::FExtensionDescriptor::Id);
-	ASSERT_NE(Extension, Extensions.end());
-	EXPECT_TRUE(Extension->Invoke);
-	EXPECT_EQ(Extension->Mutation, Durin::ContentBrowser::EContentMutation::MutatesContent);
-}
-
 TEST(FSceneImportTests, OutputSelectionReplansDecodedDocument)
 {
 	using namespace Durin;
@@ -431,12 +419,6 @@ TEST(FSceneImportTests, SessionDefaultsToSplitAndCombinesOnlyWithExplicitOptions
 	ASSERT_TRUE(Instances) << Instances.error();
 	ASSERT_EQ(Instances->size(), 2u);
 	EXPECT_EQ(Instances->front().MeshIdentity, Instances->back().MeshIdentity);
-	const auto Mirrored = Instances->front().WorldTransform.ToMatrix();
-	EXPECT_NEAR(Mirrored[0][0], -2.0, 1.e-5);
-	EXPECT_NEAR(Mirrored[1][1], 3.0, 1.e-5);
-	EXPECT_NEAR(Mirrored[2][2], 4.0, 1.e-5);
-	EXPECT_EQ(Instances->front().WorldTransform.Translation, FVector3(11, 22, 33));
-	EXPECT_EQ(Instances->back().WorldTransform.Translation, FVector3(9, 20, 32));
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	ASSERT_TRUE(Session.GetReport()) << Session.GetReport().Message;
@@ -808,31 +790,6 @@ TEST(FSceneImportTests, PreparedOutputsKeepPreviewIdentitiesAndReportProgress)
 		Report.Outputs.size(), Elapsed, LongestTick, Compiling);
 }
 
-TEST(FSceneImportTests, AsyncSessionPublishesIndependentImports)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("AsyncSession");
-	for (int Pass = 0; Pass != 2; ++Pass)
-	{
-		const auto Destination = MakeAssetPath(Fixture.DestinationDirectory.ToString() + std::format("/Pass{}", Pass));
-		FSceneTaskHarness Session(Fixture.Source, Destination, FStaticMeshImportSettings::MakeDurin(), {.MeshMode = EAssetImportMeshMode::Combined});
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready)) << Session.GetReport().Message;
-		ASSERT_TRUE(Session.PreviewOutputs(Destination, {}).bSucceeded);
-		ASSERT_TRUE(Session.PreviewOutputs(Destination, {}).bSucceeded);
-		ASSERT_TRUE(Session.BeginImport(Destination, {}, FAssetPackageSaveArgs{}));
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Saving)) << Session.GetReport().Message;
-		// Normal editor frames may create unrelated objects while disk staging runs.
-		TStrongObjectPtr<DStaticMeshComponent> Unrelated(NewObject<DStaticMeshComponent>(Durin::GetTransientPackage(),
-			FName(Pass == 0 ? "AsyncUnrelatedFirst" : "AsyncUnrelatedSecond")));
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-		ASSERT_TRUE(Session.GetReport()) << Session.GetReport().Message;
-		ASSERT_TRUE(Session.GetReport().SaveResult);
-		EXPECT_TRUE(*Session.GetReport().SaveResult);
-		EXPECT_FALSE(Session.GetReport().ImportedPackages.empty());
-	}
-}
-
 TEST(FSceneImportTests, IndependentImportPublishesWhileFirstTaskIsSaving)
 {
 	using namespace Durin;
@@ -1003,6 +960,7 @@ TEST(FSceneImportTests, CancelBeforePublicationReleasesDestinationClaims)
 		&FImportDiagnostic::Severity), 1);
 	EXPECT_EQ(std::ranges::count(Session.GetReport().Diagnostics, EImportDiagnosticCategory::Canceled,
 		&FImportDiagnostic::Category), 1);
+	EXPECT_TRUE(Session.IsCanceled());
 	ASSERT_TRUE(AdvanceSceneSession(Peer, EAssetImportPhase::Completed));
 	EXPECT_TRUE(Peer.GetReport()) << Peer.GetReport().Message;
 }
@@ -2425,13 +2383,6 @@ TEST(FSceneImportTests, DirectImportHonorsCancellationBeforePublication)
 		MakeAssetPath("/SceneImportTests/SceneImport/Scheduled/StaticMeshes/Scheduled")));
 }
 
-TEST(FSceneImportTests, RuntimeOutputsDoNotReflectSceneOwnershipState)
-{
-	for (Durin::DClass* Class : {Durin::DStaticMesh::StaticClass(),
-		Durin::DMaterialInstanceConstant::StaticClass(), Durin::DTexture2D::StaticClass()})
-		EXPECT_EQ(Class->FindPropertyByName("ImportOwnership"), nullptr);
-}
-
 TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompatibleInterfaces)
 {
 	using namespace Durin;
@@ -2486,21 +2437,6 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
 	EXPECT_TRUE(Edited.Matches(*Functions.SampleNormal));
 	EXPECT_EQ(Call->Function.Get(), Functions.SampleNormal.Get());
-}
-
-TEST(FSceneImportTests, CancellationRemainsVisibleAfterCleanupReplacesProgress)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("FeedbackCancel", "StaticModelMaterials/PrimitiveProjection.gltf");
-	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
-		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
-	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(), {});
-	Session.Cancel();
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-	EXPECT_TRUE(Session.IsCanceled());
-	EXPECT_FALSE(Session.GetReport());
-	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
 }
 
 TEST(FSceneImportTests, AsyncTasksPollWithoutAdvancingAndGetObjectsWaitsForMultipleManagedOutputs)

@@ -8,10 +8,15 @@ namespace Durin::ContentBrowser::Private
 	{
 		static auto Wait(FContentBrowserModel& Model) -> void
 		{
+			Wait(Model, [&] { Model.PumpPendingSnapshots(); });
+		}
+
+		static auto Wait(FContentBrowserModel& Model, auto Pump) -> void
+		{
 			const std::weak_ptr<void> Lifetime = Model.EventLifetime;
 			do
 			{
-				Model.PumpPendingSnapshots();
+				Pump();
 				if (Lifetime.expired()) return;
 				if (Model.ItemsTask.IsValid()) (void)Model.ItemsTask.Wait();
 				if (Model.TreeTask.IsValid()) (void)Model.TreeTask.Wait();

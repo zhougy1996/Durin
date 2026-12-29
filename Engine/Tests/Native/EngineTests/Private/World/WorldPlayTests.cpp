@@ -199,39 +199,15 @@ TEST(FWorldTests, RoutesPlayLifecycleThroughActorsAndComponents)
 	EXPECT_TRUE(World->HasBegunPlay());
 	EXPECT_TRUE(Actor->HasBegunPlay());
 	EXPECT_TRUE(Actor->GetCameraComponent()->HasBegunPlay());
-	World->SetPaused(true);
-	World->RequestSingleStep();
-	World->Tick({.DeltaSeconds = 1.0f / 60.0f});
+	EXPECT_EQ(World->GetActors().size(), 1u);
+	EXPECT_EQ(World->GetGameMode(), nullptr);
+	EXPECT_EQ(World->GetGameState(), nullptr);
+	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
 
 	World->EndPlay();
 	EXPECT_FALSE(World->HasBegunPlay());
 	EXPECT_FALSE(Actor->HasBegunPlay());
 	EXPECT_FALSE(Actor->GetCameraComponent()->HasBegunPlay());
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldTests, SpawnsEnumeratesAndFindsActors)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::ACameraActor* Camera = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::AStaticMeshActor* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("Mesh");
-
-	ASSERT_NE(Camera, nullptr);
-	ASSERT_NE(Mesh, nullptr);
-	ASSERT_EQ(Camera->GetClass(), Durin::ACameraActor::StaticClass());
-	ASSERT_EQ(Mesh->GetClass(), Durin::AStaticMeshActor::StaticClass());
-	ASSERT_FALSE(Camera->GetClass()->GetFName().IsNone());
-	ASSERT_FALSE(Mesh->GetClass()->GetFName().IsNone());
-	EXPECT_EQ(Camera->GetClass()->GetName(), "Durin::ACameraActor");
-	EXPECT_EQ(Mesh->GetClass()->GetName(), "Durin::AStaticMeshActor");
-	EXPECT_EQ(World->GetActors().size(), 2u);
-	EXPECT_TRUE(World->ContainsActor(Camera));
-	EXPECT_EQ(World->FindActorByName("Camera"), Camera);
-	EXPECT_EQ(Camera->GetOuter(), World->GetCurrentLevel());
-	EXPECT_EQ(Mesh->GetOuter(), World->GetCurrentLevel());
-	EXPECT_EQ(Camera->GetCameraComponent()->GetOuter(), Camera);
-
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

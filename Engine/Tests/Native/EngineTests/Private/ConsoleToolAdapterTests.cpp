@@ -42,6 +42,10 @@ namespace Durin::MainFrame
 			FToolDescriptor Descriptor{.Name = "echo"};
 			Descriptor.Input.Properties.emplace("text", FToolSchema(EToolValueType::String));
 			Descriptor.Input.Properties.at("text").Default = "default";
+			Descriptor.Input.Properties.emplace("enabled", FToolSchema(EToolValueType::Boolean));
+			Descriptor.Input.Properties.emplace("count", FToolSchema(EToolValueType::Integer));
+			Descriptor.Input.Properties.emplace("id", FToolSchema(EToolValueType::UnsignedInteger));
+			Descriptor.Input.Properties.emplace("ratio", FToolSchema(EToolValueType::Number));
 			Descriptor.Output = Descriptor.Input;
 			return Descriptor;
 		}
@@ -353,12 +357,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, ParsesTypedScalarsDefaultsAndPathsWithoutLegacyEscaping)
 	{
-		auto Descriptor = EchoDescriptor();
-		Descriptor.Input.Properties.emplace("enabled", FToolSchema(EToolValueType::Boolean));
-		Descriptor.Input.Properties.emplace("count", FToolSchema(EToolValueType::Integer));
-		Descriptor.Input.Properties.emplace("id", FToolSchema(EToolValueType::UnsignedInteger));
-		Descriptor.Input.Properties.emplace("ratio", FToolSchema(EToolValueType::Number));
-		Descriptor.Output = Descriptor.Input; Register(Descriptor);
+		Register();
 		auto Result = Adapter->Execute(R"(tests/echo --enabled true --count -9 --id 18446744073709551615 --ratio 1.25 --text 'C:\Temp\a b.txt')");
 		ASSERT_TRUE(Result.bSuccess) << Result.Message;
 		const auto& Object = std::get<FToolValue::FObject>(LastArguments.Data);
@@ -367,6 +366,8 @@ namespace Durin::MainFrame
 		EXPECT_EQ(EToolSource::Console, LastSource);
 		FJsonDocument Output; ASSERT_TRUE(Output.Parse(Result.Message));
 		EXPECT_EQ(uint64{18446744073709551615ull}, Output.GetRootView().GetView("id").GetUInt());
+		ASSERT_TRUE(Adapter->Execute(R"(tests/echo --text "a\"b\\c")").bSuccess);
+		EXPECT_EQ(FToolValue(R"(a"b\c)"), std::get<FToolValue::FObject>(LastArguments.Data).at("text"));
 		EXPECT_TRUE(Adapter->Execute("tests/echo").bSuccess);
 		EXPECT_EQ(FToolValue("default"), std::get<FToolValue::FObject>(LastArguments.Data).at("text"));
 	}
@@ -375,10 +376,6 @@ namespace Durin::MainFrame
 	{
 		auto Descriptor = EchoDescriptor();
 		Descriptor.Input.Properties.at("text").Enum = {"a", "b"}; Descriptor.Input.Properties.at("text").Default = "a";
-		Descriptor.Input.Properties.emplace("enabled", FToolSchema(EToolValueType::Boolean));
-		Descriptor.Input.Properties.emplace("count", FToolSchema(EToolValueType::Integer));
-		Descriptor.Input.Properties.emplace("id", FToolSchema(EToolValueType::UnsignedInteger));
-		Descriptor.Input.Properties.emplace("ratio", FToolSchema(EToolValueType::Number));
 		FToolSchema Array(EToolValueType::Array); Array.Items = std::make_unique<FToolSchema>(EToolValueType::Integer);
 		Descriptor.Input.Properties.emplace("items", std::move(Array)); Descriptor.Output = Descriptor.Input; Register(Descriptor);
 		for (const auto* Input : {"--enabled yes", "--count 2x", "--count 9223372036854775808", "--id -1", "--ratio nan", "--ratio inf",
@@ -388,15 +385,6 @@ namespace Durin::MainFrame
 		EXPECT_FALSE(Adapter->Execute(R"(tests/echo\)").bSuccess);
 		EXPECT_FALSE(Adapter->Execute(R"(tests\/echo)").bSuccess);
 		EXPECT_EQ(0, Calls);
-	}
-
-	TEST_F(FConsoleToolTests, StructuredQuotesEscapeOnlyTheirDelimiterAndBackslash)
-	{
-		auto Tokens = TokenizeToolText(R"(tests/echo --text "a\"b\\c" --other 'd\'e\\f')");
-		ASSERT_TRUE(Tokens);
-		EXPECT_EQ((std::vector<std::string>{"tests/echo", "--text", R"(a"b\c)", "--other", R"(d'e\f)"}), *Tokens);
-		Tokens = TokenizeToolText("tests/echo --text \"\" trailing\\"); ASSERT_TRUE(Tokens);
-		EXPECT_EQ("", (*Tokens)[2]); EXPECT_EQ("trailing\\", (*Tokens)[3]);
 	}
 
 	TEST_F(FConsoleToolTests, LoadsBoundedOwnedNestedJsonWithExactIntegerTypes)
@@ -417,22 +405,14 @@ namespace Durin::MainFrame
 	TEST_F(FConsoleToolTests, RejectsMixedInvalidDuplicateUnknownAndOversizedJsonFiles)
 	{
 		Register();
-		for (auto Text : {R"({"text":"a","text":"b"})", R"({"unknown":1})", R"({"text":null})", "[]", "{", "{\"text\":\"\xff\"}"})
+		for (auto Text : {R"({"count":9223372036854775808})", R"({"count":1.5})", R"({"id":-1})", R"({"id":18446744073709551616})",
+			R"({"text":"a","text":"b"})", R"({"unknown":1})", R"({"text":null})", "[]", "{", "{\"text\":\"\xff\"}"})
 			EXPECT_FALSE(Adapter->Execute("tests/echo --args-file " + File(Text)).bSuccess) << Text;
 		EXPECT_FALSE(Adapter->Execute("tests/echo --args-file " + File("{}") + " --text x").bSuccess);
 		EXPECT_FALSE(Adapter->Execute("tests/echo --text x --args-file " + File("{}")).bSuccess);
 		EXPECT_FALSE(Adapter->Execute("tests/echo --args-file " + File(std::string(MaxConsoleToolTextBytes + 1, ' '))).bSuccess);
 		EXPECT_FALSE(Adapter->Execute("tests/echo --args-file " + File(R"({"text":1})")).bSuccess);
 		EXPECT_FALSE(Adapter->Execute("tests/echo --text " + std::string(MaxConsoleToolTextBytes, 'x')).bSuccess);
-		EXPECT_EQ(0, Calls);
-	}
-
-	TEST_F(FConsoleToolTests, RejectsJsonNumericOverflowRatherThanRoundingIntegers)
-	{
-		auto Descriptor = EchoDescriptor(); Descriptor.Input.Properties.emplace("count", FToolSchema(EToolValueType::Integer));
-		Descriptor.Input.Properties.emplace("id", FToolSchema(EToolValueType::UnsignedInteger)); Descriptor.Output = Descriptor.Input; Register(Descriptor);
-		for (auto Text : {R"({"count":9223372036854775808})", R"({"count":1.5})", R"({"id":-1})", R"({"id":18446744073709551616})"})
-			EXPECT_FALSE(Adapter->Execute("tests/echo --args-file " + File(Text)).bSuccess) << Text;
 		EXPECT_EQ(0, Calls);
 	}
 

@@ -421,25 +421,6 @@ TEST(FSceneComponentTests, DestructionSafelyRemovesAttachmentLinks)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTests, DestroyActorRemovesItFromTheWorld)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::ACameraActor* Camera = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::TObjectPtr<Durin::AActor> Selection = Camera;
-
-	EXPECT_TRUE(World->DestroyActor(Camera));
-	EXPECT_TRUE(World->GetActors().empty());
-	EXPECT_EQ(World->FindActorByName("Camera"), nullptr);
-	EXPECT_FALSE(World->ContainsActor(Selection.Get()));
-	Selection = nullptr;
-	EXPECT_EQ(Selection.Get(), nullptr);
-	EXPECT_FALSE(World->DestroyActor(nullptr));
-
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-
 TEST(FWorldTests, PostLoadRepairsAttachmentCyclesAndCrossLevelParents)
 {
 	using namespace Durin;

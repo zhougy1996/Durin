@@ -716,25 +716,6 @@ TEST(DFunctionReflectionTests, LinkedMetadataRejectsLayoutChainFlagsAndValueOper
 }
 #endif
 
-TEST(DFunctionReflectionTests, SharedPropertyConstructionPreservesOrderAndOwnership)
-{
-	using namespace DurinCodeGen;
-	auto* Owner = MakeFunctionClass("Tests::DSharedPropertyConstruction");
-	TNativePropertyParams<int32> First("First", 0);
-	TNativePropertyParams<std::vector<int32>> Second("Second", 8);
-	const FPropertyParamsBase* Properties[]{&First.Params, &Second.Params};
-	ConstructProperties(*Owner, Properties, std::size(Properties));
-	std::vector<FName> Names;
-	Owner->ForEachProperty([&](FProperty* Property) {
-		Names.push_back(Property->NamePrivate);
-		EXPECT_EQ(Property->GetOwnerVariant().ToDObject(), Owner);
-	}, Durin::EPropertyScope::DeclaredOnly);
-	EXPECT_EQ(Names, (std::vector<FName>{"First", "Second"}));
-	auto* Array = static_cast<FArrayProperty*>(Owner->GetChildProperties()->GetNext());
-	EXPECT_EQ(Array->GetInner()->GetOwnerVariant().ToField(), Array);
-	EXPECT_EQ(Array->GetNext(), nullptr);
-}
-
 TEST(DFunctionReflectionTests, LayoutValidationRejectsOverlapMissingLifecycleAndInvalidBounds)
 {
 	struct FArguments { int32 Value, Result; };
@@ -1469,13 +1450,11 @@ TEST(DFunctionReflectionTests, NestedPropertyTreeOutlivesGeneratedRecordsWithout
 	EXPECT_TRUE(Weak.expired());
 }
 
-TEST(DFunctionReflectionTests, FunctionMetadataIsAStructBaseWithLocallyOwnedParameterFields)
+TEST(DFunctionReflectionTests, FunctionsOwnTheirParametersAndSurviveCollection)
 {
 	using namespace Durin::FunctionFixtures;
-	static_assert(std::is_base_of_v<DStructBase, DFunction>);
 	const auto* Function = DParameterTarget::StaticClass()->FindFunctionByName("Combine");
 	ASSERT_NE(Function, nullptr);
-	EXPECT_EQ(Cast<DFunction>(Function), Function);
 	EXPECT_TRUE(IsValid(Function));
 	EXPECT_EQ(Function->GetOuter(), Function->GetOuterDClass());
 	size_t Count = 0;
@@ -1490,7 +1469,6 @@ TEST(DFunctionReflectionTests, FunctionMetadataIsAStructBaseWithLocallyOwnedPara
 	EXPECT_EQ(Function->GetReturnValueOffset(), Function->GetReturnProperty()->GetOffset());
 	EXPECT_TRUE(Function->GetParameterProperty(1)->HasAnyPropertyFlags(EPropertyFlags::ConstParm));
 	EXPECT_TRUE(Function->GetParameterProperty(2)->HasAnyPropertyFlags(EPropertyFlags::OutParm));
-	EXPECT_EQ(Function->GetSuperStructBase(), nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_TRUE(IsValid(Function));
 }

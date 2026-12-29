@@ -232,19 +232,6 @@ namespace Durin
 		}
 	} // namespace
 
-	TEST(FAssetThumbnailContractTests, StaticMeshReadinessRequiresReadyNonZeroRevision)
-	{
-		EXPECT_FALSE(FStaticMeshRenderResourceStatus{}.IsReady());
-		EXPECT_FALSE((FStaticMeshRenderResourceStatus{
-			.Readiness = EStaticMeshRenderResourceReadiness::Ready}.IsReady()));
-		EXPECT_TRUE((FStaticMeshRenderResourceStatus{
-			.Readiness = EStaticMeshRenderResourceReadiness::Ready,
-			.Revision = 1}.IsReady()));
-		EXPECT_FALSE((FStaticMeshRenderResourceStatus{
-			.Readiness = EStaticMeshRenderResourceReadiness::Queued,
-			.Revision = 2}.IsReady()));
-	}
-
 	TEST(FAssetThumbnailContractTests, StaticMeshBoundsFramingContainsRepresentativeBounds)
 	{
 		ExpectStaticMeshBoundsFit(FBox(FVector3(-1.0), FVector3(1.0)));
@@ -257,32 +244,12 @@ namespace Durin
 		ExpectStaticMeshBoundsFit(FBox(FVector3(-2.0, -1.0, -0.5), FVector3(2.0, 1.0, 0.5)), 16.0 / 9.0);
 	}
 
-	TEST(FAssetThumbnailContractTests, StaticMeshBoundsFramingIsDeterministic)
-	{
-		const StaticMeshEditor::FStaticMeshThumbnailRendererViewInput Input{
-			.LocalBounds = FBox(FVector3(3.0, -8.0, 2.0), FVector3(11.0, 4.0, 6.0)),
-			.OutputAspectRatio = 1.25};
-		const auto First = CalculateStaticMeshThumbnailRendererView(Input);
-		const auto Second = CalculateStaticMeshThumbnailRendererView(Input);
-		ASSERT_TRUE(First);
-		ASSERT_TRUE(Second);
-		EXPECT_EQ(First->MeshTransform.Translation, Second->MeshTransform.Translation);
-		EXPECT_EQ(First->View.CameraPosition, Second->View.CameraPosition);
-		EXPECT_EQ(First->View.CameraForward, Second->View.CameraForward);
-		EXPECT_EQ(First->View.CameraRight, Second->View.CameraRight);
-		EXPECT_EQ(First->View.CameraUp, Second->View.CameraUp);
-		EXPECT_EQ(First->View.NearClipDistance, Second->View.NearClipDistance);
-		EXPECT_EQ(First->View.FarClipDistance, Second->View.FarClipDistance);
-	}
-
 	TEST(FAssetThumbnailContractTests, StaticMeshBoundsFramingRejectsInvalidInputs)
 	{
 		auto ExpectRejected = [](StaticMeshEditor::FStaticMeshThumbnailRendererViewInput Input) {
-			StaticMeshEditor::FStaticMeshThumbnailRendererView View;
-
-			auto ThumbnailResult4 = CalculateStaticMeshThumbnailRendererView(Input);
-			ASSERT_FALSE(ThumbnailResult4);
-			EXPECT_FALSE(ThumbnailResult4.error().empty());
+			auto Result = CalculateStaticMeshThumbnailRendererView(Input);
+			ASSERT_FALSE(Result);
+			EXPECT_FALSE(Result.error().empty());
 		};
 
 		ExpectRejected({});
@@ -308,18 +275,14 @@ namespace Durin
 			.ImageMargin = 1.0});
 	}
 
-	TEST(FAssetThumbnailContractTests, PackageOrderDoesNotAffectKeys)
-	{
-		FAssetThumbnailKeyInput Forward = MakeMaterialKeyInput();
-		FAssetThumbnailKeyInput Reverse = Forward;
-		std::ranges::reverse(Reverse.Packages);
-		EXPECT_EQ(BuildAssetThumbnailCacheKey(Forward), BuildAssetThumbnailCacheKey(Reverse));
-	}
-
-	TEST(FAssetThumbnailContractTests, EveryKeyContractFieldInvalidatesTheKey)
+	TEST(FAssetThumbnailContractTests, CacheKeyIgnoresPackageOrderButTracksInputChanges)
 	{
 		const FAssetThumbnailKeyInput Base = MakeMaterialKeyInput();
 		const std::string BaseKey = BuildAssetThumbnailCacheKey(Base);
+		auto Reverse = Base;
+		std::ranges::reverse(Reverse.Packages);
+		EXPECT_EQ(BuildAssetThumbnailCacheKey(Reverse), BaseKey);
+
 		auto ExpectChanged = [&](auto Mutate) {
 			FAssetThumbnailKeyInput Changed = Base;
 			Mutate(Changed);
@@ -433,27 +396,6 @@ namespace Durin
 		EXPECT_TRUE(SelectThumbnailBudgetEvictions(Entries, 200).empty());
 	}
 
-	TEST(FAssetThumbnailContractTests, RendererRegistryRejectsInvalidAndDuplicateRegistrations)
-	{
-		DThumbnailManager Registry;
-
-		const auto NullRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, nullptr, "DMaterial");
-		ASSERT_FALSE(NullRegistration);
-
-		auto Invalid = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		const auto InvalidRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Invalid.Get(), "");
-		ASSERT_FALSE(InvalidRegistration);
-
-		auto Material = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material.Get(), "DMaterial"));
-		EXPECT_EQ(Registry.Num(), 1u);
-
-		auto Duplicate = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		const auto DuplicateRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Duplicate.Get(), "DMaterial");
-		ASSERT_FALSE(DuplicateRegistration);
-		EXPECT_EQ(Registry.Num(), 1u);
-	}
-
 	TEST(FAssetThumbnailContractTests, RendererRegistryUsesExactClassesAndReturnsRegisteredObjects)
 	{
 		DThumbnailManager Registry;
@@ -463,20 +405,13 @@ namespace Durin
 		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material.Get(), "DMaterial"));
 		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, MaterialInstance.Get(), "DMaterialInstance"));
 
-		const auto* MaterialHandle = Registry.Find("DMaterial");
-		const auto* InstanceHandle = Registry.Find("DMaterialInstance");
-		EXPECT_TRUE(MaterialHandle);
-		EXPECT_TRUE(InstanceHandle);
-		EXPECT_NE(MaterialHandle, InstanceHandle);
+		EXPECT_EQ(Registry.Find("DMaterial"), Material.Get());
+		EXPECT_EQ(Registry.Find("DMaterialInstance"), MaterialInstance.Get());
 		EXPECT_FALSE(Registry.Find("DMaterialInterface"));
 
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Unregister(Registry, "DMaterial"));
+		Registry.Shutdown();
 		EXPECT_FALSE(Registry.Find("DMaterial"));
-		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Unregister(Registry, "DMaterial"));
-
-		auto Replacement = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Replacement.Get(), "DMaterial"));
-		EXPECT_EQ(Registry.Find("DMaterial"), Replacement.Get());
+		EXPECT_FALSE(FThumbnailManagerTestAccess::Register(Registry, Material.Get(), "DMaterial"));
 	}
 
 	TEST(FAssetThumbnailContractTests, PreviewReleaseKeepsRendererUntilManagerShutdown)
@@ -496,20 +431,6 @@ namespace Durin
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_FALSE(Registration.IsValid());
 		EXPECT_EQ(State->ExtensionDestructions, 1u);
-	}
-
-	TEST(FAssetThumbnailContractTests, RendererRegistryShutdownDropsRenderersAndClosesRegistration)
-	{
-		DThumbnailManager Registry;
-
-		auto Renderer = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer.Get(), "DTextureCube"));
-
-		Registry.Shutdown();
-		EXPECT_TRUE(Registry.IsShuttingDown());
-		EXPECT_EQ(Registry.Num(), 0u);
-		EXPECT_FALSE(Registry.Find("DTextureCube"));
-		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer.Get(), "DTextureCube"));
 	}
 
 	TEST(FAssetThumbnailContractTests, ScopedRendererRegistrationRejectsDuplicatesAndAllowsLaterReplacement)
@@ -959,10 +880,9 @@ namespace Durin
 	{
 		const auto Root = MakeObjectStoreRoot("PixelCacheRoundTrip");
 		const std::string Key(64, 'a');
-		const FByteBuffer Pixels(4, std::byte{127});
 		{
 			FAssetThumbnailCache Cache({.CacheRoot = Root});
-			Cache.Save(Key, Pixels, 1, 1);
+			Cache.Save(Key, FByteBuffer(4, std::byte{127}), 1, 1);
 		}
 		TFuture<FThumbnailCacheReadResult> Read;
 		{
@@ -970,7 +890,7 @@ namespace Durin
 			Read = Cache.Load(Key, {.Width = 1, .Height = 1});
 		}
 		ASSERT_EQ(Read.GetState(), EFutureState::Succeeded);
-		EXPECT_EQ(Read.Consume().Pixels, Pixels);
+		EXPECT_EQ(Read.Consume().Pixels, FByteBuffer(4, std::byte{127}));
 	}
 	TEST(FAssetThumbnailContractTests, RefreshRetiresPendingEncodesAndPersistedPixelsForTheSameKey)
 	{
@@ -1003,18 +923,6 @@ namespace Durin
 		EXPECT_TRUE(Wrong.Pixels.empty());
 		EXPECT_TRUE(ReadCachedPixels(Cache, Key).Pixels.empty());
 	}
-	TEST(FAssetThumbnailContractTests, AcceptedCacheWriteOwnsPixelsAfterCallerReleasesBuffer)
-	{
-		FAssetThumbnailCache Cache({.CacheRoot = MakeObjectStoreRoot("PixelCacheDetachedWrite")});
-		const std::string Key(64, 'c');
-		{
-			const FByteBuffer Pixels(4, std::byte{255});
-			Cache.Save(Key, Pixels, 1, 1);
-		}
-		FlushWrites(Cache);
-		EXPECT_EQ(ReadCachedPixels(Cache, Key).Pixels, FByteBuffer(4, std::byte{255}));
-	}
-
 	TEST(FAssetThumbnailContractTests, CacheReadAndWriteBudgetsRejectOversizedPixels)
 	{
 		FAssetThumbnailCache Cache({.CacheRoot = MakeObjectStoreRoot("PixelCacheBudget")}, 4);

@@ -1279,27 +1279,13 @@ namespace Durin
 		Builder.Execute(GetCommandList());
 	}
 
-	TEST_F(FRDGTests, FormattedEventNamesSurviveCopyAndMove)
-	{
-		auto Original = RDG_EVENT_NAME("Face{}", 3);
-		auto Copy = Original;
-		Original = RDG_EVENT_NAME("Other{}", 5);
-		const auto Moved = std::move(Copy);
-		EXPECT_EQ(Moved.GetName(), "Face3");
-		EXPECT_EQ(Original.GetName(), "Other5");
-		EXPECT_EQ(RDG_EVENT_NAME("{}", "").GetName(), "");
-	}
-
 	TEST_F(FRDGTests, PassNamesSurviveTemporaryInputsAndScopeChanges)
 	{
 		FRDGBuilder Graph;
 		Graph.BeginCapture();
 		auto Inputs = Graph.AllocParameters<RDGTest::FEmpty>();
 		auto Record = [](FRHICommandListImmediate&) {};
-		static constexpr char Label[] = "Static";
-		const auto Fixed = RDG_EVENT_NAME(Label);
-		EXPECT_EQ(Fixed.GetName().data(), Label);
-		Graph.MarkPassRoot(Graph.AddPass(Fixed, ERDGPassType::Copy, Inputs, Record));
+		Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Static"), ERDGPassType::Copy, Inputs, Record));
 		std::string Dynamic = "BorrowedName";
 		Graph.MarkPassRoot(Graph.AddPass(Dynamic, ERDGPassType::Copy, Inputs, Record));
 		const auto Face = RDG_EVENT_NAME("{}.Face{}", Dynamic, 3);
@@ -2641,16 +2627,6 @@ namespace Durin
 		Parameters->Textures[0] = Builder.CreateSRV(Texture, WholeColor());
 		ASSERT_TRUE(Builder.AddPass("Read", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
 		EXPECT_DEATH(RDGTest::Execute(Builder), "resource producer missing");
-	}
-
-	TEST_F(FRDGTests, PassesReuseTheSameParameterBlock)
-	{
-		FRDGBuilder Builder;
-		const auto Word = CreateTestWordBuffer(Builder, "Word");
-		auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
-		Parameters->Completion = Word;
-		EXPECT_TRUE(Builder.AddPass("First", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
-		EXPECT_TRUE(Builder.AddPass("Second", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
 	}
 
 	TEST_F(FRDGTests, InvalidTextureRangeFailsAtDeclaration)

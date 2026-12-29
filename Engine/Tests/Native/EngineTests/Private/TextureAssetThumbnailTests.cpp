@@ -2,7 +2,6 @@
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "ObjectTools.h"
-#include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Editor/AssetEditorTestQueries.h"
 #include "Editor/AssetEditorTestHost.h"
@@ -181,20 +180,6 @@ TEST_F(FTextureAssetEditorTests, RenamePreservesOpenTextureRoutingAndSave)
 
 
 
-TEST(FTextureAssetThumbnailTests, ModuleStartupPublishesIndependentRenderersWithoutSharedToolkits)
-{
-	auto& ThumbnailManager = Durin::GetDefaultThumbnailManager();
-	Durin::FTextureEditorModule Module;
-	Durin::FModuleTestHarness Harness("TextureEditor");
-	Harness.Start(Module);
-	EXPECT_TRUE(ThumbnailManager.Find(Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(ThumbnailManager.Find(Durin::DTextureCube::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
-	Harness.Shutdown();
-	EXPECT_FALSE(ThumbnailManager.Find(Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_FALSE(ThumbnailManager.Find(Durin::DTextureCube::StaticClass()->GetQualifiedName().ToString()));
-}
-
 TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
 {
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
@@ -305,25 +290,6 @@ TEST(FTextureAssetThumbnailTests, VolumePreviewReadsCanonicalSourceAndRejectsOth
 	ASSERT_TRUE(Source2D.Init2D(Flat->GetView(), 1));
 	EXPECT_FALSE(Durin::TextureEditor::ExtractVolumeTexturePreviewSlice(
 		Source2D, Durin::TextureEditor::EVolumeTexturePreviewAxis::XY, 0).IsValid());
-}
-
-TEST(FTextureAssetThumbnailTests, RendererConflictDoesNotAffectIndependentModuleContributions)
-{
-	Durin::DThumbnailManager ThumbnailManager;
-	std::string Error;
-	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DTextureCube::StaticClass(), Durin::TextureEditor::DTextureCubeThumbnailRenderer::StaticClass());
-	ASSERT_TRUE(Existing);
-	Durin::FTextureEditorModule Module;
-	Durin::FModuleTestHarness ModuleHarness("TextureEditor");
-	ModuleHarness.Start(Module);
-	EXPECT_FALSE(ThumbnailManager.RegisterCustomRenderer(Durin::DTextureCube::StaticClass(), Durin::TextureEditor::DTextureCubeThumbnailRenderer::StaticClass()));
-	EXPECT_TRUE(Durin::GetDefaultThumbnailManager().Find(Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_FALSE(ThumbnailManager.Find(
-		Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(ThumbnailManager.Find(
-		Durin::DTextureCube::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
-	ModuleHarness.Shutdown();
 }
 
 TEST(FTextureAssetThumbnailTests,

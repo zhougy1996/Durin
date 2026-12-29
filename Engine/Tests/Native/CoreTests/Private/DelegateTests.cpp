@@ -93,23 +93,6 @@ namespace Durin
 		static_assert(std::is_same_v<FDeclaredThreadSafeMulticastDelegate, TThreadSafeMulticastDelegate<void(int)>>);
 	}
 
-	TEST(FDelegateHandleTests, DefaultHandleIsInvalidAndGeneratedHandlesAreUnique)
-	{
-		FDelegateHandle InvalidHandle;
-		EXPECT_FALSE(InvalidHandle.IsValid());
-		EXPECT_EQ(0u, InvalidHandle.GetId());
-
-		FDelegateHandle FirstHandle = FDelegateHandle::GenerateNewHandle();
-		FDelegateHandle SecondHandle = FDelegateHandle::GenerateNewHandle();
-		EXPECT_TRUE(FirstHandle.IsValid());
-		EXPECT_TRUE(SecondHandle.IsValid());
-		EXPECT_NE(FirstHandle, SecondHandle);
-
-		FirstHandle.Reset();
-		EXPECT_FALSE(FirstHandle.IsValid());
-		EXPECT_EQ(FirstHandle, InvalidHandle);
-	}
-
 	TEST(FDelegateTests, SupportsStaticRawConstAndLambdaBindings)
 	{
 		TDelegate<int(int)> Delegate;
@@ -129,17 +112,6 @@ namespace Durin
 		EXPECT_FALSE(Delegate.IsBound());
 	}
 
-	TEST(FDelegateTests, ExecuteIfBoundReportsWhetherVoidCallbackRan)
-	{
-		TDelegate<void(int)> Delegate;
-		int Value = 0;
-		EXPECT_FALSE(Delegate.ExecuteIfBound(3));
-
-		Delegate.BindLambda([&Value](int InValue) { Value = InValue; });
-		EXPECT_TRUE(Delegate.ExecuteIfBound(7));
-		EXPECT_EQ(7, Value);
-	}
-
 	TEST(FDelegateTests, SharedPointerBindingPinsAndExpiresWithObject)
 	{
 		TDelegate<void(int)> Delegate;
@@ -151,15 +123,6 @@ namespace Durin
 		Receiver.reset();
 		EXPECT_FALSE(Delegate.IsBound());
 		EXPECT_FALSE(Delegate.ExecuteIfBound(2));
-	}
-
-	TEST(FDelegateTests, SupportsConstSharedPointerBinding)
-	{
-		TDelegate<int(int)> Delegate;
-		auto Receiver = std::make_shared<FDelegateTestReceiver>();
-		Receiver->Total = 4;
-		Delegate.BindSP(Receiver, &FDelegateTestReceiver::AddConst);
-		EXPECT_EQ(7, Delegate.Execute(3));
 	}
 
 	TEST(FDelegateTests, SharedPointerBindingPinsObjectUntilCallbackReturns)

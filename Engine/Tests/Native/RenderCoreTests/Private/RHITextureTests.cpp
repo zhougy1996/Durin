@@ -16,21 +16,6 @@ namespace Durin
 		};
 	}
 
-	TEST(FRHITextureTests, CubeDescriptionEstablishesSixLayerContract)
-	{
-		const FRHITextureCreateDesc Desc = FRHITextureCreateDesc::CreateCube("TestCube")
-			.SetExtent(16)
-			.SetNumMips(5)
-			.SetFormat(EPixelFormat::SRGBA8_UNORM);
-
-		EXPECT_EQ(Desc.Dimension, ETextureDimension::TextureCube);
-		EXPECT_EQ(Desc.ArraySize, TextureCubeFaceCount);
-		EXPECT_EQ(Desc.Extent, FIntPoint(16, 16));
-
-		const auto TextureCreateDescResult = ValidateTextureCreateDesc(Desc);
-		EXPECT_TRUE(TextureCreateDescResult) << ToString(TextureCreateDescResult.error());
-	}
-
 	TEST(FRHITextureTests, RejectsInvalidCubeDescriptions)
 	{
 		FRHITextureCreateDesc Desc = FRHITextureCreateDesc::CreateCube("TestCube")

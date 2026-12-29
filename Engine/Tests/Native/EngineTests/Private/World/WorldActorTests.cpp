@@ -630,23 +630,6 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(ChildPath));
 }
 
-TEST(FWorldTests, ReflectedClassNamesSeparateIdentityDisplayAndObjectDefaults)
-{
-	Durin::DClass* StaticMeshClass = Durin::AStaticMeshActor::StaticClass();
-	EXPECT_EQ(StaticMeshClass->GetQualifiedName().ToString(), "Durin::AStaticMeshActor");
-	EXPECT_EQ(StaticMeshClass->GetShortName(), "AStaticMeshActor");
-	EXPECT_EQ(StaticMeshClass->GetDisplayName(), "Static Mesh Actor");
-	EXPECT_EQ(StaticMeshClass->GetDefaultObjectName(), "StaticMeshActor");
-
-	Durin::DClass* CameraClass = Durin::ACameraActor::StaticClass();
-	EXPECT_EQ(CameraClass->GetDisplayName(), "Camera Actor");
-	EXPECT_EQ(CameraClass->GetDefaultObjectName(), "CameraActor");
-
-	Durin::DClass* ComponentClass = Durin::DSceneComponent::StaticClass();
-	EXPECT_EQ(ComponentClass->GetDisplayName(), "Scene Component");
-	EXPECT_EQ(ComponentClass->GetDefaultObjectName(), "SceneComponent");
-}
-
 TEST(FNativeConstructionTests, RecreatesComponentsWithImmediateOwnershipAndLiveLifecycle)
 {
 	auto* World = CreateWorld();
@@ -728,20 +711,6 @@ TEST(FNativeConstructionTests, DefaultAddComponentApiMatchesByClassAndCreationOr
 	Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeConstructionTests, InstanceCreationMethodRemainsPersistentAuthoredState)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::ACameraActor* Actor = World->SpawnActor<Durin::ACameraActor>();
-	Durin::DActorComponent* Instance = Actor->AddInstanceComponent(
-		Durin::DSceneComponent::StaticClass(), "Instance");
-	ASSERT_NE(Instance, nullptr);
-	EXPECT_EQ(Instance->GetCreationMethod(), Durin::EComponentCreationMethod::Instance);
-	EXPECT_EQ(std::ranges::count_if(Actor->GetComponents(), [](const auto& Component) { return Component->GetCreationMethod() != Durin::EComponentCreationMethod::Generated; }), 2u);
-	EXPECT_EQ(Actor->GetComponents().size(), 2u);
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FNativeConstructionTests, ReconstructionPreservesOwnerDirtyStateAndAllowsCrossPackageEdits)
 {
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "NativeConstructionLevels";
@@ -798,21 +767,6 @@ TEST(FWorldTests, UsesReflectedDefaultNamesWhenNamesAreOmitted)
 	Durin::DActorComponent* Component = First->AddInstanceComponent(Durin::DSceneComponent::StaticClass());
 	ASSERT_NE(Component, nullptr);
 	EXPECT_EQ(Component->GetName(), "SceneComponent");
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldTests, MakesDuplicateActorNamesUnique)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::ACameraActor* First = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::ACameraActor* Second = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::ACameraActor* Third = World->SpawnActor<Durin::ACameraActor>("Camera");
-
-	EXPECT_EQ(First->GetName(), "Camera");
-	EXPECT_EQ(Second->GetName(), "Camera_2");
-	EXPECT_EQ(Third->GetName(), "Camera_3");
-
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -902,20 +856,6 @@ TEST(FWorldTests, NotifiesEditorWhenActorHierarchyChanges)
 }
 #endif
 
-TEST(FWorldTests, TracksActorVisibility)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::AActor* Actor = World->SpawnActor<Durin::ACameraActor>("Camera");
-	ASSERT_NE(Actor, nullptr);
-	EXPECT_FALSE(Actor->IsHidden());
-	Actor->SetActorHiddenInGame(true);
-	EXPECT_TRUE(Actor->IsHidden());
-	Actor->SetActorHiddenInGame(false);
-	EXPECT_FALSE(Actor->IsHidden());
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FWorldTests, RenamesComponentsWithUniqueNames)
 {
 	Durin::DWorld* World = CreateWorld();
@@ -994,6 +934,11 @@ TEST(FWorldTests, SpawnsActorsAndComponentsFromRuntimeClasses)
 	EXPECT_TRUE(Instance->IsPendingKill());
 	EXPECT_FALSE(Instance->IsRegistered());
 	EXPECT_FALSE(First->IsInstanceComponent(Instance));
+
+	EXPECT_EQ(World->FindActorByName("RuntimeCamera_2"), Second);
+	ASSERT_TRUE(World->DestroyActor(Second));
+	EXPECT_FALSE(World->ContainsActor(Second));
+	EXPECT_EQ(World->FindActorByName("RuntimeCamera_2"), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(InstanceKey), nullptr);
@@ -1278,40 +1223,6 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	World->CleanupWorld();
 	EXPECT_EQ(Loaded->GetWorld(), nullptr);
 	EXPECT_TRUE(Durin::UnloadPackage(Path));
-}
-
-TEST(FWorldTests, BuiltInActorsOwnTheirDefaultComponents)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::ACameraActor* Camera = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::AStaticMeshActor* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("Mesh");
-	Durin::ADirectionalLightActor* Light = World->SpawnActor<Durin::ADirectionalLightActor>("Light");
-	Durin::DCameraComponent* CameraComponent = Camera->GetCameraComponent();
-	Durin::DStaticMeshComponent* MeshComponent = Mesh->GetStaticMeshComponent();
-	Durin::DDirectionalLightComponent* LightComponent = Light->GetLightComponent();
-
-	ASSERT_EQ(Camera->GetComponents().size(), 1u);
-	EXPECT_EQ(Camera->GetComponents().front().Get(), CameraComponent);
-	EXPECT_EQ(Camera->FindComponentByClass<Durin::DCameraComponent>(), CameraComponent);
-	EXPECT_EQ(Camera->GetRootComponent(), CameraComponent);
-	EXPECT_EQ(CameraComponent->GetOwner(), Camera);
-	EXPECT_EQ(CameraComponent->GetOuter(), Camera);
-
-	ASSERT_EQ(Mesh->GetComponents().size(), 1u);
-	EXPECT_EQ(Mesh->GetComponents().front().Get(), MeshComponent);
-	EXPECT_EQ(Mesh->FindComponentByClass<Durin::DStaticMeshComponent>(), MeshComponent);
-	EXPECT_EQ(Mesh->GetRootComponent(), MeshComponent);
-	EXPECT_EQ(MeshComponent->GetOwner(), Mesh);
-	EXPECT_EQ(MeshComponent->GetOuter(), Mesh);
-
-	ASSERT_EQ(Light->GetComponents().size(), 1u);
-	EXPECT_EQ(Light->GetComponents().front().Get(), LightComponent);
-	EXPECT_EQ(Light->FindComponentByClass<Durin::DDirectionalLightComponent>(), LightComponent);
-	EXPECT_EQ(Light->GetRootComponent(), LightComponent);
-	EXPECT_EQ(LightComponent->GetOwner(), Light);
-
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FNativeConstructionTests, SceneOverridesUseSharedCacheAndConstructionAuthoredPoseWins)

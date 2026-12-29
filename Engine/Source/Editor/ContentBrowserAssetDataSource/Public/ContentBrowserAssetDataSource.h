@@ -71,7 +71,6 @@ namespace Durin
 		std::unordered_map<FPackagePath, std::unordered_set<FTopLevelAssetPath>> PackageAssets;
 		std::unordered_map<std::string, size_t> AssetFolderCounts;
 		FDelegateHandle DirectoriesChanged;
-		friend struct FContentBrowserAssetSourceTestAccess;
 		mutable std::unordered_set<FPackagePath> PendingDiscoveryPackages;
 		mutable std::shared_ptr<ContentBrowser::AssetDataSource::Private::FContentBrowserAssetCatalog> DiscoveryCatalog;
 		FDelegateHandle QueryChanged, AssetUpdated, AssetUpdatedOnDisk;

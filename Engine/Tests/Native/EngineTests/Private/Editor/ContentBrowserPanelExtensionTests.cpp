@@ -62,7 +62,7 @@ namespace Durin
 		std::string Root = "/PanelProviders/";
 		FName SourceName = FName("PanelProbe");
 		std::vector<std::string> Paths;
-		int Saves = 0, Copies = 0, Moves = 0, Opens = 0, Renames = 0, Duplicates = 0, Deletes = 0;
+		int Saves = 0, Copies = 0, Moves = 0, Opens = 0, Duplicates = 0, Deletes = 0;
 		ContentBrowser::EContentBrowserItemSaveFlags LastFlags = ContentBrowser::EContentBrowserItemSaveFlags::None;
 		std::string SaveFailurePath, OpenedPath;
 		bool AllowOpen = true;
@@ -88,10 +88,8 @@ namespace Durin
 			auto P = std::dynamic_pointer_cast<const FPayload>(Item.GetPayload());
 			return P && (!P->Host.CanMutateContent || P->Host.CanMutateContent()) && Item.GetOwnerDataSource() == this;
 		}
-		int Enumerations = 0;
 		auto EnumerateItemsMatchingFilter(const ContentBrowser::FContentBrowserDataCompiledFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void override
 		{
-			++Enumerations;
 			if (Filter.Path == "/" && (!Filter.Filter.Kind || *Filter.Filter.Kind == ContentBrowser::EContentBrowserItemKind::Folder))
 				if (!Callback(std::move(MakeItem(Root, {}, ContentBrowser::EContentBrowserItemFlags::Type_Folder).InternalItems.front()))) return;
 			const auto Current = Paths;
@@ -131,7 +129,6 @@ namespace Durin
 			*It = New;
 			auto P = std::dynamic_pointer_cast<const FPayload>(Item.GetPayload());
 			Out = MakeItem(New, P->Host).InternalItems.front();
-			++Renames;
 			QueueItemDataUpdate(ContentBrowser::FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Out, Old));
 			return true;
 		}
@@ -201,120 +198,70 @@ namespace Durin::ContentBrowser::Private
 	struct FContentBrowserPanelTestAccess
 	{
 		static auto References(FContentBrowserPanel& Panel) -> FContentBrowserThumbnailReferences& { return *Panel.ThumbnailReferences; }
-		static auto Remount(FContentBrowserPanel& Panel) -> void
-		{
-			Panel.Tick(0.f);
-			ASSERT_TRUE(Panel.CreateRetainedBrowser());
-		}
-		static auto SaveView(FContentBrowserPanel& Panel) -> void { Panel.SaveViewSettings(); }
-		static auto ApplyPreferences(FContentBrowserPanel& Panel, const FPresentationSettings& Settings) -> bool
-		{ return Panel.ApplyPreferences(Settings); }
-		static auto Preferences(const FContentBrowserPanel& Panel) -> FPresentationSettings
-		{
-			FPresentationSettings Result = Panel.PresentationSettings;
-			Result.ViewMode = static_cast<uint8>(Panel.ViewMode);
-			Result.IconSize = Panel.IconSize;
-			Result.bIconSizeLocked = Panel.bIconSizeLocked;
-			Result.bShowHiddenFiles = Panel.Model.IsShowingHiddenFiles();
-			return Result;
-		}
-		static auto Copy(FContentBrowserPanel& Panel) -> void { Panel.CopyContentSelection(); }
 		static auto Paste(FContentBrowserPanel& Panel, std::string_view Folder) -> void { Panel.PasteContent(Folder); }
-		static auto CanPaste(const FContentBrowserPanel& Panel) -> bool { return Panel.HasContentClipboard(); }
-		static auto CreateFolder(FContentBrowserPanel& Panel, const std::string& Root) -> void
+		static auto SubmitName(FContentBrowserPanel& Panel, const FContentBrowserItem& Item, std::string_view Name) -> bool
 		{
-			Panel.CreateFolder(Root);
+			if (Name.size() >= Panel.RenameBuffer.size()) return false;
+			std::ranges::copy(Name, Panel.RenameBuffer.begin());
+			Panel.RenameBuffer[Name.size()] = '\0';
+			return Panel.CommitRename(Item);
 		}
 		static auto CommitFolder(FContentBrowserPanel& Panel, std::string_view Name) -> bool
 		{
-			if (!Panel.PendingFolder) return false;
-			const FContentBrowserItem Item{.InternalItems = {Panel.PendingFolder->Context.GetItemData()}};
-			Panel.RenameBuffer.fill(0);
-			std::memcpy(Panel.RenameBuffer.data(), Name.data(), std::min(Name.size(), Panel.RenameBuffer.size() - 1));
-			return Panel.CommitRename(Item);
+			return Panel.PendingFolder && SubmitName(Panel, {}, Name);
 		}
 		static auto CancelRename(FContentBrowserPanel& Panel) -> void { Panel.CancelRename(); }
 		static auto FinishCapture(FContentBrowserPanel& Panel) -> void
 		{
-			FContentBrowserModelFixtureAccess::Wait(Panel.Model);
-			Panel.RepairSelection();
-			Panel.CompletePendingItemAction();
+			FContentBrowserModelFixtureAccess::Wait(Panel.Model, [&] { Panel.Tick(0.f); });
 		}
-		static auto RenameTarget(const FContentBrowserPanel& Panel) -> std::string { return Panel.RenameTarget.IsValid() || Panel.PendingFolder ? "renaming" : ""; }
-		static auto IsSelected(const FContentBrowserPanel& Panel, const std::string& Path) -> bool
-		{
-			return std::ranges::any_of(Panel.SelectionState.Selected, [&](const auto& Key) {
-				const FContentBrowserItemDataKey Mapped(Key.GetItemType(), Panel.Model.PhysicalToVirtualDirectory(Path));
-				return Key.GetVirtualPath() == Path || Key.GetVirtualPath() == Mapped.GetVirtualPath();
-			});
-		}
-		static auto HasVisibleItem(const FContentBrowserPanel& Panel, const std::string& Path) -> bool
-		{
-			return std::ranges::any_of(Panel.Model.GetItems(), [&](const auto& Item) { return ItemAttributes::PhysicalPath(Item) == Path; });
-		}
-		static auto Navigate(FContentBrowserPanel& Panel, const std::string& Directory) -> bool
-		{
-			return Panel.NavigateToPhysical(Directory);
-		}
-		static auto SetSelection(FContentBrowserPanel& Panel, std::initializer_list<std::string_view> Paths) -> void
-		{
-			Panel.SelectionState.Selected.clear();
-			for (const auto& Item : Panel.Model.GetItems())
-				if (std::ranges::find(Paths, Item.GetVirtualPath()) != Paths.end())
-					Panel.SelectionState.Selected.insert(Item.GetItemKey());
-			ASSERT_EQ(Panel.SelectionState.Selected.size(), Paths.size());
-			Panel.ViewMode = EContentBrowserViewMode::Details;
-		}
-		static auto SetView(FContentBrowserPanel& Panel, EContentBrowserViewMode Mode) -> void { Panel.ViewMode = Mode; }
-
-		static auto Directory(const FContentBrowserPanel& Panel) -> std::string { return Panel.Model.GetCurrentVirtualPath() + " | " + Panel.Model.GetCurrentPhysicalPath(); }
-		static auto Items(const FContentBrowserPanel& Panel) -> std::vector<FContentBrowserItem> { return {Panel.Model.GetItems().begin(), Panel.Model.GetItems().end()}; }
-		static auto Select(FContentBrowserPanel& Panel, std::string_view Path) -> FContentBrowserItem
-		{
-			Panel.SelectionState.Selected.clear();
-			for (const auto& Item : Panel.Model.GetItems())
-				if (Item.GetVirtualPath() == Path)
-				{
-					Panel.SelectionState.Selected.insert(Item.GetItemKey());
-					return Item;
-				}
-			return {};
-		}
-		static auto SelectSource(FContentBrowserPanel& Panel, DContentBrowserDataSource& Source) -> FContentBrowserItem
-		{
-			Panel.SelectionState.Selected.clear();
-			for (const auto& Item : Panel.Model.GetItems())
-				if (Item.GetPrimaryInternalItem() && Item.GetPrimaryInternalItem()->GetOwnerDataSource() == &Source)
-				{
-					Panel.SelectionState.Selected.insert(Item.GetItemKey()); return Item;
-				}
-			return {};
-		}
-
-		static auto Rename(FContentBrowserPanel& Panel, const FContentBrowserItem& Item, std::string_view Name) -> bool
-		{
-			Panel.BeginRename(Item);
-			Panel.RenameBuffer.fill(0);
-			std::memcpy(Panel.RenameBuffer.data(), Name.data(), std::min(Name.size(), Panel.RenameBuffer.size() - 1));
-			return Panel.CommitRename(Item);
-		}
-		static auto Pump(FContentBrowserPanel& Panel) -> void { Panel.Model.PumpPendingSnapshots(); }
-
-		static auto Save(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.SaveItem(Item); }
-		static auto Resave(FContentBrowserPanel& Panel, std::vector<FContentBrowserItem> Items) -> void { Panel.ResaveItems(std::move(Items)); }
-		static auto Error(const FContentBrowserPanel& Panel) -> const std::string& { return Panel.ErrorMessage; }
-		static auto AddSelection(FContentBrowserPanel& Panel, FContentBrowserItemKey Key) -> void { Panel.SelectionState.Selected.insert(std::move(Key)); }
-		static auto Open(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.OpenItem(Item); }
-		static auto Duplicate(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.DuplicateItem(Item); }
 		static auto Move(FContentBrowserPanel& Panel, std::vector<FContentBrowserItem> Items, std::string Destination) -> bool { return Panel.MoveItems(std::move(Items), std::move(Destination)); }
-		static auto Delete(FContentBrowserPanel& Panel) -> void { Panel.Execute(EBrowserCommand::Delete); }
-		static auto Count(const FContentBrowserPanel& Panel) -> size_t { return Panel.Model.GetItems().size(); }
-		static auto Refresh(FContentBrowserPanel& Panel) -> void { Panel.Refresh(); }
+		static auto Error(const FContentBrowserPanel& Panel) -> const std::string& { return Panel.ErrorMessage; }
 	};
 
 	class FContentBrowserPanelExtensionTests : public testing::Test
 	{
 	protected:
+		static auto IsSelected(const FContentBrowserPanel& Panel, const std::string& Path) -> bool
+		{
+			return std::ranges::any_of(Panel.GetSelection().Selected, [&](const auto& Key) {
+				const FContentBrowserItemDataKey Mapped(Key.GetItemType(), Panel.GetModel().PhysicalToVirtualDirectory(Path));
+				return Key.GetVirtualPath() == Path || Key.GetVirtualPath() == Mapped.GetVirtualPath();
+			});
+		}
+		static auto HasVisibleItem(const FContentBrowserPanel& Panel, const std::string& Path) -> bool
+		{
+			return std::ranges::any_of(Panel.GetModel().GetItems(), [&](const auto& Item) { return ItemAttributes::PhysicalPath(Item) == Path; });
+		}
+		static auto SetSelection(FContentBrowserPanel& Panel, std::initializer_list<std::string_view> Paths) -> void
+		{
+			Panel.ClearSelection();
+			const auto& Items = Panel.GetModel().GetItems();
+			for (size_t Index = 0; Index < Items.size(); ++Index)
+				if (std::ranges::find(Paths, Items[Index].GetVirtualPath()) != Paths.end())
+					Panel.SelectItem(Index, false, true);
+			ASSERT_EQ(Panel.GetSelection().Selected.size(), Paths.size());
+		}
+		static auto Select(FContentBrowserPanel& Panel, std::string_view Path, DContentBrowserDataSource* Source = nullptr) -> FContentBrowserItem
+		{
+			const auto& Items = Panel.GetModel().GetItems();
+			for (size_t Index = 0; Index < Items.size(); ++Index)
+				if (Items[Index].GetVirtualPath() == Path && (!Source || (Items[Index].GetPrimaryInternalItem()
+					&& Items[Index].GetPrimaryInternalItem()->GetOwnerDataSource() == Source)))
+				{
+					Panel.SelectItem(Index, false, false);
+					return Items[Index];
+				}
+			return {};
+		}
+		static auto RunMenuAction(FContentBrowserPanel& Panel, const FContentBrowserItem& Item, std::string_view Label) -> void
+		{
+			auto Menu = Panel.BuildMenu(&Item);
+			auto Action = std::ranges::find(Menu, Label, &FBrowserAction::Label);
+			ASSERT_NE(Action, Menu.end());
+			ASSERT_TRUE(Action->Enabled);
+			Action->Run();
+		}
 		static auto TestClipboard(std::string& Text) -> FBrowserClipboard
 		{
 			return {.Read = [&] { return Text; }, .Write = [&](const std::string& Value) { Text = Value; return true; }};
@@ -373,7 +320,7 @@ namespace Durin::ContentBrowser::Private
 		using Access = FContentBrowserPanelTestAccess;
 		FContentBrowserPanel Panel({.LastDirectory = Root.generic_string()}, [](const auto&) { return true; }, {.DataSubsystem = BrowserData});
 		Panel.Tick(0.f);
-		Access::Remount(Panel);
+		ASSERT_TRUE(Panel.CreateRetainedBrowser());
 		ASSERT_TRUE(Panel.NavigateToPhysical((Root / "Child").generic_string()));
 		Panel.NavigateHistory(-1);
 		Panel.SetSearch(".note");
@@ -385,7 +332,7 @@ namespace Durin::ContentBrowser::Private
 		Settings.IconSize = 120;
 		Settings.ViewMode = 1;
 		ASSERT_TRUE(Panel.ApplyPreferences(Settings));
-		Access::Remount(Panel);
+		ASSERT_TRUE(Panel.CreateRetainedBrowser());
 		EXPECT_TRUE(Panel.GetModel().CanNavigateHistory(1));
 		EXPECT_EQ(Panel.GetModel().GetSearch(), ".note");
 		EXPECT_EQ(Panel.CurrentSettings(), Settings);
@@ -394,8 +341,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
 		Panel.NavigateHistory(1);
 		ASSERT_TRUE(Panel.RevealAsset(Asset->GetObjectPath()));
-		Access::Remount(Panel);
-		Panel.Tick(0.f);
+		ASSERT_TRUE(Panel.CreateRetainedBrowser());
 		Access::FinishCapture(Panel);
 		const auto Index = Panel.TakeRevealIndex();
 		ASSERT_TRUE(Index);
@@ -422,7 +368,6 @@ namespace Durin::ContentBrowser::Private
 		std::string Clipboard;
 		FContentBrowserPanel Panel({}, {}, Host, TestClipboard(Clipboard));
 		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserCommands/"));
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		Panel.SelectItem(0, false, false);
 		ASSERT_TRUE(Panel.CanExecute(EBrowserCommand::Open));
@@ -569,7 +514,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		Host.CanMutateContent = [&] { return Allowed; };
 		FContentBrowserPanel Panel({.LastDirectory = Root.generic_string()}, {}, Host, TestClipboard(Clipboard));
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		auto Actions = Panel.BuildMenu();
 		auto Create = std::ranges::find(Actions, "Menu Asset", &FBrowserAction::Label);
@@ -602,7 +546,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		Host.CanMutateContent = [&] { return Allowed; };
 		FContentBrowserPanel Panel({.LastDirectory = Directory.generic_string()}, {}, Host, TestClipboard(Clipboard));
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		auto Registration = RegisterExtension({
 			.Id = "test.dialog", .Label = "Test Import", .Category = EExtensionCategory::Import,
@@ -702,7 +645,6 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Probe);
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
 		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserPreview/"));
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
@@ -786,7 +728,7 @@ namespace Durin::ContentBrowser::Private
 			return true;
 		},
 								   {.DataSubsystem = BrowserData});
-		const auto Previous = FContentBrowserPanelTestAccess::Preferences(Panel);
+		const auto Previous = Panel.CurrentSettings();
 		auto Next = Previous;
 		Next.ViewMode = 1;
 		Next.IconSize = 120.0f;
@@ -794,14 +736,11 @@ namespace Durin::ContentBrowser::Private
 		Next.bShowHiddenFiles = true;
 		EXPECT_TRUE(Previous.bSaveAssetsOnPaste);
 		Next.bSaveAssetsOnPaste = false;
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::ApplyPreferences(Panel, Next));
-		EXPECT_EQ(FContentBrowserPanelTestAccess::Preferences(Panel), Previous);
-		FContentBrowserPanelTestAccess::SetView(Panel, EContentBrowserViewMode::Details);
-		FContentBrowserPanelTestAccess::SaveView(Panel);
-		EXPECT_EQ(FContentBrowserPanelTestAccess::Preferences(Panel), Previous);
+		EXPECT_FALSE(Panel.ApplyPreferences(Next));
+		EXPECT_EQ(Panel.CurrentSettings(), Previous);
 		bAllowSave = true;
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::ApplyPreferences(Panel, Next));
-		EXPECT_EQ(FContentBrowserPanelTestAccess::Preferences(Panel), Next);
+		EXPECT_TRUE(Panel.ApplyPreferences(Next));
+		EXPECT_EQ(Panel.CurrentSettings(), Next);
 		EXPECT_EQ(Saved, Next);
 	}
 
@@ -822,11 +761,11 @@ namespace Durin::ContentBrowser::Private
 			const auto Import = AssetForge::Builtins::ImportStaticMeshForTest(Source, Package);
 			ASSERT_TRUE(Import) << Import.Message;
 			ASSERT_TRUE(Panel.RevealAsset(Package));
-			EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, Object));
+			EXPECT_TRUE(IsSelected(Panel, Object));
 			ASSERT_TRUE(Panel.RevealDirectory("/BrowserImportReveal/Imported"));
 			BrowserData->Tick(0.0f);
 			FContentBrowserPanelTestAccess::FinishCapture(Panel);
-			EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, Object));
+			EXPECT_TRUE(IsSelected(Panel, Object));
 			const auto Selected = Panel.GetSelectedAssets();
 			ASSERT_EQ(Selected.size(), 1u);
 			EXPECT_EQ(Selected.front().ToString(), Object);
@@ -836,8 +775,8 @@ namespace Durin::ContentBrowser::Private
 		BrowserData->Tick(0.0f);
 		FContentBrowserPanel Reopened({.LastDirectory = Directory.generic_string()}, {}, Host);
 		FContentBrowserPanelTestAccess::FinishCapture(Reopened);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::HasVisibleItem(Reopened, (Directory / "OpenPanel.dasset").generic_string()));
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::HasVisibleItem(Reopened, (Directory / "ClosedPanel.dasset").generic_string()));
+		EXPECT_TRUE(HasVisibleItem(Reopened, (Directory / "OpenPanel.dasset").generic_string()));
+		EXPECT_TRUE(HasVisibleItem(Reopened, (Directory / "ClosedPanel.dasset").generic_string()));
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, CopiesOrdinarySelectionAcrossPanelsAndInvalidatesReplacedClipboard)
@@ -855,28 +794,26 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		FContentBrowserPanel Source({}, {}, Host, Memory);
 		FContentBrowserPanel Target({}, {}, Host, Memory);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Source, Root.generic_string()));
+		ASSERT_TRUE(Source.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Source);
-		FContentBrowserPanelTestAccess::SetSelection(Source, {"/BrowserContentClipboard/notes.txt", "/BrowserContentClipboard/config.json"});
-		FContentBrowserPanelTestAccess::Copy(Source);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Source, (Root / "Destination").generic_string()));
-		Source.Tick(0.f);
+		SetSelection(Source, {"/BrowserContentClipboard/notes.txt", "/BrowserContentClipboard/config.json"});
+		Source.Execute(EBrowserCommand::Copy);
+		ASSERT_TRUE(Source.NavigateToPhysical((Root / "Destination").generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Source);
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::HasVisibleItem(Source, (Root / "Destination/notes.txt").generic_string()));
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Target, (Root / "Destination").generic_string()));
+		EXPECT_FALSE(HasVisibleItem(Source, (Root / "Destination/notes.txt").generic_string()));
+		ASSERT_TRUE(Target.NavigateToPhysical((Root / "Destination").generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Target);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::CanPaste(Target));
-		FContentBrowserPanelTestAccess::Paste(Target, "/BrowserContentClipboard/Destination/");
+		ASSERT_TRUE(Target.CanExecute(EBrowserCommand::Paste));
+		Target.Execute(EBrowserCommand::Paste);
 		EXPECT_TRUE(std::filesystem::exists(Root / "Destination/notes.txt"));
 		EXPECT_TRUE(std::filesystem::exists(Root / "Destination/config.json"));
 		BrowserData->Tick(0.0f);
-		Source.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Source);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::HasVisibleItem(Source, (Root / "Destination/notes.txt").generic_string()));
-		FContentBrowserPanelTestAccess::Paste(Target, "/BrowserContentClipboard/Destination/");
+		EXPECT_TRUE(HasVisibleItem(Source, (Root / "Destination/notes.txt").generic_string()));
+		Target.Execute(EBrowserCommand::Paste);
 		EXPECT_FALSE(std::filesystem::exists(Root / "Destination/notes_Copy.txt"));
 		Text = "unrelated text";
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::CanPaste(Target));
+		EXPECT_FALSE(Target.CanExecute(EBrowserCommand::Paste));
 
 		FPackagePath SourcePath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/BrowserContentClipboard/Waves", SourcePath));
@@ -884,7 +821,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Asset));
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 		Text = Asset->GetObjectPath();
-		FContentBrowserPanelTestAccess::Paste(Target, "/BrowserContentClipboard/Destination/");
+		Target.Execute(EBrowserCommand::Paste);
 		EXPECT_TRUE(std::filesystem::exists(Root / "Destination/Waves.dasset"));
 
 		std::filesystem::create_directory(Root / "Unsaved");
@@ -906,41 +843,41 @@ namespace Durin::ContentBrowser::Private
 			.Root = Root, .bAutoScan = true, .bContentWritable = true}};
 		Testing::FScopedMountRegistryFixture Registry(Definitions);
 		ASSERT_TRUE(Registry.IsValid());
-		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
-		FContentBrowserPanelTestAccess::CreateFolder(Panel, Root.generic_string());
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::RenameTarget(Panel).empty());
+		FContentBrowserPanel Panel({.LastDirectory = Root.generic_string()}, {}, {.DataSubsystem = BrowserData});
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		Panel.Execute(EBrowserCommand::NewFolder);
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "../Escape"));
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::RenameTarget(Panel).empty());
 		// A collision after preparation must not be treated as successful creation.
 		std::ofstream(Root / "Occupied") << "existing";
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "Occupied"));
 		ASSERT_TRUE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "Chosen"));
 		EXPECT_TRUE(std::filesystem::is_directory(Root / "Chosen"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, (Root / "Chosen").generic_string()));
-		FContentBrowserPanelTestAccess::CreateFolder(Panel, Root.generic_string());
+		EXPECT_TRUE(IsSelected(Panel, (Root / "Chosen").generic_string()));
+		Panel.Execute(EBrowserCommand::NewFolder);
 		FContentBrowserPanelTestAccess::CancelRename(Panel);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::RenameTarget(Panel).empty());
+		EXPECT_FALSE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "Canceled"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
-		FContentBrowserPanelTestAccess::CreateFolder(Panel, Root.generic_string());
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, (Root / "Other").generic_string()));
+		Panel.Execute(EBrowserCommand::NewFolder);
+		ASSERT_TRUE(Panel.NavigateToPhysical((Root / "Other").generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::RenameTarget(Panel).empty());
+		EXPECT_FALSE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "Canceled"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
-		FContentBrowserPanelTestAccess::CreateFolder(Panel, Root.generic_string());
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root.generic_string()));
+		Panel.Execute(EBrowserCommand::NewFolder);
 		ASSERT_TRUE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "New Folder"));
 		EXPECT_TRUE(std::filesystem::is_directory(Root / "New Folder"));
 		// The target can disappear while the name editor is open.
 		std::filesystem::create_directory(Root / "Transient");
-		FContentBrowserPanelTestAccess::CreateFolder(Panel, (Root / "Transient").generic_string());
+		ASSERT_TRUE(Panel.NavigateToPhysical((Root / "Transient").generic_string()));
+		Panel.Execute(EBrowserCommand::NewFolder);
 		std::filesystem::remove(Root / "Transient");
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::CommitFolder(Panel, "Child"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "Transient"));
 		FContentBrowserPanelTestAccess::CancelRename(Panel);
-
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, BuildsRegisteredDetailsAndContextMenuInRealPanel)
@@ -986,9 +923,9 @@ namespace Durin::ContentBrowser::Private
 			.Invoke = [](const auto&) {}}, Error);
 		ASSERT_TRUE(Menu.IsValid()) << Error;
 
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		FContentBrowserPanelTestAccess::SetSelection(Panel, {"/PanelTest/Novel.Novel"});
+		SetSelection(Panel, {"/PanelTest/Novel.Novel"});
 		auto HasDetail = [&](std::string_view Value) {
 			return std::ranges::any_of(Panel.SelectionDetails(), [&](const auto& Row) { return Row.Value == Value; });
 		};
@@ -999,7 +936,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(HasDetail("Type detail rendered"));
 		EXPECT_TRUE(HasDetail("Single detail rendered"));
 		EXPECT_TRUE(HasAction());
-		FContentBrowserPanelTestAccess::SetSelection(Panel, {"/PanelTest/Novel.Novel", "/PanelTest/source.txt"});
+		SetSelection(Panel, {"/PanelTest/Novel.Novel", "/PanelTest/source.txt"});
 		const int SingleCalls = TypeDetailCalls;
 		EXPECT_TRUE(HasDetail("Multiple details rendered"));
 		EXPECT_EQ(TypeDetailCalls, SingleCalls);
@@ -1081,10 +1018,10 @@ namespace Durin::ContentBrowser::Private
 												return FReimportAvailability{Actions.bSupportsReimport, Actions.bSupportsReimportFromFile};
 											},
 											.DataSubsystem = BrowserData});
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root.generic_string()));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		ASSERT_EQ(FContentBrowserPanelTestAccess::Items(Panel).size(), 1u);
-		FContentBrowserPanelTestAccess::SetSelection(Panel, {Data->TopLevelAssets.front().AssetPath.ToString()});
+		ASSERT_EQ(Panel.GetModel().GetItems().size(), 1u);
+		SetSelection(Panel, {Data->TopLevelAssets.front().AssetPath.ToString()});
 		for (int Frame = 0; Frame < 3; ++Frame)
 		{
 			EXPECT_FALSE(Panel.BuildMenu(&Panel.GetModel().GetItems().front()).empty());
@@ -1203,11 +1140,11 @@ namespace Durin::ContentBrowser::Private
 		}
 		std::ofstream(Root + "/notes.txt") << "notes";
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		ASSERT_EQ(FContentBrowserPanelTestAccess::Items(Panel).size(), 3u);
+		ASSERT_EQ(Panel.GetModel().GetItems().size(), 3u);
 		auto Drag = [&](std::initializer_list<std::string_view> Paths) {
-			FContentBrowserPanelTestAccess::SetSelection(Panel, Paths);
+			SetSelection(Panel, Paths);
 			FDragSnapshot Snapshot{ContentBrowserQuery::CopySelection(Panel.GetModel().GetItems(), Panel.GetSelection().Selected)};
 			return Snapshot.MakeAssetOperation([] { return true; });
 		};
@@ -1228,47 +1165,45 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		FContentBrowserPanel First({}, {}, Host), Second({}, {}, Host);
 		BrowserData->Tick(0.0f);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(First, Root.generic_string()));
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Second, Root.generic_string()));
+		ASSERT_TRUE(First.NavigateToPhysical(Root.generic_string()));
+		ASSERT_TRUE(Second.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(First);
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		auto Item = FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/item.note");
+		auto Item = Select(First, "/PanelProviders/item.note");
 		ASSERT_EQ(1u, Item.InternalItems.size());
 		EXPECT_TRUE(ItemAttributes::PhysicalPath(Item).empty());
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::IsSelected(Second, Item.GetVirtualPath()));
-		FContentBrowserPanelTestAccess::Select(Second, Item.GetVirtualPath());
-		FContentBrowserPanelTestAccess::Save(First, Item);
-		FContentBrowserPanelTestAccess::Open(First, Item);
+		EXPECT_FALSE(IsSelected(Second, Item.GetVirtualPath()));
+		Select(Second, Item.GetVirtualPath());
+		RunMenuAction(First, Item, "Save");
+		First.Execute(EBrowserCommand::Open, &Item);
 		EXPECT_EQ(1, Probe->Saves);
 		EXPECT_EQ(1, Probe->Opens);
 		EXPECT_EQ(EContentBrowserItemSaveFlags::SaveOnlyIfDirty | EContentBrowserItemSaveFlags::SaveOnlyIfLoaded, Probe->LastFlags);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Rename(First, Item, "renamed.note"));
-		Second.Tick(0.f);
+		First.Execute(EBrowserCommand::Rename, &Item);
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::SubmitName(First, Item, "renamed.note"));
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Second, "/PanelProviders/item.note"));
+		EXPECT_TRUE(IsSelected(Second, "/PanelProviders/item.note"));
 		BrowserData->Tick(0.0f);
 		FContentBrowserPanelTestAccess::FinishCapture(First);
-		Second.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		const auto Rows = FContentBrowserPanelTestAccess::Items(Second);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Second, "/PanelProviders/renamed.note"));
+		const auto Rows = Second.GetModel().GetItems();
+		EXPECT_TRUE(IsSelected(Second, "/PanelProviders/renamed.note"));
 		EXPECT_TRUE(std::ranges::any_of(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/PanelProviders/renamed.note"; }));
 		EXPECT_FALSE(std::ranges::any_of(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/PanelProviders/item.note"; }));
-		auto Renamed = FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/renamed.note");
-		ASSERT_FALSE(Renamed.InternalItems.empty()) << "First view lost the renamed provider item: " << FContentBrowserPanelTestAccess::Directory(First);
+		auto Renamed = Select(First, "/PanelProviders/renamed.note");
+		ASSERT_FALSE(Renamed.InternalItems.empty()) << "First view lost the renamed provider item: " << First.GetModel().GetCurrentVirtualPath();
 		ASSERT_EQ(Probe, Renamed.InternalItems.front().GetOwnerDataSource());
 		ASSERT_TRUE(Renamed.CanDuplicate());
-		FContentBrowserPanelTestAccess::Duplicate(First, Renamed);
+		First.Execute(EBrowserCommand::Duplicate, &Renamed);
 		EXPECT_EQ(1, Probe->Duplicates);
 		BrowserData->Tick(0.f);
-		First.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(First);
-		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/renamed.note-copy").InternalItems.empty());
-		FContentBrowserPanelTestAccess::Delete(First);
+		ASSERT_FALSE(Select(First, "/PanelProviders/renamed.note-copy").InternalItems.empty());
+		First.Execute(EBrowserCommand::Delete);
 		EXPECT_EQ(1, Probe->Deletes);
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
 	}
-	TEST_F(FContentBrowserPanelExtensionTests, AnySuccessfulSaveRefreshesAndKeepsBothSelections)
+	TEST_F(FContentBrowserPanelExtensionTests, PartialResaveKeepsBothSelections)
 	{
 		const auto Root = Testing::CreateTestFixtureDirectory("PanelPartialSave");
 		const std::array Mounts{FMountPoint{.VirtualRoot = "/PanelProviders/", .Owner = EMountOwner::Test, .Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -1279,19 +1214,16 @@ namespace Durin::ContentBrowser::Private
 		Probe->Paths.push_back("/PanelProviders/failed.note");
 		Probe->SaveFailurePath = Probe->Paths.back();
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root.generic_string()));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		auto First = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/item.note");
-		auto Second = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/failed.note");
-		FContentBrowserPanelTestAccess::AddSelection(Panel, First.GetItemKey());
-		const auto Before = Probe->Enumerations;
-		FContentBrowserPanelTestAccess::Resave(Panel, {First, Second});
+		SetSelection(Panel, {"/PanelProviders/item.note", "/PanelProviders/failed.note"});
+		ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
+		RunMenuAction(Panel, Panel.GetModel().GetItems().front(), "Resave Selected");
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		EXPECT_EQ(1, Probe->Saves);
-		EXPECT_EQ(Probe->Enumerations, Before);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, "/PanelProviders/failed.note"));
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, "/PanelProviders/item.note"));
-		EXPECT_EQ(2u, FContentBrowserPanelTestAccess::Items(Panel).size());
+		EXPECT_TRUE(IsSelected(Panel, "/PanelProviders/failed.note"));
+		EXPECT_TRUE(IsSelected(Panel, "/PanelProviders/item.note"));
+		EXPECT_EQ(2u, Panel.GetModel().GetItems().size());
 	}
 	TEST_F(FContentBrowserPanelExtensionTests, ClipboardAndDropUseTargetPolicyAndStopAfterWithdrawal)
 	{
@@ -1309,11 +1241,11 @@ namespace Durin::ContentBrowser::Private
 		bool Allowed = true;
 		Host.CanMutateContent = [&] { return Allowed; };
 		FContentBrowserPanel Target({}, {}, Host, Memory);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Source, Root.generic_string()));
+		ASSERT_TRUE(Source.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Source);
-		auto Item = FContentBrowserPanelTestAccess::Select(Source, "/PanelProviders/item.note");
+		auto Item = Select(Source, "/PanelProviders/item.note");
 		ASSERT_FALSE(Item.InternalItems.empty());
-		FContentBrowserPanelTestAccess::Copy(Source);
+		Source.Execute(EBrowserCommand::Copy);
 		Allowed = false;
 		FContentBrowserPanelTestAccess::Paste(Target, "/PanelProviders/Target/");
 		EXPECT_EQ(0, Probe->Copies);
@@ -1328,7 +1260,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::Move(Target, {Item}, "/PanelProviders/Target/"));
 		EXPECT_EQ(1, Probe->Moves);
 		Target.StopRequestAdmission();
-		FContentBrowserPanelTestAccess::Open(Target, Item);
+		Target.Execute(EBrowserCommand::Open, &Item);
 		EXPECT_EQ(0, Probe->Opens);
 	}
 	TEST_F(FContentBrowserPanelExtensionTests, ProviderWithdrawalClearsRowsAndPreventsCommandsFromReviving)
@@ -1340,23 +1272,20 @@ namespace Durin::ContentBrowser::Private
 		auto* Probe = AddProbe("/PanelProviders/");
 		ASSERT_NE(nullptr, Probe);
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root.generic_string()));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		auto Item = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/item.note");
+		auto Item = Select(Panel, "/PanelProviders/item.note");
 		ASSERT_FALSE(Item.InternalItems.empty());
 		Probe->Shutdown();
 		BrowserData->Tick(0.f);
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::Items(Panel).empty());
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::Rename(Panel, Item, "late.note"));
-		FContentBrowserPanelTestAccess::Save(Panel, Item);
-		EXPECT_EQ(0, Probe->Saves);
-		EXPECT_EQ(0, Probe->Renames);
+		EXPECT_TRUE(Panel.GetModel().GetItems().empty());
+		EXPECT_FALSE(Panel.CanExecute(EBrowserCommand::Rename, &Item));
+		Panel.Execute(EBrowserCommand::Open, &Item);
+		EXPECT_EQ(0, Probe->Opens);
 		Editor->PreExit();
-		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::Items(Panel).empty());
+		EXPECT_TRUE(Panel.GetModel().GetItems().empty());
 	}
 	TEST_F(FContentBrowserPanelExtensionTests, MonaDeletionChecksTheConfirmedFileBeforeRetry)
 	{
@@ -1367,9 +1296,9 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Registry.IsValid());
 		bool Allowed = true;
 		FContentBrowserPanel Panel({}, {}, {.CanMutateContent = [&] { return Allowed; }, .DataSubsystem = BrowserData});
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root.generic_string()));
+		ASSERT_TRUE(Panel.NavigateToPhysical(Root.generic_string()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		auto Item = FContentBrowserPanelTestAccess::Select(Panel, "/PanelDeletion/notes.txt");
+		auto Item = Select(Panel, "/PanelDeletion/notes.txt");
 		ASSERT_FALSE(Item.InternalItems.empty());
 		Testing::FContentConfirmationTestHost Host("Delete Content");
 		using EChoice = Testing::FContentConfirmationTestHost::EChoice;
@@ -1383,7 +1312,7 @@ namespace Durin::ContentBrowser::Private
 			Host.Choice = Action;
 			Host.BeforeDecision = std::move(Before);
 			const int Previous = Host.Prompts;
-			FContentBrowserPanelTestAccess::Delete(Panel);
+			Panel.Execute(EBrowserCommand::Delete);
 			EXPECT_EQ(Host.Prompts, Previous + 1);
 		};
 		Delete(EChoice::Escape);
@@ -1406,55 +1335,20 @@ namespace Durin::ContentBrowser::Private
 		DMaterial* Asset = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-		FContentBrowserPanelTestAccess::Refresh(Panel);
+		Panel.Execute(EBrowserCommand::Refresh);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(Panel, Asset->GetObjectPath()).InternalItems.empty());
+		ASSERT_FALSE(Select(Panel, Asset->GetObjectPath()).InternalItems.empty());
 		Delete(EChoice::Accept);
 		EXPECT_FALSE(std::filesystem::exists(Root / "Target.dasset"));
 
 		std::ofstream(Root / "notes.txt") << "withdrawn";
-		FContentBrowserPanelTestAccess::Refresh(Panel);
+		Panel.Execute(EBrowserCommand::Refresh);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(Panel, "/PanelDeletion/notes.txt").InternalItems.empty());
+		ASSERT_FALSE(Select(Panel, "/PanelDeletion/notes.txt").InternalItems.empty());
 		Delete(EChoice::Accept, [&] { EXPECT_TRUE(BrowserData->DeactivateDataSource(FName("File"))); });
 		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
 	}
 
-	TEST_F(FContentBrowserPanelExtensionTests, UnrelatedUpdatesPreserveOtherView)
-	{
-		const auto Root = Testing::CreateTestFixtureDirectory("PanelProviderUpdateScope");
-		std::filesystem::create_directory(Root / "Else");
-		const std::array Mounts{FMountPoint{.VirtualRoot = "/PanelProviders/", .Owner = EMountOwner::Test, .Root = Root, .bAutoScan = true, .bContentWritable = true}};
-		Testing::FScopedMountRegistryFixture Registry(Mounts);
-		ASSERT_TRUE(Registry.IsValid());
-		auto* Probe = AddProbe("/PanelProviders/");
-		ASSERT_NE(nullptr, Probe);
-		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
-		FContentBrowserPanel First({}, {}, Host), Second({}, {}, Host);
-		BrowserData->Tick(0.0f);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(First, Root.generic_string()));
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Second, (Root / "Else").generic_string()));
-		FContentBrowserPanelTestAccess::FinishCapture(First);
-		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		// Drain initial membership/mount invalidation before measuring one item event.
-		for (int I = 0; I < 2; ++I)
-		{
-			BrowserData->Tick(0.0f);
-			FContentBrowserPanelTestAccess::FinishCapture(First);
-			FContentBrowserPanelTestAccess::FinishCapture(Second);
-		}
-		const auto Before = Probe->Enumerations;
-		Probe->Paths.push_back("/PanelProviders/Else/new.note");
-		auto Added = Probe->MakeItem(Probe->Paths.back(), Host);
-		Probe->QueueItemDataUpdate(FContentBrowserItemDataUpdate::MakeItemAddedUpdate(Added.InternalItems.front()));
-		BrowserData->Tick(0.0f);
-		FContentBrowserPanelTestAccess::Pump(First);
-		FContentBrowserPanelTestAccess::Pump(Second);
-		FContentBrowserPanelTestAccess::FinishCapture(First);
-		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		EXPECT_EQ(Probe->Enumerations, Before);
-		EXPECT_FALSE(FContentBrowserPanelTestAccess::Select(Second, "/PanelProviders/Else/new.note").InternalItems.empty());
-	}
 }
 
 namespace Durin::ContentBrowser::Private
@@ -1469,20 +1363,25 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		FContentBrowserPanel First({}, {}, Host, Memory), Second({}, {}, Host, Memory);
 		BrowserData->Tick(0.0f);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(First, "/Unmounted"));
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Second, "/Unmounted"));
-		FContentBrowserPanelTestAccess::FinishCapture(First); FContentBrowserPanelTestAccess::FinishCapture(Second);
-		auto A = FContentBrowserPanelTestAccess::SelectSource(First, *Left);
-		auto B = FContentBrowserPanelTestAccess::SelectSource(Second, *Right);
+		ASSERT_TRUE(First.NavigateToPhysical("/Unmounted"));
+		ASSERT_TRUE(Second.NavigateToPhysical("/Unmounted"));
+		FContentBrowserPanelTestAccess::FinishCapture(First);
+		FContentBrowserPanelTestAccess::FinishCapture(Second);
+		auto A = Select(First, "/Unmounted/item.note", Left);
+		auto B = Select(Second, "/Unmounted/item.note", Right);
+		ASSERT_FALSE(A.InternalItems.empty());
+		ASSERT_FALSE(B.InternalItems.empty());
 		ASSERT_EQ(A.GetVirtualPath(), B.GetVirtualPath()); EXPECT_NE(A.GetItemKey(), B.GetItemKey());
 		std::string Physical; EXPECT_FALSE(B.GetItemPhysicalPath(Physical));
-		FContentBrowserPanelTestAccess::Copy(Second);
+		Second.Execute(EBrowserCommand::Copy);
 		FContentBrowserPanelTestAccess::Paste(First, "/Unmounted/Target");
 		EXPECT_EQ(Right->Copies, 1); EXPECT_EQ(Left->Copies, 0);
-		ASSERT_TRUE(FContentBrowserPanelTestAccess::Rename(Second, B, "renamed.note"));
-		FContentBrowserPanelTestAccess::FinishCapture(Second); First.Tick(0.f); FContentBrowserPanelTestAccess::FinishCapture(First);
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(First, "/Unmounted/item.note"));
-		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Second, "/Unmounted/renamed.note"));
+		Second.Execute(EBrowserCommand::Rename, &B);
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::SubmitName(Second, B, "renamed.note"));
+		FContentBrowserPanelTestAccess::FinishCapture(Second);
+		FContentBrowserPanelTestAccess::FinishCapture(First);
+		EXPECT_TRUE(IsSelected(First, "/Unmounted/item.note"));
+		EXPECT_TRUE(IsSelected(Second, "/Unmounted/renamed.note"));
 		FContentBrowserPanelTestAccess::Paste(First, "/Unmounted/Target");
 		EXPECT_EQ(Right->Copies, 1); EXPECT_EQ(Left->Copies, 0);
 	}

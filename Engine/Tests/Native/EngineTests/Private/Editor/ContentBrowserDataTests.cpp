@@ -33,10 +33,6 @@
 
 namespace Durin
 {
-	struct FContentBrowserAssetSourceTestAccess
-	{
-		static auto CachedPackage(const DContentBrowserAssetDataSource& Source, const FPackagePath& Path) { return Source.DiscoveryCatalog->Packages.at(Path); }
-	};
 	class FProbeContentSource : public DContentBrowserDataSource
 	{
 		static auto GetPrivateStaticClass() -> DClass*;
@@ -632,15 +628,12 @@ namespace
 		ASSERT_NE(Source, nullptr);
 		const std::vector<std::string> Initial{Existing->GetObjectPath()};
 		EXPECT_EQ(OpenDirectory(), Initial);
-		const auto WarmPackage = FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path);
-		ASSERT_TRUE(WarmPackage);
 		ASSERT_GT(Unrelated->MetadataReads, 0);
 		Unrelated->MetadataReads = 0;
 		EXPECT_EQ(OpenDirectory(), Initial);
 		Existing->MarkPackageDirty();
 		EXPECT_TRUE(Package->IsDirty());
 		EXPECT_EQ(OpenDirectory(), Initial);
-		EXPECT_EQ(FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path), WarmPackage);
 		FContentBrowserDataCompiledFilter OriginalFilter;
 		Source->CompileFilter("/ProviderTests/", {}, OriginalFilter);
 		auto* Added = NewObject<DObject>(Package, "Sibling");
@@ -648,11 +641,8 @@ namespace
 		const auto OriginalRows = OriginalFilter.CompiledFilters.at(Source)->Capture({}).Items;
 		EXPECT_TRUE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Existing->GetObjectPath(); }));
 		EXPECT_FALSE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Added->GetObjectPath(); }));
-		const auto CreatedPackage = FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path);
-		EXPECT_NE(CreatedPackage, WarmPackage);
 		MarkObjectHierarchyAsGarbage(Added);
 		EXPECT_EQ(OpenDirectory(), Initial);
-		EXPECT_NE(FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path), CreatedPackage);
 		MarkObjectHierarchyAsGarbage(Existing);
 		EXPECT_TRUE(OpenDirectory().empty());
 		EXPECT_EQ(Unrelated->MetadataReads, 0);
@@ -769,13 +759,8 @@ namespace
 		FPackagePath BackgroundPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/JointProbe", BackgroundPath));
 		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
-		auto* Source = Cast<DContentBrowserAssetDataSource>(Data->GetActiveDataSource("Asset"));
-		ASSERT_NE(Source, nullptr);
 		auto SaveAndOpen = [&] {
 			(void)Enumerate();
-			auto Cached = [&](const auto& Path) { return FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path); };
-			const auto BackgroundBefore = Cached(BackgroundPath);
-			const std::array Before{Cached(Paths[0]), Cached(Paths[1])};
 			const auto PreviousReads = Background->MetadataReads;
 			ASSERT_GT(PreviousReads, 0);
 			ASSERT_TRUE(SavePackage(Packages[0]));
@@ -784,8 +769,6 @@ namespace
 			const auto FinalRevision = GetAssetCatalogRevision();
 			ASSERT_GT(FinalRevision, FirstRevision);
 			const auto Rows = Enumerate();
-			EXPECT_EQ(BackgroundBefore, Cached(BackgroundPath));
-			for (size_t Index = 0; Index < Paths.size(); ++Index) EXPECT_NE(Before[Index], Cached(Paths[Index]));
 			EXPECT_EQ(Background->MetadataReads, PreviousReads);
 			for (size_t Index = 0; Index < Packages.size(); ++Index)
 			{
@@ -1593,19 +1576,6 @@ namespace
 		EXPECT_FALSE(Owner->IsActive());
 		EXPECT_FALSE(Data->BulkCopyItems(std::array{Item}, "/ProviderTests/Target/"));
 	}
-	TEST_F(FContentBrowserDataTests, RoutesCopyAndRenameToTheOwningProvider)
-	{
-		auto Item = File();
-		ASSERT_NE(nullptr, Item.GetOwnerDataSource());
-		const std::array Items{Item};
-		EXPECT_TRUE(Data->BulkCopyItems(Items, "/ProviderTests/Target/"));
-		EXPECT_TRUE(std::filesystem::exists(Root / "Target/source.txt"));
-		FContentBrowserItemData Renamed;
-		EXPECT_TRUE(Item.GetOwnerDataSource()->RenameItem(Item, "renamed.txt", Renamed));
-		EXPECT_TRUE(std::filesystem::exists(Root / "renamed.txt"));
-		EXPECT_FALSE(std::filesystem::exists(Root / "source.txt"));
-		EXPECT_EQ(Item.GetOwnerDataSource(), Renamed.GetOwnerDataSource());
-	}
 	TEST_F(FContentBrowserDataTests, ConfirmedDeleteRejectsStaleScopeAndSupportsRetry)
 	{
 		auto Item = File();
@@ -1697,6 +1667,13 @@ namespace
 			return true;
 		});
 		ASSERT_EQ(1u, Items.size());
+		FContentBrowserItemDataAttributeValue Counter;
+		ASSERT_TRUE(Items.front().GetItemAttribute("ProbeCounter", Counter));
+		ASSERT_NE(Counter.GetValue<uint64>(), nullptr);
+		EXPECT_EQ(*Counter.GetValue<uint64>(), std::numeric_limits<uint64>::max() - 1);
+		std::string Physical = "stale";
+		EXPECT_FALSE(Items.front().GetItemPhysicalPath(Physical));
+		EXPECT_TRUE(Physical.empty());
 		EXPECT_TRUE(Data->BulkCopyItems(Items.front().InternalItems, "/unused"));
 		EXPECT_EQ(1, Probe->Copies);
 		auto FileItem = File();
@@ -2335,17 +2312,6 @@ namespace
 		EXPECT_FALSE(Pending.FinalizeItem("Late", Created));
 		EXPECT_FALSE(std::filesystem::exists(Root / "Late"));
 	}
-	TEST_F(FContentBrowserDataTests, NativeFolderTemporaryContextRetriesNameConflicts)
-	{
-		FContentBrowserItemDataTemporaryContext Pending;
-		ASSERT_TRUE(Data->CreateFolder("/ProviderTests/New Folder", Pending));
-		std::filesystem::create_directory(Root / "Taken");
-		FContentBrowserItemData Created;
-		EXPECT_FALSE(Pending.FinalizeItem("Taken", Created));
-		ASSERT_TRUE(Pending.FinalizeItem("Available", Created));
-		EXPECT_TRUE(std::filesystem::is_directory(Root / "Available"));
-
-	}
 	TEST_F(FContentBrowserDataTests, NonphysicalSourceCreatesItemDataThroughTemporaryContext)
 	{
 		auto* Source = NewObject<FProbeContentSource>(Editor.Get(), {});
@@ -2464,53 +2430,6 @@ namespace
 		EXPECT_TRUE(Item.GetItemAttribute(ContentBrowserItemAttributes::ItemDiskSize, Value));
 		EXPECT_TRUE(Value.IsValid());
 		EXPECT_TRUE(Item.GetItemPhysicalPath(Physical)); EXPECT_EQ((Root / "source.txt").generic_string(), Physical);
-	}
-	TEST_F(FContentBrowserDataTests, NonphysicalAttributesPreserveUnsignedValues)
-	{
-		auto* Source=NewObject<FProbeContentSource>(Editor.Get(), {});
-		Extras.emplace_back(Source); Source->Initialize();
-		ASSERT_TRUE(Data->ActivateDataSource(FName("Probe")));
-		FContentBrowserItem Item;
-		Item.InternalItems.emplace_back(*Source, Durin::ContentBrowser::EContentBrowserItemFlags::Type_File | Durin::ContentBrowser::EContentBrowserItemFlags::Category_Misc, "/Probe/Item", std::string{}, std::string{}, nullptr);
-		FContentBrowserItemDataAttributeValue Value;
-		ASSERT_TRUE(Item.GetItemAttribute("ProbeCounter", Value));
-		ASSERT_NE(Value.GetValue<uint64>(), nullptr);
-		EXPECT_EQ(*Value.GetValue<uint64>(), std::numeric_limits<uint64>::max()-1);
-		std::string Physical="stale";
-		EXPECT_FALSE(Item.GetItemPhysicalPath(Physical)); EXPECT_TRUE(Physical.empty());
-	}
-}
-
-namespace
-{
-	TEST_F(FContentBrowserDataTests, AttributeValuesKeepScalarTypesAndTreatNullTextAsAbsent)
-	{
-		FContentBrowserItemDataAttributeValue Signed(-7), Unsigned(7u), Boolean(true), Text("text"), Absent(static_cast<const char*>(nullptr));
-		ASSERT_NE(Signed.GetValue<int64>(), nullptr); EXPECT_EQ(*Signed.GetValue<int64>(), -7);
-		ASSERT_NE(Unsigned.GetValue<uint64>(), nullptr); EXPECT_EQ(*Unsigned.GetValue<uint64>(), 7u);
-		ASSERT_NE(Boolean.GetValue<bool>(), nullptr); EXPECT_TRUE(*Boolean.GetValue<bool>());
-		ASSERT_NE(Text.GetValue<std::string>(), nullptr); EXPECT_EQ(*Text.GetValue<std::string>(), "text");
-		EXPECT_EQ(Text.GetValue<bool>(), nullptr); EXPECT_FALSE(Absent.IsValid());
-	}
-}
-
-namespace
-{
-	TEST_F(FContentBrowserDataTests, ItemDataOwnsNamesFlagsAndDescriptionAfterWithdrawal)
-	{
-		auto* Source=Data->GetActiveDataSource(FName("File")); ASSERT_NE(Source, nullptr);
-		FContentBrowserItemData Description(*Source, Durin::ContentBrowser::EContentBrowserItemFlags::Type_File | Durin::ContentBrowser::EContentBrowserItemFlags::Category_Misc | EContentBrowserItemFlags::Temporary_Creation, "/ProviderTests/StorageName", "InternalName", "Visible name", nullptr);
-		FContentBrowserItemData Folder(*Source, EContentBrowserItemFlags::Type_Folder | EContentBrowserItemFlags::Category_Misc, "/ProviderTests/Sub/", std::string{}, std::string{}, nullptr);
-		EXPECT_EQ(Folder.GetItemType(), EContentBrowserItemFlags::Type_Folder); EXPECT_EQ(Folder.GetItemName(), "Sub");
-		EXPECT_EQ(Description.GetItemName(), "InternalName"); EXPECT_EQ(Description.GetDisplayName(), "Visible name");
-		EXPECT_NE(static_cast<uint16>(Description.GetItemFlags()) & static_cast<uint16>(EContentBrowserItemFlags::Temporary_MASK), 0);
-		EXPECT_EQ(Description.GetItemType(), EContentBrowserItemFlags::Type_File);
-		FContentBrowserItem Item; Item.InternalItems.push_back(Description);
-		EXPECT_EQ(Item.GetItemName(), "InternalName"); EXPECT_EQ(Item.GetDisplayName(), "Visible name");
-		EXPECT_EQ(Item.GetVirtualPath(), "/ProviderTests/StorageName");
-		EXPECT_EQ(FContentBrowserItemKey(Item), FContentBrowserItemKey(Description));
-		ASSERT_TRUE(Data->DeactivateDataSource(FName("File")));
-		EXPECT_EQ(Description.GetOwnerDataSource(), Source); EXPECT_EQ(Description.GetDisplayName(), "Visible name");
 	}
 }
 

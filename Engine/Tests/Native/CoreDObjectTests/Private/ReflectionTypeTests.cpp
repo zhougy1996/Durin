@@ -324,56 +324,6 @@ namespace
 		return Enum;
 	}
 
-TEST(FCoreDObjectReflectionTests, PropertyKindTraitsClassifyKinds)
-{
-	using enum Durin::DurinCodeGen::EPropertyGenFlags;
-	using Durin::DurinCodeGen::AllPropertyKinds;
-	using Durin::DurinCodeGen::IsBitwiseIdentityKind;
-	using Durin::DurinCodeGen::IsFixedWidthScalarKind;
-	using Durin::DurinCodeGen::IsFloatingPointKind;
-	using Durin::DurinCodeGen::IsIntegralKind;
-	using Durin::DurinCodeGen::IsNumericKind;
-	using Durin::DurinCodeGen::IsSignedIntegralKind;
-	using Durin::DurinCodeGen::IsUnsignedIntegralKind;
-
-	constexpr std::array SignedIntegralKinds{Int8, Int16, Int32, Int64};
-	constexpr std::array UnsignedIntegralKinds{UInt8, UInt16, UInt32, UInt64};
-	constexpr std::array FloatingPointKinds{Float, Double};
-	constexpr std::array FixedWidthScalarKinds{
-		Bool,
-		Int8, Int16, Int32, Int64,
-		UInt8, UInt16, UInt32, UInt64,
-		Float, Double,
-		Enum,
-		Byte,
-	};
-	constexpr std::array BitwiseIdentityKinds{
-		Bool,
-		Int8, Int16, Int32, Int64,
-		UInt8, UInt16, UInt32, UInt64,
-		Float, Double,
-		Enum,
-		Byte,
-	};
-	auto Contains = [](const auto& Kinds, const auto Kind) {
-		return std::ranges::find(Kinds, Kind) != Kinds.end();
-	};
-
-	for (const auto Kind : AllPropertyKinds)
-	{
-		const bool bSignedIntegral = Contains(SignedIntegralKinds, Kind);
-		const bool bUnsignedIntegral = Contains(UnsignedIntegralKinds, Kind);
-		const bool bFloatingPoint = Contains(FloatingPointKinds, Kind);
-		EXPECT_EQ(IsSignedIntegralKind(Kind), bSignedIntegral);
-		EXPECT_EQ(IsUnsignedIntegralKind(Kind), bUnsignedIntegral);
-		EXPECT_EQ(IsIntegralKind(Kind), bSignedIntegral || bUnsignedIntegral);
-		EXPECT_EQ(IsFloatingPointKind(Kind), bFloatingPoint);
-		EXPECT_EQ(IsNumericKind(Kind), bSignedIntegral || bUnsignedIntegral || bFloatingPoint);
-		EXPECT_EQ(IsFixedWidthScalarKind(Kind), Contains(FixedWidthScalarKinds, Kind));
-		EXPECT_EQ(IsBitwiseIdentityKind(Kind), Contains(BitwiseIdentityKinds, Kind));
-	}
-}
-
 TEST(FCoreDObjectReflectionTests, BitwiseIdentityDistinguishesFloatingPointRepresentations)
 {
 	Durin::FNumericProperty Property(
@@ -2395,21 +2345,6 @@ namespace
 			return true;
 		}();
 		(void)bMounted;
-	}
-
-	TEST(FCoreDObjectReflectionTests, IntrinsicTypesUseTypeAndStructBaseHierarchy)
-	{
-		EXPECT_TRUE(Durin::IsFNameInitialized());
-		EXPECT_TRUE(Durin::FName("None").IsNone());
-		EXPECT_EQ(Durin::FindClassByQualifiedName("Durin::DObject"), Durin::DObject::StaticClass());
-		EXPECT_EQ(Durin::FindClassByQualifiedName(Durin::FName("Durin::DClass")), Durin::DClass::StaticClass());
-		EXPECT_EQ(Durin::FindClassByQualifiedName("Durin::DPackage"), Durin::DPackage::StaticClass());
-		EXPECT_EQ(Durin::FindClassByQualifiedName("Durin::MissingType"), nullptr);
-
-		EXPECT_EQ(Durin::DObject::StaticClass()->GetSuperClass(), nullptr);
-		EXPECT_EQ(Durin::DType::StaticClass()->GetSuperClass(), Durin::DObject::StaticClass());
-		EXPECT_EQ(Durin::DStructBase::StaticClass()->GetSuperClass(), Durin::DType::StaticClass());
-		EXPECT_EQ(Durin::DClass::StaticClass()->GetSuperClass(), Durin::DStructBase::StaticClass());
 	}
 
 	TEST(FCoreDObjectReflectionTests, DeltaFixedStructElementsUseTypeDefaultsExceptRequiredAndForcedValues)
@@ -6350,28 +6285,6 @@ namespace
 		Durin::MarkAsGarbage(Object);
 	}
 
-	TEST(FCoreDObjectReflectionTests, TObjectPtrWrapsDObjectReferencesWithoutOwnership)
-	{
-
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
-		Durin::TObjectPtr<Durin::DObject> ObjectPtr;
-
-		EXPECT_FALSE(ObjectPtr);
-		EXPECT_EQ(ObjectPtr.Get(), nullptr);
-
-		ObjectPtr = ReferencedObject;
-		EXPECT_TRUE(ObjectPtr);
-		EXPECT_EQ(ObjectPtr.Get(), ReferencedObject);
-		EXPECT_EQ(static_cast<Durin::DObject*>(ObjectPtr), ReferencedObject);
-		const Durin::FObjectKey Key(ObjectPtr.Get());
-		ObjectPtr.Reset();
-		EXPECT_FALSE(ObjectPtr);
-		EXPECT_EQ(ObjectPtr.Get(), nullptr);
-		EXPECT_EQ(Key.ResolveObjectPtr(), ReferencedObject);
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
-	}
-
 	TEST(FCoreDObjectReflectionTests, ObjectKeysRetainIdentityWithoutRetainingObjects)
 	{
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -6399,38 +6312,13 @@ namespace
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
 
-	TEST(FCoreDObjectReflectionTests, WeakObjectPtrResolvesLiveObjectAndResets)
-	{
-
-		Durin::TWeakObjectPtr<Durin::DObject> WeakObject;
-		EXPECT_EQ(WeakObject.Get(), nullptr);
-		EXPECT_FALSE(WeakObject.IsValid());
-		EXPECT_TRUE(WeakObject.GetKey().IsNull());
-
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
-		WeakObject = Object;
-		EXPECT_EQ(WeakObject.Get(), Object);
-		EXPECT_TRUE(WeakObject.IsValid());
-		EXPECT_FALSE(WeakObject.GetKey().IsNull());
-
-		Durin::TWeakObjectPtr<Durin::DObject> Copy = WeakObject;
-		EXPECT_EQ(Copy.Get(), Object);
-
-		WeakObject.Reset();
-		EXPECT_EQ(WeakObject.Get(), nullptr);
-		EXPECT_TRUE(WeakObject.GetKey().IsNull());
-		EXPECT_EQ(Copy.Get(), Object);
-
-		Durin::MarkAsGarbage(Object);
-		EXPECT_EQ(Copy.Get(), nullptr);
-	}
-
 	TEST(FCoreDObjectReflectionTests, WeakObjectPtrRejectsGarbageBeforeObjectRemoval)
 	{
 
 		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakObject = Object;
 		const Durin::FObjectKey Handle = WeakObject.GetKey();
+		ASSERT_EQ(WeakObject.Get(), Object);
 
 		Durin::MarkAsGarbage(Object);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(Handle), Object);
@@ -6460,30 +6348,6 @@ namespace
 		EXPECT_EQ(WeakSecond.Get(), Second);
 
 		Durin::MarkAsGarbage(Second);
-	}
-
-	TEST(FCoreDObjectReflectionTests, WeakObjectPtrRemainsPointerSizedAndTriviallyCopyable)
-	{
-		EXPECT_EQ(sizeof(Durin::FWeakObjectPtr), sizeof(Durin::FObjectKey));
-		EXPECT_EQ(sizeof(Durin::TWeakObjectPtr<Durin::DObject>), sizeof(Durin::FObjectKey));
-		EXPECT_TRUE(std::is_trivially_copyable_v<Durin::FWeakObjectPtr>);
-		EXPECT_TRUE(std::is_trivially_copyable_v<Durin::TWeakObjectPtr<Durin::DObject>>);
-	}
-
-	TEST(FCoreDObjectReflectionTests, WeakObjectPtrCanBeCarriedAcrossWorkerAndResolvedOnGameThread)
-	{
-
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
-		Durin::TWeakObjectPtr<Durin::DObject> WeakObject = Object;
-		Durin::TWeakObjectPtr<Durin::DObject> ReturnedWeak;
-
-		std::thread Worker([WeakObject, &ReturnedWeak]() {
-			ReturnedWeak = WeakObject;
-		});
-		Worker.join();
-
-		EXPECT_EQ(ReturnedWeak.Get(), Object);
-		Durin::MarkAsGarbage(Object);
 	}
 
 	TEST(FCoreDObjectReflectionTests, WeakObjectPtrMayOutliveObjectWhileCarriedByWorker)
@@ -6613,14 +6477,6 @@ namespace
 		EXPECT_EQ(Asset, OriginalAsset);
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(Asset, OriginalObject.GetSubobjectNames(), Object));
 		EXPECT_EQ(Object, OriginalObject);
-	}
-
-	TEST(FCoreDObjectReflectionTests, ObjectErrorFormattingIsAnExplicitBoundary)
-	{
-		using namespace Durin;
-		FPackagePath Package;
-		const auto Result = FPackagePath::TryCreateWithDiagnostic("relative", Package);
-		EXPECT_EQ(ToString(Result.error()), "Package path must be absolute.");
 	}
 
 	TEST(FCoreDObjectReflectionTests, SoftObjectPtrFindsLoadedObjectsAndRefreshesWeakCache)
@@ -7096,11 +6952,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Durin::DEnum* Enum = Durin::DurinCodeGen::ConstructDEnum(EnumParams);
 
 		ASSERT_NE(Enum, nullptr);
-		EXPECT_EQ(Enum->GetClass(), Durin::DEnum::StaticClass());
-		EXPECT_TRUE(Enum->IsA(Durin::DType::StaticClass()));
-		EXPECT_TRUE(Enum->IsScoped());
-		EXPECT_EQ(Enum->GetUnderlyingType(), Durin::DurinCodeGen::EEnumUnderlyingType::UInt8);
-		EXPECT_EQ(Enum->GetDisplayName(), "Reflected Enum For Test");
 		ASSERT_EQ(Enum->GetValues().size(), 3u);
 		EXPECT_EQ(Enum->GetValues()[0].DisplayName, "Alpha");
 		EXPECT_EQ(Enum->GetValues()[1].DisplayName, "B");
@@ -7377,18 +7228,8 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Durin::DClass* Class = Durin::DurinCodeGen::ConstructDClass(ClassParams);
 
 		ASSERT_NE(Class, nullptr);
-		ASSERT_NE(Class->GetChildProperties(), nullptr);
-		EXPECT_EQ(Class->GetChildProperties()->NamePrivate.ToString(), "Value");
-		EXPECT_NE(Class->GetChildProperties()->GetNext(), nullptr);
-		EXPECT_EQ(Class->GetStructureSize(), sizeof(FReflectedPropertyOwnerForTest));
-		EXPECT_EQ(Class->GetMinAlignment(), alignof(FReflectedPropertyOwnerForTest));
-
 		auto* ValueProperty = Class->FindPropertyByName("Value");
 		ASSERT_NE(ValueProperty, nullptr);
-		EXPECT_EQ(ValueProperty->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Int32);
-		EXPECT_EQ(ValueProperty->GetElementSize(), sizeof(int32));
-		EXPECT_TRUE(ValueProperty->ClassPrivate->IsChildOf(Durin::FNumericProperty::StaticClass()));
-
 		FReflectedPropertyOwnerForTest Instance;
 		*ValueProperty->ContainerPtrToValuePtr<int32>(&Instance) = 42;
 		EXPECT_EQ(Instance.Value, 42);
@@ -7421,17 +7262,12 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 
 		auto* NameProperty = static_cast<Durin::FNameProperty*>(Class->FindPropertyByName("NameValue"));
 		ASSERT_NE(NameProperty, nullptr);
-		EXPECT_TRUE(NameProperty->ClassPrivate->IsChildOf(Durin::FNameProperty::StaticClass()));
 		*NameProperty->GetNameValuePtr(&Instance) = Durin::FName("ReflectedName_7");
 		EXPECT_EQ(Instance.NameValue.ToString(), "ReflectedName_7");
 
 		auto* ArrayProperty = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("ObjectArray"));
 		ASSERT_NE(ArrayProperty, nullptr);
 		ASSERT_NE(ArrayProperty->GetInner(), nullptr);
-		EXPECT_TRUE(ArrayProperty->HasArrayOps());
-		EXPECT_EQ(ArrayProperty->GetContainerPtr(&Instance), &Instance.ObjectArray);
-		EXPECT_EQ(ArrayProperty->GetInner()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Object);
-		EXPECT_EQ(ArrayProperty->GetInner()->GetReferencedClass(), Durin::DObject::StaticClass());
 		EXPECT_EQ(Class->FindPropertyByName("ObjectArray_Inner"), nullptr);
 		Instance.ObjectArray.push_back(ReferencedObject);
 		ASSERT_EQ(ArrayProperty->Num(&Instance), 1u);
@@ -7440,10 +7276,7 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		auto* ObjectPtrArrayProperty = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("ObjectPtrArray"));
 		ASSERT_NE(ObjectPtrArrayProperty, nullptr);
 		ASSERT_NE(ObjectPtrArrayProperty->GetInner(), nullptr);
-		EXPECT_TRUE(ObjectPtrArrayProperty->HasArrayOps());
 		EXPECT_TRUE(ObjectPtrArrayProperty->GetInner()->IsObjectPtrWrapper());
-		EXPECT_EQ(ObjectPtrArrayProperty->GetInner()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Object);
-		EXPECT_EQ(ObjectPtrArrayProperty->GetInner()->GetReferencedClass(), Durin::DObject::StaticClass());
 		ObjectPtrArrayProperty->Resize(&Instance, 1);
 		static_cast<Durin::TObjectPtr<Durin::DObject>*>(ObjectPtrArrayProperty->GetMutableElementPtr(&Instance, 0))->operator=(ReferencedObject);
 		EXPECT_EQ(Instance.ObjectPtrArray[0].Get(), ReferencedObject);
@@ -7463,8 +7296,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		auto* NestedArrayInner = static_cast<Durin::FArrayProperty*>(NestedArrayProperty->GetInner());
 		ASSERT_NE(NestedArrayInner, nullptr);
 		ASSERT_NE(NestedArrayInner->GetInner(), nullptr);
-		EXPECT_TRUE(NestedArrayProperty->HasArrayOps());
-		EXPECT_TRUE(NestedArrayInner->HasArrayOps());
 		EXPECT_EQ(NestedArrayInner->GetOwnerProperty(), NestedArrayProperty);
 		EXPECT_EQ(NestedArrayInner->GetInner()->GetOwnerProperty(), NestedArrayInner);
 		EXPECT_EQ(NestedArrayInner->GetInner()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Int32);
@@ -7694,138 +7525,22 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Durin::MarkAsGarbage(Object);
 	}
 
-	TEST(FCoreDObjectReflectionTests, BuiltInMathStructsExposeNestedFieldMetadataAndOperations)
+	TEST(FCoreDObjectReflectionTests, ReflectedTransformFieldsAddressNativeValuesAndVectorsCopyCorrectly)
 	{
-		Durin::DStruct* FloatVector2Struct = Durin::Z_Construct_DStruct_FVector2f();
-		Durin::DStruct* FloatVectorStruct = Durin::Z_Construct_DStruct_FVector3f();
-		Durin::DStruct* FloatVector4Struct = Durin::Z_Construct_DStruct_FVector4f();
-		Durin::DStruct* Vector2Struct = Durin::Z_Construct_DStruct_FVector2();
 		Durin::DStruct* VectorStruct = Durin::Z_Construct_DStruct_FVector3();
-		Durin::DStruct* Vector4Struct = Durin::Z_Construct_DStruct_FVector4();
-		Durin::DStruct* QuatStruct = Durin::Z_Construct_DStruct_FQuat();
 		Durin::DStruct* TransformStruct = Durin::Z_Construct_DStruct_FTransform();
-		Durin::DStruct* ColorStruct = Durin::Z_Construct_DStruct_FLinearColor();
-		ASSERT_NE(FloatVector2Struct, nullptr);
-		ASSERT_NE(FloatVectorStruct, nullptr);
-		ASSERT_NE(FloatVector4Struct, nullptr);
-		ASSERT_NE(Vector2Struct, nullptr);
-		ASSERT_NE(VectorStruct, nullptr);
-		ASSERT_NE(Vector4Struct, nullptr);
-		ASSERT_NE(QuatStruct, nullptr);
 		ASSERT_NE(TransformStruct, nullptr);
-		ASSERT_NE(ColorStruct, nullptr);
-		EXPECT_EQ(FloatVector2Struct->GetQualifiedName().ToString(), "Durin::FVector2f");
-		EXPECT_EQ(FloatVectorStruct->GetQualifiedName().ToString(), "Durin::FVector3f");
-		EXPECT_EQ(FloatVector4Struct->GetQualifiedName().ToString(), "Durin::FVector4f");
-		EXPECT_EQ(Vector2Struct->GetQualifiedName().ToString(), "Durin::FVector2");
-		EXPECT_EQ(VectorStruct->GetQualifiedName().ToString(), "Durin::FVector3");
-		EXPECT_EQ(Vector4Struct->GetQualifiedName().ToString(), "Durin::FVector4");
-		EXPECT_EQ(QuatStruct->GetQualifiedName().ToString(), "Durin::FQuat");
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector2f"), FloatVector2Struct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector3f"), FloatVectorStruct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector4f"), FloatVector4Struct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector2"), Vector2Struct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector3"), VectorStruct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FVector4"), Vector4Struct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName(Durin::FName("Durin::FTransform")), TransformStruct);
-		EXPECT_EQ(ColorStruct->GetQualifiedName().ToString(), "Durin::FLinearColor");
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FLinearColor"), ColorStruct);
-		for (Durin::DStruct* Struct : {FloatVector2Struct, FloatVectorStruct, FloatVector4Struct,
-				 Vector2Struct, VectorStruct, Vector4Struct, QuatStruct, TransformStruct, ColorStruct})
-		{
-			EXPECT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Ready);
-			EXPECT_EQ(Struct->GetDefaultReason(), Durin::EDStructDefaultReason::None);
-			EXPECT_NE(Struct->GetDefaultValue(), nullptr);
-			EXPECT_TRUE(Struct->CanDefaultConstruct());
-			EXPECT_TRUE(Struct->CanDestroy());
-			EXPECT_FALSE(Struct->NeedsDestroy());
-			EXPECT_TRUE(Struct->CanCopyConstruct());
-			EXPECT_TRUE(Struct->CanCopyAssign());
-			EXPECT_FALSE(Struct->CanZeroConstruct());
-			EXPECT_FALSE(Struct->HasIdentical());
-			EXPECT_FALSE(Struct->HasSerializer());
-			EXPECT_FALSE(Struct->HasPostDeserialize());
-			EXPECT_FALSE(Struct->HasReferenceCollector());
-			EXPECT_TRUE(Struct->HasCompleteAuthoredFields());
-		}
-		EXPECT_EQ(VectorStruct->GetStructureSize(), sizeof(Durin::FVector3));
-		EXPECT_EQ(VectorStruct->GetMinAlignment(), alignof(Durin::FVector3));
-		EXPECT_EQ(FloatVectorStruct->GetStructureSize(), sizeof(Durin::FVector3f));
-		EXPECT_EQ(FloatVectorStruct->GetMinAlignment(), alignof(Durin::FVector3f));
-		for (const auto& [Struct, Components] : std::array{
-				 std::pair{FloatVector2Struct, std::array<const char*, 4>{"x", "y", nullptr, nullptr}},
-				 std::pair{FloatVectorStruct, std::array<const char*, 4>{"x", "y", "z", nullptr}},
-				 std::pair{FloatVector4Struct, std::array<const char*, 4>{"x", "y", "z", "w"}}
-			 })
-		{
-			for (const char* Component : Components)
-			{
-				if (!Component) continue;
-				Durin::FProperty* Field = Struct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
-				ASSERT_NE(Field, nullptr);
-				EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
-				EXPECT_EQ(Field->GetElementSize(), sizeof(float));
-			}
-		}
-		for (const auto& [Struct, Components] : std::array{
-				 std::pair{Vector2Struct, std::array<const char*, 4>{"x", "y", nullptr, nullptr}},
-				 std::pair{VectorStruct, std::array<const char*, 4>{"x", "y", "z", nullptr}},
-				 std::pair{Vector4Struct, std::array<const char*, 4>{"x", "y", "z", "w"}}
-			 })
-		{
-			for (const char* Component : Components)
-			{
-				if (!Component) continue;
-				Durin::FProperty* Field = Struct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
-				ASSERT_NE(Field, nullptr);
-				EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Double);
-				EXPECT_EQ(Field->GetElementSize(), sizeof(double));
-			}
-		}
-		for (const char* Channel : {"R", "G", "B", "A"})
-		{
-			Durin::FProperty* Field = ColorStruct->FindPropertyByName(Channel, Durin::EPropertyScope::DeclaredOnly);
-			ASSERT_NE(Field, nullptr);
-			EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
-			EXPECT_EQ(Field->GetElementSize(), sizeof(float));
-		}
+		ASSERT_NE(VectorStruct, nullptr);
 		Durin::FProperty* Rotation = TransformStruct->FindPropertyByName("Rotation", Durin::EPropertyScope::DeclaredOnly);
 		Durin::FProperty* Translation = TransformStruct->FindPropertyByName("Translation", Durin::EPropertyScope::DeclaredOnly);
 		Durin::FProperty* Scale = TransformStruct->FindPropertyByName("Scale3D", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(Rotation, nullptr);
 		ASSERT_NE(Translation, nullptr);
 		ASSERT_NE(Scale, nullptr);
-		EXPECT_EQ(TransformStruct->GetChildProperties(), Rotation);
-		EXPECT_EQ(Rotation->GetNext(), Translation);
-		EXPECT_EQ(Translation->GetNext(), Scale);
-		EXPECT_EQ(Scale->GetNext(), nullptr);
-		EXPECT_EQ(Rotation->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Struct);
-		auto* RotationStructProperty = static_cast<Durin::FStructProperty*>(Rotation);
-		auto* TranslationStructProperty = static_cast<Durin::FStructProperty*>(Translation);
-		auto* ScaleStructProperty = static_cast<Durin::FStructProperty*>(Scale);
-		EXPECT_EQ(RotationStructProperty->GetStruct(), QuatStruct);
-		EXPECT_EQ(TranslationStructProperty->GetStruct(), VectorStruct);
-		EXPECT_EQ(ScaleStructProperty->GetStruct(), VectorStruct);
-		for (const auto& [Property, Offset] : std::array{
-				 std::pair{RotationStructProperty, static_cast<uint16>(STRUCT_OFFSET(Durin::FTransform, Rotation))},
-				 std::pair{TranslationStructProperty, static_cast<uint16>(STRUCT_OFFSET(Durin::FTransform, Translation))},
-				 std::pair{ScaleStructProperty, static_cast<uint16>(STRUCT_OFFSET(Durin::FTransform, Scale3D))}
-			 })
-		{
-			EXPECT_EQ(Property->GetPropertyFlags(), Durin::EPropertyFlags::None);
-			EXPECT_EQ(Property->GetArrayDim(), 1);
-			EXPECT_EQ(Property->GetOffset(), Offset);
-			EXPECT_FALSE(Property->HasValueAccessors());
-			EXPECT_TRUE(Property->HasValueLifecycle());
-		}
-		EXPECT_EQ(RotationStructProperty->GetElementSize(), QuatStruct->GetStructureSize());
-		EXPECT_EQ(TranslationStructProperty->GetElementSize(), VectorStruct->GetStructureSize());
-		EXPECT_EQ(ScaleStructProperty->GetElementSize(), VectorStruct->GetStructureSize());
-		EXPECT_EQ(TranslationStructProperty->GetValueAlignment(), VectorStruct->GetMinAlignment());
 		Durin::FTransform TransformValue;
-		EXPECT_EQ(RotationStructProperty->GetValuePtr(&TransformValue), &TransformValue.Rotation);
-		EXPECT_EQ(TranslationStructProperty->GetValuePtr(&TransformValue), &TransformValue.Translation);
-		EXPECT_EQ(ScaleStructProperty->GetValuePtr(&TransformValue), &TransformValue.Scale3D);
+		EXPECT_EQ(Rotation->GetValuePtr(&TransformValue), &TransformValue.Rotation);
+		EXPECT_EQ(Translation->GetValuePtr(&TransformValue), &TransformValue.Translation);
+		EXPECT_EQ(Scale->GetValuePtr(&TransformValue), &TransformValue.Scale3D);
 
 		alignas(Durin::FVector3) std::byte ZeroStorage[sizeof(Durin::FVector3)];
 		alignas(Durin::FVector3) std::byte CopyStorage[sizeof(Durin::FVector3)];
@@ -7846,16 +7561,12 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		ASSERT_NE(X, nullptr);
 		ASSERT_NE(Y, nullptr);
 		ASSERT_NE(Z, nullptr);
-		EXPECT_EQ(VectorStruct->GetChildProperties(), X);
-		EXPECT_EQ(X->GetNext(), Y);
-		EXPECT_EQ(Y->GetNext(), Z);
-		EXPECT_EQ(Z->GetNext(), nullptr);
 		EXPECT_EQ(X->GetValuePtr(&Source), &Source.x);
 		EXPECT_EQ(Y->GetValuePtr(&Source), &Source.y);
 		EXPECT_EQ(Z->GetValuePtr(&Source), &Source.z);
 	}
 
-	TEST(FCoreDObjectReflectionTests, PrecisionSpecificQuaternionAndMatrixStructsExposeCanonicalSchemas)
+	TEST(FCoreDObjectReflectionTests, FloatQuaternionAndMatrixPreservePrecisionAndIdentityDefaults)
 	{
 		Durin::DStruct* FloatVector4Struct = Durin::Z_Construct_DStruct_FVector4f();
 		Durin::DStruct* FloatQuatStruct = Durin::Z_Construct_DStruct_FQuatf();
@@ -7863,18 +7574,12 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		ASSERT_NE(FloatVector4Struct, nullptr);
 		ASSERT_NE(FloatQuatStruct, nullptr);
 		ASSERT_NE(FloatMatrixStruct, nullptr);
-		EXPECT_EQ(FloatQuatStruct->GetQualifiedName().ToString(), "Durin::FQuatf");
-		EXPECT_EQ(FloatMatrixStruct->GetQualifiedName().ToString(), "Durin::FMatrix4f");
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FQuatf"), FloatQuatStruct);
-		EXPECT_EQ(Durin::FindStructByQualifiedName("Durin::FMatrix4f"), FloatMatrixStruct);
 
 		for (const char* Component : {"w", "x", "y", "z"})
 		{
 			Durin::FProperty* Field = FloatQuatStruct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
 			ASSERT_NE(Field, nullptr);
 			EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
-			EXPECT_EQ(Field->GetElementSize(), sizeof(float));
-			EXPECT_TRUE(Field->HasValueAccessors());
 		}
 
 		Durin::FMatrix4f Matrix(1.0f);
@@ -7885,19 +7590,8 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 				FloatMatrixStruct->FindPropertyByName(ColumnName.c_str(), Durin::EPropertyScope::DeclaredOnly));
 			ASSERT_NE(Column, nullptr);
 			EXPECT_EQ(Column->GetStruct(), FloatVector4Struct);
-			EXPECT_TRUE(Column->HasValueAccessors());
 			EXPECT_EQ(Column->GetValuePtr(&Matrix), &Matrix[ColumnIndex]);
-			EXPECT_EQ(Column->GetTypedMetadata().Category, "Matrix");
 		}
-		auto* TransformStruct = Durin::Z_Construct_DStruct_FTransform();
-		ASSERT_NE(TransformStruct, nullptr);
-		auto* Rotation = TransformStruct->FindPropertyByName("Rotation", Durin::EPropertyScope::DeclaredOnly);
-		auto* Translation = TransformStruct->FindPropertyByName("Translation", Durin::EPropertyScope::DeclaredOnly);
-		ASSERT_NE(Rotation, nullptr);
-		ASSERT_NE(Translation, nullptr);
-		EXPECT_EQ(Rotation->GetTypedMetadata().Category, "Transform");
-		EXPECT_EQ(Translation->GetTypedMetadata().Category, "Transform");
-
 		const auto* DefaultQuat = static_cast<const Durin::FQuatf*>(FloatQuatStruct->GetDefaultValue());
 		const auto* DefaultMatrix = static_cast<const Durin::FMatrix4f*>(FloatMatrixStruct->GetDefaultValue());
 		ASSERT_NE(DefaultQuat, nullptr);

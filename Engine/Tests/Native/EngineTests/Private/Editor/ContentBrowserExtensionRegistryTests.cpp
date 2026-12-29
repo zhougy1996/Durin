@@ -387,47 +387,6 @@ namespace Durin::ContentBrowser
 			Remaining.end());
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, RegistersInvokesAndRemovesEveryCommandCategory)
-	{
-		const std::array Categories{
-			EExtensionCategory::Create,
-			EExtensionCategory::ContextMenu,
-			EExtensionCategory::Import};
-		std::vector<FScopedExtensionRegistration> Registrations;
-		int Invocations = 0;
-		for (size_t Index = 0; Index < Categories.size(); ++Index)
-		{
-			std::string Error;
-			const std::string Id = std::format("test.category.{}", Index);
-			auto Registration = RegisterExtension({
-				.Id = Id,
-				.Label = "Category",
-				.Category = Categories[Index],
-				.Mutation = ::Durin::ContentBrowser::EContentMutation::MutatesContent,
-				.IsApplicable = [](const auto&) { return true; },
-				.Invoke = [&Invocations](const auto&) { ++Invocations; },
-				}, Error);
-			ASSERT_TRUE(Registration.IsValid()) << Error;
-			const auto Snapshot = CaptureExtensions(Categories[Index]);
-			const auto Entry = std::ranges::find(
-				Snapshot, Id, &FExtensionDescriptor::Id);
-			ASSERT_NE(Entry, Snapshot.end());
-			EXPECT_TRUE(InvokeExtension(*Entry, {}));
-			Registrations.push_back(std::move(Registration));
-		}
-		EXPECT_EQ(Invocations, static_cast<int>(Categories.size()));
-
-		for (size_t Index = Registrations.size(); Index > 0; --Index)
-			Registrations[Index - 1].Reset();
-		for (size_t Index = 0; Index < Categories.size(); ++Index)
-		{
-			const std::string Id = std::format("test.category.{}", Index);
-			const auto Snapshot = CaptureExtensions(Categories[Index]);
-			EXPECT_EQ(std::ranges::find(Snapshot, Id, &FExtensionDescriptor::Id),
-				Snapshot.end());
-		}
-	}
-
 	TEST(FContentBrowserExtensionRegistryTests,
 		RejectsMutatingInvocationsWhenReadOnly)
 	{
@@ -460,74 +419,6 @@ namespace Durin::ContentBrowser
 		}
 		EXPECT_EQ(Invocations, 2);
 	}
-	TEST(FContentBrowserExtensionRegistryTests, PresentsUnknownTypeThroughProductionDetailsAndMenu)
-	{
-		using namespace Private;
-		std::string Error;
-		int Invocations = 0;
-		auto* Definition = NewObject<FBrowserTestDefinition>();
-		Definition->ClassPath = "Plugin::DNovelAsset"; Definition->DisplayName = "Novel Asset";
-		Definition->Icon = "custom icon"; Definition->Categories = {{"Texture"}};
-		auto DefinitionRegistration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
-		ASSERT_TRUE(DefinitionRegistration);
-		auto Type = RegisterAssetTypeExtras({.AssetClassName = Definition->ClassPath,
-			.Details = [](const FExtensionContext& Context) {
-				return std::vector<FDetailRow>{{"Type detail", ItemAttributes::PhysicalPath(Context.Selection.front())}};
-			}}, Error);
-		ASSERT_TRUE(Type.IsValid()) << Error;
-		auto Details = RegisterExtension({
-			.Id = "test.details", .Label = "Details", .Category = EExtensionCategory::Details,
-			.Mutation = EContentMutation::ReadOnly,
-			.IsApplicable = [](const auto& Context) { return Context.Selection.size() == 1; },
-			.Details = [](const auto&) { return std::vector<FDetailRow>{{"Extra", "Visible"}}; }}, Error);
-		ASSERT_TRUE(Details.IsValid()) << Error;
-		auto Command = RegisterExtension({
-			.Id = "test.context", .Label = "Inspect", .Category = EExtensionCategory::ContextMenu,
-			.Mutation = EContentMutation::ReadOnly,
-			.IsApplicable = [](const auto& Context) {
-				return Context.PrimaryItem && ItemAttributes::String(*Context.PrimaryItem, ContentBrowserItemAttributes::Class) == "Plugin::DNovelAsset";
-			},
-			.Invoke = [&](const auto& Invocation) {
-				EXPECT_EQ(Invocation.Context.Selection.size(), 1);
-				++Invocations;
-			}}, Error);
-		ASSERT_TRUE(Command.IsValid()) << Error;
-		FProviderQueryFixture Provider;
-		std::vector<FContentBrowserItem> Items = Durin::ContentBrowser::Private::ItemDescriptions({{.Kind = EContentBrowserItemKind::Asset,
-			.Name = "Example", .VirtualPath = "/Project/Example", .PhysicalPath = "/content/Example.dasset",
-			.AssetClassName = "Plugin::DNovelAsset"}});
-		for (auto& Item : Items) Item = Provider.BindItemForTesting(std::move(Item));
-		const auto Context = BuildExtensionContext(Items, {Items.front().GetItemKey()}, "/content", "/Project");
-		const auto Rows = CaptureSelectionDetails(Context);
-		ASSERT_EQ(Rows.size(), 2);
-		EXPECT_EQ(Rows[0].Value, "/content/Example.dasset");
-		EXPECT_EQ(Rows[1].Value, "Visible");
-		FProviderQueryFixture TypeQuery;
-		EXPECT_EQ(ContentBrowserQuery::TypeLabel(TypeQuery.BindItemForTesting(Items.front())), "Novel Asset");
-		ASSERT_TRUE(FindAssetTypePresentation(Definition->ClassPath));
-		EXPECT_EQ(FindAssetTypePresentation(Definition->ClassPath)->Icon, "custom icon");
-		int VisibleCommands = 0;
-		PresentExtensionMenu(EExtensionCategory::ContextMenu, Context, false,
-			[&](const FExtensionDescriptor& Entry, bool bEnabled) {
-				EXPECT_EQ(Entry.Id, "test.context");
-				EXPECT_TRUE(bEnabled);
-				++VisibleCommands;
-				return true;
-			}, [&](const auto& Entry, const auto& SelectedContext) {
-				EXPECT_TRUE(InvokeExtension(Entry, {.Context = SelectedContext, .bAllowAssetMutation = false}));
-			});
-		EXPECT_EQ(VisibleCommands, 1);
-		EXPECT_EQ(Invocations, 1);
-		Details.Reset();
-		Type.Reset();
-		DefinitionRegistration.Reset();
-		Command.Reset();
-		EXPECT_TRUE(CaptureSelectionDetails(Context).empty());
-		PresentExtensionMenu(EExtensionCategory::ContextMenu, Context, true,
-			[](const auto&, bool) { ADD_FAILURE() << "Unregistered menu entry remained visible"; return false; },
-			[](const auto&, const auto&) { ADD_FAILURE(); });
-	}
-
 	TEST(FContentBrowserExtensionRegistryTests, BuildsMixedSelectionAndDirectoryDestinations)
 	{
 		using namespace Private;

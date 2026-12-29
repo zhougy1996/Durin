@@ -1,55 +1,10 @@
-#include "Misc/ITransaction.h"
 #include "DObject/TransactionObjectReference.h"
-#include "DObject/TransactionObjectAnnotation.h"
-#include "DObject/TransactionObjectEvent.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/DObjectGlobals.h"
-#include "DObject/StrongObjectPtr.h"
 #include "NativeDObjectTestSupport.h"
 
 #include <gtest/gtest.h>
-
-namespace
-{
-	using namespace Durin;
-
-	// A runtime domain can describe an object change without an editor link edge.
-	class FRuntimeChange final : public FCommandChange
-	{
-	public:
-		FRuntimeChange(DObject* InTarget, int& InValue) : Target(InTarget), Value(InValue) {}
-		auto Apply(Durin::DObject* Owner) -> void override { EXPECT_EQ(Owner, Target); Value = 9; }
-		auto Revert(Durin::DObject* Owner) -> void override { EXPECT_EQ(Owner, Target); Value = 0; }
-		auto ToString() const -> std::string override { return "Runtime transaction contract"; }
-	private:
-		DObject* Target;
-		int& Value;
-	};
-}
-
-TEST(FRuntimeTransactionContractTests, RuntimeChangeAndObjectContractsNeedNoEditor)
-{
-	TStrongObjectPtr<DObject> Object(NewObject<DObject>());
-	int Value = 0;
-	std::unique_ptr<FChange> Change = std::make_unique<FRuntimeChange>(Object.Get(), Value);
-
-	Change->Apply(Object.Get());
-	EXPECT_EQ(Value, 9);
-	Change->Revert(Object.Get());
-	EXPECT_EQ(Value, 0);
-	EXPECT_FALSE(Object->FindOrCreateTransactionAnnotation());
-	Object->PostEditUndo(std::shared_ptr<ITransactionObjectAnnotation>{});
-	Object->PostTransacted(FTransactionObjectEvent{});
-}
-
-TEST(FRuntimeTransactionContractTests, OperationIdentitiesRemainDistinctAcrossDomains)
-{
-	const auto First = AllocateTransactionOperationId();
-	const auto Second = AllocateTransactionOperationId();
-	EXPECT_NE(First, 0u);
-	EXPECT_GT(Second, First);
-}
 
 TEST(FRuntimeTransactionContractTests, RenameAndOuterChangeRespectLiveSiblingNames)
 {

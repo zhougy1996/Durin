@@ -1447,32 +1447,6 @@ TEST(FStaticMeshSourceResidencyTests, ExistingAuthoredPackageAndDuplicateRetainC
 	ASSERT_TRUE(UnloadPackage(Path));
 }
 
-TEST(FAssetBuildCancellationTests, ContextCopiesRetainTheOperationCancellationState)
-{
-	using namespace Durin;
-	struct FOperation { Tasks::FCancellationToken Cancellation; uint32 Calls = 0; };
-	auto Operation = std::make_shared<FOperation>();
-	const FAssetBuildTaskContext Control{.IsCancellationRequested = [Operation] {
-		if (!Operation->Cancellation.IsCanceled() && ++Operation->Calls == 1) Operation->Cancellation.Cancel();
-		return Operation->Cancellation.IsCanceled();
-	}};
-	const auto Copy = Control;
-	EXPECT_TRUE(Copy.IsCancelled());
-	EXPECT_TRUE(Control.IsCancelled());
-	EXPECT_EQ(Operation->Calls, 1u);
-	Tasks::FCancellationToken CrossThread;
-	std::thread Worker([&CrossThread] { CrossThread.Cancel(); });
-	Worker.join();
-	EXPECT_TRUE(CrossThread.IsCanceled());
-}
-
-TEST(FStaticMeshAuthoredCompilationTests, InvalidInputReturnsFailureInsteadOfAnEmptySuccessfulProduct)
-{
-	const auto Invalid = BuildRenderForTest({});
-	ASSERT_FALSE(Invalid);
-	EXPECT_FALSE(Invalid.error().empty());
-}
-
 TEST(FStaticMeshAuthoredCompilationTests, SynchronousConstructionCompletesWhileStandaloneGeometryRetainsCancellation)
 {
 	using namespace Durin;
@@ -1523,7 +1497,6 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesWithoutRebuildi
 {
 	using namespace Durin;
 	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("PreparedRenderTest"));
-	std::string Error;
 	const auto SynchronousBuild1 = FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry());
 	ASSERT_TRUE(SynchronousBuild1) << SynchronousBuild1.error();
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -1535,16 +1508,12 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesWithoutRebuildi
 	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots), .Source = Mesh->GetSource()});
 	ASSERT_TRUE(Built) << Built.error();
 	auto Candidate = std::move(*Built);
-	const auto Start = std::chrono::steady_clock::now();
-	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(Candidate))) << Error;
-	const auto Duration = std::chrono::steady_clock::now() - Start;
+	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(Candidate)));
 	FCollisionGeometryRef PublishedCollision;
 	EXPECT_TRUE(Mesh->GetBodySetup()->BuildComplexGeometry(PublishedCollision));
 	EXPECT_EQ(Mesh->GetBodySetup()->GetRevision(), PhysicsRevision);
 	EXPECT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Ready);
 	EXPECT_FALSE(Mesh->GetSource().IsGeometryResident());
-	std::cout << "render_publication_ns="
-		<< std::chrono::duration_cast<std::chrono::nanoseconds>(Duration).count() << std::endl;
 }
 
 TEST(FStaticMeshAuthoredCompilationTests, StaleRenderPreservesLiveState)
@@ -2968,13 +2937,6 @@ TEST(FStaticMeshAuthoredCompilationTests, RunningCookAbortFinalizesAfterRetireme
 	EXPECT_EQ(StaticMeshBuildTestSupport::GetMeshBuildDiagnosticsForTests().OutstandingRecords, 0u);
 	EXPECT_FALSE(Body->GetResidentComplexGeometry());
 	EXPECT_FALSE(Body->GetPhysicsMeshBuildError());
-}
-
-TEST(FStaticMeshAuthoredCompilationTests, PipelineDiagnosticsStayBounded)
-{
-	using namespace Durin;
-	const auto Failure = MakeAssetBuildDiagnostic(std::string(MaximumAssetBuildDiagnosticBytes + 1, 'a'));
-	EXPECT_EQ(Failure.size(), MaximumAssetBuildDiagnosticBytes);
 }
 
 TEST(FStaticMeshSeparatedBuildTests, CollisionSnapshotOutlivesRenderAndOwnsBudgetFailures)

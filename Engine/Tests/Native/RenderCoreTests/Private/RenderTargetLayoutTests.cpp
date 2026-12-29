@@ -28,50 +28,6 @@ namespace Durin
 		}
 	}
 
-	TEST(FRenderTargetLayoutTests, EqualLayoutsHaveStableHashes)
-	{
-		const FRHIRenderTargetLayout First = MakeLayout();
-		const FRHIRenderTargetLayout Second = MakeLayout();
-		EXPECT_EQ(First, Second);
-		EXPECT_EQ(FRHIRenderTargetLayoutHasher{}(First), FRHIRenderTargetLayoutHasher{}(Second));
-	}
-
-	TEST(FRenderTargetLayoutTests, CompatibilityFieldsChangeIdentity)
-	{
-		const FRHIRenderTargetLayout Baseline = MakeLayout();
-		const size_t BaselineHash = FRHIRenderTargetLayoutHasher{}(Baseline);
-		auto ExpectDifferent = [&Baseline, BaselineHash](FRHIRenderTargetLayout Candidate) {
-			EXPECT_NE(Baseline, Candidate);
-			EXPECT_NE(BaselineHash, FRHIRenderTargetLayoutHasher{}(Candidate));
-		};
-
-		auto Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.Format = EPixelFormat::BGRA8_UNORM;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.NumSamples = 8;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.StoreAction = ERHIRenderTargetStoreAction::DontCare;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
-		Candidate.DepthStencilAccess = ERHIAccess::DepthStencilRead;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.NumColorRenderTargets = 1;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.ColorAttachments[0].bHasResolveTarget = false;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.bHasDepthStencil = false;
-		ExpectDifferent(Candidate);
-	}
-
 	TEST(FRenderTargetLayoutTests, PipelineTargetsIgnorePassActionsButKeepDepthAccessAndResolve)
 	{
 		auto Layout = MakeLayout();

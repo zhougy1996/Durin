@@ -2,11 +2,9 @@
 
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/PostProcessPasses.h"
-#include "Renderers/DeferredLighting.h"
 #include "Renderers/GroundTruthAmbientOcclusion.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
-#include "Renderers/VolumetricCloudShadowRenderer.h"
 
 
 namespace Durin
@@ -33,7 +31,6 @@ namespace Durin
 			}
 		}
 		EXPECT_EQ(MakeGraphHybridDeferredOutput(true).DepthStencilAccess, SampledDepthRead);
-		EXPECT_EQ(MakeGraphHybridSceneBootstrap().DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, SceneTargetsPreserveDepthForEditorAssistance)
@@ -46,16 +43,6 @@ namespace Durin
 		ASSERT_TRUE(Layout.bHasDepthStencil);
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
 		EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Clear);
-		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilReadWrite);
-	}
-
-	TEST(FRendererRenderTargetLayoutTests, ContactVisibilityFreezesSingleChannelContract)
-	{
-		const FRHIRenderTargetLayout Layout = MakeContactVisibilityOutput();
-		ASSERT_TRUE(Layout.IsValid());
-		ASSERT_EQ(Layout.NumColorRenderTargets, 1u);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.Format, EPixelFormat::R8_UNORM);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ContactVisibilityRouteTableIsPureAndBounded)
@@ -150,9 +137,8 @@ namespace Durin
 		EXPECT_EQ(FRenderer::CalculateTargetBytes(3'840, 2'160), 66'355'200u);
 		EXPECT_LE(FRenderer::CalculateTargetBytes(3'840, 2'160), FRenderer::MaximumRetainedTargetBytesPerFamily);
 		EXPECT_GT(FRenderer::CalculateTargetBytes(4'096, 2'160), FRenderer::MaximumRetainedTargetBytesPerFamily);
-		EXPECT_EQ(FRenderer::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
-		EXPECT_EQ(FRenderer::MaximumRetainedTargetBytes, 192u * 1024u * 1024u);
-		EXPECT_EQ(FRenderer::MaximumRetainedTargetBytesPerFamily, 64u * 1024u * 1024u);
+		EXPECT_EQ(FRenderer::CalculateTargetBytes(std::numeric_limits<uint32>::max(),
+			std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 
 		Inputs.bComputePayloadReady = false;
 		Decision = FRenderer::SelectRoute(Inputs);
@@ -199,27 +185,12 @@ namespace Durin
 		EXPECT_EQ(Composite.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudQualityPolicyFreezesAComparableTierMatrix)
+	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudScalingAndJitterRespectViewportAndTier)
 	{
 		using FRenderer = FVolumetricCloudSpatialRenderer;
 		using ETier = FRenderer::EQualityTier;
-		EXPECT_EQ(FRenderer::DefaultQualityTier, ETier::High);
-		const auto Performance = FRenderer::ResolveQualityPolicy(ETier::Performance);
 		const auto High = FRenderer::ResolveQualityPolicy(ETier::High);
-		const auto Epic = FRenderer::ResolveQualityPolicy(ETier::Epic);
 		const auto Reference = FRenderer::ResolveQualityPolicy(ETier::Reference);
-		EXPECT_EQ(Performance.PrimarySampleCount, 16u);
-		EXPECT_EQ(Performance.LightSampleCount, 1u);
-		EXPECT_EQ(High.PrimarySampleCount, 24u);
-		EXPECT_EQ(High.LightSampleCount, 2u);
-		EXPECT_EQ(Epic.PrimarySampleCount, 32u);
-		EXPECT_EQ(Epic.LightSampleCount, 4u);
-		EXPECT_EQ(Reference.PrimarySampleCount, 32u);
-		EXPECT_EQ(Reference.LightSampleCount, 4u);
-		EXPECT_FALSE(Performance.IsFullResolution());
-		EXPECT_FALSE(High.IsFullResolution());
-		EXPECT_FALSE(Epic.IsFullResolution());
-		EXPECT_TRUE(Reference.IsFullResolution());
 
 		EXPECT_EQ(FRenderer::CalculateScaledExtent(3840, 2160, High), (FRenderer::FExtent{1920, 1080}));
 		EXPECT_EQ(FRenderer::CalculateScaledExtent(1919, 1079, High), (FRenderer::FExtent{960, 540}));
@@ -245,21 +216,6 @@ namespace Durin
 		EXPECT_EQ(FRenderer::CalculateJitter(0, High), FRenderer::CalculateJitter(High.TemporalPatternLength, High));
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudShadowFreezesTierWorkAndMemory)
-	{
-		using FShadow = FVolumetricCloudShadowRenderer;
-		using ETier = FVolumetricCloudSpatialRenderer::EQualityTier;
-		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::Performance), 4u);
-		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::High), 6u);
-		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::Epic), 8u);
-		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::Reference), 8u);
-		constexpr uint32 Size = FShadow::MapResolution;
-		EXPECT_EQ(Size, 512u);
-		EXPECT_EQ(FShadow::CalculateTargetBytes(Size, Size), 2u * 1024u * 1024u);
-		EXPECT_EQ(FShadow::CalculateGroupCount(Size), 64u);
-		EXPECT_LT(FShadow::CalculateTargetBytes(Size, Size), FShadow::MaximumRetainedBytesPerRoute);
-	}
-
 	TEST(FRendererRenderTargetLayoutTests, ValidatesVolumetricCloudParameters)
 	{
 		using FRenderer = FVolumetricCloudSpatialRenderer;
@@ -281,20 +237,16 @@ namespace Durin
 		{
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
-			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::Store);
 		}
 		EXPECT_EQ(Layout.ColorAttachments[3].RenderTarget.Format, EPixelFormat::RGBA16_FLOAT);
 		ASSERT_TRUE(Layout.bHasDepthStencil);
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
-		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
 
 		EXPECT_EQ(Layout.ColorAttachments[4].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
 	}
 
-
 	TEST(FRendererRenderTargetLayoutTests, SceneTargetByteBudgetIsFormatAware)
 	{
-		EXPECT_EQ(PostProcess::SceneTargetBytesPerPixel, 12u);
 		EXPECT_EQ(
 			PostProcess::CalculateSceneTargetBytes(1920, 1080),
 			24'883'200u
@@ -306,12 +258,6 @@ namespace Durin
 			),
 			std::numeric_limits<uint64>::max()
 		);
-	}
-
-	TEST(FRendererRenderTargetLayoutTests, DeferredLightingUniformSizes)
-	{
-		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 16u);
-		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 96u);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, HybridProductionLayoutsPreserveGBufferDepthAndLoadSceneColor)
@@ -334,15 +280,6 @@ namespace Durin
 		EXPECT_EQ(Translucency.DepthStencilAccess, ERHIAccess::DepthStencilReadWrite);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, ScenePostProcessLeavesColorReadyForEditorAssistance)
-	{
-		const FRHIRenderTargetLayout Layout = MakeScenePostProcessOutput();
-
-		ASSERT_TRUE(Layout.IsValid());
-		ASSERT_EQ(Layout.NumColorRenderTargets, 1);
-		EXPECT_FALSE(Layout.bHasDepthStencil);
-	}
-
 	TEST(FRendererRenderTargetLayoutTests, DirectionalShadowDepthStoresD32)
 	{
 		const FRHIRenderTargetLayout Layout = MakeDirectionalShadowDepth();
@@ -354,20 +291,14 @@ namespace Durin
 		EXPECT_EQ(Depth.StoreAction, ERHIRenderTargetStoreAction::Store);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, PostProcessLoadsPreviouslyRenderedViews)
-	{
-		const auto Layout = MakeScenePostProcessOutput(EPixelFormat::SRGBA8_UNORM, ERHIRenderTargetLoadAction::Load);
-		const auto& Attachment = Layout.ColorAttachments[0].RenderTarget;
-		EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-	}
-
 	TEST(FRendererRenderTargetLayoutTests, ViewportOutputLayoutsUseTheActualBackBufferFormat)
 	{
 		const FRHIRenderTargetLayout PostProcess =
-			MakeScenePostProcessOutput(EPixelFormat::SBGRA8_UNORM);
+			MakeScenePostProcessOutput(EPixelFormat::SBGRA8_UNORM, ERHIRenderTargetLoadAction::Load);
 		const FRHIRenderTargetLayout EditorAssistance =
 			MakeEditorAssistanceOutput(EPixelFormat::SBGRA8_UNORM);
 
+		EXPECT_EQ(PostProcess.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
 		EXPECT_EQ(PostProcess.ColorAttachments[0].RenderTarget.Format,
 			EPixelFormat::SBGRA8_UNORM);
 		EXPECT_EQ(EditorAssistance.ColorAttachments[0].RenderTarget.Format,

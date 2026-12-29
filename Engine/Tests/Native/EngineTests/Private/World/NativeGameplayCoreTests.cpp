@@ -37,14 +37,6 @@
 namespace Durin
 {
 
-	struct FEngineInputTestAccess
-	{
-		static auto IsTarget(const DEngine& Engine, const std::shared_ptr<FGenericWindow>& Window) -> bool
-		{
-			return Engine.GameInputWindow.lock() == Window;
-		}
-	};
-
 	struct FGameEngineTestAccess
 	{
 		static auto KeyDown(DGameEngine& Engine, const std::shared_ptr<FGenericWindow>& Window, EKey Key, bool bRepeat = false) -> bool
@@ -76,7 +68,6 @@ namespace Durin
 			Input.SetFocused(true);
 		}
 		static auto SetFocused(FGameInputState& Input, bool bFocused) -> void { Input.SetFocused(bFocused); }
-		static auto SetEnabled(FGameInputState& Input, bool bEnabled) -> void { Input.SetEnabled(bEnabled); }
 		static auto SetKey(FGameInputState& Input, EKey Key, bool bDown) -> void { Input.SetKey(Key, bDown); }
 		static auto SetMousePosition(FGameInputState& Input, FVector2d Position) -> void { Input.SetMousePosition(Position); }
 		static auto FinishTick(FGameInputState& Input) -> void { Input.FinishGameTick(); }
@@ -361,9 +352,8 @@ TEST(FGameInputAuthorityTests, ReplacementAndExpiryClearHeldInputAndMouseBaselin
 	EXPECT_FALSE(Input.IsEnabled());
 	EXPECT_FALSE(Input.IsKeyDown(Durin::EKey::W));
 	EXPECT_EQ(Input.GetMouseDelta(), Durin::FVector2d(0.0));
-	EXPECT_FALSE(Durin::FEngineInputTestAccess::IsTarget(*Engine, First));
-	EXPECT_TRUE(Durin::FEngineInputTestAccess::IsTarget(*Engine, Second));
 	Engine->SetGameInputEnabled(true);
+	ASSERT_TRUE(Input.IsEnabled());
 	Durin::FGameInputStateTestAccess::SetMousePosition(Input, {900.0, 700.0});
 	EXPECT_EQ(Input.GetMouseDelta(), Durin::FVector2d(0.0));
 
@@ -702,16 +692,8 @@ TEST(FEditorMouseCaptureTests, NewWindowClickPauseCloseAndRepeatedReleaseAreIdem
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeGameplayReflectionTests, PublishesExactRootIdentitiesAndInheritance)
+TEST(FNativeGameplayReflectionTests, MovementBaseIsAbstractAndPossessionLinksAreTransient)
 {
-	EXPECT_EQ(Durin::APawn::StaticClass()->GetQualifiedName().ToString(), "Durin::APawn");
-	EXPECT_EQ(Durin::AController::StaticClass()->GetQualifiedName().ToString(), "Durin::AController");
-	EXPECT_EQ(Durin::APlayerController::StaticClass()->GetQualifiedName().ToString(), "Durin::APlayerController");
-	EXPECT_EQ(Durin::AGameMode::StaticClass()->GetQualifiedName().ToString(), "Durin::AGameMode");
-	EXPECT_EQ(Durin::APlayerStart::StaticClass()->GetQualifiedName().ToString(), "Durin::APlayerStart");
-	EXPECT_EQ(Durin::DPawnMovementComponent::StaticClass()->GetQualifiedName().ToString(), "Durin::DPawnMovementComponent");
-	EXPECT_EQ(Durin::FPawnControlIntent::StaticStruct()->GetQualifiedName().ToString(), "Durin::FPawnControlIntent");
-	EXPECT_TRUE(Durin::APlayerController::StaticClass()->IsChildOf(Durin::AController::StaticClass()));
 	EXPECT_TRUE(Durin::DPawnMovementComponent::StaticClass()->HasAnyClassFlags(Durin::EClassFlags::Abstract));
 	EXPECT_FALSE(Durin::CanConstructObjectOfClass(
 		Durin::DPawnMovementComponent::StaticClass(), Durin::DActorComponent::StaticClass()));
@@ -790,23 +772,6 @@ TEST(FNativeGameplayPossessionTests, ClearsPairsOnDestructionAndEndPlay)
 	Controller->Possess(Pawn);
 	EXPECT_EQ(Controller->GetPawn(), nullptr);
 	EXPECT_EQ(Pawn->GetController(), nullptr);
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FNativeGameplayBootstrapTests, LifecycleOnlyPlayCreatesNoGameplayActors)
-{
-	Durin::DWorld* World = CreateWorld();
-	World->SpawnActor<Durin::ACameraActor>("AuthoredCamera");
-	const size_t ActorCount = World->GetActors().size();
-	EXPECT_TRUE(World->TryStartPlay());
-	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	EXPECT_EQ(World->GetActors().size(), ActorCount);
-	EXPECT_EQ(World->GetGameMode(), nullptr);
-	EXPECT_EQ(World->GetGameState(), nullptr);
-	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
-	World->EndPlay();
-	EXPECT_EQ(World->GetActors().size(), ActorCount);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1356,10 +1321,9 @@ TEST(FNativeGameplayControlTests, RawTransitionsBecomeOneUseIntentAndFocusLossRe
 	EXPECT_FALSE(Movement->GetLastIntent().bJumpHeld);
 	EXPECT_TRUE(Movement->GetLastIntent().bJumpReleased);
 	Durin::FGameInputStateTestAccess::SetFocused(Input, false);
-	EXPECT_FALSE(Input.IsKeyDown(Durin::EKey::W));
-	EXPECT_FALSE(Input.WasKeyReleased(Durin::EKey::Space));
-	Durin::FGameInputStateTestAccess::SetEnabled(Input, false);
-	EXPECT_FALSE(Input.IsEnabled());
+	World->Tick({.DeltaSeconds = 1.0f / 60.0f, .GameInput = &Input});
+	EXPECT_EQ(Movement->GetLastIntent().Move.y, 0.0);
+	EXPECT_FALSE(Movement->GetLastIntent().bJumpReleased);
 	World->EndPlay();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

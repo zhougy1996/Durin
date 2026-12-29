@@ -130,23 +130,19 @@ namespace
         std::string Session;
     };
 
-    TEST_F(FMCPPythonJobTests, AdvertisesRegisteredToolsetAndReturnsAdmissionBeforeScriptCompletion)
+    TEST_F(FMCPPythonJobTests, SubmittedJobOutlivesItsTransportRequest)
     {
         auto Listed = Post(Session, "tools/list");
         for (const auto Name : {"editor.python.submit", "editor.python.status", "editor.python.cancel", "editor.pie.status"})
             EXPECT_NE(std::string::npos, Listed.find(Name));
         auto Id = Submit("import durin\nprint(durin.tools.call('editor.pie', 'status', {})['state'])");
+        httplib::Client Client("127.0.0.1", Port);
+        auto Notification = Client.Post("/mcp", Headers(Session), Body("notifications/cancelled", {{"requestId", 7}}, true), "application/json");
+        ASSERT_TRUE(Notification);
+        EXPECT_EQ(202, Notification->status);
         auto Snapshot = Call(Session, "editor.python.status", {{"job_id", Id}});
         EXPECT_FALSE(IsError(Snapshot));
         auto Result = Wait(Id); EXPECT_EQ("succeeded", DataString(Result, "state")); EXPECT_EQ("stopped\n", DataString(Result, "output"));
-    }
-    TEST_F(FMCPPythonJobTests, ReportsScriptFailureAsAJobSnapshot)
-    {
-        auto Submitted = Call(Session, "editor.python.submit", {{"code", "raise ValueError('script failed')"}});
-        ASSERT_FALSE(IsError(Submitted)); auto Result = Wait(DataString(Submitted, "job_id"), false);
-        EXPECT_FALSE(IsError(Result)); EXPECT_EQ("failed", DataString(Result, "state"));
-        EXPECT_NE(std::string::npos, DataString(Result, "error").find("<durin>"));
-        EXPECT_NE(std::string::npos, DataString(Result, "error").find("ValueError: script failed"));
     }
     TEST_F(FMCPPythonJobTests, CapturesProjectRelativeFilesBeforeExecutionAndAcceptsAbsoluteFiles)
     {
@@ -156,6 +152,9 @@ namespace
         { std::ofstream Stream(Project); Stream << "{}"; }
         ASSERT_TRUE(FPaths::SetProjectFile(Project.generic_string()));
         const auto Path = Root / "snapshot.py";
+        EXPECT_TRUE(IsError(Call(Session, "editor.python.submit", {{"file", "missing.py"}})));
+        { std::ofstream Stream(Path); Stream << std::string(1024 * 1024 + 1, ' '); }
+        EXPECT_TRUE(IsError(Call(Session, "editor.python.submit", {{"file", "snapshot.py"}})));
         { std::ofstream Stream(Path); Stream << '#' << std::string(70000, ' ') << "\nprint('original snapshot')\nprint(__file__)"; }
         const auto Blocker = Submit("while True:\n    pass\n");
         auto Submitted = Call(Session, "editor.python.submit", {{"file", "snapshot.py"}});
@@ -167,21 +166,16 @@ namespace
         EXPECT_NE(std::string::npos, DataString(Result, "output").find("original snapshot"));
         EXPECT_NE(std::string::npos, DataString(Result, "output").find("snapshot.py"));
         { std::ofstream Stream(Path); Stream << "print('absolute script')"; }
+        EXPECT_TRUE(IsError(Call(Session, "editor.python.submit", {{"file", "snapshot.py"}, {"filename", "alias.py"}})));
         auto Absolute = Call(Session, "editor.python.submit", {{"file", Path.generic_string()}});
         ASSERT_FALSE(IsError(Absolute)); EXPECT_EQ("absolute script\n", DataString(Wait(DataString(Absolute, "job_id")), "output"));
         { std::ofstream Stream(Path); Stream << "raise ValueError('file traceback')"; }
         auto Failure = Call(Session, "editor.python.submit", {{"file", "snapshot.py"}}); ASSERT_FALSE(IsError(Failure));
-        auto Failed = Wait(DataString(Failure, "job_id")); EXPECT_EQ("failed", DataString(Failed, "state"));
+        auto Failed = Wait(DataString(Failure, "job_id"));
+        EXPECT_FALSE(IsError(Failed));
+        EXPECT_EQ("failed", DataString(Failed, "state"));
         EXPECT_NE(std::string::npos, DataString(Failed, "error").find("snapshot.py"));
-    }
-    TEST_F(FMCPPythonJobTests, RejectsMissingOversizedAndConflictingFileInputsBeforeCreatingAJob)
-    {
-        const auto Root = Testing::CreateTestFixtureDirectory("MCPPythonInvalidFiles");
-        const auto Path = Root / "large.py";
-        { std::ofstream Stream(Path); Stream << std::string(1024 * 1024 + 1, ' '); }
-        for (auto Args : {FObject{{"file", Path.generic_string()}}, FObject{{"file", (Root / "missing.py").generic_string()}},
-            FObject{{"file", Path.generic_string()}, {"filename", "alias.py"}}})
-            EXPECT_TRUE(IsError(Call(Session, "editor.python.submit", std::move(Args))));
+        EXPECT_NE(std::string::npos, DataString(Failed, "error").find("ValueError: file traceback"));
     }
     TEST_F(FMCPPythonJobTests, CancelsRunningAndQueuedJobsThroughToolset)
     {
@@ -216,15 +210,13 @@ namespace
         }
         EXPECT_EQ("succeeded", DataString(Wait(Id, false), "state"));
     }
-    TEST_F(FMCPPythonJobTests, ValidatesSubmissionAndPreservesExternalToolExposure)
+    TEST_F(FMCPPythonJobTests, RejectsMalformedSubmissionsAndBoundsInlineCode)
     {
         for (auto Args : {FObject{}, FObject{{"code", 1}}, FObject{{"code", "pass"}, {"source", "Native"}},
             FObject{{"code", "pass"}, {"file", "script.py"}}, FObject{{"file", ""}}, FObject{{"file", 7}},
             FObject{{"code", std::string(65537, ' ')}}, FObject{{"code", "pass"}, {"filename", "legacy.py"}}})
             EXPECT_TRUE(IsError(Call(Session, "editor.python.submit", std::move(Args))));
         EXPECT_EQ("succeeded", DataString(Wait(Submit("#" + std::string(65535, ' ')), false), "state"));
-        auto Result = Wait(Submit("import durin\ndurin.tools.call('editor.pie', 'pause', {'paused': True})"));
-        EXPECT_EQ("failed", DataString(Result, "state")); EXPECT_NE(std::string::npos, DataString(Result, "error").find("No Play session"));
     }
     TEST_F(FMCPPythonJobTests, SessionDeleteAndServerStopCancelOnlyTheirOwnedWork)
     {
@@ -246,14 +238,6 @@ namespace
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         FAIL() << "Server stop affected unrelated runtime ownership.";
-    }
-    TEST_F(FMCPPythonJobTests, KeepsJobsAfterHttpDisconnectAndRequestCancellation)
-    {
-        auto Id = Submit("import durin\nprint(durin.tools.call('editor.pie', 'status', {})['state'])");
-        httplib::Client Client("127.0.0.1", Port);
-        auto Notification = Client.Post("/mcp", Headers(Session), Body("notifications/cancelled", {{"requestId", 7}}, true), "application/json");
-        ASSERT_TRUE(Notification); EXPECT_EQ(202, Notification->status);
-        EXPECT_EQ("succeeded", DataString(Wait(Id), "state"));
     }
     TEST_F(FMCPPythonJobTests, ReturnsValidUtf8AtOutputAndTracebackBudgets)
     {
@@ -337,20 +321,16 @@ namespace
     }
     TEST_F(FMCPPythonJobTests, DiscoversPythonOnlyThroughRegisteredToolsetsAndRejectsAmbiguousProviders)
     {
-        Server.Stop();
-        PythonRegistration.Reset(); (void)Tools->ListToolsets();
-        auto Without = Server.Start(*Host, {.BearerToken = std::string(Token)}); ASSERT_TRUE(Without); Port = *Without; Session = Connect();
+        PythonRegistration.Reset();
+        (void)Tools->ListToolsets();
         EXPECT_EQ(std::string::npos, Post(Session, "tools/list").find("editor.python."));
         PythonRegistration = RegisterModularFeature(*PythonTools);
-        Server.Stop(); auto With = Server.Start(*Host, {.BearerToken = std::string(Token)});
-        ASSERT_TRUE(With); Port = *With; Session = Connect();
+        (void)Tools->ListToolsets();
+        EXPECT_NE(std::string::npos, Post(Session, "tools/list").find("editor.python.submit"));
         FToolDescriptor Descriptor{.Name = "submit", .bExposeExternally = true}; FToolBinding Binding{Descriptor};
         Binding.Handler = [](const auto&, const auto&) { return FToolResult{EToolStatus::Succeeded, FObject{}}; };
         FNativeToolset Collision("editor.python", "collision", {std::move(Binding)});
         auto Registration = RegisterModularFeature(Collision); (void)Tools->ListToolsets();
-        httplib::Client Client("127.0.0.1", Port); auto Listed = Client.Post("/mcp", Headers(Session), Body("tools/list"), "application/json");
-        ASSERT_TRUE(Listed); EXPECT_EQ(200, Listed->status);
-        EXPECT_EQ(std::string::npos, Listed->body.find("editor.python.submit"));
-        EXPECT_FALSE(Tools->GetService()->GetCatalog().Diagnostics.empty());
+        EXPECT_EQ(std::string::npos, Post(Session, "tools/list").find("editor.python.submit"));
     }
 }

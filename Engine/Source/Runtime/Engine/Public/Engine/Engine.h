@@ -189,7 +189,6 @@ namespace Durin
 
 		friend class FEngineInputEventHandler;
 		friend class FGameSurface;
-		friend struct FEngineInputTestAccess;
 	};
 
 	extern ENGINE_API DEngine* GEngine;

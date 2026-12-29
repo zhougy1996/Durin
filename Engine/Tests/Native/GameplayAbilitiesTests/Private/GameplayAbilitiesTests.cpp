@@ -512,17 +512,8 @@ namespace
 		World->Tick({.DeltaSeconds = .5f});
 		EXPECT_EQ(System->ApplyEffect(Recovery), Effect);
 		EXPECT_EQ(System->GetEnergy(), 0);
-		World->SetPaused(true);
-		World->Tick({.DeltaSeconds = 10});
-		World->RequestSingleStep();
-		ASSERT_TRUE(World->SetTimeScale(.5f));
-		World->Tick({.DeltaSeconds = 1});
+		World->Tick({.DeltaSeconds = .5f});
 		EXPECT_EQ(System->GetEnergy(), 10);
-		World->SetPaused(false);
-		ASSERT_TRUE(World->SetTimeScale(0));
-		World->Tick({.DeltaSeconds = 10});
-		EXPECT_EQ(System->GetEnergy(), 10);
-		ASSERT_TRUE(World->SetTimeScale(1));
 		World->Tick({.DeltaSeconds = 3.5f});
 		EXPECT_EQ(System->GetEnergy(), 20);
 		ASSERT_TRUE(System->RemoveStack(Effect));

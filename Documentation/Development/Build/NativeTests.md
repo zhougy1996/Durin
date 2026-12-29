@@ -69,7 +69,7 @@ Discovery rejects execution options such as reports, isolation, and scheduling.
 ## Execution and Reports
 
 ```powershell
-.\DevTool.bat test CoreUtilityTests FJsonDocumentTests.ParseObjectFromString
+.\DevTool.bat test CoreUtilityTests FJsonDocumentTests.ParseThenMutateAndSerialize
 .\DevTool.bat test CoreUtilityTests CoreFileSystemTests --test-jobs 2 --report
 .\DevTool.bat test CoreUtilityTests --isolate --test-jobs 4 --report
 .\DevTool.bat test "@viewport" --report

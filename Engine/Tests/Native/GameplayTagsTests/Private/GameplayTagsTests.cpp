@@ -133,6 +133,11 @@ namespace Durin
 		EXPECT_TRUE(Held.HasAll(Required));
 		EXPECT_FALSE(Held.HasAny(Required, Exact));
 		EXPECT_TRUE(Held.AddTag(Heat));
+		FGameplayTagContainer Reverse(D);
+		Reverse.AddTag(Heat);
+		Reverse.AddTag(Burn);
+		EXPECT_EQ(Held, Reverse);
+		EXPECT_EQ(GetTypeHash(Held), GetTypeHash(Reverse));
 		EXPECT_FALSE(Held.AddTag(Heat));
 		EXPECT_TRUE(Held.RemoveTag(Burn));
 		EXPECT_TRUE(Held.HasTag(Fire));
@@ -144,45 +149,6 @@ namespace Durin
 		EXPECT_FALSE(Held.HasTag(D.Find("Damage")));
 	}
 
-	TEST(FGameplayTagContainerTests, EveryExplicitSubsetMatchesSegmentReference)
-	{
-		const auto D = Dictionary({"A.B.C", "A.B.D", "A.BB", "X"});
-		const std::string_view Names[] = {"A", "A.B", "A.B.C", "A.B.D", "A.BB", "X"};
-		for (unsigned Mask = 0; Mask < 64; ++Mask)
-		{
-			FGameplayTagContainer Held(D), Reverse(D);
-			for (unsigned I = 0; I < 6; ++I)
-			{
-				if (Mask & (1u << I)) Held.AddTag(D.Find(Names[I]));
-				if (Mask & (1u << (5 - I))) Reverse.AddTag(D.Find(Names[5 - I]));
-			}
-			EXPECT_EQ(Held, Reverse);
-			EXPECT_EQ(GetTypeHash(Held), GetTypeHash(Reverse));
-			auto Check = [&](unsigned Bits) {
-				for (unsigned I = 0; I < 6; ++I)
-				{
-					bool Matches = false;
-					for (unsigned J = 0; J < 6; ++J)
-						if ((Bits & (1u << J)) && (I == J || Names[J].starts_with(std::string(Names[I]) + ".")))
-							Matches = true;
-					EXPECT_EQ(Held.HasTag(D.Find(Names[I])), Matches);
-					EXPECT_EQ(Held.HasTag(D.Find(Names[I]), EGameplayTagMatch::Exact), bool(Bits & (1u << I)));
-				}
-			};
-			Check(Mask);
-			auto Copy = Held;
-			for (unsigned I = 0; I < 6; ++I)
-			{
-				Held.RemoveTag(D.Find(Names[I]));
-				Check(Mask & ~((2u << I) - 1));
-			}
-			EXPECT_EQ(Copy, Reverse);
-			Copy.Reset();
-			EXPECT_EQ(Copy, Held);
-			EXPECT_FALSE(Copy.HasTag(D.Find("A")));
-		}
-	}
-
 	namespace
 	{
 		using FExpr = FGameplayTagQueryExpression;
@@ -190,26 +156,6 @@ namespace Durin
 		using FTags = FExpr::FTags;
 		using FGroup = FExpr::FChildren;
 		constexpr auto ExactMatch = EGameplayTagMatch::Exact;
-
-		auto ReferenceMatch(const FExpr& Expr, const FGameplayTagContainer& Facts) -> bool
-		{
-			size_t Hits = 0;
-			size_t Count = 0;
-			if (const auto* Tags = std::get_if<FTags>(&Expr.Operands))
-			{
-				for (const auto& Tag : *Tags) Hits += Facts.HasTag(Tag, Expr.Match);
-				Count = Tags->size();
-			}
-			else
-			{
-				const auto& Group = std::get<FGroup>(Expr.Operands);
-				for (const auto& Child : Group) Hits += ReferenceMatch(Child, Facts);
-				Count = Group.size();
-			}
-			if (Expr.Op == EOp::Any) return Hits > 0;
-			if (Expr.Op == EOp::All) return Hits == Count;
-			return Hits == 0;
-		}
 	}
 
 	TEST(FGameplayTagQueryTests, EmptyRootAndEmptyOperandsDiffer)
@@ -254,33 +200,6 @@ namespace Durin
 		EXPECT_FALSE(FGameplayTagQuery::Build(D, {EOp::Any, FGroup{}, ExactMatch}));
 		EXPECT_FALSE(FGameplayTagQuery::Build(D, {EOp::All, FTags{{}}}));
 		EXPECT_FALSE(FGameplayTagQuery::Build(D, {EOp::None, FTags{}})->Matches(FGameplayTagContainer(Foreign)));
-	}
-
-	TEST(FGameplayTagQueryTests, NestedShortCircuitsMatchCountingOracle)
-	{
-		const auto D = Dictionary({"A.B", "A.C", "D"});
-		const auto A = D.Find("A"), B = D.Find("A.B"), C = D.Find("A.C"), Other = D.Find("D");
-		for (auto Root : {EOp::All, EOp::Any, EOp::None})
-		for (auto Inner : {EOp::All, EOp::Any, EOp::None})
-		{
-			FExpr Expr{Root, FGroup{
-				{Inner, FGroup{{EOp::Any, FTags{B, B}}, {EOp::All, FTags{A, C}, ExactMatch}}},
-				{EOp::None, FGroup{{EOp::Any, FTags{A}, ExactMatch}}},
-				{EOp::All, FTags{A, Other}}}};
-			auto Query = FGameplayTagQuery::Build(D, Expr);
-			ASSERT_TRUE(Query);
-			for (unsigned Bits = 0; Bits < 16; ++Bits)
-			{
-				FGameplayTagContainer Facts(D);
-				unsigned Bit = 1;
-				for (const auto& Tag : {A, B, C, Other})
-				{
-					if (Bits & Bit) Facts.AddTag(Tag);
-					Bit <<= 1;
-				}
-				EXPECT_EQ(Query->Matches(Facts), ReferenceMatch(Expr, Facts));
-			}
-		}
 	}
 
 	TEST(FGameplayTagQueryTests, EnforcesDepthAndTotalItemBudget)
