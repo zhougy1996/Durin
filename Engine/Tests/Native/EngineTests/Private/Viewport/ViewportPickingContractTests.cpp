@@ -1,7 +1,6 @@
 #include "LevelEditorModeTestHost.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Workspace/LevelEditorContext.h"
-#include "Panels/WorldOutlinerRangeSelection.h"
 #include "Workspace/LevelEditorCommands.h"
 
 #include "ViewportTestSupport.h"
@@ -85,7 +84,7 @@ TEST(FViewportPickingContractTests, RejectsOutsideViewAndPreservesExactPrimitive
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {-1.0f, 300.0f}).Status, EViewportPickStatus::Invalid);
 	EXPECT_TRUE(State->Requests.empty());
 	const auto Pick = Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.0f, 300.0f});
@@ -104,7 +103,7 @@ TEST(FViewportPickingContractTests, SwitchingPlayLevelsInvalidatesHitsAndKeepsEd
 	FPickingFixture Fixture(GetTransientPackage());
 	auto* Host = Fixture.Editor.GetEditor();
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	const auto EditorId = Fixture.Actor->GetStaticMeshComponent()->GetPrimitiveComponentId();
 	auto Pick = [&](DLevel* Level) {
 		return Fixture.Client.PickViewport(Level, Fixture.View, {400.0f, 300.0f});
@@ -137,7 +136,7 @@ TEST(FViewportPickingContractTests, SelectabilityBelongsToEachMeshComponent)
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	auto* First = Fixture.Actor->GetStaticMeshComponent();
 	auto* Other = Fixture.Level->SpawnActor<AStaticMeshActor>("Other")->GetStaticMeshComponent();
 	Other->SetStaticMesh(First->GetStaticMesh());
@@ -163,7 +162,7 @@ TEST(FViewportPickingContractTests, ReturnsBlankSpaceImmediately)
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
 	State->bReturnHit = false;
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	const auto Blank = Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f});
 	EXPECT_EQ(Blank.Status, EViewportPickStatus::Completed);
 	EXPECT_FALSE(Blank.Hit);
@@ -174,7 +173,7 @@ TEST(FViewportPickingContractTests, RejectsTargetsRetiredDuringSynchronousQuery)
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	State->DuringPick = [&] { Fixture.Actor->SetActorHiddenInGame(true); };
 	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}).Status, EViewportPickStatus::Invalid);
 	Fixture.Actor->SetActorHiddenInGame(false);
@@ -190,8 +189,8 @@ TEST(FViewportPickingContractTests, ReregisteringSameComponentRejectsOldMapAndRe
 	Second.InitializeForLevel(Fixture.Level);
 	auto FirstState = std::make_shared<FFakePickingState>();
 	auto SecondState = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(FirstState));
-	Second.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(SecondState));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(FirstState));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Second, std::make_unique<FImmediatePickingBackend>(SecondState));
 	auto Pick = [&](FLevelEditorViewportClient& Client) {
 		return Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f});
 	};
@@ -223,7 +222,7 @@ TEST(FViewportPickingContractTests, SwitchingLevelsStopsInvalidationsFromTheOldL
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	auto* Other = NewObject<DLevel>(Fixture.World, "OtherPickingLevel");
 	Fixture.Client.InitializeForLevel(Other);
 	const auto Pick = [&] { return Fixture.Client.PickViewport(Other, Fixture.View, {400.f, 300.f}); };
@@ -317,7 +316,7 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	EXPECT_FALSE(Copy->GetRootComponent());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	const auto Pick = [&] { return Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}); };
 	ASSERT_TRUE(Pick().Hit);
 	ASSERT_TRUE(Transactions->Undo());
@@ -367,7 +366,7 @@ TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
 {
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	auto* Existing = Fixture.Level->SpawnActor<Durin::ACameraActor>("Existing");
 	Durin::FTransform ExistingTransform;
 	ExistingTransform.Translation = {1000.0, 1000.0, 1000.0};
@@ -391,18 +390,14 @@ TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
 	Manager.DeactivateAllModes(&ModeHost);
 }
 
-TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
+TEST(FViewportPickingContractTests, ViewportClickUpdatesPrimarySelection)
 {
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
-	auto* First = Fixture.Level->SpawnActor<Durin::AActor>("FirstRow");
-	auto* Middle = Fixture.Level->SpawnActor<Durin::AActor>("MiddleRow");
-	ASSERT_TRUE(First && Middle);
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
 	Context.SynchronizeWorld(Fixture.World);
 	FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
@@ -411,17 +406,6 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	std::vector<Durin::AActor*> VisibleActors{First};
-	Outliner.RequestRange(First);
-	EXPECT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	VisibleActors.push_back(Middle);
-	VisibleActors.push_back(Fixture.Actor);
-	Outliner.ApplyPendingRange(VisibleActors);
-	ASSERT_EQ(Context.GetSelectedActors().size(), 3u);
-	EXPECT_EQ(Context.GetSelectedActors()[0].Get(), First);
-	EXPECT_EQ(Context.GetSelectedActors()[1].Get(), Middle);
-	EXPECT_EQ(Context.GetSelectedActors()[2].Get(), Fixture.Actor);
-	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 	Manager.DeactivateAllModes(&ModeHost);
 }
 
@@ -433,8 +417,8 @@ TEST(FViewportPickingContractTests, KeepsViewportQueriesAndCacheInvalidationInde
 	SecondClient.InitializeForLevel(Fixture.Level);
 	auto FirstState = std::make_shared<FFakePickingState>();
 	auto SecondState = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(FirstState));
-	SecondClient.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(SecondState));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(FirstState));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(SecondClient, std::make_unique<FImmediatePickingBackend>(SecondState));
 	FirstState->bReturnHit = false;
 	EXPECT_FALSE(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
 	EXPECT_TRUE(SecondClient.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
@@ -451,7 +435,7 @@ TEST(FViewportPickingContractTests, TextureCompletionInvalidatesThePickMadeDurin
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	const auto Pick = [&] { return Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}); };
 	auto* Texture = NewObject<DTexture2D>();
 	ASSERT_TRUE(Pick().Hit);
@@ -478,7 +462,7 @@ TEST(FViewportPickingContractTests, ResolvesOverlayElementAndRejectsRetiredHandl
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
 	FViewportPickingService Service;
-	Service.SetBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	FViewportPickingTestAccess::SetBackend(Service, std::make_unique<FImmediatePickingBackend>(State));
 	Service.SetLevel(Fixture.Level);
 	FEditorVisualizationBox Box;
 	Box.Actor = Fixture.Actor;
@@ -571,7 +555,7 @@ TEST(FViewportPickingContractTests, RejectsUnknownBackendTokensAndInvalidDistanc
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	State->Token = std::numeric_limits<uint32>::max();
 	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Status, EViewportPickStatus::Failed);
 	State->Token.reset();
@@ -585,7 +569,7 @@ TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMap)
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Fixture.Client, std::make_unique<FImmediatePickingBackend>(State));
 	FSceneView View = Fixture.View;
 	View.ViewRect.Width = View.ViewRect.Height = 2;
 	const std::array Values{FHitProxyPixel{{1}, 3.f}, FHitProxyPixel{}, FHitProxyPixel{}, FHitProxyPixel{{1}, 4.f}};

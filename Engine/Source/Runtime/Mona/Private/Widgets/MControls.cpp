@@ -1013,7 +1013,7 @@ namespace Durin
 			if (IsEditingText()) ShowDisplay(true);
 			Undetermined = Label;
 			DisplayValue->SetText(Undetermined);
-			Invalidate(EMonaInvalidateWidgetReason::Volatility);
+			Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 		});
 	}
 
@@ -1022,7 +1022,7 @@ namespace Durin
 		Value = Format.bInteger ? Next : FNumericValue(Next.AsDouble());
 		DisplayValue->SetText(Value.ToString(Format.Precision));
 		if (Format.AllowSpin && (Format.SliderMinimum || Format.Minimum) && (Format.SliderMaximum || Format.Maximum))
-			Invalidate(EMonaInvalidateWidgetReason::Volatility);
+			Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 	}
 
 	auto MNumericDrag::Preview(FNumericValue Next, EMonaEdit Phase) -> bool

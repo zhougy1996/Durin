@@ -16,10 +16,4 @@ namespace Durin::Mona
 	{
 		FMonaApplication::Shutdown();
 	}
-
-	auto IsRenderingInitialized() -> bool
-	{
-		return FMonaApplication::IsInitialized()
-			&& FMonaApplication::Get().GetRenderer() != nullptr;
-	}
 } // namespace Durin::Mona

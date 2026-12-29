@@ -120,7 +120,7 @@ TEST_F(FAssetCompatibilityAuditTests, ReconciliationIsPathKeyedAndMarksOnlyChang
 	EXPECT_EQ(Model.FindRecord(Added.PackagePath)->Inspection, Durin::EAssetCompatibilityInspection::NotChecked);
 }
 
-TEST_F(FAssetCompatibilityAuditTests, RerunAdvancesTheRequestSerialAndReplacesTheLiveIndex)
+TEST_F(FAssetCompatibilityAuditTests, RerunReplacesTheLiveIndex)
 {
 	Durin::FAssetCompatibilityAuditModel Model(
 		[](const auto& Input, const auto&, const auto&) { return MakeCompletedRecord(Input); });
@@ -128,12 +128,10 @@ TEST_F(FAssetCompatibilityAuditTests, RerunAdvancesTheRequestSerialAndReplacesTh
 	const auto Second = MakeData("/AuditTests/Second");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{First.PackagePath, First}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	const uint64 FirstSerial = Model.GetRequestSerial();
 	ASSERT_TRUE(WaitUntil([&] { Model.DrainMailbox(); return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed; }));
 
 	Assets = {{Second.PackagePath, Second}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	EXPECT_GT(Model.GetRequestSerial(), FirstSerial);
 	EXPECT_EQ(Model.FindRecord(First.PackagePath), nullptr);
 	EXPECT_NE(Model.FindRecord(Second.PackagePath), nullptr);
 }
@@ -152,12 +150,10 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeCancelsAndDrainsBeforeClearin
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	ASSERT_TRUE(WaitUntil([&] { return Started.load(); }));
-	const uint64 Serial = Model.GetRequestSerial();
 
 	Model.ProjectChanged();
 
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Idle);
-	EXPECT_GT(Model.GetRequestSerial(), Serial);
 	EXPECT_TRUE(Model.GetPresentationRecords().empty());
 }
 
@@ -288,11 +284,9 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeDiscardsUnpublishedAudit)
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 
 	ASSERT_NO_FATAL_FAILURE(WaitForAuditRecord(Model));
-	const uint64 Serial = Model.GetRequestSerial();
 	Model.ProjectChanged();
 	Durin::ProcessThreadUntilIdle();
 
-	EXPECT_GT(Model.GetRequestSerial(), Serial);
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Idle, Model.GetState());
 	EXPECT_TRUE(Model.GetPresentationRecords().empty());
 }
@@ -305,7 +299,6 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	ASSERT_NO_FATAL_FAILURE(WaitForAuditRecord(Model));
-	const uint64 Serial = Model.GetRequestSerial();
 	uint32 UnrelatedRuns = 0;
 	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [&] { ++UnrelatedRuns; },
 		Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
@@ -316,7 +309,6 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 	Durin::ProcessThreadUntilIdle();
 	EXPECT_EQ(1u, UnrelatedRuns);
 	EXPECT_TRUE(Unrelated.IsCompleted());
-	EXPECT_EQ(Serial, Model.GetRequestSerial());
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
 }
 

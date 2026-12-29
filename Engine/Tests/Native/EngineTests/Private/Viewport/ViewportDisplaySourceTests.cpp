@@ -84,7 +84,7 @@ TEST(FMonaControls, TransformedClipAndMixedDpiPickingShareTheSameCorners)
 	EXPECT_EQ(Root.Update()->size(), 1u);
 }
 
-TEST(FMonaControls, ScaledScrollRepairsRowsAndRetiresRemovedChildren)
+TEST(FMonaControls, ScrollRepairsRowsAndRetiresRemovedChildrenAtFractionalDpi)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
@@ -96,9 +96,8 @@ TEST(FMonaControls, ScaledScrollRepairsRowsAndRetiresRemovedChildren)
 		Rows.push_back(std::make_shared<MBox>(FVector2f{80, 20}, I + 1));
 		ASSERT_TRUE(Scroll->AddChild(Rows.back()));
 	}
-	Scroll->SetLayoutScale(2);
 	Host->SetContent(Scroll);
-	Root.SetSurface({160, 80}, 1.5f);
+	Root.SetSurface({80, 40}, 1.5f);
 	Root.SetContent(Host);
 	ASSERT_EQ(Root.Update()->size(), 2u);
 	Scroll->ScrollBy(20);
@@ -5347,21 +5346,18 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	ASSERT_TRUE(App.AddNativeWindow(Child, false));
 	Parent->AddChildWindow(Child);
 	const FVector2d Overlap{-40, 60};
-	auto Hit = App.LocateWindowUnderMouse(Overlap);
-	ASSERT_EQ(Hit.Window, Child);
-	ASSERT_FALSE(Hit.Path.empty());
-	EXPECT_EQ(Hit.Path.front().Widget, Right);
-	EXPECT_EQ(Hit.ClientPosition, FVector2d(20, 20));
-	EXPECT_FALSE(App.LocateWindowUnderMouse({140, 60}).Window);
+	auto Hit = App.FindPointerWindow(Overlap);
+	ASSERT_EQ(Hit, Child);
+	EXPECT_FALSE(App.FindPointerWindow({140, 60}));
 	A->Hovered = true;
 	A->Cursor = {120, 20};
-	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	EXPECT_EQ(App.FindPointerWindow(Overlap), Parent);
 	A->Hovered = false;
 	B->bMinimized = true;
-	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	EXPECT_EQ(App.FindPointerWindow(Overlap), Parent);
 	B->bMinimized = false;
 	B->Visible = false;
-	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	EXPECT_EQ(App.FindPointerWindow(Overlap), Parent);
 	Input->OnMouseMove(B, {20, 20});
 	EXPECT_FALSE(Left->IsHovered());
 	B->Visible = true;
@@ -5395,7 +5391,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	Input->OnMouseMove(B, {120, 20});
 	EXPECT_EQ(Left->Last.Position, FVector2f(220, 20));
 	EXPECT_EQ(Left->Last.DesktopPosition, FVector2d(60, 60));
-	EXPECT_EQ(App.LocateWindowUnderMouse({60, 60}).Window, Child);
+	EXPECT_EQ(App.FindPointerWindow({60, 60}), Child);
 	Input->OnMouseUp(B, EMouseButton::Left, {120, 20});
 	EXPECT_EQ(Left->Last.Type, EMonaInput::Up);
 	EXPECT_FALSE(App.GetPointerCaptureWindow());
@@ -5403,16 +5399,15 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	auto Blocker = std::make_shared<MWindow>();
 	Blocker->SetNativeWindow(std::make_shared<FWindow>());
 	App.AddWindow(Blocker, false);
-	auto Blocked = App.LocateWindowUnderMouse(Overlap);
-	EXPECT_EQ(Blocked.Window, Blocker);
-	EXPECT_TRUE(Blocked.Path.empty());
+	auto Blocked = App.FindPointerWindow(Overlap);
+	EXPECT_EQ(Blocked, Blocker);
 	App.RequestDestroyWindow(Blocker);
-	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Child);
+	EXPECT_EQ(App.FindPointerWindow(Overlap), Child);
 	Input->OnWindowMoved(B, 300, 200);
-	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
-	EXPECT_EQ(App.LocateWindowUnderMouse({320, 220}).Window, Child);
+	EXPECT_EQ(App.FindPointerWindow(Overlap), Parent);
+	EXPECT_EQ(App.FindPointerWindow({320, 220}), Child);
 	App.RequestDestroyWindow(Child);
-	EXPECT_FALSE(App.LocateWindowUnderMouse({320, 220}).Window);
+	EXPECT_FALSE(App.FindPointerWindow({320, 220}));
 }
 
 TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)

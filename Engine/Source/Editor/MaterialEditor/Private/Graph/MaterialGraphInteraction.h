@@ -14,10 +14,6 @@ namespace Durin::MaterialEditor
 		float BodyPadding = 10.0f;
 		float ColumnGap = 96.0f;
 		float RowGap = 28.0f;
-		float SurfaceWidth = 268.0f;
-		float SurfaceLabelWidth = 144.0f;
-		float SurfaceValueGap = 12.0f;
-		float SurfaceValueWidth = 92.0f;
 		float MinimumHitDiameter = 16.0f;
 	};
 
@@ -33,7 +29,6 @@ namespace Durin::MaterialEditor
 	public:
 		MATERIALEDITOR_API static auto GetMetrics()
 			-> const FMaterialGraphCanvasMetrics&;
-		MATERIALEDITOR_API static auto GetNodeHeight(uint32 InputCount) -> float;
 		MATERIALEDITOR_API static auto SelectDetailLevel(
 			float Zoom,
 			EMaterialGraphDetailLevel Previous) -> EMaterialGraphDetailLevel;

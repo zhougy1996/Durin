@@ -13,7 +13,6 @@ namespace Durin
 {
 	struct FTransBufferTestAccess
 	{
-		static auto ObjectRecords(const FTransaction& Transaction) -> const auto& { return Transaction.ObjectRecordsMap; }
 
 		static auto InitializeMemoryBudget(DTransBuffer& Buffer, size_t Bytes) -> void
 		{

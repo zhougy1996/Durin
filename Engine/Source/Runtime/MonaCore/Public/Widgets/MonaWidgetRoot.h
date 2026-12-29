@@ -25,8 +25,8 @@ namespace Durin
 
 	enum class EMonaWakeReason : uint32
 	{
-		Request = 1, Timer = 2, Tick = 4, Sample = 8, Volatile = 16, Input = 32,
-		Geometry = 64, Viewport = 128, Invalidation = 256, Signal = 512
+		Request = 1, Timer = 2, Tick = 4, Sample = 8, Input = 16,
+		Geometry = 32, Viewport = 64, Invalidation = 128
 	};
 
 	struct FMonaWakeSchedule
@@ -92,8 +92,6 @@ namespace Durin
 		// Differential reference. Request before Update, outside traversal or dispatch.
 		MONACORE_API auto RequestFullRebuild() -> void;
 #if !DURIN_BUILD_SHIPPING
-		MONACORE_API auto EnableTracing(bool Enabled) -> void;
-		MONACORE_API auto TakeTrace() -> std::deque<FMonaTraceEntry>;
 		MONACORE_API auto Inspect(FVector2f Pixels) -> std::vector<FMonaWidgetInspection>;
 #endif
 		// Borrowed until the next update. Composited lists do not share the root's ranges.

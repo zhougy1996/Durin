@@ -34,17 +34,6 @@ namespace Durin::MaterialEditor
 			}
 			return Result;
 		}
-
-		auto ResolveExpression(DObject* Owner, const FGuid& Id) -> DMaterialExpression*
-		{
-			const auto* Material = Cast<DMaterial>(Owner);
-			const auto* Function = Cast<DMaterialFunction>(Owner);
-			if (!Material && !Function) return nullptr;
-			const auto& Expressions = Material ? Material->GetExpressionCollection().Expressions : Function->GetExpressionCollection().Expressions;
-			for (const auto& Expression : Expressions)
-				if (Expression.IsValid() && Expression->Id == Id) return Expression.Get();
-			return nullptr;
-		}
 	}
 
 	namespace GraphEditInternals
@@ -255,17 +244,6 @@ namespace Durin::MaterialEditor
 				if (Removed.contains(Input.Expression.Get())) Links.emplace(&Input, FMaterialExpressionInput{});
 			});
 		return CommitGraphEdit(*Owner, bShouldTransact, "Remove Graph Nodes", Candidate, Root ? &*Root : nullptr, std::move(Links));
-	}
-
-	auto DMaterialGraph::HasExpressionConsumer(const DMaterialExpression& Source) const -> bool
-	{
-		// During a compound edit the asset already contains the pending disconnection.
-		// It also retains root inputs that have no visible graph pin.
-		return std::ranges::any_of(FMaterialExpressionEditing::GetExpressions(*GetMaterialOrFunction()), [&](const auto& Consumer) {
-			bool UsesSource = false;
-			VisitStoredMaterialInputs(*Consumer, [&](const FMaterialExpressionInput& Input) { UsesSource |= Input.Expression.Get() == &Source; });
-			return UsesSource;
-		});
 	}
 
 	auto DMaterialGraph::RemoveNodes(std::span<const FGuid> NodeIds, bool bShouldTransact) -> FMaterialGraphCommandResult
@@ -634,16 +612,6 @@ namespace Durin::MaterialEditor
 		if (!Pin || Pin->Output.PortId != PortId || Pin->SourceIndex != Index)
 			return GraphEditInternals::RejectCommand("The source output no longer exists or its binding has changed.");
 		return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), Upstream, Index, Index < 0 ? PortId : FGuid{}, Replace, bShouldTransact);
-	}
-
-	auto DMaterialGraph::AddExpression(DMaterialExpression& Expression) -> DMaterialGraphNode*
-	{
-		if (ResolveExpression(GetMaterialOrFunction(), Expression.Id) != &Expression) return nullptr;
-		if (auto* Node = FindNode(Expression.Id)) return Node;
-		FMaterialGraphChangeSet Changes;
-		Changes.MarkNode(Expression.Id, EMaterialGraphNodeChange::Added);
-		ApplyChanges(std::move(Changes));
-		return FindNode(Expression.Id);
 	}
 
 	auto DMaterialGraph::RebuildGraph() -> void

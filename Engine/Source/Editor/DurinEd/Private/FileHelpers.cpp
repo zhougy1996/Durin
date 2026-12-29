@@ -243,6 +243,4 @@ namespace Durin
 	{ return Files::PromptForCheckoutAndSave(Packages, {.bCheckDirty = Dirty, .bPromptToSave = true}) == Files::PR_Success; }
 	auto DEditorLoadingAndSavingUtils::SaveDirtyPackages(bool Maps, bool Content) -> bool
 	{ return SavePackages(Files::GetDirtyPackages(Maps, Content), true); }
-	auto DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(bool Maps, bool Content) -> bool
-	{ return SavePackagesWithDialog(Files::GetDirtyPackages(Maps, Content), true); }
 }

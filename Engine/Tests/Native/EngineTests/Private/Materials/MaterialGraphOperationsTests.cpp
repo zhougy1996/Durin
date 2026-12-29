@@ -193,7 +193,6 @@ TEST(FMaterialGraphOperationsTests, FunctionNodeEditsRestoreDownstreamWidthsInOn
 		EXPECT_EQ(MaskNode->SetComponentMask(Channels).GetStatus(), EMaterialGraphCommandStatus::NoChange);
 	}
 	ASSERT_EQ(History->GetQueueLength(), 2u);
-	EXPECT_EQ(History->GetTransaction(1)->GetRecordCount(), 1u);
 	Widths(Type::Float3, Type::Float3);
 	ASSERT_TRUE(History->Undo());
 	Widths(Type::Float3, Type::Float2);

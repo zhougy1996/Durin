@@ -30,8 +30,7 @@ namespace Durin::ContentBrowser
 			return GetItemAttribute(ContentBrowserItemAttributes::IsRedirector, Value) && Value.GetValue<bool>() && *Value.GetValue<bool>();
 		}
 		static auto EmptyDescription() -> const std::string& { static const std::string Empty; return Empty; }
-		CONTENTBROWSERDATA_API auto GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out, bool IncludeMetaData = false) const -> bool;
-		CONTENTBROWSERDATA_API auto GetItemAttributes(FContentBrowserItemDataAttributeValues& Out, bool IncludeMetaData = false) const -> bool;
+		CONTENTBROWSERDATA_API auto GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool;
 		CONTENTBROWSERDATA_API auto GetItemPhysicalPath(std::string& Out) const -> bool;
 		auto GetItemKey() const -> FContentBrowserItemKey { return InternalItems.empty() ? FContentBrowserItemKey{} : InternalItems.front().GetItemKey(); }
 		CONTENTBROWSERDATA_API auto CanEdit() const -> bool;

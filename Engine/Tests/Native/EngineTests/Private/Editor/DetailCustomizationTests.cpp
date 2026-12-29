@@ -100,7 +100,7 @@ namespace
 	}
 }
 
-TEST(FSharedDetailCustomizationTests, CachedInlineAddressesObserveSettersAndMixedSelections)
+TEST(FSharedDetailCustomizationTests, PropertyReadsObserveSettersAndMixedSelections)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -112,10 +112,8 @@ TEST(FSharedDetailCustomizationTests, CachedInlineAddressesObserveSettersAndMixe
 	auto Node = static_cast<const FPropertyHandleBase&>(X->GetFirstHandle()).GetPropertyNode();
 	ASSERT_TRUE(Node);
 	EXPECT_FALSE(Node->RequiresValidation());
-	EXPECT_FALSE(Node->HasCachedReadAddress());
 	double Value = 0;
 	ASSERT_EQ(X->GetValue(Value), FPropertyAccess::Success);
-	EXPECT_TRUE(Node->HasCachedReadAddress());
 	First->SetRelativeLocation({7, 0, 0});
 	EXPECT_EQ(X->GetValue(Value), FPropertyAccess::MultipleValues);
 	Second->SetRelativeLocation({7, 0, 0});
@@ -127,7 +125,7 @@ TEST(FSharedDetailCustomizationTests, CachedInlineAddressesObserveSettersAndMixe
 	EXPECT_EQ(Value, Uncached);
 }
 
-TEST(FSharedDetailCustomizationTests, RetiredOwnerCannotBeReadThroughCachedStorage)
+TEST(FSharedDetailCustomizationTests, PropertyReadsRejectRetiredOwners)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -137,14 +135,12 @@ TEST(FSharedDetailCustomizationTests, RetiredOwnerCannotBeReadThroughCachedStora
 	auto X = Layout->GetProperty("RelativeLocation")->GetChildHandle("x");
 	double Value = 0;
 	ASSERT_EQ(X->GetValue(Value), FPropertyAccess::Success);
-	ASSERT_TRUE(NodeOf(X)->HasCachedReadAddress());
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(Layout->EnsureDataIsValid(), EPropertyDataValidationResult::ObjectInvalid);
-	EXPECT_FALSE(NodeOf(X)->HasCachedReadAddress());
 	EXPECT_EQ(X->GetValue(Value), FPropertyAccess::Fail);
 }
 
-TEST(FSharedDetailCustomizationTests, HistoryReplayClearsTheEntireCachedPath)
+TEST(FSharedDetailCustomizationTests, ChildPropertyReflectsUndoAndRedo)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -158,17 +154,14 @@ TEST(FSharedDetailCustomizationTests, HistoryReplayClearsTheEntireCachedPath)
 	ASSERT_EQ(Axis->GetValue(Value), FPropertyAccess::Success);
 	ASSERT_EQ(Axis->SetValue(3.0), FPropertyAccess::Success);
 	ASSERT_TRUE(History.Get()->Undo());
-	EXPECT_FALSE(NodeOf(Location)->HasCachedReadAddress());
-	EXPECT_FALSE(NodeOf(Axis)->HasCachedReadAddress());
 	ASSERT_EQ(Axis->GetValue(Value), FPropertyAccess::Success);
 	EXPECT_EQ(Value, 0);
 	ASSERT_TRUE(History.Get()->Redo());
-	EXPECT_FALSE(NodeOf(Axis)->HasCachedReadAddress());
 	ASSERT_EQ(Axis->GetValue(Value), FPropertyAccess::Success);
 	EXPECT_EQ(Value, 3);
 }
 
-TEST(FSharedDetailCustomizationTests, ReinstancingRetiresCachedAddressesBeforeOwnerCollection)
+TEST(FSharedDetailCustomizationTests, ReinstancingRejectsReadsAndWritesThroughOldHandles)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -180,7 +173,6 @@ TEST(FSharedDetailCustomizationTests, ReinstancingRetiresCachedAddressesBeforeOw
 	auto Field = Layout->GetProperty("Values", 1);
 	int32 Value = 0;
 	ASSERT_EQ(Field->GetValue(Value), FPropertyAccess::Success);
-	EXPECT_TRUE(NodeOf(Field)->HasCachedReadAddress());
 	First->Values[1] = 42;
 	ASSERT_EQ(Field->GetValue(Value), FPropertyAccess::Success);
 	EXPECT_EQ(Value, 42);
@@ -188,7 +180,6 @@ TEST(FSharedDetailCustomizationTests, ReinstancingRetiresCachedAddressesBeforeOw
 	FObjectReplacementMap Map;
 	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
 	OnObjectsReinstanced().Broadcast(Map);
-	EXPECT_FALSE(NodeOf(Field)->HasCachedReadAddress());
 	EXPECT_EQ(Layout->EnsureDataIsValid(), EPropertyDataValidationResult::PropertiesChanged);
 	EXPECT_EQ(Field->GetValue(Value), FPropertyAccess::Fail);
 	EXPECT_EQ(Field->SetValue(7), FPropertyAccess::Fail);
@@ -219,7 +210,6 @@ TEST(FSharedDetailCustomizationTests, ContainerValidationDistinguishesRelocation
 	EXPECT_TRUE(NodeOf(Weight)->RequiresValidation());
 	float Value = 0;
 	ASSERT_EQ(Weight->GetValue(Value), FPropertyAccess::Success);
-	EXPECT_FALSE(NodeOf(Weight)->HasCachedReadAddress());
 	Entries.reserve(Entries.capacity() + 8);
 	Entries[0].Weight = .25f;
 	EXPECT_EQ(Layout->EnsureDataIsValid(), Result::DataValid);

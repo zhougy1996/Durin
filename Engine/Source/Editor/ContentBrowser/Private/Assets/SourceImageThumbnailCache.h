@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Misc/ContentChanges.h"
 
-#include "Assets/ContentBrowserThumbnailView.h"
+#include "Thumbnail/AssetThumbnailTypes.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -29,7 +29,7 @@ namespace Durin::ContentBrowser::Private
 
 		auto BeginFrame() -> void;
 		auto Request(const FSourceImageThumbnailRequest& Request) -> void;
-		auto Find(std::string_view Identity) const -> FContentBrowserThumbnailView;
+		auto Find(std::string_view Identity) const -> FAssetThumbnailView;
 		auto EndFrame() -> void;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;

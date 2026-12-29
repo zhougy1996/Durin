@@ -516,7 +516,6 @@ namespace Durin
 		MONA_API auto SetNumber(TAttribute<FNumericValue> NewValue) -> void;
 		// An empty value keeps the input type but requires an explicit text proposal.
 		MONA_API auto SetOptionalNumber(TAttribute<std::optional<FNumericValue>> Source, std::string MixedLabel) -> void;
-		auto SetUndetermined(std::string Label) -> void { SetOptionalNumber({}, std::move(Label)); }
 		auto IsUndetermined() const -> bool { return !Undetermined.empty(); }
 		MONA_API auto GetValue() const -> int32;
 		MONA_API auto SetValue(int32 NewValue) -> void;

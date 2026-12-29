@@ -33,7 +33,7 @@ namespace Durin
 			{
 				auto Tabs = GetManager();
 				if (!Tabs || !Mona::FMonaApplication::IsInitialized()) return false;
-				const auto Target = Mona::FMonaApplication::Get().LocateWindowUnderMouse(Point).Window;
+				const auto Target = Mona::FMonaApplication::Get().FindPointerWindow(Point);
 				if (Destination)
 				{
 					if (Destination->GetTabManager() != Tabs || !Target || !Target->ContainsWidget(Destination)) return false;
@@ -43,7 +43,7 @@ namespace Durin
 				Mona::FMonaApplication::Get().Defer([Target, Point, Geometry, Source = GetManager,
 					View = std::weak_ptr(Destination), Command = std::move(Command)] {
 					auto Owner = Source();
-					if (!Owner || Mona::FMonaApplication::Get().LocateWindowUnderMouse(Point).Window != Target) return;
+					if (!Owner || Mona::FMonaApplication::Get().FindPointerWindow(Point) != Target) return;
 					if (Target)
 					{
 						auto Area = View.lock();

@@ -362,8 +362,8 @@ namespace Durin
 	auto FMonaWidgetRoot::CaptureChanged(const std::shared_ptr<MWidget>& Previous) -> void
 	{
 		bRefreshHover = true;
-		if (Previous && Previous->Root == this) Previous->Invalidate(EMonaInvalidateWidgetReason::Volatility);
-		if (auto Current = GetCapture()) Current->Invalidate(EMonaInvalidateWidgetReason::Volatility);
+		if (Previous && Previous->Root == this) Previous->Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
+		if (auto Current = GetCapture()) Current->Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 	}
 
 	auto FMonaWidgetRoot::LoseCapture() -> void

@@ -120,7 +120,7 @@ namespace Durin
 			Out.CompiledFilters[this] = std::move(Data);
 		}
 		std::string PreviewPath;
-		auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData& Data, bool IncludeMetaData, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool override
+		auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData& Data, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool override
 		{
 			using namespace ContentBrowser::ContentBrowserItemAttributes;
 			Out={};
@@ -131,7 +131,6 @@ namespace Durin
 			else if (!PreviewPath.empty() && Key==Extension) Out=ContentBrowser::FContentBrowserItemDataAttributeValue(".png");
 			else if (!PreviewPath.empty() && Key==LastWriteTime) Out=ContentBrowser::FContentBrowserItemDataAttributeValue(int64(0));
 			else return false;
-			if (IncludeMetaData) Out.SetMetaData({.DisplayName="Type"});
 			return true;
 		}
 		auto GetItemPhysicalPath(const ContentBrowser::FContentBrowserItemData& Data, std::string& Out) const -> bool override

@@ -16,16 +16,12 @@ namespace Durin
 	// Reports deterministic generation activity without exposing queue mechanics.
 	struct FAssetThumbnailGenerationStats
 	{
-		uint64 Jobs = 0;
 		uint64 Loads = 0;
-		uint64 ResourceWaits = 0;
-		uint64 DrawCalls = 0;
 		uint64 Renders = 0;
 		uint64 Readbacks = 0;
 		uint64 DiskHits = 0;
 		uint64 Failures = 0;
 		uint64 Retries = 0;
-		uint64 Cancellations = 0;
 		uint64 Evictions = 0;
 		uint64 CacheWrites = 0;
 		uint64 CacheWriteFailures = 0;
@@ -36,21 +32,11 @@ namespace Durin
 	struct FAssetThumbnailPoolStats
 	{
 		FAssetThumbnailGenerationStats Generation;
-		uint64 CaptureOutputCreations = 0;
-		uint64 CapturesStarted = 0;
-		uint64 UploadsQueued = 0;
 		uint64 TexturesPublished = 0;
 		uint64 UploadFailures = 0;
 		uint64 GpuEvictions = 0;
 		uint64 LiveGpuTextures = 0;
-		uint64 ParkedResourceWaits = 0;
-		uint64 PeakParkedResourceWaits = 0;
 		uint64 ResourceWaitTimeouts = 0;
-		uint64 QueuedJobs = 0;
-		uint64 RetainedEntries = 0;
-		uint64 PinnedEntries = 0;
-		uint64 Referencers = 0;
-		uint64 SubmittedDraws = 0;
 	};
 
 	// Owns renderer-neutral rendered generation, persistence, capture, upload, and UI texture lifetime.

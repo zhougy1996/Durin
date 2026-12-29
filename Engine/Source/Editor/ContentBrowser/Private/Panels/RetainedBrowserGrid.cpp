@@ -78,7 +78,7 @@ namespace Durin::ContentBrowser::Private
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
-	auto MBrowserCard::Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void
+	auto MBrowserCard::Present(const FAssetThumbnailView& View, bool Selected, bool Active) -> void
 	{
 		auto* Texture = View.State == EAssetThumbnailState::Ready ? View.Texture : nullptr;
 		const FVector2f Size{float(View.Width), float(View.Height)};

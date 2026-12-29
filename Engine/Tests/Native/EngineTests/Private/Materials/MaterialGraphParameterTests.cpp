@@ -328,7 +328,6 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = CreatedParameter->Metadata.Name}, FMaterialParameterValue::MakeScalar(.8f)));
 	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, .6f));
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 2u);
 	for (const auto& E : Material->GetExpressionCollection().Expressions)
 		if (const auto* Parameter = Cast<DMaterialExpressionScalarParameter>(E.Get())) EXPECT_FLOAT_EQ(Parameter->DefaultValue, .6f);
 	ASSERT_TRUE(Transactions->Undo());
@@ -508,7 +507,6 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 	EXPECT_EQ(Publications, 1);
 	CheckDeclarations(.75f);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 	ASSERT_TRUE(History->Undo());
 	CheckDeclarations(.25f);
 	ASSERT_TRUE(History->Redo());
@@ -629,7 +627,6 @@ TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsDeclarationsAnd
 	Tests::FTestEditorTransactorOwner History;
 	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, FMaterialParameterValue::MakeTexture(Replacement)));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 	const auto RecordedObjects = History->GetTransaction(0)->GetTransactionObjects();
 	EXPECT_FALSE(std::ranges::contains(RecordedObjects, Material.Get()));
 	const auto CheckValue = [&](DTexture* Expected) {

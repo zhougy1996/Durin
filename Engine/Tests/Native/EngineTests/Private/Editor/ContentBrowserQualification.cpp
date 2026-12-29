@@ -8,8 +8,6 @@
 #include "Application/TextInputMethod.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
-#include "Thumbnail/ThumbnailManager.h"
-#include "Thumbnail/AssetThumbnailPool.h"
 #include "AssetRegistry/Catalog.h"
 #include <gtest/gtest.h>
 
@@ -47,9 +45,7 @@ namespace Durin::ContentBrowser::Private
 			Data->Tick(0.f);
 			Settle(Bootstrap);
 		}
-		auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
 		const auto Revision = GetAssetCatalogRevision();
-		const auto Before = Pool.GetStats();
 		// The second Mona pass creates a new controller, root and view with the
 		// application font service still alive. Reopen below reuses the same view.
 		struct FCase { EHost Host; const char* Name; };
@@ -79,7 +75,6 @@ namespace Durin::ContentBrowser::Private
 				// Pick resolves pending measure and arrangement before building the paint list.
 				auto Hit = View && Visible ? Surface.Pick({600, 300}) : nullptr;
 				if (View) Surface.Update();
-				const auto Stats = Pool.GetStats();
 				if (Visible && View)
 				{
 					auto Current = FindGrid(std::move(Hit));
@@ -96,8 +91,6 @@ namespace Durin::ContentBrowser::Private
 					{
 						EXPECT_FALSE(Detached->IsMounted());
 					}
-					EXPECT_EQ(Stats.Referencers, Before.Referencers);
-					EXPECT_EQ(Stats.PinnedEntries, Before.PinnedEntries);
 				}
 				if (Wait) Settle(Panel);
 			};

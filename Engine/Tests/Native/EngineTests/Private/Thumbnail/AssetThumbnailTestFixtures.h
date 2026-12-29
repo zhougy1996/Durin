@@ -42,7 +42,6 @@
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
 #include "RenderingThread.h"
-#include "Thumbnail/StaticMeshThumbnailTypes.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "RHICommandList.h"
@@ -126,12 +125,8 @@ namespace Durin::Tests
 	class FAssetThumbnailTestPool
 	{
 	public:
-		explicit FAssetThumbnailTestPool(
-			FThumbnailVisualContract InContract = {})
-			: Contract(std::move(InContract))
-			, Scene(Contract)
-			, Pool(Contract.Output)
-			, View(MakeView(Contract))
+		explicit FAssetThumbnailTestPool(FAssetThumbnailOutputSettings Output)
+			: Pool(Output), View(MakeView())
 		{
 		}
 
@@ -190,54 +185,12 @@ namespace Durin::Tests
 			return {};
 		}
 
-		auto SetStaticMesh(
-			DStaticMesh* StaticMesh,
-			const StaticMeshEditor::FStaticMeshThumbnailRendererView& ThumbnailView)
-			-> std::expected<void, std::string>
-		{
-			ResetActor();
-			DWorld* World = Scene.GetWorld();
-			Actor = World
-				? World->SpawnActor<AActor>("ThumbnailTestStaticMeshActor")
-				: nullptr;
-			auto* Component = Actor
-				? Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
-					DStaticMeshComponent::StaticClass(), "StaticMeshPreview"))
-				: nullptr;
-			if (StaticMesh == nullptr || Component == nullptr)
-			{
-				ResetActor();
-				return std::unexpected("The StaticMesh test preview is unavailable.");
-			}
-			Component->SetStaticMesh(StaticMesh);
-			Component->SetWorldTransform(ThumbnailView.MeshTransform);
-			View.CameraPosition = {
-				ThumbnailView.CameraPosition.x,
-				ThumbnailView.CameraPosition.y,
-				ThumbnailView.CameraPosition.z};
-			View.CameraForward = {
-				ThumbnailView.CameraForward.x,
-				ThumbnailView.CameraForward.y,
-				ThumbnailView.CameraForward.z};
-			View.CameraRight = {
-				ThumbnailView.CameraRight.x,
-				ThumbnailView.CameraRight.y,
-				ThumbnailView.CameraRight.z};
-			View.CameraUp = {
-				ThumbnailView.CameraUp.x,
-				ThumbnailView.CameraUp.y,
-				ThumbnailView.CameraUp.z};
-			View.NearClipDistance = ThumbnailView.NearClipDistance;
-			View.FarClipDistance = ThumbnailView.FarClipDistance;
-			return {};
-		}
-
 		auto BeginCapture(bool bOutputOpaque = true) -> std::expected<void, std::string>
 		{
 			Result = {};
-			View.ClearRed = bOutputOpaque ? Contract.BackgroundRed : 0.0f;
-			View.ClearGreen = bOutputOpaque ? Contract.BackgroundGreen : 0.0f;
-			View.ClearBlue = bOutputOpaque ? Contract.BackgroundBlue : 0.0f;
+			View.ClearRed = bOutputOpaque ? 0.18f : 0.0f;
+			View.ClearGreen = bOutputOpaque ? 0.18f : 0.0f;
+			View.ClearBlue = bOutputOpaque ? 0.18f : 0.0f;
 			View.ClearAlpha = bOutputOpaque ? 1.0f : 0.0f;
 			return SubmitViewFamily();
 		}
@@ -263,17 +216,18 @@ namespace Durin::Tests
 			bWaitingForScene = false;
 			ResetActor();
 			Result = {};
-			View = MakeView(Contract);
+			View = MakeView();
 		}
 
 	private:
-		static auto MakeView(const FThumbnailVisualContract& Contract)
+		static auto MakeView()
 			-> FThumbnailPreviewView
 		{
+			const FThumbnailVisualContract Contract;
 			const FVector3 Eye = Math::Normalize(FVector3(
 				Contract.CameraDirectionX,
 				Contract.CameraDirectionY,
-				Contract.CameraDirectionZ)) * static_cast<double>(Contract.CameraDistance);
+				Contract.CameraDirectionZ)) * 4.1;
 			const FVector3 Forward = Math::Normalize(-Eye);
 			const FVector3 Right = Math::Normalize(
 				Math::Cross(FVectorConstants::Up, Forward));
@@ -285,11 +239,7 @@ namespace Durin::Tests
 				.CameraUp = {Up.x, Up.y, Up.z},
 				.VerticalFieldOfViewDegrees = Contract.VerticalFieldOfViewDegrees,
 				.NearClipDistance = Contract.NearClipDistance,
-				.FarClipDistance = Contract.FarClipDistance,
-				.ClearRed = Contract.BackgroundRed,
-				.ClearGreen = Contract.BackgroundGreen,
-				.ClearBlue = Contract.BackgroundBlue,
-				.ClearAlpha = Contract.bOutputOpaque ? 1.0f : Contract.BackgroundAlpha};
+				.FarClipDistance = Contract.FarClipDistance};
 		}
 
 		bool bWaitingForScene = false;
@@ -318,7 +268,6 @@ namespace Durin::Tests
 			}
 		}
 
-		FThumbnailVisualContract Contract;
 		FThumbnailPreviewScene Scene;
 		FThumbnailRenderTarget Pool;
 		FAsyncObjectThumbnail Result;

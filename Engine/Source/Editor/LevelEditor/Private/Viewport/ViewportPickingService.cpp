@@ -212,8 +212,6 @@ namespace Durin::LevelEditor
 		return Result;
 	}
 
-	auto FViewportPickingService::SetBackendForTesting(std::unique_ptr<IViewportPickingBackend> InBackend) -> void
-	{ InvalidateHitProxies(); Backend = InBackend ? std::move(InBackend) : std::make_unique<FHitProxyPickingBackend>(); }
 
 	auto FViewportPickingService::Resolve(DLevel* Level, const std::vector<FViewportPickingTarget>& Targets,
 		uint32 Token, double Distance) const -> FViewportPickResult

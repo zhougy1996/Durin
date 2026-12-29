@@ -509,7 +509,7 @@ namespace Durin
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
 	}
 
-	TEST_F(FEditorGridVulkanTests, MonaLayersAndObliqueClipsPreserveTriangleAndLineCoverage)
+	TEST_F(FEditorGridVulkanTests, MonaLayersAndObliqueClipsPreserveBoxAndLineCoverage)
 	{
 		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
 			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
@@ -521,7 +521,7 @@ namespace Durin
 		FMonaDrawContext Draw(Paint, Full);
 		Draw.PushClip({{}, {32, 64}}, {{1, 0}, {.5f, 1}});
 		Draw.MakeLines(3, {{0, 24}, {64, 24}}, 0x80ff0000, 6);
-		Draw.MakeCustomVerts(2, {{0, 0}, {64, 0}, {0, 64}}, {0, 1, 2}, 0xff00ff00);
+		Draw.MakeBox(2, {{}, {32, 64}}, 0xff00ff00);
 		Draw.PopClip();
 		Draw.MakeBox(-1, Full, 0xff0000ff);
 		auto Packet = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size);

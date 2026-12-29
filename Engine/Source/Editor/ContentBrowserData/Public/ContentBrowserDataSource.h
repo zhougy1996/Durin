@@ -69,8 +69,7 @@ namespace Durin
 		CONTENTBROWSERDATA_API auto GetOwningEditor() const -> DEditorEngine*;
 		CONTENTBROWSERDATA_API virtual auto GetDataSourceName() const -> FName;
 		virtual auto Tick(float) -> void {}
-		CONTENTBROWSERDATA_API virtual auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, bool IncludeMetaData, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool;
-		CONTENTBROWSERDATA_API virtual auto GetItemAttributes(const ContentBrowser::FContentBrowserItemData&, bool IncludeMetaData, ContentBrowser::FContentBrowserItemDataAttributeValues& Out) const -> bool;
+		CONTENTBROWSERDATA_API virtual auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool;
 		CONTENTBROWSERDATA_API virtual auto GetItemPhysicalPath(const ContentBrowser::FContentBrowserItemData&, std::string& Out) const -> bool;
 		virtual auto ClearCachedFilterData() const -> void {}
 		virtual auto InvalidateCachedFilterDataForItem(const ContentBrowser::FContentBrowserItemDataUpdate&) const -> void { ClearCachedFilterData(); }

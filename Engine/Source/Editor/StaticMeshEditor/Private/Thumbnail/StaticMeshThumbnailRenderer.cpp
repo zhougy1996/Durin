@@ -111,75 +111,21 @@ namespace Durin::StaticMeshEditor
 	auto DStaticMeshThumbnailRenderer::Draw(DObject* Object, FThumbnailDrawContext& Context) -> void
 	{
 		auto* StaticMesh = Cast<DStaticMesh>(Object);
-		FThumbnailVisualContract VisualContract;
-		const FStaticMeshThumbnailRendererViewInput ViewContract;
-		VisualContract.CameraDirectionX =
-			static_cast<float>(ViewContract.CameraDirection.x);
-		VisualContract.CameraDirectionY =
-			static_cast<float>(ViewContract.CameraDirection.y);
-		VisualContract.CameraDirectionZ =
-			static_cast<float>(ViewContract.CameraDirection.z);
-		VisualContract.VerticalFieldOfViewDegrees =
-			static_cast<float>(ViewContract.VerticalFieldOfViewDegrees);
-		VisualContract.bOutputOpaque =
-			FStaticMeshThumbnailRendererContract::bOutputOpaque;
 		const auto Bounds = StaticMesh->GetLOD0LocalBounds();
 		if (!Bounds) return Context.Fail("The mesh bounds are unavailable.");
 		auto ViewResult = CalculateStaticMeshThumbnailRendererView({
-				.LocalBounds = *Bounds,
-				.OutputAspectRatio =
-					static_cast<double>(Context.GetOutputSettings().Width)
-					/ static_cast<double>(Context.GetOutputSettings().Height),
-				.VerticalFieldOfViewDegrees =
-					VisualContract.VerticalFieldOfViewDegrees,
-				.CameraDirection = FVector3(
-					VisualContract.CameraDirectionX,
-					VisualContract.CameraDirectionY,
-					VisualContract.CameraDirectionZ)});
+			.LocalBounds = *Bounds,
+			.OutputAspectRatio = static_cast<double>(Context.GetOutputSettings().Width) / Context.GetOutputSettings().Height});
 		if (!ViewResult)
 		{
 			return Context.Fail(ViewResult.error());
 		}
-		const auto& ThumbnailView = *ViewResult;
 		AActor* Actor = GetPreviewScene().GetPreviewActor();
 		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
 		if (!Component) return Context.Fail("The preview component is unavailable.");
 		Component->SetStaticMesh(StaticMesh);
-		Component->SetWorldTransform(ThumbnailView.MeshTransform);
-		const FThumbnailPreviewView View{
-			.CameraPosition = {
-				ThumbnailView.CameraPosition.x,
-				ThumbnailView.CameraPosition.y,
-				ThumbnailView.CameraPosition.z},
-			.CameraForward = {
-				ThumbnailView.CameraForward.x,
-				ThumbnailView.CameraForward.y,
-				ThumbnailView.CameraForward.z},
-			.CameraRight = {
-				ThumbnailView.CameraRight.x,
-				ThumbnailView.CameraRight.y,
-				ThumbnailView.CameraRight.z},
-			.CameraUp = {
-				ThumbnailView.CameraUp.x,
-				ThumbnailView.CameraUp.y,
-				ThumbnailView.CameraUp.z},
-			.VerticalFieldOfViewDegrees =
-				VisualContract.VerticalFieldOfViewDegrees,
-			.NearClipDistance = ThumbnailView.NearClipDistance,
-			.FarClipDistance = ThumbnailView.FarClipDistance,
-			.ClearRed = VisualContract.bOutputOpaque
-				? VisualContract.BackgroundRed
-				: 0.0f,
-			.ClearGreen = VisualContract.bOutputOpaque
-				? VisualContract.BackgroundGreen
-				: 0.0f,
-			.ClearBlue = VisualContract.bOutputOpaque
-				? VisualContract.BackgroundBlue
-				: 0.0f,
-			.ClearAlpha = VisualContract.bOutputOpaque
-				? 1.0f
-				: 0.0f};
-		Context.SubmitViewFamily(GetPreviewScene(), View);
+		Component->SetWorldTransform(ViewResult->MeshTransform);
+		Context.SubmitViewFamily(GetPreviewScene(), ViewResult->View);
 		Component->SetStaticMesh(nullptr);
 	}
 
@@ -299,14 +245,15 @@ namespace Durin::StaticMeshEditor
 
 		FStaticMeshThumbnailRendererView Result;
 		Result.MeshTransform.Translation = -BoundsCenter;
-		Result.CameraPosition = CameraDirection * CameraDistance;
-		Result.CameraTarget = FVector3(0.0);
-		Result.CameraForward = CameraForward;
-		Result.CameraRight = CameraRight;
-		Result.CameraUp = CameraUp;
-		Result.CameraDistance = CameraDistance;
-		Result.NearClipDistance = NearClipDistance;
-		Result.FarClipDistance = FarClipDistance;
+		const FVector3 Position = CameraDirection * CameraDistance;
+		Result.View = {
+			.CameraPosition = {Position.x, Position.y, Position.z},
+			.CameraForward = {CameraForward.x, CameraForward.y, CameraForward.z},
+			.CameraRight = {CameraRight.x, CameraRight.y, CameraRight.z},
+			.CameraUp = {CameraUp.x, CameraUp.y, CameraUp.z},
+			.VerticalFieldOfViewDegrees = Input.VerticalFieldOfViewDegrees,
+			.NearClipDistance = NearClipDistance,
+			.FarClipDistance = FarClipDistance};
 		return Result;
 	}
 } // namespace Durin::StaticMeshEditor

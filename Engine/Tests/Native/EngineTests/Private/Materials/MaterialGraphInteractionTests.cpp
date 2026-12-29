@@ -10,7 +10,6 @@
 #include "SceneView.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Texture/Texture2D.h"
-#include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "MaterialGraphOperations.h"
@@ -249,53 +248,6 @@ TEST(FMaterialGraphInteractionTests, FunctionChoicePreservesTheCallAndSupportsUn
 	EXPECT_EQ(Target(), Second.Get());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Target(), First.Get());
-}
-
-TEST(FMaterialGraphInteractionTests, InlineThumbnailsFollowVisibleTilesAndShareOnePoolReference)
-{
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	Testing::RegisterMountPointForTests("/GraphTiles/", Testing::GetTestWorkDirectory().generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate(std::format("/GraphTiles/T_{}", FGuid::NewGuid().ToString()), Path));
-	DTexture2D* Texture = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
-	for (int I = 0; I < 2; ++I)
-	{
-		auto Sample = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
-		Sample->Metadata.Id = FGuid::NewGuid();
-		Sample->Metadata.Name = FName(std::format("Sample{}", I));
-		Sample->Metadata.DisplayName = Sample->Metadata.Name.ToString();
-		Sample->DefaultValue.Texture = Texture;
-		ASSERT_TRUE(Graph->CreateExpression(*Sample.Get(), I * 300, 0, false));
-	}
-	auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
-	const auto Before = Pool.GetStats().Referencers;
-	auto Canvas = std::make_shared<FMaterialGraphCanvas>(*Graph, FMaterialGraphEditorServices{});
-	auto Widget = std::make_shared<MMaterialGraph>(Canvas, false);
-	const FMonaRect Bounds{{0, 0}, {1100, 700}};
-	auto Paint = [&](float Zoom, FMonaRect Clip) {
-		Canvas->SetViewport(Zoom, {40, 40});
-		FMonaWindowElementList Elements;
-		Widget->OnPaint(Elements, Bounds, Clip);
-		Widget->Refresh();
-	};
-	Paint(1, Bounds);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
-	Paint(1, {{0, 0}, {1100, 60}});
-	EXPECT_EQ(Pool.GetStats().Referencers, Before);
-	Paint(1, Bounds);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
-	Paint(.25f, Bounds);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before);
-	Paint(1, Bounds);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
-	Widget->ReleasePreviews();
-	Widget->Refresh();
-	EXPECT_EQ(Pool.GetStats().Referencers, Before);
-	MarkObjectHierarchyAsGarbage(Texture->GetPackage());
 }
 
 class FMonaMaterialGraphTests : public ::testing::TestWithParam<bool>

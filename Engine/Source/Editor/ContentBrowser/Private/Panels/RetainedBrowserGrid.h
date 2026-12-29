@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Widgets/MTileView.h"
 #include "Panels/ContentBrowserQuery.h"
-#include "Assets/ContentBrowserThumbnailView.h"
+#include "Thumbnail/AssetThumbnailTypes.h"
 #include "Widgets/MControls.h"
 
 namespace Durin::ContentBrowser::Private
@@ -37,7 +37,7 @@ namespace Durin::ContentBrowser::Private
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto ResetRow() -> void override { Bind(nullptr); }
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
-		auto Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void;
+		auto Present(const FAssetThumbnailView& View, bool Selected, bool Active) -> void;
 
 	private:
 		auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override

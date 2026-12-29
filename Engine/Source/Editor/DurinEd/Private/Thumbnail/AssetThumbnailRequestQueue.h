@@ -36,7 +36,6 @@ namespace Durin
 		DURINED_API auto BeginFrame() -> void;
 		DURINED_API auto TakeNext() -> std::optional<FAssetThumbnailRequest>;
 		DURINED_API auto Remove(const FThumbId& Id) -> void;
-		auto Num() const -> size_t { return Requests.size(); }
 
 	private:
 		uint32 MaximumRequests;

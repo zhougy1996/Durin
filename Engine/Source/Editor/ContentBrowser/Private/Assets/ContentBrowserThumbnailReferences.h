@@ -4,7 +4,7 @@
 #include "Delegates/Delegate.h"
 
 #include "Thumbnail/AssetThumbnail.h"
-#include "Assets/ContentBrowserThumbnailView.h"
+#include "Thumbnail/AssetThumbnailTypes.h"
 #include "AssetRegistry/Catalog.h"
 #include "ContentBrowserItem.h"
 
@@ -30,7 +30,7 @@ namespace Durin::ContentBrowser::Private
 		auto Tick() -> bool;
 		auto RequestRows(const FContentBrowserItemRange& Items, size_t Columns, size_t First, size_t End) -> void;
 		auto Request(const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void;
-		auto Find(const FContentBrowserItemKey& Identity) const -> FContentBrowserThumbnailView;
+		auto Find(const FContentBrowserItemKey& Identity) const -> FAssetThumbnailView;
 		auto EndFrame() -> void;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
@@ -45,7 +45,7 @@ namespace Durin::ContentBrowser::Private
 			uintmax_t Bytes;
 			std::filesystem::file_time_type Time;
 			EAssetThumbnailPriority Priority;
-			FContentBrowserThumbnailView Published;
+			FAssetThumbnailView Published;
 		};
 		std::unordered_map<FContentBrowserItemKey, FSourceRequest, FContentBrowserItemKeyHash> SourcePaths;
 		struct FCachedAssetThumbnail
@@ -53,7 +53,7 @@ namespace Durin::ContentBrowser::Private
 			std::unique_ptr<FAssetThumbnail> Thumbnail;
 			std::string AssetPath;
 			EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Prefetch;
-			FContentBrowserThumbnailView Published;
+			FAssetThumbnailView Published;
 		};
 		FDelegateHandle AssetQueryChanged;
 		std::unordered_map<FContentBrowserItemKey, FCachedAssetThumbnail, FContentBrowserItemKeyHash> AssetThumbnails;

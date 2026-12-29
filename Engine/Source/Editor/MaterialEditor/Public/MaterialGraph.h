@@ -174,7 +174,6 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto RemoveNodes(std::span<const FGuid> NodeIds,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
-		MATERIALEDITOR_API auto AddExpression(DMaterialExpression& Expression) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto RebuildGraph() -> void;
 		// Relinks the already allocated pins without changing their addresses.
 		MATERIALEDITOR_API auto LinkGraphNodesFromMaterial() -> void;
@@ -189,7 +188,6 @@ namespace Durin::MaterialEditor
 		auto CommitPositions(std::span<const FMaterialGraphNodePosition> Positions,
 			bool bShouldTransact, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool;
 		friend class FMaterialGraphCanvas;
-		auto HasExpressionConsumer(const DMaterialExpression& Source) const -> bool;
 		auto RestorePinLinks() -> void;
 		friend class FMaterialGraphSchema;
 		MATERIALEDITOR_API auto BeginDestroy() -> void override;

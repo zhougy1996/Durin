@@ -30,8 +30,7 @@ namespace Durin
 		CONTENTBROWSERFILEDATASOURCE_API auto CanEditItem(const ContentBrowser::FContentBrowserItemData&, std::string* = nullptr) const -> bool override;
 		CONTENTBROWSERFILEDATASOURCE_API auto EditItem(const ContentBrowser::FContentBrowserItemData&) -> bool override;
 		CONTENTBROWSERFILEDATASOURCE_API auto GetDataSourceName() const -> FName override;
-		CONTENTBROWSERFILEDATASOURCE_API auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, bool, std::string_view, ContentBrowser::FContentBrowserItemDataAttributeValue&) const -> bool override;
-		CONTENTBROWSERFILEDATASOURCE_API auto GetItemAttributes(const ContentBrowser::FContentBrowserItemData&, bool, ContentBrowser::FContentBrowserItemDataAttributeValues&) const -> bool override;
+		CONTENTBROWSERFILEDATASOURCE_API auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, std::string_view, ContentBrowser::FContentBrowserItemDataAttributeValue&) const -> bool override;
 		CONTENTBROWSERFILEDATASOURCE_API auto GetItemPhysicalPath(const ContentBrowser::FContentBrowserItemData&, std::string&) const -> bool override;
 		CONTENTBROWSERFILEDATASOURCE_API auto CompileFilter(std::string_view, const ContentBrowser::FContentBrowserDataFilter&, ContentBrowser::FContentBrowserDataCompiledFilter&) const -> void override;
 

@@ -701,11 +701,6 @@ namespace Durin::LevelEditor
 		});
 	}
 
-	auto FLevelEditorViewportClient::SetPickingBackendForTesting(std::unique_ptr<IViewportPickingBackend> Backend) -> void
-	{
-		PickingService->SetBackendForTesting(std::move(Backend));
-	}
-
 
 	auto FLevelEditorViewportClient::UpdateHoveredVisualization(DLevel* Level, const FVector2f& ViewportPosition, const FVector2f& ViewportSize) -> void
 	{

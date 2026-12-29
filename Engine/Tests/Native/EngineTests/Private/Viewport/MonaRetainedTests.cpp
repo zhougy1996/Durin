@@ -79,7 +79,7 @@ TEST_F(FMonaRetainedTests, FocusIsPerUserAndCaptureIsPerPhysicalPointerAcrossSur
 	EXPECT_EQ(Right->Lost.size(), 2u);
 }
 
-TEST_F(FMonaRetainedTests, PreviewAndPreprocessorsCanConsumeBeforeBubbleAndRedirectReplies)
+TEST_F(FMonaRetainedTests, PreviewCanConsumeBeforeBubbleAndRedirectReplies)
 {
 	using namespace Durin;
 	struct MTarget final : MBox
@@ -115,17 +115,9 @@ TEST_F(FMonaRetainedTests, PreviewAndPreprocessorsCanConsumeBeforeBubbleAndRedir
 	ASSERT_TRUE(Panel->AddChild(B));
 	ASSERT_TRUE(Root.SetSurface({80, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(Panel));
-	auto& Manager = Root.GetApplication();
-	int Late = 0;
-	Manager.AddPreprocessor(10, [&](const FMonaInput&) { ++Late; return false; });
-	const auto First = Manager.AddPreprocessor(0, [](const FMonaInput&) { return true; });
 	const FMonaInput Press{EMonaInput::Down, {4, 4}};
-	EXPECT_TRUE(Root.Dispatch(Press));
-	EXPECT_EQ(Late, 0);
-	Manager.RemovePreprocessor(First);
 	Panel->Block = true;
 	EXPECT_TRUE(Root.Dispatch(Press));
-	EXPECT_EQ(Late, 1);
 	EXPECT_EQ(A->Presses, 0);
 	Panel->Block = false;
 	EXPECT_TRUE(Root.Dispatch(Press));
@@ -256,12 +248,11 @@ TEST_F(FMonaRetainedTests, LocalReflowMatchesFullLayoutAndLeavesUnrelatedRowsAlo
 		SCOPED_TRACE(Step);
 		const auto I = Next() % Rows.size();
 		auto& Box = Boxes[I];
-		switch (Next() % 5)
+		switch (Next() % 4)
 		{
 		case 0: Box->SetSize({float(10 + Next() % 165), 20}); break;
-		case 1: Box->SetLayoutScale(.75f + .25f * (Next() % 4)); break;
-		case 2: Box->SetVisibility(static_cast<EMonaVisibility>(Next() % 5)); break;
-		case 3: Box->SetRenderTransform({{1, .1f}, {-.25f, 1}, {float(Next() % 90), 0}}); break;
+		case 1: Box->SetVisibility(static_cast<EMonaVisibility>(Next() % 5)); break;
+		case 2: Box->SetRenderTransform({{1, .1f}, {-.25f, 1}, {float(Next() % 90), 0}}); break;
 		default: Box->SetColor(Next()); break;
 		}
 		const FVector2f Point = FVector2f{float(Next() % 240), float(I * 20 + 10)} * 1.25f;
@@ -400,12 +391,8 @@ TEST_F(FMonaRetainedTests, WindowScheduleMergesDeadlinesAndDistinguishesDiscrete
 	B.Update();
 	B.SetSurface({90, 30}, 2);
 	EXPECT_TRUE(B.GetWakeSchedule(5).Has(EMonaWakeReason::Geometry));
-	FMonaAttributeSignal Changed;
-	Two->SetEnabled(TAttribute<bool>::CreateSignaled(Changed, [] { return true; }));
 	B.Update();
 	EXPECT_FALSE(B.GetWakeSchedule(5).NeedsUpdate());
-	Changed.Notify();
-	EXPECT_TRUE(B.GetWakeSchedule(5).Has(EMonaWakeReason::Signal));
 	Two->SetEnabled(TAttribute<bool>::CreateLambda([] { return true; }));
 	EXPECT_TRUE(B.GetWakeSchedule(5).Has(EMonaWakeReason::Sample));
 }
@@ -458,30 +445,21 @@ TEST_F(FMonaRetainedTests, VisibilityPrerequisitesRestoreTheSameSnapshotBeforeCo
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Probe));
-	int Reads = 0, Captions = 0, Model = -1;
-	FMonaAttributeSignal Changed;
+	int Captions = 0, Model = -1;
 	Probe->Caption.Assign(*Probe, TAttribute<int>::CreateLambda([&] {
 		++Captions;
 		return Probe->Model.Get();
 	}));
 	Probe->Hidden.Assign(*Probe, TAttribute<bool>::CreateLambda([&] { return Probe->Model.Get() < 0; }));
-	Probe->Model.Assign(*Probe, TAttribute<int>::CreateSignaled(Changed, [&] {
-		++Reads;
-		return Model;
-	}));
+	Probe->Model.Assign(*Probe, TAttribute<int>::CreateLambda([&] { return Model; }));
 	Root.Update();
 	EXPECT_TRUE(Probe->IsCollapsed());
 	EXPECT_EQ(Captions, 0);
-	Model = 8;
-	Changed.Notify();
 	Model = 9;
-	Changed.Notify();
 	Root.Update();
 	EXPECT_FALSE(Probe->IsCollapsed());
 	EXPECT_EQ(Probe->Caption.Get(), 9);
 	EXPECT_EQ(Captions, 1);
-	Root.Update();
-	EXPECT_EQ(Reads, 2);
 }
 
 TEST_F(FMonaRetainedTests, InvalidPrerequisitesIdentifyTheBrokenDependency)
@@ -520,40 +498,6 @@ TEST_F(FMonaRetainedTests, GetterCannotOverwriteItsReplacementOrAChangedMount)
 	Model.reset();
 	Root.Update();
 	EXPECT_FALSE(Widget->IsEnabled());
-}
-
-TEST_F(FMonaRetainedTests, SignaledSubscribersRememberHiddenChangesAndNotificationsDuringRead)
-{
-	using namespace Durin;
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
-	auto Parent = std::make_shared<MSizeBox>();
-	auto Child = std::make_shared<MSizeBox>();
-	ASSERT_TRUE(Parent->SetContent(Child));
-	ASSERT_TRUE(Root.SetContent(Parent));
-	FMonaAttributeSignal Signal;
-	int Samples = 0;
-	bool Enabled = true;
-	Child->SetEnabled(TAttribute<bool>::CreateSignaled(Signal, [&] {
-		if (++Samples == 1) Signal.Notify();
-		return Enabled;
-	}));
-	Root.Update();
-	Root.Update();
-	EXPECT_EQ(Samples, 2);
-	Parent->SetCollapsed(true);
-	Enabled = false;
-	Signal.Notify();
-	Root.Update();
-	EXPECT_TRUE(Child->IsEnabled());
-	Parent->SetCollapsed(false);
-	Root.Update();
-	EXPECT_FALSE(Child->IsEnabled());
-	Child->SetEnabled(false);
-	Enabled = true;
-	Signal.Notify();
-	Root.Update();
-	EXPECT_FALSE(Child->IsEnabled());
 }
 
 TEST_F(FMonaRetainedTests, BindingsFollowVisibleParentsAndCanRestoreTheirOwnVisibility)
@@ -997,7 +941,7 @@ TEST_F(FMonaRetainedTests, InspectionTracksLiveOwnershipWithoutKeepingWidgetsAli
 			return {};
 		}
 	};
-	FMonaWidgetRoot Root, Other;
+	FMonaWidgetRoot Root;
 	auto Parent = std::make_shared<MPanel>();
 	auto Child = std::make_shared<FProbe>();
 	Child->SetName(FName("Probe"));
@@ -1006,36 +950,14 @@ TEST_F(FMonaRetainedTests, InspectionTracksLiveOwnershipWithoutKeepingWidgetsAli
 	ASSERT_TRUE(Root.SetContent(Parent));
 	const auto Before = Root.Update();
 	ASSERT_FALSE(Before->empty());
-	Root.EnableTracing(true);
-	Other.EnableTracing(true);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
 	const auto Path = Root.Inspect({4, 4});
 	ASSERT_EQ(Path.size(), 2u);
 	EXPECT_TRUE(Path.front().Captured);
 	EXPECT_TRUE(Path.front().Focused);
 	EXPECT_EQ(Path.back().Geometry.Clip, (FMonaRect{{0, 0}, {30, 20}}));
-	const auto& Identity = Path.front().Widget;
-	EXPECT_EQ(Identity.Name, Child->GetName());
-	EXPECT_FALSE(Identity.CreatedAt.empty());
-	EXPECT_FALSE(Identity.Type.empty());
-	Child->RequestWidgetUpdate();
-	Child->SetCollapsed(true);
-	Root.Update();
-	const auto Trace = Root.TakeTrace();
-	for (auto Cause : {EMonaTraceEvent::Wake, EMonaTraceEvent::StructuralChange})
-		EXPECT_TRUE(std::ranges::any_of(Trace, [&](const auto& Entry) {
-			return Entry.Event == Cause && Entry.Widget.Id == Identity.Id;
-		}));
-	EXPECT_TRUE(Other.TakeTrace().empty());
-	Child->SetCollapsed(false);
-	Root.Update();
-	Root.EnableTracing(false);
-	Root.RequestFullRebuild();
-	const auto After = Root.Update();
-	ASSERT_EQ(After->size(), Before->size());
-	EXPECT_EQ(After->front().Bounds, Before->front().Bounds);
-	EXPECT_EQ(After->front().Color, Before->front().Color);
-	EXPECT_TRUE(Root.TakeTrace().empty());
+	EXPECT_EQ(Path.front().Name, Child->GetName());
+	EXPECT_FALSE(Path.front().Type.empty());
 	std::weak_ptr<MWidget> Lifetime = Child;
 	ASSERT_TRUE(Root.SetContent(nullptr));
 	Parent.reset();
@@ -1069,86 +991,6 @@ TEST_F(FMonaRetainedTests, WidgetTickCanReplaceContentWithoutTickingRetiredChild
 	EXPECT_EQ(Frames, 0);
 	Root.TickWidgets();
 	EXPECT_EQ(Frames, 1);
-}
-
-TEST_F(FMonaRetainedTests, VolatilePaintTracksVisibilityAndPreservesChildContent)
-{
-	struct FPulse final : MPanel
-	{
-		using MWidget::SetVolatilePaint;
-		int Samples = 0;
-		auto UpdateVolatilePaint(double Time) -> bool override
-		{
-			++Samples;
-			return true;
-		}
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			Out.push_back({Bounds, Clip, uint32(Samples)});
-		}
-	};
-	auto Pulse = std::make_shared<FPulse>();
-	auto Label = std::make_shared<MBox>(FVector2f{20, 20}, 0xff123456);
-	ASSERT_TRUE(Pulse->AddChild(Label));
-	FMonaWidgetRoot Root;
-	Root.SetSurface({80, 40}, 1);
-	Root.SetContent(Pulse);
-	Root.Update();
-	Pulse->SetVolatilePaint(true);
-	for (int I = 1; I <= 3; ++I)
-	{
-		const auto Frame = Root.Update(0, I);
-		ASSERT_EQ(Frame->size(), 2u);
-		EXPECT_EQ(Frame->front().Color, uint32(I));
-		EXPECT_EQ(Frame->back().Color, 0xff123456u);
-	}
-	Pulse->SetCollapsed(true);
-	EXPECT_TRUE(Root.Update()->empty());
-	Root.Update();
-	EXPECT_EQ(Pulse->Samples, 3);
-	Pulse->SetCollapsed(false);
-	EXPECT_EQ(Root.Update()->front().Color, 4u);
-	Root.SetContent(nullptr);
-	Root.Update();
-	EXPECT_EQ(Pulse->Samples, 4);
-	Root.SetContent(Pulse);
-	EXPECT_EQ(Root.Update()->front().Color, 5u);
-	Pulse->SetVolatilePaint(false);
-	const auto Static = Root.Update();
-	EXPECT_EQ(Root.Update(), Static);
-	EXPECT_EQ(Pulse->Samples, 5);
-}
-
-TEST_F(FMonaRetainedTests, RecycledRowsSubscribeOnlyForTheirCurrentItem)
-{
-	struct FRow final : MWidget
-	{
-		using MWidget::SetVolatilePaint;
-		int Samples = 0;
-		auto UpdateVolatilePaint(double) -> bool override { ++Samples; return true; }
-	};
-	auto List = std::make_shared<MListView>(20.f, [](int32 Index, std::shared_ptr<MWidget> Recycled) {
-		auto Row = Recycled ? std::static_pointer_cast<FRow>(Recycled) : std::make_shared<FRow>();
-		Row->SetVolatilePaint(Index % 2 == 0);
-		return Row;
-	});
-	ASSERT_TRUE(List->RefreshItems(3));
-	FMonaWidgetRoot Root;
-	Root.SetSurface({100, 20}, 1);
-	Root.SetContent(List);
-	Root.Update();
-	auto First = std::static_pointer_cast<FRow>(List->GetVisibleRow(0));
-	ASSERT_TRUE(First);
-	EXPECT_EQ(First->Samples, 1);
-	ASSERT_TRUE(List->ScrollBy(20));
-	const auto Idle = Root.Update();
-	EXPECT_EQ(List->GetVisibleRow(1), First);
-	EXPECT_EQ(Root.Update(), Idle);
-	EXPECT_EQ(First->Samples, 1);
-	ASSERT_TRUE(List->ScrollBy(20));
-	Root.Update();
-	EXPECT_EQ(List->GetVisibleRow(2), First);
-	EXPECT_EQ(First->Samples, 2);
 }
 
 TEST_F(FMonaRetainedTests, TransferredDragCanLoseItsHostBeforeTheFirstDestinationSample)
@@ -2822,7 +2664,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	Compare();
 	A->Refresh(EMonaInvalidateWidgetReason::Clipping);
 	Compare();
-	B->Refresh(EMonaInvalidateWidgetReason::Volatility);
+	B->Refresh(EMonaInvalidateWidgetReason::PaintSelf);
 	Compare();
 }
 

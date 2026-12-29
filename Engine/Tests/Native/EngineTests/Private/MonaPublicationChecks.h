@@ -40,13 +40,6 @@ namespace Durin::Tests
 				EXPECT_EQ((*Lines)->Points, Other->Points);
 				EXPECT_EQ((*Lines)->Thickness, Other->Thickness);
 			}
-			if (auto Mesh = std::get_if<FMonaDrawElement::FCustomVerts>(&A.Payload))
-			{
-				const auto& Other = std::get<FMonaDrawElement::FCustomVerts>(B.Payload);
-				ASSERT_TRUE(*Mesh && Other);
-				EXPECT_EQ((*Mesh)->Vertices, Other->Vertices);
-				EXPECT_EQ((*Mesh)->Indices, Other->Indices);
-			}
 			ASSERT_EQ(bool(A.GetText()), bool(B.GetText()));
 			if (A.GetText())
 			{

@@ -40,7 +40,6 @@ namespace Durin::ContentBrowser::Private
 			FTextureRHIRef Texture;
 			uint32 Width = 0;
 			uint32 Height = 0;
-			bool bHasTransparency = false;
 		};
 
 		// Keeps worker queues alive independently from the public cache object.
@@ -70,7 +69,6 @@ namespace Durin::ContentBrowser::Private
 			FTextureRHIRef Texture;
 			uint32 Width = 0;
 			uint32 Height = 0;
-			bool bHasTransparency = false;
 			bool bVisible = false;
 			std::string Error;
 		};
@@ -104,7 +102,6 @@ namespace Durin::ContentBrowser::Private
 			Entry.RequestedFrame = 0;
 			Entry.Width = 0;
 			Entry.Height = 0;
-			Entry.bHasTransparency = false;
 			Entry.Error.clear();
 		}
 
@@ -130,7 +127,6 @@ namespace Durin::ContentBrowser::Private
 				Entry.Texture = std::move(Result.Texture);
 				Entry.Width = Result.Width;
 				Entry.Height = Result.Height;
-				Entry.bHasTransparency = Result.bHasTransparency;
 				Entry.State = ESourceImageThumbnailState::Ready;
 				Entry.LastUsedFrame = FrameNumber;
 			}
@@ -172,9 +168,8 @@ namespace Durin::ContentBrowser::Private
 				const uint64 Serial = Result.Serial;
 				const uint32 Width = Result.Thumbnail.Width;
 				const uint32 Height = Result.Thumbnail.Height;
-				const bool bHasTransparency = Result.Thumbnail.bHasTransparency;
 				auto Pixels = std::make_shared<FByteBuffer>(std::move(Result.Thumbnail.Pixels));
-				ENQUEUE_RENDER_COMMAND(UploadSourceImageThumbnail)([WeakState, PhysicalPath, Serial, Width, Height, bHasTransparency, Pixels](FRHICommandListImmediate& CommandList) {
+				ENQUEUE_RENDER_COMMAND(UploadSourceImageThumbnail)([WeakState, PhysicalPath, Serial, Width, Height, Pixels](FRHICommandListImmediate& CommandList) {
 					FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D("SourceImageThumbnail", Width, Height, EPixelFormat::SRGBA8_UNORM);
 					Desc.AddFlags(ETextureCreateFlags::ShaderResource);
 					FTextureRHIRef Texture = GDynamicRHI->RHICreateTexture(CommandList, Desc);
@@ -189,7 +184,7 @@ namespace Durin::ContentBrowser::Private
 					{
 						std::lock_guard Lock(State->Mutex);
 						if (!State->bAcceptingResults || Serial < State->FirstAcceptedSerial) return;
-						State->UploadedResults.push_back({PhysicalPath, Serial, std::move(Texture), Width, Height, bHasTransparency});
+						State->UploadedResults.push_back({PhysicalPath, Serial, std::move(Texture), Width, Height});
 					}
 				});
 			}
@@ -321,14 +316,14 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	auto FSourceImageThumbnailCache::Find(std::string_view Identity) const -> FContentBrowserThumbnailView
+	auto FSourceImageThumbnailCache::Find(std::string_view Identity) const -> FAssetThumbnailView
 	{
 		const auto IdentityIt = Impl->IdentityToSource.find(std::string(Identity));
 		if (IdentityIt == Impl->IdentityToSource.end()) return {};
 		const auto It = Impl->Entries.find(IdentityIt->second);
 		if (It == Impl->Entries.end()) return {};
 		const FImpl::FEntry& Entry = It->second;
-		FAssetThumbnailView View{
+		return {
 			.State = Entry.State == ESourceImageThumbnailState::Ready ? EAssetThumbnailState::Ready
 				: Entry.State == ESourceImageThumbnailState::Failed ? EAssetThumbnailState::Failed
 				: Entry.State == ESourceImageThumbnailState::NotRequested ? EAssetThumbnailState::None : EAssetThumbnailState::Pending,
@@ -336,7 +331,6 @@ namespace Durin::ContentBrowser::Private
 			.Width = Entry.Width,
 			.Height = Entry.Height,
 			.Diagnostic = Entry.Error};
-		return {std::move(View), Entry.bHasTransparency};
 	}
 
 	auto FSourceImageThumbnailCache::EndFrame() -> void

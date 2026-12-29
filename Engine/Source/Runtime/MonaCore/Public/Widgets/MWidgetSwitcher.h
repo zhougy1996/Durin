@@ -13,8 +13,6 @@ namespace Durin
 			std::vector<MCompoundWidget::FArguments> Slots;
 			size_t WidgetIndex = 0;
 		};
-		auto GetActiveWidgetIndex() const -> size_t { return Index; }
-		auto GetActiveWidget() const -> std::shared_ptr<MWidget> { return Pages[Index].Content; }
 		auto SetActiveWidgetIndex(size_t Next) -> bool
 		{
 			if (Next >= Pages.size()) return false;

@@ -18,14 +18,6 @@ namespace Durin::MaterialEditor
 		return Metrics;
 	}
 
-	auto FMaterialGraphGeometry::GetNodeHeight(uint32 InputCount) -> float
-	{
-		const FMaterialGraphCanvasMetrics& Metrics = GetMetrics();
-		return Metrics.HeaderHeight + Metrics.SecondaryHeight
-			+ Metrics.BodyPadding * 2.0f
-			+ Metrics.PinRowHeight * std::max(1u, InputCount);
-	}
-
 	auto FMaterialGraphGeometry::SelectDetailLevel(
 		float Zoom,
 		EMaterialGraphDetailLevel Previous) -> EMaterialGraphDetailLevel

@@ -102,13 +102,4 @@ namespace Durin
 		}
 		return Handled;
 	}
-	auto DAssetEditorSubsystem::IsAssetOpen(const FSoftObjectPath& Path) const -> bool
-	{
-		if (!CanCall() || !Path.IsValid()) return false;
-		const auto Text = Path.ToString();
-		return std::ranges::any_of(OpenedAssets, [&](const auto& Entry) {
-			const auto* Asset = Entry.first.ResolveObjectPtr();
-			return Asset && Asset->GetObjectPath() == Text;
-		});
-	}
 }

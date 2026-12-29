@@ -30,27 +30,14 @@ namespace Durin::ContentBrowser
 		: FContentBrowserItemKey(Data.GetItemType(), Data.GetVirtualPath(), Data.GetOwnerKey()) {}
 	FContentBrowserItemKey::FContentBrowserItemKey(const FContentBrowserItem& Item)
 		: FContentBrowserItemKey(Item.GetItemKey()) {}
-	auto FContentBrowserItem::GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out, bool IncludeMetaData) const
+	auto FContentBrowserItem::GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const
 		-> bool
 	{
 		Out = {};
 		for (const auto& Data : InternalItems)
-			if (Data.GetItemAttribute(Key, Out, IncludeMetaData))
+			if (Data.GetItemAttribute(Key, Out))
 				return true;
 		return false;
-	}
-	auto FContentBrowserItem::GetItemAttributes(FContentBrowserItemDataAttributeValues& Out, bool IncludeMetaData) const -> bool
-	{
-		Out.clear();
-		for (const auto& Data : InternalItems)
-		{
-			FContentBrowserItemDataAttributeValues Values;
-			if (Data.GetItemAttributes(Values, IncludeMetaData))
-				for (auto& [Key, Value] : Values)
-					if (Value.IsValid())
-						Out.try_emplace(std::move(Key), std::move(Value));
-		}
-		return !Out.empty();
 	}
 	auto FContentBrowserItem::GetItemPhysicalPath(std::string& Out) const -> bool
 	{

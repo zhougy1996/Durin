@@ -40,7 +40,6 @@
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
-#include "Thumbnail/AssetThumbnailPool.h"
 
 #include <gtest/gtest.h>
 
@@ -306,12 +305,12 @@ TEST_F(FContentBrowserModelTests, DirectoryNavigationPreservesTreeChildrenSnapsh
 	Model.RefreshMountSnapshot();
 	Model.RequestDirectoryChildrenSnapshot(TreeRoot);
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.HasDirectoryChildrenSnapshot(TreeRoot));
+	ASSERT_TRUE(Model.GetDirectorySnapshot(TreeRoot));
 	ASSERT_EQ(Model.GetDirectorySnapshot(TreeRoot)->Children.size(), 2);
 
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/A").generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.HasDirectoryChildrenSnapshot(TreeRoot));
+	ASSERT_TRUE(Model.GetDirectorySnapshot(TreeRoot));
 	EXPECT_EQ(Model.GetDirectorySnapshot(TreeRoot)->Children.size(), 2);
 }
 
@@ -346,14 +345,11 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 	const std::string ExactAssetPath =
 		Testing::MakePackageLeafTopLevelAssetPathForTests(AssetPath).ToString();
 	EXPECT_EQ(It->GetVirtualPath(), ExactAssetPath);
-	auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
-	const auto Before = Pool.GetStats().Referencers;
 	FContentBrowserThumbnailReferences References;
 	References.BeginFrame();
 	References.Request(*It, EAssetThumbnailPriority::Prefetch);
 	References.Request(*It, EAssetThumbnailPriority::Visible);
 	References.EndFrame();
-	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
 	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::Pending);
 	// A visible item can still display its saved image after its renderer is removed.
 	ThumbnailRegistration = {};
@@ -362,7 +358,6 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 	References.BeginFrame();
 	References.EndFrame();
 	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::None);
-	EXPECT_EQ(Pool.GetStats().Referencers, Before);
 
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));
 }
@@ -903,7 +898,7 @@ TEST_F(FContentBrowserModelTests, AsyncTreeDiscardsResultsInvalidatedDuringEnume
 	Model.CancelPendingSnapshots();
 	Pause.Gate->Release();
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	EXPECT_FALSE(Model.GetDirectorySnapshot(A.generic_string()));
 	std::filesystem::create_directory(A / "New");
 	Model.RequestDirectoryChildrenSnapshot(A.generic_string());
 	FContentBrowserModelFixtureAccess::Wait(Model);
@@ -951,7 +946,7 @@ TEST_F(FContentBrowserModelTests, RetainedDirectorySnapshotSurvivesInvalidationA
 		std::filesystem::create_directory(Root / "Content/C");
 		Model.RefreshItemsSnapshot();
 		FContentBrowserModelFixtureAccess::Wait(Model);
-		EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(TreeRoot));
+		EXPECT_FALSE(Model.GetDirectorySnapshot(TreeRoot));
 		Model.RequestDirectoryChildrenSnapshot(TreeRoot);
 		FContentBrowserModelFixtureAccess::Wait(Model);
 		const auto Next = Model.GetDirectorySnapshot(TreeRoot);
@@ -1030,7 +1025,7 @@ TEST_F(FContentBrowserModelTests, StagesDeepTreeRequestsWithoutInvalidatingAnces
 	ASSERT_TRUE(Model.NavigateToPhysical(TreeRoot.generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	Model.RequestDirectoryChildrenSnapshot(TreeRoot.generic_string());
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(TreeRoot.generic_string()));
+	EXPECT_FALSE(Model.GetDirectorySnapshot(TreeRoot.generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	const auto RootChildrenSnapshot = Model.GetDirectorySnapshot(TreeRoot.generic_string());
 	ASSERT_TRUE(RootChildrenSnapshot);
@@ -1043,12 +1038,12 @@ TEST_F(FContentBrowserModelTests, StagesDeepTreeRequestsWithoutInvalidatingAnces
 	for (const std::filesystem::path& Directory : Chain)
 	{
 		Model.RequestDirectoryChildrenSnapshot(Directory.generic_string());
-		EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(Directory.generic_string()));
+		EXPECT_FALSE(Model.GetDirectorySnapshot(Directory.generic_string()));
 		EXPECT_EQ(RootChildren.data(), RootStorage);
 		EXPECT_TRUE(std::ranges::equal(RootChildren, ExpectedRootChildren));
 
 		FContentBrowserModelFixtureAccess::Wait(Model);
-		EXPECT_TRUE(Model.HasDirectoryChildrenSnapshot(Directory.generic_string()));
+		EXPECT_TRUE(Model.GetDirectorySnapshot(Directory.generic_string()));
 		EXPECT_EQ(RootChildren.data(), RootStorage);
 		EXPECT_TRUE(std::ranges::equal(RootChildren, ExpectedRootChildren));
 	}
@@ -1178,7 +1173,7 @@ TEST_F(FContentBrowserModelTests, RefreshesSnapshotAfterFolderMutation)
 	ASSERT_TRUE(std::filesystem::create_directory(Created));
 	Model.RefreshItemsSnapshot();
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(
+	EXPECT_FALSE(Model.GetDirectorySnapshot(
 		(Root / "Content").generic_string()));
 	Model.RequestDirectoryChildrenSnapshot((Root / "Content").generic_string());
 	FContentBrowserModelFixtureAccess::Wait(Model);
@@ -1494,12 +1489,12 @@ TEST_F(FContentBrowserModelTests, ScopedRefreshDistinguishesRecursiveSearchAndDi
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	Model.RequestDirectoryChildrenSnapshot(A.generic_string());
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	ASSERT_TRUE(Model.GetDirectorySnapshot(A.generic_string()));
 	std::filesystem::create_directory(A / "New");
 	EXPECT_TRUE(Model.ApplyContentChanges({.Changes = {{EContentChangeKind::Added, {},
 		(A / "New").generic_string(), {}, {}, true}}}));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	EXPECT_FALSE(Model.GetDirectorySnapshot(A.generic_string()));
 }
 
 TEST_F(FContentBrowserModelTests, DirectoryRenameMigratesNavigationAndDeletionFallsBack)
@@ -1627,7 +1622,7 @@ TEST_F(FContentBrowserModelTests, LocalTreeInvalidationPreservesUnrelatedInFligh
 		(B / "New").generic_string(), {}, {}, true}}});
 	Pause.Gate->Release();
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	ASSERT_TRUE(Model.GetDirectorySnapshot(A.generic_string()));
 	EXPECT_EQ(Model.GetDirectorySnapshot(A.generic_string())->Children.size(), 1u);
 }
 
@@ -1676,13 +1671,10 @@ TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentF
 	FContentBrowserThumbnailReferences References;
 	const auto OwnerItem = Query.BindItemForTesting(AssetItem(OwnerPath));
 	const auto OtherItem = Query.BindItemForTesting(AssetItem(OtherPath));
-	const auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
-	const auto Baseline = Pool.GetStats().Referencers;
 	References.BeginFrame();
 	References.Request(OwnerItem, EAssetThumbnailPriority::Prefetch);
 	References.Request(OtherItem, EAssetThumbnailPriority::Prefetch);
 	References.EndFrame();
-	ASSERT_EQ(Pool.GetStats().Referencers, Baseline + 2);
 	FContentBrowserThumbnailReferences SecondPanel;
 	SecondPanel.BeginFrame();
 	SecondPanel.Request(OtherItem, EAssetThumbnailPriority::Visible);
@@ -1702,7 +1694,6 @@ TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentF
 	EXPECT_EQ(References.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::None);
 	EXPECT_EQ(SecondPanel.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::Pending);
 	SecondPanel.Clear();
-	EXPECT_EQ(Pool.GetStats().Referencers, Baseline);
 }
 
 TEST_F(FContentBrowserModelTests, AssetAdditionIntroducesMissingDirectoryWithoutInvalidatingExistingChildren)
@@ -1714,12 +1705,12 @@ TEST_F(FContentBrowserModelTests, AssetAdditionIntroducesMissingDirectoryWithout
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	Model.RequestDirectoryChildrenSnapshot(A.generic_string());
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	ASSERT_TRUE(Model.GetDirectorySnapshot(A.generic_string()));
 	std::filesystem::create_directories(A / "New/Nested");
 	EXPECT_TRUE(Model.ApplyContentChanges({.Changes = {{EContentChangeKind::Added, {},
 		(A / "New/Nested/Asset.dasset").generic_string()}}}));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(A.generic_string()));
+	EXPECT_FALSE(Model.GetDirectorySnapshot(A.generic_string()));
 	ASSERT_EQ(Model.GetItems().size(), 1u);
 	EXPECT_EQ(Model.GetItems().front().GetItemName(), "New");
 	Model.RequestDirectoryChildrenSnapshot(A.generic_string());
@@ -1748,7 +1739,7 @@ TEST_F(FContentBrowserModelTests, DataSourceShutdownCancelsPublicationAndRejects
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	EXPECT_FALSE(Model.IsLoading());
 	EXPECT_TRUE(Model.GetItems().empty());
-	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(Directory.generic_string()));
+	EXPECT_FALSE(Model.GetDirectorySnapshot(Directory.generic_string()));
 	FContentBrowserModel ClosedModel(Source);
 	ClosedModel.RefreshItemsSnapshot();
 	FContentBrowserModelFixtureAccess::Wait(ClosedModel);
@@ -2098,13 +2089,13 @@ TEST_F(FContentBrowserModelTests, TreeBindingKeepsTheReentrantTreeTaskOwned)
 		Model.PumpPendingSnapshots();
 	};
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (!Model.HasDirectoryChildrenSnapshot("/Memory/Sub") && std::chrono::steady_clock::now() < Deadline)
+	while (!Model.GetDirectorySnapshot("/Memory/Sub") && std::chrono::steady_clock::now() < Deadline)
 	{
 		Model.PumpPendingSnapshots();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	EXPECT_TRUE(Reentered);
-	EXPECT_TRUE(Model.HasDirectoryChildrenSnapshot("/Memory/Sub"));
+	EXPECT_TRUE(Model.GetDirectorySnapshot("/Memory/Sub"));
 }
 
 TEST_F(FContentBrowserModelTests, ProviderPreparationMayDestroyQueryDuringCompileOrEnumeration)

@@ -47,7 +47,7 @@ namespace Durin
 		FMonaRect Clip{};
 		float PixelScale = 1;
 		FMonaRect PaintClip = Clip;
-		FMonaTransform LayoutTransform{}, RenderTransform{}, Inverse{};
+		FMonaTransform RenderTransform{}, Inverse{};
 		std::shared_ptr<const FMonaClipZone> ClipZone;
 		bool ChildrenHitTestable = true;
 
@@ -399,11 +399,7 @@ namespace Durin
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
 	public:
-#if DURIN_BUILD_SHIPPING
 		MWidget() = default;
-#else
-		MONACORE_API MWidget(std::source_location Site = std::source_location::current());
-#endif
 		DURIN_NONCOPYABLE(MWidget)
 		MONACORE_API virtual ~MWidget() = default;
 		virtual auto IsWindow() -> bool { return false; }
@@ -439,7 +435,6 @@ namespace Durin
 		auto IsVisible() const -> bool { return !IsCollapsed() && GetVisibility() != EMonaVisibility::Hidden; }
 		MONACORE_API auto SetVisibility(TAttribute<EMonaVisibility> Value) -> void;
 		MONACORE_API auto SetRenderTransform(FMonaTransform Transform, FVector2f Pivot = {.5f, .5f}) -> bool;
-		MONACORE_API auto SetLayoutScale(float Scale) -> bool;
 		MONACORE_API auto IsEffectivelyCollapsed() const -> bool;
 		MONACORE_API auto SetCollapsed(TAttribute<bool> Value) -> void;
 
@@ -499,9 +494,6 @@ namespace Durin
 		MONACORE_API auto CanChange() const -> bool;
 		MONACORE_API virtual auto GetChildren() const -> const FMonaChildView&;
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
-		// Only arranged subscribers run. Return true when this sample changes paint.
-		MONACORE_API auto SetVolatilePaint(bool Active) -> void;
-		virtual auto UpdateVolatilePaint(double TimeSeconds) -> bool { return true; }
 		virtual auto ComputeDesiredSize() const -> FVector2f { return {}; }
 		virtual auto OnArrangeChildren(FMonaRect, const FArrangeChild&) const -> void {}
 		// Root changes can occur during tree edits. Schedule structural work for the next update.
@@ -537,18 +529,16 @@ namespace Durin
 		// Editable controls can update the same storage locally without replacing its source.
 		// Apply owns validation, equality and invalidation for both literals and samples.
 		template<typename T, typename F>
-		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply,
-			std::source_location Site = std::source_location::current()) -> void
+		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply) -> void
 		{
 			AssignSource(Member, std::move(Source), [Apply = std::move(Apply)](T Next, const FMonaAttributeDefinition&) mutable {
 				Apply(std::move(Next));
-			}, {}, Site);
+			}, {});
 		}
 
 	private:
 		template<typename T, typename F>
-		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition,
-			std::source_location Site = std::source_location::current()) -> void
+		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition) -> void
 		{
 			if (!CanChange()) return;
 			if (Definition.Name.empty())
@@ -559,8 +549,7 @@ namespace Durin
 				Apply(std::move(Source).Get(), Definition);
 				return;
 			}
-			auto Revision = Source.GetRevision();
-			BindAttribute(Member, Definition, Site, std::move(Revision),
+			BindAttribute(Member, Definition,
 				[this, Source = std::move(Source), Apply = std::move(Apply)](const FAttributeBinding& Entry) mutable {
 					const auto Mount = MountGeneration;
 					auto Next = Source.Get();
@@ -592,35 +581,23 @@ namespace Durin
 			const void* Member;
 			FMonaAttributeDefinition Definition;
 			std::function<void(const FAttributeBinding&)> Evaluate;
-			std::shared_ptr<const uint64> Revision;
-			uint64 Consumed = 0;
 			bool Active = true;
-#if !DURIN_BUILD_SHIPPING
-			std::source_location Site;
-#endif
 		};
 		using FBindings = std::vector<std::shared_ptr<FAttributeBinding>>;
 		std::shared_ptr<FBindings> Attributes;
 		using FEvaluate = std::function<void(const FAttributeBinding&)>;
-		MONACORE_API auto BindAttribute(const void* Member, FMonaAttributeDefinition Definition, std::source_location Site,
-			std::shared_ptr<const uint64> Revision, FEvaluate Evaluate) -> void;
-		auto UnbindAttribute(const void* Member) -> void { BindAttribute(Member, {}, {}, {}, {}); }
+		MONACORE_API auto BindAttribute(const void* Member, FMonaAttributeDefinition Definition, FEvaluate Evaluate) -> void;
+		auto UnbindAttribute(const void* Member) -> void { BindAttribute(Member, {}, {}); }
 		auto UpdateAttributes() -> void;
 		FMonaWidgetRoot* Root = nullptr;
 		uint64 MountGeneration = 0;
-#if !DURIN_BUILD_SHIPPING
-		uint64 LifetimeId;
-		std::source_location CreationSite;
-#endif
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
 		TMonaAttribute<EMonaVisibility> Visibility;
 		FMonaTransform RenderTransform;
 		FVector2f RenderPivot{.5f, .5f};
-		float LayoutScale = 1;
 		TMonaAttribute<bool> EnabledAttribute{true};
 		bool bHovered = false;
-		bool bVolatilePaint = false;
 	};
 
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
@@ -643,54 +620,47 @@ namespace Durin
 
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
 	template<typename F>
-	auto TMonaAttribute<T, Reason, Visibility, Compare>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed,
-		std::source_location Site) -> void
+	auto TMonaAttribute<T, Reason, Visibility, Compare>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void
 	{
 		Owner.AssignSource(this, std::move(Source),
 			[this, &Owner, Changed = std::move(Changed)](T Next, const FMonaAttributeDefinition& Definition) mutable {
 				if (Store(Owner, std::move(Next), Definition)) Changed(Value);
-			}, {.Reason = Reason, .AffectsVisibility = Visibility}, Site);
+			}, {.Reason = Reason, .AffectsVisibility = Visibility});
 	}
 
 	struct FMonaBuilder
 	{
 		template<typename T, typename... Required>
-		static auto Make(std::source_location Site, typename T::FArguments Args, Required&&... Values) -> std::shared_ptr<T>
+		static auto Make(typename T::FArguments Args, Required&&... Values) -> std::shared_ptr<T>
 		{
 			auto Result = std::shared_ptr<T>(new T(std::forward<Required>(Values)...));
-#if !DURIN_BUILD_SHIPPING
-			Result->CreationSite = Site;
-#endif
 			if (!Result->Construct(std::move(Args))) return {};
 			return Result;
 		}
 	};
 
 	template<typename T>
-	auto MNew(typename T::FArguments Args, std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	auto MNew(typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		return FMonaBuilder::Make<T>(Site, std::move(Args));
+		return FMonaBuilder::Make<T>(std::move(Args));
 	}
 
 	template<typename T>
-	auto MNew(typename T::FRequired Required, typename T::FArguments Args,
-		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	auto MNew(typename T::FRequired Required, typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		return FMonaBuilder::Make<T>(Site, std::move(Args), std::move(Required));
+		return FMonaBuilder::Make<T>(std::move(Args), std::move(Required));
 	}
 
 	template<typename T>
-	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FArguments Args,
-		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		return Out = MNew<T>(std::move(Args), Site);
+		return Out = MNew<T>(std::move(Args));
 	}
 
 	template<typename T>
-	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FRequired Required, typename T::FArguments Args,
-		std::source_location Site = std::source_location::current()) -> std::shared_ptr<T>
+	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FRequired Required, typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		return Out = MNew<T>(std::move(Required), std::move(Args), Site);
+		return Out = MNew<T>(std::move(Required), std::move(Args));
 	}
 
 	// Slots stay at fixed addresses. Reordering changes only the owning sequence.

@@ -47,7 +47,6 @@ namespace Durin::PropertyEditor
 		virtual ~FPropertyNode() = default;
 		auto ClearCachedReadAddresses(bool bRecursive = true) -> void;
 		auto RequiresValidation() const -> bool { return Flags == EPropertyNodeFlags::RequiresValidation; }
-		auto HasCachedReadAddress() const -> bool { return CachedReadAddresses.has_value(); }
 		auto GetParentNodeSharedPtr() const -> std::shared_ptr<FPropertyNode> { return ParentNode.lock(); }
 		auto GetChildNode(FPropertyNodeInitParams Params) -> std::shared_ptr<FItemPropertyNode>;
 

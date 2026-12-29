@@ -154,16 +154,10 @@ namespace Durin
    return Candidate != Target || Callback(std::move(Item)); });
 	}
 
-	auto DContentBrowserDataSource::GetItemAttribute(const FContentBrowserItemData&, bool, std::string_view,
+	auto DContentBrowserDataSource::GetItemAttribute(const FContentBrowserItemData&, std::string_view,
 													 FContentBrowserItemDataAttributeValue& Out) const -> bool
 	{
 		Out = {};
-		return false;
-	}
-	auto DContentBrowserDataSource::GetItemAttributes(const FContentBrowserItemData&, bool,
-													  FContentBrowserItemDataAttributeValues& Out) const -> bool
-	{
-		Out.clear();
 		return false;
 	}
 	auto DContentBrowserDataSource::GetItemPhysicalPath(const FContentBrowserItemData&, std::string& Out) const -> bool
@@ -254,23 +248,14 @@ namespace Durin::ContentBrowser
 		if (!IsInGameThread()) return nullptr;
 		return Owner.Get();
 	}
-	auto FContentBrowserItemData::GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out, bool IncludeMetaData) const -> bool
+	auto FContentBrowserItemData::GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool
 	{
 		Out={};
 		auto* Source=GetOwnerDataSource();
 		if (!Source) return false;
 		TStrongObjectPtr<DContentBrowserDataSource> KeepAlive(Source);
-		if (Source->GetItemAttribute(*this, IncludeMetaData, Key, Out) && Out.IsValid() && GetOwnerDataSource()==Source) return true;
+		if (Source->GetItemAttribute(*this, Key, Out) && Out.IsValid() && GetOwnerDataSource()==Source) return true;
 		Out={}; return false;
-	}
-	auto FContentBrowserItemData::GetItemAttributes(FContentBrowserItemDataAttributeValues& Out, bool IncludeMetaData) const -> bool
-	{
-		Out.clear();
-		auto* Source=GetOwnerDataSource();
-		if (!Source) return false;
-		TStrongObjectPtr<DContentBrowserDataSource> KeepAlive(Source);
-		if (Source->GetItemAttributes(*this, IncludeMetaData, Out) && GetOwnerDataSource()==Source) return true;
-		Out.clear(); return false;
 	}
 	auto FContentBrowserItemData::GetItemPhysicalPath(std::string& Out) const -> bool
 	{

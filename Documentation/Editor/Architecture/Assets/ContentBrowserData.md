@@ -104,17 +104,17 @@ its primary contribution. Native source payloads hold only their native storage
 records and operation policy: Asset file/folder payloads are distinct from File
 file/folder payloads, and no payload stores a complete generic item snapshot.
 
-`GetItemAttribute`, `GetItemAttributes` and `GetItemPhysicalPath` delegate to the
+`GetItemAttribute` and `GetItemPhysicalPath` delegate to the
 owning source. Asset and File implementations interpret their own concrete
 payloads directly. Unknown attributes, unavailable paths and stale admission clear
 the output and return false. Dispatch retains a strong owner while invoking the
 source and rechecks ownership afterward. Operation dispatch also checks active
 provider admission across callbacks.
-Aggregates read the first supported value and merge available attribute maps.
+Aggregates return the first supported value for the requested key.
 A physical path is optional and does not establish an item's logical identity.
 
 Attribute values own UTF-8 strings, booleans, signed/unsigned 64-bit integers or
-doubles, plus optional display-name/tooltip/suffix/importance metadata. Durin
+doubles. Durin
 retains string type/class names to match the qualified-string asset-definition
 registry and its existing string-based UI; unsigned sizes preserve its native
 package extent/file-size types. Clock values retain signed file-clock ticks.

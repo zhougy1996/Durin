@@ -107,20 +107,6 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	inline auto GetParameterType(EMaterialProgramValueType Type) -> std::optional<EMaterialParameterType>
-	{
-		switch (Type)
-		{
-		case EMaterialProgramValueType::Float: return EMaterialParameterType::Scalar;
-		case EMaterialProgramValueType::Float2: return EMaterialParameterType::Vector2;
-		case EMaterialProgramValueType::Float3: return EMaterialParameterType::Vector;
-		case EMaterialProgramValueType::Float4: return EMaterialParameterType::Vector4;
-		case EMaterialProgramValueType::TextureCube:
-		case EMaterialProgramValueType::Texture2D: return EMaterialParameterType::Texture;
-		default: return std::nullopt;
-		}
-	}
-
 	inline auto ReadParameterLiteral(const FMaterialParameterValue& Value) -> FMaterialProgramLiteral
 	{
 		switch (Value.GetType())

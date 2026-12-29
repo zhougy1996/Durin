@@ -132,13 +132,6 @@ namespace Durin
 		float Thickness = 1;
 	};
 
-	// Indexed triangle list in paint space. The element supplies tint and transform.
-	struct FMonaCustomVertsElement
-	{
-		std::vector<FVector2f> Vertices;
-		std::vector<uint32> Indices;
-	};
-
 	enum class EMonaDrawEffect : uint8 { None, DisabledEffect };
 
 	struct FMonaDrawElement
@@ -151,8 +144,7 @@ namespace Durin
 		using FText = std::shared_ptr<const FMonaTextLayout>;
 		using FArtwork = std::shared_ptr<const FMonaImageData>;
 		using FLines = std::shared_ptr<const FMonaLineElement>;
-		using FCustomVerts = std::shared_ptr<const FMonaCustomVertsElement>;
-		std::variant<std::monostate, FViewport, FText, FArtwork, FLines, FCustomVerts> Payload;
+		std::variant<std::monostate, FViewport, FText, FArtwork, FLines> Payload;
 		FMonaRect UV{{0, 0}, {1, 1}};
 		FMonaBoxShape Shape{};
 		FMonaTransform Transform{};
@@ -180,7 +172,7 @@ namespace Durin
 
 		auto TranslateOutput(FVector2f Delta) -> void
 		{
-			if (Transform == FMonaTransform{} && !std::holds_alternative<FLines>(Payload) && !std::holds_alternative<FCustomVerts>(Payload))
+			if (Transform == FMonaTransform{} && !std::holds_alternative<FLines>(Payload))
 			{
 				Bounds.Min += Delta;
 				Bounds.Max += Delta;

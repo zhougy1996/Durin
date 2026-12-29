@@ -299,7 +299,6 @@ namespace Durin
 	}
 	FAssetThumbnailCache::~FAssetThumbnailCache() { Impl->DrainCache(); }
 	auto FAssetThumbnailCache::Tick() -> void { Impl->PumpCache(); }
-	auto FAssetThumbnailCache::WaitForTasksForTesting() -> void { Impl->DrainCache(); }
 	auto FAssetThumbnailCache::GetRetainedBytes() const -> uint64 { return Impl->RetainedBytes; }
 	auto FAssetThumbnailCache::GetStats() const -> FThumbnailCacheStats { return Impl->Stats; }
 	auto FAssetThumbnailCache::Load(std::string Key, FAssetThumbnailOutputSettings Output,

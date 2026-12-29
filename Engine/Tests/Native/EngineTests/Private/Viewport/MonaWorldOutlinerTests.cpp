@@ -207,6 +207,27 @@ namespace Durin::LevelEditor
 			EXPECT_TRUE(FindLabel("FooFOO"));
 		}
 
+		TEST_F(FMonaWorldOutlinerTests, ShiftEndStartsAtTheLastToggledActorEvenAfterDeselection)
+		{
+			auto* Level = Context.GetLevel();
+			auto* First = Level->SpawnActor<AActor>("Alpha");
+			auto* Middle = Level->SpawnActor<AActor>("Bravo");
+			auto* Last = Level->SpawnActor<AActor>("Charlie");
+			ASSERT_TRUE(First && Middle && Last);
+			ASSERT_NO_FATAL_FAILURE(MountOutliner());
+			Tick();
+			auto& Selection = Context.GetMutableSelectionSet();
+			Selection.SelectActor(First);
+			Selection.ToggleActorSelection(Middle);
+			Selection.ToggleActorSelection(Middle);
+			Tick();
+			ASSERT_EQ(Selection.GetPrimarySelectedActor(), First);
+			PressKey(EKey::End, EKeyModFlags::Shift);
+			EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+			EXPECT_TRUE(Selection.IsActorSelected(Middle));
+			EXPECT_EQ(Selection.GetPrimarySelectedActor(), Last);
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, NestedRowsSupportRangeSelectionAfterFilteringAndExpansion)
 		{
 			auto* Level = Context.GetLevel();
@@ -1154,9 +1175,6 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(First->SetActorLabel("Alpha changed"));
 			Tick();
 			ASSERT_TRUE(FindLabel("Alpha changed"));
-#if !DURIN_BUILD_SHIPPING
-			Root.EnableTracing(true);
-#endif
 			auto EyeAt = [&](FVector2f Label) -> std::string_view {
 				for (float X = 1; X < Label.x; X += 2)
 				{
@@ -1173,19 +1191,6 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(HiddenLabel);
 			EXPECT_FALSE(Root.Pick(*HiddenLabel)->IsEnabled());
 			EXPECT_EQ(EyeAt(*HiddenLabel), "Hidden");
-#if !DURIN_BUILD_SHIPPING
-			const auto Path = Root.Inspect(*HiddenLabel);
-			ASSERT_FALSE(Path.empty());
-			EXPECT_TRUE(std::ranges::any_of(Root.TakeTrace(), [&](const auto& Entry) {
-				if (Entry.Widget.Id != Path.front().Widget.Id || Entry.Reason != EMonaInvalidateWidgetReason::Paint
-					|| Entry.Binding.empty()) return false;
-				return std::ranges::any_of(Path, [&](const auto& Node) {
-					return Node.Widget.Id == Entry.BindingOwner && Node.Widget.Mount == Entry.BindingMount
-						&& std::ranges::contains(Node.Bindings, Entry.Binding);
-				});
-			}));
-			Root.EnableTracing(false);
-#endif
 			First->SetActorHiddenInGame(false);
 			Tick();
 			auto VisibleLabel = FindLabel("Alpha changed");

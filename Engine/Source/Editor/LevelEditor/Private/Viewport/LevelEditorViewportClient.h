@@ -26,7 +26,6 @@ namespace Durin::LevelEditor
 	struct FLevelEditorCommands;
 	class ILevelEditor;
 	class DEdMode;
-	class IViewportPickingBackend;
 	class FViewportPickingService;
 
 	// Builds the editor scene view and coordinates navigation, picking, and gizmos.
@@ -78,7 +77,6 @@ namespace Durin::LevelEditor
 		auto BuildPickingRay(const FVector2f& ViewportPosition, const FVector2f& ViewportSize, FVector3& OutOrigin, FVector3& OutDirection) const -> bool;
 		auto PickViewport(DLevel* Level, const FSceneView& View, const FVector2f& ViewportPosition,
 			EViewportPickLayer Layers = EViewportPickLayer::SceneGeometry | EViewportPickLayer::EditorVisualization) -> FViewportPickResult;
-		auto SetPickingBackendForTesting(std::unique_ptr<IViewportPickingBackend> Backend) -> void;
 		auto UpdateHoveredVisualization(DLevel* Level, const FVector2f& ViewportPosition, const FVector2f& ViewportSize) -> void;
 		auto UpdateHoveredVisualizationWithView(DLevel* Level, const FSceneView& View, const FVector2f& ViewportPosition) -> void;
 		auto ProjectWorldToViewport(const FVector3& WorldPosition, const FVector2f& ViewportSize, FVector2f& OutPosition) const -> bool;
@@ -148,6 +146,7 @@ namespace Durin::LevelEditor
 		mutable TWeakObjectPtr<DLevel> VisualizationLevel;
 		mutable FSceneViewRect VisualizationRect{};
 		mutable FMatrix VisualizationProjection{1.0};
+		friend struct FViewportPickingTestAccess;
 		std::unique_ptr<FViewportPickingService> PickingService;
 	};
 }

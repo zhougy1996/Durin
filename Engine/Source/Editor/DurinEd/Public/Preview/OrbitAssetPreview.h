@@ -51,8 +51,6 @@ namespace Durin
 
 		DURINED_API auto SetWireframe(bool bWireframe) -> void;
 		DURINED_API auto IsWireframe() const -> bool;
-		DURINED_API auto SetLit(bool bLit) -> void;
-		DURINED_API auto IsLit() const -> bool;
 
 	private:
 		FOrbitAssetPreviewController Controller;

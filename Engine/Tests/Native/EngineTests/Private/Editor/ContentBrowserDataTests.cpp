@@ -78,7 +78,7 @@ namespace Durin
 			return true;
 		}
 		std::function<void()> BeforeAttribute;
-		auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData& Item, bool IncludeMetaData, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool override
+		auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData& Item, std::string_view Key, ContentBrowser::FContentBrowserItemDataAttributeValue& Out) const -> bool override
 		{
 			Out={};
 			if (Item.GetOwnerDataSource()!=this) return false;
@@ -86,15 +86,7 @@ namespace Durin
 			if (Key=="ProbeCounter") Out=ContentBrowser::FContentBrowserItemDataAttributeValue(std::numeric_limits<uint64>::max()-1);
 			else if (Key==ContentBrowser::ContentBrowserItemAttributes::ItemTypeDisplayName) Out=ContentBrowser::FContentBrowserItemDataAttributeValue("Memory object");
 			else return false;
-			if (IncludeMetaData) Out.SetMetaData({.DisplayName="Counter"});
 			return true;
-		}
-		auto GetItemAttributes(const ContentBrowser::FContentBrowserItemData& Item, bool IncludeMetaData, ContentBrowser::FContentBrowserItemDataAttributeValues& Out) const -> bool override
-		{
-			Out.clear();
-			ContentBrowser::FContentBrowserItemDataAttributeValue Value;
-			if (!GetItemAttribute(Item, IncludeMetaData, "ProbeCounter", Value)) return false;
-			Out.emplace("ProbeCounter", std::move(Value)); return true;
 		}
 		bool bEditable = false;
 		int Edits = 0;
@@ -2454,20 +2446,14 @@ namespace
 
 namespace
 {
-	TEST_F(FContentBrowserDataTests, NativeAttributesPreservePrecisionAndMetadataAcrossDeactivation)
+	TEST_F(FContentBrowserDataTests, NativeAttributesPreservePrecisionAcrossDeactivation)
 	{
 		auto Item=File();
 		FContentBrowserItemDataAttributeValue Value;
 		ASSERT_TRUE(Item.GetItemAttribute(ContentBrowserItemAttributes::ItemDiskSize, Value));
 		ASSERT_NE(Value.GetValue<uint64>(), nullptr);
 		EXPECT_EQ(*Value.GetValue<uint64>(), std::filesystem::file_size(Root/"source.txt"));
-		EXPECT_FALSE(Value.GetMetaData().has_value());
-		ASSERT_TRUE(Item.GetItemAttribute(ContentBrowserItemAttributes::ItemDiskSize, Value, true));
-		ASSERT_TRUE(Value.GetMetaData().has_value());
-		EXPECT_EQ(Value.GetMetaData()->Suffix, "bytes");
-		FContentBrowserItemDataAttributeValues Values;
-		ASSERT_TRUE(Item.GetItemAttributes(Values));
-		EXPECT_TRUE(Values.contains(std::string(ContentBrowserItemAttributes::LastWriteTime)));
+		EXPECT_TRUE(Item.GetItemAttribute(ContentBrowserItemAttributes::LastWriteTime, Value));
 		std::string Physical;
 		ASSERT_TRUE(Item.GetItemPhysicalPath(Physical));
 		EXPECT_EQ(Physical, (Root/"source.txt").generic_string());
@@ -2477,10 +2463,9 @@ namespace
 		Value=FContentBrowserItemDataAttributeValue("stale"); Physical="stale";
 		EXPECT_TRUE(Item.GetItemAttribute(ContentBrowserItemAttributes::ItemDiskSize, Value));
 		EXPECT_TRUE(Value.IsValid());
-		EXPECT_TRUE(Item.GetItemAttributes(Values)); EXPECT_FALSE(Values.empty());
 		EXPECT_TRUE(Item.GetItemPhysicalPath(Physical)); EXPECT_EQ((Root / "source.txt").generic_string(), Physical);
 	}
-	TEST_F(FContentBrowserDataTests, NonphysicalAttributesForwardTypedMetadata)
+	TEST_F(FContentBrowserDataTests, NonphysicalAttributesPreserveUnsignedValues)
 	{
 		auto* Source=NewObject<FProbeContentSource>(Editor.Get(), {});
 		Extras.emplace_back(Source); Source->Initialize();
@@ -2488,13 +2473,9 @@ namespace
 		FContentBrowserItem Item;
 		Item.InternalItems.emplace_back(*Source, Durin::ContentBrowser::EContentBrowserItemFlags::Type_File | Durin::ContentBrowser::EContentBrowserItemFlags::Category_Misc, "/Probe/Item", std::string{}, std::string{}, nullptr);
 		FContentBrowserItemDataAttributeValue Value;
-		ASSERT_TRUE(Item.GetItemAttribute("ProbeCounter", Value, true));
+		ASSERT_TRUE(Item.GetItemAttribute("ProbeCounter", Value));
 		ASSERT_NE(Value.GetValue<uint64>(), nullptr);
 		EXPECT_EQ(*Value.GetValue<uint64>(), std::numeric_limits<uint64>::max()-1);
-		ASSERT_TRUE(Value.GetMetaData().has_value());
-		FContentBrowserItemDataAttributeValues Values;
-		ASSERT_TRUE(Item.GetItemAttributes(Values));
-		EXPECT_EQ(Values.size(), 1u);
 		std::string Physical="stale";
 		EXPECT_FALSE(Item.GetItemPhysicalPath(Physical)); EXPECT_TRUE(Physical.empty());
 	}

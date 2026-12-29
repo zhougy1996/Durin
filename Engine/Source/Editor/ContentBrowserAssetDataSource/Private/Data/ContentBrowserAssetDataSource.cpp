@@ -273,22 +273,6 @@ namespace Durin
 
 	namespace
 	{
-		auto FinishAttribute(std::string_view Key, bool IncludeMetaData, FContentBrowserItemDataAttributeValue& Out) -> bool
-		{
-			if (!Out.IsValid()) return false;
-			if (IncludeMetaData) Out.SetMetaData({.DisplayName=std::string(Key), .Suffix=Key==ContentBrowserItemAttributes::ItemDiskSize || Key==ContentBrowserItemAttributes::PackageFileSize || Key==ContentBrowserItemAttributes::BulkFileSize ? "bytes" : ""});
-			return true;
-		}
-		auto CollectAttributes(const DContentBrowserDataSource& Source, const FContentBrowserItemData& Data, bool IncludeMetaData, std::initializer_list<std::string_view> Keys, FContentBrowserItemDataAttributeValues& Out) -> bool
-		{
-			Out.clear();
-			for (const auto Key : Keys)
-			{
-				FContentBrowserItemDataAttributeValue Value;
-				if (Source.GetItemAttribute(Data, IncludeMetaData, Key, Value)) Out.emplace(std::string(Key), std::move(Value));
-			}
-			return !Out.empty();
-		}
 		auto AssetTypeDisplayName(const ContentBrowser::AssetDataSource::Private::FContentBrowserAssetFileItemDataPayload& File) -> std::string
 		{
 			if (File.bRedirector) return "Redirector";
@@ -299,7 +283,7 @@ namespace Durin
 			return Name;
 		}
 	}
-	auto DContentBrowserAssetDataSource::GetItemAttribute(const FContentBrowserItemData& Data, bool IncludeMetaData, std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool
+	auto DContentBrowserAssetDataSource::GetItemAttribute(const FContentBrowserItemData& Data, std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool
 	{
 		using namespace ContentBrowser::AssetDataSource::Private;
 		using namespace ContentBrowserItemAttributes;
@@ -323,14 +307,9 @@ namespace Durin
 			else if (Key==IsRedirector) Out=FContentBrowserItemDataAttributeValue(File->bRedirector);
 			else if (Key==RedirectDestination && File->bRedirector) Out=FContentBrowserItemDataAttributeValue(File->RedirectDestination.ToString());
 		}
-		return FinishAttribute(Key, IncludeMetaData, Out);
+		return Out.IsValid();
 	}
 
-	auto DContentBrowserAssetDataSource::GetItemAttributes(const FContentBrowserItemData& Data, bool IncludeMetaData, FContentBrowserItemDataAttributeValues& Out) const -> bool
-	{
-		using namespace ContentBrowserItemAttributes;
-		return CollectAttributes(*this, Data, IncludeMetaData, {ItemTypeName, ItemTypeDisplayName, Class, ItemDiskSize, AssetPath, PackagePath, Extension, IsRedirector, RedirectDestination, PackageFileSize, BulkFileSize, LastWriteTime}, Out);
-	}
 	auto DContentBrowserAssetDataSource::GetItemPhysicalPath(const FContentBrowserItemData& Data, std::string& Out) const -> bool
 	{
 		using namespace ContentBrowser::AssetDataSource::Private;

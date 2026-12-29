@@ -96,17 +96,6 @@ namespace Durin
 		return Toolkit && !Toolkit->IsClosed() ? Toolkit : nullptr;
 	}
 
-	auto DAssetEditorSubsystem::DeactivateAssetEditors() -> bool
-	{
-		if (bChangingToolkit) return false;
-		const auto Toolkit = GetActiveAssetToolkit();
-		TGuardValue Guard(bChangingToolkit, true);
-		const bool bAccepted = !Toolkit || Toolkit->RequestDeactivate();
-		if (!bAccepted) return false;
-		ActiveToolkit.reset();
-		++ActivationVersion;
-		return true;
-	}
 
 	auto DAssetEditorSubsystem::CloseAssetEditorsForShutdown(bool bExitApproved) -> void
 	{

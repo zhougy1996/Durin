@@ -46,7 +46,6 @@ TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsRep
 			if (!bConfigurationFirst) ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configuration));
 		}
 		ASSERT_EQ(History->GetQueueLength(), 1u);
-		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 		EXPECT_TRUE(std::ranges::contains(History->GetTransaction(0)->GetTransactionObjects(), Material->GetEditorOnlyData()));
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(Material->GetFName(), OriginalName);
@@ -92,7 +91,6 @@ TEST(FMaterialGraphOperationsTests, AnonymousConfigurationRestoresDomainAndPrope
 	Tests::FTestEditorTransactorOwner History;
 	ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configuration));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 	EXPECT_EQ(Material->GetDomain(), Configuration.Domain);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Material->GetDomain(), Original.Domain);
@@ -570,7 +568,6 @@ TEST(FMaterialGraphOperationsTests, MissingAllocationFaultIdentifiesTheDeletedEx
 	ASSERT_TRUE(History.BeginOperation());
 	History.SaveObject(Material.Get());
 	History.SaveObject(Child);
-	ASSERT_EQ(History.GetRecordCount(), 2u);
 	ASSERT_TRUE(Graph->RemoveNodes(std::array{Created.value()}, false));
 	History.Finalize();
 	ASSERT_TRUE(History.EndOperation());
@@ -692,12 +689,10 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 	Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->FindNode(Scalar->Id)->SetConstantValue(FMaterialParameterValue::MakeScalar(.25f)));
-	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 	{
 		const FMaterialExpressionInput Next{Vector.Get()};
 		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, true, "Connect vector", {Add.Get()},
 			[&] { Add->A = Next; }, {{&Add->A, Next}}));
-		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_EQ(Add->GetOutputValueType(0), EMaterialProgramValueType::Float3);
 		EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float3);
 	}
@@ -710,7 +705,6 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 		const FMaterialExpressionInput Next{OtherVector.Get()};
 		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, true, "Reconnect same width", {Add.Get()},
 			[&] { Add->A = Next; }, {{&Add->A, Next}}));
-		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float3);
 	}
 
@@ -835,7 +829,6 @@ TEST(FMaterialGraphOperationsTests, MoveNodesPublishesWhenOneExpressionCannotBeR
 	EXPECT_EQ(Graph->FindNode(First->Id)->GetView().Presentation.X, Moves[0].X);
 	EXPECT_EQ(Graph->FindNode(Second->Id)->GetView().Presentation.X, Moves[1].X);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(First->EditorLayout.X, Moves[0].X);
 	EXPECT_EQ(Second->EditorLayout.X, BeforeSecond.X);

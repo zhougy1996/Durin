@@ -159,9 +159,4 @@ namespace Durin::MaterialEditor
 	{
 		if (Viewport) Viewport->SetVisible(bVisible && HasConfiguredOutput());
 	}
-
-	auto FMaterialFunctionPreviewController::GetCompileDiagnostics() const -> std::span<const FMaterialProgramDiagnostic>
-	{
-		return HasConfiguredOutput() ? Material->GetMaterialResourceDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
-	}
 }

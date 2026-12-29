@@ -92,26 +92,22 @@ namespace Durin
 		EXPECT_FLOAT_EQ(Args._Gap.Get(), 5.f);
 	}
 
-	TEST(FEditorStyleTests, ToolbarGapUpdatesItsSlotOnlyWhenSignaled)
+	TEST(FEditorStyleTests, ToolbarGapTracksBoundSpacing)
 	{
 		FMonaInputBindingManager Manager;
 		ASSERT_TRUE(Manager.RegisterContext({"Toolbar"}));
 		auto Command = Manager.RegisterCommand("Toolbar", "Play", {EKey::F5}, "Play", "Stop");
 		auto List = std::make_shared<FMonaUICommandList>();
 		ASSERT_TRUE(List->MapAction(Command, {.Execute = [] {}}));
-		FMonaAttributeSignal Changed;
 		float Gap = 4;
 		auto Tool = MNew<MEditorTool>({FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play},
-			MEditorTool::FArguments{}.Gap(TAttribute<float>::CreateSignaled(Changed, [&] { return Gap; })));
+			MEditorTool::FArguments{}.Gap_Lambda([&] { return Gap; }));
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({300, 60}, 1));
 		ASSERT_TRUE(Root.SetContent(Tool));
 		Root.Update();
 		const float Width = Tool->GetCachedDesiredSize().x;
 		Gap = 16;
-		Root.Update();
-		EXPECT_FLOAT_EQ(Tool->GetCachedDesiredSize().x, Width);
-		Changed.Notify();
 		Root.Update();
 		EXPECT_FLOAT_EQ(Tool->GetCachedDesiredSize().x, Width + 12);
 	}
@@ -232,9 +228,8 @@ namespace Durin
 		const auto Arranged = Menu->GetArrangedGeometry();
 		EXPECT_EQ(Arranged.SurfaceToPixels(Geometry.GetLogicalSize()), Window->GetViewportSize());
 		const auto Center = (Arranged.Bounds.Min + Arranged.Bounds.Max) * .5f * Geometry.Scale;
-		const auto Hit = App.LocateWindowUnderMouse(Geometry.ClientToDesktop(FVector2d(Center)));
-		EXPECT_EQ(Hit.Window, Window);
-		EXPECT_FALSE(Hit.Path.empty());
+		const auto Hit = App.FindPointerWindow(Geometry.ClientToDesktop(FVector2d(Center)));
+		EXPECT_EQ(Hit, Window);
 		Menu->RequestFocus();
 		auto Key = [&](EKey Code) {
 			Input->OnKeyDown(Native, Code, EKeyModFlags::None, false);

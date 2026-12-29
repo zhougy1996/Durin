@@ -122,7 +122,6 @@ namespace Durin
 		DURINED_API auto EndOperation() -> FTransactionCaptureResult override;
 		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void override;
 		DURINED_API auto ContainsPieObjects() const -> bool override;
-		auto GetRecordCount() const -> size_t { return Records.size(); }
 		DURINED_API auto IsTransient() const -> bool override;
 		auto CanSaveObject() const -> bool override { return !GIsTransacting && !bFinalized; }
 		DURINED_API auto SaveObject(DObject* Object) -> void override;
@@ -150,7 +149,6 @@ namespace Durin
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
 		bool bFinalized = false;
-		friend struct FTransBufferTestAccess;
 		using FObjectIndex = std::unordered_map<FPersistentObjectRef, std::optional<size_t>>;
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record, size_t Position) -> void;
 		auto SavePackage(DPackage* Package) -> void;

@@ -7,38 +7,13 @@
 namespace Durin
 {
 #if !DURIN_BUILD_SHIPPING
-	enum class EMonaTraceEvent : uint8
-	{
-		Wake, Invalidate, RequestedRebuild, StructuralChange, MissingProxy, StaleMeasure, DesiredSizeChanged
-	};
-
-	// Value snapshots may outlive both the inspected tree and its module.
-	struct FMonaWidgetIdentity
-	{
-		uint64 Id = 0;
-		uint64 Mount = 0;
-		FName Name;
-		std::string Type;
-		std::string CreatedAt;
-	};
-
-	struct FMonaTraceEntry
-	{
-		EMonaTraceEvent Event;
-		FMonaWidgetIdentity Widget;
-		EMonaInvalidateWidgetReason Reason;
-		uint64 BindingOwner;
-		uint64 BindingMount;
-		std::string Binding;
-	};
-
 	struct FMonaWidgetInspection
 	{
-		FMonaWidgetIdentity Widget;
+		FName Name;
+		std::string Type;
 		FMonaGeometry Geometry;
 		bool Focused;
 		bool Captured;
-		std::vector<std::string> Bindings;
 	};
 #endif
 
@@ -49,7 +24,6 @@ namespace Durin
 		std::weak_ptr<MWidget> Widget;
 		FMonaGeometry Geometry;
 		FMonaInvalidationWidgetIndex Parent;
-		FMonaRect Allotment;
 		size_t SubtreeEnd = 0;
 		EMonaWidgetUpdateFlags Work = EMonaWidgetUpdateFlags::None;
 		// Indices into the last publication, retained across scroll-only arrangement.
@@ -71,7 +45,6 @@ namespace Durin
 			const std::function<void(size_t, FMonaRect, FMonaRect)>& MoveHit) -> bool;
 		auto Find(const MWidget& Widget) const -> const FMonaWidgetProxy*;
 		std::vector<FMonaWidgetProxy> Proxies;
-		std::vector<size_t> Volatile;
 		auto BeginArrangement(bool Preserve) -> void;
 		auto EndArrangement() -> void { Previous.clear(); }
 
@@ -92,8 +65,6 @@ namespace Durin
 	{
 	public:
 		auto Invalidate(EMonaInvalidateWidgetReason Reason, MWidget* Widget = nullptr) -> void;
-		auto SetVolatile(MWidget& Widget) -> void;
-		auto UpdateVolatilePaint(double TimeSeconds) -> void;
 		auto RequestFullRebuild() -> void
 		{
 			DirtyMeasures.clear();
@@ -115,20 +86,6 @@ namespace Durin
 	private:
 		friend class FMonaWidgetRoot;
 		friend class MWidget;
-#if !DURIN_BUILD_SHIPPING
-		// A binding can update a different widget, including a child in another column.
-		struct FBindingSource
-		{
-			uint64 Owner = 0;
-			uint64 Mount = 0;
-			std::source_location Site;
-			std::string_view Name;
-		} Evaluating;
-		std::unique_ptr<std::deque<FMonaTraceEntry>> Events;
-		static auto Describe(const MWidget& Widget) -> FMonaWidgetIdentity;
-		auto Trace(EMonaTraceEvent Event, const MWidget* Widget = nullptr,
-			EMonaInvalidateWidgetReason Reason = EMonaInvalidateWidgetReason::None) -> void;
-#endif
 		std::vector<FMonaInvalidationWidgetIndex> DirtyMeasures;
 		std::vector<size_t> Repairs;
 		bool bMeasure = true;

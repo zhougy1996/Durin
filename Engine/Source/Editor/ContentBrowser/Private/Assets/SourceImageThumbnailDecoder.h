@@ -12,7 +12,6 @@ namespace Durin::ContentBrowser::Private
 		FByteBuffer Pixels;
 		uint32 Width = 0;
 		uint32 Height = 0;
-		bool bHasTransparency = false;
 	};
 
 	auto IsSupportedSourceImageExtension(std::string_view Extension) -> bool;

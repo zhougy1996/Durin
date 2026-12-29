@@ -1,18 +1,9 @@
 #include "Widgets/MWidget.h"
 
 #include "Widgets/MonaWidgetRoot.h"
-#include "Templates/GuardValue.h"
 
 namespace Durin
 {
-#if !DURIN_BUILD_SHIPPING
-	MWidget::MWidget(std::source_location Site) : CreationSite(Site)
-	{
-		static std::atomic<uint64> NextId{1};
-		LifetimeId = NextId.fetch_add(1, std::memory_order_relaxed);
-	}
-#endif
-
 	auto MWidget::RevealDelta(FMonaRect Target, float Padding) const -> float
 	{
 		const auto View = GetArrangedBounds();
@@ -31,8 +22,7 @@ namespace Durin
 		return View;
 	}
 
-	auto MWidget::BindAttribute(const void* Member, FMonaAttributeDefinition Definition, std::source_location Site,
-		std::shared_ptr<const uint64> Revision, FEvaluate Evaluate) -> void
+	auto MWidget::BindAttribute(const void* Member, FMonaAttributeDefinition Definition, FEvaluate Evaluate) -> void
 	{
 		if (!Attributes)
 		{
@@ -61,10 +51,7 @@ namespace Durin
 		}
 		if (Evaluate)
 		{
-			auto Binding = std::make_shared<FAttributeBinding>(Member, Definition, std::move(Evaluate), std::move(Revision));
-#if !DURIN_BUILD_SHIPPING
-			Binding->Site = Site;
-#endif
+			auto Binding = std::make_shared<FAttributeBinding>(Member, Definition, std::move(Evaluate));
 			auto Key = [](const auto& Entry) {
 				return std::pair{!Entry->Definition.AffectsVisibility, Entry->Definition.Order};
 			};
@@ -87,16 +74,6 @@ namespace Durin
 			if (MountGeneration != Generation || !Attributes) return;
 			if (!Entry->Active) continue;
 			if (IsCollapsed() && !Entry->Definition.AffectsVisibility) return;
-			if (Entry->Revision)
-			{
-				if (*Entry->Revision == Entry->Consumed) continue;
-				// A notification raised inside the getter belongs to the next update.
-				Entry->Consumed = *Entry->Revision;
-			}
-#if !DURIN_BUILD_SHIPPING
-			const TGuardValue Active(Root->Invalidation.Evaluating,
-				FMonaInvalidationRoot::FBindingSource{LifetimeId, Generation, Entry->Site, Entry->Definition.Name});
-#endif
 			Entry->Evaluate(*Entry);
 		}
 	}
@@ -118,11 +95,7 @@ namespace Durin
 		{
 			if (HasDynamicChildren()) Owner->Arrangement.DynamicParents.emplace_back(*this);
 			if (CanTick()) Owner->Driver.TickableWidgets.emplace_back(*this);
-			if (Attributes)
-			{
-				for (const auto& Entry : *Attributes) Entry->Consumed = 0;
-				Owner->Driver.EditAttributeWidgets().emplace_back(*this);
-			}
+			if (Attributes) Owner->Driver.EditAttributeWidgets().emplace_back(*this);
 		}
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};
@@ -139,9 +112,6 @@ namespace Durin
 		if (std::ranges::none_of(Requests, [this](const auto& Entry) { return Entry.Pin().get() == this; }))
 		{
 			Requests.emplace_back(*this);
-#if !DURIN_BUILD_SHIPPING
-			Root->Invalidation.Trace(EMonaTraceEvent::Wake, this);
-#endif
 		}
 	}
 
@@ -243,13 +213,6 @@ namespace Durin
 		return true;
 	}
 
-	auto MWidget::SetLayoutScale(float Scale) -> bool
-	{
-		if (!CanChange() || !std::isfinite(Scale) || Scale <= 0) return false;
-		if (std::exchange(LayoutScale, Scale) != Scale) Invalidate(EMonaInvalidateWidgetReason::Layout);
-		return true;
-	}
-
 	auto MWidget::SetVisibility(TAttribute<EMonaVisibility> Value) -> void
 	{
 		if (Root && (Root->bDispatch || Root->bTraversing))
@@ -263,13 +226,6 @@ namespace Durin
 	}
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
-
-	auto MWidget::SetVolatilePaint(bool Active) -> void
-	{
-		if (!CanChange() || bVolatilePaint == Active) return;
-		bVolatilePaint = Active;
-		if (Root) Root->Invalidation.SetVolatile(*this);
-	}
 
 	auto MWidget::Invalidate(EMonaInvalidateWidgetReason Reason) -> void
 	{
@@ -311,7 +267,7 @@ namespace Durin
 			return;
 		}
 		for (const auto& Child : GetChildren()) Child->Measure();
-		Desired = ComputeDesiredSize() * LayoutScale;
+		Desired = ComputeDesiredSize();
 	}
 
 	auto MBox::SetSize(FVector2f Value) -> void

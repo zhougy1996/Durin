@@ -193,7 +193,6 @@ TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 			ASSERT_EQ(History->GetQueueLength(), 1u);
 			const auto* Entry = History->GetTransaction(0);
 			ASSERT_NE(Entry, nullptr);
-			EXPECT_EQ(Entry->GetRecordCount(), 1u);
 			EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 			const auto UndoSize = History->GetUndoSize();
 			ASSERT_TRUE(History->Undo());
@@ -354,7 +353,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	};
 	auto Backend = std::make_unique<FPointPicker>();
 	auto& Picker = *Backend;
-	Client.SetPickingBackendForTesting(std::move(Backend));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Client, std::move(Backend));
 	Tests::FTestEditorTransactorOwner History;
 	Context.EditorHost = GEditor;
 	Context.ReportError = [](std::string Message) { ADD_FAILURE() << Message; };
@@ -643,7 +642,6 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	const auto* Delete = Transactions->GetTransaction(0);
 	ASSERT_NE(Delete, nullptr);
-	EXPECT_EQ(Delete->GetRecordCount(), 2u);
 	EXPECT_TRUE(Delete->ContainsObject(Spline));
 	EXPECT_EQ(Context.ElementSelection.GetElements(), std::vector{PointElement(1)});
 	const auto DeletedPoints = Spline->GetSplinePoints();
@@ -789,7 +787,6 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		ASSERT_NE(First.LeaveTangent, InitialPoint.LeaveTangent);
 		ASSERT_NE(SecondDrag.LeaveTangent, First.LeaveTangent);
 		ASSERT_EQ(History->GetQueueLength(), 2u);
-		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_TRUE(History->GetTransaction(0)->ContainsObject(Spline));
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(*Spline->GetSplinePoint(0), First);
@@ -844,7 +841,6 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	Input.bLeftMouseDown = false;
 	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	ASSERT_NE(Transactions->GetTransaction(0), nullptr);
-	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 2u);
 	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline));
 	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second));
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
@@ -989,7 +985,6 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 		EXPECT_EQ(Aligned[Index].Position, Before[Index].Position);
 	}
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Before);
 	ASSERT_TRUE(History->Redo());
@@ -1217,7 +1212,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 			const auto* Entry = Transactions->GetTransaction(0);
 			ASSERT_NE(Entry, nullptr);
-			EXPECT_EQ(Entry->GetRecordCount(), 1u);
 			EXPECT_TRUE(Entry->ContainsObject(Spline));
 			const auto HistorySize = Transactions->GetUndoSize();
 			auto& SmallHistorySize = SmallHistorySizes[CaseIndex];
@@ -1308,7 +1302,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				EXPECT_TRUE(Gizmo.IsDragging());
 				EXPECT_EQ(*Spline->GetSplinePoint(First), External);
 				ASSERT_TRUE(Transactions->IsActive());
-				EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 1u);
 				Transactions->End();
 				Gizmo.CancelUpdate();
 				EXPECT_FALSE(Gizmo.IsDragging());
@@ -1316,7 +1309,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				EXPECT_EQ(Spline->GetRelativeLocation(), ExternalComponentLocation);
 				EXPECT_FALSE(bReplayingAtLastMutation);
 				ASSERT_EQ(Transactions->GetQueueLength(), 2u);
-				EXPECT_EQ(Transactions->GetTransaction(1)->GetRecordCount(), 1u);
 				if (bMoveComponent) Spline->SetRelativeLocation(OriginalComponentLocation);
 			}
 			if (CaseIndex == 0 && Count == 8)

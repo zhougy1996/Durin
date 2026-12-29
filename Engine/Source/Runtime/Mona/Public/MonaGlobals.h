@@ -10,6 +10,4 @@ namespace Durin::Mona
 	MONA_API auto InitializeApplication() -> void;
 	// Safe before initialization.
 	MONA_API auto Shutdown() -> void;
-
-	MONA_API auto IsRenderingInitialized() -> bool;
 }

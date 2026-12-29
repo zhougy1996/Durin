@@ -25,14 +25,6 @@ namespace Durin::Mona
 	struct FNativeSurface;
 	struct FPopupWindow;
 
-	// A window without a widget root can occlude a retained surface without providing a widget path.
-	struct FMonaPointerHit
-	{
-		std::shared_ptr<MWindow> Window;
-		FVector2d ClientPosition{};
-		std::vector<FMonaArrangedWidget> Path;
-	};
-
 	struct FMonaModalWindowArgs
 	{
 		std::shared_ptr<MWindow> Parent;
@@ -143,7 +135,7 @@ namespace Durin::Mona
 		// Native leaf for the desktop keyboard user. The active top-level may be its ancestor.
 		auto GetFocusVersion() const -> uint64 { return User.FocusVersion; }
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
-		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
+		MONA_API auto FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>;
 		MONA_API auto CancelDragDrop() -> void;
 		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
@@ -223,7 +215,6 @@ namespace Durin::Mona
 			}
 		} User;
 		std::set<std::weak_ptr<FGenericWindow>, std::owner_less<>> RetiredWindows;
-		auto FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>;
 		auto RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void;
 		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaPointerEvent Pointer) -> bool;
 		auto NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void;

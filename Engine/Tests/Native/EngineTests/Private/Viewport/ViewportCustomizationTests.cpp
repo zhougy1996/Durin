@@ -532,7 +532,7 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	Visualizer->Forward = Client.GetCameraTransform().GetForwardVector();
 	auto Backend = std::make_unique<FCaptureHitProxyBackend>();
 	auto* Capture = Backend.get();
-	Client.SetPickingBackendForTesting(std::move(Backend));
+	Durin::LevelEditor::FViewportPickingTestAccess::SetBackend(Client, std::move(Backend));
 
 	auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 	FSceneViewFamily First;

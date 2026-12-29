@@ -222,8 +222,8 @@ namespace Durin::ContentBrowser::Private
 		Thumbnail = std::move(*ThumbnailResult1);
 		EXPECT_EQ(Thumbnail.Width, 2u);
 		EXPECT_EQ(Thumbnail.Height, 1u);
-		EXPECT_EQ(Thumbnail.Pixels.size(), 8u);
-		EXPECT_TRUE(Thumbnail.bHasTransparency);
+		ASSERT_EQ(Thumbnail.Pixels.size(), 8u);
+		EXPECT_TRUE(Thumbnail.Pixels[3] != std::byte{255} || Thumbnail.Pixels[7] != std::byte{255});
 	}
 
 	TEST(FSourceImageThumbnailTests, DecodesJpeg)
@@ -243,7 +243,8 @@ namespace Durin::ContentBrowser::Private
 		Thumbnail = std::move(*ThumbnailResult2);
 		EXPECT_EQ(Thumbnail.Width, 1u);
 		EXPECT_EQ(Thumbnail.Height, 1u);
-		EXPECT_FALSE(Thumbnail.bHasTransparency);
+		ASSERT_EQ(Thumbnail.Pixels.size(), 4u);
+		EXPECT_EQ(Thumbnail.Pixels[3], std::byte{255});
 	}
 
 	TEST(FSourceImageThumbnailTests, ShrinksLargeTgaToMaximumDimension)
@@ -310,7 +311,6 @@ namespace Durin::ContentBrowser::Private
 		};
 		const auto First = Load();
 		ASSERT_TRUE(First);
-		ASSERT_TRUE(First->bHasTransparency);
 
 		// Only a cache hit can return pixels for this source with the original fingerprint.
 		std::ofstream(Source, std::ios::binary) << std::string(Size, 'X');
@@ -321,7 +321,6 @@ namespace Durin::ContentBrowser::Private
 		const auto Warm = Load();
 		ASSERT_TRUE(Warm);
 		EXPECT_EQ(Warm->Pixels, First->Pixels);
-		EXPECT_TRUE(Warm->bHasTransparency);
 
 		++Settings.GeneratorVersion;
 		EXPECT_FALSE(Load());

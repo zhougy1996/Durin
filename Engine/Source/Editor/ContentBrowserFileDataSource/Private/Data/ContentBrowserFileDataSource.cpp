@@ -229,28 +229,7 @@ namespace Durin
 		}
 	}
 
-	namespace
-	{
-		auto FinishAttribute(std::string_view Key, bool IncludeMetaData, FContentBrowserItemDataAttributeValue& Out) -> bool
-		{
-			if (!Out.IsValid()) return false;
-			if (IncludeMetaData) Out.SetMetaData({.DisplayName=std::string(Key), .Suffix=Key==ContentBrowserItemAttributes::ItemDiskSize || Key==ContentBrowserItemAttributes::PackageFileSize || Key==ContentBrowserItemAttributes::BulkFileSize ? "bytes" : ""});
-			return true;
-		}
-		auto CollectAttributes(const DContentBrowserDataSource& Source, const FContentBrowserItemData& Data, bool IncludeMetaData, std::initializer_list<std::string_view> Keys, FContentBrowserItemDataAttributeValues& Out) -> bool
-		{
-			Out.clear();
-			for (const auto Key : Keys)
-			{
-				FContentBrowserItemDataAttributeValue Value;
-				if (Source.GetItemAttribute(Data, IncludeMetaData, Key, Value)) Out.emplace(std::string(Key), std::move(Value));
-			}
-			return !Out.empty();
-		}
-
-	}
-
-	auto DContentBrowserFileDataSource::GetItemAttribute(const FContentBrowserItemData& Data, bool IncludeMetaData, std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool
+	auto DContentBrowserFileDataSource::GetItemAttribute(const FContentBrowserItemData& Data, std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool
 	{
 		using namespace ContentBrowser::FileDataSource::Private;
 		using namespace ContentBrowserItemAttributes;
@@ -267,14 +246,9 @@ namespace Durin
 			else if (Key==Extension) Out=FContentBrowserItemDataAttributeValue(File->Extension);
 			else if (Key==LastWriteTime) Out=FContentBrowserItemDataAttributeValue(static_cast<int64>(File->LastWriteTime.time_since_epoch().count()));
 		}
-		return FinishAttribute(Key, IncludeMetaData, Out);
+		return Out.IsValid();
 	}
 
-	auto DContentBrowserFileDataSource::GetItemAttributes(const FContentBrowserItemData& Data, bool IncludeMetaData, FContentBrowserItemDataAttributeValues& Out) const -> bool
-	{
-		using namespace ContentBrowserItemAttributes;
-		return CollectAttributes(*this, Data, IncludeMetaData, {ItemTypeName, ItemTypeDisplayName, ItemDiskSize, Extension, LastWriteTime}, Out);
-	}
 	auto DContentBrowserFileDataSource::GetItemPhysicalPath(const FContentBrowserItemData& Data, std::string& Out) const -> bool
 	{
 		using namespace ContentBrowser::FileDataSource::Private;

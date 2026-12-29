@@ -13,7 +13,6 @@ namespace Durin
 
 	auto FMonaInvalidationWidgetList::BeginArrangement(bool Preserve) -> void
 	{
-		Volatile.clear();
 		if (Preserve) Previous.swap(Proxies);
 		else Proxies.clear();
 	}
@@ -22,14 +21,9 @@ namespace Durin
 	{
 		auto& [Geometry, Parent] = Context;
 		if (!Widget.IsVisible()) return;
-		const auto Scale = Widget.LayoutScale;
 		const auto Origin = Geometry.Bounds.Min;
-		const auto Allotment = Geometry.Bounds;
-		if (Scale != 1) Geometry.Bounds.Max = Origin + Geometry.GetLocalSize() / Scale;
-		const auto Layout = FMonaTransform{{Scale, 0}, {0, Scale}}.Around(Origin);
-		Geometry.LayoutTransform = Geometry.LayoutTransform * Layout;
 		const auto Pivot = Origin + Geometry.GetLocalSize() * Widget.RenderPivot;
-		Geometry.RenderTransform = Geometry.RenderTransform * Layout * Widget.RenderTransform.Around(Pivot);
+		Geometry.RenderTransform = Geometry.RenderTransform * Widget.RenderTransform.Around(Pivot);
 		auto Inverse = Geometry.RenderTransform.Inverse();
 		if (!Inverse) return;
 		Geometry.Inverse = *Inverse;
@@ -38,7 +32,7 @@ namespace Durin
 		const auto Policy = Widget.GetClipping();
 		const auto Size = Geometry.GetLocalSize();
 		const bool Overflow = Policy == EMonaClipping::OnDemand
-			&& (Widget.Desired.x > Size.x * Scale || Widget.Desired.y > Size.y * Scale);
+			&& (Widget.Desired.x > Size.x || Widget.Desired.y > Size.y);
 		if (Policy == EMonaClipping::ClipToBounds || Overflow)
 		{
 			Geometry.PaintClip = Geometry.Clip;
@@ -53,8 +47,7 @@ namespace Durin
 		{
 			const auto Old = Widget.ArrangementIndex.Value;
 			Widget.ArrangementIndex = {Proxies.size()};
-			if (Widget.bVolatilePaint) Volatile.push_back(Proxies.size());
-			auto& Proxy = Proxies.emplace_back(FMonaWidgetProxy{Widget.weak_from_this(), Geometry, Parent, Allotment});
+			auto& Proxy = Proxies.emplace_back(FMonaWidgetProxy{Widget.weak_from_this(), Geometry, Parent});
 			if (!Previous.empty())
 			{
 				Proxy.Work = EMonaWidgetUpdateFlags::Paint;
@@ -89,9 +82,7 @@ namespace Durin
 		const auto& Base = Parent == SIZE_MAX ? Surface : Proxies[Parent].Geometry;
 		// Stage at the tail of the live list. OnArrangeChildren may query the new geometry.
 		const size_t Offset = Proxies.size(), Count = First.SubtreeEnd - Start;
-		const size_t Active = Volatile.size();
-		Arrange(*Target, {Base.MakeChild(First.Allotment), First.Parent});
-		Volatile.resize(Active);
+		Arrange(*Target, {Base.MakeChild(First.Geometry.Bounds), First.Parent});
 		bool Matches = Proxies.size() - Offset == Count;
 		for (size_t I = 0; Matches && I < Count; ++I)
 		{
@@ -104,7 +95,6 @@ namespace Durin
 			auto& Old = Proxies[Start + I];
 			auto& New = Proxies[Offset + I];
 			New.Widget.lock()->ArrangementIndex = {Start + I};
-			Old.Allotment = New.Allotment;
 			const auto& A = Old.Geometry;
 			const auto& B = New.Geometry;
 			if (A.Clip != B.Clip) MoveHit(Start + I, A.Clip, B.Clip);
@@ -123,32 +113,8 @@ namespace Durin
 		return &Proxies[I];
 	}
 
-	auto FMonaInvalidationRoot::SetVolatile(MWidget& Widget) -> void
-	{
-		if (!Widgets.Find(Widget)) return;
-		const auto Index = Widget.ArrangementIndex.Value;
-		auto& Active = Widgets.Volatile;
-		const auto It = std::lower_bound(Active.begin(), Active.end(), Index);
-		if (Widget.bVolatilePaint) Active.insert(It, Index);
-		else if (It != Active.end() && *It == Index) Active.erase(It);
-		Invalidate(EMonaInvalidateWidgetReason::Volatility, &Widget);
-	}
-
-	auto FMonaInvalidationRoot::UpdateVolatilePaint(double TimeSeconds) -> void
-	{
-		for (const auto Index : Widgets.Volatile)
-		{
-			auto Widget = Widgets.Proxies[Index].Widget.lock();
-			if (Widget && Widget->UpdateVolatilePaint(TimeSeconds))
-				Invalidate(EMonaInvalidateWidgetReason::Volatility, Widget.get());
-		}
-	}
-
 	auto FMonaInvalidationRoot::Invalidate(EMonaInvalidateWidgetReason Reason, MWidget* Widget) -> void
 	{
-#if !DURIN_BUILD_SHIPPING
-		Trace(EMonaTraceEvent::Invalidate, Widget, Reason);
-#endif
 		using enum EMonaInvalidateWidgetReason;
 		switch (Reason)
 		{
@@ -158,9 +124,6 @@ namespace Durin
 		case Scale:
 			if (!bMeasure)
 			{
-#if !DURIN_BUILD_SHIPPING
-				Trace(EMonaTraceEvent::StructuralChange, Widget, Reason);
-#endif
 				RequestFullRebuild();
 			}
 			return;
@@ -179,19 +142,16 @@ namespace Durin
 			}
 			break;
 		case Paint:
-		case Volatility:
+		case PaintSelf:
 			if (bFullPaint) return;
 			break;
 		}
 
 		if (!Widget || !Widgets.Find(*Widget))
 		{
-			if (Reason == Volatility) return;
+			if (Reason == PaintSelf) return;
 			// Expansion rebuilds a collapsed branch. A clipped leaf still affects layout.
 			if (Widget && (Reason == Paint || Reason == MeasureLeaf) && Widget->IsEffectivelyCollapsed()) return;
-#if !DURIN_BUILD_SHIPPING
-			Trace(EMonaTraceEvent::MissingProxy, Widget, Reason);
-#endif
 			return RequestFullRebuild();
 		}
 		const auto Index = Widget->ArrangementIndex;
@@ -203,7 +163,7 @@ namespace Durin
 			DirtyMeasures.push_back(Index);
 			Proxy.Work = EMonaWidgetUpdateFlags::MeasureAndPaint;
 		}
-		if (Reason == Volatility)
+		if (Reason == PaintSelf)
 		{
 			if (Proxy.Work == EMonaWidgetUpdateFlags::None) Proxy.Work = EMonaWidgetUpdateFlags::PaintSelf;
 		}
@@ -220,9 +180,6 @@ namespace Durin
 			auto Node = Widgets.Proxies[Index.Value].Widget.lock();
 			if (!Node || Node->ArrangementIndex.Value != Index.Value)
 			{
-#if !DURIN_BUILD_SHIPPING
-				Trace(EMonaTraceEvent::StaleMeasure, Node.get(), EMonaInvalidateWidgetReason::MeasureLeaf);
-#endif
 				RequestFullRebuild();
 				break;
 			}
@@ -230,11 +187,8 @@ namespace Durin
 			while (Node)
 			{
 				const auto Previous = Node->Desired;
-				Node->Desired = Node->ComputeDesiredSize() * Node->LayoutScale;
+				Node->Desired = Node->ComputeDesiredSize();
 				if (Node->Desired == Previous) break;
-#if !DURIN_BUILD_SHIPPING
-				Trace(EMonaTraceEvent::DesiredSizeChanged, Node.get(), EMonaInvalidateWidgetReason::Layout);
-#endif
 				Node = Node->GetParent();
 				if (!Node) break;
 				if (!Widgets.Find(*Node))

@@ -40,15 +40,6 @@ namespace Durin::ContentBrowser::Private
 			OutThumbnail.Pixels = std::move(SourceImage.Pixels);
 		else
 			OutThumbnail.Pixels = ResizeThumbnailBilinear(SourceImage, OutThumbnail.Width, OutThumbnail.Height);
-
-		for (size_t AlphaIndex = 3; AlphaIndex < OutThumbnail.Pixels.size(); AlphaIndex += 4)
-		{
-			if (OutThumbnail.Pixels[AlphaIndex] != std::byte{255})
-			{
-				OutThumbnail.bHasTransparency = true;
-				break;
-			}
-		}
 		return OutThumbnail;
 	}
 } // namespace Durin::ContentBrowser::Private

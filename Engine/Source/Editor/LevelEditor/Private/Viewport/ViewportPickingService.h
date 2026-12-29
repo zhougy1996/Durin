@@ -45,7 +45,6 @@ namespace Durin::LevelEditor
 		~FViewportPickingService();
 		auto SetLevel(DLevel* Level) -> void;
 		auto Pick(const FViewportPickRequest& Request, const std::function<const FEditorVisualizationCollector&()>& Collect) -> FViewportPickResult;
-		auto SetBackendForTesting(std::unique_ptr<IViewportPickingBackend> InBackend) -> void;
 		auto InvalidateHitProxies() -> void;
 	private:
 		struct FPickingView
@@ -67,6 +66,7 @@ namespace Durin::LevelEditor
 		auto Resolve(DLevel* Level, const std::vector<FViewportPickingTarget>& Targets,
 			uint32 Token, double Distance) const -> FViewportPickResult;
 		auto ValidateHit(DLevel* Level, const FViewportPickHit& Hit) const -> bool;
+		friend struct FViewportPickingTestAccess;
 		std::unique_ptr<IViewportPickingBackend> Backend;
 		TWeakObjectPtr<DLevel> CurrentLevel;
 		FDelegateHandle InvalidateHitProxiesHandle;

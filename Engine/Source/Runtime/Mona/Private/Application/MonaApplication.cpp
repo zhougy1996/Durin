@@ -1374,22 +1374,6 @@ namespace Durin::Mona
 		return Fallback;
 	}
 
-	auto FMonaApplication::LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit
-	{
-		FMonaPointerHit Hit;
-		Hit.Window = FindPointerWindow(DesktopPosition);
-		if (!Hit.Window) return Hit;
-		Hit.ClientPosition = Hit.Window->GetWindowGeometryInScreen().DesktopToClient(DesktopPosition);
-		auto Native = Hit.Window->GetNativeWindow();
-		if (auto Surface = FindSurface(Native))
-		{
-			Surface->SyncGeometry();
-			Hit.Path = Surface->Root.GetBubblePath(Surface->DesktopToPixels(DesktopPosition));
-			if (RetiredWindows.contains(Native)) return {};
-		}
-		return Hit;
-	}
-
 	auto FMonaApplication::RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source,
 		FVector2d Client, FMonaPointerEvent Pointer) -> bool
 	{

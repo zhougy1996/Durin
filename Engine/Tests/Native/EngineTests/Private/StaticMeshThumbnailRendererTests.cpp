@@ -330,15 +330,13 @@ TEST(FStaticMeshThumbnailRendererTests,
 
 		Cache.AccessTexture(Mesh.AssetData, Durin::EAssetThumbnailPriority::Visible);
 		Cache.Tick();
-		ASSERT_TRUE(AdvanceCacheUntil(Cache, [&] { return Cache.GetStats().UploadsQueued == 1; }));
+		ASSERT_TRUE(AdvanceCacheUntil(Cache, [&] { return Cache.GetStats().Generation.DiskHits == 1; }));
 		const Durin::FAssetThumbnailPoolStats Stats = Cache.GetStats();
 		EXPECT_EQ(Stats.Generation.DiskHits, 1u);
 		EXPECT_EQ(Stats.Generation.Loads, 0u);
 		EXPECT_EQ(Stats.Generation.Renders, 0u);
 		EXPECT_EQ(Stats.Generation.Readbacks, 0u);
-		EXPECT_EQ(Stats.CaptureOutputCreations, 0u);
-		EXPECT_EQ(Stats.CapturesStarted, 0u);
-		EXPECT_EQ(Stats.UploadsQueued, 1u);
+
 		EXPECT_EQ(Durin::FindResidentPackage(Mesh.StaticMeshPath), nullptr);
 		Cache.CancelPendingRequests();
 		Durin::FlushRenderingCommands();

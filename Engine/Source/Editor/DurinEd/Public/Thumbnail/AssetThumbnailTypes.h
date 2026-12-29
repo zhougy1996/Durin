@@ -42,12 +42,6 @@ namespace Durin
 		Visible
 	};
 
-	// Selects the fixed TextureCube direction convention used by rendered previews.
-	enum class EAssetThumbnailCubeDirectionConvention : uint8
-	{
-		WorldSpaceReflectionVector = 1
-	};
-
 	// Defines output settings that participate directly in persistent cache identity.
 	struct FAssetThumbnailOutputSettings
 	{
@@ -73,19 +67,10 @@ namespace Durin
 	struct FThumbnailVisualContract
 	{
 		static constexpr std::string_view SphereAssetPath = PreviewMeshPaths::SphereAssetPath;
-		static constexpr std::string_view OutputEncoding = "PNG";
-		static constexpr std::string_view WorkingColorSpace = "Linear-sRGB";
-		static constexpr std::string_view OutputColorSpace = "sRGB";
 
-		FAssetThumbnailOutputSettings Output;
-		float BackgroundRed = 0.18f;
-		float BackgroundGreen = 0.18f;
-		float BackgroundBlue = 0.18f;
-		float BackgroundAlpha = 1.0f;
 		float CameraDirectionX = 2.6f;
 		float CameraDirectionY = -2.6f;
 		float CameraDirectionZ = 1.8f;
-		float CameraDistance = 4.1f;
 		float VerticalFieldOfViewDegrees = 42.0f;
 		float NearClipDistance = 0.1f;
 		float FarClipDistance = 100.0f;
@@ -94,16 +79,7 @@ namespace Durin
 			{{-2.6f, 2.6f, -2.4f}, 1.0f, 0, 0.15f, 0.16f}}};
 		float SkyLightIntensity = 1.0f;
 		std::string_view EnvironmentCubePath = "/Engine/Renderer/ThumbnailStudioCube.ThumbnailStudioCube";
-		float Exposure = 1.0f;
 		float SphereUniformScale = 1.0f;
-		float SphereRotationPitchDegrees = 0.0f;
-		float SphereRotationYawDegrees = 0.0f;
-		float SphereRotationRollDegrees = 0.0f;
-		uint32 PostProcessVersion = 1;
-		bool bEditorAssistanceEnabled = false;
-		bool bOutputOpaque = true;
-		EAssetThumbnailCubeDirectionConvention CubeDirectionConvention =
-			EAssetThumbnailCubeDirectionConvention::WorldSpaceReflectionVector;
 	};
 
 	// Bounds scheduler work and retained CPU, GPU, and persistent cache resources.

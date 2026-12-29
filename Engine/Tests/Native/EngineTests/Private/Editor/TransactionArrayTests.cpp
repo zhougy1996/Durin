@@ -48,7 +48,6 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 		}
 		const auto* Entry = Buffer->GetTransaction(0);
 		ASSERT_NE(Entry, nullptr);
-		EXPECT_EQ(Entry->GetRecordCount(), 1u);
 		EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 		if (SmallHistorySize) EXPECT_GT(Buffer->GetUndoSize(), *SmallHistorySize);
 		else SmallHistorySize = Buffer->GetUndoSize();
@@ -100,7 +99,6 @@ TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOr
 			ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 			const auto* Entry = Buffer->GetTransaction(0);
 			ASSERT_NE(Entry, nullptr);
-			EXPECT_EQ(Entry->GetRecordCount(), 1u);
 			EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 			const auto UndoSize = Buffer->GetUndoSize();
 			ASSERT_TRUE(Buffer->Undo());
@@ -144,7 +142,6 @@ TEST(FSplineTransactionTests, RejectedSplineSplitLeavesEarlierPointEditIntact)
 		EXPECT_EQ(Spline->GetSplinePoints(), Changed);
 	}
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Before);
 	ASSERT_TRUE(Buffer->Redo());

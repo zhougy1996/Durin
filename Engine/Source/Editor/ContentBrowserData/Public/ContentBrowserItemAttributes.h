@@ -3,11 +3,6 @@
 
 namespace Durin::ContentBrowser
 {
-	struct FContentBrowserItemDataAttributeMetaData
-	{
-		std::string DisplayName, TooltipText, Suffix;
-		bool bIsImportant = false;
-	};
 	// Scalars retain size/time precision without presentation-layer string parsing.
 	class FContentBrowserItemDataAttributeValue
 	{
@@ -24,14 +19,10 @@ namespace Durin::ContentBrowser
 		explicit FContentBrowserItemDataAttributeValue(double Value) : Value(Value) {}
 		auto IsValid() const -> bool { return !std::holds_alternative<std::monostate>(Value); }
 		template <typename T> auto GetValue() const -> const T* { return std::get_if<T>(&Value); }
-		auto GetMetaData() const -> const std::optional<FContentBrowserItemDataAttributeMetaData>& { return MetaData; }
-		auto SetMetaData(FContentBrowserItemDataAttributeMetaData InMetaData) -> void { MetaData = std::move(InMetaData); }
 
 	  private:
 		FValue Value;
-		std::optional<FContentBrowserItemDataAttributeMetaData> MetaData;
 	};
-	using FContentBrowserItemDataAttributeValues = std::unordered_map<std::string, FContentBrowserItemDataAttributeValue>;
 	namespace ContentBrowserItemAttributes
 	{
 		inline constexpr std::string_view ItemTypeName = "ItemTypeName";

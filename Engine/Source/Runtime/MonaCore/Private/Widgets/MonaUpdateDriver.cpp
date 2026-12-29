@@ -131,7 +131,6 @@ namespace Durin
 		if (!Pending.empty() || !DeferredInvalidations.empty() || !Driver.RefreshRequests.empty()) Work.Add(Request);
 		if (bDragPaintDirty || bRefreshHover || this->Invalidation.NeedsPaint() || Style != RequestedStyle())
 			Work.Add(EMonaWakeReason::Invalidation);
-		if (!this->Invalidation.Widgets.Volatile.empty()) Work.Add(Volatile);
 		if (Publisher.HasViewport) Work.Add(Viewport);
 		for (const auto& Entry : Driver.Timers)
 		{
@@ -153,12 +152,10 @@ namespace Durin
 			if (!Widget || !Widget->Attributes) continue;
 			auto Parent = Widget->GetParent();
 			if (Parent && Parent->IsEffectivelyCollapsed()) continue;
-			for (const auto& Binding : *Widget->Attributes)
-			{
-				if (Widget->IsCollapsed() && !Binding->Definition.AffectsVisibility) break;
-				if (!Binding->Revision) Work.Add(Sample);
-				else if (*Binding->Revision != Binding->Consumed) Work.Add(Signal);
-			}
+			// Visibility bindings precede ordinary bindings and can expand a collapsed widget.
+			if (Widget->IsCollapsed() && !Widget->Attributes->front()->Definition.AffectsVisibility) continue;
+			Work.Add(Sample);
+			break;
 		}
 		return Work;
 	}
@@ -229,18 +226,10 @@ namespace Durin
 			DragDelta = DeltaSeconds;
 			RunTimers(Now, false);
 		}
-		if (Pending.empty() && DeferredInvalidations.empty() && Invalidation.Widgets.Volatile.empty()
+		if (Pending.empty() && DeferredInvalidations.empty()
 			&& !bDragPaintDirty && !Invalidation.NeedsPaint()
 			&& !bRefreshHover && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
 		RefreshLayout();
-		if (!Invalidation.Widgets.Volatile.empty())
-		{
-			bTraversing = true;
-			Invalidation.UpdateVolatilePaint(Now);
-			bTraversing = false;
-			FlushEdits();
-			if (Invalidation.NeedsLayout()) RefreshLayout();
-		}
 		if (!std::exchange(bDragPaintDirty, false) && !Invalidation.NeedsPaint()) return Snapshot;
 		return Publisher.Publish(*this);
 	}

@@ -110,8 +110,6 @@ TEST(FMonaHeadlessTests, InvalidGeometryDoesNotHideAdjacentLayers)
 	const auto Infinity = std::numeric_limits<float>::infinity();
 	Draw.MakeLines(0, {{0, 0}, {8, 8}, {Infinity, 4}}, 0xffffffff);
 	Draw.MakeLines(0, {{0, 0}, {8, 8}}, 0xffffffff, -1);
-	Draw.MakeCustomVerts(0, {{0, 0}, {8, 0}, {0, 8}}, {0, 1, 2, 0, 2, 3}, 0xffffffff);
-	Draw.MakeCustomVerts(0, {{0, 0}, {8, 0}, {0, 8}}, {0, 1, 2, 0}, 0xffffffff);
 	Draw.MakeBox(-1, Rect, 0xff00ff00);
 
 	const auto Frame = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size);
@@ -138,7 +136,7 @@ TEST(FMonaHeadlessTests, NestedClipAndWidgetTransformMatchRebuiltGeometryAfterSk
 			Draw.PushClip({{}, {12, 24}}, {{1, 0}, {.5f, 1}, {2, 0}});
 			Draw.Transform.Translation = {0, 4};
 			Draw.MakeLines(2, {{0, 8}, {0, 8}, {32, 8}}, 0xff0000ff, 4);
-			Draw.MakeCustomVerts(-1, {{0, 0}, {32, 0}, {0, 32}}, {0, 1, 2}, 0xff00ff00);
+			Draw.MakeBox(-1, {{}, {32, 32}}, 0xff00ff00);
 			Draw.PopClip();
 			Draw.PopClip();
 			Draw.Effect = EMonaDrawEffect::DisabledEffect;

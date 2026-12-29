@@ -111,10 +111,10 @@ namespace Durin::ContentBrowser::Private
 	}
 
 	auto FContentBrowserThumbnailReferences::Find(const FContentBrowserItemKey& Identity) const
-		-> FContentBrowserThumbnailView
+		-> FAssetThumbnailView
 	{
 		const auto It = AssetThumbnails.find(Identity);
-		if (It != AssetThumbnails.end()) return {It->second.Thumbnail->GetView()};
+		if (It != AssetThumbnails.end()) return It->second.Thumbnail->GetView();
 		const auto Source = SourcePaths.find(Identity);
 		if (Source != SourcePaths.end()) return SourceImages->Find(Source->second.Path);
 		return {};
@@ -133,7 +133,7 @@ namespace Durin::ContentBrowser::Private
 		if (!HasDemand()) return false;
 		FlushAssetQueryChanges();
 		bool Changed = false;
-		auto Publish = [&](FContentBrowserThumbnailView& Old, FContentBrowserThumbnailView View) {
+		auto Publish = [&](FAssetThumbnailView& Old, FAssetThumbnailView View) {
 			if (Old.Texture == View.Texture && Old.State == View.State && Old.Width == View.Width && Old.Height == View.Height) return;
 			Old = std::move(View);
 			Changed = true;

@@ -30,11 +30,7 @@ namespace Durin
 		static auto RegisterScoped(DThumbnailManager& Manager, DThumbnailRenderer* Renderer, std::string AssetClassName)
 			-> FThumbnailRendererRegistrationHandle
 		{
-			auto Registration = Manager.RegisterRendererInstance(Renderer,
-				AssetClassName);
-			if (Registration) Manager.SetLoadedObjectOverride(AssetClassName,
-				NewObject<DObject>(Durin::GetTransientPackage(), {}, EObjectFlags::Transient));
-			return Registration;
+			return Manager.RegisterRendererInstance(Renderer, std::move(AssetClassName));
 		}
 		static auto Register(DThumbnailManager& Manager, DThumbnailRenderer* Renderer, std::string AssetClassName)
 			-> bool

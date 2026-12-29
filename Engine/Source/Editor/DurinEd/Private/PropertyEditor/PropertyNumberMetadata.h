@@ -40,9 +40,4 @@ namespace Durin::PropertyEditor
 		default: return {};
 		}
 	}
-
-	inline auto PropertyDragSpeed(const FPropertyMetadata& Metadata, double DefaultSpeed) -> double
-	{
-		return PropertyNumberValue(Metadata.Step).value_or(DefaultSpeed).AsDouble();
-	}
 }

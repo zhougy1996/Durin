@@ -556,11 +556,8 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 
 	Durin::FlushRenderingCommands();
 
-	Durin::FThumbnailVisualContract Contract;
-	Contract.Output.Width = 64;
-	Contract.Output.Height = 64;
 	{
-		Durin::Tests::FAssetThumbnailTestPool Pool(Contract);
+		Durin::Tests::FAssetThumbnailTestPool Pool({.Width = 64, .Height = 64});
 		ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
 		auto Capture = [&](
 			Durin::DStaticMesh* Mesh,

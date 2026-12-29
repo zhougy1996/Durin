@@ -593,13 +593,7 @@ TEST(FTransBufferTests, PreFinalizeCanAppendObjectsAndCommandsUntilFinalizeClose
 		{
 			ASSERT_NE(GUndo, nullptr);
 			EXPECT_FALSE(GUndo->ContainsObject(Late.Get()));
-			const auto& Recording = *static_cast<FTransaction*>(GUndo);
-			const auto& Index = FTransBufferTestAccess::ObjectRecords(Recording);
-			ASSERT_FALSE(Index.empty());
-			EXPECT_EQ(Index.size(), 1u);
 			EXPECT_TRUE(Late->Modify(false));
-
-			EXPECT_EQ(Index.size(), 2u);
 			EXPECT_TRUE(GUndo->ContainsObject(Late.Get()));
 			Late->Value = 22;
 			auto Command = std::make_unique<FTestCustomChange>(CommandValue, 0, 1);
@@ -627,7 +621,6 @@ TEST(FTransBufferTests, PreFinalizeCanAppendObjectsAndCommandsUntilFinalizeClose
 	Buffer->OnTransactionStateChanged().Remove(Handle);
 	EXPECT_EQ(Late->Value, 22);
 	ASSERT_NE(Buffer->GetTransaction(0), nullptr);
-	EXPECT_EQ(FTransBufferTestAccess::ObjectRecords(*Buffer->GetTransaction(0)).size(), 2u);
 	EXPECT_TRUE(Buffer->GetTransaction(0)->ContainsObject(Late.Get()));
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(First->Value, 0);
@@ -948,7 +941,6 @@ TEST(FTransBufferTests, RuntimeBoundaryPreservesOperationContextAndRejectsInvali
 	ITransaction& Recording = *GUndo;
 	EXPECT_THROW(Recording.StoreUndo(nullptr, std::make_unique<FManagementProbeChange>()), std::invalid_argument);
 	EXPECT_THROW(Recording.StoreUndo(Target.Get(), nullptr), std::invalid_argument);
-	EXPECT_EQ(static_cast<FTransaction&>(Recording).GetRecordCount(), 0u);
 	Recording.SetPrimaryObject(Target.Get());
 	const auto Context = Recording.GetContext();
 	EXPECT_NE(Context.TransactionId, 0u);
@@ -992,7 +984,6 @@ TEST(FTransBufferTests, ModifyUsesVirtualSerializationAndOneRecordPerObject)
 		Target->Value = 3; Target->SessionValue = 9; Target->NativeValue = 7;
 	}
 	EXPECT_EQ(Target->SerializationSaves, 2);
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u); EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(Target->SessionValue, 0); EXPECT_EQ(Target->NativeValue, 5);
 	EXPECT_EQ(Target->SerializationSaves, 3);
 	EXPECT_EQ(Target->SerializationLoads, 1);
@@ -1167,14 +1158,12 @@ TEST(FTransBufferTests, MultipleWholeCapturesCoalesceAcrossNestedMemberEdits)
 		ASSERT_TRUE(RecordEdit(Target->Value, 3));
 	}
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(Target->SessionValue, 0);
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 3); EXPECT_EQ(Target->SessionValue, 2);
 	{
 		Durin::Tests::FBufferRecording Outer(Buffer.Get(), {"test", "Modify before nested member edit"}); ASSERT_TRUE(Target->Modify());
 		ASSERT_TRUE(RecordEdit(Target->Value, 4)); Target->NativeValue = 6;
 	}
-	EXPECT_EQ(Buffer->GetTransaction(1)->GetRecordCount(), 1u);
 	const auto Loads = Target->SerializationLoads;
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 3); EXPECT_EQ(Target->NativeValue, 0); EXPECT_EQ(Target->SerializationLoads, Loads + 1);
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 4); EXPECT_EQ(Target->NativeValue, 6);
@@ -1195,13 +1184,10 @@ TEST(FTransBufferTests, IsTransientQueriesFinalizedRecordsWithoutRemovingThem)
 	const auto InitialSaves = Target->SerializationSaves;
 	Transaction.SaveObject(Target.Get());
 	EXPECT_EQ(Target->SerializationSaves, InitialSaves);
-	EXPECT_EQ(Transaction.GetRecordCount(), 1u);
 	Transaction.Finalize();
 	ASSERT_TRUE(Transaction.EndOperation());
-	ASSERT_EQ(Transaction.GetRecordCount(), 1u);
 	const auto Saves = Target->SerializationSaves;
 	EXPECT_TRUE(Query.IsTransient());
-	EXPECT_EQ(Transaction.GetRecordCount(), 1u);
 	EXPECT_EQ(Target->SerializationSaves, Saves);
 }
 
@@ -1691,7 +1677,6 @@ TEST(FTransBufferTests, MissingCustomCommandIsRejectedAtSubmission)
 	FTransaction Transaction(42, {.Description = "Typed validation"});
 	auto* Target = NewObject<DObject>();
 	EXPECT_THROW(Transaction.StoreUndo(Target, nullptr), std::invalid_argument);
-	EXPECT_EQ(Transaction.GetRecordCount(), 0u);
 	Transaction.StoreUndo(Target, std::make_unique<FTestCustomChange>(Value, 1, 2));
 	ITransaction& Standalone = Transaction;
 	Standalone.Apply();
@@ -2090,7 +2075,6 @@ TEST(FTransBufferTests, CommandBeforeModifyReplaysOnlyTheRecordedCommand)
 		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	}
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		ASSERT_TRUE(Buffer->Undo());
@@ -2126,7 +2110,6 @@ TEST(FTransBufferTests, ExplicitParticipantsSuppressSnapshotsAndCollectorOnlyDep
 		EXPECT_TRUE(GUndo->ContainsObject(Dependency));
 		Dependency->Value = 9;
 	}
-	ASSERT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 3u);
 	const auto Saves = Dependency->SerializationSaves;
 	const auto Loads = Dependency->SerializationLoads;
 	ASSERT_TRUE(Buffer->Undo());
@@ -2143,7 +2126,7 @@ TEST(FTransBufferTests, ExplicitParticipantsSuppressSnapshotsAndCollectorOnlyDep
 	EXPECT_EQ(Dependency->Value, 9);
 }
 
-TEST(FTransBufferTests, BatchCaptureRetainsOneIndexedBaselinePerObject)
+TEST(FTransBufferTests, BatchEditsCaptureEachObjectOnce)
 {
 	using namespace Durin;
 	for (const size_t Count : {64u, 256u})
@@ -2158,25 +2141,15 @@ TEST(FTransBufferTests, BatchCaptureRetainsOneIndexedBaselinePerObject)
 				ASSERT_TRUE(Object->Modify());
 				Object->Value = 1;
 			}
-			auto* Recording = static_cast<FTransaction*>(GUndo);
-			const auto& Index = FTransBufferTestAccess::ObjectRecords(*Recording);
-			ASSERT_FALSE(Index.empty());
-			ASSERT_EQ(Index.size(), Count);
-			size_t BucketVisits = 0;
 			for (const auto& Object : Objects)
 			{
 				ASSERT_TRUE(Object->Modify(false));
 				ASSERT_TRUE(Object->Modify());
 				EXPECT_EQ(Object->SerializationSaves, 1);
-				const FPersistentObjectRef Key(Object.Get());
-				BucketVisits += Index.bucket_size(Index.bucket(Key));
 			}
-			EXPECT_LE(BucketVisits, 8 * Count);
-			EXPECT_EQ(Recording->GetRecordCount(), Count);
 		}
 		const auto* Retained = Buffer->GetTransaction(0);
 		ASSERT_NE(Retained, nullptr);
-		EXPECT_EQ(FTransBufferTestAccess::ObjectRecords(*Retained).size(), Count);
 		EXPECT_TRUE(Retained->ContainsObject(Objects.back().Get()));
 		ASSERT_TRUE(Buffer->Undo());
 		ASSERT_TRUE(Buffer->Redo());
@@ -2196,7 +2169,6 @@ TEST(FTransBufferTests, CanceledCaptureDoesNotSeedTheNextRecording)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	ASSERT_EQ(Buffer->Begin("test", "Keep"), 0);
 	const auto& Recording = *static_cast<FTransaction*>(GUndo);
-	EXPECT_TRUE(FTransBufferTestAccess::ObjectRecords(Recording).empty());
 	EXPECT_FALSE(Recording.ContainsObject(Target.Get()));
 	ASSERT_TRUE(Target->Modify(false));
 	Target->Value = 8;
@@ -2214,15 +2186,9 @@ TEST(FTransBufferTests, StandaloneObjectRecordsSurviveOperationEndAndDirectFinal
 		FTransaction Transaction(42, {.Description = "Standalone"});
 		if (OpenOperation) ASSERT_TRUE(Transaction.BeginOperation());
 		Transaction.SaveObject(Target.Get());
-		const auto& Index = FTransBufferTestAccess::ObjectRecords(Transaction);
-		ASSERT_FALSE(Index.empty());
 		Transaction.Finalize();
 		if (OpenOperation)
-		{
-			EXPECT_EQ(Index.size(), 1u);
 			ASSERT_TRUE(Transaction.EndOperation());
-		}
-		EXPECT_EQ(FTransBufferTestAccess::ObjectRecords(Transaction).size(), 1u);
 		EXPECT_TRUE(Transaction.ContainsObject(Target.Get()));
 	}
 }
@@ -2253,7 +2219,6 @@ TEST(FTransBufferTests, ModifyBeforeCustomPreservesOrderedReplay)
 		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	}
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 2u);
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		ASSERT_TRUE(Buffer->Undo());

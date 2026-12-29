@@ -40,7 +40,6 @@ namespace Durin::LevelEditor
 	public:
 		LEVELEDITOR_API explicit FStaticMeshMaterialSlotDetailsModel(DStaticMeshComponent* InComponent, bool bBuildSearchKeywords = true);
 
-		auto GetComponent() const -> DStaticMeshComponent* { return Component; }
 		auto HasMesh() const -> bool { return bHasMesh; }
 		auto HasStoredOverrides() const -> bool { return bHasStoredOverrides; }
 		auto GetCurrentEntries() const -> const std::vector<FStaticMeshMaterialSlotDetailsEntry>& { return CurrentEntries; }

@@ -55,8 +55,7 @@ namespace Durin::ContentBrowser
 		auto GetItemKey() const -> FContentBrowserItemKey { return {GetItemType(), VirtualPath, Owner.GetKey()}; }
 		auto GetContributionKey() const -> FContentBrowserItemContributionKey { return {GetItemDataKey(), Owner.GetKey()}; }
 		auto GetPayload() const -> const std::shared_ptr<const IContentBrowserItemDataPayload>& { return Payload; }
-		CONTENTBROWSERDATA_API auto GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out, bool IncludeMetaData = false) const -> bool;
-		CONTENTBROWSERDATA_API auto GetItemAttributes(FContentBrowserItemDataAttributeValues& Out, bool IncludeMetaData = false) const -> bool;
+		CONTENTBROWSERDATA_API auto GetItemAttribute(std::string_view Key, FContentBrowserItemDataAttributeValue& Out) const -> bool;
 		CONTENTBROWSERDATA_API auto GetItemPhysicalPath(std::string& Out) const -> bool;
 
 	private:
@@ -99,16 +98,10 @@ namespace Durin::ContentBrowser
 		std::string PreviousPath;
 	};
 	// Value-owned selection criteria; compiling never captures a live provider.
-	class IContentBrowserDataFilterExtra
-	{
-	public:
-		virtual ~IContentBrowserDataFilterExtra() = default;
-	};
 	struct FContentBrowserDataFilter
 	{
 		bool bRecursive = false;
 		std::optional<EContentBrowserItemKind> Kind;
-		std::shared_ptr<const IContentBrowserDataFilterExtra> ExtraFilter;
 	};
 	// Provider query input; native scopes are compiled against the current mounts.
 	struct FContentBrowserDataCompiledFilter

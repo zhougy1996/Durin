@@ -52,7 +52,6 @@ namespace Durin
 			uint64 FirstWaitFrame = 0;
 			bool bWaitingForCachePixels = false;
 			TStrongObjectPtr<DThumbnailRenderer> Renderer;
-			TStrongObjectPtr<DObject> LoadedOverride;
 			std::shared_ptr<FStreamableHandle> Load;
 			std::unique_ptr<FThumbnailDrawContext> Draw;
 
@@ -67,7 +66,6 @@ namespace Durin
 				FirstWaitFrame = Other.FirstWaitFrame;
 				bWaitingForCachePixels = Other.bWaitingForCachePixels;
 				Renderer = std::move(Other.Renderer);
-				LoadedOverride = std::move(Other.LoadedOverride);
 				Load = std::move(Other.Load);
 				Draw = std::move(Other.Draw);
 				return *this;
@@ -121,13 +119,9 @@ namespace Durin
 		std::vector<FRenderedJob> SubmittedDraws;
 		std::vector<FParkedJob> ParkedJobs;
 		uint64 FrameNumber = 0;
-		uint64 CaptureOutputCreations = 0;
-		uint64 CapturesStarted = 0;
-		uint64 UploadsQueued = 0;
 		uint64 TexturesPublished = 0;
 		uint64 UploadFailures = 0;
 		uint64 GpuEvictions = 0;
-		uint64 PeakParkedResourceWaits = 0;
 		uint64 ResourceWaitTimeouts = 0;
 		std::optional<uint64> ShaderRevision = GetGlobalShaderMap().GetPublicationRevision();
 		uint64 CatalogRevision = 0;
@@ -208,18 +202,16 @@ namespace Durin
 				&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - PendingBytes)
 				Cache.Save(Work.CacheKey, Pixels, Width, Height);
 		}
-		auto DiscardAdmittedWork(const FThumbId& Id, FThumbnailInfo& Entry) -> bool
+		auto DiscardAdmittedWork(const FThumbId& Id, FThumbnailInfo& Entry) -> void
 		{
-			const auto SubmittedCount = std::erase_if(SubmittedDraws, [&](const FRenderedJob& Job) { return Job.Work.GetId() == Id; });
-			const auto ParkedCount = std::erase_if(ParkedJobs, [&](const FParkedJob& Parked) {
+			std::erase_if(SubmittedDraws, [&](const FRenderedJob& Job) { return Job.Work.GetId() == Id; });
+			std::erase_if(ParkedJobs, [&](const FParkedJob& Parked) {
 				return Parked.Job.Work.GetId() == Id;
 			});
-			const auto Reads = std::erase_if(CacheJobs, [&](const FCacheJob& Job) {
+			std::erase_if(CacheJobs, [&](const FCacheJob& Job) {
 				return Job.Work.GetId() == Id;
 			});
-			const bool bHadUpload = Entry.Upload.IsValid();
 			Entry.Upload.Reset();
-			return SubmittedCount || ParkedCount || Reads || bHadUpload;
 		}
 
 		auto CancelThumbnail(const FThumbId& Id) -> void
@@ -229,7 +221,6 @@ namespace Durin
 			DiscardAdmittedWork(Id, Entry);
 			if (Entry.State == EAssetThumbnailState::Pending)
 			{
-				++Stats.Cancellations;
 				Entry.bNeedsRefresh |= Entry.Texture != nullptr;
 			}
 			if (std::exchange(Entry.bRefreshOnTick, false))
@@ -264,8 +255,7 @@ namespace Durin
 			auto& Entry = It->second;
 			if (!Entry.bNeedsRefresh)
 			{
-				if (DiscardAdmittedWork(Id, Entry))
-					++Stats.Cancellations;
+				DiscardAdmittedWork(Id, Entry);
 				if (!Entry.CacheKey.empty()) Cache.Invalidate(Entry.CacheKey);
 				Entry.bNeedsRefresh = true;
 			}
@@ -287,7 +277,6 @@ namespace Durin
 			if (It == Entries.end()) return;
 
 			It->second.State = EAssetThumbnailState::Pending;
-			++UploadsQueued;
 			auto Promise = std::make_shared<TPromise<FAssetThumbnailUploadResult>>();
 			It->second.Upload = Promise->GetFuture();
 			ENQUEUE_RENDER_COMMAND(UploadRenderedAssetThumbnail)(
@@ -404,14 +393,11 @@ namespace Durin
 					"The rendered-thumbnail parked-resource budget is exhausted.");
 				return;
 			}
-			++Stats.ResourceWaits;
 			if (!Job.FirstWaitFrame) Job.FirstWaitFrame = FrameNumber;
 			ParkedJobs.push_back({
 				.Job = std::move(Job),
 				.NextPollFrame = FrameNumber
 					+ std::max<uint32>(1, Budgets.ResourcePollIntervalFrames)});
-			PeakParkedResourceWaits = std::max<uint64>(
-				PeakParkedResourceWaits, ParkedJobs.size());
 		}
 
 		// A completed preparation attempt either transfers the job to SubmittedDraws or reports a failure.
@@ -424,34 +410,27 @@ namespace Durin
 			};
 			if (!Job.Draw)
 			{
-				DObject* Object = Job.LoadedOverride.Get();
-				if (!Object)
-				{
-					if (!Job.Load) return Fail("The thumbnail asset load is unavailable.");
-					if (!Job.Load->IsComplete()) return false;
-					if (const auto& Failure = Job.Load->GetError()) return Fail(Failure->ToString());
-					Object = Job.Load->GetLoadedAsset();
-					if (!Object || Object->GetClass()->GetQualifiedName().ToString() != Job.Work.Asset.AssetClassName)
-						return Fail("The thumbnail asset does not match its catalog class.");
-				}
+				if (!Job.Load) return Fail("The thumbnail asset load is unavailable.");
+				if (!Job.Load->IsComplete()) return false;
+				if (const auto& Failure = Job.Load->GetError()) return Fail(Failure->ToString());
+				DObject* Object = Job.Load->GetLoadedAsset();
+				if (!Object || Object->GetClass()->GetQualifiedName().ToString() != Job.Work.Asset.AssetClassName)
+					return Fail("The thumbnail asset does not match its catalog class.");
 				if (!Job.Renderer->CanVisualizeAsset(Object)) return Fail("The renderer cannot visualize this asset.");
 				Job.Draw = std::make_unique<FThumbnailDrawContext>(Object);
 			}
 			if (RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame) return false;
-			DObject* Object = Job.LoadedOverride ? Job.LoadedOverride.Get() : Job.Load->GetLoadedAsset();
+			DObject* Object = Job.Load->GetLoadedAsset();
 			const auto Prepared = Job.Renderer->PrepareDraw(Object, *Job.Draw);
 			if (!Prepared) return Fail(Prepared.error());
 			if (!*Prepared) return false;
 
 			++RendersStartedThisFrame;
-			++Stats.DrawCalls;
 			FThumbnailRenderTarget Output(Job.Work.Output, Job.Work.bCacheable
 				? EThumbnailOutput::DisplayAndReadback : EThumbnailOutput::DisplayOnly);
-			++CaptureOutputCreations;
 			Job.Draw->DrawPrepared(*Job.Renderer, Object, Output);
 			if (Job.Draw->Status == FThumbnailDrawContext::EState::Failed) return Fail(Job.Draw->Diagnostic);
 			++Stats.Renders;
-			++CapturesStarted;
 			SubmittedDraws.push_back(std::move(Job));
 			return true;
 		}
@@ -471,7 +450,6 @@ namespace Durin
 				if (FrameNumber < Parked.NextPollFrame || RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame)
 					return false;
 				if (FinishPreparation(Parked.Job)) return true;
-				++Stats.ResourceWaits;
 				Parked.NextPollFrame = FrameNumber + std::max<uint32>(1, Budgets.ResourcePollIntervalFrames);
 				return false;
 			});
@@ -549,7 +527,6 @@ namespace Durin
 				Read = Cache.Load(Work.CacheKey, Input.Output, Root->PhysicalPath, std::string(Input.Asset.AssetPath.GetAssetName()));
 			}
 			const uint64 ReservedBytes = Read.IsValid() ? Bytes : 0;
-			++Stats.Jobs;
 			CacheJobs.push_back({std::move(Work), std::move(Read), ReservedBytes});
 			return true;
 		}
@@ -568,8 +545,7 @@ namespace Durin
 				return;
 			}
 			++Stats.Loads;
-			Job.LoadedOverride = TStrongObjectPtr<DObject>(Manager.GetLoadedObjectOverride(Request.Asset.AssetClassName));
-			if (!Job.LoadedOverride) Job.Load = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Request.Asset.AssetPath));
+			Job.Load = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Request.Asset.AssetPath));
 			if (!FinishPreparation(Job)) Park(Job);
 		}
 
@@ -899,13 +875,9 @@ namespace Durin
 		-> FAssetThumbnailPoolStats
 	{
 		uint64 LiveGpuTextures = 0;
-		uint64 PinnedEntries = 0;
-		uint64 Referencers = 0;
 		for (const auto& [Path, Entry] : Impl->Entries)
 		{
 			LiveGpuTextures += Entry.Texture != nullptr ? 1u : 0u;
-			PinnedEntries += Entry.ReferencerCount != 0 ? 1u : 0u;
-			Referencers += Entry.ReferencerCount;
 		}
 		auto GenerationStats = Impl->Stats;
 		const auto CacheStats = Impl->Cache.GetStats();
@@ -915,20 +887,10 @@ namespace Durin
 		GenerationStats.CacheWritesSkipped = CacheStats.CacheWritesSkipped;
 		return {
 			.Generation = GenerationStats,
-			.CaptureOutputCreations = Impl->CaptureOutputCreations,
-			.CapturesStarted = Impl->CapturesStarted,
-			.UploadsQueued = Impl->UploadsQueued,
 			.TexturesPublished = Impl->TexturesPublished,
 			.UploadFailures = Impl->UploadFailures,
 			.GpuEvictions = Impl->GpuEvictions,
 			.LiveGpuTextures = LiveGpuTextures,
-			.ParkedResourceWaits = Impl->ParkedJobs.size(),
-			.PeakParkedResourceWaits = Impl->PeakParkedResourceWaits,
-			.ResourceWaitTimeouts = Impl->ResourceWaitTimeouts,
-			.QueuedJobs = Impl->Scheduler.Num(),
-			.RetainedEntries = Impl->Entries.size(),
-			.PinnedEntries = PinnedEntries,
-			.Referencers = Referencers,
-			.SubmittedDraws = Impl->SubmittedDraws.size()};
+			.ResourceWaitTimeouts = Impl->ResourceWaitTimeouts};
 	}
 } // namespace Durin

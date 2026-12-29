@@ -22,7 +22,6 @@ namespace Durin
 		DURINED_API static auto SavePackages(std::span<DPackage* const> Packages, bool bOnlyDirty) -> bool;
 		DURINED_API static auto SavePackagesWithDialog(std::span<DPackage* const> Packages, bool bOnlyDirty) -> bool;
 		DURINED_API static auto SaveDirtyPackages(bool bSaveMapPackages, bool bSaveContentPackages) -> bool;
-		DURINED_API static auto SaveDirtyPackagesWithDialog(bool bSaveMapPackages, bool bSaveContentPackages) -> bool;
 	};
 
 	// Prompt outcomes describe the user decision separately from partial file persistence.

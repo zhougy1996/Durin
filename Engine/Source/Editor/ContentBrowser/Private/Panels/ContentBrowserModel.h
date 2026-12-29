@@ -86,8 +86,6 @@ namespace Durin::ContentBrowser::Private
 		// Retaining this owner keeps children valid across cache invalidation.
 		auto GetDirectorySnapshot(std::string_view PhysicalDirectory) const
 			-> std::shared_ptr<const FContentBrowserDirectorySnapshot>;
-		auto HasDirectoryChildrenSnapshot(std::string_view PhysicalDirectory) const
-			-> bool;
 		// Queues tree-node I/O for the frame pump.
 		auto RequestDirectoryChildrenSnapshot(std::string_view PhysicalDirectory)
 			-> void;

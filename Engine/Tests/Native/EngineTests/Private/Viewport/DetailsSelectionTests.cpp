@@ -22,7 +22,6 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerHierarchy.h"
-#include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
 #include "Actors/SceneOutlinerDropTarget.h"
@@ -1321,41 +1320,6 @@ TEST(FWorldOutlinerTreeSelectionTests, ProjectsEditorSelectionWithoutFeedingRefr
 	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Replace, First));
 	EXPECT_EQ(Events, 5);
 	Selection.OnActorSelectionApplied.Remove(Handle);
-}
-
-TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDeselection)
-{
-	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
-	World->InitWorld();
-	auto* Level = World->GetPersistentLevel();
-	auto* A = Level->SpawnActor<Durin::AActor>("A");
-	auto* B = Level->SpawnActor<Durin::AActor>("B");
-	auto* C = Level->SpawnActor<Durin::AActor>("C");
-	ASSERT_TRUE(A && B && C);
-	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
-	const auto& Selection = Context.GetSelectionSet();
-	Context.SynchronizeWorld(World);
-	Context.GetMutableSelectionSet().SelectActor(A);
-	Context.GetMutableSelectionSet().ToggleActorSelection(B);
-	Context.GetMutableSelectionSet().ToggleActorSelection(B);
-	ASSERT_EQ(Selection.GetPrimarySelectedActor(), A);
-	Outliner.RequestRange(C);
-	Outliner.ApplyPendingRange({A, B, C});
-	ASSERT_EQ(Selection.GetSelectedActors().size(), 2u);
-	EXPECT_EQ(Selection.GetSelectedActors()[0].Get(), B);
-	EXPECT_EQ(Selection.GetSelectedActors()[1].Get(), C);
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
-
-	Outliner.RequestRange(A);
-	Context.GetMutableSelectionSet().SelectActor(B);
-	Outliner.ApplyPendingRange({A, B, C});
-	EXPECT_EQ(Selection.GetSelectedActors().size(), 1u);
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
-
-	Context.SynchronizeWorld(nullptr);
-	EXPECT_TRUE(Selection.GetSelectedActors().empty());
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);
 }
 
 TEST(FWorldOutlinerRowSelectionTests, ReplacesLocalRowsAndClearsThemWhenSharedSelectionChanges)

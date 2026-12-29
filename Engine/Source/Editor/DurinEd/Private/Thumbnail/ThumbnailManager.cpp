@@ -20,7 +20,6 @@ namespace Durin
 			{
 				DClass* ClassNeedingThumbnail = nullptr;
 				TStrongObjectPtr<DThumbnailRenderer> Renderer;
-				TStrongObjectPtr<DObject> LoadedOverride;
 			};
 
 			std::unordered_map<std::string, FEntry> Renderers;
@@ -196,15 +195,6 @@ namespace Durin
 
 	auto DThumbnailManager::AttachPool(FAssetThumbnailPool* Pool) -> void { State->Pools.push_back(Pool); }
 	auto DThumbnailManager::DetachPool(FAssetThumbnailPool* Pool) -> void { std::erase(State->Pools, Pool); }
-	auto DThumbnailManager::SetLoadedObjectOverride(std::string_view Name, DObject* Object) -> void
-	{
-		State->Renderers.at(std::string(Name)).LoadedOverride = TStrongObjectPtr<DObject>(Object);
-	}
-	auto DThumbnailManager::GetLoadedObjectOverride(std::string_view Name) const -> DObject*
-	{
-		const auto It = State->Renderers.find(std::string(Name));
-		return It == State->Renderers.end() ? nullptr : It->second.LoadedOverride.Get();
-	}
 
 	auto DThumbnailManager::Shutdown() -> void
 	{

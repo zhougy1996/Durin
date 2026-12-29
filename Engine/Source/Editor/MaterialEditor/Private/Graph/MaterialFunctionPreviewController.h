@@ -25,7 +25,6 @@ namespace Durin::MaterialEditor
 
 		auto GetOutput() const -> FGuid { return Output; }
 		auto GetConfiguration() const -> const FMaterialGraphCommandResult* { return Configuration ? &*Configuration : nullptr; }
-		MATERIALEDITOR_API auto GetCompileDiagnostics() const -> std::span<const FMaterialProgramDiagnostic>;
 
 	private:
 		auto ReconcileOutput(const FMaterialFunctionSignature& Signature) -> void;

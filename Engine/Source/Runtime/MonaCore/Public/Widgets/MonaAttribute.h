@@ -8,7 +8,7 @@ namespace Durin
 	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
 	enum class EMonaInvalidateWidgetReason
 	{
-		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility, Scroll, None
+		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, PaintSelf, Scroll, None
 	};
 
 	class MWidget;
@@ -52,17 +52,6 @@ namespace Durin
 		std::string Error;
 	};
 
-	// Application-thread notification. Each subscriber consumes its own revision.
-	class FMonaAttributeSignal
-	{
-	public:
-		auto Notify() const -> void { ++*Revision; }
-
-	private:
-		template<typename> friend class TAttribute;
-		std::shared_ptr<uint64> Revision = std::make_shared<uint64>(1);
-	};
-
 	// Public argument. A constant has no registration or update cost.
 	template<typename T>
 	class TAttribute
@@ -73,14 +62,6 @@ namespace Durin
 		template<typename U> requires std::convertible_to<U, T>
 		TAttribute(U&& Value) : Source(std::in_place_index<0>, static_cast<T>(std::forward<U>(Value))) {}
 		static auto CreateLambda(FGetter Read) -> TAttribute { return TAttribute(std::move(Read)); }
-		static auto CreateSignaled(const FMonaAttributeSignal& Signal, FGetter Read) -> TAttribute
-		{
-			return TAttribute(std::move(Read), Signal.Revision);
-		}
-		auto GetRevision() const -> std::shared_ptr<const uint64>
-		{
-			return IsBound() ? std::get<1>(Source).Revision : nullptr;
-		}
 		template<typename U, typename F>
 		static auto CreateWeak(std::weak_ptr<U> Owner, F Read, T Fallback = {}) -> TAttribute
 		{
@@ -90,8 +71,8 @@ namespace Durin
 			});
 		}
 		auto IsBound() const -> bool { return Source.index() == 1; }
-		auto Get() const & -> T { return IsBound() ? std::get<1>(Source).Read() : std::get<0>(Source); }
-		auto Get() && -> T { return IsBound() ? std::get<1>(Source).Read() : std::move(std::get<0>(Source)); }
+		auto Get() const & -> T { return IsBound() ? std::get<1>(Source)() : std::get<0>(Source); }
+		auto Get() && -> T { return IsBound() ? std::get<1>(Source)() : std::move(std::get<0>(Source)); }
 
 		// Preserve constant arguments when adapting an input to widget storage.
 		template<typename F>
@@ -101,22 +82,15 @@ namespace Durin
 		{
 			using U = std::decay_t<std::invoke_result_t<F, T>>;
 			if (!IsBound()) return TAttribute<U>(Convert(std::move(*this).Get()));
-			auto& Getter = std::get<1>(Source);
-			return TAttribute<U>([Read = std::move(Getter.Read), Convert = std::move(Convert)] {
+			return TAttribute<U>::CreateLambda([Read = std::move(std::get<1>(Source)), Convert = std::move(Convert)] {
 				return Convert(Read());
-			}, std::move(Getter.Revision));
+			});
 		}
 
 	private:
-		template<typename> friend class TAttribute;
-		struct FSource
-		{
-			FGetter Read;
-			std::shared_ptr<const uint64> Revision;
-		};
-		explicit TAttribute(FGetter Read, std::shared_ptr<const uint64> Revision = {})
-			: Source(std::in_place_index<1>, std::move(Read), std::move(Revision)) {}
-		std::variant<T, FSource> Source;
+		explicit TAttribute(FGetter Read)
+			: Source(std::in_place_index<1>, std::move(Read)) {}
+		std::variant<T, FGetter> Source;
 	};
 
 	// Stored on the widget. Only a bound member allocates a getter. Its address
@@ -134,11 +108,10 @@ namespace Durin
 		auto SetLocal(MWidget& Owner, T Next) -> bool;
 
 		template<typename F>
-		auto Assign(MWidget& Owner, TAttribute<T> Source, F Changed,
-			std::source_location Site = std::source_location::current()) -> void;
-		auto Assign(MWidget& Owner, TAttribute<T> Source, std::source_location Site = std::source_location::current()) -> void
+		auto Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void;
+		auto Assign(MWidget& Owner, TAttribute<T> Source) -> void
 		{
-			Assign(Owner, std::move(Source), [](const T&) {}, Site);
+			Assign(Owner, std::move(Source), [](const T&) {});
 		}
 
 	private:

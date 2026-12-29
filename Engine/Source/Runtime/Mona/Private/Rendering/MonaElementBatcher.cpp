@@ -85,11 +85,11 @@ namespace Durin::Mona
 		// Intersect in the primitive's parameter space. Text, rounded corners and
 		// artwork retain their original coordinates when an edge is introduced.
 		template<class FSurface, class FWrite>
-		auto EmitPolygon(const FMonaDrawElement& Box, std::array<FVector2f, 4> Points, size_t Count,
+		auto EmitPolygon(const FMonaDrawElement& Box, std::array<FVector2f, 4> Points,
 			FSurface Surface, FWrite Write) -> void
 		{
-			if (!Box.ClipZone) return Write(Points[0], Points[1], Points[2], Points[Count - 1]);
-			std::vector<FVector2f> Polygon(Points.begin(), Points.begin() + Count), Next;
+			if (!Box.ClipZone) return Write(Points[0], Points[1], Points[2], Points[3]);
+			std::vector<FVector2f> Polygon(Points.begin(), Points.end()), Next;
 			for (auto* Zone = Box.ClipZone.get(); Zone; Zone = Zone->Parent.get())
 			{
 				for (int Edge = 0; Edge < 4; ++Edge)
@@ -133,7 +133,7 @@ namespace Durin::Mona
 			return (Color & 0xff000000) | Gray * 0x010101;
 		}
 
-		auto EmitGeometry(std::vector<FMonaQuadInstance>& Quads, const FMonaDrawElement& Element, FVector2f Logical) -> void
+		auto EmitLines(std::vector<FMonaQuadInstance>& Quads, const FMonaDrawElement& Element, FVector2f Logical) -> void
 		{
 			auto Surface = [&](FVector2f P) { return Element.Transform.Point(P); };
 			auto Ndc = [&](FVector2f P) { return Surface(P) / Logical * 2.f - 1.f; };
@@ -143,17 +143,6 @@ namespace Durin::Mona
 			};
 			// Direct elements and draw-context recordings meet here before any geometry is emitted.
 			auto Finite = [](FVector2f P) { return std::isfinite(P.x) && std::isfinite(P.y); };
-			if (const auto* Mesh = std::get_if<FMonaDrawElement::FCustomVerts>(&Element.Payload))
-			{
-				if (!*Mesh) return;
-				const auto& [Points, Indices] = **Mesh;
-				if (Indices.empty() || Indices.size() % 3 || !std::ranges::all_of(Points, Finite)
-					|| std::ranges::any_of(Indices, [&](uint32 I) { return I >= Points.size(); })) return;
-				for (size_t I = 0; I < Indices.size(); I += 3)
-					EmitPolygon(Element, {Points[Indices[I]], Points[Indices[I + 1]], Points[Indices[I + 2]], {}}, 3, Surface, Write);
-				return;
-			}
-
 			const auto& Lines = std::get<FMonaDrawElement::FLines>(Element.Payload);
 			if (!Lines || !(Lines->Thickness > 0) || !std::isfinite(Lines->Thickness)
 				|| Lines->Points.size() < 2 || !std::ranges::all_of(Lines->Points, Finite)) return;
@@ -163,7 +152,7 @@ namespace Durin::Mona
 			FVector2f Previous{}, Start{};
 			bool Pending = false;
 			auto Segment = [&](FVector2f End) {
-				EmitPolygon(Element, {A - Start, B - End, B + End, A + Start}, 4, Surface, Write);
+				EmitPolygon(Element, {A - Start, B - End, B + End, A + Start}, Surface, Write);
 			};
 			for (auto P : Lines->Points)
 			{
@@ -209,7 +198,7 @@ namespace Durin::Mona
 					auto Ndc = [&](FVector2f P) { return Surface(P) / Logical * 2.f - 1.f; };
 					Quads.push_back({{Ndc(A), Ndc(C)}, UV, ApplyEffect(Box.Color, Box.Effect), Source, Half, Shape, {Ndc(B), Ndc(D)}, {A, C}, {B, D}});
 				};
-				EmitPolygon(Box, {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, 4, Surface, Write);
+				EmitPolygon(Box, {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, Surface, Write);
 			};
 			if (Direct)
 			{
@@ -265,9 +254,8 @@ namespace Durin::Mona
 			Range.Scissor = PixelScissor(Box.Clip, Data.Pixels / Data.Logical, Data.Pixels);
 			if (Range.Scissor[2] <= 0 || Range.Scissor[3] <= 0) return {};
 			std::shared_ptr<const FMonaTextMask> Text;
-			if (std::holds_alternative<FMonaDrawElement::FLines>(Box.Payload)
-				|| std::holds_alternative<FMonaDrawElement::FCustomVerts>(Box.Payload))
-				EmitGeometry(Data.Quads, Box, Data.Logical);
+			if (std::holds_alternative<FMonaDrawElement::FLines>(Box.Payload))
+				EmitLines(Data.Quads, Box, Data.Logical);
 			else Text = EmitInstances(Data.Quads, Box, Data.Logical, Data.Pixels, Half, Shape, UV);
 			Range.Count = static_cast<uint32>(Data.Quads.size()) - Range.First;
 			return Text;

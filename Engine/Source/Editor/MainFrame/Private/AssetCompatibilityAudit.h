@@ -94,7 +94,6 @@ namespace Durin
 
 		auto GetState() const -> EAssetCompatibilityAuditState { return State; }
 		auto GetProgress() const -> FAssetCompatibilityAuditProgress { return Progress; }
-		auto GetRequestSerial() const -> uint64 { return RequestSerial; }
 		TMulticastDelegate<void()> OnPresentationChanged;
 		auto GetFailure() const -> const std::string& { return Failure; }
 

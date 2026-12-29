@@ -47,7 +47,6 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 	ASSERT_TRUE(Target->Modify(false)); EXPECT_EQ(Target->SerializationSaves, Saves);
 	Target->Value = 9;
 	Target->SupplementalValue = 41;
-	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 2u);
 	EXPECT_EQ(Buffer->End(), 1);
 	EXPECT_EQ(Events, (std::vector{ETransactionObjectEventType::Finalized}));
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(DomainValue, 0);
@@ -72,7 +71,6 @@ TEST(FTransactionObjectEventTests, ChangedTransactionRetainsAnUnchangedObjectBas
 	ASSERT_TRUE(Target->Modify());
 	GUndo->StoreUndo(Target.Get(), std::make_unique<FTestCustomChange>(DomainValue, 0, 1));
 	EXPECT_EQ(Buffer->End(), 1);
-	ASSERT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 2u);
 	Target->Value = 7;
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Target->Value, 0);

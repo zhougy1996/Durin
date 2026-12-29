@@ -89,8 +89,6 @@ namespace Durin
 		friend class FAssetThumbnailPool;
 		auto AttachPool(FAssetThumbnailPool* Pool) -> void;
 		auto DetachPool(FAssetThumbnailPool* Pool) -> void;
-		DURINED_API auto GetLoadedObjectOverride(std::string_view AssetClassName) const -> DObject*;
-		DURINED_API auto SetLoadedObjectOverride(std::string_view Name, DObject* Object) -> void;
 		friend struct FThumbnailManagerTestAccess;
 		DURINED_API auto RegisterRendererInstance(DThumbnailRenderer* Renderer, std::string AssetClassName, DClass* AssetClass = nullptr)
 			-> FThumbnailRendererRegistrationHandle;

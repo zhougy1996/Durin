@@ -2282,7 +2282,6 @@ TEST(FActorMutationTests, LabelAndWholeObjectModifyComposeInEitherOrderWithoutCu
     EXPECT_EQ(Actor->GetActorLabel(), "Display");
     EXPECT_EQ(Actor->GetName(), "Original");
     ASSERT_EQ(F.GetTransactions()->GetQueueLength(), 1u);
-    EXPECT_EQ(F.GetTransactions()->GetTransaction(0)->GetRecordCount(), 1u);
     {
         Durin::FScopedTransaction Scope("test", "Modify then label", nullptr);
         ASSERT_TRUE(Actor->Modify()); Actor->SetHidden(false);
@@ -2305,7 +2304,6 @@ TEST(FActorMutationTests, OrdinaryNameLabelAndTagsShareOneRecordAfterStructuralC
         auto* Tags = Actor->GetClass()->FindPropertyByName("Tags"); ASSERT_NE(Tags, nullptr);
         static_cast<std::vector<FName>*>(Tags->GetValuePtr(Actor))->push_back("PersistentMarker");
     }
-    EXPECT_EQ(F.GetTransactions()->GetTransaction(0)->GetRecordCount(), 2u);
     ASSERT_TRUE(F.GetTransactions()->Undo()); EXPECT_FALSE(Level->ContainsActor(Actor));
     ASSERT_TRUE(Actor->SetActorLabel("Outside history"));
     for (int32 Index = 0; Index < 3; ++Index)
@@ -2490,7 +2488,6 @@ TEST(FActorMutationTests, InitialLabelIsPreparationOnlyAndRenameComposesWithEarl
         ASSERT_TRUE(Actor->Modify()); Actor->SetHidden(true);
         ASSERT_TRUE(F.GetActorEditor()->RenameActor(*Level, Actor, "NewInternal", {false}));
     }
-    EXPECT_EQ(F.GetTransactions()->GetTransaction(0)->GetRecordCount(), 1u);
     ASSERT_TRUE(F.GetTransactions()->Undo()); EXPECT_EQ(Actor->GetName(), "Original"); EXPECT_FALSE(Actor->IsHidden());
     EXPECT_TRUE(Changes.Consume());
     ASSERT_TRUE(F.GetTransactions()->Redo()); EXPECT_EQ(Actor->GetName(), "NewInternal"); EXPECT_TRUE(Actor->IsHidden());

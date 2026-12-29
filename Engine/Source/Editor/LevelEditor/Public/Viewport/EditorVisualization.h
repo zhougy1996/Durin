@@ -122,7 +122,6 @@ namespace Durin::LevelEditor
 		auto GetLines() const -> const std::vector<FEditorVisualizationLine>& { return Lines; }
 		auto GetIcons() const -> const std::vector<FEditorVisualizationIcon>& { return Icons; }
 		auto GetBoxes() const -> const std::vector<FEditorVisualizationBox>& { return Boxes; }
-		auto GetPrimitives() const -> const std::vector<FEditorVisualizationPrimitive>& { return Primitives; }
 
 	private:
 		std::vector<FEditorVisualizationLine> Lines;

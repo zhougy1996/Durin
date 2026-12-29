@@ -52,6 +52,23 @@
 
 #include <gtest/gtest.h>
 
+namespace Durin::LevelEditor
+{
+	struct FViewportPickingTestAccess
+	{
+		static auto SetBackend(FLevelEditorViewportClient& Client, std::unique_ptr<IViewportPickingBackend> Backend) -> void
+		{
+			SetBackend(*Client.PickingService, std::move(Backend));
+		}
+
+		static auto SetBackend(FViewportPickingService& Service, std::unique_ptr<IViewportPickingBackend> Backend) -> void
+		{
+			Service.InvalidateHitProxies();
+			Service.Backend = std::move(Backend);
+		}
+	};
+}
+
 namespace
 {
 	class FCountingTransaction final : public Durin::FCommandChange

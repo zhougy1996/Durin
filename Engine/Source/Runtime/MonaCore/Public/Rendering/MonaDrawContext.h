@@ -51,12 +51,6 @@ namespace Durin
 			Add(Layer, {}, Color).Payload = std::make_shared<const FMonaLineElement>(std::move(Points), Thickness);
 		}
 
-		auto MakeCustomVerts(int32 Layer, std::vector<FVector2f> Vertices, std::vector<uint32> Indices, uint32 Color) -> void
-		{
-			Add(Layer, {}, Color).Payload = std::make_shared<const FMonaCustomVertsElement>(
-				std::move(Vertices), std::move(Indices));
-		}
-
 		FMonaTransform Transform{};
 		EMonaDrawEffect Effect = EMonaDrawEffect::None;
 

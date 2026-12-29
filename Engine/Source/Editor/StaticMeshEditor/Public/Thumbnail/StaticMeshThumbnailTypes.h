@@ -5,18 +5,10 @@
 #include "Math/Box.h"
 #include "Math/Transform.h"
 #include "StaticMeshEditorAPI.h"
-#include "Thumbnail/AssetThumbnailTypes.h"
+#include "Thumbnail/ThumbnailRenderTypes.h"
 
 namespace Durin::StaticMeshEditor
 {
-	// Defines StaticMesh thumbnail framing and visual policy.
-	struct FStaticMeshThumbnailRendererContract
-	{
-		static constexpr double ImageMargin = 0.04;
-		static constexpr uint32 LODIndex = 0;
-		static constexpr bool bOutputOpaque = false;
-	};
-
 	// Supplies card-size-independent inputs for deterministic StaticMesh framing.
 	struct FStaticMeshThumbnailRendererViewInput
 	{
@@ -24,21 +16,14 @@ namespace Durin::StaticMeshEditor
 		double OutputAspectRatio = 1.0;
 		double VerticalFieldOfViewDegrees = 42.0;
 		FVector3 CameraDirection{2.4, -3.2, 2.4};
-		double ImageMargin = FStaticMeshThumbnailRendererContract::ImageMargin;
+		double ImageMargin = 0.04;
 	};
 
 	// Centers the mesh and describes the complete view derived from its local bounds.
 	struct FStaticMeshThumbnailRendererView
 	{
 		FTransform MeshTransform;
-		FVector3 CameraPosition{0.0};
-		FVector3 CameraTarget{0.0};
-		FVector3 CameraForward{0.0};
-		FVector3 CameraRight{0.0};
-		FVector3 CameraUp{0.0};
-		double CameraDistance = 0.0;
-		double NearClipDistance = 0.0;
-		double FarClipDistance = 0.0;
+		FThumbnailPreviewView View;
 	};
 
 	// Fits all finite, valid bounds corners, including zero-thickness bounds, inside the image margin.

@@ -147,16 +147,4 @@ namespace Durin
 	{
 		return GetViewSettings().Mode.RasterMode == ERasterMode::Wireframe;
 	}
-
-	auto FOrbitAssetPreviewViewportClient::SetLit(bool bLit) -> void
-	{
-		FSceneViewSettings Settings = GetViewSettings();
-		Settings.Mode.RenderMode = bLit ? ERenderMode::Lit : ERenderMode::Unlit;
-		SetViewSettings(Settings);
-	}
-
-	auto FOrbitAssetPreviewViewportClient::IsLit() const -> bool
-	{
-		return GetViewSettings().Mode.RenderMode == ERenderMode::Lit;
-	}
 }

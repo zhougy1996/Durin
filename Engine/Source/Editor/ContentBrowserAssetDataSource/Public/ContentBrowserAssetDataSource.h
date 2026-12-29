@@ -52,8 +52,7 @@ namespace Durin
 		CONTENTBROWSERASSETDATASOURCE_API auto SaveItem(const ContentBrowser::FContentBrowserItemData&, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto BulkSaveItems(std::span<const ContentBrowser::FContentBrowserItemData>, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto GetDataSourceName() const -> FName override;
-		CONTENTBROWSERASSETDATASOURCE_API auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, bool, std::string_view, ContentBrowser::FContentBrowserItemDataAttributeValue&) const -> bool override;
-		CONTENTBROWSERASSETDATASOURCE_API auto GetItemAttributes(const ContentBrowser::FContentBrowserItemData&, bool, ContentBrowser::FContentBrowserItemDataAttributeValues&) const -> bool override;
+		CONTENTBROWSERASSETDATASOURCE_API auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, std::string_view, ContentBrowser::FContentBrowserItemDataAttributeValue&) const -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto GetItemPhysicalPath(const ContentBrowser::FContentBrowserItemData&, std::string&) const -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto CompileFilter(std::string_view, const ContentBrowser::FContentBrowserDataFilter&, ContentBrowser::FContentBrowserDataCompiledFilter&) const -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto DoesItemPassFilter(const ContentBrowser::FContentBrowserItemData&, const ContentBrowser::FContentBrowserDataCompiledFilter&) const -> bool override;

@@ -430,10 +430,8 @@ state updates stay on the game thread. Cache write
 success, failure, and skipped admission are reported separately in generation
 statistics.
 
-Pool statistics expose jobs, loads, waits, renders, readbacks, disk hits,
-failures, retries, cancellations, evictions, uploads, live textures, queued
-jobs, retained entries, pinned entries, and reference count. Statistics are
-observations and do not alter scheduling or cache identity.
+Pool statistics report loads, renders, readbacks, cache hits and writes,
+failures, retries, evictions, resource timeouts and texture publication.
 
 The process manager enables low-priority pre-generation for added or modified
 supported assets from the Asset Registry change journal. Package metadata is
@@ -467,7 +465,7 @@ asset pool, or asset DDC key. Texture2D assets use built GPU allocations in
 `DTextureThumbnailRenderer`; source art and external source hints are never used.
 
 Pending and failed assets retain the asset icon. Rendered asset thumbnails preserve texture alpha and draw directly.
-Only source images track transparent pixels for the Content Browser checkerboard.
+Source images preserve alpha through decoding, caching and display.
 Unsupported exact classes create no pool
 job and remain icon-only.
 

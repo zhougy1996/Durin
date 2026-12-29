@@ -139,7 +139,7 @@ namespace Durin
 			});
 			if (Node.Widget->bHovered == Hovered) return;
 			Node.Widget->bHovered = Hovered;
-			if (Node.Geometry.IsArranged()) Node.Widget->Invalidate(EMonaInvalidateWidgetReason::Volatility);
+			if (Node.Geometry.IsArranged()) Node.Widget->Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 			Node.Widget->OnHoverChanged(Inside);
 		});
 	}
@@ -172,23 +172,6 @@ namespace Durin
 		FMonaWidgetRoot::FInputScope Scope(Root, Event.Id);
 		const auto Host = Root.HostVersion;
 		auto& Pointer = Root.Pointer();
-		const auto InitialFocus = Root.User().FocusVersion;
-		const auto InitialCapture = Pointer.CaptureVersion;
-		// Registration changes inside a hook take effect on the next sample.
-		const auto Processors = Root.Session.Processors;
-		for (const auto& Entry : Processors)
-		{
-			Root.bDispatch = true;
-			const bool Consumed = Entry->Process(Event);
-			Root.bDispatch = false;
-			Root.FlushEdits();
-			if (Consumed || Root.HostVersion != Host || Root.User().FocusVersion != InitialFocus
-				|| Root.Pointer().CaptureVersion != InitialCapture)
-			{
-				if (Event.Type == EMonaInput::Up && Root.Pointer().CaptureVersion == InitialCapture) Root.LoseCapture();
-				return true;
-			}
-		}
 		Root.Requests.Add(EMonaWakeReason::Input);
 		if (Event.Id == FMonaInputId{}) Root.DesktopUser().ToolTipInput(Root, Event);
 		const bool bFocusRoute = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp

@@ -358,12 +358,6 @@ namespace Durin
 		return ValidateHierarchyCommand(Level, FMoveActorFolder{FolderId, ParentId}, Context).CanApply();
 	}
 
-	auto DEditorActorSubsystem::CanMoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
-		const FActorEditContext& Context) const -> bool
-	{
-		return ValidateHierarchyCommand(Level, FMoveActorsToFolder{Actors, FolderId}, Context).CanApply();
-	}
-
 	auto DEditorActorSubsystem::AttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 		EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool
 	{

@@ -717,7 +717,7 @@ namespace Durin::ContentBrowser::Private
 		class FTestTexture final : public FRHITexture { public: ~FTestTexture() override = default; };
 		FTextureRHIRef A = new FTestTexture();
 		FTextureRHIRef B = new FTestTexture();
-		Card->Present({{EAssetThumbnailState::Ready, A, 128, 64}}, false, false);
+		Card->Present({EAssetThumbnailState::Ready, A, 128, 64}, false, false);
 		auto Paint = Root.Update();
 		ASSERT_TRUE(Paint);
 		auto Image = std::ranges::find_if(*Paint, [](const auto& Box) { return Box.GetViewport() != nullptr; });
@@ -726,7 +726,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_FLOAT_EQ(Size.x, Size.y * 2);
 		ASSERT_FALSE(Image->GetViewport()->expired());
 		EXPECT_EQ(Durin::ResolveMonaResource<Durin::FRHITexture>(Image->GetViewport()->lock()->AcquireDisplayResource().Texture), A);
-		Card->Present({{EAssetThumbnailState::Ready, B, 64, 128}}, false, false);
+		Card->Present({EAssetThumbnailState::Ready, B, 64, 128}, false, false);
 		EXPECT_TRUE(Image->GetViewport()->expired());
 		auto Updated = Root.Update();
 		auto Replacement = std::ranges::find_if(*Updated, [](const auto& Box) { return Box.GetViewport() != nullptr; });

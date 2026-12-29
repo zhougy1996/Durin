@@ -43,7 +43,6 @@ namespace Durin
 			EAssetOpenMethod Method = EAssetOpenMethod::Edit) -> bool;
 		// True when every requested asset command was handled. A level transition can still be pending or fail.
 		DURINED_API auto OpenAssets(const FAssetOpenArgs& Args) -> bool;
-		DURINED_API auto IsAssetOpen(const FSoftObjectPath& Path) const -> bool;
 		// Publishes to ToolkitManager only after all initial documents and host attachment succeed.
 		DURINED_API auto OpenAssetEditor(DClass* EditorClass, const FAssetEditorInitArgs& Args) -> DAssetEditor*;
 		// Publishes a caller-configured editor only after successful initialization.
@@ -61,7 +60,6 @@ namespace Durin
 		auto GetApplicationCommands() const -> std::shared_ptr<FMonaUICommandList> { return ApplicationCommands; }
 		DURINED_API auto ActivateAssetToolkit(FAssetEditorToolkit& Toolkit) -> bool;
 		DURINED_API auto GetActiveAssetToolkit() const -> std::shared_ptr<FAssetEditorToolkit>;
-		DURINED_API auto DeactivateAssetEditors() -> bool;
 		// Subscribers may withdraw subscriptions or close other editors. They must not
 		// recursively drive host updates or mutate a document operation's active inputs.
 		DURINED_API auto Subscribe(std::function<void(const FAssetEditorEvent&)> Callback) -> FAssetEditorSubscription;

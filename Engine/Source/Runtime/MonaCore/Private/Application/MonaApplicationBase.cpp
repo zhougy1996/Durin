@@ -21,20 +21,6 @@ namespace Durin
 		return Owner ? Owner->GetUserFocus(Index) : nullptr;
 	}
 
-	auto FMonaApplicationBase::AddPreprocessor(int Priority, FPreprocessor Process) -> uint64
-	{
-		if (!Process) return 0;
-		const auto Handle = ++NextHandle;
-		auto Where = std::ranges::upper_bound(Processors, Priority, {}, &FProcessor::Priority);
-		Processors.insert(Where, std::make_shared<FProcessor>(Priority, Handle, std::move(Process)));
-		return Handle;
-	}
-
-	auto FMonaApplicationBase::RemovePreprocessor(uint64 Handle) -> void
-	{
-		std::erase_if(Processors, [Handle](const auto& Entry) { return Entry->Handle == Handle; });
-	}
-
 	auto FMonaApplicationBase::FocusRoot(uint32 Index) const -> FMonaWidgetRoot*
 	{
 		auto It = Users.find(Index);

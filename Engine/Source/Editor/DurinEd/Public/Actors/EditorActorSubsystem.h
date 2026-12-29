@@ -110,8 +110,6 @@ namespace Durin
 		DURINED_API auto CanAttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 			const FActorEditContext& Context) const -> bool;
 		DURINED_API auto CanMoveActorFolder(DLevel& Level, FGuid FolderId, FGuid ParentId, const FActorEditContext& Context) const -> bool;
-		DURINED_API auto CanMoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
-			const FActorEditContext& Context) const -> bool;
 		// Drag an actor selection as intact attachment subtrees. An empty set of eligible roots is a successful no-op.
 		DURINED_API auto AttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;

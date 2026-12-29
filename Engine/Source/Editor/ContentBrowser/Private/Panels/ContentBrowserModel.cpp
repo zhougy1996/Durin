@@ -695,12 +695,6 @@ namespace Durin::ContentBrowser::Private
 		return It != DirectoryChildrenCache.end() ? It->second : nullptr;
 	}
 
-	auto FContentBrowserModel::HasDirectoryChildrenSnapshot(
-		std::string_view PhysicalDirectory) const -> bool
-	{
-		return DirectoryChildrenCache.contains(DirectoryKey(PhysicalDirectory));
-	}
-
 	auto FContentBrowserModel::RequestDirectoryChildrenSnapshot(
 		std::string_view PhysicalDirectory) -> void
 	{
