@@ -100,7 +100,7 @@ durin_add_native_test(EditorOperationTests
 		Private/Editor/EditorSubsystemTests.cpp
 		Private/Editor/FactoryTests.cpp
 		Private/Editor/AssetDeletionTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona MonaRHIRenderer
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetTools/Private

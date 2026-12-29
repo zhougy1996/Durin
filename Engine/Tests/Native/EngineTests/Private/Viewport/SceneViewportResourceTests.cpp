@@ -37,7 +37,6 @@
 #include "RHI.h"
 #include "RHIContext.h"
 #include "RHICommandList.h"
-#include "RenderResource.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
 #include "RendererModule.h"
@@ -72,6 +71,8 @@ namespace Durin
 			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
 			auto RequestPresentationPolicy(EViewportPresentationPolicy) -> void override { ++PolicyRequests; }
 			uint32 PolicyRequests = 0;
+			uint32* ReleaseCount = nullptr;
+			auto ReleasePresentationTarget() -> void override { if (ReleaseCount) ++*ReleaseCount; }
 		};
 
 		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext, public IRHICommandSubmission
@@ -86,10 +87,15 @@ namespace Durin
 			auto Submit(FBatches) -> void override {}
 			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
 			bool bAllowWindow = false;
+			uint32 ViewportsCreated = 0;
+			uint32 ViewportsReleased = 0;
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
 			{
-				if (bAllowWindow) return MakeRefCount<FPresentationTestViewport>();
-				return {};
+				if (!bAllowWindow) return {};
+				auto Target = MakeRefCount<FPresentationTestViewport>();
+				++ViewportsCreated;
+				Target->ReleaseCount = &ViewportsReleased;
+				return Target;
 			}
 			auto RHIResizeViewport(FRHIViewport*, uint32 Width, uint32 Height, bool) -> void override
 			{
@@ -1486,34 +1492,27 @@ namespace Durin
 			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
 			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 		};
-		auto CountViewports = [] {
-			int Count = 0;
-			ENQUEUE_RENDER_COMMAND(CountMonaViewports)([&Count](FRHICommandListImmediate&) {
-				VisitInitializedRenderResources([&](FRenderResource& Resource) {
-					if (Resource.GetFriendlyName() == "FMonaViewportInfo") ++Count;
-				});
-			});
-			FlushRenderingCommands();
-			return Count;
-		};
 		auto Window = std::make_shared<MWindow>();
 		Window->SetNativeWindow(std::make_shared<FWindow>());
 		{
 			Mona::FMonaRHIRenderer Renderer;
 			EXPECT_FALSE(Renderer.CreateViewport(Window));
-			EXPECT_EQ(CountViewports(), 0);
+			EXPECT_FALSE(Renderer.HasViewport(*Window));
 			RHI.bAllowWindow = true;
 			ASSERT_TRUE(Renderer.CreateViewport(Window));
 			EXPECT_TRUE(Renderer.CreateViewport(Window));
-			EXPECT_EQ(CountViewports(), 1);
+			EXPECT_EQ(RHI.ViewportsCreated, 1u);
+			EXPECT_EQ(RHI.ViewportsReleased, 0u);
 			Renderer.OnWindowDestroyed(Window);
 			Renderer.OnWindowDestroyed(Window);
 			EXPECT_FALSE(Renderer.HasViewport(*Window));
 			Renderer.FinishWindowDestruction(1);
-			EXPECT_EQ(CountViewports(), 0);
+			EXPECT_EQ(RHI.ViewportsReleased, 1u);
 			ASSERT_TRUE(Renderer.CreateViewport(Window));
 		}
-		EXPECT_EQ(CountViewports(), 0);
+		FlushRenderingCommands();
+		EXPECT_EQ(RHI.ViewportsCreated, 2u);
+		EXPECT_EQ(RHI.ViewportsReleased, 2u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 	}
 

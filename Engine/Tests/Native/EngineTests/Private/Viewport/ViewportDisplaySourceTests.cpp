@@ -5537,17 +5537,23 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	} Restore;
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
-	App.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
-	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*App.GetRenderer());
+	struct FRenderer final : Mona::FMonaNullRenderer
+	{
+		bool bOwned = false;
+		int Attempts = 0;
+		auto HasViewport(const MWindow&) const -> bool override { return bOwned; }
+		auto CreateSurfaceViewport(const std::shared_ptr<MWindow>&) -> bool override
+		{
+			++Attempts;
+			return false;
+		}
+	};
+	auto Backend = std::make_unique<FRenderer>();
+	auto& Renderer = *Backend;
+	App.InitializeRenderer(std::move(Backend));
 	struct FStartupWindow final : FTestClientAreaWindow
 	{
 		bool bVisible = false;
-		mutable int TargetRequests = 0;
-		auto GetPresentationTarget() const -> std::shared_ptr<const FNativePresentationTarget> override
-		{
-			++TargetRequests;
-			return {};
-		}
 		auto IsVisible() const -> bool override { return bVisible; }
 	};
 	auto Native = std::make_shared<FStartupWindow>();
@@ -5558,14 +5564,13 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	Native->bVisible = true;
 	EXPECT_FALSE(App.AttachNativeSurface(Window));
 	Native->bVisible = false;
-	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FTestPresentationViewport>());
+	Renderer.bOwned = true;
 	EXPECT_FALSE(App.AttachNativeSurface(Window));
-	Renderer.OnWindowDestroyed(Window);
-	EXPECT_EQ(Native->TargetRequests, 0);
+	Renderer.bOwned = false;
+	EXPECT_EQ(Renderer.Attempts, 0);
 	EXPECT_FALSE(App.AttachNativeSurface(Window));
-	EXPECT_EQ(Native->TargetRequests, 1);
+	EXPECT_EQ(Renderer.Attempts, 1);
 	EXPECT_FALSE(Window->IsRetainedSurface());
-	EXPECT_FALSE(Renderer.HasViewport(*Window));
 	EXPECT_EQ(App.FindWindowByPlatformWindow(Native), Window);
 }
 

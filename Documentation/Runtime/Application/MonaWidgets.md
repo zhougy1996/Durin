@@ -392,17 +392,13 @@ completion of queued work in `FinishWindowDestruction`. The
 shares shader resources across surfaces and keeps buffers per viewport.
 Direct scene targets use `CreateViewport` without surface resources.
 
-A successful synchronous RHI creation publishes one private `FMonaViewportInfo`
-per window. The renderer queues `BeginInit_GameThread` and keeps resize requests
-on the application thread. Closing a window erases its lookup immediately.
-[RenderCore](../Rendering/Pipeline/RenderResourceLifecycle.md#source-owned-draw-resources)
-orders release after initialization and prior draws, including when a window
-closes before initialization executes. `ReleaseRHI` drops the surface buffers
-and transfers the viewport to the [RHI submission queue](../Rendering/RHI/RHICommandExecution.md).
-Deferred cleanup owns the record until destruction. The application keeps
-native handles alive through batch completion, even when a scene or immediate
-renderer retains a viewport reference. Failed surface setup completes the
-same release before the host can retry on that window.
+Each window has at most one RHI viewport. Repeated creation reuses it.
+Closing a window removes it from lookup immediately. [RenderCore](../Rendering/Pipeline/RenderResourceLifecycle.md#source-owned-draw-resources)
+orders release after initialization and prior draws, even if the window closes
+before initialization runs. The [RHI submission queue](../Rendering/RHI/RHICommandExecution.md)
+releases the presentation target before native teardown, even when a scene
+renderer retains a viewport reference. Failed surface setup completes the same
+release before the host can retry on that window.
 
 [FMonaNullRenderer](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaNullRenderer.h)
 supports layout, inline menus and paint without creating swapchains or
@@ -411,10 +407,10 @@ specialize `DrawWindows` to inspect the same packets and must drain any
 commands they enqueue before native teardown.
 
 `AttachNativeSurface` mounts an already registered hidden top-level window before
-its first viewport. The application rejects a visible, retiring, foreign,
-game-bound or already presented window. Failed target or shader preparation unmounts the tree and releases
-any newly created target. The caller retains the hidden registration and
-decides when to show it.
+its first viewport. The application rejects visible, retiring, foreign or
+game-bound windows and windows that already own a viewport. These checks run
+before surface creation. If creation fails, the application unmounts the tree
+and keeps the hidden window registered for the caller.
 
 On Windows, pass the initial client size of a retained window in logical units. Position stays in desktop coordinates. [GLFW](../../../Engine/Source/Runtime/ApplicationCore/Private/Window/GlfwWindow.cpp) scales the initial size and follows monitor DPI changes. The Windows bridge scales the current client size before adding the destination frame. Existing host windows keep their platform sizing policy. After creation, window size queries and explicit native resizes still use platform client units.
 
