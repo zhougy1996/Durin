@@ -154,26 +154,57 @@ gate, or active CI job. The default macOS editor preset sets
 `DURIN_ENABLE_APPLICATION_TESTS=OFF`, omitting LaunchServices tests and their Host
 and Controller infrastructure from its registry and build graph.
 
-Use `configure -DDURIN_ENABLE_APPLICATION_TESTS=ON` through the host launcher in
-the selected checkout, then `test NativeTestApplicationExecutionTests`.
-`-DNAME=VALUE` or `--define NAME=VALUE` is repeatable. Ordinary `configure` restores
-the preset's explicit `OFF` default. An external-volume checkout requires the
-interactive LaunchServices permission already granted; an internal-volume main
-checkout is preferred for unattended validation.
+Use `./DevTool test ViewportTests` for routine macOS viewport coverage, including
+play startup rollback and input routing with simulated windows. For native
+window creation, failure recovery and close handling, run `PlayWindowDesktopTests`
+in a graphical session with LaunchServices access. External-volume checkouts
+require prior interactive macOS approval. Prefer an authorized internal-volume
+checkout for unattended validation.
+
+For a host-only check, select `NativeTestApplicationExecutionTests`. To verify
+the host and the play window together, use the sequence below. The configure
+command accepts repeated `-DNAME=VALUE` or `--define NAME=VALUE` options.
+If you enabled application tests temporarily, run the final command even after
+a failure to restore the preset's `OFF` default.
+
+```sh
+./DevTool configure -DDURIN_ENABLE_APPLICATION_TESTS=ON
+./DevTool test NativeTestApplicationHostTests NativeTestApplicationExecutionTests PlayWindowDesktopTests --report Build/PlayHost.xml
+./DevTool configure
+```
 
 On macOS, always use DevTool's target, filter, isolation, report, or
 qualification path; direct execution bypasses LaunchServices admission. Inspect
 the retained control directory printed on launcher failure. A locked or missing
-graphical login session is a bounded failure, not a skip. If the sandbox or session
-cannot use LaunchServices, compilation may be checked but report execution as not
-run. Do not escape the sandbox, change macOS authorization, relocate artifacts,
-or use the product application to satisfy optional coverage.
+graphical login session is a bounded failure. Keep macOS authorization and
+artifact locations unchanged. Never substitute the product application or
+launch the test executable directly.
 
 The internal LaunchServices host keeps binaries and dependencies under the
 owning test's output root. Admission, test, crash, timeout, cancellation, and
 cleanup failures retain bounded evidence in `Work/ApplicationHost` and print
 its path. Do not assemble a bundle or invoke `open` manually; product packaging,
 signing, and installation are separate workflows.
+
+### macOS LaunchServices error -10827
+
+During CTest discovery, `-10827` (`kLSNoExecutableErr`) can indicate that the
+Codex sandbox cannot reach LaunchServices. In a verified reproduction, signing
+the bundle locally passed strict signature verification but discovery still
+failed. The original build passed all three targets in an authorized desktop
+session without a signing change.
+
+1. Check the CTest log and the reported `Work/ApplicationHost` directory.
+   Verify that the host's `Contents/Info.plist` names an executable in
+   `Contents/MacOS` with the expected architecture and execute permission.
+2. If both `NativeTestApplicationExecutionTests` and the desktop target fail
+   before any case starts, check the graphical session and LaunchServices
+   access before rebuilding or re-signing the host.
+3. Keep sandbox restrictions in place unless the user explicitly authorizes
+   running these tests outside the sandbox for the current task and the
+   environment permits it. With that authorization, repeat the same DevTool
+   test command in the desktop session. Otherwise report the discovery failure
+   and mark unexecuted cases as **not run**.
 
 ## Material Test Selection
 

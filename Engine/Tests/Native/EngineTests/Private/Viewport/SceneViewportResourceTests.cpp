@@ -1,11 +1,9 @@
 #include "../MonaTestDrag.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "SceneViewportResourceFixture.h"
 #include "AssetRegistry/Scan.h"
 #include "BufferVisualizationData.h"
 #include <gtest/gtest.h>
-#include "RHITransition.h"
 #include "Backend/RHIValidation.h"
-#include "Tasks/TaskScheduler.h"
 
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
@@ -32,7 +30,6 @@
 #include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "RDG/RDGDiagnostics.h"
 #include "RHI.h"
 #include "RHIContext.h"
@@ -52,155 +49,10 @@ namespace Durin
 {
 	namespace
 	{
-		class FViewportTestTexture final : public FRHITexture
-		{
-		public:
-			explicit FViewportTestTexture(const FRHITextureDesc& Desc) : FRHITexture(Desc) {}
-		};
-
 		class FViewportTestBuffer final : public FRHIBuffer
 		{
 		public:
 			FViewportTestBuffer() : FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("ViewportTestUpload", 4)) {}
-		};
-
-		class FPresentationTestViewport final : public FRHIViewport
-		{
-		public:
-			auto GetBackBuffer(FRHICommandListImmediate&) -> FTextureRHIRef override { return {}; }
-			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
-			auto RequestPresentationPolicy(EViewportPresentationPolicy) -> void override { ++PolicyRequests; }
-			uint32 PolicyRequests = 0;
-			uint32* ReleaseCount = nullptr;
-			auto ReleasePresentationTarget() -> void override { if (ReleaseCount) ++*ReleaseCount; }
-		};
-
-		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext, public IRHICommandSubmission
-		{
-		public:
-			auto Init(ERHIInitializationMode) -> void override {}
-			auto Shutdown() -> void override {}
-			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-			auto RHIEndFrame() -> void override {}
-			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-			auto Submit(FBatches) -> void override {}
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
-			bool bAllowWindow = false;
-			uint32 ViewportsCreated = 0;
-			uint32 ViewportsReleased = 0;
-			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
-			{
-				if (!bAllowWindow) return {};
-				auto Target = MakeRefCount<FPresentationTestViewport>();
-				++ViewportsCreated;
-				Target->ReleaseCount = &ViewportsReleased;
-				return Target;
-			}
-			auto RHIResizeViewport(FRHIViewport*, uint32 Width, uint32 Height, bool) -> void override
-			{
-				++ResizeCount;
-				LastResize = {static_cast<int32>(Width), static_cast<int32>(Height)};
-				if (OnResize) OnResize();
-			}
-			auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
-			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override { return {}; }
-			auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
-			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return true; }
-			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
-			{
-				// Count viewport targets independently of rendering-thread startup textures.
-				if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable))
-				{
-					++CreationCount;
-					bCreatedOnRenderThread &= IsInRenderingThread();
-				}
-				// Exercise the same immediate-list lock guard as Vulkan creation.
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {});
-				return FTextureRHIRef(new FViewportTestTexture(Desc));
-			}
-			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-			auto RHICreateShader(const FShaderCode&) noexcept -> FShaderRHIRef override { return {}; }
-			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
-			{
-				return {};
-			}
-			auto RHIBeginBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
-			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode&) -> void override {}
-			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override {}
-			auto RHIEndRenderPass() -> void override {}
-			auto RHIBeginDrawingViewport(FRHIViewport*, FRHITexture*) -> void override {}
-			auto RHIEndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool) -> void override
-			{
-				if (bPresent && bPresentSucceeds) Viewport->RecordSuccessfulPresentation();
-			}
-			bool bPresentSucceeds = true;
-			auto RHISetViewport(float, float, float, float, float, float) -> void override {}
-			auto RHISetScissor(float, float, float, float) -> void override {}
-			auto RHISetDepthBias(float, float, float) -> void override {}
-			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override {}
-			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override {}
-			auto RHIBindIndexBuffer(FRHIBuffer*, uint32) -> void override {}
-			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
-			{
-				for (const auto& Info : Transitions)
-				{
-					if (Info.Texture && EnumHasAnyFlags(Info.Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)) ++TransitionCount;
-				}
-			}
-			auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion>) -> void override {}
-			auto RHICopyBufferToTexture(FRHIBuffer*, FRHITexture*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
-			auto RHICopyTextureToBuffer(FRHITexture*, FRHIBuffer*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
-			auto RHICopyTexture(FRHITexture*, FRHITexture*, std::span<const FRHITextureCopyRegion>) -> void override {}
-			auto RHIWriteBuffer(FRHIBuffer*, uint32, const Durin::FRHIBufferUploadData&) -> void override { ++UploadCount; }
-			auto RHIInitializeTexture(FRHITexture*) -> void override {}
-			auto RHIUpdateTexture(FRHITexture&, const Durin::FRHITextureUploadData&) -> void override {}
-			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&) -> bool override { return false; }
-
-			auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleCount; }
-			auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
-			auto RHIDraw(const FRHIDrawArguments&) -> void override {}
-			auto RHIDrawIndexed(const FRHIDrawIndexedArguments&) -> void override {}
-
-			uint32 CreationCount = 0;
-			uint32 TransitionCount = 0;
-			uint32 UploadCount = 0;
-			uint32 GPUIdleCount = 0;
-			uint32 ResizeCount = 0;
-			FIntPoint LastResize{};
-			std::function<void()> OnResize;
-			bool bCreatedOnRenderThread = true;
-		};
-
-		class FSceneViewportResourceTests : public testing::Test
-		{
-		protected:
-			auto SetUp() -> void override
-			{
-				ASSERT_EQ(GDynamicRHI, nullptr);
-				if (!IsFNameInitialized()) FNameInit();
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
-				GDynamicRHI = &RHI;
-				ASSERT_TRUE(IsTaskSchedulerRunning());
-				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
-				RenderQueue.emplace();
-			}
-			auto TearDown() -> void override
-			{
-				if (!RenderQueue) return;
-				FlushRenderingCommands();
-				RenderQueue.reset();
-				auto& Commands = FRHICommandListImmediate::Get();
-				Commands.SwitchPipeline(ERHIPipeline::None);
-				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-				GDynamicRHI = nullptr;
-			}
-			FViewportTestRHI RHI;
-			std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		};
 	}
 
@@ -1202,25 +1054,9 @@ namespace Durin
 		EXPECT_EQ(Gameplay->Wheels, 2);
 	}
 
-	TEST_F(FSceneViewportResourceTests, PlayWindowFailureAndCloseLeaveEditorRegistered)
+	TEST_F(FSceneViewportResourceTests, MissingPlayRendererRestoresEditorWorldAndViewport)
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-		if (!InitializeApplicationCore()) GTEST_SKIP() << "A desktop is required for a native PIE window";
-		struct FRestoreApplication
-		{
-			std::shared_ptr<FGenericApplication> Previous = GApp;
-			bool bPreviousExit = GIsRequestingExit;
-			~FRestoreApplication()
-			{
-				Mona::FMonaApplication::Shutdown();
-				GApp = std::move(Previous);
-				GIsRequestingExit = bPreviousExit;
-				ShutdownApplicationCore();
-			}
-		} Restore;
-		Mona::FMonaApplication::Create();
-		auto& Application = Mona::FMonaApplication::Get();
-		Application.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto* World = Fixture.GetWorld();
@@ -1230,49 +1066,51 @@ namespace Durin
 			.Destination = EPlayDestination::NewWindow, .GameMode = nullptr};
 		std::string Error;
 		EXPECT_FALSE(Editor->StartPlaySession(Request, &Error));
-		EXPECT_EQ(Error, "Play viewport creation failed.");
+		EXPECT_EQ(Error, "Play window requires a UI renderer.");
 		EXPECT_EQ(Editor->GetWorld(), World);
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 		EXPECT_TRUE(World->GetCurrentLevel());
-		Application.DestroyWindowsImmediately();
+		EXPECT_FALSE(Editor->IsPlaying());
+		EXPECT_EQ(Editor->GetPlayWorld(), nullptr);
+	}
+
+	TEST_F(FSceneViewportResourceTests, GameWindowRoutesReboundPlayCommandsOnlyWhileFocused)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
+		auto& Application = Mona::FMonaApplication::Get();
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
 		FMonaInputBindingManager Registry;
 		FPlayWorldBindings Play(Registry);
-		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Out) {
-			Out = Request;
+		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Request) {
+			Request.SourceLevel = Fixture.GetWorld()->GetPersistentLevel();
+			Request.GameMode = nullptr;
 			return true;
 		}, [](std::string Message) { ADD_FAILURE() << Message; });
-		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F9}));
-		RHI.bAllowWindow = true;
-		ASSERT_TRUE(Editor->StartPlaySession(Request, &Error)) << Error;
-		ASSERT_TRUE(Editor->IsPlayingInNewWindow());
-		ASSERT_TRUE(Editor->GetMainSceneViewport()->IsWindowBacked());
-		EXPECT_TRUE(World->GetCurrentLevel());
-		ASSERT_EQ(Application.GetWindows().size(), 1u);
-		auto* Input = Application.GetMessageHandler();
-		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F6);
-		const auto First = Application.GetWindows().front()->GetNativeWindow();
-		Input->OnWindowFocus(First, true);
-		EXPECT_TRUE(Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false));
-		EXPECT_TRUE(Editor->IsPlaySessionPaused());
-		Input->OnKeyUp(First, EKey::F6, EKeyModFlags::None);
+		auto Actions = std::make_shared<FMonaUICommandList>();
+		Commands.Bind(Actions);
+		ASSERT_TRUE(Commands.Start());
+
+		// Exercise the game-window route without asking the platform to create a window.
+		auto AddHost = [&](const std::shared_ptr<FViewportHost>& Host) {
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(Host);
+			return Application.AddWindow(Window, false) && Application.BindGameWindowInput(Window, Actions);
+		};
+		auto First = std::make_shared<FViewportHost>();
+		ASSERT_TRUE(AddHost(First));
 		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
-		Editor->Tick(0.01f, false);
-		EXPECT_FALSE(Editor->IsPlaying());
-		EXPECT_EQ(Editor->GetWorld(), World);
-		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
-		EXPECT_TRUE(World->GetCurrentLevel());
-
-		// Start through the workspace and rebind after the second native window exists.
-		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F9);
-		ASSERT_TRUE(Commands.Start());
-		ASSERT_EQ(Application.GetWindows().size(), 1u);
-		const auto Native = Application.GetWindows().front()->GetNativeWindow();
+		auto Native = std::make_shared<FViewportHost>();
+		ASSERT_TRUE(AddHost(Native));
+		auto* Input = Application.GetMessageHandler();
 		auto Game = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
 		Application.SetGameEventHandler(std::move(Game));
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F8, EKeyModFlags::Control}));
+		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord, Play.Pause->ActiveChord);
 		auto Press = [&](EKey Key, EKeyModFlags Mods = EKeyModFlags::None) {
 			Input->OnKeyDown(Native, Key, Mods, false);
 			Input->OnKeyUp(Native, Key, Mods);
@@ -1292,7 +1130,7 @@ namespace Durin
 		EXPECT_FALSE(Editor->IsPlaySessionPaused());
 		Input->OnWindowFocus(Native, true);
 		Input->OnWindowFocus(First, true); // A late gain must not steal the new route.
-		Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false);
+		Input->OnKeyDown(First, EKey::F8, EKeyModFlags::Control, false);
 		EXPECT_FALSE(Editor->IsPlaySessionPaused());
 		Input->OnKeyDown(Native, EKey::F8, EKeyModFlags::Control, false);
 		ASSERT_TRUE(Editor->IsPlaySessionPaused());
@@ -1308,8 +1146,8 @@ namespace Durin
 		EXPECT_EQ(Gameplay->Up.size(), 6u); // Physical release after focus loss.
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
+		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
-		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 	}
 
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)
