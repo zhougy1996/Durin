@@ -51,10 +51,8 @@ namespace Durin::Dock
 		MONA_API auto MoveTab(const FKey& Key, const FKey& Target, bool Before = false) -> bool;
 		MONA_API auto PlaceNode(const FKey& Key, const FKey& Target, EDockDirection Direction, double Share = .5) -> bool;
 		MONA_API auto FloatTab(const FKey& Key, std::string_view Display = {}) -> bool;
-		MONA_API auto RedockArea(MDockingArea& Source) -> bool;
 		auto GetPrimaryArea() const -> std::shared_ptr<MDockingArea> { return Areas.empty() ? nullptr : Areas.front(); }
 		MONA_API auto FindArea(const FKey& Key) const -> MDockingArea*;
-		MONA_API auto FindStackOutside(const FKey& Key) const -> FKey;
 		MONA_API auto RequestSavePersistentLayout() -> void;
 
 		auto SetOnPersistLayout(FOnPersistLayout Handler) -> void { Persist = std::move(Handler); }
@@ -62,6 +60,7 @@ namespace Durin::Dock
 
 	private:
 		friend class Durin::MDockingArea;
+		auto CloseArea(MDockingArea& Source) -> bool;
 		auto ScheduleLayoutSave(std::chrono::milliseconds Delay) -> void;
 		auto ClearPendingLayoutSave() -> void;
 		auto FindOpenablePanel(const FKey& Key, const MDockingArea* Source) const -> const FPanel*;

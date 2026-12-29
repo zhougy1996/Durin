@@ -21,7 +21,8 @@ owns the mounted areas for a profile. Create the manager with shared ownership.
 `Mount` takes a body resolver and optional tab caption factory. The manager
 creates each [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
 and binds it through a weak reference. Supply a parent window to enable floating. `OpenTab` activates an existing tab or opens it at
-the requested stack. `ActivateTab` and `MoveTab` require a live tab.
+the requested stack. Without a target, a panel with `bStandalone` opens in
+its own floating area. `ActivateTab` and `MoveTab` require a live tab.
 `PlaceNode` splits the target stack on the requested side. `FloatTab`
 uses the parent window's display by default. An explicit display must still
 exist. Restoring a saved layout falls back to the primary display if needed.
@@ -78,7 +79,8 @@ Tab drags keep capture on the source while the root under the pointer resolves i
 Window move and resize events update the area's last normal geometry and
 request a deferred save. The manager queries the host display environment
 once when gathering a floating layout. Minimized and maximized windows keep
-their previous normal bounds. `RedockArea` returns a floating area's panels to the primary.
+their previous normal bounds. Closing a floating area returns its panels to the primary unless its only
+tab is an optional standalone panel. In that case the manager closes the tab.
 
 `RestoreFrom` checks structure and keys before pruning unavailable providers.
 It repairs selection and clamps floating windows to a connected display.

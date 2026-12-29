@@ -125,7 +125,8 @@ off and never dirties a level or asset.
 
 Choose **Details...** on the card or **Window > Rendering Diagnostics** in
 Mona. The [optional Level panel](../Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime)
-can dock or float. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
+opens in a separate window by default. Drag its tab to dock it manually.
+Opening the panel again focuses the existing tab. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
 
 Rendering Diagnostics separates Overview, Scene, and Render Graph inspection.
 Overview leads with the toolbar's FPS sample, frame interval and main-pass

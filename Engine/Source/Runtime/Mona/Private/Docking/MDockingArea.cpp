@@ -732,7 +732,7 @@ namespace Durin
 	{
 		Mona::FMonaApplication::Get().Defer([View = State->DockArea] {
 			if (auto Area = View.lock())
-				if (auto Owner = Area->GetTabManager()) Owner->RedockArea(*Area);
+				if (auto Owner = Area->GetTabManager()) Owner->CloseArea(*Area);
 		});
 	}
 
@@ -766,15 +766,6 @@ namespace Durin
 		size_t Count = 0;
 		if (State->Root) State->Root->Visit([&](const MDockStack& Stack) { Count += Stack.Well->GetTabs().size(); });
 		return Count;
-	}
-
-	auto MDockingArea::FindStackOutside(const FKey& Key) const -> FKey
-	{
-		FKey Result;
-		if (State->Root) State->Root->Visit([&](const MDockStack& Stack) {
-			if (!Stack.Well->FindTab(Key)) Result = Stack.Selected();
-		});
-		return Result;
 	}
 
 	auto MDockingArea::IsVisible(const FKey& Key) const -> bool

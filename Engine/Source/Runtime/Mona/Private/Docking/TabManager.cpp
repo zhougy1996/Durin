@@ -163,13 +163,6 @@ namespace Durin::Dock
 		return nullptr;
 	}
 
-	auto FTabManager::FindStackOutside(const FKey& Key) const -> FKey
-	{
-		for (const auto& Area : Areas)
-			if (auto Tab = Area->FindStackOutside(Key); Tab != FKey{}) return Tab;
-		return {};
-	}
-
 	auto FTabManager::ResetLayout() -> bool
 	{
 		if (Areas.empty()) RestoredAreas = {{Profile.DefaultRoot}};
@@ -236,7 +229,9 @@ namespace Durin::Dock
 	auto FTabManager::OpenTab(const FKey& Key, const FKey& Target) -> bool
 	{
 		if (FindArea(Key)) return ActivateTab(Key);
-		if (!FindOpenablePanel(Key, nullptr)) return false;
+		const auto* Panel = FindOpenablePanel(Key, nullptr);
+		if (!Panel) return false;
+		if (Target == FKey{} && Panel->bStandalone) return FloatTab(Key);
 		auto* Area = Target == FKey{} ? Areas.front().get() : FindArea(Target);
 		if (!Area || !Area->InsertTab(Key, Target, false, nullptr)) return false;
 		std::erase(Hidden, Key);
@@ -321,13 +316,18 @@ namespace Durin::Dock
 		return true;
 	}
 
-	auto FTabManager::RedockArea(MDockingArea& Source) -> bool
+	auto FTabManager::CloseArea(MDockingArea& Source) -> bool
 	{
 		if (Areas.empty() || &Source == Areas.front().get()) return false;
 		if (Source.GetTabManager().get() != this || !std::ranges::contains(Areas, &Source, &std::shared_ptr<MDockingArea>::get)) return false;
 		const auto Foreground = Source.GetFirstForegroundTab();
 		if (!Foreground) return false;
 		const auto Selected = *Foreground;
+		if (Source.TabCount() == 1)
+		{
+			const auto* Panel = FindOpenablePanel(Selected, &Source);
+			if (Panel && Panel->bStandalone && !Panel->bRequired) return CloseTab(Selected);
+		}
 		if (!Areas.front()->AcceptArea(Source)) return false;
 		OnAreaChanged(&Source);
 		if (Host.OnTabForegrounded) Host.OnTabForegrounded(Selected);

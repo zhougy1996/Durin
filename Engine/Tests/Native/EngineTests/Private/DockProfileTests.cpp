@@ -156,6 +156,20 @@ namespace Durin::MainFrame
 			};
 			ASSERT_TRUE(Tabs->Mount(Args));
 			ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
+			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
+			const auto Original = Tabs->PersistLayout().Areas.front();
+			ASSERT_TRUE(Tabs->OpenTab(Diagnostics));
+			auto DiagnosticsWindow = Tabs->FindArea(Diagnostics)->GetManagedWindow();
+			ASSERT_TRUE(DiagnosticsWindow);
+			ASSERT_TRUE(Tabs->OpenTab(Diagnostics));
+			EXPECT_EQ(Tabs->FindArea(Diagnostics)->GetManagedWindow(), DiagnosticsWindow);
+			EXPECT_EQ(Tabs->PersistLayout().Areas.size(), 2u);
+			EXPECT_EQ(Tabs->PersistLayout().Areas.front(), Original);
+			DiagnosticsWindow->RequestCloseWindow();
+			App.ProcessDeferredEvents();
+			EXPECT_FALSE(Tabs->FindArea(Diagnostics));
+			EXPECT_EQ(Tabs->PersistLayout().Areas.front(), Original);
+			App.FlushPendingWindowDestroys();
 			EXPECT_FALSE(Tabs->FloatTab(Details, "Unavailable display"));
 			ASSERT_TRUE(Tabs->FloatTab(Details, Desktop.Displays.back().Id));
 			auto Child = Tabs->FindArea(Details)->GetManagedWindow();
@@ -188,26 +202,23 @@ namespace Durin::MainFrame
 			EXPECT_TRUE(Parent->ContainsWidget(Form));
 		}
 
-		TEST_F(FDockProfileTests, DiagnosticsLeaveViewportVisibleAndRestoreAsAnOptionalTab)
+		TEST_F(FDockProfileTests, ExplicitDiagnosticsDockingSurvivesRestore)
 		{
 			auto Settings = LoadDockLayout(File, Level, Env);
 			ASSERT_TRUE(Mount(Settings));
 			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
 			ASSERT_FALSE(Contains(Settings->PersistLayout().Areas.front().Root, Diagnostics));
-			const auto Target = LevelEditor::FindDockTarget(*Settings, Diagnostics);
-			ASSERT_EQ(Target, Details);
-			ASSERT_TRUE(Settings->OpenTab(Diagnostics, *Target));
+			ASSERT_TRUE(Settings->OpenTab(Diagnostics, Details));
 			ASSERT_TRUE(Settings->SavePersistentLayout());
 			auto Restart = LoadDockLayout(File, Level, Env);
 			ASSERT_TRUE(Mount(Restart));
+			ASSERT_TRUE(Restart->OpenTab(Diagnostics));
 			const auto Root = Restart->PersistLayout().Areas.front().Root;
 			ASSERT_EQ(Root.Children.size(), 2u);
 			EXPECT_EQ(Root.Children.front().Selected, Viewport);
 			EXPECT_TRUE(Contains(Root.Children.back(), Diagnostics));
 			ASSERT_TRUE(Restart->CloseTab(Diagnostics));
 			EXPECT_FALSE(Contains(Restart->PersistLayout().Areas.front().Root, Diagnostics));
-			ASSERT_TRUE(Restart->MoveTab(Details, Viewport));
-			EXPECT_EQ(LevelEditor::FindDockTarget(*Restart, Diagnostics), Outliner);
 		}
 
 		TEST_F(FDockProfileTests, SmallHostsKeepTheRestoredSplitTree)

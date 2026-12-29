@@ -22,6 +22,8 @@ namespace Durin::Dock
 		std::string Id;
 		bool bRequired = false;
 		bool bRepeatable = false;
+		// Open in a new window by default and close with it when this is its only tab.
+		bool bStandalone = false;
 		double MinWidth = 96;
 		double MinHeight = 64;
 		FVector2f FloatingSize{480, 640};

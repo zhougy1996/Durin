@@ -303,11 +303,7 @@ namespace Durin::MainFrame
 	{
 		const Dock::FKey Key{LevelTabs->GetProfile().Scope, std::string(Panel)};
 		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Key] {
-			auto Self = Weak.lock();
-			if (!Self) return;
-			auto& Tabs = *Self->LevelTabs;
-			if (auto Target = LevelEditor::FindDockTarget(Tabs, Key)) Tabs.OpenTab(Key, *Target);
-			else Tabs.FloatTab(Key);
+			if (auto Self = Weak.lock()) Self->LevelTabs->OpenTab(Key);
 		});
 	}
 
