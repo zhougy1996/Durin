@@ -271,7 +271,11 @@ namespace Durin
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
 	public:
+#if DURIN_BUILD_SHIPPING
 		MWidget() = default;
+#else
+		MONACORE_API MWidget(std::source_location Site = std::source_location::current());
+#endif
 		DURIN_NONCOPYABLE(MWidget)
 		MONACORE_API virtual ~MWidget() = default;
 		MONACORE_API virtual auto Construct() -> void;
@@ -395,22 +399,24 @@ namespace Durin
 		// Editable controls can update the same storage locally without replacing its source.
 		// Apply owns validation, equality and invalidation for both literals and samples.
 		template<typename T, typename F>
-		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply, bool AffectsVisibility = false) -> void
+		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply, bool AffectsVisibility = false,
+			std::source_location Site = std::source_location::current()) -> void
 		{
 			if (!CanChange()) return;
 			if (!Source.IsBound())
 			{
-				if (Attributes) BindAttribute(Member, AffectsVisibility, {});
+				if (Attributes) BindAttribute(Member, AffectsVisibility, Site, {});
 				Apply(std::move(Source).Get());
 				return;
 			}
-			BindAttribute(Member, AffectsVisibility, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
+			BindAttribute(Member, AffectsVisibility, Site, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
 				Apply(Source.Get());
 			});
 		}
 
 	private:
 		friend class FMonaWidgetRoot;
+		friend struct FMonaEventRouter;
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
 		friend class MPanel;
@@ -440,12 +446,20 @@ namespace Durin
 			const void* Member;
 			bool AffectsVisibility;
 			std::function<void()> Evaluate;
+#if !DURIN_BUILD_SHIPPING
+			std::source_location Site;
+#endif
 		};
 		using FBindings = std::vector<std::shared_ptr<FAttributeBinding>>;
 		std::shared_ptr<FBindings> Attributes;
-		MONACORE_API auto BindAttribute(const void* Member, bool AffectsVisibility, std::function<void()> Evaluate) -> void;
+		MONACORE_API auto BindAttribute(const void* Member, bool AffectsVisibility, std::source_location Site, std::function<void()> Evaluate) -> void;
 		auto UpdateAttributes() -> void;
 		FMonaWidgetRoot* Root = nullptr;
+		uint64 MountGeneration = 0;
+#if !DURIN_BUILD_SHIPPING
+		uint64 LifetimeId;
+		std::source_location CreationSite;
+#endif
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Visibility> CollapsedAttribute;
@@ -456,14 +470,14 @@ namespace Durin
 
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool AffectsVisibility>
 	template<typename F>
-	auto TMonaAttribute<T, Reason, AffectsVisibility>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void
+	auto TMonaAttribute<T, Reason, AffectsVisibility>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed, std::source_location Site) -> void
 	{
 		Owner.AssignAttribute(this, std::move(Source), [this, &Owner, Changed = std::move(Changed)](T Next) mutable {
 			if (Value == Next) return;
 			Value = std::move(Next);
 			if constexpr (Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Reason);
 			Changed(Value);
-		}, AffectsVisibility);
+		}, AffectsVisibility, Site);
 	}
 
 	class MCompoundWidget : public MWidget

@@ -1,4 +1,5 @@
 #include "Editor/ContentBrowserQualification.h"
+#include "MonaBaseline.h"
 
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
@@ -154,6 +155,21 @@ namespace Durin::ContentBrowser::Private
 			for (int I = 0; I < 10; ++I) Frame("idle", Idle);
 			ASSERT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
 			if (Retained) ASSERT_FALSE(Grid.expired());
+			if (Retained)
+			{
+				const auto Wide = Grid.lock()->GetColumns();
+				Durin::Tests::CaptureMonaBaseline(std::format("browser-{}-{}", Name, Files), Surface, [&](int I) {
+					const FVector2f Size{I % 2 ? 1100.f : 800.f, 800};
+					EXPECT_TRUE(Surface.SetSurface(Size, 1));
+					return Size;
+				}, [&](int I) {
+					auto Current = FindGrid(Surface.Pick({600, 300}));
+					ASSERT_TRUE(Current);
+					if (I % 2) EXPECT_EQ(Current->GetColumns(), Wide);
+					else EXPECT_LT(Current->GetColumns(), Wide);
+					EXPECT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
+				});
+			}
 			for (int I = 1; I <= 30; ++I)
 				Frame("scroll", [&] {
 					if (auto Current = Grid.lock())

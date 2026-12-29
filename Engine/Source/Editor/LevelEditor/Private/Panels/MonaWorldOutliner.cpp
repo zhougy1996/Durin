@@ -1,7 +1,9 @@
 #include "Panels/MonaWorldOutliner.h"
 #include "Workspace/LevelEditorCommands.h"
 
+#include "DObject/WeakObjectPtr.h"
 #include "EditorIcons.h"
+#include "Widgets/MonaAttribute.h"
 #include "Rendering/MonaReview.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -73,24 +75,25 @@ namespace Durin::LevelEditor
 				SetHighlightText(IsLevel ? std::string_view{} : std::string_view(Model.GetFilter()));
 				Eye->Item = Actor ? std::optional{Id} : std::nullopt;
 				Eye->SetCollapsed(!Actor);
-				UpdateVisibility(Actor);
-			}
-
-			auto UpdateVisibility(const AActor* Actor) -> void
-			{
-				const bool Hidden = Actor && Actor->IsHidden();
-				SetLabelEnabled(!Hidden);
-				if (Actor && WasHidden != Hidden)
+				if (!Actor)
 				{
-					Visibility->SetBrush(EditorIcon(Hidden ? EEditorIcon::Hidden : EEditorIcon::Visible));
-					WasHidden = Hidden;
+					SetLabelEnabled(true);
+					Visibility->SetBrush({});
+					return;
 				}
+				auto Visible = TAttribute<bool>::CreateLambda([Weak = TWeakObjectPtr<AActor>(Actor)] {
+					const auto* Live = Weak.Get();
+					return Live && !Live->IsHidden();
+				});
+				SetLabelEnabled(Visible);
+				Visibility->SetBrush(std::move(Visible).Transform([](bool Show) {
+					return EditorIcon(Show ? EEditorIcon::Visible : EEditorIcon::Hidden);
+				}));
 			}
 
 		private:
 			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
 			std::shared_ptr<MImage> Visibility = std::make_shared<MImage>();
-			std::optional<bool> WasHidden;
 		};
 
 		class MOutlinerRoot final : public MVerticalBox
@@ -494,14 +497,12 @@ namespace Durin::LevelEditor
 			LevelName = std::move(Name);
 			Selection->PreserveScroll(*Tree);
 			Selection->SynchronizeIfNeeded(*Tree);
-			// A search, label or visibility edit can leave both the order and all mounted row IDs intact.
-			for (const auto& Widget : Tree->GetRealizedRows())
+			if (Rebind)
 			{
-				auto& Row = static_cast<MOutlinerRow&>(*Widget);
-				if (auto Id = Row.GetItemId())
+				for (const auto& Widget : Tree->GetRealizedRows())
 				{
-					if (Rebind) Row.Bind(Hierarchy, *Id, LevelName);
-					else Row.UpdateVisibility(Hierarchy.Resolve(Id->Value));
+					auto& Row = static_cast<MOutlinerRow&>(*Widget);
+					if (auto Id = Row.GetItemId()) Row.Bind(Hierarchy, *Id, LevelName);
 				}
 			}
 			if (SourceChanged)

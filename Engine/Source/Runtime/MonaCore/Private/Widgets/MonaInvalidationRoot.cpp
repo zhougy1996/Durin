@@ -88,6 +88,9 @@ namespace Durin
 
 	auto FMonaInvalidationRoot::Invalidate(EMonaInvalidateWidgetReason Reason, MWidget* Widget) -> void
 	{
+#if !DURIN_BUILD_SHIPPING
+		Trace(EMonaTraceEvent::Invalidate, Widget, Reason);
+#endif
 		using enum EMonaInvalidateWidgetReason;
 		switch (Reason)
 		{
@@ -95,7 +98,13 @@ namespace Durin
 		case ChildOrder:
 		case Visibility:
 		case Scale:
-			if (!bMeasure) Fallback();
+			if (!bMeasure)
+			{
+#if !DURIN_BUILD_SHIPPING
+				Trace(EMonaTraceEvent::StructuralChange, Widget, Reason);
+#endif
+				Fallback();
+			}
 			return;
 		case Layout:
 			return RequestFullRebuild();
@@ -121,6 +130,9 @@ namespace Durin
 			if (Reason == Volatility) return;
 			// Expansion rebuilds a collapsed branch. A clipped leaf still affects layout.
 			if (Widget && (Reason == Paint || Reason == MeasureLeaf) && Widget->IsEffectivelyCollapsed()) return;
+#if !DURIN_BUILD_SHIPPING
+			Trace(EMonaTraceEvent::MissingProxy, Widget, Reason);
+#endif
 			return Fallback();
 		}
 		const auto Index = Widget->ArrangementIndex;
@@ -148,6 +160,9 @@ namespace Durin
 			auto Leaf = Proxy.Widget.lock();
 			if (!Leaf || Leaf->ArrangementIndex.Value != Index.Value)
 			{
+#if !DURIN_BUILD_SHIPPING
+				Trace(EMonaTraceEvent::StaleMeasure, Leaf.get(), EMonaInvalidateWidgetReason::MeasureLeaf);
+#endif
 				Fallback();
 				break;
 			}
@@ -156,6 +171,9 @@ namespace Durin
 			Leaf->Measure();
 			if (Leaf->Desired != Previous)
 			{
+#if !DURIN_BUILD_SHIPPING
+				Trace(EMonaTraceEvent::DesiredSizeChanged, Leaf.get(), EMonaInvalidateWidgetReason::MeasureLeaf);
+#endif
 				Fallback();
 				break;
 			}

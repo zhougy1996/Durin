@@ -219,6 +219,7 @@ namespace Durin
 		MONA_API static auto Create(TAttribute<std::string> Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style = {})
 			-> std::shared_ptr<MButton>;
 		MONA_API auto SetText(TAttribute<std::string> Caption) -> void;
+		auto SetOnHoverChanged(std::function<void(bool)> Handler) -> void { HoverChanged = std::move(Handler); }
 		auto GetCaption() const -> std::string
 		{
 			if (auto Label = CaptionLabel.lock()) return Label->GetText();
@@ -228,6 +229,8 @@ namespace Durin
 	private:
 		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
 		MONA_API auto ApplyStyle(const FMonaButtonStyle& Style) -> void override;
+		auto OnHoverChanged(bool Inside) -> void override { if (HoverChanged) HoverChanged(Inside); }
+		std::function<void(bool)> HoverChanged;
 		std::weak_ptr<MLabel> CaptionLabel;
 		std::function<void()> Click;
 	};

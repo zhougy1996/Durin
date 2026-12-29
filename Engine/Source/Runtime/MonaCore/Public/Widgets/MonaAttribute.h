@@ -64,10 +64,11 @@ namespace Durin
 		auto Get() const -> const T& { return Value; }
 
 		template<typename F>
-		auto Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void;
-		auto Assign(MWidget& Owner, TAttribute<T> Source) -> void
+		auto Assign(MWidget& Owner, TAttribute<T> Source, F Changed,
+			std::source_location Site = std::source_location::current()) -> void;
+		auto Assign(MWidget& Owner, TAttribute<T> Source, std::source_location Site = std::source_location::current()) -> void
 		{
-			Assign(Owner, std::move(Source), [](const T&) {});
+			Assign(Owner, std::move(Source), [](const T&) {}, Site);
 		}
 
 	private:

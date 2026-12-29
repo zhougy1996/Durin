@@ -7,6 +7,7 @@ namespace Durin
 	// Paths are leaf first. The root defers edits until routing has finished.
 	struct FMonaEventRouter
 	{
+		static auto Route(FMonaWidgetRoot& Root, FMonaInput Event, std::optional<double> TimeSeconds) -> bool;
 		using FPath = std::span<const FMonaArrangedWidget>;
 
 		static auto Bubble(FPath Path, auto&& Handle) -> std::shared_ptr<MWidget>

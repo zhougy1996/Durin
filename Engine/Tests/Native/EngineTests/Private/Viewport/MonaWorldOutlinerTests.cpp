@@ -1,4 +1,5 @@
 #include "Panels/MonaWorldOutliner.h"
+#include "MonaBaseline.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
@@ -1097,10 +1098,12 @@ namespace Durin::LevelEditor
 			auto Search = Panel->GetSearch();
 			ASSERT_NO_FATAL_FAILURE(ChooseOption(1));
 			Tick();
-			ASSERT_EQ(Tree->GetRealizedRows().size(), 1u);
+			EXPECT_FALSE(FindLabel("Alpha"));
+			EXPECT_FALSE(FindLabel("Bravo"));
 			ASSERT_NO_FATAL_FAILURE(ChooseOption(0));
 			Tick();
-			ASSERT_EQ(Tree->GetRealizedRows().size(), 3u);
+			ASSERT_TRUE(FindLabel("Alpha"));
+			ASSERT_TRUE(FindLabel("Bravo"));
 			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab}));
 			for (int I = 0; I < 4 && Root.GetFocus() != Search; ++I)
 				Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab});
@@ -1111,30 +1114,32 @@ namespace Durin::LevelEditor
 			for (char C : std::string_view("brav"))
 				Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<uint32>(C)});
 			Tick();
-			EXPECT_EQ(Tree->GetRealizedRows().size(), 2u);
+			EXPECT_FALSE(FindLabel("Alpha"));
+			EXPECT_TRUE(FindLabel("Bravo"));
 			EXPECT_FALSE(Tree->HasFocus());
 			Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Escape});
 			Tick();
-			ASSERT_EQ(Tree->GetRealizedRows().size(), 3u);
+			EXPECT_TRUE(FindLabel("Alpha"));
+			EXPECT_TRUE(FindLabel("Bravo"));
 			Search->SetText("NoSuchActor");
 			Tick();
-			EXPECT_EQ(Tree->GetRealizedRows().size(), 1u);
+			EXPECT_FALSE(FindLabel("Alpha"));
+			EXPECT_FALSE(FindLabel("Bravo"));
 			EXPECT_TRUE(FindLabel("No matching actors or folders."));
 			ASSERT_TRUE(FindClearFilter());
 			Click(*FindClearFilter());
 			Tick();
 			Context.GetMutableSelectionSet().SelectActor(Last);
 			Tick();
-			ASSERT_TRUE(Tree->GetVisibleRow(2));
-			EXPECT_TRUE(std::static_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(2))->IsItemSelected());
-			FVector2f Point{};
-			for (int Y = 0; Y < 360; ++Y)
-				if (Tree->GetVisibleRow(1)->ContainsWidget(Root.Pick({86.f, float(Y)})))
-				{
-					Point = {86.f, float(Y) + 10};
-					break;
-				}
-			ASSERT_GT(Point.y, 0);
+			auto LastLabel = FindLabel("Bravo");
+			ASSERT_TRUE(LastLabel);
+			auto Row = Root.Pick(*LastLabel);
+			while (Row && !std::dynamic_pointer_cast<MTableRowBase>(Row)) Row = Row->GetParent();
+			ASSERT_TRUE(Row);
+			EXPECT_TRUE(std::static_pointer_cast<MTableRowBase>(Row)->IsItemSelected());
+			auto FirstLabel = FindLabel("Alpha");
+			ASSERT_TRUE(FirstLabel);
+			const auto Point = *FirstLabel;
 			Allow = false;
 			Click(Point);
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
@@ -1148,15 +1153,34 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
 			ASSERT_TRUE(First->SetActorLabel("Alpha changed"));
 			Tick();
-			auto LabelPosition = FindLabel("Alpha changed");
-			ASSERT_TRUE(LabelPosition);
-			auto Label = Root.Pick(*LabelPosition);
+			ASSERT_TRUE(FindLabel("Alpha changed"));
+#if !DURIN_BUILD_SHIPPING
+			Root.EnableTracing(true);
+#endif
 			First->SetActorHiddenInGame(true);
 			Tick();
-			EXPECT_FALSE(Label->IsEnabled());
+			auto HiddenLabel = FindLabel("Alpha changed");
+			ASSERT_TRUE(HiddenLabel);
+			EXPECT_FALSE(Root.Pick(*HiddenLabel)->IsEnabled());
+#if !DURIN_BUILD_SHIPPING
+			const auto Path = Root.Inspect(*HiddenLabel);
+			ASSERT_FALSE(Path.empty());
+			EXPECT_TRUE(std::ranges::any_of(Root.TakeTrace(), [&](const auto& Entry) {
+				if (Entry.Widget.Id != Path.front().Widget.Id || Entry.Reason != EMonaInvalidateWidgetReason::Paint
+					|| Entry.Binding.empty()) return false;
+				return std::ranges::any_of(Path, [&](const auto& Node) {
+					return Node.Widget.Id == Entry.BindingOwner && Node.Widget.Mount == Entry.BindingMount
+						&& std::ranges::contains(Node.Bindings, Entry.Binding);
+				});
+			}));
+			Root.EnableTracing(false);
+#endif
 			First->SetActorHiddenInGame(false);
 			Tick();
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+			auto VisibleLabel = FindLabel("Alpha changed");
+			ASSERT_TRUE(VisibleLabel);
+			EXPECT_TRUE(Root.Pick(*VisibleLabel)->IsEnabled());
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, *VisibleLabel}));
 			ASSERT_TRUE(Root.SetContent(nullptr));
 			Panel->Close();
 			Root.Update();
@@ -1165,18 +1189,20 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(Tree->GetTreeItemsSource()->IsCurrent());
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
-			EXPECT_NE(Panel->GetTree(), Tree);
 			Search->SetText("stale");
 			Tick();
-			EXPECT_EQ(Panel->GetTree()->GetRealizedRows().size(), 3u);
+			EXPECT_TRUE(FindLabel("Alpha changed"));
+			EXPECT_TRUE(FindLabel("Bravo"));
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 			Context.SynchronizeWorld(nullptr);
 			Tick();
-			EXPECT_TRUE(Panel->GetTree()->GetRealizedRows().empty());
+			EXPECT_FALSE(FindLabel("Alpha changed"));
+			EXPECT_FALSE(FindLabel("Bravo"));
 			EXPECT_TRUE(FindLabel("No level is open."));
 			Context.SynchronizeActiveWorld();
 			Tick();
-			EXPECT_EQ(Panel->GetTree()->GetRealizedRows().size(), 3u);
+			EXPECT_TRUE(FindLabel("Alpha changed"));
+			EXPECT_TRUE(FindLabel("Bravo"));
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, NativeActivationRoutesShortcutsToOneSurface)
@@ -1617,6 +1643,18 @@ namespace Durin::LevelEditor
 				EXPECT_TRUE(Tree->GetVisibleRow(Count));
 				EXPECT_TRUE(FindLabel(Last->GetActorLabel()));
 				EXPECT_EQ(Tree->GetTreeItemsSource(), Source);
+				if (Count == 10000)
+				{
+					Durin::Tests::CaptureMonaBaseline("outliner", Root, [&](int I) {
+						Last->SetHidden(I % 2 == 0);
+						return FVector2f{480, 360};
+					}, [&](int I) {
+						auto Point = FindLabel(Last->GetActorLabel());
+						ASSERT_TRUE(Point);
+						EXPECT_EQ(Root.Pick(*Point)->IsEnabled(), I % 2 != 0);
+						EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
+					});
+				}
 				Tree->SetScrollOffset(0);
 				Tick();
 				EXPECT_TRUE(Tree->GetVisibleRow(0));

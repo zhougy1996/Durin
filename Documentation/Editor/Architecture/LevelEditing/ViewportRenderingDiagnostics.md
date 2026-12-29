@@ -115,8 +115,8 @@ has its own toggle. Cloud quality and cloud diagnostics are independent.
 The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
 
 Click the FPS button to toggle **Frame Summary**. The card shows [summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
-for frame interval, visibility and triangles. The Mona toolbar
-reserves a fixed width for FPS so digit changes can repaint the label alone.
+for frame interval, visibility and triangles. Changes in FPS must
+leave the viewport image and its input coordinates stable.
 The card overlays the top right of the scene without resizing the render
 target. Pointer input over the card stays outside scene navigation, selection,
 placement and embedded play. A small viewport suppresses the card until it
@@ -168,21 +168,24 @@ backlog; it is not presented as pure VSync time. For captured graphs, Overview r
 resource and dependency counts, and compile and execution CPU times. All frame-timing values publish one synchronized
 snapshot every half second while their underlying accumulators continue to
 sample every frame. Scene owns feature breakdowns, and Render Graph provides
-pass filtering, pass and resource inspection, and dependency visualization. Pass filtering compacts the graph to matches
-plus their direct dependency context. Hovering or selecting a pass focuses its
-incoming and outgoing edges by default, with an opt-out for whole-graph
-inspection. Dependency tooltips show the originating resource name or identify
-an explicit pass dependency. In the [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp),
-wide diagrams separate graphics, compute and copy passes into lanes. Narrow
-diagrams label each pass in one column. Select a pass to inspect bindings
-and ranges below the splitter. Toggle **Resources** to see texture dimensions,
-buffer sizes and allocation outcomes.
+pass filtering, pass and resource inspection, and dependency visualization.
+
+The [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp)
+shows matching passes and their direct neighbors. A new filter selects the
+first match. An empty result clears pass details. Hover temporarily focuses
+the incoming and outgoing edges of a pass. Leaving it restores the selection.
+Disable **Focus dependencies** to see all edges. Tooltips identify resources
+and explicit dependencies.
+
+Select a pass to inspect bindings and ranges. **Resources** shows texture
+dimensions, buffer sizes and allocation outcomes. Selection changes preserve
+the resource view.
 
 Opening the panel without a capture requests the next frame once. If the
 viewport is hidden, show it to let the request complete. Later captures
-occur only through `Capture next frame`; ordinary panel drawing does not request
-a fresh graph every frame. Failed requested renders show unavailable capture
-state rather than presenting an older capture as the requested frame.
+occur only through **Capture next frame**. An unavailable capture clears the
+previous graph and inspector. Events from retired nodes cannot change the
+current inspection.
 
 ## Related Documentation
 

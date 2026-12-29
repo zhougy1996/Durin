@@ -29,6 +29,7 @@ namespace Durin
 
 	private:
 		friend class FMonaWidgetRoot;
+		friend struct FMonaEventRouter;
 		FMonaDragDropEvent Event;
 		const FMonaWidgetRoot* Target = nullptr; // Identity only. Never dereferenced.
 	};
@@ -78,16 +79,21 @@ namespace Durin
 		// TimeSeconds shares the monotonic clock used by Dispatch. DeltaSeconds drives drag scrolling.
 		MONACORE_API auto Update(float DeltaSeconds, std::optional<double> TimeSeconds = {}) -> std::shared_ptr<const FMonaWindowElementList>;
 		// Differential reference. Request before Update, outside traversal or dispatch.
-		auto RequestFullRebuild() -> void { Invalidation.RequestFullRebuild(); }
+		MONACORE_API auto RequestFullRebuild() -> void;
+#if !DURIN_BUILD_SHIPPING
+		MONACORE_API auto EnableTracing(bool Enabled) -> void;
+		MONACORE_API auto TakeTrace() -> std::deque<FMonaTraceEntry>;
+		MONACORE_API auto Inspect(FVector2f Pixels) -> std::vector<FMonaWidgetInspection>;
+#endif
 		auto GetInvalidationFallbackCount() const -> uint64 { return Invalidation.GetFallbackCount(); }
-		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
+		auto GetLastPaintStats() const -> FMonaPaintStats { return Publisher.LastPaint; }
 		// Borrowed until the next update. Composited lists do not share the root's ranges.
 		auto GetCachedElementLists(const FMonaWindowElementList& List) const -> std::span<const FMonaCachedElementList>
 		{
-			if (&List != CachedElements.Snapshot.get()) return {};
-			return CachedElements.Lists;
+			if (&List != Publisher.CachedElements.Snapshot.get()) return {};
+			return Publisher.CachedElements.Lists;
 		}
-		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return CachedElements.Snapshot; }
+		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Publisher.CachedElements.Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
 		struct FToolTipTarget
@@ -126,14 +132,27 @@ namespace Durin
 
 	private:
 		friend class MWidget;
+		friend struct FMonaEventRouter;
+		// An object can be remounted on the same surface before a callback returns.
+		struct FAttachment
+		{
+			explicit FAttachment(MWidget& Widget) : Weak(Widget.weak_from_this()), Generation(Widget.MountGeneration) {}
+			auto Pin() const -> std::shared_ptr<MWidget>
+			{
+				auto Widget = Weak.lock();
+				return Widget && Widget->MountGeneration == Generation ? Widget : nullptr;
+			}
+			std::weak_ptr<MWidget> Weak;
+			uint64 Generation;
+		};
 		auto FlushEdits() -> void;
 		// Leaf first, valid only while the current tree is stable.
 		using FWidgetPath = std::vector<FMonaArrangedWidget>;
 		// Subtree edits revoke these paths before reparenting, even on immediate row reuse.
 		struct FWeakWidgetPath
 		{
-			std::vector<std::weak_ptr<MWidget>> Nodes;
-			auto Leaf() const -> std::shared_ptr<MWidget> { return Nodes.empty() ? nullptr : Nodes.front().lock(); }
+			std::vector<FAttachment> Nodes;
+			auto Leaf() const -> std::shared_ptr<MWidget> { return Nodes.empty() ? nullptr : Nodes.front().Pin(); }
 			auto Contains(const MWidget* Widget) const -> bool;
 			auto Assign(const FWidgetPath& Path) -> void;
 			auto Pin() const -> FWidgetPath;
@@ -179,7 +198,6 @@ namespace Durin
 		};
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
-		auto ArrangeTree() -> void;
 		auto RequestRevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
@@ -200,7 +218,6 @@ namespace Durin
 		bool bDragPaintDirty = false;
 		auto UpdateDrag(float DeltaSeconds) -> void;
 		auto ChangeHover(const FWidgetPath& Next) -> void;
-		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
 		std::shared_ptr<const FMonaStyleSet> Style;
@@ -212,7 +229,6 @@ namespace Durin
 		}
 		FMonaMenuStack Menus;
 		std::optional<FMonaRect> PopupWorkArea;
-		size_t PopupStart = 0;
 		// One primary pointer per root. Never retain a row across recycling.
 		struct FClick
 		{
@@ -250,32 +266,50 @@ namespace Durin
 		// A callback may invalidate its own measurement. Consume once per layout boundary.
 		struct FDeferredInvalidation
 		{
-			std::weak_ptr<MWidget> Widget;
+			FAttachment Widget;
 			EMonaInvalidateWidgetReason Reason;
 		};
 		std::vector<FDeferredInvalidation> DeferredInvalidations;
-		// Cells contain indices in paint order, never widget owners.
-		struct FHitTestGrid
+		struct FArrangement
 		{
-			std::vector<std::vector<size_t>> Cells;
-			size_t Columns = 0;
-			auto Rebuild(FVector2f Extent, std::span<const FMonaWidgetProxy> Layout) -> void;
-			auto Cell(FVector2f Position) const -> size_t;
-		} HitGrid;
-		std::vector<std::shared_ptr<MWidget>> DynamicParents;
-		std::vector<std::shared_ptr<MWidget>> TickableWidgets;
-		std::vector<std::weak_ptr<MWidget>> RefreshRequests;
-		using FAttributeWidgets = std::vector<std::shared_ptr<MWidget>>;
-		std::shared_ptr<FAttributeWidgets> AttributeWidgets = std::make_shared<FAttributeWidgets>();
-		auto EditAttributeWidgets() -> FAttributeWidgets&;
-		bool bUpdatingWidgets = false;
-		std::optional<double> LastTick;
-		bool bTicking = false;
-		FMonaCachedElementData CachedElements;
+			auto Arrange(FMonaWidgetRoot& Root) -> void;
+			auto Hit(const FMonaWidgetRoot& Root, FVector2f Position) const -> std::shared_ptr<MWidget>;
+			size_t PopupStart = 0;
+			std::vector<FAttachment> DynamicParents;
+			// Cells contain indices in paint order, never widget owners.
+			struct FHitTestGrid
+			{
+				std::vector<std::vector<size_t>> Cells;
+				size_t Columns = 0;
+				auto Rebuild(FVector2f Extent, std::span<const FMonaWidgetProxy> Layout) -> void;
+				auto Cell(FVector2f Position) const -> size_t;
+			} HitGrid;
+		} Arrangement;
+
+		struct FUpdateDriver
+		{
+			using FAttributeWidgets = std::vector<FAttachment>;
+			auto EditAttributeWidgets() -> FAttributeWidgets&;
+			auto Tick() -> void;
+			auto Evaluate() -> void;
+			std::vector<FAttachment> TickableWidgets;
+			std::vector<FAttachment> RefreshRequests;
+			std::shared_ptr<FAttributeWidgets> AttributeWidgets = std::make_shared<FAttributeWidgets>();
+			std::optional<double> LastTick;
+			bool bTicking = false;
+			bool bUpdatingWidgets = false;
+		} Driver;
+
+		struct FPaintPublisher
+		{
+			auto Publish(FMonaWidgetRoot& Root) -> std::shared_ptr<const FMonaWindowElementList>;
+			FMonaCachedElementData CachedElements;
+			FMonaPaintStats LastPaint;
+		} Publisher;
+
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
 		FMonaGeometry Surface;
-		FMonaPaintStats LastPaint;
 		bool bTraversing = false;
 		bool bDispatch = false;
 		bool bFlushing = false;

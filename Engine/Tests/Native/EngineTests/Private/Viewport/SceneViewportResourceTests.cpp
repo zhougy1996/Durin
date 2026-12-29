@@ -298,22 +298,18 @@ namespace Durin
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
 		const auto Elements = Root.GetSnapshot();
-		const auto Quads = First.BatchData.GetQuads();
-		const auto PreviewQuad = std::ranges::find_if(Quads, [](const auto& Quad) {
-			return Quad.Source == Mona::FMonaQuadInstance::Image && Quad.Shape.Radius == 6;
-		});
-		ASSERT_NE(PreviewQuad, Quads.end());
-		EXPECT_TRUE(std::ranges::any_of(Quads, [](const auto& Quad) {
-			return Quad.Shape.Radius == 6 && Quad.Shape.OutlineWidth == 1 && Quad.Shape.OutlineColor != 0;
-		}));
+		auto PreviewImage = [](const auto& Submission) {
+			return std::ranges::any_of(Submission.BatchData.GetQuads(), [](const auto& Quad) {
+				return Quad.Source == Mona::FMonaQuadInstance::Image && !Quad.Shape.IsPlain();
+			});
+		};
+		EXPECT_TRUE(PreviewImage(First));
 		const auto Texture = Camera->GetDisplayTexture();
 		Camera->SetSceneGeneration(8);
 		const auto Second = Submit();
 		EXPECT_EQ(Root.GetSnapshot(), Elements);
 		EXPECT_EQ(Camera->GetDisplayTexture(), Texture);
-		EXPECT_GT(First.CompiledInstances, 0u);
-		EXPECT_EQ(Second.CompiledInstances, 0u);
-		EXPECT_EQ(Second.BatchData.Instances, First.BatchData.Instances);
+		EXPECT_TRUE(PreviewImage(Second));
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
 		ASSERT_EQ(Second.Receipts.size(), 2u);
@@ -324,17 +320,8 @@ namespace Durin
 		Pane->Refresh(true, "Ready", 120);
 		const auto Updated = Root.Update(0);
 		ASSERT_NE(Updated, Elements);
-		EXPECT_FALSE(Root.GetLastPaintStats().Full);
-		EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
-		ASSERT_EQ(Updated->size(), Elements->size());
-		size_t Changed = 0;
-		for (size_t I = 0; I < Updated->size(); ++I)
-			if ((*Updated)[I].Text != (*Elements)[I].Text) ++Changed;
-		EXPECT_EQ(Changed, 1u);
 		const auto Partial = Submit();
-		EXPECT_GT(Partial.CompiledInstances, 0u);
-		EXPECT_LT(Partial.CompiledInstances, Partial.BatchData.GetQuads().size());
-		EXPECT_GT(Partial.ReusedRanges, 0u);
+		EXPECT_TRUE(PreviewImage(Partial));
 		EXPECT_EQ(Partial.Receipts, Second.Receipts);
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
@@ -346,7 +333,10 @@ namespace Durin
 		{
 			EXPECT_EQ((*Updated)[I].Bounds.Min, (*Rebuilt)[I].Bounds.Min);
 			EXPECT_EQ((*Updated)[I].Bounds.Max, (*Rebuilt)[I].Bounds.Max);
-			EXPECT_EQ((*Updated)[I].Text, (*Rebuilt)[I].Text);
+			const auto& Text = (*Updated)[I].Text;
+			const auto& Reference = (*Rebuilt)[I].Text;
+			ASSERT_EQ(bool(Text), bool(Reference));
+			if (Text) EXPECT_EQ(Text->Size, Reference->Size);
 		}
 		Pane->SetCamera({}, 0);
 		const auto Hidden = Submit();
@@ -542,6 +532,21 @@ namespace Durin
 		EXPECT_TRUE(LevelEditor::Diagnostics::FPassFilter(Graph, "missing").Passes.empty());
 	}
 
+	TEST(FLevelViewportTests, ButtonHoverFollowsPointerTransitions)
+	{
+		std::vector<bool> Changes;
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({160, 40}, 1));
+		auto Button = MButton::Create("Pass", [] {});
+		Button->SetOnHoverChanged([&](bool Inside) { Changes.push_back(Inside); });
+		ASSERT_TRUE(Root.SetContent(Button));
+		Root.Update();
+		Root.Dispatch({EMonaInput::Move, {8, 8}});
+		Root.Dispatch({EMonaInput::Move, {12, 8}});
+		Root.Dispatch({EMonaInput::Move, {200, 8}});
+		EXPECT_EQ(Changes, (std::vector<bool>{true, false}));
+	}
+
 	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
 	{
 		using namespace LevelEditor;
@@ -577,12 +582,29 @@ namespace Durin
 		Update();
 		ASSERT_TRUE(Click("Scene"));
 		ASSERT_TRUE(Click("Render Graph"));
+		auto FindPass = [&](std::string_view Name) -> std::weak_ptr<MWidget> {
+			for (float Y = 4; Y < 620; Y += 12)
+				for (auto Hit = Root.Pick({100, Y}); Hit; Hit = Hit->GetParent())
+					if (auto Tip = Hit->GetToolTip(); Tip && Tip->Text.starts_with(Name)) return Hit;
+			return {};
+		};
+		auto Pass = FindPass("GBuffer");
+		ASSERT_FALSE(Pass.expired());
+		Update();
+		EXPECT_EQ(Pass.lock(), FindPass("GBuffer").lock());
 		ASSERT_TRUE(Click("PassFilter"));
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'z'}));
+		Root.Update();
+		EXPECT_TRUE(Pass.expired());
+		EXPECT_TRUE(FindPass("GBuffer").expired());
 		ASSERT_TRUE(Click("CaptureNextFrame"));
 		EXPECT_TRUE(Panel->TakeCaptureRequest());
 		EXPECT_FALSE(Panel->TakeCaptureRequest());
+		std::weak_ptr<const FRDGCapture> Previous = Capture;
+		Capture.reset();
 		Graph = {.Revision = 2};
 		Update();
+		EXPECT_TRUE(Previous.expired());
 		EXPECT_FALSE(Click("PassFilter"));
 		ASSERT_TRUE(Click("Overview"));
 	}

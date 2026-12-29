@@ -95,11 +95,13 @@ namespace Durin
 			}
 	}
 
-	auto MImage::SetBrush(FMonaBrush Value) -> void
+	auto MImage::SetBrush(TAttribute<FMonaBrush> Value) -> void
 	{
-		if (!CanChange() || !Value.IsValid() || Brush == Value) return;
-		const bool Resize = Brush.Size != Value.Size;
-		Brush = std::move(Value);
-		Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
+		AssignAttribute(&Brush, std::move(Value), [this](FMonaBrush Next) {
+			if (Brush == Next || !Next.IsValid()) return;
+			const bool Resize = Brush.Size != Next.Size;
+			Brush = std::move(Next);
+			Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
+		});
 	}
 }

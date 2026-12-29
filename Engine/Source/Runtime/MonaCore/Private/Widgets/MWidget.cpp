@@ -1,9 +1,18 @@
 #include "Widgets/MWidget.h"
 
 #include "Widgets/MonaWidgetRoot.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
+#if !DURIN_BUILD_SHIPPING
+	MWidget::MWidget(std::source_location Site) : CreationSite(Site)
+	{
+		static std::atomic<uint64> NextId{1};
+		LifetimeId = NextId.fetch_add(1, std::memory_order_relaxed);
+	}
+#endif
+
 	auto MWidget::RevealDelta(FMonaRect Target, float Padding) const -> float
 	{
 		const auto View = GetArrangedBounds();
@@ -19,7 +28,7 @@ namespace Durin
 
 	auto MWidget::AsWidget() -> std::shared_ptr<MWidget> { return shared_from_this(); }
 
-	auto MWidget::BindAttribute(const void* Member, bool AffectsVisibility, std::function<void()> Evaluate) -> void
+	auto MWidget::BindAttribute(const void* Member, bool AffectsVisibility, std::source_location Site, std::function<void()> Evaluate) -> void
 	{
 		if (!Attributes)
 		{
@@ -28,9 +37,9 @@ namespace Durin
 			if (Root)
 			{
 				// A parent may acquire its first binding after its children were mounted.
-				auto& Widgets = Root->EditAttributeWidgets();
-				auto Before = std::ranges::find_if(Widgets, [this](const auto& Child) { return ContainsWidget(Child); });
-				Widgets.insert(Before, shared_from_this());
+				auto& Widgets = Root->Driver.EditAttributeWidgets();
+				auto Before = std::ranges::find_if(Widgets, [this](const auto& Child) { return ContainsWidget(Child.Pin()); });
+				Widgets.emplace(Before, *this);
 			}
 		}
 		else if (Attributes.use_count() > 1)
@@ -44,6 +53,9 @@ namespace Durin
 		if (Evaluate)
 		{
 			auto Binding = std::make_shared<FAttributeBinding>(Member, AffectsVisibility, std::move(Evaluate));
+#if !DURIN_BUILD_SHIPPING
+			Binding->Site = Site;
+#endif
 			if (It != Bindings.end()) *It = std::move(Binding);
 			else if (AffectsVisibility) Bindings.insert(Bindings.begin(), std::move(Binding));
 			else Bindings.push_back(std::move(Binding));
@@ -53,7 +65,7 @@ namespace Durin
 			Bindings.erase(It);
 			if (Bindings.empty())
 			{
-				if (Root) std::erase(Root->EditAttributeWidgets(), shared_from_this());
+				if (Root) std::erase_if(Root->Driver.EditAttributeWidgets(), [this](const auto& Entry) { return Entry.Pin().get() == this; });
 				Attributes.reset();
 			}
 		}
@@ -61,34 +73,41 @@ namespace Durin
 
 	auto MWidget::UpdateAttributes() -> void
 	{
-		const auto* Owner = Root;
+		const auto Generation = MountGeneration;
 		const auto Snapshot = Attributes;
 		if (!Snapshot) return;
 		for (const auto& Entry : *Snapshot)
 		{
-			if (Root != Owner || !Attributes) return;
+			if (MountGeneration != Generation || !Attributes) return;
 			if (IsCollapsed() && !Entry->AffectsVisibility) return;
-			if (Snapshot == Attributes || std::ranges::contains(*Attributes, Entry)) Entry->Evaluate();
+			if (Snapshot != Attributes && !std::ranges::contains(*Attributes, Entry)) continue;
+#if !DURIN_BUILD_SHIPPING
+			const TGuardValue Active(Root->Invalidation.Evaluating,
+				FMonaInvalidationRoot::FBindingSource{LifetimeId, Generation, Entry->Site});
+#endif
+			Entry->Evaluate();
 		}
 	}
 
 	auto MWidget::SetRoot(FMonaWidgetRoot* Owner) -> void
 	{
 		if (Root == Owner) return;
-		auto Transfer = [&](auto Member) {
-			if (Root) std::erase(Root->*Member, shared_from_this());
-			if (Owner) (Owner->*Member).push_back(shared_from_this());
-		};
-		if (HasDynamicChildren()) Transfer(&FMonaWidgetRoot::DynamicParents);
-		if (CanTick()) Transfer(&FMonaWidgetRoot::TickableWidgets);
-		if (Attributes)
+		if (Root)
 		{
-			if (Root) std::erase(Root->EditAttributeWidgets(), shared_from_this());
-			if (Owner) Owner->EditAttributeWidgets().push_back(shared_from_this());
+			auto Matches = [this](const auto& Entry) { return Entry.Pin().get() == this; };
+			if (HasDynamicChildren()) std::erase_if(Root->Arrangement.DynamicParents, Matches);
+			if (CanTick()) std::erase_if(Root->Driver.TickableWidgets, Matches);
+			if (Attributes) std::erase_if(Root->Driver.EditAttributeWidgets(), Matches);
+			std::erase_if(Root->Driver.RefreshRequests, Matches);
+		}
+		++MountGeneration;
+		if (Owner)
+		{
+			if (HasDynamicChildren()) Owner->Arrangement.DynamicParents.emplace_back(*this);
+			if (CanTick()) Owner->Driver.TickableWidgets.emplace_back(*this);
+			if (Attributes) Owner->Driver.EditAttributeWidgets().emplace_back(*this);
 		}
 		const auto* Previous = GetStyleSet();
-		if (Root && !Root->DeferredInvalidations.empty())
-			std::erase_if(Root->DeferredInvalidations, [this](const auto& Request) { return Request.Widget.lock().get() == this; });
 		ArrangementIndex = {};
 		Root = Owner;
 		for (const auto& Child : Children) Child->SetRoot(Owner);
@@ -99,9 +118,14 @@ namespace Durin
 	auto MWidget::RequestWidgetUpdate() -> void
 	{
 		if (!Root) return;
-		auto& Requests = Root->RefreshRequests;
-		if (std::ranges::none_of(Requests, [this](const auto& Entry) { return Entry.lock().get() == this; }))
-			Requests.push_back(weak_from_this());
+		auto& Requests = Root->Driver.RefreshRequests;
+		if (std::ranges::none_of(Requests, [this](const auto& Entry) { return Entry.Pin().get() == this; }))
+		{
+			Requests.emplace_back(*this);
+#if !DURIN_BUILD_SHIPPING
+			Root->Invalidation.Trace(EMonaTraceEvent::Wake, this);
+#endif
+		}
 	}
 
 	auto MWidget::GetStyleSet() const -> const FMonaStyleSet*
@@ -284,7 +308,7 @@ namespace Durin
 		if (!Root) return;
 		if (Root->bTraversing)
 		{
-			Root->DeferredInvalidations.push_back({weak_from_this(), Reason});
+			Root->DeferredInvalidations.push_back({FMonaWidgetRoot::FAttachment(*this), Reason});
 			return;
 		}
 		Root->Invalidation.Invalidate(Reason, this);

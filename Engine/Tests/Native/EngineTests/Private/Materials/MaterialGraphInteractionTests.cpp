@@ -1,5 +1,6 @@
 #include "NativeDObjectTestSupport.h"
 #include "MaterialGraphPinTestSupport.h"
+#include "MonaBaseline.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphCanvas.h"
@@ -382,7 +383,7 @@ TEST_P(FMonaMaterialGraphTests, LosingCaptureCancelsMarqueeSelectionMove)
 	EXPECT_FALSE(Transactions->CanUndo());
 }
 
-TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdlePaint)
+TEST_P(FMonaMaterialGraphTests, CanvasGesturesPreserveConnectionsAndCancelledEdits)
 {
 	using Clock = std::chrono::steady_clock;
 	using Microseconds = std::chrono::duration<double, std::micro>;
@@ -395,9 +396,26 @@ TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdleP
 	Transactions->Reset();
 
 	std::vector<FGuid> Expressions{Id, Target};
+	if (std::getenv("DURIN_MONA_BASELINE"))
+	{
+		Pointer(EMonaInput::Down, {65, 52});
+		Durin::Tests::CaptureMonaBaseline(GetParam() ? "function-drag" : "material-drag", Root, [&](int I) {
+			EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {65.f + 2 * (I % 12), 52.f + I % 12}}));
+			Widget->Refresh();
+			return FVector2f{1100, 700};
+		}, [&](int) {
+			EXPECT_TRUE(Root.GetCapture());
+			EXPECT_EQ(Linked(), Id);
+		});
+		Root.LoseCapture();
+		EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
+	}
 	auto Replay = [&](std::string_view Gesture, auto EventAt) {
+		const auto StartView = Canvas->GetViewport();
+		bool ViewChanged = false;
 		for (int Index = Measure ? -16 : 0; Index < (Measure ? 128 : 2); ++Index)
 		{
+			const auto Previous = Root.GetSnapshot();
 			const auto Event = EventAt(Index + 16);
 			const auto Begin = Clock::now();
 			const bool Handled = !Event || Root.Dispatch(*Event);
@@ -409,12 +427,15 @@ TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdleP
 			ASSERT_TRUE(Handled) << Gesture;
 			ASSERT_TRUE(Paint && !Paint->empty());
 			const auto Painted = Root.GetLastPaintStats().Painted;
-			ASSERT_EQ(Painted > 0, Event.has_value()) << Gesture;
+			if (!Event) EXPECT_EQ(Paint, Previous);
+			if (Gesture == "zoom") ViewChanged |= Canvas->GetViewport().first != StartView.first;
+			if (Gesture == "pan") ViewChanged |= Canvas->GetViewport().second != StartView.second;
 			if (Measure && Index >= 0)
 				Csv += std::format("{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{},{}\n", Expressions.size(), Gesture, Index,
 					Microseconds(Dispatched - Begin).count(), Microseconds(Refreshed - Dispatched).count(),
 					Microseconds(End - Refreshed).count(), Microseconds(End - Begin).count(), Paint->size(), Painted);
 		}
+		if (Gesture == "zoom" || Gesture == "pan") EXPECT_TRUE(ViewChanged) << Gesture;
 	};
 	auto Drag = [&](std::string_view Gesture, EMonaInput Down, FVector2f Start) {
 		Pointer(Down, Start);

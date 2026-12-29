@@ -6,6 +6,42 @@
 
 namespace Durin
 {
+#if !DURIN_BUILD_SHIPPING
+	enum class EMonaTraceEvent : uint8
+	{
+		Wake, Invalidate, RequestedRebuild, StructuralChange, MissingProxy, StaleMeasure, DesiredSizeChanged
+	};
+
+	// Value snapshots may outlive both the inspected tree and its module.
+	struct FMonaWidgetIdentity
+	{
+		uint64 Id = 0;
+		uint64 Mount = 0;
+		FName Name;
+		std::string Type;
+		std::string CreatedAt;
+	};
+
+	struct FMonaTraceEntry
+	{
+		EMonaTraceEvent Event;
+		FMonaWidgetIdentity Widget;
+		EMonaInvalidateWidgetReason Reason;
+		uint64 BindingOwner;
+		uint64 BindingMount;
+		std::string Binding;
+	};
+
+	struct FMonaWidgetInspection
+	{
+		FMonaWidgetIdentity Widget;
+		FMonaGeometry Geometry;
+		bool Focused;
+		bool Captured;
+		std::vector<std::string> Bindings;
+	};
+#endif
+
 	enum class EMonaWidgetUpdateFlags : uint8 { None, PaintSelf, Paint, MeasureAndPaint };
 
 	struct FMonaWidgetProxy
@@ -74,6 +110,21 @@ namespace Durin
 
 	private:
 		auto Fallback() -> void;
+		friend class FMonaWidgetRoot;
+		friend class MWidget;
+#if !DURIN_BUILD_SHIPPING
+		// A binding can update a different widget, including a child in another column.
+		struct FBindingSource
+		{
+			uint64 Owner = 0;
+			uint64 Mount = 0;
+			std::source_location Site;
+		} Evaluating;
+		std::unique_ptr<std::deque<FMonaTraceEntry>> Events;
+		static auto Describe(const MWidget& Widget) -> FMonaWidgetIdentity;
+		auto Trace(EMonaTraceEvent Event, const MWidget* Widget = nullptr,
+			EMonaInvalidateWidgetReason Reason = EMonaInvalidateWidgetReason::None) -> void;
+#endif
 		std::vector<FMonaInvalidationWidgetIndex> DirtyLeaves;
 		uint64 FallbackCount = 0;
 		bool bMeasure = true;

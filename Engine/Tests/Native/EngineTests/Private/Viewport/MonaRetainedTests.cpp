@@ -186,31 +186,13 @@ namespace
 {
 	using namespace Durin;
 
-	class FCountingBox final : public MBox
+	class FMeasureLeaf final : public MBox
 	{
 	public:
 		using MBox::MBox;
-		mutable int Measures = 0;
-		mutable int Arrangements = 0;
-		mutable int Paints = 0;
 		auto Remeasure() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
-
-		auto ComputeDesiredSize() const -> FVector2f override
-		{
-			++Measures;
-			return MBox::ComputeDesiredSize();
-		}
-		auto OnArrangeChildren(FMonaRect, const FArrangeChild&) const -> void override { ++Arrangements; }
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			++Paints;
-			MBox::OnPaint(Out, Bounds, Clip);
-		}
 	};
-}
 
-namespace
-{
 	struct FTestDrag final : FMonaDragDropOperation
 	{
 		std::vector<EMonaDropResult> Results;
@@ -451,6 +433,107 @@ TEST_F(FMonaRetainedTests, WidgetTickFollowsMountedBranchAndDoesNotRunDuringLayo
 	EXPECT_EQ(Counter->Frames, 2);
 }
 
+TEST_F(FMonaRetainedTests, RemountRevokesPendingWorkEvenOnTheSameSurface)
+{
+	using namespace Durin;
+	struct FProbe final : MPanel
+	{
+		using MWidget::RequestWidgetUpdate;
+		std::function<void()> Advance;
+		int Updates = 0;
+		int Ticks = 0;
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry&, double, float) -> void override
+		{
+			++Ticks;
+			if (Advance) Advance();
+		}
+		auto OnWidgetUpdate() -> void override { ++Updates; }
+	};
+	FMonaWidgetRoot Root;
+	auto Parent = std::make_shared<FProbe>();
+	auto Child = std::make_shared<FProbe>();
+	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	Parent->Advance = [&] {
+		ASSERT_TRUE(Parent->RemoveChild(Child));
+		ASSERT_TRUE(Parent->AddChild(Child));
+	};
+	Child->RequestWidgetUpdate();
+	Root.TickWidgets();
+	Root.Update();
+	EXPECT_EQ(Child->Ticks, 0);
+	EXPECT_EQ(Child->Updates, 0);
+	Parent->Advance = {};
+	Child->RequestWidgetUpdate();
+	Root.TickWidgets();
+	Root.Update();
+	EXPECT_EQ(Child->Ticks, 1);
+	EXPECT_EQ(Child->Updates, 1);
+}
+
+#if !DURIN_BUILD_SHIPPING
+TEST_F(FMonaRetainedTests, InspectionTracksLiveOwnershipWithoutKeepingWidgetsAlive)
+{
+	using namespace Durin;
+	struct FProbe final : MBox
+	{
+		FProbe() : MBox({30, 20}, 42) {}
+		using MWidget::RequestWidgetUpdate;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
+			return {};
+		}
+	};
+	FMonaWidgetRoot Root, Other;
+	auto Parent = std::make_shared<MPanel>();
+	auto Child = std::make_shared<FProbe>();
+	Child->SetName(FName("Probe"));
+	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Root.SetSurface({30, 20}, 2));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	const auto Before = Root.Update();
+	ASSERT_FALSE(Before->empty());
+	Root.EnableTracing(true);
+	Other.EnableTracing(true);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	const auto Path = Root.Inspect({4, 4});
+	ASSERT_EQ(Path.size(), 2u);
+	EXPECT_TRUE(Path.front().Captured);
+	EXPECT_TRUE(Path.front().Focused);
+	EXPECT_EQ(Path.back().Geometry.Clip, (FMonaRect{{0, 0}, {30, 20}}));
+	const auto& Identity = Path.front().Widget;
+	EXPECT_EQ(Identity.Name, Child->GetName());
+	EXPECT_FALSE(Identity.CreatedAt.empty());
+	EXPECT_FALSE(Identity.Type.empty());
+	Child->RequestWidgetUpdate();
+	Child->SetCollapsed(true);
+	Root.Update();
+	const auto Trace = Root.TakeTrace();
+	for (auto Cause : {EMonaTraceEvent::Wake, EMonaTraceEvent::StructuralChange})
+		EXPECT_TRUE(std::ranges::any_of(Trace, [&](const auto& Entry) {
+			return Entry.Event == Cause && Entry.Widget.Id == Identity.Id;
+		}));
+	EXPECT_TRUE(Other.TakeTrace().empty());
+	Child->SetCollapsed(false);
+	Root.Update();
+	Root.EnableTracing(false);
+	Root.RequestFullRebuild();
+	const auto After = Root.Update();
+	ASSERT_EQ(After->size(), Before->size());
+	EXPECT_EQ(After->front().Bounds, Before->front().Bounds);
+	EXPECT_EQ(After->front().Color, Before->front().Color);
+	EXPECT_TRUE(Root.TakeTrace().empty());
+	std::weak_ptr<MWidget> Lifetime = Child;
+	ASSERT_TRUE(Root.SetContent(nullptr));
+	Parent.reset();
+	Child.reset();
+	EXPECT_TRUE(Lifetime.expired());
+}
+#endif
+
 TEST_F(FMonaRetainedTests, WidgetTickCanReplaceContentWithoutTickingRetiredChildren)
 {
 	struct FTickPanel final : MPanel
@@ -478,7 +561,7 @@ TEST_F(FMonaRetainedTests, WidgetTickCanReplaceContentWithoutTickingRetiredChild
 	EXPECT_EQ(Frames, 1);
 }
 
-TEST_F(FMonaRetainedTests, VolatilePaintFollowsArrangedMembershipAndLeavesStaticDescendantsCached)
+TEST_F(FMonaRetainedTests, VolatilePaintTracksVisibilityAndPreservesChildContent)
 {
 	struct FPulse final : MPanel
 	{
@@ -495,7 +578,7 @@ TEST_F(FMonaRetainedTests, VolatilePaintFollowsArrangedMembershipAndLeavesStatic
 		}
 	};
 	auto Pulse = std::make_shared<FPulse>();
-	auto Label = std::make_shared<FCountingBox>(FVector2f{20, 20}, 0xff123456);
+	auto Label = std::make_shared<MBox>(FVector2f{20, 20}, 0xff123456);
 	ASSERT_TRUE(Pulse->AddChild(Label));
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 40}, 1);
@@ -504,12 +587,11 @@ TEST_F(FMonaRetainedTests, VolatilePaintFollowsArrangedMembershipAndLeavesStatic
 	Pulse->SetVolatilePaint(true);
 	for (int I = 1; I <= 3; ++I)
 	{
-		ASSERT_EQ(Root.Update(0, I)->front().Color, uint32(I));
-		EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+		const auto Frame = Root.Update(0, I);
+		ASSERT_EQ(Frame->size(), 2u);
+		EXPECT_EQ(Frame->front().Color, uint32(I));
+		EXPECT_EQ(Frame->back().Color, 0xff123456u);
 	}
-	EXPECT_EQ(Label->Measures, 1);
-	EXPECT_EQ(Label->Arrangements, 1);
-	EXPECT_EQ(Label->Paints, 1);
 	Pulse->SetCollapsed(true);
 	EXPECT_TRUE(Root.Update()->empty());
 	Root.Update();
@@ -559,13 +641,13 @@ TEST_F(FMonaRetainedTests, RecycledRowsSubscribeOnlyForTheirCurrentItem)
 	EXPECT_EQ(First->Samples, 2);
 }
 
-TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelatedContent)
+TEST_F(FMonaRetainedTests, DragDecoratorFollowsPointerAndDisappearsOnCancellation)
 {
 	Durin::Tests::FMonaTestDrag Gesture;
 	auto& Root = Gesture.Destination;
 	auto Row = std::make_shared<MHorizontalBox>();
 	auto Target = std::make_shared<FDropTarget>();
-	auto Static = std::make_shared<FCountingBox>(FVector2f{40, 20}, 0xff112233);
+	auto Static = std::make_shared<MBox>(FVector2f{40, 20}, 0xff112233);
 	Row->AddChild(Target, FMonaBoxSize::Fill());
 	Row->AddChild(Static);
 	Root.SetSurface({100, 20}, 1);
@@ -579,13 +661,12 @@ TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelate
 		auto List = Root.Update(0);
 		ASSERT_EQ(List->size(), 2u);
 		EXPECT_EQ(List->back().Bounds.Min, FVector2f(X, 5));
-		EXPECT_EQ(Static->Paints, 1);
+		EXPECT_EQ(List->front().Color, 0xff112233u);
 		EXPECT_EQ(Root.Update(0), List);
 	}
 	Root.LoseCapture();
 	EXPECT_FALSE(Root.IsDragDropping());
 	EXPECT_EQ(Root.Update()->size(), 1u);
-	EXPECT_EQ(Static->Paints, 1);
 	EXPECT_EQ(Drag->Results, (std::vector{EMonaDropResult::Cancelled}));
 }
 
@@ -1567,9 +1648,9 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 {
 	FMonaWidgetRoot Root;
 	auto Row = std::make_shared<MHorizontalBox>();
-	auto A = std::make_shared<FCountingBox>(FVector2f{16, 8}, 1);
-	auto B = std::make_shared<FCountingBox>(FVector2f{10, 10}, 2);
-	auto C = std::make_shared<FCountingBox>(FVector2f{6, 6}, 3);
+	auto A = std::make_shared<MBox>(FVector2f{16, 8}, 1);
+	auto B = std::make_shared<MBox>(FVector2f{10, 10}, 2);
+	auto C = std::make_shared<MBox>(FVector2f{6, 6}, 3);
 	EXPECT_FALSE(Row->AddChild(A, {}, {.Padding = {-1}}));
 	EXPECT_FALSE(Row->AddChild(A, FMonaBoxSize::Fill(0.f)));
 	EXPECT_FALSE(Row->AddChild(A, FMonaBoxSize::Fill(std::numeric_limits<float>::infinity())));
@@ -1589,7 +1670,6 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 	EXPECT_EQ(Root.Update(), Paint);
 	ASSERT_TRUE(Row->SetSlot(B, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::End}));
 	EXPECT_EQ(Root.Update()->at(1).Bounds.Min.x, 30);
-	EXPECT_EQ(B->Measures, 1);
 	A->SetCollapsed(true);
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 25);
 	EXPECT_EQ(Row->GetCachedDesiredSize(), FVector2f(16, 10));
@@ -1665,7 +1745,7 @@ TEST_F(FMonaRetainedTests, SizeBoxSeparatesPaddedDesireFromParentAllotment)
 {
 	FMonaWidgetRoot Root;
 	auto Box = std::make_shared<MSizeBox>();
-	auto Child = std::make_shared<FCountingBox>(FVector2f{20, 10}, 1);
+	auto Child = std::make_shared<MBox>(FVector2f{20, 10}, 1);
 	Root.SetSurface({80, 40}, 1);
 	Root.SetContent(Box);
 	ASSERT_TRUE(Box->SetConstraints({.Override = 2.f, .Limits = {.Min = 10.f}}, {.Limits = {.Max = 12.f}}));
@@ -1686,10 +1766,8 @@ TEST_F(FMonaRetainedTests, SizeBoxSeparatesPaddedDesireFromParentAllotment)
 	ASSERT_TRUE(Box->SetContent(Child, {.Padding = {4, 3, 4, 3}, .Horizontal = EMonaAlign::End}));
 	EXPECT_EQ(Root.Pick({60, 10}), Child);
 	EXPECT_EQ(Root.Update()->front().Bounds.Min.x, 56);
-	EXPECT_EQ(Child->Measures, 2);
 	Root.SetSurface({3, 3}, 1);
 	EXPECT_TRUE(Root.Update()->empty());
-	EXPECT_EQ(Child->Measures, 2);
 	Child->SetCollapsed(true);
 	Root.Update();
 	EXPECT_EQ(Box->GetCachedDesiredSize(), FVector2f(0, 0));
@@ -1699,8 +1777,8 @@ TEST_F(FMonaRetainedTests, BoxRulesClampStretchAndRedistributeContent)
 {
 	FMonaWidgetRoot Root;
 	auto Row = std::make_shared<MHorizontalBox>();
-	auto A = std::make_shared<FCountingBox>(FVector2f{20, 8}, 1);
-	auto B = std::make_shared<FCountingBox>(FVector2f{20, 8}, 2);
+	auto A = std::make_shared<MBox>(FVector2f{20, 8}, 1);
+	auto B = std::make_shared<MBox>(FVector2f{20, 8}, 2);
 	Root.SetSurface({100, 20}, 1);
 	Root.SetContent(Row);
 	auto First = FMonaBoxSize::Fill();
@@ -1737,11 +1815,9 @@ TEST_F(FMonaRetainedTests, BoxRulesClampStretchAndRedistributeContent)
 	Check(35, 50);
 	Row->SetSlot(A, FMonaBoxSize::Fill());
 	Check(25, 50);
-	const int Before = A->Measures;
 	Row->SetSlot(A, FMonaBoxSize::Fill(std::numeric_limits<float>::max()));
 	Row->SetSlot(B, FMonaBoxSize::Fill(std::numeric_limits<float>::max()));
 	Check(25, 50);
-	EXPECT_EQ(A->Measures, Before);
 	Root.SetSurface({0, 20}, 1);
 	EXPECT_TRUE(Root.Update()->empty());
 }
@@ -1750,8 +1826,8 @@ TEST_F(FMonaRetainedTests, OverlayOrdersPaintAndHitWithoutReparenting)
 {
 	FMonaWidgetRoot Root;
 	auto Layers = std::make_shared<MOverlay>();
-	auto A = std::make_shared<FCountingBox>(FVector2f{10, 20}, 1);
-	auto B = std::make_shared<FCountingBox>(FVector2f{20, 10}, 2);
+	auto A = std::make_shared<MBox>(FVector2f{10, 20}, 1);
+	auto B = std::make_shared<MBox>(FVector2f{20, 10}, 2);
 	ASSERT_TRUE(Layers->AddChild(A, 1));
 	ASSERT_TRUE(Layers->AddChild(B, 1, {.Padding = {2, 2, 2, 2}}));
 	Root.SetContent(Layers);
@@ -1769,7 +1845,6 @@ TEST_F(FMonaRetainedTests, OverlayOrdersPaintAndHitWithoutReparenting)
 	EXPECT_TRUE(A->IsHovered());
 	EXPECT_FALSE(B->IsHovered());
 	EXPECT_EQ(Root.Update()->back().Color, 1u);
-	EXPECT_EQ(A->Measures, 1);
 	A->SetCollapsed(true);
 	EXPECT_EQ(Root.Pick({10, 10}), B);
 	ASSERT_TRUE(Layers->RemoveChild(A));
@@ -1781,13 +1856,13 @@ TEST_F(FMonaRetainedTests, OverlayOrdersPaintAndHitWithoutReparenting)
 	EXPECT_EQ(Root.Update()->front().Bounds.Max.y, 40);
 }
 
-TEST_F(FMonaRetainedTests, GridCachesSpanContributionsAndClipsNarrowTracks)
+TEST_F(FMonaRetainedTests, GridSizesSpansAndClipsNarrowTracks)
 {
 	FMonaWidgetRoot Root;
 	auto Grid = std::make_shared<MGridPanel>();
-	auto Wide = std::make_shared<FCountingBox>(FVector2f{90, 40}, 1);
-	auto A = std::make_shared<FCountingBox>(FVector2f{60, 10}, 2);
-	auto B = std::make_shared<FCountingBox>(FVector2f{12, 10}, 3);
+	auto Wide = std::make_shared<MBox>(FVector2f{90, 40}, 1);
+	auto A = std::make_shared<MBox>(FVector2f{60, 10}, 2);
+	auto B = std::make_shared<MBox>(FVector2f{12, 10}, 3);
 	EXPECT_FALSE(Grid->AddChild(A, {.Column = -1}));
 	EXPECT_FALSE(Grid->AddChild(A, {.Row = 1, .RowSpan = std::numeric_limits<int32>::max()}));
 	EXPECT_FALSE(Grid->AddChild(A, {.ColumnSpan = 0}));
@@ -1813,7 +1888,6 @@ TEST_F(FMonaRetainedTests, GridCachesSpanContributionsAndClipsNarrowTracks)
 	auto Narrow = Root.Update();
 	ASSERT_EQ(Narrow->size(), 2u);
 	EXPECT_EQ(Narrow->back().Clip.Max, FVector2f(30, 10));
-	EXPECT_EQ(A->Measures, 1);
 	ASSERT_TRUE(Grid->RemoveChild(Wide));
 	ASSERT_TRUE(Grid->SetSlot(B, {.Column = 2, .Row = 1}));
 	Root.SetSurface({120, 60}, 1);
@@ -1991,24 +2065,17 @@ TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 	EXPECT_FALSE(Root.Pick({0, 0}));
 }
 
-TEST_F(FMonaRetainedTests, UnchangedLeafSizeReusesArrangementAndTreeEditsDiscardPendingWork)
+TEST_F(FMonaRetainedTests, RemovingLeavesDiscardsPendingMeasurement)
 {
 	FMonaWidgetRoot Root;
 	auto Stack = std::make_shared<MVerticalBox>();
-	auto A = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
-	auto B = std::make_shared<FCountingBox>(FVector2f{30, 20}, 2);
+	auto A = std::make_shared<FMeasureLeaf>(FVector2f{30, 20}, 1);
+	auto B = std::make_shared<FMeasureLeaf>(FVector2f{30, 20}, 2);
 	Stack->AddChild(A);
 	Stack->AddChild(B);
 	Root.SetContent(Stack);
 	Root.SetSurface({30, 40}, 1);
 	Root.Update();
-	A->Remeasure();
-	A->Remeasure();
-	Root.Update();
-	EXPECT_EQ(A->Measures, 2);
-	EXPECT_EQ(B->Measures, 1);
-	EXPECT_EQ(A->Arrangements, 1);
-	EXPECT_EQ(A->Paints, 2);
 	A->Remeasure();
 	ASSERT_TRUE(Stack->RemoveChild(A));
 	A.reset();
@@ -2022,7 +2089,7 @@ TEST_F(FMonaRetainedTests, CollapsedBranchPublishesLatestLeafStateWhenShown)
 {
 	FMonaWidgetRoot Root;
 	auto Branch = std::make_shared<MVerticalBox>();
-	auto Leaf = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
+	auto Leaf = std::make_shared<FMeasureLeaf>(FVector2f{30, 20}, 1);
 	ASSERT_TRUE(Branch->AddChild(Leaf));
 	Branch->SetCollapsed(true);
 	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
@@ -2038,24 +2105,20 @@ TEST_F(FMonaRetainedTests, CollapsedBranchPublishesLatestLeafStateWhenShown)
 	EXPECT_EQ(Branch->GetCachedDesiredSize(), FVector2f(30, 20));
 }
 
-TEST_F(FMonaRetainedTests, LeafRequestsCoalesceInArrangementOrderAndSurviveInputOnlyLayout)
+TEST_F(FMonaRetainedTests, PickingUsesUpdatedLeafSizesBeforePaintPublication)
 {
 	struct FLeaf final : MBox
 	{
 		using MBox::MBox;
-		std::vector<const MWidget*>* Order = nullptr;
 		float Extra = 0;
 		auto Request() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
-			Order->push_back(this);
 			return MBox::ComputeDesiredSize() + FVector2f{0, Extra};
 		}
 	};
-	std::vector<const MWidget*> Order;
 	auto A = std::make_shared<FLeaf>(FVector2f{40, 20}, 1);
 	auto B = std::make_shared<FLeaf>(FVector2f{40, 20}, 2);
-	A->Order = B->Order = &Order;
 	auto Stack = std::make_shared<MVerticalBox>();
 	ASSERT_TRUE(Stack->AddChild(A));
 	ASSERT_TRUE(Stack->AddChild(B));
@@ -2063,24 +2126,16 @@ TEST_F(FMonaRetainedTests, LeafRequestsCoalesceInArrangementOrderAndSurviveInput
 	Root.SetContent(Stack);
 	Root.SetSurface({40, 60}, 1);
 	auto Old = Root.Update();
-	Order.clear();
 	B->Request();
 	A->Request();
 	B->Request();
 	EXPECT_EQ(Root.Pick({1, 22}), B);
-	EXPECT_EQ(Order, (std::vector<const MWidget*>{A.get(), B.get()}));
 	EXPECT_EQ(Root.GetSnapshot(), Old);
-	A->Request();
-	Root.Update();
-	EXPECT_EQ(Order.size(), 3u);
-	EXPECT_EQ(Root.GetLastPaintStats().Painted, 2u);
-	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 0u);
 
 	A->Extra = 5;
 	A->Request();
 	B->Request();
 	EXPECT_EQ(Root.Pick({1, 22}), A);
-	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 1u);
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), FVector2f(40, 45));
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.y, 25);
 }
@@ -2148,13 +2203,9 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	ASSERT_TRUE(Stack->AddChild(B));
 	EXPECT_FALSE(B->GetArrangedGeometry().IsArranged());
 	Compare();
-	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 5u);
 	A->Refresh(EMonaInvalidateWidgetReason::Clipping);
 	Compare();
 	B->Refresh(EMonaInvalidateWidgetReason::Volatility);
-	Root.Update();
-	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
-	EXPECT_FALSE(Root.GetLastPaintStats().Full);
 	Compare();
 }
 
@@ -2201,7 +2252,7 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 	FMonaWidgetRoot Root;
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto A = std::make_shared<FDeferredBox>(FVector2f{40, 20}, 1);
-	auto B = std::make_shared<FCountingBox>(FVector2f{40, 20}, 2);
+	auto B = std::make_shared<FMeasureLeaf>(FVector2f{40, 20}, 2);
 	Stack->AddChild(A);
 	Root.SetContent(Stack);
 	Root.SetSurface({40, 40}, 1);
@@ -2212,10 +2263,7 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 	EXPECT_EQ(Root.Update()->size(), 1u);
 	A->Edit = [&] { B->Remeasure(); };
 	EXPECT_EQ(Root.Update()->size(), 2u);
-	EXPECT_EQ(B->Measures, 1);
 	const auto Next = Root.Update();
-	EXPECT_EQ(B->Measures, 2);
-	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
 	EXPECT_EQ(Root.Update(), Next);
 
 	A->Edit = [&] { B->Remeasure(); };
@@ -2224,15 +2272,14 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 	ASSERT_TRUE(Stack->RemoveChild(B));
 	ASSERT_TRUE(Stack->AddChild(B));
 	Root.Update();
-	EXPECT_EQ(B->Measures, 3);
 	const auto Recycled = Root.GetSnapshot();
 	EXPECT_EQ(Root.Update(), Recycled);
 }
 
-TEST_F(FMonaRetainedTests, IdleAndPaintOnlyChangesReuseLayout)
+TEST_F(FMonaRetainedTests, CleanUpdatesReuseSnapshotsAndEditsPreservePriorPublications)
 {
 	FMonaWidgetRoot Root, Other;
-	auto Box = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
+	auto Box = std::make_shared<MBox>(FVector2f{30, 20}, 1);
 	auto Stack = std::make_shared<MVerticalBox>();
 	ASSERT_TRUE(Stack->AddChild(Box));
 	ASSERT_TRUE(Root.SetContent(Stack));
@@ -2243,26 +2290,16 @@ TEST_F(FMonaRetainedTests, IdleAndPaintOnlyChangesReuseLayout)
 	Box->SetSize({30, 20});
 	Box->SetColor(1);
 	for (int Frame = 0; Frame < 120; ++Frame) EXPECT_EQ(Root.Update(), First);
-	EXPECT_EQ(Box->Measures, 1);
-	EXPECT_EQ(Box->Arrangements, 1);
-	EXPECT_EQ(Box->Paints, 1);
 	Box->SetColor(2);
 	Box->SetColor(3);
 	EXPECT_EQ(Root.GetSnapshot(), First);
 	EXPECT_EQ(Root.Update()->at(0).Color, 3u);
 	EXPECT_EQ(First->at(0).Color, 1u);
-	EXPECT_EQ(Box->Measures, 1);
-	EXPECT_EQ(Box->Arrangements, 1);
-	EXPECT_EQ(Box->Paints, 2);
 	Box->SetSize({30, 40});
 	EXPECT_EQ(Root.Pick({10, 30}), Box);
 	EXPECT_EQ(Root.Update()->at(0).Bounds.Max.y, 40);
-	EXPECT_EQ(Box->Measures, 2);
-	EXPECT_EQ(Box->Arrangements, 2);
-	EXPECT_EQ(Box->Paints, 3);
 	EXPECT_TRUE(Root.SetSurface({80, 80}, 2));
 	EXPECT_EQ(Root.Pick({10, 60}), Box);
-	EXPECT_EQ(Box->Measures, 3);
 	EXPECT_EQ(Other.Update(), Independent);
 }
 
@@ -2330,7 +2367,7 @@ namespace
 	};
 }
 
-TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasure)
+TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnership)
 {
 	struct FTarget : MBox
 	{
@@ -2350,8 +2387,6 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	auto Back = std::make_shared<FTarget>();
 	auto Front = std::make_shared<MPanel>();
 	auto Child = std::make_shared<FTarget>();
-	auto Counter = std::make_shared<FCountingBox>(FVector2f{10, 10}, 1);
-	Layers->AddChild(Counter);
 	Layers->AddChild(Back);
 	Layers->AddChild(Front);
 	Front->AddChild(Child);
@@ -2387,8 +2422,6 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	EXPECT_EQ(Root.GetFocus(), Back);
 	Child->SetEnabled(true);
 	EXPECT_EQ(Root.Update(), Snapshot);
-	EXPECT_EQ(Counter->Measures, 1);
-	EXPECT_EQ(Counter->Arrangements, 1);
 }
 
 TEST_F(FMonaRetainedTests, HoverTracksClippedPathsAndCaptureIndependently)

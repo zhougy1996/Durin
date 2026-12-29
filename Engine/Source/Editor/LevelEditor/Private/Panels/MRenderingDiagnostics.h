@@ -24,9 +24,10 @@ namespace Durin::LevelEditor
 	private:
 		enum class EPage { Overview, Scene, Graph };
 		auto ShowMetrics(const Diagnostics::FMetrics& Rows) -> void;
+		auto SelectPage(EPage Target) -> void;
 		auto ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void;
-		auto RebuildPasses(const FRDGCapture& Graph) -> void;
-		auto Inspect(const FRDGCapture& Graph) -> void;
+		auto RebuildPasses() -> void;
+		auto Inspect() -> void;
 
 		EPage Page = EPage::Overview;
 		bool Requested = false, Focus = true, Resources = false;
@@ -38,8 +39,6 @@ namespace Durin::LevelEditor
 		std::vector<std::shared_ptr<MLabel>> Labels, Values;
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MPassDiagram> Diagram;
-		std::optional<size_t> Selected, Inspected;
-		std::optional<uint64> DisplayedRevision;
-		bool ShowingResources = false;
+		std::shared_ptr<const FRDGCapture> DisplayedCapture;
 	};
 }

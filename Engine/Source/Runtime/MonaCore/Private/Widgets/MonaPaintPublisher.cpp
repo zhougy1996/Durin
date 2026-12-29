@@ -1,0 +1,124 @@
+#include "Widgets/MonaWidgetRoot.h"
+
+namespace Durin
+{
+	auto FMonaWidgetRoot::FPaintPublisher::Publish(FMonaWidgetRoot& Root) -> std::shared_ptr<const FMonaWindowElementList>
+	{
+		const auto& Snapshot = CachedElements.Snapshot;
+		const auto PopupStart = Root.Arrangement.PopupStart;
+		Root.bTraversing = true;
+		auto Output = std::make_shared<FMonaWindowElementList>();
+		if (Snapshot) Output->reserve(Snapshot->size());
+
+		// Revisions identify a publication across roots without retaining widgets or snapshots.
+		static std::atomic<uint64> NextRevision{1};
+		const auto Revision = NextRevision.fetch_add(1, std::memory_order_relaxed);
+		const bool Retain = !Root.GetMenuCount();
+		auto& Entries = Root.Invalidation.Widgets.Proxies;
+		const bool Full = Root.Invalidation.ConsumeFullPaint() || !Retain || !CachedElements.bRetained;
+		LastPaint = {Entries.size(), 0, Full};
+		FMonaCachedElementData Next;
+		Next.bRetained = Retain;
+		if (Retain) Next.Lists.reserve(Full ? PopupStart : CachedElements.Lists.size());
+
+		// Build each phase independently, then pack it into the new snapshot. Only
+		// offsets survive publication, so clean lists never pin an older window.
+		FMonaWindowElementList Scratch;
+		size_t CopyFrom = 0, CopyCount = 0;
+		auto FlushCopy = [&] {
+			if (!CopyCount) return;
+			const auto Begin = Snapshot->begin() + CopyFrom;
+			Output->insert(Output->end(), Begin, Begin + CopyCount);
+			CopyCount = 0;
+		};
+		auto PaintPhase = [&](FMonaWidgetProxy& Entry, FMonaWindowElementList& Out, bool Repaint, bool After) {
+			auto& Index = After ? Entry.After : Entry.Before;
+			if (!Repaint)
+			{
+				if (Index == SIZE_MAX) return;
+				const auto& Previous = CachedElements.Lists[Index];
+				if (CopyFrom + CopyCount != Previous.First) FlushCopy();
+				if (!CopyCount) CopyFrom = Previous.First;
+				Index = Next.Lists.size();
+				Next.Lists.push_back({Previous.Handle, Out.size() + CopyCount, Previous.Count});
+				CopyCount += Previous.Count;
+				return;
+			}
+			Index = SIZE_MAX;
+			auto Widget = Entry.Widget.lock();
+			if (!Widget) return;
+			Scratch.clear();
+			const auto& Geometry = Entry.Geometry;
+			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, Geometry.PaintClip);
+			else
+			{
+				++LastPaint.Painted;
+				Widget->OnPaint(Scratch, Geometry.Bounds, Geometry.PaintClip);
+			}
+			if (Scratch.empty()) return;
+			FlushCopy();
+			const auto First = Out.size();
+			Out.insert(Out.end(), std::make_move_iterator(Scratch.begin()), std::make_move_iterator(Scratch.end()));
+			if (Retain)
+			{
+				Index = Next.Lists.size();
+				Next.Lists.push_back({{Index, Revision}, First, Scratch.size()});
+			}
+		};
+
+		// A dirty ancestor affects inherited state. A dirty child leaves both
+		// phases of a clean parent intact, even if its output changes length.
+		auto PaintTree = [&](auto&& Self, size_t I, size_t End, FMonaWindowElementList& Out, bool Inherited) -> void {
+			while (I < End)
+			{
+				auto& Entry = Entries[I];
+				const auto Work = std::exchange(Entry.Work, EMonaWidgetUpdateFlags::None);
+				const bool Repaint = Inherited || Work != EMonaWidgetUpdateFlags::None;
+				PaintPhase(Entry, Out, Repaint, false);
+				if (I + 1 < Entry.SubtreeEnd)
+					Self(Self, I + 1, Entry.SubtreeEnd, Out, Inherited || Work == EMonaWidgetUpdateFlags::Paint);
+				PaintPhase(Entry, Out, Repaint, true);
+				I = Entry.SubtreeEnd;
+			}
+		};
+		PaintTree(PaintTree, 0, PopupStart, *Output, Full);
+		FlushCopy();
+		for (size_t I = 0; I < Root.GetMenuCount(); ++I)
+		{
+			auto& Menu = Root.Menus.Stack[I];
+			const auto End = I + 1 < Root.GetMenuCount() ? Root.Menus.Stack[I + 1].Start : Entries.size();
+			Menu.Layer = {};
+			if (!Root.PopupWorkArea)
+			{
+				PaintTree(PaintTree, Menu.Start, End, *Output, true);
+				continue;
+			}
+			auto Layer = std::make_shared<FMonaWindowElementList>();
+			PaintTree(PaintTree, Menu.Start, End, *Layer, true);
+			const auto Bounds = Menu.Content->GetArrangedClip();
+			for (auto& Element : *Layer)
+			{
+				Element.Bounds.Min -= Bounds.Min;
+				Element.Bounds.Max -= Bounds.Min;
+				Element.Clip.Min -= Bounds.Min;
+				Element.Clip.Max -= Bounds.Min;
+			}
+			Menu.Layer = {Bounds, std::move(Layer), Menu.Id};
+		}
+		const auto FeedbackStart = Output->size();
+		if (auto Handler = Root.DragHandler.lock())
+		{
+			const auto Geometry = Handler->GetArrangedGeometry();
+			Handler->OnPaintDragOver(*Output, Geometry.Bounds, Geometry.Clip);
+		}
+		if (Root.IsDragDropping() && Root.PointerPixels)
+			Root.Session.Event.Operation->OnPaint(*Output, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
+		if (Retain && Output->size() != FeedbackStart)
+			Next.Lists.push_back({{Next.Lists.size(), Revision}, FeedbackStart, Output->size() - FeedbackStart});
+		Next.Snapshot = std::move(Output);
+		CachedElements = std::move(Next);
+		Root.bTraversing = false;
+		Root.FlushEdits();
+		return Snapshot;
+	}
+}

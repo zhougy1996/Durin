@@ -34,6 +34,7 @@ namespace Durin
 		std::shared_ptr<MSizeBox> NameCell = std::make_shared<MSizeBox>();
 		std::shared_ptr<MTreeLabel> Name = std::make_shared<MTreeLabel>("");
 		std::shared_ptr<MTreeLabel> Caption = std::make_shared<MTreeLabel>("", &FMonaStyles::Caption);
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> LabelEnabled{true};
 		float ColumnWidth = 0;
 
 		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
@@ -97,10 +98,12 @@ namespace Durin
 		SetHighlightText({});
 	}
 
-	auto MTreeRow::SetLabelEnabled(bool Enabled) -> void
+	auto MTreeRow::SetLabelEnabled(TAttribute<bool> Enabled) -> void
 	{
-		Columns->Name->SetEnabled(Enabled);
-		Columns->Caption->SetEnabled(Enabled);
+		Columns->LabelEnabled.Assign(*Columns, std::move(Enabled), [Cells = Columns.get()](bool Value) {
+			Cells->Name->SetEnabled(Value);
+			Cells->Caption->SetEnabled(Value);
+		});
 	}
 
 	auto MTreeRow::OnInput(const FMonaInput& Event) -> FMonaReply

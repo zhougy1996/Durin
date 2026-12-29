@@ -41,29 +41,55 @@ namespace Durin::LevelEditor
 		};
 		std::vector<FNode> Nodes;
 
-		auto Add(size_t Index, ERDGPassType Type, const std::shared_ptr<MButton>& Button) -> void
+		std::optional<size_t> Selected;
+		std::function<void()> OnSelectionChanged;
+
+		auto Add(size_t Index, ERDGPassType Type) -> std::shared_ptr<MButton>
 		{
+			const auto Row = Nodes.size();
+			std::weak_ptr<MPassDiagram> Weak = std::static_pointer_cast<MPassDiagram>(shared_from_this());
+			auto Button = std::make_shared<MButton>([Weak, Row] {
+				if (auto Self = Weak.lock()) Self->Select(Row);
+			});
+			Button->SetOnHoverChanged([Weak, Row](bool Inside) {
+				if (auto Self = Weak.lock())
+				{
+					if (Inside) Self->Hovered = Row;
+					else if (Self->Hovered == Row) Self->Hovered.reset();
+					Self->UpdateHighlight();
+				}
+			});
 			Nodes.push_back({Index, Type, Button});
 			AppendChild(Button);
+			return Button;
 		}
 
-		auto Highlight(std::optional<size_t> Selection, bool Focus) -> void
+		auto Select(size_t Row) -> void
 		{
-			if (Selected != Selection)
-			{
-				if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::Tool);
-				Selected = Selection;
-				if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::CheckedTool);
-			}
-			auto Next = Focus ? Selection : std::nullopt;
-			if (Focus)
-				for (size_t I = 0; I < Nodes.size(); ++I)
-					if (Nodes[I].Button->IsHovered()) { Next = I; break; }
-			if (std::exchange(Active, Next) != Next) Invalidate(EMonaInvalidateWidgetReason::Paint);
+			if (Selected == Row) return;
+			if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::Tool);
+			Selected = Row;
+			Nodes[Row].Button->SetStyleRole(&FMonaStyles::CheckedTool);
+			UpdateHighlight();
+			if (OnSelectionChanged) OnSelectionChanged();
+		}
+
+		auto SetFocusDependencies(bool On) -> void
+		{
+			Focus = On;
+			UpdateHighlight();
 		}
 
 	private:
-		std::optional<size_t> Selected, Active;
+		bool Focus = true;
+		std::optional<size_t> Hovered, Active;
+
+		auto UpdateHighlight() -> void
+		{
+			const auto Next = Focus ? (Hovered ? Hovered : Selected) : std::nullopt;
+			if (std::exchange(Active, Next) != Next) Invalidate(EMonaInvalidateWidgetReason::Paint);
+		}
+
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
 			return {Gutter + 180, Step * Nodes.size()};
@@ -124,7 +150,7 @@ namespace Durin::LevelEditor
 		for (std::string_view Title : {"Overview", "Scene", "Render Graph"})
 		{
 			auto Tab = MButton::Create(std::string(Title), [Weak, Target = static_cast<EPage>(Tabs.size())] {
-				if (auto Self = Weak.lock()) Self->Page = Target;
+				if (auto Self = Weak.lock()) Self->SelectPage(Target);
 			});
 			Tab->SetName(FName(Title));
 			Tabs.push_back(Tab);
@@ -142,23 +168,42 @@ namespace Durin::LevelEditor
 		Find->AddChild(std::make_shared<MLabel>("Filter passes"));
 		Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 		Search->SetOnTextChanged([Weak](std::string_view) {
-			if (auto Self = Weak.lock()) Self->DisplayedRevision.reset();
+			if (auto Self = Weak.lock()) Self->RebuildPasses();
 		});
 		Search->SetName("PassFilter");
 		Find->AddChild(Search, FMonaBoxSize::Fill());
 		GraphBody->AddChild(Find);
 		auto Options = std::make_shared<MHorizontalBox>();
 		Options->AddChild(MCheckBox::Create("Focus dependencies", true, [Weak](bool On) {
-			if (auto Self = Weak.lock()) Self->Focus = On;
+			if (auto Self = Weak.lock())
+			{
+				Self->Focus = On;
+				if (Self->Diagram) Self->Diagram->SetFocusDependencies(On);
+			}
 		}));
 		Options->AddChild(MCheckBox::Create("Resources", false, [Weak](bool On) {
-			if (auto Self = Weak.lock()) Self->Resources = On;
+			if (auto Self = Weak.lock())
+			{
+				Self->Resources = On;
+				Self->Inspect();
+			}
 		}));
 		GraphBody->AddChild(Options);
 		DiagramSlot = std::make_shared<MSizeBox>();
 		Inspector = std::make_shared<MSizeBox>();
 		GraphBody->AddChild(MSplitter::Create(EMonaOrientation::Vertical,
 			{{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}), FMonaBoxSize::Fill());
+		SelectPage(Page);
+	}
+
+	auto FMonaRenderingDiagnostics::SelectPage(EPage Target) -> void
+	{
+		Page = Target;
+		Settings->SetCollapsed(Page != EPage::Overview);
+		for (size_t I = 0; I < Tabs.size(); ++I)
+			Tabs[I]->SetStyleRole(I == size_t(Page) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+		Metrics->SetCollapsed(Page == EPage::Graph);
+		GraphBody->SetCollapsed(Page != EPage::Graph || !DisplayedCapture);
 	}
 
 	auto FMonaRenderingDiagnostics::Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
@@ -166,13 +211,16 @@ namespace Durin::LevelEditor
 	{
 		const auto* Data = Graph.bAvailable ? Graph.Capture.get() : nullptr;
 		Capture->SetEnabled(!Pending);
-		Settings->SetCollapsed(Page != EPage::Overview);
 		Status->SetText(Pending ? (Rendering ? "Waiting for the next rendered frame..." : "Show the viewport to capture a frame.")
 			: Data ? std::format("Captured frame graph #{}", Graph.Revision) : "Frame graph unavailable");
-		for (size_t I = 0; I < Tabs.size(); ++I)
-			Tabs[I]->SetStyleRole(I == size_t(Page) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
-		Metrics->SetCollapsed(Page == EPage::Graph);
-		GraphBody->SetCollapsed(Page != EPage::Graph || !Data);
+		if (DisplayedCapture && DisplayedCapture.get() != Data)
+		{
+			DisplayedCapture.reset();
+			Diagram.reset();
+			DiagramSlot->SetContent({});
+			Inspector->SetContent({});
+			GraphBody->SetCollapsed(true);
+		}
 		if (Page == EPage::Graph)
 		{
 			if (Data) ShowGraph(Graph);
@@ -218,22 +266,18 @@ namespace Durin::LevelEditor
 	auto FMonaRenderingDiagnostics::ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void
 	{
 		const auto& Data = *Graph.Capture;
-		if (DisplayedRevision != Graph.Revision)
-		{
-			DisplayedRevision = Graph.Revision;
-			Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies",
-				Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size()));
-			Selected.reset();
-			Inspected.reset();
-			RebuildPasses(Data);
-			Inspect(Data);
-		}
-		Diagram->Highlight(Selected, Focus);
-		if ((!Resources && Selected != Inspected) || Resources != ShowingResources) Inspect(Data);
+		if (DisplayedCapture == Graph.Capture) return;
+		DisplayedCapture = Graph.Capture;
+		Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies",
+			Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size()));
+		RebuildPasses();
+		GraphBody->SetCollapsed(false);
 	}
 
-	auto FMonaRenderingDiagnostics::RebuildPasses(const FRDGCapture& Graph) -> void
+	auto FMonaRenderingDiagnostics::RebuildPasses() -> void
 	{
+		if (!DisplayedCapture) return;
+		const auto& Graph = *DisplayedCapture;
 		const FPassFilter Projection(Graph, Search->GetCurrentText());
 		Diagram = std::make_shared<MPassDiagram>();
 		std::vector<std::string> Tips(Projection.Passes.size());
@@ -247,19 +291,18 @@ namespace Durin::LevelEditor
 			Tips[From] += std::format("\nTo {} | {}", Graph.Passes[B].Name, Name);
 			Tips[To] += std::format("\nFrom {} | {}", Graph.Passes[A].Name, Name);
 		}
+		Diagram->SetFocusDependencies(Focus);
 		if (Projection.Passes.empty())
 		{
 			DiagramSlot->SetContent(std::make_shared<MLabel>("No passes match the filter."));
+			Inspect();
 			return;
 		}
 		for (size_t Index : Projection.Passes)
 		{
 			const auto Row = Projection.Rows[Index];
 			const auto& Pass = Graph.Passes[Index];
-			if (!Selected && Projection.Matches[Index]) Selected = Row;
-			auto Node = std::make_shared<MButton>([Weak = weak_from_this(), Row] {
-				if (auto Self = Weak.lock()) Self->Selected = Row;
-			});
+			auto Node = Diagram->Add(Index, Pass.Type);
 			auto Body = std::make_shared<MVerticalBox>();
 			Body->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
 				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption));
@@ -267,15 +310,20 @@ namespace Durin::LevelEditor
 			Node->SetContent(Body, {.Padding = {6, 0, 2, 0}, .Vertical = EMonaAlign::Center});
 			Node->SetStyleRole(&FMonaStyles::Tool);
 			Node->SetToolTipText(Pass.Name + Tips[Row]);
-			Diagram->Add(Index, Pass.Type, Node);
+			if (!Diagram->Selected && Projection.Matches[Index]) Diagram->Select(Row);
 		}
+		Diagram->OnSelectionChanged = [Weak = weak_from_this(), Source = std::weak_ptr(Diagram)] {
+			if (auto Self = Weak.lock(); Self && Self->Diagram == Source.lock() && !Self->Resources) Self->Inspect();
+		};
 		DiagramSlot->SetContent(Scroll(Diagram));
+		Inspect();
 	}
 
-	auto FMonaRenderingDiagnostics::Inspect(const FRDGCapture& Graph) -> void
+	auto FMonaRenderingDiagnostics::Inspect() -> void
 	{
-		Inspected = Selected;
-		ShowingResources = Resources;
+		if (!DisplayedCapture) return;
+		const auto& Graph = *DisplayedCapture;
+		const auto Selected = Diagram->Selected;
 		auto Body = std::make_shared<MVerticalBox>();
 		if (Resources)
 		{

@@ -16,7 +16,7 @@ namespace Durin
 		MONA_API auto SetItem(FMonaBrush Icon, std::string Text, std::string Caption = {}) -> void;
 		MONA_API auto SetHighlightText(std::string_view Match) -> void;
 		MONA_API auto SetEditor(const std::shared_ptr<MTextEntry>& Editor) -> void;
-		MONA_API auto SetLabelEnabled(bool Enabled) -> void;
+		MONA_API auto SetLabelEnabled(TAttribute<bool> Enabled) -> void;
 
 	private:
 		MONA_API auto ResetRow() -> void override;
