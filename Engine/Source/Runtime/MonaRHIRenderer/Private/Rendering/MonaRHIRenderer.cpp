@@ -22,7 +22,7 @@ namespace Durin::Mona
 	struct FMonaViewportInfo final : FRenderResource
 	{
 		FMonaViewportInfo(FViewportRHIRef Target, FIntPoint Extent, bool bInFullscreen, EViewportPresentationPolicy Policy)
-			: ViewportRHI(std::move(Target)), Resize{.SubmittedExtent = Extent}, bFullScreen(bInFullscreen), PresentationPolicy(Policy) {}
+			: ViewportRHI(std::move(Target)), SubmittedExtent(Extent), bFullScreen(bInFullscreen), PresentationPolicy(Policy) {}
 
 		auto GetFriendlyName() const -> std::string override { return "FMonaViewportInfo"; }
 
@@ -34,7 +34,15 @@ namespace Durin::Mona
 
 		FViewportRHIRef ViewportRHI;
 		std::shared_ptr<FSurfaceBuffers> Buffers;
-		FMonaViewportResizeState Resize;
+		FIntPoint SubmittedExtent;
+		std::optional<FIntPoint> PendingExtent;
+
+		auto QueueResize(FIntPoint Extent) -> void
+		{
+			if (Extent == SubmittedExtent) PendingExtent.reset();
+			else PendingExtent = Extent;
+		}
+
 		bool bFullScreen;
 		EViewportPresentationPolicy PresentationPolicy;
 	};
@@ -73,18 +81,20 @@ namespace Durin::Mona
 	FMonaRHIRenderer::~FMonaRHIRenderer() = default;
 
 	auto FMonaRHIRenderer::RegisterViewport(const MWindow& Window, FViewportRHIRef Target, FIntPoint Extent,
-		bool bFullscreen, EViewportPresentationPolicy Policy) -> FMonaViewportResizeState&
+		bool bFullscreen, EViewportPresentationPolicy Policy) -> void
 	{
 		require(Target && !HasViewport(Window));
 		auto Info = CreateRenderResource<FMonaViewportInfo>(std::move(Target), Extent, bFullscreen, Policy);
 		// Synthetic presentation targets can be queried without a running render thread.
 		if (IsRenderingThreadRunning()) Info->BeginInit_GameThread();
-		return WindowToViewportInfoMap.emplace(&Window, std::move(Info)).first->second->Resize;
+		WindowToViewportInfoMap.emplace(&Window, std::move(Info));
 	}
 
 	auto FMonaRHIRenderer::GetViewportResource(const MWindow& Window) -> FMonaResourceHandle
 	{
-		return MakeMonaResource(PrepareViewportForDraw(Window).GetReference());
+		const auto It = WindowToViewportInfoMap.find(&Window);
+		if (It == WindowToViewportInfoMap.end()) return {};
+		return MakeMonaResource(PrepareViewportForDraw(Window, *It->second).GetReference());
 	}
 
 	auto FMonaRHIRenderer::FlushCommands() -> void
@@ -168,7 +178,7 @@ namespace Durin::Mona
 		auto ViewportInfoIt = WindowToViewportInfoMap.find(Window.get());
 		if (ViewportInfoIt != WindowToViewportInfoMap.end())
 		{
-			ViewportInfoIt->second->Resize.QueueResize(ViewportExtent({static_cast<float>(Width), static_cast<float>(Height)}));
+			ViewportInfoIt->second->QueueResize(ViewportExtent({static_cast<float>(Width), static_cast<float>(Height)}));
 		}
 	}
 
@@ -209,13 +219,6 @@ namespace Durin::Mona
 			&& It->second->ViewportRHI && Receipt.IsPresented(Generation, It->second->ViewportRHI->GetPresentationIdentity());
 	}
 
-	auto FMonaRHIRenderer::PrepareViewportForDraw(const MWindow& Window) -> TRefCountPtr<FRHIViewport>
-	{
-		const auto It = WindowToViewportInfoMap.find(&Window);
-		if (It == WindowToViewportInfoMap.end()) return {};
-		return PrepareViewportForDraw(Window, *It->second);
-	}
-
 	auto FMonaRHIRenderer::PrepareViewportForDraw(const MWindow& Window, FMonaViewportInfo& Info) -> TRefCountPtr<FRHIViewport>
 	{
 		const auto Policy = GetPresentationPolicyOverride().value_or(Window.GetViewportPresentationPolicy());
@@ -230,9 +233,9 @@ namespace Durin::Mona
 		{
 			const auto Pixels = Window.GetViewportSize();
 			if (Pixels.x <= 0 || Pixels.y <= 0) return {};
-			Info.Resize.QueueResize(ViewportExtent(Pixels));
+			Info.QueueResize(ViewportExtent(Pixels));
 		}
-		if (const std::optional<FIntPoint> PendingExtent = Info.Resize.TakePendingResize())
+		if (const std::optional<FIntPoint> PendingExtent = std::exchange(Info.PendingExtent, std::nullopt))
 		{
 			// Retire old draws before replacing their back buffer on the execution thread.
 			uint64 FlushUs = 0;
@@ -254,8 +257,8 @@ namespace Durin::Mona
 			ResizeTimer.Stop();
 			DURIN_TRACE("Viewport resize window={} viewport={} old={}x{} next={}x{} flushUs={} resizeUs={}",
 				static_cast<const void*>(&Window), static_cast<void*>(Info.ViewportRHI.GetReference()),
-				Info.Resize.SubmittedExtent.x, Info.Resize.SubmittedExtent.y, PendingExtent->x, PendingExtent->y, FlushUs, ResizeUs);
-			Info.Resize.SubmittedExtent = *PendingExtent;
+				Info.SubmittedExtent.x, Info.SubmittedExtent.y, PendingExtent->x, PendingExtent->y, FlushUs, ResizeUs);
+			Info.SubmittedExtent = *PendingExtent;
 		}
 		return Info.ViewportRHI;
 	}

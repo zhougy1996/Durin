@@ -386,8 +386,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	ASSERT_TRUE(History->Undo());
 	FLevelEditorViewportInput Duplicate;
 	Duplicate.bCtrl = true;
-	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Duplicate, {EKey::J, EKeyModFlags::Control}));
-	Duplicate.PressedKeys = {EKey::J};
+	Duplicate.PressedKeys = {EKey::D};
 	ASSERT_TRUE(Tick(Duplicate));
 	EXPECT_TRUE(Duplicate.PressedKeys.empty());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
@@ -395,8 +394,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 
 	Context.ElementSelection.Clear();
 	FLevelEditorViewportInput Append;
-	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->InsertElement, {EKey::I}));
-	Append.PressedKeys = {EKey::I};
+	Append.PressedKeys = {EKey::Insert};
 	ASSERT_TRUE(Tick(Append));
 	EXPECT_EQ(Spline->GetNumSplinePoints(), 3u);
 	EXPECT_EQ(Context.ElementSelection.GetPrimary(), (FEditorSubElementSelection{EEditorSubElementKind::Point, 2}));

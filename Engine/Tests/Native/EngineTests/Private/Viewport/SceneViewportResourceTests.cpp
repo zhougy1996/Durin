@@ -91,9 +91,10 @@ namespace Durin
 				if (bAllowWindow) return MakeRefCount<FPresentationTestViewport>();
 				return {};
 			}
-			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override
+			auto RHIResizeViewport(FRHIViewport*, uint32 Width, uint32 Height, bool) -> void override
 			{
 				++ResizeCount;
+				LastResize = {static_cast<int32>(Width), static_cast<int32>(Height)};
 				if (OnResize) OnResize();
 			}
 			auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
@@ -160,6 +161,7 @@ namespace Durin
 			uint32 UploadCount = 0;
 			uint32 GPUIdleCount = 0;
 			uint32 ResizeCount = 0;
+			FIntPoint LastResize{};
 			std::function<void()> OnResize;
 			bool bCreatedOnRenderThread = true;
 		};
@@ -1319,7 +1321,7 @@ namespace Durin
 		const auto Primary = MakeRefCount<FPresentationTestViewport>();
 		const auto Auxiliary = MakeRefCount<FPresentationTestViewport>();
 		const auto Replacement = MakeRefCount<FPresentationTestViewport>();
-		auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
+		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
 		Renderer.RequestResize(Window, 1280, 720);
 		Renderer.SetPresentationPolicyOverride(EViewportPresentationPolicy::Unsynchronized);
 		const std::array Viewports{Direct, Offscreen};
@@ -1340,12 +1342,10 @@ namespace Durin
 			EXPECT_EQ(Viewport->QueryPresentation(0), EScenePresentationState::Pending);
 			EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		}
-		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Presented);
+		EXPECT_FALSE(Renderer.IsOutputPresented(MWindow{}, *Direct->GetOutputReceipt(), 17));
 		Widget->SetCollapsed(true);
 		EXPECT_EQ(Offscreen->QueryPresentation(17), EScenePresentationState::Pending);
 		Widget->SetCollapsed(false);
-		EXPECT_TRUE(Resize.PendingExtent.has_value());
-		EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
 		Renderer.OnWindowDestroyed(Window);
 		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 		for (const auto& Viewport : Viewports)
@@ -1727,16 +1727,15 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, MonaResizeDrainsEarlierFramesBeforeReplacingTheTarget)
 	{
-		class FWindowViewport final : public FRHIViewport
-		{
-		public:
-			auto GetBackBuffer(FRHICommandListImmediate&) -> FTextureRHIRef override { return {}; }
-			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
-		};
-		MWindow Window;
 		Mona::FMonaRHIRenderer Renderer;
-		auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, Window, MakeRefCount<FWindowViewport>(), {1000, 680});
-		Resize.QueueResize({900, 600});
+		auto Window = std::make_shared<MWindow>();
+		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FPresentationTestViewport>(), {1000, 680});
+		Renderer.RequestResize(Window, 800, 600);
+		Renderer.RequestResize(Window, 1000, 680);
+		EXPECT_TRUE(Renderer.GetViewportResource(*Window));
+		EXPECT_EQ(RHI.ResizeCount, 0u);
+		Renderer.RequestResize(Window, 800, 600);
+		Renderer.RequestResize(Window, 900, 600);
 		std::promise<void> Release;
 		auto Ready = Release.get_future().share();
 		std::atomic<bool> Consumed{false};
@@ -1754,12 +1753,13 @@ namespace Durin
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));
 			Release.set_value();
 		});
-		Renderer.PrepareViewportForDraw(Window);
+		EXPECT_TRUE(Renderer.GetViewportResource(*Window));
 		EXPECT_TRUE(bResizeAfterPriorFrame);
 		EXPECT_TRUE(bResizeOnRenderingThread);
+		EXPECT_EQ(RHI.LastResize, FIntPoint(900, 600));
 		EXPECT_EQ(RHI.ResizeCount, 1u);
-		Resize.QueueResize({900, 600});
-		Renderer.PrepareViewportForDraw(Window);
+		Renderer.RequestResize(Window, 900, 600);
+		EXPECT_TRUE(Renderer.GetViewportResource(*Window));
 		EXPECT_EQ(RHI.ResizeCount, 1u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 		Unblock.join();

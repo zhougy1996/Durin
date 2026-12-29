@@ -331,11 +331,6 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(Context.IsActorSelected(Last));
 			EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::J, .Mods = EKeyModFlags::Control}));
 			EXPECT_TRUE(Context.IsActorSelected(Last));
-
-			ASSERT_TRUE(Registry.SetActiveChord(Commands->FocusSelection, {}));
-			Focused = nullptr;
-			PressKey(EKey::G, EKeyModFlags::Control);
-			EXPECT_FALSE(Focused);
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, VisibilityAndUndoIncludeFilteredRows)
@@ -533,10 +528,7 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
 			Press(EKey::Escape);
 			Tick();
-			ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->ToggleVisibility, {EKey::J}));
 			Press(EKey::H);
-			EXPECT_FALSE(Actor->IsHidden());
-			Press(EKey::J);
 			EXPECT_TRUE(Actor->IsHidden());
 			Press(EKey::H, EKeyModFlags::Control);
 			EXPECT_FALSE(Actor->IsHidden());

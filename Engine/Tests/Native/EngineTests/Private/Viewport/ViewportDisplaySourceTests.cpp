@@ -4611,16 +4611,13 @@ TEST(FViewportPresentationTests, WindowPresentationQueryUsesOnlyTheCurrentWindow
 	auto Primary = MakeRefCount<FTestPresentationViewport>();
 	auto Auxiliary = MakeRefCount<FTestPresentationViewport>();
 	auto Replacement = MakeRefCount<FTestPresentationViewport>();
-	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
-	Renderer.RequestResize(Window, 1280, 720);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
 	Auxiliary->RecordSuccessfulPresentation();
 	EXPECT_FALSE(Query.IsWindowPresented(*Window));
 	Primary->RecordSuccessfulPresentation();
 	EXPECT_TRUE(Query.IsWindowPresented(*Window));
 	EXPECT_FALSE(Query.IsWindowPresented(OtherWindow));
 	EXPECT_EQ(Primary->RequestCount, 0u);
-	EXPECT_TRUE(Resize.PendingExtent.has_value());
-	EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
 	Renderer.OnWindowDestroyed(Window);
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 	EXPECT_FALSE(Query.IsWindowPresented(*Window));
@@ -4679,15 +4676,15 @@ TEST(FViewportDisplaySourceTests, AppliesGlobalPresentationOverrideWithoutReport
 		Durin::EViewportPresentationPolicy::BestEffort);
 	EXPECT_FALSE(Renderer.GetPresentationPolicyOverride());
 	Renderer.SetPresentationPolicyOverride(Durin::EViewportPresentationPolicy::Unsynchronized);
-	EXPECT_EQ(Renderer.PrepareViewportForDraw(Window).GetReference(), Viewport.GetReference());
+	EXPECT_TRUE(Renderer.GetViewportResource(Window));
 	EXPECT_EQ(Viewport->RequestedPolicy, Durin::EViewportPresentationPolicy::Unsynchronized);
 	EXPECT_EQ(Renderer.GetViewportPresentMode(Window), Durin::EViewportPresentMode::Fifo);
-	Renderer.PrepareViewportForDraw(Window);
+	Renderer.GetViewportResource(Window);
 	EXPECT_EQ(Viewport->RequestCount, 1u);
 	Viewport->ActualMode = Durin::EViewportPresentMode::Immediate;
 	EXPECT_EQ(Renderer.GetViewportPresentMode(Window), Durin::EViewportPresentMode::Immediate);
 	Renderer.SetPresentationPolicyOverride(Durin::EViewportPresentationPolicy::FramePaced);
-	Renderer.PrepareViewportForDraw(Window);
+	Renderer.GetViewportResource(Window);
 	EXPECT_EQ(Viewport->RequestedPolicy, Durin::EViewportPresentationPolicy::FramePaced);
 	EXPECT_EQ(Viewport->RequestCount, 2u);
 }
@@ -4811,43 +4808,12 @@ TEST(FViewportDisplaySourceTests, RetainedDrawReconcilesCachedFramebufferBeforeR
 	ASSERT_TRUE(Root.SetContent(Window));
 	Mona::FMonaRHIRenderer Renderer;
 	auto Viewport = MakeRefCount<FTestPresentationViewport>();
-	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Viewport);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Viewport);
 	Renderer.RequestResize(Window, 800, 600);
-	ASSERT_TRUE(Resize.PendingExtent);
 	Window->SetCachedViewportSize({0, 0});
-	EXPECT_FALSE(Renderer.PrepareViewportForDraw(*Window));
+	EXPECT_FALSE(Renderer.GetViewportResource(*Window));
 	Window->SetCachedViewportSize({640, 480});
-	EXPECT_EQ(Renderer.PrepareViewportForDraw(*Window).GetReference(), Viewport.GetReference());
-	EXPECT_FALSE(Resize.PendingExtent);
-}
-
-TEST(FViewportDisplaySourceTests, CoalescesWindowResizeRequestsUntilPrepared)
-{
-	Durin::Mona::FMonaViewportResizeState ViewportInfo;
-	ViewportInfo.SubmittedExtent = {640, 480};
-
-	ViewportInfo.QueueResize({640, 480});
-	EXPECT_FALSE(ViewportInfo.PendingExtent.has_value());
-
-	ViewportInfo.QueueResize({800, 600});
-	ViewportInfo.QueueResize({640, 480});
-	EXPECT_FALSE(ViewportInfo.TakePendingResize().has_value());
-
-	ViewportInfo.QueueResize({800, 600});
-	ViewportInfo.QueueResize({1024, 768});
-	ASSERT_TRUE(ViewportInfo.PendingExtent.has_value());
-	EXPECT_EQ(*ViewportInfo.PendingExtent, Durin::FIntPoint(1024, 768));
-
-	const std::optional<Durin::FIntPoint> PendingExtent =
-		ViewportInfo.TakePendingResize();
-	ASSERT_TRUE(PendingExtent.has_value());
-	EXPECT_EQ(*PendingExtent, Durin::FIntPoint(1024, 768));
-	EXPECT_FALSE(ViewportInfo.PendingExtent.has_value());
-	EXPECT_EQ(ViewportInfo.SubmittedExtent, Durin::FIntPoint(640, 480));
-
-	ViewportInfo.SubmittedExtent = *PendingExtent;
-	ViewportInfo.QueueResize({1024, 768});
-	EXPECT_FALSE(ViewportInfo.PendingExtent.has_value());
+	EXPECT_TRUE(Renderer.GetViewportResource(*Window));
 }
 
 #if defined(_WIN32)
@@ -6628,43 +6594,3 @@ TEST(FMonaControls, ThemeChangesUpdateColorsPaddingAndFontMetrics)
 	}
 }
 #endif
-
-TEST(FViewportDisplaySourceTests, WindowOutputQueryIsReadOnlyAndValidatesWindowGenerationAndReplacement)
-{
-	using namespace Durin;
-	auto Window = std::make_shared<MWindow>();
-	MWindow OtherWindow;
-	Mona::FMonaRHIRenderer Renderer;
-	const Mona::FMonaRenderer& Query = Renderer;
-	FViewportOutputReceipt Receipt;
-	Receipt.RecordProduced(17);
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-	auto Primary = MakeRefCount<FTestPresentationViewport>();
-	auto Auxiliary = MakeRefCount<FTestPresentationViewport>();
-	auto Replacement = MakeRefCount<FTestPresentationViewport>();
-	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
-	Renderer.RequestResize(Window, 1280, 720);
-	Renderer.SetPresentationPolicyOverride(EViewportPresentationPolicy::Unsynchronized);
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-	Receipt.RecordPresented(17, Auxiliary->GetPresentationIdentity());
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-	Receipt.RecordPresented(16, Primary->GetPresentationIdentity());
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-	Receipt.RecordPresented(17, Primary->GetPresentationIdentity());
-	for (int Poll = 0; Poll < 3; ++Poll)
-		EXPECT_TRUE(Query.IsOutputPresented(*Window, Receipt, 17));
-	EXPECT_TRUE(Resize.PendingExtent.has_value());
-	EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
-	EXPECT_EQ(Primary->RequestCount, 0u);
-	EXPECT_EQ(Primary->GetPresentationSerial(), 0u);
-	EXPECT_FALSE(Query.IsOutputPresented(OtherWindow, Receipt, 17));
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 0));
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 18));
-	Renderer.OnWindowDestroyed(Window);
-	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-	Receipt.RecordPresented(17, Replacement->GetPresentationIdentity());
-	EXPECT_TRUE(Query.IsOutputPresented(*Window, Receipt, 17));
-	Renderer.OnWindowDestroyed(Window);
-	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
-}

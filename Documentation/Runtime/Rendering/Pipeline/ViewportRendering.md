@@ -184,11 +184,12 @@ rate above the display refresh rate on every workload or system. Diagnostic
 evidence and the unresolved private display policy are recorded in the
 [Metal drawable pacing investigation](../../../Investigations/MetalUnsynchronizedDrawablePacing.md).
 
-Window resize follows a request/prepare boundary. Platform framebuffer callbacks
-overwrite the window's latest pending extent without enqueueing RHI work. Immediately
-before a window submits its draw, `PrepareViewportForDraw()` consumes
-that extent. When RenderThread is active, Mona drains previously accepted render
-and RHI commands before calling the main-thread `RHIResizeViewport()` interface.
+`RequestResize()` records the latest window size without enqueueing RHI work.
+Mona applies the size when a caller acquires the viewport resource or a retained
+window prepares to draw. Retained windows use the current framebuffer size and
+skip drawing when it has zero extent. Returning to the current size cancels a
+pending resize. When the render thread is active, Mona drains previously accepted
+render and RHI commands before calling `RHIResizeViewport()`.
 This keeps queued draws paired with their original back buffer even
 when a backend, such as Metal, replaces that buffer immediately. The barrier runs
 only for a new extent; ordinary frames and duplicate sizes do not add a wait, and
@@ -204,10 +205,8 @@ Internally, `FMonaRenderer::IsOutputPresented` matches the receipt against that
 window's current RHI viewport; missing/removed mappings and replaced-view receipts
 remain pending. Window-to-viewport lookup stays inside MonaRHIRenderer. Polling does not
 create a viewport, consume pending resize, change presentation policy, flush,
-enqueue work or count as a successful presentation. Receipt polling never calls
-`PrepareViewportForDraw()`. Intermediate native sizes do not accumulate as
-render commands. Backend modules do not acquire
-a RenderCore dependency for this ordering guarantee.
+enqueue work or count as a successful presentation. Backend modules do not
+acquire a RenderCore dependency for this ordering guarantee.
 
 On Windows, the native move/resize modal loop continues to request engine frames on
 its timer. Each modal continuation drains its render and RHI work before returning to

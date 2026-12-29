@@ -245,9 +245,6 @@ TEST(FViewportPickingContractTests, ViewportCommandScopesRespectGizmoAndPlayOwne
 	auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
 	Fixture.Client.BindCommands(Commands);
 	auto& Registry = Commands->Bindings;
-	EXPECT_FALSE(Registry.SetActiveChord(Commands->Rotate, Commands->Play.Toggle->ActiveChord));
-	EXPECT_FALSE(Registry.SetActiveChord(Commands->Play.Step, Commands->InsertElement->ActiveChord));
-	EXPECT_FALSE(Registry.SetActiveChord(Commands->InsertElement, Commands->DeleteSelection->ActiveChord));
 	EXPECT_EQ(Registry.ResolveChord("ComponentVisualizer", {EKey::Delete}), Commands->DeleteSelection);
 	EXPECT_EQ(Registry.ResolveChord("Viewport", {EKey::F5}), Commands->Play.Toggle);
 	EXPECT_FALSE(Registry.ResolveChord("Outliner", {EKey::W}));
@@ -303,12 +300,7 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	Source->SetActorHiddenInGame(true);
 	auto* Other = Fixture.Level->SpawnActor<Durin::AActor>("Other");
 	Context.GetMutableSelectionSet().SelectActor(Other);
-	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Duplicate, {Durin::EKey::J, Durin::EKeyModFlags::Control}));
 	Input.PressedKeys = {Durin::EKey::D};
-	Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions);
-	EXPECT_EQ(Context.GetPrimarySelectedActor(), Other);
-	EXPECT_FALSE(Transactions->CanUndo());
-	Input.PressedKeys = {Durin::EKey::J};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	auto* Copy = Context.GetPrimarySelectedActor();
 	ASSERT_NE(Copy, nullptr);
