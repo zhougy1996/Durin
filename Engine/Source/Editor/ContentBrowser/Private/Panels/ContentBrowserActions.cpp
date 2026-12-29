@@ -67,13 +67,11 @@ namespace Durin::ContentBrowser::Private
 					{
 						Row("Hard dependencies", std::format("{}", Data->Dependencies.size()));
 						Row("Soft dependencies", std::format("{}", Data->SoftDependencies.size()));
-						const FAssetReferenceIndex ReferenceIndex =
-							CaptureAssetReferenceIndex();
 						size_t HardReferencers = 0;
 						size_t SoftReferencers = 0;
 						size_t RedirectReferencers = 0;
 						for (const FAssetPackageReferenceEdge& Edge :
-							 ReferenceIndex.FindReferencers(Path))
+							 GetAssetReferencers(Path))
 							switch (Edge.Kind)
 							{
 							case EAssetReferenceKind::HardObject:
@@ -86,12 +84,6 @@ namespace Durin::ContentBrowser::Private
 						Row("Hard refs", std::format("{}", HardReferencers));
 						Row("Soft refs", std::format("{}", SoftReferencers));
 						Row("Redirect refs", std::format("{}", RedirectReferencers));
-						Row("Reference index", ReferenceIndex.IsComplete()
-							? "Complete"
-							: std::format(
-								"Incomplete ({} error{})",
-								ReferenceIndex.GetErrors().size(),
-								ReferenceIndex.GetErrors().size() == 1 ? "" : "s"));
 						if (Item.IsRedirector())
 						{
 							Row("Destination", ItemAttributes::RedirectDestination(Item).ToString());
@@ -285,9 +277,8 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (Path.IsValid())
 			{
-				const auto Index = CaptureAssetReferenceIndex();
 				std::set<std::string> Sources;
-				for (const auto& Edge : Index.FindReferencers(Path)) Sources.insert(Edge.SourcePackage.ToString());
+				for (const auto& Edge : GetAssetReferencers(Path)) Sources.insert(Edge.SourcePackage.ToString());
 				for (const auto& Source : Sources)
 					Add(Source, true, [this, Source] { RevealAsset(Source); }, {}, "Reveal Referencer");
 			}

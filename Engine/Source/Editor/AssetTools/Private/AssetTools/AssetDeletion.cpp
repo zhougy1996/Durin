@@ -1,5 +1,6 @@
 #include "Asset/RegistryOperations.h"
 #include "Asset/AssetWriteErrors.h"
+#include "AssetReferencerValidation.h"
 #include "AssetDeletionInternal.h"
 #include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
@@ -23,15 +24,26 @@ namespace Durin
 				"Only a prepared asset deletion job can execute."};
 		TGuardValue Busy(bBusy, true);
 		std::unordered_map<std::string, FXxHash128> ConfirmedBytes;
-		if (auto Error = ValidatePackages(ConfirmedBytes)) return Error;
+		if (auto Error = ValidatePackages(ConfirmedBytes))
+		{
+			bPrepared = false;
+			return Error;
+		}
 
 		// Release checks the revision, package identities, loading state and live
 		// references for the entire confirmed selection before retiring any graph.
 		std::vector<FPackageData> Packages;
 		Packages.reserve(Entries.size());
 		for (const auto& Entry : Entries) Packages.push_back(Entry.RegistryEntry);
-		if (auto Released = ReleasePackagesForRemoval(Packages, PreparedCatalog.Revision, Owners, true); !Released)
+		if (auto Released = ReleasePackagesForRemoval(Packages, PreparedReferences.Revision, Owners, true); !Released)
 			return std::move(Released.error());
+		if (GetAssetCatalogRevision() != PreparedReferences.Revision
+			|| std::ranges::any_of(Packages, IsAssetRegistryProjectionFenced, &FPackageData::PackagePath))
+		{
+			// Release callbacks have run. Never retry this attempt or start file removal.
+			bPrepared = false;
+			return UnifiedError::FError{AssetWriteErrors::StaleData, "Registry changed during release. Package files were retained."};
+		}
 		bExecuted = true;
 		bool bRemovedAny = false;
 		std::optional<UnifiedError::FError> DeleteError;
@@ -74,7 +86,7 @@ namespace Durin
 		}
 		else if (!Packages.empty())
 		{
-			auto Published = PublishPackageRemoval(Packages, PreparedCatalog.Revision);
+			auto Published = PublishPackageRemoval(Packages, PreparedReferences.Revision);
 			if (Published) return {};
 			DeleteError = std::move(Published.error());
 			const bool bRegistryUpdatePending = !DeleteError->Is({"File", "IoError"}) && MissingFileCount == ConfirmedBytes.size();
@@ -111,19 +123,18 @@ namespace Durin
 			SortedPaths.end());
 		const std::unordered_set<FPackagePath> DeletionSet(
 			SortedPaths.begin(), SortedPaths.end());
-		// Interactive scans already own a snapshot. A changed revision invalidates the whole analysis.
-		if (ReferenceScan && ReferenceScan->Snapshot.Revision != GetAssetCatalogRevision())
+		PreparedReferences = ReferenceScan ? std::move(ReferenceScan->Snapshot) : CaptureAssetReferencers(SortedPaths);
+		auto& Snapshot = PreparedReferences;
+		if (!AssetToolsPrivate::RevalidateReferencers(Snapshot))
 		{
-			Feedback.Error("Asset registry changed during deletion analysis.");
+			Feedback.Error("Deletion participants changed during analysis.");
 			return false;
 		}
-		auto Snapshot = ReferenceScan ? std::move(ReferenceScan->Snapshot) : CaptureAssetRegistrySnapshot();
-		PreparedCatalog = std::move(Snapshot.Catalog);
 
 		std::vector<std::string> Errors;
 		for (const FPackagePath& Path : SortedPaths)
 		{
-			const auto* Data = PreparedCatalog.FindExact(Path);
+			const auto* Data = Snapshot.FindExact(Path);
 			if (!Path.IsValid() || !Data)
 			{
 				Errors.push_back(std::format("Asset {} was not found.", Path.ToString()));
@@ -146,17 +157,19 @@ namespace Durin
 		FPackagePath BlockedPackage;
 		if (const auto References = ValidatePackageRemovalReferences(SortedPaths, &BlockedPackage, Owners); !References)
 			Errors.push_back(std::format("Asset {} cannot be deleted. {}", BlockedPackage.ToString(), References.error().ToString()));
-		for (const auto& Entry : Entries)
-			CompanionScope.insert(CompanionScope.end(), Entry.CompanionFiles.begin(), Entry.CompanionFiles.end());
-
 		if (auto Result = Settings.Read(); !Result) Errors.push_back(Result.error().ToString());
 
-		const auto& ReferenceIndex = Snapshot.References;
 		std::vector<std::string> Warnings;
 		for (const auto& Path : SortedPaths)
 		{
 			std::unordered_set<FPackagePath> SoftReferencers;
-			for (const auto& Edge : ReferenceIndex.FindReferencers(Path))
+			const auto Incoming = Snapshot.Incoming.find(Path);
+			if (Incoming == Snapshot.Incoming.end())
+			{
+				Feedback.Error("The deletion selection changed during reference analysis.");
+				return false;
+			}
+			for (const auto& Edge : Incoming->second)
 			{
 				if (DeletionSet.contains(Edge.SourcePackage)) continue;
 				if (Edge.Kind == EAssetReferenceKind::SoftObject)
@@ -164,7 +177,7 @@ namespace Durin
 					SoftReferencers.insert(Edge.SourcePackage);
 					continue;
 				}
-				const auto* Other = PreparedCatalog.FindExact(Edge.SourcePackage);
+				const auto* Other = Snapshot.FindExact(Edge.SourcePackage);
 				// Redirect hard blockers have dedicated actionable closure diagnostics.
 				if (!Other || (!Other->TopLevelAssets.empty() && std::ranges::all_of(Other->TopLevelAssets, &FAssetData::IsRedirector))) continue;
 				Errors.push_back(std::format("Asset {} is referenced by {}.", Path.ToString(), Edge.SourcePackage.ToString()));
@@ -173,24 +186,31 @@ namespace Durin
 				Warnings.push_back(std::format(
 					"Deleting {} leaves {} package(s) with dangling soft references. Review the referencers before confirming.",
 					Path.ToString(), SoftReferencers.size()));
-			if (Path == SortedPaths.front() && !ReferenceIndex.IsComplete())
-				Warnings.push_back(std::format(
-					"The package reference index is incomplete ({} error{}), so soft-reference warning counts may be incomplete.",
-					ReferenceIndex.GetErrors().size(), ReferenceIndex.GetErrors().size() == 1 ? "" : "s"));
 		}
 
+		std::vector<std::filesystem::path> CompanionScope;
 		std::unordered_map<std::string, std::vector<FPackagePath>> CompanionOwners;
 		for (const auto& Entry : Entries)
 			for (const auto& File : Entry.CompanionFiles)
+			{
+				CompanionScope.push_back(File);
 				CompanionOwners[File.generic_string()].push_back(Entry.RegistryEntry.PackagePath);
+			}
 		if (!CompanionScope.empty())
 		{
-			for (const auto& [OwnerPath, OwnerData] : PreparedCatalog.Assets)
+			// A shared file need not imply a package reference.
+			auto Catalog = CaptureCompanionCandidates(CompanionScope);
+			if (Catalog.Revision != PreparedReferences.Revision)
+			{
+				Feedback.Error("Asset registry changed during companion inspection.");
+				return false;
+			}
+			for (auto& [OwnerPath, OwnerData] : Catalog.Assets)
 			{
 				if (DeletionSet.contains(OwnerPath)) continue;
-				if (!AssetToolsPrivate::MayOwnCompanionInRoots(OwnerData, CompanionScope)) continue;
+				const auto& Candidate = CompanionCandidates.emplace(OwnerPath, std::move(OwnerData)).first->second;
 				std::vector<std::filesystem::path> Files;
-				if (AssetToolsPrivate::InspectAssetCompanionFiles(OwnerData, Files)) continue;
+				if (AssetToolsPrivate::InspectAssetCompanionFiles(Candidate, Files)) continue;
 				for (const std::filesystem::path& File : Files)
 					CompanionOwners[File.generic_string()].push_back(OwnerPath);
 				OutsideCompanions.emplace(OwnerPath, std::move(Files));
@@ -258,15 +278,28 @@ namespace Durin
 	}
 
 	auto FAssetDeleteModel::FImpl::ValidatePackages(
-		std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) const -> std::optional<UnifiedError::FError>
+		std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) -> std::optional<UnifiedError::FError>
 	{
 		if (GetAssetRuntimeConfiguration().IsCooked())
 			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked content cannot be deleted."};
-		// Catalog publications include reference facts. An unchanged revision keeps
-		// the confirmed alias closure and warnings valid; files and settings have
-		// independent lifetimes and must still be checked below.
-		if (GetAssetCatalogRevision() != PreparedCatalog.Revision)
-			return UnifiedError::FError{AssetWriteErrors::StaleData, "The asset Registry changed after deletion confirmation."};
+		const auto PreviousRevision = PreparedReferences.Revision;
+		if (!AssetToolsPrivate::RevalidateReferencers(PreparedReferences))
+			return UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion participants changed after confirmation."};
+		if (PreviousRevision != PreparedReferences.Revision)
+		{
+			// Partial exports use a separate per-file ownership check during analysis.
+			if (!Partial.empty())
+				return UnifiedError::FError{AssetWriteErrors::StaleData, "Reconfirm partial exports after catalog changes."};
+			std::vector<std::filesystem::path> Scope;
+			for (const auto& Entry : Entries) Scope.append_range(Entry.CompanionFiles);
+			if (!Scope.empty())
+			{
+				auto Current = CaptureCompanionCandidates(Scope);
+				for (const auto& Entry : Entries) Current.Assets.erase(Entry.RegistryEntry.PackagePath);
+				if (Current.Revision != PreparedReferences.Revision || Current.Assets != CompanionCandidates)
+					return UnifiedError::FError{AssetWriteErrors::StaleData, "Potential companion owners changed after confirmation."};
+			}
+		}
 		for (const auto& Entry : Entries)
 		{
 			std::vector<std::filesystem::path> Files;
@@ -275,18 +308,11 @@ namespace Durin
 				return UnifiedError::FError{AssetWriteErrors::StaleData, "Selected companion files changed after confirmation."};
 		}
 		std::unordered_map<FPackagePath, std::vector<std::filesystem::path>> Companions;
-		if (!CompanionScope.empty())
+		for (const auto& [Path, Data] : CompanionCandidates)
 		{
-			for (const auto& [Path, Data] : PreparedCatalog.Assets)
-			{
-				if (std::ranges::any_of(Entries, [&](const auto& Entry) {
-					return Entry.RegistryEntry.PackagePath == Path;
-				})) continue;
-				if (!AssetToolsPrivate::MayOwnCompanionInRoots(Data, CompanionScope)) continue;
-				std::vector<std::filesystem::path> Files;
-				if (AssetToolsPrivate::InspectAssetCompanionFiles(Data, Files)) continue;
-				Companions.emplace(Path, std::move(Files));
-			}
+			std::vector<std::filesystem::path> Files;
+			if (AssetToolsPrivate::InspectAssetCompanionFiles(Data, Files)) continue;
+			Companions.emplace(Path, std::move(Files));
 		}
 		if (Companions != OutsideCompanions)
 			return UnifiedError::FError{AssetWriteErrors::StaleData, "Companion ownership changed after confirmation."};
@@ -325,9 +351,8 @@ namespace Durin
 		bExecuted = false;
 		Entries.clear();
 		ConfirmationWarnings.clear();
-		CompanionScope.clear();
 		Residents.clear();
-		PreparedCatalog = {};
+		CompanionCandidates.clear();
 		Settings = {};
 		OutsideCompanions.clear();
 		TGuardValue Busy(bBusy, true);

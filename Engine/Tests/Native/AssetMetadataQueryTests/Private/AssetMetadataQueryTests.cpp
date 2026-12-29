@@ -58,36 +58,6 @@ namespace
 			.LastWriteTimeTicks = 42};
 	}
 
-	auto RebuildPackageProjection(FAssetRegistryPublication& Publication) -> void
-	{
-		Publication.ReferenceEdges.clear();
-		Publication.ReferenceFingerprints.clear();
-		for (const auto& [Path, Data] : Publication.Assets)
-		{
-			const FAssetPackageFingerprint Fingerprint{
-				.FileSize = Data.FileSize,
-				.LastWriteTimeTicks = Data.LastWriteTimeTicks,
-				.ReaderVersion = Data.FormatVersion};
-			Publication.ReferenceFingerprints.emplace(Path, Fingerprint);
-			auto Add = [&](EAssetReferenceKind Kind, const Durin::FPackagePath& Target) {
-				Publication.ReferenceEdges.push_back({.SourcePackage = Path,
-					.SourceFingerprint = Fingerprint, .Kind = Kind,
-					.TargetPath = Target});
-			};
-			VisitAssetPackageReferences(Data, Add);
-		}
-		std::ranges::sort(Publication.ReferenceEdges,
-			[](const FAssetPackageReferenceEdge& Left,
-				const FAssetPackageReferenceEdge& Right) {
-				return std::tuple(Left.TargetPath.ToString(),
-					Left.SourcePackage.GetView(), Left.Kind)
-					< std::tuple(Right.TargetPath.ToString(),
-						Right.SourcePackage.GetView(), Right.Kind);
-			});
-		Publication.ReferenceErrors.clear();
-		Publication.bReferenceIndexComplete = true;
-	}
-
 	TEST(FAssetMetadataQueryTests, PublishesWholeStateAgainstExpectedRevision)
 	{
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
@@ -98,7 +68,6 @@ namespace
 		FAssetRegistryPublication First = CaptureAssetRegistryPublication();
 		const uint64 Revision = First.ExpectedRevision;
 		First.Assets.insert_or_assign(Path, MakeAssetData(Path));
-		RebuildPackageProjection(First);
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(First)));
 		EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);
 		ASSERT_TRUE(FindPackageExact(Path));
@@ -113,11 +82,14 @@ namespace
 		EXPECT_EQ(Rejected.Context.Expected, Revision);
 		EXPECT_TRUE(FindPackageExact(Path));
 
-		FAssetRegistryPublication Incomplete = CaptureAssetRegistryPublication();
-		Incomplete.bReferenceIndexComplete = false;
-		const auto IncompleteResult = PublishAssetRegistryPublication(std::move(Incomplete));
-		EXPECT_EQ(IncompleteResult.Error, EAssetRegistryError::StaleData);
-		EXPECT_EQ(IncompleteResult.Context.Reason, EAssetRegistryFailure::IncompleteProjection);
+		auto Invalid = CaptureAssetRegistryPublication();
+		Invalid.Assets.at(Path).ObjectCount = 0;
+		const auto Failure = PublishAssetRegistryPublication(std::move(Invalid));
+		EXPECT_EQ(Failure.Error, EAssetRegistryError::CorruptFile);
+		EXPECT_EQ(Failure.Context.Reason, EAssetRegistryFailure::InconsistentMetadata);
+		const auto Prior = FindPackageExact(Path);
+		ASSERT_TRUE(Prior);
+		EXPECT_EQ(Prior->ObjectCount, 1u);
 		EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);
 	}
 
@@ -135,7 +107,6 @@ namespace
 			FAssetRegistryPublication Publication = Base;
 			FPackageData Data = MakeAssetData(InAssetPathValue);
 			Publication.Assets.insert_or_assign(InAssetPathValue, std::move(Data));
-			RebuildPackageProjection(Publication);
 			if (PublishAssetRegistryPublication(std::move(Publication))) ++Successes;
 		};
 		std::thread First([&] { Publish(FirstPath); });
@@ -144,9 +115,66 @@ namespace
 		Second.join();
 		EXPECT_EQ(Successes.load(), 1u);
 		EXPECT_EQ(GetAssetCatalogRevision(), Revision + 1);
-		const FAssetRegistrySnapshot Snapshot = CaptureAssetRegistrySnapshot();
-		EXPECT_EQ(Snapshot.Revision, Snapshot.Catalog.Revision);
-		EXPECT_EQ(Snapshot.Revision, Snapshot.References.GetRevision());
+		const auto Snapshot = CaptureAssetReferencers(std::array{FirstPath, SecondPath});
+		EXPECT_EQ(Snapshot.Revision, Revision + 1);
+		EXPECT_NE(Snapshot.FindExact(FirstPath) == nullptr, Snapshot.FindExact(SecondPath) == nullptr);
+	}
+
+	TEST(FAssetMetadataQueryTests, IncomingQueriesKeepMissingTargetsAndOwnOneRevision)
+	{
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/MetadataTests/", "MetadataTests/");
+		FPackagePath Source, Target, Empty;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/Source", Source));
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/Target", Target));
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/Empty", Empty));
+		auto Data = MakeAssetData(Source, {Target}, {Target});
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
+			.Adds = {Data, MakeAssetData(Target), MakeAssetData(Empty)}}));
+		const auto Prior = CaptureAssetReferencers(std::array{Target, Empty, Target});
+		EXPECT_TRUE(Prior.Incoming.at(Empty).empty());
+		EXPECT_FALSE(Prior.Incoming.contains(Source));
+		EXPECT_EQ(Prior.Incoming.at(Target).size(), 2u);
+		ASSERT_TRUE(TryCaptureAssetPackagesAtRevision({Source}, Prior.Revision));
+
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Prior.Revision, .Removes = {Target}}));
+		EXPECT_FALSE(TryCaptureAssetPackagesAtRevision({Source}, Prior.Revision));
+		EXPECT_TRUE(Prior.FindExact(Target));
+		const auto Missing = CaptureAssetReferencers(std::array{Target});
+		EXPECT_FALSE(Missing.FindExact(Target));
+		EXPECT_TRUE(Missing.FindExact(Source));
+		EXPECT_EQ(Missing.Incoming.at(Target), Prior.Incoming.at(Target));
+
+		++Data.FileSize;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Missing.Revision,
+			.Adds = {MakeAssetData(Target)}, .Replaces = {Data}}));
+		EXPECT_EQ(GetAssetReferencers(Target), Prior.Incoming.at(Target));
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Source}}));
+		EXPECT_TRUE(GetAssetReferencers(Target).empty());
+	}
+
+	TEST(FAssetMetadataQueryTests, UpstreamQueryStopsAtRedirectCyclesAndIncludesSharedOwners)
+	{
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/MetadataTests/", "MetadataTests/");
+		FPackagePath A, B, Owner;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/A", A));
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/B", B));
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/Owner", Owner));
+		auto Alias = [](const FPackagePath& From, const FPackagePath& To) {
+			auto Data = MakeAssetData(From, {To});
+			auto& Asset = Data.TopLevelAssets.front();
+			Asset.AssetClassName = "Durin::DAssetRedirector";
+			EXPECT_TRUE(FSoftObjectPath::TryCreate(To.ToString() + ".Asset", Asset.RedirectDestination));
+			return Data;
+		};
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
+			.Adds = {Alias(A, B), Alias(B, A), MakeAssetData(Owner, {A, B})}}));
+		const auto Query = CaptureAssetReferencers(std::array{A}, EAssetReferencerScope::UpstreamRedirectors);
+		EXPECT_EQ(Query.Incoming.size(), 2u);
+		EXPECT_TRUE(Query.FindExact(Owner));
+		for (const auto& Target : {A, B})
+			EXPECT_EQ(Query.Incoming.at(Target), GetAssetReferencers(Target));
 	}
 
 	TEST(FAssetMetadataQueryTests, CapturesOnlyRevisionConsistentTransitiveDependencies)
@@ -167,7 +195,6 @@ namespace
 			MakeAssetData(Root, {Dependency}));
 		Publication.Assets.insert_or_assign(Dependency, MakeAssetData(Dependency));
 		Publication.Assets.insert_or_assign(Unrelated, MakeAssetData(Unrelated));
-		RebuildPackageProjection(Publication);
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 
 		const FAssetDependencyClosureSnapshot Closure =
@@ -207,12 +234,15 @@ namespace
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(TargetPath.ToString() + ".Asset",
 			Redirect.TopLevelAssets.front().RedirectDestination));
 		Publication.Assets.insert_or_assign(RedirectPath, std::move(Redirect));
-		RebuildPackageProjection(Publication);
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
-		const FAssetReferenceIndex Index = CaptureAssetReferenceIndex();
-		EXPECT_EQ(Index.FindTargets(SourcePath),
-			(std::vector<Durin::FPackagePath>{TargetPath, SoftPath}));
-		const auto Referencers = Index.FindReferencers(TargetPath);
+		const auto Query = CaptureAssetReferencers(std::array{TargetPath, SoftPath}, EAssetReferencerScope::UpstreamRedirectors);
+		EXPECT_TRUE(Query.Incoming.at(RedirectPath).empty());
+		EXPECT_FALSE(Query.Incoming.contains(SourcePath));
+		const auto& Soft = Query.Incoming.at(SoftPath);
+		ASSERT_EQ(Soft.size(), 1u);
+		EXPECT_EQ(Soft.front().SourcePackage, SourcePath);
+		EXPECT_EQ(Soft.front().Kind, EAssetReferenceKind::SoftObject);
+		const auto& Referencers = Query.Incoming.at(TargetPath);
 		ASSERT_EQ(Referencers.size(), 2u);
 		EXPECT_EQ(std::ranges::count(Referencers,
 			EAssetReferenceKind::HardObject, &FAssetPackageReferenceEdge::Kind), 1);
@@ -289,7 +319,6 @@ namespace
 		ASSERT_TRUE(FPackagePath::TryCreate("/QueryOverride/Asset", Path));
 		auto Publication = CaptureAssetRegistryPublication();
 		Publication.Assets.insert_or_assign(Path, MakeAssetData(Path));
-		RebuildPackageProjection(Publication);
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 		FTopLevelAssetPath AssetPath;
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Asset", AssetPath));
@@ -412,7 +441,6 @@ namespace
 		const auto AssetPath = Disk.TopLevelAssets.front().AssetPath;
 		Disk.TopLevelAssets.front().AssetClassName = DObject::StaticClass()->GetQualifiedName().ToString();
 		Publication.Assets.insert_or_assign(Path, std::move(Disk));
-		RebuildPackageProjection(Publication);
 		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 		FQueryEvents Events;
 		auto ExpectModified = [&] {

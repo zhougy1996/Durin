@@ -13,11 +13,9 @@ namespace Durin
 		case EAssetRegistryFailure::None: return {};
 		case EAssetRegistryFailure::MissingRoot: return std::format("The Asset Registry has no entry for dependency root '{}'.", Context.Path);
 		case EAssetRegistryFailure::MissingDependency: return std::format("The Asset Registry has no entry for dependency '{}'.", Context.Path);
-		case EAssetRegistryFailure::IncompleteProjection: return "Asset registry publication requires a complete catalog/reference projection.";
+		case EAssetRegistryFailure::ScanReferenceLimit: return std::format("Asset registry scan exceeds the limit of {} distinct package references.", Context.Expected);
 		case EAssetRegistryFailure::InconsistentMetadata: return "Asset registry publication contains inconsistent package metadata.";
 		case EAssetRegistryFailure::InvalidPublicationAssets: return "Asset registry publication contains invalid exact asset metadata.";
-		case EAssetRegistryFailure::FingerprintMismatch: return "Asset registry publication fingerprint drifted from catalog metadata.";
-		case EAssetRegistryFailure::EdgeMismatch: return "Asset registry publication package edges drifted from catalog metadata.";
 		case EAssetRegistryFailure::InvalidAdd: return "Asset registry delta Add path is invalid, duplicated, or occupied.";
 		case EAssetRegistryFailure::InvalidReplace: return "Asset registry delta Replace path is invalid, duplicated, or missing.";
 		case EAssetRegistryFailure::InvalidRemove: return "Asset registry delta Remove path is invalid, duplicated, or missing.";

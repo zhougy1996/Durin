@@ -289,10 +289,7 @@ namespace Durin
 		if (ErrorCode)
 			return Error(AssetWriteErrors::IoError,
 				"The asset package size could not be read for admission.");
-		const auto Expected = CaptureAssetRegistryPublication();
-		if (!Expected.bReferenceIndexComplete || !Expected.ReferenceErrors.empty())
-			return Error(AssetWriteErrors::StaleData, "Asset metadata cannot publish while the reference index is incomplete.");
-		if (auto Published = PublishAssetRegistryDelta({.ExpectedRevision = Expected.ExpectedRevision,
+		if (auto Published = PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
 			.Adds = {BuildSavedAssetMetadata(Header, PhysicalPath, FileSize, LastWriteTime)}}); !Published)
 			return std::unexpected(Durin::ToError(Published));
 		return {};

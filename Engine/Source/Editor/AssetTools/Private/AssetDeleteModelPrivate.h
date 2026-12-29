@@ -18,7 +18,7 @@ namespace Durin
 			explicit FDeleteReferenceScan(std::span<DObject* const> Roots);
 			auto References(const FPackagePath& Source, const FTopLevelAssetPath& Target) -> bool;
 
-			FAssetRegistrySnapshot Snapshot = CaptureAssetRegistrySnapshot();
+			FAssetReferencerQuery Snapshot;
 			std::unordered_set<FTopLevelAssetPath> ExcludedOwners;
 			std::unordered_map<FPackagePath, std::optional<std::unordered_set<FTopLevelAssetPath>>> Targets;
 		};
@@ -42,7 +42,7 @@ namespace Durin
 		struct FShape { FWeakObjectPtr Package; bool bWasDirty; std::vector<DObject*> Exports; };
 		std::vector<FShape> Shapes;
 		std::unordered_map<std::string, FXxHash128> Bytes;
-		uint64 RegistryRevision = 0;
+		FAssetReferencerQuery PreparedReferences;
 		size_t Scanned = 0;
 		std::optional<AssetToolsPrivate::FDeleteReferenceScan> ReferenceScan;
 		int32 Deleted = 0;
@@ -53,20 +53,19 @@ namespace Durin
 		ASSETTOOLS_API auto PreparePackages(std::vector<FPackagePath> Paths, FFeedbackContext* Warn = nullptr) -> bool;
 		ASSETTOOLS_API auto DeletePackages() -> std::optional<UnifiedError::FError>;
 
-		auto ValidatePackages(std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) const
+		auto ValidatePackages(std::unordered_map<std::string, FXxHash128>& ConfirmedBytes)
 			-> std::optional<UnifiedError::FError>;
 
 		auto ScanPackages(std::vector<FPackagePath> SortedPaths, FFeedbackContext& Feedback) -> bool;
 
 		AssetToolsPrivate::FProjectReferences Settings;
 		std::vector<FAssetDeletionEntry> Entries;
-		std::vector<std::filesystem::path> CompanionScope;
 		bool bPrepared = false;
 		bool bExecuted = false;
 		bool bBusy = false;
 		struct FResident { FWeakObjectPtr Package; bool bWasDirty; std::vector<FObjectKey> Exports; };
 		std::vector<FResident> Residents;
-		FAssetCatalogSnapshot PreparedCatalog;
+		FAssetPackageMap CompanionCandidates;
 		std::unordered_map<FPackagePath, std::vector<std::filesystem::path>> OutsideCompanions;
 	};
 }

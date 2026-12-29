@@ -8,11 +8,6 @@
 
 namespace Durin
 {
-	namespace AssetPrivate
-	{
-		class FAssetRegistryState;
-	}
-
 	enum class EAssetReferenceKind : uint8
 	{
 		HardObject,
@@ -43,56 +38,31 @@ namespace Durin
 	struct FAssetPackageReferenceEdge
 	{
 		FPackagePath SourcePackage;
-		FAssetPackageFingerprint SourceFingerprint;
 		EAssetReferenceKind Kind = EAssetReferenceKind::HardObject;
 		FPackagePath TargetPath;
 
 		auto operator==(const FAssetPackageReferenceEdge&) const -> bool = default;
 	};
 
-	class FAssetReferenceIndex
+	enum class EAssetReferencerScope : uint8 { Direct, UpstreamRedirectors };
+
+	// Owns the requested targets and their sources at one revision. Incoming
+	// includes an empty bucket for each covered target with no referencers.
+	struct FAssetReferencerQuery
 	{
-	public:
-		auto GetRevision() const -> uint64 { return Revision; }
-		auto GetEdges() const -> const std::vector<FAssetPackageReferenceEdge>& { return Edges; }
-		auto GetSourceFingerprints() const
-			-> const std::unordered_map<FPackagePath, FAssetPackageFingerprint>&
+		uint64 Revision = 0;
+		FAssetPackageMap Packages;
+		std::unordered_map<FPackagePath, std::vector<FAssetPackageReferenceEdge>> Incoming;
+
+		auto FindExact(const FPackagePath& Path) const -> const FPackageData*
 		{
-			return SourceFingerprints;
+			const auto It = Packages.find(Path);
+			return It == Packages.end() ? nullptr : &It->second;
 		}
-		ASSETREGISTRY_API auto FindReferencers(const FPackagePath& Target) const
-			-> std::vector<FAssetPackageReferenceEdge>;
-		ASSETREGISTRY_API auto FindTargets(const FPackagePath& Source) const
-			-> std::vector<FPackagePath>;
-		auto IsComplete() const -> bool { return bComplete; }
-		auto GetErrors() const -> const std::vector<FAssetRegistryResult>& { return Errors; }
-
-	private:
-		uint64 Revision = 0;
-		std::vector<FAssetPackageReferenceEdge> Edges;
-		std::unordered_map<FPackagePath, FAssetPackageFingerprint> SourceFingerprints;
-		std::vector<FAssetRegistryResult> Errors;
-		bool bComplete = true;
-
-		friend class AssetPrivate::FAssetRegistryState;
 	};
 
-	struct FAssetRegistrySnapshot
-	{
-		uint64 Revision = 0;
-		FAssetCatalogSnapshot Catalog;
-		FAssetReferenceIndex References;
-
-		ASSETREGISTRY_API auto ResolvePackagePath(
-			const FPackagePath& Path,
-			const FAssetPathQueryOptions& Options = {}) const
-			-> FPackagePathResolveResult;
-		ASSETREGISTRY_API auto ResolveAssetObjectPath(
-			const FSoftObjectPath& Path, const FAssetPathQueryOptions& Options = {}) const
-			-> FObjectPathResolveResult;
-	};
-
-	ASSETREGISTRY_API auto CaptureAssetReferenceIndex() -> FAssetReferenceIndex;
-	ASSETREGISTRY_API auto CaptureAssetRegistrySnapshot() -> FAssetRegistrySnapshot;
-
+	ASSETREGISTRY_API auto GetAssetReferencers(const FPackagePath& Target)
+		-> std::vector<FAssetPackageReferenceEdge>;
+	ASSETREGISTRY_API auto CaptureAssetReferencers(std::span<const FPackagePath> Targets,
+		EAssetReferencerScope Scope = EAssetReferencerScope::Direct) -> FAssetReferencerQuery;
 }

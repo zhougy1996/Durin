@@ -2035,6 +2035,41 @@ TEST(DAssetRenameTests, FixupRetainsAliasWhenPublicationCallbackFencesSavedRefer
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 
+TEST(DAssetRenameTests, FixupKeepsAliasWhenSaveCallbackPublishesAnotherReferencer)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Alias = CreateSavedAliasForRenameTest("LateAlias");
+	ASSERT_NE(Alias, nullptr);
+	const auto Old = Alias->GetPackage()->GetPackagePathIdentity();
+	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"FirstOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_NE(Ref, nullptr);
+	Ref->Soft = Testing::MakePackageLeafAssetObjectPathForTests(Old);
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	auto* Other = IAssetTools::Get().CreateAsset("LateOwner", "/AssetToolsTests",
+		DAssetRenameReferencesForTest::StaticClass(), nullptr);
+	ASSERT_NE(Other, nullptr);
+	ASSERT_TRUE(SavePackage(Other->GetPackage()));
+	const auto Original = FindPackageExact(Other->GetPackage()->GetPackagePathIdentity());
+	ASSERT_TRUE(Original);
+	bool Published = false;
+	const auto Handle = OnAssetCatalogChanged().AddLambda([&](const FContentChangeBatch&) {
+		if (Published || Ref->Soft.ToSoftObjectPath().GetPackagePath() == Old) return;
+		Published = true;
+		auto Late = *Original;
+		Late.SoftDependencies = {Old};
+		AssetsSaved({Late});
+	});
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	OnAssetCatalogChanged().Remove(Handle);
+	EXPECT_TRUE(Published);
+	AssetsSaved({*Original});
+	ASSERT_TRUE(FindPackageExact(Old));
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	EXPECT_FALSE(FindPackageExact(Old));
+}
+
 TEST(DAssetRenameTests, FixupDoesNotOverwriteExternallyModifiedReferencer)
 {
 	using namespace Durin;

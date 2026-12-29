@@ -159,29 +159,6 @@ namespace Durin
 		auto operator!=(std::nullptr_t) const -> bool { return Succeeded(); }
 	};
 
-	// Owns an immutable registry projection that remains valid across refreshes.
-	struct FAssetCatalogSnapshot
-	{
-		uint64 Revision = 0;
-		std::unordered_map<FPackagePath, FPackageData> Assets;
-
-		auto FindExact(const FPackagePath& Path) const -> const FPackageData*
-		{
-			const auto It = Assets.find(Path);
-			return It == Assets.end() ? nullptr : &It->second;
-		}
-
-		auto FindAssetExact(const FTopLevelAssetPath& Path) const
-			-> const FAssetData*
-		{
-			const FPackageData* Package = FindExact(Path.GetPackagePath());
-			if (!Package) return nullptr;
-			const auto It = std::ranges::find(
-				Package->TopLevelAssets, Path, &FAssetData::AssetPath);
-			return It == Package->TopLevelAssets.end() ? nullptr : &*It;
-		}
-	};
-
 	// Asset discovery includes current live metadata by default. Package metadata is
 	// strictly on-disk; an unsaved asset has no FPackageData.
 	enum class EAssetQuerySource : uint8 { All, OnDisk, InMemory };
@@ -202,6 +179,8 @@ namespace Durin
 		}
 	};
 	// All/InMemory queries and the unified change stream belong to GameThread.
+	ASSETREGISTRY_API auto GetAssetPathsInFolders(std::span<const std::string> PhysicalFolders) -> std::vector<FTopLevelAssetPath>;
+	ASSETREGISTRY_API auto GetRedirectorsUnderPath(std::string_view VirtualPrefix) -> std::vector<FTopLevelAssetPath>;
 	ASSETREGISTRY_API auto CaptureAssetQuerySnapshot(EAssetQuerySource Source = EAssetQuerySource::All) -> FAssetQuerySnapshot;
 	// Capture merged exports and on-disk package data only for the requested package paths.
 	ASSETREGISTRY_API auto CaptureAssetQuerySnapshotForPackages(const std::unordered_set<FPackagePath>& Paths) -> FAssetQuerySnapshot;
@@ -286,6 +265,34 @@ namespace Durin
 		explicit operator bool() const { return Succeeded(); }
 	};
 
+	// Owns an immutable registry projection that remains valid across refreshes.
+	struct FAssetCatalogSnapshot
+	{
+		uint64 Revision = 0;
+		std::unordered_map<FPackagePath, FPackageData> Assets;
+
+		auto FindExact(const FPackagePath& Path) const -> const FPackageData*
+		{
+			const auto It = Assets.find(Path);
+			return It == Assets.end() ? nullptr : &It->second;
+		}
+
+		auto FindAssetExact(const FTopLevelAssetPath& Path) const
+			-> const FAssetData*
+		{
+			const FPackageData* Package = FindExact(Path.GetPackagePath());
+			if (!Package) return nullptr;
+			const auto It = std::ranges::find(
+				Package->TopLevelAssets, Path, &FAssetData::AssetPath);
+			return It == Package->TopLevelAssets.end() ? nullptr : &*It;
+		}
+
+		ASSETREGISTRY_API auto ResolvePackagePath(
+			const FPackagePath& Path, const FAssetPathQueryOptions& Options = {}) const -> FPackagePathResolveResult;
+		ASSETREGISTRY_API auto ResolveAssetObjectPath(
+			const FSoftObjectPath& Path, const FAssetPathQueryOptions& Options = {}) const -> FObjectPathResolveResult;
+	};
+
 	enum class EAssetRegistryScanMode : uint8
 	{
 		Incremental,
@@ -338,6 +345,13 @@ namespace Durin
 	ASSETREGISTRY_API auto ResolveAssetObjectPath(
 		const FSoftObjectPath& Path,
 		const FAssetPathQueryOptions& Options = {}) -> FObjectPathResolveResult;
+	// Missing paths are absent from the result. A stale revision returns no result.
+	using FAssetPackageMap = std::unordered_map<FPackagePath, FPackageData>;
+	ASSETREGISTRY_API auto TryCaptureAssetPackagesAtRevision(
+		const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) -> std::optional<FAssetPackageMap>;
+	ASSETREGISTRY_API auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots) -> FAssetCatalogSnapshot;
+	ASSETREGISTRY_API auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) -> std::vector<std::string>;
+	ASSETREGISTRY_API auto GetDiskRedirectorPackages() -> std::vector<FPackagePath>;
 	ASSETREGISTRY_API auto CaptureAssetCatalogSnapshot() -> FAssetCatalogSnapshot;
 	ASSETREGISTRY_API auto CaptureAssetDependencyClosure(
 		const FPackagePath& Root) -> FAssetDependencyClosureSnapshot;

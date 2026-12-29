@@ -754,7 +754,6 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 	EXPECT_TRUE(SecondaryData->TopLevelAssets[0].AssetBundleData.Bundles.empty());
 	EXPECT_EQ(Catalog.FindExact(Modern)->TopLevelAssets[0].PrimaryAssetId, Primary);
 	EXPECT_EQ(Catalog.FindExact(Modern)->PhysicalPath, (Root / "Content/TestCook/Modern.dasset").generic_string());
-	EXPECT_TRUE(CaptureAssetReferenceIndex().IsComplete());
 	// A matching package ID cannot substitute for the manifest digest.
 	const auto File = Root / "Content/TestCook/Modern.dasset";
 	auto Contents = FFileHelper::LoadFileToArray(File);
@@ -782,7 +781,7 @@ TEST(FCookInputTests, DiscoveryLimitsRetainFirstCause)
 	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
 	FCookRequest Request;
 	FPackageLoadTransaction LoadScope;
-	AssetPrivate::FCookDependencyDiscovery Limited(Request, CaptureAssetRegistrySnapshot(), LoadScope);
+	AssetPrivate::FCookDependencyDiscovery Limited(Request, CaptureAssetCatalogSnapshot(), LoadScope);
 	std::vector<FPackagePath> Roots(MaximumCookDependencyRecords + 1);
 	const auto Rejected = Limited.Acquire(Roots, *Manager);
 	EXPECT_FALSE(Rejected);

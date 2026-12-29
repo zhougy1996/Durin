@@ -23,13 +23,17 @@ namespace Durin::AssetPrivate
 			const FAssetPathQueryOptions& Options = {}) const -> FPackagePathResolveResult;
 		auto ResolveAssetObjectPath(const FSoftObjectPath& Path,
 			const FAssetPathQueryOptions& Options) const -> FObjectPathResolveResult;
+		auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots) const -> FAssetCatalogSnapshot;
+		auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) const -> std::vector<std::string>;
+		auto GetDiskRedirectorPackages() const -> std::vector<FPackagePath>;
 		auto CaptureCatalog() const -> FAssetCatalogSnapshot;
 		auto TryCapturePackagesAtRevision(const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) const
-			-> std::optional<FAssetCatalogSnapshot>;
+			-> std::optional<FAssetPackageMap>;
 		auto CaptureDependencyClosure(
 			const FPackagePath& Root) const -> FAssetDependencyClosureSnapshot;
-		auto CaptureReferences() const -> FAssetReferenceIndex;
-		auto CaptureSnapshot() const -> FAssetRegistrySnapshot;
+		auto GetReferencers(const FPackagePath& Target) const -> std::vector<FAssetPackageReferenceEdge>;
+		auto CaptureReferencers(std::span<const FPackagePath> Targets, EAssetReferencerScope Scope) const
+			-> FAssetReferencerQuery;
 		auto CapturePublication() const -> FAssetRegistryPublication;
 		auto GetRevision() const -> uint64;
 		auto CaptureChanges(uint64 FromRevision) const -> FContentChangeBatch;
@@ -44,16 +48,25 @@ namespace Durin::AssetPrivate
 	private:
 		auto ApplyChanges(std::unique_lock<std::shared_mutex> Lock, std::span<FPackageData> Updates,
 			std::span<const FPackagePath> Removes = {}, std::span<const FPackagePath> Invalidations = {}) -> void;
-		// Caller holds Mutex; full ordering is materialized only for owned snapshots.
-		auto CaptureReferenceEdgesLocked() const -> std::vector<FAssetPackageReferenceEdge>;
 		friend class Durin::FPackageSourceReadScope;
 		mutable std::shared_mutex Mutex;
 		uint64 Revision = 1;
 		FContentChangeJournal Changes;
 		std::unordered_map<FPackagePath, FPackageData> Assets;
-		FAssetReferenceIndex References;
-		// Source buckets allow publication to replace only the affected packages.
-		std::unordered_map<FPackagePath, std::vector<FAssetPackageReferenceEdge>> ReferenceEdgesBySource;
+		// Keep each incoming edge unique and ordered without rescanning a
+		// high-fan-in bucket for every source in a batch.
+		struct FReferencerLess
+		{
+			auto operator()(const FAssetPackageReferenceEdge& Left, const FAssetPackageReferenceEdge& Right) const -> bool
+			{
+				return std::tuple(Left.SourcePackage.GetView(), Left.Kind)
+					< std::tuple(Right.SourcePackage.GetView(), Right.Kind);
+			}
+		};
+		using FIncomingIndex = std::unordered_map<FPackagePath, std::set<FAssetPackageReferenceEdge, FReferencerLess>>;
+		static auto AddReferences(FIncomingIndex& Index, const FPackageData& Data) -> size_t;
+		auto RemoveReferences(const FPackageData& Data) -> void;
+		FIncomingIndex Incoming;
 		std::unordered_set<FPackagePath> ProjectionFences;
 	};
 

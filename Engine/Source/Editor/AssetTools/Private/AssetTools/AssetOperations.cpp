@@ -1,6 +1,7 @@
 #include "Asset/References.h"
 #include "Serialization/BinaryArchiveFormatter.h"
 #include "Misc/PackageFilePath.h"
+#include "AssetTools/AssetReferencerValidation.h"
 #include "AssetTools/AssetRenameManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPaths.h"
@@ -15,6 +16,7 @@
 #include "Asset/Redirector.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRegistry/Publication.h"
+#include "AssetRegistry/References.h"
 #include "DObject/Archive.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -55,18 +57,18 @@ namespace Durin
 			for (auto* Object : Package->GetTopLevelAssets()) Owners.emplace_back(Object);
 		}
 		// The registry already answers package queries. Only sibling exports need an exact disk read.
-		auto HasPersistentAliasReferences(const FSoftObjectPath& Alias, const FAssetRegistrySnapshot& Snapshot,
+		auto HasPersistentAliasReferences(const FSoftObjectPath& Alias, const FAssetReferencerQuery& Snapshot,
 			const DPackage* OnlySource = nullptr) -> bool
 		{
-			const auto* Target = Snapshot.Catalog.FindExact(Alias.GetPackagePath());
+			const auto* Target = Snapshot.FindExact(Alias.GetPackagePath());
 			FPackagePath Previous;
-			for (const auto& Edge : Snapshot.References.FindReferencers(Alias.GetPackagePath()))
+			for (const auto& Edge : Snapshot.Incoming.at(Alias.GetPackagePath()))
 			{
 				if (Edge.SourcePackage == Previous) continue;
 				if (OnlySource && OnlySource->GetPackagePathIdentity() != Edge.SourcePackage) continue;
 				Previous = Edge.SourcePackage;
 				if (!Target || Target->TopLevelAssets.size() <= 1) return true;
-				const auto* Source = Snapshot.Catalog.FindExact(Edge.SourcePackage);
+				const auto* Source = Snapshot.FindExact(Edge.SourcePackage);
 				if (!Source) return true;
 				const auto Read = ReadAssetPackageReferences(Source->PhysicalPath, Edge.SourcePackage);
 				if (!Read) { Reject(Read.error().ToString()); return true; }
@@ -210,7 +212,7 @@ namespace Durin
 		};
 	}
 
-	static auto LoadReferencingPackages(std::span<const FAssetRenameData> Mappings, const FAssetRegistrySnapshot& Snapshot,
+	static auto LoadReferencingPackages(std::span<const FAssetRenameData> Mappings, const FAssetReferencerQuery& Snapshot,
 		std::vector<TStrongObjectPtr<DObject>>& Owners) -> std::vector<std::vector<DPackage*>>
 	{
 		std::vector<std::vector<DPackage*>> Candidates(Mappings.size());
@@ -219,7 +221,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Mappings.size(); ++Index)
 		{
 			const auto& Mapping = Mappings[Index];
-			for (const auto& Edge : Snapshot.References.FindReferencers(Mapping.OldObjectPath.GetPackagePath()))
+			for (const auto& Edge : Snapshot.Incoming.at(Mapping.OldObjectPath.GetPackagePath()))
 			{
 				if (Edge.Kind == EAssetReferenceKind::Redirect) continue;
 				if (Mapping.bOnlyFixSoftReferences && Edge.Kind != EAssetReferenceKind::SoftObject) continue;
@@ -232,7 +234,7 @@ namespace Durin
 		{
 			const auto& Items = Requests.at(Path);
 			// Only defer an unopened map when every request can leave a redirector.
-			const auto* Source = Snapshot.Catalog.FindExact(Path);
+			const auto* Source = Snapshot.FindExact(Path);
 			if (Source && Source->ContainsMap() && !IsPackageLoading(Path) && !FindResidentPackage(Path)
 				&& std::ranges::all_of(Items, [&](size_t Index) {
 					const auto& Mapping = Mappings[Index];
@@ -266,7 +268,7 @@ namespace Durin
 		return Paths;
 	}
 
-	static auto RepairReferences(std::span<const FAssetRenameData> Mappings, const FAssetRegistrySnapshot& Snapshot,
+	static auto RepairReferences(std::span<const FAssetRenameData> Mappings, const FAssetReferencerQuery& Snapshot,
 		std::span<const std::vector<DPackage*>> Candidates, std::span<DPackage* const> Dirty,
 		std::vector<DPackage*>& ToSave) -> bool
 	{
@@ -311,7 +313,7 @@ namespace Durin
 				if (SoftOnly || !Indexed.contains(Package)) return true;
 				// A package edge can refer only to a sibling. Dirty or migrated values may
 				// differ from disk even when the archive found nothing to replace.
-				const auto* Source = Snapshot.Catalog.FindExact(Package->GetPackagePathIdentity());
+				const auto* Source = Snapshot.FindExact(Package->GetPackagePathIdentity());
 				if (Source && !Package->IsDirty() && !Package->IsCanonicalResaveRecommended())
 				{
 					bool OnlySiblings = false;
@@ -320,7 +322,7 @@ namespace Durin
 						const auto& Path = Mapping.OldObjectPath.GetPackagePath();
 						const bool Hard = std::ranges::contains(Source->Dependencies, Path);
 						if (!Hard && !std::ranges::contains(Source->SoftDependencies, Path)) continue;
-						const auto* Target = Snapshot.Catalog.FindExact(Path);
+						const auto* Target = Snapshot.FindExact(Path);
 						OnlySiblings = !Hard && Target && Target->TopLevelAssets.size() > 1;
 						if (!OnlySiblings) break;
 					}
@@ -508,8 +510,13 @@ namespace Durin
 		for (auto& Item : Items) Success &= Prepare(Item);
 
 		// Load the union while every old identity still resolves. Keep the index stable for this pass.
-		const auto Snapshot = CaptureAssetRegistrySnapshot();
-		if (!Snapshot.References.IsComplete()) return Reject("Rename requires complete reference indexing.");
+		std::vector<FPackagePath> Targets;
+		for (const auto& Item : Prepared)
+		{
+			Targets.push_back(Item.OldObjectPath.GetPackagePath());
+			Targets.push_back(Item.NewObjectPath.GetPackagePath());
+		}
+		auto Snapshot = CaptureAssetReferencers(Targets);
 		const auto Candidates = LoadReferencingPackages(Prepared, Snapshot, Owners);
 		auto Dirty = Prepared.empty() ? std::vector<DPackage*>{} : CollectDirtyPackages(Owners);
 		std::erase_if(WasDirty, [](const auto& Entry) { return Entry.first->IsDirty() != Entry.second; });
@@ -532,6 +539,8 @@ namespace Durin
 			};
 			if (Data.bOnlyFixSoftReferences)
 			{
+				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateReferencers(Snapshot))
+					return Reject("Soft repair participants changed.");
 				const bool Ready = Repair();
 				if (Ready) Completed.push_back(Data);
 				return Ready;
@@ -555,14 +564,18 @@ namespace Durin
 			const bool ProjectReference = Settings->DefaultData == Data.OldObjectPath
 				|| Settings->DefaultLevel == OldPackagePath || Settings->StartupMap == OldPackagePath;
 			const bool CreateRedirector = !CaseOnly && (!SourcePackage->IsNewlyCreated()
-				|| !Snapshot.References.FindReferencers(OldPackagePath).empty() || ProjectReference);
+				|| !Snapshot.Incoming.at(OldPackagePath).empty() || ProjectReference);
 			{
 				if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
+				if (Snapshot.Revision != GetAssetCatalogRevision() && !RevalidateReferencers(Snapshot))
+					return Reject("Rename participants changed during preparation.");
 				const auto CurrentSource = InspectAssetDestination(OldPackagePath.GetView()), CurrentTarget = InspectAssetDestination(NewPackagePath.GetView());
 				if (!CurrentSource.bContentWritable || !CurrentTarget.bContentWritable || CurrentSource.PhysicalPath != MountedPaths.at(OldPackagePath.ToString())
 					|| CurrentTarget.PhysicalPath != MountedPaths.at(NewPackagePath.ToString()))
 					return Reject("A source or destination mount changed while rename was preparing.");
 				std::error_code Error;
+				if (IsAssetRegistryProjectionFenced(OldPackagePath) || IsAssetRegistryProjectionFenced(NewPackagePath))
+					return Reject("The rename source or destination requires registry reconciliation.");
 				if (NewPackagePath != OldPackagePath && (CurrentTarget.bRegistryAssetExists
 					|| std::filesystem::exists(CurrentTarget.PhysicalPath, Error) || Error))
 					return Reject("The rename destination package is occupied.");
@@ -592,7 +605,7 @@ namespace Durin
 			if (!Object->Rename(FName(Data.NewObjectPath.GetAssetPath().GetAssetName()), DestinationPackage)) return Reject("The object identity could not be updated.");
 			Object->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone);
 			// The index still names the old package if a later item is referenced by this asset.
-			const auto* Source = Snapshot.Catalog.FindExact(OldPackagePath);
+			const auto* Source = Snapshot.FindExact(OldPackagePath);
 			if ((!Source || !Source->SoftDependencies.empty() || std::ranges::contains(Dirty, SourcePackage))
 				&& !std::ranges::contains(Dirty, DestinationPackage)) Dirty.push_back(DestinationPackage);
 			const bool Ready = Repair();
@@ -634,9 +647,12 @@ namespace Durin
 	using FRedirectorSelection = std::vector<TStrongObjectPtr<DObject>>;
 
 	// Redirector chains and packages referring to multiple aliases share one publication.
-	static auto GroupRedirectors(const FRedirectorSelection& Selection, const FAssetReferenceIndex& References) -> std::vector<FRedirectorSelection>
+	static auto GroupRedirectors(const FRedirectorSelection& Selection) -> std::vector<FRedirectorSelection>
 	{
 		if (Selection.size() < 2) return {Selection};
+		std::vector<FPackagePath> Targets;
+		for (const auto& Owner : Selection) Targets.push_back(Owner.Get()->GetPackage()->GetPackagePathIdentity());
+		const auto References = CaptureAssetReferencers(Targets, EAssetReferencerScope::UpstreamRedirectors);
 		// Union selections that touch the same owner without copying the registry graph.
 		std::vector<size_t> Parent;
 		std::unordered_map<FPackagePath, size_t> FirstOwner;
@@ -656,14 +672,14 @@ namespace Durin
 				const auto [It, Added] = FirstOwner.emplace(Path, Index);
 				if (!Added) Parent[Root(Index)] = Root(It->second);
 			};
-			std::vector<FPackagePath> Pending{Selection[Index].Get()->GetPackage()->GetPackagePathIdentity()};
+			std::vector<FPackagePath> Pending{Targets[Index]};
 			while (!Pending.empty())
 			{
 				const auto Path = Pending.back();
 				Pending.pop_back();
 				Include(Path);
 				if (!Visited.insert(Path).second) continue;
-				for (const auto& Edge : References.FindReferencers(Path))
+				for (const auto& Edge : References.Incoming.at(Path))
 				{
 					if (Edge.Kind == EAssetReferenceKind::Redirect) Pending.push_back(Edge.SourcePackage);
 					else Include(Edge.SourcePackage);
@@ -677,11 +693,20 @@ namespace Durin
 		return Groups;
 	}
 
-	static auto FixupRedirectorGroup(FRedirectorSelection& Selection, ERedirectFixupMode Mode, FAssetRegistrySnapshot& Snapshot) -> void
+	static auto FixupRedirectorGroup(FRedirectorSelection& Selection, ERedirectFixupMode Mode) -> void
 	{
 		std::vector<TStrongObjectPtr<DObject>> SiblingOwners;
 		std::vector<FPackagePath> Paths;
 		std::vector<FAssetRenameData> Repairs;
+		std::vector<std::vector<FSoftObjectPath>> Chains;
+		auto ResolveRepair = [&](const FSoftObjectPath& Old) {
+			auto Resolved = ResolveAssetObjectPathForOperation(Old);
+			if (!Resolved || !Resolved.FinalPath.IsTopLevelAsset() || Resolved.FinalPath == Old)
+				return Reject("Cannot resolve redirector " + Old.ToString());
+			Repairs.emplace_back(Old, Resolved.FinalPath);
+			Chains.push_back(std::move(Resolved.RedirectChain));
+			return true;
+		};
 		for (const auto& Owner : Selection)
 		{
 			auto* Alias = static_cast<DAssetRedirector*>(Owner.Get());
@@ -693,10 +718,7 @@ namespace Durin
 			for (auto* Export : Package->GetTopLevelAssets())
 				if (std::ranges::none_of(Selection, [&](const auto& Selected) { return Selected.Get() == Export; })) SiblingOwners.emplace_back(Export);
 			if (!SaveRenamed(std::span{&Destination, 1})) return;
-			const auto Resolved = ResolveAssetObjectPathForOperation(Old);
-			if (!Resolved || !Resolved.FinalPath.IsTopLevelAsset() || Resolved.FinalPath == Old)
-			{ Reject("Cannot resolve redirector " + Old.ToString()); return; }
-			Repairs.emplace_back(Old, Resolved.FinalPath);
+			if (!ResolveRepair(Old)) return;
 			const auto Exports = Package->GetTopLevelAssets();
 			const bool WholeAliasPackage = std::ranges::all_of(Exports, [&](auto* Export) {
 				auto* Other = Cast<DAssetRedirector>(Export);
@@ -707,41 +729,51 @@ namespace Durin
 		}
 
 		// Include upstream package aliases before loading referencers. Shared owners save once.
-		if (Snapshot.Revision != GetAssetCatalogRevision()) Snapshot = CaptureAssetRegistrySnapshot();
-		if (!Snapshot.References.IsComplete()) { Reject("Fix-up requires complete reference indexing."); return; }
+		std::vector<FPackagePath> Targets;
+		for (const auto& Repair : Repairs) Targets.push_back(Repair.OldObjectPath.GetPackagePath());
+		auto Snapshot = CaptureAssetReferencers(Targets, EAssetReferencerScope::UpstreamRedirectors);
 		for (size_t Index = 0; Index < Paths.size(); ++Index)
 		{
-			for (const auto& Edge : Snapshot.References.FindReferencers(Paths[Index]))
+			for (const auto& Edge : Snapshot.Incoming.at(Paths[Index]))
 			{
 				if (Edge.Kind != EAssetReferenceKind::Redirect) continue;
 				const auto& Upstream = Edge.SourcePackage;
 				if (std::ranges::contains(Paths, Upstream)) continue;
-				const auto* Data = Snapshot.Catalog.FindExact(Upstream);
+				const auto* Data = Snapshot.FindExact(Upstream);
 				if (!Data || !std::ranges::all_of(Data->TopLevelAssets, &FAssetData::IsRedirector))
 				{ Reject("A mixed upstream package still needs repair: " + Upstream.ToString()); return; }
 				Paths.push_back(Upstream);
 				for (const auto& Asset : Data->TopLevelAssets)
 				{
 					const FSoftObjectPath Old(Asset.AssetPath);
-					const auto Resolved = ResolveAssetObjectPathForOperation(Old);
-					if (!Resolved || !Resolved.FinalPath.IsTopLevelAsset() || Resolved.FinalPath == Old)
-					{ Reject("Cannot resolve redirector " + Old.ToString()); return; }
-					Repairs.emplace_back(Old, Resolved.FinalPath);
+					if (!ResolveRepair(Old)) return;
 				}
 			}
 		}
+		auto MatchesResolution = [&](size_t Index, uint64 Revision) {
+			const auto Resolution = ResolveAssetObjectPathForOperation(Repairs[Index].OldObjectPath);
+			return Resolution && Resolution.CatalogRevision == Revision
+				&& Resolution.FinalPath == Repairs[Index].NewObjectPath && Resolution.RedirectChain == Chains[Index];
+		};
 		FProjectReferences Settings;
 		{
 			std::vector<TStrongObjectPtr<DObject>> Owners;
 			std::vector<DPackage*> ToSave;
 			const auto Candidates = LoadReferencingPackages(Repairs, Snapshot, Owners);
 			if (auto Read = Settings.Read(); !Read) { Reject(Read.error().ToString()); return; }
+			// Loading a referencer can run callbacks. The incoming closure and
+			// forward resolutions must still describe the same repair.
+			if (!AssetToolsPrivate::RevalidateReferencers(Snapshot))
+			{ Reject("Redirector participants changed before repair."); return; }
+			for (size_t Index = 0; Index < Repairs.size(); ++Index)
+				if (!MatchesResolution(Index, Snapshot.Revision))
+				{ Reject("Redirector destination changed before repair."); return; }
 			const bool Ready = RepairReferences(Repairs, Snapshot, Candidates, CollectDirtyPackages(Owners), ToSave);
 			if (!SaveReferencingPackages(ToSave, Repairs) || !Ready) return;
 			// Publication clears each saved fence. A catalog callback can fence a package again.
-			for (const auto& Path : CaptureAssetRegistryProjectionFences())
-				if (std::ranges::contains(ToSave, Path, &DPackage::GetPackagePathIdentity))
-				{ Reject("Saved referencer requires a registry refresh: " + Path.ToString()); return; }
+			for (const auto* Package : ToSave)
+				if (IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity()))
+				{ Reject("Saved referencer requires a registry refresh: " + Package->GetPackagePathIdentity().ToString()); return; }
 		}
 
 		for (size_t Index = 0; Index < Selection.size(); ++Index)
@@ -752,8 +784,8 @@ namespace Durin
 			if (std::ranges::contains(Paths, Old.GetPackagePath())) continue;
 			if (Mode == ERedirectFixupMode::DeleteFixedUpRedirectors)
 			{
-				if (Snapshot.Revision != GetAssetCatalogRevision()) Snapshot = CaptureAssetRegistrySnapshot();
-				if (!Snapshot.References.IsComplete() || HasPersistentAliasReferences(Old, Snapshot))
+				if (Snapshot.Revision != GetAssetCatalogRevision()) Snapshot = CaptureAssetReferencers(Targets);
+				if (HasPersistentAliasReferences(Old, Snapshot))
 				{ Reject("Persistent references still require the selected redirector; it is retained."); continue; }
 			}
 			const bool PackageReference = Settings.DefaultLevel == Old.GetPackagePath() || Settings.StartupMap == Old.GetPackagePath();
@@ -771,10 +803,12 @@ namespace Durin
 			// Settings reload or native callbacks may have published new references.
 			if (Snapshot.Revision != GetAssetCatalogRevision())
 			{
-				Snapshot = CaptureAssetRegistrySnapshot();
-				if (!Snapshot.References.IsComplete() || HasPersistentAliasReferences(Old, Snapshot))
+				Snapshot = CaptureAssetReferencers(Targets);
+				if (HasPersistentAliasReferences(Old, Snapshot))
 				{ Reject("The updated catalog no longer permits redirector removal."); continue; }
 			}
+			if (!MatchesResolution(Index, Snapshot.Revision))
+			{ Reject("Redirector destination changed before removal."); continue; }
 			Alias->SetTransient(true);
 			Package->MarkDirty();
 			const auto Written = SavePackageDetailed(Package);
@@ -792,10 +826,8 @@ namespace Durin
 		Selection.clear();
 		SiblingOwners.clear();
 		if (Paths.empty()) return;
-		if (Mode == ERedirectFixupMode::DeleteFixedUpRedirectors && Snapshot.Revision != GetAssetCatalogRevision())
-			Snapshot = CaptureAssetRegistrySnapshot();
 		const auto Failure = Mode == ERedirectFixupMode::DeleteFixedUpRedirectors
-			? AssetToolsPrivate::RemoveRedirectors(Paths, Snapshot, Settings) : Settings.Fixup(Paths);
+			? AssetToolsPrivate::RemoveRedirectors(Paths, Settings) : Settings.Fixup(Paths);
 		if (Failure) Reject(Failure->ToString());
 	}
 	auto AssetToolsPrivate::FAssetRenameManager::FixupReferencers(std::span<DAssetRedirector* const> Objects, ERedirectFixupMode Mode) const -> void
@@ -804,18 +836,15 @@ namespace Durin
 		if (bFixing || bRenaming) { Reject("An asset identity operation is already running."); return; }
 		if (Objects.empty()) return;
 		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) { Reject(Guard.error().ToString()); return; }
-		auto Snapshot = CaptureAssetRegistrySnapshot();
-		const auto& References = Snapshot.References;
-		if (!References.IsComplete()) { Reject("Fix-up requires complete asset discovery and reference indexing."); return; }
 		TGuardValue Guard(bFixing, true);
 		FRedirectorSelection Selection;
 		for (auto* Object : Objects)
 			if (Object && !Object->IsGarbage() && Object->GetPackage()
 				&& std::ranges::none_of(Selection, [&](const auto& Owner) { return Owner.Get() == Object; }))
 				Selection.emplace_back(Object);
-		auto Groups = GroupRedirectors(Selection, References);
+		auto Groups = GroupRedirectors(Selection);
 		Selection.clear();
-		for (auto& Group : Groups) FixupRedirectorGroup(Group, Mode, Snapshot);
+		for (auto& Group : Groups) FixupRedirectorGroup(Group, Mode);
 	}
 
 }

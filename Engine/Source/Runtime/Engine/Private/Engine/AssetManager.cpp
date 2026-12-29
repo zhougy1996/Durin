@@ -3,7 +3,6 @@
 #include "Asset/LoadErrors.h"
 
 #include "AssetRegistry/Catalog.h"
-#include "AssetRegistry/References.h"
 #include "DObject/Class.h"
 
 namespace Durin
@@ -277,7 +276,7 @@ namespace Durin
 			FPrimaryAssetRules Rules; Override.Apply(Rules);
 			if (auto Result = Validate(Rules); !Result) return std::unexpected(Id.ToString() + ": " + Result.error());
 		}
-		const auto Snapshot = CaptureAssetRegistrySnapshot();
+		const auto Snapshot = CaptureAssetCatalogSnapshot();
 		struct FAssignment { FPrimaryAssetId Id; FPrimaryAssetRules Rules; };
 		std::map<FPackagePath, std::vector<FAssignment>> Managers;
 		std::unordered_map<FPackagePath, int32> HighestPrimaryPriority;
@@ -309,7 +308,7 @@ namespace Durin
 					Highest != HighestPrimaryPriority.end() && Highest->second > Rules.Priority) continue;
 				Managers[Path].push_back({Id, Rules});
 				if (!Rules.bApplyRecursively) continue;
-				if (const auto* Package = Snapshot.Catalog.FindExact(Path))
+				if (const auto* Package = Snapshot.FindExact(Path))
 					Pending.insert(Pending.end(), Package->Dependencies.begin(), Package->Dependencies.end());
 				ModifyCookReferences(Path, Pending);
 			}
@@ -338,7 +337,7 @@ namespace Durin
 		for (const auto& Directory : State->Settings.DirectoriesToAlwaysCook)
 		{
 			const auto Prefix = Directory + "/";
-			for (const auto& [Path, Package] : Snapshot.Catalog.Assets)
+			for (const auto& [Path, Package] : Snapshot.Assets)
 			{
 				if (!Path.GetView().starts_with(Prefix)) continue;
 				Always.push_back(Path);

@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -90,8 +90,8 @@ Empty batches and unchanged records produce no event.
 Full scans and explicit deltas retain
 validation and revision checks. External file admission uses an add-only delta.
 Package removal uses `PublishAssetRegistryDelta` directly. Internal Engine
-`RefreshSavedPackages` retains mount resolution and recovery/removal policy;
-redirector repair captures native registry publication snapshots.
+`RefreshSavedPackages` reads only the affected records at the expected
+revision before resolving files and publishing the reconciliation delta.
 Affected paths may be fenced while a failed projection is reconciled. Public callers receive
 owned `FPackageCatalogEntry`/`FAssetCatalogEntry` values and immutable `FAssetCatalogSnapshot` values,
 never pointers into mutable storage.
@@ -131,7 +131,7 @@ prior/resulting revisions, counters, warnings, and errors in one value. Explicit
 Content Browser refresh reconciles every registered auto-scan mount; its folder
 scope affects only presentation.
 
-`FAssetRegistrySnapshot::ResolvePackagePath` and `ResolveAssetObjectPath` use only
+`FAssetCatalogSnapshot::ResolvePackagePath` and `ResolveAssetObjectPath` use only
 the owned catalog and `FAssetPathQueryOptions`. Unloaded serialized class names
 are valid metadata. Exact resolution preserves descendant suffixes across aliases;
 redirect depth, cycles, missing targets, and corrupt redirect metadata remain
@@ -197,12 +197,42 @@ Cook inputs and contributor callbacks use their Cook-owned result types.
 
 ## Reference Projection
 
-AssetRegistry stores package-level hard, soft, and redirect edges only. Every
-edge is derived deterministically from the same `FPackageData` candidate as the
-catalog, and the catalog, fingerprints, and edge projection publish under one
-expected revision. Duplicate `(source, target, category)` edges collapse;
-publication rejects unsorted metadata, invalid redirects, fingerprint drift,
-or any edge set that does not exactly match catalog metadata.
+Full publication accepts an expected revision and the package catalog.
+AssetRegistry checks package identities and metadata, including dependency
+ordering and redirect destinations. It derives hard, soft and redirect edges
+from each package with the same rule for full publication and incremental
+updates. Duplicate `(source, target, category)` edges collapse. The catalog
+and derived edges become visible together. Full publication validates and
+builds the owned candidate index outside the write lock, checks the expected
+revision again under the lock and swaps both containers. Old storage is
+released after unlocking. Package metadata supplies file
+size, timestamp and format version when needed.
+
+Mounted scans admit at most 1,000,000 distinct package edges. A failed scan
+retains the previous revision. Callers that require fresh discovery check
+`FAssetCatalogRefreshResult` for that attempt. Reference queries describe
+only their published revision and carry no scan diagnostics.
+
+Package metadata owns outgoing dependencies. AssetRegistry maintains
+incoming edges by target, ordered by source and kind. Removing a package
+removes its outgoing edges. Other packages may still refer to the missing
+target. `GetAssetReferencers` copies one target's edges.
+`CaptureAssetReferencers` owns incoming buckets and available records for
+targets and sources at one revision. A covered target with no incoming
+edges has an empty bucket. Upstream traversal follows redirect edges only.
+`TryCaptureAssetPackagesAtRevision` rejects a changed revision and omits
+absent packages from a successful result.
+
+Cook discovery and primary Cook rules use a stable catalog for path
+resolution and forward dependencies. Content Browser menus read incoming
+edges for the selected package. Rename captures old and destination paths
+together before changing identities. After a revision change it compares
+the corresponding records and incoming buckets, including absent targets.
+Fix-up rechecks forward chains and final destinations after loading sources.
+It groups aliases through
+shared owners and upstream redirects. It queries again after saves and
+callbacks that change the revision, then checks current redirect resolution
+and incoming edges before retiring a whole alias package.
 
 There is one rebuildable cache, `AssetRegistry/Registry.bin`. It contains the
 complete persistent package metadata projection and never contains object ids,
@@ -334,9 +364,9 @@ frame budget and Finish can complete without a host tick.
 Editor features observe the save result once at their own completion boundary.
 Closing the UI releases its callbacks while accepted work continues.
 
-Ordinary saves do not require a globally complete reference index. Their path-scoped
-Registry updates preserve unrelated index errors and completeness state. Prepared
-graph publication retains the complete-projection admission requirement.
+Ordinary saves update the affected package records and outgoing references
+together. Prepared package admission uses the current catalog revision for
+the checked addition.
 
 Synchronous AssetTools `LoadedDirtyPackage` batches save each distinct package
 independently and continue after failures. `AffectedAssets` contains committed
@@ -345,7 +375,12 @@ A mixed batch returns a failed terminal state with `PartiallyPersisted`, retains
 the successful files, and emits one completion notification for those successes.
 Content Browser refreshes after partial persistence even when the aggregate result
 is unsuccessful. Canonical resaves retain per-package
-verification and recovery; they do not roll back earlier successful packages.
+verification and recovery. Before writing, the selected path must match the
+mounted save destination. Failed verification restores that file, its write
+time and the prior presence and bytes of its bulk sibling. A checked
+`RefreshSavedPackages` delta reconstructs the disk record and incoming
+index from the restored header. Failed restoration or reconciliation fences
+only this package. Earlier packages and independent callback writes survive.
 
 ## Rename And Private Byte Transformations
 
@@ -386,9 +421,16 @@ previous committed work for a subsequent repair or manual recovery.
 ## Deletion And Fix-Up
 
 ObjectTools and FAssetDeleteModel own editor deletion analysis and confirmation.
-The model reuses one registry snapshot for object scanning and package
-analysis. A revision change invalidates that analysis. Recheck live owners
-and disk identity before removal. Only selections with companions need
+The model reuses a scoped query for object scanning and package analysis.
+On revision drift, compare the complete incoming buckets and all selected
+and source records at one fresh revision. New sources matter even when
+every original record is unchanged. Compare possible outside companion
+owners at that same revision before accepting it. Partial export deletion
+requires fresh confirmation after drift because it uses separate per-file
+ownership checks. Recheck live owners and disk identity before removal.
+Release and publication both enforce the accepted revision. A publication
+during release stops file removal and requires a new attempt. The release
+callbacks and object retirement may already have run. Only selections with companions need
 the outside ownership scan. Confirmation warnings count distinct soft-referencing
 packages and distinct project keys per package. Partial selection
 matches exact exports and the unique world of a map package. Confirmation text
@@ -396,7 +438,9 @@ and feedback identify the keys that would dangle. These warnings allow the
 user to continue. A changed project file invalidates confirmation.
 AssetTools determines companion ownership using AssetRegistry's bounded reader
 for the current package header and the physical bulk extent. Package deletion
-checks potential owners of the selected companions. Folder deletion checks
+uses `CaptureCompanionCandidates` at the prepared revision for potential owners of
+the selected companions, including packages without references. It retains
+those candidates for a second file inspection after confirmation. Folder deletion checks
 ownership of individual files while enumerating the folder. A
 candidate with a cached zero bulk extent still needs inspection because an
 external edit may add a segment.

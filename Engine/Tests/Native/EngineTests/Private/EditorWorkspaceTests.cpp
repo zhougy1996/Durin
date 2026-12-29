@@ -271,7 +271,6 @@ TEST(FAssetPickerTests, CommitRechecksCatalogPolicyAndExactExportBeforeCallingOw
 		.TopLevelAssets = {{.AssetPath = First, .AssetClassName = "Durin::DMaterial"},
 			{.AssetPath = Second, .AssetClassName = "Durin::DMaterial"}},
 		.FormatVersion = ObjectPackage::DastFormatVersion, .ObjectCount = 2});
-	Publication.ReferenceFingerprints.emplace(Package, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 	std::vector<std::string> Writes;
 	std::string Error;
@@ -351,7 +350,6 @@ TEST(FAssetPickerTests, SearchTracksItemUpdatesAndReopeningQueriesCurrentAssets)
 		DiskPackage.TopLevelAssets.push_back({.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"});
 	}
 	Publication.Assets.emplace(Path, std::move(DiskPackage));
-	Publication.ReferenceFingerprints.emplace(Path, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
 	Search.reset();
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 	Search = AssetPicker::CreateSearch();

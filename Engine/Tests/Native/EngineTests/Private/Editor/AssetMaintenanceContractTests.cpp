@@ -21,6 +21,8 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "AssetRegistry/Publication.h"
+#include "AssetRegistry/References.h"
 #include "AssetRegistry/Catalog.h"
 #include "DObject/DObjectGlobals.h"
 #include "Texture/Texture2D.h"
@@ -211,6 +213,80 @@ static auto InitializeBulkTexture(Durin::DTexture2D* Texture, Durin::FTextureSou
 	Texture->SetPlatformData(std::move(Platform));
 }
 
+static auto MakeRecompressionPlan(const Durin::FPackageData& Entry, Durin::FByteView Before)
+{
+	using namespace Durin;
+	const FAssetPackageCompatibilityRecord Record{
+		.PackagePath = Entry.PackagePath, .PhysicalPath = Entry.PhysicalPath,
+		.Fingerprint = {.FileSize = Before.size(),
+			.LastWriteTimeTicks = FileTime::ToStableTicks(std::filesystem::last_write_time(Entry.PhysicalPath)),
+			.ContentHash = FXxHash128::HashBuffer(Before)},
+		.TopLevelAssets = Entry.TopLevelAssets,
+		.Inspection = EAssetCompatibilityInspection::Ready,
+		.Compatibility = EAssetPackageCompatibility::Compatible};
+	return PlanAssetCanonicalResaves(std::array{Record},
+		{.bWholeProject = true, .bRecompressTextureSources = true});
+}
+
+TEST_F(FAssetMaintenanceContractTests, FailedVerificationPreservesCallbackEditsAndFencesOnlyFailedRestores)
+{
+	using namespace Durin;
+	const auto Other = MakePath("/Maintenance/Other");
+	DTexture2D* Unrelated = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Unrelated));
+	FTextureSource Source;
+	ASSERT_NO_FATAL_FAILURE(InitializeBulkTexture(Unrelated, Source));
+	ASSERT_TRUE(SavePackageDetailed(Unrelated->GetPackage()));
+	for (const bool bFailRestore : {false, true})
+	{
+		const auto Path = MakePath(bFailRestore ? "/Maintenance/Broken" : "/Maintenance/Restored");
+		DTexture2D* Texture = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
+		FTextureSource TextureSource;
+		ASSERT_NO_FATAL_FAILURE(InitializeBulkTexture(Texture, TextureSource));
+		auto Saved = SavePackageDetailed(Texture->GetPackage());
+		ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
+		const auto Entry = FindPackageExact(Path);
+		ASSERT_TRUE(Entry);
+		FByteBuffer Before;
+		auto BeforeRead = FFileHelper::LoadFileToArray(Entry->PhysicalPath);
+		ASSERT_TRUE(BeforeRead) << BeforeRead.error().GetMessage();
+		Before = std::move(*BeforeRead);
+		std::filesystem::path BulkPath = Entry->PhysicalPath;
+		BulkPath.replace_extension(".dbulk");
+		const auto Handle = OnPackageSaved().AddLambda([&](DPackage& Package) {
+			if (&Package != Texture->GetPackage()) return;
+			auto Changed = *FindPackageExact(Other);
+			Changed.SoftDependencies = {Path};
+			auto Target = *FindPackageExact(Path);
+			Target.SoftDependencies = {Other};
+			ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(),
+				.Replaces = {Changed, Target}}));
+			ASSERT_TRUE(std::filesystem::remove(Entry->PhysicalPath));
+			if (bFailRestore) ASSERT_TRUE(std::filesystem::create_directory(Entry->PhysicalPath));
+		});
+		const auto Result = ApplyAssetCanonicalResaves(MakeRecompressionPlan(*Entry, Before), {});
+		OnPackageSaved().Remove(Handle);
+		EXPECT_EQ(Result.Status, bFailRestore ? EAssetCanonicalResaveApplyStatus::RecoveryRequired
+			: EAssetCanonicalResaveApplyStatus::Failed) << ::testing::PrintToString(Result.Plan.Packages.front().Diagnostics);
+		EXPECT_EQ(IsAssetRegistryProjectionFenced(Path), bFailRestore);
+		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Other));
+		EXPECT_EQ(GetAssetReferencers(Path).size(), 1u);
+		if (bFailRestore)
+		{
+			ClearAssetRegistryProjectionFence(std::array{Path});
+			EXPECT_TRUE(std::filesystem::remove(Entry->PhysicalPath));
+		}
+		else
+		{
+			EXPECT_EQ(FindPackageExact(Path).Data, Entry.Data);
+			EXPECT_TRUE(GetAssetReferencers(Other).empty());
+			EXPECT_TRUE(std::filesystem::is_regular_file(BulkPath));
+			EXPECT_EQ(FFileHelper::LoadFileToArray(Entry->PhysicalPath).value(), Before);
+		}
+	}
+}
+
 TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchangedAndApplyIsIdempotent)
 {
 	using namespace Durin;
@@ -229,19 +305,7 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 	Before = std::move(*BeforeRead);
 	std::filesystem::path BulkPath = Entry->PhysicalPath;
 	BulkPath.replace_extension(".dbulk");
-	const auto MakePlan = [&]() {
-		const FAssetPackageCompatibilityRecord Record{
-			.PackagePath = Path, .PhysicalPath = Entry->PhysicalPath,
-			.Fingerprint = {.FileSize = Before.size(),
-				.LastWriteTimeTicks = FileTime::ToStableTicks(std::filesystem::last_write_time(Entry->PhysicalPath)),
-				.ContentHash = FXxHash128::HashBuffer(Before)},
-			.TopLevelAssets = Entry->TopLevelAssets,
-			.Inspection = EAssetCompatibilityInspection::Ready,
-			.Compatibility = EAssetPackageCompatibility::Compatible};
-		return PlanAssetCanonicalResaves(std::array{Record},
-			{.bWholeProject = true, .bRecompressTextureSources = true});
-	};
-	const auto Preview = ApplyAssetCanonicalResaves(MakePlan(), {}, {.bPreview = true});
+	const auto Preview = ApplyAssetCanonicalResaves(MakeRecompressionPlan(*Entry, Before), {}, {.bPreview = true});
 	ASSERT_EQ(Preview.Status, EAssetCanonicalResaveApplyStatus::Succeeded) << Preview.Diagnostic;
 	ASSERT_EQ(Preview.Plan.Packages[0].TextureSources.size(), 1u);
 	EXPECT_TRUE(Preview.Plan.Packages[0].TextureSources[0].bChanged);
@@ -249,14 +313,14 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 	EXPECT_EQ(Texture->GetSource().GetIdentity(), TextureSource.GetIdentity());
 	EXPECT_EQ(Texture->GetSource().GetBulkData().GetInstanceId(), TextureSource.GetBulkData().GetInstanceId());
 	EXPECT_TRUE(std::filesystem::is_regular_file(BulkPath));
-	const auto Applied = ApplyAssetCanonicalResaves(MakePlan(), {});
+	const auto Applied = ApplyAssetCanonicalResaves(MakeRecompressionPlan(*Entry, Before), {});
 	ASSERT_EQ(Applied.Status, EAssetCanonicalResaveApplyStatus::Succeeded) << Applied.Diagnostic;
 	EXPECT_EQ(Texture->GetSource().GetCompression(), ETextureSourceCompression::Zstd);
 	EXPECT_FALSE(std::filesystem::exists(BulkPath));
 	auto BeforeRead2 = FFileHelper::LoadFileToArray(Entry->PhysicalPath);
 	ASSERT_TRUE(BeforeRead2) << BeforeRead2.error().GetMessage();
 	Before = std::move(*BeforeRead2);
-	const auto Repeated = ApplyAssetCanonicalResaves(MakePlan(), {});
+	const auto Repeated = ApplyAssetCanonicalResaves(MakeRecompressionPlan(*Entry, Before), {});
 	ASSERT_EQ(Repeated.Status, EAssetCanonicalResaveApplyStatus::Succeeded);
 	EXPECT_TRUE(Repeated.ChangedPaths.empty());
 	FByteBuffer AfterRepeat;

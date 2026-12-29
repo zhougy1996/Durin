@@ -46,19 +46,22 @@ namespace Durin
 
 	AssetToolsPrivate::FDeleteReferenceScan::FDeleteReferenceScan(std::span<DObject* const> Roots)
 	{
+		std::vector<FPackagePath> Paths;
 		for (auto* Root : Roots)
 		{
 			if (!IsValid(Root) || !Root->GetPackage()) continue;
+			Paths.push_back(Root->GetPackage()->GetPackagePathIdentity());
 			FTopLevelAssetPath Owner;
 			if (FTopLevelAssetPath::TryCreate(Root->GetPackage()->GetPackagePathIdentity(), Root->GetName(), Owner))
 				ExcludedOwners.insert(std::move(Owner));
 		}
+		Snapshot = CaptureAssetReferencers(Paths);
 	}
 
 	auto AssetToolsPrivate::FDeleteReferenceScan::References(const FPackagePath& Source,
 		const FTopLevelAssetPath& Target) -> bool
 	{
-		const auto* Entry = Snapshot.Catalog.FindExact(Source);
+		const auto* Entry = Snapshot.FindExact(Source);
 		if (!Entry) return false;
 		auto [It, Added] = Targets.try_emplace(Source);
 		if (Added) It->second = ReadAssetPackageHardTargets(Entry->PhysicalPath, Source, ExcludedOwners);
@@ -92,9 +95,10 @@ namespace Durin
 		FTopLevelAssetPath TargetPath;
 		if (!FTopLevelAssetPath::TryCreate(Package->GetPackagePathIdentity(), Target->GetName(), TargetPath))
 		{ bNativeOwner = true; return; }
-		const auto& Snapshot = Scan.Snapshot;
+		const auto Incoming = Scan.Snapshot.Incoming.find(Package->GetPackagePathIdentity());
+		if (Incoming == Scan.Snapshot.Incoming.end()) { bNativeOwner = true; return; }
 		std::unordered_set<FPackagePath> Sources{Package->GetPackagePathIdentity()};
-		for (const auto& Edge : Snapshot.References.FindReferencers(Package->GetPackagePathIdentity()))
+		for (const auto& Edge : Incoming->second)
 			if (Edge.Kind != EAssetReferenceKind::SoftObject) Sources.insert(Edge.SourcePackage);
 		for (const auto& Source : Sources)
 			if (Scan.References(Source, TargetPath)) DiskReferences.push_back(Source);
@@ -148,7 +152,6 @@ namespace Durin
 				S.Shapes.push_back({FWeakObjectPtr(Package), Package->IsDirty(), {Package->GetTopLevelAssets().begin(), Package->GetTopLevelAssets().end()}});
 			}
 			S.ReferenceScan.emplace(S.Roots);
-			S.RegistryRevision = S.ReferenceScan->Snapshot.Revision;
 			S.bAllowed = !S.Pending.empty() && bool(CheckAssetPackageMutationAllowed());
 			SetState(EState::Scanning); return;
 		}
@@ -183,7 +186,7 @@ namespace Durin
 			{
 				std::vector<DObject*> Selected;
 				for (auto* Object : S.Roots) if (Object->GetPackage() == Package) Selected.push_back(Object);
-				const auto* Entry = S.ReferenceScan->Snapshot.Catalog.FindExact(Package->GetPackagePathIdentity());
+				const auto* Entry = S.ReferenceScan->Snapshot.FindExact(Package->GetPackagePathIdentity());
 				if (Entry && Selected.size() == Package->GetTopLevelAssets().size()) AssetPaths.push_back(Entry->PackagePath);
 				else
 				{
@@ -235,7 +238,6 @@ namespace Durin
 		S.Roots.clear();
 		for (const auto& Pending : S.Pending)
 			if (auto* Object = Pending->GetObject()) S.Roots.push_back(Object); else return false;
-		if (S.RegistryRevision != GetAssetCatalogRevision()) return false;
 		for (const auto& Shape : S.Shapes)
 		{
 			auto* Package = Cast<DPackage>(Shape.Package.Get());

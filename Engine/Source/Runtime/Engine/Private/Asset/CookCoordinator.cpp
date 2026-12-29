@@ -26,7 +26,6 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/References.h"
 #include "AssetRegistry/Catalog.h"
-#include "AssetRegistry/References.h"
 #include "DObject/Class.h"
 #include "DObject/Object.h"
 #include "DObject/Package.h"
@@ -568,7 +567,7 @@ namespace Durin
 					(void)Scope.Unload();
 				}
 			} ReleaseLoads{LoadScope};
-			AssetPrivate::FCookDependencyDiscovery Inputs(Request, CaptureAssetRegistrySnapshot(), LoadScope,
+			AssetPrivate::FCookDependencyDiscovery Inputs(Request, CaptureAssetCatalogSnapshot(), LoadScope,
 				bHasPreviousState ? std::span(PreviousState.Inputs) : std::span<FCookInputProjection>{});
 			auto CheckInputs = [&]() -> FCookInputResult { return Inputs.CheckCancellation(); };
 			auto RetainOutput = [&](uint64 PackageBytes, uint64 BulkBytes) -> bool {
@@ -615,7 +614,7 @@ namespace Durin
 					{
 						if (Acquired && Trace->Result.Selection == "not-evaluated")
 							Trace->Result.Selection = std::ranges::contains(NeverCook, Request.ExplainPackage) ? "NeverCook"
-								: Inputs.GetRegistry().Catalog.FindExact(Request.ExplainPackage) ? "not reached from retained roots" : "not in authored catalog";
+								: Inputs.GetCatalog().FindExact(Request.ExplainPackage) ? "not reached from retained roots" : "not in authored catalog";
 						const auto Rule = RuleSources.find(Request.ExplainPackage);
 						if (Rule != RuleSources.end() && std::ranges::contains(NeverCook, Request.ExplainPackage))
 							Trace->Result.PolicyRule = Rule->second;
@@ -625,7 +624,7 @@ namespace Durin
 					for (const auto& Path : Inputs.GetOmittedPackages())
 						OutResult.Packages.push_back({Path, std::string(CookPackageSerializer), ECookPackageStatus::Omitted, ECookOperationStage::Discovery});
 					const auto& Packages = Inputs.GetPackages();
-					const auto& Catalog = Inputs.GetRegistry().Catalog;
+					const auto& Catalog = Inputs.GetCatalog();
 					for (size_t Index = 0; Index < Packages.size(); ++Index)
 					{
 						OutResult.Stage = ECookOperationStage::Prepare;

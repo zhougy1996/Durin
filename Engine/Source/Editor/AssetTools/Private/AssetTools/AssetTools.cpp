@@ -30,9 +30,7 @@ namespace Durin
 			if (!IsInGameThread() || !GEditor || !GEditor->GetTransactor())
 				return FConsoleCommandResult::Failure("Redirector fix-up requires an editor transactor on the game thread.");
 
-			std::vector<FPackagePath> Paths;
-			for (const auto& [Path, Data] : CaptureAssetCatalogSnapshot().Assets)
-				if (std::ranges::any_of(Data.TopLevelAssets, &FAssetData::IsRedirector)) Paths.push_back(Path);
+			auto Paths = GetDiskRedirectorPackages();
 			std::ranges::sort(Paths, {}, &FPackagePath::GetView);
 
 			std::string Errors;

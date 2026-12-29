@@ -5,7 +5,7 @@
 #include "Asset/LoadErrors.h"
 
 #include "EngineAPI.h"
-#include "AssetRegistry/References.h"
+#include "AssetRegistry/Catalog.h"
 
 namespace Durin
 {
@@ -27,8 +27,8 @@ namespace Durin
 
 	// Validates every captured alias and final package, then checks the loaded type.
 	// This is a point-in-time check, not permission to reopen uncaptured artifacts.
-	ENGINE_API auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
+	ENGINE_API auto ValidateResolvedAssetForOperation(const FAssetCatalogSnapshot& Snapshot,
 		const FPackagePathResolveResult& Resolution, const DClass* ExpectedClass = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
-	ENGINE_API auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
+	ENGINE_API auto ValidateResolvedAssetForOperation(const FAssetCatalogSnapshot& Snapshot,
 		const FObjectPathResolveResult& Resolution, const DClass* ExpectedClass = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
 }

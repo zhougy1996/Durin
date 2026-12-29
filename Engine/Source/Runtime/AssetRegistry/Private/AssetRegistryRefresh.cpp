@@ -7,15 +7,6 @@ namespace Durin
 {
 	namespace
 	{
-		constexpr size_t MaximumReferencesPerSnapshot = 1'000'000;
-
-		auto ReferenceLess(const FAssetPackageReferenceEdge& Left,
-			const FAssetPackageReferenceEdge& Right) -> bool
-		{
-			return std::tuple(Left.TargetPath.GetView(), Left.SourcePackage.GetView(), Left.Kind)
-				< std::tuple(Right.TargetPath.GetView(), Right.SourcePackage.GetView(), Right.Kind);
-		}
-
 		struct FCacheOperationalState
 		{
 			std::mutex Mutex;
@@ -38,48 +29,14 @@ namespace Durin
 		AssetPrivate::ScanMountedAssetMetadata(Mode, Candidate);
 		const std::vector<std::string> MountManifest = AssetPrivate::GetMountManifest();
 
-		std::vector<FAssetPackageReferenceEdge> ReferenceEdges;
-		std::unordered_map<FPackagePath, FAssetPackageFingerprint> Fingerprints;
-
-		std::vector<const FPackageData*> SortedAssets;
-		SortedAssets.reserve(Candidate.Assets.size());
-		for (const auto& [Path, Data] : Candidate.Assets)
-			SortedAssets.push_back(&Data);
-		std::ranges::sort(SortedAssets,
-			[](const FPackageData* Left, const FPackageData* Right) {
-				return Left->PackagePath.GetView() < Right->PackagePath.GetView();
-			});
-
-		for (const FPackageData* Data : SortedAssets)
-		{
-			const FAssetPackageFingerprint Fingerprint{
-				.FileSize = Data->FileSize,
-				.LastWriteTimeTicks = Data->LastWriteTimeTicks,
-				.ReaderVersion = Data->FormatVersion};
-			Fingerprints.emplace(Data->PackagePath, Fingerprint);
-			auto Add = [&](EAssetReferenceKind Kind, const FPackagePath& Target)
-			{
-				ReferenceEdges.push_back({.SourcePackage = Data->PackagePath,
-					.SourceFingerprint = Fingerprint, .Kind = Kind, .TargetPath = Target});
-			};
-			VisitAssetPackageReferences(*Data, Add);
-		}
-		std::ranges::sort(ReferenceEdges, ReferenceLess);
-		ReferenceEdges.erase(std::unique(ReferenceEdges.begin(), ReferenceEdges.end(),
-			[](const FAssetPackageReferenceEdge& A, const FAssetPackageReferenceEdge& B)
-			{ return A.SourcePackage == B.SourcePackage && A.TargetPath == B.TargetPath && A.Kind == B.Kind; }),
-			ReferenceEdges.end());
-		const bool bReferenceComplete = Fingerprints.size() == Candidate.Assets.size()
-			&& ReferenceEdges.size() <= MaximumReferencesPerSnapshot;
-
 		Candidate.Stats.DurationMilliseconds =
 			std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - Started).count();
 		FAssetCatalogRefreshResult Refresh{
 			.Mode = Mode,
 			.bCatalogComplete = Candidate.Errors.empty(),
-			.bReferenceIndexComplete = bReferenceComplete,
-			.bRetainedPriorRevision = !Candidate.Errors.empty() || !bReferenceComplete,
+			.bReferenceIndexComplete = true,
+			.bRetainedPriorRevision = !Candidate.Errors.empty(),
 			.PriorRevision = PriorRevision,
 			.ResultingRevision = PriorRevision,
 			.CatalogStats = Candidate.Stats,
@@ -89,14 +46,10 @@ namespace Durin
 
 		FAssetRegistryResult PublishResult = AssetPrivate::GetAssetRegistryState().Publish({
 			.ExpectedRevision = PriorRevision,
-			.Assets = Candidate.Assets,
-			.ReferenceEdges = ReferenceEdges,
-			.ReferenceFingerprints = Fingerprints,
-			.ReferenceErrors = {},
-			.bReferenceIndexComplete = true}, /*bFromScan=*/true);
+			.Assets = Candidate.Assets}, /*bFromScan=*/true);
 		if (!PublishResult)
 		{
-			Refresh.bCatalogComplete = false;
+			Refresh.bCatalogComplete = PublishResult.Context.Reason == EAssetRegistryFailure::ScanReferenceLimit;
 			Refresh.bReferenceIndexComplete = false;
 			Refresh.bRetainedPriorRevision = true;
 			Refresh.Errors.push_back(std::move(PublishResult));
@@ -131,10 +84,10 @@ namespace Durin
 		std::lock_guard Lock(Operational.Mutex);
 		if (!Operational.bCatalogDirty) return;
 
-		const auto Publication = AssetPrivate::GetAssetRegistryState().CapturePublication();
+		auto Catalog = CaptureAssetCatalogSnapshot();
 		std::vector<AssetPrivate::FRegistryCacheEntry> Entries;
 		std::string Warning;
-		if (AssetPrivate::BuildRegistryCacheEntries(Publication.Assets, Entries, Warning)
+		if (AssetPrivate::BuildRegistryCacheEntries(std::move(Catalog.Assets), Entries, Warning)
 			&& AssetPrivate::WriteRegistryCache(AssetPrivate::GetMountManifest(), std::move(Entries), Warning))
 			Operational.bCatalogDirty = false;
 	}

@@ -18,7 +18,10 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 			bool Directory = false;
 		};
 		std::vector<FEntry> Entries;
-		const auto Catalog = CaptureAssetCatalogSnapshot();
+		std::vector<std::string> Folders;
+		for (const auto& Input : Inputs)
+			if (Input.Item.Kind == EContentBrowserItemKind::Folder) Folders.push_back(Input.Item.PhysicalPath);
+		const auto RegisteredFiles = GetRegisteredPackageFiles(Folders);
 		std::string Error;
 		std::error_code Ec;
 		if (!SafePath(Destination, true, &Error) || !std::filesystem::is_directory(Destination, Ec) || Ec)
@@ -58,7 +61,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 					const auto Extension = StringUtils::FoldAscii(Path.extension().generic_string());
 					if (PackageFiles::ParseExtension(Extension) != EPackageExtension::Unspecified)
 					{
-						const bool Registered = std::ranges::any_of(Catalog.Assets, [&](const auto& Pair) { return Same(Path, Pair.second.PhysicalPath); });
+						const bool Registered = std::ranges::any_of(RegisteredFiles, [&](const auto& File) { return Same(Path, File); });
 						if (!Registered || Independent) { Error = "Packages cannot be transferred by the File source."; return false; }
 						return true;
 					}

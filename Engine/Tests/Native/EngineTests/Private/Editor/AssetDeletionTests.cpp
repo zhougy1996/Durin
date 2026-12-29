@@ -6,6 +6,7 @@
 #include "ObjectTools.h"
 #include "Asset/AssetWriteErrors.h"
 #include "Asset/Load.h"
+#include "Asset/PackageRemoval.h"
 #include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
@@ -326,6 +327,68 @@ TEST_F(FAssetDeleteModelTests, BatchAnalysisExcludesInternalReferences)
 	ASSERT_TRUE(Packages.PreparePackages({BasePath, InternalPath, ExternalPath}));
 }
 
+TEST_F(FAssetDeleteModelTests, ConfirmationSurvivesOnlyUnrelatedPublications)
+{
+	const auto Path = PackagePath("Confirmed");
+	DMaterial* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	const auto Other = PackagePath("Independent");
+	DMaterial* Independent = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Independent));
+	ASSERT_TRUE(SavePackage(Independent->GetPackage()));
+
+	{
+		FAssetDeleteModel Changed(std::array<DObject*, 1>{Asset});
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Changed));
+		ASSERT_TRUE(Changed.CanDelete());
+		auto Record = *FindPackageExact(Path);
+		++Record.FileSize;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Record}}));
+		EXPECT_FALSE(Changed.DoDelete());
+		ASSERT_TRUE(IsValid(Asset));
+		--Record.FileSize;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Record}}));
+	}
+	FAssetDeleteModel Accepted(std::array<DObject*, 1>{Asset});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Accepted));
+	auto Edit = *FindPackageExact(Other);
+	++Edit.FileSize;
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Edit}}));
+	ASSERT_TRUE(Accepted.DoDelete());
+	EXPECT_FALSE(FindPackageExact(Path));
+	EXPECT_EQ(FindPackageExact(Other).Data, Edit);
+}
+
+TEST_F(FAssetDeleteModelTests, PublicationDuringReleaseRetainsFilesAndPreventsRetry)
+{
+	const auto Path = PackagePath("Release");
+	DMaterial* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	const auto File = FindPackageExact(Path)->PhysicalPath;
+	const auto Other = PackagePath("NewSource");
+	DMaterial* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Source));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	FAssetDeleteModel Model(std::array<DObject*, 1>{Asset});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
+	const auto Handle = OnPackageDeleted().AddLambda([&](DPackage& Package) {
+		if (Package.GetPackagePathIdentity() != Path) return;
+		auto Edit = *FindPackageExact(Other);
+		Edit.Dependencies.push_back(Path);
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Edit}}));
+	});
+	const bool Deleted = Model.DoDelete();
+	OnPackageDeleted().Remove(Handle);
+	EXPECT_FALSE(Deleted);
+	EXPECT_FALSE(Model.DoDelete());
+	EXPECT_TRUE(std::filesystem::is_regular_file(File));
+	EXPECT_TRUE(FindPackageExact(Path));
+	EXPECT_EQ(GetAssetReferencers(Path).size(), 1u);
+}
+
 TEST_F(FAssetDeleteModelTests, BatchRevalidationDetectsNewExternalReference)
 {
 	const auto BasePath = PackagePath("RevalidateBase");
@@ -516,6 +579,25 @@ TEST_F(FAssetDeleteModelTests, OpenLevelBlocksPreparationAndCommitUntilClosed)
 	ASSERT_FALSE(Packages.DeletePackages());
 	EXPECT_FALSE(std::filesystem::exists(File));
 	EXPECT_EQ(FindPackageExact(Path), nullptr);
+}
+
+TEST_F(FAssetDeleteModelTests, ConfirmationRejectsNewCompanionCandidateWithoutReferences)
+{
+	const auto Path = PackagePath("ConfirmedBulk");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	const auto Other = PackagePath("PossibleOwner");
+	DMaterial* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+
+	FAssetDeleteModel Model(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Model);
+	ASSERT_TRUE(Packages.PreparePackages({Path}));
+	auto Candidate = *FindPackageExact(Other);
+	Candidate.PhysicalPath = FindPackageExact(Path)->PhysicalPath;
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Candidate}}));
+	EXPECT_TRUE(Packages.DeletePackages());
+	EXPECT_TRUE(std::filesystem::is_regular_file(Candidate.PhysicalPath));
 }
 
 TEST_F(FAssetDeleteModelTests, RevalidatesAndDeletesBulkCompanion)

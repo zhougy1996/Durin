@@ -6,6 +6,7 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Package.h"
+#include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Threading/RunnableThread.h"
 #include "Tasks/Task.h"
@@ -168,7 +169,7 @@ namespace Durin
 				}
 			}
 
-			auto RefreshPackage(const FPackagePath& Path, FQueryPublication& Event, FAssetCatalogSnapshot* DiskUpdate) -> void
+			auto RefreshPackage(const FPackagePath& Path, FQueryPublication& Event, FAssetPackageMap* DiskUpdate) -> void
 			{
 				auto OldPackage = LivePackages.extract(Path);
 				auto* Package = FindPackage(Path.GetView());
@@ -184,7 +185,7 @@ namespace Durin
 
 				if (DiskUpdate)
 				{
-					auto Saved = DiskUpdate->Assets.extract(Path);
+					auto Saved = DiskUpdate->extract(Path);
 					if (Saved) Snapshot.Packages.insert_or_assign(Path, std::move(Saved.mapped()));
 					else Snapshot.Packages.erase(Path);
 					Disk = Snapshot.FindPackageExact(Path);
@@ -250,11 +251,11 @@ namespace Durin
 					{
 						FPackagePath Package; if (FPackagePath::TryCreate(*Path, Package)) DiskPackages.insert(Package);
 					}
-				std::optional<FAssetCatalogSnapshot> DiskUpdate;
+				std::optional<FAssetPackageMap> DiskUpdate;
 				if (Changes.Catalog.ToRevision && !Changes.bScanAllPackages && !Changes.Catalog.bFullRefresh)
 				{
 					if (Changes.Catalog.FromRevision == DiskRevision)
-						DiskUpdate = AssetPrivate::GetAssetRegistryState().TryCapturePackagesAtRevision(DiskPackages, Changes.Catalog.ToRevision);
+						DiskUpdate = TryCaptureAssetPackagesAtRevision(DiskPackages, Changes.Catalog.ToRevision);
 					if (DiskUpdate) Changes.EditedPackages.insert(DiskPackages.begin(), DiskPackages.end());
 					else Changes.bScanAllPackages = true;
 				}
@@ -262,7 +263,7 @@ namespace Durin
 				{
 					for (const auto& Path : Changes.EditedPackages)
 						RefreshPackage(Path, Event, DiskUpdate && DiskPackages.contains(Path) ? &*DiskUpdate : nullptr);
-					if (DiskUpdate) DiskRevision = DiskUpdate->Revision;
+					if (DiskUpdate) DiskRevision = Changes.Catalog.ToRevision;
 					Publish(std::move(Event));
 					return;
 				}
@@ -384,6 +385,32 @@ namespace Durin
 	}
 
 	auto FlushAssetQueryChanges() -> bool { return !QueryState().Publishing; }
+
+	auto GetAssetPathsInFolders(std::span<const std::string> PhysicalFolders) -> std::vector<FTopLevelAssetPath>
+	{
+		std::vector<FTopLevelAssetPath> Result;
+		for (const auto& [Identity, Asset] : QueryState().Snapshot.Assets)
+		{
+			const auto Mount = FMountPaths::FindMountForVirtualPath(Identity.GetPackagePath().GetView());
+			if (!Mount) continue;
+			const auto File = Mount->Mount->GetContentDir() / Mount->RelativePath;
+			if (std::ranges::any_of(PhysicalFolders, [&](const auto& Root) {
+				return FPaths::IsLexicalDescendantPath(File, Root, true);
+			})) Result.push_back(Identity);
+		}
+		return Result;
+	}
+
+	auto GetRedirectorsUnderPath(std::string_view VirtualPrefix) -> std::vector<FTopLevelAssetPath>
+	{
+		std::vector<FTopLevelAssetPath> Result;
+		for (const auto& [Identity, Asset] : QueryState().Snapshot.Assets)
+		{
+			if (Asset.IsRedirector() && Identity.GetPackagePath().GetView().starts_with(VirtualPrefix))
+				Result.push_back(Identity);
+		}
+		return Result;
+	}
 
 	auto CaptureAssetQuerySnapshot(EAssetQuerySource Source) -> FAssetQuerySnapshot
 	{

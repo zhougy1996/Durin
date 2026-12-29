@@ -4,7 +4,6 @@
 #include "AssetRegistry/PackageHeader.h"
 
 #include "Misc/MountPaths.h"
-#include "Misc/Paths.h"
 #include "HAL/PlatformFile.h"
 
 namespace Durin
@@ -33,21 +32,6 @@ namespace Durin
 			return {};
 		}
 
-		auto MayOwnCompanionInRoots(const FPackageData& Data,
-			std::span<const std::filesystem::path> NormalizedRoots) -> bool
-		{
-			std::filesystem::path BulkPath =
-				std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
-			BulkPath.replace_extension(PackageFiles::BulkExtension);
-			const auto Candidate = BulkPath.generic_string();
-			// Do not filter on cached bulk extent: an external edit may add a segment.
-			return std::ranges::any_of(NormalizedRoots, [&](const auto& Root) {
-				const auto PhysicalRoot = Root.generic_string();
-				return Candidate == PhysicalRoot
-					|| FPaths::IsLexicalDescendantPath(Candidate, PhysicalRoot, true);
-			});
-		}
-
 	}
 
 	auto QueryAssetCompanionOwnership(
@@ -57,9 +41,8 @@ namespace Durin
 		OutOwnership = {};
 		const std::filesystem::path Candidate =
 			std::filesystem::absolute(PhysicalPath).lexically_normal();
-		for (const auto& [Path, Data] : CaptureAssetCatalogSnapshot().Assets)
+		for (const auto& [Path, Data] : CaptureCompanionCandidates(std::span{&Candidate, 1}).Assets)
 		{
-			if (!AssetToolsPrivate::MayOwnCompanionInRoots(Data, std::span{&Candidate, 1})) continue;
 			if (!FMountPaths::FindMountForVirtualPath(Path.GetView()))
 				continue;
 			std::error_code ExistenceError;

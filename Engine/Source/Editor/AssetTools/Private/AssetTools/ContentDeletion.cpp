@@ -30,8 +30,8 @@ namespace Durin
 		auto CaptureFolders(const std::vector<std::string>& Roots, FFolderContents& Contents) -> bool
 		{
 			std::unordered_set<std::string> Packages;
-			for (const auto& [Identity, Package] : CaptureAssetCatalogSnapshot().Assets)
-				Packages.insert(Filesystem::NormalizePath(Package.PhysicalPath));
+			for (const auto& File : GetRegisteredPackageFiles(Roots))
+				Packages.insert(Filesystem::NormalizePath(File));
 
 			const FMountPoint* SelectedMount = nullptr;
 			for (const auto& Root : Roots)
@@ -140,8 +140,7 @@ namespace Durin
 		FFolderContents Confirmed;
 		if (!CaptureFolders(Roots, Confirmed)) return {};
 		FAssetDeleteModel Objects(Parameters.ObjectsToDelete);
-		const auto Assets = CaptureAssetQuerySnapshot();
-		for (const auto& [Identity, Asset] : Assets.Assets)
+		for (const auto& Identity : GetAssetPathsInFolders(Roots))
 		{
 			const auto Resolved = FMountPaths::ResolveAssetPath(Identity.GetPackagePath().GetView());
 			if (!Resolved) continue;

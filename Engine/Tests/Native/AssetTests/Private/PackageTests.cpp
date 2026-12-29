@@ -4,6 +4,7 @@
 #include "NativeAssetBaseline.h"
 #include "Asset/PackageSaveBatch.h"
 #include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/References.h"
 #if DURIN_WITH_EDITOR
 #include "FileHelpers.h"
 #endif
@@ -2785,6 +2786,16 @@ TEST_F(FAsyncAssetLoadTests, CombinedHandleKeepsFirstReportedAsyncFailure)
 	ASSERT_TRUE(Outer->GetError());
 	ASSERT_EQ(Outer->GetError()->GetContexts().size(), 1u);
 	EXPECT_EQ(Outer->GetError()->GetContexts().front().Value, EarlierFailureTarget.ToString());
+}
+
+static auto ReadPackageTargets(const Durin::FPackagePath& Source) -> std::vector<Durin::FPackagePath>
+{
+	std::vector<Durin::FPackagePath> Targets;
+	if (const auto Data = Durin::FindPackageExact(Source))
+		Durin::VisitAssetPackageReferences(*Data, [&](auto, const auto& Target) { Targets.push_back(Target); });
+	std::ranges::sort(Targets, {}, &Durin::FPackagePath::GetView);
+	Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+	return Targets;
 }
 
 using FPackageAssetTests = Durin::Testing::TTaskTest<2, true>;
@@ -9530,7 +9541,7 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	EXPECT_TRUE(Exact->TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Exact->TopLevelAssets.front().RedirectDestination.GetPackagePath(), TargetPath);
 	std::vector<Durin::FPackagePath> Reverse;
-	for (const auto& Edge : Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath))
+	for (const auto& Edge : Durin::GetAssetReferencers(TargetPath))
 		if (Edge.Kind == Durin::EAssetReferenceKind::Redirect) Reverse.push_back(Edge.SourcePackage);
 	EXPECT_EQ(Reverse, (std::vector<Durin::FPackagePath>{NormalizedAliasPath, AliasPath}));
 	const Durin::FPackagePathResolveResult Resolved =
@@ -11101,7 +11112,7 @@ TEST_F(FPackageAssetTests, WeakImportsDependOnSaveContextAndExactObjectIdentity)
 	};
 	ASSERT_NO_FATAL_FAILURE(Encode(nullptr, false));
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	EXPECT_TRUE(CaptureAssetReferenceIndex().FindReferencers(TargetPath).empty());
+	EXPECT_TRUE(GetAssetReferencers(TargetPath).empty());
 	EXPECT_EQ(Source->Weak.Get(), Target);
 	auto Roots = std::make_shared<FExternalPackageRoots>();
 	Roots->emplace(FObjectKey(Source), FObjectKey(World));
@@ -11174,7 +11185,7 @@ TEST_F(FPackageAssetTests, PersistentWeakFieldsUsePackageIndicesAndPreserveWeakO
 	EXPECT_EQ(std::ranges::count_if(Edges, [&](const auto& Edge) {
 		return Edge.Kind == EAssetReferenceKind::HardObject && Edge.TargetPath.GetPackagePath() == TargetPath;
 	}), 3);
-	EXPECT_TRUE(CaptureAssetReferenceIndex().FindReferencers(CachePath).empty());
+	EXPECT_TRUE(GetAssetReferencers(CachePath).empty());
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(TargetPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(CachePath));
@@ -11409,10 +11420,10 @@ TEST_F(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTarge
 					  == Durin::EAssetReferenceRouteKind::MapValue;
 	}));
 
-	auto Referencers = Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath);
+	auto Referencers = Durin::GetAssetReferencers(TargetPath);
 	ASSERT_EQ(Referencers.size(), 1u);
 	EXPECT_EQ(Referencers.front().SourcePackage, OwnerPath);
-	auto Targets = Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath);
+	auto Targets = ReadPackageTargets(OwnerPath);
 	ASSERT_EQ(Targets.size(), 2u);
 	EXPECT_EQ(Targets[0], MissingPath);
 	EXPECT_EQ(Targets[1], TargetPath);
@@ -11520,7 +11531,7 @@ namespace
 		const Durin::FCookRequest Request{.TargetPlatform = Durin::ECookTargetPlatform::Win64, .TargetProfile = Durin::ECookTargetProfile::Game};
 		Durin::TStrongObjectPtr<Durin::DAssetManager> Manager{Durin::NewObject<Durin::DAssetManager>()};
 		Durin::FPackageLoadTransaction Loads;
-		Durin::AssetPrivate::FCookDependencyDiscovery Discovery{Request, Durin::CaptureAssetRegistrySnapshot(), Loads};
+		Durin::AssetPrivate::FCookDependencyDiscovery Discovery{Request, Durin::CaptureAssetCatalogSnapshot(), Loads};
 	};
 }
 
@@ -11668,19 +11679,26 @@ TEST_F(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutat
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(SourcePath, Source));
 	Source->Direct = MakeFormerMainObjectPath(TargetPath);
 	ASSERT_TRUE(Durin::SavePackage(Source->GetPackage()));
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(SourcePath), (std::vector<Durin::FPackagePath>{TargetPath}));
+	const auto Incoming = Durin::GetAssetReferencers(TargetPath);
+	ASSERT_EQ(Incoming.size(), 1u);
+	EXPECT_EQ(Incoming.front().SourcePackage, SourcePath);
 
 	Source->Direct.Reset();
 	ASSERT_TRUE(Durin::SavePackage(Source->GetPackage()));
-	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindTargets(SourcePath).empty());
+	EXPECT_TRUE(Durin::GetAssetReferencers(TargetPath).empty());
 	Source->Direct = MakeFormerMainObjectPath(TargetPath);
 	ASSERT_TRUE(Durin::SavePackage(Source->GetPackage()));
 	ASSERT_TRUE(RenameAssetForTest(SourcePath, MovedSourcePath));
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(SourcePath), (std::vector<Durin::FPackagePath>{MovedSourcePath}));
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(MovedSourcePath), (std::vector<Durin::FPackagePath>{TargetPath}));
+	const auto AfterMove = Durin::GetAssetReferencers(TargetPath);
+	ASSERT_EQ(AfterMove.size(), 1u);
+	EXPECT_EQ(AfterMove.front().SourcePackage, MovedSourcePath);
+	const auto Aliases = Durin::GetAssetReferencers(MovedSourcePath);
+	ASSERT_EQ(Aliases.size(), 1u);
+	EXPECT_EQ(Aliases.front().SourcePackage, SourcePath);
+	EXPECT_EQ(Aliases.front().Kind, Durin::EAssetReferenceKind::Redirect);
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, MovedSourcePath}));
-	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindTargets(MovedSourcePath).empty());
-	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath).empty());
+	EXPECT_TRUE(Durin::GetAssetReferencers(MovedSourcePath).empty());
+	EXPECT_TRUE(Durin::GetAssetReferencers(TargetPath).empty());
 }
 
 TEST_F(FPackageAssetTests, DeleteAnalysisTracksNestedHardReferencesAndSkipsJointlyDeletedOwners)
@@ -11811,8 +11829,8 @@ TEST_F(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	EXPECT_TRUE(LoadedOwner->Direct.IsValid());
 	EXPECT_EQ(LoadedOwner->Direct.Get()->GetPackage()->GetPackagePathIdentity(), NewPath);
 
-	auto LoadedTargets = Durin::CaptureAssetReferenceIndex().FindTargets(LoadedOwnerPath);
-	auto UnloadedTargets = Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath);
+	auto LoadedTargets = ReadPackageTargets(LoadedOwnerPath);
+	auto UnloadedTargets = ReadPackageTargets(UnloadedOwnerPath);
 	EXPECT_EQ(LoadedTargets, (std::vector<Durin::FPackagePath>{NewPath}));
 	EXPECT_EQ(UnloadedTargets, (std::vector<Durin::FPackagePath>{NewPath}));
 	for (const auto& Path : {LoadedOwnerPath, UnloadedOwnerPath})
@@ -11828,7 +11846,7 @@ TEST_F(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	TargetRoot.Reset();
 	RestartAssetRuntimeForTests();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath), (std::vector<Durin::FPackagePath>{NewPath}));
+	EXPECT_EQ(ReadPackageTargets(UnloadedOwnerPath), (std::vector<Durin::FPackagePath>{NewPath}));
 	DSoftPackageAssetForTest* ReloadedOwner = nullptr;
 	{
 		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(UnloadedOwnerPath), Durin::EObjectLoadFlags::NoWarn);
@@ -11885,7 +11903,7 @@ TEST_F(FPackageAssetTests, RenamePreservesAliasWhenReferencerCannotLoad)
 	EXPECT_TRUE(Result);
 	ASSERT_NE(Durin::FindPackageExact(OldPath), nullptr);
 	EXPECT_TRUE(Durin::FindPackageExact(OldPath)->TopLevelAssets.front().IsRedirector());
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
+	EXPECT_EQ(ReadPackageTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{OldPath}));
 }
 
@@ -12068,7 +12086,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	ASSERT_NE(BeforeLabel, nullptr);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 
-	const auto Incoming = Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath);
+	const auto Incoming = Durin::GetAssetReferencers(OldPath);
 	// Strong and weak occurrences share one package-level hard dependency.
 	ASSERT_EQ(Incoming.size(), 2u);
 	EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
@@ -12084,8 +12102,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	ASSERT_NE(CreatedAlias, nullptr);
 	Durin::IAssetTools::Get().FixupReferencers(std::span{&CreatedAlias, 1});
 	EXPECT_EQ(Durin::FindPackageExact(OldPath), nullptr);
-	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath).empty());
-	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().IsComplete());
+	EXPECT_TRUE(Durin::GetAssetReferencers(OldPath).empty());
 
 	OwnerData = Durin::FindPackageExact(OwnerPath);
 	ASSERT_NE(OwnerData, nullptr);
@@ -12094,7 +12111,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	const auto* AfterLabel = Durin::Testing::FindTestTag(After, "Label");
 	ASSERT_NE(AfterLabel, nullptr);
 	EXPECT_EQ(*AfterLabel, *BeforeLabel);
-	const auto NewIncoming = Durin::CaptureAssetReferenceIndex().FindReferencers(NewPath);
+	const auto NewIncoming = Durin::GetAssetReferencers(NewPath);
 	EXPECT_GE(NewIncoming.size(), 2u);
 	auto* ReloadedOwner = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath));
 	ASSERT_NE(ReloadedOwner, nullptr);
@@ -12122,7 +12139,7 @@ TEST_F(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithout
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(TargetPath));
 	EXPECT_EQ(Durin::FindPackageExact(TargetPath), nullptr);
 	auto Referencers =
-		Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath);
+		Durin::GetAssetReferencers(TargetPath);
 	ASSERT_EQ(Referencers.size(), 1u);
 	EXPECT_EQ(Referencers.front().SourcePackage, OwnerPath);
 
@@ -12900,7 +12917,7 @@ TEST_F(FPackageAssetTests, RejectsDeletingReferencedAssetWithoutChangingDisk)
 	Owner->ExternalReference = Dependency;
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
 
-	const auto References = Durin::CaptureAssetReferenceIndex().FindReferencers(DependencyPath);
+	const auto References = Durin::GetAssetReferencers(DependencyPath);
 	ASSERT_EQ(References.size(), 1u);
 	EXPECT_EQ(References.front().SourcePackage, OwnerPath);
 	{
@@ -13388,7 +13405,7 @@ TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationW
 		Durin::EAssetRegistryScanMode::FullValidation);
 	ASSERT_TRUE(InitialRefresh);
 	EXPECT_EQ(Durin::FindResidentPackage(TargetAPath), nullptr);
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
+	EXPECT_EQ(ReadPackageTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{TargetAPath}));
 	const auto CacheFile = CacheRoot / "AssetRegistry" / "Registry.bin";
 	ASSERT_TRUE(std::filesystem::is_regular_file(CacheFile));
@@ -13420,12 +13437,12 @@ TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationW
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 	const auto PreservedTimestampRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(PreservedTimestampRefresh);
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
+	EXPECT_EQ(ReadPackageTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{TargetAPath}));
 	const auto FullRefresh = Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation);
 	ASSERT_TRUE(FullRefresh);
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
+	EXPECT_EQ(ReadPackageTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{TargetBPath}));
 	EXPECT_EQ(Durin::FindResidentPackage(TargetBPath), nullptr);
 	std::filesystem::last_write_time(
@@ -13437,7 +13454,7 @@ TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationW
 	WriteTestBytes(CacheFile, CorruptCache);
 	const auto CorruptCacheRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(CorruptCacheRefresh);
-	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
+	EXPECT_EQ(ReadPackageTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{TargetBPath}));
 	EXPECT_EQ(Durin::FindResidentPackage(TargetBPath), nullptr);
 	Durin::FByteBuffer RecoveredCache;

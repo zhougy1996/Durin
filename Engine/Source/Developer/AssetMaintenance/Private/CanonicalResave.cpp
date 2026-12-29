@@ -6,6 +6,7 @@
 #include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 
+#include "Asset/RegistryOperations.h"
 #include "AssetRegistry/Publication.h"
 #include "Hash/XxHash.h"
 #include "Json/Json.h"
@@ -118,10 +119,10 @@ namespace Durin
 		}
 
 		auto FingerprintMatches(const FAssetPackageFingerprint& Fingerprint,
-			FByteView Bytes, std::string_view PhysicalPath) -> bool
+			FByteView Bytes, std::string_view PhysicalPath, std::filesystem::file_time_type& Time) -> bool
 		{
 			std::error_code Error;
-			const auto Time = std::filesystem::last_write_time(PhysicalPath, Error);
+			Time = std::filesystem::last_write_time(PhysicalPath, Error);
 			return !Error && Fingerprint.FileSize == Bytes.size()
 				&& Fingerprint.LastWriteTimeTicks == FileTime::ToStableTicks(Time)
 				&& Fingerprint.ContentHash == FXxHash128::HashBuffer(Bytes);
@@ -281,9 +282,10 @@ namespace Durin
 				Result.Diagnostic = "CanonicalResaveCancelled: admission stopped before the next package.";
 				return Result;
 			}
+			std::filesystem::file_time_type BeforeTime;
 			auto BeforeBytes = FFileHelper::LoadFileToArray(PackagePlan.PhysicalPath);
 			if (!BeforeBytes
-				|| !FingerprintMatches(PackagePlan.Fingerprint, *BeforeBytes, PackagePlan.PhysicalPath))
+				|| !FingerprintMatches(PackagePlan.Fingerprint, *BeforeBytes, PackagePlan.PhysicalPath, BeforeTime))
 			{
 				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Stale;
 				PackagePlan.Diagnostics.push_back("StaleFingerprint: package changed after planning.");
@@ -305,16 +307,24 @@ namespace Durin
 				Result.Diagnostic = PackagePlan.Diagnostics.back();
 				return Result;
 			}
-			FAssetRegistryPublication RegistrySnapshot =
-				CaptureAssetRegistryPublication();
 			const auto RestorePriorClosure = [&]() {
-				const auto PackageRestored = FFileHelper::SaveArrayToFileAtomically(*BeforeBytes, PackagePlan.PhysicalPath);
+				const std::array Paths{PackagePlan.PackagePath};
+				const auto Main = FFileHelper::SaveArrayToFileAtomically(*BeforeBytes, PackagePlan.PhysicalPath);
 				const bool bBulkRestored = RestoreFileSnapshot(BulkSnapshot);
-				RegistrySnapshot.ExpectedRevision = GetAssetCatalogRevision();
-				const FAssetRegistryResult RegistryRestored =
-					PublishAssetRegistryPublication(std::move(RegistrySnapshot));
-				return PackageRestored && bBulkRestored
-					&& static_cast<bool>(RegistryRestored);
+				std::error_code Error;
+				if (Main)
+					std::filesystem::last_write_time(PackagePlan.PhysicalPath, BeforeTime, Error);
+				if (Main && bBulkRestored && !Error)
+				{
+					const auto Reconciled = RefreshSavedPackages(Paths);
+					if (Reconciled) return true;
+					PackagePlan.Diagnostics.push_back(Reconciled.error().ToString());
+				}
+				if (!Main) PackagePlan.Diagnostics.push_back(Main.error().GetMessage());
+				if (Error) PackagePlan.Diagnostics.push_back(Error.message());
+				if (!bBulkRestored) PackagePlan.Diagnostics.push_back("Could not restore " + BulkPath.generic_string());
+				FenceAssetRegistryProjection(Paths);
+				return false;
 			};
 
 			DPackage* Package = FindResidentPackage(PackagePlan.PackagePath);
@@ -469,6 +479,19 @@ namespace Durin
 			{
 				ReleaseLoaded();
 				continue;
+			}
+			// Bound rollback to the same main file and bulk sibling selected by PrepareAssetSave.
+			const auto Resolved = FMountPaths::ResolveAssetPath(PackagePlan.PackagePath.GetView(), EMountPathExistence::AllowMissing);
+			if (!Resolved || Package->GetPackagePathIdentity() != PackagePlan.PackagePath
+				|| PackageFiles::Destination(Resolved->PhysicalPath, Package->GetPreferredExtension()).lexically_normal()
+					!= std::filesystem::absolute(PackagePlan.PhysicalPath).lexically_normal())
+			{
+				ReleaseLoaded();
+				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Stale;
+				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed;
+				Result.Diagnostic = "CanonicalResaveDestinationChanged: save destination differs from the inspected file.";
+				PackagePlan.Diagnostics.push_back(Result.Diagnostic);
+				return Result;
 			}
 			const auto Save = SavePackageDetailed(Package);
 			if (!Save)

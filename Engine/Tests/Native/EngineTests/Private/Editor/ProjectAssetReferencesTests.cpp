@@ -566,7 +566,7 @@ TEST(FProjectAssetReferencesTests, RetryFixupReopenAndCook)
 	ASSERT_NE(Sibling, nullptr);
 	EXPECT_NE(Loaded, Sibling);
 	EXPECT_EQ(Sibling->GetObjectPath(), "/Game/Defaults.Sibling");
-	EXPECT_TRUE(CaptureAssetReferenceIndex().FindReferencers(Scenario.OldPath).empty());
+	EXPECT_TRUE(GetAssetReferencers(Scenario.OldPath).empty());
 
 	DPluginCookManager::Calls = 0;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Extras/Plugin.Plugin", DPluginCookManager::Selection));

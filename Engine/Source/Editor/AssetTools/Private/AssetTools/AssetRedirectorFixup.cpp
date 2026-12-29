@@ -6,6 +6,7 @@
 #include "Asset/PackageRemoval.h"
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/Publication.h"
+#include "AssetRegistry/References.h"
 #include "DObject/Package.h"
 #include "Misc/ContentPathInspection.h"
 #include "Misc/FeedbackContext.h"
@@ -13,23 +14,23 @@
 
 namespace Durin::AssetToolsPrivate
 {
-	auto RemoveRedirectors(std::span<const FPackagePath> Paths, const FAssetRegistrySnapshot& Snapshot,
+	auto RemoveRedirectors(std::span<const FPackagePath> Paths,
 		FProjectReferences& Settings)
 		-> std::optional<UnifiedError::FError>
 	{
 		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Guard.error();
-		if (!Snapshot.References.IsComplete())
-			return UnifiedError::FError{AssetWriteErrors::StaleData, "Incomplete reference index during Fix Up."};
+		const auto Snapshot = CaptureAssetReferencers(Paths);
 		const auto Revision = Snapshot.Revision;
 		std::vector<FPackageData> Removal;
 		for (const auto& Path : Paths)
 		{
-			const auto* Data = Snapshot.Catalog.FindExact(Path);
+			const auto* Data = Snapshot.FindExact(Path);
+			const auto Resolution = ResolvePackagePath(Path);
 			if (!Data || Data->TopLevelAssets.empty() || !std::ranges::all_of(Data->TopLevelAssets, &FAssetData::IsRedirector)
-				|| !Snapshot.ResolvePackagePath(Path) || IsAssetRegistryProjectionFenced(Path))
+				|| !Resolution || Resolution.CatalogRevision != Revision)
 				return UnifiedError::FError{AssetWriteErrors::InvalidData, "Cannot retire redirector " + Path.ToString()};
-			for (const auto& Edge : Snapshot.References.FindReferencers(Path))
-				if (!std::ranges::contains(Paths, Edge.SourcePackage))
+			for (const auto& Edge : Snapshot.Incoming.at(Path))
+				if (!Snapshot.Incoming.contains(Edge.SourcePackage))
 					return UnifiedError::FError{AssetWriteErrors::InUse, std::format(
 						"{} still references {} after saving.", Edge.SourcePackage.ToString(), Path.ToString())};
 			Removal.push_back(*Data);

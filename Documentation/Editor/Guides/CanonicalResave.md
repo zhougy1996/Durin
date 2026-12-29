@@ -2,7 +2,7 @@
 
 Summary: Canonicalize reflected identities without reimporting source data.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 Use canonical resave when the Project Asset Upgrade window or a package context
 menu says **Resave recommended**. This is maintenance of serialized type names;
@@ -84,8 +84,11 @@ Format upgrades must be applied with a reader that still supports the source
 revision before retiring that reader.
 
 Canonical resave requires v19 input and writes v19. DevTool executes writes by default and `--dry-run` previews.
-Package-level
-rollback is automatic on verification or catalog-publication failure.
+After a verification failure the tool restores the package and its bulk
+sibling, then rereads the header to update just that package in the catalog.
+Other saves, including those issued by callbacks, remain published.
+A recovery-required diagnostic means the package is isolated. Repair its
+files and reconcile the catalog before retrying.
 The lower-level native host retains its own explicit-write interface;
 DevTool translates execution intent when invoking it.
 Before apply, check out the reported authored files in source control. After

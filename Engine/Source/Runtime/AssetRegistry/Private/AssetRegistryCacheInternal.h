@@ -38,7 +38,7 @@ namespace Durin::AssetPrivate
 		std::vector<FRegistryCacheEntry> Entries,
 		std::string& OutWarning) -> bool;
 	auto BuildRegistryCacheEntries(
-		const std::unordered_map<FPackagePath, FPackageData>& Assets,
+		FAssetPackageMap Assets,
 		std::vector<FRegistryCacheEntry>& OutEntries,
 		std::string& OutWarning) -> bool;
 }

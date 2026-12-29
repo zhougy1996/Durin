@@ -357,12 +357,12 @@ namespace Durin::AssetPrivate
 		return true;
 	}
 
-	auto BuildRegistryCacheEntries(const std::unordered_map<FPackagePath, FPackageData>& Assets,
+	auto BuildRegistryCacheEntries(FAssetPackageMap Assets,
 		std::vector<FRegistryCacheEntry>& OutEntries, std::string& OutWarning) -> bool
 	{
 		OutEntries.clear();
 		OutEntries.reserve(Assets.size());
-		for (const auto& [Path, Data] : Assets)
+		for (auto& [Path, Data] : Assets)
 		{
 			const auto Lookup =
 				FMountPaths::FindMountForVirtualPath(Path.GetView());
@@ -384,17 +384,17 @@ namespace Durin::AssetPrivate
 			OutEntries.push_back(FRegistryCacheEntry{
 				.MountRoot = Lookup->Mount->VirtualRoot,
 				.RelativePath = RelativeString,
-				.TopLevelAssets = Data.TopLevelAssets,
+				.TopLevelAssets = std::move(Data.TopLevelAssets),
 				.PackageFlags = Data.PackageFlags,
 				.FormatVersion = Data.FormatVersion,
-				.Dependencies = Data.Dependencies,
-				.SoftDependencies = Data.SoftDependencies,
-				.BuildDependencies = Data.BuildDependencies,
-				.SearchableNames = Data.SearchableNames,
+				.Dependencies = std::move(Data.Dependencies),
+				.SoftDependencies = std::move(Data.SoftDependencies),
+				.BuildDependencies = std::move(Data.BuildDependencies),
+				.SearchableNames = std::move(Data.SearchableNames),
 				.ObjectCount = Data.ObjectCount,
 				.BulkSegmentExtent = Data.BulkSegmentExtent,
 				.BulkSegmentDigest = Data.BulkSegmentDigest,
-				.SourceMetadata = Data.SourceMetadata,
+				.SourceMetadata = std::move(Data.SourceMetadata),
 				.FileSize = Data.FileSize,
 				.LastWriteTimeTicks = Data.LastWriteTimeTicks});
 		}

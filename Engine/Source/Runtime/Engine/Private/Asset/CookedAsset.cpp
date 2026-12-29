@@ -312,20 +312,8 @@ namespace Durin
 				.ObjectCount = Header.ObjectCount, .BulkSegmentExtent = Header.BulkSegmentExtent,
 				.BulkSegmentDigest = Header.BulkSegmentDigest,
 				.SourceMetadata = Header.SourceMetadata, .FileSize = Entry.FileSize});
-			const auto& Data = Publication.Assets.at(Path);
-			const FAssetPackageFingerprint Fingerprint{.FileSize = Data.FileSize, .ReaderVersion = Data.FormatVersion};
-			Publication.ReferenceFingerprints.emplace(Path, Fingerprint);
-			VisitAssetPackageReferences(Data, [&](EAssetReferenceKind Kind, const FPackagePath& Target) {
-				Publication.ReferenceEdges.push_back({Path, Fingerprint, Kind, Target});
-			});
 		}
-		std::ranges::sort(Publication.ReferenceEdges, [](const auto& Left, const auto& Right) {
-			return std::tuple(Left.TargetPath.GetView(), Left.SourcePackage.GetView(), Left.Kind)
-				< std::tuple(Right.TargetPath.GetView(), Right.SourcePackage.GetView(), Right.Kind);
-		});
-		Publication.ReferenceEdges.erase(std::unique(Publication.ReferenceEdges.begin(), Publication.ReferenceEdges.end()), Publication.ReferenceEdges.end());
 		if (Index.Remaining()) return InvalidIndex("Trailing Cooked Registry rows.");
-		Publication.bReferenceIndexComplete = true;
 		if (auto Published = PublishAssetRegistryPublication(std::move(Publication)); !Published) return std::unexpected(Durin::ToError(Published));
 		OutPackageIndex = std::move(PackageIndex);
 		return {};

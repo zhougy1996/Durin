@@ -24,10 +24,10 @@ namespace Durin
 				? EAssetPathResolveState::RedirectTypeMismatch : EAssetPathResolveState::Resolved;
 		}
 
-		auto ValidateAdmission(const FAssetRegistrySnapshot& Snapshot,
+		auto ValidateAdmission(const FAssetCatalogSnapshot& Snapshot,
 			std::span<const FPackagePath> Paths) -> std::expected<void, Durin::UnifiedError::FError>
 		{
-			const auto Admission = ValidateAssetRegistryParticipants(Snapshot.Catalog, Paths);
+			const auto Admission = ValidateAssetRegistryParticipants(Snapshot, Paths);
 			if (Admission) return {};
 			return std::unexpected(Durin::UnifiedError::FError{Admission.State == EAssetRegistryAdmissionState::ProjectionPending ? AssetLoadErrors::ProjectionPending : AssetLoadErrors::StaleData, std::format("Registry participant admission failed: {}", Admission.FailedParticipant.GetView())});
 		}
@@ -57,7 +57,7 @@ namespace Durin
 		return Result;
 	}
 
-	auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
+	auto ValidateResolvedAssetForOperation(const FAssetCatalogSnapshot& Snapshot,
 		const FPackagePathResolveResult& Resolution, const DClass* ExpectedClass) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (!Resolution) return std::unexpected(AssetPathResolutionError(Resolution));
@@ -74,7 +74,7 @@ namespace Durin
 		return {};
 	}
 
-	auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
+	auto ValidateResolvedAssetForOperation(const FAssetCatalogSnapshot& Snapshot,
 		const FObjectPathResolveResult& Resolution, const DClass* ExpectedClass) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (!Resolution) return std::unexpected(AssetPathResolutionError(Resolution));
@@ -100,13 +100,15 @@ namespace Durin
 		std::span<const FPackagePath> Paths) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (Paths.empty()) return {};
-		FAssetRegistryPublication Current = CaptureAssetRegistryPublication();
-		FAssetRegistryDelta Delta{.ExpectedRevision = Current.ExpectedRevision};
-		std::unordered_set<FPackagePath> Seen;
-		for (const FPackagePath& Path : Paths)
+		std::unordered_set<FPackagePath> Requested;
+		for (const auto& Path : Paths)
+			if (!Path.IsValid() || !Requested.insert(Path).second)
+				return Error(AssetLoadErrors::InvalidPath, "Projection reconcile contains an invalid or duplicate path.");
+		FAssetRegistryDelta Delta{.ExpectedRevision = GetAssetCatalogRevision()};
+		const auto Current = TryCaptureAssetPackagesAtRevision(Requested, Delta.ExpectedRevision);
+		if (!Current) return Error(AssetLoadErrors::StaleData, "The catalog changed before reconciliation.");
+		for (const auto& Path : Paths)
 		{
-			if (!Path.IsValid() || !Seen.insert(Path).second)
-				return Error(Durin::AssetLoadErrors::InvalidPath, "Projection reconcile contains an invalid or duplicate path.");
 			const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
 			if (!Resolved) return Error(AssetLoadErrors::InvalidPath, ToString(Resolved.error()));
 			const auto File = PackageFiles::FindExisting(Resolved->PhysicalPath);
@@ -115,7 +117,7 @@ namespace Durin
 			{
 				if (File.error() != std::errc::no_such_file_or_directory)
 					return Error(AssetLoadErrors::InvalidPath, Path.ToString() + ": " + File.error().message());
-				if (Current.Assets.contains(Path)) Delta.Removes.push_back(Path);
+				if (Current->contains(Path)) Delta.Removes.push_back(Path);
 				continue;
 			}
 			const auto PhysicalPath = File->generic_string();
@@ -125,7 +127,7 @@ namespace Durin
 				return std::unexpected(ToError(*InspectionError));
 			if (!Stamp.Exists)
 			{
-				if (Current.Assets.contains(Path)) Delta.Removes.push_back(Path);
+				if (Current->contains(Path)) Delta.Removes.push_back(Path);
 				continue;
 			}
 			FAssetPackageHeader Header;
@@ -149,7 +151,7 @@ namespace Durin
 				.FileSize = Stamp.Size,
 				.LastWriteTime = Stamp.Time,
 				.LastWriteTimeTicks = FileTime::ToStableTicks(Stamp.Time)};
-			if (Current.Assets.contains(Path)) Delta.Replaces.push_back(std::move(Data));
+			if (Current->contains(Path)) Delta.Replaces.push_back(std::move(Data));
 			else Delta.Adds.push_back(std::move(Data));
 		}
 		if (auto Published = PublishAssetRegistryDelta(std::move(Delta)); !Published) return std::unexpected(Durin::ToError(Published));

@@ -11,7 +11,7 @@
 
 #include "Asset/Cook.h"
 #include "Asset/PackageSchema.h"
-#include "AssetRegistry/References.h"
+#include "AssetRegistry/Catalog.h"
 #include "Asset/Load.h"
 #include "Misc/MountPaths.h"
 
@@ -55,7 +55,7 @@ namespace Durin::AssetPrivate
 	class FCookDependencyDiscovery
 	{
 	public:
-		ENGINE_API FCookDependencyDiscovery(const FCookRequest& Request, FAssetRegistrySnapshot Registry,
+		ENGINE_API FCookDependencyDiscovery(const FCookRequest& Request, FAssetCatalogSnapshot Catalog,
 			FPackageLoadTransaction& LoadScope, std::span<FCookInputProjection> Previous = {});
 		FCookDependencyDiscovery(const FCookDependencyDiscovery&) = delete;
 		auto operator=(const FCookDependencyDiscovery&) -> FCookDependencyDiscovery& = delete;
@@ -64,7 +64,7 @@ namespace Durin::AssetPrivate
 			FCookDiscoveryTrace* Trace = nullptr) -> FCookInputResult;
 		ENGINE_API auto CheckCancellation() -> FCookInputResult;
 		auto GetPackages() const -> const std::vector<FPackagePath>& { return RuntimePackages; }
-		auto GetRegistry() const -> const FAssetRegistrySnapshot& { return Registry; }
+		auto GetCatalog() const -> const FAssetCatalogSnapshot& { return Catalog; }
 		auto GetDependencies(const FPackagePath& Path) const -> const FCookExpandedDependencies& { return Inputs.at(Path).Dependencies; }
 		auto GetReusedSourceProjections() const -> uint64 { return ReusedSourceProjections; }
 		auto GetRetainedBytes() const -> uint64 { return RetainedBytes; }
@@ -112,7 +112,7 @@ namespace Durin::AssetPrivate
 		}
 		const FCookRequest& Request;
 		const ITargetPlatform* Platform = nullptr;
-		FAssetRegistrySnapshot Registry;
+		FAssetCatalogSnapshot Catalog;
 		FPackageLoadTransaction& LoadScope;
 		std::unordered_map<std::string, FCookInputProjection*> PreviousProjections;
 		std::unordered_map<std::string, FClassInputs> ClassInputs;

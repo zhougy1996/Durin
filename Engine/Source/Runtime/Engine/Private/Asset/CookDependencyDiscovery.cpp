@@ -94,8 +94,8 @@ namespace Durin::AssetPrivate
 	}
 
 	FCookDependencyDiscovery::FCookDependencyDiscovery(const FCookRequest& InRequest,
-		FAssetRegistrySnapshot InRegistry, FPackageLoadTransaction& InLoadScope, std::span<FCookInputProjection> Previous)
-		: Request(InRequest), Registry(std::move(InRegistry)), LoadScope(InLoadScope),
+		FAssetCatalogSnapshot InCatalog, FPackageLoadTransaction& InLoadScope, std::span<FCookInputProjection> Previous)
+		: Request(InRequest), Catalog(std::move(InCatalog)), LoadScope(InLoadScope),
 		Schema(FReflectionSchemaCatalog::Capture())
 	{
 #if DURIN_WITH_EDITOR
@@ -434,7 +434,7 @@ namespace Durin::AssetPrivate
 	auto FCookDependencyDiscovery::ReadSource(const FPackagePath& Path, FInput& Input,
 		const FCookInputProjection*& Previous) -> FCookInputResult
 	{
-		const auto* Data = Registry.Catalog.FindExact(Path);
+		const auto* Data = Catalog.FindExact(Path);
 		if (!Data) return Fail(FCookInputFailure{.Error = ECookInputError::UnknownPackage, .Package = Path});
 		FByteBuffer Main;
 		uint64 Size = 0;
@@ -492,10 +492,10 @@ namespace Durin::AssetPrivate
 
 	auto FCookDependencyDiscovery::Resolve(const FPackagePath& Requested, FPackagePath& Final) -> FCookInputResult
 	{
-		const auto Resolution = Registry.ResolvePackagePath(Requested);
+		const auto Resolution = Catalog.ResolvePackagePath(Requested);
 		if (Resolution.State == EAssetPathResolveState::ProjectionPending)
 			return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
-		if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution); !Result) return Fail(Result.error());
+		if (auto Result = ValidateResolvedAssetForOperation(Catalog, Resolution); !Result) return Fail(Result.error());
 		for (const auto& Alias : Resolution.RedirectChain)
 			if (auto Result = AcquirePackage(Alias); !Result) return Result;
 		Final = Resolution.FinalPath;
@@ -652,14 +652,14 @@ namespace Durin::AssetPrivate
 				return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path, .Actual = RuntimeEdges, .Maximum = MaximumCookDependencyRecords});
 			std::unordered_map<FPackagePath, std::string> BundleRoutes;
 			if (Trace && !BundlePackages.empty())
-				for (const auto& Asset : Registry.Catalog.FindExact(Path)->TopLevelAssets)
+				for (const auto& Asset : Catalog.FindExact(Path)->TopLevelAssets)
 					for (const auto& Bundle : Asset.AssetBundleData.Bundles)
 						for (const auto& Object : Bundle.BundleAssets)
 							BundleRoutes.try_emplace(Object.GetPackagePath(), std::format("bundle {} on {} -> {}",
 								Bundle.BundleName.ToString(), Asset.AssetPath.ToString(), Object.ToString()));
 			for (const auto& BundlePackage : BundlePackages)
 			{
-				const auto Resolution = Registry.ResolvePackagePath(BundlePackage);
+				const auto Resolution = Catalog.ResolvePackagePath(BundlePackage);
 				const auto& Final = Resolution ? Resolution.FinalPath : BundlePackage;
 				auto DescribeManagedEdge = [&]() -> std::string {
 					if (auto It = BundleRoutes.find(BundlePackage); It != BundleRoutes.end()) return It->second;
@@ -678,7 +678,7 @@ namespace Durin::AssetPrivate
 			for (const auto& Reference : Input.Projection.Source.References)
 			{
 				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;
-				const auto Resolution = Registry.ResolveAssetObjectPath(Reference.TargetPath);
+				const auto Resolution = Catalog.ResolveAssetObjectPath(Reference.TargetPath);
 				auto DescribeReference = [&] {
 					return std::format("{} export #{} {} -> {}", Reference.Kind == EAssetReferenceKind::SoftObject ? "soft" : "hard",
 						Reference.SourceObjectId, Reference.DisplayRoute, Reference.TargetPath.ToString());
@@ -701,7 +701,7 @@ namespace Durin::AssetPrivate
 				if (!Reference.ExpectedClass.empty() && !Expected) return Fail(FCookInputFailure{.Error = ECookInputError::ReferenceClass, .Package = Path, .Name = Reference.ExpectedClass, .Member = Reference.FieldName});
 				if (Resolution.State == EAssetPathResolveState::ProjectionPending)
 					return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
-				if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution, Expected); !Result)
+				if (auto Result = ValidateResolvedAssetForOperation(Catalog, Resolution, Expected); !Result)
 					return Fail(Result.error());
 				for (const auto& Alias : Resolution.RedirectChain)
 					if (auto Result = AcquirePackage(Alias.GetPackagePath()); !Result) return Result;
@@ -778,7 +778,7 @@ namespace Durin::AssetPrivate
 							Node.Packages.push_back({Dependency, true});
 						else
 						{
-							const auto Resolution = Registry.ResolvePackagePath(Dependency);
+							const auto Resolution = Catalog.ResolvePackagePath(Dependency);
 							for (const auto& Alias : Resolution.RedirectChain) Node.Packages.push_back({Alias, false});
 							Node.Packages.push_back({Final, false});
 						}

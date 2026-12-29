@@ -506,10 +506,7 @@ namespace Durin
 
 		std::string Prefix(Path);
 		if (!Prefix.ends_with('/')) Prefix.push_back('/');
-		std::vector<FTopLevelAssetPath> Redirectors;
-		for (const auto& [Identity, Asset] : CaptureAssetQuerySnapshot().Assets)
-			if (Asset.IsRedirector() && Identity.GetPackagePath().GetView().starts_with(Prefix))
-				Redirectors.push_back(Identity);
+		auto Redirectors = GetRedirectorsUnderPath(Prefix);
 		std::ranges::sort(Redirectors);
 		return FixUpRedirectors(Redirectors, Host);
 	}
@@ -747,8 +744,7 @@ namespace Durin
 			else
 			{
 				const auto Root = std::filesystem::path(View->Item.PhysicalPath).lexically_normal();
-				const auto Query = CaptureAssetQuerySnapshot();
-				for (const auto& [Identity, Asset] : Query.Assets)
+				for (const auto& Identity : GetAssetPathsInFolders(std::array{Root.generic_string()}))
 				{
 					const auto Resolved = FMountPaths::ResolveAssetPath(Identity.GetPackagePath().GetView());
 					if (!Resolved) continue;

@@ -27,10 +27,6 @@ namespace Durin
 	{
 		uint64 ExpectedRevision = 0;
 		std::unordered_map<FPackagePath, FPackageData> Assets;
-		std::vector<FAssetPackageReferenceEdge> ReferenceEdges;
-		std::unordered_map<FPackagePath, FAssetPackageFingerprint> ReferenceFingerprints;
-		std::vector<FAssetRegistryResult> ReferenceErrors;
-		bool bReferenceIndexComplete = false;
 	};
 
 	// Deterministic path-scoped projection update. Adds require an empty path,

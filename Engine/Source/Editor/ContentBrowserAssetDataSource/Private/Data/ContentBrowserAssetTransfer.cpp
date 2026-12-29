@@ -28,7 +28,6 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		std::error_code Ec;
 		if (!SafePath(Destination, true, &Error) || !std::filesystem::is_directory(Destination, Ec) || Ec)
 			return Rejected(Inputs, Error.empty() ? "The destination is not an admitted directory." : Error);
-		const auto Query = CaptureAssetQuerySnapshot();
 		for (const auto& Input : Inputs)
 		{
 			const auto Source = std::filesystem::path(Input.Item.PhysicalPath).lexically_normal();
@@ -51,12 +50,17 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Folders.push_back(TargetRoot);
 			}
 			bool Found = Folder;
-			for (const auto& [AssetPath, Asset] : Query.Assets)
+			const auto Sources = Folder ? GetAssetPathsInFolders(std::array{Source.generic_string()})
+				: std::vector{Selected};
+			for (const auto& AssetPath : Sources)
 			{
+				const auto Record = FindAssetExact(AssetPath);
+				if (!Record) return Rejected(Inputs, "The selected asset is no longer available.");
+				const auto& Asset = *Record.Asset;
 				const auto Path = Asset.AssetPath.GetPackagePath();
 				const auto Extension = LivePackageExtension(Path);
 				const auto Physical = PackageFiles::ExistingOrDestination(ContentStorage::FContentMountPaths::VirtualToPhysical(Path.ToString()), Extension).value_or(std::filesystem::path{});
-				if (Folder ? !FPaths::IsLexicalDescendantPath(Physical, Source, true) : Asset.AssetPath != Selected) continue;
+				if (Folder && !FPaths::IsLexicalDescendantPath(Physical, Source, true)) continue;
 				if (!Folder && !Same(Physical, Source)) return Rejected(Inputs, "The source no longer matches its captured identity.");
 				Found = true;
 				if (std::ranges::any_of(Entries, [&](const auto& Entry) { return Entry.SourceAsset == Asset.AssetPath; })) continue;

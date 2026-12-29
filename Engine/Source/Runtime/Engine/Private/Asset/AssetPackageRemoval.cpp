@@ -1,6 +1,8 @@
 #include "Asset/AssetWriteErrors.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/RegistryResult.h"
+#include "AssetRegistry/References.h"
+#include "AssetRegistry/Publication.h"
 #include "AssetRuntimeStateInternal.h"
 #include "Asset/PackageRemoval.h"
 #include "DObject/ObjectLifecycle.h"
@@ -67,25 +69,23 @@ namespace Durin
 	{
 		if (RuntimeConfiguration.IsCooked())
 			return WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be removed.");
-		if (GetAssetCatalogRevision() != ExpectedRevision)
-			return WriteFailure(AssetWriteErrors::StaleData, "The package catalog changed before removal.");
-		const FAssetRegistrySnapshot Prepared = CaptureAssetRegistrySnapshot();
+		std::vector<FPackagePath> Paths;
+		Paths.reserve(Entries.size());
+		for (const auto& Entry : Entries) Paths.push_back(Entry.PackagePath);
+		const auto Prepared = CaptureAssetReferencers(Paths);
 		if (Prepared.Revision != ExpectedRevision)
 			return WriteFailure(AssetWriteErrors::StaleData, "The package catalog changed before removal.");
-		std::unordered_set<FPackagePath> DeletionSet;
-		for (const FPackageData& Entry : Entries)
-			DeletionSet.insert(Entry.PackagePath);
 		for (const FPackageData& Entry : Entries)
 		{
-			const auto* Current = Prepared.Catalog.FindExact(Entry.PackagePath);
+			const auto* Current = Prepared.FindExact(Entry.PackagePath);
 			if (!Current || !(*Current == Entry))
 				return WriteFailure(AssetWriteErrors::InUse, std::format(
 					"Asset {} changed before registry removal.",
 					Entry.PackagePath.ToString()));
 		}
 		for (const auto& Entry : Entries)
-			for (const auto& Edge : Prepared.References.FindReferencers(Entry.PackagePath))
-				if (Edge.Kind != EAssetReferenceKind::SoftObject && !DeletionSet.contains(Edge.SourcePackage))
+			for (const auto& Edge : Prepared.Incoming.at(Entry.PackagePath))
+				if (Edge.Kind != EAssetReferenceKind::SoftObject && !Prepared.Incoming.contains(Edge.SourcePackage))
 					return WriteFailure(AssetWriteErrors::InUse, std::format(
 						"Asset {} gained external referencer {}.",
 						Entry.PackagePath.ToString(), Edge.SourcePackage.ToString()));
