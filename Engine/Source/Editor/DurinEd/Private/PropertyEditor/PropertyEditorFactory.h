@@ -9,7 +9,6 @@ namespace Durin::PropertyEditor
 	struct FPropertyValueWidget
 	{
 		std::shared_ptr<MWidget> Control;
-		std::shared_ptr<MWidget> Supplement;
 		bool bWholeRow = false;
 	};
 
@@ -26,7 +25,6 @@ namespace Durin::PropertyEditor
 		const FEditNumber& EditNumber;
 		const FDetailGroup* ParentGroup;
 		std::shared_ptr<FCollectionPropertyEdit> ElementActions;
-		bool bArrayHeader = false;
 
 		auto MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding, const std::string& Label,
 			const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>;
@@ -78,6 +76,7 @@ namespace Durin::PropertyEditor
 			}
 		};
 
+		auto MakeColor(const TEditor<FColorPropertyEdit>& Editor) const -> std::shared_ptr<MWidget>;
 		auto MakeNumeric(const TEditor<FNumericPropertyEdit>& Editor, const std::string& Axis) const -> std::shared_ptr<MWidget>;
 		auto MakeBool(const TEditor<FBoolPropertyEdit>& Editor) const -> std::shared_ptr<MWidget>;
 		auto MakeEnum(const TEditor<FEnumPropertyEdit>& Editor) const -> std::shared_ptr<MWidget>;

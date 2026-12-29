@@ -58,7 +58,6 @@ namespace Durin::PropertyEditor
 		{
 			std::shared_ptr<MWidget> Control;
 			std::shared_ptr<MWidget> Widget;
-			std::shared_ptr<MWidget> Supplement;
 		};
 
 		static auto Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,

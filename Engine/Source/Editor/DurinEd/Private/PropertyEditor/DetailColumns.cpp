@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailColumns.h"
+#include "PropertyEditor/DetailRowLayout.h"
 
 namespace Durin::PropertyEditor
 {
@@ -17,7 +18,7 @@ namespace Durin::PropertyEditor
 	auto MDetailColumns::SetCells(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<MWidget>& Value) -> void
 	{
 		Label = std::move(InLabel);
-		Grid->AddChild(Label, {}, {.Padding = {FDetailColumnSizeData::NameInset, 0, 1, 0}, .Vertical = EMonaAlign::Center});
+		Grid->AddChild(Label, {}, {.Padding = {DetailTextPadding.Left, 0, 1, 0}, .Vertical = EMonaAlign::Center});
 		Handle = std::make_shared<MDetailColumnHandle>(Size);
 		Grid->AddChild(Handle, {1, 0});
 		Grid->AddChild(Value);
@@ -50,7 +51,6 @@ namespace Durin::PropertyEditor
 
 	auto MDetailColumns::Arrange(float Width) -> bool
 	{
-		constexpr float SidePadding = 2;
 		bool Stack = Handle && (Width < 280 || Handle->Available(Width) < FDetailColumnSizeData::MinName + FDetailColumnSizeData::MinValue);
 		bool Reflow = false;
 		if (Line)
@@ -88,7 +88,7 @@ namespace Durin::PropertyEditor
 		{
 			if (!Label) Grid->SetColumnFill(I, 1);
 			Grid->SetSlot(Values[I], Stack ? FMonaGridCell{0, I + (Label ? 1 : 0)} : FMonaGridCell{Label ? 2 : I, 0},
-				{.Padding = {SidePadding, 1, SidePadding, 2}, .Vertical = EMonaAlign::Center});
+				{.Padding = DetailControlPadding, .Vertical = EMonaAlign::Center});
 		}
 		return true;
 	}

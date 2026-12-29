@@ -1,4 +1,6 @@
 #include "PropertyEditor/MDetailRows.h"
+#include "PropertyEditor/FixedArrayProperty.h"
+#include "PropertyEditor/PropertyLabel.h"
 #include "Mona.h"
 
 namespace Durin::PropertyEditor
@@ -58,19 +60,26 @@ namespace Durin::PropertyEditor
 			return {Control, Cell};
 		}
 
-		if (!Factory.bArrayHeader && !Control->GetToolTip()) Control->SetToolTipText(Tip);
+		if (Value.bWholeRow) return {Control, Control};
+		if (!Control->GetToolTip()) Control->SetToolTipText(Tip);
 		auto Content = Reset ? MDetailColumns::WithResetSlot(Control, Reset) : Control;
-		if (Value.bWholeRow) return {Control, Content, Value.Supplement};
 
 		auto Surface = std::make_shared<MDetailSingleItemRow>();
 		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
-		if (Factory.ElementActions)
+		auto Caption = Property.Label;
+		const auto Handle = Property.GetHandle();
+		const auto* Field = Handle ? Handle->GetProperty() : nullptr;
+		if (Field && Field->GetArrayDim() > 1 && !GetArrayIndexEnum(*Field))
 		{
-			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Property.Label, Content));
-			return {Control, Surface, Value.Supplement};
+			if (auto Index = Handle->GetIndexInArray(); Index && Caption == MakePropertyLabel(*Field, *Index))
+				Caption = std::format("[{}]", *Index);
+		}
+		if (Factory.ElementActions || Caption != Property.Label)
+		{
+			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Starred ? "★ " + Caption : Caption, Content));
+			return {Control, Surface};
 		}
 
-		auto Caption = Property.Label;
 		if (Factory.ParentGroup && Caption.starts_with(Factory.ParentGroup->Label + " "))
 			Caption.erase(0, Factory.ParentGroup->Label.size() + 1);
 		if (Starred) Caption = "★ " + Caption;
@@ -79,6 +88,6 @@ namespace Durin::PropertyEditor
 		auto Columns = std::make_shared<MDetailColumns>(Size);
 		Columns->SetCells(Label, Content);
 		Surface->ReplaceContent(Columns);
-		return {Control, Surface, Value.Supplement};
+		return {Control, Surface};
 	}
 }

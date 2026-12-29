@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Math/Color.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
@@ -31,6 +32,13 @@ namespace Durin::PropertyEditor
 	private:
 		std::shared_ptr<IPropertyHandle> Handle;
 		const FProperty* Leaf;
+	};
+
+	class FColorPropertyEdit : public TDiscretePropertyEdit<FLinearColor>
+	{
+	public:
+		using TDiscretePropertyEdit::TDiscretePropertyEdit;
+		DURINED_API auto ShowAlpha() const -> bool;
 	};
 
 	using FBoolPropertyEdit = TDiscretePropertyEdit<bool>;
@@ -122,7 +130,7 @@ namespace Durin::PropertyEditor
 	struct FRetainedPropertyRow
 	{
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
-			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
+			std::shared_ptr<FColorPropertyEdit>, std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
 			std::shared_ptr<FNamePropertyEdit>, std::shared_ptr<FStringPropertyEdit>, std::shared_ptr<FCollectionPropertyEdit>>;
 		FRetainedPropertyRow(DObject& InOwner, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*

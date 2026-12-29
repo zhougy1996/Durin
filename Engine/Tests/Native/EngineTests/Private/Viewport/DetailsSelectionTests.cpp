@@ -18,6 +18,7 @@
 #include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
 #include "Texture/TextureCube.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MColorPicker.h"
 #include "Widgets/MTableView.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
@@ -272,6 +273,49 @@ TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
 	};
 	EXPECT_TRUE(HasDiagnostic(true));
 	EXPECT_FALSE(HasDiagnostic(false));
+}
+
+TEST(FDetailsPanelTargetingTests, ColorPreviewPreservesHiddenAlphaAndEscapeRestoresWithoutHistory)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	Light->SetFlags(EObjectFlags::Transactional);
+	const FLinearColor Original(1, 1, 1, .375f);
+	auto Color = PropertyEditor::MakePropertyHandle(*Light.Get(), "Color");
+	ASSERT_TRUE(Color);
+	ASSERT_EQ(Color->SetValue(Original), PropertyEditor::FPropertyAccess::Success);
+	const auto Count = History->GetQueueLength();
+	FLinearColor Current;
+	auto View = CreateDetailView({});
+	View->SetObject(Light.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({210, 900}, 1));
+	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {210, 900}});
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	auto Picker = FindControl<MColorPicker>(Root, [](auto&) { return true; });
+	ASSERT_TRUE(Picker);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_EQ(Root.GetMenuCount(), 1u);
+	const auto Bounds = Root.GetPopupLayer().Bounds;
+	ASSERT_LE(Bounds.Max.x, 210.f);
+	const auto Point = Bounds.Min + FVector2f{70, 50};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+	Refresh();
+	ASSERT_EQ(Color->GetValue(Current), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_NE(Current, Original);
+	EXPECT_EQ(Current.A, Original.A);
+	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, Bounds.Min);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	Refresh();
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+	ASSERT_EQ(Color->GetValue(Current), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_EQ(Current, Original);
+	EXPECT_EQ(History->GetQueueLength(), Count);
 }
 
 TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscription)

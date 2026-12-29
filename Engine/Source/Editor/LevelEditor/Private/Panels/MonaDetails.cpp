@@ -1,4 +1,5 @@
 #include "Panels/MonaDetails.h"
+#include "PropertyEditor/DetailRowLayout.h"
 
 #include "Components/CameraComponent.h"
 #include "Components/LightComponent.h"
@@ -729,7 +730,8 @@ namespace Durin::LevelEditor
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor)
 		{
-			Header->AddChild(std::make_shared<MEllipsisLabel>("Select an actor in the Outliner or viewport.", &FMonaStyles::Caption));
+			Header->AddChild(std::make_shared<MWrappedLabel>("Select an actor to inspect.", &FMonaStyles::Caption),
+				{}, {.Padding = PropertyEditor::DetailTextPadding});
 			return {};
 		}
 

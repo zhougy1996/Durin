@@ -41,7 +41,6 @@ namespace Durin
 		auto Prepare() -> bool;
 		auto ReportError(std::string Error) -> void;
 		auto Build() -> void;
-		auto AddHistory(MScrollBox& Results) -> void;
 		auto ShowRows() -> void;
 		class MDetailsForm;
 		using FBinding = PropertyEditor::FNumericPropertyEdit;

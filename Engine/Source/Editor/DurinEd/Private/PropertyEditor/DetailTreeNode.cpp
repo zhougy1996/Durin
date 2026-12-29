@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailTreeNode.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/DetailLayoutNode.h"
 #include "PropertyEditor/MDetailsRows.h"
 #include "Engine/Actor.h"
@@ -77,12 +78,12 @@ namespace Durin
 				(const auto& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 				return Submit(Weak, Binding, Phase, Value);
 			};
-			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group, ElementActions, bArrayHeader};
+			const FPropertyEditorFactory Factory{Instance->Bindings, WidgetContext, Args.ContextActor, Edit, Context.Group, ElementActions};
 			Instance->Item = MDetailSingleItemRow::Create(*Editor, Target, Starred, Factory, Args.Menu, Args.ColumnSize,
 				Inline ? Context.Section.get() : nullptr);
 			Widget = Instance;
 		}
-		Context.AddItem(Instance, bArrayHeader);
+		Context.AddItem(Instance, bCollectionHeader);
 	}
 
 	auto FDetailItemNode::GenerateCustomWidget(FDetailRowContext& Context) const -> void
@@ -105,7 +106,7 @@ namespace Durin
 			else
 			{
 				auto Row = std::make_shared<MSizeBox>();
-				Row->SetContent(Control, {.Padding = {FDetailColumnSizeData::NameInset, 1, 2, 2}});
+				Row->SetContent(Control, {.Padding = std::dynamic_pointer_cast<MLabel>(Control) ? DetailTextPadding : DetailControlPadding});
 				Instance->Item.Widget = Row;
 			}
 			Context.Mount();
@@ -124,7 +125,6 @@ namespace Durin::PropertyEditor
 		Instance->Bindings.Current = true;
 		List.Items.push_back(Instance);
 		Args.Rows.Include(Instance->Bindings);
-		if (Instance->Item.Supplement) Order.push_back(Instance->Item.Supplement);
 		if (Header) HeaderActions = Instance->Item.Widget;
 		else Order.push_back(Instance->Item.Widget);
 	}

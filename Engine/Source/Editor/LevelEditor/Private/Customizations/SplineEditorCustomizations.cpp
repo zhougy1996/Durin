@@ -1,4 +1,5 @@
 #include "Customizations/SplineEditorCustomizations.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "Customizations/SplineEditorOperations.h"
 #include "ComponentElementSelection.h"
 #include "LevelDetailCustomization.h"
@@ -57,7 +58,9 @@ namespace Durin::LevelEditor
 				return Current() && Write() && Current() ? Editor.GetMutableElementSelection() : nullptr;
 			};
 			auto Box = std::make_shared<MVerticalBox>();
-			auto Text = [&](std::string Label) { Box->AddChild(std::make_shared<MLabel>(std::move(Label))); };
+			auto Text = [&](std::string Label) {
+				Box->AddChild(std::make_shared<MWrappedLabel>(std::move(Label)), {}, {.Padding = PropertyEditor::DetailInnerTextPadding});
+			};
 			auto Button = [&](std::string Label, auto Action) {
 				if (Context.bReadOnly) return;
 				auto Control = MNew<MButton>({.Caption = Label, .OnClick = [Prepare, Action] { if (auto* Elements = Prepare()) Action(*Elements); }});
@@ -228,7 +231,7 @@ namespace Durin::LevelEditor
 				Builder.EditCategory("Diagnostics").AddCustomRow("Spline Path Generated Segments Diagnostics Edit")
 					.WholeRowContent([OutputText, EditSpline](const FDetailWidgetContext& Context) {
 						auto Box = std::make_shared<MVerticalBox>();
-						Box->AddChild(Context.ObjectText(OutputText));
+						Box->AddChild(Context.ObjectText(OutputText), {}, {.Padding = PropertyEditor::DetailInnerTextPadding});
 						Box->AddChild(Context.Button("Edit Spline", EditSpline));
 						return Box;
 					}).MultiObjectContent("SplineMesh.Output", *Actor, [OutputText](const FDetailWidgetContext& Context) {

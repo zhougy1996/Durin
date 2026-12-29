@@ -1,4 +1,5 @@
 #include "StaticMeshMaterialSlotDetails.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "Profiling/Profiling.h"
 
 #include "Components/StaticMeshComponent.h"
@@ -60,7 +61,7 @@ namespace Durin::LevelEditor
 			static auto Create(std::string Title) -> std::shared_ptr<MMaterialsHeader>
 			{
 				auto Header = std::make_shared<MMaterialsHeader>();
-				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Padding = PropertyEditor::DetailInnerTextPadding, .Vertical = EMonaAlign::Center});
 				return Header;
 			}
 
@@ -163,7 +164,7 @@ namespace Durin::LevelEditor
 				}), [Box = Host.get(), Array, Handle, Context](std::optional<bool> Any) {
 					if (!*Any)
 					{
-						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"));
+						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"), {.Padding = PropertyEditor::DetailInnerTextPadding});
 						return;
 					}
 					auto Header = MMaterialsHeader::Create("Materials");
@@ -208,7 +209,7 @@ namespace Durin::LevelEditor
 						Box->AddChild(Header);
 						if (Entries.empty())
 							Box->AddChild(std::make_shared<MWrappedLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
-								: "Assign a static mesh to edit its material slots."));
+								: "Assign a static mesh to edit its material slots."), {}, {.Padding = DetailInnerTextPadding});
 						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
 						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
 							auto Snapshot = State.lock();
@@ -230,8 +231,8 @@ namespace Durin::LevelEditor
 							if (Context.bReadOnly)
 							{
 								Row.ReadOnlyLabel = std::make_shared<MEllipsisLabel>("");
-								Box->AddChild(Row.ReadOnlyLabel);
-								Box->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption));
+								Box->AddChild(Row.ReadOnlyLabel, {}, {.Padding = DetailInnerTextPadding});
+								Box->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption), {}, {.Padding = DetailInnerTextPadding});
 								continue;
 							}
 							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},

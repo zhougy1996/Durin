@@ -1,4 +1,5 @@
 #include "PropertyEditor/MDetailsViewBase.h"
+#include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/MDetailsRows.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
@@ -260,7 +261,7 @@ namespace Durin
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
-				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption));
+				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption), {}, {.Padding = PropertyEditor::DetailTextPadding});
 			}
 			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
@@ -332,28 +333,6 @@ namespace Durin
 		ReplaceContent(Overlay);
 	}
 
-	auto MDetailsViewBase::AddHistory(MScrollBox& Results) -> void
-	{
-		if (bReadOnly || !Args.Commands) return;
-		const auto Weak = WeakView();
-		const auto Version = RowGeneration;
-		auto History = std::make_shared<MHorizontalBox>();
-		for (const auto& Command : {Args.Commands->Undo, Args.Commands->Redo})
-		{
-			auto Button = MNew<MButton>({.Caption = Command->Name, .OnClick = [Weak, Version, Command] {
-				if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration && Self->IsCurrent())
-					Self->Args.Commands->Actions->TryExecuteAction(Command);
-			}});
-			Button->SetCollapsed(TAttribute<bool>::CreateLambda([Actions = std::weak_ptr(Args.Commands->Actions), Command] {
-				const auto List = Actions.lock();
-				return !List || !List->CanExecuteAction(Command);
-			}));
-			Button->SetStyleRole(&FMonaStyles::Tool);
-			History->AddChild(Button);
-		}
-		Results.AddChild(History);
-	}
-
 	auto MDetailsViewBase::ShowRows() -> void
 	{
 		Filters.BeginProjection();
@@ -394,10 +373,6 @@ namespace Durin
 				}
 			});
 		if (!Form->Menu->IsCollapsed()) Form->Menu->Close();
-		if (First)
-		{
-			AddHistory(*Results);
-			Form->ResultsSlot->SetContent(Results);
-		}
+		if (First) Form->ResultsSlot->SetContent(Results);
 	}
 }

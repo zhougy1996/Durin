@@ -461,7 +461,7 @@ TEST(FReflectedPropertyHandleTests, RotationRowsPreviewAcrossPolesAndFollowExter
 	}
 }
 
-TEST(FReflectedPropertyHandleTests, IntrinsicColorChannelsRespectHiddenAlphaAndHistory)
+TEST(FReflectedPropertyHandleTests, SingleColorRowPreservesChannelHandlesAndHistory)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -470,20 +470,25 @@ TEST(FReflectedPropertyHandleTests, IntrinsicColorChannelsRespectHiddenAlphaAndH
 	const auto DefaultLayout = CreateDetailLayoutBuilder();
 	DefaultLayout->AddDefaultProperties(Light.Get(), false);
 	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
-	std::shared_ptr<IPropertyHandle> Red;
-	int Channels = 0;
+	std::shared_ptr<IPropertyHandle> Color;
 	for (const auto& Row : Rows)
 	{
 		if (Row.GetMemberProperty()->NamePrivate != "Color") continue;
-		const auto Channel = Row.GetHandle()->GetProperty()->NamePrivate;
-		EXPECT_NE(Channel, FName("A"));
-		if (Channel == "R") Red = Row.GetHandle();
-		++Channels;
+		ASSERT_FALSE(Color);
+		Color = Row.GetHandle();
 	}
-	ASSERT_EQ(Channels, 3);
+	ASSERT_TRUE(Color);
+	const auto Red = Color->GetChildHandle("R");
 	ASSERT_TRUE(Red);
 	ASSERT_EQ(Red->SetValue(0.25f), FPropertyAccess::Success);
 	float Value = 0;
+	ASSERT_EQ(Red->GetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Value, 0.25f);
+	ASSERT_TRUE(Color->CanResetToDefault());
+	ASSERT_TRUE(Color->ResetToDefault().value_or(false));
+	ASSERT_EQ(Red->GetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Value, 1.f);
+	ASSERT_TRUE(History->Undo());
 	ASSERT_EQ(Red->GetValue(Value), FPropertyAccess::Success);
 	EXPECT_EQ(Value, 0.25f);
 	ASSERT_TRUE(History->Undo());
