@@ -4,7 +4,6 @@
 #include "DObject/WeakObjectPtr.h"
 #include "EditorIcons.h"
 #include "Widgets/MonaAttribute.h"
-#include "Rendering/MonaReview.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
@@ -141,7 +140,6 @@ namespace Durin::LevelEditor
 				auto Panel = View.lock();
 				auto Set = Commands.lock();
 				if (!Panel || !Set) return;
-				const Mona::Review::FPanelScope Timing;
 				Panel->Refresh(Context, *Set);
 			}
 
@@ -336,7 +334,7 @@ namespace Durin::LevelEditor
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
-			Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight, nullptr, [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
+			Tree = MNew<MTreeView>(MTreeRow::RegularHeight, {.OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
@@ -356,7 +354,7 @@ namespace Durin::LevelEditor
 				}
 				Row->Bind(Self->Hierarchy, Id, Self->LevelName);
 				return Row;
-			});
+			}});
 			Tree->SetSelectAllCommand(Commands.SelectAll);
 			Selection = FWorldOutlinerTreeSelection::Bind(*Tree, Owner.Context, Hierarchy, Owner.BeforeSelection);
 			Tree->SetOnMouseButtonDoubleClick([Weak, &Owner](FMonaListItemId Item) {
@@ -459,7 +457,7 @@ namespace Durin::LevelEditor
 			Filter->AddChild(Options, {}, {.Padding = {4, 0, 0, 0}});
 			Root->AddChild(Filter, {}, {.Padding = {6, 3, 6, 3}});
 			Root->AddChild(Empty, {}, {.Padding = {8, 0, 8, 0}});
-			Root->AddChild(MTableView::Create(Tree), FMonaBoxSize::Fill());
+			Root->AddChild(MNew<MTableView>({.Body = Tree}), FMonaBoxSize::Fill());
 			auto Footer = std::make_shared<MHorizontalBox>();
 			Footer->AddChild(Status, FMonaBoxSize::Fill());
 			for (const auto& Command : {Commands.ToggleVisibility, Commands.ShowAll})

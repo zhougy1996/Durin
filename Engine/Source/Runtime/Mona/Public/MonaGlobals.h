@@ -11,8 +11,5 @@ namespace Durin::Mona
 	// Safe before initialization.
 	MONA_API auto Shutdown() -> void;
 
-	// Completes the RHI-dependent half of Mona startup after the platform
-	// application and its primary native window are available.
-	MONA_API auto InitializeRendering() -> void;
 	MONA_API auto IsRenderingInitialized() -> bool;
 }

@@ -109,12 +109,10 @@ namespace Durin
 			bPartialPaint = false;
 			return std::exchange(bFullPaint, false);
 		}
-		auto GetFallbackCount() const -> uint64 { return FallbackCount; }
 
 		FMonaInvalidationWidgetList Widgets;
 
 	private:
-		auto Fallback() -> void;
 		friend class FMonaWidgetRoot;
 		friend class MWidget;
 #if !DURIN_BUILD_SHIPPING
@@ -133,7 +131,6 @@ namespace Durin
 #endif
 		std::vector<FMonaInvalidationWidgetIndex> DirtyMeasures;
 		std::vector<size_t> Repairs;
-		uint64 FallbackCount = 0;
 		bool bMeasure = true;
 		bool bArrange = true;
 		bool bFullPaint = true;

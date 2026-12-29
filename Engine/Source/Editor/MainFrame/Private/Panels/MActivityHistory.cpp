@@ -173,12 +173,12 @@ namespace Durin::MainFrame
 		}});
 		Toolbar->AddChild(Clear);
 		AddChild(Toolbar);
-		List = std::make_shared<MListView>(56.f, [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
+		List = MNew<MListView>(56.f, {.OnGenerateRow = [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
 			auto Row = std::make_shared<MActivityRow>();
 			Row->ConstructHistory(Owner, I);
 			return Row;
-		});
-		AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
+		}});
+		AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill());
 	}
 
 	auto MActivityHistory::OnWidgetUpdate() -> void

@@ -222,7 +222,6 @@ namespace Durin
 		const auto& Snapshot = Publisher.CachedElements.Snapshot;
 		if (!bWindowVisible || bTraversing || bDispatch || Driver.bTicking || Driver.bUpdatingWidgets) return Snapshot;
 		const double Now = TimeSeconds ? *TimeSeconds : GetCurrentTime();
-		Publisher.LastPaint = {};
 		Requests = {};
 		{
 			const TGuardValue Updating(Driver.bUpdatingWidgets, true);

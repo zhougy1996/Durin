@@ -27,7 +27,6 @@
 #include "Widgets/EditorRenameDialog.h"
 #include "Widgets/MTreeView.h"
 #include "Panels/MonaWorldOutliner.h"
-#include "Rendering/MonaReview.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Client/SceneViewport.h"
@@ -636,7 +635,6 @@ namespace Durin::LevelEditor
 		}
 		else if (Commands) FEditorRenameDialog::Update(*Context, *Commands);
 		if (bReleased || !Context || !OpenPanel) return;
-		const Mona::Review::FPanelScope Timing;
 		Context->SynchronizeActiveWorld();
 		const auto* Editor = Context->EditorHost;
 		const bool Playing = Editor && Editor->IsPlaying() && !Editor->IsPlayingInNewWindow();

@@ -436,9 +436,10 @@ if(WIN32)
 		BACKENDS vulkan
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore EditorStyle DurinEd
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan MonaRHIRenderer Mona MonaCore EditorStyle DurinEd
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
+			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaRHIRenderer/Private
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 

@@ -39,14 +39,14 @@ namespace Durin::Testing
 		{
 			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			Owner->SetNativeWindow(Native);
-			EXPECT_TRUE(App.AddNativeWindow(Owner, nullptr));
+			EXPECT_TRUE(App.AddNativeWindow(Owner));
 			App.OnWindowFocus(Native, true);
 		}
 
 		auto Mount(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Content) -> bool
 		{
 			Window->SetNativeWindow(std::make_shared<FWindow>());
-			return Window->SetContent(Content) && App.AddNativeWindow(Window, nullptr, false);
+			return Window->SetContent(Content) && App.AddNativeWindow(Window, false);
 		}
 
 		auto Key(const std::shared_ptr<FGenericWindow>& Target, EKey Code) -> void

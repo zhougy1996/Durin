@@ -1,4 +1,5 @@
 #include "Client/SceneViewport.h"
+#include "Rendering/MonaRHIResource.h"
 #include "RHITransition.h"
 #include "Client/SceneViewportRendering.h"
 #include "Rendering/ViewportPresentation.h"
@@ -209,7 +210,7 @@ namespace Durin
 
 			if (Mona::FMonaRenderer* Renderer = Mona::FMonaApplication::Get().GetRenderer())
 			{
-				ViewportRHI = Renderer->PrepareViewportForDraw(*WindowPtr);
+				ViewportRHI = ResolveMonaResource<FRHIViewport>(Renderer->GetViewportResource(*WindowPtr));
 			}
 			return;
 		}
@@ -264,6 +265,11 @@ namespace Durin
 	auto FSceneViewport::GetRenderTargetRHI() const -> const FTextureRHIRef&
 	{
 		return RenderTargetRHI;
+	}
+
+	auto FSceneViewport::AcquireDisplayResource() const -> FMonaDisplayResource
+	{
+		return {MakeMonaResource(GetDisplayTexture().GetReference()), OutputReceipt};
 	}
 
 	auto FSceneViewport::GetDisplayTexture() const -> const FTextureRHIRef&

@@ -207,7 +207,7 @@ namespace Durin::MainFrame
 				}
 			});
 			Left->AddChild(ShowAll);
-			List = std::make_shared<MListView>(54.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+			List = MNew<MListView>(54.f, {.OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || size_t(Index) >= V->Indices.size()) return std::make_shared<MLabel>("");
 				const auto& Records = V->Owner.Audit.GetPresentationRecords();
@@ -229,8 +229,8 @@ namespace Durin::MainFrame
 					R.Findings.size(), R.CanonicalizationEvidence.size() + R.DeprecatedRouteEvidence.size()), &FMonaStyles::Status));
 				Row->SetContent(Text);
 				return Row;
-			});
-			Left->AddChild(MTableView::Create(List), FMonaBoxSize::Fill(), {.Padding = {0, 4, 0, 0}});
+			}});
+			Left->AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill(), {.Padding = {0, 4, 0, 0}});
 			Panes->AddChild(Left, FMonaBoxSize::Fill());
 			auto Right = std::make_shared<MVerticalBox>();
 			Right->AddChild(std::make_shared<MLabel>("Package details", &FMonaStyles::Heading));
@@ -290,7 +290,7 @@ namespace Durin::MainFrame
 			Preview->AddChild(PlanSummary);
 			auto Warning = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
 			Preview->AddChild(Warning);
-			Packages = std::make_shared<MListView>(52.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+			Packages = MNew<MListView>(52.f, {.OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || !V->Owner.PreviewMaintenancePlan || size_t(Index) >= V->Owner.PreviewMaintenancePlan->Packages.size())
 					return std::make_shared<MLabel>("");
@@ -301,8 +301,8 @@ namespace Durin::MainFrame
 					? std::format("{} identity updates", P.Evidence.size() + P.DeprecatedRouteEvidence.size())
 					: P.Diagnostics.front(), &FMonaStyles::Status));
 				return Row;
-			});
-			Preview->AddChild(MTableView::Create(Packages), FMonaBoxSize::Fill(), {.Padding = {0, 8, 0, 8}});
+			}});
+			Preview->AddChild(MNew<MTableView>({.Body = Packages}), FMonaBoxSize::Fill(), {.Padding = {0, 8, 0, 8}});
 			auto Actions = std::make_shared<MHorizontalBox>();
 			Actions->AddChild(Button("Discard Plan", [](FView& V) { V.Owner.DiscardPreview(); }));
 			Actions->AddChild(MNew<MButton>({.Caption = "Copy Plan Report", .OnClick = [Weak] {

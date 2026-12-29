@@ -12,12 +12,6 @@ namespace Durin
 
 namespace Durin::Mona
 {
-	namespace Review
-	{
-		struct FTextProbe;
-		extern thread_local FTextProbe* TextProbe;
-	}
-
 	// Application-thread font resources. Only the resulting coverage crosses threads.
 	class FMonaFontServices
 	{

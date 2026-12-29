@@ -4,6 +4,7 @@
 #include "RDG/RDGDiagnostics.h"
 #include "Settings/EditorSettings.h"
 #include "Widgets/MSplitter.h"
+#include "Widgets/MWidgetSwitcher.h"
 
 namespace Durin::LevelEditor
 {
@@ -156,11 +157,12 @@ namespace Durin::LevelEditor
 			Pages->AddChild(Tab, FMonaBoxSize::Fill(Title == "Render Graph" ? 1.4f : 1.f));
 		}
 		Root.AddChild(Pages, {}, {.Padding = {4, 0, 4, 4}});
-		Metrics = std::make_shared<MSizeBox>();
-		Root.AddChild(Metrics, FMonaBoxSize::Fill());
 		GraphBody = std::make_shared<MVerticalBox>();
 		GraphBody->SetCollapsed(true);
-		Root.AddChild(GraphBody, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 4}});
+		Switcher = MNew<MWidgetSwitcher>({.Slots = {
+			{OverviewPage.Body}, {ScenePage.Body}, {GraphBody, {.Padding = {4, 0, 4, 4}}}
+		}});
+		Root.AddChild(Switcher, FMonaBoxSize::Fill());
 		Counts = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
 		GraphBody->AddChild(Counts);
 		auto Find = std::make_shared<MHorizontalBox>();
@@ -196,12 +198,11 @@ namespace Durin::LevelEditor
 
 	auto FMonaRenderingDiagnostics::SelectPage(EPage Target) -> void
 	{
+		if (!Switcher->SetActiveWidgetIndex(size_t(Target))) return;
 		Page = Target;
 		Settings->SetCollapsed(Page != EPage::Overview);
 		for (size_t I = 0; I < Tabs.size(); ++I)
 			Tabs[I]->SetStyleRole(I == size_t(Page) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
-		Metrics->SetCollapsed(Page == EPage::Graph);
-		GraphBody->SetCollapsed(Page != EPage::Graph || !DisplayedCapture);
 	}
 
 	auto FMonaRenderingDiagnostics::Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
@@ -228,6 +229,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaRenderingDiagnostics::ShowMetrics(const FMetrics& Rows) -> void
 	{
+		auto& [Metrics, Labels, Values] = Page == EPage::Scene ? ScenePage : OverviewPage;
 		bool Rebuild = Labels.size() != Rows.size();
 		for (size_t I = 0; !Rebuild && I < Rows.size(); ++I)
 			Rebuild = Labels[I]->GetText() != Rows[I].Label;

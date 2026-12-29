@@ -33,6 +33,7 @@ namespace Durin::Mona
 		uint32 Mask = Unbound, Image = Unbound;
 		bool External = false;
 		uint32 ReceiptIndex = Unbound;
+		int32 LayerId = 0;
 	};
 
 	// Ordered instance ranges. Slot numbers are local to the submission.

@@ -7,7 +7,6 @@ namespace Durin
 {
 	class MWindow;
 	class MWidget;
-	class FShaderMapBase;
 
 	struct FEditorWindowPlacement
 	{
@@ -18,6 +17,4 @@ namespace Durin
 		FVector2f Desired, FVector2f Minimum) -> FEditorWindowPlacement;
 	DURINED_API auto MountEditorWindow(const std::shared_ptr<MWindow>& Panel,
 		const std::shared_ptr<MWidget>& Content, FVector2f Desired, FVector2f Minimum) -> bool;
-	class FShaderType;
-	DURINED_API auto PrepareEditorSurfaceShaders(FShaderMapBase& Map, std::span<const FShaderType* const> Types) -> bool;
 }

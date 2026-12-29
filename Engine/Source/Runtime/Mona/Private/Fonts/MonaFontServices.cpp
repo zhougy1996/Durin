@@ -2,12 +2,12 @@
 
 #include "Logging/LogMacros.h"
 #include "Misc/StringConvert.h"
-#include "Rendering/MonaReview.h"
 #include "Styling/MonaStyle.h"
 
 #if defined(_WIN32)
 #include "Fonts/WindowsGlyphAtlas.h"
 #include <Windows.h>
+#include <icu.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wincodec.h>
@@ -18,13 +18,6 @@
 
 namespace Durin::Mona
 {
-	namespace Review
-	{
-		thread_local FTextProbe* TextProbe = nullptr;
-		FTextProbe::FTextProbe() : Previous(std::exchange(TextProbe, this)) {}
-		FTextProbe::~FTextProbe() { TextProbe = Previous; }
-	}
-
 #if defined(_WIN32)
 	namespace
 	{
@@ -130,25 +123,26 @@ namespace Durin::Mona
 			float Y = std::ceil(std::max(0.f, Ink.top));
 			if (Stops)
 			{
-				// Map DirectWrite clusters to UTF-8 before raster scaling. Whitespace has no atlas quads.
-				Stops->push_back({0, X});
+				// Intersect shaping clusters with Unicode grapheme boundaries. A fallback
+				// face can split one emoji sequence into several DirectWrite hits.
+				UErrorCode Error = U_ZERO_ERROR;
+				std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> Breaks(ubrk_open(UBRK_CHARACTER, nullptr,
+					reinterpret_cast<const UChar*>(Content.data()), int32(Content.size()), &Error), ubrk_close);
+				Stops->push_back({0, X, X, 0});
 				size_t Byte = 0;
+				float Leading = X;
 				for (UINT32 Pos = 0; Pos < Content.size();)
 				{
 					DWRITE_HIT_TEST_METRICS Hit{};
-					float Right, Top;
-					if (FAILED(Layout->HitTestTextPosition(Pos, TRUE, &Right, &Top, &Hit)) || !Hit.length)
-					{
-						Stops->clear();
-						break;
-					}
+					float End, Top;
+					if (FAILED(Layout->HitTestTextPosition(Pos, TRUE, &End, &Top, &Hit)) || !Hit.length) break;
+					if (Stops->back().Byte == Byte)
+						Leading = X + Hit.left + ((Hit.bidiLevel & 1) ? Hit.width : 0);
+					if (!Pos) Stops->front().Leading = Stops->front().Trailing = Leading;
 					Pos += Hit.length;
-					for (UINT32 Units = 0; Units < Hit.length && Byte < Text.size();)
-					{
-						Units += static_cast<uint8>(Text[Byte]) >= 0xf0 ? 2 : 1;
-						do { ++Byte; } while (Byte < Text.size() && (Text[Byte] & 0xc0) == 0x80);
-					}
-					Stops->push_back({Byte, X + Right});
+					Byte += FromUTF16(std::string_view(Text).substr(Byte), Hit.length);
+					if (U_SUCCESS(Error) && Breaks && !ubrk_isBoundary(Breaks.get(), Pos)) continue;
+					Stops->push_back({Byte, Leading, X + End, Stops->back().Advance + std::abs(X + End - Leading)});
 				}
 			}
 			auto Result = std::make_shared<FMonaTextLayout>();
@@ -216,14 +210,12 @@ namespace Durin::Mona
 	auto FMonaFontServices::Initialize() -> void
 	{
 #if defined(_WIN32)
-		const double Start = Review::Now();
 		// Exercise the software target as well as the factories before the first widget measures.
 		if (!Backend.emplace().Shape("A", FMonaTextStyle{}, 1))
 		{
 			Backend.reset();
 			DURIN_WARN("Mona font warmup failed. Labels will retry with scoped resources.");
 		}
-		if (Review::CaptureSurfaces) DURIN_INFO("Mona review font startup {} ms", Review::Now() - Start);
 #endif
 	}
 
@@ -239,21 +231,13 @@ namespace Durin::Mona
 	{
 		if (Stops) Stops->clear();
 #if defined(_WIN32) || defined(__APPLE__)
-		auto* Probe = Review::TextProbe;
-		const double Start = Probe ? FTime::Seconds() : 0;
 		// Standalone widget roots can measure before application creation.
 #if defined(__APPLE__)
-		auto Result = ShapeMacOSText(Text, Style, Scale, Stops);
+		return ShapeMacOSText(Text, Style, Scale, Stops);
 #else
-		auto Result = Backend ? Backend->Shape(Text, Style, Scale, Stops)
+		return Backend ? Backend->Shape(Text, Style, Scale, Stops)
 			: FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
 #endif
-		if (Probe)
-		{
-			++Probe->Shapes;
-			Probe->ShapeSeconds += FTime::Seconds() - Start;
-		}
-		return Result;
 #else
 		return {};
 #endif

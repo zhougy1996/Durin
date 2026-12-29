@@ -1,31 +1,22 @@
 #include "Rendering/MonaElementBatcher.h"
 #include "Rendering/MonaArtworkAtlas.h"
-#include "Rendering/MonaReview.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 namespace Durin::Mona
 {
-	// No producer, receipt or live texture is retained. An external range names
-	// an element in the publication and is never merged until frame assembly.
+	// Static batches are ready to submit. From the first viewport on, replay
+	// element indices in layer order so a missing producer can expose a new neighbor.
 	struct FMonaCachedFastPathRenderingData
 	{
 		FVector2f Logical, Pixels;
 		std::vector<FMonaQuadInstance> Quads;
-		std::vector<FMonaRenderBatch> Ranges;
+		std::vector<FMonaRenderBatch> StaticBatches;
 		std::vector<FMonaBatchResource> Resources;
-		std::vector<size_t> ViewportElements;
-		// Widget ranges index the unmerged batches. Both views share one immutable quad array.
+		std::vector<size_t> DeferredOrder;
+		// Indexed by the original publication offset for widget reuse and late binding.
 		std::vector<FMonaCachedElementList> Widgets;
 		std::vector<FMonaRenderBatch> Elements;
-		uint64 ClipRuns = 0, CompiledInstances = 0, ReusedRanges = 0, LatestRevision = 0;
-
-		auto GetBytes() const -> uint64
-		{
-			return sizeof(*this) + Quads.capacity() * sizeof(FMonaQuadInstance)
-				+ Ranges.capacity() * sizeof(FMonaRenderBatch) + Resources.capacity() * sizeof(FMonaBatchResource)
-				+ Widgets.capacity() * sizeof(FMonaCachedElementList) + Elements.capacity() * sizeof(FMonaRenderBatch)
-				+ ViewportElements.capacity() * sizeof(size_t);
-		}
+		uint64 LatestRevision = 0;
 	};
 
 	// Filtering each glyph separately changes coverage at touching edges. Compose
@@ -69,16 +60,18 @@ namespace Durin::Mona
 		auto BindViewport(FMonaSurfaceSubmission& Frame, const FMonaDrawElement& Element,
 			FVector2f Scale, FMonaRenderBatch& Range) -> bool
 		{
-			auto Source = Element.Image->lock();
+			auto Source = Element.GetViewport()->lock();
 			if (!Source) return false;
 			const auto X = Element.Transform.X * Scale, Y = Element.Transform.Y * Scale;
 			Source->PrepareDisplay((Element.Bounds.Max - Element.Bounds.Min) * FVector2f{std::hypot(X.x, X.y), std::hypot(Y.x, Y.y)});
-			const auto Texture = Source->GetDisplayTexture();
+			auto [Texture, Receipt] = Source->AcquireDisplayResource();
 			if (!Texture) return false;
-			const auto It = std::ranges::find(Frame.Resources, Texture, &FMonaBatchResource::Texture);
+			const auto It = std::ranges::find_if(Frame.Resources, [&](const FMonaBatchResource& Bound) {
+				return Bound.Texture && Bound.Texture->Matches(*Texture);
+			});
 			Range.Image = static_cast<uint32>(It - Frame.Resources.begin());
-			if (It == Frame.Resources.end()) Frame.Resources.push_back({Texture});
-			if (auto Receipt = Source->GetOutputReceipt())
+			if (It == Frame.Resources.end()) Frame.Resources.push_back({std::move(Texture)});
+			if (Receipt)
 			{
 				auto& Receipts = Frame.Receipts;
 				const auto Found = std::ranges::find(Receipts, Receipt);
@@ -89,81 +82,148 @@ namespace Durin::Mona
 			return true;
 		}
 
+		// Intersect in the primitive's parameter space. Text, rounded corners and
+		// artwork retain their original coordinates when an edge is introduced.
+		template<class FSurface, class FWrite>
+		auto EmitPolygon(const FMonaDrawElement& Box, std::array<FVector2f, 4> Points, size_t Count,
+			FSurface Surface, FWrite Write) -> void
+		{
+			if (!Box.ClipZone) return Write(Points[0], Points[1], Points[2], Points[Count - 1]);
+			std::vector<FVector2f> Polygon(Points.begin(), Points.begin() + Count), Next;
+			for (auto* Zone = Box.ClipZone.get(); Zone; Zone = Zone->Parent.get())
+			{
+				for (int Edge = 0; Edge < 4; ++Edge)
+				{
+					auto Distance = [&](FVector2f F) {
+						const auto P = Zone->Inverse.Point(Surface(F) - Box.ClipOffset);
+						const auto& R = Zone->Bounds;
+						switch (Edge)
+						{
+						case 0: return P.x - R.Min.x;
+						case 1: return R.Max.x - P.x;
+						case 2: return P.y - R.Min.y;
+						default: return R.Max.y - P.y;
+						}
+					};
+					Next.clear();
+					auto Previous = Polygon.back();
+					float From = Distance(Previous);
+					for (auto Current : Polygon)
+					{
+						const float To = Distance(Current);
+						if ((From < 0) != (To < 0))
+							Next.push_back(Previous + (Current - Previous) * (From / (From - To)));
+						if (To >= 0) Next.push_back(Current);
+						Previous = Current;
+						From = To;
+					}
+					Polygon.swap(Next);
+					if (Polygon.size() < 3) return;
+				}
+			}
+			if (Polygon.size() == 4) return Write(Polygon[0], Polygon[1], Polygon[2], Polygon[3]);
+			for (size_t I = 2; I < Polygon.size(); ++I)
+				Write(Polygon.front(), Polygon[I - 1], Polygon[I], Polygon[I]);
+		}
+
+		auto ApplyEffect(uint32 Color, EMonaDrawEffect Effect) -> uint32
+		{
+			if (Effect == EMonaDrawEffect::None) return Color;
+			const uint32 Gray = (54 * (Color & 255) + 183 * ((Color >> 8) & 255) + 19 * ((Color >> 16) & 255)) >> 8;
+			return (Color & 0xff000000) | Gray * 0x010101;
+		}
+
+		auto EmitGeometry(std::vector<FMonaQuadInstance>& Quads, const FMonaDrawElement& Element, FVector2f Logical) -> void
+		{
+			auto Surface = [&](FVector2f P) { return Element.Transform.Point(P); };
+			auto Ndc = [&](FVector2f P) { return Surface(P) / Logical * 2.f - 1.f; };
+			const auto Color = ApplyEffect(Element.Color, Element.Effect);
+			auto Write = [&](FVector2f A, FVector2f B, FVector2f C, FVector2f D) {
+				Quads.push_back({{Ndc(A), Ndc(C)}, {}, Color, FMonaQuadInstance::Solid, {}, {}, {Ndc(B), Ndc(D)}});
+			};
+			// Direct elements and draw-context recordings meet here before any geometry is emitted.
+			auto Finite = [](FVector2f P) { return std::isfinite(P.x) && std::isfinite(P.y); };
+			if (const auto* Mesh = std::get_if<FMonaDrawElement::FCustomVerts>(&Element.Payload))
+			{
+				if (!*Mesh) return;
+				const auto& [Points, Indices] = **Mesh;
+				if (Indices.empty() || Indices.size() % 3 || !std::ranges::all_of(Points, Finite)
+					|| std::ranges::any_of(Indices, [&](uint32 I) { return I >= Points.size(); })) return;
+				for (size_t I = 0; I < Indices.size(); I += 3)
+					EmitPolygon(Element, {Points[Indices[I]], Points[Indices[I + 1]], Points[Indices[I + 2]], {}}, 3, Surface, Write);
+				return;
+			}
+
+			const auto& Lines = std::get<FMonaDrawElement::FLines>(Element.Payload);
+			if (!Lines || !(Lines->Thickness > 0) || !std::isfinite(Lines->Thickness)
+				|| Lines->Points.size() < 2 || !std::ranges::all_of(Lines->Points, Finite)) return;
+			// Share a bounded miter at adjacent endpoints. Avoid overblending translucent joins.
+			const float Half = Lines->Thickness * .5f;
+			auto A = Lines->Points.front(), B = A;
+			FVector2f Previous{}, Start{};
+			bool Pending = false;
+			auto Segment = [&](FVector2f End) {
+				EmitPolygon(Element, {A - Start, B - End, B + End, A + Start}, 4, Surface, Write);
+			};
+			for (auto P : Lines->Points)
+			{
+				const auto Delta = P - B;
+				const float Length = std::hypot(Delta.x, Delta.y);
+				if (Length <= 1.e-5f) continue;
+				const FVector2f Normal{-Delta.y / Length, Delta.x / Length};
+				if (Pending)
+				{
+					const float Dot = Normal.x * Previous.x + Normal.y * Previous.y;
+					const auto Join = (Normal + Previous) * (Half / std::max(.125f, 1 + Dot));
+					Segment(Join);
+					Start = Join;
+				}
+				else Start = Normal * Half;
+				Previous = Normal;
+				A = B;
+				B = P;
+				Pending = true;
+			}
+			if (Pending) Segment(Previous * Half);
+		}
+
 		auto EmitInstances(std::vector<FMonaQuadInstance>& Quads, const FMonaDrawElement& Box, FVector2f Logical,
 			FVector2f Pixels, FVector2f Half, const FMonaBoxShape& Shape, FMonaRect ImageUV) -> std::shared_ptr<const FMonaTextMask>
 		{
-			const bool HasGlyphs = Box.Text && !Box.Text->Glyphs.empty();
+			const bool HasGlyphs = Box.GetText() && !Box.GetText()->Glyphs.empty();
 			const auto Start = Box.Bounds.Min;
-			const bool DeviceSize = Box.Text && Box.Text->PixelSize != Box.Text->Size;
-			const float Dpi = DeviceSize ? Box.Text->Scale : 1.f;
+			const bool DeviceSize = Box.GetText() && Box.GetText()->PixelSize != Box.GetText()->Size;
+			const float Dpi = DeviceSize ? Box.GetText()->Scale : 1.f;
 			// Snap the run once. DirectWrite already accounted for fractional glyph advances.
 			const auto Origin = DeviceSize ? FVector2f{std::round(Start.x * Dpi), std::round(Start.y * Dpi)} : Start;
 			const bool Direct = HasGlyphs && Logical == Pixels / Dpi && (Box.Color >> 24) == 255
 				&& Origin.x == std::floor(Origin.x) && Origin.y == std::floor(Origin.y);
 
-			const float Source = Box.Text ? FMonaQuadInstance::Mask :
-				(Box.Artwork || Box.Image ? FMonaQuadInstance::Image : FMonaQuadInstance::Solid);
+			const float Source = Box.GetText() ? FMonaQuadInstance::Mask :
+				(Box.GetArtwork() || Box.GetViewport() ? FMonaQuadInstance::Image : FMonaQuadInstance::Solid);
 			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
 				auto Surface = [&](FVector2f F) {
 					return Box.Transform.Point(Bounds.Min * (FVector2f{1, 1} - F) + Bounds.Max * F);
 				};
 				auto Write = [&](FVector2f A, FVector2f B, FVector2f C, FVector2f D) {
 					auto Ndc = [&](FVector2f P) { return Surface(P) / Logical * 2.f - 1.f; };
-					Quads.push_back({{Ndc(A), Ndc(C)}, UV, Box.Color, Source, Half, Shape, {Ndc(B), Ndc(D)}, {A, C}, {B, D}});
+					Quads.push_back({{Ndc(A), Ndc(C)}, UV, ApplyEffect(Box.Color, Box.Effect), Source, Half, Shape, {Ndc(B), Ndc(D)}, {A, C}, {B, D}});
 				};
-				if (!Box.ClipZone) return Write({0, 0}, {1, 0}, {1, 1}, {0, 1});
-
-				// Intersect convex zones in unit-quad space so UVs and rounded-box distances survive clipping.
-				std::vector<FVector2f> Polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, Next;
-				for (auto* Zone = Box.ClipZone.get(); Zone; Zone = Zone->Parent.get())
-				{
-					for (int Edge = 0; Edge < 4; ++Edge)
-					{
-						auto Distance = [&](FVector2f F) {
-							const auto P = Zone->Inverse.Point(Surface(F) - Box.ClipOffset);
-							const auto& R = Zone->Bounds;
-							switch (Edge)
-							{
-							case 0: return P.x - R.Min.x;
-							case 1: return R.Max.x - P.x;
-							case 2: return P.y - R.Min.y;
-							default: return R.Max.y - P.y;
-							}
-						};
-						Next.clear();
-						auto Previous = Polygon.back();
-						float From = Distance(Previous);
-						for (auto Current : Polygon)
-						{
-							const float To = Distance(Current);
-							if ((From < 0) != (To < 0))
-								Next.push_back(Previous + (Current - Previous) * (From / (From - To)));
-							if (To >= 0) Next.push_back(Current);
-							Previous = Current;
-							From = To;
-						}
-						Polygon.swap(Next);
-						if (Polygon.size() < 3) return;
-					}
-				}
-				if (Polygon.size() == 4) return Write(Polygon[0], Polygon[1], Polygon[2], Polygon[3]);
-				for (size_t I = 2; I < Polygon.size(); ++I)
-					Write(Polygon.front(), Polygon[I - 1], Polygon[I], Polygon[I]);
+				EmitPolygon(Box, {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, 4, Surface, Write);
 			};
 			if (Direct)
 			{
-				for (const auto& Glyph : Box.Text->Glyphs)
+				for (const auto& Glyph : Box.GetText()->Glyphs)
 					Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
 			}
 			else if (DeviceSize)
-				Emit({Origin / Dpi, (Origin + Box.Text->PixelSize) / Dpi}, Box.UV);
+				Emit({Origin / Dpi, (Origin + Box.GetText()->PixelSize) / Dpi}, Box.UV);
 			else Emit(Box.Bounds, ImageUV);
-			if (HasGlyphs && !Direct) return ComposeCoverage(*Box.Text);
-			return Box.Text ? Box.Text->Mask : nullptr;
+			if (HasGlyphs && !Direct) return ComposeCoverage(*Box.GetText());
+			return Box.GetText() ? Box.GetText()->Mask : nullptr;
 		}
 
-		// Pipeline, sampler and target are fixed for the entire submission. There
-		// are no independent layers that permit searching past another batch.
+		// Merge adjacent compatible draws only. Translucent peers retain their recording order.
 		auto AppendRange(std::vector<FMonaRenderBatch>& Batches, FMonaRenderBatch Next) -> void
 		{
 			if (!Batches.empty())
@@ -172,7 +232,7 @@ namespace Durin::Mona
 				const auto Compatible = [](uint32 A, uint32 B) {
 					return A == FMonaRenderBatch::Unbound || B == FMonaRenderBatch::Unbound || A == B;
 				};
-				if (Last.First + Last.Count == Next.First && Last.Scissor == Next.Scissor
+				if (Last.First + Last.Count == Next.First && Last.LayerId == Next.LayerId && Last.Scissor == Next.Scissor
 					&& Last.External == Next.External && Last.ReceiptIndex == Next.ReceiptIndex
 					&& Compatible(Last.Mask, Next.Mask) && Compatible(Last.Image, Next.Image))
 				{
@@ -188,12 +248,15 @@ namespace Durin::Mona
 		auto CompileElement(FMonaCachedFastPathRenderingData& Data, const FMonaDrawElement& Box,
 			FMonaRect UV, FMonaRenderBatch& Range) -> std::shared_ptr<const FMonaTextMask>
 		{
-			if ((Box.Image && (Box.Text || Box.Artwork)) || (Box.Text && (!Box.Text->Mask || Box.Artwork))) return {};
+			if (!Box.Transform.IsFinite()) return {};
+			if (std::holds_alternative<FMonaDrawElement::FText>(Box.Payload) && (!Box.GetText() || !Box.GetText()->Mask)) return {};
+			if (std::holds_alternative<FMonaDrawElement::FArtwork>(Box.Payload) && !Box.GetArtwork()) return {};
 			const auto Half = (Box.Bounds.Max - Box.Bounds.Min) * 0.5f;
 			auto Shape = Box.Shape;
+			Shape.OutlineColor = ApplyEffect(Shape.OutlineColor, Box.Effect);
 			if (!Shape.IsPlain())
 			{
-				if (Box.Text || Box.Artwork || !Shape.IsValid()
+				if (Box.GetText() || Box.GetArtwork() || !Shape.IsValid()
 					|| !std::isfinite(Half.x) || !std::isfinite(Half.y) || Half.x <= 0 || Half.y <= 0) return {};
 				const float Limit = std::min(Half.x, Half.y);
 				Shape.Radius = std::min(Shape.Radius, Limit);
@@ -201,9 +264,12 @@ namespace Durin::Mona
 			}
 			Range.Scissor = PixelScissor(Box.Clip, Data.Pixels / Data.Logical, Data.Pixels);
 			if (Range.Scissor[2] <= 0 || Range.Scissor[3] <= 0) return {};
-			const auto Text = EmitInstances(Data.Quads, Box, Data.Logical, Data.Pixels, Half, Shape, UV);
+			std::shared_ptr<const FMonaTextMask> Text;
+			if (std::holds_alternative<FMonaDrawElement::FLines>(Box.Payload)
+				|| std::holds_alternative<FMonaDrawElement::FCustomVerts>(Box.Payload))
+				EmitGeometry(Data.Quads, Box, Data.Logical);
+			else Text = EmitInstances(Data.Quads, Box, Data.Logical, Data.Pixels, Half, Shape, UV);
 			Range.Count = static_cast<uint32>(Data.Quads.size()) - Range.First;
-			Data.CompiledInstances += Range.Count;
 			return Text;
 		}
 
@@ -219,7 +285,6 @@ namespace Durin::Mona
 			if (Atlas) Atlas->Update(Paint);
 			std::unordered_map<const void*, uint32> Slots;
 			Data.Quads.reserve(Previous ? Previous->Quads.size() : Paint.size());
-			Data.Ranges.reserve(Paint.size());
 			Data.Widgets.assign(Widgets.begin(), Widgets.end());
 			if (!Widgets.empty()) Data.Elements.resize(Paint.size());
 
@@ -233,10 +298,10 @@ namespace Durin::Mona
 			};
 			auto AddElement = [&](size_t I, const FMonaRenderBatch* Old) {
 				const auto& Box = Paint[I];
-				if (Review::CapturePasses) Data.ClipRuns += I == 0 || Box.Clip != Paint[I - 1].Clip;
 				auto UV = Box.UV;
-				const auto& Artwork = Atlas && Box.Artwork ? Atlas->Resolve(Box, UV) : Box.Artwork;
+				const auto& Artwork = Atlas && Box.GetArtwork() ? Atlas->Resolve(Box, UV) : Box.GetArtwork();
 				FMonaRenderBatch Range{static_cast<uint32>(Data.Quads.size()) + CopyCount, 0, {}};
+				Range.LayerId = Box.LayerId;
 				std::shared_ptr<const FMonaTextMask> Text;
 				// Immutable atlas pages keep UVs stable. A previously standalone image can gain a page.
 				if (Old && Old->Count && (!Artwork || Previous->Resources[Old->Image].Artwork == Artwork))
@@ -246,8 +311,7 @@ namespace Durin::Mona
 					CopyCount += Old->Count;
 					Range.Count = Old->Count;
 					Range.Scissor = Old->Scissor;
-					if (Box.Text) Text = Previous->Resources[Old->Mask].Text;
-					++Data.ReusedRanges;
+					if (Box.GetText()) Text = Previous->Resources[Old->Mask].Text;
 				}
 				else
 				{
@@ -256,27 +320,53 @@ namespace Durin::Mona
 					if (!Range.Count) return;
 				}
 
-				// Resource slots and viewport indices belong to this publication, even on cache hits.
-				if (Box.Image)
-				{
-					Range.External = true;
-					Data.ViewportElements.push_back(I);
-				}
-				else if (Text || Artwork)
+				Range.External = Box.GetViewport() != nullptr;
+				if (Text || Artwork)
 				{
 					const void* Key = Text ? static_cast<const void*>(Text.get()) : Artwork.get();
 					const auto [It, Added] = Slots.try_emplace(Key, static_cast<uint32>(Data.Resources.size()));
 					if (Added) Data.Resources.push_back({{}, Text, Artwork});
 					(Text ? Range.Mask : Range.Image) = It->second;
 				}
-				if (!Widgets.empty()) Data.Elements[I] = Range;
-				// A missing viewport may expose a preceding batch. Greedy merging is
-				// not associative (e.g. image A, absent viewport, solid, image B).
-				if (Data.ViewportElements.empty()) AppendRange(Data.Ranges, Range);
-				else Data.Ranges.push_back(Range);
+				if (Range.External || !Data.DeferredOrder.empty())
+				{
+					if (Data.Elements.empty()) Data.Elements.resize(Paint.size());
+					Data.DeferredOrder.push_back(I);
+				}
+				else AppendRange(Data.StaticBatches, Range);
+				if (!Data.Elements.empty()) Data.Elements[I] = Range;
 			};
-			if (Widgets.empty())
-				for (size_t I = 0; I < Paint.size(); ++I) AddElement(I, nullptr);
+			// Sort indices, never the publication. Cached ranges and late viewport
+			// bindings address the original element even when layers reverse their order.
+			std::vector<size_t> Order;
+			auto AddGroup = [&](size_t First, size_t End, const FMonaRenderBatch* Old) {
+				auto Add = [&](size_t I) { AddElement(I, Old ? Old + (I - First) : nullptr); };
+				for (size_t Begin = First; Begin < End;)
+				{
+					size_t Stop = Begin + 1;
+					bool Sorted = true;
+					while (Stop < End && !Paint[Stop].bStartsLayerGroup)
+					{
+						Sorted &= Paint[Stop - 1].LayerId <= Paint[Stop].LayerId;
+						++Stop;
+					}
+					if (Sorted)
+					{
+						for (size_t I = Begin; I < Stop; ++I) Add(I);
+					}
+					else
+					{
+						Order.clear();
+						for (size_t I = Begin; I < Stop; ++I) Order.push_back(I);
+						std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+							return Paint[A].LayerId < Paint[B].LayerId;
+						});
+						for (auto I : Order) Add(I);
+					}
+					Begin = Stop;
+				}
+			};
+			if (Widgets.empty()) AddGroup(0, Paint.size(), nullptr);
 			// Retained lists keep their relative order across scroll and skipped submissions.
 			// New revisions must not consume a clean neighbor from the previous stream.
 			std::span<const FMonaCachedElementList> Remaining;
@@ -295,8 +385,7 @@ namespace Durin::Mona
 						Remaining = Remaining.subspan(1);
 					}
 				}
-				for (size_t J = 0; J < List.Count; ++J)
-					AddElement(List.First + J, Old ? &Previous->Elements[Old->First + J] : nullptr);
+				AddGroup(List.First, List.First + List.Count, Old ? &Previous->Elements[Old->First] : nullptr);
 			}
 			FlushCopy();
 			return Result;
@@ -307,52 +396,23 @@ namespace Durin::Mona
 		{
 			const auto& Data = *Compiled;
 			FMonaSurfaceSubmission Frame{Data.Pixels};
-			Frame.PaintItems = Paint.size();
-			Frame.ClipRuns = Data.ClipRuns;
-			Frame.ElementBytes = Paint.capacity() * sizeof(FMonaDrawElement);
 			auto& Output = Frame.BatchData;
 			Output.Instances = {Compiled, &Data.Quads};
-			if (Data.ViewportElements.empty())
-			{
-				Frame.Resources = Data.Resources;
-				Output.Batches = Data.Ranges;
-				return Frame;
-			}
+			Frame.Resources = Data.Resources;
+			Output.Batches.reserve(Data.StaticBatches.size() + Data.DeferredOrder.size());
+			Output.Batches = Data.StaticBatches;
+			if (Data.DeferredOrder.empty()) return Frame;
 
-			// Static slots follow first use. Insert live textures in paint order,
-			// preserving the original slot order even for a combined mask/image draw.
-			Frame.Resources.reserve(Data.Resources.size() + Data.ViewportElements.size());
-			Output.Batches.reserve(Data.Ranges.size());
-			std::vector<uint32> Slots;
-			Slots.reserve(Data.Resources.size());
-			auto Remap = [&](uint32& Slot) {
-				if (Slot == FMonaRenderBatch::Unbound) return;
-				while (Slots.size() <= Slot)
-				{
-					Slots.push_back(static_cast<uint32>(Frame.Resources.size()));
-					Frame.Resources.push_back(Data.Resources[Slots.size() - 1]);
-				}
-				Slot = Slots[Slot];
-			};
-			size_t NextViewport = 0;
 			std::shared_ptr<std::vector<FMonaQuadInstance>> Compact;
-			for (auto Range : Data.Ranges)
+			for (const auto I : Data.DeferredOrder)
 			{
-				if (Range.External)
+				auto Range = Data.Elements[I];
+				if (Range.External && !BindViewport(Frame, Paint[I], Data.Pixels / Data.Logical, Range))
 				{
-					const auto& Element = Paint[Data.ViewportElements[NextViewport++]];
-					if (!BindViewport(Frame, Element, Data.Pixels / Data.Logical, Range))
-					{
-						// Missing producers leave no gap in upload or ordered merging.
-						if (!Compact) Compact = std::make_shared<std::vector<FMonaQuadInstance>>(
-							Data.Quads.begin(), Data.Quads.begin() + Range.First);
-						continue;
-					}
-				}
-				else
-				{
-					Remap(Range.Image);
-					Remap(Range.Mask);
+					// A missing producer leaves no gap in either upload or ordered merging.
+					if (!Compact) Compact = std::make_shared<std::vector<FMonaQuadInstance>>(
+						Data.Quads.begin(), Data.Quads.begin() + Range.First);
+					continue;
 				}
 				if (Compact)
 				{
@@ -370,23 +430,13 @@ namespace Durin::Mona
 	auto FMonaElementBatcher::AddElements(const FMonaWindowElementList& Paint, FVector2f Logical, FVector2f Pixels,
 		FArtworkAtlas* Atlas) -> FMonaSurfaceSubmission
 	{
-		const double Start = Review::Now();
-		auto Data = Compile(Paint, Logical, Pixels, Atlas);
-		auto Frame = Assemble(Paint, Data);
-		Frame.CompiledInstances = Data->Quads.size();
-		Frame.BatchMilliseconds = Review::Now() - Start;
-		return Frame;
+		return Assemble(Paint, Compile(Paint, Logical, Pixels, Atlas));
 	}
 
 	auto FMonaElementBatcher::AddCachedElements(const std::shared_ptr<const FMonaWindowElementList>& Paint,
 		FVector2f Logical, FVector2f Pixels, const FMonaWidgetRoot* Root) -> FMonaSurfaceSubmission
 	{
 		if (!Paint) return {};
-#if !DURIN_BUILD_SHIPPING
-		static const bool ForceRebatch = std::getenv("DURIN_MONA_FORCE_REBATCH") != nullptr;
-		if (Review::ForceRebuild || ForceRebatch) return AddElements(*Paint, Logical, Pixels, &Atlas);
-#endif
-		const double Start = Review::Now();
 		// Style, DPI, clipping, glyph placement and page replacement publish a new list.
 		// Atlas placements change only inside Compile. Appending rows to the same
 		// mask preserves UVs and is handled by the rendering policy on every draw.
@@ -398,11 +448,6 @@ namespace Durin::Mona
 			Cached = Compile(*Paint, Logical, Pixels, &Atlas, Widgets, SameExtent ? Cached.get() : nullptr);
 			Publication = Paint;
 		}
-		auto Frame = Assemble(*Paint, Cached);
-		Frame.ReusedRanges = Hit ? Cached->Ranges.size() : Cached->ReusedRanges;
-		Frame.CompiledInstances = Hit ? 0 : Cached->CompiledInstances;
-		Frame.CachedBytes = Cached->GetBytes();
-		Frame.BatchMilliseconds = Review::Now() - Start;
-		return Frame;
+		return Assemble(*Paint, Cached);
 	}
 }

@@ -2,7 +2,7 @@
 
 Summary: MonaCore retains widget geometry and logical paint output per surface and routes input through the same tree.
 
-Modules: MonaCore, Mona
+Modules: MonaCore, Mona, MonaRHIRenderer
 
 Last reviewed: 2026-12-29
 
@@ -50,7 +50,7 @@ live widgets. An empty guard rejects the transfer. The guard must still pass
 after attachment or Mona restores the original bodies. Foreground and close
 notifications follow successful publication.
 `AddWindowAsNativeChild` attaches a separate native surface to the Mona
-window hierarchy and shares the parent's shader preparation and style source.
+window hierarchy and inherits the parent's style source.
 Platform popup ownership remains specific to popups. The host can decorate the area with menus and toolbars through
 `DecorateWindow`. The area holds the hidden window weakly. The manager shows it only after
 the transfer or full restore succeeds. Unbinding retires the window on
@@ -83,7 +83,7 @@ and explicit splitter edits must fit their destination area.
 
 ## Layout and publication
 
-Call `SetSurface` with logical extent and positive pixels per logical unit. Measurement runs bottom-up and arrangement runs top-down. `Hidden` reserves space without painting or receiving input. `Collapsed` also removes the allocation. Both retire subtree focus and pointer capture. `SelfHitTestInvisible` skips just the widget in picking. `HitTestInvisible` skips the whole branch. These two modes release affected capture but retain keyboard focus. Disabled visible controls still occlude widgets behind them. Visible bounds intersect the active ancestor clip and include minimum edges while excluding maximum edges. Picking searches in reverse paint order. GetArrangedWidgetCount reports the last visible arrangement including the root and any popup. Detached, fully clipped and pooled rows do not count after arrangement.
+Call `SetSurface` with logical extent and positive pixels per logical unit. Measurement runs bottom-up and arrangement runs top-down. `Hidden` reserves space without painting or receiving input. `Collapsed` also removes the allocation. Both retire subtree focus and pointer capture. `SelfHitTestInvisible` skips just the widget in picking. `HitTestInvisible` skips the whole branch. These two modes release affected capture but retain keyboard focus. Disabled visible controls still occlude widgets behind them. Visible bounds intersect the active ancestor clip and include minimum edges while excluding maximum edges. Picking searches in reverse paint order.
 
 [Widget arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaInvalidationRoot.cpp) resolves one logical clipping policy per widget. `Bounds` is the uncut allocation in the widget's untransformed drawing coordinates. `SetLayoutScale` affects desired size and allocation. `SetRenderTransform` applies an affine transform about a normalized pivot after measurement. Singular branches retain their space and skip paint and picking. Use `LocalToSurface`, `SurfaceToLocal` and `LocalToSurfaceRect` for coordinate conversion. DPI converts surface units to device pixels at the boundary.
 
@@ -94,6 +94,12 @@ Call `SetSurface` with logical extent and positive pixels per logical unit. Meas
 - `OnDemand` adds the intersection when either measured dimension exceeds the allocation. Text, constrained panels and control content use this to prevent overflow. Changes affecting this decision require arrangement. The surface remains the outer limit. Pixel rounding remains in batching and binding.
 
 ### Construction and slots
+
+[MWidgetSwitcher](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidgetSwitcher.h)
+retains its declarative `Slots` and mounts one page at a time. Pass the initial
+`WidgetIndex` or call `SetActiveWidgetIndex`. Leaving a page detaches its
+subtree, releasing focus, capture and active timers while retaining widget
+state. Restart page-specific timers on activation when needed.
 
 [Widget construction](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) uses `MNew<T>` or `MAssignNew(Out, ...)`. The widget defines `FArguments` for named values, attributes, events and content. An optional `FRequired` value precedes the arguments and goes to the C++ constructor. Keep work requiring shared ownership in a private `Construct` accessible to `FMonaBuilder`. It runs once after allocation and returns whether initialization succeeded. A rejected build returns null. Assignment publishes that result after initialization. For example, a button accepts either a caption or default content. The [responsive toolbar](../../../Engine/Source/Runtime/Mona/Public/Widgets/MResponsiveToolbar.h) requires distinct leading, middle and trailing content.
 
@@ -135,7 +141,7 @@ A positive period starts after one interval. A late callback fires once, then re
 
 The [update driver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) runs attribute updates before ordinary timer delivery. The [application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) merges window deadlines and can shorten an existing platform wait. A timed wake between engine frames runs due callbacks without ticking widgets, advancing simulation or publishing a frame. Continuous and zero-period work respects host pacing. Input, geometry changes, completed work posted through `RequestWidgetUpdate` and attribute notifications request a surface update. Notify on the application thread after marshaling worker results. Arbitrary getters and volatile paint still require frame service. A cached viewport image continues requesting the current scene output even when the surface reuses its paint snapshot.
 
-The surface CSV column `wake_causes` is a bit mask. Values are 1 for requests, 2 for timers, 4 for tick, 8 for sampled bindings, 16 for volatile paint, 32 for input, 64 for geometry, 128 for a viewport, 256 for invalidation and 512 for signaled bindings. Multiple reasons can coincide. A viewport alone needs submission but can reuse the UI snapshot.
+Several wake reasons can coincide. A viewport alone needs submission but can reuse the UI snapshot.
 
 The caret uses a half-second active timer. Input restarts the visible phase, selection dragging holds it visible and focus loss cancels it. A drag session owns a zero-period timer on the current destination surface so recycling the source row cannot stop edge scrolling.
 
@@ -201,14 +207,29 @@ Mounted containers with dynamic children update their child set after arrangemen
 
 The body owns the offset in logical units. `GetScrollMetrics()` reports the offset, viewport height and full content height, including unrealized lines. `Position()` maps the available travel to 0–1 and `ThumbFraction()` reports the visible proportion. `SetScrollOffset` and `ScrollBy` return whether the offset moved. Wheel input can bubble at either limit. Focus reveal, drag scrolling and manual scrolling share the same bounds. `SetOnScrolled` reports changed offsets after row regeneration, coalescing intermediate moves. The callback can publish another snapshot.
 
-In Mona, mount [MTableView::Create(body, header)](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTableView.h) in a vertically constrained slot. Pass detached widgets. The optional header stays above the scrolling body, with the same available width as the rows. `EMonaTableScrollBar::Auto` reserves a strip only when content overflows. `Always` keeps that width reserved and `Hidden` leaves scrolling available without the bar. Configure thickness, minimum thumb length and brushes through the `TableScrollBar` style. A track click pages by the body height. Thumb dragging preserves list focus and selection. Hiding the bar or changing its travel during a drag releases capture. A bare `MListView` remains usable without a frame.
+In Mona, mount [`MNew<MTableView>({.Body = List, .Header = Header})`](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTableView.h) in a vertically constrained slot. Pass detached widgets. The optional header stays above the scrolling body, with the same available width as the rows. `EMonaTableScrollBar::Auto` reserves a strip only when content overflows. `Always` keeps that width reserved and `Hidden` leaves scrolling available without the bar. Configure thickness, minimum thumb length and brushes through the `TableScrollBar` style. A track click pages by the body height. Thumb dragging preserves list focus and selection. Hiding the bar or changing its travel during a drag releases capture. A bare `MListView` remains usable without a frame.
 
 ### Virtual list identity and data sources
 
 [MListView](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) realizes rows in the clipped viewport. Rows have a fixed height by default. The model owns item values, sorting and filtering. Choose one binding mode when constructing the view.
 
-- For an index generator, call `RefreshItems(count)` when the data changes. Indices identify positions until the next refresh. Each refresh discards the old bindings, even at the same count.
+- For a positional list, supply an `OnGenerateRow` callback taking `int32` and the recycled widget. Omit the keyed source and selection arguments. Call `RefreshItems(count)` when the data changes. Indices identify positions until the next refresh. Each refresh discards the old bindings, even at the same count.
 - For stable items, pass a snapshot and a generator taking `FMonaListItemId` and a detached recycled row. `FMonaListItemsSource::Create` copies an ordered span of unique nonzero 64-bit IDs. Empty snapshots are valid. Zero, duplicates and counts beyond int32 return a null snapshot. `RefreshItems(snapshot)` rejects null and mismatched binding modes without disturbing the current view. Multiple lists can share a snapshot while keeping independent row widgets and scroll offsets.
+
+Use `MNew<MListView>(Height, {.ListItemsSource = Order, .OnGenerateRow = Generate})`
+or supply `TreeItemsSource` to `MNew<MTreeView>`. The tree projects the expanded
+order into the same row generator. `OnRowReleased` receives the detached row
+after its binding is reset. A subsequent generation may reuse it.
+
+[MTileView](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTileView.h)
+takes a minimum width and fixed line height, for example
+`MNew<MTileView>({96, 120}, {.ListItemsSource = Order, .OnGenerateTile = Generate})`.
+Padding is inside each cell. The generator and `OnTileReleased` work on
+individual items. Horizontal navigation moves by item and vertical navigation
+moves by line. Use `GetNumItemsPerLine()` for line-based prefetch. A resize
+keeps a visible selector in view or anchors on the first visible item.
+`CaptureScrollAnchor` and `RestoreScrollAnchor` work with all three views.
+They retain item identity and displacement within its line.
 
 For wrapping content, call `EnableMeasuredRows()` on a keyed list with a
 source. The constructor height is the minimum and the estimate for unmeasured
@@ -326,9 +347,32 @@ Use `FMonaBrush::Rounded(Fill, Radius, OutlineWidth, OutlineColor)` for a solid 
 
 [Box expansion](../../../Engine/Source/Runtime/Mona/Private/Styling/MonaBrush.cpp) computes shared edges once per axis. Margins are fractions of the selected source. Opposing margins may sum to one. Corners preserve logical size until they need to shrink proportionally. Collapsed destination strips disappear. Each remaining quad carries the original clip and the same immutable pixel reference.
 
-A published draw element can reference one viewport, text layout or static image. No source denotes a solid. [Element batching](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) skips conflicting sources before requesting a viewport. Adjacent static quads can share a draw when their resolved color page and pixel scissor agree. Each [surface renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderingPolicy.cpp) uploads a resident image once and evicts unused entries on its next draw. Queued submissions own pixels independently of the widget tree. The submission resource table holds texture references through submission.
+### Drawing a paint phase
+
+Record [FMonaDrawElement](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h) values in a window element list. A variant selects a solid box, weak viewport, shaped text, immutable artwork, polyline or indexed triangle list. Use [FMonaDrawContext](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawContext.h) for `MakeBox`, `MakeText`, `MakeLines` and `MakeCustomVerts`. Geometry uses logical paint coordinates. The batcher validates each polyline or triangle list as a unit. Nonfinite coordinates, invalid thickness, incomplete triangles or out-of-range indices suppress that element while adjacent layers remain visible. Line thickness is measured before the element transform. Custom vertices use one tint per triangle list. `DisabledEffect` desaturates the fill and outline tints while preserving alpha.
+
+The recording context snapshots its transform and effect with each call. `PushClip` intersects the current scissor with a rectangle in paint space, optionally transformed at the time of the push. `PopClip` restores the previous state. The widget publisher composes the element transform with the widget transform. It maps oblique clip planes into the inherited clip stack. The batcher intersects polygons against these planes before projecting them into the framebuffer.
+
+Layers are local to each widget paint phase. A standalone list forms one group. Lower layer IDs draw first. Equal IDs preserve recording order. Children, foreground decoration, menus and drag feedback keep their traversal order across groups. [Material graph wires](../../../Engine/Source/Editor/MaterialEditor/Private/Graph/MMaterialGraph.cpp) use a background layer, curved polylines below the nodes and a foreground preview while linking.
+
+Each [surface renderer](../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaRHIRenderingPolicy.cpp) uploads a resident image once and evicts unused entries on its next draw. Queued submissions own pixels independently of the widget tree. The submission resource table holds texture references through submission.
 
 ## Native surfaces
+
+Launch installs [FMonaRHIRenderer](../../../Engine/Source/Runtime/MonaRHIRenderer/Public/Rendering/MonaRHIRenderer.h)
+after starting the rendering thread. The renderer receives the authored shader
+preparation callback once. Popups and additional windows use that renderer.
+A headless host can use [FMonaNullRenderer](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaNullRenderer.h)
+and link just Mona and MonaCore. Neither module depends on RHI or RenderCore.
+
+Each visible viewport asks its [display source](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/ViewportDisplaySource.h)
+to prepare the physical extent before calling `AcquireDisplayResource`.
+The returned handle keeps the sampled resource alive alongside its optional
+receipt until submission completes. Reusing the same paint list still samples
+the current producer. Missing resources skip the draw. Only the producer adapter
+and renderer know the backend type. The renderer reads the produced generation
+in command order and records a successful present against a viewport identity.
+Receipts can outlive the window without retaining its swapchain.
 
 [FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
 can register a platform window before rendering starts. Install one
@@ -346,7 +390,7 @@ and passes one batch to `DrawWindows`. The RHI renderer submits each target
 separately to preserve its resize and presentation order. Only the application thread accesses
 the windows. The renderer consumes packets during this call and owns the
 completion of queued work in `FinishWindowDestruction`. The
-[RHI renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderer.cpp)
+[RHI renderer](../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaRHIRenderer.cpp)
 shares shader resources across surfaces and keeps buffers per viewport.
 Direct scene targets use `CreateViewport` without surface resources.
 
@@ -378,19 +422,17 @@ On Windows, pass the initial client size of a retained window in logical units. 
 
 Native layout divides the client extent by the desktop scale (Windows DPI scale or one for macOS points). The root pixel scale multiplies that scale by framebuffer pixels per client unit. A 2× Retina window keeps placement and popup anchors in points while viewport positions and extents use backing pixels. Before dispatch, preparation and submission, the surface checks for geometry changes. A DPI change cancels a captured edit and invalidates any submission prepared for the previous scale. Text metrics, padding, scroll offsets and drag steps stay in logical units.
 
-MonaCore publishes a shared, read-only [FMonaWindowElementList](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h) of FMonaDrawElement values in paint order. It can be inspected without a window or GPU. Mona compiles [FMonaBatchData](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderBatch.h) and binds each frame into a single [FMonaSurfaceSubmission](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaSurfaceSubmission.h). No widget or display source enters the render queue. FMonaRHIRenderingPolicy reads the submission as const and resolves artwork and text into [render-thread bindings](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaResourceBindings.h). The [host](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp) acquires and presents the native target or draws over a loaded scene.
+MonaCore publishes a shared, read-only [FMonaWindowElementList](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h) of FMonaDrawElement values in paint order. It can be inspected without a window or GPU. Mona compiles [FMonaBatchData](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderBatch.h) and binds each frame into a single [FMonaSurfaceSubmission](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaSurfaceSubmission.h). No widget or display source enters the render queue. FMonaRHIRenderingPolicy reads the submission as const and resolves artwork and text into [render-thread bindings](../../../Engine/Source/Runtime/MonaRHIRenderer/Public/Rendering/MonaResourceBindings.h). The [host](../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaSurfaceRenderer.cpp) acquires and presents the native target or draws over a loaded scene.
 
 Each native window and game surface owns one [FMonaElementBatcher](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaElementBatcher.h). Pass its root to `AddCachedElements` for widget caching. The root calls `OnPaint`, visits the arranged children in order, then calls `OnPaintAfterChildren`. Each callback receives an empty list and the widget's bounds and paint clip. Invalidate the parent when its own decoration changes. A container requesting `Paint` must refresh inherited state throughout its subtree.
 
 [Cached element lists](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h) may be borrowed only for the current snapshot. Preserve paint order across skipped submissions, changes in element count, overlays and disappearing drag feedback. Compare the resulting geometry, clips, colors and resources with `AddElements` at the same logical and pixel extents. Atlas placement changes must refresh affected UVs.
 
-Resolve every live viewport occurrence on each submission, including clean frames. A missing producer contributes no image or receipt. Surviving elements keep their relative order. An outstanding submission owns the data, resolved textures and receipts needed to finish after surface retirement. Caching must not extend widget or producer lifetimes. Batch boundaries, storage identity and the amount of recompiled geometry are implementation choices.
+Resolve every live viewport occurrence on each submission, including clean frames. A missing producer contributes no image or receipt. Surviving elements keep their relative order. Resolve images, masks and receipts through each batch. Resource table order is independent of paint order. An outstanding submission owns the data, resolved textures and receipts needed to finish after surface retirement. Caching must not extend widget or producer lifetimes. Batch boundaries, storage identity and the amount of recompiled geometry are implementation choices.
 
-For diagnosis or rollback in a non-shipping host, set `DURIN_MONA_FORCE_REBUILD=1` before launch. The native window and game layer request measure, arrangement and full paint once before preparing the root. The batcher bypasses compiled geometry reuse. This keeps normal producer binding, upload decisions and presentation. Set `DURIN_MONA_FORCE_REBATCH=1` alone to isolate geometry compilation while preserving normal root updates. Unset both variables and restart to restore incremental updates.
+The [publication checks](../../../Engine/Tests/Native/EngineTests/Private/MonaPublicationChecks.h) compare an incremental update with a full rebuild for the same model state. Run the relevant native tests with their default environment.
 
-For one fixed selection, pass six independent `DURIN_MONA_REVIEW` CSV paths to [compare_invalidation.py](../../../Tools/MonaReview/compare_invalidation.py) in full/incremental, incremental/full, full/incremental order. It skips the last ten frames, checks 180 focused warm-up frames and 600 measured frames per run, then reports the median of run medians and the median of run p95s. Check scene, selection, scroll position and competing workloads separately. Capture `DURIN_MONA_REVIEW_PASSES=1` in separate runs for recorded draws, serials and retained bytes.
-
-[FMonaElementBatcher::AddElements](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) applies framebuffer-to-logical ratios independently on each axis. Clip edges are clamped and rounded to the nearest pixel before computing extents. UV origin is top left. The [instance stream](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderBatch.h) carries one `FMonaQuadInstance` per box, image slice or glyph. Batch offsets and counts are in instances. The shader generates two triangles per instance using shared endpoints and reads normalized RGBA bytes with straight alpha. Shape parameters and the secondary outline color are per instance, so varied corners and widths can share a draw. The shader multiplies sampled color by the tint. Texture and target formats govern sRGB conversion. The builder emits each surviving element as a contiguous instance range in paint order. It merges touching ranges with equal pixel scissor and compatible slots. Each instance selects solid, mask or color. A batch may acquire one mask and one color resource in either order. Solids require neither. A conflicting slot starts a new batch. External viewport draws remain separate from UI content and must match both texture and receipt to merge. Target, pipeline and sampler are fixed for a pass. No sorting or lookahead crosses another range.
+[FMonaElementBatcher::AddElements](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) applies framebuffer-to-logical ratios independently on each axis. Clip edges are clamped and rounded to the nearest pixel before computing extents. UV origin is top left. The [instance stream](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderBatch.h) carries box, image, glyph and line quads. A triangle repeats its final corner. Clipping can split an element into several instances. Batch offsets and counts are in instances. The shader generates two triangles per instance using shared endpoints and reads normalized RGBA bytes with straight alpha. Shape parameters and the secondary outline color are per instance, so varied corners and widths can share a draw. The shader multiplies sampled color by the tint. Texture and target formats govern sRGB conversion. The builder emits each surviving element as a contiguous instance range in stable layer order. It merges touching ranges with equal layer, pixel scissor and compatible resource and receipt slots. Each instance selects solid, mask or color. A batch may acquire one mask and one color resource in either order. Solids require neither. A conflicting slot starts a new batch. External viewport draws remain separate from UI content and must match both texture and receipt to merge. Target, pipeline and sampler are fixed for a pass. No sorting or lookahead crosses another range.
 
 `FMonaSurfaceSubmission::Resources` owns one entry per source identity. Entries reference a mask, immutable artwork page, standalone image or external texture. Use `ResourceFor(Batch.Mask)` and `ResourceFor(Batch.Image)` to look up the two slots. An unbound slot returns an empty resource. Changing the scissor or receipt does not duplicate uploads or glyph revision checks. Each FMonaRenderBatch stores a receipt index independent of its image slot. FMonaSurfaceSubmission owns the receipts. Producers sharing one texture can therefore advance independently.
 
@@ -431,8 +473,7 @@ The `Mona.Surface` program is registered for Game and Editor. The authored host 
 ### Synchronous modal windows
 
 Call `FMonaApplication::AddModalWindow` on the game thread after renderer
-initialization. Pass a new retained `MWindow` and its shader preparation
-callback, or a hidden surface already mounted by the host. `Parent` sets the
+initialization. Pass a new retained `MWindow` or a hidden surface already mounted by the host. `Parent` sets the
 lifetime owner and defaults to the current modal when nested. `InitialFocus`
 must belong to the dialog. In synchronous mode a true return means the window was admitted and
 its modal session ended. Store the decision in the dialog, default it to
@@ -473,20 +514,6 @@ mount. Removing and remounting that control cancels focus return. A covered
 parent cannot open floating children or commit a docking transfer. Transfers
 check destination uniqueness and existing parents before releasing live bodies. See [editor feedback](../Core/SlowTasks.md#editor-presentation-and-execution)
 for cancellation and presentation timing.
-
-### Surface review counters
-
-In a non-Shipping host set `DURIN_MONA_REVIEW` to a new CSV path. Leave `DURIN_MONA_FRAMES_ONLY` unset for surface evidence. [Review](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.cpp) saves after render thread shutdown and before RHI shutdown. Reject captures at the 65,536-row limit. Join rows by render frame and keep each surface identity, generation and pixel extent separate. The [review tool](../../../Tools/MonaReview/review.py) checks foreground continuity for 180 warmup and 600 measured frames. Use `editor` for native workspace captures. Inspect first exposure separately.
-
-Frame times use milliseconds. `panel` sums game-thread panel updates reported by the host. In Level this includes world synchronization, scene update and the mounted Outliner, Details and diagnostics ticks. The frame counter `details_ms` measures only Mona Details refresh inside `panel`. Surface `prepare` includes root update and `batch_ms`. The latter covers cache lookup, any atlas work and instance compilation, live binding and ordered assembly. `record` covers render command recording. These scopes can overlap other frame counters. A reused snapshot still contributes its full `paint_items` count. `batches` counts prepared batches and `draws` counts submitted draws.
-
-For native and overlay surfaces, `uploaded` counts quad bytes, changed R8 mask rows and newly uploaded RGBA artwork. `glyph_bytes` and `artwork_bytes` count one copy of each resolved pixel payload per cache identity. `resident` estimates quad buffer capacity plus two copies of those payloads for CPU and GPU. Shared CPU images can appear on multiple surfaces. Driver overhead, the full style catalog and unrelated font caches are outside this estimate. The shutdown log counts surviving surface buffer owners through weak references. Check it alongside the time series for growth and eviction.
-
-Set `DURIN_MONA_REVIEW_PASSES=1` alongside surface capture for pass diagnostics. Leave it unset for ordinary timing. The extra CSV columns are blank on frame rows. `full_updates` and `partial_updates` count paint publications. `paint_visited` counts arranged entries examined during paint and `painted` counts widget OnPaint calls. `compiled_instances` counts new instances and `reused_ranges` counts cached ranges. `element_bytes` and `batch_bytes` report CPU vector capacity for the logical list and the submission including shared instances. `cached_bytes` estimates the current compiled generation including its vector capacities. It overlaps `batch_bytes` where the instances are shared. Pixel payloads and allocator overhead are separate. `texture_bytes` counts pixel payloads once. Subtract it from `resident` for estimated GPU bytes. Use `idle-mona` in the review tool for one foreground surface.
-
-- `clip_runs` counts consecutive logical clip runs in paint order. `scissor_runs` counts pixel scissor runs across resolved Mona batches. Each adjacent boundary contributes once to `clip_only`, `texture_only`, `both` or `neither`. Receipt changes are independent and can overlap these causes. `receipt_batches` includes skipped consumers. `mask_pages` and `art_pages` count distinct mask and resolved artwork identities, including standalone images. Texture boundaries compare both slots. `texture_upload` excludes quad data. These resource and boundary counters apply to Mona only.
-- `scissor_sets` and `parameter_sets` count renderer calls including resets. `draws` counts draws issued by the Mona rendering policy. `skipped` is logical batches minus submitted draws.
-- `rhi_ms` measures CPU elapsed between ordered command replay markers bracketing the UI render pass. It includes replay overhead and possible scheduling interruptions. It excludes viewport presentation and gives no GPU duration. `present_serial` is the viewport serial after successful presentation of this submission. Zero indicates no observed success. The tool rejects missing or discontinuous presents in measured idle frames.
 
 ## Game viewport overlay
 
@@ -543,7 +570,7 @@ Equal effective styles preserve the snapshot. Color and same-size art changes re
 
 ### Headless theme checks
 
-Control tests check focus, visible content and style changes. Timing, layout pass counts and text reuse are diagnostic samples. The [control tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) use `DURIN_MONA_CONTROLS` as a fresh output filename. On Windows the theme probe appends `.theme.csv` to that filename. Modes 0, 1, 2 and 4 measure clean updates, palette changes, button padding and heading font size respectively. The probe times selection through publication with prebuilt sets. It compares retained text layouts and prepares CPU submissions separately. The eviction test substitutes fake textures and keeps one old submission alive across host teardown.
+The [control tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) exercise focus, visible content and style changes. [Surface tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaSurfaceTests.cpp) keep an earlier submission alive across resource replacement and host teardown. [Publication checks](../../../Engine/Tests/Native/EngineTests/Private/MonaPublicationChecks.h) compare incremental updates with a full rebuild during ordinary test execution.
 
 ## Common controls
 
@@ -562,8 +589,6 @@ Use `MEllipsisLabel` for single-line columns with a constrained width. Desired s
 
 [Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. On Windows, [FMonaFontServices](../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) starts with the Mona application on its UI thread before RHI initialization. It requests a single-threaded COM apartment compatible with file dialogs and respects a host's existing apartment. It retains DirectWrite, WIC and single-threaded Direct2D factories and renders a temporary default-font character during loading. Shutdown closes windows first, releases factories on the same thread, then balances successful COM initialization. A standalone root outside that lifetime uses scoped resources.
 
-Scope [FTextProbe](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaReview.h) around a synchronous UI operation to count Windows font service calls and glyph atlas misses. The innermost probe receives the samples. Shaping time includes glyph insertion attempts, fallback and rasterization. Glyph time covers insertion attempts alone. Both measure elapsed time on the calling thread. Probes retain no captions or texture references.
-
 MSeparator paints the surface Separator brush at its allocated bounds. The default brush extent describes a vertical divider. For a horizontal rule, constrain the height in a vertical box and let the width fill.
 
 MBorder paints behind one child. `MButton::SetOnHoverChanged` reports entry and exit. Moving within the button does not repeat the notification. FMonaLabelStyle uses Padding on both axes unless HorizontalPadding supplies a separate horizontal inset. Measurement, drawing, caret hit testing and horizontal scroll use the same insets. Use a shared MButton and SetContent to supply a custom subtree. Pointer events bubble from the deepest hit to the button unless handled earlier.
@@ -578,7 +603,7 @@ Use MScrollBox as a constrained vertical stack with direct rows. Wheel events bu
 
 [MTextEntry](../../../Engine/Source/Runtime/Mona/Private/Widgets/MEditableText.cpp) provides the single-line draft for MEditableText and the numeric field's editor. The draft owns UTF-8 selection, local undo and redo, horizontal scroll and validation. Cut removes the selection only after a successful clipboard copy. Paste strips CR and LF and ignores empty results. DirectWrite supplies cluster positions before raster scaling, including whitespace. The fallback navigates scalar boundaries with estimated advances. FMonaStyle supplies focus, selection, error and disabled colors. Enter accepts once or leaves the rejected draft editable. By default, focus transfer accepts valid input and discards invalid input. Forced focus or capture loss cancels editing. Reusable fields can opt into `SetKeepDraftOnFocusLoss` to end pointer selection and keep the draft without committing when focus or capture is lost. Escape still cancels when handled by the field. An editable field may opt into `SetBubbleUnchangedEscape` to let its owner handle Escape when the draft matches the committed text and the field has no capture. Read-only text ignores edits.
 
-Use `GetCurrentText()` to read the visible draft or committed value. Derived controls can use `ReplaceDraft` to replace the visible text and place the caret at the end without committing. Use `ResetText` on `MEditableText` for an external reset that ends editing. `SetOnTextChanged` receives that value when typing, undo, cancellation or an external update changes it. Accepting the same visible draft does not publish it again. `SetOnEditFinished` handles explicit submit or cancel after editing ends. Focus transfers keep their own destination.
+Use `GetCurrentText()` to read the accepted draft or committed value. `GetInputText()` also includes the current preedit. Derived controls can use `ReplaceDraft` to replace the visible text and place the caret at the end without committing. Use `ResetText` on `MEditableText` for an external reset that ends editing. `SetOnTextChanged` receives that value when typing, undo, cancellation or an external update changes it. Accepting the same visible draft does not publish it again. `SetOnEditFinished` handles explicit submit or cancel after editing ends. Focus transfers keep their own destination.
 
 [MSearchBox](../../../Engine/Source/Runtime/Mona/Private/Widgets/MSearchBox.cpp) forwards text changes to the host. The hint and clear button bind their visibility to the current input. Focus cues read the input's focus during paint. By default Escape first reverts a changed draft, then clears a committed query, then bubbles to the host.
 
@@ -600,6 +625,14 @@ For short fixed option lists, `MComboBox::SetFitOptions(true)` reserves the wide
 MComboBox keeps focus while its temporary MScrollBox is open. The root hosts one popup separately from content measurement, arranges it after the anchor and tests it first. Mona chooses the side with room and limits the menu to the surface. Opening creates one row per option. Scrolling arranges the visible range. Moving the highlight never publishes a choice. Escape, an outside press, loss of focus, clipping out the anchor or removing it dismisses the menu. The outside press is consumed.
 
 In a non-Shipping Windows build, set `DURIN_MONA_SAMPLE=controls` to open **Mona Settings**. Launch owns the [settings tree](../../../Engine/Source/Runtime/Launch/Private/MonaSettings.cpp). The in-memory tests compile that same builder independently of the native host. A vertical splitter separates the scrolling form from its preview. A two-column grid keeps captions and numeric controls aligned. Drag the divider, adjust size and opacity, cancel a numeric drag, reset, then shrink the window to check scrolling and focus reveal. The preview is local to this sample. Its window follows approved host destruction and can be closed independently.
+
+### Text layout and composition
+
+[Text layout](../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaTextMetrics.cpp) keeps UTF-8 positions in source order. Each shaped cluster has two visual edges and an accumulated advance. Use advances for truncation and wrapping, visual edges for hit testing, and `SelectionSpans` to paint disjoint regions in mixed-direction lines. `FTextLayout::Reflow` preserves source offsets across CRLF, LF and soft breaks. Wrapped labels paint the measured line runs. Editable and numeric drafts use the same single-line metrics. Windows intersects DirectWrite hits with ICU character boundaries. Core Text uses composed character ranges.
+
+The [input context](../../../Engine/Source/Runtime/ApplicationCore/Public/Application/TextInputMethod.h) belongs to the focused editable field. Platform ranges count UTF-16 code units. Replacement ranges address the document and the selected range within a preedit is relative to that preedit. A new preedit replaces the current selection. Further updates replace the marked range. The candidate text and underline repaint without running search, validation or change callbacks. Accepting the composition creates one local edit. Enter or a valid focus transfer still performs the field commit. Cancelling restores the previous draft. Direct character events remain available outside composition.
+
+[Windows](../../../Engine/Source/Runtime/ApplicationCore/Private/Window/WindowsTextInput.cpp) processes IMM composition messages and answers character-position requests. [macOS](../../../Engine/Source/Runtime/ApplicationCore/Private/MacOS/MacOSTextInput.mm) uses an AppKit text input client per window. Both convert client pixels using current widget geometry and native window coordinates. On desktop, check candidate placement while moving between monitors, replacing a selection, pressing Escape and transferring focus. Verify Chinese search, undo and clipboard operations with an active input method.
 
 ### Glyph atlas
 
@@ -685,7 +718,7 @@ the last surface closed. Only surface hosts participate in the preparation
 snapshot. Native creation failure keeps the logical branch available for
 inline painting.
 
-The [renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderer.cpp)
+The [renderer](../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaRHIRenderer.cpp)
 coalesces framebuffer resize notifications. Returning to the submitted extent
 cancels a pending resize. Before a retained draw, the window's cached framebuffer
 size takes precedence over an earlier event. Zero-sized and stale frames are
@@ -744,6 +777,15 @@ The main frame shares these definitions with the overflow menu. Open rows bind
 their action state through Mona attributes. Hiding or disabling a parent closes
 its branch. Hover, Right and Enter open a child. Left and Escape return one level.
 Leaf activation checks the current path and captured target before dispatch.
+
+Use a [FMonaMultiBoxBuilder](../../../Engine/Source/Runtime/Mona/Public/Widgets/MonaMultiBoxBuilder.h)
+per window. Add named command sections with `AddSection`. Keep the handle
+returned by `Extend` for the lifetime of the contribution. Dropping its last
+reference revokes commands even in open menus. Build a fresh snapshot after
+adding extensions. `MakeMenu` reads one section and `MakeToolBar` projects
+the sections in order using a caller-supplied tool factory. The overflow
+menu reads the clipped commands when opened. The factory owns editor icon
+and style choices. See the [workspace bars](../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp).
 
 Register headings with [MMultiBoxWidget](../../../Engine/Source/Runtime/Mona/Public/Widgets/MMultiBoxWidget.h)
 using `AddMenu` and `SetOverflow`. The bar derives its open menu from focus and

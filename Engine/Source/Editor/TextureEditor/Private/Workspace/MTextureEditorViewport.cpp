@@ -1,4 +1,5 @@
 #include "Workspace/MTextureEditorViewport.h"
+#include "Rendering/StaticTextureDisplaySource.h"
 #include "Preview/TexturePreview.h"
 
 namespace Durin::TextureEditor
@@ -6,11 +7,10 @@ namespace Durin::TextureEditor
 	auto MTextureEditorViewport::Present(const FTexturePreview& Preview, float InZoom, bool Checkerboard) -> void
 	{
 		const FVector2f Extent(float(Preview.GetWidth()), float(Preview.GetHeight()));
-		const bool Changed = Size != Extent || Zoom != InZoom || bChecker != Checkerboard
-			|| Display->Texture != Preview.GetDisplayTexture();
+		const bool Changed = FStaticTextureDisplaySource::Update(Display, Preview.GetDisplayTexture().GetReference())
+			|| Size != Extent || Zoom != InZoom || bChecker != Checkerboard;
 		if (!Changed) return;
 		if (Size != Extent || InZoom == 0) Pan = {};
-		Display->Texture = Preview.GetDisplayTexture();
 		Size = Extent;
 		Zoom = InZoom;
 		bChecker = Checkerboard;
@@ -34,7 +34,7 @@ namespace Durin::TextureEditor
 	auto MTextureEditorViewport::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		Out.push_back({Bounds, Clip, 0xff181614});
-		if (!Display->Texture || Size.x <= 0 || Size.y <= 0) return;
+		if (!Display || Size.x <= 0 || Size.y <= 0) return;
 		const auto Extent = Size * Scale(Bounds);
 		const auto Start = (Bounds.Max + Bounds.Min - Extent) * 0.5f + Pan;
 		const auto End = Start + Extent;
@@ -62,7 +62,7 @@ namespace Durin::TextureEditor
 			Last.reset();
 			return {.bHandled = true, .bRelease = true};
 		}
-		if (!Display->Texture) return {};
+		if (!Display) return {};
 		if (Event.Type == EMonaInput::MiddleDown)
 		{
 			Last = Event.Position;

@@ -5,8 +5,6 @@
 #include "Window/GenericWindow.h"
 #include "EditorStyle.h"
 #include "Widgets/MWindow.h"
-#include "Shader/ShaderData.h"
-#include "Shader/ShaderMapPreparation.h"
 
 namespace Durin
 {
@@ -46,17 +44,12 @@ namespace Durin
 			Scale, Desired, Minimum);
 		Panel->SetMinimumClientSize(Placement.Minimum);
 		Panel->ReshapeWindow(Placement.Origin, Placement.Size);
-		if (!App.AddNativeWindow(Panel, PrepareEditorSurfaceShaders, false)) return false;
+		if (!App.AddNativeWindow(Panel, false)) return false;
 		// GLFW may have created the hidden window on a display with another scale.
 		Panel->ReshapeWindow(Placement.Origin, Placement.Size * Scale);
 		if (App.SetSurfaceStyleSource(Panel, FEditorStyle::Get().GetSource()) && Panel->SetContent(Content))
 			return true;
 		Panel->RequestDestroyWindow();
 		return false;
-	}
-
-	auto PrepareEditorSurfaceShaders(FShaderMapBase& Map, std::span<const FShaderType* const> Types) -> bool
-	{
-		return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget())));
 	}
 }

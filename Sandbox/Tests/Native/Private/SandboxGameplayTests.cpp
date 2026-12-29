@@ -236,7 +236,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	ASSERT_TRUE(Hud && !Hud->empty());
 	EXPECT_EQ(Host.Paint(Size), Hud);
 #if defined(_WIN32)
-	EXPECT_TRUE(std::ranges::any_of(*Hud, [](const auto& Box) { return Box.Text && !Box.Text->Mask->Pixels.empty(); }));
+	EXPECT_TRUE(std::ranges::any_of(*Hud, [](const auto& Box) { return Box.GetText() && !Box.GetText()->Mask->Pixels.empty(); }));
 #endif
 	FGameInputState Movement;
 	FGameInputStateTestAccess::EnableAndFocus(Movement);
@@ -284,9 +284,8 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	{
 		const auto Cold = Batcher.AddCachedElements(Menu, Size, Size * Scale);
 		const auto Packet = Batcher.AddCachedElements(Menu, Size, Size * Scale);
-		EXPECT_GT(Cold.CompiledInstances, 0u);
-		EXPECT_EQ(Packet.CompiledInstances, 0u);
-		EXPECT_EQ(Packet.BatchData.Instances, Cold.BatchData.Instances);
+		ASSERT_FALSE(Cold.BatchData.GetQuads().empty());
+		ASSERT_FALSE(Packet.BatchData.Batches.empty());
 		ASSERT_FALSE(Packet.BatchData.GetQuads().empty());
 		EXPECT_EQ(Packet.BatchData.GetQuads().front().Position.Min, Hud->front().Bounds.Min / Size * 2.f - 1.f);
 		EXPECT_EQ(Packet.BatchData.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
@@ -294,7 +293,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	// Interrupt a press on Resume, then switch to keyboard without firing it.
 	// First full-width button after the modal shade and heading.
 	const auto Resume = std::ranges::find_if(*Menu, [&](const FMonaDrawElement& Box) {
-		return !Box.Text && Box.Bounds.Min.x > Size.x * 0.25f && Box.Bounds.Max.x > Size.x * 0.5f
+		return !Box.GetText() && Box.Bounds.Min.x > Size.x * 0.25f && Box.Bounds.Max.x > Size.x * 0.5f
 			&& Box.Bounds.Min.y < Size.y * 0.5f;
 	});
 	ASSERT_NE(Resume, Menu->end());

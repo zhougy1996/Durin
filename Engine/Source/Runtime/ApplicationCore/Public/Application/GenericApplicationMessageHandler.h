@@ -8,6 +8,7 @@
 namespace Durin
 {
 	class FGenericWindow;
+	class ITextInputMethodContext;
 
 	// Receives normalized platform-window and input events from ApplicationCore.
 	class FGenericApplicationMessageHandler
@@ -26,6 +27,7 @@ namespace Durin
 		virtual auto OnWindowFocus(const std::shared_ptr<FGenericWindow>& InPlatformWindow, bool bFocused) -> void {}
 		virtual auto OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool { return false; }
 		virtual auto OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool { return false; }
+		virtual auto GetTextInputContext(const std::shared_ptr<FGenericWindow>& Window) -> std::shared_ptr<ITextInputMethodContext> { return {}; }
 		virtual auto OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool { return false; }
 
 		virtual auto OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, FVector2d CursorPos) -> bool { return false; }

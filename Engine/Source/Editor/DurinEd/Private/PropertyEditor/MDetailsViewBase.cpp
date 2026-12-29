@@ -9,7 +9,6 @@
 #include "Editor/EditorHistoryCommands.h"
 #include "DObject/TransactionObjectEvent.h"
 #include "Mona.h"
-#include "Rendering/MonaReview.h"
 #include "Widgets/MSearchBox.h"
 
 namespace Durin
@@ -132,7 +131,6 @@ namespace Durin
 	auto MDetailsViewBase::Tick(const FMonaGeometry&, double, float) -> void
 	{
 		if (bClosed || !IsMounted() || bUpdating) return;
-		const Mona::Review::FPanelScope Timing(Mona::Review::FPanelScope::EPanel::Details);
 		bUpdating = true;
 		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{bUpdating};
 		RunDeferredActions();

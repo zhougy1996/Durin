@@ -73,7 +73,7 @@ namespace Durin
 		{ SceneGeneration = Generation; InvalidatePresentation(); }
 		auto InvalidatePresentation() -> void { OutputReceipt = std::make_shared<FViewportOutputReceipt>(); }
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
-		auto GetOutputReceipt() const -> std::shared_ptr<FViewportOutputReceipt> override { return OutputReceipt; }
+		auto GetOutputReceipt() const -> std::shared_ptr<FViewportOutputReceipt> { return OutputReceipt; }
 		auto OnDisplaySubmitted() -> void override { bDisplayRequested = true; }
 		auto ConsumeDisplayRequest() -> bool
 		{
@@ -85,7 +85,8 @@ namespace Durin
 		ENGINE_API auto QueryPresentation(uint64 Generation) const -> EScenePresentationState;
 
 		ENGINE_API auto PrepareDisplay(const FVector2f& DesiredSize) -> void override;
-		ENGINE_API auto GetDisplayTexture() const -> const FTextureRHIRef& override;
+		ENGINE_API auto GetDisplayTexture() const -> const FTextureRHIRef&;
+		ENGINE_API auto AcquireDisplayResource() const -> FMonaDisplayResource override;
 
 		ENGINE_API auto UpdateRHIViewport() -> void override;
 		ENGINE_API auto IsWindowBacked() const -> bool;

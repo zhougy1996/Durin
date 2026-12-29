@@ -10,7 +10,8 @@
         "RenderCore",
         "ApplicationCore",
         "MonaCore",
-        "Mona"
+        "Mona",
+        "MonaRHIRenderer"
     ],
     "OptionalPrivateDependencies": [
         "DurinEd",

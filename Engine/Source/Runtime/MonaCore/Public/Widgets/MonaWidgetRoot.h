@@ -96,8 +96,6 @@ namespace Durin
 		MONACORE_API auto TakeTrace() -> std::deque<FMonaTraceEntry>;
 		MONACORE_API auto Inspect(FVector2f Pixels) -> std::vector<FMonaWidgetInspection>;
 #endif
-		auto GetInvalidationFallbackCount() const -> uint64 { return Invalidation.GetFallbackCount(); }
-		auto GetLastPaintStats() const -> FMonaPaintStats { return Publisher.LastPaint; }
 		// Borrowed until the next update. Composited lists do not share the root's ranges.
 		auto GetCachedElementLists(const FMonaWindowElementList& List) const -> std::span<const FMonaCachedElementList>
 		{
@@ -115,8 +113,6 @@ namespace Durin
 			FMonaGeometry Surface;
 		};
 		MONACORE_API auto GetToolTipTarget() const -> std::optional<FToolTipTarget>;
-		// Visible entries from the last arrangement, including the root and popup.
-		auto GetArrangedWidgetCount() const -> size_t { return Invalidation.Widgets.Proxies.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Eligible leaf first. The returned snapshot is independent of pointer capture.
 		MONACORE_API auto GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>;
@@ -324,7 +320,6 @@ namespace Durin
 		{
 			auto Publish(FMonaWidgetRoot& Root) -> std::shared_ptr<const FMonaWindowElementList>;
 			FMonaCachedElementData CachedElements;
-			FMonaPaintStats LastPaint;
 			bool HasViewport = false;
 		} Publisher;
 

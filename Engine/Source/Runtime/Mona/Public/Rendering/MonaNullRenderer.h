@@ -9,7 +9,7 @@ namespace Durin::Mona
 	class FMonaNullRenderer : public FMonaRenderer
 	{
 	public:
-		auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders) -> bool override { return Window != nullptr; }
+		auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool override { return Window != nullptr; }
 		auto SupportsNativePopups() const -> bool override { return false; }
 		auto DrawWindows(std::span<FMonaWindowDraw>) -> void override {}
 
@@ -19,6 +19,5 @@ namespace Durin::Mona
 		auto OnWindowDestroyed(const std::shared_ptr<MWindow>&) -> void override {}
 		auto FinishWindowDestruction(size_t) -> void override {}
 		auto IsOutputPresented(const MWindow&, const FViewportOutputReceipt&, uint64) const -> bool override { return false; }
-		auto PrepareViewportForDraw(const MWindow&) -> TRefCountPtr<FRHIViewport> override { return {}; }
 	};
 }

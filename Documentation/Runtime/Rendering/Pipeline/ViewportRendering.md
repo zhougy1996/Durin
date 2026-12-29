@@ -2,7 +2,7 @@
 
 Summary: Define window-backed viewports, render targets, presentation, resize recovery, and editor assistance rendering.
 
-Modules: ApplicationCore, Engine, LevelEditor, MetalRHI, MonaCore, Mona, RenderCore, Renderer, RHI
+Modules: ApplicationCore, Engine, LevelEditor, MetalRHI, MonaCore, Mona, MonaRHIRenderer, RenderCore, Renderer, RHI
 
 This document explains how Durin connects Mona widgets, scene viewports, and RHI render targets for both standalone game windows and editor viewport panels.
 
@@ -202,7 +202,7 @@ hold weak references to each other. A detached or rebound widget cannot
 report presentation for its previous producer.
 Internally, `FMonaRenderer::IsOutputPresented` matches the receipt against that
 window's current RHI viewport; missing/removed mappings and replaced-view receipts
-remain pending. Window-to-viewport lookup stays inside Mona. Polling does not
+remain pending. Window-to-viewport lookup stays inside MonaRHIRenderer. Polling does not
 create a viewport, consume pending resize, change presentation policy, flush,
 enqueue work or count as a successful presentation. Receipt polling never calls
 `PrepareViewportForDraw()`. Intermediate native sizes do not accumulate as
@@ -338,7 +338,7 @@ The [retained game overlay](../../Application/MonaWidgets.md#game-viewport-overl
 shares the primary scene target. Its application-thread packet travels with
 the view family output callback. After the scene transitions to Present,
 `FinishWindowDraw` can reopen that same backbuffer with color attachment
-read/write access and Load. The [Mona renderer](../../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp)
+read/write access and Load. The [Mona renderer](../../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaSurfaceRenderer.cpp)
 uses the acquired format and straight alpha, then restores Present. It never
 acquires or presents an overlay window. Scene and overlay receipts share the
 single viewport completion. Empty, retired or size-mismatched overlays leave
@@ -387,8 +387,8 @@ window packets after the scene commands.
 For editor render-target viewports, `PrepareDisplay()` receives physical pixel
 dimensions and sanitizes each dimension
 to `max(8, ceil(value))`, retains that exact extent in `FSceneViewport`, and
-synchronously creates or replaces the offscreen texture. `GetDisplayTexture()`
-then exposes it. The UI frame is built before scene rendering commands are
+synchronously creates or replaces the offscreen texture. A call to `AcquireDisplayResource()`
+then captures the texture lease and receipt together. The UI frame is built before scene rendering commands are
 enqueued, while Mona samples the texture later in the same frame. Engine uses
 the retained extent for view construction and rendering, so interactive resize
 does not add a stale-size frame.
@@ -488,12 +488,11 @@ are defined by [Renderer Resource Recovery](RendererResourceRecovery.md).
 The neutral port contains only the widget-facing operations needed by Mona:
 
 - `PrepareDisplay(const FVector2f&)`
-- `GetDisplayTexture()`
-- `GetOutputReceipt()`
+- `AcquireDisplayResource()`
 - `OnDisplaySubmitted()`
 
 MonaCore owns this contract. Engine and Mona both depend publicly on MonaCore;
-Engine additionally depends privately on Mona for concrete application,
+Engine additionally depends privately on Mona and MonaRHIRenderer for application,
 window, and window-backed presentation integration, while Mona never depends on
 Engine. The port contains no World, Scene, viewport-client, editor, input,
 window, or concrete widget vocabulary.
@@ -518,7 +517,7 @@ the quantized pixel extent used by both view construction and texture allocation
 The Level Editor finalizes its render snapshot using this retained scene
 viewport extent, while interaction matrices continue to use logical dimensions.
 
-For game window viewports, `FSceneViewport::UpdateRHIViewport()` asks `FMonaRenderer` for the RHI viewport associated with the `MWindow`. Native window resize events are handled by `FMonaApplication` and the renderer.
+For game window viewports, `FSceneViewport::UpdateRHIViewport()` asks `FMonaRenderer` for the `MWindow` resource via `GetViewportResource()`. Engine resolves this handle through the MonaRHIRenderer adapter. Native window resize events are handled by `FMonaApplication` and the renderer.
 
 Native window identity, Cocoa view/layer installation, and resize notification
 remain owned by the main/UI side. Vulkan surface creation/destruction and

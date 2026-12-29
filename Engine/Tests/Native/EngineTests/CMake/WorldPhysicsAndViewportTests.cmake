@@ -89,6 +89,25 @@ durin_add_native_test(MonaCoreBoundaryTests
 	LIBRARIES MonaCore
 )
 
+durin_add_native_test(MonaHeadlessTests
+	DOMAINS viewport
+	MODULES mona
+	SOURCES Private/Viewport/MonaHeadlessTests.cpp
+	LIBRARIES MonaCore Mona
+)
+
+if(WIN32)
+	durin_add_native_test(MonaTextInputTests
+		EXECUTION_HOST application
+		DOMAINS viewport
+		MODULES application-core mona
+		SOURCES Private/Viewport/MonaTextInputTests.cpp
+		LIBRARIES ApplicationCore MonaCore Mona
+	)
+else()
+	durin_exclude_native_test_sources(Private/Viewport/MonaTextInputTests.cpp)
+endif()
+
 durin_add_native_test(MonaViewportTests
 	DOMAINS viewport
 	MODULES mona
@@ -96,13 +115,14 @@ durin_add_native_test(MonaViewportTests
 	SOURCES
 		Private/Viewport/DockLayoutTests.cpp
 		Private/Viewport/MonaEllipsisTests.cpp
+		Private/Viewport/MonaSurfaceTests.cpp
 		Private/Viewport/ViewportDisplaySourceTests.cpp
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MonaSettings.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
-	LIBRARIES Core RHI MonaCore Mona
+	LIBRARIES Core RHI MonaCore Mona MonaRHIRenderer
 )
 
 if(MSVC)
@@ -189,6 +209,7 @@ if(DURIN_WITH_EDITOR)
 			ApplicationCore
 			MonaCore
 			Mona
+			MonaRHIRenderer
 			AssetForgeBuiltins
 			MeshBuilder
 			DurinEd

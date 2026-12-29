@@ -167,14 +167,14 @@ namespace Durin::MainFrame
         }});
         Header->AddChild(View->Copy);
         Root->AddChild(Header, {}, {.Padding = {10, 4, 10, 6}});
-        View->List = std::make_shared<MListView>(26.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+        View->List = MNew<MListView>(26.f, {.OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
             auto Current = Weak.lock();
             const auto I = static_cast<size_t>(Index);
             if (!Current || I >= Current->Lines.size()) return std::make_shared<MLabel>("");
             return std::make_shared<MEllipsisLabel>(Current->Lines[I],
                 I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label);
-        });
-        Root->AddChild(MTableView::Create(View->List), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
+        }});
+        Root->AddChild(MNew<MTableView>({.Body = View->List}), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
         View->Bind();
         View->SetOutput();
         return Root;

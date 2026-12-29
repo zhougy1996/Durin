@@ -144,12 +144,6 @@ namespace Durin
 		}
 	}
 
-	auto FMonaInvalidationRoot::Fallback() -> void
-	{
-		++FallbackCount;
-		RequestFullRebuild();
-	}
-
 	auto FMonaInvalidationRoot::Invalidate(EMonaInvalidateWidgetReason Reason, MWidget* Widget) -> void
 	{
 #if !DURIN_BUILD_SHIPPING
@@ -167,7 +161,7 @@ namespace Durin
 #if !DURIN_BUILD_SHIPPING
 				Trace(EMonaTraceEvent::StructuralChange, Widget, Reason);
 #endif
-				Fallback();
+				RequestFullRebuild();
 			}
 			return;
 		case Layout:
@@ -198,7 +192,7 @@ namespace Durin
 #if !DURIN_BUILD_SHIPPING
 			Trace(EMonaTraceEvent::MissingProxy, Widget, Reason);
 #endif
-			return Fallback();
+			return RequestFullRebuild();
 		}
 		const auto Index = Widget->ArrangementIndex;
 		auto& Proxy = Widgets.Proxies[Index.Value];
@@ -229,7 +223,7 @@ namespace Durin
 #if !DURIN_BUILD_SHIPPING
 				Trace(EMonaTraceEvent::StaleMeasure, Node.get(), EMonaInvalidateWidgetReason::MeasureLeaf);
 #endif
-				Fallback();
+				RequestFullRebuild();
 				break;
 			}
 			Widgets.Proxies[Index.Value].Work = EMonaWidgetUpdateFlags::Paint;
@@ -245,7 +239,7 @@ namespace Durin
 				if (!Node) break;
 				if (!Widgets.Find(*Node))
 				{
-					Fallback();
+					RequestFullRebuild();
 					break;
 				}
 				Index = Node->ArrangementIndex;

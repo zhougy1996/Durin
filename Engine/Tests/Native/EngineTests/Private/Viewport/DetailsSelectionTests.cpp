@@ -1,5 +1,5 @@
 #include "Editor/DetailRowTestSupport.h"
-#include "MonaBaseline.h"
+#include "MonaPublicationChecks.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Application/MonaInputBindingManager.h"
@@ -316,7 +316,7 @@ TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscri
 	Refresh();
 	EXPECT_TRUE(Exposure->IsMounted());
 	EXPECT_EQ(Exposure->GetNumber(), 3.25);
-	Durin::Tests::CaptureMonaBaseline("details-edit", Root, [&](int I) {
+	Durin::Tests::CheckMonaUpdates(Root, [&](int I) {
 		EXPECT_TRUE(Root.SetFocus(Exposure));
 		EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, I % 2 ? EKey::Left : EKey::Right}));
 		return FVector2f{640, 900};
@@ -375,7 +375,14 @@ TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
 	EXPECT_EQ(Root.GetFocus(), First);
 	View->FocusSearch();
 	Root.Update();
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'k'}));
+	auto Search = std::dynamic_pointer_cast<ITextInputMethodContext>(Root.GetFocus());
+	ASSERT_TRUE(Search);
+	Search->SetMarkedText("中文", {2});
+	Refresh();
+	EXPECT_TRUE(Second->IsMounted());
+	Search->CancelComposition();
+	Search->SetMarkedText("k", {1});
+	Search->CommitText("k");
 	Refresh();
 	EXPECT_FALSE(Second->IsMounted());
 	EXPECT_FALSE(Current());

@@ -1,4 +1,5 @@
 #include "Graph/MMaterialGraph.h"
+#include "Rendering/MonaDrawContext.h"
 #include "Graph/MaterialGraphNodeDisplay.h"
 #include "MaterialGraphSchema.h"
 #include "Graph/MaterialGraphCatalog.h"
@@ -353,6 +354,7 @@ namespace Durin::MaterialEditor
 		C->ProjectGraphGeometry(Graph, Bounds.Min);
 		VisibleTextures.clear();
 		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		FMonaDrawContext Draw(Out, Clip);
 		auto Text = [&](std::string_view Label, FVector2f Start, float Width, bool Right = false) {
 			if (Label.empty() || Width <= 0) return;
 			auto Style = Styles.Label.Text;
@@ -364,22 +366,30 @@ namespace Durin::MaterialEditor
 			Limit.Max.x = std::min(Limit.Max.x, Start.x + Width);
 			if (Right) Start.x += std::max(0.f, Width - Run->Size.x);
 			Start.y -= Run->Size.y * .5f;
-			if (Limit.Max.x > Limit.Min.x) Out.push_back({.Bounds = {Start, Start + Run->Size}, .Clip = Limit, .Color = 0xfff0efec, .Text = Run});
+			Draw.PushClip(Limit);
+			Draw.MakeText(0, Start, Run, 0xfff0efec);
+			Draw.PopClip();
 		};
-		auto Wire = [&](FVector2f A, FVector2f B) {
-			const float Mid = (A.x + B.x) * .5f;
-			const uint32 Color = 0xffebbb70;
-			Out.push_back({Rect({A.x, A.y - 1}, {Mid, A.y + 1}), Clip, Color});
-			Out.push_back({Rect({Mid - 1, A.y}, {Mid + 1, B.y}), Clip, Color});
-			Out.push_back({Rect({Mid, B.y - 1}, {B.x, B.y + 1}), Clip, Color});
+		auto Wire = [&](FVector2f A, FVector2f B, int32 Layer) {
+			const float Lead = std::clamp(std::abs(B.x - A.x) * .35f, 12.f, 80.f);
+			const FVector2f Handle{Lead, 0};
+			std::vector<FVector2f> Points;
+			Points.reserve(17);
+			for (int I = 0; I <= 16; ++I)
+			{
+				const float T = I / 16.f, S = 1 - T;
+				Points.push_back(A * (S*S*S) + (A + Handle) * (3*S*S*T)
+					+ (B - Handle) * (3*S*T*T) + B * (T*T*T));
+			}
+			Draw.MakeLines(Layer, std::move(Points), 0xffebbb70, 2);
 		};
-		Out.push_back({Bounds, Clip, 0xff25211f});
+		Draw.MakeBox(-2, Bounds, 0xff25211f);
 		for (const auto& N : Graph.Nodes)
 			for (size_t I = 0; I < N.InputPins.size(); ++I)
 			{
 				const auto& Link = N.View->Inputs[N.InputOrdinals[I]].Link;
 				if (auto It = Graph.Indices.find(Link.SourceNodeId); It != Graph.Indices.end())
-					Wire(Graph.Nodes[It->second].OutputPosition(Link), N.InputPins[I]);
+					Wire(Graph.Nodes[It->second].OutputPosition(Link), N.InputPins[I], -1);
 			}
 		for (const auto& N : Graph.Nodes)
 		{
@@ -438,6 +448,6 @@ namespace Durin::MaterialEditor
 		if (auto* Box = std::get_if<FCanvas::FMarqueeInteraction>(&C->Interaction))
 			Out.push_back({Rect(Surface(Box->Start), Surface(Pointer)), Clip, 0x606699ff});
 		if (auto* Link = std::get_if<FCanvas::FLinkingInteraction>(&C->Interaction))
-			Wire(Surface(Link->Start), Surface(Pointer));
+			Wire(Surface(Link->Start), Surface(Pointer), 1);
 	}
 }

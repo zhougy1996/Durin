@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Rendering/ViewportDisplaySource.h"
+#include "Rendering/MonaRHIResource.h"
 
 namespace Durin
 {
@@ -8,18 +8,18 @@ namespace Durin
 	class FStaticTextureDisplaySource final : public IViewportDisplaySource
 	{
 	public:
-		explicit FStaticTextureDisplaySource(FRHITexture* InTexture) : Texture(InTexture) {}
+		explicit FStaticTextureDisplaySource(FRHITexture* InTexture) : Texture(MakeMonaResource(InTexture)) {}
 		static auto Update(std::shared_ptr<IViewportDisplaySource>& Source, FRHITexture* Next) -> bool
 		{
-			if (Next == (Source ? Source->GetDisplayTexture().GetReference() : nullptr)) return false;
+			if (Next == (Source ? ResolveMonaResource<FRHITexture>(Source->AcquireDisplayResource().Texture).GetReference() : nullptr)) return false;
 			Source = Next ? std::make_shared<FStaticTextureDisplaySource>(Next) : nullptr;
 			return true;
 		}
 
 		auto PrepareDisplay(const FVector2f&) -> void override {}
-		auto GetDisplayTexture() const -> const FTextureRHIRef& override { return Texture; }
+		auto AcquireDisplayResource() const -> FMonaDisplayResource override { return {Texture, {}}; }
 
 	private:
-		FTextureRHIRef Texture;
+		FMonaResourceHandle Texture;
 	};
 }

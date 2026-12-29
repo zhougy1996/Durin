@@ -1,23 +1,27 @@
 # Mona Slate Architecture Alignment Plan
 
-Summary: Align MonaCore and Mona with UE 5.8 Slate ownership, retained updates, interaction and rendering while migrating real editor and game consumers.
+Summary: Records the Mona runtime alignment through Stage 11, Windows verification and remaining platform coverage gaps.
 
 Last reviewed: 2026-12-29
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-29
 
 ## Current Status
 
-Source audit complete at Durin `686236d42`. Stages 0 through 6 passed their correctness gates. Stage 7 passed Windows functional checks. Native mixed-DPI and macOS replay remain open. Stage 8 is next on the widget path. The audit compared local UE 5.8.0, CL 53629095 (`Engine/Build/Build.version`), with Engine and Sandbox. UE paths below are relative to `Engine/Source/Runtime` under the inspected installation at `E:/Programs/Epic Games/UE_5.8`. The findings establish code paths and ownership. They do not measure performance or certify desktop behavior.
+Closed on 2026-12-29 at the user's request. The final scope covers the runtime work through Stage 11 and its verified Windows behavior at `9f6fb38ad1`. Further Slate parity alone does not justify expanding the runtime. Accessibility was deferred. The editor polling review is independent of this plan. Neither is a scheduled stage.
 
-The [migration roadmap](../Roadmaps/MonaRetainedEditorUI.md#m6-dependency-audit) records retirement of immediate editor implementations. Keep its outstanding host and performance checks, [UX replay](MonaEditorUXPolish.md#current-status) and [UI refinement](MonaEditorUIRefinement.md#current-status) independent. This plan owns runtime mechanisms and their consumer migrations. It does not reopen panel adoption or prescribe editor appearance.
+Win64 Release DurinEditor passed the production build, sixteen ordinary targets and the hidden-window input test. Sandbox mounted the Level surface at 125% and exited after 180 ticks. Closing the plan changes its scope only. The unverified desktop and macOS scenarios below remain coverage gaps. No cross-platform or performance qualification is claimed.
+
+Source audit complete at Durin `686236d42`. The audit compared local UE 5.8.0, CL 53629095 (`Engine/Build/Build.version`), with Engine and Sandbox. UE paths below are relative to `Engine/Source/Runtime` under the inspected installation at `E:/Programs/Epic Games/UE_5.8`. The findings establish code paths and ownership. They do not measure performance or certify desktop behavior.
+
+The [migration roadmap](../Roadmaps/MonaRetainedEditorUI.md#m6-dependency-audit) records retirement of immediate editor implementations. Keep its outstanding host and performance checks, [UX replay](MonaEditorUXPolish.md#current-status) and [UI refinement](MonaEditorUIRefinement.md#current-status) independent.
 
 ## Goal
 
 A control declares its children, values and interactions. The runtime schedules work, routes input and publishes consistent geometry and draw data. Editor modules supply model identity, commands, transactions and domain policy. A new panel type should be implementable without changing `MWidget`, and a headless control test should need neither a native application nor a GPU.
 
-Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typed styles, immutable submissions, stable item IDs and explicit viewport demand. Support breaking changes with in-tree migrations. Do not copy UE's reflection dependencies, macro surface or private cache layout. The [current contract](../Runtime/Application/MonaWidgets.md) describes the baseline. Update it as each capability lands.
+Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typed styles, immutable submissions, stable item IDs and explicit viewport demand. Support breaking changes with in-tree migrations. Do not copy UE's reflection dependencies, macro surface or private cache layout. See the [runtime documentation](../Runtime/Application/MonaWidgets.md) for current behavior.
 
 ## Source audit
 
@@ -33,7 +37,7 @@ Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typ
 | P0 · scheduling | `SWidget::RegisterActiveTimer`, `SlateCore/Public/Application/SlateApplicationBase.h`, `Slate/Private/Framework/Application/SlateApplication.cpp` around `UpdateAnyActiveTimersArePending` | [TickWidgets and Update](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) distinguished frame ticks, coalesced requests, attribute evaluation and volatile paint at audit time. Stage 4 added cancellable deadlines, wake reasons and a controllable clock. UI idleness cannot suspend game frames or viewport production. |
 | P0 · layout and invalidation | `SlateCore/Private/FastUpdate/SlateInvalidationRoot.cpp`, `SlateInvalidationWidgetList.h`, `Slate/Public/Widgets/SInvalidationPanel.h` | [Invalidation](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaInvalidationRoot.cpp) has proxies, dirty leaves, volatile membership and partial paint. Child order, visibility and scale can force full rebuilds. `ArrangeTree` rebuilds the hit grid. Separate invalidation processing from publication, localize work where correctness permits and retain a full reference path. |
 | P1 · geometry | `SlateCore/Public/Layout/Geometry.h`, `Visibility.h`, `Input/HittestGrid.h` | `FMonaGeometry` has axis-aligned bounds, separate clips and pixel scale. Collapse, enabled state and `IsSelfHitTestVisible` cover only part of Slate visibility. Add hidden-with-space, subtree and self hit policies, accumulated layout/render transforms and inverse hit conversion. |
-| P0 · observability | `SlateCore/Public/Debugging/SlateDebugging.h`, `Trace/SlateTrace.h`, `Slate/Public/Framework/Application/IWidgetReflector.h` | [Review counters](../../Engine/Source/Runtime/Mona/Public/Rendering/MonaReview.h) and test probes report aggregate work. Add opt-in widget picking, source location, path and cause tracing so regressions can be explained without tests specifying cache internals. |
+| P0 · observability | `SlateCore/Public/Debugging/SlateDebugging.h`, `Trace/SlateTrace.h`, `Slate/Public/Framework/Application/IWidgetReflector.h` | [Widget inspection and tracing](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) expose picking, source location, paths and invalidation causes. Keep migration counters out of the rendering path. |
 
 ### Interaction and application services
 
@@ -42,8 +46,8 @@ Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typ
 | P0 · ownership | `SlateCore/Public/Layout/WidgetPath.h`, `Input/Reply.h`, `FSlateApplication::ProcessReply` | [Root](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) coordinates focus, capture, drag, menu stack, tooltip targets, layout and publication. [Event router](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.h) supports bubbling and transitions. Extract reusable path routing, preview and addressed reply processing. A callback can detach or redirect its own target. |
 | P1 · users and devices | `Slate/Public/Framework/Application/SlateUser.h`, `IInputProcessor.h`, `NavigationConfig.h` | [Application](../../Engine/Source/Runtime/Mona/Public/Application/MonaApplication.h) has one desktop `FMonaUser` and primary pointer. `FMonaInput` has source and action but lacks user and pointer IDs. Introduce explicit identity, processor registration, navigation policy and cross-window ownership. Preserve gameplay key releases during capture changes. |
 | P1 · windows and menus | `SlateCore/Public/Widgets/SWindow.h`, `Slate/Public/Framework/Application/MenuStack.h`, `Framework/Docking/TabManager.h` | [Application implementation](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) manages native focus, popups, modals, drag transfer and frame preparation. Logical menus live inside the root. [Tab manager](../../Engine/Source/Runtime/Mona/Public/Docking/TabManager.h) already supports floating, restoring and redocking. Separate logical dismissal and focus policy from native presentation. Reuse docking. |
-| P1 · text input | `Slate/Public/Framework/Text/TextLayout.h`, `Widgets/Text/SlateEditableTextLayout.h`, `SlateCore/Public/Fonts/FontCache.h` | [Font services](../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) have Windows and macOS backends. [Editable text](../../Engine/Source/Runtime/Mona/Private/Widgets/MEditableText.cpp) handles drafts, caret stops and clipboard. [Platform events](../../Engine/Source/Runtime/ApplicationCore/Public/Application/GenericApplicationMessageHandler.h) and [GLFW](../../Engine/Source/Runtime/ApplicationCore/Private/Window/GlfwWindow.cpp) expose committed characters without a general composition context. Add shared run layout, selection, text input context and native IME adapters. |
-| P2 · accessibility | `SlateCore/Public/Widgets/Accessibility/SlateAccessibleMessageHandler.h` and `Slate/Public/Widgets/Accessibility` | [MImage](../../Engine/Source/Runtime/Mona/Public/Styling/MonaBrush.h) has accessible icon text. A platform-facing semantic tree with roles, state, actions and change notifications is missing. Build it on widget and item identity. |
+| P1 · text input | `Slate/Public/Framework/Text/TextLayout.h`, `Widgets/Text/SlateEditableTextLayout.h`, `SlateCore/Public/Fonts/FontCache.h` | [Text layout](../../Engine/Source/Runtime/Mona/Private/Fonts/MonaTextMetrics.cpp) shares visual cluster edges with editable drafts. The [platform input context](../../Engine/Source/Runtime/ApplicationCore/Public/Application/TextInputMethod.h) exposes composition, selection and bounds. |
+| P2 · accessibility | `SlateCore/Public/Widgets/Accessibility/SlateAccessibleMessageHandler.h` and `Slate/Public/Widgets/Accessibility` | [MImage](../../Engine/Source/Runtime/Mona/Public/Styling/MonaBrush.h) has accessible icon text. A platform-facing semantic tree with roles, state, actions and change notifications is missing.
 
 ### Controls and rendering
 
@@ -52,20 +56,16 @@ Adopt Slate's separation of responsibilities. Keep Durin's shared ownership, typ
 | P1 · views | `Slate/Private/Widgets/Views/STableViewBase.cpp`, `Slate/Public/Widgets/Views/SListView.h`, `STreeView.h`, `STileView.h` | [List](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) and [tree](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTreeView.cpp) already handle virtualization, selection, keyed snapshots and measured rows. [Browser grid](../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp) owns tile-specific layout. Factor shared refresh, anchoring and realization into the view layer. |
 | P1 · composition | `Slate/Public/Widgets/Layout/SWidgetSwitcher.h`, `Framework/MultiBox/MultiBoxBuilder.h`, `SlateCore/Public/Styling/SlateStyleRegistry.h` | [Controls](../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h), [multi-box](../../Engine/Source/Runtime/Mona/Public/Widgets/MMultiBoxWidget.h) and [style roles](../../Engine/Source/Runtime/Mona/Public/Styling/MonaStyle.h) provide reusable pieces. Add active-child composition and command-driven extensibility. Keep type-checked theme inheritance. |
 | P0 · dependency direction | `SlateCore/SlateCore.Build.cs`, `Slate/Slate.Build.cs`, `SlateCore/Public/Rendering/SlateRenderer.h`, `SlateRHIRenderer/Private/SlateRHIRenderer.cpp` | [MonaCore](../../Engine/Source/Runtime/MonaCore/MonaCore.dmodule) and [Mona](../../Engine/Source/Runtime/Mona/Mona.dmodule) publicly depend on RHI. [ViewportDisplaySource](../../Engine/Source/Runtime/MonaCore/Public/Rendering/ViewportDisplaySource.h) exposes texture and viewport references. [MonaGlobals](../../Engine/Source/Runtime/Mona/Private/Misc/MonaGlobals.cpp) constructs the concrete renderer. Isolate those types and inject the backend. |
-| P1 · publication | `SlateCore/Public/Rendering/DrawElements.h`, `ElementBatcher.h`, `SlateRenderer.h` | [Logical elements](../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h), [batcher](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) and [surface submission](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp) already cache CPU geometry and queue render work. Decouple cache handles from widget storage. Preserve resource rebinding on clean frames and in-flight lifetime. |
+| P1 · publication | `SlateCore/Public/Rendering/DrawElements.h`, `ElementBatcher.h`, `SlateRenderer.h` | [Logical elements](../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawElements.h), [batcher](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) and [surface submission](../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaSurfaceRenderer.cpp) already cache CPU geometry and queue render work. Decouple cache handles from widget storage. Preserve resource rebinding on clean frames and in-flight lifetime. |
 
 ## Target ownership and sequence
 
-Dependencies point from consumers to services. These names describe proposed responsibilities.
+The original audit proposed the following ownership boundaries.
 
 - **MonaCore** owns widget identity, typed construction, children, attributes, geometry, invalidation, routed event values, paths and logical draw data. Provide small host interfaces and a headless driver. Keep generic algorithms independent of global application state.
 - **Mona** depends on MonaCore and ApplicationCore. It owns application and user policy, scheduling across windows, standard controls, views, menus, docking, style and text services. Keep a testable logical surface coordinator. Native windows adapt it. Move reusable view widgets out of the base widget header so basic controls need no table implementation.
-- **MonaRHIRenderer** is a proposed backend module. It consumes neutral render contracts and depends on RHI and RenderCore. Host bootstrap selects the renderer. Engine producers expose opaque display resources through an adapter. Neither widget module imports Engine, editor modules or the concrete backend. Keep the null path available.
+- **MonaRHIRenderer** owns the RHI backend. It consumes neutral render contracts and depends on RHI and RenderCore. Host bootstrap selects the renderer. Engine producers expose opaque display resources through an adapter. Neither widget module imports Engine, editor modules or the concrete backend. Keep the null path available.
 - **ApplicationCore** owns platform input methods, accessibility bridges and native event delivery. **Engine, Launch and Sandbox** own game integration and frame cadence. **Editor modules** own data, domain actions and undo. No Actor, property model or graphics API types belong in generic controls.
-
-Start with **0 → 1 → 2 → 3 → 4**. Stage 5 extends quad geometry within the existing renderer. Stage 9 owns resource isolation and can start after 0. Stage 6 can start after 1. Stage numbers identify milestones. Dependencies below determine readiness. Use vertical migrations within each stage, retire the old path with its final caller, and avoid permanent switches between two UI systems.
-
-The first implementation slice should follow a single Outliner visibility change from Actor state to label and eye paint. Capture a direct setter, a user command, undo and a row recycled while filtered. Today [row binding](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp) derives two getters from one visibility query, and [SetHidden](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) can change the field without an editor command. Use this slice to exercise inspection, slot lifetime and shared attribute dependencies before migrating more panels. A command-only notification would miss a valid mutation.
 
 ## Implementation Stages
 
@@ -139,66 +139,51 @@ Depends on 4–6. Outcome is one interaction policy across native and inline pre
 - [x] Integrate modal boundaries, parent destruction, floating tabs and redocking. Preserve layout persistence and close vetoes. Avoid duplicate ownership of a tab's live content.
 - [x] Gate on keyboard and pointer menu traversal, outside clicks, owner destruction, delayed submenus, DPI transitions, popups outside client bounds, redocking and closing the last independent window.
 - [x] Record Windows native floating, restore, redocking and editor shutdown.
-- [ ] Replay on displays with different DPI scales and record macOS native window, popup and docking behavior.
+**Coverage gap.** Native mixed-DPI window moves and macOS window, popup and docking replay remain unverified.
 
 ### Stage 8: Share view generation and declarative composition
 
 Depends on 3, 5 and 6. Outcome is one reusable view model for list, tree and tile presentation.
 
-- [ ] Keep source, selection and item identity separate from row lifetime. Share refresh, scroll anchoring, measured extents, navigation and release across views. Add a tile view with adaptive columns, keyboard movement, selection and reveal. Keep asset filtering and thumbnail policy in Content Browser.
-- [ ] Migrate [browser grid](../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp) and Outliner as pilots. Provide a switcher for mutually exclusive pages and use it in rendering diagnostics. Keep inactive page state without hidden focus or timers.
-- [ ] Build menus, toolbars and overflow entries from shared command descriptors with named extension points and scoped removal. Preserve style role inheritance, explicit overrides and per-window themes. Use one editor toolbar and its overflow as the first consumer.
-- [ ] Gate on bounded work for large lists, stable edit drafts across sorting, undo with filtered selection, resize across column counts, cancelled drags, stale command rejection and independent windows. Verify both visible behavior and the Stage 0 workload.
+- [x] Keep source, selection and item identity separate from row lifetime. Share refresh, scroll anchoring, measured extents, navigation and release across views. Add a tile view with adaptive columns, keyboard movement, selection and reveal. Keep asset filtering and thumbnail policy in Content Browser.
+- [x] Migrate [browser grid](../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp) and Outliner as pilots. Provide a switcher for mutually exclusive pages and use it in rendering diagnostics. Keep inactive page state without hidden focus or timers.
+- [x] Build menus, toolbars and overflow entries from shared command descriptors with named extension points and scoped removal. Preserve style role inheritance, explicit overrides and per-window themes. Use one editor toolbar and its overflow as the first consumer.
+- [x] Gate on bounded work for large lists, stable edit drafts across sorting, undo with filtered selection, resize across column counts, cancelled drags, stale command rejection and independent windows. Verify both visible behavior and the Stage 0 workload.
 
 ### Stage 9: Isolate the renderer and viewport resource boundary
 
 Depends on 0. Preserve the Stage 5 geometry contract when separating resources. Outcome is a GPU-independent widget stack and an injectable renderer.
 
-- [ ] Trace `IViewportDisplaySource`, presentation receipts, static textures, shader preparation, resource bindings and native viewport handles through Engine, Launch, editor previews and Sandbox. Split logical size and generation tracking from resolving and retaining a backend texture.
-- [ ] Define a neutral resource handle, generation and submission lifetime. Move RHI references, swapchain operations, upload policy and render commands into the backend or producer adapter. Move concrete renderer selection to the composition point in the host. Keep a null renderer.
-- [ ] Remove RHI and RenderCore edges from the widget modules once all consumers migrate. Update module descriptors, bootstrap, independent test fixtures and dependency checks together. Verify there is no dependency cycle or backend requirement for headless use.
-- [ ] Gate on the module graph and a minimal control host with no graphics initialization. Validate resize, late producer replacement, missing textures, failed initialization, in-flight retirement and shutdown. A full production build is warranted here because module loading, link edges and both projects change. Run the affected native targets separately.
+- [x] Trace `IViewportDisplaySource`, presentation receipts, static textures, shader preparation, resource bindings and native viewport handles through Engine, Launch, editor previews and Sandbox. Split logical size and generation tracking from resolving and retaining a backend texture.
+- [x] Define a neutral resource handle, generation and submission lifetime. Move RHI references, swapchain operations, upload policy and render commands into the backend or producer adapter. Move concrete renderer selection to the composition point in the host. Keep a null renderer.
+- [x] Remove RHI and RenderCore edges from the widget modules once all consumers migrate. Update module descriptors, bootstrap, independent test fixtures and dependency checks together. Verify there is no dependency cycle or backend requirement for headless use.
+- [x] Gate on the module graph and a minimal control host with no graphics initialization. Validate resize, late producer replacement, missing textures, failed initialization, in-flight retirement and shutdown. A full production build is warranted here because module loading, link edges and both projects change. Run the affected native targets separately.
 
 ### Stage 10: Align draw elements, batching and retained presentation
 
 Depends on 5 and 9. Outcome is a common draw path across window, overlay and direct viewport consumers.
 
-- [ ] Introduce typed draw operations for boxes, text, lines and custom geometry with explicit layering, transforms, clipping and effects. Use graph wires or dependency edges as the first non-rectangular consumer. Keep CPU recording independent of backend resource selection.
-- [ ] Separate logical element lifetime, batch compilation and submission binding. Keep clean-frame viewport requests, viewport texture renewal, atlas changes, ordered blending and outstanding submissions correct when producers disappear.
-- [ ] Gate on full versus incremental output for changed clips, transformed content, glyph and artwork rollover, skipped publications and overlapping live viewports. Run CPU references first. Validate changed GPU behavior on the relevant Vulkan paths including `EditorGridVulkanTests`, and the corresponding supported macOS path. Record actual renderer and driver.
+- [x] Introduce typed draw operations for boxes, text, lines and custom geometry with explicit layering, transforms, clipping and effects. Use graph wires or dependency edges as the first non-rectangular consumer. Keep CPU recording independent of backend resource selection.
+- [x] Separate logical element lifetime, batch compilation and submission binding. Keep clean-frame viewport requests, viewport texture renewal, atlas changes, ordered blending and outstanding submissions correct when producers disappear.
+- [x] Gate on full versus incremental output for changed clips, transformed content, glyph and artwork rollover, skipped publications and overlapping live viewports. Run CPU references first. Validate changed GPU behavior on the relevant Vulkan paths including `EditorGridVulkanTests`. Record actual renderer and driver.
+**Coverage gap.** The corresponding macOS GPU path was not tested.
 
 ### Stage 11: Unify text layout and implement native composition
 
 Depends on 4–6. Integrate with 10 for rendering. Outcome is a shared layout and editing model with correct international input.
 
-- [ ] Share shaping, run metrics, cluster boundaries, line wrapping, selection and hit conversion across labels, editable text and numeric drafts. Exercise bidirectional runs, fallback fonts and multiline layout. Preserve exact numeric values and commit semantics.
-- [ ] Add a platform text-input context for selection ranges, preedit replacement, caret bounds, commit and cancellation. Map platform offsets to Durin text positions explicitly. Supply Windows and macOS adapters through ApplicationCore, including candidate placement and focus transfer.
-- [ ] Gate on composing Chinese text in Search and Details, cancelling without a model edit, a single accepted commit, undo, mixed RTL and Latin text, emoji clusters, clipboard and moving a composing window between displays. Use synthetic composition tests and native IME replay. Character injection alone cannot qualify this stage.
+- [x] Share shaping, run metrics, cluster boundaries, line wrapping, selection and hit conversion across labels, editable text and numeric drafts. Exercise bidirectional runs, fallback fonts and multiline layout. Preserve exact numeric values and commit semantics.
+- [x] Add a platform text-input context for selection ranges, preedit replacement, caret bounds, commit and cancellation. Map platform offsets to Durin text positions explicitly. Supply Windows and macOS adapters through ApplicationCore, including candidate placement and focus transfer.
+**Coverage gap.** Synthetic composition and native HWND lifecycle checks passed. Real desktop candidate selection, clipboard transfer, movement between displays and macOS replay remain unverified. See [Stage 11 evidence](#stage-11-evidence).
 
-### Stage 12: Expose accessible widgets and developer inspection
-
-Depends on 1, 5, 6, 8 and 11. Outcome is a stable semantic view independent of paint storage.
-
-- [ ] Publish role, name, value, state, actions, focus and screen bounds. Derive defaults from controls and allow explicit overrides for composite widgets. Resolve virtualized items by model identity. Revoke stale actions on removal.
-- [ ] Adapt semantic events to Windows UI Automation and macOS accessibility services. Reuse Stage 1 inspection to show logical, arranged and accessible trees separately. Keep platform callbacks safe during teardown.
-- [ ] Gate on keyboard-only traversal, a screen reader announcing control names and state changes, accessible invocation of a menu command, virtual row recycling and focus restoration after closing a modal. Record platform gaps separately.
-
-### Stage 13: Migrate remaining editor polling and close the transition
-
-Depends on the preceding capabilities used by each consumer. Migrate pilots as soon as their prerequisites land. Outcome is a single supported architecture across editor and game hosts.
-
-- [ ] Review the six editor `CanTick()` sites found at the baseline. [World Outliner](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp), [Level Details](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) and [shared Details](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsViewBase.cpp) should consume selection, hierarchy and property changes where producers cover all edits. Include undo, direct setters and external mutations before removing sampling.
-- [ ] Separate [diagnostic](../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnosticsPanel.cpp) telemetry and GPU readback, [asset previews](../../Engine/Source/Editor/DurinEd/Private/Preview/AssetPreviewHost.cpp) and [material instance](../../Engine/Source/Editor/MaterialEditor/Private/FMaterialInstanceEditor.cpp) work from idle chrome. Document each remaining continuous update and its stop condition. Preserve live rendering.
-- [ ] Remove superseded entry points, duplicate caches, hand-maintained selection mirrors and migration-only adapters after searching both projects. Keep independent reference rendering and useful diagnostics. Update [module ownership](../Workspace/CodeModules.md), runtime and editor contracts.
-- [ ] Gate on the baseline workflows, final dependency graph, retirement of the superseded paths and regression budgets. Publish the evidence and any still-open platform gates. A passing headless suite alone does not close native acceptance.
 
 ### Stage 0 evidence
 
 The inventory at `3df8b52d0` matched includes against MonaCore and Mona public paths and searched construction and factory calls in both workspace projects. `Build/MonaAlignment/consumer.csv` records file, line, kind and symbol. Include consumers / lexical construction candidates were Engine Source 229 / 864, Engine Tests 37 / 537, Sandbox Source 1 / 10 and Sandbox Tests 1 / 2. Repeat a symbol search before changing an API. Mona depends on MonaCore. Engine, Launch, DurinEd, EditorStyle, LevelEditor, MainFrame, ContentBrowser, StaticMeshEditor, TextureEditor and Sandbox declare both. MaterialEditor declares Mona. Follow Launch's `ApplicationRunner`, `MonaGlobals`, application surface preparation/submission and `SandboxGameLayer` for native and game hosts.
 
-Reproduce from the checkout with a fresh pair of absolute CSV paths in `DURIN_MONA_BASELINE` and `DURIN_BROWSER_QUALIFICATION`. Use `DevTool test MonaCoreBoundaryTests MonaViewportTests ViewportTests ContentBrowserWorkflowTests MaterialEditorInteractionTests --preset Win64-Release-DurinEditor --test-jobs 1 --report`, then `python Tools/MonaReview/baseline.py <baseline.csv>`. All five passed. The [fixture](../../Engine/Tests/Native/EngineTests/Private/MonaBaseline.h) alternates incremental/full, full/incremental, incremental/full with eight warmups and forty samples per block. It checks final ordered geometry, clips, glyph placement, popup, focus and capture against a forced publication. Scenario checks cover text, selection, edits and connections. The frozen viewport test compares receipt generation at four scales. Save cancellation is outside this selection.
+Stage 0 used opt-in CSV capture. After Stage 10 the [publication checks](../../Engine/Tests/Native/EngineTests/Private/MonaPublicationChecks.h) run directly in MonaViewportTests, ViewportTests, ContentBrowserWorkflowTests and MaterialEditorInteractionTests. They compare incremental and forced geometry, clips, popup state, focus and capture. The following measurements are historical.
 
-Median / p95 / provisional p95 investigation threshold in µs and peak incremental compiled bytes from `Build/MonaAlignment/first.csv` follow. Use the median of the three run medians and of their nearest-rank p95s. Investigate above the largest run p95 plus its observed run range. Keep comparisons within case and mode. The [summary tool](../../Tools/MonaReview/baseline.py) also reports action, tick, layout including pick, update including attribute evaluation and paint, and batching. These are elapsed boundaries. Dispatch can itself arrange. Cache bytes exclude other retained state and the stateless full batch has no cache.
+Median / p95 / provisional p95 investigation threshold in µs and peak incremental compiled bytes from `Build/MonaAlignment/first.csv` follow. Use the median of the three run medians and of their nearest-rank p95s. Investigate above the largest run p95 plus its observed run range. Keep comparisons within case and mode. The measurements exclude other retained state.
 
 | Incremental workload at 1× unless specified | Median | p95 | Screen | Bytes |
 | --- | ---: | ---: | ---: | ---: |
@@ -210,7 +195,7 @@ Median / p95 / provisional p95 investigation threshold in µs and peak increment
 
 All eleven variants include 64-file and warm browser runs, function drag and popup at 1× and 2×. Concurrent compilation makes these diagnostic screens only. Repeat without contention before enforcing a performance budget or claiming a speedup.
 
-Native recipe on Windows 10.0.26300, i5-13400F, GTX 1060 6 GB driver 32.0.15.8266, Vulkan, one 2560×1351 Level surface at 125%. Use the same Release preset with Sandbox/Sandbox.dproject, [surface pass capture](../Runtime/Application/MonaWidgets.md) and a fresh CSV per run. Leave selection unchanged. Run idle for 820 ticks or invoke [editor.pie.play](../Editor/Guides/LocalMCP.md) after discovery and run for 1250 ticks. Repeat with `DURIN_MONA_FORCE_REBUILD=1`. Inspect 600 frames after 180 warmups. Check native receipt batches, uploaded bytes and presentation serials separately from CPU batching. At user request allow background operation for correctness and exclude frame rate from acceptance. No focused timing qualification, GPU latency or standalone game claim.
+The original Windows captures used Release Sandbox on Windows 10.0.26300, i5-13400F, GTX 1060 6 GB driver 32.0.15.8266, Vulkan, one 2560×1351 Level surface at 125%. They compared incremental updates with forced rebuilds for idle and PIE over 600 frames after 180 warmups. The temporary capture hooks and launch overrides were retired after Stage 10. These background runs establish correctness only.
 
 In each of the four captures (level, level-full, play, play-full), all 600 sampled native rows had a receipt batch and distinct presentation serials. Uploaded bytes totaled 0, 79320, 59172 and 19088 respectively. These counters do not prove identical pixels.
 
@@ -244,13 +229,13 @@ Release `build all` passed. The nine complete Stage 2 suites passed with both fi
 
 ### Stage 4 evidence
 
-[Active timers and wake scheduling](../Runtime/Application/MonaWidgets.md#active-timers-and-wake-scheduling) describes timer lifetime, clock injection, update eligibility and the CSV bit mask. The [application](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) combines deadlines across visible, unblocked surfaces. Positive deadlines may shorten an existing platform wait. A timer can run on an event-only iteration without starting an engine frame. The host still submits cached viewport content. Sampled model getters remain live.
+[Active timers and wake scheduling](../Runtime/Application/MonaWidgets.md#active-timers-and-wake-scheduling) describes timer lifetime, clock injection and update eligibility. The [application](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) combines deadlines across visible, unblocked surfaces. Positive deadlines may shorten an existing platform wait. A timer can run on an event-only iteration without starting an engine frame. The host still submits cached viewport content. Sampled model getters remain live.
 
 [Root tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) cover late delivery, cancellation during a callback, nested update protection, remounting, hidden windows and merged deadlines. [Surface tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) cover caret and submenu timing with injected time, tooltip motion, modal focus transfer and menus, ordered submission after showing hidden windows and receipt renewal across clean frames. [Shutdown](../../Engine/Tests/Native/EngineTests/Private/Viewport/SceneViewportResourceTests.cpp) drains submitted work from a shown window. Modal window tests use the in-process platform and renderer doubles.
 
 Release `build all` and the nine Stage 3 suites plus `LaunchArgumentTests` passed. Both fixture variables were enabled. The 2640 paired observations in `timers2.csv` matched the Stage 0 element counts. The separate save-cancellation issue was outside this selection.
 
-Windows Release DurinEditor with Sandbox, Vulkan on GTX 1060 6GB, one Level surface at 2560×1351 and 125%. Captures used the Stage 4 worktree based on `067895a07` with `DURIN_MONA_REVIEW_PASSES=1` and 820 ticks each. Local `editor.pie.play` and `editor.pie.status` both reported playing in the PIE run. Only `wake-idle.csv` and `wake-game.csv` under `Build/MonaAlignment` were used. In the final 600 native rows per capture, all had receipt batches and distinct presentation serials. 595 idle and 569 PIE rows reused UI paint. Neither run skipped draws or retained live surface buffers at shutdown. The common mask 140 combines continuous tick, sampled bindings and viewport demand. UI paint reuse does not imply the editor is asleep. Background operation was allowed and frame rate was outside acceptance.
+Windows Release DurinEditor with Sandbox, Vulkan on GTX 1060 6GB, one Level surface at 2560×1351 and 125%. Captures used the Stage 4 worktree based on `067895a07` with the former pass counters and 820 ticks each. Local `editor.pie.play` and `editor.pie.status` both reported playing in the PIE run. Only `wake-idle.csv` and `wake-game.csv` under `Build/MonaAlignment` were used. In the final 600 native rows per capture, all had receipt batches and distinct presentation serials. 595 idle and 569 PIE rows reused UI paint. Neither run skipped draws or retained live surface buffers at shutdown. The common mask 140 combines continuous tick, sampled bindings and viewport demand. UI paint reuse does not imply the editor is asleep. Background operation was allowed and frame rate was outside acceptance.
 
 ### Stage 5 evidence
 
@@ -283,6 +268,50 @@ Windows Release DurinEditor based on `ea41628ca9`. Production `all` and the ten 
 `EditorShellTests` exercised native parent and floating windows with the null renderer, including veto, layout save, restore and deferred redocking. Headless and adapter tests covered keyboard and pointer traversal, submenu delay, branch replacement, outside presses across hosts, owner loss, tooltip transfer, fractional scale, outside-client popup input, modal focus and the last independent close. These do not qualify physical mixed-DPI movement or macOS.
 
 Sandbox ran on Windows with Vulkan on a GTX 1060 6GB at 125%, one 2560×1351 Level surface and an 820-tick exit request. The 641 native rows from frame 180 in `Build/MonaAlignment/windows-idle.csv` recorded no skipped draws. Shutdown reported zero live surface buffers. No physical input was injected.
+
+### Stage 8 evidence
+
+UE 5.8 references included `SListView.h` (generation passes and release), `STreeView.h` (linearized items), `STileView.h` (items per line and reveal), `SWidgetSwitcher.h` and `MultiBoxBuilder.h`. Mona keeps the existing immutable ID snapshots and detached-row reuse. Lists and trees can retain measured heights by ID. Tiles have uniform line height and adaptive columns. The three views share selection, generation, release and item anchors. Explicit reveals take precedence over resize anchoring.
+
+Content Browser now generates a card per record and shares display order with the details list. The editor owns thumbnail demand and filtering. Outliner and the other production list, tree and table call sites use named arguments. Rendering diagnostics retain three pages with one mounted subtree. Workspace toolbar buttons, Play menu and overflow share command descriptors. Scoped extension removal revokes existing copies.
+
+Windows Release DurinEditor on `667f8924d8` plus Stage 8 changes. Production `all` and the eleven Stage 7 targets plus `EditorHostToolTests` and `PythonScriptPanelTests` passed. The 1,176 passing cases include a 100,003-item tile source, selection across column changes, draft preservation, filtered undo, cancelled drags, page deactivation, clipped toolbar commands, scoped removal and independent hosts. Two symlink privilege checks and one mixed-DPI desktop case skipped.
+
+All 2,640 element counts in `Build/MonaAlignment/views8final.csv` matched Stage 0. Incremental and forced publication comparisons passed. All 444 browser selection counts matched. Differences in visible lines, columns and item counts were confined to the clear and navigate transitions before asynchronous work settled. The restored and destination samples agreed. Sandbox ran on Vulkan (GTX 1060 6GB, 125%, one 2560×1351 Level surface) for an 820-tick exit request. All 641 native samples from frame 180 in `views8-idle.csv` had no skipped draws. Shutdown reported zero live surface buffers.
+
+Timing remains diagnostic. Incremental material drag p95 exceeded the Stage 0 investigation threshold of 13.17 ms on both runs (15.95 and 16.49 ms). The final update p95 was 16.45 ms with action, layout and batch each below 0.03 ms. The cause remains open. These runs do not establish a performance improvement.
+
+### Stage 9 evidence
+
+UE 5.8 references were SlateCore `Rendering/SlateRenderer.h`, `Rendering/RenderingCommon.h`, `Rendering/SlateResourceHandle.h` and SlateRHIRenderer’s module, renderer and rendering policy. Launch now installs [MonaRHIRenderer](../../Engine/Source/Runtime/MonaRHIRenderer) with one shader preparation policy. The backend owns viewport mappings, ordered resize and retirement, resource resolution, uploads and render commands. The application asks the renderer to flush modal submissions. Mona and MonaCore have no RHI or RenderCore edge.
+
+[Display sources](../../Engine/Source/Runtime/MonaCore/Public/Rendering/ViewportDisplaySource.h) prepare physical size and supply an opaque resource lease and optional receipt together. Engine adapts direct window targets and offscreen scene textures. Static previews in the browser, material graph and texture editor replace their source on rebind. Sandbox uses the Launch path. Retained batches reacquire resources without repainting. Render commands observe produced generations in order. Receipts identify a successful present without owning the swapchain.
+
+Windows Release DurinEditor on `6ca00efefc` plus Stage 9 changes. Production `all` passed. The thirteen Stage 8 targets and [MonaHeadlessTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaHeadlessTests.cpp) passed with 1,177 cases successful. Two symlink privilege checks and one mixed-DPI desktop case skipped. MSVC `dumpbin /DEPENDENTS` confirmed the headless executable imports only Core, MonaCore and Mona among Durin modules. Their dependency closure adds only ApplicationCore. The renderer imports RHI and RenderCore. Engine and Launch import the renderer.
+
+All 2,640 element counts in `Build/MonaAlignment/renderer9.csv` matched Stage 0. All 444 browser records matched Stage 8 for phase, items, selection, rows, columns, scroll and height. Sandbox ran on Vulkan 1.4.312 (GTX 1060 6GB, 125%, one 2560×1351 Level surface) with an 820-tick exit request. The 641 native samples starting at frame 180 in `renderer9-idle.csv` had no skipped draws. Shutdown reported zero live surface buffers. `EditorGridVulkanTests` compiled. Application-hosted GPU execution and macOS checks remain for Stage 10. Timing was diagnostic only.
+
+### Stage 10 evidence
+
+UE 5.8 references were SlateCore `Rendering/DrawElementTypes.h`, `Rendering/DrawElements.h`, `Layout/Clipping.h` and `Private/Rendering/ElementBatcher.cpp`. [Draw context](../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaDrawContext.h) records typed payloads, per-element transforms, layer IDs, tint effects and nested clip state. [Material graph](../../Engine/Source/Editor/MaterialEditor/Private/Graph/MMaterialGraph.cpp) records a sampled cubic wire for each connection and places the live preview above the nodes.
+
+[Batch compilation](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) sorts indices stably within each paint phase. Parent, child, popup and feedback phases keep their relative order. Original element offsets still identify cached geometry and late-bound viewport sources. Compatible adjacent ranges merge after ordering. The existing instanced stream carries clipped quads and triangles to both clear and load passes. Custom geometry currently uses indexed positions and a uniform tint. Lines use bounded miter joins. Per-vertex texture coordinates, colors and analytic stroke antialiasing are outside this implementation.
+
+Windows Release DurinEditor on `8cebf2911c` plus Stage 10 changes. Production `all` passed. The fourteen Stage 9 targets passed with 1,180 successful cases. Two symlink privilege checks and one mixed-DPI desktop case skipped. [Headless tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaHeadlessTests.cpp) cover stable order across reused widget phases, late producer loss, transformed clips, empty intersections, effects and skipped publications. Incremental and full reference publications compare line points, thickness, indices, clip chains, transforms and effects.
+
+All 1,320 incremental and full element count pairs in `Build/MonaAlignment/draw10final.csv` matched. Compared with Stage 0, the 240 material drag samples lost two elements each and the 240 function drag samples lost four each. Each wire now emits one line element in place of three boxes. All other counts matched. All 444 browser records matched Stage 9 for phase, items, selection, rows, columns, scroll and height. Sandbox ran with one 2560×1351 Level surface at 125% for an 820-tick exit request. The 641 samples starting at frame 180 in `draw10-idle.csv` had no skipped draws. Shutdown reported zero live surface buffers. Timing was diagnostic only.
+
+[Windows Vulkan readback](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) passed all 14 cases including the new overlapped triangle, oblique clip and translucent line. The device was an NVIDIA GeForce GTX 1060 6GB, Vulkan 1.4.312, driver 32.0.15.8266. The Windows host cannot execute the macOS GPU gate. The Vulkan suite is registered only for Windows.
+
+### Stage 11 evidence
+
+The UE 5.8 references were Slate `FTextLayout` and `FSlateEditableTextLayout::FTextInputMethodContext`, ApplicationCore `ITextInputMethodContext`, `WindowsTextInputMethodSystem.cpp` and `CocoaTextView.cpp`. [Mona line metrics](../../Engine/Source/Runtime/Mona/Private/Fonts/MonaTextMetrics.cpp) retain UTF-8 byte positions, soft line boundaries and visual affinity. The [editable field](../../Engine/Source/Runtime/Mona/Private/Widgets/MEditableText.cpp) keeps the preedit separate from the published draft and records one local undo on acceptance. Numeric editing still parses and commits through the numeric field.
+
+[Windows IMM](../../Engine/Source/Runtime/ApplicationCore/Private/Window/WindowsTextInput.cpp) and [AppKit](../../Engine/Source/Runtime/ApplicationCore/Private/MacOS/MacOSTextInput.mm) exchange UTF-16 ranges with the focused field through ApplicationCore. The Windows adapter uses the IMM path. Full TSF text-store integration and multiline editing are outside this change.
+
+Win64 Release DurinEditor on `db263fcff1` plus Stage 11 changes passed `all`, sixteen ordinary targets and [MonaTextInputTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaTextInputTests.cpp). [Headless cases](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaHeadlessTests.cpp) cover mixed-direction caret affinity, emoji, combining marks, hard and soft wrapping, replacement, cancellation, undo, shortcut isolation and one field commit. Content Browser and Details exercise focused search with synthetic composition. Sandbox ran for 180 ticks at 125% on a GTX 1060 6GB with Vulkan 1.4.312 and exited normally.
+
+The installed IME declined a background `ImmSetCompositionStringW` replay. A hidden HWND can verify start, position query, scale change, end and focus loss. It cannot certify candidate selection. On a foreground desktop, compose Chinese in Content Browser and Details, cancel with Escape, accept once, undo, verify system clipboard operations and move the window between displays while composing. Repeat on macOS, including build verification. Keep the desktop gate open until these checks pass.
 
 ## Validation and handoff
 

@@ -126,24 +126,61 @@ namespace Durin
 		auto operator==(const FMonaBoxShape&) const -> bool = default;
 	};
 
+	struct FMonaLineElement
+	{
+		std::vector<FVector2f> Points;
+		float Thickness = 1;
+	};
+
+	// Indexed triangle list in paint space. The element supplies tint and transform.
+	struct FMonaCustomVertsElement
+	{
+		std::vector<FVector2f> Vertices;
+		std::vector<uint32> Indices;
+	};
+
+	enum class EMonaDrawEffect : uint8 { None, DisabledEffect };
+
 	struct FMonaDrawElement
 	{
 		FMonaRect Bounds;
 		FMonaRect Clip;
 		uint32 Color;
-		// At most one source. No source means solid. An expired viewport skips drawing.
-		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
+		// A solid box has no source. Viewport lifetime ends at the producer, even on a cache hit.
+		using FViewport = std::weak_ptr<IViewportDisplaySource>;
+		using FText = std::shared_ptr<const FMonaTextLayout>;
+		using FArtwork = std::shared_ptr<const FMonaImageData>;
+		using FLines = std::shared_ptr<const FMonaLineElement>;
+		using FCustomVerts = std::shared_ptr<const FMonaCustomVertsElement>;
+		std::variant<std::monostate, FViewport, FText, FArtwork, FLines, FCustomVerts> Payload;
 		FMonaRect UV{{0, 0}, {1, 1}};
-		std::shared_ptr<const FMonaTextLayout> Text{};
-		std::shared_ptr<const FMonaImageData> Artwork{};
 		FMonaBoxShape Shape{};
 		FMonaTransform Transform{};
 		std::shared_ptr<const FMonaClipZone> ClipZone;
 		FVector2f ClipOffset{};
 
+		int32 LayerId = 0;
+		EMonaDrawEffect Effect = EMonaDrawEffect::None;
+		// Widget paint phases form ordered groups. Layers within a group are stable.
+		bool bStartsLayerGroup = false;
+
+		auto GetViewport() const -> const FViewport* { return std::get_if<FViewport>(&Payload); }
+		auto GetText() const -> const FText&
+		{
+			static const FText Empty;
+			const auto* Value = std::get_if<FText>(&Payload);
+			return Value ? *Value : Empty;
+		}
+		auto GetArtwork() const -> const FArtwork&
+		{
+			static const FArtwork Empty;
+			const auto* Value = std::get_if<FArtwork>(&Payload);
+			return Value ? *Value : Empty;
+		}
+
 		auto TranslateOutput(FVector2f Delta) -> void
 		{
-			if (Transform == FMonaTransform{})
+			if (Transform == FMonaTransform{} && !std::holds_alternative<FLines>(Payload) && !std::holds_alternative<FCustomVerts>(Payload))
 			{
 				Bounds.Min += Delta;
 				Bounds.Max += Delta;
@@ -177,11 +214,5 @@ namespace Durin
 		std::shared_ptr<const FMonaWindowElementList> Snapshot;
 		std::vector<FMonaCachedElementList> Lists;
 		bool bRetained = false;
-	};
-
-	struct FMonaPaintStats
-	{
-		uint64 Visited = 0, Painted = 0;
-		bool Full = false;
 	};
 }

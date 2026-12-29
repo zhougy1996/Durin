@@ -78,7 +78,7 @@ namespace Durin
 		if (!Pixels) return;
 		if (Draw == EMonaBrushDraw::Image || Margin == FMonaMargin{})
 		{
-			Out.push_back({.Bounds = Bounds, .Clip = Clip, .Color = Tint, .UV = UV, .Artwork = Pixels});
+			Out.push_back({.Bounds = Bounds, .Clip = Clip, .Color = Tint, .Payload = Pixels, .UV = UV});
 			return;
 		}
 
@@ -91,7 +91,7 @@ namespace Durin
 			{
 				if (X[Col] >= X[Col + 1] || Y[Row] >= Y[Row + 1]) continue;
 				Out.push_back({.Bounds = {{X[Col], Y[Row]}, {X[Col + 1], Y[Row + 1]}}, .Clip = Clip, .Color = Tint,
-					.UV = {{U[Col], V[Row]}, {U[Col + 1], V[Row + 1]}}, .Artwork = Image});
+					.Payload = Image, .UV = {{U[Col], V[Row]}, {U[Col + 1], V[Row + 1]}}});
 			}
 	}
 

@@ -209,7 +209,7 @@ namespace Durin
 		ASSERT_TRUE(Window->SetContent(Box));
 		Mona::FMonaSurfaceSubmission Last{};
 		App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		ASSERT_TRUE(App.AddNativeWindow(Window, false));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
@@ -287,7 +287,7 @@ namespace Durin
 		ASSERT_TRUE(Window->SetContent(Content));
 		Mona::FMonaSurfaceSubmission Last{};
 		App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		ASSERT_TRUE(App.AddNativeWindow(Window, false));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
@@ -347,7 +347,7 @@ namespace Durin
 		ASSERT_FALSE(Before->empty());
 		const auto& Shadow = Publisher.GetSource()->Current->Values.Combo.PopupShadow;
 		ASSERT_TRUE(Shadow.Image);
-		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaDrawElement::Artwork), 9);
+		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaDrawElement::GetArtwork), 9);
 		EXPECT_TRUE(std::ranges::any_of(*Before, [&](const FMonaDrawElement& Box) {
 			return !Box.Color && Box.Shape.OutlineColor == Theme.Focus && Box.Shape.OutlineWidth == Theme.FocusWidth;
 		}));
@@ -366,7 +366,7 @@ namespace Durin
 		EXPECT_EQ(Primary.GetPublishedStyle(), Floating.GetPublishedStyle());
 		EXPECT_EQ(Primary.GetPublishedStyle()->Values.WindowBackground, Theme.Panel);
 		EXPECT_EQ(Tinted->back().Color, Theme.Foreground);
-		EXPECT_EQ(Tinted->back().Text, Before->back().Text);
+		EXPECT_EQ(Tinted->back().GetText(), Before->back().GetText());
 		EXPECT_EQ(Combo->GetCachedDesiredSize().y, Height);
 		auto Invalid = Theme;
 		Invalid.Body.Size = std::numeric_limits<float>::quiet_NaN();

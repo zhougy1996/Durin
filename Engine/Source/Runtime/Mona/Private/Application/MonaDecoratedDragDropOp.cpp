@@ -1,4 +1,5 @@
 #include "Application/MonaDecoratedDragDropOp.h"
+#include "Rendering/MonaDrawContext.h"
 
 #include "Fonts/MonaFontServices.h"
 #include "Styling/MonaStyle.h"
@@ -26,6 +27,6 @@ namespace Durin
 		if (Start.y + Size.y > Clip.Max.y) Start.y = std::max(Clip.Min.y, Position.y - Size.y - 4.f);
 		Out.push_back({{Start, Start + Size}, Clip, 0xee292522});
 		Start += Padding;
-		Out.push_back({.Bounds = {Start, Start + Layout->Size}, .Clip = Clip, .Color = Style.Foreground, .Text = Layout});
+		FMonaDrawContext(Out, Clip).MakeText(0, Start, Layout, Style.Foreground);
 	}
 }

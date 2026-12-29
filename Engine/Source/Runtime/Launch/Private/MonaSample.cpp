@@ -1,7 +1,5 @@
 #include "MonaSample.h"
-#if DURIN_WITH_EDITOR
-#include "Shader/ShaderMapPreparation.h"
-#endif
+#include "Rendering/MonaRHIResource.h"
 
 #include "Client/SceneViewport.h"
 #include "CoreGlobals.h"
@@ -90,7 +88,8 @@ namespace Durin::MonaSample
 				FlushRenderingCommands();
 			}
 			auto PrepareDisplay(const FVector2f&) -> void override {}
-			auto GetDisplayTexture() const -> const FTextureRHIRef& override { return Texture; }
+			auto AcquireDisplayResource() const -> FMonaDisplayResource override
+			{ return {MakeMonaResource(Texture.GetReference()), {}}; }
 		};
 
 		class FSampleClient final : public FViewportClient
@@ -152,15 +151,7 @@ namespace Durin::MonaSample
 				Stack->AddChild(Image);
 				Window->SetContent(Stack);
 			}
-			Mona::FPrepareSurfaceShaders Prepare = nullptr;
-#if DURIN_WITH_EDITOR
-			Prepare = [](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-				auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget()));
-				if (!Result) DURIN_ERROR("Mona sample shader preparation failed: {}", Result.Error);
-				return static_cast<bool>(Result);
-			};
-#endif
-			if (!Mona::FMonaApplication::Get().AddNativeWindow(Window, Prepare))
+			if (!Mona::FMonaApplication::Get().AddNativeWindow(Window))
 			{
 				Shutdown();
 				return {};

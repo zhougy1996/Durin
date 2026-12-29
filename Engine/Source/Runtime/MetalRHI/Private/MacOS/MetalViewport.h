@@ -5,7 +5,7 @@
 #include "MetalTexture.h"
 #include "MetalResourceDescriptors.h"
 #include "RHIResources.h"
-#include "RHIPresentation.h"
+#include "Misc/ViewportPresentationTypes.h"
 #include <QuartzCore/QuartzCore.hpp>
 
 namespace Durin

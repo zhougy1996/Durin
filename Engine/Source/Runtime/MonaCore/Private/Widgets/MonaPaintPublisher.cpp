@@ -16,7 +16,6 @@ namespace Durin
 		const bool Retain = !Root.GetMenuCount();
 		auto& Entries = Root.Invalidation.Widgets.Proxies;
 		const bool Full = Root.Invalidation.ConsumeFullPaint() || !Retain || !CachedElements.bRetained;
-		LastPaint = {Entries.size(), 0, Full};
 		FMonaCachedElementData Next;
 		Next.bRetained = Retain;
 		if (Retain) Next.Lists.reserve(Full ? PopupStart : CachedElements.Lists.size());
@@ -32,17 +31,30 @@ namespace Durin
 			CopyCount = 0;
 		};
 		auto MapElements = [&](const FMonaGeometry& Geometry, FMonaRect LocalClip) {
+			if (Scratch.empty()) return;
+			Scratch.front().bStartsLayerGroup = true;
+			// A local clip precedes the widget transform. Preserve its exact edges
+			// and append the inherited stack without changing an older publication.
+			auto MapZones = [&](auto&& Self, const std::shared_ptr<const FMonaClipZone>& Zone,
+				const std::shared_ptr<const FMonaClipZone>& Parent) -> std::shared_ptr<const FMonaClipZone> {
+				if (!Zone) return Parent;
+				return std::make_shared<FMonaClipZone>(Zone->Bounds, Zone->Inverse * Geometry.Inverse, Self(Self, Zone->Parent, Parent));
+			};
 			for (auto& Element : Scratch)
 			{
-				Element.Transform = Geometry.RenderTransform;
-				Element.ClipZone = Geometry.ClipZone;
-				if (Element.Clip == LocalClip) Element.Clip = Geometry.PaintClip;
+				Element.Transform = Geometry.RenderTransform * Element.Transform;
+				auto Parent = Geometry.ClipZone;
+				// Mapping an inverted rectangle through BoundsOf would make it visible again.
+				if (Element.Clip.Max.x <= Element.Clip.Min.x || Element.Clip.Max.y <= Element.Clip.Min.y)
+					Element.Clip = {};
+				else if (Element.Clip == LocalClip) Element.Clip = Geometry.PaintClip;
 				else
 				{
-					if (Element.Transform.X.y != 0 || Element.Transform.Y.x != 0)
-						Element.ClipZone = std::make_shared<FMonaClipZone>(Element.Clip, Geometry.Inverse, Geometry.ClipZone);
+					if (Geometry.RenderTransform.X.y != 0 || Geometry.RenderTransform.Y.x != 0)
+						Parent = std::make_shared<FMonaClipZone>(Element.Clip, Geometry.Inverse, Parent);
 					Element.Clip = Geometry.MakeChild(Element.Clip).Clip;
 				}
+				Element.ClipZone = MapZones(MapZones, Element.ClipZone, Parent);
 			}
 		};
 		auto PaintPhase = [&](FMonaWidgetProxy& Entry, FMonaWindowElementList& Out, bool Repaint, bool After) {
@@ -65,11 +77,7 @@ namespace Durin
 			const auto& Geometry = Entry.Geometry;
 			const auto LocalClip = Geometry.Inverse.BoundsOf(Geometry.PaintClip);
 			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, LocalClip);
-			else
-			{
-				++LastPaint.Painted;
-				Widget->OnPaint(Scratch, Geometry.Bounds, LocalClip);
-			}
+			else Widget->OnPaint(Scratch, Geometry.Bounds, LocalClip);
 			if (Scratch.empty()) return;
 			MapElements(Geometry, LocalClip);
 			FlushCopy();
@@ -126,10 +134,14 @@ namespace Durin
 			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 		}
 		if (Root.IsDragDropping() && Root.Pointers[Root.Session.Event.Pointer.Id].PointerPixels)
+		{
+			const auto Start = Output->size();
 			Root.Session.Event.Operation->OnPaint(*Output, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
+			if (Start < Output->size()) (*Output)[Start].bStartsLayerGroup = true;
+		}
 		if (Retain && Output->size() != FeedbackStart)
 			Next.Lists.push_back({{Next.Lists.size(), Revision}, FeedbackStart, Output->size() - FeedbackStart});
-		HasViewport = std::ranges::any_of(*Output, [](const auto& Item) { return Item.Image.has_value(); });
+		HasViewport = std::ranges::any_of(*Output, [](const auto& Item) { return Item.GetViewport() != nullptr; });
 		Next.Snapshot = std::move(Output);
 		CachedElements = std::move(Next);
 		Root.bTraversing = false;

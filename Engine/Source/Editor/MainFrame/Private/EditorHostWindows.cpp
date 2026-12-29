@@ -81,7 +81,7 @@ namespace Durin::MainFrame
 		Primary->SetTitle(Title);
 		Primary->ReshapeWindow({60, 60}, {static_cast<float>(Settings.GetWindowWidth()), static_cast<float>(Settings.GetWindowHeight())});
 		auto Content = std::make_shared<MLabel>("Loading editor...");
-		if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary, PrepareEditorSurfaceShaders)) return false;
+		if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary)) return false;
 		App.SetSurfaceStyleSource(Primary, FEditorStyle::Get().GetSource());
 		if (Settings.IsWindowMaximized()) Primary->MaximizeWindow();
 		Primary->SetMaximizedChangedHandler([this](bool Maximized) {

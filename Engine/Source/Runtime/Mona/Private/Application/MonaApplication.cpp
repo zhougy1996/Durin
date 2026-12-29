@@ -1,8 +1,8 @@
 #include "Application/MonaApplication.h"
+#include "Application/TextInputMethod.h"
 #include <exception>
 #include "Application/MonaPopupWindows.h"
 #include "Misc/Time.h"
-#include "RenderingThread.h"
 #include "Templates/GuardValue.h"
 #include "Threading/RunnableThread.h"
 #include "Rendering/MonaElementBatcher.h"
@@ -17,7 +17,6 @@
 #include "ApplicationCore.h"
 #include "Rendering/MonaRenderer.h"
 #include "Rendering/MonaSurfaceSubmission.h"
-#include "Rendering/MonaReview.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWindow.h"
 
@@ -118,7 +117,6 @@ namespace Durin::Mona
 
 		MWindow& Window; // Owned by Root.
 		FMonaWidgetRoot Root;
-		FPrepareSurfaceShaders Prepare = nullptr;
 		bool bNativePopups = false;
 		FPopupWindows Popups;
 
@@ -224,7 +222,7 @@ namespace Durin::Mona
 		{
 			if (Window->GetNativeWindow()->IsVisible() || FindGameInput(Window->GetNativeWindow())) return false;
 		}
-		else if (!AddNativeWindow(Window, Args.Prepare, false))
+		else if (!AddNativeWindow(Window, false))
 		{
 			FlushPendingWindowDestroys();
 			return false;
@@ -292,17 +290,12 @@ namespace Durin::Mona
 		PrepareSurfaces();
 		if (IsEngineExitRequested() || !Surfaces.contains(Window.get())) return;
 		SubmitSurfaces();
-		if (IsRenderingThreadRunning())
-		{
-			FRenderCommandFence Fence;
-			Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
-			Fence.Wait();
-		}
+		Renderer->FlushCommands();
 	}
 
 	auto FMonaApplication::RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void
 	{
-		// A submission fence does not start another RHI frame or pump engine tasks.
+		// A submission fence does not start another frame or pump engine tasks.
 		auto Live = [&] {
 			return !IsEngineExitRequested() && Surfaces.contains(Window.get()) && Window->GetNativeWindow()->IsVisible();
 		};
@@ -322,7 +315,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow) -> bool
+	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, bool bShow) -> bool
 	{
 		if (!Renderer || !Window || Window->GetParentWindow() || std::ranges::contains(Windows, Window)
 			|| Renderer->HasViewport(*Window)) return false;
@@ -333,7 +326,7 @@ namespace Durin::Mona
 			if (Native->GetOSNativeWindowHandle() || FindWindowByPlatformWindow(Native) || RetiredWindows.contains(Native))
 				return false;
 		}
-		if (!MountNativeSurface(Window, Prepare, true)) return false;
+		if (!MountNativeSurface(Window, true)) return false;
 		if (bShow) Window->ShowWindow();
 		return true;
 	}
@@ -344,7 +337,7 @@ namespace Durin::Mona
 		auto It = Surfaces.find(Parent.get());
 		if (It == Surfaces.end() || std::ranges::contains(WindowDestroyQueue, Parent) || IsBlockedByModal(Parent->GetNativeWindow())) return false;
 		auto Owner = It->second;
-		if (!AddNativeWindow(Window, Owner->Prepare, false)) return false;
+		if (!AddNativeWindow(Window, false)) return false;
 		if (!Surfaces.contains(Parent.get()) || IsBlockedByModal(Parent->GetNativeWindow()))
 		{
 			RequestDestroyWindow(Window);
@@ -356,16 +349,16 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaApplication::AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
+	auto FMonaApplication::AttachNativeSurface(const std::shared_ptr<MWindow>& Window) -> bool
 	{
 		if (!Renderer || !Window || Window->GetParentWindow() || Surfaces.contains(Window.get())
 			|| Renderer->HasViewport(*Window) || std::ranges::contains(WindowDestroyQueue, Window)) return false;
 		const auto Native = Window->GetNativeWindow();
 		if (!Native || Native->IsVisible() || FindWindowByPlatformWindow(Native) != Window || FindGameInput(Native)) return false;
-		return MountNativeSurface(Window, Prepare, false);
+		return MountNativeSurface(Window, false);
 	}
 
-	auto FMonaApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bRegister) -> bool
+	auto FMonaApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool
 	{
 		// Mount locally so any failure unmounts the tree without retiring the platform window.
 		auto Surface = std::make_shared<FNativeSurface>(*Window, *this);
@@ -373,12 +366,11 @@ namespace Durin::Mona
 		// Vulkan resolves its presentation target through the registered application window.
 		// Registration reads the mounted state to choose the native monitor scaling policy.
 		if (bRegister && !AddWindow(Window, false)) return false;
-		if (!Renderer->CreateSurfaceViewport(Window, Prepare))
+		if (!Renderer->CreateSurfaceViewport(Window))
 		{
 			if (bRegister) RequestDestroyWindow(Window);
 			return false;
 		}
-		Surface->Prepare = Prepare;
 		Surface->bNativePopups = Renderer->SupportsNativePopups();
 		Surfaces.emplace(Window.get(), std::move(Surface));
 		return true;
@@ -451,7 +443,7 @@ namespace Durin::Mona
 				return {};
 			}
 			Timer.Stop();
-			if (!Renderer->CreateSurfaceViewport(Child, nullptr))
+			if (!Renderer->CreateSurfaceViewport(Child))
 			{
 				RequestDestroyWindow(Child);
 				return {};
@@ -565,10 +557,8 @@ namespace Durin::Mona
 			auto& Root = Surface->Root;
 			Root.TickWidgets();
 			if (!Surfaces.contains(Window.get())) continue;
-			const double Start = Review::Now();
 			Root.SetPopupWorkArea(Surface->PopupWorkArea());
 			const auto Now = FTime::Seconds();
-			if (Review::ForceRebuild) Root.RequestFullRebuild();
 			const auto Work = Root.GetWakeSchedule(Now);
 			// A clean viewport still needs a submission to resolve this frame's scene output.
 			auto Paint = Work.NeedsUpdate() ? Root.Update(-1.f, Now) : Root.GetSnapshot();
@@ -616,13 +606,8 @@ namespace Durin::Mona
 			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels, &Root);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
 				Surface->Submission->WindowBackground = Style->Values.WindowBackground;
-			if (Review::CaptureSurfaces)
-			{
-				Surface->Submission->PrepareMilliseconds = Review::Now() - Start;
-				Surface->Submission->SurfaceId = reinterpret_cast<uint64>(Surface.get());
-				Surface->Submission->WakeCauses = Work.Causes;
-				if (Work.NeedsUpdate()) Surface->Submission->PaintStats = Root.GetLastPaintStats();
-			}
+			if (auto Native = Window->GetNativeWindow())
+				RefreshTextInputMethod(Native->GetOSNativeWindowHandle());
 		}
 		// Dismissals, minimization and failed creations may have no replacement.
 		// Finish those batches before scene and UI commands enter this frame.
@@ -1334,6 +1319,16 @@ namespace Durin::Mona
 		if (Owner == EInputOwner::Shared && !User.HasFocus(InPlatformWindow))
 			return GameEventHandler && GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 		return DispatchInput(Owner, [&](FMonaGameEventHandler& Target) { return Target.OnKeyUp(InPlatformWindow, Key, Mods); });
+	}
+
+	auto FMonaApplication::GetTextInputContext(const std::shared_ptr<FGenericWindow>& Window)
+		-> std::shared_ptr<ITextInputMethodContext>
+	{
+		if (!User.HasFocus(Window) || IsBlockedByModal(Window) || InputOwner(Window) == EInputOwner::Game) return {};
+		const auto Surface = FindSurface(Window);
+		if (!Surface) return {};
+		auto Context = std::dynamic_pointer_cast<ITextInputMethodContext>(Surface->Root.GetFocus());
+		return Context && Context->IsTextInputActive() ? Context : nullptr;
 	}
 
 	auto FMonaApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool

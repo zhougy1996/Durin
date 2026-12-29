@@ -768,7 +768,11 @@ namespace
 		AssetEditorSubsystem->NotifyAssetOpened(Asset, &First);
 		AssetEditorSubsystem->NotifyAssetOpened(Asset, &Second);
 		EXPECT_FALSE(AssetEditorSubsystem->CloseAllAssetEditors());
-		EXPECT_EQ(EAssetEditorCloseReason::CloseAllAssetEditors, First.LastCloseReason);
+		// Either external editor can veto first. The veto must stop the close pass.
+		ASSERT_EQ(1, First.CloseCount + Second.CloseCount);
+		const auto& Vetoed = First.CloseCount ? First : Second;
+		EXPECT_EQ(EAssetEditorCloseReason::CloseAllAssetEditors, Vetoed.LastCloseReason);
+		EXPECT_EQ(2u, AssetEditorSubsystem->GetAllOpenEditors().size());
 		EXPECT_EQ(0, AssetEditorSubsystem->CloseAllEditorsForAsset(Asset));
 		EXPECT_EQ(EAssetEditorCloseReason::CloseAllEditorsForAsset, First.LastCloseReason);
 		First.Close = [&] {

@@ -1,6 +1,6 @@
 add_durin_module(Mona)
 if(WIN32)
-	target_link_libraries(Mona PRIVATE dwrite d2d1 windowscodecs ole32)
+	target_link_libraries(Mona PRIVATE dwrite icu d2d1 windowscodecs ole32)
 elseif(APPLE)
 	find_library(CORETEXT_FRAMEWORK CoreText REQUIRED)
 	find_library(COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)

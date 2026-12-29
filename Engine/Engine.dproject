@@ -25,6 +25,7 @@
         "Renderer": "Source/Runtime/Renderer",
         "MonaCore": "Source/Runtime/MonaCore",
         "Mona": "Source/Runtime/Mona",
+        "MonaRHIRenderer": "Source/Runtime/MonaRHIRenderer",
         "Launch": "Source/Runtime/Launch",
         "AssetTools": "Source/Editor/AssetTools",
         "DurinEd": "Source/Editor/DurinEd",

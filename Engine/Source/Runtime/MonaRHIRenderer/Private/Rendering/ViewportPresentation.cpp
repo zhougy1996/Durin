@@ -6,7 +6,7 @@ namespace Durin
 	auto EndDrawingViewportWithReceipts(FRHICommandListImmediate& Commands,
 		const FViewportRHIRef& Viewport, bool bPresent, FConsumedViewportOutputs Outputs) -> void
 	{
-		if (!bPresent || (Outputs.Receipts.empty() && !Outputs.PresentationSerial)) return Commands.EndDrawingViewport(Viewport, bPresent, false);
+		if (!bPresent || Outputs.Receipts.empty()) return Commands.EndDrawingViewport(Viewport, bPresent, false);
 		struct FObservation
 		{
 			uint64 Before = 0;
@@ -19,9 +19,8 @@ namespace Durin
 		Commands.EnqueueLambda([Observation, Viewport] {
 			const auto Serial = Viewport->GetPresentationSerial();
 			if (Serial <= Observation->Before) return;
-			if (Observation->Outputs.PresentationSerial) *Observation->Outputs.PresentationSerial = Serial;
 			for (const auto& [Receipt, Generation] : Observation->Outputs.Receipts)
-				Receipt->RecordPresented(Generation, Viewport);
+				Receipt->RecordPresented(Generation, Viewport->GetPresentationIdentity());
 		});
 	}
 }

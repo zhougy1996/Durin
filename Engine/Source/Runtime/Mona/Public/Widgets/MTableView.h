@@ -11,15 +11,21 @@ namespace Durin
 	class MTableView final : public MFixedPanel
 	{
 	public:
-		MONA_API static auto Create(std::shared_ptr<MTableViewBase> Body, std::shared_ptr<MHeaderRow> Header = {},
-			EMonaTableScrollBar Visibility = EMonaTableScrollBar::Auto) -> std::shared_ptr<MTableView>;
+		struct FArguments
+		{
+			std::shared_ptr<MTableViewBase> Body;
+			std::shared_ptr<MHeaderRow> Header;
+			EMonaTableScrollBar Visibility = EMonaTableScrollBar::Auto;
+		};
 		auto GetHeaderRow() const -> std::shared_ptr<MHeaderRow> { return Header; }
 		auto GetBody() const -> std::shared_ptr<MTableViewBase> { return Body; }
 		auto GetScrollBar() const -> std::shared_ptr<MWidget> { return ScrollBar; }
 		MONA_API auto SetScrollBarVisibility(EMonaTableScrollBar Value) -> void;
 
 	private:
-		MTableView() = default;
+		friend struct FMonaBuilder;
+		MONA_API MTableView();
+		MONA_API auto Construct(FArguments Args) -> bool;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;

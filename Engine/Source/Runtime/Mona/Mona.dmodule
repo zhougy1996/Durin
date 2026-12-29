@@ -4,11 +4,7 @@
     "PCH": "SharedPCH_Core",
     "PublicDependencies": [
         "Core",
-        "RHI",
         "ApplicationCore",
         "MonaCore"
-    ],
-    "PrivateDependencies": [
-        "RenderCore"
     ]
 }

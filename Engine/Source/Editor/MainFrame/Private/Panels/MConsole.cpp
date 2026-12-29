@@ -346,14 +346,14 @@ namespace Durin::MainFrame
 		AddChild(Tools);
 		Empty = std::make_shared<MLabel>("No console records.", &FMonaStyles::Caption);
 		AddChild(Empty, {}, {.Padding = {8, 6, 8, 0}});
-		List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}),
+		List = MNew<MListView>(24.f, {.OnGenerateRow =
 			[Weak, WeakView](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
 				auto View = WeakView.lock();
 				if (!Record || !View) return std::make_shared<MLabel>("");
 				return ConsoleRow(*Record, View->Display);
-			});
+			}});
 		List->EnableMeasuredRows();
 		List->SetControlSpaceSelectionEnabled(false);
 		List->SetSelectionMode(EMonaSelectionMode::Single);
@@ -396,7 +396,7 @@ namespace Durin::MainFrame
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
 		Tools->AddChild(Actions, {.Limits = {.Min = 28.f}}, {.Padding = {4, 4, 8, 4}});
-		AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
+		AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill());
 		auto Input = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 		Input->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Terminal),
 			{}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});

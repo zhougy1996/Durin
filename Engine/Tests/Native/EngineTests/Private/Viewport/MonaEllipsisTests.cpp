@@ -17,7 +17,7 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 		ASSERT_TRUE(Reference.SetSurface({256, 40}, Scale));
 		auto Plain = std::make_shared<MLabel>("…", Style);
 		ASSERT_TRUE(Reference.SetContent(Plain));
-		const float MarkerWidth = Reference.Update()->front().Text->Size.x;
+		const float MarkerWidth = Reference.Update()->front().GetText()->Size.x;
 
 		// Generate legal cuts independently of the platform's caret stops.
 		const std::vector<std::string> Clusters{"材", "e\u0301", "质", "_", "位", "a\u0308", "置"};
@@ -34,11 +34,11 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 				if (Head < Tail)
 				{
 					Plain->SetText(Source.substr(0, Head) + "…" + Source.substr(Tail));
-					Valid.push_back(Reference.Update()->front().Text->Mask->Pixels);
+					Valid.push_back(Reference.Update()->front().GetText()->Mask->Pixels);
 				}
 		Plain->SetText(Source);
 		const auto Full = Reference.Update();
-		const auto FullMask = Full->front().Text->Mask;
+		const auto FullMask = Full->front().GetText()->Mask;
 		auto Label = std::make_shared<MEllipsisLabel>(Source, Style);
 		Label->SetMiddleEllipsis(true, '_');
 		ASSERT_TRUE(Root.SetContent(Label));
@@ -53,9 +53,9 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 				continue;
 			}
 			ASSERT_EQ(Paint->size(), 1u);
-			EXPECT_LE(Paint->front().Text->Size.x, Width);
-			const auto Mask = Paint->front().Text->Mask;
-			if (Width >= Full->front().Text->Size.x)
+			EXPECT_LE(Paint->front().GetText()->Size.x, Width);
+			const auto Mask = Paint->front().GetText()->Mask;
+			if (Width >= Full->front().GetText()->Size.x)
 				EXPECT_EQ(Mask->Pixels, FullMask->Pixels);
 			else
 				EXPECT_NE(std::ranges::find(Valid, Mask->Pixels), Valid.end());
@@ -68,8 +68,8 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 			Label->SetText(std::string("Metal053C_1K-JPG_") + Tail);
 			const auto Paint = Root.Update();
 			ASSERT_EQ(Paint->size(), 1u);
-			EXPECT_LE(Paint->front().Text->Size.x, 88);
-			const auto Mask = Paint->front().Text->Mask;
+			EXPECT_LE(Paint->front().GetText()->Size.x, 88);
+			const auto Mask = Paint->front().GetText()->Mask;
 			EXPECT_EQ(std::ranges::find(Seen, Mask->Pixels), Seen.end()) << Tail;
 			Seen.push_back(Mask->Pixels);
 		}

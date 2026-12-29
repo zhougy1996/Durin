@@ -137,7 +137,7 @@ namespace Durin::MainFrame
 			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			auto Parent = std::make_shared<MWindow>();
 			Parent->ReshapeWindow({40, 80}, {720, 480});
-			ASSERT_TRUE(App.AddNativeWindow(Parent, nullptr));
+			ASSERT_TRUE(App.AddNativeWindow(Parent));
 			const auto Desktop = Dock::GetEnvironment(*Parent);
 			if (Desktop.Displays.empty()) GTEST_SKIP() << "No display available";
 			auto Tabs = LoadDockLayout(File, Level, Desktop);

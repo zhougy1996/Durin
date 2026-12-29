@@ -37,7 +37,8 @@ direction.
 | `RenderCore` | Rendering thread/resources, generic shader-map resource code, source-independent Shader request/output values, `DSHD` codec, `DSLB` cooked-library reader, immutable authored/cooked domain selection, stable Vertex Factory descriptors, view-state IDs and simple-element vocabulary | [source](../../Engine/Source/Runtime/RenderCore) |
 | `Renderer` | Renderer scene representation, accepted Material-result adaptation, bounded exact Material/mesh shader-map and pipeline storage, view preparation, render passes, feature renderers, simple-element collection/GPU execution, and frame execution | [source](../../Engine/Source/Runtime/Renderer) |
 | `MonaCore` | [Retained widgets, layout, input and paint snapshots](../Runtime/Application/MonaWidgets.md), widget event and viewport display-source contracts with no application, native-window, or presentation lifetime | [source](../../Engine/Source/Runtime/MonaCore) |
-| `Mona` | Mona application lifetime, native windows, [native surfaces](../Runtime/Application/MonaWidgets.md#native-surfaces), game input routing, RHI-backed window presentation and higher-level viewport widgets | [source](../../Engine/Source/Runtime/Mona) |
+| `Mona` | Mona application lifetime, native windows, [native surfaces](../Runtime/Application/MonaWidgets.md#native-surfaces), game input routing, renderer interface, batch compilation and viewport widgets | [source](../../Engine/Source/Runtime/Mona) |
+| `MonaRHIRenderer` | RHI viewport lifetime, display resource adapters, shader preparation, uploads, command submission and presentation | [source](../../Engine/Source/Runtime/MonaRHIRenderer) |
 | `Launch` | Runtime bootstrap, command-line launch, project selection, application lifetime, and runtime-variant UI-backend composition | [source](../../Engine/Source/Runtime/Launch) |
 
 ## Editor Modules

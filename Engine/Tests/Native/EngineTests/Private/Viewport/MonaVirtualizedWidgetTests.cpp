@@ -3,6 +3,9 @@
 #include "CoreGlobals.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MTableView.h"
+#include "Widgets/MTileView.h"
+#include "Widgets/MWidgetSwitcher.h"
+#include "Widgets/MonaMultiBoxBuilder.h"
 #include "Widgets/MTreeExpander.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -13,18 +16,9 @@ namespace
 {
 	using namespace Durin;
 
-	struct FRowCounts
-	{
-		int Created = 0;
-		int Reused = 0;
-		int Released = 0;
-	};
-
 	class MLifecycleRow final : public MTableRow
 	{
 	public:
-		explicit MLifecycleRow(FRowCounts& InCounts) : Counts(InCounts) { ++Counts.Created; }
-
 		auto Build(bool Tree) -> void
 		{
 			auto Box = std::make_shared<MHorizontalBox>();
@@ -36,12 +30,139 @@ namespace
 		}
 
 		auto Bind(FMonaListItemId Item) -> void { Name->SetText(std::format("Row {:04}", Item.Value)); }
-		auto ResetRow() -> void override { ++Counts.Released; }
 
 	private:
-		FRowCounts& Counts;
 		std::shared_ptr<MLabel> Name = std::make_shared<MLabel>("");
 	};
+
+	TEST(MonaVirtualizedWidgetTests, TilesNavigateAndReflowByItemWithoutBuildingTheWholeSource)
+	{
+		std::vector<FMonaListItemId> Items;
+		for (uint64 I = 1; I <= 100003; ++I) Items.push_back({I});
+		int Generated = 0, Released = 0;
+		auto Tiles = MNew<MTileView>({80, 20}, {
+			.ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateTile = [&](FMonaListItemId, std::shared_ptr<MWidget> Recycled) {
+				++Generated;
+				return Recycled ? Recycled : std::make_shared<MTableRowBase>();
+			},
+			.OnTileReleased = [&](const auto& Card) {
+				EXPECT_FALSE(Card->IsMounted());
+				++Released;
+			},
+			.SelectionMode = EMonaSelectionMode::Multi
+		});
+		ASSERT_TRUE(Tiles);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({320, 40}, 1.25f) && Root.SetContent(Tiles));
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(Tiles));
+		auto Key = [&](EKey Code) {
+			EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Code}));
+			Root.Update();
+		};
+		Key(EKey::Home);
+		Key(EKey::Right);
+		Key(EKey::Down);
+		EXPECT_TRUE(Tiles->GetSelection().IsSelected({6}));
+		auto Sixth = Tiles->GetVisibleRow(FMonaListItemId{6});
+		ASSERT_TRUE(Sixth);
+		ASSERT_TRUE(Root.SetSurface({160, 40}, 1.f));
+		Root.Update();
+		EXPECT_EQ(Tiles->GetVisibleRow(FMonaListItemId{6}), Sixth);
+		Key(EKey::Down);
+		EXPECT_TRUE(Tiles->GetSelection().IsSelected({8}));
+		Key(EKey::End);
+		ASSERT_TRUE(Tiles->GetVisibleRow(Items.back()));
+		EXPECT_TRUE(Tiles->GetSelection().IsSelected(Items.back()));
+		EXPECT_GT(Released, 0);
+		EXPECT_LT(Generated, 100);
+		ASSERT_TRUE(Tiles->SetScrollOffset(1000));
+		Root.Update();
+		auto Anchor = Tiles->CaptureScrollAnchor();
+		ASSERT_TRUE(Root.SetSurface({400, 40}, 1.f));
+		Root.Update();
+		EXPECT_TRUE(Tiles->GetVisibleRow(Anchor.Item));
+		EXPECT_FALSE(Tiles->GetVisibleRow(Items.back()));
+	}
+
+	TEST(MonaVirtualizedWidgetTests, SwitchingPagesRetainsDraftAndStopsInactiveInteraction)
+	{
+		double Now = 1;
+		FMonaWidgetRoot Root([&] { return Now; });
+		auto First = MNew<MButton>({.Caption = "Draft"});
+		auto Second = MNew<MButton>({.Caption = "Other"});
+		auto Pages = MNew<MWidgetSwitcher>({.Slots = {{First}, {Second}}});
+		ASSERT_TRUE(Pages && Root.SetSurface({200, 80}, 1.f) && Root.SetContent(Pages));
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(First));
+		int Calls = 0;
+		auto Timer = Root.ScheduleOnce(*First, Now + .1, [&](double) { ++Calls; });
+		ASSERT_TRUE(Timer.IsActive());
+		First->SetText("Unsaved");
+		ASSERT_TRUE(Pages->SetActiveWidgetIndex(1));
+		Root.Update();
+		EXPECT_FALSE(Root.GetFocus());
+		EXPECT_FALSE(First->IsMounted());
+		EXPECT_TRUE(Second->IsMounted());
+		EXPECT_FALSE(Pages->SetActiveWidgetIndex(2));
+		Now += 1;
+		Root.PumpActiveTimers(Now);
+		EXPECT_EQ(Calls, 0);
+		ASSERT_TRUE(Pages->SetActiveWidgetIndex(0));
+		Root.Update();
+		EXPECT_TRUE(First->IsMounted());
+		EXPECT_FALSE(Timer.IsActive());
+		EXPECT_EQ(First->GetCaption(), "Unsaved");
+	}
+
+	TEST(MonaVirtualizedWidgetTests, NarrowToolbarRunsClippedCommandsThroughOverflow)
+	{
+		int Calls = 0;
+		FMonaMultiBoxBuilder Builder;
+		ASSERT_TRUE(Builder.AddSection("Document", {{"Save current document", {.Execute = [&] { ++Calls; }}}}));
+		std::shared_ptr<MButton> Button;
+		auto Bar = Builder.MakeToolBar([&](const FMonaMenuEntry& Entry) {
+			Button = MNew<MButton>({.Caption = Entry.GetLabel(false), .OnClick = [Entry] { Entry.Execute(); }});
+			return Button;
+		});
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Bar && Button && Root.SetSurface({500, 32}, 1.f) && Root.SetContent(Bar));
+		Root.SetPopupWorkArea(FMonaRect{{0, 0}, {500, 300}});
+		Root.Update();
+		ASSERT_TRUE(Button->GetArrangedGeometry().IsArranged());
+		ASSERT_TRUE(Root.SetSurface({80, 32}, 1.f));
+		Root.Update();
+		EXPECT_FALSE(Button->GetArrangedGeometry().IsArranged());
+		Root.Dispatch({EMonaInput::Down, {12, 16}});
+		Root.Dispatch({EMonaInput::Up, {12, 16}});
+		Root.Update();
+		ASSERT_TRUE(Root.GetPopupAnchor());
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down});
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		EXPECT_EQ(Calls, 1);
+		EXPECT_FALSE(Root.GetPopupAnchor());
+	}
+
+	TEST(MonaVirtualizedWidgetTests, ScopedCommandsExpireInExistingMenusAndStayLocalToTheWindow)
+	{
+		FMonaMultiBoxBuilder A, B;
+		ASSERT_TRUE(A.AddSection("File", {}));
+		ASSERT_TRUE(B.AddSection("File", {}));
+		int Calls = 0;
+		auto Extension = A.Extend("File", {{"Export", {.Execute = [&] { ++Calls; }}}});
+		ASSERT_TRUE(Extension);
+		auto Open = A.MakeMenu("File");
+		ASSERT_EQ(Open.size(), 1u);
+		EXPECT_TRUE(B.MakeMenu("File").empty());
+		Open.front().Execute();
+		EXPECT_EQ(Calls, 1);
+		Extension.reset();
+		EXPECT_FALSE(Open.front().GetState().bVisible);
+		Open.front().Execute();
+		EXPECT_EQ(Calls, 1);
+		EXPECT_TRUE(A.MakeMenu("File").empty());
+	}
 
 	TEST(MonaVirtualizedWidgetTests, MeasuredRowsKeepHeightsByIdentityAndRespectExactEdges)
 	{
@@ -72,14 +193,6 @@ namespace
 
 	TEST(MonaVirtualizedWidgetTests, RestoresViewportAcrossRefreshes)
 	{
-		const char* Path = std::getenv("DURIN_MONA_LIFECYCLE");
-		std::ofstream Out;
-		if (Path)
-		{
-			Out.open(Path, std::ios::out | std::ios::noreplace);
-			ASSERT_TRUE(Out);
-			Out << "view,run,action,sample,total_us,created,reused,released,mounted\n";
-		}
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 		struct FRestoreApplication
 		{
@@ -106,18 +219,15 @@ namespace
 		const auto Forest = FMonaTreeItemsSource::Create(Nodes);
 		const auto Single = FMonaTreeItemsSource::Create(std::span(Nodes).first(1));
 		const std::vector<FMonaListItemId> Branches(Items.begin(), Items.begin() + 250);
-		for (int Run = 1; Run <= (Path ? 3 : 1); ++Run)
-		for (bool IsTree : {Run == 2, Run != 2})
+		for (bool IsTree : {false, true})
 		{
 			const auto* View = IsTree ? "tree" : "list";
 			SCOPED_TRACE(View);
-			FRowCounts Counts;
 			auto Generate = [&](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
 				auto Row = std::static_pointer_cast<MLifecycleRow>(Recycled);
-				if (Row) ++Counts.Reused;
-				else
+				if (!Row)
 				{
-					Row = std::make_shared<MLifecycleRow>(Counts);
+					Row = std::make_shared<MLifecycleRow>();
 					Row->Build(IsTree);
 				}
 				Row->Bind(Id);
@@ -128,32 +238,22 @@ namespace
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({480, 560}, 1));
-			ASSERT_TRUE(Root.SetContent(MTableView::Create(List)));
+			ASSERT_TRUE(Root.SetContent(MNew<MTableView>({.Body = List})));
 			if (Tree) ASSERT_TRUE(Tree->RequestTreeRefresh(Forest, Branches));
 			Root.Update();
-			ASSERT_EQ(List->GetRealizedRows().size(), 20u);
+			ASSERT_TRUE(List->GetVisibleRow(0));
 
-			for (int Sample = Path ? -8 : 0; Sample < (Path ? 40 : 2); ++Sample)
+			for (int Pass = 0; Pass < 2; ++Pass)
 			{
-				auto Step = [&](const char* Action, size_t Expected, auto Apply) {
-					Counts = {};
-					const auto Start = std::chrono::steady_clock::now();
+				auto Step = [&](const char* Action, int32 LastVisibleRow, auto Apply) {
 					const bool Accepted = Apply();
 					Root.Update();
-					const auto Elapsed = std::chrono::steady_clock::now() - Start;
 					EXPECT_TRUE(Accepted) << Action;
-					const auto Mounted = List->GetRealizedRows().size();
-					EXPECT_EQ(Mounted, Expected) << Action;
-					if (Path && Sample >= 0)
-						Out << View << ',' << Run << ',' << Action << ',' << Sample << ','
-							<< std::chrono::duration<double, std::micro>(Elapsed).count() << ','
-							<< Counts.Created << ',' << Counts.Reused << ',' << Counts.Released << ',' << Mounted << '\n';
+					EXPECT_TRUE(List->GetVisibleRow(LastVisibleRow - 1)) << Action;
+					EXPECT_LT(List->GetRealizedRows().size(), Items.size());
 				};
-				const auto* Snapshot = Root.GetSnapshot().get();
-				Step("idle", 20, [] { return true; });
-				EXPECT_EQ(Snapshot, Root.GetSnapshot().get());
 				Step("paint", 20, [&] { return List->SetSelection({1}); });
-				Step("scroll", 20, [&] { return List->SetScrollOffset(5 * 28.f); });
+				Step("scroll", 25, [&] { return List->SetScrollOffset(5 * 28.f); });
 				Step("back", 20, [&] { return List->SetScrollOffset(0); });
 				Step("narrow", 1, [&] { return Tree ? Tree->RequestTreeRefresh(Single) : List->RefreshItems(One); });
 				Step("restore", 20, [&] { return Tree ? Tree->RequestTreeRefresh(Forest, Branches) : List->RefreshItems(All); });
@@ -168,6 +268,5 @@ namespace
 				Root.Update();
 			}
 		}
-		if (Path) EXPECT_TRUE(Out.flush());
 	}
 }

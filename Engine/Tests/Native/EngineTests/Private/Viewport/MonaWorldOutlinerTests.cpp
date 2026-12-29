@@ -1,5 +1,5 @@
 #include "Panels/MonaWorldOutliner.h"
-#include "MonaBaseline.h"
+#include "MonaPublicationChecks.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
@@ -1237,11 +1237,11 @@ namespace Durin::LevelEditor
 			auto Field = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 			Companion->SetNativeWindow(Other);
 			ASSERT_TRUE(Companion->SetContent(Field));
-			ASSERT_TRUE(App.AddNativeWindow(Companion, nullptr, false));
+			ASSERT_TRUE(App.AddNativeWindow(Companion, false));
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Companion, Field));
 			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(Native);
-			ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+			ASSERT_TRUE(App.AddNativeWindow(Window, false));
 			Companion->AddChildWindow(Window);
 			int Activations = 0;
 			Window->SetActivationHandler([&] { return ++Activations != 2; });
@@ -1657,7 +1657,7 @@ namespace Durin::LevelEditor
 				EXPECT_EQ(Tree->GetTreeItemsSource(), Source);
 				if (Count == 10000)
 				{
-					Durin::Tests::CaptureMonaBaseline("outliner", Root, [&](int I) {
+					Durin::Tests::CheckMonaUpdates(Root, [&](int I) {
 						Last->SetHidden(I % 2 == 0);
 						return FVector2f{480, 360};
 					}, [&](int I) {

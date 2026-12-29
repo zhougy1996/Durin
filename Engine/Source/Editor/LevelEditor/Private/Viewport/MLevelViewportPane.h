@@ -22,7 +22,7 @@ namespace Durin::LevelEditor
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Out.push_back({.Bounds = Bounds, .Clip = Clip, .Color = 0xffffffffu,
-				.Image = GetDisplaySource(), .Shape = {Radius}});
+				.Payload = GetDisplaySource(), .Shape = {Radius}});
 		}
 	};
 

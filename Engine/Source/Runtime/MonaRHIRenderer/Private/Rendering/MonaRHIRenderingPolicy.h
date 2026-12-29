@@ -1,8 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Rendering/MonaRHIRenderer.h"
 
-#include "MonaAPI.h"
+#include "MonaRHIRendererAPI.h"
 #include "MonaFwd.h"
 #include "Rendering/MonaResourceBindings.h"
 #include "Rendering/MonaSurfaceSubmission.h"
@@ -14,7 +15,7 @@ namespace Durin::Mona
 	{
 		FBufferRHIRef Quads;
 		std::shared_ptr<const std::vector<FMonaQuadInstance>> UploadedInstances;
-		auto UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> uint32;
+		auto UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> void;
 		FSurfaceImageCache Images;
 		struct FRun
 		{
@@ -25,15 +26,14 @@ namespace Durin::Mona
 		};
 		std::unordered_map<std::shared_ptr<const FMonaTextMask>, FRun> Textures;
 	};
-	auto CreateSurfaceBuffers() -> std::shared_ptr<FSurfaceBuffers>;
 	class FMonaRHIRenderingPolicy
 	{
 	public:
 		// Leaves the target in color attachment state for presentation or readback.
-		MONA_API static auto DrawElements(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& Resources,
+		MONARHIRENDERER_API static auto DrawElements(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& Resources,
 			FSurfaceBuffers& Buffers, const FMonaSurfaceSubmission& Submission, ERHIAccess Before, FConsumedViewportOutputs& Outputs) -> bool;
 	};
 
-	MONA_API auto CreateSurfaceResources(FPrepareSurfaceShaders Prepare) -> std::shared_ptr<FSurfaceResources>;
+	MONARHIRENDERER_API auto CreateSurfaceResources(FPrepareSurfaceShaders Prepare) -> std::shared_ptr<FSurfaceResources>;
 	auto SubmitSurface(std::shared_ptr<FSurfaceResources> Resources, std::shared_ptr<FSurfaceBuffers> Buffers, FViewportRHIRef Target, FMonaSurfaceSubmission Submission) -> void;
 }

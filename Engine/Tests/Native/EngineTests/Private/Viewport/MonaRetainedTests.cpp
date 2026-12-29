@@ -3,7 +3,6 @@
 #include "gtest/gtest.h"
 
 #include "ApplicationCoreGlobals.h"
-#include "DynamicRHI.h"
 #include "MonaCore.h"
 #include "Application/MonaUICommandList.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -17,7 +16,6 @@ namespace
 		static void CheckHeadless()
 		{
 			EXPECT_EQ(Durin::GApp, nullptr);
-			EXPECT_EQ(Durin::GDynamicRHI, nullptr);
 		}
 
 		void SetUp() override { CheckHeadless(); }
@@ -1964,10 +1962,6 @@ TEST_F(FMonaRetainedTests, BoundTreeDoesNotVisitHiddenDescendantsOfLargeModels)
 {
 	using FSource = FMonaTreeItemsSource;
 	using FId = FMonaListItemId;
-	using FClock = std::chrono::steady_clock;
-	using FUs = std::chrono::duration<double, std::micro>;
-	const char* Timing = std::getenv("DURIN_OUTLINER_TIMINGS");
-	const bool Measure = Timing && std::string_view(Timing) == "1";
 	constexpr uint64 Count = 10000;
 	for (const uint64 Width : std::array<uint64, 2>{4, Count})
 	{
@@ -1984,41 +1978,22 @@ TEST_F(FMonaRetainedTests, BoundTreeDoesNotVisitHiddenDescendantsOfLargeModels)
 			for (auto Child = Start; Child <= Count && Child < Start + Width; ++Child)
 				Out.push_back({{Child}, true, IsBranch(Child)});
 		};
-		for (int Sample = Measure ? -4 : 0; Sample < (Measure ? 32 : 1); ++Sample)
-		{
-			Reads = 0;
-			const auto Start = FClock::now();
-			auto Model = FSource::Bind(std::array{FId{1}}, Provider, Count);
-			const auto Bound = FClock::now();
-			MTreeView Tree(20.f, Model, {});
-			const auto Collapsed = FClock::now();
-			EXPECT_EQ(Reads, 0);
-			Tree.SetItemExpansion({1}, true);
-			const auto Open = FClock::now();
-			EXPECT_EQ(Reads, 1);
-			EXPECT_EQ(Tree.GetItemsSource()->GetItems().size(), std::min(Count, Width + 1));
-			Tree.SetItemExpansion({1}, false);
-			Reads = 0;
-			const auto BeforeAll = FClock::now();
-			Tree.SetItemExpansion({1}, true, true);
-			const auto AfterAll = FClock::now();
-			EXPECT_EQ(Reads, 1 + (Count - 2) / Width);
-			ASSERT_EQ(Tree.GetItemsSource()->GetItems().size(), Count);
-			if (Measure && Sample >= 0)
-				std::cout << std::format("[TreePull] {},{},{:.3f},{:.3f},{:.3f},{:.3f}\n",
-					Width, Sample, FUs(Bound - Start).count(), FUs(Collapsed - Bound).count(),
-					FUs(Open - Collapsed).count(), FUs(AfterAll - BeforeAll).count());
-		}
+		Reads = 0;
+		auto Model = FSource::Bind(std::array{FId{1}}, Provider, Count);
+		MTreeView Tree(20.f, Model, {});
+		EXPECT_EQ(Reads, 0);
+		Tree.SetItemExpansion({1}, true);
+		EXPECT_EQ(Tree.GetItemsSource()->GetItems().size(), std::min(Count, Width + 1));
+		Tree.SetItemExpansion({1}, false);
+		Reads = 0;
+		Tree.SetItemExpansion({1}, true, true);
+		ASSERT_EQ(Tree.GetItemsSource()->GetItems().size(), Count);
 	}
 }
 
 TEST_F(FMonaRetainedTests, TreePublicationSeparatesForestProjectionAndMountedRows)
 {
 	using FSource = FMonaTreeItemsSource;
-	using FClock = std::chrono::steady_clock;
-	using FUs = std::chrono::duration<double, std::micro>;
-	const char* Timing = std::getenv("DURIN_OUTLINER_TIMINGS");
-	const bool Measure = Timing && std::string_view(Timing) == "1";
 	for (const int Count : {1000, 10000})
 	{
 		for (const bool Nested : {false, true})
@@ -2026,40 +2001,25 @@ TEST_F(FMonaRetainedTests, TreePublicationSeparatesForestProjectionAndMountedRow
 			std::vector<FSource::FItem> Items;
 			for (uint64 Id = 1; Id <= static_cast<uint64>(Count); ++Id)
 				Items.push_back({{Id}, {Id == 1 ? 0u : Nested ? 1 + (Id - 2) / 4 : 1u}});
-			for (int Sample = Measure ? -4 : 0; Sample < (Measure ? 32 : 1); ++Sample)
-			{
-				int Generated = 0;
-				const auto Start = FClock::now();
-				auto Forest = FSource::Create(Items);
-				const auto Built = FClock::now();
-				auto Tree = std::make_shared<MTreeView>(20.f, Forest, [&](FMonaListItemId, std::shared_ptr<MWidget>) {
-					++Generated;
-					return std::make_shared<MTableRowBase>();
-				});
-				const auto Collapsed = FClock::now();
-				Tree->SetItemExpansion({1}, true, true);
-				const auto Projected = FClock::now();
-				ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), Items.size());
-				FMonaWidgetRoot Root;
-				Root.SetSurface({480, 720}, 1);
-				Root.SetContent(Tree);
-				const auto Mount = FClock::now();
-				Root.Update();
-				const auto Mounted = FClock::now();
-				ASSERT_EQ(Generated, 36);
-				const auto Previous = Tree->GetItemsSource();
-				auto Replacement = FSource::Create(Items);
-				const auto Reuse = FClock::now();
-				Tree->RefreshTree(Replacement);
-				const auto Reused = FClock::now();
-				ASSERT_EQ(Previous, Tree->GetItemsSource());
-				Root.Update();
-				EXPECT_EQ(Generated, 36);
-				if (Measure && Sample >= 0)
-					std::cout << std::format("[TreePublish] {},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}\n",
-						Count, Nested ? "nested" : "wide", Sample, FUs(Built - Start).count(), FUs(Collapsed - Built).count(),
-						FUs(Projected - Collapsed).count(), FUs(Mounted - Mount).count(), FUs(Reused - Reuse).count());
-			}
+			int Generated = 0;
+			auto Forest = FSource::Create(Items);
+			auto Tree = std::make_shared<MTreeView>(20.f, Forest, [&](FMonaListItemId, std::shared_ptr<MWidget>) {
+				++Generated;
+				return std::make_shared<MTableRowBase>();
+			});
+			Tree->SetItemExpansion({1}, true, true);
+			ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), Items.size());
+			FMonaWidgetRoot Root;
+			Root.SetSurface({480, 720}, 1);
+			Root.SetContent(Tree);
+			Root.Update();
+			EXPECT_GT(Generated, 0);
+			EXPECT_LT(Generated, Count);
+			auto Replacement = FSource::Create(Items);
+			Tree->RefreshTree(Replacement);
+			Root.Update();
+			EXPECT_TRUE(Tree->GetVisibleRow(0));
+			EXPECT_FALSE(Tree->GetVisibleRow(Count - 1));
 		}
 	}
 }

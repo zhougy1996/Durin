@@ -5,7 +5,6 @@
 #include "RDG/RDGDiagnostics.h"
 #include "Viewport/ViewportPresentation.h"
 #include "Panels/MRenderingDiagnostics.h"
-#include "Rendering/MonaReview.h"
 
 namespace Durin::LevelEditor
 {
@@ -23,7 +22,6 @@ namespace Durin::LevelEditor
 	{
 		auto Viewport = ViewportPanel.lock();
 		if (!Viewport || !Geometry.IsArranged()) return;
-		const Mona::Review::FPanelScope Timing;
 		const auto Graph = Viewport->GetRenderGraphSnapshot();
 		if (State.Update(Graph.Revision, Graph.bAvailable, View->TakeCaptureRequest()))
 			Viewport->RequestRenderGraphCapture();

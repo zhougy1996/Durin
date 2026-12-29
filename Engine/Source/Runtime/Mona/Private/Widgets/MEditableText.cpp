@@ -1,6 +1,6 @@
 #include "Widgets/MControls.h"
 
-#include "Fonts/MonaFontServices.h"
+#include "Fonts/MonaTextMetrics.h"
 #include "Misc/StringConvert.h"
 #include "Misc/Clipboard.h"
 
@@ -18,6 +18,7 @@ namespace Durin
 		{
 			std::string Text;
 			size_t Anchor = 0, Caret = 0;
+			bool Leading = false;
 		};
 		explicit FDraft(std::string Text, bool SelectAll = false)
 		{
@@ -30,8 +31,9 @@ namespace Durin
 		std::vector<FState> Undo, Redo;
 		bool Selecting = false, Invalid = false;
 		bool bShowCaret = true;
-		std::shared_ptr<const FMonaTextLayout> Layout;
-		std::vector<Mona::FCaretStop> Stops;
+		Mona::FTextLine Line;
+		std::optional<FState> BeforeComposition;
+		size_t MarkBegin = 0, MarkEnd = 0;
 		float Scroll = 0;
 		FMonaTextStyle Metrics;
 		float MeasuredScale = 0;
@@ -39,37 +41,27 @@ namespace Durin
 		auto Measure(const FMonaEditableStyle& Edit, float Scale) -> FVector2f
 		{
 			const auto& Style = Edit.Label;
-			if (!Stops.empty() && Metrics.SameMetrics(Style.Text) && MeasuredScale == Scale)
+			if (!Line.Stops.empty() && Metrics.SameMetrics(Style.Text) && MeasuredScale == Scale)
 				return DesiredSize(Edit);
 			Metrics = Style.Text;
 			MeasuredScale = Scale;
-			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style.Text, Scale, &Stops);
-			if (Stops.empty())
-			{
-				// Standalone backends without shaping still navigate entire UTF-8 scalars.
-				Stops.push_back({0, 0});
-				for (size_t I = 0; I < Current.Text.size();)
-				{
-					do { ++I; } while (I < Current.Text.size() && (Current.Text[I] & 0xc0) == 0x80);
-					Stops.push_back({I, float(Stops.size()) * Style.Text.FontSize * 0.6f});
-				}
-			}
-			Current.Caret = Stop(Current.Caret)->Byte;
-			Current.Anchor = Stop(Current.Anchor)->Byte;
+			Line.Shape(Current.Text, Style.Text, Scale);
+			Current.Caret = Line.Stop(Current.Caret)->Byte;
+			Current.Anchor = Line.Stop(Current.Anchor)->Byte;
 			return DesiredSize(Edit);
 		}
 
 		auto DesiredSize(const FMonaEditableStyle& Edit) const -> FVector2f
 		{
 			const auto& Style = Edit.Label;
-			const auto Size = Layout ? Layout->Size : FVector2f{Stops.back().X, Style.Text.FontSize};
-			return Size + Style.Insets() * 2.f + FVector2f{Edit.Caret.Size.x * 2, 0};
+			return Line.Size + Style.Insets() * 2.f + FVector2f{Edit.Caret.Size.x * 2, 0};
 		}
 
-		auto Stop(size_t Byte) const -> std::vector<Mona::FCaretStop>::const_iterator
+		auto Remember(FState Before) -> void
 		{
-			auto It = std::ranges::lower_bound(Stops, Byte, {}, &Mona::FCaretStop::Byte);
-			return It == Stops.end() ? std::prev(It) : It;
+			if (Undo.size() == 64) Undo.erase(Undo.begin());
+			Undo.push_back(std::move(Before));
+			Redo.clear();
 		}
 
 		auto Replace(std::string_view Insert, std::optional<size_t> Other = {}) -> void
@@ -78,16 +70,15 @@ namespace Durin
 			const size_t From = std::min(Anchor, Current.Caret);
 			const size_t To = std::max(Anchor, Current.Caret);
 			if (From == To && Insert.empty()) return;
-			if (Undo.size() == 64) Undo.erase(Undo.begin());
-			Undo.push_back(Current);
-			Redo.clear();
+			Remember(Current);
 			Current.Text.replace(From, To - From, Insert);
 			Current.Anchor = Current.Caret = From + Insert.size();
+			Current.Leading = false;
 		}
 
 		auto Command(const FMonaInput& Event) -> bool
 		{
-			auto& [Text, Anchor, Caret] = Current;
+			auto& [Text, Anchor, Caret, Leading] = Current;
 			const auto Key = Event.Key;
 			const bool Shift = Event.Has(EKeyModFlags::Shift);
 			if (Event.Type == EMonaInput::Character)
@@ -104,6 +95,7 @@ namespace Durin
 				{
 					Anchor = 0;
 					Caret = Text.size();
+					Leading = false;
 					return true;
 				}
 				if (Key == EKey::C || Key == EKey::X)
@@ -134,15 +126,27 @@ namespace Durin
 				}
 				return true;
 			}
-			const auto It = Stop(Caret);
-			const size_t Left = It == Stops.begin() ? 0 : std::prev(It)->Byte;
-			const size_t Right = std::next(It) == Stops.end() ? Text.size() : std::next(It)->Byte;
+			const auto It = Line.Stop(Caret);
+			const size_t Left = It == Line.Stops.begin() ? 0 : std::prev(It)->Byte;
+			const size_t Right = std::next(It) == Line.Stops.end() ? Text.size() : std::next(It)->Byte;
 			switch (Key)
 			{
-			case EKey::Home: Caret = 0; break;
-			case EKey::End: Caret = Text.size(); break;
-			case EKey::Left: Caret = !Shift && Caret != Anchor ? std::min(Caret, Anchor) : Left; break;
-			case EKey::Right: Caret = !Shift && Caret != Anchor ? std::max(Caret, Anchor) : Right; break;
+			case EKey::Home: Caret = 0; Leading = true; break;
+			case EKey::End: Caret = Text.size(); Leading = false; break;
+			case EKey::Left:
+			case EKey::Right:
+			{
+				const bool Forward = Key == EKey::Right;
+				auto Next = Line.MoveVisual({Caret, Leading}, Forward);
+				if (!Shift && Caret != Anchor)
+				{
+					const bool AnchorOnRight = Line.Caret({Anchor}) > Line.Caret({Caret, Leading});
+					Next = AnchorOnRight == Forward ? Mona::FTextLocation{Anchor} : Mona::FTextLocation{Caret, Leading};
+				}
+				Caret = Next.Byte;
+				Leading = Next.Leading;
+				break;
+			}
 			case EKey::Backspace:
 			case EKey::Delete:
 				Replace({}, Caret != Anchor ? Anchor : Key == EKey::Backspace ? Left : Right);
@@ -187,7 +191,135 @@ namespace Durin
 
 	auto MTextEntry::GetDraft() const -> std::string_view
 	{
-		return Draft ? std::string_view(Draft->Current.Text) : std::string_view{};
+		if (!Draft) return {};
+		return Draft->BeforeComposition ? Draft->BeforeComposition->Text : Draft->Current.Text;
+	}
+
+	auto MTextEntry::GetInputText() const -> std::string_view
+	{
+		return Draft ? std::string_view(Draft->Current.Text) : GetCurrentText();
+	}
+
+	static auto NativeRange(std::string_view Text, size_t A, size_t B) -> FTextInputRange
+	{
+		const auto [First, Last] = std::minmax(A, B);
+		return {Mona::ToUTF16(Text, First), Mona::ToUTF16(Text.substr(First), Last - First)};
+	}
+
+	auto MTextEntry::GetSelectionRange() const -> FTextInputRange
+	{
+		if (!Draft) return {Mona::ToUTF16(GetText(), GetText().size()), 0};
+		const auto& State = Draft->Current;
+		return NativeRange(State.Text, State.Anchor, State.Caret);
+	}
+
+	auto MTextEntry::GetMarkedRange() const -> std::optional<FTextInputRange>
+	{
+		if (!Draft || !Draft->BeforeComposition) return {};
+		return NativeRange(Draft->Current.Text, Draft->MarkBegin, Draft->MarkEnd);
+	}
+
+	auto MTextEntry::GetTextBounds(FTextInputRange Range) const -> FTextInputBounds
+	{
+		const auto Geometry = GetArrangedGeometry();
+		auto Origin = GetStyle().Insets();
+		float Width = EditStyle.Caret.Size.x;
+		float Height = GetStyle().Text.FontSize;
+		if (Draft)
+		{
+			Draft->Measure(EditStyle, GetSurfaceScale());
+			const auto Text = GetInputText();
+			const auto Begin = Mona::FromUTF16(Text, Range.Start);
+			const auto End = Begin + Mona::FromUTF16(Text.substr(Begin), Range.Length);
+			float X = Draft->Line.Caret({Begin, Begin == Draft->Current.Caret && Draft->Current.Leading});
+			if (End > Begin)
+			{
+				const auto Spans = Mona::SelectionSpans(Draft->Line.Stops, Begin, End);
+				if (!Spans.empty())
+				{
+					X = Spans.front().Left;
+					Width = Spans.back().Right - X;
+				}
+			}
+			Origin.x += X - Draft->Scroll;
+			Height = Draft->Line.Size.y;
+		}
+		const auto Box = Geometry.LocalToSurfaceRect({Origin, Origin + FVector2f{Width, Height}});
+		const auto TopLeft = Geometry.SurfaceToPixels(Box.Min);
+		const auto Size = Geometry.SurfaceToPixels(Box.Max - Box.Min);
+		return {TopLeft.x, TopLeft.y, std::max(Size.x, 1.f), std::max(Size.y, 1.f)};
+	}
+
+	auto MTextEntry::GetCharacterIndex(float X, float Y) const -> size_t
+	{
+		if (!Draft) return GetSelectionRange().Start;
+		Draft->Measure(EditStyle, GetSurfaceScale());
+		const auto Geometry = GetArrangedGeometry();
+		const auto Local = Geometry.SurfaceToLocal(Geometry.PixelsToSurface({X, Y}));
+		return Mona::ToUTF16(GetInputText(), Draft->Line.HitTest(Local.x - GetStyle().Insets().x + Draft->Scroll).Byte);
+	}
+
+	auto MTextEntry::ReplaceInput(std::string_view Text, std::optional<FTextInputRange> Range) -> bool
+	{
+		if (!HasFocus() || !IsTextInputActive() || !CanChange()) return false;
+		if (!Draft) BeginText(GetText(), false);
+		auto& State = Draft->Current;
+		const bool Marked = Draft->BeforeComposition.has_value();
+		if (!Marked) Draft->BeforeComposition = State;
+		State.Leading = false;
+		if (Range)
+		{
+			Draft->Measure(EditStyle, GetSurfaceScale());
+			auto First = Mona::FromUTF16(State.Text, Range->Start);
+			auto Last = First + Mona::FromUTF16(std::string_view(State.Text).substr(First), Range->Length);
+			State.Anchor = Draft->Line.Stop(First)->Byte;
+			State.Caret = Draft->Line.Stop(Last)->Byte;
+		}
+		else if (Marked)
+		{
+			State.Anchor = Draft->MarkBegin;
+			State.Caret = Draft->MarkEnd;
+		}
+		Draft->MarkBegin = std::min(State.Anchor, State.Caret);
+		Draft->MarkEnd = Draft->MarkBegin + Text.size();
+		State.Text.replace(Draft->MarkBegin, std::max(State.Anchor, State.Caret) - Draft->MarkBegin, Text);
+		Draft->MeasuredScale = 0;
+		return true;
+	}
+
+	auto MTextEntry::SetMarkedText(std::string Text, FTextInputRange Selection,
+		std::optional<FTextInputRange> Replacement) -> void
+	{
+		Text = SingleLine(std::move(Text));
+		if (!ReplaceInput(Text, Replacement)) return;
+		auto& State = Draft->Current;
+		const auto Offset = Mona::FromUTF16(Text, Selection.Start);
+		State.Anchor = Draft->MarkBegin + Offset;
+		State.Caret = State.Anchor + Mona::FromUTF16(std::string_view(Text).substr(Offset), Selection.Length);
+		RestartBlink();
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+	}
+
+	auto MTextEntry::CommitText(std::string Text, std::optional<FTextInputRange> Replacement) -> void
+	{
+		if (!ReplaceInput(SingleLine(std::move(Text)), Replacement)) return;
+		auto& State = Draft->Current;
+		auto Before = std::move(*Draft->BeforeComposition);
+		Draft->BeforeComposition.reset();
+		State.Anchor = State.Caret = Draft->MarkEnd;
+		const bool Changed = Before.Text != State.Text;
+		if (Changed) Draft->Remember(std::move(Before));
+		else Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+		FinishEdit(Changed);
+	}
+
+	auto MTextEntry::CancelComposition() -> void
+	{
+		if (!Draft || !Draft->BeforeComposition) return;
+		Draft->Current = std::move(*Draft->BeforeComposition);
+		Draft->BeforeComposition.reset();
+		Draft->MeasuredScale = 0;
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
 	auto MTextEntry::HasValidationError() const -> bool { return Draft && Draft->Invalid; }
@@ -214,6 +346,14 @@ namespace Durin
 	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (!Draft) return {};
+		if (Draft->BeforeComposition)
+		{
+			if (Event.IsCancel()) { CancelComposition(); return {.bHandled = true}; }
+			if (Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::Character || Event.IsSubmit())
+				return {.bHandled = true};
+			if (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::Down)
+				CancelComposition();
+		}
 		if (Event.Type == EMonaInput::FocusReceived) RestartBlink();
 		auto& State = Draft->Current;
 		if (bKeepDraftOnFocusLoss && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost))
@@ -248,7 +388,7 @@ namespace Durin
 			}
 			return {.bHandled = true, .bRelease = true};
 		}
-		if (Draft->Stops.empty()) Draft->Measure(EditStyle, GetSurfaceScale());
+		Draft->Measure(EditStyle, GetSurfaceScale());
 		if (Event.Type == EMonaInput::Down || (Draft->Selecting && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)))
 		{
 			const auto Local = Event.GetLocalPosition();
@@ -258,7 +398,9 @@ namespace Durin
 				return {.bHandled = true, .bRelease = true};
 			}
 			const auto X = Local->x - GetStyle().Insets().x + Draft->Scroll;
-			State.Caret = std::ranges::min_element(Draft->Stops, {}, [X](auto Stop) { return std::abs(Stop.X - X); })->Byte;
+			const auto Hit = Draft->Line.HitTest(X);
+			State.Caret = Hit.Byte;
+			State.Leading = Hit.Leading;
 			const bool Down = Event.Type == EMonaInput::Down;
 			if (Down) State.Anchor = State.Caret;
 			Draft->Selecting = Event.Type != EMonaInput::Up;
@@ -269,8 +411,14 @@ namespace Durin
 		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
 		const auto Before = State.Text;
 		if (!Draft->Command(Event)) return {};
+		FinishEdit(Before != State.Text);
+		return {.bHandled = true};
+	}
+
+	auto MTextEntry::FinishEdit(bool Changed) -> void
+	{
 		RestartBlink();
-		if (Before != State.Text)
+		if (Changed)
 		{
 			Draft->Invalid = false;
 			Draft->MeasuredScale = 0;
@@ -278,7 +426,6 @@ namespace Durin
 			if (OnTextChanged) OnTextChanged(GetCurrentText());
 		}
 		else Invalidate(EMonaInvalidateWidgetReason::Paint);
-		return {.bHandled = true};
 	}
 
 	auto MTextEntry::RestartBlink() -> void
@@ -304,19 +451,24 @@ namespace Durin
 			return;
 		}
 		const auto& State = Draft->Current;
-		const auto X = Draft->Stop(State.Caret)->X;
-		const auto Anchor = Draft->Stop(State.Anchor)->X;
+		Draft->Measure(EditStyle, GetSurfaceScale());
+		const auto X = Draft->Line.Caret({State.Caret, State.Leading});
 		const auto Start = Bounds.Min + Style.Insets();
 		const float Width = std::max(0.f, Bounds.Max.x - Style.Insets().x - Start.x - EditStyle.Caret.Size.x * 2);
 		Draft->Scroll = std::clamp(Draft->Scroll, std::max(0.f, X - Width), std::max(0.f, X));
 		const float Left = Start.x - Draft->Scroll;
 		const float End = Bounds.Max.y - Style.Padding;
 		if (State.Caret != State.Anchor)
-			EditStyle.Selection.Paint(Out, {{Left + std::min(X, Anchor), Start.y}, {Left + std::max(X, Anchor), End}}, Clip);
-		if (const auto& Layout = Draft->Layout; Layout && Layout->Mask)
+			for (auto Span : Mona::SelectionSpans(Draft->Line.Stops, State.Caret, State.Anchor))
+				EditStyle.Selection.Paint(Out, {{Left + Span.Left, Start.y}, {Left + Span.Right, End}}, Clip);
+		if (Draft->BeforeComposition)
+			for (auto Span : Mona::SelectionSpans(Draft->Line.Stops, Draft->MarkBegin, Draft->MarkEnd))
+				Out.push_back({.Bounds = {{Left + Span.Left, End - 1}, {Left + Span.Right, End}},
+					.Clip = Clip, .Color = Style.Text.Foreground});
+		if (const auto& Layout = Draft->Line.Run; Layout && Layout->Mask)
 		{
 			const FVector2f Origin{Left, Start.y};
-			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled, .Text = Layout});
+			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled, .Payload = Layout});
 		}
 		if (HasFocus())
 		{
@@ -358,7 +510,7 @@ namespace Durin
 	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (ReadOnly.Get()) return {};
-		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetCurrentText() == GetText()) return {};
+		if (bBubbleUnchangedEscape && Event.IsCancel() && !GetMarkedRange() && !HasCapture() && GetCurrentText() == GetText()) return {};
 		if (!IsEditingText() && (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
 			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
 			|| (Event.Type == EMonaInput::Action && Event.IsSubmit())))

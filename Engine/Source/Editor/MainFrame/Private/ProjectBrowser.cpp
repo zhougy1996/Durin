@@ -76,12 +76,12 @@ namespace Durin::MainFrame
 		if (!StartupError.empty())
 			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::ErrorText), {}, {.Padding = {16, 0, 16, 8}});
 
-		auto List = std::make_shared<MProjectList>(56.f, FMonaListItemsSource::Create({}),
+		auto List = MNew<MProjectList>(56.f, {.OnGenerateRow =
 			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || !Id.Value || Id.Value > V->History.GetEntries().size()) return {};
 				return ProjectRow(V->History.GetEntries()[Id.Value - 1]);
-			});
+			}});
 		View->List = List;
 		List->SetSelectionMode(EMonaSelectionMode::Single);
 		List->SetOnSelectionChanged([Weak](const FMonaListSelectionModel& Selection, EMonaSelectInfo) {
@@ -107,7 +107,7 @@ namespace Durin::MainFrame
 		});
 		View->Empty = std::make_shared<MLabel>("No recent projects. Open a .dproject file to get started.");
 		View->AddChild(View->Empty, {}, {.Padding = {16, 12, 16, 0}});
-		View->AddChild(MTableView::Create(List), FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 0}});
+		View->AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 0}});
 		View->Message = std::make_shared<MEllipsisLabel>("");
 		View->AddChild(View->Message, {}, {.Padding = {16, 6, 16, 6}});
 		auto Actions = std::make_shared<MHorizontalBox>();

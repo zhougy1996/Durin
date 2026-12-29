@@ -110,14 +110,41 @@ namespace Durin::Mona
 			{
 				// Core Text uses UTF-16 indices. Editing operates on UTF-8 grapheme boundaries.
 				size_t Byte = 0;
-				for (CFIndex Index = 0;;)
+				Stops->push_back({0, float(Left), float(Left), 0});
+				const auto Runs = CTLineGetGlyphRuns(Line.get());
+				for (CFIndex Index = 0; Index < Length;)
 				{
-					Stops->push_back({Byte, float(Left + CTLineGetOffsetForStringIndex(Line.get(), Index, nullptr))});
-					if (Index == Length) break;
 					const auto Cluster = CFStringGetRangeOfComposedCharactersAtIndex(Content.get(), Index);
 					CFIndex Bytes = 0;
 					CFStringGetBytes(Content.get(), Cluster, kCFStringEncodingUTF8, 0, false, nullptr, 0, &Bytes);
 					Byte += Bytes;
+					bool RTL = false;
+					for (CFIndex I = 0; I < CFArrayGetCount(Runs); ++I)
+					{
+						const auto Run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(Runs, I));
+						const auto Range = CTRunGetStringRange(Run);
+						if (Index < Range.location || Index >= Range.location + Range.length) continue;
+						RTL = (CTRunGetStatus(Run) & kCTRunStatusRightToLeft) != 0;
+						break;
+					}
+					CGFloat AltStart = 0, AltEnd = 0;
+					const CGFloat Start = CTLineGetOffsetForStringIndex(Line.get(), Index, &AltStart);
+					const CGFloat End = CTLineGetOffsetForStringIndex(Line.get(), Index + Cluster.length, &AltEnd);
+					// Resolve the two possible offsets at a direction boundary using
+					// the shortest interval with this run's direction.
+					float A = Left + Start, B = Left + End;
+					CGFloat Best = std::numeric_limits<CGFloat>::max();
+					for (auto From : {Start, AltStart})
+						for (auto To : {End, AltEnd})
+						{
+							const auto Advance = RTL ? From - To : To - From;
+							if (Advance <= 0 || Advance >= Best) continue;
+							A = Left + From;
+							B = Left + To;
+							Best = Advance;
+						}
+					if (!Index) Stops->front().Leading = Stops->front().Trailing = A;
+					Stops->push_back({Byte, A, B, Stops->back().Advance + std::abs(B - A)});
 					Index += Cluster.length;
 				}
 			}

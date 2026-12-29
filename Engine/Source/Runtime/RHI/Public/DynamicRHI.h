@@ -9,7 +9,7 @@
 #include "RHIContext.h"
 #include "RHIDefinitions.h"
 #include "RHIInitialization.h"
-#include "RHIPresentation.h"
+#include "Misc/ViewportPresentationTypes.h"
 #include "PixelFormat.h"
 #include "RHIResources.h"
 #include "RHICapabilities.h"

@@ -12,6 +12,7 @@
         "AssetForgeBuiltins",
         "MonaCore",
         "Mona",
+        "MonaRHIRenderer",
         "ContentBrowser"
     ],
     "PublicDependencies": [

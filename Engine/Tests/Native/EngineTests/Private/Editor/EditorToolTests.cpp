@@ -348,15 +348,15 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
 	Receipt->RecordProduced(17);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Receipt->RecordPresented(17, Auxiliary);
+	Receipt->RecordPresented(17, Auxiliary->GetPresentationIdentity());
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Receipt->RecordPresented(16, Primary);
+	Receipt->RecordPresented(16, Primary->GetPresentationIdentity());
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Receipt->RecordPresented(17, Primary);
+	Receipt->RecordPresented(17, Primary->GetPresentationIdentity());
 	Renderer.OnWindowDestroyed(Window);
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Receipt->RecordPresented(17, Replacement);
+	Receipt->RecordPresented(17, Replacement->GetPresentationIdentity());
 	Renderer.OnWindowDestroyed(Window);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
@@ -374,7 +374,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	ASSERT_TRUE(Tools->SetContent(Widget));
 	ASSERT_TRUE(ToolsRoot.SetContent(Tools));
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Receipt->RecordPresented(17, Auxiliary);
+	Receipt->RecordPresented(17, Auxiliary->GetPresentationIdentity());
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
 	ASSERT_TRUE(Tools->SetContent(nullptr));
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));

@@ -15,7 +15,7 @@
 #include "Templates/AtomicSharedPtr.h"
 #endif
 #include "PixelFormat.h"
-#include "RHIPresentation.h"
+#include "Misc/ViewportPresentationTypes.h"
 
 #include "Math/MathFwd.h"
 
@@ -656,9 +656,11 @@ namespace Durin
 		RHI_API virtual auto GetPresentMode() const -> EViewportPresentMode { return EViewportPresentMode::Unavailable; }
 		// Successful presentation admission for this exact viewport generation.
 		// This is runtime state, independent of profiling and monitor scanout.
+		auto GetPresentationIdentity() const -> const FViewportPresentationId& { return PresentationIdentity; }
 		auto GetPresentationSerial() const -> uint64 { return PresentationSerial.load(std::memory_order_acquire); }
 		auto RecordSuccessfulPresentation() -> void { PresentationSerial.fetch_add(1, std::memory_order_release); }
 	private:
+		const FViewportPresentationId PresentationIdentity = std::make_shared<FViewportPresentationIdentity>();
 		std::atomic<uint64> PresentationSerial{0};
 	};
 

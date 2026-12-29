@@ -9,11 +9,11 @@ namespace Durin { class MWindow; }
 
 namespace Durin::Mona
 {
-	// The submission owns each source once. Text and artwork gain an RHI binding
+	// The submission owns each source once. Text and artwork gain a backend binding
 	// during upload. Solid instances require no resource.
 	struct FMonaBatchResource
 	{
-		FTextureRHIRef Texture;
+		FMonaResourceHandle Texture;
 		std::shared_ptr<const FMonaTextMask> Text;
 		std::shared_ptr<const FMonaImageData> Artwork;
 	};
@@ -39,13 +39,6 @@ namespace Durin::Mona
 		}
 
 		std::optional<uint32> WindowBackground;
-		// Optional diagnostics copied with the submission across thread boundaries.
-		uint64 SurfaceId = 0, Generation = 0;
-		double PrepareMilliseconds = 0, BatchMilliseconds = 0;
-		FMonaPaintStats PaintStats;
-		uint32 WakeCauses = 0;
-		uint64 ElementBytes = 0, CompiledInstances = 0, ReusedRanges = 0, CachedBytes = 0;
-		uint64 PaintItems = 0, ClipRuns = 0;
 	};
 
 	// The window is only used on the application thread. Render commands own the packet.

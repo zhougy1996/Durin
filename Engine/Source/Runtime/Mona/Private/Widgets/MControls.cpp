@@ -412,6 +412,7 @@ namespace Durin
 
 	auto FMonaMenuEntry::GetState() const -> FMonaUIActionState
 	{
+		if (IsRegistered && !IsRegistered()) return {.bVisible = false};
 		if (Command)
 		{
 			if (auto List = CommandList.lock()) return List->QueryActionState(Command);
@@ -422,11 +423,12 @@ namespace Durin
 
 	auto FMonaMenuEntry::Execute(const FMonaUICommandList::FGuard& Current) const -> void
 	{
-		if (Current && !Current()) return;
+		auto Live = [this, &Current] { return (!Current || Current()) && (!IsRegistered || IsRegistered()); };
+		if (!Live()) return;
 		if (Command)
 		{
 			if (auto Actions = CommandList.lock(); Actions && (!Prepare || Prepare()))
-				Actions->Dispatch(Command, Current);
+				Actions->Dispatch(Command, Live);
 		}
 		else if (Action.Execute) Action.Execute();
 	}

@@ -15,7 +15,8 @@
     ],
     "PrivateDependencies": [
         "ApplicationCore",
-        "Mona"
+        "Mona",
+        "MonaRHIRenderer"
     ],
     "OptionalPrivateDependencies": [
         "TargetPlatform"

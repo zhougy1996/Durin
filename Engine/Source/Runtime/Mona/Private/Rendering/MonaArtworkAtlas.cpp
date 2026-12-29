@@ -10,8 +10,8 @@ namespace Durin::Mona
 
 		auto Eligible(const FMonaDrawElement& Box) -> bool
 		{
-			return Box.Artwork && !Box.Text && !Box.Image && Box.Shape.IsPlain()
-				&& Box.Artwork->Width <= FArtworkAtlas::MaxImageSide && Box.Artwork->Height <= FArtworkAtlas::MaxImageSide
+			return Box.GetArtwork() && Box.Shape.IsPlain()
+				&& Box.GetArtwork()->Width <= FArtworkAtlas::MaxImageSide && Box.GetArtwork()->Height <= FArtworkAtlas::MaxImageSide
 				&& Box.UV.Min.x >= 0 && Box.UV.Min.y >= 0 && Box.UV.Max.x <= 1 && Box.UV.Max.y <= 1
 				&& Box.UV.Min.x < Box.UV.Max.x && Box.UV.Min.y < Box.UV.Max.y;
 		}
@@ -48,10 +48,10 @@ namespace Durin::Mona
 		{
 			if (!Eligible(Box)) continue;
 			size_t Index = 0;
-			while (Index < Pages.size() && !Pages[Index].Find(Box.Artwork.get())) ++Index;
+			while (Index < Pages.size() && !Pages[Index].Find(Box.GetArtwork().get())) ++Index;
 			if (Index < Pages.size()) Used[Index] = true;
 			else if (Missing.size() < Capacity * MaxPages &&
-				!std::ranges::contains(Missing, Box.Artwork, &FMonaDrawElement::Artwork))
+				!std::ranges::contains(Missing, Box.GetArtwork(), &FMonaDrawElement::GetArtwork))
 				Missing.push_back(&Box);
 		}
 		for (size_t I = Pages.size(); I > 0; --I)
@@ -64,7 +64,7 @@ namespace Durin::Mona
 			std::vector<uint8> Pixels(Side * Side * 4);
 			for (uint32 I = 0; I < Capacity && Next < Missing.size(); ++I)
 			{
-				const auto& Image = Missing[Next++]->Artwork;
+				const auto& Image = Missing[Next++]->GetArtwork();
 				const uint32 X = I % Columns * Cell, Y = I / Columns * Cell;
 				Blit(Pixels, X, Y, *Image);
 				Page.Slots.emplace(Image.get(), FSlot{Image, {float(X + 1), float(Y + 1)}});
@@ -78,13 +78,13 @@ namespace Durin::Mona
 	{
 		if (Eligible(Box))
 			for (const auto& Page : Pages)
-				if (const auto* Slot = Page.Find(Box.Artwork.get()))
+				if (const auto* Slot = Page.Find(Box.GetArtwork().get()))
 				{
-					const FVector2f Extent{float(Box.Artwork->Width), float(Box.Artwork->Height)};
+					const FVector2f Extent{float(Box.GetArtwork()->Width), float(Box.GetArtwork()->Height)};
 					UV = {(Slot->Origin + Box.UV.Min * Extent) / float(Side),
 						(Slot->Origin + Box.UV.Max * Extent) / float(Side)};
 					return Page.Pixels;
 				}
-		return Box.Artwork;
+		return Box.GetArtwork();
 	}
 }

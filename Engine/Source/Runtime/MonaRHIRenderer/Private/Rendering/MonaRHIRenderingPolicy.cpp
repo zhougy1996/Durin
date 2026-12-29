@@ -1,8 +1,6 @@
 #include "Rendering/MonaRHIRenderingPolicy.h"
-#include "Rendering/MonaReview.h"
 
 #include "Rendering/ViewportPresentation.h"
-#include "CoreGlobals.h"
 #include "RenderingThread.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -112,7 +110,7 @@ namespace Durin::Mona
 
 	// Keep only runs referenced by the latest submission. In-flight draws retain their RHI resources.
 	static auto ResolveText(FRHICommandListImmediate& Cmd, FSurfaceBuffers& Buffers, const FMonaSurfaceSubmission& Submission,
-		std::span<FTextureRHIRef> Textures, uint64& Uploaded) -> void
+		std::span<FTextureRHIRef> Textures) -> void
 	{
 		for (auto& Pair : Buffers.Textures) Pair.second.bVisible = false;
 		for (size_t Index = 0; Index < Submission.Resources.size(); ++Index)
@@ -139,7 +137,6 @@ namespace Durin::Mona
 				const uint32 Y = Run.RowStart;
 				const uint32 Rows = (First ? Mask.Height : Mask.RowEnd) - Y;
 				const auto Data = std::span(Mask.Pixels).subspan(Y * Mask.Width, Rows * Mask.Width);
-				Uploaded += Data.size_bytes();
 				Cmd.UpdateTexture2D(Run.Texture, 0, 0, FUpdateTextureRegion2D(0, Y, 0, 0, Mask.Width, Rows),
 					Mask.Width, std::as_bytes(Data));
 				Run.Revision = Mask.Revision;
@@ -152,13 +149,13 @@ namespace Durin::Mona
 		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
 	}
 
-	auto FSurfaceBuffers::UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> uint32
+	auto FSurfaceBuffers::UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> void
 	{
 		// Compare the final stream actually bound by this surface, after viewport compaction.
-		if (UploadedInstances == Batch.Instances) return 0;
+		if (UploadedInstances == Batch.Instances) return;
 		const auto Previous = std::exchange(UploadedInstances, Batch.Instances);
 		const auto& Instances = Batch.GetQuads();
-		if (Instances.empty()) return 0;
+		if (Instances.empty()) return;
 
 		constexpr uint32 Stride = sizeof(FMonaQuadInstance);
 		const auto Size = static_cast<uint32>(Instances.size()) * Stride;
@@ -171,13 +168,13 @@ namespace Durin::Mona
 			size_t First = 0, End = Instances.size();
 			while (First < End && Unchanged(First)) ++First;
 			while (First < End && Unchanged(End - 1)) --End;
-			if (First == End) return 0;
+			if (First == End) return;
 			if (First || End < Instances.size())
 			{
 				const auto Bytes = static_cast<uint32>(End - First) * Stride;
 				Cmd.WriteBuffer(Quads, Instances.data() + First, Bytes, static_cast<uint32>(First) * Stride);
 				Cmd.Transition({Quads, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
-				return Bytes;
+				return;
 			}
 		}
 
@@ -191,7 +188,6 @@ namespace Durin::Mona
 		std::memcpy(Data, Instances.data(), Size);
 		GDynamicRHI->RHIUnlockBuffer(Cmd, Quads);
 		Cmd.Transition({Quads, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
-		return Size;
 	}
 
 	auto FMonaRHIRenderingPolicy::DrawElements(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
@@ -199,20 +195,17 @@ namespace Durin::Mona
 	{
 		const bool bOverlay = Before != ERHIAccess::Discard;
 		if (!R.Transparent || !R.Sampler || !Back || Back->GetSizeX() != Submission.Pixels.x || Back->GetSizeY() != Submission.Pixels.y) return false;
-		const auto Start = Review::Now();
-		uint64 TextureBytes = 0, Draws = 0;
-		auto Bindings = Buffers.Images.Resolve(Submission, [&Cmd, &TextureBytes](const FMonaImageData& Image) -> FTextureRHIRef {
+		auto Bindings = Buffers.Images.Resolve(Submission, [&Cmd](const FMonaImageData& Image) -> FTextureRHIRef {
 			auto Desc = FRHITextureCreateDesc::Create2D("MonaImage", Image.Width, Image.Height, EPixelFormat::RGBA8_UNORM);
 			Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
 			auto Texture = RHICreateTexture(Desc);
 			if (!Texture) return {};
-			TextureBytes += Image.Pixels.size();
 			Cmd.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Image.Width, Image.Height),
 				Image.Width * 4, std::as_bytes(std::span(Image.Pixels)));
 			Cmd.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			return Texture;
 		});
-		ResolveText(Cmd, Buffers, Submission, Bindings.Textures, TextureBytes);
+		ResolveText(Cmd, Buffers, Submission, Bindings.Textures);
 		FRHIRenderPassInfo Pass{};
 		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
@@ -225,11 +218,8 @@ namespace Durin::Mona
 			Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
 		auto Pipeline = R.Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
 		if (!Pipeline) return false;
-		const auto CopyStart = Review::Now();
-		const auto GeometryBytes = Buffers.UpdateInstances(Cmd, Submission.BatchData);
-		const auto CopyEnd = Review::Now();
+		Buffers.UpdateInstances(Cmd, Submission.BatchData);
 		Cmd.Transition({Back, Before, ERHIAccess::ColorAttachmentReadWrite});
-		auto Probe = Review::CapturePasses ? Review::BeginPass(Cmd) : nullptr;
 		Cmd.BeginRenderPass(Pass, "MonaSurface");
 		if (!Submission.BatchData.Batches.empty())
 		{
@@ -250,12 +240,12 @@ namespace Durin::Mona
 				Params.Image = Image;
 				Params.Mask = Mask;
 				SetShaderParameters(Cmd, R.PS, Params);
-				if (Probe) ++Probe->Parameters;
 			};
 			for (const auto& Batch : Submission.BatchData.Batches)
 			{
 				if (const auto& Receipt = Submission.ReceiptFor(Batch))
 				{
+					if (!Bindings.TextureFor(Batch.Image)) continue;
 					const auto Generation = Receipt->GetProduced();
 					if (Receipt->HasFailed() || !Generation) continue;
 					Outputs.Receipts.emplace_back(Receipt, Generation);
@@ -264,56 +254,15 @@ namespace Durin::Mona
 				{
 					const auto [X, Y, W, H] = Batch.Scissor;
 					Cmd.SetScissor(X, Y, W, H);
-					if (Probe) ++Probe->Scissors;
 					LastScissor = &Batch.Scissor;
 				}
 				Bind(Bindings.TextureFor(Batch.Image), Bindings.TextureFor(Batch.Mask));
 				Cmd.Draw({.VertexCount = 6, .InstanceCount = Batch.Count, .FirstInstance = Batch.First});
-				++Draws;
 			}
 			// The shared pipeline must not retain a window's last sampled texture.
 			if (LastScissor) Bind(nullptr, nullptr);
 		}
 		Cmd.EndRenderPass();
-		if (Probe) Review::EndPass(Cmd, Probe, Outputs);
-		if (Review::CaptureSurfaces)
-		{
-			Review::FSample S{GRenderFrameCounterRenderThread, bOverlay ? "overlay" : "native",
-				Submission.SurfaceId, Submission.Generation, static_cast<int>(Submission.Pixels.x), static_cast<int>(Submission.Pixels.y)};
-			S.Record = Review::Now() - Start;
-			S.Copy = CopyEnd - CopyStart;
-			S.Prepare = Submission.PrepareMilliseconds;
-			S.WakeCauses = Submission.WakeCauses;
-			S.BatchMilliseconds = Submission.BatchMilliseconds;
-			S.Reused = !Submission.PaintStats.Full && !Submission.PaintStats.Painted;
-			S.Uploaded = TextureBytes + GeometryBytes;
-			S.PaintItems = Submission.PaintItems;
-			S.Batches = Submission.BatchData.Batches.size();
-			S.Draws = Draws;
-			if (Buffers.Quads) S.Resident += Buffers.Quads->GetSize();
-			for (const auto& Entry : Buffers.Textures) S.GlyphBytes += Entry.first->Pixels.size();
-			S.ArtworkBytes = Buffers.Images.GetPixelBytes();
-			S.Resident += (S.GlyphBytes + S.ArtworkBytes) * 2;
-			if (Probe)
-			{
-				Probe->Batches = Review::MeasureBatches(Submission, Bindings);
-				Probe->TextureUpload = TextureBytes;
-				Probe->FullUpdates = Submission.PaintStats.Full;
-				Probe->PartialUpdates = !Submission.PaintStats.Full && Submission.PaintStats.Painted != 0;
-				Probe->Visited = Submission.PaintStats.Visited;
-				Probe->Painted = Submission.PaintStats.Painted;
-				Probe->CompiledInstances = Submission.CompiledInstances;
-				Probe->ReusedRanges = Submission.ReusedRanges;
-				Probe->CachedBytes = Submission.CachedBytes;
-				Probe->ElementBytes = Submission.ElementBytes;
-				Probe->BatchBytes = Submission.BatchData.GetQuads().capacity() * sizeof(FMonaQuadInstance)
-					+ Submission.BatchData.Batches.capacity() * sizeof(FMonaRenderBatch)
-					+ Submission.Resources.capacity() * sizeof(FMonaBatchResource) + Submission.Receipts.capacity() * sizeof(std::shared_ptr<FViewportOutputReceipt>);
-				Probe->TextureBytes = S.GlyphBytes + S.ArtworkBytes;
-				S.Pass = std::move(Probe);
-			}
-			Review::Append(std::move(S));
-		}
 		return true;
 	}
 }

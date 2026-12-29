@@ -4,7 +4,6 @@
     "PCH": "SharedPCH_Core",
     "PublicDependencies": [
         "Core",
-        "RHI",
         "ApplicationCore"
     ]
 }

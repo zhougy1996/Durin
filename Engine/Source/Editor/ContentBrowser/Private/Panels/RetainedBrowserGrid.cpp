@@ -6,33 +6,6 @@
 
 namespace Durin::ContentBrowser::Private
 {
-	namespace
-	{
-		class MCardRow final : public MTableRowBase
-		{
-		public:
-			size_t First = 0;
-			std::vector<std::shared_ptr<MBrowserCard>> Cards;
-			auto Build(size_t Count, std::weak_ptr<MWidget> Grid, FBrowserTileLayout Tile) -> void
-			{
-				auto Line = std::make_shared<MHorizontalBox>();
-				for (size_t I = 0; I < Count; ++I)
-				{
-					auto Card = std::make_shared<MBrowserCard>(Grid, Tile);
-					Line->AddChild(Card, FMonaBoxSize::Fill(), {.Padding = Tile.CardPadding()});
-					Cards.push_back(std::move(Card));
-				}
-				SetContent(Line);
-			}
-			auto ResetRow() -> void override
-			{
-				for (const auto& Card : Cards) Card->Bind(nullptr);
-			}
-			// A row is a layout unit, not an item. Route clicks to the grid.
-			auto OnInput(const FMonaInput&) -> FMonaReply override { return {}; }
-		};
-	}
-
 	auto FBrowserTileLayout::Fit(float Preferred, float Height, const FMonaStyles& Styles) -> FBrowserTileLayout
 	{
 		const auto Line = [](const FMonaLabelStyle& Style) {
@@ -175,76 +148,55 @@ namespace Durin::ContentBrowser::Private
 	}
 
 	MBrowserGrid::MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom)
-		: MListView(Layout.RowHeight(), FMonaListItemsSource::Create({}), [this](FId Id, std::shared_ptr<MWidget> Row) {
-			return GenerateCards(Id, std::move(Row));
-		}), Tile(Layout), Select(std::move(Intent)), Resize(std::move(Zoom)) {}
+		: MTileView({Layout.ColumnWidth(), Layout.RowHeight()}, FMonaListItemsSource::Create({}),
+			[this](FId Id, std::shared_ptr<MWidget> Recycled) {
+				auto Card = std::static_pointer_cast<MBrowserCard>(Recycled);
+				if (!Card) Card = std::make_shared<MBrowserCard>(weak_from_this(), Tile);
+				Card->Bind(&Items[*GetItemsSource()->FindIndex(Id)]);
+				return Card;
+			}, Layout.CardPadding()), Tile(Layout), Resize(std::move(Zoom))
+	{
+		SetControlSpaceSelectionEnabled(false);
+		SetSelectionMode(EMonaSelectionMode::Multi);
+		SetOnSelectionIntent(std::move(Intent));
+	}
 
 	auto MBrowserGrid::FirstVisibleKey() const -> FContentBrowserItemKey
 	{
-		const size_t Index = size_t(GetOffset() / GetLineHeight()) * Columns;
-		return Index < Items.size() ? Items[Index].GetItemKey() : FContentBrowserItemKey{};
+		const auto Index = GetItemsSource()->FindIndex(CaptureScrollAnchor().Item);
+		return Index ? Items[*Index].GetItemKey() : FContentBrowserItemKey{};
 	}
 
 	auto MBrowserGrid::IsCursorVisible() const -> bool
 	{
-		if (!Active.Value) return false;
-		const auto Row = LineBounds(int32((Active.Value - 1) / Columns));
-		const auto Clip = GetArrangedGeometry().Clip;
-		return Row.Max.y > Clip.Min.y && Row.Min.y < Clip.Max.y;
+		auto Cursor = GetSelection().GetSelectorItem();
+		return Cursor && GetVisibleRow(*Cursor);
 	}
 
-	auto MBrowserGrid::Reflow(const FContentBrowserItemRange& Range, size_t Count) -> void
+	auto MBrowserGrid::SetItems(const FContentBrowserItemRange& Range, FSource Source) -> void
 	{
-		ReleaseImages();
-		Columns = Count;
+		const bool Rebind = Items.GetRecords() != Range.GetRecords();
 		Items = Range;
-		std::vector<FId> Rows((Items.size() + Columns - 1) / Columns);
-		for (size_t I = 0; I < Rows.size(); ++I) Rows[I] = {I + 1};
-		RefreshItems(FMonaListItemsSource::Create(Rows));
-		RebuildList();
-	}
-
-	auto MBrowserGrid::GenerateCards(FId Row, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget>
-	{
-		auto Line = std::static_pointer_cast<MCardRow>(Recycled);
-		if (!Line || Line->Cards.size() != Columns)
-		{
-			Line = std::make_shared<MCardRow>();
-			Line->Build(Columns, weak_from_this(), Tile);
-		}
-		Line->First = (Row.Value - 1) * Columns;
-		for (size_t I = 0; I < Columns; ++I)
-		{
-			const auto Index = Line->First + I;
-			const auto* Item = Index < Items.size() ? &Items[Index] : nullptr;
-			Line->Cards[I]->Bind(Item);
-			if (Item) Line->Cards[I]->Present({}, IsSelected(Item->GetItemKey()), Active.Value == Index + 1);
-		}
-		return Line;
+		RefreshItems(std::move(Source));
+		if (Rebind) RebuildList();
+		RequestedColumns = 0;
 	}
 
 	auto MBrowserGrid::ReleaseImages() -> void
 	{
-		Pressed = {};
-		RowsChanged = true;
-		RowCount = 0;
-		for (const auto& Row : GetChildren())
-			for (const auto& Card : static_cast<MCardRow&>(*Row).Cards) Card->ReleaseImage();
-	}
-
-	auto MBrowserGrid::Reveal(FId Item) -> void
-	{
-		if (Item.Value && Item.Value <= Items.size()) RequestScrollIntoView({1 + (Item.Value - 1) / Columns});
+		RequestedColumns = 0;
+		for (const auto& Card : GetChildren()) static_cast<MBrowserCard&>(*Card).ReleaseImage();
 	}
 
 	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
 	{
 		MListView::UpdateChildrenAfterLayout();
-		const auto Rows = GetRealizedRows();
-		const auto First = Rows.empty() ? 0 : static_cast<MCardRow&>(*Rows.front()).First / Columns;
-		const size_t Count = GetArrangedGeometry().IsArranged() ? Rows.size() : 0;
-		if (!RowsChanged && First == FirstRow && Count == RowCount) return;
-		RowsChanged = false;
+		const auto& Cards = GetRealizedRows();
+		const size_t Columns = GetNumItemsPerLine();
+		const auto First = Cards.empty() ? 0 : *static_cast<MBrowserCard&>(*Cards.front()).GetIndexInList() / Columns;
+		const size_t Count = GetArrangedGeometry().IsArranged() ? (Cards.size() + Columns - 1) / Columns : 0;
+		if (Columns == RequestedColumns && First == FirstRow && Count == RowCount) return;
+		RequestedColumns = Columns;
 		FirstRow = First;
 		RowCount = Count;
 		if (OnVisibleRowsChanged) OnVisibleRowsChanged();
@@ -253,36 +205,24 @@ namespace Durin::ContentBrowser::Private
 	auto MBrowserGrid::RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void
 	{
 		References.BeginFrame();
-		References.RequestRows(Items, Columns, FirstRow, FirstRow + RowCount);
+		References.RequestRows(Items, GetNumItemsPerLine(), FirstRow, FirstRow + RowCount);
 		References.EndFrame();
 	}
 
-	auto MBrowserGrid::Present(const FContentBrowserThumbnailReferences& References, FId Cursor) -> void
+	auto MBrowserGrid::Present(const FContentBrowserThumbnailReferences& References) -> void
 	{
-		Active = Cursor;
-		const auto Rows = GetRealizedRows();
-		if (RowCount && !Rows.empty())
+		for (const auto& Widget : GetRealizedRows())
 		{
-			for (const auto& Row : Rows)
-			{
-				auto& Line = static_cast<MCardRow&>(*Row);
-				for (size_t I = 0; I < Columns && Line.First + I < Items.size(); ++I)
-				{
-					const auto& Key = Items[Line.First + I].GetItemKey();
-					Line.Cards[I]->Present(References.Find(Key), IsSelected(Key), Active.Value == Line.First + I + 1);
-				}
-			}
+			auto& Card = static_cast<MBrowserCard&>(*Widget);
+			const auto& Key = Items[*Card.GetIndexInList()].GetItemKey();
+			Card.Present(References.Find(Key), Card.IsItemSelected(), Card.GetItemId() == GetSelection().GetSelectorItem());
 		}
 	}
 
 	auto MBrowserGrid::Hit(FVector2f Point) const -> FId
 	{
-		for (const auto& Row : GetRealizedRows())
-		{
-			const auto& Line = static_cast<MCardRow&>(*Row);
-			for (size_t I = 0; I < Columns && Line.First + I < Items.size(); ++I)
-				if (Line.Cards[I]->GetArrangedGeometry().Clip.Contains(Point)) return {Line.First + I + 1};
-		}
+		for (const auto& Card : GetRealizedRows())
+			if (Card->GetArrangedGeometry().Clip.Contains(Point)) return *GetItemId(*Card);
 		return {};
 	}
 
@@ -293,56 +233,6 @@ namespace Durin::ContentBrowser::Private
 			Resize(Event.WheelDelta);
 			return {true};
 		}
-		if (Event.Type == EMonaInput::Down)
-		{
-			Active = Hit(Event.Position);
-			const auto Result = Select(Active.Value ? ESelectionIntent::Press : ESelectionIntent::Clear, Active, Event.Mods);
-			Pressed = Result == EPressResult::Reject ? FId{} : Active;
-			Deferred = Result == EPressResult::Defer;
-			return {.bHandled = true, .bFocus = true, .bDetectDrag = Pressed.Value != 0};
-		}
-		if (Event.Type == EMonaInput::CaptureLost) Pressed = {};
-		if (Event.Type == EMonaInput::DragDetected && HasCapture())
-		{
-			const auto Source = std::exchange(Pressed, {});
-			return {.bHandled = true, .DragDrop = Source.Value && BeginDrag ? BeginDrag(Source) : nullptr};
-		}
-		if (Event.Type == EMonaInput::Up && HasCapture())
-		{
-			const auto Item = std::exchange(Pressed, {});
-			if (Item.Value && Hit(Event.Position) == Item)
-			{
-				if (Deferred) Select(ESelectionIntent::Release, Item, EKeyModFlags::None);
-				if (Event.bDoubleClick) NotifyDoubleClick(Item);
-			}
-			return {.bHandled = true, .bRelease = true};
-		}
-		if (!HasFocus() || Items.empty() || Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super)) return MListView::OnInput(Event);
-		if (Event.GetAction() == EMonaAction::Accept && Active.Value)
-		{
-			if (!Event.bRepeat) Select(ESelectionIntent::Activate, Active, Event.Mods);
-			return {true};
-		}
-		if (Event.Type != EMonaInput::KeyDown) return MListView::OnInput(Event);
-		if (Event.Key == EKey::A && Event.Has(EKeyModFlags::Control))
-		{
-			if (!Event.bRepeat) Select(ESelectionIntent::SelectAll, {}, Event.Mods);
-			return {true};
-		}
-		int64 Next = int64(Active.Value);
-		switch (Event.Key)
-		{
-		case EKey::Home: Next = 1; break;
-		case EKey::End: Next = Items.size(); break;
-		case EKey::Left: --Next; break;
-		case EKey::Right: ++Next; break;
-		case EKey::Up: Next -= int64(Columns); break;
-		case EKey::Down: Next = Next ? Next + int64(Columns) : 1; break;
-		default: return {};
-		}
-		Active = {uint64(std::clamp<int64>(Next, 1, Items.size()))};
-		Select(ESelectionIntent::Navigate, Active, Event.Mods);
-		Reveal(Active);
-		return {true};
+		return MListView::OnInput(Event);
 	}
 }

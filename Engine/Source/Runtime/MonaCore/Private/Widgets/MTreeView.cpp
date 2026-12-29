@@ -2,6 +2,8 @@
 
 namespace Durin
 {
+	MTreeView::MTreeView(float Height) : MTreeView(Height, nullptr, {}) {}
+
 	namespace
 	{
 		using FId = FMonaListItemId;
@@ -179,19 +181,11 @@ namespace Durin
 		PublishVisibleItems();
 	}
 
-	auto MTreeView::CaptureScrollAnchor() const -> FScrollAnchor
+	auto MTreeView::Construct(FArguments Args) -> bool
 	{
-		const auto& Items = GetItemsSource()->GetItems();
-		const size_t Index = size_t(GetOffset() / GetLineHeight());
-		return {Index < Items.size() ? Items[Index] : FId{}, GetOffset()};
-	}
-
-	auto MTreeView::RestoreScrollAnchor(FScrollAnchor Anchor) -> void
-	{
-		const float Height = GetLineHeight();
-		if (auto Index = GetItemsSource()->FindIndex(Anchor.Item))
-			Anchor.Offset = float(*Index) * Height + std::fmod(Anchor.Offset, Height);
-		SetScrollOffset(Anchor.Offset);
+		if (!MListView::Construct({GetItemsSource(), std::move(Args.OnGenerateRow), std::move(Args.OnRowReleased),
+			Args.SelectionMode, std::move(Args.OnSelectionChanged)})) return false;
+		return !Args.TreeItemsSource || RefreshTree(std::move(Args.TreeItemsSource));
 	}
 
 	auto MTreeView::RefreshTree(FTreeSource Items) -> bool

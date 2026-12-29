@@ -19,14 +19,17 @@
 #include "RHIGlobals.h"
 #include "Misc/TargetIdentity.h"
 #include "Mona.h"
-#include "Rendering/MonaReview.h"
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/CookedMeshLoadManager.h"
 #include "Asset/CookedAsset.h"
 #include "Asset/StreamableHandle.h"
+#include "Rendering/MonaRHIRenderer.h"
 #include "Shader/ShaderData.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/ShaderMapPreparation.h"
+#endif
 
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
@@ -231,7 +234,15 @@ namespace Durin
 
 		// Start command admission before UI services publish render-thread work.
 		InitRenderingThread();
-		Mona::InitializeRendering();
+		Mona::FPrepareSurfaceShaders Prepare = nullptr;
+#if DURIN_WITH_EDITOR
+		Prepare = [](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget()));
+			if (!Result) DURIN_ERROR("Mona shader preparation failed: {}", Result.Error);
+			return static_cast<bool>(Result);
+		};
+#endif
+		Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>(Prepare));
 		if (!MonaSample::Initialize(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
 		return StartupWindow;
 	}
@@ -373,16 +384,7 @@ namespace Durin
 			GEngine->ConditionalCollectGarbage();
 		}
 
-		const auto T = CalculateFPSTimings();
-		if (Mona::Review::CaptureFrames && bTickHost && !bAllWindowsMinimized)
-		{
-			const auto& View = GEngine->GetMainSceneViewport();
-			const auto Size = View ? View->GetDesiredSize() : FVector2f{};
-			Mona::Review::Append({GRenderFrameCounter - 1, "frame", reinterpret_cast<uint64>(View.get()),
-				View ? View->GetSceneGeneration() : 0, static_cast<int>(Size.x), static_cast<int>(Size.y),
-				T.FrameIntervalMilliseconds, T.UIFrameBuildMilliseconds, T.SceneSubmissionMilliseconds,
-				T.UISubmissionMilliseconds, T.RenderSyncWaitMilliseconds, HostState.bFocused});
-		}
+		CalculateFPSTimings();
 		DURIN_PROFILE_FRAME_MARK();
 		return bTickHost;
 	}
@@ -462,7 +464,6 @@ namespace Durin
 
 		ShutdownAssetsAndModules();
 		ShutdownRenderingThread();
-		Mona::Review::Save();
 		RHIExit();
 		ShutdownWorkers();
 		ShutdownApplicationCore();

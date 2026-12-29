@@ -256,9 +256,6 @@ TEST(WorldOutlinerHierarchyModelTests, FilterRecordsOnlyAncestorBranchesAndHandl
 
 TEST(WorldOutlinerHierarchyModelTests, PreservesSearchPathsAndExpansionAcrossLargeRefreshes)
 {
-	using FClock = std::chrono::steady_clock;
-	const char* Timing = std::getenv("DURIN_OUTLINER_TIMINGS");
-	const bool bMeasure = Timing && std::string_view(Timing) == "1";
 	for (const int Count : {1000, 10000})
 	{
 		for (const bool bNested : {false, true})
@@ -278,45 +275,27 @@ TEST(WorldOutlinerHierarchyModelTests, PreservesSearchPathsAndExpansionAcrossLar
 				for (int Index = Count - 1; Index > 0; Index = (Index - 1) / 4) ++PathLength;
 
 			FWorldOutlinerHierarchyModel Model;
-			for (int Sample = bMeasure ? -4 : 0; Sample < (bMeasure ? 32 : 1); ++Sample)
-			{
-				const auto Start = FClock::now();
-				Model.Rebuild(Inputs);
-				const auto Built = FClock::now();
-				Model.SetAllExpanded(true);
-				const auto Expanded = FClock::now();
-				Model.SetExpanded(uint64{1}, false);
-				const auto Search = FClock::now();
-				Model.SetFilter("camera");
-				const auto Filtered = FClock::now();
+			Model.Rebuild(Inputs);
+			Model.SetAllExpanded(true);
+			Model.SetExpanded(uint64{1}, false);
+			Model.SetFilter("camera");
 
-				ASSERT_EQ(Model.GetNodes().size(), Count);
-				EXPECT_EQ(Model.GetRootNodeIndices().size(), bNested ? 1 : Count);
-				EXPECT_TRUE(Model.IsExpanded(uint64{1}));
-				int Visible = 0;
-				for (uint32 Index = 0; Index < Model.GetNodes().size(); ++Index)
-					if (Model.IsNodeVisible(Index)) ++Visible;
-				EXPECT_EQ(Visible, PathLength);
-				EXPECT_TRUE(Model.IsNodeVisible(Count - 1));
-				Model.SetFilter({});
-				EXPECT_FALSE(Model.IsExpanded(uint64{1}));
-				EXPECT_TRUE(Model.IsExpanded(static_cast<uint64>(Count)));
+			ASSERT_EQ(Model.GetNodes().size(), Count);
+			EXPECT_EQ(Model.GetRootNodeIndices().size(), bNested ? 1 : Count);
+			EXPECT_TRUE(Model.IsExpanded(uint64{1}));
+			int Visible = 0;
+			for (uint32 Index = 0; Index < Model.GetNodes().size(); ++Index)
+				if (Model.IsNodeVisible(Index)) ++Visible;
+			EXPECT_EQ(Visible, PathLength);
+			EXPECT_TRUE(Model.IsNodeVisible(Count - 1));
+			Model.SetFilter({});
+			EXPECT_FALSE(Model.IsExpanded(uint64{1}));
+			EXPECT_TRUE(Model.IsExpanded(static_cast<uint64>(Count)));
 
-				const std::array Rename{MakeInput(Count, bNested ? 1 + (Count - 2) / 4 : 0, "A renamed camera", "Camera")};
-				const auto PatchStart = FClock::now();
-				const bool Applied = Model.ApplyChanges({}, Rename);
-				const auto Patched = FClock::now();
-				ASSERT_TRUE(Applied);
-				EXPECT_EQ(Model.GetNodes().back().Name, "A renamed camera");
-
-				if (bMeasure && Sample >= 0)
-				{
-					using FUs = std::chrono::duration<double, std::micro>;
-					std::cout << std::format("[Outliner] {},{},{},{:.3f},{:.3f},{:.3f},{:.3f}\n", Count,
-						bNested ? "nested" : "wide", Sample, FUs(Built - Start).count(),
-						FUs(Expanded - Built).count(), FUs(Filtered - Search).count(), FUs(Patched - PatchStart).count());
-				}
-			}
+			const std::array Rename{MakeInput(Count, bNested ? 1 + (Count - 2) / 4 : 0, "A renamed camera", "Camera")};
+			const bool Applied = Model.ApplyChanges({}, Rename);
+			ASSERT_TRUE(Applied);
+			EXPECT_EQ(Model.GetNodes().back().Name, "A renamed camera");
 		}
 	}
 }

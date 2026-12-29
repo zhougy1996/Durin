@@ -1,3 +1,4 @@
+#include "Rendering/MonaRHIResource.h"
 #include "Application/MonaHeadlessApplication.h"
 #include "Editor/ContentConfirmationTestHost.h"
 #include "Widgets/MListView.h"
@@ -719,22 +720,22 @@ namespace Durin::ContentBrowser::Private
 		Card->Present({{EAssetThumbnailState::Ready, A, 128, 64}}, false, false);
 		auto Paint = Root.Update();
 		ASSERT_TRUE(Paint);
-		auto Image = std::ranges::find_if(*Paint, [](const auto& Box) { return Box.Image.has_value(); });
+		auto Image = std::ranges::find_if(*Paint, [](const auto& Box) { return Box.GetViewport() != nullptr; });
 		ASSERT_NE(Image, Paint->end());
 		const auto Size = Image->Bounds.Max - Image->Bounds.Min;
 		EXPECT_FLOAT_EQ(Size.x, Size.y * 2);
-		ASSERT_FALSE(Image->Image->expired());
-		EXPECT_EQ(Image->Image->lock()->GetDisplayTexture(), A);
+		ASSERT_FALSE(Image->GetViewport()->expired());
+		EXPECT_EQ(Durin::ResolveMonaResource<Durin::FRHITexture>(Image->GetViewport()->lock()->AcquireDisplayResource().Texture), A);
 		Card->Present({{EAssetThumbnailState::Ready, B, 64, 128}}, false, false);
-		EXPECT_TRUE(Image->Image->expired());
+		EXPECT_TRUE(Image->GetViewport()->expired());
 		auto Updated = Root.Update();
-		auto Replacement = std::ranges::find_if(*Updated, [](const auto& Box) { return Box.Image.has_value(); });
+		auto Replacement = std::ranges::find_if(*Updated, [](const auto& Box) { return Box.GetViewport() != nullptr; });
 		ASSERT_NE(Replacement, Updated->end());
-		EXPECT_EQ(Replacement->Image->lock()->GetDisplayTexture(), B);
+		EXPECT_EQ(Durin::ResolveMonaResource<Durin::FRHITexture>(Replacement->GetViewport()->lock()->AcquireDisplayResource().Texture), B);
 		Card->Bind(nullptr);
 		EXPECT_FALSE(Card->GetToolTip());
-		EXPECT_TRUE(Replacement->Image->expired());
-		EXPECT_TRUE(std::ranges::none_of(*Root.Update(), [](const auto& Box) { return Box.Image.has_value(); }));
+		EXPECT_TRUE(Replacement->GetViewport()->expired());
+		EXPECT_TRUE(std::ranges::none_of(*Root.Update(), [](const auto& Box) { return Box.GetViewport() != nullptr; }));
 	}
 
 	static auto WithMixedCatalog(auto Run) -> void
@@ -768,16 +769,11 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	TEST_F(FContentBrowserPanelExtensionTests, QualifyBrowserHosts)
+	TEST_F(FContentBrowserPanelExtensionTests, BrowserHostsPreserveSelectionLayoutAndThumbnailLifetime)
 	{
-		const char* Output = std::getenv("DURIN_BROWSER_QUALIFICATION");
-		if (!Output || !*Output) GTEST_SKIP() << "Set DURIN_BROWSER_QUALIFICATION to a diagnostic CSV path";
-		std::ofstream Report(Output);
-		ASSERT_TRUE(Report);
 		WithMixedCatalog([&](const std::filesystem::path& Root, int Files) {
-			CompareBrowserHosts(Report, BrowserData, Root, Files, FContentBrowserPanelTestAccess::FinishCapture);
+			CheckBrowserHosts(BrowserData, Root, Files, FContentBrowserPanelTestAccess::FinishCapture);
 		});
-		ASSERT_TRUE(Report.flush());
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, PreferenceSaveFailureLeavesActivePresentationUnchanged)

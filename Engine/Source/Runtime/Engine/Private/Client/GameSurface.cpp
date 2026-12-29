@@ -1,6 +1,5 @@
 #include "Client/GameSurface.h"
 #include "Rendering/MonaElementBatcher.h"
-#include "Rendering/MonaReview.h"
 
 #include "Actors/Pawn.h"
 #include "Actors/PlayerController.h"
@@ -84,10 +83,8 @@ namespace Durin
 			Presented = std::make_shared<FViewportOutputReceipt>();
 		}
 		if (!Layer || !Native || !View) return;
-		if (Presented && Presented->IsPresented(1, View->GetRHIViewport().GetReference()))
+		if (Presented && View->GetRHIViewport() && Presented->IsPresented(1, View->GetRHIViewport()->GetPresentationIdentity()))
 		{
-			if (Mona::Review::CaptureSurfaces)
-				DURIN_INFO("Mona review overlay receipt at {} ms from Core start", (FTime::Seconds() - GStartTime) * 1000.0);
 			DURIN_INFO(STR("Mona game overlay presented on main viewport"));
 			Presented.reset();
 		}
@@ -189,7 +186,6 @@ namespace Durin
 		auto* Component = Pawn ? Pawn->GetRootComponent() : nullptr;
 		Layer->UpdatePosition(Component ? std::optional(Component->GetWorldLocation()) : std::nullopt);
 		if (bMenu && !Root.GetFocus() && Native->IsFocused()) Root.Navigate(EMonaNavigation::Next);
-		if (Mona::Review::ForceRebuild) Root.RequestFullRebuild();
 		return Root.Update();
 	}
 
@@ -199,17 +195,9 @@ namespace Durin
 		if (Viewport != Target.lock() || Generation != Viewport->GetSceneGeneration() || !Native || Native->IsMinimized()) return {};
 		const FVector2f Logical(Native->GetWindowSize());
 		if (Logical.x <= 0 || Logical.y <= 0) return {};
-		const double Start = Mona::Review::Now();
 		auto List = Paint(Logical);
 		if (!List) return {};
 		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize(), &GetWidgetRoot());
-		if (Mona::Review::CaptureSurfaces)
-		{
-			Submission.PrepareMilliseconds = Mona::Review::Now() - Start;
-			Submission.SurfaceId = reinterpret_cast<uint64>(Viewport.get());
-			Submission.Generation = Generation;
-			Submission.PaintStats = GetWidgetRoot().GetLastPaintStats();
-		}
 		auto Draw = Renderer.Prepare(std::move(Submission));
 		if (!Draw || !Presented) return Draw;
 		return [Draw = std::move(Draw), Receipt = Presented](FRHICommandListImmediate& Cmd, FRHITexture* Target,

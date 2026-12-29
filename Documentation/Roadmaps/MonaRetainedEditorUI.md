@@ -2,7 +2,7 @@
 
 Summary: Migrate existing editor workflows to Mona one panel at a time, make the retained workspace the default and retire each superseded ImGui implementation.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 Status: Active
 Completed:
@@ -130,14 +130,7 @@ replacement and waived Windows recovery for M5.
 ### Active canvas comparison
 
 On 2026-12-28 the full `MaterialEditorInteractionTests` target passed on
-Apple M4, macOS arm64 Debug, with production code at `1607fd41f`. To repeat
-the CPU comparison, run the following three times with distinct report names.
-
-```sh
-DURIN_TEST_KEEP_WORK=1 DURIN_MATERIAL_GRAPH_TIMINGS=1 ./DevTool test MaterialEditorInteractionTests '*ActiveCanvasRepaints*' --report Build/MonaMaterial/canvas1.xml
-```
-
-Each report identifies a test work directory containing `ActiveMaterialGraph`.
+Apple M4, macOS arm64 Debug, with production code at `1607fd41f`. The timing harness was retired after Stage 10. Normal gesture tests retain the connection and cancellation checks.
 Copies of the six raw CSVs and `summary.csv` are under
 `Build/MonaMaterial/active-canvas/`. Each 1100 × 700 scale-1 widget root
 starts with one connected pair of expressions, then repeats with an 8 × 8
@@ -186,7 +179,7 @@ LevelEditor, ContentBrowser and the material, mesh and texture editors loaded.
 
 Both runs opened `/Game/Levels/GrayboxStage15` on Metal with
 `--exit-after-ticks=120`, `DYLD_PRINT_LIBRARIES=1` and a separate
-`DURIN_MONA_REVIEW` CSV per run. The first used a fresh profile. On restart,
+CSV per run from the retired review probes. The first used a fresh profile. On restart,
 the Level split of 0.68 changed the scene width from 2,911 to 2,605 pixels.
 The damaged host layout fell back to defaults and the original file survived
 unchanged. Workspace and browser settings matched the first exit.

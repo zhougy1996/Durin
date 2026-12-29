@@ -93,16 +93,17 @@ namespace Durin
 		MONACORE_API auto SetDragDrop(FOnBeginDrag Begin, FDropHandler Receive = {}, float HoverSeconds = 0.5f) -> void;
 		// Opt in by accepting the proposed immutable snapshot. Clearing the callback disables dragging.
 		MONACORE_API auto SetOnReparent(FOnReparent Accept, FCanReparent CanDrop = {}, float HoverSeconds = 0.5f) -> void;
+		using FRequired = float;
+		struct FArguments
+		{
+			FTreeSource TreeItemsSource;
+			FGenerateItem OnGenerateRow;
+			FRowReleased OnRowReleased;
+			EMonaSelectionMode SelectionMode = EMonaSelectionMode::None;
+			FSelectionChanged OnSelectionChanged;
+		};
 		MONACORE_API MTreeView(float RowHeight, FTreeSource Items, FGenerateItem Generate);
 		auto GetTreeItemsSource() const -> FTreeSource { return Tree; }
-		// Stable IDs survive reorder. Owners that regenerate IDs remap Item before restoration.
-		struct FScrollAnchor
-		{
-			FMonaListItemId Item;
-			float Offset = 0;
-		};
-		MONACORE_API auto CaptureScrollAnchor() const -> FScrollAnchor;
-		MONACORE_API auto RestoreScrollAnchor(FScrollAnchor Anchor) -> void;
 		MONACORE_API auto RefreshTree(FTreeSource Items) -> bool;
 		// Defer publication until the table update. The latest request wins, including its expansion policy.
 		using FExpansion = std::optional<std::vector<FMonaListItemId>>;
@@ -125,6 +126,9 @@ namespace Durin
 		MONACORE_API auto RequestRevealItem(FMonaListItemId Item) -> bool;
 
 	private:
+		friend struct FMonaBuilder;
+		MONACORE_API explicit MTreeView(float Height);
+		MONACORE_API auto Construct(FArguments Args) -> bool;
 		MONACORE_API auto BeginRowDrag(FMonaListItemId Item) -> std::shared_ptr<FMonaDragDropOperation> override;
 		MONACORE_API auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const -> bool override;
 		MONACORE_API auto DropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool override;

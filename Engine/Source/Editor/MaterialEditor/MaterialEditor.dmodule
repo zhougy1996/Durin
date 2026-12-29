@@ -8,6 +8,7 @@
         "RenderCore",
         "Engine",
         "Mona",
+        "MonaRHIRenderer",
         "ContentBrowser"
     ],
     "PublicDependencies": [

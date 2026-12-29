@@ -100,7 +100,7 @@ durin_add_native_test(EditorOperationTests
 		Private/Editor/EditorSubsystemTests.cpp
 		Private/Editor/FactoryTests.cpp
 		Private/Editor/AssetDeletionTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona MonaRHIRenderer
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetTools/Private
@@ -212,6 +212,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		ApplicationCore
 		MonaCore
 		Mona
+		MonaRHIRenderer
 		EditorStyle
 		DurinEd
 		ContentBrowser
@@ -449,7 +450,7 @@ durin_add_native_test(MaterialEditorInteractionTests
 		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
 	INCLUDE_DIRECTORIES ${_material_interaction_includes}
-	LIBRARIES ${_material_interaction_libraries}
+	LIBRARIES ${_material_interaction_libraries} MonaRHIRenderer
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	EDITOR_ONLY

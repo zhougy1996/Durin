@@ -1,4 +1,5 @@
 #pragma once
+#include "Rendering/MonaRHIResource.h"
 
 #include "CoreMinimal.h"
 #include "Rendering/MonaSurfaceSubmission.h"
@@ -20,14 +21,6 @@ namespace Durin::Mona
 	class FSurfaceImageCache
 	{
 	public:
-		auto GetPixelBytes() const -> uint64
-		{
-			uint64 Bytes = 0;
-			for (const auto& [Image, Entry] : Images)
-				if (Entry.Texture) Bytes += Image->Pixels.size();
-			return Bytes;
-		}
-
 		template<typename FUpload>
 		auto Resolve(const FMonaSurfaceSubmission& Submission, FUpload Upload) -> FMonaResourceBindings
 		{
@@ -36,7 +29,7 @@ namespace Durin::Mona
 			Textures.reserve(Submission.Resources.size());
 			for (const auto& Resource : Submission.Resources)
 			{
-				auto& Texture = Textures.emplace_back(Resource.Texture);
+				auto& Texture = Textures.emplace_back(ResolveMonaResource<FRHITexture>(Resource.Texture));
 				if (!Resource.Artwork) continue;
 				auto& Entry = Images[Resource.Artwork];
 				if (!Entry.Texture) Entry.Texture = Upload(*Resource.Artwork);

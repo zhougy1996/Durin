@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "MonaAPI.h"
+#include "MonaRHIRendererAPI.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/ViewportPresentation.h"
 
@@ -15,12 +15,12 @@ namespace Durin::Mona
 	class FOverlayRenderer
 	{
 	public:
-		MONA_API FOverlayRenderer();
-		MONA_API ~FOverlayRenderer();
+		MONARHIRENDERER_API FOverlayRenderer();
+		MONARHIRENDERER_API ~FOverlayRenderer();
 		DURIN_NONCOPYABLE(FOverlayRenderer)
 		auto IsReady() const -> bool { return Resources != nullptr; }
-		MONA_API auto Prepare(FMonaSurfaceSubmission Submission) -> FOverlayDraw;
-		MONA_API auto Retire() -> void;
+		MONARHIRENDERER_API auto Prepare(FMonaSurfaceSubmission Submission) -> FOverlayDraw;
+		MONARHIRENDERER_API auto Retire() -> void;
 
 	private:
 		std::shared_ptr<FSurfaceResources> Resources;

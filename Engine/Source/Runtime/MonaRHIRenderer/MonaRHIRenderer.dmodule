@@ -1,0 +1,15 @@
+{
+    "ModuleName": "MonaRHIRenderer",
+    "LinkType": "Shared",
+    "PCH": "SharedPCH_Core",
+    "PublicDependencies": [
+        "Core",
+        "MonaCore",
+        "Mona",
+        "RHI"
+    ],
+    "PrivateDependencies": [
+        "RenderCore",
+        "ApplicationCore"
+    ]
+}

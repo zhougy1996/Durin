@@ -1,4 +1,5 @@
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/MonaRHIResource.h"
 #include "Rendering/MonaRHIRenderingPolicy.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/ViewportDisplaySource.h"
@@ -81,7 +82,22 @@ namespace Durin::Mona
 		return WindowToViewportInfoMap.emplace(&Window, std::move(Info)).first->second->Resize;
 	}
 
-	auto FMonaRHIRenderer::CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
+	auto FMonaRHIRenderer::GetViewportResource(const MWindow& Window) -> FMonaResourceHandle
+	{
+		return MakeMonaResource(PrepareViewportForDraw(Window).GetReference());
+	}
+
+	auto FMonaRHIRenderer::FlushCommands() -> void
+	{
+		if (IsRenderingThreadRunning())
+		{
+			FRenderCommandFence Fence;
+			Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
+			Fence.Wait();
+		}
+	}
+
+	auto FMonaRHIRenderer::CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool
 	{
 		// A scene or immediate viewport cannot be converted into a retained target.
 		if (!Window) return false;
@@ -96,7 +112,7 @@ namespace Durin::Mona
 			FinishWindowDestruction(1);
 			return false;
 		}
-		WindowToViewportInfoMap.at(Window.get())->Buffers = CreateSurfaceBuffers();
+		WindowToViewportInfoMap.at(Window.get())->Buffers = std::make_shared<FSurfaceBuffers>();
 		return true;
 	}
 
@@ -190,7 +206,7 @@ namespace Durin::Mona
 	{
 		const auto It = WindowToViewportInfoMap.find(&Window);
 		return It != WindowToViewportInfoMap.end() && It->second
-			&& Receipt.IsPresented(Generation, It->second->ViewportRHI.GetReference());
+			&& It->second->ViewportRHI && Receipt.IsPresented(Generation, It->second->ViewportRHI->GetPresentationIdentity());
 	}
 
 	auto FMonaRHIRenderer::PrepareViewportForDraw(const MWindow& Window) -> TRefCountPtr<FRHIViewport>

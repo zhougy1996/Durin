@@ -9,6 +9,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MMultiBoxWidget.h"
+#include "Widgets/MonaMultiBoxBuilder.h"
 
 namespace Durin::MainFrame
 {
@@ -17,18 +18,13 @@ namespace Durin::MainFrame
 	public:
 		MWorkspaceToolbar() : MEditorStrip(&FMonaStyles::ToolBar)
 		{
-			Mode.Assign(*this, TAttribute<EMode>::CreateLambda([this] {
-				const auto Width = GetSurfaceSize().x;
-				if (Width < 330) return EMode::Hidden;
-				return Width < 620 ? EMode::Icons : EMode::Labels;
-			}), [this](EMode Value) { SetCollapsed(Value == EMode::Hidden); });
+			Compact.Assign(*this, TAttribute<bool>::CreateLambda([this] { return GetSurfaceSize().x < 620; }));
 		}
-
-		auto IsCompact() const -> bool { return Mode.Get() == EMode::Icons; }
+		auto IsCompact() const -> bool { return Compact.Get(); }
+		FMonaMultiBoxBuilder::FExtension Playback;
 
 	private:
-		enum class EMode { Labels, Icons, Hidden };
-		TMonaAttribute<EMode, EMonaInvalidateWidgetReason::None, true> Mode;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None, true> Compact;
 	};
 
 	auto FWorkspaceShell::BuildAreaContent(const std::shared_ptr<MDockingArea>& DockArea) -> FAreaContent
@@ -71,6 +67,10 @@ namespace Durin::MainFrame
 		const auto Undo = Command("EditorHistory", "Undo"), Redo = Command("EditorHistory", "Redo");
 		const auto Play = Command("PlayWorld", "Toggle"), Pause = Command("PlayWorld", "Pause");
 		const auto Step = Command("PlayWorld", "Step"), Drawer = Command("MainFrame", "ContentDrawer");
+		FMonaMultiBoxBuilder Tools;
+		Tools.AddSection("History", {Save, Undo, Redo});
+		Tools.AddSection("Play", {Play});
+		Toolbar->Playback = Tools.Extend("Play", {Pause, Step});
 		auto File = Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
 			Command("LevelEditor", "CloseLevel"), Command("LevelEditor", "EditLevel"),
 			Command("LevelEditor", "RootGameMode"), Command("LevelEditor", "EnableWorldPartition"),
@@ -78,9 +78,11 @@ namespace Durin::MainFrame
 		if (!DockArea->GetManagedWindow()) FileMenu = File;
 		Group("Edit", {Undo, Redo, Command("LevelEditor", "EditMode"), Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
 			Command("MainFrame", "Plugins")});
-		Group("Play", {Play, Pause, Step, Command("LevelEditor", "StartAtCamera"),
+		auto Playback = Tools.MakeMenu("Play");
+		Playback.insert(Playback.end(), {Command("LevelEditor", "StartAtCamera"),
 			Command("LevelEditor", "PlayDetached"), Command("LevelEditor", "SimulatePhysics"),
 			Command("LevelEditor", "ApplySelected"), Command("LevelEditor", "ApplyAll")});
+		Group("Play", std::move(Playback));
 		Group("Tools", {Drawer, Command("MainFrame", "ConsoleDrawer"), Command("MainFrame", "Activity"),
 			Command("MainFrame", "Upgrade"), Command("MainFrame", "Python")});
 
@@ -142,20 +144,18 @@ namespace Durin::MainFrame
 			auto Bar = WeakBar.lock();
 			return Bar && Bar->IsCompact();
 		});
-		auto Tool = [&](FMonaMenuEntry Entry, EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
-			auto Button = MNew<MEditorTool>({std::move(Entry), Icon}, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
-			Toolbar->AddChild(Button, {}, {.Padding = {2, 3, 0, 3}});
-		};
-		auto Divider = [&] {
-			Toolbar->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
-		};
-		Tool(Save, EEditorIcon::Save);
-		Tool(Undo, EEditorIcon::Undo);
-		Tool(Redo, EEditorIcon::Redo);
-		Divider();
-		Tool(Play, EEditorIcon::Play, EEditorIcon::Stop);
-		Tool(Pause, EEditorIcon::Pause, EEditorIcon::Play);
-		Tool(Step, EEditorIcon::Step);
+		auto Buttons = Tools.MakeToolBar([&](const FMonaMenuEntry& Entry) {
+			auto Tool = [&](EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
+				return MNew<MEditorTool>({Entry, Icon}, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
+			};
+			if (Entry.Command == Save.Command) return Tool(EEditorIcon::Save);
+			if (Entry.Command == Undo.Command) return Tool(EEditorIcon::Undo);
+			if (Entry.Command == Redo.Command) return Tool(EEditorIcon::Redo);
+			if (Entry.Command == Play.Command) return Tool(EEditorIcon::Play, EEditorIcon::Stop);
+			if (Entry.Command == Pause.Command) return Tool(EEditorIcon::Pause, EEditorIcon::Play);
+			return Tool(EEditorIcon::Step);
+		}, [Actions] { return Actions->CaptureTarget(); });
+		Toolbar->AddChild(Buttons, FMonaBoxSize::Fill());
 		Root->AddChild(Toolbar);
 		Root->AddChild(DockArea, FMonaBoxSize::Fill());
 

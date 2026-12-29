@@ -7,6 +7,7 @@
 namespace Durin
 {
 	struct FSceneViewportRenderGraphSnapshot;
+	class MWidgetSwitcher;
 }
 
 namespace Durin::LevelEditor
@@ -34,9 +35,15 @@ namespace Durin::LevelEditor
 		std::vector<std::shared_ptr<MButton>> Tabs;
 		std::shared_ptr<MButton> Capture, Settings;
 		std::shared_ptr<MWrappedLabel> Status, Counts;
-		std::shared_ptr<MSizeBox> Metrics, DiagramSlot, Inspector;
+		std::shared_ptr<MWidgetSwitcher> Switcher;
+		struct FMetricPage
+		{
+			std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
+			std::vector<std::shared_ptr<MLabel>> Labels, Values;
+		};
+		FMetricPage OverviewPage, ScenePage;
+		std::shared_ptr<MSizeBox> DiagramSlot, Inspector;
 		std::shared_ptr<MVerticalBox> GraphBody;
-		std::vector<std::shared_ptr<MLabel>> Labels, Values;
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MPassDiagram> Diagram;
 		std::shared_ptr<const FRDGCapture> DisplayedCapture;

@@ -445,8 +445,8 @@ hidden key and offers both directions for every column. Header activation
 and the menu request a sort from the browser model. Only its accepted sort
 is displayed.
 
-Within one immutable record snapshot, the details list identifies a row by
-its one-based record index. Sorting and filtering publish a new order while
+The details list and tile view share a display order keyed by one-based
+record index within each immutable snapshot. Sorting and filtering publish a new order while
 retaining visible rows. The browser converts row IDs to display positions
 for input and keeps selection by item key. Replacing the snapshot or changing
 type presentation invalidates the row bindings.
@@ -459,8 +459,10 @@ an em dash and known empty files show `0 B`.
 ## Thumbnail Requests And Refresh
 
 The [retained grid](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp)
-uses fixed-height virtual rows. The available logical width determines the
-column count. Preview size snaps to physical pixels at the current scale.
+uses [MTileView](../../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTileView.h).
+Each realized item owns one card. The view determines the column count from
+the available logical width and retains surviving cards across resizes.
+The browser supplies the tile dimensions and thumbnail demand. Preview size snaps to physical pixels at the current scale.
 On reflow, the grid maps the first visible item key to its new row. A cursor
 that was visible stays in view. Scrolling away from the selection keeps the
 cursor available for keyboard navigation without pulling the viewport back.

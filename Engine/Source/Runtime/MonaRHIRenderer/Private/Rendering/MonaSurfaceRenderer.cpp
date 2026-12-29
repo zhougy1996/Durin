@@ -46,7 +46,7 @@ namespace Durin::Mona
 		if (!Live)
 		{
 			Live = std::make_shared<std::atomic_bool>(true);
-			Buffers = CreateSurfaceBuffers();
+			Buffers = std::make_shared<FSurfaceBuffers>();
 		}
 		return [Valid = Live, R = Resources, Storage = Buffers, Submission = std::move(Submission)]
 			(FRHICommandListImmediate& Cmd, FRHITexture* Target, FConsumedViewportOutputs& Outputs) {

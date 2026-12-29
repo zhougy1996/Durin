@@ -37,7 +37,6 @@ namespace Durin::Mona
 	{
 		std::shared_ptr<MWindow> Parent;
 		std::shared_ptr<MWidget> InitialFocus;
-		FPrepareSurfaceShaders Prepare = nullptr;
 		// Slow tasks retain modality across host frames. Their owner drives updates and destruction.
 		bool bSlowTaskWindow = false;
 		// Synchronous mode only. Runs outside platform dispatch and may open another modal.
@@ -78,13 +77,13 @@ namespace Durin::Mona
 		// One non-waiting platform poll and retained presentation at an explicit blocking-work boundary.
 		MONA_API auto TickModalWindow(std::shared_ptr<MWindow> Window) -> void;
 
-		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow = true) -> bool;
+		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, bool bShow = true) -> bool;
 		// Share the parent's surface setup and attach the child only after native creation succeeds.
 		MONA_API auto AddWindowAsNativeChild(const std::shared_ptr<MWindow>& Window,
 			const std::shared_ptr<MWindow>& Parent, bool bShow = true) -> bool;
 		// Mount an already registered hidden window before it acquires a presentation target.
 		// The caller owns showing the window and retains its registration on failure.
-		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
+		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window) -> bool;
 		// Restore this widget on activation when no control owns keyboard focus.
 		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
 		// Isolate a native game viewport from UI input. Only the supplied host actions precede gameplay.
@@ -164,6 +163,7 @@ namespace Durin::Mona
 
 		auto OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool override;
 
+		auto GetTextInputContext(const std::shared_ptr<FGenericWindow>& Window) -> std::shared_ptr<ITextInputMethodContext> override;
 		auto OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool override;
 
 		auto OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, FVector2d CursorPos) -> bool override;
@@ -244,7 +244,7 @@ namespace Durin::Mona
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
 		auto PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
 			const FMonaPopupLayer& Layer, size_t Depth = 0) -> bool;
-		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bRegister) -> bool;
+		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool;
 
 		struct FGameWindowInput
 		{

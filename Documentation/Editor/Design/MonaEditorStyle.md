@@ -81,7 +81,7 @@ All distances are logical units measured from the top of the line. The editor re
 | Numeric | Consolas | 400 | 14 | 20 | 15 |
 | Shortcut | Segoe UI | 400 | 13 | 18 | 14 |
 
-For visual comparisons, record the published theme source, embedded artwork revision, installed face files and display scale together. Compare the same actor selection, viewport and visible row count. Report density changes alongside [surface review counters](../../Runtime/Application/MonaWidgets.md#surface-review-counters). Review the keyboard focus mark, selection, disabled state and overlay input boundaries on the live host.
+For visual comparisons, record the published theme source, embedded artwork revision, installed face files and display scale together. Compare the same actor selection, viewport and visible row count. Record density changes with matching screenshots. Review the keyboard focus mark, selection, disabled state and overlay input boundaries on the live host.
 
 ## Control states
 
@@ -97,7 +97,7 @@ Editor buttons center their captions. Fields and popup options align their text 
 | Table | Active and inactive selections have distinct fills. A leading stripe marks selector focus. Drop above and below use insertion lines. Drop onto outlines the row. |
 | Splitter and scrollbar | Neutral handle, brighter hover and accent during capture. Keep the separate nine-unit splitter hit width and twelve-unit scrollbar track. |
 
-Run `EditorGridVulkanTests FEditorGridVulkanTests.MonaEditorControlStatesAtFixedDensity` through DevTool test. Setting `DURIN_MONA_CONTROL_RGBA` to a local output filename captures a 1296 × 288 linear RGBA8 readback. Review with display transfer applied. Rows show button, checkbox, edit and selection states. The last two cells show drop below and drop onto. The 200% matrix uses 152 × 26 logical cells. The simulator uses the same input dispatch and paint path as the editor.
+Run `EditorGridVulkanTests FEditorGridVulkanTests.MonaEditorControlStatesAtFixedDensity` through DevTool test. Rows show button, checkbox, edit and selection states. The last two cells show drop below and drop onto. The 200% matrix uses 152 × 26 logical cells. The simulator uses the same input dispatch and paint path as the editor.
 
 Combo and tree disclosure are indicators within their named controls. Standalone command icons need a reachable command label and any bound shortcut in the workspace menu.
 

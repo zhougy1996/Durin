@@ -18,7 +18,6 @@
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
-#include "Rendering/MonaReview.h"
 #include "Transactions/Transactor.h"
 #include "EditorIcons.h"
 #include "Widgets/MTreeRow.h"
@@ -120,7 +119,6 @@ namespace Durin::LevelEditor
 		{
 			auto Panel = Owner.lock();
 			if (!Panel || Panel->Surface.get() != this) return;
-			const Mona::Review::FPanelScope Timing(Mona::Review::FPanelScope::EPanel::Details);
 			Panel->UpdateSelection();
 			// The child view applies this selection during its own tick.
 			if (bFocusSearch || Panel->FocusTree || Panel->RenameEntry || !Panel->PendingRename.Part.IsNull())
@@ -615,7 +613,7 @@ namespace Durin::LevelEditor
 		auto Empty = std::make_shared<MLabel>("No matching components", &FMonaStyles::Caption);
 		NoMatches = Empty;
 		const auto Weak = weak_from_this();
-		auto Tree = std::make_shared<MTreeView>(MComponentTree::RowHeight, ComponentSource(),
+		auto Tree = MNew<MTreeView>(MComponentTree::RowHeight, {.TreeItemsSource = ComponentSource(), .OnGenerateRow =
 			[Weak, Parent = CurrentHeader](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
 				auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
 				if (!Row)
@@ -633,7 +631,7 @@ namespace Durin::LevelEditor
 				if (auto Self = Weak.lock(); Self && Self->View && Parent.lock() == Self->CurrentHeader.lock())
 					Self->BindComponentLabel(*Row, Id);
 				return Row;
-			});
+			}});
 		Tree->SetName("DetailsComponents");
 		FMonaTreeSelection::Bind(*Tree, [Weak, Parent = CurrentHeader, &List = *Tree](auto Gesture, auto Id) {
 			auto Self = Weak.lock();
@@ -654,7 +652,7 @@ namespace Durin::LevelEditor
 			if (Self->SaveComponentShare) Self->SaveComponentShare(Share);
 		};
 		auto Body = std::make_shared<MOverlay>();
-		Body->AddChild(MTableView::Create(Tree));
+		Body->AddChild(MNew<MTableView>({.Body = Tree}));
 		Body->AddChild(Empty, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
 		Row->Box->SetContent(Body);
 		if (SelectedParts.size() > 1)

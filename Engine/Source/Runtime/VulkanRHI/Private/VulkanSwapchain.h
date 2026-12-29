@@ -4,7 +4,7 @@
 
 #include "VulkanPlatform.h"
 
-#include "RHIPresentation.h"
+#include "Misc/ViewportPresentationTypes.h"
 
 #include "VulkanRHIAPI.h"
 

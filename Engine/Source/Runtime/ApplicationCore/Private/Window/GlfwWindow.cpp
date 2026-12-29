@@ -1,4 +1,5 @@
 #include "Window/GlfwWindow.h"
+#include "Window/NativeTextInput.h"
 
 #include "ThirdParty/Glfw/GlfwCommon.h"
 #include "Application/GenericApplication.h"
@@ -23,6 +24,17 @@
 
 namespace Durin
 {
+	auto ResolveTextInput(void* Native) -> std::shared_ptr<ITextInputMethodContext>
+	{
+		auto* Handler = GApp ? GApp->GetMessageHandler() : nullptr;
+		if (!Handler) return {};
+		auto Window = GApp->FindWindowByNativeWindowHandle(Native);
+		return Window ? Handler->GetTextInputContext(Window) : nullptr;
+	}
+#if !defined(_WIN32) && !defined(__APPLE__)
+	auto RefreshTextInputMethod(void*) -> void {}
+#endif
+
 #if defined(_WIN32)
 	struct FWindowsModalLoopBridge
 	{
@@ -502,6 +514,7 @@ namespace Durin
 			return ::DefWindowProcW(WindowHandle, Message, WParam, LParam);
 		}
 
+		if (auto Result = HandleTextInput(WindowHandle, Message, WParam, LParam)) return *Result;
 		auto PreviousWindowProc = reinterpret_cast<WNDPROC>(Window->PreviousWindowProcedure);
 		if (Message == WM_MOUSEACTIVATE && Window->Definition->PopupOwner) return MA_NOACTIVATE;
 		if (Message == WM_GETDPISCALEDSIZE && Window->Definition->bScaleToMonitor)
@@ -692,6 +705,11 @@ namespace Durin
 		{
 			SetCursorMode(ECursorMode::Free);
 		}
+#if defined(_WIN32)
+		HandleTextInput(OSNativeWindowHandle, WM_KILLFOCUS, 0, 0);
+#elif defined(__APPLE__)
+		RemoveMacTextInput(OSNativeWindowHandle);
+#endif
 		RemoveWindowsMessageBridge();
 		RemoveModalLoopHook();
 #if defined(__APPLE__)
@@ -848,6 +866,9 @@ namespace Durin
 
 		glfwSetWindowPos(GlfwWindow, DesiredX, DesiredY);
 
+#if defined(__APPLE__)
+		InstallMacTextInput(OSNativeWindowHandle);
+#endif
 		glfwSetWindowUserPointer(GlfwWindow, OSNativeWindowHandle);
 
 		// Register all GLFW callbacks

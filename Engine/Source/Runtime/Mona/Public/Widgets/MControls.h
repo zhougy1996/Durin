@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Application/TextInputMethod.h"
 #include "MonaAPI.h"
 #include "Application/MonaUICommandList.h"
 #include "Fonts/MonaTextMetrics.h"
@@ -66,7 +67,7 @@ namespace Durin
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		mutable std::shared_ptr<const FMonaTextLayout> Wrapped;
+		mutable Mona::FTextLayout Wrapped;
 		float Width = 0;
 	};
 
@@ -283,6 +284,7 @@ namespace Durin
 		FMonaUICommand Command;
 		std::weak_ptr<const FMonaUICommandList> CommandList;
 		std::function<bool()> Prepare;
+		std::function<bool()> IsRegistered;
 
 		MONA_API static auto FromCommand(std::weak_ptr<const FMonaUICommandList> List, FMonaUICommand Command,
 			std::function<bool()> Prepare = {}) -> FMonaMenuEntry;
@@ -291,7 +293,7 @@ namespace Durin
 		MONA_API auto GetLabel(bool Checked) const -> std::string;
 		auto HasDynamicState() const -> bool
 		{
-			return Command || Action.CanExecute || Action.IsChecked || Action.IsVisible;
+			return IsRegistered || Command || Action.CanExecute || Action.IsChecked || Action.IsVisible;
 		}
 	};
 
@@ -404,11 +406,20 @@ namespace Durin
 	enum class EMonaTextCommit { Enter, FocusTransfer, Accept };
 
 	// Shared draft, selection and text gestures. The owner accepts or rejects a complete draft.
-	class MTextEntry : public TMonaStyled<MTextBlock, &FMonaStyles::Editable>
+	class MTextEntry : public TMonaStyled<MTextBlock, &FMonaStyles::Editable>, public ITextInputMethodContext
 	{
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
 	public:
+		auto IsTextInputActive() const -> bool override { return IsEditingText(); }
+		MONA_API auto GetInputText() const -> std::string_view override;
+		MONA_API auto GetSelectionRange() const -> FTextInputRange override;
+		MONA_API auto GetMarkedRange() const -> std::optional<FTextInputRange> override;
+		MONA_API auto GetTextBounds(FTextInputRange Range) const -> FTextInputBounds override;
+		MONA_API auto GetCharacterIndex(float X, float Y) const -> size_t override;
+		MONA_API auto SetMarkedText(std::string Text, FTextInputRange Selection, std::optional<FTextInputRange> Replacement = {}) -> void override;
+		MONA_API auto CommitText(std::string Text, std::optional<FTextInputRange> Replacement = {}) -> void override;
+		MONA_API auto CancelComposition() -> void override;
 		auto IsEditingText() const -> bool { return Draft != nullptr; }
 		auto GetCurrentText() const -> std::string_view { return Draft ? GetDraft() : std::string_view(GetText()); }
 		using FTextChanged = std::function<void(std::string_view)>;
@@ -436,6 +447,8 @@ namespace Durin
 
 	private:
 		auto RestartBlink() -> void;
+		auto FinishEdit(bool Changed) -> void;
+		auto ReplaceInput(std::string_view Text, std::optional<FTextInputRange> Range) -> bool;
 		FMonaActiveTimerHandle Blink;
 		struct FDraft;
 		std::shared_ptr<FDraft> Draft;
@@ -445,6 +458,7 @@ namespace Durin
 	class MEditableText : public MTextEntry
 	{
 	public:
+		auto IsTextInputActive() const -> bool override { return !ReadOnly.Get(); }
 		using FCommit = std::function<bool(const std::string&, EMonaTextCommit)>;
 		MONA_API MEditableText(TAttribute<std::string> Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
 		MONA_API auto SetText(TAttribute<std::string> Value) -> void override;

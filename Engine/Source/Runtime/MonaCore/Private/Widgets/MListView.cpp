@@ -3,6 +3,8 @@
 
 namespace Durin
 {
+	MListView::MListView(float Height) : MTableViewBase(Height) {}
+
 	MListView::MListView(float InRowHeight, FGenerate InGenerate)
 		: MTableViewBase(InRowHeight), Generate(std::move(InGenerate))
 	{
@@ -13,6 +15,35 @@ namespace Durin
 	{
 		Generate = std::move(InGenerate);
 		BoundSource = Source = std::move(Items);
+	}
+
+	auto MListView::Construct(FArguments Args) -> bool
+	{
+		if (!std::visit([](const auto& Callback) { return bool(Callback); }, Args.OnGenerateRow)) return false;
+		if (std::holds_alternative<FGenerateItem>(Args.OnGenerateRow))
+			Source = BoundSource = Args.ListItemsSource ? std::move(Args.ListItemsSource) : FMonaListItemsSource::Create({});
+		else if (Args.ListItemsSource || Args.SelectionMode != EMonaSelectionMode::None || Args.OnSelectionChanged) return false;
+		Generate = std::move(Args.OnGenerateRow);
+		OnRowReleased = std::move(Args.OnRowReleased);
+		SetSelectionMode(Args.SelectionMode);
+		SetOnSelectionChanged(std::move(Args.OnSelectionChanged));
+		return true;
+	}
+
+	auto MListView::CaptureScrollAnchor() const -> FScrollAnchor
+	{
+		const auto Line = GetLineAtOffset(GetOffset());
+		const auto Index = int64(Line) * ItemsPerLine;
+		return {Source && Index < ItemCount() ? Source->GetItems()[Index] : FMonaListItemId{},
+			GetOffset(), GetOffset() - GetLineOffset(Line)};
+	}
+
+	auto MListView::RestoreScrollAnchor(FScrollAnchor Anchor) -> void
+	{
+		if (Source)
+			if (auto Index = Source->FindIndex(Anchor.Item))
+				Anchor.Offset = GetLineOffset(*Index / ItemsPerLine) + Anchor.WithinLine;
+		SetScrollOffset(Anchor.Offset);
 	}
 
 	auto MListView::RequestRefresh() -> void
@@ -55,7 +86,7 @@ namespace Durin
 
 	auto MListView::EnableMeasuredRows() -> void
 	{
-		if (!CanChange() || !Source || !LineOffsets.empty()) return;
+		if (!CanChange() || !Source || IsTileView() || !LineOffsets.empty()) return;
 		LineOffsets.resize(Source->GetItems().size() + 1);
 		for (size_t I = 0; I < LineOffsets.size(); ++I) LineOffsets[I] = I * GetLineHeight();
 		Invalidate(EMonaInvalidateWidgetReason::Arrange);
@@ -84,7 +115,7 @@ namespace Durin
 		const int32 Index = Reverse ? First - 1 : First + static_cast<int32>(GetChildren().size());
 		if (Index < 0 || Index >= ItemCount()) return {};
 		const int32 SourceIndex = Reverse ? Index + 1 : Index - 1;
-		return {LineBounds(Index), [this, Index, SourceIndex, Version = GetRefreshVersion()](bool LostSource) -> std::shared_ptr<MWidget> {
+		return {LineBounds(Index / ItemsPerLine), [this, Index, SourceIndex, Version = GetRefreshVersion()](bool LostSource) -> std::shared_ptr<MWidget> {
 			if (Version != GetRefreshVersion() || (LostSource && GetVisibleRow(SourceIndex))) return {};
 			return GetVisibleRow(Index);
 		}};
@@ -278,11 +309,19 @@ namespace Durin
 		{
 		case EKey::Home: Index = 0; break;
 		case EKey::End: Index = Last; break;
-		case EKey::Up: Index = std::max(0, Index - 1); break;
-		case EKey::Down: Index = std::min(Last, Index + 1); break;
+		case EKey::Left:
+			if (!IsTileView()) return {};
+			Index = std::max(0, Index - 1);
+			break;
+		case EKey::Right:
+			if (!IsTileView()) return {};
+			Index = std::min(Last, Index + 1);
+			break;
+		case EKey::Up: Index = std::max(0, Index - ItemsPerLine); break;
+		case EKey::Down: Index = Index < 0 ? 0 : Index + std::min(Last - Index, ItemsPerLine); break;
 		default: return {};
 		}
-		const int32 Step = Event.Key == EKey::End || (Selector && Event.Key == EKey::Up) ? -1 : 1;
+		const int32 Step = Event.Key == EKey::End || (Selector && (Event.Key == EKey::Up || Event.Key == EKey::Left)) ? -1 : 1;
 		while (!Source->IsSelectable(Source->GetItems()[Index]))
 		{
 			Index += Step;
@@ -332,11 +371,16 @@ namespace Durin
 	auto MListView::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
 		int32 Index = First;
+		const float Width = (Bounds.Max.x - Bounds.Min.x) / ItemsPerLine;
 		for (const auto& Child : GetChildren())
 		{
-			const auto Top = Bounds.Min.y + GetLineOffset(Index) - GetOffset();
-			const auto Bottom = Bounds.Min.y + GetLineOffset(++Index) - GetOffset();
-			Arrange(*Child, {{Bounds.Min.x, Top}, {Bounds.Max.x, Bottom}});
+			const int32 Line = Index / ItemsPerLine, Column = Index % ItemsPerLine;
+			const float Top = Bounds.Min.y + GetLineOffset(Line) - GetOffset();
+			const float Bottom = Bounds.Min.y + GetLineOffset(Line + 1) - GetOffset();
+			const float Left = Bounds.Min.x + Column * Width;
+			const float Right = Column + 1 == ItemsPerLine ? Bounds.Max.x : Bounds.Min.x + (Column + 1) * Width;
+			Arrange(*Child, ItemSlot.Align({}, {{Left, Top}, {Right, Bottom}}));
+			++Index;
 		}
 	}
 
@@ -376,7 +420,7 @@ namespace Durin
 		{
 			const auto Index = Source->FindIndex(*ScrollTarget);
 			ScrollTarget.reset();
-			if (Index) return GetOffset() + RevealDelta(LineBounds(*Index));
+			if (Index) return GetOffset() + RevealDelta(LineBounds(*Index / ItemsPerLine));
 		}
 		else if (Reset && BoundSource && HasFocusWithin() && LineOffsets.empty())
 		{
@@ -385,7 +429,7 @@ namespace Durin
 				if (!GetChildren()[I]->HasFocusWithin()) continue;
 				const int32 Index = First + static_cast<int32>(I);
 				if (auto Next = Source->FindIndex(BoundSource->GetItems()[Index]))
-					return GetOffset() + (*Next - Index) * GetLineHeight();
+					return GetOffset() + (*Next / ItemsPerLine - Index / ItemsPerLine) * GetLineHeight();
 				break;
 			}
 		}
@@ -402,7 +446,9 @@ namespace Durin
 
 	auto MListView::RegenerateItems(int32 Begin, int32 End, bool Reset) -> void
 	{
-		UpdateRows(Begin, End, Reset);
+		const int32 Count = ItemCount();
+		UpdateRows(static_cast<int32>(std::min<int64>(Count, int64(Begin) * ItemsPerLine)),
+			static_cast<int32>(std::min<int64>(Count, int64(End) * ItemsPerLine)), Reset);
 		// Publish only after reorder and insertion have produced a contiguous mapping.
 		if (!Source || Source != BoundSource || IsPendingRefresh()) return;
 		for (size_t I = 0; I < GetChildren().size(); ++I)
@@ -433,6 +479,7 @@ namespace Durin
 				TableRow->Item = {};
 				TableRow->ResetRow();
 			}
+			if (OnRowReleased) OnRowReleased(Row);
 			Pool.push_back(std::move(Row));
 		};
 		auto Insert = [&](ERowEdge Edge, int32 Index) {

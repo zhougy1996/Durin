@@ -3,6 +3,8 @@
 
 namespace Durin
 {
+	MTableView::MTableView() = default;
+
 	namespace
 	{
 		class MTableScrollBar final : public TMonaStyled<MLeafWidget, &FMonaStyles::TableScrollBar>
@@ -93,17 +95,14 @@ namespace Durin
 		};
 	}
 
-	auto MTableView::Create(std::shared_ptr<MTableViewBase> Body, std::shared_ptr<MHeaderRow> Header,
-		EMonaTableScrollBar Visibility) -> std::shared_ptr<MTableView>
+	auto MTableView::Construct(FArguments Args) -> bool
 	{
-		auto Table = std::shared_ptr<MTableView>(new MTableView);
-		if (!Body || (Header && !Table->AppendChild(Header)) || !Table->AppendChild(Body)) return {};
-		Table->Body = std::move(Body);
-		Table->Header = std::move(Header);
-		Table->Visibility = Visibility;
-		Table->ScrollBar = std::make_shared<MTableScrollBar>(Table->Body);
-		Table->AppendChild(Table->ScrollBar);
-		return Table;
+		if (!Args.Body || (Args.Header && !AppendChild(Args.Header)) || !AppendChild(Args.Body)) return false;
+		Body = std::move(Args.Body);
+		Header = std::move(Args.Header);
+		Visibility = Args.Visibility;
+		ScrollBar = std::make_shared<MTableScrollBar>(Body);
+		return AppendChild(ScrollBar);
 	}
 
 	auto MTableView::SetScrollBarVisibility(EMonaTableScrollBar Value) -> void

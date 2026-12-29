@@ -117,6 +117,27 @@ namespace Durin
 		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
 		using FGenerateItem = std::function<std::shared_ptr<MWidget>(FMonaListItemId, std::shared_ptr<MWidget>)>;
 		using FSource = std::shared_ptr<const FMonaListItemsSource>;
+		using FGenerator = std::variant<FGenerate, FGenerateItem>;
+		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
+		using FRowReleased = std::function<void(const std::shared_ptr<MWidget>&)>;
+		using FRequired = float;
+		struct FArguments
+		{
+			FSource ListItemsSource;
+			FGenerator OnGenerateRow;
+			FRowReleased OnRowReleased;
+			EMonaSelectionMode SelectionMode = EMonaSelectionMode::None;
+			FSelectionChanged OnSelectionChanged;
+		};
+		// Stable IDs survive reorder. Owners that regenerate IDs remap Item before restoration.
+		struct FScrollAnchor
+		{
+			FMonaListItemId Item;
+			float Offset = 0;
+			float WithinLine = 0;
+		};
+		MONACORE_API auto CaptureScrollAnchor() const -> FScrollAnchor;
+		MONACORE_API auto RestoreScrollAnchor(FScrollAnchor Anchor) -> void;
 		MONACORE_API MListView(float InRowHeight, FGenerate InGenerate);
 		MONACORE_API MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate);
 		// Count refresh resets index bindings. Snapshot refresh retains rows by identity.
@@ -127,7 +148,6 @@ namespace Durin
 		MONACORE_API auto EnableMeasuredRows() -> void;
 		MONACORE_API auto RebuildList() -> void;
 
-		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
 		auto GetSelection() const -> const FMonaListSelectionModel& { return Selection; }
 		MONACORE_API auto GetSelectedItems() const -> std::vector<FMonaListItemId>;
 		MONACORE_API auto SetSelectionMode(EMonaSelectionMode Mode) -> bool;
@@ -175,6 +195,14 @@ namespace Durin
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
+		friend struct FMonaBuilder;
+		MONACORE_API explicit MListView(float Height);
+		MONACORE_API auto Construct(FArguments Args) -> bool;
+		virtual auto IsTileView() const -> bool { return false; }
+		int32 ItemsPerLine = 1;
+		FMonaSlot ItemSlot{};
+		auto HasPendingReveal() const -> bool { return ScrollTarget.has_value(); }
+		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
 		auto NotifyDoubleClick(FMonaListItemId Item) -> void
 		{
 			if (auto Callback = OnMouseButtonDoubleClick) Callback(Item);
@@ -191,9 +219,8 @@ namespace Durin
 
 	private:
 		MONACORE_API auto RequestAdjacentChild(const MWidget& Child, bool Reverse) const -> FNavigationRequest override;
-		auto GetLineCount() const -> int32 override { return ItemCount(); }
+		auto GetLineCount() const -> int32 override { return ItemCount() ? 1 + (ItemCount() - 1) / ItemsPerLine : 0; }
 		auto OnManualScroll() -> void override { ScrollTarget.reset(); }
-		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
 		MONACORE_API auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override;
 		friend class MTableRowBase;
 		FOnMouseButtonDoubleClick OnMouseButtonDoubleClick;
@@ -209,11 +236,12 @@ namespace Durin
 		auto NotifySelection(bool Changed, EMonaSelectInfo Info, bool PresentationChanged = false) -> void;
 		FMonaListSelectionModel Selection;
 		FSelectionChanged OnSelectionChanged;
+		FRowReleased OnRowReleased;
 		FSelectionIntent OnSelectionIntent;
 		std::shared_ptr<const FMonaUICommandInfo> SelectAllCommand;
 		FMonaListItemId LocalHighlight;
 		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
-		std::variant<FGenerate, FGenerateItem> Generate;
+		FGenerator Generate;
 		FSource Source, BoundSource;
 		std::vector<std::shared_ptr<MWidget>> SpareRows;
 		std::optional<FMonaListItemId> ScrollTarget;

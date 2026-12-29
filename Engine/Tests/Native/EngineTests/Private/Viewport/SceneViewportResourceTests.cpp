@@ -43,6 +43,7 @@
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/MonaRHIResource.h"
 #include "MonaViewportTestAccess.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
@@ -333,8 +334,8 @@ namespace Durin
 		{
 			EXPECT_EQ((*Updated)[I].Bounds.Min, (*Rebuilt)[I].Bounds.Min);
 			EXPECT_EQ((*Updated)[I].Bounds.Max, (*Rebuilt)[I].Bounds.Max);
-			const auto& Text = (*Updated)[I].Text;
-			const auto& Reference = (*Rebuilt)[I].Text;
+			const auto& Text = (*Updated)[I].GetText();
+			const auto& Reference = (*Rebuilt)[I].GetText();
 			ASSERT_EQ(bool(Text), bool(Reference));
 			if (Text) EXPECT_EQ(Text->Size, Reference->Size);
 		}
@@ -898,7 +899,7 @@ namespace Durin
 					const auto Bounds = Label->GetParent()->GetArrangedGeometry().Bounds;
 					auto Painted = [&](uint32 Tint) {
 						return std::ranges::any_of(*Root.Update(), [&](const auto& Element) {
-							return !Element.Text && Element.Bounds == Bounds && Element.Color == Tint;
+							return !Element.GetText() && Element.Bounds == Bounds && Element.Color == Tint;
 						});
 					};
 					EXPECT_TRUE(Painted(Text == "Cancel" ? Theme.Hover : Theme.Selection));
@@ -1010,7 +1011,7 @@ namespace Durin
 		{
 			auto Window = std::make_shared<MWindow>();
 			Window->SetNativeWindow(Native);
-			return Window->SetContent(View) && Mona::FMonaApplication::Get().AddNativeWindow(Window, nullptr, false);
+			return Window->SetContent(View) && Mona::FMonaApplication::Get().AddNativeWindow(Window, false);
 		}
 	}
 
@@ -1329,11 +1330,11 @@ namespace Durin
 			// A loading frame can present the native window without presenting this scene.
 			Primary->RecordSuccessfulPresentation();
 			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
-			Receipt->RecordPresented(17, Auxiliary);
+			Receipt->RecordPresented(17, Auxiliary->GetPresentationIdentity());
 			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
-			Receipt->RecordPresented(16, Primary);
+			Receipt->RecordPresented(16, Primary->GetPresentationIdentity());
 			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
-			Receipt->RecordPresented(17, Primary);
+			Receipt->RecordPresented(17, Primary->GetPresentationIdentity());
 			for (int Poll = 0; Poll != 3; ++Poll)
 				EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Presented);
 			EXPECT_EQ(Viewport->QueryPresentation(0), EScenePresentationState::Pending);
@@ -1350,14 +1351,14 @@ namespace Durin
 		for (const auto& Viewport : Viewports)
 		{
 			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Pending);
-			Viewport->GetOutputReceipt()->RecordPresented(17, Replacement);
+			Viewport->GetOutputReceipt()->RecordPresented(17, Replacement->GetPresentationIdentity());
 			EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Presented);
 		}
 		const auto OldReceipt = Offscreen->GetOutputReceipt();
 		Offscreen->SetSceneGeneration(18);
-		OldReceipt->RecordPresented(18, Replacement);
+		OldReceipt->RecordPresented(18, Replacement->GetPresentationIdentity());
 		EXPECT_EQ(Offscreen->QueryPresentation(18), EScenePresentationState::Pending);
-		Offscreen->GetOutputReceipt()->RecordPresented(18, Replacement);
+		Offscreen->GetOutputReceipt()->RecordPresented(18, Replacement->GetPresentationIdentity());
 		EXPECT_EQ(Offscreen->QueryPresentation(18), EScenePresentationState::Presented);
 		EXPECT_EQ(Primary->PolicyRequests, 0u);
 		EXPECT_EQ(Replacement->PolicyRequests, 0u);
@@ -1427,7 +1428,7 @@ namespace Durin
 				*Draws += static_cast<int>(Packet.BatchData.Batches.size());
 			});
 		}));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr));
+		ASSERT_TRUE(App.AddNativeWindow(Window));
 		App.PrepareSurfaces();
 		App.SubmitSurfaces();
 		App.PrepareSurfaces();
@@ -1457,7 +1458,7 @@ namespace Durin
 		ENQUEUE_RENDER_COMMAND(CompleteRetiredScene)([Original, Retired,
 			Ready = Release.get_future().share()](FRHICommandListImmediate&) {
 			Ready.wait();
-			Retired->RecordPresented(17, Original);
+			Retired->RecordPresented(17, Original->GetPresentationIdentity());
 			Retired->RecordProduced(0, true);
 		});
 		Renderer.OnWindowDestroyed(Window);
@@ -1468,10 +1469,10 @@ namespace Durin
 		Release.set_value();
 		Renderer.FinishWindowDestruction(1);
 		EXPECT_TRUE(Retired->HasFailed());
-		EXPECT_TRUE(Retired->IsPresented(17, Original.GetReference()));
+		EXPECT_TRUE(Retired->IsPresented(17, Original->GetPresentationIdentity()));
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Retired, 17));
 		EXPECT_FALSE(Replacement->GetOutputReceipt()->HasFailed());
-		Replacement->GetOutputReceipt()->RecordPresented(17, Current);
+		Replacement->GetOutputReceipt()->RecordPresented(17, Current->GetPresentationIdentity());
 		EXPECT_TRUE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
 		Renderer.OnWindowDestroyed(Window);
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
@@ -1650,7 +1651,7 @@ namespace Durin
 			ASSERT_TRUE(Root.SetSurface(Size, 1));
 			auto Packet = Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root);
 			ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
-			const auto UITexture = Packet.ResourceFor(Packet.BatchData.Batches.front().Image).Texture;
+			const auto UITexture = Durin::ResolveMonaResource<Durin::FRHITexture>(Packet.ResourceFor(Packet.BatchData.Batches.front().Image).Texture);
 			ASSERT_EQ(UITexture, Viewport->GetDisplayTexture());
 			const auto Before = Renderer.Targets.size();
 			Engine.RedrawViewports();
@@ -1690,14 +1691,14 @@ namespace Durin
 			FlushRenderingCommands();
 		};
 		Present(OldReceipt);
-		EXPECT_TRUE(OldReceipt->IsPresented(17, Window));
-		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window));
+		EXPECT_TRUE(OldReceipt->IsPresented(17, Window->GetPresentationIdentity()));
+		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window->GetPresentationIdentity()));
 		RHI.bPresentSucceeds = false;
 		Present(CurrentReceipt);
-		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window));
+		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window->GetPresentationIdentity()));
 		RHI.bPresentSucceeds = true;
 		Present(CurrentReceipt);
-		EXPECT_TRUE(CurrentReceipt->IsPresented(18, Window));
+		EXPECT_TRUE(CurrentReceipt->IsPresented(18, Window->GetPresentationIdentity()));
 
 		Viewport->RequestRenderStatisticsSnapshot();
 		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
