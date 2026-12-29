@@ -16,7 +16,7 @@ namespace Durin
 {
 	namespace
 	{
-		AssetPrivate::FPreparationTestHooks PreparationHooks;
+		std::shared_ptr<const AssetPrivate::FPreparationTestHooks> PreparationHooks;
 
 		auto Stamp(const std::filesystem::path& File, bool bOptional = false)
 			-> std::expected<FPackageFileStamp, std::error_code>
@@ -33,7 +33,8 @@ namespace Durin
 
 	auto AssetPrivate::SetPreparationHooksForTests(FPreparationTestHooks Hooks) -> void
 	{
-		PreparationHooks = std::move(Hooks);
+		PreparationHooks = Hooks.BeforeRead || Hooks.AfterBulkBinding
+			? std::make_shared<const FPreparationTestHooks>(std::move(Hooks)) : nullptr;
 	}
 
 	auto FPackagePreparation::ReleaseStorage() -> void
@@ -50,8 +51,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FPackagePreparation::Prepare(const FPackagePath& Path, uint64 MaximumBytes,
-		const AssetPrivate::FPreparationTestHooks& Hooks) -> FResult
+	auto FPackagePreparation::Prepare(const FPackagePath& Path, uint64 MaximumBytes) -> FResult
 	{
 		using namespace AssetPrivate;
 		Lease = FPackageFileAccess::TryReadPackage(File);
@@ -63,7 +63,7 @@ namespace Durin
 		const auto Segment = Stamp(PackageFiles::Bulk(File), true);
 		if (!Segment) return std::unexpected(MakePackageFileReadError(Path, File, Segment.error(), Segment.error().message()));
 		BulkStamp = *Segment;
-		if (Hooks.BeforeRead) Hooks.BeforeRead(Path);
+		if (TestHooks && TestHooks->BeforeRead) TestHooks->BeforeRead(Path);
 		uint64 Retained = 0;
 		std::vector<FPackageBulkDataEntry> DecodedEntries;
 		{
@@ -100,10 +100,10 @@ namespace Durin
 				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
 					FormatPackageResourceRegistrationError(Binding.error())});
 			Bulk.emplace(std::move(*Binding));
-			if (Hooks.AfterBulkBinding) Hooks.AfterBulkBinding(Path, Charge);
+			if (TestHooks && TestHooks->AfterBulkBinding) TestHooks->AfterBulkBinding(Path, Charge);
 		}
 		Memory->Update(Charge, Retained);
-		return CheckGeneration();
+		return {};
 	}
 
 	auto FPackageReads::Reap() -> void
@@ -142,7 +142,7 @@ namespace Durin
 				static_cast<int>(QueuePriority.load()),
 				std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Queued).count(),
 				PackagePath.GetView()));
-			if (!Canceled.load()) Result = Prepare(PackagePath, FileSize, Callbacks);
+			if (!Canceled.load()) Result = Prepare(PackagePath, FileSize);
 		}
 		catch (...)
 		{
@@ -162,7 +162,7 @@ namespace Durin
 	}
 
 	auto FPackageReads::Start(FAsyncPackage& Flight, EReadKind Kind,
-		const std::shared_ptr<FThreadEvent>& Progress) -> bool
+		const std::shared_ptr<FThreadEvent>& Progress, std::vector<FPackagePath>* CookedImports) -> bool
 	{
 		const auto& Path = Flight.Path;
 		const bool bPrediction = Kind == EReadKind::Prediction;
@@ -182,7 +182,8 @@ namespace Durin
 		// cannot occupy the last slot reserved for a targeted flush.
 		const size_t Limit = MaxOutstanding - (Kind == EReadKind::Flush ? 0 : 1) - (bPrediction ? 1 : 0);
 		if (Running.size() >= Limit) return false;
-		const auto Entry = FindPackageReadInfo(Path);
+		const bool Cooked = GetAssetRuntimeConfiguration().IsCooked();
+		const auto Entry = FindPackageReadInfo(Path, Cooked ? CookedImports : nullptr);
 		if (!Entry)
 		{
 			if (!bPrediction)
@@ -202,8 +203,8 @@ namespace Durin
 		Work->PackagePath = Path;
 		Work->ExecutionId = Flight.ExecutionId;
 		Work->FileSize = Size;
-		Work->bCookedInput = GetAssetRuntimeConfiguration().IsCooked();
-		Work->Callbacks = PreparationHooks;
+		Work->bCookedInput = Cooked;
+		Work->TestHooks = PreparationHooks;
 		Work->Progress = Progress;
 		Running.push_back(Work);
 		Flight.Work = Work;
@@ -229,7 +230,7 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} execution={}", Id, Root.ExecutionId));
 		if (bSync || Root.RootCount > 1 || Root.State != EState::Pending) return Id;
 		Fill();
-		if (Root.State != EState::Reading) return Id;
+		if (Root.State != EState::Reading || GetAssetRuntimeConfiguration().IsCooked()) return Id;
 		// Pin resident hints until admission. Speculative reads never gate readiness.
 		std::vector<FPackagePath> Hints;
 		if (FindPackageReadInfo(Path, &Hints))
@@ -254,13 +255,21 @@ namespace Durin
 		while (auto* Node = Take(Pending, [](auto*) { return true; }))
 		{
 			const auto Kind = FlushId ? FPackageReads::EReadKind::Flush : FPackageReads::EReadKind::Background;
-			if (!Reads.Start(*Node, Kind, Progress))
+			std::vector<FPackagePath> CookedImports;
+			if (!Reads.Start(*Node, Kind, Progress, &CookedImports))
 			{
 				Pending.insert(Pending.begin(), Node);
 				break;
 			}
 			Node->State = EState::Reading;
 			Reading.push_back(Node);
+			// CookedRegistry carries the package projection of the export directory.
+			// Require children on this same queue, including during targeted flushes.
+			if (!CookedImports.empty() && Node->Work)
+			{
+				std::ranges::sort(CookedImports);
+				if (!LinkDependencies(*Node, CookedImports)) return;
+			}
 		}
 	}
 

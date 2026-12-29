@@ -42,7 +42,7 @@ namespace Durin
 			std::function<void(const FPackagePath&)> BeforeRead;
 			std::function<void(const FPackagePath&, uint64 TrackedBytes)> AfterBulkBinding;
 		};
-		// Installed on the owner thread and copied into newly dispatched work.
+		// Installed on the owner thread. In-flight reads retain their own snapshot.
 		ENGINE_API auto SetPreparationHooksForTests(FPreparationTestHooks Hooks) -> void;
 	}
 
@@ -68,13 +68,12 @@ namespace Durin
 		uint64 ExecutionId = 0;
 		uint64 FileSize = 0;
 		bool bCookedInput = false;
-		AssetPrivate::FPreparationTestHooks Callbacks;
+		std::shared_ptr<const AssetPrivate::FPreparationTestHooks> TestHooks;
 		std::shared_ptr<FThreadEvent> Progress;
 		std::chrono::steady_clock::time_point Queued = std::chrono::steady_clock::now();
 
 		using FResult = std::expected<void, UnifiedError::FError>;
-		auto Prepare(const FPackagePath& Path, uint64 MaximumBytes,
-			const AssetPrivate::FPreparationTestHooks& Hooks) -> FResult;
+		auto Prepare(const FPackagePath& Path, uint64 MaximumBytes) -> FResult;
 		auto CheckGeneration() const -> FResult;
 		auto ReleaseStorage() -> void;
 
@@ -119,7 +118,7 @@ namespace Durin
 	public:
 		enum class EReadKind { Prediction, Background, Flush };
 		auto Start(FAsyncPackage& Package, EReadKind Kind,
-			const std::shared_ptr<FThreadEvent>& Progress) -> bool;
+			const std::shared_ptr<FThreadEvent>& Progress, std::vector<FPackagePath>* CookedImports = nullptr) -> bool;
 		auto Reap() -> void;
 		auto Drain() -> void;
 	private:

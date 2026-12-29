@@ -149,29 +149,41 @@ namespace Durin
 			return true;
 		}
 
-		auto Discover(FAsyncPackage& Node, std::span<const FPackagePath> Paths) -> void
+		// Directory discovery can overlap payload decoding. Only a completed
+		// summary can enter the setup barrier or participate in a cycle.
+		auto LinkDependencies(FAsyncPackage& Node, std::span<const FPackagePath> Paths) -> bool
 		{
 			// Resolve every identity before linking waiters. Fail collects unused nodes.
 			for (const auto& Path : Paths)
 			{
 				auto Child = FindOrInsert(Path, Path.GetPackageId());
-				if (!Child) return Fail(Node, std::move(Child.error()));
+				if (!Child)
+				{
+					Fail(Node, std::move(Child.error()));
+					return false;
+				}
 				Node.Dependencies.push_back(*Child);
 			}
-			Node.State = EState::Waiting;
 			for (auto* Child : Node.Dependencies)
 			{
 				if (Child->State == EState::Published) continue;
-				if (Child->State == EState::Waiting && Child->Phase == EPhase::Setup) HasBackEdge = CheckCycles = true;
 				Require(*Child, Node.Priority, FlushId);
 				Child->Waiters.push_back(&Node);
 			}
-			TryQueue(Node);
 			if (!Node.Predictions.empty())
 			{
 				Node.Predictions.clear();
 				Collect();
 			}
+			return true;
+		}
+
+		auto FinishSummary(FAsyncPackage& Node) -> void
+		{
+			Node.State = EState::Waiting;
+			for (auto* Child : Node.Dependencies)
+				if (Child->State == EState::Waiting && Child->Phase == EPhase::Setup) HasBackEdge = CheckCycles = true;
+			TryQueue(Node);
 		}
 
 		auto AdvanceTo(std::span<FAsyncPackage* const> Group, EPhase Next) -> void

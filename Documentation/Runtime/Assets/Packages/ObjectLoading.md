@@ -7,7 +7,7 @@ Last reviewed: 2026-12-29
 
 ## Binding ownership
 
-Engine normalizes serialized names before construction. Admission and preload
+Engine normalizes serialized names for the fields it admits. Admission and preload
 share a package-local schema binding for each declaring owner, field name and
 stored type. A binding selects a current, deprecated, removed or incompatible
 route. Instance cursors own field consumption and container positions.
@@ -26,7 +26,10 @@ A time slice can end between exports. The next slice resumes at the first
 unprepared export with the same bound types and property bindings.
 
 Canonicalization evidence uses stored positions before sorting renamed
-fields. Removed subtrees still undergo name repair and collision checks.
+fields. After identifying a removed authored field, the linker skips its
+value subtree. Descendant aliases produce no load evidence and cannot cause
+identity collisions. The discarded field still recommends a canonical resave.
+This does not relax wire validation or collisions within a visited sequence.
 Map keys and descendants of deprecated fields retain active imports without
 adding deprecated route evidence. Field ownership comes from the stream or
 nested tag.
@@ -35,8 +38,8 @@ inside a container. A native field contributes its own references regardless
 of reflected names. A shared target remains live if any admitted use survives.
 Private preparation and ordinary loading use the same admitted paths.
 Cooked loading rejects removed fields and requires the cooked projection.
-Audit evidence describes the package,
-including reused exports. PostLoad sees the deprecated fields actually consumed
+Load audit evidence covers visited tags, including reused exports.
+PostLoad sees the deprecated fields actually consumed
 by the object's archive.
 
 The file worker holds a package lease while reading, hashing and decoding
@@ -48,11 +51,6 @@ partial restoration leave external bytes unread. Same-size corruption can
 surface on first access without blocking unrelated fields. Binding failure aborts before skeleton creation.
 Later load failure retains ordinary resource-retirement ownership.
 
-Check main and bulk sizes and modification times across preparation, before
-construction and again after PostLoad. Cooperative writers respect the lease.
-An external rewrite preserving both size and timestamp can evade these checks.
-Refresh the catalog after replacing files externally.
-
 ## Package event graph
 
 Requests subscribe to roots in one CoreDObject graph. Each package owns
@@ -60,9 +58,17 @@ the decoded linker, exact import paths and resolved package edges for its
 execution. The graph indexes the resolved logical name by `FPackageId` and
 checks path equality before joining. An ID collision fails the conflicting
 request or importer and leaves the original execution intact. Predictions
-are optional and cannot force a join. Ordinary summary processing validates the schema before
-creating any objects. Resolving redirects here makes the final package the
-dependency. Cooked data also requires the declared hard package list.
+are optional and cannot force a join. Authored summaries admit the schema
+and resolve redirects before adding required dependencies. Cooked packages
+link required edges from the registry at read admission. The owner can
+start child reads while the parent is decoding. A reading package remains
+outside the setup barrier and cycle search until its summary completes.
+Unknown or newer unsupported custom versions fail before construction.
+Property identity collisions must prevent PostLoad and publication of the
+affected package. Callers cannot assume that no private object was constructed.
+Cooked summary processing still verifies the main image against the manifest
+and rejects disagreement between resolved import packages and scheduled
+edges before construction. Exact object paths remain necessary for binding.
 
 A package can start creating exports once its required closure has completed
 setup. Binding needs the target skeletons. An import can resolve an exact
@@ -82,7 +88,13 @@ The owner wakes importers when a prerequisite changes. An iterative low-link
 search identifies cycles during setup. Cycle peers create all skeletons
 before binding and never wait for a peer to publish. They coordinate phase
 readiness and check all input generations before exposing references.
-The owner checks each admitted physical locator against the catalog before
+The file worker captures main and companion sizes and modification times
+under the package read lease. The owner checks those stamps before construction
+and again before publication. A mismatch fails with `StaleData`. These probes
+cannot detect external edits that preserve both attributes. The lease excludes
+cooperating writers and field reads verify external payloads separately.
+Refresh the catalog after replacing files externally.
+The owner also checks each admitted physical locator against the catalog before
 construction. At publication it checks all locators under one shared registry
 lock through the visibility change. File IO, cleanup, failure propagation
 and change notifications run outside that lock. Resident reuse needs no

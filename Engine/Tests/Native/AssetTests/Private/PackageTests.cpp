@@ -5701,7 +5701,7 @@ TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 	}
 }
 
-TEST_F(FPackageAssetTests, RemovedContainersNormalizeNestedAliasesAndRejectCollisions)
+TEST_F(FPackageAssetTests, RemovedContainersIgnoreNestedAliasesAndCollisions)
 {
 	using namespace Durin;
 	for (bool Collision : {false, true})
@@ -5730,30 +5730,37 @@ TEST_F(FPackageAssetTests, RemovedContainersNormalizeNestedAliasesAndRejectColli
 				Members.push_back(std::move(Current));
 			}
 		}));
+		{
+			using namespace Durin::AssetPrivate;
+			auto Storage = FPreparedPackageResource::Read(Path, FindPackageExact(Path)->PhysicalPath, 1024 * 1024);
+			ASSERT_TRUE(Storage);
+			std::array<FPackageGraphSource, 1> Sources;
+			Sources.front().PackagePath = Path;
+			Sources.front().Storage = std::move(*Storage);
+			FPackageGraphPrepareOptions Options;
+			Options.AdmittedClasses = {DContainerMigrationAssetForTest::StaticClass(), DObject::StaticClass()};
+			std::vector<FPreparedPackageGraph> Graphs;
+			const auto Result = PreparePackageGraphs(Sources, Options, Graphs);
+			ASSERT_TRUE(Result) << FormatPackageGraphPrepareError(Result);
+			ASSERT_EQ(Graphs.size(), 1u);
+			auto* Prepared = Cast<DContainerMigrationAssetForTest>(Graphs.front().GetPackage()->FindTopLevelAsset(FName(Path.GetPackageName())));
+			ASSERT_TRUE(Prepared);
+			EXPECT_TRUE(Prepared->Values.empty());
+		}
 		RestartAssetRuntimeForTests();
 		FAssetLoadAudit Audit;
 		FScopedAssetLoadAudit Scope(Audit);
-		std::optional<UnifiedError::FError> Error;
-		auto* Loaded = LoadPackage(Path, &Error);
-		if (Collision)
-		{
-			ASSERT_FALSE(Loaded);
-			ASSERT_TRUE(Error);
-			EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile));
-			EXPECT_EQ(FindResidentPackage(Path), nullptr);
-			continue;
-		}
+		auto* Loaded = LoadPackage(Path);
 		ASSERT_TRUE(Loaded);
 		auto* Asset = Cast<DContainerMigrationAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
 		ASSERT_TRUE(Asset);
 		EXPECT_TRUE(Asset->Values.empty());
-		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), 1u);
-		EXPECT_EQ(Audit.CanonicalizationEvidence.front().StoredIdentity, "LegacyNestedValue");
+		EXPECT_TRUE(Audit.CanonicalizationEvidence.empty());
 		EXPECT_TRUE(Loaded->IsCanonicalResaveRecommended());
 	}
 }
 
-TEST_F(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonConstruction)
+TEST_F(FPackageAssetTests, CanonicalFieldIdentityCollisionsPreventPostLoadAndPublication)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
 	InitializeAssetTests();
@@ -9875,6 +9882,77 @@ namespace
 		ASSERT_TRUE(Value);
 		Source.CookedBulk = std::move(*Value);
 	}
+}
+
+TEST_F(FPackageAssetTests, CookedDirectorySchedulesRequiredImportsBeforeValues)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	const auto Root = Testing::CreateTestFixtureDirectory("CookedDirectory");
+	std::array<FPackagePath, 12> Paths;
+	std::array<DPackageAssetForTest*, Paths.size()> Assets{};
+	for (size_t I = 0; I < Paths.size(); ++I)
+	{
+		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/Chain{}", I), Paths[I]));
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[I], Assets[I]));
+		ASSERT_TRUE(SavePackage(Assets[I]->GetPackage()));
+	}
+	// Chain1 is required by both the root and a later member of the cycle.
+	Assets[3]->DefaultChild = Assets[1];
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	for (size_t I = 0; I < Paths.size(); ++I)
+	{
+		Assets[I]->ExternalReference = Assets[(I + 1) % Paths.size()];
+		ASSERT_TRUE(Cook.AddPackage(Assets[I]->GetPackage()));
+	}
+	ASSERT_TRUE(Testing::PublishCookFixture(Cook, Root));
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::NoFlags);
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/TestAssets/", .Root = Root / "Content/TestAssets"}};
+	Testing::FScopedMountRegistryFixture RuntimeMounts(Definitions);
+	ASSERT_TRUE(RuntimeMounts.IsValid()) << RuntimeMounts.GetError();
+	auto Runtime = FAssetRuntimeConfiguration::Authored();
+	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Root, Runtime));
+	ASSERT_TRUE(InitializeAssetRuntime(std::move(Runtime)));
+	std::optional<UnifiedError::FError> Error;
+	const auto File = Root / "Content/TestAssets/Chain1.dasset";
+	auto Bytes = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Bytes && !Bytes->empty());
+	Bytes->back() ^= std::byte{1};
+	WriteTestBytes(File, *Bytes);
+	EXPECT_EQ(LoadPackage(Paths.front(), &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile)) << Error->ToString();
+	for (const auto& Path : Paths) EXPECT_EQ(FindResidentPackage(Path), nullptr);
+	Bytes->back() ^= std::byte{1};
+	WriteTestBytes(File, *Bytes);
+
+	// The grandchild must start while the root is still blocked before reading.
+	FScopedPreparationGate Scope;
+	auto Reads = std::make_shared<std::atomic_uint32_t>(0);
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Scope.Gate, Paths, Reads](const auto& Path) {
+		if (Path == Paths.front()) Gate->Block();
+		if (Path == Paths[1]) ++*Reads;
+		if (Path == Paths[2]) Gate->Release.Trigger();
+	}});
+	auto* Loaded = LoadPackage(Paths.front(), &Error);
+	ASSERT_TRUE(Loaded) << (Error ? Error->ToString() : "");
+	EXPECT_TRUE(Scope.Gate->Entered.IsTriggered());
+	EXPECT_FALSE(Scope.Gate->TimedOut.load());
+	EXPECT_EQ(Reads->load(), 1u);
+	auto* First = Cast<DPackageAssetForTest>(Loaded->FindTopLevelAsset(FName(Paths.front().GetPackageName())));
+	auto* Current = First;
+	for (size_t I = 0; I < Paths.size(); ++I)
+	{
+		ASSERT_TRUE(Current);
+		EXPECT_EQ(Current->GetPackage()->GetPackagePathIdentity(), Paths[I]);
+		if (I == 3) EXPECT_EQ(Current->DefaultChild.Get(), First->ExternalReference.Get());
+		Current = Cast<DPackageAssetForTest>(Current->ExternalReference.Get());
+	}
+	EXPECT_EQ(Current, First);
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::NoFlags);
+	ASSERT_TRUE(InitializeAssetRuntime());
 }
 
 TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)

@@ -189,9 +189,13 @@ Shutdown drains outstanding work. A retry after retirement gets a new execution.
 
 The Core file I/O pool runs independently of the CPU task scheduler during
 startup. Read admission reserves capacity for demand and targeted flushes.
-Catalog dependency hints may start speculative reads. Only imports accepted
-by the linker require progress. An unused hint cannot delay completion or
-publish a package. A blocked read does not gate all summaries or ready siblings.
+Authored catalog hints may start speculative reads. Only imports accepted
+by the authored linker require progress. An unused hint cannot delay completion
+or publish a package. Cooked reads instead enqueue required imports from the
+[Cooked registry](AssetPackages.md#linker-tables-and-canonical-values) when
+admitting each file read. This applies transitively to asynchronous requests
+and targeted flushes, within the same read slots and priority queues.
+A blocked read does not gate all summaries or ready siblings.
 
 The pipeline counts each physical read once across roots. Aggregate bytes
 are diagnostic only. Background and synchronous loads use the same per-file

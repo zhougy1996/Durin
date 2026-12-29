@@ -19,7 +19,7 @@ configuration before `InitializeDObjectClasses()` registers reflected types and 
 The singleton starts with requests closed; its construction does not initialize
 the runtime. First initialization installs configuration without accessing
 reflected classes or loading default assets. In the Cooked domain it first
-publishes the catalog and references from the registry index bound by the v3
+publishes the catalog and references from the registry index bound by the
 Cook manifest. Startup verifies the index and records each package's digest
 and extension. Cook publication and Game Export check for conflicting main
 files. Cooked startup and loading use the registered path and ignore unlisted
@@ -484,7 +484,12 @@ come from the export table.
 Both full and metadata payload reads look up each reference in the export's
 sorted directory slice during decoding. Each declared entry must occur at
 least once and every dependency must be declared. Directory-only reads cannot
-check payload agreement. [Asset Residency](AssetResidency.md) defines loadable
+check payload agreement. When creating a new Cook save plan, Engine reads
+the emitted directory after remapping imports. It requires the set of package
+paths targeted by import commands across all exports to equal the hard list
+in the front matter. Local exports, soft references and build inputs add no
+edges. The manifest-bound registry carries that list, including for reused
+outputs. [Asset Residency](AssetResidency.md) defines loadable
 flags.
 
 Discovery stops at `ImportOffset`. Only the summary, Names and Registry
@@ -744,16 +749,17 @@ The private implementation separates stage inputs and failure ownership:
 | `AssetPackageInspection.cpp` | Package and companion bytes with mounted identity. | Validate bytes or return metadata, export identities, bulk descriptors and reference edges without constructing objects. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
-| `AssetPackageLinkerSchema.cpp` | Name fixups and direct property queries against Engine-owned linker tables. | Normalize identities before skeleton construction and reject alias collisions. One property-matching rule serves linker admission and the load Archive; source bytes and live objects remain unchanged. |
+| `AssetPackageLinkerSchema.cpp` | Name fixups and direct property queries against Engine-owned linker tables. | Normalize visited identities and reject alias collisions. Linker admission and the load Archive share one property-matching rule. |
 
 The linker loader retains schema admission, skeleton construction, value application
 and graph lifetime ownership. Both live loading and private graph preparation use
-the same reflection identity preparation before those phases; schema helpers do
-not construct objects, publish packages or own load rollback.
+the same rules for reflection identities. Schema helpers leave construction,
+publication and rollback to the loader.
 
-`FixupSerializedNames` resolves aliases before construction, including
-the owners, names and types of nested tags. It records original identities
-and rejects collisions within a tag sequence. Redirects replace handles along
+The linker resolves aliases for owners, names and types of visited tags.
+It records original identities and rejects collisions within a tag sequence.
+[Schema admission](ObjectLoading.md#binding-ownership) stops at removed authored
+fields. Stored descendants still undergo structural decoding. Redirects replace handles along
 changed type paths while other linkers retain their original types. Inspection
 and loading share the stored type signature formatter. `ResolveTag` uses current
 reflection and the stored property tag for admission, application, dependency
@@ -881,7 +887,7 @@ applied. Missing fields keep constructor defaults. Authored fields absent from
 a known declaring type are discarded, including fields in nested structs and
 containers. Discarding a tag suppresses assignment even when its import was scheduled.
 A current property or explicit historical route is never treated as removed
-when its type is incompatible. Unknown classes or declaring types,
+when its type is incompatible. For admitted data, unknown classes or declaring types,
 incompatible recursive types, duplicate Map keys, malformed references,
 serializer callback rejection, or unavailable loading operations fail the complete load rather
 than partially publishing state.

@@ -215,7 +215,6 @@ namespace Durin::AssetPrivate
 			std::unique_ptr<FExportWork> Work;
 		};
 
-		// Removed subtrees still participate in identity repair and collision checks.
 		// Deprecated ancestors and map keys suppress deprecated evidence, but retain imports.
 		enum class EFieldUse { Active, SuppressDeprecated, Removed };
 
@@ -243,8 +242,9 @@ namespace Durin::AssetPrivate
 					if (Class && !Tag.bNative && (!Owner || !Class->IsChildOf(Owner)))
 						return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
 							std::format("Invalid declaring class {} for field {}.", Tag.DeclaringType, Tag.FieldName)});
-					const auto ChildUse = Use == EFieldUse::Removed ? Use : Admit(Tag, Class != nullptr, Use);
+					const auto ChildUse = Admit(Tag, Class != nullptr, Use);
 					if (Load.IsError()) return;
+					if (ChildUse == EFieldUse::Removed) continue;
 					PrepareValue(Tag.Type, Tag.Value, ChildUse, FieldPath);
 					if (Load.IsError()) return;
 				}
@@ -295,7 +295,7 @@ namespace Durin::AssetPrivate
 					{
 						const auto Kind = Parameters[Side].GetKind();
 						if (Kind != K::Struct && Kind != K::Array && Kind != K::FixedArray && Kind != K::Map
-							&& (Kind != K::HardReference || Use == EFieldUse::Removed)) continue;
+							&& Kind != K::HardReference) continue;
 						const auto ChildUse = Parameters.size() == 2 && Side == 0 && Use == EFieldUse::Active
 							? EFieldUse::SuppressDeprecated : Use;
 						for (size_t Index = Side; Index < Value.Elements.size(); Index += Parameters.size())
@@ -308,7 +308,7 @@ namespace Durin::AssetPrivate
 					break;
 				}
 				case K::HardReference:
-					if (Use != EFieldUse::Removed && Value.Reference.IsImport())
+					if (Value.Reference.IsImport())
 					{
 						const ObjectPackage::FPackageImport* Import = nullptr;
 						if (!Application.Linker.TryGetImport(Value.Reference, Import) || !Import)

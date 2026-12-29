@@ -342,7 +342,13 @@ namespace Durin
 				if (auto Result = PrepareSummary(Current.Path, Current, Dependencies, Deadline); !Result)
 					return Fail(std::move(Result.error()));
 				if (HasPendingExports(*Current.Linker)) Loader.Resume(Current);
-				else Loader.Discover(Current, Dependencies);
+				else if (Current.Work->bCookedInput)
+				{
+					if (!std::ranges::equal(Dependencies, Current.Dependencies, {}, std::identity{}, &FAsyncPackage::Path))
+						return Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Cooked imports disagree with the registry."});
+					Loader.FinishSummary(Current);
+				}
+				else if (Loader.LinkDependencies(Current, Dependencies)) Loader.FinishSummary(Current);
 				return true;
 			}
 
