@@ -147,7 +147,7 @@ def test_system_policy_does_not_authorize_optional_dlls_or_wildcard_api_sets():
     names = policy["SystemLibraries"] + policy["ApiSetContracts"]
     assert len(names) == len(set(names))
     assert all(n == n.lower() and "/" not in n and "\\" not in n and "*" not in n for n in names)
-    assert "ucrtbase.dll" in names and "kernel32.dll" in names
+    assert {"ucrtbase.dll", "kernel32.dll", "icu.dll", "imm32.dll"} <= set(policy["SystemLibraries"])
     assert "vulkan-1.dll" not in names and "tracyclient.dll" not in names
     assert not set(policy["ReleaseCRTLibraries"]) & set(names)
     assert "api-ms-win-optional-fixture-l1-1-0.dll" not in names

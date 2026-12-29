@@ -13,6 +13,8 @@
     "dwmapi.dll",
     "dwrite.dll",
     "gdi32.dll",
+    "icu.dll",
+    "imm32.dll",
     "kernel32.dll",
     "ole32.dll",
     "secur32.dll",
@@ -55,6 +57,7 @@
   "SystemDirectoryProbeAuthorizesImport": false,
   "ApiSetPrefixAuthorizesImport": false,
   "Provenance": [
+    "https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-",
     "https://learn.microsoft.com/en-us/windows/win32/apiindex/windows-apisets",
     "https://learn.microsoft.com/en-us/windows/win32/apiindex/detect-api-set-availability",
     "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
