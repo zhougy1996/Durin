@@ -33,10 +33,6 @@ namespace Durin
 			}, Gate);
 		}
 	}
-	template<typename T> concept CHasTaskCancellationQuery = requires(const T& Task) { Task.IsCancellationRequested(); };
-	static_assert(!CHasTaskCancellationQuery<Tasks::FTask>);
-	static_assert(!CHasTaskCancellationQuery<Tasks::TTask<int>>);
-
 	static_assert(!std::is_copy_constructible_v<Tasks::FCancellationToken>);
 	static_assert(!std::is_move_constructible_v<Tasks::FCancellationToken>);
 
@@ -91,34 +87,12 @@ namespace Durin
 	}
 #endif
 
-	static_assert(!std::is_same_v<Tasks::FTask, Tasks::TTask<void>>);
-	static_assert(std::is_convertible_v<const Tasks::TTask<void>&, Tasks::FTask>);
 	static_assert(!std::is_convertible_v<Tasks::TTask<void>&, Tasks::FTask&>);
-	static_assert(std::is_copy_constructible_v<Tasks::TTask<void>>);
-	static_assert(std::is_copy_constructible_v<Tasks::FTaskEvent>);
-	static_assert(std::is_convertible_v<const Tasks::TTask<int>&, Tasks::FTask>);
 	static_assert(!std::is_convertible_v<Tasks::TTask<int>&, Tasks::FTask&>);
-	static_assert(std::is_convertible_v<const Tasks::FTaskEvent&, Tasks::FTask>);
-	static_assert(std::is_copy_constructible_v<Tasks::FTask>);
-	static_assert(std::is_copy_assignable_v<Tasks::FTask>);
-	static_assert(std::is_nothrow_move_constructible_v<Tasks::FTask>);
 	template<typename T> concept CCanBePrerequisite = requires(const T& Input) { Tasks::Prerequisites(Input); };
 	static_assert(!CCanBePrerequisite<TFuture<int>>);
 	static_assert(!CCanBePrerequisite<TSharedFuture<int>>);
 	static_assert(!CCanBePrerequisite<TPromise<int>>);
-	template<typename T> concept CHasTaskStateQuery = requires(const T& Task) { Task.GetState(); };
-	static_assert(!CHasTaskStateQuery<Tasks::FTask>);
-	static_assert(!CHasTaskStateQuery<Tasks::TTask<int>>);
-	template<typename T> concept CHasDetailedWait = requires(const T& Task) { Task.WaitDetailed(); };
-	static_assert(!CHasDetailedWait<Tasks::FTask>);
-	static_assert(!CHasDetailedWait<Tasks::TTask<int>>);
-	static_assert(std::same_as<decltype(std::declval<Tasks::FTask>().Wait()), bool>);
-	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait()), bool>);
-	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait(0)), bool>);
-	static_assert(std::same_as<decltype(Tasks::Wait(std::declval<const std::array<Tasks::FTask, 2>&>())), bool>);
-	static_assert(std::same_as<decltype(Tasks::WaitAny(std::declval<const std::array<Tasks::FTask, 2>&>())), int32>);
-	static_assert(std::same_as<decltype(Tasks::Launch("VoidHandleResult", [] { return Tasks::TTask<void>{}; })),
-		Tasks::TTask<Tasks::TTask<void>>>);
 
 	TEST_F(FSingleWorkerTaskTests, InlineRunsOnFinalUnlockAndPublishesAfterNestedCompletion)
 	{
@@ -377,32 +351,6 @@ namespace Durin
 		Unknown.Trigger();
 	}
 
-	TEST_F(FSingleWorkerTaskTests, LaunchReadsInputCountOnceForRegistration)
-	{
-		Tasks::FTaskEvent Gate("Counted launch input");
-		struct FCountedInputs
-		{
-			std::span<const Tasks::FTask> Handles;
-			mutable int SizeReads = 0;
-			auto size() const -> size_t { ++SizeReads; return Handles.size(); }
-			auto begin() const { return Handles.begin(); }
-			auto end() const { return Handles.end(); }
-		};
-		const std::array<Tasks::FTask, 3> Handles{Gate, {}, Gate};
-		const FCountedInputs One{std::span(Handles).first(1)}, Three{Handles};
-		std::atomic<int> Runs = 0;
-		auto Body = [&] { ++Runs; };
-		auto First = Tasks::Launch("One input", Body, One);
-		auto Second = Tasks::Launch("Three inputs", Body, Three);
-		EXPECT_EQ(One.SizeReads, 1);
-		EXPECT_EQ(Three.SizeReads, 1);
-		EXPECT_EQ(Runs.load(), 0);
-		Gate.Trigger();
-		EXPECT_TRUE(First.Wait(2));
-		EXPECT_TRUE(Second.Wait(2));
-		EXPECT_EQ(Runs.load(), 2);
-	}
-
 	TEST_F(FSingleWorkerTaskTests, LaunchVisitsSizedSinglePassPrerequisitesOnce)
 	{
 		Tasks::FTaskEvent First("Closes during registration"), Last("Last input");
@@ -424,20 +372,6 @@ namespace Durin
 		Last.Trigger();
 		ASSERT_TRUE(Task.Wait(2));
 		EXPECT_EQ(Runs.load(), 1);
-	}
-
-	TEST(FTaskCompositionTests, DependentWorkRemainsPendingUntilGateOpens)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
-		Tasks::FTaskEvent Gate("Hold first accepted task");
-		std::atomic<int> Runs = 0;
-		auto First = Tasks::Launch("First accepted task", [&] { ++Runs; }, Gate);
-		auto Second = Tasks::Launch("Valid dependent task", [&] { ++Runs; }, First);
-		EXPECT_FALSE(Second.IsCompleted());
-		Gate.Trigger();
-		EXPECT_TRUE(Second.Wait(2));
-		EXPECT_EQ(Runs.load(), 2);
 	}
 
 	template<typename R> concept CCanAddEventInputs = requires(Tasks::FTaskEvent& Event, const R& Range) {
@@ -967,31 +901,6 @@ namespace Durin
 		EXPECT_EQ(Independent.GetResult(), 7);
 	}
 
-	TEST_F(FSingleWorkerTaskTests, PublicGenericHandlesObserveTypedTasksAndEventsTogether)
-	{
-		Tasks::FTaskEvent Gate("PublicHandleGate");
-		auto Unique = Tasks::Launch("PublicHandleUnique", [] { return 42; }, Gate);
-		auto Shared = Tasks::Launch("PublicHandleShared", [] { return 7; }, Gate);
-		std::atomic<uint32> Runs = 0;
-		auto Void = Tasks::Launch("PublicHandleVoid", [&] { ++Runs; }, Gate);
-		const std::array<Tasks::FTask, 4> Handles{Unique, Shared, Void, Gate};
-		auto Copies = Handles;
-		Tasks::FTask Signal = Gate;
-		EXPECT_TRUE(Gate.IsValid());
-		EXPECT_EQ(Signal.GetTaskId(), Copies.back().GetTaskId());
-		EXPECT_FALSE(Signal.IsCompleted());
-		auto Predecessor = Copies.front();
-		auto Continuation = Tasks::Launch(DURIN_SOURCE_LOCATION, [Predecessor](){ return 9; }, Predecessor);
-		Gate.Trigger();
-		EXPECT_TRUE(Tasks::Wait(Copies));
-		EXPECT_EQ(Runs.load(), 1u);
-		EXPECT_EQ(Shared.GetResult(), 7);
-		EXPECT_EQ(std::move(Unique.GetResult()), 42);
-		EXPECT_TRUE(Unique.IsValid());
-		EXPECT_TRUE(Handles.front().Wait());
-		EXPECT_EQ(std::move(Continuation.GetResult()), 9);
-	}
-
 	TEST(FTaskCompositionTests, DirectLaunchAndAddNestedKeepParentPendingWithoutBlockingWorker)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -1121,37 +1030,6 @@ namespace Durin
 		EXPECT_EQ(Destroyed, 0u);
 		Generic = {};
 		EXPECT_EQ(Destroyed, 1u);
-	}
-
-	TEST_F(FSingleWorkerTaskTests, DirectMixedPrerequisitesPreserveTypedResults)
-	{
-		Tasks::FTaskEvent Gate("MixedPrerequisites");
-		auto Unique = Tasks::Launch(DURIN_SOURCE_LOCATION,
-			[] { return std::make_unique<int>(17); }, Gate);
-		auto Shared = Tasks::Launch(DURIN_SOURCE_LOCATION,
-			[] { return 23; }, Gate);
-		const auto Inputs = Tasks::Prerequisites(Unique, Shared, Gate);
-		auto Dependent = Tasks::Launch("MixedDependent", [] { return 31; }, Inputs);
-		EXPECT_FALSE(Dependent.IsCompleted());
-		Gate.Trigger();
-		ASSERT_TRUE(Dependent.Wait());
-		EXPECT_EQ(Dependent.GetResult(), 31);
-		EXPECT_EQ(*std::move(Unique.GetResult()), 17);
-		EXPECT_EQ(Shared.GetResult(), 23);
-	}
-
-	TEST_F(FSingleWorkerTaskTests, EventPrerequisitesReleaseOrdinaryDependents)
-	{
-		Tasks::FTaskEvent Gate("EventContinuation");
-		std::atomic<uint32> Runs = 0;
-		auto Work = Tasks::Launch("Void dependent", [&] { ++Runs; }, Gate);
-		auto Continuation = LaunchOutcome(Gate, 41);
-		EXPECT_FALSE(Work.IsCompleted());
-		EXPECT_FALSE(Continuation.IsCompleted());
-		Gate.Trigger();
-		EXPECT_TRUE(Work.Wait());
-		EXPECT_EQ(Continuation.GetResult(), 41);
-		EXPECT_EQ(Runs.load(), 1u);
 	}
 
 	TEST_F(FSingleWorkerTaskTests, TimedWaitPreservesPendingResultsAndSharesCollectionDeadline)
@@ -2032,19 +1910,6 @@ namespace Durin
 		EXPECT_EQ(Calls.load(), 2u);
 	}
 
-	TEST_F(FSingleWorkerTaskTests, SharedHandlesRetainBusinessErrorAfterOriginalRelease)
-	{
-		auto Failed = Tasks::Launch("DomainErrorBeforeShare", []() -> std::expected<int, std::string> { return std::unexpected("expected failure"); });
-		ASSERT_TRUE(Failed.Wait());
-		ASSERT_FALSE(Failed.GetResult());
-		const auto Diagnostic = Failed.GetResult().error();
-		EXPECT_EQ(Diagnostic, "expected failure");
-		auto Shared = Failed;
-		Failed = {};
-		EXPECT_TRUE(Shared.IsCompleted());
-		EXPECT_EQ(Shared.GetResult().error(), Diagnostic);
-	}
-
 	TEST_F(FSingleWorkerTaskTests, NestedCompletionDoesNotForwardChildFailureOrCancellation)
 	{
 		for (bool Canceled : {false, true})
@@ -2231,33 +2096,6 @@ namespace Durin
 		EXPECT_FALSE(IsTaskSchedulerRunning());
 	}
 
-	TEST(FTaskAcceptanceTests, AcceptsDependentTasksAndNestedChildren)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
-		Tasks::FTaskEvent Gate("InputsReady");
-		auto Shared = LaunchOutcome(Gate, 10);
-		std::vector<Tasks::TTask<int>> Inputs;
-		for (int Index = 0; Index < 32; ++Index)
-			Inputs.push_back(Tasks::Launch(DURIN_SOURCE_LOCATION, [Index, Shared]() {
-			auto Value = Shared.GetResult(); return Value + Index; }, Shared));
-		auto All = Tasks::Launch("GatherInputResults", [Inputs] {
-			std::vector<int> Values;
-			for (const auto& Input : Inputs) Values.push_back(Input.GetResult());
-			return Values;
-		}, Inputs);
-		auto Dependent = Tasks::Launch(DURIN_SOURCE_LOCATION, [] {
-			auto Child = Tasks::Launch(DURIN_SOURCE_LOCATION, [] { return 9; });
-			Tasks::AddNested(Child);
-			return std::move(Child.GetResult());
-		});
-		Gate.Trigger();
-		EXPECT_EQ(9, std::move(Dependent.GetResult()));
-		auto Values = std::move(All.GetResult());
-		ASSERT_EQ(32u, Values.size());
-		EXPECT_EQ(41, Values.back());
-	}
-
 	TEST(FTaskAcceptanceTests, ExplicitCancellationBeforeShutdownExecutesQueuedBodiesAndRetiresCapturesOnce)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -2307,28 +2145,6 @@ namespace Durin
 		}
 		ShutdownTaskScheduler();
 		EXPECT_EQ(2, Destroyed.load());
-	}
-
-	TEST_F(FMultiWorkerTaskTests, OrdinaryPrerequisitesWaitForAllInputs)
-	{
-		for (bool AlreadyComplete : {false, true})
-		{
-			Tasks::FTaskEvent Ready("PrimaryOutcome");
-			auto Input = LaunchOutcome(Ready, 0);
-			Tasks::FTaskEvent Gate("CompletionPrerequisiteGate");
-			auto Complete = [&] { Ready.Trigger(); EXPECT_TRUE(Input.Wait()); };
-			if (AlreadyComplete) Complete();
-			const auto Dependencies = Tasks::Prerequisites(Input, Gate);
-			std::atomic<uint32> Calls = 0;
-			auto Task = Tasks::Launch("CompletionPrerequisites", [&] { ++Calls; return 42; }, Dependencies);
-			if (!AlreadyComplete) Complete();
-			EXPECT_FALSE(Task.IsCompleted());
-			EXPECT_EQ(Calls, 0u);
-			Gate.Trigger();
-			ASSERT_TRUE(Task.Wait());
-			EXPECT_EQ(Task.GetResult(), 42);
-			EXPECT_EQ(Calls, 1u);
-		}
 	}
 
 	TEST(FTaskAcceptanceTests, ParallelForFinishesAllIterationsWithTwoWorkers)

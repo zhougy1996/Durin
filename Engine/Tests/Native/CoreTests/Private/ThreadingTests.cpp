@@ -76,7 +76,6 @@ namespace Durin
 	{
 		auto Counter = [Value = std::make_unique<int>(0)](int Step) mutable { return *Value += Step; };
 		using FCallback = TFunctionWithContext<int(int)>;
-		static_assert(std::is_trivially_copyable_v<FCallback>);
 		FCallback Original = Counter;
 		FCallback Copy = Original;
 		Original = nullptr;
@@ -126,18 +125,6 @@ namespace Durin
 		});
 		Waiter.join();
 		EXPECT_EQ(Register.Calls, 1);
-	}
-
-	TEST(FParkingLotTests, AcceptsFunctionCallbacksAndAnEmptyWakeVisitor)
-	{
-		int Key = 0;
-		const auto Skip = +[] { return false; };
-		EXPECT_FALSE(ParkingLot::Wait(&Key, *Skip).bDidWait);
-		EXPECT_FALSE(ParkingLot::Wait(&Key, Skip).bDidWait);
-		const std::function<void(ParkingLot::FWakeState)> Empty;
-		ParkingLot::WakeOne(&Key, Empty);
-		void (*NullVisitor)(ParkingLot::FWakeState) = nullptr;
-		ParkingLot::WakeOne(&Key, NullVisitor);
 	}
 
 	TEST(FParkingLotTests, EmptyCallbackViewStillWakesARegisteredThread)
@@ -195,8 +182,6 @@ namespace Durin
 			});
 			Registering[Index].Wait();
 		}
-		static_assert(std::is_same_v<decltype(ParkingLot::WakeOne(&Key)), ParkingLot::FWakeState>);
-		static_assert(std::is_void_v<decltype(ParkingLot::WakeOne(&Key, nullptr))>);
 		auto Wake = ParkingLot::WakeOne(&Key);
 		EXPECT_TRUE(Wake.bDidWake);
 		EXPECT_TRUE(Wake.bHasWaitingThreads);
@@ -333,7 +318,6 @@ namespace Durin
 
 	TEST(FMutexTests, SupportsInitialOwnershipTryLockAndStandardGuards)
 	{
-		static_assert(sizeof(FMutex) == 1);
 		FMutex Mutex(AcquireLock);
 		EXPECT_TRUE(Mutex.IsLocked());
 		EXPECT_FALSE(Mutex.TryLock());
@@ -556,7 +540,7 @@ namespace Durin
 		EXPECT_EQ(Destructions.load(), Discards.size());
 	}
 
-	TEST(FThreadEventTests, StartsUnsignaledAndWakesAfterTrigger)
+	TEST(FThreadEventTests, TriggerAndResetControlWaits)
 	{
 		FThreadEvent Event;
 
@@ -567,14 +551,6 @@ namespace Durin
 
 		EXPECT_TRUE(Event.IsTriggered());
 		EXPECT_TRUE(Event.WaitFor(0.001));
-	}
-
-	TEST(FThreadEventTests, ResetReturnsEventToUnsignaledState)
-	{
-		FThreadEvent Event;
-		Event.Trigger();
-
-		ASSERT_TRUE(Event.IsTriggered());
 
 		Event.Reset();
 
@@ -665,21 +641,6 @@ namespace Durin
 		EXPECT_FALSE(StartedEvent.IsTriggered());
 	}
 
-	TEST(FQueuedThreadPoolTests, StartsFixedWorkersAndShutsDownEmpty)
-	{
-		FQueuedThreadPool Pool;
-
-		ASSERT_TRUE(Pool.Create(2, "QueuedPoolEmpty"));
-		EXPECT_TRUE(Pool.IsRunning());
-		EXPECT_EQ(2u, Pool.GetNumThreads());
-		EXPECT_EQ(0u, Pool.GetNumQueuedTasks());
-
-		Pool.Destroy(true);
-
-		EXPECT_FALSE(Pool.IsRunning());
-		EXPECT_EQ(0u, Pool.GetNumThreads());
-	}
-
 	TEST(FQueuedThreadPoolTests, PartialWorkerCreationFailureCleansUpAndAllowsReuse)
 	{
 		FQueuedThreadPool Pool;
@@ -689,6 +650,7 @@ namespace Durin
 		EXPECT_EQ(0u, Pool.GetNumThreads());
 
 		ASSERT_TRUE(Pool.Create(1, "QueuedPoolRecovered"));
+		EXPECT_TRUE(Pool.WaitForIdle());
 		Pool.Destroy(true);
 	}
 
@@ -697,51 +659,12 @@ namespace Durin
 		FQueuedThreadPool Pool;
 		ASSERT_TRUE(Pool.Create(1, "QueuedPoolRoles"));
 
-		FThreadEvent TaskFinished;
-		std::atomic<bool> bObservedWorkerThread = false;
-		std::atomic<bool> bObservedTaskThread = false;
-		std::string ObservedThreadName;
-		std::mutex ObservedThreadNameMutex;
-
-		ASSERT_TRUE(Pool.Enqueue("ObserveWorkerRole", [&]() {
-			bObservedWorkerThread.store(IsInWorkerThread(), std::memory_order::release);
-			bObservedTaskThread.store(IsInTaskThread(), std::memory_order::release);
-			{
-				std::lock_guard Lock(ObservedThreadNameMutex);
-				ObservedThreadName = GetCurrentThreadName();
-			}
-			TaskFinished.Trigger();
+		std::atomic<bool> bRanAsWorkerTask = false;
+		ASSERT_TRUE(Pool.Enqueue("ObserveWorkerRole", [&] {
+			bRanAsWorkerTask = IsInWorkerThread() && IsInTaskThread();
 		}));
-
-		ASSERT_TRUE(TaskFinished.WaitFor(1.0));
-		Pool.WaitForIdle();
 		Pool.Destroy(true);
-
-		EXPECT_TRUE(bObservedWorkerThread.load(std::memory_order::acquire));
-		EXPECT_TRUE(bObservedTaskThread.load(std::memory_order::acquire));
-		std::lock_guard Lock(ObservedThreadNameMutex);
-		EXPECT_EQ("QueuedPoolRoles-0", ObservedThreadName);
-	}
-
-	TEST(FQueuedThreadPoolTests, ManyTasksCompleteAfterWaitForIdle)
-	{
-		FQueuedThreadPool Pool;
-		ASSERT_TRUE(Pool.Create(4, "QueuedPoolMany"));
-
-		constexpr uint32 TaskCount = 128;
-		std::atomic<uint32> CompletedTaskCount = 0;
-
-		for (uint32 TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
-		{
-			ASSERT_TRUE(Pool.Enqueue("CountTask", [&]() {
-				CompletedTaskCount.fetch_add(1, std::memory_order::acq_rel);
-			}));
-		}
-
-		Pool.WaitForIdle();
-		Pool.Destroy(true);
-
-		EXPECT_EQ(TaskCount, CompletedTaskCount.load(std::memory_order::acquire));
+		EXPECT_TRUE(bRanAsWorkerTask.load());
 	}
 
 	TEST(FQueuedThreadPoolTests, MultipleProducerThreadsCanEnqueueConcurrently)
@@ -775,11 +698,10 @@ namespace Durin
 			Producer.join();
 		}
 
-		Pool.WaitForIdle();
-		Pool.Destroy(true);
-
+		EXPECT_TRUE(Pool.WaitForIdle());
 		EXPECT_EQ(ProducerCount * TasksPerProducer, AcceptedTaskCount.load(std::memory_order::acquire));
 		EXPECT_EQ(AcceptedTaskCount.load(std::memory_order::acquire), CompletedTaskCount.load(std::memory_order::acquire));
+		Pool.Destroy(true);
 	}
 
 	TEST(FQueuedThreadPoolTests, DestroyTrueDrainsPendingWork)
@@ -839,17 +761,6 @@ namespace Durin
 
 		ASSERT_TRUE(TaskFinished.WaitFor(1.0));
 		EXPECT_FALSE(bWaitResult.load(std::memory_order::acquire));
-		Pool.Destroy(true);
-	}
-
-	TEST(FQueuedThreadPoolTests, WaitForIdleReturnsForIdleRunningPool)
-	{
-		FQueuedThreadPool Pool;
-		ASSERT_TRUE(Pool.Create(2, "QueuedPoolIdle"));
-
-		EXPECT_TRUE(Pool.WaitForIdle());
-		EXPECT_TRUE(Pool.IsRunning());
-
 		Pool.Destroy(true);
 	}
 

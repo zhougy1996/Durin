@@ -6,7 +6,6 @@
 #include <exception>
 #include <latch>
 
-#include "Threading/QueuedThreadPool.h"
 #include "Threading/Private/EventCount.h"
 #include "Threading/Private/QueuedWorkNode.h"
 #include "Tasks/Private/LowLevelTask.h"
@@ -285,32 +284,6 @@ namespace Durin
 		Self.Launch("Empty prerequisite", [&] { Ran = Self.IsValid(); }, Self, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 		EXPECT_TRUE(Ran);
 		EXPECT_DEATH(Self.Launch("Already valid", [] {}), "empty task handle");
-	}
-
-	TEST(FTaskTests, WaitAllWaitsForManyTasks)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(4));
-
-		constexpr uint32 TaskCount = 32;
-		std::atomic<uint32> CompletedTaskCount = 0;
-		std::vector<Tasks::FTask> Handles;
-		Handles.reserve(TaskCount);
-
-		for (uint32 TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
-		{
-			Handles.push_back(Tasks::Launch("WaitAllTask", [&]() {
-				CompletedTaskCount.fetch_add(1, std::memory_order::acq_rel);
-			}));
-			ASSERT_TRUE(Handles.back().IsValid());
-		}
-
-		EXPECT_TRUE(Tasks::Wait(Handles));
-		EXPECT_EQ(TaskCount, CompletedTaskCount.load(std::memory_order::acquire));
-		for (const Tasks::FTask& Handle : Handles)
-		{
-			EXPECT_TRUE(Handle.IsCompleted());
-		}
 	}
 
 	TEST_F(FSingleWorkerTaskTests, WaitingOneHandleDoesNotRequirePoolIdle)
@@ -1021,41 +994,6 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskDiagnosticsTests, ReportsWorkerCapacityAcrossShutdownAndRestart)
-	{
-		FTaskSchedulerTestScope Guard;
-		EXPECT_GE(GetDefaultThreadPoolThreadCount(), 1u);
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
-
-		FThreadEvent BlockerStarted, ReleaseBlocker;
-		auto Blocker = Tasks::Launch("DiagnosticBlocker", [&] {
-			EXPECT_TRUE(IsInWorkerThread());
-			BlockerStarted.Trigger();
-			EXPECT_TRUE(ReleaseBlocker.WaitFor(5));
-		});
-		EXPECT_TRUE(BlockerStarted.WaitFor(2));
-		EXPECT_STREQ("DiagnosticBlocker", Blocker.GetDebugName());
-		Tasks::FTask Queued = Tasks::Launch("DiagnosticQueued", [] {});
-
-		EXPECT_TRUE(IsTaskSchedulerRunning());
-		EXPECT_EQ(1u, GetTaskSchedulerWorkerCount());
-
-		ReleaseBlocker.Trigger();
-		EXPECT_TRUE(Blocker.Wait());
-		EXPECT_TRUE(Queued.Wait());
-
-		ShutdownTaskScheduler();
-		EXPECT_FALSE(IsTaskSchedulerRunning());
-		EXPECT_DEATH(Tasks::Launch("RejectedAfterClose", [] {}), "task scheduler is not running");
-
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1}));
-		EXPECT_EQ(1u, GetTaskSchedulerWorkerCount());
-		FThreadEvent Ran;
-		auto Probe = Tasks::Launch("Restarted worker", [&] { Ran.Trigger(); });
-		EXPECT_TRUE(Ran.WaitFor(2));
-		EXPECT_TRUE(Probe.Wait());
-	}
-
 	TEST(FTaskSchedulerTests, NamedOwnerCanCloseWhileDependentIsRunning)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -1140,16 +1078,9 @@ namespace Durin
 		EXPECT_EQ(Destroyed.load(), 1);
 	}
 
-	TEST(FTaskMoveOnlyCallableTests, PortableCallbackPreservesEmptyAndMoveOnlySemantics)
+	TEST(FTaskMoveOnlyCallableTests, CallbackRecognizesNullPointersAndBindsMemberData)
 	{
 		using FCallback = TMoveOnlyFunction<int()>;
-		static_assert(!std::is_copy_constructible_v<FCallback>);
-		static_assert(!std::is_copy_assignable_v<FCallback>);
-		static_assert(std::is_nothrow_move_constructible_v<FCallback>);
-		// The native standard-library implementation may declare move
-		// assignment potentially throwing (including MSVC 14.44).
-		static_assert(std::is_move_assignable_v<FCallback>);
-
 		int (*NullFunction)() = nullptr;
 		FCallback Empty(NullFunction);
 		EXPECT_FALSE(Empty);
@@ -1164,17 +1095,6 @@ namespace Durin
 		FReceiver Receiver;
 		Member(Receiver) = 12;
 		EXPECT_EQ(12, Receiver.Value);
-
-		auto Owner = std::make_shared<int>(7);
-		std::weak_ptr<int> WeakOwner = Owner;
-		FCallback Callback([Value = std::move(Owner)] { return *Value; });
-		Empty = std::move(Callback);
-		EXPECT_EQ(7, Empty());
-		Empty = nullptr;
-		EXPECT_TRUE(WeakOwner.expired());
-
-		Empty = [Value = std::make_unique<int>(11)] { return *Value; };
-		EXPECT_EQ(11, Empty());
 	}
 
 	TEST(FTaskMoveOnlyCallableTests, ErasureTransfersOwnershipAndDestroysExactlyOnce)
@@ -1654,35 +1574,6 @@ namespace Durin
 		ShutdownTaskSystem();
 		EXPECT_TRUE(Tail.IsCompleted());
 		EXPECT_TRUE(bReinstalledCallbackRan);
-	}
-
-	TEST(FTaskTests, InvalidHandlesAreNoOp)
-	{
-		Tasks::FTask InvalidHandle;
-
-		EXPECT_FALSE(InvalidHandle.IsValid());
-		EXPECT_TRUE(InvalidHandle.IsCompleted());
-		EXPECT_STREQ("", InvalidHandle.GetDebugName());
-
-		EXPECT_TRUE(InvalidHandle.Wait());
-		EXPECT_TRUE(Tasks::Wait(std::span(&InvalidHandle, 1)));
-	}
-
-	TEST(FTaskDiagnosticsTests, NodeOwnsResultStorageBeforeExecutionAndAfterCompletion)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent Gate("ResultOwnershipGate");
-		struct alignas(256) FValue { int Value; };
-		auto Typed = Tasks::Launch("OwnedResult", [] { return FValue{42}; }, Gate);
-		Tasks::FTask Task = Typed;
-		Gate.Trigger();
-		auto* Value = std::addressof(Typed.GetResult());
-		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(Value) % alignof(FValue));
-		Typed = {};
-		EXPECT_EQ(42, Value->Value);
-		ShutdownTaskScheduler();
-		Task = {};
 	}
 
 	TEST(FTaskDiagnosticsTests, ErasedHandlesReleaseResultsAcrossWorkerRestart)

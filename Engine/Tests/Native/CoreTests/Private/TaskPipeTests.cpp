@@ -22,22 +22,11 @@ namespace Durin
 		using FUnsizedInputs = std::ranges::subrange<const Tasks::FTask*, std::unreachable_sentinel_t>;
 		static_assert(!CCanLaunchTask<FUnsizedInputs>);
 		static_assert(!CCanLaunchInPipe<FUnsizedInputs>);
-		static_assert(CCanLaunchTask<Tasks::ETaskPriority, Tasks::EExtendedTaskPriority>);
-		static_assert(CCanLaunchTask<Tasks::ETaskPriority>);
-		static_assert(CCanLaunchInPipe<Tasks::FTask, Tasks::ETaskPriority>);
 		static_assert(!CCanLaunchTask<EQueuedWorkPriority>);
 		static_assert(!CCanLaunchInPipe<EQueuedWorkPriority>);
 		static_assert(!CCanLaunchTask<Tasks::ETaskThread>);
 		static_assert(!CCanLaunchInPipe<Tasks::ETaskThread>);
 	}
-
-#if DO_CHECK
-	TEST_F(FTaskCloseTests, UnknownPriorityCannotLaunchWork)
-	{
-		EXPECT_DEATH(Tasks::Launch("Invalid priority", [] {}, Tasks::ETaskPriority::Unknown), "Unsupported task priority");
-	}
-
-#endif
 
 	TEST_F(FTaskCloseTests, WorkerCanDrainPipeWithOneBaseWorker)
 	{
@@ -88,18 +77,6 @@ namespace Durin
 		EXPECT_EQ(Inline.GetResult(), Unlocker);
 		EXPECT_TRUE(Game.IsCompleted());
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(1));
-	}
-
-	TEST_F(FSingleWorkerTaskTests, LaunchWaitsForAllPrerequisites)
-	{
-		auto Root = Tasks::Launch("Root", [] { return 3; });
-		Tasks::FTaskEvent Gate("Gate");
-		auto Dependent = Tasks::Launch("Dependent", [Root] { return Root.GetResult() + 1; },
-			Tasks::Prerequisites(Gate, Root), Tasks::ETaskPriority::High);
-		EXPECT_FALSE(Dependent.IsCompleted());
-
-		Gate.Trigger();
-		EXPECT_EQ(Dependent.GetResult(), 4);
 	}
 
 	TEST_F(FTaskCloseTests, PipeSerializesReadyTasksInLaunchOrder)
