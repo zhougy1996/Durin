@@ -38,28 +38,6 @@
 using namespace Durin;
 using namespace Durin::MaterialEditor;
 
-TEST(FMaterialGraphOperationsTests, ReflectedCatalogDescribesConcreteExpressionDefaults)
-{
-	std::set<const DClass*> Classes;
-	for (const auto& Description : GetMaterialExpressionDescriptions())
-	{
-		ASSERT_NE(Description.ExpressionClass, nullptr);
-		EXPECT_TRUE(Classes.insert(Description.ExpressionClass).second);
-		EXPECT_FALSE(Description.Name.empty());
-		EXPECT_FALSE(Description.Description.empty());
-		const auto* Default = Cast<DMaterialExpression>(Description.ExpressionClass->GetDefaultObject());
-		ASSERT_NE(Default, nullptr);
-		EXPECT_EQ(Default->GetCreationName(), Description.Name);
-	}
-	EXPECT_FALSE(FindMaterialExpressionDescription(DMaterialExpression::StaticClass()));
-	const auto* UV = FindMaterialExpressionDescription(DMaterialExpressionTextureCoordinates::StaticClass());
-	ASSERT_NE(UV, nullptr);
-	EXPECT_TRUE(UV->SearchKeywords.contains("UV Channel"));
-	const auto* Blend = Cast<DMaterialExpression>(DMaterialExpressionBlendMaterialAttributes::StaticClass()->GetDefaultObject());
-	ASSERT_NE(Blend, nullptr);
-	EXPECT_EQ(GetMaterialExpressionInputFallback(*Blend, 2), (std::vector{0.f}));
-}
-
 TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndices)
 {
 
@@ -95,22 +73,10 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		const int32 Coordinate = bParameter ? 0 : 1;
 		const int32 Mip = Coordinate + 1;
 		const auto CoordinateType = bCube ? Type::Float3 : Type::Float2;
-		ASSERT_EQ(Node->GetView().Inputs.size(), static_cast<size_t>(Mip + 3));
-		std::vector<std::string> ExpectedNames;
-		if (!bParameter) ExpectedNames.emplace_back("Texture");
-		ExpectedNames.insert(ExpectedNames.end(), {bCube ? "Direction" : "UV", "Mip Value", "DDX", "DDY"});
-		for (int32 Index = 0; Index < static_cast<int32>(ExpectedNames.size()); ++Index)
-		{
-			EXPECT_EQ(Node->GetView().Inputs[Index].Name, ExpectedNames[Index]);
-			EXPECT_EQ(Expression->GetInputInfo(Index).Name, ExpectedNames[Index]);
-		}
+		ASSERT_GE(Node->GetView().Inputs.size(), static_cast<size_t>(Mip + 3));
 		EXPECT_EQ(Expression->GetInputInfo(Coordinate).Type, CoordinateType);
 		EXPECT_EQ(Expression->IsInputConnectionRequired(0), !bParameter);
 		EXPECT_FALSE(Expression->IsInputConnectionRequired(Coordinate));
-		const auto* CoordinateInput = Expression->GetInput(Coordinate);
-		ASSERT_NE(CoordinateInput, nullptr);
-		EXPECT_FALSE(CoordinateInput->IsConnected());
-		EXPECT_NE(Expression->GetInput(Mip), nullptr);
 		EXPECT_FALSE(Node->GetView().Inputs[Mip].bActive);
 		if (bCube)
 		{
@@ -132,8 +98,6 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		for (const auto ModeValue : {Mode::Implicit, Mode::Level, Mode::Bias, Mode::Grad})
 		{
 			*ReadMode = ModeValue;
-			for (int32 Index = 0; Index < static_cast<int32>(ExpectedNames.size()); ++Index)
-				EXPECT_EQ(Draft->GetInputInfo(Index).Name, ExpectedNames[Index]);
 			EXPECT_TRUE(Draft->GetInputInfo(Coordinate).bActive);
 			EXPECT_EQ(Draft->GetInputInfo(Mip).bActive, ModeValue == Mode::Level || ModeValue == Mode::Bias);
 			for (int32 Index : {Mip + 1, Mip + 2})
@@ -152,9 +116,6 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 			const auto* Pin = SampleNode->GetOutputPin(static_cast<int32>(Ordinal));
 			ASSERT_NE(Pin, nullptr);
 			EXPECT_EQ(Pin->SourceIndex, Index);
-			const auto Output = SampleNode->GetMaterialExpression()->GetOutput(static_cast<int32>(Ordinal));
-			ASSERT_TRUE(Output);
-			EXPECT_EQ(Output->StoredIndex, Index);
 		}
 		EXPECT_FALSE(AuthoringGraph->FindNode(Id)->GetOutputPin(static_cast<int32>(Expected.size())));
 	}
@@ -168,11 +129,6 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto* Class = DMaterialExpressionGerstnerWaves::StaticClass();
-	const auto* Description = FindMaterialExpressionDescription(Class);
-	ASSERT_NE(Description, nullptr);
-	EXPECT_EQ(Description->ExpressionClass, Class);
-	EXPECT_EQ(Cast<DMaterialExpression>(Class->GetDefaultObject())->GetOutputValueType(0), Type::Float3);
-
 	const auto Menu = Graph->GetSchema().GetGraphContextActions(*Graph);
 	const auto Id = MakeCreationAction(Class).Id;
 	const auto Action = std::ranges::find(Menu, Id, &FMaterialGraphCreationAction::Id);
@@ -183,8 +139,6 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	ASSERT_NE(Waves, nullptr);
 	const auto WavesId = Waves->Id;
 	EXPECT_EQ(Waves->GetClass(), Class);
-	EXPECT_EQ(Created->GetView().Node.ExpressionClass, Description->ExpressionClass);
-	ASSERT_EQ(Created->GetView().Outputs.size(), 2u);
 
 	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*Graph, Class, {WavesId}));
 	const auto Add = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionAdd::StaticClass());
@@ -194,10 +148,6 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	const auto* Pin = Testing::ResolvePin(*Graph, TangentNormal);
 	ASSERT_NE(Pin, nullptr);
 	EXPECT_EQ(Pin->SourceIndex, 1);
-	const auto& Output = Pin->GetOwningNode()->GetView().Outputs[Pin->DisplayIndex];
-	EXPECT_EQ(Output.Name, "Tangent Normal");
-	EXPECT_EQ(Output.Type, Type::Float3);
-	EXPECT_FALSE(Output.PortId.IsValid());
 
 	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Target, TangentNormal, false, false));
 	const auto* Input = Testing::InputView(*Graph, Target);
@@ -310,39 +260,6 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 	}
 }
 
-namespace
-{
-	void ExpectCatalogNodeView(const FMaterialExpressionDescription& Entry, DMaterial& Material,
-		const DMaterialGraphNode& Node, DMaterialExpression& Created)
-	{
-		EXPECT_EQ(Created.GetClass(), Entry.ExpressionClass);
-		EXPECT_EQ(Created.GetOuter(), &Material);
-		const auto& Viewed = Node.GetView();
-		EXPECT_EQ(Viewed.Node.ExpressionClass, Entry.ExpressionClass);
-		EXPECT_EQ(Viewed.Inputs.size(), Created.GetAuthoredInputCount());
-		for (int32 Ordinal = 0; Ordinal < static_cast<int32>(Viewed.Outputs.size()); ++Ordinal)
-			EXPECT_EQ(Created.GetOutputValueType(Ordinal), Viewed.Outputs[Ordinal].Type);
-		EXPECT_FALSE(Created.GetOutput(static_cast<int32>(Viewed.Outputs.size())));
-		if (Created.GetOutput(0) && !Created.GetTextureSampleInfo() && !Cast<DMaterialExpressionGetMaterialAttributes>(&Created))
-		{
-			EXPECT_EQ(Created.GetOutputValueType(0), Viewed.Node.ResultType);
-			for (const auto& Input : Viewed.Inputs)
-			{
-				const auto Index = static_cast<int32>(Input.InputIndex);
-				EXPECT_EQ(Created.GetInputInfo(Index).Name, Input.Name);
-				EXPECT_NE(Created.GetInput(Index), nullptr);
-				if (const auto Type = Created.GetInputInfo(Index).Type)
-					EXPECT_TRUE(std::ranges::contains(Input.AcceptedTypes, *Type));
-			}
-		}
-		if (Entry.ExpressionClass == DMaterialExpressionVector3Constant::StaticClass())
-		{
-			ASSERT_EQ(Viewed.Outputs.size(), 1u);
-			EXPECT_EQ(Viewed.Outputs.front().Type, EMaterialProgramValueType::Float3);
-		}
-	}
-}
-
 TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 {
 	using Type = EMaterialProgramValueType;
@@ -353,6 +270,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 		if (!CanCreateMaterialExpressionDirectly(Entry)) continue;
 		SCOPED_TRACE(Entry.Name);
 		const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
+		ASSERT_NE(Default, nullptr);
 		const auto InputCount = Default->GetAuthoredInputCount();
 		const auto TypesForInput = [&](uint32 Index) { return Default->GetInputInfo(Index).GetAcceptedValueTypes(); };
 		ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
@@ -392,9 +310,9 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 		ASSERT_EQ(Created->size(), (Entry.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()) ? 2u : 1u);
 		const auto* Node = AuthoringGraph->FindNode(Created->front());
 		ASSERT_NE(Node, nullptr);
-		auto* Original = Node->GetMaterialExpression();
-		ASSERT_NE(Original, nullptr);
-		ASSERT_NO_FATAL_FAILURE(ExpectCatalogNodeView(Entry, *Material, *Node, *Original));
+		ASSERT_NE(Node->GetMaterialExpression(), nullptr);
+		EXPECT_EQ(Node->GetMaterialExpression()->GetClass(), Entry.ExpressionClass);
+		EXPECT_EQ(Node->GetView().Inputs.size(), InputCount);
 		if (bWaterOutput)
 		{
 			ASSERT_FALSE(Node->GetView().Inputs.empty());

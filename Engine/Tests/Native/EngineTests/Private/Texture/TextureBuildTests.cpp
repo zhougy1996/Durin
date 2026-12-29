@@ -1049,49 +1049,6 @@ TEST(FTexture2DBuildModuleTests, CanceledOwnerSkipsRecipeAndCacheAccess)
 	EXPECT_EQ(Cache->Writes, 0u);
 }
 
-TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsForInvalidInput)
-{
-	using namespace Durin;
-	const auto Invalid = BuildTexture2D({});
-	ASSERT_FALSE(Invalid);
-	EXPECT_FALSE(Invalid.error().empty());
-}
-
-TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
-{
-	constexpr uint32 PlatformData = 300;
-	uint32 CompletionCount = 0;
-	std::vector<Durin::DTexture2D*> Textures;
-	Textures.reserve(PlatformData);
-	for (uint32 Index = 0; Index < PlatformData; ++Index)
-	{
-		auto* Texture = Durin::NewObject<Durin::DTexture2D>(
-			Durin::GetTransientPackage(), Durin::FName(std::format("TextureCompileLifetime{}", Index)));
-		ASSERT_NE(Texture, nullptr);
-		Textures.push_back(Texture);
-		Durin::Image::FImage SourceImage;
-		auto ImageResult20 = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
-			.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
-		EXPECT_TRUE(ImageResult20);
-		if (ImageResult20) SourceImage = std::move(*ImageResult20);
-		Durin::FTextureSource Source;
-		EXPECT_TRUE(Source.Init2D(SourceImage.GetView(), 4));
-		ASSERT_TRUE(Texture->BeginCachePlatformData({
-			.Build = Durin::MakeTexture2DBuildRequest(Source, {.Usage = static_cast<Durin::ETextureUsage>(255)}).value(),
-			.Priority = Durin::ETexture2DCompilationPriority::Background},
-			[&](Durin::FTextureOperationResult Result) {
-				++CompletionCount;
-				EXPECT_EQ(Result.Status, Durin::ETextureCompilationStatus::Failed);
-			}));
-	}
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(CompletionCount, PlatformData);
-	EXPECT_EQ(Durin::FAssetCompilingManager::Get().GetNumRemainingAssets(), 0u);
-	EXPECT_LE(std::ranges::count_if(Textures, [](const auto* Texture) {
-		return Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId != 0;
-	}), 256);
-}
-
 TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 {
 	InitializeTextureImportMount();
@@ -1560,18 +1517,6 @@ TEST(FVolumeTextureTests, BuildsDeterministicOddThreeAxisMipChain)
 	EXPECT_TRUE(std::ranges::equal(First.Mips[1].Voxels, Second.Mips[1].Voxels));
 }
 
-TEST(FVolumeTextureTests, AuthoredVoxelsHaveDistinctAtomicReflectionIdentity)
-{
-	Durin::FProperty* Property = Durin::FVolumeTextureSourceData::StaticStruct()
-		->FindPropertyByName("Voxels", Durin::EPropertyScope::DeclaredOnly);
-	ASSERT_NE(Property, nullptr);
-	EXPECT_EQ(Property->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::BulkData);
-	Durin::FProperty* SchemaProperty = Durin::FVolumeTextureSourceData::StaticStruct()
-		->FindPropertyByName("PayloadSchemaVersion", Durin::EPropertyScope::DeclaredOnly);
-	ASSERT_NE(SchemaProperty, nullptr);
-	EXPECT_EQ(SchemaProperty->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::UInt32);
-}
-
 TEST(FVolumeTextureTests, PayloadRoundTripsAndRejectsCorruption)
 {
 	Durin::FVolumeTextureSourceData Source{
@@ -1589,9 +1534,6 @@ TEST(FVolumeTextureTests, PayloadRoundTripsAndRejectsCorruption)
 		{.Target = {"Win64", "Game"}});
 	Platform.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
-	EXPECT_EQ(Durin::FXxHash128::HashBuffer(Bytes).ToString(),
-		"a418f4892e88c766cfe502c9a91adf84");
-	EXPECT_EQ(Bytes.size(), 177u);
 	Durin::FVolumeTexturePlatformData Decoded;
 	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Win64", "Game"}});

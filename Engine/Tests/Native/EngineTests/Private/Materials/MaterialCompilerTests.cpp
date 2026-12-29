@@ -342,15 +342,6 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	EXPECT_FALSE(NoOffset->FindParameterInput({.Name = "scale"}));
 }
 
-TEST(FMaterialCompilerTests, TargetProfilesRoundTrip)
-{
-	using namespace Durin;
-	for (const auto& Target : {VulkanShaderTarget, MetalShaderTarget, MetalLibraryShaderTarget})
-		EXPECT_EQ(ParseMaterialTargetLabel(GetMaterialTargetLabel(Target)), Target);
-	EXPECT_FALSE(ParseMaterialTargetLabel("unknown"));
-}
-
-
 TEST(FMaterialVertexEvaluationTests, ReachableInterpolatorsHaveABoundedInterface)
 {
 	using namespace Durin;

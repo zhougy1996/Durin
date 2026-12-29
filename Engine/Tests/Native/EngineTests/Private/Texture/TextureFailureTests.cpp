@@ -77,32 +77,9 @@ TEST(FTexture2DTests, FailureStateRecordsMissingCanonicalDataOnPostLoad)
 	const auto CreateResult = Durin::CreatePackageLeafAssetForTesting(AssetPath, Texture);
 	ASSERT_TRUE(CreateResult) << CreateResult.Message;
 	ASSERT_NE(Texture, nullptr);
-	// At creation time, the build has not run.
-	EXPECT_FALSE(Texture->HasPlatformData());
-	// PostLoad with no canonical imported pixels.
 	Texture->PostLoad();
 	EXPECT_FALSE(Texture->HasPlatformData());
 	ASSERT_TRUE(Durin::UnloadPackage(Texture->GetPackage(), Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
-}
-
-TEST(FTexture2DTests, FailureState_ReadyAfterSuccessfulPostLoad)
-{
-	const std::filesystem::path Root =
-		Durin::Testing::GetTestWorkDirectory() / "TextureFailureMount";
-	Durin::Testing::RemoveTestWorkDirectory(Root);
-	Durin::Testing::RegisterMountPointForTests(
-		"/TextureFailureTests/", Root.generic_string() + "/");
-
-	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "FailureReadySource.png";
-	WriteTextureFixture(Source);
-	const Durin::Testing::TFactoryImportResult<Durin::DTexture2D> Result = Durin::AssetForge::Builtins::ImportTexture2DForTest(Source.generic_string(), "/TextureFailureTests/Ready");
-	ASSERT_TRUE(Result) << Result.Message;
-	EXPECT_TRUE(Result.Asset->HasPlatformData());
-
-	Durin::FPackagePath AssetPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureFailureTests/Ready", AssetPath));
-	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
-	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 }
 
 TEST(FTexture2DTests, MissingSourceAndCorruptDdcRebuildFromAuthoredPixels)

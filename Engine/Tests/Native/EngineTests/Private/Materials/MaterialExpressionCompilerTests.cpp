@@ -139,15 +139,10 @@ TEST(FMaterialExpressionSemanticTests, ScalarPinsAcceptVectorsButNormalInputsReq
 	Splat->Input.Constant = {0};
 	Blend->Base.Connection = {Vector};
 	EXPECT_FALSE(CompilePixel(SourcePin));
-}
-
-TEST(FMaterialExpressionSemanticTests, NormalCompositionAcceptsPlainFloat3Constants)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterialExpressionBlendNormalsRNM> Blend(NewObject<DMaterialExpressionBlendNormalsRNM>());
-	Blend->Id = FGuid::NewGuid();
-	Blend->Base.SetConstant({0, 0, 1}); Blend->Detail.SetConstant({0, 0, 1});
-	ASSERT_TRUE(CompilePixel({Blend.Get()}));
+	Blend->Base = {};
+	Blend->Base.SetConstant({0, 0, 1});
+	Blend->Detail.SetConstant({0, 0, 1});
+	EXPECT_TRUE(CompilePixel(SourcePin));
 }
 
 TEST(FMaterialExpressionSemanticTests, FunctionPortsAcceptNumericValuesAndRespectEvaluationStage)
