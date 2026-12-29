@@ -4,7 +4,7 @@ Summary: Collapse three MainFrame Console layers into one history model and move
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -101,8 +101,8 @@ consumers before removing symbols.
   registry, which can execute a copied callback after unregistration.
 - [x] Verify clearing resets displayed rows and unread count without touching
   files or command recall. Verify asset command discovery and execution no
-  longer depend on constructing a Console. Update [Console Tools](../Editor/Architecture/Tools/ConsoleTools.md)
-  and the [Console guide](../Editor/Guides/Console.md).
+  longer depend on constructing a Console. Update [Console Tools](../../../Editor/Architecture/Tools/ConsoleTools.md)
+  and the [Console guide](../../../Editor/Guides/Console.md).
 
 ### Stage 2: Consolidate records and unread state in FConsoleHistory
 
@@ -162,15 +162,15 @@ consumers before removing symbols.
   references in manifests and fixtures. Verify startup logs, hidden receipt
   completion, reopening without duplicate records and teardown. Replace
   tests that instantiate or tick a session with checks at the owning boundary.
-- [x] Update [Workspace Framework](../Editor/Architecture/Framework/WorkspaceFramework.md),
-  [Runtime Lifecycle](../Runtime/Application/RuntimeLifecycle.md#logging-integration),
+- [x] Update [Workspace Framework](../../../Editor/Architecture/Framework/WorkspaceFramework.md),
+  [Runtime Lifecycle](../../../Runtime/Application/RuntimeLifecycle.md#logging-integration),
   Console Tools and the guide. Remove superseded guarantees. Verify the
-  [pending delivery contract](../Runtime/Core/Logging.md#pending-records)
+  [pending delivery contract](../../../Runtime/Core/Logging.md#pending-records)
   still applies unchanged.
 
 ## Validation and Completion
 
-- Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Use affected Console cases in `EditorHostToolTests` and targeted
   asset coverage for the command move. Build MainFrame when private-source
   tests leave its integration uncovered. Reuse applicable passing results.
@@ -180,4 +180,4 @@ consumers before removing symbols.
   remaining gaps in Current Status.
 - Confirm no old layer, forwarding API, stale build entry or obsolete active
   contract remains. Validate changed documentation. Close only verified
-  checklist items and follow the [plan lifecycle](AGENTS.md#archive-workflow).
+  checklist items and follow the [plan lifecycle](../../AGENTS.md#archive-workflow).

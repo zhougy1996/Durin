@@ -4,7 +4,7 @@ Summary: Separate authored field ownership from cooked execution dependencies an
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -30,8 +30,8 @@ work it can prove ahead of time. Both paths use the same object identity,
 archive context, validation and publication rules.
 
 Keep one DAST format identity and one supported revision for `.dasset` and
-`.dmap`. Preserve the existing [version policy](../Runtime/ObjectSystem/Versioning.md#authored-package-policy)
-and [raw bulk contract](../Runtime/ObjectSystem/BulkData.md#dast-authored-placement).
+`.dmap`. Preserve the existing [version policy](../../../Runtime/ObjectSystem/Versioning.md#authored-package-policy)
+and [raw bulk contract](../../../Runtime/ObjectSystem/BulkData.md#dast-authored-placement).
 The release unit includes the production reader and writer, all consumers,
 fixtures, content and documentation. No production v18 reader, fallback,
 upgrade-on-load flag or permanent conversion tool survives the switch.
@@ -108,7 +108,7 @@ Verified at `2034313a3`. Recheck the digest before conversion.
 | Engine/Tests/Native/EngineTests/Data/TextureCookedBaseState | 3 | 0 | 1 | Convert source-free Win64 fixtures offline. Preserve native PlatformData identities, TXPL bytes, mip ranges and external volume data. |
 | Total | 54 | 4 | 8 | All 58 main files have v18 headers. |
 
-Use the [single-baseline transition](../Runtime/ObjectSystem/Versioning.md#early-development-compatibility).
+Use the [single-baseline transition](../../../Runtime/ObjectSystem/Versioning.md#early-development-compatibility).
 Keep the original revision and a verified input manifest until acceptance.
 Work only on a staged copy. Regenerate ordinary derived Cook output from
 source. External projects and untracked files are outside this migration.
@@ -233,8 +233,8 @@ and `Build/stage0result.txt`. Recompute from the pinned revision if absent.
 
 Execute in order. Stages 1–3 are preparation on an isolated migration branch
 or worktree. Keep the shipping branch on v18 until the validated Stage 4
-change lands. Use the existing [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Record revision, configuration,
+change lands. Use the existing [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Record revision, configuration,
 fixture hashes, selected targets and results. Keep raw manifests and logs
 under ignored Build storage or in CI artifacts. Reuse results only for
 unchanged inputs.
@@ -281,7 +281,7 @@ thumbnail test. The test verifies its own Cook output. Keep the fixture
 for the Stage 3 conversion and Stage 4 Game checks.
 
 The interface for loading Stage 2 is frozen at
-[ReadPackageDirectory](../../Engine/Source/Runtime/CoreDObject/Public/DObject/PackageFormat.h).
+[ReadPackageDirectory](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/PackageFormat.h).
 Supply the prefix through the start of Values and the physical sizes.
 The result owns its tables and ranges. Export offsets are absolute.
 Verify the exact source slice before use. Directory checks establish
@@ -404,10 +404,10 @@ Stage 4 covers standalone Game and the repository switch.
   `AssetPackageReloadTests`, `CookFunctionalTests` and the cooked texture
   fixture cases. Expand to an all build only for unbounded ABI or build
   graph risk. Record the matched results once for both plans.
-- [x] Update [versioning](../Runtime/ObjectSystem/Versioning.md),
-  [asset packages](../Runtime/Assets/Packages/AssetPackages.md),
-  [object loading](../Runtime/Assets/Packages/ObjectLoading.md),
-  [package persistence](../Runtime/ObjectSystem/PackagePersistence.md)
+- [x] Update [versioning](../../../Runtime/ObjectSystem/Versioning.md),
+  [asset packages](../../../Runtime/Assets/Packages/AssetPackages.md),
+  [object loading](../../../Runtime/Assets/Packages/ObjectLoading.md),
+  [package persistence](../../../Runtime/ObjectSystem/PackagePersistence.md)
   and fixture notes. Hand off v19 evidence to loading Stage 1 and the
   prerequisite view to loading Stage 3. If acceptance fails, keep the old
   revision intact or revert the complete release unit. Never mix revisions.

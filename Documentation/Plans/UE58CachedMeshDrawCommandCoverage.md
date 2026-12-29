@@ -40,7 +40,7 @@ The bucket implementation in `58a8d03b4` supersedes that audit's account
 of unbucketed merging. The [current grouping contract](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
 requires a valid per-pass bucket. Keep that boundary.
 
-The [view ownership plan](UE58RendererViewOwnership.md)
+The [view ownership plan](Archive/2026-12/UE58RendererViewOwnership.md)
 owns frame integration and changed consumer checks. This plan owns
 cache eligibility, publication, selection, invalidation and the resulting
 changes in command construction and submission counts. Preserve historical

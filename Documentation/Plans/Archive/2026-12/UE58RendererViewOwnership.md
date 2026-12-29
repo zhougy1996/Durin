@@ -4,7 +4,7 @@ Summary: Remove the per-view preparation and resolution layers and give each ren
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -16,7 +16,7 @@ RDG finishes borrowed recordings before the renderer releases view state.
 final Windows coverage and the remaining P8 qualification work.
 
 This plan replaces the withdrawn `UE58RendererFrameFlow.md` for
-[Renderer P7 and P8](../Roadmaps/UE58RendererArchitecture.md#milestones).
+[Renderer P7 and P8](../../../Roadmaps/UE58RendererArchitecture.md#milestones).
 The former Stage 7 checklist, ordering and internal representations have no
 authority over this work. Its evidence is available at
 `2ca325e4a:Documentation/Plans/UE58RendererFrameFlow.md`. Withdrawal does
@@ -230,7 +230,7 @@ Depends on Stage 3.
   duplicated owners and tests pinning packet sizes, pass names or task order.
   Review surviving feature inputs against their actual readers.
 - [x] Record tested revisions, results, unresolved risks and any justified
-  divergence from UE. Update [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+  divergence from UE. Update [frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
   and affected feature documents. Close P7 and hand off P8 evidence to the
   roadmap. Independent qualification stays open until verified.
 
@@ -264,8 +264,8 @@ Evidence on 2026-12-28, base `248235ea3` plus this stage's code and tests:
 
 ## Validation and risks
 
-Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Batch compatible changes at a
+Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Batch compatible changes at a
 coherent migration boundary. Reuse unchanged results. Start with
 `RendererSceneTests`, `ShadowGatherTests` and `RendererSceneContractTests`
 where relevant. Select affected material, static mesh, cloud, editor and

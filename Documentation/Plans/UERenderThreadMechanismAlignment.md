@@ -8,7 +8,7 @@ Completed:
 
 ## Current Status
 
-[Renderer view ownership](UE58RendererViewOwnership.md) owns preparation,
+[Renderer view ownership](Archive/2026-12/UE58RendererViewOwnership.md) owns preparation,
 dependencies and remaining Stage 4 recording implementation. This plan retains
 Stages 0–3 measurements, P17 controls, native backend qualification and Stage 5
 integration budgets. Use the final producer and consumer boundaries. Do not
@@ -117,7 +117,7 @@ Use Stage 0 attribution and Stage 3 visibility cases for qualification.
   Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.
 - [x] Keep Metal on the default serial capability in DynamicRHI.h.
   Native qualification remains subject to Stage 5 for changed contracts.
-The [frame integration audit](UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+The [frame integration audit](Archive/2026-12/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
 owns delayed recording, ordered output and failure drains.
 
 - [ ] Recheck affected P17 controls, capture scopes, indirect fallback,

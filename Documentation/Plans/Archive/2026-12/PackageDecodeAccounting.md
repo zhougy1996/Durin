@@ -4,7 +4,7 @@ Summary: Estimate retained linker capacity during DAST metadata decoding and rem
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -82,8 +82,8 @@ peak transient memory. No wire, allocator or scheduling changes.
 
 ### Stage 2: Qualify loading and update the contract
 
-- [x] Follow [build selection](../Agents/BuildAndRun.md) and
-  [test selection](../Agents/Testing.md). Exercise package reader, streaming,
+- [x] Follow [build selection](../../../Agents/BuildAndRun.md) and
+  [test selection](../../../Agents/Testing.md). Exercise package reader, streaming,
   bulk, metadata and prepared reload consumers in Editor and the shared
   reader and loading tests in Game. Run the existing bulk qualification.
 - [x] Document ownership, coverage and exclusions. Check Engine and Sandbox

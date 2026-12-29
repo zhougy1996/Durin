@@ -4,7 +4,7 @@ Summary: Produce optional BulkData entries while decoding DAST values and remove
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -71,8 +71,8 @@ offsets and full segment checks. The wire format carries no ForceInline bit.
 
 ### Stage 2: Validate consumers and document ownership
 
-- [x] Follow [build selection](../Agents/BuildAndRun.md) and
-  [test selection](../Agents/Testing.md). Exercise CoreDObject, package
+- [x] Follow [build selection](../../../Agents/BuildAndRun.md) and
+  [test selection](../../../Agents/Testing.md). Exercise CoreDObject, package
   loading, inventory, Cook, prepared reloads and the Game reader without
   editor data. Confirm the existing bulk qualification still passes.
 - [x] Update runtime contracts, verify no remaining collector callers in

@@ -10,8 +10,8 @@ Completed:
 ## Current Status
 
 Stage 9 remains open. Stages 1–8 passed. Their implementation record is
-available in this file at `035f3adb9`. The [UE 5.8 loading plan](UE58PackageLoadingArchitecture.md)
-completed [functional qualification](UE58PackageLoadingArchitecture.md#integration-results).
+available in this file at `035f3adb9`. The [UE 5.8 loading plan](Archive/2026-12/UE58PackageLoadingArchitecture.md)
+completed [functional qualification](Archive/2026-12/UE58PackageLoadingArchitecture.md#integration-results).
 Its Sandbox Game trace has no matching Bistro Editor workload or control.
 The Debug pilot in `Build/Stage9` predates integration and cannot establish
 a Release improvement.

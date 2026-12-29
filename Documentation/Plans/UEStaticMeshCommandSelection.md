@@ -10,7 +10,7 @@ Completed:
 ## Current Status
 
 Implementation moved to frame flow on 2026-12-23 and then to
-[view ownership](UE58RendererViewOwnership.md) on 2026-12-28.
+[view ownership](Archive/2026-12/UE58RendererViewOwnership.md) on 2026-12-28.
 This plan remains active for qualification only. The original design, ordering,
 switches and preparation structures below describe earlier revisions. They
 impose no implementation requirements on the replacement. Do not revive
@@ -81,7 +81,7 @@ or obsolete measurements and the reason for each change of metric.
 
 ## Selected design
 
-Historical reference only. [View ownership](UE58RendererViewOwnership.md#selected-design)
+Historical reference only. [View ownership](Archive/2026-12/UE58RendererViewOwnership.md#selected-design)
 governs current implementation and removal of earlier storage assumptions.
 
 Use UE 5.8 `Engine/Source/Runtime/Renderer/Private` as a behavioral reference.

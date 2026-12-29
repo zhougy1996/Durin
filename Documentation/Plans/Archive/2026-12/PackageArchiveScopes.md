@@ -4,7 +4,7 @@ Summary: Replace byte reconstruction in object serialization with typed structur
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -71,9 +71,9 @@ PackageWriterContractTests and AssetPackageReloadTests. These were the pre-migra
 
 Use structured values where type and shape are known. Transfer scalar,
 text, GUID and container values through the same typed protocol in both
-directions. Preserve the [package format](../Runtime/ObjectSystem/PackagePersistence.md),
+directions. Preserve the [package format](../../../Runtime/ObjectSystem/PackagePersistence.md),
 one live serialization per retained export, detached publication and the
-[object serialization semantics](../Runtime/ObjectSystem/Serialization.md).
+[object serialization semantics](../../../Runtime/ObjectSystem/Serialization.md).
 
 ## Design decisions
 
@@ -193,7 +193,7 @@ general structured Map API takes string names. Durin needs typed entries.
 - [x] Audit native Map writers and remove the unused virtual
   `OnCanonicalMapKey` and its package override. Keep the actual token
   delivery used by visitors and load restoration, unique keys, typed
-  key/value order and [container override boundaries](../Runtime/ObjectSystem/PropertyOverrides.md).
+  key/value order and [container override boundaries](../../../Runtime/ObjectSystem/PropertyOverrides.md).
   The stale missing-token comment was removed in Stage 2.
 - [x] Run the shared interface gate below for the virtual slot removal.
   Confirm the new Core surface builds without any CoreDObject dependency.
@@ -248,7 +248,7 @@ general structured Map API takes string names. Durin needs typed entries.
 
 ## Shared interface gate
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Recheck all projects in `Durin.dworkspace`. Virtual changes
 in archive or object headers require `build all` for downstream modules
 and plugins. Include the Game preset for changes to cooked object entry

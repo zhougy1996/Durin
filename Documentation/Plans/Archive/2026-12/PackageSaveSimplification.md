@@ -4,7 +4,7 @@ Summary: Separate durable package writes from editor state, diagnostics and sche
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -39,7 +39,7 @@ and rejection of late graph changes or loss of Cook eligibility.
 
 ## Goal
 
-Keep [saved content](../Runtime/ObjectSystem/PackagePersistence.md), conflict
+Keep [saved content](../../../Runtime/ObjectSystem/PackagePersistence.md), conflict
 detection, recovery and newer edits safe. Keep asset validation and catalog
 publication in Engine. Allow file transactions to finish before observers run.
 Preserve the single-save capture point and GameThread serialization.
@@ -65,8 +65,8 @@ Preserve the single-save capture point and GameThread serialization.
   as a diagnostic and preserve recovery information.
 - [x] Update package state, publish metadata and notify observers after
   releasing file access. Distinguish catalog failure from listener diagnostics.
-  Migrate Engine and Sandbox consumers and verify [build](../Agents/BuildAndRun.md)
-  and [test](../Agents/Testing.md) coverage of persistence and editor workflows.
+  Migrate Engine and Sandbox consumers and verify [build](../../../Agents/BuildAndRun.md)
+  and [test](../../../Agents/Testing.md) coverage of persistence and editor workflows.
 
 ### Stage 3: Consolidate pending save ownership
 

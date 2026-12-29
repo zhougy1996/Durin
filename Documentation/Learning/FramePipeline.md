@@ -351,7 +351,7 @@ has yet to signal.
    similarly uses `FlushCommands(EVulkanFlushFlags::WaitForSubmission)`
    before the standard native present path. UE also has delayed acquire,
    custom presentation and platform-specific pacing paths.
-5. **Observe the result.** [ViewportPresentation.cpp](../../Engine/Source/Runtime/MonaCore/Private/Rendering/ViewportPresentation.cpp)
+5. **Observe the result.** [ViewportPresentation.cpp](../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/ViewportPresentation.cpp)
    samples a presentation serial before and after the command. An advance
    lets it record the consumed generation as presented. This distinguishes
    a produced scene from an output consumed by a successful presentation.

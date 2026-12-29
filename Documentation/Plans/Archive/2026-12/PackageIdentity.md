@@ -4,7 +4,7 @@ Summary: Introduce FPackageId for shared package execution and cooked lookup, an
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -118,8 +118,8 @@ automatically. Already published dependencies retain normal residency.
 
 ## Implementation Stages
 
-Follow [build selection](../Agents/BuildAndRun.md) and
-[test selection and result reuse](../Agents/Testing.md#choose-execution).
+Follow [build selection](../../../Agents/BuildAndRun.md) and
+[test selection and result reuse](../../../Agents/Testing.md#choose-execution).
 For each shared API, search source and tests across Engine and Sandbox in
 `Durin.dworkspace`, migrate all callers and validate affected targets.
 Record the tested revision, configuration, selection and results here.
@@ -196,8 +196,8 @@ index and the documented contracts agree with both host configurations.
   Use Editor coverage for live catalog edits, redirected loads and mutation
   conflicts. Validate affected consumer targets identified in Stage 0.
 - [x] Audit ordinary read, graph, flush and result paths for remaining
-  catalog revision dependencies. Update [object loading](../Runtime/Assets/Packages/ObjectLoading.md),
-  [streaming](../Runtime/Assets/Packages/AssetStreaming.md) and
-  [package identity](../Runtime/Assets/Packages/AssetPackages.md), and document
+  catalog revision dependencies. Update [object loading](../../../Runtime/Assets/Packages/ObjectLoading.md),
+  [streaming](../../../Runtime/Assets/Packages/AssetStreaming.md) and
+  [package identity](../../../Runtime/Assets/Packages/AssetPackages.md), and document
   the stable ID rule in the owning Core contract. Record evidence and follow
-  the [plan completion rules](AGENTS.md#archive-workflow).
+  the [plan completion rules](../../AGENTS.md#archive-workflow).

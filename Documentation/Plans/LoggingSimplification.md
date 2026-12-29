@@ -64,7 +64,7 @@ previously merged diagnostics into its report, including on failure. Captured
 tools now write stdout directly to the command log and stream stderr separately.
 Ordinary build commands keep merged output. No window policy changed.
 
-The Stage 0 review used `9c3fc2af7`. [Core Contract Cleanup](CoreContractCleanup.md) Stage 2
+The Stage 0 review used `9c3fc2af7`. [Core Contract Cleanup](Archive/2026-12/CoreContractCleanup.md) Stage 2
 provides the current queue and record interface. This plan owns subsequent
 logging changes and supersedes its earlier delivery assumptions as implemented.
 Coordinate overlapping edits to Core tests and headers with that plan.

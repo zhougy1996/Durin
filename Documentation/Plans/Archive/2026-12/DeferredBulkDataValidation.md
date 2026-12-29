@@ -4,7 +4,7 @@ Summary: Stop scanning external .dbulk payloads during ordinary package loading 
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -148,8 +148,8 @@ No background scan follows successful attachment.
 
 ## Implementation Stages
 
-Follow [build selection](../Agents/BuildAndRun.md) and
-[test selection and result reuse](../Agents/Testing.md#choose-execution).
+Follow [build selection](../../../Agents/BuildAndRun.md) and
+[test selection and result reuse](../../../Agents/Testing.md#choose-execution).
 Search Engine and Sandbox source and tests from `Durin.dworkspace` for every
 changed API. Migrate affected consumers together. Record tested revisions,
 presets, selections and evidence in Current Status.
@@ -245,12 +245,12 @@ and updated runtime contracts.
   failure paths. Check that an unused prediction does no payload IO.
 - [x] Repeat Stage 0 with matching fixtures and separate explicit consumer
   reads from admission. Run the existing 4 MiB PackageBulkQualificationTests
-  under the [timing qualification rules](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
+  under the [timing qualification rules](../../../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
   to guard against moving excessive work to first access or save. Preserve
   its thresholds and record raw sample locations. No Bistro timing gate.
-- [x] Update [bulk ownership](../Runtime/ObjectSystem/BulkData.md),
-  [object loading](../Runtime/Assets/Packages/ObjectLoading.md),
-  [streaming budgets](../Runtime/Assets/Packages/AssetStreaming.md) and
-  [package validation](../Runtime/Assets/Packages/AssetPackages.md).
+- [x] Update [bulk ownership](../../../Runtime/ObjectSystem/BulkData.md),
+  [object loading](../../../Runtime/Assets/Packages/ObjectLoading.md),
+  [streaming budgets](../../../Runtime/Assets/Packages/AssetStreaming.md) and
+  [package validation](../../../Runtime/Assets/Packages/AssetPackages.md).
   Replace misleading validation trace labels, remove temporary probes and
-  follow the [plan completion workflow](AGENTS.md#archive-workflow).
+  follow the [plan completion workflow](../../AGENTS.md#archive-workflow).

@@ -4,12 +4,12 @@ Summary: Remove representation and scheduling guarantees from Core, migrate cons
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
 
-Stage 0 established the review rule in [Code Quality](../Development/Standards/CodeQuality.md#test-observable-behavior).
+Stage 0 established the review rule in [Code Quality](../../../Development/Standards/CodeQuality.md#test-observable-behavior).
 All stages are complete. On 2026-12-29, revision `f1c12f162f` passed the
 `all` production build on windows-msvc-x64, `Win64-Debug-DurinEditor`. Only
 this plan changed after verification.
@@ -34,9 +34,9 @@ name-index totals also feed production diagnostics. The table collision and
 low-level delivery fixtures exercise their own algorithms. No unused hooks
 were found. The debugger still reads the name storage directly.
 
-The lasting rules live in [Name Pool Diagnostics](../Editor/Architecture/Tools/ConsoleTools.md#name-pool-diagnostics),
-[Logging](../Runtime/Core/Logging.md), [multicast notifications](../Runtime/Core/ModularFeaturesAndModuleRetirement.md#feature-contract)
-and [Task System](../Runtime/Core/TaskSystem.md). Later logging work superseded
+The lasting rules live in [Name Pool Diagnostics](../../../Editor/Architecture/Tools/ConsoleTools.md#name-pool-diagnostics),
+[Logging](../../../Runtime/Core/Logging.md), [multicast notifications](../../../Runtime/Core/ModularFeaturesAndModuleRetirement.md#feature-contract)
+and [Task System](../../../Runtime/Core/TaskSystem.md). Later logging work superseded
 the Stage 2 category, history and flush details with module-only records,
 single-consumer pending delivery and nonblocking queue admission.
 
@@ -138,18 +138,18 @@ white-box tests. Do not expose its internals merely to keep those tests alive.
 ## Execution and evidence
 
 Run stages in order. Before each API change, search source and test roots for
-every project in [Durin.dworkspace](../../Durin.dworkspace), including Engine
+every project in [Durin.dworkspace](../../../../Durin.dworkspace), including Engine
 and Sandbox. Follow indirect uses through macros, callbacks, tool names,
 schemas and generated bindings. Record any newly discovered requirement and
 its owner before changing the decision. Move business ordering to the consumer
 that needs it. Never silently weaken a safety property to simplify a test.
 
 Each stage closes after its checks pass and the affected contracts and public
-headers agree. Follow [Testing](../Agents/Testing.md) and
-[Build and Run](../Agents/BuildAndRun.md) for owner and consumer coverage.
+headers agree. Follow [Testing](../../../Agents/Testing.md) and
+[Build and Run](../../../Agents/BuildAndRun.md) for owner and consumer coverage.
 Build uncovered consumers separately. Record tested revision, selections,
 preset, environment, outcomes and remaining gates in Current Status. Follow
-[documentation validation](../Agents/Documentation.md#validate-changes)
+[documentation validation](../../../Agents/Documentation.md#validate-changes)
 for each documentation change.
 
 ## Implementation Stages
@@ -192,7 +192,7 @@ for each documentation change.
   through a non-inserting lookup or isolated logical count.
 - [x] Make effective category and module the log record interface. Remove
   direct CategoryOverride dependencies from ConsoleSession and LoggerTests.
-  In [Logging](../Runtime/Core/Logging.md) specify safe owned reads and
+  In [Logging](../../../Runtime/Core/Logging.md) specify safe owned reads and
   isolation from consumer callbacks without prescribing the lock topology.
 - [x] Gate dispatch in a controlled fixture to fill the queue, reject eligible
   records, resume dispatch and verify an ordered drop summary. Remove the
@@ -223,7 +223,7 @@ for each documentation change.
 
 ### Stage 4: Simplify limiter completion and waiting
 
-- [x] In [Task System](../Runtime/Core/TaskSystem.md#public-behavior-contracts)
+- [x] In [Task System](../../../Runtime/Core/TaskSystem.md#public-behavior-contracts)
   and TaskConcurrencyLimiter.h remove FIFO slot assignment, the precise
   handoff relative to capture destruction and support for draining the same
   limiter from a body or its capture destructor. Move such joins to the owner.
@@ -272,7 +272,7 @@ for each documentation change.
 - [x] Build all native production targets once for final integration because
   shared Core templates and exported interfaces reach indirect consumers
   across DLL boundaries. Verify affected native tests separately, including
-  consumer cases discovered during migration. Reuse [applicable results](../Agents/Testing.md#choose-execution)
+  consumer cases discovered during migration. Reuse [applicable results](../../../Agents/Testing.md#choose-execution)
   and close any uncovered paths against final inputs.
 - [x] Record final evidence, validate documentation and confirm the lasting
   contracts reside in their owning domains before completing the plan.

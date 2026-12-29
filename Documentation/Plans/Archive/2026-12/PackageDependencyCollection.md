@@ -4,7 +4,7 @@ Summary: Record DAST export dependencies while writing hard references and verif
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -68,8 +68,8 @@ Keep the name freeze pass because it assigns canonical indices before writing.
 
 ### Stage 2: Qualify package consumers and document the contract
 
-- [x] Follow [build selection](../Agents/BuildAndRun.md) and
-  [test selection](../Agents/Testing.md). Cover codec, persistence, loading,
+- [x] Follow [build selection](../../../Agents/BuildAndRun.md) and
+  [test selection](../../../Agents/Testing.md). Cover codec, persistence, loading,
   cycles, Cook, inventory and prepared reloads. Verify the Game reader
   without editor data. Check Engine and Sandbox callers.
 - [x] Review the diff, update package documentation and validate all plans.

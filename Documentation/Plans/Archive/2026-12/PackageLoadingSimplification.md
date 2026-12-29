@@ -4,7 +4,7 @@ Summary: Reduce repeated work in ordinary package loading while keeping format s
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -84,7 +84,7 @@ and external bulk checks, Cook reuse and exact disk fingerprints unchanged.
 
 Avoid extra walks of bytes, values and object paths. Keep the reader
 independent of live reflection. Preserve the observable failure and
-publication rules in [Object Loading](../Runtime/Assets/Packages/ObjectLoading.md).
+publication rules in [Object Loading](../../../Runtime/Assets/Packages/ObjectLoading.md).
 Keep full reader diagnostics available to validators without requiring every
 runtime scheduling decision to wait for full decoding.
 
@@ -114,8 +114,8 @@ hash excludes two digest fields and cannot replace the raw file digest.
   native references and yielding between exports. Skip scalar container sides.
 - [x] Exercise aliases inside removed subtrees and collision failures. Verify
   ordinary and private loads, Cook, reload and both Editor and Game using
-  [build selection](../Agents/BuildAndRun.md) and [test selection](../Agents/Testing.md).
-  Review the diff and update [Object Loading](../Runtime/Assets/Packages/ObjectLoading.md).
+  [build selection](../../../Agents/BuildAndRun.md) and [test selection](../../../Agents/Testing.md).
+  Review the diff and update [Object Loading](../../../Runtime/Assets/Packages/ObjectLoading.md).
 
 ### Stage 2: Separate integrity checks by read scope
 

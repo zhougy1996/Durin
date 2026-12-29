@@ -37,8 +37,8 @@ qualification host. First publication and ordered multi-view collection
 remain costly. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 covered the earlier cascade and auxiliary paths. Recheck changed consumers.
 The earlier frame flow work delivered P5 and consumer-side recording publication.
-On 2026-12-28 [view ownership](../Plans/UE58RendererViewOwnership.md)
-closed P7. The [final audit](../Plans/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+On 2026-12-28 [view ownership](../Plans/Archive/2026-12/UE58RendererViewOwnership.md)
+closed P7. The [final audit](../Plans/Archive/2026-12/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
 covers delayed recording and Vulkan replay in both RHI modes.
 The [P8 investigation](../Investigations/RendererVisibilityAndShadowScheduling.md)
 records Release application frames and the 1024-primitive scheduling cliff.
@@ -127,11 +127,11 @@ and migrate callers together when existing APIs force earlier waits.
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,
   including verified caster reuse, hit proxies and resource recovery.
-- [x] P7: [View ownership and frame integration](../Plans/UE58RendererViewOwnership.md).
+- [x] P7: [View ownership and frame integration](../Plans/Archive/2026-12/UE58RendererViewOwnership.md).
   After P5 and P6, remove duplicate view preparation and resolution storage.
   Exit when each feature owns its work through consumption, changed paths
   preserve output and failures drain borrowed work safely.
-- [ ] P8: After P7, verify the [workspace audit](../Plans/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+- [ ] P8: After P7, verify the [workspace audit](../Plans/Archive/2026-12/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
   and quiet-lane timings with scheduler states and bounded application frames.
   Close the roadmap when independent qualification gates also pass.
 

@@ -13,7 +13,7 @@ Source audit at `636cfd7ac`. The current hosts already use one Launch loop,
 Engine map changes and generation-aware presentation. Keep these paths.
 Stages 2–6 retain integration checks that cannot be established by reading
 source. Start with thumbnail admission during asynchronous default map loading
-and the time spent outside the package deadline. The [loader qualification](UE58PackageLoadingArchitecture.md#integration-results)
+and the time spent outside the package deadline. The [loader qualification](Archive/2026-12/UE58PackageLoadingArchitecture.md#integration-results)
 includes a staged Win64 Debug Sandbox run with 14 workers. Local evidence
 is in `Build/Profiling/Tracy/DurinGame-sandbox-startup-20261228-200729.tracy`
 and `Build/Stage6/20261228-200729-game.txt`. GrayboxStage15 spent 974.83 ms
@@ -21,7 +21,7 @@ in loading assets, 7.93 ms in scene registration and 9.16 ms from BeginPlay
 to commit. These are elapsed phases in one run. Inspect GameThread spans
 separately for stalls and measure first presentation at the host.
 
-[UE 5.8 package loading](UE58PackageLoadingArchitecture.md#stage-5-budget-owner-work-and-isolate-publication-effects)
+[UE 5.8 package loading](Archive/2026-12/UE58PackageLoadingArchitecture.md#stage-5-budget-owner-work-and-isolate-publication-effects)
 owns decode, scheduling, publication and retry. Reuse matching
 [Bistro evidence](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
 [Level lifecycle](../Roadmaps/LevelLifecycleAndRuntimeContracts.md#milestones)

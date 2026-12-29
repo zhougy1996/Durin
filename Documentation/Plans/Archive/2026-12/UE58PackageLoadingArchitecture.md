@@ -4,7 +4,7 @@ Summary: Replace root-owned package scheduling with a shared event graph, scoped
 
 Last reviewed: 2026-12-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-28
 
 ## Current Status
@@ -14,8 +14,8 @@ with the [v19 cutover](DASTv19AssetFormat.md#integration-results).
 Stages 2 through 5 passed targeted Editor and Game tests on v19.
 [Stage 6](#stage-6-remove-obsolete-contracts-and-qualify-the-result)
 completed functional integration on Win64 Debug. The
-[scene plan](RuntimeStartupAndSceneActivation.md) checks host behavior through
-first presentation. The [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
+[scene plan](../../RuntimeStartupAndSceneActivation.md) checks host behavior through
+first presentation. The [Bistro gate](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
 qualifies performance separately.
 
 ### Stage 0 findings
@@ -247,7 +247,7 @@ format adapter or dual scheduler is a prerequisite.
 
 Keep one production driver at each cutover. Land the replacement and remove displaced state, adapters and tests
 of obsolete internals together. Update the owning contracts in that change.
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows, recording revision, configuration, inputs and results per gate.
 Search Engine and Sandbox source and tests for every changed shared symbol.
 Build and test all affected consumers. Require an all build for unbounded
@@ -469,11 +469,11 @@ MaterialCompileLifecycleTests. Game also passed AssetCookTests. No full build.
 - [x] Search all consumers for the old drivers, first-member ownership,
   duplicate dependency rules, global guard counters, batch suspension queries,
   fixed export slicing and compatibility-only options. Delete dead adapters
-  and migration switches. Reconcile [object loading](../Runtime/Assets/Packages/ObjectLoading.md),
-  [streaming](../Runtime/Assets/Packages/AssetStreaming.md),
-  [residency](../Runtime/Assets/Packages/AssetResidency.md),
-  [persistence](../Runtime/ObjectSystem/PackagePersistence.md) and
-  [host lifecycle](../Runtime/Application/RuntimeLifecycle.md). Replace
+  and migration switches. Reconcile [object loading](../../../Runtime/Assets/Packages/ObjectLoading.md),
+  [streaming](../../../Runtime/Assets/Packages/AssetStreaming.md),
+  [residency](../../../Runtime/Assets/Packages/AssetResidency.md),
+  [persistence](../../../Runtime/ObjectSystem/PackagePersistence.md) and
+  [host lifecycle](../../../Runtime/Application/RuntimeLifecycle.md). Replace
   implementation-specific tests with observable outcomes at the owning layer.
 - [x] Validate final Engine and Sandbox consumers. Cover CoreDObject
   serialization, loading and GC, AssetRuntimeLifecycleTests, AssetPackageTests,
@@ -483,7 +483,7 @@ MaterialCompileLifecycleTests. Game also passed AssetCookTests. No full build.
   one worker and normal parallelism. Run the full ordinary native suite for
   final acceptance because object visibility and GC affect unrelated clients.
 - [x] Hand off validated loading behavior to scene activation. Share matching traces
-  with the [Bistro performance gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+  with the [Bistro performance gate](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
 
 ### Integration results
 
@@ -500,6 +500,6 @@ PrimaryAssetTests and AssetCookTests after removal of the temporary probe.
 A fresh Sandbox cook produced 23 packages. Separate Game processes without
 editor data loaded four maps, material, mesh and texture with the task
 scheduler absent, one worker and 14 workers. The staged executable opened
-GrayboxStage15 and exited cleanly. The [scene plan](RuntimeStartupAndSceneActivation.md#current-status)
+GrayboxStage15 and exited cleanly. The [scene plan](../../RuntimeStartupAndSceneActivation.md#current-status)
 records the local capture. No matching Bistro trace was available for
-[Stage 9](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+[Stage 9](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).

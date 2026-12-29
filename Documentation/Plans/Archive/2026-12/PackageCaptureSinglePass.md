@@ -4,7 +4,7 @@ Summary: Capture each saved export once into detached linker tables and leave di
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -43,7 +43,7 @@ retained with `DURIN_TEST_KEEP_WORK=1`. No skips remain in this selection.
 
 Keep live object selection, Delta decisions and reference resolution in
 CoreDObject. Keep target preparation and redirect policy in Engine. Preserve
-the [package format](../Runtime/ObjectSystem/PackagePersistence.md), publication
+the [package format](../../../Runtime/ObjectSystem/PackagePersistence.md), publication
 boundary and GameThread capture. Remove the per-visit schema transcript and
 the requirement that two serializer runs agree. Single pass counts live
 export serialization only. Default comparisons, PreSave, platform preparation,
@@ -113,9 +113,9 @@ build dependency events and detached encoding have distinct purposes.
   key, reference and bulk transcripts, pass comparison errors and field
   validation bypass. Check remaining discovery and map comparison users
   before removing shared APIs. Keep sibling uniqueness and structural checks
-  active on the writing archive. Update [serialization](../Runtime/ObjectSystem/Serialization.md)
+  active on the writing archive. Update [serialization](../../../Runtime/ObjectSystem/Serialization.md)
   and package contracts alongside their implementation changes.
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Cover PackagePersistenceTests, AssetPackageTests, CookFunctionalTests,
   PackageWriterContractTests and consumers identified in Stage 0. Check
   byte stability, registry projections, async publication and readback.

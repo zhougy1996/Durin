@@ -4,7 +4,7 @@ Summary: Give CoreDObject one per-package save lifecycle, keep asset policy in E
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -44,9 +44,9 @@ encoding. Capture and encoding remain on GameThread.
 
 Make the same owner responsible for completing every accepted save, whether
 called directly, launched asynchronously or selected by a batch. Preserve
-[package persistence](../Runtime/ObjectSystem/PackagePersistence.md),
-[serialization](../Runtime/ObjectSystem/Serialization.md#package-harvest-and-export-writing)
-and [asset publication](../Runtime/Assets/Packages/AssetCatalogAndMutation.md#asynchronous-save-staging).
+[package persistence](../../../Runtime/ObjectSystem/PackagePersistence.md),
+[serialization](../../../Runtime/ObjectSystem/Serialization.md#package-harvest-and-export-writing)
+and [asset publication](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md#asynchronous-save-staging).
 Keep DAST, editor entry points and Cook output compatible. Changing package
 selection semantics, running live serializers on workers and replacing the
 Cook deployment pipeline are separate decisions.
@@ -175,8 +175,8 @@ Launch / asset runtime -----------> CoreDObject host lifecycle
   competing readers, rollback and retained recovery paths.
 - [x] After Stages 1–4, audit production and test consumers in Engine and
   Sandbox. Update the owning contracts and record the validated revision,
-  preset, selections and results using the [build](../Agents/BuildAndRun.md)
-  and [test](../Agents/Testing.md) workflows. Cover persistence, writer,
+  preset, selections and results using the [build](../../../Agents/BuildAndRun.md)
+  and [test](../../../Agents/Testing.md) workflows. Cover persistence, writer,
   asset package, lifecycle, Cook and affected editor consumers. Build Launch
   when its host calls change. Reuse passing evidence for unchanged inputs.
 - [x] Profile capture, encoding and disk transfer separately before proposing

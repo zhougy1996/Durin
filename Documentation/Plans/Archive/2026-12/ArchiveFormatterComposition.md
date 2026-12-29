@@ -4,7 +4,7 @@ Summary: Separate object archive policy from positional bytes and tagged package
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
@@ -66,9 +66,9 @@ aliases and the unrestricted slot callback.
 
 Keep `Serialize(FStructuredArchive::FRecord&)` and `SerializeCooked` as the
 object protocol. Compose the formatter at the operation boundary. Preserve
-[serialization semantics](../Runtime/ObjectSystem/Serialization.md),
-[package bytes and publication](../Runtime/ObjectSystem/PackagePersistence.md)
-and [load behavior](../Runtime/Assets/Packages/AssetPackages.md). Delete
+[serialization semantics](../../../Runtime/ObjectSystem/Serialization.md),
+[package bytes and publication](../../../Runtime/ObjectSystem/PackagePersistence.md)
+and [load behavior](../../../Runtime/Assets/Packages/AssetPackages.md). Delete
 superseded interfaces as callers migrate.
 
 ### Evidence and decisions at `5d089238d9`
@@ -203,7 +203,7 @@ superseded interfaces as callers migrate.
 
 ## Shared interface gate
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. During migration cover CoreUtilityTests, CoreObjectTests,
 CoreTransactionContractTests, PackagePersistenceTests, AssetPackageTests,
 CookFunctionalTests, PackageWriterContractTests and AssetPackageReloadTests.
