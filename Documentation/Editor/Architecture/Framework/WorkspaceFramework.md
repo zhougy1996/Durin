@@ -264,17 +264,18 @@ left side, while World Outliner and Details form the right column. It contains
 no Content Browser, Console, Activity History, status bar, or bottom drawer.
 Reset Active Editor Layout affects only that workspace's internal panels.
 
-The retained primary reserves the bottom row outside the host dock and its drawer overlay. [MDrawerArea](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/MWidgetDrawer.cpp) hosts one drawer at a time above that row. The status bar and active drawer share a focus scope. Switching drawers keeps the original return target. Explicit dismissal restores focus when possible. Moving focus outside dismisses the drawer without reclaiming focus. [MStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status source. Mona attributes drive message text, actions, counts and compact layout. The modal presenter shares its visible slow task sample with the bar. Activation checks the live task or notification identity again. Browser remains available as a folder icon below 300 logical units. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. Console counts unread important records. Activity counts live progress notifications on the status bar and in toasts, plus the visible slow task. History copies do not contribute. A standalone toolkit may supply its own center document status without changing the command targets. The Tools menu uses the same commands. The [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained drawer slot with Browser. **Window > Console** moves the same body to a separate window. The shared session retains the command draft and consumes results even while hidden.
+The retained primary reserves the bottom row outside the host dock and its drawer overlay. [MDrawerArea](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/MWidgetDrawer.cpp) hosts one drawer at a time above that row. The status bar and active drawer share a focus scope. Switching drawers keeps the original return target. Explicit dismissal restores focus when possible. Moving focus outside dismisses the drawer without reclaiming focus. [MStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status source. Mona attributes drive message text, actions, counts and compact layout. The modal presenter shares its visible slow task sample with the bar. Activation checks the live task or notification identity again. Browser remains available as a folder icon below 300 logical units. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. Console counts unread important records. Activity counts live progress notifications on the status bar and in toasts, plus the visible slow task. History copies do not contribute. A standalone toolkit may supply its own center document status without changing the command targets. The Tools menu uses the same commands. The [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained drawer slot with Browser. **Window > Console** moves the same body to a separate window.
 
 The Level footer and Tools menu route [Activity History](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp) to one Mona window owned by MainFrame for the editor session. Switching Level presentation leaves this window independent of the dock tree. A failed mount reports a warning without adding it to history. The next Activity command opens the same session history. A focused utility window returns focus to its previous visible window on close.
 
-The primary presents up to five notifications in the Level workspace. It prioritizes active progress and uses the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
+The Level workspace prioritizes active progress and recent notifications. It excludes history-only entries and uses the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
 
 The Console action in either status bar toggles the Mona drawer or focuses
 the existing Console window. Escape dismisses the drawer or requests window
 close after the focused widget declines the key. A failed window mount posts
-a warning and leaves the Console available through the drawer. The session
-keeps its draft, history, filters and log subscription across transfers.
+a warning and leaves the Console available through the drawer. The same Console
+widget moves between surfaces with its command draft, recall and filters.
+MainFrame continues collecting logs throughout the transfer.
 
 `Ctrl+Space`, the status-bar actions, Content Browser reveal requests, and the
 application Window menu all route through MainFrame host state regardless of
@@ -282,8 +283,8 @@ the active workspace. Content Browser mutations are disabled during Play while
 read-only navigation, search, reveal, and asset opening remain usable. The same
 host policy reaches feature-owned import presenters, so a dialog opened before
 Play cannot submit new work after Play starts. Console and Activity History
-remain usable. The console session consumes log records and tool receipts
-even when hidden. The notification manager signals changes to the toast and
+remain usable. MainFrame consumes pending logs and tool receipts even when
+the Console is hidden. The status bar reads unread counts from Console history. The notification manager signals changes to the toast and
 history views. Tool windows defer closure until input routing completes. Reset Editor Layout
 restores global tool defaults without resetting any asset-editor layout.
 

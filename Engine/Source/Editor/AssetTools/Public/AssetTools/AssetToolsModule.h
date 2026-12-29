@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "AssetTools/IAssetTools.h"
+#include "Console/ConsoleCommand.h"
 #include "Modules/ModuleManager.h"
 
 namespace Durin
@@ -22,5 +23,6 @@ namespace Durin
 
 	private:
 		std::unique_ptr<IAssetTools> AssetTools;
+		FConsoleCommandHandle FixupCommand = 0;
 	};
 }

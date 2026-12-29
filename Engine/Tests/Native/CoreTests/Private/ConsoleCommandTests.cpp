@@ -55,6 +55,10 @@ namespace Durin
 		ASSERT_NE(Handle, 0u);
 		Capture.reset();
 		EXPECT_TRUE(Registry.Execute("owned").bSuccess);
+		const auto Command = Registry.FindCommand("OwNeD");
+		ASSERT_TRUE(Command);
+		EXPECT_EQ(Command->Description, "Owned command.");
+		EXPECT_FALSE(Command->Execute);
 		const auto Commands = Registry.GetCommands();
 		const auto It = std::ranges::find(Commands, std::string("owned"),
 			&FConsoleCommandDesc::Name);
@@ -63,6 +67,7 @@ namespace Durin
 
 		Registry.UnregisterCommand(Handle);
 		EXPECT_TRUE(WeakCapture.expired());
+		EXPECT_FALSE(Registry.FindCommand("owned"));
 		EXPECT_FALSE(Registry.Execute("owned").bSuccess);
 	}
 } // namespace Durin

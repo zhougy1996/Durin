@@ -209,9 +209,9 @@ namespace Durin::MainFrame
 		return Title;
 	}
 
-	auto FWorkspaceShell::InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void
+	auto FWorkspaceShell::InitializeTools(std::shared_ptr<MConsole> InConsole, DEditorEngine& Editor) -> void
 	{
-		Console = MConsole::Create(Session);
+		Console = std::move(InConsole);
 		ConsoleBody = std::make_shared<MWidgetDrawer>([Weak = weak_from_this()] {
 			auto Self = Weak.lock();
 			if (!Self) return false;

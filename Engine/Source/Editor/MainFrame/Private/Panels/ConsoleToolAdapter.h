@@ -11,7 +11,8 @@ namespace Durin::MainFrame
 	class FConsoleToolAdapter final
 	{
 	public:
-		explicit FConsoleToolAdapter(DEditorEngine& Editor, FConsoleCommandRegistry& Legacy = FConsoleCommandRegistry::Get());
+		FConsoleToolAdapter(DEditorEngine& Editor, std::function<void()> ClearConsole,
+			FConsoleCommandRegistry& Legacy = FConsoleCommandRegistry::Get());
 		~FConsoleToolAdapter();
 		FConsoleToolAdapter(const FConsoleToolAdapter&) = delete;
 		auto operator=(const FConsoleToolAdapter&) -> FConsoleToolAdapter& = delete;
@@ -19,16 +20,11 @@ namespace Durin::MainFrame
 		auto FindCompletions(std::string_view Prefix) -> std::vector<std::string>;
 		auto Poll() -> std::vector<FConsoleCommandResult>;
 	private:
-		struct FEntry
-		{
-			std::string Name, Description, Usage;
-			std::optional<FToolAddress> Address;
-			bool Collision = false;
-		};
-		auto Entries() -> std::vector<FEntry>;
+		auto ListHelp() -> FConsoleCommandResult;
 		auto ExecuteInternal(std::string_view Line) -> FConsoleCommandResult;
 		auto ResolveSubsystem() const -> DEditorToolSubsystem*;
 		TWeakObjectPtr<DEditorEngine> Host;
+		std::function<void()> ClearConsole;
 		FConsoleCommandRegistry& Legacy;
 		std::shared_ptr<FEditorToolService> Endpoint;
 		std::vector<FEditorToolInvocationId> Pending;

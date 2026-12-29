@@ -45,7 +45,9 @@
 #include "Settings/EditorSettingsWindow.h"
 #include "Settings/GameMapsSettingsPage.h"
 #include "Settings/EditorSettings.h"
-#include "Panels/ConsoleSession.h"
+#include "Panels/ConsoleHistory.h"
+#include "Panels/ConsoleToolAdapter.h"
+#include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
 #include "Widgets/StatusBar.h"
 #include "Widgets/MonaAttribute.h"
@@ -152,7 +154,8 @@ namespace Durin::MainFrame
 			if (LevelEditorModule)
 				if (auto* AssetEditorSubsystem = AssetEditors.Get()) LevelEditorModule->ReleaseLevelEditor(*AssetEditorSubsystem);
 			GetDefaultThumbnailManager().ResetSharedPool();
-			Console.reset();
+			ConsoleTools.reset();
+			ConsoleHistory.reset();
 		}
 
 		auto RequestExit(std::string Restart = {}) -> void
@@ -336,7 +339,8 @@ namespace Durin::MainFrame
 		std::unique_ptr<FAssetCompatibilityWindow> Upgrade;
 		FLevelEditorModule* LevelEditorModule = nullptr;
 		std::unique_ptr<ContentBrowser::IContentBrowserTool> ContentBrowserTool;
-		std::shared_ptr<FConsoleSession> Console;
+		std::shared_ptr<FConsoleHistory> ConsoleHistory = std::make_shared<FConsoleHistory>();
+		std::shared_ptr<FConsoleToolAdapter> ConsoleTools;
 		std::unique_ptr<FPythonScriptPanel> PythonScripts;
 		FEditorToolWindow PythonWindow;
 		std::shared_ptr<MActivityHistory> ActivityHistory;
@@ -467,7 +471,7 @@ namespace Durin::MainFrame
 			auto Shell = std::make_shared<FWorkspaceShell>(Context.Windows);
 			auto Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
 			if (!Browser) return false;
-			Shell->InitializeTools(Context.Console, *GEditor);
+			Shell->InitializeTools(MConsole::Create(Context.ConsoleHistory, Context.ConsoleTools), *Context.Editor.Get());
 			if (!Shell->Mount(std::move(Browser), Owner)) return false;
 			Context.Shell = std::move(Shell);
 			GetDefaultThumbnailManager().GetSharedPool();
@@ -667,9 +671,9 @@ namespace Durin::MainFrame
 					auto* Editor = Editors ? Editors->GetEditor() : nullptr;
 					return Editor ? &Editor->GetNotificationManager() : nullptr;
 				});
-				Status.Unread = TAttribute<uint32>::CreateLambda([Weak = std::weak_ptr(Context->Console)] {
+				Status.Unread = TAttribute<uint32>::CreateLambda([Weak = std::weak_ptr(Context->ConsoleHistory)] {
 					auto Console = Weak.lock();
-					return Console ? Console->GetUnreadImportantRecordCount() : 0u;
+					return Console ? Console->GetUnreadCount() : 0u;
 				});
 				Add("ResetHost", "Reset Editor Layout", FrameAction(Host, [](FMainFrameContext& Owner) {
 					if (Owner.Shell) Owner.Shell->ResetHostLayout();
@@ -755,7 +759,7 @@ namespace Durin
 			}
 			return std::shared_ptr<IToolkitHost>(std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode));
 		});
-		Context.Console = std::make_shared<FConsoleSession>(Editor, FLogger::Get());
+		Context.ConsoleTools = std::make_shared<FConsoleToolAdapter>(Editor, [History = Context.ConsoleHistory] { History->Clear(); });
 		FEditorSettingsRegistry::Get().OnOpenRequested.AddSP(MainFrameContext, &FMainFrameContext::RequestSettings);
 		Context.PythonScripts = std::make_unique<FPythonScriptPanel>(Editor,
 			FrameAction(MainFrameContext, &FMainFrameContext::OpenPython));
@@ -796,7 +800,7 @@ namespace Durin
 	{
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::WorkspaceRegistrationBegin);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Startup.WorkspaceModules");
-		for (const auto* Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser", "LevelEditor", "MaterialEditor", "TextureEditor", "StaticMeshEditor"})
+		for (const auto* Name : {"AssetTools", "ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser", "LevelEditor", "MaterialEditor", "TextureEditor", "StaticMeshEditor"})
 			if (!FModuleManager::Get().LoadModule(Name))
 			{
 				DURIN_ERROR("Workspace module '{}' could not start.", Name);
@@ -818,6 +822,11 @@ namespace Durin
 		if (!Context) return;
 		auto* Editor = Context->Editor.Get();
 		if (!Editor) return;
+		if (Context->ConsoleTools)
+		{
+			for (const auto& Result : Context->ConsoleTools->Poll()) Context->ConsoleHistory->AddResult(Result);
+			Context->ConsoleHistory->AddLogs(FLogger::Get().DrainPendingLogs());
+		}
 		if (!Context->bHasProject || Editor->GetStartupState() == EHostStartupState::Failed)
 		{
 			Context->SlowTaskDialogs.Close();

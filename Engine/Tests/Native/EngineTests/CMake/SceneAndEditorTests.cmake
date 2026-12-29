@@ -556,12 +556,18 @@ durin_add_native_test(EditorHostToolTests
 	DOMAINS editor-shell
 	MODULES durin-ed main-frame level-editor material-editor asset-tools
 	PRIVATE_SOURCE_OWNER MainFrame
-	SOURCES Private/ConsoleRecordModelTests.cpp Private/EditorHostToolTests.cpp Private/ConsoleToolAdapterTests.cpp Private/Editor/LevelAssetEditorTests.cpp
+	SOURCES
+		Private/ConsoleHistoryTests.cpp
+		Private/ConsoleToolAdapterTests.cpp
+		Private/EditorHostToolTests.cpp
+		Private/Editor/AssetToolsCommandTests.cpp
+		Private/Editor/LevelEditorPlayTests.cpp
+		Private/Editor/LevelAssetEditorTests.cpp
 	PRIVATE_SOURCES
 		${_durin_main_frame_private}/AssetCompatibilityWindow.cpp
 		${_durin_main_frame_private}/ExportWindow.cpp
-		${_durin_main_frame_private}/Panels/ConsoleRecordModel.cpp
-		${_durin_main_frame_private}/Panels/ConsoleSession.cpp
+		${_durin_main_frame_private}/Panels/ConsoleHistory.cpp
+		${_durin_main_frame_private}/Panels/MConsole.cpp
 		${_durin_main_frame_private}/Panels/MActivityHistory.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolAdapter.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolArguments.cpp

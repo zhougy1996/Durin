@@ -79,6 +79,8 @@ namespace Durin
 	private:
 		explicit FEditorToolService(DEditorEngine& Editor);
 		auto RefreshCatalog() -> void;
+		auto ListToolAddresses() const -> std::vector<FToolAddress>;
+		auto FindTool(const FToolAddress& Address) const -> std::expected<FToolDescriptor, FToolDiagnostic>;
 		auto CanDispatch() const -> bool;
 		// Only the subsystem calls these, after admission and inside the host callback scope.
 		auto Call(const FToolRequest& Request, EToolSource Source, bool bAvailabilityOnly,

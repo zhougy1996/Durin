@@ -19,6 +19,12 @@ namespace Durin
 			std::string Text;
 			size_t Anchor = 0, Caret = 0;
 		};
+		explicit FDraft(std::string Text, bool SelectAll = false)
+		{
+			const size_t End = Text.size();
+			Current = {std::move(Text), SelectAll ? 0 : End, End};
+		}
+
 		FState Current;
 		std::string Baseline;
 		std::vector<FState> Undo, Redo;
@@ -161,13 +167,23 @@ namespace Durin
 	auto MTextEntry::BeginText(std::string Initial, bool SelectAll) -> void
 	{
 		if (Draft) return;
-		Draft = std::make_shared<FDraft>();
+		Draft = std::make_shared<FDraft>(std::move(Initial), SelectAll);
+		Draft->Baseline = Draft->Current.Text;
 		SetVolatilePaint(true);
-		Draft->Baseline = Initial;
-		Draft->Current.Caret = Initial.size();
-		Draft->Current.Anchor = SelectAll ? 0 : Initial.size();
-		Draft->Current.Text = std::move(Initial);
 		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+	}
+
+	auto MTextEntry::ReplaceDraft(std::string Text) -> void
+	{
+		if (!CanChange()) return;
+		Text = SingleLine(std::move(Text));
+		const bool Changed = Text != GetCurrentText();
+		auto Next = std::make_shared<FDraft>(std::move(Text));
+		Next->Baseline = Draft ? Draft->Baseline : GetText();
+		Draft = std::move(Next);
+		SetVolatilePaint(true);
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+		if (Changed && OnTextChanged) OnTextChanged(GetCurrentText());
 	}
 
 	auto MTextEntry::GetDraft() const -> std::string_view
@@ -200,6 +216,11 @@ namespace Durin
 	{
 		if (!Draft) return {};
 		auto& State = Draft->Current;
+		if (bKeepDraftOnFocusLoss && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost))
+		{
+			Draft->Selecting = false;
+			return {.bHandled = true, .bRelease = true};
+		}
 		if (Event.Type == EMonaInput::CaptureLost || Event.IsCancel()
 			|| (Event.Type == EMonaInput::FocusLost && Event.FocusCause == EMonaFocusCause::Cancel))
 		{
@@ -332,9 +353,9 @@ namespace Durin
 	{
 		if (ReadOnly.Get()) return {};
 		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetCurrentText() == GetText()) return {};
-		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
+		if (!IsEditingText() && (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
 			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
-			|| (Event.Type == EMonaInput::Action && Event.IsSubmit()))
+			|| (Event.Type == EMonaInput::Action && Event.IsSubmit())))
 			BeginText(GetText(), false);
 		auto Reply = MTextEntry::OnInput(Event);
 		if (Reply.bHandled && (Event.IsSubmit() || Event.IsCancel()) && !IsEditingText() && OnEditFinished)

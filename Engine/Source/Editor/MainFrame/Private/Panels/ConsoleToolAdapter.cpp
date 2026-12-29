@@ -25,9 +25,35 @@ namespace Durin::MainFrame
 			}
 			return Name;
 		}
+
+		constexpr std::string_view ClearDescription = "Clears the editor console.";
+
+		auto ToolUsage(const std::string& Name, const FToolDescriptor& Tool) -> std::string
+		{
+			std::string Usage = Name;
+			for (const auto& [Field, Schema] : Tool.Input.Properties)
+				if (Field != "args-file" && Schema.Type != EToolValueType::Object && Schema.Type != EToolValueType::Array)
+				{
+					Usage += " --" + Field + " <";
+					Usage += Schema.Type == EToolValueType::Boolean ? "true|false" : Schema.Type == EToolValueType::String ? "string" : "scalar";
+					if (Schema.Type == EToolValueType::String && !Schema.Enum.empty())
+					{
+						Usage += ":";
+						for (const auto& Value : Schema.Enum)
+							if (const auto* Text = std::get_if<std::string>(&Value.Data)) Usage += *Text + "|";
+						if (Usage.back() == '|') Usage.pop_back();
+					}
+					Usage += Schema.Default ? "> (default)" : ">";
+				}
+			Usage += "\n   or: " + Name + " --args-file <path>";
+			return Usage;
+		}
+
 		auto ReceiptName(FEditorToolInvocationId Id) -> std::string { return std::format("{}:{}", Id.Session, Id.Sequence); }
 	}
-	FConsoleToolAdapter::FConsoleToolAdapter(DEditorEngine& Editor, FConsoleCommandRegistry& InLegacy) : Host(&Editor), Legacy(InLegacy)
+	FConsoleToolAdapter::FConsoleToolAdapter(DEditorEngine& Editor, std::function<void()> InClearConsole,
+		FConsoleCommandRegistry& InLegacy)
+		: Host(&Editor), ClearConsole(std::move(InClearConsole)), Legacy(InLegacy)
 	{
 		require(IsInGameThread());
 		if (auto* Tools = ResolveSubsystem()) Endpoint = Tools->GetService();
@@ -41,48 +67,44 @@ namespace Durin::MainFrame
 		auto* Editor = Host.Get();
 		return Editor ? Editor->GetEditorSubsystem<DEditorToolSubsystem>() : nullptr;
 	}
-	auto FConsoleToolAdapter::Entries() -> std::vector<FEntry>
+	auto FConsoleToolAdapter::ListHelp() -> FConsoleCommandResult
 	{
-		std::map<std::string, FEntry> Entries;
-		auto Add = [&](FEntry Entry) {
-			const auto Key = StringUtils::FoldAscii(Entry.Name);
-			if (auto Found = Entries.find(Key); Found != Entries.end()) Found->second.Collision = true;
-			else Entries.emplace(Key, std::move(Entry));
+		std::map<std::string, std::string> Lines;
+		auto Add = [&](const std::string& Name, std::string_view Description) {
+			auto [It, Inserted] = Lines.try_emplace(StringUtils::FoldAscii(Name));
+			It->second = Inserted ? std::format("{}: {}", Name, Description) : Name + " [COLLISION]";
 		};
-		for (const auto& Command : Legacy.GetCommands()) Add({Command.Name, Command.Description, Command.Usage});
-		FEditorToolCatalog Catalog;
-		if (auto* Tools = ResolveSubsystem()) Catalog = Tools->ListToolsets();
-		for (const auto& Set : Catalog.Toolsets) for (const auto& Tool : Set.Descriptor.Tools)
+		Add("clear", ClearDescription);
+		for (const auto& Command : Legacy.GetCommands()) Add(Command.Name, Command.Description);
+		if (auto* Tools = ResolveSubsystem())
 		{
-			const auto Name = Set.Descriptor.Name + "/" + Tool.Name;
-			std::string Usage = Name;
-			for (const auto& [Field, Schema] : Tool.Input.Properties)
-				if (Field != "args-file" && Schema.Type != EToolValueType::Object && Schema.Type != EToolValueType::Array)
-				{
-					Usage += " --" + Field + " <";
-					Usage += Schema.Type == EToolValueType::Boolean ? "true|false" : Schema.Type == EToolValueType::String ? "string" : "scalar";
-					if (!Schema.Enum.empty())
-					{
-						Usage += ":";
-						for (const auto& Value : Schema.Enum) if (const auto* Text = std::get_if<std::string>(&Value.Data)) Usage += *Text + "|";
-					}
-					Usage += Schema.Default ? "> (default)" : ">";
-				}
-			Usage += "\n   or: " + Name + " --args-file <path>";
-			Add({Name, Tool.Description, std::move(Usage), FToolAddress{Set.Descriptor.Name, Tool.Name}});
+			const auto Catalog = Tools->ListToolsets();
+			for (const auto& Set : Catalog.Toolsets)
+				for (const auto& Tool : Set.Descriptor.Tools)
+					Add(Set.Descriptor.Name + "/" + Tool.Name, Tool.Description);
 		}
-		std::vector<FEntry> Result;
-		for (auto& [Name, Entry] : Entries) Result.push_back(std::move(Entry));
-		return Result;
+		std::string Text = "Available commands:";
+		for (const auto& [Key, Line] : Lines) Text += "\n" + Line;
+		return FConsoleCommandResult::Success(std::move(Text));
 	}
+
 	auto FConsoleToolAdapter::FindCompletions(std::string_view Prefix) -> std::vector<std::string>
 	{
 		require(IsInGameThread());
-		std::vector<std::string> Result;
 		const auto Key = StringUtils::FoldAscii(Prefix);
-		for (const auto& Entry : Entries()) if (StringUtils::FoldAscii(Entry.Name).starts_with(Key)) Result.push_back(Entry.Name);
-		return Result;
+		auto Matches = Legacy.FindCompletions(Key);
+		std::unordered_set<std::string> LegacyNames;
+		for (const auto& Name : Matches) LegacyNames.insert(StringUtils::FoldAscii(Name));
+		auto Add = [&](std::string Name) {
+			if (Name.starts_with(Key) && !LegacyNames.contains(Name)) Matches.push_back(std::move(Name));
+		};
+		Add("clear");
+		if (auto* Tools = ResolveSubsystem())
+			for (const auto& Address : Tools->ListToolAddresses())
+				Add(Address.Toolset + "/" + Address.Tool);
+		return Matches;
 	}
+
 	auto FConsoleToolAdapter::Execute(std::string_view Line) -> FConsoleCommandResult
 	{
 		try { return ExecuteInternal(Line); }
@@ -93,42 +115,50 @@ namespace Durin::MainFrame
 	{
 		if (!IsInGameThread()) return FConsoleCommandResult::Failure("Console dispatch requires GameThread.");
 		if (Line.size() > MaxConsoleToolTextBytes) return FConsoleCommandResult::Failure("Command text exceeds 1 MiB.");
-		const auto Name = CommandName(Line);
-		if (Name.empty()) return Legacy.Execute(Line);
-		auto Available = Entries();
-		const auto Key = StringUtils::FoldAscii(Name);
-		const auto Entry = std::ranges::find_if(Available, [&](const auto& Item) { return StringUtils::FoldAscii(Item.Name) == Key; });
-		if (Entry != Available.end() && Entry->Collision) return FConsoleCommandResult::Failure("Command name collision: " + Name);
-		if (Key == "help")
+		auto Key = StringUtils::FoldAscii(CommandName(Line));
+		const bool Help = Key == "help";
+		if (Help)
 		{
 			auto Tokens = TokenizeToolText(Line);
 			if (!Tokens) return FConsoleCommandResult::Failure(Tokens.error());
-			if (Tokens->size() > 2) return FConsoleCommandResult::Failure("Usage: help [command]");
-			std::string Text = Tokens->size() == 1 ? "Available commands:" : "";
-			for (const auto& Item : Available)
-			{
-				if (Tokens->size() == 2 && StringUtils::FoldAscii((*Tokens)[1]) != StringUtils::FoldAscii(Item.Name)) continue;
-				Text += std::format("\n{}{}: {}", Item.Name, Item.Collision ? " [COLLISION]" : "", Item.Description);
-				if (Tokens->size() == 2) Text += "\nUsage: " + Item.Usage;
-			}
-			if (Text.empty()) return FConsoleCommandResult::Failure("Unknown command '" + (*Tokens)[1] + "'.");
-			return FConsoleCommandResult::Success(std::move(Text));
+			if (Tokens->size() == 1) return ListHelp();
+			if (Tokens->size() != 2) return FConsoleCommandResult::Failure("Usage: help [command]");
+			Key = StringUtils::FoldAscii(Tokens->back());
 		}
-		if (Entry == Available.end() || !Entry->Address) return Legacy.Execute(Line);
-		if (Name != Entry->Name) return FConsoleCommandResult::Failure("Tool addresses are case-sensitive.");
+
+		auto Collision = [&] {
+			return Help ? FConsoleCommandResult::Success(Key + " [COLLISION]")
+				: FConsoleCommandResult::Failure("Command name collision: " + Key);
+		};
+		if (Key == "clear")
+		{
+			if (Legacy.FindCommand(Key)) return Collision();
+			if (Help) return FConsoleCommandResult::Success(std::format("clear: {}\nUsage: clear", ClearDescription));
+			auto Tokens = TokenizeToolText(Line);
+			if (!Tokens || Tokens->size() != 1) return FConsoleCommandResult::Failure("Usage: clear");
+			ClearConsole();
+			return FConsoleCommandResult::Success();
+		}
+
+		// Tool addresses are lowercase. Leave legacy spelling and argument escapes intact.
+		const auto Slash = Key.find('/');
+		if (Slash == Key.npos) return Legacy.Execute(Line);
+		auto* Tools = ResolveSubsystem();
+		if (!Tools) return Legacy.Execute(Line);
+		FToolAddress Address{Key.substr(0, Slash), Key.substr(Slash + 1)};
+		const auto Tool = Tools->DescribeTool(Address);
+		if (!Tool) return Legacy.Execute(Line);
+		if (Legacy.FindCommand(Key)) return Collision();
+		if (Help) return FConsoleCommandResult::Success(std::format("{}: {}\nUsage: {}", Key, Tool->Description, ToolUsage(Key, *Tool)));
+
+		if (!Endpoint) return FConsoleCommandResult::Failure("The editor tool service is unavailable.");
 		auto Tokens = TokenizeToolText(Line);
 		if (!Tokens) return FConsoleCommandResult::Failure(Tokens.error());
-		if (Tokens->empty() || Tokens->front() != Entry->Name)
+		if (Tokens->empty() || Tokens->front() != Key)
 			return FConsoleCommandResult::Failure("Write the command name exactly; tool addresses are case-sensitive.");
-		auto* Tools = ResolveSubsystem();
-		if (!Tools || !Endpoint) return FConsoleCommandResult::Failure("The editor tool service is unavailable.");
-		FToolRequest Request{*Entry->Address, 1};
-		auto Descriptor = Tools->DescribeTool(Request.Address);
-		if (!Descriptor) return FConsoleCommandResult::Failure(Descriptor.error().Message);
-		Request.ContractVersion = Descriptor->ContractVersion;
-		auto Arguments = ParseConsoleToolArguments(*Descriptor, std::span<const std::string>(*Tokens).subspan(1));
+		auto Arguments = ParseConsoleToolArguments(*Tool, std::span<const std::string>(*Tokens).subspan(1));
 		if (!Arguments) return FConsoleCommandResult::Failure(Arguments.error());
-		Request.Arguments = std::move(*Arguments);
+		FToolRequest Request{std::move(Address), Tool->ContractVersion, std::move(*Arguments)};
 		if (Tools->CanCallNow()) return FormatConsoleToolResult(Tools->CallNow(Request, EToolSource::Console));
 		if (Pending.size() >= 256) return FConsoleCommandResult::Failure("Console pending receipt capacity exceeded.");
 		auto Submitted = Endpoint->Submit(Request, EToolSource::Console);

@@ -17,6 +17,7 @@ namespace Durin
 		DURINED_API auto Deinitialize() noexcept -> void override;
 		// Acquire on GameThread, then retain the detached endpoint on other threads.
 		DURINED_API auto GetService() const -> std::shared_ptr<FEditorToolService>;
+		DURINED_API auto ListToolAddresses() -> std::vector<FToolAddress>;
 		DURINED_API auto ListToolsets() -> FEditorToolCatalog;
 		DURINED_API auto DescribeToolset(std::string_view Name) -> std::expected<FEditorToolsetCatalogEntry, FToolDiagnostic>;
 		DURINED_API auto DescribeTool(const FToolAddress& Address) -> std::expected<FToolDescriptor, FToolDiagnostic>;

@@ -4,7 +4,7 @@ Summary: Define per-editor tool discovery, exact provider routing, bounded cross
 
 Modules: Core, DurinEd
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-12-29
 
 ## Ownership and Entry Points
 
@@ -24,9 +24,9 @@ Retaining the endpoint retains its subsystem work/code gate. Release endpoints
 as part of adapter shutdown before requesting provider module unload.
 
 The subsystem's `ListToolsets`, `DescribeToolset`, `DescribeTool`, `CheckAvailability`, and
-`CallNow` run on GameThread. Wrong-thread discovery/execution returns a
-diagnostic before accessing host state; acquiring the endpoint on another thread
-is a contract violation. Immediate execution is independent of pending queue
+`CallNow` run on GameThread. These calls report a diagnostic before
+accessing host state if called on another thread. Acquiring the endpoint on
+another thread is a contract violation. Immediate execution is independent of pending queue
 capacity and returns an owned result directly, without retaining a result receipt.
 `CanCallNow` reports an idle host safe point with no same-service dispatch in
 progress. This predicate and immediate/queued dispatch use the same service-owned
@@ -34,6 +34,11 @@ host-state check. Execution still rechecks live state after availability and
 between calls. Adapters may otherwise queue once; they must not retry a provider result.
 
 ## Catalog Publication
+
+For name completion, `ListToolAddresses` returns the published tool addresses
+on GameThread. An unavailable service or a call off GameThread yields no
+suggestions. `DescribeTool` looks up one exact address and returns its
+descriptor. Use `ListToolsets` for full group metadata.
 
 Initialization, GameThread listing, and tick dispatch refresh the catalog when
 the service receives a toolset registration or unregistration notification.

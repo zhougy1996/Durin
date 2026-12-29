@@ -1,3 +1,8 @@
+#include "Editor/EditorHostFixture.h"
+#include "Modules/ModuleManager.h"
+#include "Notifications/Notification.h"
+#include "Panels/MActivityHistory.h"
+#include "Tools/EditorToolSubsystem.h"
 #include <gtest/gtest.h>
 
 #include "Application/MonaApplication.h"
@@ -131,5 +136,87 @@ namespace Durin::MainFrame
 			EXPECT_TRUE(HasPage("test.settings.first"));
 		}
 		EXPECT_FALSE(HasPage("test.settings.first"));
+	}
+
+	using FActivityToastTests = Testing::FEditorHostFixture;
+
+	TEST_F(FActivityToastTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)
+	{
+		int Calls = 0;
+		auto& Manager = Host->GetNotificationManager();
+		const auto Id = Manager.BeginProgress({.Message = "Building",
+			.Action = FNotificationAction{"Open", {}, [&] { ++Calls; }}, .Cancel = [&] { ++Calls; }});
+		Host->Tick(0.f, false);
+		auto Toasts = MActivityToasts::Create(*Host);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({420, 240}, 1) && Root.SetContent(Toasts));
+		Root.Update();
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+		ASSERT_TRUE(Root.GetFocus());
+		ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
+		const auto Bounds = Root.GetFocus()->GetArrangedGeometry().Bounds;
+		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+		ASSERT_TRUE(Root.GetCapture());
+		Manager.CompleteProgress(Id);
+		Host->Tick(0.f, false);
+		Root.Update();
+		Root.Dispatch({EMonaInput::Up, Point});
+		EXPECT_FALSE(Root.GetCapture());
+		EXPECT_EQ(0, Calls);
+		EXPECT_TRUE(Manager.InvokeAction(Id));
+		EXPECT_EQ(1, Calls);
+	}
+
+	TEST_F(FActivityToastTests, ProgressAndRecentMessagesTakePriority)
+	{
+		auto& Manager = Host->GetNotificationManager();
+		const auto Progress = Manager.BeginProgress({.Message = "Working"});
+		for (int I = 0; I < 6; ++I) Manager.Post({.Message = std::to_string(I)});
+		const auto Hidden = Manager.Post({.Message = "Hidden", .Presentation = ENotificationPresentation::HistoryOnly});
+		Host->Tick(0.f, false);
+		const auto Visible = MActivityToasts::VisibleToasts(Manager);
+		ASSERT_FALSE(Visible.empty());
+		EXPECT_EQ(Progress, Visible.front().Id);
+		EXPECT_TRUE(std::ranges::none_of(Visible, [Hidden](const auto& Item) { return Item.Id == Hidden; }));
+		EXPECT_TRUE(std::ranges::any_of(Visible, [](const auto& Item) { return Item.Message == "5"; }));
+	}
+
+	using FEditorNotificationHostTests = Testing::FEditorHostFixture;
+
+	TEST_F(FEditorNotificationHostTests, NotificationSubsystemUsesFrameDeltaWithoutMainFrame)
+	{
+		auto& Notifications = Host->GetNotificationManager();
+		const auto Id = Notifications.Post({.Message = "Headless notification", .DurationSeconds = 1.0f});
+		Host->Tick(0.0f, false);
+		const auto Find = [&] {
+			return std::ranges::find(Notifications.GetNotifications(), Id, &FNotification::Id);
+		};
+		ASSERT_NE(Notifications.GetNotifications().end(), Find());
+		Host->Tick(0.25f, false);
+		ASSERT_NE(Notifications.GetNotifications().end(), Find());
+		Host->Tick(0.8f, false);
+		EXPECT_EQ(Notifications.GetNotifications().end(), Find());
+	}
+
+	using FMainFrameToolTests = Testing::FEditorHostFixture;
+
+	TEST_F(FMainFrameToolTests, PublishesProfilingAndReadOnlyNamePoolDiagnostics)
+	{
+		ASSERT_TRUE(FModuleManager::Get().LoadModule("MainFrame"));
+		auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
+		ASSERT_TRUE(Tools);
+		EXPECT_TRUE(Tools->DescribeTool({"editor.tracy", "status"}));
+		const auto Stats = Tools->DescribeTool({"core.namepool", "stats"});
+		ASSERT_TRUE(Stats);
+		EXPECT_EQ(Stats->Effects, EToolEffect::ReadOnly);
+		EXPECT_EQ(Stats->RetryPolicy, EToolRetryPolicy::Idempotent);
+		const auto Result = Tools->CallNow({{"core.namepool", "stats"}, Stats->ContractVersion});
+		ASSERT_EQ(Result.Status, EToolStatus::Succeeded);
+		const auto& Fields = std::get<FToolValue::FObject>(Result.Data.Data);
+		const auto Used = std::get<uint64>(Fields.at("used_bytes").Data);
+		EXPECT_GT(std::get<uint64>(Fields.at("name_count").Data), 0u);
+		EXPECT_GT(Used, 0u);
+		EXPECT_LE(Used, std::get<uint64>(Fields.at("allocated_bytes").Data));
 	}
 }

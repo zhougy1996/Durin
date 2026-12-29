@@ -502,6 +502,27 @@ namespace Durin
 		Refresh.Published = true;
 	}
 
+	auto FEditorToolService::ListToolAddresses() const -> std::vector<FToolAddress>
+	{
+		std::scoped_lock Lock(Impl->Mutex);
+		std::vector<FToolAddress> Addresses;
+		if (!Impl->Open()) return Addresses;
+		Addresses.reserve(Impl->Routes.size());
+		for (const auto& [Address, Route] : Impl->Routes) Addresses.push_back(Address);
+		return Addresses;
+	}
+
+	auto FEditorToolService::FindTool(const FToolAddress& Address) const -> std::expected<FToolDescriptor, FToolDiagnostic>
+	{
+		std::scoped_lock Lock(Impl->Mutex);
+		if (Impl->Open())
+		{
+			const auto It = Impl->Routes.find(Address);
+			if (It != Impl->Routes.end()) return It->second->Descriptor;
+		}
+		return std::unexpected(Diagnostic(EToolError::ToolUnavailable, "Tool is not present in the editor catalog."));
+	}
+
 	auto FEditorToolService::GetCatalog() const -> FEditorToolCatalog
 	{
 		std::scoped_lock Lock(Impl->Mutex);

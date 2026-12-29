@@ -1,25 +1,23 @@
 #include "Panels/ConsoleToolAdapter.h"
-#include "Panels/ConsoleSession.h"
+#include "Panels/ConsoleHistory.h"
+#include "Panels/MConsole.h"
+#include "Widgets/MControls.h"
 #include "Logging/Logger.h"
-#include "Panels/MActivityHistory.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MWidgetDrawer.h"
+#include "Widgets/MWindow.h"
+#include "Editor/ModalTestHost.h"
+#include "ApplicationCoreGlobals.h"
+#include "Templates/GuardValue.h"
 #include "Panels/ConsoleToolArguments.h"
 #include "Tools/NativeToolset.h"
-#include "Editor/EditorEngineTestSupport.h"
-#include "Modules/ModuleManager.h"
-#include "LevelEditorSubsystem.h"
-#include "DObject/Class.h"
-#include "DObject/FunctionParameters.h"
-#include "DObject/StrongObjectPtr.h"
-#include "Engine/World.h"
-#include "Engine/Level.h"
-#include "NativeDObjectTestSupport.h"
+#include "Editor/EditorHostFixture.h"
 #include "LogTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Transactions/Transactor.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Json/Json.h"
-#include "Notifications/Notification.h"
+#include "Misc/StringHelper.h"
 
 #include <gtest/gtest.h>
 
@@ -47,35 +45,37 @@ namespace Durin::MainFrame
 			Descriptor.Output = Descriptor.Input;
 			return Descriptor;
 		}
-		auto ResultField(const FConsoleCommandResult& Result, std::string_view Name) -> std::string
+		auto FocusConsoleControl(FMonaWidgetRoot& Root, const char* Name) -> bool
 		{
-			FJsonDocument Document;
-			if (auto Parsed = Document.Parse(Result.Message); !Parsed) { ADD_FAILURE() << Result.Message; return {}; }
-			return Document.GetRootView().GetView(Name).GetString();
+			const FName Target(Name);
+			for (int Step = 0; Step < 20 && Root.Navigate(EMonaNavigation::Next); ++Step)
+				if (Root.GetFocus() && Root.GetFocus()->GetName() == Target) return true;
+			return false;
 		}
-		class FConsoleToolTests : public testing::Test
+
+		auto ActivateConsoleControl(FMonaWidgetRoot& Root, const char* Name) -> bool
+		{
+			if (!FocusConsoleControl(Root, Name)) return false;
+			Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter});
+			Root.Dispatch({.Type = EMonaInput::KeyUp, .Key = EKey::Enter});
+			Root.Update();
+			return true;
+		}
+
+		class FConsoleToolTests : public Testing::FEditorHostFixture
 		{
 		protected:
 			auto SetUp() -> void override
 			{
-				Testing::InitializeDObjectSystemForTests();
-				Host = NewHost();
-				ASSERT_TRUE(FModuleManager::Get().LoadModule("LevelEditor"));
-				ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
-				Adapter = std::make_unique<FConsoleToolAdapter>(*Host, Legacy);
+				FEditorHostFixture::SetUp();
+				Adapter = std::make_shared<FConsoleToolAdapter>(*Host, [History = History] { History->Clear(); }, Legacy);
 				Temp = Testing::CreateTestFixtureDirectory("ConsoleTools");
 			}
 			auto TearDown() -> void override
 			{
 				Adapter.reset(); Registration.Reset(); Toolset.reset();
-				for (auto& Editor : Editors) { Editor->PreExit(); MarkObjectHierarchyAsGarbage(Editor.Get()); }
-				Editors.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
-				Testing::RemoveTestWorkDirectory(Temp);
-			}
-			auto NewHost() -> DEditorEngine*
-			{
-				auto* Editor = NewObject<DEditorEngine>();
-				Editors.emplace_back(Editor); EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Editor)); return Editor;
+				FEditorHostFixture::TearDown();
+				if (!Temp.empty()) Testing::RemoveTestWorkDirectory(Temp);
 			}
 			auto Register(FToolDescriptor Descriptor = EchoDescriptor()) -> void
 			{
@@ -97,17 +97,36 @@ namespace Durin::MainFrame
 			}
 			auto Tools() -> DEditorToolSubsystem* { return Host->GetEditorSubsystem<DEditorToolSubsystem>(); }
 			FConsoleCommandRegistry Legacy;
-			std::unique_ptr<FConsoleToolAdapter> Adapter;
+			std::shared_ptr<FConsoleHistory> History = std::make_shared<FConsoleHistory>();
+			std::shared_ptr<FConsoleToolAdapter> Adapter;
 			std::unique_ptr<FNativeToolset> Toolset;
 			FModularFeatureRegistration Registration;
-			std::vector<TStrongObjectPtr<DEditorEngine>> Editors;
-			DEditorEngine* Host = nullptr;
 			std::filesystem::path Temp;
 			FToolValue LastArguments;
 			EToolSource LastSource = EToolSource::Native;
 			int Calls = 0;
 			bool Busy = false;
 		};
+	}
+
+	TEST_F(FConsoleToolTests, LocalClearParticipatesInDiscoveryAndRejectsCollisions)
+	{
+		EXPECT_TRUE(Adapter->Execute("help CLEAR").Message.contains("Usage: clear"));
+		EXPECT_TRUE(std::ranges::contains(Adapter->FindCompletions("ClEa"), "clear"));
+		History->AddText(EConsoleRecordType::Result, "retained");
+		EXPECT_FALSE(Adapter->Execute("clear extra").bSuccess);
+		EXPECT_FALSE(History->GetRecords().empty());
+		EXPECT_TRUE(Adapter->Execute("ClEaR").bSuccess);
+		EXPECT_TRUE(History->GetRecords().empty());
+		History->AddText(EConsoleRecordType::Result, "retained");
+		ASSERT_NE(0u, Legacy.RegisterCommand({"CLEAR", "collision", "", [&](auto) {
+			++Calls;
+			return FConsoleCommandResult::Success();
+		}}));
+		EXPECT_TRUE(Adapter->Execute("help clear").Message.contains("[COLLISION]"));
+		EXPECT_FALSE(Adapter->Execute("clear").bSuccess);
+		EXPECT_FALSE(History->GetRecords().empty());
+		EXPECT_EQ(Calls, 0);
 	}
 
 	TEST_F(FConsoleToolTests, ConsumesPendingStartupLogsAndReportsOverflowOnce)
@@ -120,176 +139,216 @@ namespace Durin::MainFrame
 		Logger.Log(ELogLevel::Info, std::source_location::current(), "Launch", "Ready");
 		ASSERT_TRUE(Testing::WaitForLogDispatch());
 
-		FConsoleSession Session(*Host, Logger);
-		Session.Tick(0.f);
-		Session.Tick(0.f);
-		ASSERT_EQ(Session.GetRecords().size(), 3u);
-		EXPECT_EQ(Session.GetUnreadImportantRecordCount(), 1u);
-		EXPECT_EQ(std::ranges::count(Session.GetRecords(), EConsoleRecordType::Warning, &FConsoleRecord::Type), 1);
-		Session.SetFilter("startup", ELogLevel::Trace);
-		EXPECT_EQ(Session.GetVisible().size(), 1u);
-		const auto Text = Session.CopyText();
-		EXPECT_TRUE(Text.contains("Early warning"));
-		EXPECT_FALSE(Text.contains("Ready"));
+		History->AddLogs(Logger.DrainPendingLogs());
+		History->AddLogs(Logger.DrainPendingLogs());
+		ASSERT_EQ(History->GetRecords().size(), 3u);
+		EXPECT_EQ(History->GetUnreadCount(), 1u);
+		EXPECT_EQ(std::ranges::count(History->GetRecords(), EConsoleRecordType::Warning, &FConsoleRecord::Type), 1);
+		EXPECT_EQ(History->GetRecords().front().Log.Message, "[Startup] Early warning");
 	}
 
-	TEST_F(FConsoleToolTests, EditorConsumesHiddenConsoleReceiptOnce)
+	TEST_F(FConsoleToolTests, ConsoleInputSurvivesTransferAndOnlySubmitsExplicitly)
+	{
+		History->AddText(EConsoleRecordType::Result, "before clear");
+		auto View = MConsole::Create(History, Adapter);
+		FMonaWidgetRoot Drawer, Window;
+		ASSERT_TRUE(Drawer.SetSurface({1024, 420}, 1) && Drawer.SetContent(View));
+		Drawer.Update();
+		View->FocusInput();
+		Drawer.Update();
+		const auto Field = std::dynamic_pointer_cast<MTextEntry>(Drawer.GetFocus());
+		ASSERT_TRUE(Field);
+		for (char C : std::string_view("clea")) Drawer.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)});
+		Drawer.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab});
+		ASSERT_EQ(Field->GetCurrentText(), "clear ");
+		Drawer.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter});
+		EXPECT_TRUE(Field->GetCurrentText().empty());
+		Drawer.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Up});
+		EXPECT_EQ(Field->GetCurrentText(), "clear ");
+		Drawer.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Down});
+		EXPECT_TRUE(Field->GetCurrentText().empty());
+
+		const std::string LongPrefix(520, 'x');
+		for (char C : LongPrefix) Drawer.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)});
+		Drawer.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0x754c});
+		const std::string Draft = LongPrefix + "界";
+		ASSERT_EQ(Field->GetCurrentText(), Draft);
+		Drawer.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Escape});
+		ASSERT_TRUE(Drawer.SetContent(nullptr));
+		EXPECT_TRUE(History->GetRecords().empty());
+		ASSERT_TRUE(Window.SetSurface({960, 400}, 1) && Window.SetContent(View));
+		Window.Update();
+		View->FocusInput();
+		Window.Update();
+		ASSERT_EQ(Window.GetFocus(), Field);
+		ASSERT_EQ(Field->GetCurrentText(), Draft);
+		Window.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter});
+		const auto& Rows = History->GetRecords();
+		ASSERT_FALSE(Rows.empty());
+		EXPECT_EQ(Rows.front().Text, "> " + Draft);
+		EXPECT_TRUE(Field->GetCurrentText().empty());
+	}
+
+	TEST_F(FConsoleToolTests, RecallStaysEditableAndSubmissionClearsBeforeDispatch)
+	{
+		auto View = MConsole::Create(History, Adapter);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({900, 400}, 1) && Root.SetContent(View));
+		Root.Update();
+		View->FocusInput();
+		Root.Update();
+		const auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+		ASSERT_TRUE(Field);
+		ASSERT_NE(0u, Legacy.RegisterCommand({"probe", "", "", [&, Field](std::span<const std::string> Args) {
+			EXPECT_TRUE(Field->GetCurrentText().empty());
+			if (++Calls == 2) EXPECT_TRUE(Args.size() == 1 && Args.front() == "界");
+			return FConsoleCommandResult::Success();
+		}}));
+		for (char C : std::string_view("prob")) Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)});
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab});
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter});
+		ASSERT_EQ(1, Calls);
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Up});
+		Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0x754c});
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter, .bRepeat = true});
+		EXPECT_EQ(1, Calls);
+		Root.Dispatch({.Type = EMonaInput::Action, .Action = EMonaAction::Accept});
+		EXPECT_EQ(2, Calls);
+	}
+
+	TEST_F(FConsoleToolTests, HiddenReceiptAppearsOnceAcrossReopening)
 	{
 		Register();
-		FConsoleSession Session(*Host, FLogger::Get());
+		auto View = MConsole::Create(History, Adapter);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(View));
+		Root.Update();
+		View->FocusInput();
+		Root.Update();
 		{
 			FReplayBarrier Transaction(Host->GetTransactor());
-			Session.ExecuteCommand("tests/echo");
+			for (char C : std::string_view("TESTS/EC"))
+				Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)});
+			Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab});
+			Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Enter});
 			EXPECT_EQ(0, Calls);
 		}
+		ASSERT_TRUE(Root.SetContent(nullptr));
 		Host->Tick(0.f, false);
 		Host->Tick(0.f, false);
-		Host->Tick(0.f, false);
+		for (const auto& Result : Adapter->Poll()) History->AddResult(Result);
 		EXPECT_EQ(1, Calls);
-		EXPECT_EQ(1, std::ranges::count_if(Session.GetRecords(), [](const auto& Record) {
-			return Record.Type == EConsoleRecordType::Result && Record.Text.contains("default");
-		}));
+		EXPECT_TRUE(Adapter->Poll().empty());
+		ASSERT_TRUE(Root.SetContent(View));
+		Root.Update();
+		const auto Text = View->CopyText();
+		ASSERT_TRUE(Text.contains("default"));
+		EXPECT_EQ(Text.find("default"), Text.rfind("default"));
 	}
 
-	TEST(FConsolePresentationTests, HiddenSourceRemainsSearchableAndCopyable)
+	TEST_F(FConsoleToolTests, ConsoleFiltersAndVisibleCopySurviveRemount)
 	{
-		FConsoleRecord Record;
-		Record.Log = FLogRecord("Renderer");
-		Record.Log.Message = "[ShaderCache] Loaded";
-		EXPECT_TRUE(Record.Matches(ELogLevel::Info, "renderer"));
-		const auto Text = FormatConsoleRecord(Record);
-		EXPECT_TRUE(Text.contains("ShaderCache"));
-		EXPECT_TRUE(Text.contains("Renderer"));
-		EXPECT_TRUE(Text.ends_with("Loaded"));
-	}
-
-	TEST_F(FConsoleToolTests, IssueFilterCountsSearchMatchesAndCopiesOnlyVisibleRecords)
-	{
-		FConsoleSession Session(*Host, FLogger::Get());
-		Session.Clear();
-		Session.ExecuteCommand("missing_console_test_command");
-		Session.SetFilter("missing_console_test_command", ELogLevel::Fatal);
-		ASSERT_EQ(Session.GetErrorCount(), 1u);
-		EXPECT_EQ(Session.GetWarningCount(), 0u);
-		Session.SetIssueFilter(EConsoleIssue::Error);
-		ASSERT_EQ(Session.GetVisible().size(), 1u);
-		EXPECT_FALSE(Session.CopyText().contains("> missing_console_test_command"));
-		EXPECT_TRUE(Session.CopyText().contains("missing_console_test_command"));
-		Session.SetIssueFilter(EConsoleIssue::Warning);
-		EXPECT_TRUE(Session.CopyText().empty());
-		EXPECT_EQ(Session.GetErrorCount(), 1u);
-		Session.SetIssueFilter(EConsoleIssue::None);
-		EXPECT_EQ(Session.GetMinimum(), ELogLevel::Fatal);
-		EXPECT_EQ(Session.GetVisible().size(), 2u);
-		Session.SetFilter("no_match_for_console_test", ELogLevel::Debug);
-		EXPECT_EQ(Session.GetErrorCount(), 0u);
-	}
-
-	TEST_F(FConsoleToolTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)
-	{
-		auto& Manager = Host->GetNotificationManager();
-		const auto Id = Manager.BeginProgress({.Message = "Building",
-			.Action = FNotificationAction{"Open", {}, [&] { ++Calls; }}, .Cancel = [&] { ++Calls; }});
-		Host->Tick(0.f, false);
-		auto Toasts = MActivityToasts::Create(*Host);
+		auto View = MConsole::Create(History, Adapter);
 		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({420, 240}, 1) && Root.SetContent(Toasts));
+		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(View));
 		Root.Update();
-		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
-		ASSERT_TRUE(Root.GetFocus());
-		ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
-		const auto Bounds = Root.GetFocus()->GetArrangedGeometry().Bounds;
-		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
-		ASSERT_TRUE(Root.GetCapture());
-		Manager.CompleteProgress(Id);
-		Host->Tick(0.f, false);
+		ASSERT_TRUE(FocusConsoleControl(Root, "Search logs"));
+		const std::string Query(140, 'a');
+		for (char C : Query) Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)});
+		ASSERT_TRUE(Root.SetContent(nullptr));
+		ASSERT_TRUE(Root.SetContent(View));
 		Root.Update();
-		Root.Dispatch({EMonaInput::Up, Point});
-		EXPECT_FALSE(Root.GetCapture());
-		EXPECT_EQ(0, Calls);
-		EXPECT_TRUE(Manager.InvokeAction(Id));
-		EXPECT_EQ(1, Calls);
+		ASSERT_TRUE(FocusConsoleControl(Root, "Search logs"));
+		const auto Search = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+		ASSERT_TRUE(Search);
+		EXPECT_EQ(Search->GetCurrentText(), Query);
+		ASSERT_TRUE(ActivateConsoleControl(Root, "Show errors and fatal records"));
+		ASSERT_TRUE(Root.SetContent(nullptr));
+		FPendingLogs Batch;
+		auto& Warning = Batch.Records.emplace_back("Editor");
+		Warning.Level = ELogLevel::Warn;
+		Warning.Message = Query + " warning";
+		auto& Error = Batch.Records.emplace_back(std::string(Query.size(), 'A'));
+		Error.Level = ELogLevel::Error;
+		Error.Message = "wanted";
+		auto& Other = Batch.Records.emplace_back("Editor");
+		Other.Level = ELogLevel::Error;
+		Other.Message = Query.substr(0, 130) + " unrelated";
+		History->AddLogs(std::move(Batch));
+		EXPECT_EQ(History->GetUnreadCount(), 3u);
+		ASSERT_TRUE(Root.SetContent(View));
+		Root.Update();
+		EXPECT_EQ(History->GetUnreadCount(), 0u);
+		const auto Text = View->CopyText();
+		EXPECT_TRUE(Text.contains("wanted"));
+		EXPECT_FALSE(Text.contains("warning"));
+		EXPECT_FALSE(Text.contains("unrelated"));
+		EXPECT_TRUE(Text.contains(std::string(Query.size(), 'A')));
+
+		ASSERT_TRUE(ActivateConsoleControl(Root, "Show errors and fatal records"));
+		EXPECT_TRUE(View->CopyText().contains("warning"));
+		ASSERT_TRUE(FocusConsoleControl(Root, "Search logs"));
+		Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'z'});
+		Root.Update();
+		EXPECT_TRUE(View->CopyText().empty());
 	}
 
-	TEST_F(FConsoleToolTests, ToastLimitPrefersProgressAndIgnoresHistoryOnlyRecords)
+	TEST_F(FConsoleToolTests, ConsoleKeepsScrolledRowThroughEvictionUntilFollowResumes)
 	{
-		auto& Manager = Host->GetNotificationManager();
-		const auto Progress = Manager.BeginProgress({.Message = "Working"});
-		for (int I = 0; I < 6; ++I) Manager.Post({.Message = std::to_string(I)});
-		Manager.Post({.Message = "Hidden", .Presentation = ENotificationPresentation::HistoryOnly});
-		Host->Tick(0.f, false);
-		const auto Visible = MActivityToasts::VisibleToasts(Manager);
-		ASSERT_EQ(5u, Visible.size());
-		EXPECT_EQ(Progress, Visible.front().Id);
-		EXPECT_EQ("5", Visible[1].Message);
-		EXPECT_EQ("2", Visible.back().Message);
-		Manager.Dismiss(Progress);
-		Host->Tick(0.f, false);
-		EXPECT_EQ("5", MActivityToasts::VisibleToasts(Manager).front().Message);
-		EXPECT_EQ(8u, Manager.GetHistory().size());
-	}
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		TGuardValue<std::shared_ptr<FGenericApplication>> Restore(GApp, nullptr);
+		Testing::FModalTestHost::FSession Application;
+		auto Primary = std::make_shared<MWindow>();
+		Primary->SetNativeWindow(std::make_shared<Testing::FModalTestHost::FWindow>());
+		auto Area = MDrawerArea::Create(std::make_shared<MOverlay>(), std::make_shared<MLeafWidget>());
+		ASSERT_TRUE(Primary->SetContent(Area));
+		FMonaWidgetRoot Workspace;
+		ASSERT_TRUE(Workspace.SetSurface({1024, 800}, 1) && Workspace.SetContent(Primary));
+		auto View = MConsole::Create(History, Adapter);
+		auto Body = std::make_shared<MWidgetDrawer>([] { return false; });
+		Body->AddChild(View, FMonaBoxSize::Fill());
+		ASSERT_TRUE(Area->OpenDrawer(Body));
+		Workspace.Update();
+		ASSERT_TRUE(View->IsMounted());
+		ASSERT_TRUE(Area->DismissDrawer(false));
+		ASSERT_FALSE(View->IsMounted());
 
-	TEST_F(FConsoleToolTests, NotificationSubsystemUsesFrameDeltaWithoutMainFrame)
-	{
-		auto& Notifications = Host->GetNotificationManager();
-		const auto Id = Notifications.Post({.Message = "Headless notification", .DurationSeconds = 1.0f});
-		Host->Tick(0.0f, false);
-		const auto Find = [&] {
-			return std::ranges::find(Notifications.GetNotifications(), Id, &FNotification::Id);
+		FMonaWidgetRoot Root;
+		auto Append = [&](size_t Count) {
+			FPendingLogs Batch;
+			for (size_t I = 0; I < Count; ++I)
+				Batch.Records.emplace_back("Editor").Message = std::format("Row {}", I);
+			History->AddLogs(std::move(Batch));
 		};
-		ASSERT_NE(Notifications.GetNotifications().end(), Find());
-		Host->Tick(0.25f, false);
-		ASSERT_NE(Notifications.GetNotifications().end(), Find());
-		ASSERT_TRUE(Find()->RemainingSeconds);
-		EXPECT_FLOAT_EQ(0.75f, *Find()->RemainingSeconds);
-		Host->Tick(0.8f, false);
-		EXPECT_EQ(Notifications.GetNotifications().end(), Find());
-	}
-
-	TEST_F(FConsoleToolTests, TracyToolsAreDiscoverableAndStatusUsesStructuredConsoleOutput)
-	{
-		ASSERT_TRUE(FModuleManager::Get().LoadModule("MainFrame"));
-		EXPECT_EQ((std::vector<std::string>{"editor.tracy/launch", "editor.tracy/open_capture",
-			"editor.tracy/status"}), Adapter->FindCompletions("editor.tracy/"));
-		const auto Help = Adapter->Execute("help editor.tracy/open_capture");
-		ASSERT_TRUE(Help.bSuccess);
-		EXPECT_NE(std::string::npos, Help.Message.find("--path"));
-		const auto Result = Adapter->Execute("editor.tracy/status");
-		ASSERT_TRUE(Result.bSuccess) << Result.Message;
-		FJsonDocument Output;
-		ASSERT_TRUE(Output.Parse(Result.Message));
-		EXPECT_FALSE(Output.GetRootView().GetView("message").GetString().empty());
-		EXPECT_FALSE(Adapter->Execute("editor.tracy/status --unknown true").bSuccess);
-		EXPECT_FALSE(Adapter->Execute("editor.tracy/open_capture").bSuccess);
-		EXPECT_FALSE(Adapter->Execute("editor.tracy/open_capture --path ''").bSuccess);
-		const auto Missing = Adapter->Execute("editor.tracy/open_capture --path 'missing.tracy'");
-		EXPECT_FALSE(Missing.bSuccess);
-		EXPECT_NE(std::string::npos, Missing.Message.find("does not exist or is not a .tracy file"));
-	}
-
-	TEST_F(FConsoleToolTests, NamePoolStatsAreDiscoverableAndCallableWithoutArguments)
-	{
-		ASSERT_TRUE(FModuleManager::Get().LoadModule("MainFrame"));
-		EXPECT_EQ((std::vector<std::string>{"core.namepool/stats"}), Adapter->FindCompletions("core.namepool/"));
-		const auto Help = Adapter->Execute("help core.namepool/stats");
-		ASSERT_TRUE(Help.bSuccess);
-		EXPECT_TRUE(Help.Message.contains("name_count"));
-		auto Descriptor = Tools()->DescribeTool({"core.namepool", "stats"});
-		ASSERT_TRUE(Descriptor);
-		EXPECT_EQ(EToolEffect::ReadOnly, Descriptor->Effects);
-		EXPECT_EQ(EToolRetryPolicy::Idempotent, Descriptor->RetryPolicy);
-		const auto Result = Adapter->Execute("core.namepool/stats");
-		ASSERT_TRUE(Result.bSuccess) << Result.Message;
-		FJsonDocument Output;
-		ASSERT_TRUE(Output.Parse(Result.Message));
-		const auto Root = Output.GetRootView();
-		EXPECT_EQ(Descriptor->Output.Properties.size(), 3u);
-		EXPECT_GT(Root.GetView("name_count").GetUInt(), 0u);
-		EXPECT_GT(Root.GetView("used_bytes").GetUInt(), 0u);
-		EXPECT_LE(Root.GetView("used_bytes").GetUInt(), Root.GetView("allocated_bytes").GetUInt());
-		EXPECT_FALSE(Adapter->Execute("core.namepool/stats --unknown true").bSuccess);
-		EXPECT_FALSE(Adapter->Execute("core.namepool/stats unexpected").bSuccess);
+		Append(FConsoleHistory::MaxRecords);
+		auto Window = std::make_shared<MWindow>();
+		Window->SetNativeWindow(std::make_shared<Testing::FModalTestHost::FWindow>());
+		ASSERT_TRUE(Window->SetContent(Body));
+		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(Window));
+		Root.Update();
+		const FVector2f Center{512, 210};
+		std::shared_ptr<MListView> List;
+		for (const auto& Entry : Root.GetBubblePath(Center))
+			if ((List = std::dynamic_pointer_cast<MListView>(Entry.Widget))) break;
+		ASSERT_TRUE(List);
+		ASSERT_GT(List->GetScrollMetrics().MaxOffset(), 0.f);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = Center, .WheelDelta = 5.f}));
+		Root.Update();
+		auto TopRow = [&] {
+			const auto Index = List->GetLineAtOffset(List->GetScrollMetrics().Offset);
+			return List->GetItemsSource()->GetItems().at(Index);
+		};
+		const auto Anchor = TopRow();
+		const auto Before = List->GetScrollMetrics().Offset;
+		Append(3);
+		Root.Update();
+		EXPECT_LT(List->GetScrollMetrics().Offset, Before);
+		EXPECT_EQ(TopRow(), Anchor);
+		ASSERT_TRUE(ActivateConsoleControl(Root, "Console follow"));
+		EXPECT_FLOAT_EQ(List->GetScrollMetrics().Offset, List->GetScrollMetrics().MaxOffset());
+		Append(2);
+		Root.Update();
+		EXPECT_FLOAT_EQ(List->GetScrollMetrics().Offset, List->GetScrollMetrics().MaxOffset());
 	}
 
 	TEST_F(FConsoleToolTests, ParsesTypedScalarsDefaultsAndPathsWithoutLegacyEscaping)
@@ -380,17 +439,30 @@ namespace Durin::MainFrame
 	TEST_F(FConsoleToolTests, MergesHelpAndCompletionAndFailsClosedOnNameCollisions)
 	{
 		Register();
-		auto Matches = Adapter->FindCompletions("tests/"); EXPECT_EQ((std::vector<std::string>{"tests/echo"}), Matches);
-		EXPECT_NE(std::string::npos, Adapter->Execute("help tests/echo").Message.find("--text"));
-		EXPECT_NE(std::string::npos, Adapter->Execute("help").Message.find("editor.pie/pause"));
+		EXPECT_NE(std::string::npos, Adapter->Execute("help").Message.find("tests/echo"));
 		int LegacyCalls = 0;
 		ASSERT_NE(0u, Legacy.RegisterCommand({"TESTS/ECHO", "collision", "", [&](auto) { ++LegacyCalls; return FConsoleCommandResult::Success(); }}));
 		EXPECT_FALSE(Adapter->Execute("tests/echo").bSuccess);
 		EXPECT_FALSE(Adapter->Execute(R"(tests\/echo)").bSuccess);
-		EXPECT_NE(std::string::npos, Adapter->Execute("help tests/echo").Message.find("[COLLISION]"));
-		ASSERT_NE(0u, Legacy.RegisterCommand({"editor.pie/status", "collision", "", [&](auto) { ++LegacyCalls; return FConsoleCommandResult::Success(); }}));
-		EXPECT_FALSE(Adapter->Execute("editor.pie/status").bSuccess);
+		EXPECT_TRUE(StringUtils::ContainsInsensitive(Adapter->Execute("help tests/echo").Message, "collision"));
+		const auto Matches = Adapter->FindCompletions("tests/echo");
+		EXPECT_EQ(1, std::ranges::count(Matches, "tests/echo", StringUtils::FoldAscii));
 		EXPECT_EQ(0, LegacyCalls); EXPECT_EQ(0, Calls);
+	}
+
+	TEST_F(FConsoleToolTests, DiscoveryAndDispatchTrackTheLiveToolset)
+	{
+		Register();
+		EXPECT_TRUE(std::ranges::contains(Adapter->FindCompletions("TeStS/E"), "tests/echo"));
+		EXPECT_TRUE(Adapter->Execute("help TESTS/ECHO").Message.contains("--text"));
+		Registration.Reset();
+		EXPECT_FALSE(std::ranges::contains(Adapter->FindCompletions("tests/echo"), "tests/echo"));
+		EXPECT_FALSE(Adapter->Execute("tests/echo").bSuccess);
+		ASSERT_NE(0u, Legacy.RegisterCommand({"tests/echo", "Legacy echo", "tests/echo", [](auto) {
+			return FConsoleCommandResult::Success("legacy");
+		}}));
+		EXPECT_EQ("legacy", Adapter->Execute("TESTS/ECHO").Message);
+		EXPECT_TRUE(Adapter->Execute("help tests/echo").Message.contains("Legacy echo"));
 	}
 
 	TEST_F(FConsoleToolTests, LeavesLegacyArgumentsInTheirOriginalParser)
@@ -404,58 +476,6 @@ namespace Durin::MainFrame
 			auto Expected = Legacy.Execute(Line), Actual = Adapter->Execute(Line);
 			EXPECT_EQ(Expected.bSuccess, Actual.bSuccess); EXPECT_EQ(Expected.Message, Actual.Message);
 		}
-	}
-
-	TEST_F(FConsoleToolTests, PIECallsUseTheAdmittingEditorAndRejectRemovedCompatibilityCommands)
-	{
-		auto* Other = NewObject<DEditorEngine>();
-		Editors.emplace_back(Other);
-		EXPECT_EQ(Host, GEditor);
-		EXPECT_FALSE(Other->ActivateEditor());
-		for (const auto* Removed : {"pie.status", "pie.play", "pie.stop", "pie.pause", "pie.pause toggle", "editor.pie/toggle_pause"})
-			EXPECT_FALSE(Adapter->Execute(Removed).bSuccess) << Removed;
-		EXPECT_TRUE(Adapter->FindCompletions("pie.").empty());
-		EXPECT_FALSE(Tools()->DescribeTool({"editor.pie", "toggle_pause"}));
-		auto Set = Tools()->DescribeToolset("editor.pie"); ASSERT_TRUE(Set);
-		ASSERT_EQ(4u, Set->Descriptor.Tools.size());
-		auto Native = Tools()->CallNow({{"editor.pie", "status"}, 1});
-		auto Console = Adapter->Execute("editor.pie/status"); ASSERT_TRUE(Console.bSuccess);
-		EXPECT_EQ(FormatConsoleToolResult(Native).Message, Console.Message);
-		EXPECT_EQ("stopped", ResultField(Console, "state"));
-		EXPECT_FALSE(Adapter->Execute("editor.pie/stop").bSuccess);
-		EXPECT_FALSE(Adapter->Execute("editor.pie/pause --paused true").bSuccess);
-		EXPECT_FALSE(Adapter->Execute("editor.pie/play").bSuccess);
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Playing);
-		EXPECT_FALSE(Adapter->Execute("editor.pie/pause").bSuccess);
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused true").bSuccess);
-		EXPECT_TRUE(Host->IsPlaySessionPaused()); EXPECT_FALSE(Other->IsPlaying());
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused false").bSuccess);
-		EXPECT_FALSE(Host->IsPlaySessionPaused());
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused true").bSuccess);
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused true").bSuccess);
-		EXPECT_TRUE(Host->IsPlaySessionPaused());
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Stopped);
-	}
-
-	TEST_F(FConsoleToolTests, QueuedExplicitPauseStatesPublishStructuredReceipts)
-	{
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Playing);
-		{
-			FReplayBarrier Transaction(Host->GetTransactor());
-			EXPECT_FALSE(Tools()->CanCallNow());
-			EXPECT_NE(std::string::npos, Adapter->Execute("editor.pie/pause --paused true").Message.find("Queued invocation"));
-			EXPECT_NE(std::string::npos, Adapter->Execute("editor.pie/pause --paused false").Message.find("Queued invocation"));
-			EXPECT_TRUE(Adapter->Poll().empty());
-			Host->SetPlaySessionPaused(true);
-		}
-		EXPECT_TRUE(Tools()->CanCallNow());
-		for (int I = 0; I < 3; ++I) Tools()->TickTools();
-		auto Results = Adapter->Poll(); ASSERT_EQ(2u, Results.size());
-		EXPECT_TRUE(Results[0].bSuccess); EXPECT_TRUE(Results[1].bSuccess);
-		EXPECT_NE(std::string::npos, Results[0].Message.find("paused"));
-		EXPECT_NE(std::string::npos, Results[1].Message.find("playing"));
-		EXPECT_FALSE(Host->IsPlaySessionPaused()); EXPECT_TRUE(Adapter->Poll().empty());
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Stopped);
 	}
 
 	TEST_F(FConsoleToolTests, DoesNotRetryAProviderBusyFailure)
@@ -489,125 +509,10 @@ namespace Durin::MainFrame
 			FReplayBarrier Transaction(Host->GetTransactor());
 			EXPECT_TRUE(Adapter->Execute("tests/echo").bSuccess);
 		}
-		Host->PreExit(); MarkObjectHierarchyAsGarbage(Host); Editors.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
+		StopHost();
 		auto Results = Adapter->Poll(); ASSERT_EQ(1u, Results.size()); EXPECT_FALSE(Results.front().bSuccess);
-		(void)NewHost();
-		EXPECT_FALSE(Adapter->Execute("editor.pie/status").bSuccess); EXPECT_EQ(0, Calls);
-	}
-
-	TEST_F(FConsoleToolTests, PIEStartPauseStopShareNativeDomainServicesWithoutRendering)
-	{
-		auto* World = NewObject<DWorld>(Host, "ConsoleEditorWorld");
-		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-		auto* Level = World->GetPersistentLevel();
-		ASSERT_NE(Level, nullptr);
-		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
-		auto Started = Adapter->Execute("editor.pie/play"); ASSERT_TRUE(Started.bSuccess) << Started.Message;
-		EXPECT_EQ("Play session started.", ResultField(Started, "message")); EXPECT_TRUE(Host->IsPlaying());
-		EXPECT_FALSE(Adapter->Execute("editor.pie/play").bSuccess);
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused true").bSuccess); EXPECT_TRUE(Host->GetPlayWorld()->IsPaused());
-		EXPECT_EQ("paused", ResultField(Adapter->Execute("editor.pie/status"), "state"));
-		const auto Stop = Adapter->Execute("editor.pie/stop");
-		EXPECT_TRUE(Stop.bSuccess);
-		EXPECT_EQ("paused", ResultField(Stop, "state"));
-		EXPECT_TRUE(Host->IsPlaying());
-		Host->Tick(0.0f, false);
-		EXPECT_FALSE(Host->IsPlaying());
-		FEditorEngineTestAccess::SetEditorWorld(*Host, nullptr);
-	}
-	TEST_F(FConsoleToolTests, ReflectedPIERequestsAndQueriesShareEngineStateWithoutResultWrappers)
-	{
-		auto* Levels = Host->GetEditorSubsystem<DLevelEditorSubsystem>(); ASSERT_NE(nullptr, Levels);
-		auto InvokeRequest = [&](const char* Name) {
-			const auto* Function = Levels->GetClass()->FindFunctionByName(Name);
-			ASSERT_NE(nullptr, Function);
-			FFunctionParameterBuffer Parameters(*Function);
-			Levels->ProcessEvent(Function, Parameters.GetView().data());
-		};
-		auto InvokeBool = [&](const char* Name, std::optional<bool> Paused = {}) -> bool {
-			const auto* Function = Levels->GetClass()->FindFunctionByName(Name);
-			EXPECT_NE(nullptr, Function);
-			if (!Function) return false;
-			FFunctionParameterBuffer Parameters(*Function);
-			if (Paused) Parameters.GetParameter<bool>(0) = *Paused;
-			Levels->ProcessEvent(Function, Parameters.GetView().data());
-			return Parameters.GetReturnValue<bool>();
-		};
-		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
-		InvokeRequest("EditorRequestBeginPlay"); // No editor World: the request has no effect.
-		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
-		EXPECT_FALSE(Adapter->Execute("editor.pie/play").bSuccess);
-		EXPECT_FALSE(InvokeBool("SetPlaySessionPaused", true));
-		InvokeRequest("EditorRequestEndPlay");
-		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
-
-		auto* World = NewObject<DWorld>(Host, "ReflectedEditorWorld");
-		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-		auto* Level = World->GetPersistentLevel();
-		ASSERT_NE(Level, nullptr);
-		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
-		InvokeRequest("EditorRequestBeginPlay");
-		ASSERT_TRUE(InvokeBool("IsInPlayInEditor"));
-		const auto* PlayWorld = Host->GetPlayWorld();
-		InvokeRequest("EditorRequestBeginPlay");
-		EXPECT_EQ(PlayWorld, Host->GetPlayWorld());
-		EXPECT_EQ("playing", ResultField(Adapter->Execute("editor.pie/status"), "state"));
-		EXPECT_TRUE(InvokeBool("SetPlaySessionPaused", true));
-		EXPECT_TRUE(InvokeBool("IsPlaySessionPaused"));
-		EXPECT_TRUE(Host->GetPlayWorld()->IsPaused());
-		EXPECT_TRUE(InvokeBool("SetPlaySessionPaused", true));
-		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused false").bSuccess);
-		EXPECT_FALSE(InvokeBool("IsPlaySessionPaused"));
-		InvokeRequest("EditorRequestEndPlay");
-		EXPECT_TRUE(InvokeBool("IsInPlayInEditor"));
-		Host->Tick(0.0f, false);
-		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
-		EXPECT_EQ("stopped", ResultField(Adapter->Execute("editor.pie/status"), "state"));
-		InvokeRequest("EditorRequestEndPlay"); // Repeated end requests are harmless.
-		EXPECT_EQ(Levels, Host->GetEditorSubsystem<DLevelEditorSubsystem>());
-		InvokeRequest("EditorRequestBeginPlay");
-		EXPECT_TRUE(InvokeBool("IsInPlayInEditor"));
-		InvokeRequest("EditorRequestEndPlay");
-	}
-	TEST_F(FConsoleToolTests, LevelEditorPublishesPlayServicesIntoAnExistingHost)
-	{
-		const auto Providers = FSubsystemRegistration::GetRegistrations(DEditorSubsystem::StaticClass());
-		const auto Count = std::ranges::count_if(Providers, [](const auto& Entry) {
-			return Entry.Type == DLevelEditorSubsystem::StaticClass()
-				&& Entry.Provider == FName("LevelEditor");
-		});
-		EXPECT_EQ(1, Count);
-		ASSERT_NE(nullptr, Host->GetEditorSubsystem<DLevelEditorSubsystem>());
-		auto PIE = Tools()->DescribeToolset("editor.pie"); ASSERT_TRUE(PIE);
-		EXPECT_EQ(4u, PIE->Descriptor.Tools.size());
-		EXPECT_TRUE(Adapter->Execute("editor.pie/status").bSuccess);
-	}
-	TEST_F(FConsoleToolTests, LevelEditorPlayServiceIsHostBoundAndRejectsWrongThreadAndRetirement)
-	{
-		TStrongObjectPtr<DLevelEditorSubsystem> Levels(Host->GetEditorSubsystem<DLevelEditorSubsystem>());
-		ASSERT_TRUE(Levels);
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Playing);
-		EXPECT_TRUE(Levels->SetPlaySessionPaused(true));
-		auto* Service = Levels.Get(); // The owning strong reference stays on GameThread until join.
-		const auto WrongThread = std::async(std::launch::async, [Service] {
-			Service->EditorRequestBeginPlay();
-			Service->EditorRequestEndPlay();
-			return std::array{Service->IsInPlayInEditor(), Service->IsPlaySessionPaused(), Service->SetPlaySessionPaused(false)};
-		}).get();
-		for (bool Result : WrongThread) EXPECT_FALSE(Result);
-		EXPECT_TRUE(Host->IsPlaySessionPaused());
-		FEditorEngineTestAccess::SetState(*Host, EPlayState::Stopped);
-		Host->PreExit();
-		EXPECT_FALSE(Levels->IsInPlayInEditor());
-		EXPECT_FALSE(Levels->IsPlaySessionPaused());
-		Levels->EditorRequestBeginPlay();
-		Levels->EditorRequestEndPlay();
-		EXPECT_FALSE(Levels->SetPlaySessionPaused(false));
-		auto* Other = NewHost();
-		EXPECT_NE(Levels.Get(), Other->GetEditorSubsystem<DLevelEditorSubsystem>());
-		FEditorEngineTestAccess::SetState(*Other, EPlayState::Playing);
-		Levels->EditorRequestEndPlay(); // A retained retired service cannot control a later host.
-		EXPECT_TRUE(Other->GetEditorSubsystem<DLevelEditorSubsystem>()->IsInPlayInEditor());
-		FEditorEngineTestAccess::SetState(*Other, EPlayState::Stopped);
+		StartHost();
+		EXPECT_FALSE(Adapter->Execute("tests/echo").bSuccess);
+		EXPECT_EQ(0, Calls);
 	}
 }

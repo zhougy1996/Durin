@@ -19,7 +19,6 @@ namespace Durin
 
 namespace Durin::MainFrame
 {
-	class FConsoleSession;
 	class MConsole;
 	class MActivityToasts;
 
@@ -34,7 +33,7 @@ namespace Durin::MainFrame
 		auto RevealBrowser() -> void;
 		auto ToggleConsoleDrawer() -> void;
 		auto OpenConsoleWindow() -> void;
-		auto InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void;
+		auto InitializeTools(std::shared_ptr<MConsole> InConsole, DEditorEngine& Editor) -> void;
 		auto ShowsConsoleDrawer() const -> bool;
 		auto ShowsConsoleWindow() const -> bool { return ConsoleWindow.IsOpen(); }
 		auto ShowsBrowserDrawer() const -> bool;

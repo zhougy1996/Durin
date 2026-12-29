@@ -7,25 +7,29 @@ newly opened Console starts at the latest visible record.
 ## Log History
 
 MainFrame keeps the latest 5,000 logs, commands, results and diagnostics
-in a single Console history. The drawer and separate window share it. The
-session keeps collecting logs while both are hidden. Terminal and file
+in a single Console history. The drawer and separate window share it.
+MainFrame collects logs and command results even when both are closed.
+The status bar counts unread warnings, errors and fatal logs. Viewing or clearing the Console resets
+this count. Command errors and skipped-record notices appear in the issue
+filters without adding to the unread count. Terminal and file
 thresholds do not filter Console records.
 
 Editor startup enables a buffer for 5,000 unread records before MainFrame
-starts. Each frame the Console takes all pending records. If the buffer fills,
+starts. MainFrame takes all pending records each frame. If the buffer fills,
 it keeps the newest records and the Console shows a warning with the number
 skipped in that batch. The warning ages out like any other entry. The separate
 producer queue reports overload to stderr.
 
 ## Commands
 
-Command names are case-insensitive. The editor currently provides these
-commands:
+Console and registry command names are case-insensitive. Tool addresses
+are case-sensitive.
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `help` | `help [command]` | Lists every registered command, or shows the description and usage of one command. |
-| `clear` | `clear` | Clears records displayed in the Console. It does not delete or truncate the log file. |
+| `help` | `help [command]` | Lists available commands and tools or shows usage for one name. |
+| `clear` | `clear` | Clears displayed records and unread counts immediately, keeping command history and log files. |
+| `asset.fixup_redirectors` | `asset.fixup_redirectors [rewrite-only\|rewrite-and-delete]` | Repairs project references. Use `rewrite-only` to keep redirectors. The default `rewrite-and-delete` removes successfully repaired redirectors. |
 | `viewport.camera.speed` | `viewport.camera.speed [unitsPerSecond]` | Queries or sets the editor viewport fly speed. |
 | `viewport.camera.move` | `viewport.camera.move <forward> [right] [up]` | Moves the editor camera along its local axes. |
 | `viewport.camera.position` | `viewport.camera.position [x y z]` | Queries or sets the editor camera world position. |
@@ -46,12 +50,15 @@ viewport.specular-aa toggle
 
 ## Input And Navigation
 
+- Moving the Console between the drawer and its window keeps the current
+  command and display options. Changing focus never executes a command.
 - Press **Enter** to execute the current command. The submitted command is
   echoed with a `>` prefix, followed by its result or inline error. Command
   feedback remains local to the Console and is not duplicated into the
   application log.
-- Press **Tab** to autocomplete a command name. When several commands match, the
-  Console prints the candidates and completes their shared prefix.
+- Press **Tab** to complete a name using its registered spelling. For example,
+  `EDITOR.PIE/STA` can complete to `editor.pie/status`. When several names match,
+  the Console prints the candidates and completes their shared prefix.
 - Press **Up** or **Down** to browse up to 100 commands from the current editor
   session.
 - Arguments are separated by whitespace. Single or double quotes preserve
@@ -88,7 +95,7 @@ details. Search the module or message, including topic prefixes such as `[GC]`. 
 copies retain the metadata. Select a row and
 choose **⋯ → Copy row** for the full record. **Copy visible** includes
 all matching records, including those outside the viewport. The trash button
-clears the session display without deleting the log file.
+clears Console history without deleting the log file.
 
 **Follow** starts on. Scroll up to pause following. While away from the
 bottom, the button changes to **Latest**, then shows the number of new

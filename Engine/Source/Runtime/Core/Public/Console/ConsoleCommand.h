@@ -43,6 +43,8 @@ namespace Durin
 		CORE_API auto UnregisterCommand(FConsoleCommandHandle Handle) -> void;
 		CORE_API auto Execute(std::string_view CommandLine) const -> FConsoleCommandResult;
 		CORE_API auto FindCompletions(std::string_view Prefix) const -> std::vector<std::string>;
+		// Metadata queries never retain a provider callback.
+		CORE_API auto FindCommand(std::string_view Name) const -> std::optional<FConsoleCommandDesc>;
 		CORE_API auto GetCommands() const -> std::vector<FConsoleCommandDesc>;
 
 	private:

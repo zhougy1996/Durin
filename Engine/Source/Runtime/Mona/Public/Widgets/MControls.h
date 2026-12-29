@@ -411,6 +411,8 @@ namespace Durin
 		auto GetCurrentText() const -> std::string_view { return Draft ? GetDraft() : std::string_view(GetText()); }
 		using FTextChanged = std::function<void(std::string_view)>;
 		auto SetOnTextChanged(FTextChanged Changed) -> void { OnTextChanged = std::move(Changed); }
+		// Reusable panels can keep unsubmitted text when their host releases focus.
+		auto SetKeepDraftOnFocusLoss(bool Keep) -> void { bKeepDraftOnFocusLoss = Keep; }
 		MONA_API auto GetDraft() const -> std::string_view;
 		MONA_API auto HasValidationError() const -> bool;
 
@@ -421,6 +423,8 @@ namespace Durin
 		FMonaEditableStyle EditStyle;
 		FTextChanged OnTextChanged;
 		MONA_API auto BeginText(std::string Initial, bool SelectAll) -> void;
+		// Replace uncommitted input, leaving the caret at the end and the committed value intact.
+		MONA_API auto ReplaceDraft(std::string Text) -> void;
 		MONA_API auto CancelText() -> void;
 		virtual auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool = 0;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
@@ -432,9 +436,10 @@ namespace Durin
 		MONA_API auto UpdateVolatilePaint(double TimeSeconds) -> bool override;
 		struct FDraft;
 		std::shared_ptr<FDraft> Draft;
+		bool bKeepDraftOnFocusLoss = false;
 	};
 
-	class MEditableText final : public MTextEntry
+	class MEditableText : public MTextEntry
 	{
 	public:
 		using FCommit = std::function<bool(const std::string&, EMonaTextCommit)>;

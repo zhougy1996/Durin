@@ -44,6 +44,12 @@ namespace Durin
 		require(IsInGameThread());
 		return Service;
 	}
+	auto DEditorToolSubsystem::ListToolAddresses() -> std::vector<FToolAddress>
+	{
+		if (!IsInGameThread() || !Service) return {};
+		Service->RefreshCatalog();
+		return Service->ListToolAddresses();
+	}
 	auto DEditorToolSubsystem::ListToolsets() -> FEditorToolCatalog
 	{
 		if (!IsInGameThread()) { FEditorToolCatalog Result; Result.Diagnostics = Unavailable(EToolError::WrongThread).Diagnostics; return Result; }
@@ -60,10 +66,10 @@ namespace Durin
 	}
 	auto DEditorToolSubsystem::DescribeTool(const FToolAddress& Address) -> std::expected<FToolDescriptor, FToolDiagnostic>
 	{
-		auto Set = DescribeToolset(Address.Toolset);
-		if (!Set) return std::unexpected(Set.error());
-		for (auto& Tool : Set->Descriptor.Tools) if (Tool.Name == Address.Tool) return std::move(Tool);
-		return std::unexpected(FToolDiagnostic{EToolError::ToolUnavailable, "Tool is not present in the toolset.", {}});
+		if (!IsInGameThread()) return std::unexpected(Unavailable(EToolError::WrongThread).Diagnostics.front());
+		if (!Service) return std::unexpected(Unavailable().Diagnostics.front());
+		Service->RefreshCatalog();
+		return Service->FindTool(Address);
 	}
 	auto DEditorToolSubsystem::CheckAvailability(const FToolRequest& Request, EToolSource Source) -> FToolAvailability
 	{

@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "Logging/Logger.h"
+#include "Console/ConsoleCommand.h"
+#include "Delegates/Delegate.h"
 
 namespace Durin::MainFrame
 {
@@ -18,7 +20,7 @@ namespace Durin::MainFrame
 
 	enum class EConsoleIssue { None, Warning, Error };
 
-	// Stores one timestamped, searchable console entry.
+	// A row ID stays unique across eviction and clear within one history.
 	struct FConsoleRecord
 	{
 		EConsoleRecordType Type = EConsoleRecordType::Log;
@@ -27,25 +29,28 @@ namespace Durin::MainFrame
 		uint64 Id = 0;
 
 		auto Issue() const -> EConsoleIssue;
-		auto Matches(ELogLevel Minimum, std::string_view Search) const -> bool;
 	};
 
-	// Builds a bounded filtered view over editor console history.
-	class FConsoleRecordModel
+	// Owns the combined Console rows and counts important logs since the last read.
+	class FConsoleHistory
 	{
 	public:
 		static constexpr size_t MaxRecords = 5000;
-		static constexpr size_t LogLevelCount = static_cast<size_t>(ELogLevel::Fatal) + 1;
 
-		auto AddLog(FLogRecord Record) -> void;
-		auto AddText(EConsoleRecordType Type, std::string Text) -> void;
+		TMulticastDelegate<void()> OnChanged;
+		auto AddLogs(FPendingLogs Batch) -> void;
+		auto AddResult(const FConsoleCommandResult& Result) -> void;
+		auto AddText(EConsoleRecordType Type, std::string_view Text) -> void;
 		auto Clear() -> void;
+		auto MarkRead() -> void { UnreadCount = 0; }
+		auto GetUnreadCount() const -> uint32 { return UnreadCount; }
 		auto GetRecords() const -> const std::deque<FConsoleRecord>& { return Records; }
 
 	private:
-		auto FinishAppend() -> void;
+		auto Append(FConsoleRecord&& Row) -> void;
 
 		std::deque<FConsoleRecord> Records;
 		uint64 NextId = 1;
+		uint32 UnreadCount = 0;
 	};
 } // namespace Durin::MainFrame

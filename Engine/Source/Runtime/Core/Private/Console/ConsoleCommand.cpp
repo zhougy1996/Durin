@@ -67,17 +67,15 @@ namespace Durin
 			"help", "Lists commands or displays help for one command.", "help [command]",
 			[this](std::span<const std::string> Args) {
 				if (Args.size() > 1) return FConsoleCommandResult::Failure("Usage: help [command]");
-				const std::vector<FConsoleCommandDesc> AvailableCommands = GetCommands();
 				if (Args.empty())
 				{
 					std::string Message = "Available commands:";
-					for (const auto& Command : AvailableCommands) Message += std::format("\n  {:<16} {}", Command.Name, Command.Description);
+					for (const auto& Command : GetCommands()) Message += std::format("\n  {:<16} {}", Command.Name, Command.Description);
 					return FConsoleCommandResult::Success(std::move(Message));
 				}
-				const std::string Name = ToLower(Args.front());
-				const auto It = std::ranges::find_if(AvailableCommands, [&Name](const auto& Command) { return ToLower(Command.Name) == Name; });
-				if (It == AvailableCommands.end()) return FConsoleCommandResult::Failure(std::format("Unknown command '{}'.", Args.front()));
-				return FConsoleCommandResult::Success(std::format("{}\nUsage: {}", It->Description, It->Usage.empty() ? It->Name : It->Usage));
+				const auto Command = FindCommand(Args.front());
+				if (!Command) return FConsoleCommandResult::Failure(std::format("Unknown command '{}'.", Args.front()));
+				return FConsoleCommandResult::Success(std::format("{}\nUsage: {}", Command->Description, Command->Usage.empty() ? Command->Name : Command->Usage));
 			}
 		});
 	}
@@ -140,22 +138,33 @@ namespace Durin
 	{
 		const std::string Key = ToLower(Prefix);
 		std::vector<std::string> Result;
-		std::scoped_lock Lock(Mutex);
-		for (const auto& [Name, Entry] : Commands)
-			if (Name.starts_with(Key)) Result.push_back(Entry.Desc.Name);
+		{
+			std::scoped_lock Lock(Mutex);
+			for (const auto& [Name, Entry] : Commands)
+				if (Name.starts_with(Key)) Result.push_back(Entry.Desc.Name);
+		}
 		std::ranges::sort(Result, {}, [](const std::string& Name) { return ToLower(Name); });
 		return Result;
+	}
+
+	auto FConsoleCommandRegistry::FindCommand(std::string_view Name) const -> std::optional<FConsoleCommandDesc>
+	{
+		const auto Key = ToLower(Name);
+		std::scoped_lock Lock(Mutex);
+		const auto It = Commands.find(Key);
+		if (It == Commands.end()) return {};
+		const auto& Desc = It->second.Desc;
+		return FConsoleCommandDesc{Desc.Name, Desc.Description, Desc.Usage};
 	}
 
 	auto FConsoleCommandRegistry::GetCommands() const -> std::vector<FConsoleCommandDesc>
 	{
 		std::vector<FConsoleCommandDesc> Result;
-		std::scoped_lock Lock(Mutex);
-		for (const auto& [Name, Entry] : Commands)
 		{
-			FConsoleCommandDesc Metadata = Entry.Desc;
-			Metadata.Execute = {};
-			Result.push_back(std::move(Metadata));
+			std::scoped_lock Lock(Mutex);
+			Result.reserve(Commands.size());
+			for (const auto& [Name, Entry] : Commands)
+				Result.push_back({Entry.Desc.Name, Entry.Desc.Description, Entry.Desc.Usage});
 		}
 		std::ranges::sort(Result, {}, [](const FConsoleCommandDesc& Desc) { return ToLower(Desc.Name); });
 		return Result;

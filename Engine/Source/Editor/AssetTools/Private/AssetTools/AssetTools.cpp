@@ -2,7 +2,13 @@
 #include "AssetTools/AssetRenameManager.h"
 #include "AssetTools/AssetImportAdapter.h"
 #include "AssetTools/AssetImportManager.h"
+#include "Asset/Load.h"
+#include "Asset/Redirector.h"
+#include "AssetRegistry/Catalog.h"
+#include "Console/ConsoleCommand.h"
+#include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
+#include "Misc/FeedbackContext.h"
 #include "Misc/CoreDelegates.h"
 #include "TickableEditorObject.h"
 #include "Editor/EditorEngine.h"
@@ -14,6 +20,48 @@ namespace Durin
 
 	auto DuplicateAssetWithEditorPolicy(std::string_view, std::string_view, DObject*) -> DObject*;
 	auto MakeUniqueAssetName(std::string_view, std::string_view, std::string&, std::string&) -> void;
+
+	namespace
+	{
+		auto FixupProjectRedirectors(std::span<const std::string> Args) -> FConsoleCommandResult
+		{
+			if (Args.size() > 1 || (!Args.empty() && Args[0] != "rewrite-only" && Args[0] != "rewrite-and-delete"))
+				return FConsoleCommandResult::Failure("Usage: asset.fixup_redirectors [rewrite-only|rewrite-and-delete]");
+			if (!IsInGameThread() || !GEditor || !GEditor->GetTransactor())
+				return FConsoleCommandResult::Failure("Redirector fix-up requires an editor transactor on the game thread.");
+
+			std::vector<FPackagePath> Paths;
+			for (const auto& [Path, Data] : CaptureAssetCatalogSnapshot().Assets)
+				if (std::ranges::any_of(Data.TopLevelAssets, &FAssetData::IsRedirector)) Paths.push_back(Path);
+			std::ranges::sort(Paths, {}, &FPackagePath::GetView);
+
+			std::string Errors;
+			auto& Parent = FFeedbackContext::Get();
+			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
+				if (Level < ELogLevel::Error) return Parent.Serialize(Level, Message);
+				if (!Errors.empty()) Errors += '\n';
+				Errors += Message;
+			});
+			FScopedFeedbackContext Scope(Feedback);
+			std::vector<DAssetRedirector*> Redirectors;
+			for (const auto& Path : Paths)
+			{
+				auto* Package = LoadPackage(Path);
+				if (!Package)
+				{
+					Feedback.Error(std::format("Could not load {} for redirector fix-up.", Path.GetView()));
+					continue;
+				}
+				for (auto* Asset : Package->GetTopLevelAssets())
+					if (auto* Alias = Cast<DAssetRedirector>(Asset)) Redirectors.push_back(Alias);
+			}
+			const auto Mode = !Args.empty() && Args[0] == "rewrite-only"
+				? ERedirectFixupMode::LeaveFixedUpRedirectors : ERedirectFixupMode::DeleteFixedUpRedirectors;
+			IAssetTools::Get().FixupReferencers(Redirectors, true, Mode);
+			if (!Errors.empty()) return FConsoleCommandResult::Failure(std::move(Errors));
+			return FConsoleCommandResult::Success("Redirector fix-up complete.");
+		}
+	}
 
 	class FAssetTools final : public IAssetTools, public FTickableEditorObject
 	{
@@ -88,10 +136,14 @@ namespace Durin
 		AssetTools = std::make_unique<FAssetTools>();
 		auto& Imports = FAssetTools::GetImportManager();
 		FCoreDelegates::OnPreExit.AddRaw(&Imports, &AssetToolsPrivate::FAssetImportManager::Shutdown);
+		FixupCommand = FConsoleCommandRegistry::Get().RegisterCommand({
+			"asset.fixup_redirectors", "Fixes every project redirector without source-control automation.",
+			"asset.fixup_redirectors [rewrite-only|rewrite-and-delete]", FixupProjectRedirectors});
 	}
 
 	auto FAssetToolsModule::ShutdownModule() -> void
 	{
+		FConsoleCommandRegistry::Get().UnregisterCommand(FixupCommand);
 		auto& Imports = FAssetTools::GetImportManager();
 		FCoreDelegates::OnPreExit.RemoveAll(&Imports);
 		Imports.Shutdown();

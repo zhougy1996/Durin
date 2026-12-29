@@ -514,10 +514,11 @@ isolation and restoration rules in
 Before `LoggerInit()` reads the merged settings and starts the session,
 diagnostics go only to standard error. They do not appear in the session
 log file or editor history. Editor Launch enables pending log delivery before
-MainFrame starts. The MainFrame console session takes those startup records
-and continues draining logs while the panel is hidden. Game and DurinAssetTool
-leave delivery disabled. The process runner shuts down logging after engine
-exit and any relaunch attempt. Shutdown is safe if startup failed before
+MainFrame starts. Each active MainFrame tick drains pending records into
+its Console history before checking project availability or startup failure.
+This includes startup logs and arrivals while the Console is hidden.
+Game and DurinAssetTool leave delivery disabled. The process runner shuts
+down logging after engine exit and any relaunch attempt. Shutdown is safe if startup failed before
 logging began. Record ordering, admission, delivery and shutdown are defined by
 [Logging](../Core/Logging.md).
 

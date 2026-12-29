@@ -1,8 +1,10 @@
 #include "Panels/MConsole.h"
 #include "Widgets/MListView.h"
-#include "Panels/ConsoleSession.h"
+#include "Panels/ConsoleToolAdapter.h"
+#include "Panels/ConsoleToolArguments.h"
 #include "EditorToolbar.h"
 #include "Misc/Clipboard.h"
+#include "Misc/StringHelper.h"
 #include "Logging/Logger.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MSearchBox.h"
@@ -12,76 +14,149 @@ namespace Durin::MainFrame
 {
 	namespace
 	{
-		// Submission is explicit, including when a recalled command is unchanged.
-		// Focus transfer must never execute a draft.
-		class MCommandLine final : public MTextEntry
+		auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>
 		{
-		public:
-			explicit MCommandLine(const std::shared_ptr<FConsoleSession>& Session)
-				: MTextEntry(std::string(Session->GetCommand()), {}), Owner(Session) {}
+			const std::time_t Time = std::chrono::system_clock::to_time_t(Record.Timestamp);
+			std::tm LocalTime{};
+#ifdef _WIN32
+			localtime_s(&LocalTime, &Time);
+#else
+			localtime_r(&Time, &LocalTime);
+#endif
+			std::array<char, 16> TimeText{};
+			std::strftime(TimeText.data(), TimeText.size(), "%H:%M:%S", &LocalTime);
+			return TimeText;
+		}
 
-		private:
-			auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
+		auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string
+		{
+			auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LogLevelName(Record.Level), Record.Module);
+			if (Record.ThreadId || !Record.ThreadName.empty())
+				Text += std::format(" [thread {} {}]", Record.ThreadId, Record.ThreadName);
+			if (!Record.File.empty()) Text += std::format(" [{}:{}]", Record.File, Record.Line);
+			if (!Record.Function.empty()) Text += std::format(" [{}]", Record.Function);
+			return Text;
+		}
+
+		auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string
+		{
+			if (Record.Type != EConsoleRecordType::Log) return Record.Text;
+			return FormatConsoleMetadata(Record.Log) + " " + Record.Log.Message;
+		}
+
+		auto CommonPrefix(const std::vector<std::string>& Values) -> std::string
+		{
+			std::string Prefix = Values.front();
+			for (size_t Index = 1; Index < Values.size(); ++Index)
 			{
-				SetText(Text);
-				return true;
+				size_t Length = 0;
+				while (Length < Prefix.size() && Length < Values[Index].size()
+					&& StringUtils::ToLowerAscii(Prefix[Length])
+						== StringUtils::ToLowerAscii(Values[Index][Length]))
+					++Length;
+				Prefix.resize(Length);
 			}
+			return Prefix;
+		}
+	}
 
-			auto Replace(std::string Text) -> void
+	class MConsole::MCommandLine final : public MEditableText
+	{
+	public:
+		explicit MCommandLine(std::weak_ptr<MConsole> View)
+			: MEditableText("", {}), Owner(std::move(View))
+		{
+			SetKeepDraftOnFocusLoss(true);
+		}
+
+	private:
+		std::weak_ptr<MConsole> Owner;
+		std::deque<std::string> Recall;
+		size_t RecallDepth = 0;
+
+		auto Submit() -> void
+		{
+			auto View = Owner.lock();
+			if (!View) return;
+			auto Output = View->History.lock();
+			auto Tools = View->ToolAdapter.lock();
+			if (!Output || !Tools) return;
+
+			// Dispatch can move focus or reopen the Console.
+			std::string Line(GetCurrentText());
+			ReplaceDraft({});
+			RecallDepth = 0;
+			if (Line.find_first_not_of(" \t\r\n") == std::string::npos) return;
+			const bool Retain = Line.size() <= MaxConsoleToolTextBytes;
+			if (Retain) Output->AddText(EConsoleRecordType::Command, std::format("> {}", Line));
+			Output->AddResult(Tools->Execute(Line));
+			if (!Retain) return;
+			if (Recall.empty() || Recall.front() != Line) Recall.push_front(std::move(Line));
+			if (Recall.size() > 100) Recall.pop_back();
+			View->JumpToLatest();
+		}
+
+		auto Complete() -> void
+		{
+			const auto Input = GetCurrentText();
+			if (Input.find_first_of(" \t") != std::string_view::npos) return;
+			auto View = Owner.lock();
+			if (!View) return;
+			auto Tools = View->ToolAdapter.lock();
+			if (!Tools) return;
+			const auto Matches = Tools->FindCompletions(Input);
+			if (Matches.empty()) return;
+			if (Matches.size() == 1) return ReplaceDraft(Matches.front() + " ");
+
+			if (auto Output = View->History.lock())
 			{
-				CancelText();
-				SetText(Text);
-				BeginText(std::move(Text), false);
+				std::string Text = "Matches:";
+				for (const auto& Match : Matches) Text += " " + Match;
+				Output->AddText(EConsoleRecordType::Result, Text);
+				View->JumpToLatest();
 			}
+			auto Prefix = CommonPrefix(Matches);
+			if (Prefix != Input) ReplaceDraft(std::move(Prefix));
+		}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.IsCancel() && !HasCapture()) return {};
+			if (Event.IsSubmit())
 			{
-				auto Session = Owner.lock();
-				if (!Session) return {};
-				if (Event.IsCancel() && !HasCapture()) return {};
-				if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived ||
-					Event.Type == EMonaInput::Character || Event.Type == EMonaInput::KeyDown || Event.IsSubmit())
-					BeginText(GetText(), false);
-
-				if (Event.IsSubmit())
+				if (!Event.bRepeat) Submit();
+				return {.bHandled = true, .bRelease = true};
+			}
+			if (Event.Type == EMonaInput::KeyDown && Event.Mods == EKeyModFlags::None)
+			{
+				switch (Event.Key)
 				{
-					if (!Event.bRepeat)
+				case EKey::Tab:
+					if (GetCurrentText().empty()) return {};
+					Complete();
+					return {.bHandled = true};
+				case EKey::Up:
+					if (RecallDepth < Recall.size()) ReplaceDraft(Recall[RecallDepth++]);
+					return {.bHandled = true};
+				case EKey::Down:
+					if (RecallDepth)
 					{
-						std::string Line(GetDraft());
-						Replace({});
-						Session->SetCommand({});
-						Session->ExecuteCommand(std::move(Line));
+						--RecallDepth;
+						ReplaceDraft(RecallDepth ? Recall[RecallDepth - 1] : std::string{});
 					}
 					return {.bHandled = true};
+				default: break;
 				}
-				if (Event.Type == EMonaInput::KeyDown && Event.Mods == EKeyModFlags::None &&
-					(Event.Key == EKey::Up || Event.Key == EKey::Down || Event.Key == EKey::Tab))
-				{
-					if (Event.Key == EKey::Tab)
-					{
-						if (GetDraft().empty()) return {};
-						auto Suffix = Session->Complete(GetDraft());
-						if (!Suffix.empty()) Replace(std::string(GetDraft()) + Suffix);
-					}
-					else if (auto Text = Session->Recall(Event.Key == EKey::Up)) Replace(std::move(*Text));
-					Session->SetCommand(GetDraft());
-					return {.bHandled = true};
-				}
-				auto Reply = MTextEntry::OnInput(Event);
-				if (IsEditingText())
-				{
-					Session->SetCommand(GetDraft());
-					if (Session->GetCommand() != GetDraft()) Replace(std::string(Session->GetCommand()));
-				}
-				else SetText(std::string(Session->GetCommand()));
-				return Reply;
 			}
-			std::weak_ptr<FConsoleSession> Owner;
-		};
+			return MEditableText::OnInput(Event);
+		}
+	};
 
-		auto FindRecord(const FConsoleSession& Session, uint64 Id) -> const FConsoleRecord*
+	namespace
+	{
+		auto FindRecord(const FConsoleHistory& History, uint64 Id) -> const FConsoleRecord*
 		{
-			const auto& Records = Session.GetRecords();
+			const auto& Records = History.GetRecords();
 			const auto It = std::ranges::lower_bound(Records, Id, {}, &FConsoleRecord::Id);
 			return It != Records.end() && It->Id == Id ? &*It : nullptr;
 		}
@@ -89,21 +164,21 @@ namespace Durin::MainFrame
 		class MConsoleLine final : public MHorizontalBox
 		{
 		public:
-			auto Initialize(const FConsoleRecord& Record, const FConsoleSession& Session) -> void
+			auto Initialize(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> void
 			{
 				const bool Log = Record.Type == EConsoleRecordType::Log;
 				if (Log)
 				{
 					const auto& Entry = Record.Log;
 					Level = Entry.Level;
-					if (Session.bShowTime)
+					if (Display.bShowTime)
 					{
 						Time = std::make_shared<MLabel>(FormatTime(Entry).data());
 						AddChild(Time, {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start});
 					}
 					LevelLabel = std::make_shared<MLabel>(LogLevelName(Level));
 					AddChild(LevelLabel);
-					if (Session.bShowSource && !Entry.Module.empty())
+					if (Display.bShowSource && !Entry.Module.empty())
 					{
 						auto Label = std::make_shared<MEllipsisLabel>(std::format("[{}]", Entry.Module));
 						Label->SetMiddleEllipsis(true);
@@ -115,7 +190,7 @@ namespace Durin::MainFrame
 				else if (Record.Type == EConsoleRecordType::Warning) Level = ELogLevel::Warn;
 
 				const auto& Text = Log ? Record.Log.Message : Record.Text;
-				if (Session.bWrapLines) Message = std::make_shared<MWrappedLabel>(Text);
+				if (Display.bWrapLines) Message = std::make_shared<MWrappedLabel>(Text);
 				else Message = std::make_shared<MEllipsisLabel>(Text);
 				AddChild(Message, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Start});
 				OnStyleChanged();
@@ -162,22 +237,25 @@ namespace Durin::MainFrame
 			}
 		};
 
-		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleSession& Session) -> std::shared_ptr<MWidget>
+		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> std::shared_ptr<MWidget>
 		{
 			auto Row = std::make_shared<MTableRow>();
 			if (Record.Type == EConsoleRecordType::Log) Row->SetToolTipText(FormatConsoleMetadata(Record.Log));
 			auto Line = std::make_shared<MConsoleLine>();
-			Line->Initialize(Record, Session);
+			Line->Initialize(Record, Display);
 			Row->SetContent(Line, {.Padding = {6, 0, 8, 0}});
 			return Row;
 		}
 	}
 
-	auto MConsole::Create(const std::shared_ptr<FConsoleSession>& Session) -> std::shared_ptr<MConsole>
+	auto MConsole::Create(const std::shared_ptr<FConsoleHistory>& History,
+		const std::shared_ptr<FConsoleToolAdapter>& Tools) -> std::shared_ptr<MConsole>
 	{
 		auto View = std::make_shared<MConsole>();
-		View->Construct(Session);
-		Session->OnRecordsChanged.AddSP(View->shared_from_this(), &MConsole::RequestWidgetUpdate);
+		View->History = History;
+		View->ToolAdapter = Tools;
+		View->Construct();
+		History->OnChanged.AddSP(View->shared_from_this(), &MConsole::RequestWidgetUpdate);
 		View->List->SetOnScrolled([Weak = std::weak_ptr(View)](FMonaTableScrollMetrics Metrics) {
 			if (auto Self = Weak.lock())
 			{
@@ -190,42 +268,44 @@ namespace Durin::MainFrame
 		return View;
 	}
 
-	auto MConsole::Construct(const std::shared_ptr<FConsoleSession>& Session) -> void
+	auto MConsole::Construct() -> void
 	{
-		Owner = Session;
-		const auto Weak = Owner;
+		const auto Weak = History;
+		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
 		auto Tools = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
 			.ClearIcon(EditorIcon(EEditorIcon::Close))
-			.InitialText(std::string(Session->GetFilter()))
 			.HintText("Search logs")
-			.OnTextChanged([Weak](std::string_view Text) {
-				if (auto S = Weak.lock()) S->SetFilter(Text, S->GetMinimum());
+			.OnTextChanged([WeakView](std::string_view) {
+				if (auto View = WeakView.lock()) View->RequestWidgetUpdate();
 			}));
-		Search->GetInput()->SetName("Search logs");
+		SearchInput = Search->GetInput();
+		SearchInput->SetName("Search logs");
+		SearchInput->SetKeepDraftOnFocusLoss(true);
 		auto SearchSlot = std::make_shared<MSizeBox>();
 		SearchSlot->SetConstraints({.Override = 420.f}, {});
 		SearchSlot->SetContent(Search);
 		Tools->AddChild(SearchSlot, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {8, 4, 6, 4}});
 
 		std::vector<std::string> Levels;
-		for (size_t I = 0; I < FConsoleRecordModel::LogLevelCount; ++I)
+		for (size_t I = 0; I <= static_cast<size_t>(ELogLevel::Fatal); ++I)
 		{
 			const auto Value = static_cast<ELogLevel>(I);
 			Levels.emplace_back(std::string(LogLevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
 		}
 		auto Level = MNew<MComboBox>(MComboBox::FArguments{}.Options(std::move(Levels))
-			.Selection_Weak(Weak, [](auto& S) -> std::optional<size_t> {
-				if (S.GetIssueFilter() != EConsoleIssue::None) return {};
-				return size_t(S.GetMinimum());
+			.Selection_Weak(WeakView, [](auto& View) -> std::optional<size_t> {
+				if (View.IssueFilter != EConsoleIssue::None) return {};
+				return size_t(View.Minimum);
 			})
-			.FallbackText_Weak(Weak, [](auto& S) { return S.GetIssueFilter() == EConsoleIssue::Warning ? "Warn" : "Error+"; })
-			.OnSelect([Weak](size_t I) {
-				if (auto S = Weak.lock())
+			.FallbackText_Weak(WeakView, [](auto& View) { return View.IssueFilter == EConsoleIssue::Warning ? "Warn" : "Error+"; })
+			.OnSelect([WeakView](size_t I) {
+				if (auto View = WeakView.lock())
 				{
-					S->SetIssueFilter(EConsoleIssue::None);
-					S->SetFilter(S->GetFilter(), static_cast<ELogLevel>(I));
+					View->IssueFilter = EConsoleIssue::None;
+					View->Minimum = static_cast<ELogLevel>(I);
+					View->RequestWidgetUpdate();
 				}
 			}));
 		Level->SetFitOptions(true);
@@ -236,9 +316,12 @@ namespace Durin::MainFrame
 		};
 		Divider();
 		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, MIconButton::FTint Tint) {
-			auto Button = MIconButton::Create(EditorIcon(Icon), Hint, [Weak, Issue] {
-				if (auto S = Weak.lock())
-					S->SetIssueFilter(S->GetIssueFilter() == Issue ? EConsoleIssue::None : Issue);
+			auto Button = MIconButton::Create(EditorIcon(Icon), Hint, [WeakView, Issue] {
+				if (auto View = WeakView.lock())
+				{
+					View->IssueFilter = View->IssueFilter == Issue ? EConsoleIssue::None : Issue;
+					View->RequestWidgetUpdate();
+				}
 			}, Tint);
 			Tools->AddChild(Button, {}, {.Padding = {2, 4, 2, 4}});
 			return Button;
@@ -247,7 +330,6 @@ namespace Durin::MainFrame
 		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
 		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
 
-		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
 		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records",
 			[WeakView] {
 				if (auto View = WeakView.lock()) View->ToggleFollow();
@@ -265,11 +347,12 @@ namespace Durin::MainFrame
 		Empty = std::make_shared<MLabel>("No console records.", &FMonaStyles::Caption);
 		AddChild(Empty, {}, {.Padding = {8, 6, 8, 0}});
 		List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}),
-			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+			[Weak, WeakView](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
-				if (!Record) return std::make_shared<MLabel>("");
-				return ConsoleRow(*Record, *S);
+				auto View = WeakView.lock();
+				if (!Record || !View) return std::make_shared<MLabel>("");
+				return ConsoleRow(*Record, View->Display);
 			});
 		List->EnableMeasuredRows();
 		List->SetControlSpaceSelectionEnabled(false);
@@ -278,12 +361,12 @@ namespace Durin::MainFrame
 		struct FDisplayOption
 		{
 			const char* Label;
-			bool FConsoleSession::* Flag;
+			bool FConsoleDisplayOptions::* Flag;
 		};
 		static constexpr FDisplayOption Options[] = {
-			{"Show time", &FConsoleSession::bShowTime},
-			{"Show source", &FConsoleSession::bShowSource},
-			{"Wrap lines", &FConsoleSession::bWrapLines}
+			{"Show time", &FConsoleDisplayOptions::bShowTime},
+			{"Show source", &FConsoleDisplayOptions::bShowSource},
+			{"Wrap lines", &FConsoleDisplayOptions::bWrapLines}
 		};
 		FMonaMenu Entries;
 		Entries.push_back({"Copy row", {
@@ -296,19 +379,19 @@ namespace Durin::MainFrame
 			},
 			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetSelectedItems().empty(); }}});
 		Entries.push_back({"Copy visible", {
-			.Execute = [Weak] { if (auto S = Weak.lock()) Clipboard::Copy(S->CopyText()); },
-			.CanExecute = [Weak] { auto S = Weak.lock(); return S && !S->GetVisible().empty(); }}});
+			.Execute = [WeakView] { if (auto View = WeakView.lock()) Clipboard::Copy(View->CopyText()); },
+			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetItemsSource()->GetItems().empty(); }}});
 		for (auto [Label, Field] : Options)
 			Entries.push_back({Label, {
-				.Execute = [Weak, Rows, Field] {
-					auto S = Weak.lock();
-					auto View = Rows.lock();
-					if (!S || !View) return;
-					auto& Flag = (*S).*Field;
-					Flag = !Flag;
-					View->RebuildList();
+				.Execute = [WeakView, Field] {
+					if (auto View = WeakView.lock())
+					{
+						auto& Flag = View->Display.*Field;
+						Flag = !Flag;
+						View->List->RebuildList();
+					}
 				},
-				.IsChecked = [Weak, Field] { auto S = Weak.lock(); return S && (*S).*Field; }}});
+				.IsChecked = [WeakView, Field] { auto View = WeakView.lock(); return View && View->Display.*Field; }}});
 		auto Actions = MMenuAnchor::CreateMenu("⋯", std::move(Entries));
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
@@ -317,7 +400,7 @@ namespace Durin::MainFrame
 		auto Input = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 		Input->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Terminal),
 			{}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Command = std::make_shared<MCommandLine>(Session);
+		Command = std::make_shared<MCommandLine>(WeakView);
 		Command->SetName("ConsoleInput");
 		Command->SetToolTipText("Enter to run, Tab to complete, Up and Down for history");
 		auto Prompt = std::make_shared<MOverlay>();
@@ -336,6 +419,54 @@ namespace Durin::MainFrame
 	auto MConsole::FocusInput() -> void
 	{
 		Command->RequestFocus();
+	}
+
+	auto MConsole::JumpToLatest() -> void
+	{
+		Following = true;
+		Away = false;
+		RequestWidgetUpdate();
+	}
+
+	auto MConsole::BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<FMonaListItemId>
+	{
+		using StringUtils::ContainsInsensitive;
+		std::vector<FMonaListItemId> Items;
+		Items.reserve(Records.size());
+		size_t WarningCount = 0, ErrorCount = 0;
+		const auto Search = SearchInput->GetCurrentText();
+		for (const auto& Record : Records)
+		{
+			const bool IsLog = Record.Type == EConsoleRecordType::Log;
+			if (!Search.empty())
+			{
+				const bool Matches = IsLog
+					? ContainsInsensitive(Record.Log.Module, Search) || ContainsInsensitive(Record.Log.Message, Search)
+					: ContainsInsensitive(Record.Text, Search);
+				if (!Matches) continue;
+			}
+
+			const auto Issue = Record.Issue();
+			WarningCount += Issue == EConsoleIssue::Warning;
+			ErrorCount += Issue == EConsoleIssue::Error;
+			if (IssueFilter == EConsoleIssue::None ? IsLog && Record.Log.Level < Minimum : Issue != IssueFilter) continue;
+			Items.push_back({Record.Id});
+		}
+		Warnings->SetCount(WarningCount, IssueFilter == EConsoleIssue::Warning);
+		Errors->SetCount(ErrorCount, IssueFilter == EConsoleIssue::Error);
+		return Items;
+	}
+
+	auto MConsole::CopyText() const -> std::string
+	{
+		std::string Text;
+		if (auto Output = History.lock())
+		{
+			for (auto Item : List->GetItemsSource()->GetItems())
+				if (const auto* Row = FindRecord(*Output, Item.Value))
+					Text += FormatConsoleRecord(*Row) + '\n';
+		}
+		return Text;
 	}
 
 	auto MConsole::ToggleFollow() -> void
@@ -371,30 +502,21 @@ namespace Durin::MainFrame
 
 	auto MConsole::OnWidgetUpdate() -> void
 	{
-		const auto S = Owner.lock();
+		const auto S = History.lock();
 		if (!S) return;
 		const auto Before = List->GetScrollMetrics();
 		const auto Old = List->GetItemsSource();
 		const auto Index = List->GetLineAtOffset(Before.Offset);
 		const float Within = Before.Offset - List->GetLineOffset(Index);
-		if (S->ReadVisible())
-		{
-			Following = true;
-			Away = false;
-		}
-		const auto& Visible = S->GetVisible();
-		const auto Issue = S->GetIssueFilter();
-		Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
-		Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
-		Clear->SetEnabled(!S->GetRecords().empty());
-		std::vector<FMonaListItemId> Items;
-		Items.reserve(Visible.size());
-		for (auto I : Visible) Items.push_back({S->GetRecords()[I].Id});
+		S->MarkRead();
+		const auto& Records = S->GetRecords();
+		Clear->SetEnabled(!Records.empty());
+		const auto Items = BuildVisibleItems(Records);
 		List->RefreshItems(FMonaListItemsSource::Create(Items));
-		const auto Total = S->GetRecords().size();
+		const auto Total = Records.size();
 		Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
 			: std::format("{} of {}", Items.size(), Total));
-		Empty->SetText(S->GetRecords().empty() ? "No console records." : "No records match the current filters.");
+		Empty->SetText(Records.empty() ? "No console records." : "No records match the current filters.");
 		Empty->SetCollapsed(!Items.empty());
 		if (Items.empty()) Away = false;
 		UpdateFollow();
