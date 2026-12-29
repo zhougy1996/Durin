@@ -97,6 +97,7 @@ namespace Durin::ContentBrowser::Private
 		// No filesystem enumeration, live asset-registry access, or item copies occur here.
 		auto Project(std::shared_ptr<const FContentBrowserItemsSnapshot> Snapshot, std::string PhysicalDirectory, FContentBrowserQuerySettings Settings, std::string VirtualDirectory = {})
 			-> FContentBrowserItemRange;
+		auto DisplayType(const FContentBrowserItem& Item) -> std::string;
 		auto TypeLabel(const FContentBrowserItem& Item) -> std::string;
 		// Materialize only selected records for command APIs that require owned values.
 		auto CopySelection(const FContentBrowserItemRange& Items,

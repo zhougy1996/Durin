@@ -559,6 +559,9 @@ namespace Durin::ContentBrowser::Private
 			ADD_FAILURE() << Label;
 			return {};
 		};
+		const auto Creates = Panel.BuildMenu(nullptr, {}, EBrowserMenu::Create);
+		EXPECT_TRUE(std::ranges::any_of(Creates, [](const auto& Action) { return Action.Label == "New Folder" && Action.Enabled; }));
+		EXPECT_TRUE(std::ranges::all_of(Creates, [](const auto& Action) { return Action.Group == "Create"; }));
 		const auto Imports = Panel.BuildMenu(nullptr, {}, EBrowserMenu::Import);
 		EXPECT_TRUE(std::ranges::any_of(Imports, [](const auto& Action) { return Action.Label == "Test Import" && Action.Enabled; }));
 		EXPECT_TRUE(std::ranges::none_of(Imports, [](const auto& Action) { return Action.Label == "New Folder"; }));

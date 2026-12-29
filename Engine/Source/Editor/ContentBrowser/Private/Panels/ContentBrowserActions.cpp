@@ -218,6 +218,17 @@ namespace Durin::ContentBrowser::Private
 			Extensions(EExtensionCategory::Import, MakeExtensionContext(nullptr, Physical, Virtual), {});
 			return Actions;
 		}
+		auto AddCreationActions = [&](const FExtensionContext& Context) {
+			Add("New Folder", Writable, [this, Physical, Virtual] {
+				if (CanWriteDirectory(Physical, Virtual)) CreateFolder(Physical);
+			}, "Ctrl+Shift+N", "Create");
+			Extensions(EExtensionCategory::Create, Context, "Create");
+		};
+		if (Menu == EBrowserMenu::Create)
+		{
+			AddCreationActions(MakeExtensionContext(nullptr, Physical, Virtual));
+			return Actions;
+		}
 		if ((Tree || Folder) && !Virtual.empty() && Virtual != "/")
 		{
 			auto Path = Virtual;
@@ -229,11 +240,8 @@ namespace Durin::ContentBrowser::Private
 		Extensions(EExtensionCategory::ContextMenu, Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary), {});
 		if (!Primary || Folder)
 		{
-			Add("New Folder", Writable, [this, Physical, Virtual] {
-				if (CanWriteDirectory(Physical, Virtual)) CreateFolder(Physical);
-			}, "Ctrl+Shift+N", "Create");
 			const auto Context = MakeExtensionContext(nullptr, Physical, Virtual);
-			Extensions(EExtensionCategory::Create, Context, "Create");
+			AddCreationActions(Context);
 			Extensions(EExtensionCategory::Import, Context, "Import");
 		}
 		if (Tree)

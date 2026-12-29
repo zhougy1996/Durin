@@ -20,6 +20,13 @@ namespace Durin::ContentBrowser::Private
 		return (Item.IsAsset() && !Item.IsRedirector()) ? "Asset" : "File";
 	}
 
+	auto ContentBrowserQuery::DisplayType(const FContentBrowserItem& Item) -> std::string
+	{
+		auto Type = TypeLabel(Item);
+		if (!Item.IsAsset()) return Type;
+		return Type == "Texture2D" ? "Texture 2D" : StringUtils::HumanizeName(Type);
+	}
+
 	static auto MatchesTypeFilter(
 		const FContentBrowserItem& Item, EContentBrowserTypeFilter TypeFilter) -> bool
 	{

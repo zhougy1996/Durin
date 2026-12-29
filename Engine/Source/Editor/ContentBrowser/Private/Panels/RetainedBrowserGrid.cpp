@@ -1,5 +1,8 @@
 #include "Panels/RetainedBrowserGrid.h"
 #include "Widgets/MListView.h"
+#include "ContentBrowser/ContentBrowserContracts.h"
+#include "ContentBrowserItemAttributeHelpers.h"
+#include "Math/Color.h"
 
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/StaticTextureDisplaySource.h"
@@ -51,7 +54,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			auto MakeLabel = [&](FMonaLabelStyle FMonaStyles::* Role) {
 				if (Tile.Compact) return std::make_shared<MEllipsisLabel>("", Role);
-				return std::make_shared<MEllipsisLabel>("", Role, EMonaAlign::Center, Tile.LabelPadding);
+				return std::make_shared<MEllipsisLabel>("", Role, EMonaAlign::Start, Tile.LabelPadding);
 			};
 			Label = MakeLabel(&FMonaStyles::Label);
 			if (Tile.ShowType)
@@ -67,12 +70,22 @@ namespace Durin::ContentBrowser::Private
 		bBound = Item != nullptr;
 		bFolder = Item && Item->IsFolder();
 		bAsset = Item && Item->IsAsset();
+		TypeColor = 0;
+		if (bAsset && !Item->IsRedirector())
+		{
+			if (const auto Definition = FindAssetTypePresentation(ItemAttributes::String(*Item, ContentBrowserItemAttributes::Class)))
+			{
+				const auto& [R, G, B, A] = Definition->Color;
+				const auto Color = FLinearColor(R, G, B, A).QuantizeRound();
+				TypeColor = Color.R | (uint32(Color.G) << 8) | (uint32(Color.B) << 16) | (uint32(Color.A) << 24);
+			}
+		}
 		Label->SetMiddleEllipsis(Item && !bFolder && Item->GetItemName().find('_') != std::string::npos, '_');
 		Label->SetText(Item ? Item->GetItemName() : "");
 		SetToolTipText(Label->GetText());
 		if (Type)
 		{
-			Type->SetText(Item && !bFolder ? ContentBrowserQuery::TypeLabel(*Item) : "");
+			Type->SetText(Item ? ContentBrowserQuery::DisplayType(*Item) : "");
 			Type->SetCollapsed(Type->GetText().empty() || Type->GetText() == Label->GetText());
 		}
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -97,11 +110,28 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (!bBound) return;
 		const auto Owner = bSelected || bActive ? Grid.lock() : nullptr;
-		Style.Background(bSelected, Owner && Owner->HasFocusWithin(), IsHovered() && IsEffectivelyEnabled()).Paint(Out, Bounds, Clip);
-		if (bActive && Owner && Owner->HasFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
+		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
+		const bool Focused = Owner && Owner->HasFocusWithin();
+		const bool Cursor = bActive && Owner && Owner->HasFocus();
+		const bool Hover = IsHovered() && IsEffectivelyEnabled();
 		const auto Preview = Tile.Preview(Bounds);
 		const float Side = Preview.Max.y - Preview.Min.y;
 		if (Side <= 0) return;
+
+		if (bSelected || Hover || Cursor)
+		{
+			const uint32 Tint = Style.Background(bSelected, Focused, Hover).Tint;
+			const uint32 Fill = bSelected || Hover ? (Tint & 0xffffff) | ((Tint >> 24) / 2 << 24) : 0;
+			const uint32 Edge = Focused ? Style.Selector.Tint : Palette.Caption.Text.Foreground;
+			FMonaBrush::Rounded(Fill, 4, Cursor ? 2.f : bSelected ? 1.f : 0.f, Edge).Paint(Out, Bounds, Clip);
+		}
+
+		// Keep artwork on a neutral plate even when the caption is selected.
+		const float Stripe = TypeColor ? 2.f : 0.f;
+		const auto Plate = FMonaRect{Preview.Min - FVector2f{1, 1}, Preview.Max + FVector2f{1, 1 + Stripe}};
+		FMonaBrush::Rounded(Palette.Border.Background.Tint, 3).Paint(Out, Plate, Clip);
+		if (TypeColor)
+			FMonaBrush::Solid(TypeColor, {0, Stripe}).PaintBottom(Out, Plate, Clip);
 		const auto Center = (Preview.Min + Preview.Max) * .5f;
 		if (Image)
 		{
@@ -112,26 +142,25 @@ namespace Durin::ContentBrowser::Private
 		}
 
 		// Both glyphs span one unit on their long axis, centered in the same square.
-		const float ArtSize = Side * .90f;
+		const float ArtSize = Side * (bFolder ? .72f : .56f);
 		auto Box = [&](float X, float Y, float W, float H, uint32 Color, float Radius) {
 			const auto Min = Center + FVector2f{X, Y} * ArtSize;
 			FMonaBrush::Rounded(Color, Radius * ArtSize).Paint(Out, {Min, Min + FVector2f{W, H} * ArtSize}, Clip);
 		};
 		if (bFolder)
 		{
-			constexpr uint32 Back = 0xff613416;
-			Box(-.50f, -.41f, .40f, .24f, Back, .055f);
-			Box(-.50f, -.29f, 1.f, .58f, Back, .06f);
-			Box(-.50f, -.17f, 1.f, .58f, 0xff8a542b, .06f);
+			const auto Back = Palette.SharedFolder.Normal.Tint;
+			Box(-.50f, -.34f, .40f, .20f, Back, .045f);
+			Box(-.50f, -.25f, 1.f, .54f, Back, .045f);
+			Box(-.50f, -.17f, 1.f, .51f, Palette.Folder.Normal.Tint, .045f);
 			return;
 		}
 
-		const uint32 Ink = bAsset ? 0xff481c05 : 0xff312318;
-		Box(-.36f, -.50f, .72f, 1.f, 0xff86705c, .06f);
+		const uint32 Ink = Palette.Border.Background.Tint;
+		Box(-.36f, -.50f, .72f, 1.f, bAsset ? Palette.Folder.Normal.Tint : Palette.Caption.Text.Foreground, .06f);
 		Box(-.22f, -.12f, .44f, .055f, Ink, .027f);
 		Box(-.22f, .06f, .29f, .055f, Ink, .027f);
 
-		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
 		// Marks occupy the empty corner of fallback artwork, never a live image.
 		const float Unit = std::clamp(Side / 24.f, 1.f, 3.f);
 		auto Mark = [&](const FMonaBrush& Brush, float X, float Y, float Height) {
@@ -173,9 +202,10 @@ namespace Durin::ContentBrowser::Private
 		return Cursor && GetVisibleRow(*Cursor);
 	}
 
-	auto MBrowserGrid::SetItems(const FContentBrowserItemRange& Range, FSource Source) -> void
+	auto MBrowserGrid::SetItems(const FContentBrowserItemRange& Range, FSource Source, uint64 PresentationRevision) -> void
 	{
-		const bool Rebind = Items.GetRecords() != Range.GetRecords();
+		const bool Rebind = Items.GetRecords() != Range.GetRecords() || Revision != PresentationRevision;
+		Revision = PresentationRevision;
 		Items = Range;
 		RefreshItems(std::move(Source));
 		if (Rebind) RebuildList();

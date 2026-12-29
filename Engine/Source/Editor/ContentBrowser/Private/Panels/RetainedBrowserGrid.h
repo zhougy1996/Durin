@@ -12,7 +12,7 @@ namespace Durin::ContentBrowser::Private
 
 	struct FBrowserTileLayout
 	{
-		static constexpr float Gap = 6, PreviewInset = 5, TextInset = 2, TextGap = 6, LabelPadding = 1;
+		static constexpr float Gap = 6, PreviewInset = 5, TextInset = 4, TextGap = 4, LabelPadding = 0;
 		float IconSize;
 		bool Compact, ShowType;
 		float Height;
@@ -55,6 +55,7 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<IViewportDisplaySource> Image;
 		FVector2f Dimensions{};
 		EAssetThumbnailState State = EAssetThumbnailState::None;
+		uint32 TypeColor = 0;
 		bool bBound = false, bFolder = false, bAsset = false, bSelected = false, bActive = false;
 	};
 
@@ -63,7 +64,7 @@ namespace Durin::ContentBrowser::Private
 	public:
 		using FId = FMonaListItemId;
 		MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom);
-		auto SetItems(const FContentBrowserItemRange& Range, FSource Source) -> void;
+		auto SetItems(const FContentBrowserItemRange& Range, FSource Source, uint64 PresentationRevision) -> void;
 		auto FirstVisibleKey() const -> FContentBrowserItemKey;
 		auto IsCursorVisible() const -> bool;
 		auto ReleaseImages() -> void;
@@ -84,5 +85,6 @@ namespace Durin::ContentBrowser::Private
 		size_t FirstRow = 0, RowCount = 0, RequestedColumns = 0;
 		std::function<void(float)> Resize;
 		FContentBrowserItemRange Items;
+		uint64 Revision = 0;
 	};
 }
