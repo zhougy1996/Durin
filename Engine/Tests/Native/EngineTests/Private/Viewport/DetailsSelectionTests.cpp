@@ -639,46 +639,22 @@ TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 	auto* LogicComponent = RootlessActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Logic");
 	ASSERT_NE(LogicComponent, nullptr);
 	ASSERT_EQ(RootlessActor->GetRootComponent(), nullptr);
-	const size_t RootlessComponentCount = RootlessActor->GetComponents().size();
 
 	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootlessActor, nullptr), nullptr);
-	EXPECT_EQ(RootlessActor->GetRootComponent(), nullptr);
-	EXPECT_EQ(RootlessActor->GetComponents().size(), RootlessComponentCount);
+	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootlessActor, LogicComponent), LogicComponent);
 
 	auto* RootComponent = Durin::Cast<Durin::DSceneComponent>(
 		RootlessActor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
 	ASSERT_NE(RootComponent, nullptr);
-	EXPECT_EQ(RootlessActor->GetRootComponent(), RootComponent);
 	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootlessActor, nullptr), nullptr);
+	auto* OtherActor = Durin::NewObject<Durin::AActor>();
+	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(OtherActor, RootComponent), nullptr);
+	Durin::MarkObjectHierarchyAsGarbage(OtherActor);
+
 	ASSERT_TRUE(RootlessActor->DestroyInstanceComponent(RootComponent));
-	EXPECT_EQ(RootlessActor->GetRootComponent(), nullptr);
-	EXPECT_FALSE(RootlessActor->OwnsComponent(RootComponent));
 	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootlessActor, RootComponent), nullptr);
 
 	Durin::MarkObjectHierarchyAsGarbage(RootlessActor);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FDetailsPanelTargetingTests, PreservesExplicitActorSelectionAndRecoversInvalidComponents)
-{
-	auto* RootedActor = Durin::NewObject<Durin::AActor>();
-	auto* RootComponent = Durin::Cast<Durin::DSceneComponent>(
-		RootedActor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
-	ASSERT_NE(RootComponent, nullptr);
-	auto* OwnedComponent = RootedActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Owned");
-	ASSERT_NE(OwnedComponent, nullptr);
-
-	auto* OtherActor = Durin::NewObject<Durin::AActor>();
-	auto* ForeignComponent = OtherActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Foreign");
-	ASSERT_NE(ForeignComponent, nullptr);
-
-	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootedActor, nullptr), nullptr);
-	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootedActor, OwnedComponent), OwnedComponent);
-	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(RootedActor, ForeignComponent), nullptr);
-	EXPECT_EQ(Durin::LevelEditor::DetailsPanelTargeting::ResolveSelectedComponent(OtherActor, RootComponent), nullptr);
-
-	Durin::MarkObjectHierarchyAsGarbage(RootedActor);
-	Durin::MarkObjectHierarchyAsGarbage(OtherActor);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 

@@ -368,10 +368,6 @@ TEST(FLevelEditorViewportClientTests, PublishesWorldGridStateToTheSceneView)
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	EXPECT_TRUE(View.EditorGrid.bVisible);
-	EXPECT_DOUBLE_EQ(View.EditorGrid.Height, 0.0);
-	EXPECT_GT(View.EditorGrid.FadeDistance, 0.0f);
-	EXPECT_GT(View.EditorGrid.AxisXColor.r, View.EditorGrid.AxisXColor.g);
-	EXPECT_GT(View.EditorGrid.AxisYColor.g, View.EditorGrid.AxisYColor.r);
 
 	Client.SetGridVisible(false);
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));

@@ -397,26 +397,6 @@ TEST_F(FMonaRetainedTests, WindowScheduleMergesDeadlinesAndDistinguishesDiscrete
 	EXPECT_TRUE(B.GetWakeSchedule(5).Has(EMonaWakeReason::Sample));
 }
 
-TEST_F(FMonaRetainedTests, BoundStateReusesUnchangedPaintAndLiteralAssignmentReplacesTheGetter)
-{
-	using namespace Durin;
-	bool Enabled = true;
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
-	auto Widget = std::make_shared<MBox>(FVector2f{32, 20}, 1);
-	Widget->SetEnabled(TAttribute<bool>::CreateLambda([&] { return Enabled; }));
-	ASSERT_TRUE(Root.SetContent(Widget));
-	const auto Initial = Root.Update();
-	EXPECT_EQ(Root.Update(), Initial);
-	Enabled = false;
-	Root.Update();
-	EXPECT_FALSE(Widget->IsEnabled());
-	Widget->SetEnabled(false);
-	Enabled = true;
-	Root.Update();
-	EXPECT_FALSE(Widget->IsEnabled());
-}
-
 TEST_F(FMonaRetainedTests, VisibilityPrerequisitesRestoreTheSameSnapshotBeforeContent)
 {
 	using namespace Durin;

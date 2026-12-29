@@ -111,16 +111,13 @@ endif()
 durin_add_native_test(MonaViewportTests
 	DOMAINS viewport
 	MODULES mona
-	PRIVATE_SOURCE_OWNER Launch
 	SOURCES
 		Private/Viewport/DockLayoutTests.cpp
 		Private/Viewport/MonaEllipsisTests.cpp
 		Private/Viewport/MonaSurfaceTests.cpp
 		Private/Viewport/ViewportDisplaySourceTests.cpp
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MonaSettings.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
 	LIBRARIES Core RHI MonaCore Mona MonaRHIRenderer
 )

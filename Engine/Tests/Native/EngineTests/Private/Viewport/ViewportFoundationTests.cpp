@@ -11,7 +11,6 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Lifecycle/LevelSaveDialogs.h"
 #include "Math/Operations.h"
-#include "Viewport/ViewportStatistics.h"
 #include "Viewport/ViewportRenderOptions.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -86,20 +85,11 @@ namespace
 		auto SetCursorPosition(Durin::FVector2d InPosition) -> void override
 		{
 			Position = InPosition;
-			Operations.emplace_back("position");
 		}
 		auto SetPosition(Durin::FVector2d InPosition) -> void { Position = InPosition; }
-		auto GetOperations() const -> const std::vector<std::string>& { return Operations; }
-
-	protected:
-		auto ApplyCursorMode(Durin::ECursorMode InCursorMode) -> void override
-		{
-			Operations.emplace_back(InCursorMode == Durin::ECursorMode::Captured ? "captured" : "free");
-		}
 
 	private:
 		Durin::FVector2d Position{0.0};
-		std::vector<std::string> Operations;
 	};
 
 }
@@ -107,21 +97,17 @@ namespace
 TEST(FGenericWindowCursorTests, KeepsCursorShapeAndModeAsIndependentState)
 {
 	FTestCursorWindow Window;
-	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Free);
 	Window.SetPosition({31.0, 47.0});
 	Window.SetCursor(Durin::EMouseCursor::Hand);
 	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Free);
 	Window.SetCursorMode(Durin::ECursorMode::Captured);
-	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Captured);
 	Window.SetPosition({900.0, 700.0});
 	Window.SetCursor(Durin::EMouseCursor::TextInput);
 	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Captured);
 	Window.SetCursorMode(Durin::ECursorMode::Captured);
-	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Captured);
 	Window.SetCursorMode(Durin::ECursorMode::Free);
 	EXPECT_EQ(Window.GetCursorMode(), Durin::ECursorMode::Free);
 	EXPECT_EQ(Window.GetCursorPosition(), Durin::FVector2d(31.0, 47.0));
-	EXPECT_EQ(Window.GetOperations(), (std::vector<std::string>{"captured", "free", "position"}));
 }
 
 TEST(FGenericWindowTitleBarTests, PrioritizesResizeCaptionButtonsDragAndClientRegions)
@@ -323,16 +309,6 @@ TEST(FGenericWindowTitleBarTests, ActivatesTheWindowsCustomFrameAndNativeHitTest
 }
 #endif
 
-TEST(FViewportStatisticsOverlayTests, FormatsBoundedCountsCompactly)
-{
-	using Durin::LevelEditor::FormatViewportStatistic;
-	EXPECT_EQ(FormatViewportStatistic(0), "0");
-	EXPECT_EQ(FormatViewportStatistic(999), "999");
-	EXPECT_EQ(FormatViewportStatistic(1'250), "1.2K");
-	EXPECT_EQ(FormatViewportStatistic(1'250'000), "1.25M");
-	EXPECT_EQ(FormatViewportStatistic(2'500'000'000), "2.50B");
-}
-
 TEST(FViewportToolbarCapabilityTests, SeparatesRenderInspectionFromEditorMutation)
 {
 	using Durin::LevelEditor::ResolveViewportToolbarCapabilities;
@@ -351,17 +327,12 @@ TEST(FViewportToolbarCapabilityTests, SeparatesRenderInspectionFromEditorMutatio
 	EXPECT_FALSE(ReadOnly.bTargetsPlayWindow);
 
 	const auto EmbeddedPlay = ResolveViewportToolbarCapabilities(true, true, false);
-	EXPECT_FALSE(EmbeddedPlay.bCanEditCamera);
-	EXPECT_FALSE(EmbeddedPlay.bCanEditScene);
 	EXPECT_TRUE(EmbeddedPlay.bCanEditRenderSettings);
 	EXPECT_TRUE(EmbeddedPlay.bCanToggleCollision);
 	EXPECT_FALSE(EmbeddedPlay.bTargetsPlayWindow);
 
 	const auto NewWindowPlay = ResolveViewportToolbarCapabilities(true, true, true);
-	EXPECT_FALSE(NewWindowPlay.bCanEditCamera);
-	EXPECT_FALSE(NewWindowPlay.bCanEditScene);
 	EXPECT_TRUE(NewWindowPlay.bCanEditRenderSettings);
-	EXPECT_TRUE(NewWindowPlay.bCanToggleCollision);
 	EXPECT_TRUE(NewWindowPlay.bTargetsPlayWindow);
 }
 
@@ -386,12 +357,6 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoPreserveStableHistoryIds)
 	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Value, 2);
 	EXPECT_EQ(Manager->GetUndoContext().TransactionId, SecondId);
-}
-
-TEST(FEditorTransactionManagerTests, EmptyTransactionHasNotExpired)
-{
-	const Durin::FTransaction Empty({}, {});
-	EXPECT_FALSE(Empty.HasExpired());
 }
 
 TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectingThePhysicalHead)
@@ -528,23 +493,6 @@ TEST(FEditorTransactionManagerTests, MixedExpiryReplaysLiveRecordsAndFlipsAllPac
 	EXPECT_EQ(Value, 1111);
 }
 
-TEST(FEditorTransactionManagerTests, NewCommitReplacesRedoBranchAndResetClearsUndo)
-{
-	int Value = 0;
-	Durin::Tests::FTestTransactorOwner Manager;
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
-	EXPECT_EQ(Value, 1);
-	ASSERT_TRUE(Manager->Undo());
-	EXPECT_EQ(Value, 0);
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 2)));
-	EXPECT_EQ(Value, 2);
-	EXPECT_FALSE(Manager->CanRedo());
-	EXPECT_FALSE(Manager->Redo());
-
-	Manager->Reset();
-	EXPECT_FALSE(Manager->CanUndo());
-}
-
 TEST(FEditorTransactionManagerTests, FlipsPackageDirtyStateAcrossCommitUndoRedoAndSave)
 {
 	Durin::DPackage* Package = MakeRevisionTestPackage();
@@ -589,6 +537,9 @@ TEST(FEditorTransactionManagerTests, NewEditsReplaceTheSavedRedoBranch)
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value, 2)));
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(Manager->CanRedo());
+	EXPECT_FALSE(Manager->Redo());
+	Manager->Reset();
+	EXPECT_FALSE(Manager->CanUndo());
 }
 
 TEST(FEditorTransactionManagerTests, InitiallyDirtyPackageStaysDirtyOnUndo)

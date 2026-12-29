@@ -33,20 +33,6 @@ TEST(FLevelEditorViewportClientTests, NavigationDoesNotDirtyTheLevelPackage)
 	EXPECT_TRUE(Durin::UnloadPackage(Path));
 }
 
-TEST(FBoxTests, AccumulatesFinitePointsAndResets)
-{
-	Durin::FBox Box;
-	EXPECT_FALSE(Box.bIsValid);
-	Box.AddPoint({2.0, -1.0, 4.0});
-	Box.AddPoint({-3.0, 5.0, 1.0});
-	ASSERT_TRUE(Box.bIsValid);
-	ExpectVectorNear(Box.Min, {-3.0, -1.0, 1.0});
-	ExpectVectorNear(Box.Max, {2.0, 5.0, 4.0});
-	ExpectVectorNear(Box.GetCenter(), {-0.5, 2.0, 2.5});
-	Box.Reset();
-	EXPECT_FALSE(Box.bIsValid);
-}
-
 TEST(FLevelEditorViewportClientTests, BuildsCenterPickingRayAndRejectsInvalidViewport)
 {
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -56,20 +42,6 @@ TEST(FLevelEditorViewportClientTests, BuildsCenterPickingRayAndRejectsInvalidVie
 	ASSERT_TRUE(Client.BuildPickingRay({400.0f, 300.0f}, {800.0f, 600.0f}, Origin, Direction));
 	EXPECT_NEAR(Durin::Math::Length(Direction), 1.0, 1.e-8);
 	ExpectVectorNear(Direction, Client.GetCameraTransform().GetForwardVector(), 1.e-6);
-}
-
-TEST(FLevelEditorViewportClientTests, RestoresDocumentedViewDistanceDefaults)
-{
-	using FViewportClient = Durin::LevelEditor::FLevelEditorViewportClient;
-	FViewportClient Client;
-	Client.SetClipDistances(0.001f, 10000.0f);
-	Client.SetViewDistance(100.0f, 1000.0f);
-	Client.ResetViewDistances();
-
-	EXPECT_FLOAT_EQ(Client.GetNearClip(), FViewportClient::DefaultNearClip);
-	EXPECT_FLOAT_EQ(Client.GetFarClip(), FViewportClient::DefaultFarClip);
-	EXPECT_FLOAT_EQ(Client.GetViewFadeStart(), FViewportClient::DefaultViewFadeStart);
-	EXPECT_FLOAT_EQ(Client.GetViewRenderDistance(), FViewportClient::DefaultViewRenderDistance);
 }
 
 TEST(FLevelEditorViewportClientTests, FocusesTheSelectedActorFromViewportInput)

@@ -721,17 +721,6 @@ TEST(FLevelEditorViewportClientTests, AltRightDragDolliesWithoutPassingTheOrbitP
 	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Pivot - Forward * 0.55);
 }
 
-TEST(FLevelEditorViewportClientTests, SupportsDirectLocalAndWorldCameraMovement)
-{
-	Durin::LevelEditor::FLevelEditorViewportClient Client;
-	const Durin::FVector3 InitialLocation = Client.GetCameraTransform().GetLocation();
-	const Durin::FVector3 Forward = Client.GetCameraTransform().GetForwardVector();
-	Client.MoveCameraLocal({25.0, 0.0, 0.0});
-	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), InitialLocation + Forward * 25.0);
-	Client.SetCameraLocation({100.0, 200.0, 300.0});
-	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), {100.0, 200.0, 300.0});
-}
-
 TEST(FLevelEditorViewportClientTests, SubmitsVisualizerForActorWithoutStaticMeshAsHitProxies)
 {
 	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();

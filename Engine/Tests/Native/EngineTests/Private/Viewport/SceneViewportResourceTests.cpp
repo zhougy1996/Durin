@@ -541,21 +541,6 @@ namespace Durin
 		EXPECT_TRUE(LevelEditor::Diagnostics::FPassFilter(Graph, "missing").Passes.empty());
 	}
 
-	TEST(FLevelViewportTests, ButtonHoverFollowsPointerTransitions)
-	{
-		std::vector<bool> Changes;
-		FMonaWidgetRoot Root;
-		ASSERT_TRUE(Root.SetSurface({160, 40}, 1));
-		auto Button = MNew<MButton>({.Caption = "Pass", .OnClick = [] {}});
-		Button->SetOnHoverChanged([&](bool Inside) { Changes.push_back(Inside); });
-		ASSERT_TRUE(Root.SetContent(Button));
-		Root.Update();
-		Root.Dispatch({EMonaInput::Move, {8, 8}});
-		Root.Dispatch({EMonaInput::Move, {12, 8}});
-		Root.Dispatch({EMonaInput::Move, {200, 8}});
-		EXPECT_EQ(Changes, (std::vector<bool>{true, false}));
-	}
-
 	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
 	{
 		using namespace LevelEditor;
