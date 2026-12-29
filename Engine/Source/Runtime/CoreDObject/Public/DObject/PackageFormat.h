@@ -274,10 +274,13 @@ namespace Durin::ObjectPackage
 		FLinkerTables& OutLinker,
 		EExternalBulkPolicy Policy = EExternalBulkPolicy::Load,
 		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr) -> FPackageReaderResult;
+	// The optional success-only estimate covers retained linker capacity at decode time.
+	// Input buffers, transient parser storage and the separate bulk directory are excluded.
 	COREDOBJECT_API auto ReadPackageMetadata(
 		FByteView PackageBytes,
 		uint64 PhysicalBulkBytes,
 		const FPackagePath& PackagePath,
 		FLinkerTables& OutLinker,
-		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr) -> FPackageReaderResult;
+		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr,
+		uint64* OutRetainedBytes = nullptr) -> FPackageReaderResult;
 }

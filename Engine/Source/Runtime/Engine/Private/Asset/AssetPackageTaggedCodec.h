@@ -35,6 +35,7 @@ namespace Durin::AssetPrivate
 		bool bResourceBackedBulk = false;
 		std::string_view PhysicalPath;
 		std::vector<FPackageBulkDataEntry>* OutBulkEntries = nullptr;
+		uint64* OutRetainedBytes = nullptr; // Resource-backed metadata reads only.
 	};
 
 	struct FAssetPackageEncodedClosure

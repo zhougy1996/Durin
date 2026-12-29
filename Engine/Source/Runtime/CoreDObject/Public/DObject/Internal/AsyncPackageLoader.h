@@ -312,7 +312,7 @@ namespace Durin
 				}
 				else if (Node->Priority >= Priority && (!Context || Node->FlushId == Context)) continue;
 				if (Context) Node->FlushId = Context;
-				Node->RaisePriority(Priority, Context != 0);
+				Node->RaisePriority(Priority);
 				Stack.insert(Stack.end(), Node->Dependencies.begin(), Node->Dependencies.end());
 			}
 		}

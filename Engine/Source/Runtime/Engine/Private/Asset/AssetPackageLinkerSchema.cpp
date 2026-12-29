@@ -255,130 +255,88 @@ namespace Durin::AssetPrivate::LinkerSchema
 		return Bindings.emplace(Key, ResolvePropertyForLoad(Owner, Tag)).first->second;
 	}
 
-	namespace
+	auto FIdentityNormalizer::Class(std::string& Name) -> DClass*
 	{
-		// Keep only canonical identities after normalizing stored aliases.
-		class FIdentityNormalizer
+		const auto [It, Added] = Classes.try_emplace(Name);
+		if (Added)
 		{
-		public:
-			explicit FIdentityNormalizer(FBoundTypes& Bound) : Bound(Bound) {}
-			auto Class(std::string& Name) -> DClass*
-			{
-				const auto [It, Added] = Classes.try_emplace(Name);
-				if (Added)
-				{
-					It->second = FindClassBySerializedName(FName(Name));
-					if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
-				}
-				if (It->second) Name = It->second->GetQualifiedName().ToString();
-				return It->second;
-			}
-			auto Struct(std::string& Name) -> DStruct*
-			{
-				const auto [It, Added] = Structs.try_emplace(Name);
-				if (Added)
-				{
-					It->second = FindStructBySerializedName(FName(Name));
-					if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
-				}
-				if (It->second) Name = It->second->GetQualifiedName().ToString();
-				return It->second;
-			}
-			auto Enum(std::string& Name) -> void
-			{
-				const auto [It, Added] = Enums.try_emplace(Name);
-				if (Added) It->second = FindEnumBySerializedName(FName(Name));
-				if (It->second) Name = It->second->GetQualifiedName().ToString();
-			}
-			auto Field(DStructBase* Owner, std::string& Name) -> void
-			{
-				if (!Owner) return;
-				auto& Names = FieldNames[Owner];
-				const auto [It, Added] = Names.try_emplace(Name);
-				if (Added) It->second = Owner->FindPropertyBySerializedName(FName(Name), EPropertyScope::DeclaredOnly);
-				if (It->second) Name = It->second->NamePrivate.ToString();
-			}
-		private:
-			FBoundTypes& Bound;
-			std::unordered_map<std::string, DClass*> Classes;
-			std::unordered_map<std::string, DStruct*> Structs;
-			std::unordered_map<std::string, DEnum*> Enums;
-			std::map<DStructBase*, std::unordered_map<std::string, FProperty*>> FieldNames;
-		};
+			It->second = FindClassBySerializedName(FName(Name));
+			if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
+		}
+		if (It->second) Name = It->second->GetQualifiedName().ToString();
+		return It->second;
+	}
+	auto FIdentityNormalizer::Struct(std::string& Name) -> DStruct*
+	{
+		const auto [It, Added] = Structs.try_emplace(Name);
+		if (Added)
+		{
+			It->second = FindStructBySerializedName(FName(Name));
+			if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
+		}
+		if (It->second) Name = It->second->GetQualifiedName().ToString();
+		return It->second;
+	}
+	auto FIdentityNormalizer::Enum(std::string& Name) -> void
+	{
+		const auto [It, Added] = Enums.try_emplace(Name);
+		if (Added) It->second = FindEnumBySerializedName(FName(Name));
+		if (It->second) Name = It->second->GetQualifiedName().ToString();
+	}
+	auto FIdentityNormalizer::Field(DStructBase* Owner, std::string& Name) -> void
+	{
+		if (!Owner) return;
+		auto& Names = FieldNames[Owner];
+		const auto [It, Added] = Names.try_emplace(Name);
+		if (Added) It->second = Owner->FindPropertyBySerializedName(FName(Name), EPropertyScope::DeclaredOnly);
+		if (It->second) Name = It->second->NamePrivate.ToString();
 	}
 
-	auto FLoadSchema::FixupSerializedNames(ObjectPackage::FLinkerTables& Linker, size_t& NextExport,
-		std::chrono::steady_clock::time_point Deadline,
-		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence) -> std::expected<void, Durin::UnifiedError::FError>
+	auto FIdentityNormalizer::Record(const std::string& Stored, const std::string& Current,
+		EAssetReflectedIdentityKind Kind, EAssetSerializedIdentityLocation Where, const std::string& Path) -> void
 	{
-		const auto& PackagePath = Linker.Metadata.PackagePath;
-		if (!Types) Types.emplace();
-		FIdentityNormalizer Normalize(*Types);
-		using K = ObjectPackage::EValueKind;
-		using Identity = EAssetReflectedIdentityKind;
-		using Location = EAssetSerializedIdentityLocation;
-		auto Record = [&](std::string Stored, const std::string& Current, Identity Kind,
-			Location Where, const std::string& Path) {
-			if (Stored == Current) return;
-			++OutCount;
-			if (OutEvidence) OutEvidence->push_back({PackagePath, std::move(Stored), Current, Kind, Where, Path});
-		};
-		auto Visit = [&](auto& Self, auto& Value, const std::string& Path) -> bool {
-			bool bReorder = false;
-			for (size_t Index = 0; Index < Value.Properties.size(); ++Index)
-			{
-				auto& Tag = Value.Properties[Index];
-				const auto FieldPath = OutEvidence ? std::format("{}.properties[{}]", Path, Index) : std::string{};
-				auto Stored = Tag.DeclaringType;
-				auto* Class = Normalize.Class(Tag.DeclaringType);
-				DStructBase* Owner = Class ? static_cast<DStructBase*>(Class) : Normalize.Struct(Tag.DeclaringType);
-				Record(std::move(Stored), Tag.DeclaringType,
-					Class ? Identity::Class : Identity::Struct, Location::Schema, FieldPath);
-				Stored = Tag.FieldName;
-				if (!Tag.bNative) Normalize.Field(Owner, Tag.FieldName);
-				Record(std::move(Stored), Tag.FieldName, Identity::Property, Location::Schema, FieldPath);
-				if (Index && TagKey(Value.Properties[Index - 1]) >= TagKey(Tag)) bReorder = true;
-				Tag.Type = RemapType(Tag.Type, [&](K Kind, std::string& Name) {
-					const auto Original = Name;
-					if (Kind == K::Enum) Normalize.Enum(Name);
-					else if (Kind == K::Struct) Normalize.Struct(Name);
-					else Normalize.Class(Name);
-					Record(Original, Name, Kind == K::Enum ? Identity::Enum : Kind == K::Struct
-						? Identity::Struct : Identity::Class, Location::TypeDescriptor, FieldPath);
-				});
-				if (Tag.Type.IsEmpty() || !Self(Self, Tag.Value, FieldPath)) return false;
-			}
-			if (bReorder)
-			{
-				std::ranges::sort(Value.Properties, {}, TagKey);
-				if (std::ranges::adjacent_find(Value.Properties, {}, TagKey) != Value.Properties.end()) return false;
-			}
-			if constexpr (requires { Value.Elements; })
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					if (!Self(Self, Value.Elements[Index], OutEvidence ? std::format("{}[{}]", Path, Index) : std::string{}))
-						return false;
-			return true;
-		};
-		while (NextExport < Linker.Exports.size())
-		{
-			const auto Index = NextExport++;
-			auto& Export = Linker.Exports[Index];
-			auto Stored = Export.ClassName;
-			Normalize.Class(Export.ClassName);
-			const std::string Path = std::format("objects[{}]", Index);
-			Record(std::move(Stored), Export.ClassName, Identity::Class, Location::ObjectRecord, Path + ".class");
-			if (!Visit(Visit, Export, Path))
-				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
-					"Property tags have invalid types or duplicate identities after name resolution."});
-			if (NextExport < Linker.Exports.size() && std::chrono::steady_clock::now() >= Deadline) return {};
-		}
-		for (auto& Asset : Linker.Metadata.TopLevelAssets) Normalize.Class(Asset.AssetClassName);
-		for (auto& Import : Linker.Imports) Normalize.Class(Import.ClassName);
-		if (OutEvidence) std::ranges::sort(*OutEvidence, [](const auto& Left, const auto& Right) {
+		if (Stored == Current) return;
+		++Count;
+		if (Audit) Audit->CanonicalizationEvidence.push_back({Package, Stored, Current, Kind, Where, Path});
+	}
+
+	auto FIdentityNormalizer::ExportClass(std::string& Name, size_t Index) -> DClass*
+	{
+		const auto Stored = Name;
+		auto* Result = Class(Name);
+		Record(Stored, Name, EAssetReflectedIdentityKind::Class, EAssetSerializedIdentityLocation::ObjectRecord,
+			Audit ? std::format("objects[{}].class", Index) : std::string{});
+		return Result;
+	}
+
+	auto FIdentityNormalizer::NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string& Path) -> DClass*
+	{
+		auto Stored = Tag.DeclaringType;
+		auto* DeclaringClass = Class(Tag.DeclaringType);
+		DStructBase* Owner = DeclaringClass ? static_cast<DStructBase*>(DeclaringClass) : Struct(Tag.DeclaringType);
+		Record(Stored, Tag.DeclaringType,
+			DeclaringClass ? EAssetReflectedIdentityKind::Class : EAssetReflectedIdentityKind::Struct, EAssetSerializedIdentityLocation::Schema, Path);
+		Stored = Tag.FieldName;
+		if (!Tag.bNative) Field(Owner, Tag.FieldName);
+		Record(Stored, Tag.FieldName, EAssetReflectedIdentityKind::Property, EAssetSerializedIdentityLocation::Schema, Path);
+		Tag.Type = RemapType(Tag.Type, [&](K Kind, std::string& Name) {
+			const auto Original = Name;
+			if (Kind == K::Enum) Enum(Name);
+			else if (Kind == K::Struct) Struct(Name);
+			else Class(Name);
+			Record(Original, Name, Kind == K::Enum ? EAssetReflectedIdentityKind::Enum : Kind == K::Struct
+				? EAssetReflectedIdentityKind::Struct : EAssetReflectedIdentityKind::Class, EAssetSerializedIdentityLocation::TypeDescriptor, Path);
+		});
+		return DeclaringClass;
+	}
+
+	auto FIdentityNormalizer::Finish(ObjectPackage::FLinkerTables& Linker) -> void
+	{
+		for (auto& Asset : Linker.Metadata.TopLevelAssets) Class(Asset.AssetClassName);
+		for (auto& Import : Linker.Imports) Class(Import.ClassName);
+		if (Audit) std::ranges::sort(Audit->CanonicalizationEvidence, [](const auto& Left, const auto& Right) {
 			return std::tie(Left.Location, Left.LogicalPath, Left.Kind, Left.StoredIdentity, Left.CurrentIdentity)
 				< std::tie(Right.Location, Right.LogicalPath, Right.Kind, Right.StoredIdentity, Right.CurrentIdentity);
 		});
-		return {};
 	}
-
 }

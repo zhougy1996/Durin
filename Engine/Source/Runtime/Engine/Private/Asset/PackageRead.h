@@ -15,20 +15,15 @@ namespace Durin
 	namespace AssetPrivate { struct FLinkerEvents; }
 
 	// One charge per physical execution, independent of the number of importers.
-	class FPackageReadBudget
+	class FPackageReadMemory
 	{
 	public:
-		static constexpr uint64 BackgroundLimit = 256ull << 20;
-		static constexpr uint64 FlushLimit = 2ull << 30;
-
-		auto Resize(uint64& Charge, uint64 Bytes, uint64 Limit) -> bool
+		auto Update(uint64& Charge, uint64 Bytes) -> void
 		{
 			std::lock_guard Lock(Mutex);
-			if (Bytes > Charge && (Bytes > Limit || Used - Charge > Limit - Bytes)) return false;
 			Used = Used - Charge + Bytes;
 			Peak = std::max(Peak, Used);
 			Charge = Bytes;
-			return true;
 		}
 		auto GetPeakBytes() -> uint64
 		{
@@ -45,8 +40,7 @@ namespace Durin
 		struct FPreparationTestHooks
 		{
 			std::function<void(const FPackagePath&)> BeforeRead;
-			std::function<void(const FPackagePath&)> AfterBulkBinding;
-			uint64 BackgroundLimit = FPackageReadBudget::BackgroundLimit;
+			std::function<void(const FPackagePath&, uint64 TrackedBytes)> AfterBulkBinding;
 		};
 		// Installed on the owner thread and copied into newly dispatched work.
 		ENGINE_API auto SetPreparationHooksForTests(FPreparationTestHooks Hooks) -> void;
@@ -63,8 +57,8 @@ namespace Durin
 	// ownership of the tables to the owner thread. No live object crosses lanes.
 	struct FPackagePreparation final : Private::FQueuedWorkNode
 	{
-		FPackagePreparation(std::shared_ptr<FPackageReadBudget> Budget, std::string File)
-			: Budget(std::move(Budget)), File(std::move(File)) {}
+		FPackagePreparation(std::shared_ptr<FPackageReadMemory> Memory, std::string File)
+			: Memory(std::move(Memory)), File(std::move(File)) {}
 		~FPackagePreparation() override { ReleaseStorage(); }
 
 		auto Execute() -> void override;
@@ -84,9 +78,8 @@ namespace Durin
 		auto CheckGeneration() const -> FResult;
 		auto ReleaseStorage() -> void;
 
-		std::shared_ptr<FPackageReadBudget> Budget;
+		std::shared_ptr<FPackageReadMemory> Memory;
 		uint64 Charge = 0;
-		std::atomic<uint64> Limit = FPackageReadBudget::BackgroundLimit;
 		std::string File;
 		FPackageFileStamp MainStamp, BulkStamp;
 		std::shared_ptr<FPackageFileAccess> Lease;
@@ -115,7 +108,7 @@ namespace Durin
 			Work = nullptr;
 		}
 		auto PinResident(const FPackagePath& Path) -> void;
-		auto RaisePriority(int32 NewPriority, bool bBlocking) -> void;
+		auto RaisePriority(int32 NewPriority) -> void;
 		~FAssetPackageState() { if (Work) Work->Canceled.store(true); }
 	};
 
@@ -124,14 +117,14 @@ namespace Durin
 	class FPackageReads
 	{
 	public:
-		enum class EDemand { Prediction, Deferrable, Required };
-		auto Start(FAsyncPackage& Package, bool bBlocking, EDemand Demand,
+		enum class EReadKind { Prediction, Background, Flush };
+		auto Start(FAsyncPackage& Package, EReadKind Kind,
 			const std::shared_ptr<FThreadEvent>& Progress) -> bool;
 		auto Reap() -> void;
 		auto Drain() -> void;
 	private:
 		static constexpr size_t MaxOutstanding = 8;
-		std::shared_ptr<FPackageReadBudget> Budget = std::make_shared<FPackageReadBudget>();
+		std::shared_ptr<FPackageReadMemory> Memory = std::make_shared<FPackageReadMemory>();
 		std::vector<TRefCountPtr<FPackagePreparation>> Running;
 	};
 

@@ -49,7 +49,9 @@ namespace Durin::ObjectPackage
 
 		auto FindNameId(const FFrozenPackage& Frozen, std::string_view Name) -> uint32
 		{
-			return NameIndex(Frozen.Names, Name);
+			if (Name.empty()) return 0;
+			const auto It = std::lower_bound(Frozen.Names.begin(), Frozen.Names.end(), Name, BytewiseLess);
+			return It == Frozen.Names.end() || *It != Name ? 0 : static_cast<uint32>(It - Frozen.Names.begin() + 1);
 		}
 
 		auto ResolveExportPaths(const FLinkerTables& Linker,
@@ -73,23 +75,21 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto RemapIndex(const FFrozenPackage& Frozen, FPackageIndex Index, int64& Out,
+		auto RemapIndex(const FFrozenPackage& Frozen, FPackageIndex Index, FPackageIndex& Out,
 			FPackageWriterResult* Diagnostic, std::string_view Path) -> bool
 		{
-			if (Index.IsNull()) { Out = 0; return true; }
+			if (Index.IsNull()) { Out = {}; return true; }
 			if (Index.IsImport())
 			{
 				if (Index.GetTableIndex() >= Frozen.ImportRemap.size())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex,
 						EPackageWriterReason::ImportIndex, std::string(Path));
-				Out = -int64(Frozen.ImportRemap[Index.GetTableIndex()] + 1);
-				return true;
+				return FPackageIndex::TryImport(Frozen.ImportRemap[Index.GetTableIndex()], Out);
 			}
 			if (Index.GetTableIndex() >= Frozen.ExportRemap.size())
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex,
 					EPackageWriterReason::ExportIndex, std::string(Path));
-			Out = int64(Frozen.ExportRemap[Index.GetTableIndex()] + 1);
-			return true;
+			return FPackageIndex::TryExport(Frozen.ExportRemap[Index.GetTableIndex()], Out);
 		}
 
 		auto AlignPayload(FByteBuffer& Bytes, uint32 Alignment,
@@ -136,10 +136,21 @@ namespace Durin::ObjectPackage
 			for (auto Child : Type.GetParameters()) WriteTaggedType(Writer, Frozen, Child);
 		}
 
-		auto WriteTag(FBinaryWriter& Writer, const FFrozenPackage& Frozen, const FPropertyTag& Tag) -> void
+		struct FDependencyWriter
 		{
-			Writer.WriteVarUInt(FindNameId(Frozen, Tag.DeclaringType));
-			Writer.WriteVarUInt(FindNameId(Frozen, Tag.FieldName));
+			FDependencyPath Path;
+			uint64& Remaining;
+			std::set<FExportDependency> Uses;
+		};
+
+		auto WriteTag(FBinaryWriter& Writer, const FFrozenPackage& Frozen, const FPropertyTag& Tag,
+			FDependencyWriter& Dependencies, uint32 Depth) -> void
+		{
+			const uint32 Owner = FindNameId(Frozen, Tag.DeclaringType);
+			const uint32 Name = FindNameId(Frozen, Tag.FieldName);
+			Dependencies.Path.Field(Depth, Tag, Owner, Name);
+			Writer.WriteVarUInt(Owner);
+			Writer.WriteVarUInt(Name);
 			WriteTaggedType(Writer, Frozen, Tag.Type);
 		}
 
@@ -175,7 +186,7 @@ namespace Durin::ObjectPackage
 		}
 
 		auto WriteValue(FBinaryWriter& Writer, const FFrozenPackage& Frozen, FPropertyTypeName Type,
-			const FSerializedValue& Value, FByteBuffer& External,
+			const FSerializedValue& Value, FByteBuffer& External, FDependencyWriter& Collected,
 			const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
 			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
 		{
@@ -245,9 +256,15 @@ namespace Durin::ObjectPackage
 				break;
 			case EValueKind::HardReference:
 			{
-				int64 Index = 0;
+				FPackageIndex Index;
 				if (!RemapIndex(Frozen, Value.Reference, Index, Diagnostic, Path)) return false;
-				Writer.WriteVarInt(Index);
+				if (Collected.Path.SetTarget(Index) && Collected.Uses.insert(Collected.Path.Use).second)
+				{
+					if (!Collected.Remaining)
+						return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::TableLimit, "Dependencies");
+					--Collected.Remaining;
+				}
+				Writer.WriteVarInt(Index.ToRaw());
 				break;
 			}
 			case EValueKind::Intrinsic:
@@ -279,11 +296,11 @@ namespace Durin::ObjectPackage
 					if (Previous && Previous->FieldName == Tag->FieldName)
 						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateStructField, Path);
 					Previous = Tag;
-					WriteTag(Writer, Frozen, *Tag);
+					WriteTag(Writer, Frozen, *Tag, Collected, Depth + 1);
 					Writer.WriteU8(static_cast<uint8>(Tag->Provenance) | (Tag->bNative ? 0x80 : 0));
 					const bool bInherited = Value.Baseline != EArchiveStructBaseline::Complete
 						&& Tag->Provenance != EPropertyProvenance::Forced;
-					if (!WriteValue(Writer, Frozen, Tag->Type, Tag->Value, External, Path + "." + Tag->FieldName,
+					if (!WriteValue(Writer, Frozen, Tag->Type, Tag->Value, External, Collected, Path + "." + Tag->FieldName,
 						Depth + 1, Diagnostic, bInherited, bAllowTypeDefault && bInherited)) return false;
 				}
 				break;
@@ -328,8 +345,9 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateMapKey, Path);
 					const size_t Index = Map ? Entries[Position].Index : Position;
 					auto WriteChild = [&](size_t Side, const std::string& ChildPath) {
+						if (!Layout.IsPacked()) Collected.Path.Element(Depth + 1, Map, Side);
 						return WriteValue(Writer, Frozen, Types[Side], Layout.At(Value, Index, Side, Scalar),
-							External, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
+							External, Collected, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
 					};
 					if (Layout.IsPacked())
 					{
@@ -564,14 +582,15 @@ namespace Durin::ObjectPackage
 				const auto& Export = Frozen.Source->Exports[OldExport];
 				Writer.WriteVarUInt(FindNameId(Frozen, Export.ObjectName));
 				Writer.WriteVarUInt(FindNameId(Frozen, Export.ClassName));
-				int64 Outer = 0;
+				FPackageIndex Outer;
 				if (!RemapIndex(Frozen, Export.Outer, Outer, Diagnostic, "Exports.Outer")) return false;
-				Writer.WriteVarInt(Outer);
+				Writer.WriteVarInt(Outer.ToRaw());
 				Writer.WriteU32(static_cast<uint32>(Export.ObjectFlags & PackageLoadFlags));
 				Writer.WriteU8(Export.bUseClassDefaults ? 1 : 0);
 				Writer.WriteU32(static_cast<uint32>(Dependencies.Tell()));
 				const auto Start = static_cast<uint32>(Values.Tell());
 				Writer.WriteU32(Start);
+				FDependencyWriter Collected{{Summary.bCooked, NewExport}, Remaining};
 				const auto Properties = SortedProperties(Export.Properties);
 				const size_t NativeCount = static_cast<size_t>(std::ranges::count_if(Properties, [](auto* Tag) { return Tag->bNative; }));
 				for (bool Native : {false, true})
@@ -589,10 +608,10 @@ namespace Durin::ObjectPackage
 							&& Properties[PropertyIndex - 1]->FieldName == Property.FieldName)
 							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
 								EPackageWriterReason::DuplicateProperty, Path);
-						WriteTag(Values, Frozen, Property);
+						WriteTag(Values, Frozen, Property, Collected, 0);
 						Values.WriteU8(static_cast<uint8>(Property.Provenance));
 						const bool bAllowDefaults = Export.bUseClassDefaults && Property.Provenance != EPropertyProvenance::Forced;
-						if (!WriteValue(Values, Frozen, Property.Type, Property.Value, External,
+						if (!WriteValue(Values, Frozen, Property.Type, Property.Value, External, Collected,
 							Path, 0, Diagnostic, bAllowDefaults, bAllowDefaults)) return false;
 					}
 					if (Values.HasError())
@@ -601,14 +620,7 @@ namespace Durin::ObjectPackage
 				}
 				Writer.WriteHash128(FXxHash128::HashBuffer(FByteView(Values.GetBytes()).subspan(Start)));
 
-				std::set<FExportDependency> Uses;
-				auto Remap = [&](FPackageIndex Index, FPackageIndex& Result) {
-					int64 Raw = 0;
-					return RemapIndex(Frozen, Index, Raw, Diagnostic, "Dependencies")
-						&& FPackageIndex::TryFromRaw(Raw, Result);
-				};
-				if (!CollectDependencies(Export, Frozen.Names, Summary.bCooked, NewExport, Remap, Remaining, Uses))
-					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::TableLimit, "Dependencies");
+				const auto& Uses = Collected.Uses;
 				if (Summary.bCooked)
 				{
 					// Current serializers only require identities. Outer is structural.
@@ -681,10 +693,10 @@ namespace Durin::ObjectPackage
 				Writer.WriteVarUInt(Assets.size());
 				for (const FPackageMetadata::FTopLevelAsset* Asset : Assets)
 				{
-					int64 Export = 0;
+					FPackageIndex Export;
 					if (!RemapIndex(Frozen, Asset->Export, Export, Diagnostic,
-						"Metadata.TopLevelAssets.Export") || Export <= 0) return false;
-					Writer.WriteVarUInt(static_cast<uint64>(Export));
+						"Metadata.TopLevelAssets.Export") || !Export.IsExport()) return false;
+					Writer.WriteVarUInt(static_cast<uint64>(Export.ToRaw()));
 					Writer.WriteVarUInt(FindNameId(Frozen, Asset->AssetPath.ToString()));
 					Writer.WriteVarUInt(FindNameId(Frozen, Asset->AssetClassName));
 					Writer.WriteVarUInt(FindNameId(Frozen, Asset->RedirectDestination.ToString()));
@@ -695,10 +707,8 @@ namespace Durin::ObjectPackage
 							EPackageWriterReason::InvalidTopLevelAsset, "Registry.ManagementMetadata");
 					if (Registry)
 					{
-						FPackageIndex Index;
-						if (!FPackageIndex::TryFromRaw(Export, Index)) return false;
 						auto& Saved = Registry->TopLevelAssets.emplace_back(*Asset);
-						Saved.Export = Index;
+						Saved.Export = Export;
 						if (!Saved.PrimaryAssetId.IsValid()) Saved.PrimaryAssetId = {};
 					}
 				}

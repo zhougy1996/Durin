@@ -8,7 +8,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/DurinPropertyTypes.h"
 
-namespace Durin { class DStructBase; class DClass; struct FArchiveLogicalTypeDescriptor; }
+namespace Durin { class DStructBase; class DClass; class DEnum; class DStruct; struct FArchiveLogicalTypeDescriptor; }
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
@@ -29,10 +29,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 	class FLoadSchema
 	{
 	public:
-		// Finish binding serialized identities before any field admission.
-		auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker, size_t& NextExport,
-			std::chrono::steady_clock::time_point Deadline,
-			uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
+		auto BindTypes() -> FBoundTypes& { return Types ? *Types : Types.emplace(); }
 		auto FindOwner(FName Name) -> DStructBase*;
 		auto Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
 	private:
@@ -44,6 +41,32 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 		using FKey = std::tuple<std::string, std::string, ObjectPackage::FPropertyTypeName>;
 		std::map<FKey, FPropertyLoadBinding, std::less<>> Bindings;
+	};
+
+	// Temporary lookup caches for one owner-thread slice. Bound types survive yields.
+	class FIdentityNormalizer
+	{
+	public:
+		FIdentityNormalizer(FLoadSchema& Schema, const FPackagePath& Package, uint64& Count, FAssetLoadAudit* Audit)
+			: Bound(Schema.BindTypes()), Package(Package), Count(Count), Audit(Audit) {}
+		auto ExportClass(std::string& Name, size_t Index) -> DClass*;
+		auto NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string& Path) -> DClass*;
+		auto Finish(ObjectPackage::FLinkerTables& Linker) -> void;
+	private:
+		auto Class(std::string& Name) -> DClass*;
+		auto Struct(std::string& Name) -> DStruct*;
+		auto Enum(std::string& Name) -> void;
+		auto Field(DStructBase* Owner, std::string& Name) -> void;
+		auto Record(const std::string& Stored, const std::string& Current, EAssetReflectedIdentityKind Kind,
+			EAssetSerializedIdentityLocation Where, const std::string& Path) -> void;
+		FBoundTypes& Bound;
+		std::unordered_map<std::string, DClass*> Classes;
+		std::unordered_map<std::string, DStruct*> Structs;
+		std::unordered_map<std::string, DEnum*> Enums;
+		std::map<DStructBase*, std::unordered_map<std::string, FProperty*>> FieldNames;
+		const FPackagePath& Package;
+		uint64& Count;
+		FAssetLoadAudit* Audit;
 	};
 
 	// DAST orders both names by unsigned bytes. Redirects can change either name.

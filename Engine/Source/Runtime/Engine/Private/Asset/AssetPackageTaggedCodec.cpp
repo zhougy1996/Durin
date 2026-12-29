@@ -80,7 +80,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 	{
 		const auto Diagnostic = Context.bResourceBackedBulk
 			? ObjectPackage::ReadPackageMetadata(Context.PackageBytes,
-				Context.PhysicalBulkBytes, Context.PackagePath, Out, Context.OutBulkEntries)
+				Context.PhysicalBulkBytes, Context.PackagePath, Out, Context.OutBulkEntries, Context.OutRetainedBytes)
 			: ObjectPackage::ReadPackage(Context.PackageBytes, Context.BulkBytes,
 				Context.PackagePath, Out, Policy, Context.OutBulkEntries);
 		if (!Diagnostic)

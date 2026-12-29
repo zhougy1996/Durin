@@ -3,7 +3,7 @@
 Summary: Define object preload ownership and bindings, tag-based property resolution, override restoration ordering, and diagnostics.
 Modules: Engine, CoreDObject
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 ## Binding ownership
 
@@ -19,8 +19,17 @@ At admission the load context binds the package tables, DAST and custom
 versions, purpose, capabilities, editor filtering and target. Owner and worker
 archives start from these same facts. Each export retains its own cursor.
 
-The linker collects exact imports and deprecated routes in one traversal
-of verified records. Field ownership comes from the stream or nested tag.
+The linker prepares one export at a time. In a single walk of verified
+records it normalizes each tag before checking its binding, collects active
+imports and records deprecated routes. It skips scalar container sides.
+A time slice can end between exports. The next slice resumes at the first
+unprepared export with the same bound types and property bindings.
+
+Canonicalization evidence uses stored positions before sorting renamed
+fields. Removed subtrees still undergo name repair and collision checks.
+Map keys and descendants of deprecated fields retain active imports without
+adding deprecated route evidence. Field ownership comes from the stream or
+nested tag.
 An authored field removed from reflection contributes no dependency, even
 inside a container. A native field contributes its own references regardless
 of reflected names. A shared target remains live if any admitted use survives.

@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 Durin object assets are stored as versioned DAST packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -457,15 +457,35 @@ omits the table and images when cooking with editor-only data filtered.
 Each export stores a 32-bit object flag mask after its Outer index, then
 the class-default byte, relative dependency and value offsets, reflected
 byte count and a digest over the entire export value range. The next row
-or section end determines the end of each range. The reader verifies
-directory integrity before using the ranges and each digest before decoding.
+or section end determines the end of each range.
 
-Authored dependencies identify a target and field route, including nested
-members and container sides. Cooked dependencies group unique targets by
-execution order. Only Create/Serialize may currently contain entries.
-Outer relationships come from the export table. The full reader checks
-the directory against decoded references before returning linker tables.
- [Asset Residency](AssetResidency.md) defines loadable flags.
+Complete main-image reads verify the header and then the saved hash before
+parsing the directory or decoding values. The saved hash covers the directory,
+exports and thumbnails, including the stored range digests. A mismatch in
+these bytes reports `SavedHash`. Complete reads do not recompute individual
+range digests. A producer that regenerates the saved hash with stale range
+digests can therefore pass a complete read and fail a partial read.
+
+Directory-only reads always check the header and directory hashes, even
+when passed the entire file. Independent export reads use
+`FExportRange::Verify` on the exact slice. Selective thumbnail reads check
+the header, thumbnail table and each requested image. The raw disk fingerprint
+for save conflicts and cooked manifests includes both summary digest fields
+and remains separate from the saved hash.
+
+The writer records hard references as it writes their final package indices.
+Null references contribute no entry. Authored dependencies identify a target
+and field route, including native or reflected members and container sides.
+Repeated uses at different positions on the same route collapse to one entry.
+Cooked dependencies omit self references and group unique targets by execution
+order. Only Create/Serialize may currently contain entries. Outer relationships
+come from the export table.
+
+Both full and metadata payload reads look up each reference in the export's
+sorted directory slice during decoding. Each declared entry must occur at
+least once and every dependency must be declared. Directory-only reads cannot
+check payload agreement. [Asset Residency](AssetResidency.md) defines loadable
+flags.
 
 Discovery stops at `ImportOffset`. Only the summary, Names and Registry
 are needed for catalog queries. Default bounds are 16 MiB
@@ -598,7 +618,7 @@ the header. Each reference edge
 shares the source image fingerprint computed once for the traversal.
 `ReadPackage(...)` validates the complete main image and exact external
 segment into a detached linker model. It checks tables, indices, topology,
-types, values, header, directory and export digests, range placement, complete
+types, values, header and saved hashes, range placement, complete
 consumption, canonical table/field/key order, numeric ranges and NaN representations,
 Struct baseline context and reference closure before replacing its output. These
 constraints are checked directly while decoding; reading never invokes the writer.
@@ -611,6 +631,16 @@ Both readers can return bulk entries in serialized order. They publish
 the entries with the tables after successful decoding. The entries describe
 the original image and are never cached on mutable linker tables. A caller
 that omits this output pays no directory allocation cost.
+
+`ReadPackageMetadata` can also return the estimated retained byte count on
+success. The reader accounts for linker and container capacity, string
+capacity, registry tags and bundles, and retained editor thumbnails. Each
+nested value contributes its direct storage when added to its parent.
+Packed arrays contribute their byte buffer once, excluding temporary scalars.
+The estimate describes the original decode. It excludes the main image,
+external payloads and the optional bulk directory. Engine applies the
+[streaming budget](AssetStreaming.md) separately.
+
 Ordinary loose loads use this metadata path. They check layout and bind a
 resource, then verify each requested field against its stored hash. Unread
 fields, padding and the whole segment digest remain unchecked until a full

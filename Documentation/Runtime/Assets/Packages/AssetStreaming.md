@@ -3,7 +3,7 @@
 Summary: GameThread request ownership, batch results and completion over the shared asset loader.
 Modules: Engine
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 ## Managers and requests
 
@@ -193,27 +193,27 @@ Catalog dependency hints may start speculative reads. Only imports accepted
 by the linker require progress. An unused hint cannot delay completion or
 publish a package. A blocked read does not gate all summaries or ready siblings.
 
-The pipeline charges each execution once across roots. Background admission
-uses 256 MiB. Reserve the catalog main-file size.
-After decoding, replace that reservation with estimated retained table
-storage. With a companion, decode produces temporary bulk entries. Charge
-their capacity during `Asset.BindBulkMetadata` and release them before
-retaining only the tables. The capacity estimate still visits all values.
-Ordinary preparation reserves no scratch for a segment scan.
-Release the table charge after component publication or teardown. This bounds
-accounted retention. Transient decode allocations, allocator overhead and live
-objects are outside that estimate. When admission stalls, process available
-work before failing required demand with `InUse`. A worker whose decoded
-result cannot fit also returns `InUse`. Background application never falls
-back to reading main files on the owner thread.
+The pipeline counts each physical read once across roots. Aggregate bytes
+are diagnostic only. Background and synchronous loads use the same per-file
+DAST limits and reject main files that grow beyond their catalog size.
+The outstanding read slots still limit concurrent work.
+
+Start with the catalog main-file size. After releasing the main buffer,
+replace it with the capacity estimate from
+[metadata decoding](AssetPackages.md#linker-tables-and-canonical-values).
+During `Asset.BindBulkMetadata`, include the temporary bulk directory
+capacity. Drop that contribution after binding and release the table
+estimate after publication or teardown. Transient decode allocations,
+allocator overhead and live objects fall outside this estimate. Background
+application never falls back to reading main files on the owner thread.
 
 A synchronous caller submits at highest priority and flushes its request ID.
 Demand raises the priority of required imports, including shared reads
 already queued on the file pool. Negative, zero and positive priorities map
 to low, normal and high I/O priority. Predictions start low. Positive priority
 also selects high priority at CPU task launch. Promotions last for the
-execution and do not preempt running work. The flush raises the admission limit
-for required work to 2 GiB and waits for progress only when no event can run.
+execution and do not preempt running work. The flush waits for progress only
+when no event can run.
 A failure reaches the requests already attached to that execution. A later
 request can retry even while earlier handles still await their errors.
 An unrelated catalog edit cannot split a shared execution or invalidate its

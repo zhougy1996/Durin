@@ -733,7 +733,7 @@ TEST(FPackageIdTests, ConflictsCannotReplaceAnActiveExecutionDuringNestedFlush)
 	{
 		int32 Priority = 0;
 		void PinResident(const FPackagePath&) {}
-		void RaisePriority(int32 Value, bool) { Priority = Value; }
+		void RaisePriority(int32 Value) { Priority = Value; }
 	};
 	struct FLoader : TAsyncPackageLoader<FPayload>
 	{

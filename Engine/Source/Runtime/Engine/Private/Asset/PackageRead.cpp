@@ -29,56 +29,6 @@ namespace Durin
 			if (Error) return std::unexpected(Error);
 			return FPackageFileStamp{Size, Modified};
 		}
-
-		auto Storage(const auto& Values) -> uint64
-		{
-			return Values.capacity() * sizeof(typename std::decay_t<decltype(Values)>::value_type);
-		}
-
-		auto ValueStorage(const ObjectPackage::FSerializedValue& Value) -> uint64
-		{
-			uint64 Bytes = Value.Text.capacity() + Value.Bytes.capacity() + Storage(Value.ComponentBits)
-				+ Storage(Value.Elements) + Storage(Value.Properties);
-			for (const auto& Element : Value.Elements) Bytes += ValueStorage(Element);
-			for (const auto& Tag : Value.Properties)
-				Bytes += Tag.DeclaringType.capacity() + Tag.FieldName.capacity() + ValueStorage(Tag.Value);
-			return Bytes;
-		}
-
-		auto DecodedStorage(const ObjectPackage::FLinkerTables& Tables) -> uint64
-		{
-			const auto& Data = Tables.Metadata;
-			uint64 Bytes = sizeof(Tables) + Storage(Tables.Names) + Storage(Tables.Imports) + Storage(Tables.Exports)
-				+ Storage(Data.TopLevelAssets) + Storage(Data.CustomVersions) + Storage(Data.HardPackageDependencies)
-				+ Storage(Data.SoftPackageDependencies) + Storage(Data.BuildPackageDependencies)
-				+ Storage(Data.ExportClasses) + Storage(Data.SearchableNames);
-			for (const auto& Name : Tables.Names) Bytes += Name.capacity();
-			for (const auto& Name : Data.ExportClasses) Bytes += Name.capacity();
-			for (const auto& Name : Data.SearchableNames) Bytes += Name.capacity();
-			for (const auto& Asset : Data.TopLevelAssets)
-			{
-				Bytes += Asset.AssetClassName.capacity() + Storage(Asset.AssetBundleData.Bundles);
-				for (const auto& Bundle : Asset.AssetBundleData.Bundles) Bytes += Storage(Bundle.BundleAssets);
-				for (const auto& Pair : Asset.TagsAndValues) Bytes += sizeof(Pair) + Pair.second.capacity();
-			}
-			for (const auto& Import : Tables.Imports) Bytes += Import.ClassName.capacity();
-			for (const auto& Export : Tables.Exports)
-			{
-				Bytes += Export.ObjectName.capacity() + Export.ClassName.capacity() + Storage(Export.Properties);
-				for (const auto& Tag : Export.Properties)
-					Bytes += Tag.DeclaringType.capacity() + Tag.FieldName.capacity() + ValueStorage(Tag.Value);
-			}
-#if DURIN_WITH_EDITORONLY_DATA
-			for (const auto& Pair : Tables.Thumbnails)
-				Bytes += sizeof(Pair) + Pair.first.capacity() + Pair.second.CompressedImageData.capacity();
-#endif
-			return Bytes;
-		}
-
-		auto BudgetError() -> UnifiedError::FError
-		{
-			return UnifiedError::FError{AssetLoadErrors::InUse, "Package preparation exceeds the retained byte budget."};
-		}
 	}
 
 	auto AssetPrivate::SetPreparationHooksForTests(FPreparationTestHooks Hooks) -> void
@@ -90,7 +40,7 @@ namespace Durin
 	{
 		Tables.reset();
 		Bulk.reset();
-		if (Charge) Budget->Resize(Charge, 0, 0);
+		if (Charge) Memory->Update(Charge, 0);
 	}
 
 	auto FPackagePreparation::CheckGeneration() const -> FResult
@@ -114,6 +64,7 @@ namespace Durin
 		if (!Segment) return std::unexpected(MakePackageFileReadError(Path, File, Segment.error(), Segment.error().message()));
 		BulkStamp = *Segment;
 		if (Hooks.BeforeRead) Hooks.BeforeRead(Path);
+		uint64 Retained = 0;
 		std::vector<FPackageBulkDataEntry> DecodedEntries;
 		{
 			auto Loaded = FFileHelper::LoadFileToArray(File, {.MaximumBytes = MaximumBytes});
@@ -132,27 +83,26 @@ namespace Durin
 			Tables = std::make_unique<ObjectPackage::FLinkerTables>();
 			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
 				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true,
-				.PhysicalPath = File, .OutBulkEntries = BulkStamp.Size ? &DecodedEntries : nullptr};
+				.PhysicalPath = File, .OutBulkEntries = BulkStamp.Size ? &DecodedEntries : nullptr,
+				.OutRetainedBytes = &Retained};
 			if (auto Result = TaggedPackage::DecodeLinker(Context, *Tables); !Result) return Result;
 		}
 		if (Canceled.load()) return {};
-		const uint64 Retained = DecodedStorage(*Tables);
 		if (BulkStamp.Size)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.BindBulkMetadata");
 			const auto Entries = std::move(DecodedEntries);
 			const auto& Summary = Tables->Metadata.Summary;
-			if (!Budget->Resize(Charge, Retained + Storage(Entries), Limit.load()))
-				return std::unexpected(BudgetError());
+			Memory->Update(Charge, Retained + Entries.capacity() * sizeof(FPackageBulkDataEntry));
 			auto Binding = FLoosePackageBinding::Prepare(File,
 				{.Extent = Summary.BulkDataSize, .Digest = Summary.BulkDataHash, .bCooked = Summary.bCooked}, Entries, Lease);
 			if (!Binding)
 				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
 					FormatPackageResourceRegistrationError(Binding.error())});
 			Bulk.emplace(std::move(*Binding));
-			if (Hooks.AfterBulkBinding) Hooks.AfterBulkBinding(Path);
+			if (Hooks.AfterBulkBinding) Hooks.AfterBulkBinding(Path, Charge);
 		}
-		if (!Budget->Resize(Charge, Retained, Limit.load())) return std::unexpected(BudgetError());
+		Memory->Update(Charge, Retained);
 		return CheckGeneration();
 	}
 
@@ -166,7 +116,7 @@ namespace Durin
 		for (const auto& Work : Running) Work->Done.Wait();
 		Running.clear();
 		if (Profiling::AreStartupDiagnosticsEnabled())
-			DURIN_DEBUG_CATEGORY("AssetLoad", "pipeline_peak_bytes={}", Budget->GetPeakBytes());
+			DURIN_DEBUG_CATEGORY("AssetLoad", "pipeline_peak_bytes={}", Memory->GetPeakBytes());
 	}
 
 	static auto ReadPriority(int32 Priority) -> EQueuedWorkPriority
@@ -175,9 +125,8 @@ namespace Durin
 		return Priority < 0 ? EQueuedWorkPriority::Low : EQueuedWorkPriority::Normal;
 	}
 
-	auto FAssetPackageState::RaisePriority(int32 NewPriority, bool bBlocking) -> void
+	auto FAssetPackageState::RaisePriority(int32 NewPriority) -> void
 	{
-		if (bBlocking && Work) Work->Limit = FPackageReadBudget::FlushLimit;
 		if (NewPriority <= Priority) return;
 		Priority = NewPriority;
 		if (Work && !Work->Done.IsTriggered())
@@ -212,11 +161,11 @@ namespace Durin
 		Progress->Trigger();
 	}
 
-	auto FPackageReads::Start(FAsyncPackage& Flight, bool bBlocking, EDemand Demand,
+	auto FPackageReads::Start(FAsyncPackage& Flight, EReadKind Kind,
 		const std::shared_ptr<FThreadEvent>& Progress) -> bool
 	{
 		const auto& Path = Flight.Path;
-		const bool bPrediction = Demand == EDemand::Prediction;
+		const bool bPrediction = Kind == EReadKind::Prediction;
 		if (Flight.Failure || !Flight.PublishedPins.empty()) return true;
 		if (Flight.Work)
 		{
@@ -231,7 +180,7 @@ namespace Durin
 		}
 		// Predictions cannot occupy the last demand slot. Background work
 		// cannot occupy the last slot reserved for a targeted flush.
-		const size_t Limit = MaxOutstanding - (bBlocking ? 0 : 1) - (bPrediction ? 1 : 0);
+		const size_t Limit = MaxOutstanding - (Kind == EReadKind::Flush ? 0 : 1) - (bPrediction ? 1 : 0);
 		if (Running.size() >= Limit) return false;
 		const auto Entry = FindPackageReadInfo(Path);
 		if (!Entry)
@@ -241,16 +190,15 @@ namespace Durin
 					"Package left the catalog.");
 			return !bPrediction;
 		}
-		auto Work = MakeRefCount<FPackagePreparation>(Budget, Entry->PhysicalPath);
-		Work->Limit = bBlocking && !bPrediction ? FPackageReadBudget::FlushLimit : PreparationHooks.BackgroundLimit;
 		const uint64 Size = Entry->FileSize;
-		if (Size > ObjectPackage::DastMaximumPackageBytes ||
-			!Budget->Resize(Work->Charge, Size, Work->Limit.load()))
+		if (Size > ObjectPackage::DastMaximumPackageBytes)
 		{
-			if (Demand != EDemand::Required || !Running.empty()) return false;
-			Flight.Failure = BudgetError();
-			return true;
+			if (!bPrediction)
+				Flight.Failure.emplace(PackageReadErrors::CorruptFile, "Package exceeds the DAST main file size limit.");
+			return !bPrediction;
 		}
+		auto Work = MakeRefCount<FPackagePreparation>(Memory, Entry->PhysicalPath);
+		Memory->Update(Work->Charge, Size);
 		Work->PackagePath = Path;
 		Work->ExecutionId = Flight.ExecutionId;
 		Work->FileSize = Size;
@@ -295,7 +243,7 @@ namespace Durin
 				auto& Child = **Predicted;
 				Root.Predictions.push_back(&Child);
 				if (Space && Child.State == EState::Predicted)
-					Space = Reads.Start(Child, false, FPackageReads::EDemand::Prediction, Progress);
+					Space = Reads.Start(Child, FPackageReads::EReadKind::Prediction, Progress);
 			}
 		}
 		return Id;
@@ -305,10 +253,8 @@ namespace Durin
 	{
 		while (auto* Node = Take(Pending, [](auto*) { return true; }))
 		{
-			const auto InScope = [this](auto* Item) { return Eligible(*Item); };
-			const auto Demand = std::ranges::none_of(Reading, InScope) && std::ranges::none_of(Ready, InScope)
-				? FPackageReads::EDemand::Required : FPackageReads::EDemand::Deferrable;
-			if (!Reads.Start(*Node, FlushId != 0, Demand, Progress))
+			const auto Kind = FlushId ? FPackageReads::EReadKind::Flush : FPackageReads::EReadKind::Background;
+			if (!Reads.Start(*Node, Kind, Progress))
 			{
 				Pending.insert(Pending.begin(), Node);
 				break;

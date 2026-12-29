@@ -36,6 +36,55 @@ namespace Durin::ObjectPackage
 			return Reader.IsAtEnd() && NextOffset == ImageBytes;
 		}
 
+		auto CapacityBytes(const auto& Items) -> uint64
+		{
+			return Items.capacity() * sizeof(typename std::decay_t<decltype(Items)>::value_type);
+		}
+
+		// Only direct storage. Children are counted as they enter their owning containers.
+		auto ValueBytes(const FSerializedValue& Value) -> uint64
+		{
+			return Value.Text.capacity() + CapacityBytes(Value.Bytes) + CapacityBytes(Value.ComponentBits)
+				+ CapacityBytes(Value.Elements) + CapacityBytes(Value.Properties);
+		}
+
+		auto TagBytes(const FPropertyTag& Tag) -> uint64
+		{
+			return Tag.DeclaringType.capacity() + Tag.FieldName.capacity() + ValueBytes(Tag.Value);
+		}
+
+		// The directory is already sorted, unique and bounded across the package.
+		// Match aliases to the same slot and reject both extra and missing uses.
+		struct FDependencyCheck
+		{
+			FDependencyPath Path;
+			std::span<const FExportDependency> Expected;
+			std::vector<bool> Seen;
+			bool bUnexpected = false;
+
+			auto Begin(bool bCooked, uint32 Source, std::span<const FExportDependency> Entries) -> void
+			{
+				Path.bCooked = bCooked;
+				Path.Source = Source;
+				Expected = Entries;
+				Seen.assign(Entries.size(), false);
+				bUnexpected = false;
+			}
+
+			auto Observe(FPackageIndex Target) -> void
+			{
+				if (!Path.SetTarget(Target)) return;
+				const auto It = std::ranges::lower_bound(Expected, Path.Use);
+				if (It == Expected.end() || *It != Path.Use) bUnexpected = true;
+				else Seen[It - Expected.begin()] = true;
+			}
+
+			auto Matches() const -> bool
+			{
+				return !bUnexpected && std::ranges::find(Seen, false) == Seen.end();
+			}
+		};
+
 		struct FValueReader
 		{
 			FByteView Bytes;
@@ -43,6 +92,8 @@ namespace Durin::ObjectPackage
 			bool bAvailable;
 			EExternalBulkPolicy Policy;
 			std::vector<FPackageBulkDataEntry>* BulkEntries;
+			uint64* Retained;
+			FDependencyCheck Dependencies;
 			uint64 Offset = 0;
 		};
 
@@ -64,7 +115,7 @@ namespace Durin::ObjectPackage
 		}
 
 		auto DecodeNames(FByteView Bytes,
-			std::vector<std::string>& Out, FPackageReaderResult* Diagnostic) -> bool
+			std::vector<std::string>& Out, FPackageReaderResult* Diagnostic, uint64* Retained) -> bool
 		{
 			FBinaryReader Reader(Bytes, {Bytes.size(), DastMaximumStringBytes});
 			uint64 Count = 0;
@@ -82,6 +133,7 @@ namespace Durin::ObjectPackage
 						EPackageReaderReason::NonCanonicalNames,
 						"Names[" + std::to_string(Index) + "]");
 				Names.push_back(std::move(Name));
+				if (Retained) *Retained += Names.back().capacity();
 			}
 			if (!Reader.IsAtEnd()) return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
 				EPackageReaderReason::NameTableTrailing, "Names");
@@ -90,7 +142,7 @@ namespace Durin::ObjectPackage
 		}
 
 		auto DecodeImports(FByteView Bytes, const std::vector<std::string>& Names, std::vector<FPackageImport>& Out,
-			FPackageReaderResult* Diagnostic) -> bool
+			FPackageReaderResult* Diagnostic, uint64* Retained) -> bool
 		{
 			FBinaryReader Reader(Bytes, {Bytes.size(), DastMaximumStringBytes});
 			uint64 Count = 0;
@@ -123,6 +175,7 @@ namespace Durin::ObjectPackage
 				Imports.push_back({.ObjectPath = std::move(ObjectPath),
 					.ClassName = ClassId ? Names[ClassId - 1] : std::string{},
 					.Outer = OuterIndex});
+				if (Retained) *Retained += Imports.back().ClassName.capacity();
 			}
 			if (!Reader.IsAtEnd()) return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
 				EPackageReaderReason::ImportTableTrailing, "Imports");
@@ -159,7 +212,7 @@ namespace Durin::ObjectPackage
 		auto DecodeRegistry(FByteView Bytes,
 			const std::vector<std::string>& Names, const FPackagePath& PackagePath,
 			FPackageMetadata& Registry,
-			FPackageReaderResult* Diagnostic) -> bool
+			FPackageReaderResult* Diagnostic, uint64* Retained) -> bool
 		{
 			if (!PackagePath.IsValid()
 				|| !std::ranges::binary_search(Names, PackagePath.GetView(), BytewiseLess))
@@ -234,8 +287,12 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageReaderFailure::NonCanonical,
 							EPackageReaderReason::RegistryListOrder, "Registry");
 					Previous = Id;
-					if (ListIndex == 4) Registry.ExportClasses.push_back(Names[Id - 1]);
-					else if (ListIndex == 2) Registry.SearchableNames.push_back(Names[Id - 1]);
+					if (ListIndex == 4 || ListIndex == 2)
+					{
+						auto& List = ListIndex == 4 ? Registry.ExportClasses : Registry.SearchableNames;
+						List.push_back(Names[Id - 1]);
+						if (Retained) *Retained += List.back().capacity();
+					}
 					else
 					{
 						FPackagePath Path;
@@ -311,11 +368,11 @@ namespace Durin::ObjectPackage
 				Number, std::span(Children).first(Count));
 		}
 
-		auto ReadTag(FBinaryReader& Reader, const std::vector<std::string>& Names, std::pair<uint64, uint64>& Previous, FPropertyTag& Tag) -> bool
+		auto ReadTag(FBinaryReader& Reader, const std::vector<std::string>& Names, std::pair<uint32, uint32>& Previous, FPropertyTag& Tag) -> bool
 		{
 			uint32 Owner = 0, Name = 0;
 			if (!ReadNameId(Reader, Names, Owner) || !ReadNameId(Reader, Names, Name)
-				|| std::pair<uint64, uint64>{Owner, Name} <= Previous) return false;
+				|| std::pair{Owner, Name} <= Previous) return false;
 			Previous = {Owner, Name};
 			uint64 Remaining = DastMaximumTableEntries;
 			Tag.Type = ReadTaggedType(Reader, Names, Remaining);
@@ -397,7 +454,7 @@ namespace Durin::ObjectPackage
 					|| (Value.Baseline == EArchiveStructBaseline::TypeDefault && !bAllowTypeDefault))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::StructBaseline, Path);
 				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumTableEntries) return false;
-				std::pair<uint64, uint64> Previous{};
+				std::pair<uint32, uint32> Previous{};
 				for (uint64 Index = 0; Index < Count; ++Index)
 				{
 					FPropertyTag Tag;
@@ -406,6 +463,7 @@ namespace Durin::ObjectPackage
 					uint8 Provenance = 0;
 					if (!Reader.ReadU8(Provenance)) return false;
 					Tag.bNative = (Provenance & 0x80) != 0;
+					State.Dependencies.Path.Field(Depth + 1, Tag, Previous.first, Previous.second);
 					Provenance &= 0x7f;
 					if (Provenance > uint8(EPropertyProvenance::Forced))
 						return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::ValueShape, Path);
@@ -414,6 +472,7 @@ namespace Durin::ObjectPackage
 					if (!ReadValue(Reader, State, Linker, Tag.Type, Tag.Value, Depth + 1,
 						Diagnostic, Path + "." + Tag.FieldName, bInherited, bAllowTypeDefault && bInherited)) return false;
 					Value.Properties.push_back(std::move(Tag));
+					if (State.Retained) *State.Retained += TagBytes(Value.Properties.back());
 				}
 				break;
 			}
@@ -449,8 +508,13 @@ namespace Durin::ObjectPackage
 							}
 							Layout.StoreScalar(Value.Bytes, Index, Side, Child);
 						}
-						else if (!ReadValue(Reader, State, Linker, Types[Side], Child, Depth + 1, Diagnostic,
-							Path + "[" + std::to_string(Index) + "]", false, bAllowTypeDefault && (!Map || Side == 1))) return false;
+						else
+						{
+							State.Dependencies.Path.Element(Depth + 1, Map, Side);
+							if (!ReadValue(Reader, State, Linker, Types[Side], Child, Depth + 1, Diagnostic,
+								Path + "[" + std::to_string(Index) + "]", false, bAllowTypeDefault && (!Map || Side == 1))) return false;
+							if (State.Retained) *State.Retained += ValueBytes(Child);
+						}
 						if (Map && Side == 0)
 						{
 							Key.Reset();
@@ -464,10 +528,15 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			case EValueKind::HardReference:
-			{ int64 Raw = 0; if (!Reader.ReadVarInt(Raw) || !FPackageIndex::TryFromRaw(Raw, Value.Reference)) return false;
+			{
+				int64 Raw = 0;
+				if (!Reader.ReadVarInt(Raw) || !FPackageIndex::TryFromRaw(Raw, Value.Reference)) return false;
 				if ((Value.Reference.IsExport() && Value.Reference.GetTableIndex() >= Linker.Exports.size())
 					|| (Value.Reference.IsImport() && Value.Reference.GetTableIndex() >= Linker.Imports.size()))
-					return Fail(Diagnostic, EPackageReaderFailure::InvalidIndex, EPackageReaderReason::PropertyValue, Path); break; }
+					return Fail(Diagnostic, EPackageReaderFailure::InvalidIndex, EPackageReaderReason::PropertyValue, Path);
+				State.Dependencies.Observe(Value.Reference);
+				break;
+			}
 			case EValueKind::SoftReference:
 			{ uint32 NameId = 0; if (!ReadNameId(Reader, Names, NameId, true)) return false;
 				if (NameId) { Value.Text = Names[NameId - 1]; FSoftObjectPath ObjectPath;
@@ -633,7 +702,7 @@ namespace Durin::ObjectPackage
 			FBinaryReader Reader(Bytes);
 			uint64 PropertyCount = 0;
 			if (!Reader.ReadVarUInt(PropertyCount) || PropertyCount > DastMaximumTableEntries - Export.Properties.size()) return false;
-			std::pair<uint64, uint64> Previous{};
+			std::pair<uint32, uint32> Previous{};
 			for (uint64 PropertyIndex = 0; PropertyIndex < PropertyCount; ++PropertyIndex)
 			{
 				FPropertyTag Property;
@@ -643,6 +712,7 @@ namespace Durin::ObjectPackage
 				uint8 Provenance = 0;
 				if (!Reader.ReadU8(Provenance) || Provenance > uint8(EPropertyProvenance::Forced)) return false;
 				Property.Provenance = static_cast<EPropertyProvenance>(Provenance);
+				State.Dependencies.Path.Field(0, Property, Previous.first, Previous.second);
 				const std::string Path = Export.ObjectName + "." + Property.DeclaringType + "." + Property.FieldName;
 				if (!ReadValue(Reader, State, Linker, Property.Type, Property.Value, 0, Diagnostic, Path,
 					Export.bUseClassDefaults && Property.Provenance != EPropertyProvenance::Forced,
@@ -651,6 +721,7 @@ namespace Durin::ObjectPackage
 						: Fail(Diagnostic, EPackageReaderFailure::InvalidValue,
 							EPackageReaderReason::PropertyValue, Path);
 				Export.Properties.push_back(std::move(Property));
+				if (State.Retained) *State.Retained += TagBytes(Export.Properties.back());
 			}
 			return Reader.IsAtEnd() || Fail(Diagnostic, EPackageReaderFailure::InvalidValue,
 				EPackageReaderReason::ValueTrailing, "Values");
@@ -660,16 +731,16 @@ namespace Durin::ObjectPackage
 			FPackageReaderResult* Diagnostic) -> bool
 		{
 			auto& Tables = Directory.Tables;
-			uint64 Remaining = DastMaximumTableEntries;
 			for (uint32 I = 0; I < Tables.Exports.size(); ++I)
 			{
 				auto& Export = Tables.Exports[I];
 				const auto& Range = Directory.Ranges[I];
 				const auto Data = Bytes.subspan(Range.Offset, Range.Size);
-				if (!Range.Verify(Data))
-					return Fail(Diagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, Export.ObjectName);
+				State.Dependencies.Begin(Tables.Metadata.Summary.bCooked, I, Range.Dependencies);
 				if (!DecodeRegion(Data.first(Range.ReflectedBytes), false, State, Tables, Export, Diagnostic)
 					|| !DecodeRegion(Data.subspan(Range.ReflectedBytes), true, State, Tables, Export, Diagnostic)) return false;
+				if (State.Retained)
+					*State.Retained += Export.ObjectName.capacity() + Export.ClassName.capacity() + CapacityBytes(Export.Properties);
 				// Each region is already ordered and unique. Check cross-region identities only.
 				const auto FirstNative = std::ranges::find(Export.Properties, true, &FPropertyTag::bNative);
 				auto Reflected = Export.Properties.begin();
@@ -678,10 +749,7 @@ namespace Durin::ObjectPackage
 					while (Reflected != FirstNative && FieldLess(*Reflected, *Native)) ++Reflected;
 					if (Reflected != FirstNative && !FieldLess(*Native, *Reflected)) return false;
 				}
-				std::set<FExportDependency> Uses;
-				if (!CollectDependencies(Export, Tables.Names, Tables.Metadata.Summary.bCooked, I,
-					[](FPackageIndex Index, FPackageIndex& Out) { Out = Index; return true; }, Remaining, Uses)
-					|| !std::ranges::equal(Uses, Range.Dependencies))
+				if (!State.Dependencies.Matches())
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidTable, EPackageReaderReason::Directory, Export.ObjectName);
 			}
 			return true;
@@ -693,7 +761,7 @@ namespace Durin::ObjectPackage
 	{
 		auto DecodeHeader(FByteView Bytes, uint64 PhysicalBytes, uint64 BulkBytes,
 			const FPackagePath& PackagePath, FPackageMetadata& Metadata, std::vector<std::string>& Names,
-			FPackageReaderResult* Diagnostic) -> bool
+			FPackageReaderResult* Diagnostic, uint64* Retained = nullptr) -> bool
 		{
 			auto& Summary = Metadata.Summary;
 			if (auto Result = Summary.Read(Bytes, PhysicalBytes); !Result)
@@ -708,26 +776,35 @@ namespace Durin::ObjectPackage
 			if (Summary.BulkDataSize != BulkBytes)
 				return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::RegistryBulk, "Summary.Bulk");
 			return DecodeNames(Bytes.subspan(Summary.SerializedSize, Summary.AssetRegistryDataOffset - Summary.SerializedSize),
-					Names, Diagnostic)
+					Names, Diagnostic, Retained)
 				&& DecodeRegistry(Bytes.subspan(Summary.AssetRegistryDataOffset, Summary.ImportOffset - Summary.AssetRegistryDataOffset),
-					Names, PackagePath, Metadata, Diagnostic);
+					Names, PackagePath, Metadata, Diagnostic, Retained);
 		}
 
-		auto DecodeDirectory(FByteView PackageBytes, uint64 PhysicalSize, uint64 PhysicalBulkBytes,
-			const FPackagePath& PackagePath, FPackageDirectory& Directory, FPackageReaderResult* OutDiagnostic) -> bool
+		enum class EReadScope { Directory, MainImage };
+
+		auto DecodeDirectory(EReadScope Scope, FByteView PackageBytes, uint64 PhysicalSize, uint64 PhysicalBulkBytes,
+			const FPackagePath& PackagePath, FPackageDirectory& Directory, FPackageReaderResult* OutDiagnostic, uint64* Retained = nullptr) -> bool
 		{
 			auto& Linker = Directory.Tables;
 			std::vector<uint32> Starts;
 			auto& Registry = Linker.Metadata;
 			if (!DecodeHeader(PackageBytes, PhysicalSize, PhysicalBulkBytes,
-				PackagePath, Registry, Linker.Names, OutDiagnostic)) return false;
+				PackagePath, Registry, Linker.Names, OutDiagnostic, Retained)) return false;
 			const auto& Summary = Registry.Summary;
 			if (PackageBytes.size() < Summary.ValuesOffset)
 				return Fail(OutDiagnostic, EPackageReaderFailure::InvalidDirectory, EPackageReaderReason::DeclaredExtent, "Directory");
-			if (!Summary.VerifyDirectory(PackageBytes))
+			// The saved hash covers the directory, every export and all thumbnails.
+			// Prefix callers validate the directory independently even with a full buffer.
+			if (Scope == EReadScope::MainImage)
+			{
+				if (!Summary.VerifySavedHash(PackageBytes))
+					return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "SavedHash");
+			}
+			else if (!Summary.VerifyDirectory(PackageBytes))
 				return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "Directory");
 			if (!DecodeImports(PackageBytes.subspan(Summary.ImportOffset, Summary.ExportOffset - Summary.ImportOffset),
-					Linker.Names, Linker.Imports, OutDiagnostic)
+					Linker.Names, Linker.Imports, OutDiagnostic, Retained)
 				|| !DecodeExports(PackageBytes.subspan(Summary.ExportOffset, Summary.DependencyOffset - Summary.ExportOffset),
 					Summary.ExportCount, Linker.Names, Linker.Exports, Directory.Ranges, Starts, OutDiagnostic)
 				|| !DecodeRanges(PackageBytes.subspan(Summary.DependencyOffset, Summary.ValuesOffset - Summary.DependencyOffset), Directory, Starts))
@@ -745,6 +822,12 @@ namespace Durin::ObjectPackage
 			// DecodeRegistry already proved that the export indices are unique and in range.
 			for (const auto& Asset : Registry.TopLevelAssets)
 			{
+				if (Retained)
+				{
+					*Retained += Asset.AssetClassName.capacity() + CapacityBytes(Asset.AssetBundleData.Bundles);
+					for (const auto& Bundle : Asset.AssetBundleData.Bundles) *Retained += CapacityBytes(Bundle.BundleAssets);
+					for (const auto& Pair : Asset.TagsAndValues) *Retained += sizeof(Pair) + Pair.second.capacity();
+				}
 				const auto& Export = Linker.Exports[Asset.Export.GetTableIndex()];
 				if (!Export.Outer.IsNull() || Export.ObjectName != Asset.AssetPath.GetAssetName()
 					|| Export.ClassName != Asset.AssetClassName)
@@ -778,20 +861,23 @@ namespace Durin::ObjectPackage
 			FByteView BulkBytes, uint64 PhysicalBulkBytes,
 			bool bExternalPayloadAvailable, EExternalBulkPolicy Policy, const FPackagePath& PackagePath,
 			FLinkerTables& OutLinker, std::vector<FPackageBulkDataEntry>* OutBulkEntries,
-			FPackageReaderResult* OutDiagnostic) -> bool
+			uint64* OutRetainedBytes, FPackageReaderResult* OutDiagnostic) -> bool
 		{
 			if (OutDiagnostic) OutDiagnostic->Reset();
 			if (PhysicalBulkBytes > DastMaximumBulkBytes)
 				return Fail(OutDiagnostic, EPackageReaderFailure::LimitExceeded,
 					EPackageReaderReason::BulkLimit);
+			uint64 RetainedBytes = 0;
+			auto* Retained = OutRetainedBytes ? &RetainedBytes : nullptr;
 			FPackageDirectory Directory;
-			if (!DecodeDirectory(PackageBytes, PackageBytes.size(), PhysicalBulkBytes, PackagePath, Directory, OutDiagnostic)) return false;
+			if (!DecodeDirectory(EReadScope::MainImage, PackageBytes, PackageBytes.size(), PhysicalBulkBytes, PackagePath, Directory,
+				OutDiagnostic, Retained)) return false;
 			auto& Linker = Directory.Tables;
 			const auto& Registry = Linker.Metadata;
 			const auto& Summary = Registry.Summary;
 			std::vector<FPackageBulkDataEntry> Entries;
 			FValueReader State{BulkBytes, PhysicalBulkBytes, bExternalPayloadAvailable, Policy,
-				OutBulkEntries ? &Entries : nullptr};
+				OutBulkEntries ? &Entries : nullptr, Retained};
 			if (!DecodeValues(PackageBytes, State, Directory, OutDiagnostic)) return false;
 			if (bExternalPayloadAvailable && !BulkBytes.empty()
 				&& FXxHash128::HashBuffer(BulkBytes) != Registry.Summary.BulkDataHash)
@@ -805,21 +891,25 @@ namespace Durin::ObjectPackage
 				const auto Images = PackageBytes.subspan(Summary.ThumbnailImagesOffset);
 				const auto Table = PackageBytes.subspan(Summary.ThumbnailTableOffset,
 					Summary.ThumbnailImagesOffset - Summary.ThumbnailTableOffset);
-				if (!Summary.VerifyThumbnailTable(Table))
-					return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "ThumbnailTable");
 				if (!VisitThumbnails(Table, Images.size(),
-					[&](const std::string& Name, uint32 Width, uint32 Height, uint64 Offset, uint64 Size, FXxHash128 Hash) {
-						auto Bytes = Images.subspan(Offset, Size);
-						if (FXxHash128::HashBuffer(Bytes) != Hash) return false;
+					[&](const std::string& Name, uint32 Width, uint32 Height, uint64 Offset, uint64 Size, FXxHash128) {
 #if DURIN_WITH_EDITORONLY_DATA
-						Linker.Thumbnails.emplace(Name, FObjectThumbnail{Width, Height, FByteBuffer(Bytes.begin(), Bytes.end())});
+						const auto Bytes = Images.subspan(Offset, Size);
+						const auto Item = Linker.Thumbnails.emplace(Name,
+							FObjectThumbnail{Width, Height, FByteBuffer(Bytes.begin(), Bytes.end())}).first;
+						if (Retained)
+							*Retained += sizeof(*Item) + Item->first.capacity() + Item->second.CompressedImageData.capacity();
 #endif
 						return true;
 					}))
 					return Fail(OutDiagnostic, EPackageReaderFailure::InvalidDirectory, EPackageReaderReason::Directory, "Thumbnails");
 			}
-			if (!Summary.VerifySavedHash(PackageBytes))
-				return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "SavedHash");
+			if (OutRetainedBytes)
+				*OutRetainedBytes = RetainedBytes + sizeof(Linker) + CapacityBytes(Linker.Names) + CapacityBytes(Linker.Imports)
+					+ CapacityBytes(Linker.Exports) + CapacityBytes(Registry.TopLevelAssets) + CapacityBytes(Registry.CustomVersions)
+					+ CapacityBytes(Registry.HardPackageDependencies) + CapacityBytes(Registry.SoftPackageDependencies)
+					+ CapacityBytes(Registry.BuildPackageDependencies) + CapacityBytes(Registry.ExportClasses)
+					+ CapacityBytes(Registry.SearchableNames);
 			OutLinker = std::move(Linker);
 			if (OutBulkEntries) *OutBulkEntries = std::move(Entries);
 			return true;
@@ -890,7 +980,7 @@ namespace Durin::ObjectPackage
 	{
 		FPackageDirectory Directory;
 		FPackageReaderResult Result;
-		if (DecodeDirectory(Prefix, PhysicalSize, BulkSize, Path, Directory, &Result))
+		if (DecodeDirectory(EReadScope::Directory, Prefix, PhysicalSize, BulkSize, Path, Directory, &Result))
 			Out = std::move(Directory);
 		else if (Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, "Directory", EPackageReaderReason::MalformedTable};
@@ -918,18 +1008,19 @@ namespace Durin::ObjectPackage
 	{
 		FPackageReaderResult Result;
 		if (!ReadPackageImpl(PackageBytes, BulkBytes, BulkBytes.size(), true, Policy,
-			PackagePath, OutLinker, OutBulkEntries, &Result) && Result.Succeeded())
+			PackagePath, OutLinker, OutBulkEntries, nullptr, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;
 	}
 
 	auto ReadPackageMetadata(FByteView PackageBytes,
 		uint64 PhysicalBulkBytes, const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker, std::vector<FPackageBulkDataEntry>* OutBulkEntries) -> FPackageReaderResult
+		FLinkerTables& OutLinker, std::vector<FPackageBulkDataEntry>* OutBulkEntries,
+		uint64* OutRetainedBytes) -> FPackageReaderResult
 	{
 		FPackageReaderResult Result;
 		if (!ReadPackageImpl(PackageBytes, {}, PhysicalBulkBytes, false, EExternalBulkPolicy::ValidateOnly,
-			PackagePath, OutLinker, OutBulkEntries, &Result) && Result.Succeeded())
+			PackagePath, OutLinker, OutBulkEntries, OutRetainedBytes, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;
 	}

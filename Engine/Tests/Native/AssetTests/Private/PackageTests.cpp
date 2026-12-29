@@ -4277,7 +4277,7 @@ TEST_F(FAsyncAssetLoadTests, ReplacementDuringBulkPreparationRejectsGenerationAn
 	auto Bytes = FFileHelper::LoadFileToArray(File);
 	ASSERT_TRUE(Bytes && !Bytes->empty());
 	FScopedPreparationGate Scope;
-	AssetPrivate::SetPreparationHooksForTests({.AfterBulkBinding = [Gate = Scope.Gate](const auto&) {
+	AssetPrivate::SetPreparationHooksForTests({.AfterBulkBinding = [Gate = Scope.Gate](const auto&, uint64) {
 		Gate->Block();
 	}});
 	auto Request = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
@@ -4327,18 +4327,78 @@ TEST_F(FAsyncAssetLoadTests, UnusedCatalogHintDoesNotBlockCompletion)
 	EXPECT_TRUE(PumpUntil([&] { return !!FPackageFileAccess::TryAcquire(Files, true); }));
 }
 
-TEST_F(FAsyncAssetLoadTests, BackgroundBudgetRefusesOversizedReadAndFlushCanProgress)
+TEST_F(FAsyncAssetLoadTests, ReadMemoryTracksOverlappingExecutionsBeyondTwoGiB)
 {
 	using namespace Durin;
-	const auto Path = SaveAsset("PipelineBudget");
+	FPackageReadMemory Memory;
+	uint64 First = 0, Second = 0, Third = 0;
+	constexpr uint64 GiB = 1ull << 30;
+	Memory.Update(First, GiB);
+	Memory.Update(Second, GiB);
+	Memory.Update(Third, GiB);
+	EXPECT_EQ(Memory.GetPeakBytes(), 3 * GiB);
+	Memory.Update(First, 1024);
+	Memory.Update(Second, 0);
+	Memory.Update(Third, 0);
+	Memory.Update(Second, 3 * GiB);
+	EXPECT_EQ(Memory.GetPeakBytes(), 3 * GiB + 1024);
+}
+
+TEST_F(FAsyncAssetLoadTests, BulkPreparationTracksDirectoryAndSharesColdRetryAfterCancellation)
+{
+	using namespace Durin;
+	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/RetainedBudget", Path));
+	DBulkPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	const uint64 Size = EditorBulkDataExternalThreshold + 1;
+	ASSERT_TRUE(Asset->Payload.UpdatePayload(FByteBuffer(Size, std::byte{1})));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+
+	const auto File = FindPackageExact(Path);
+	ASSERT_TRUE(File);
+	const auto Main = FFileHelper::LoadFileToArray(File->PhysicalPath);
+	ASSERT_TRUE(Main);
+	ObjectPackage::FLinkerTables Tables;
+	std::vector<FPackageBulkDataEntry> Entries;
+	uint64 Retained = 0;
+	ASSERT_TRUE(ObjectPackage::ReadPackageMetadata(*Main, Size, Path, Tables, &Entries, &Retained));
+	ASSERT_EQ(Entries.size(), 1u);
+	const uint64 Peak = Retained + Entries.capacity() * sizeof(FPackageBulkDataEntry);
+	ASSERT_GT(Retained, Main->size());
+	ASSERT_LT(Peak, Size);
+
 	FScopedPreparationGate Scope;
-	AssetPrivate::SetPreparationHooksForTests({.BackgroundLimit = 1});
-	auto Request = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
-	ASSERT_TRUE(PumpUntil([&] { return Request->IsComplete(); }));
-	ASSERT_TRUE(Request->GetError());
-	EXPECT_TRUE(Request->GetError()->Is(AssetLoadErrors::InUse));
-	EXPECT_NE(LoadPackage(Path), nullptr);
+	auto& Manager = GetStreamableManager();
+	auto Tracked = std::make_shared<std::atomic<uint64>>(0);
+	AssetPrivate::SetPreparationHooksForTests({.AfterBulkBinding = [Gate = Scope.Gate, Tracked](const auto&, uint64 Bytes) {
+		Tracked->store(Bytes);
+		Gate->Block();
+	}});
+	auto Pending = Manager.RequestAsyncLoad(FSoftObjectPath(Path));
+	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
+	EXPECT_EQ(Tracked->load(), Peak);
+	Pending->CancelHandle();
+	Scope.Gate->Release.Trigger();
+	const std::array Files{std::filesystem::path(File->PhysicalPath)};
+	ASSERT_TRUE(PumpUntil([&] { return bool(FPackageFileAccess::TryAcquire(Files, true)); }));
+	EXPECT_TRUE(Pending->WasCanceled());
+	// Canceling the consumer can still leave the admitted package resident.
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+
+	auto Reads = std::make_shared<std::atomic_uint32_t>(0);
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Reads, Path](const auto& Target) {
+		if (Target == Path) ++*Reads;
+	}});
+	auto Retry = Manager.RequestAsyncLoad(FSoftObjectPath(Path));
+	auto Joined = Manager.RequestAsyncLoad(FSoftObjectPath(Path));
+	ASSERT_TRUE(PumpUntil([&] { return Retry->IsComplete() && Joined->IsComplete(); }));
+	ASSERT_NE(Retry->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Retry->GetLoadedAsset(), Joined->GetLoadedAsset());
+	EXPECT_EQ(Reads->load(), 1u);
+	EXPECT_FALSE(Scope.Gate->TimedOut);
 }
 
 TEST_F(FAsyncAssetLoadTests, CatalogSizeBoundsApplyToFreshSyncAndAsyncReads)
@@ -5638,6 +5698,58 @@ TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 		for (const auto& Entry : Audit.CanonicalizationEvidence)
 			EXPECT_EQ(Entry.StoredIdentity, "LegacyNestedValue");
 		EXPECT_NE(Audit.CanonicalizationEvidence.front().LogicalPath, Audit.CanonicalizationEvidence.back().LogicalPath);
+	}
+}
+
+TEST_F(FPackageAssetTests, RemovedContainersNormalizeNestedAliasesAndRejectCollisions)
+{
+	using namespace Durin;
+	for (bool Collision : {false, true})
+	{
+		InitializeAssetTests();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/RetiredContainer", Path));
+		DContainerMigrationAssetForTest* Source = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+		Source->Values = {{11.0f, 0}};
+		ASSERT_TRUE(SavePackage(Source->GetPackage()));
+		ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [Collision](auto& Linker) {
+			auto& Tags = Linker.Exports.front().Properties;
+			auto Values = std::ranges::find(Tags, "Values", &ObjectPackage::FPropertyTag::FieldName);
+			ASSERT_NE(Values, Tags.end());
+			Values->FieldName = "RetiredValues";
+			ASSERT_EQ(Values->Value.Elements.size(), 1u);
+			auto& Members = Values->Value.Elements.front().Properties;
+			auto Field = std::ranges::find(Members, "Value", &ObjectPackage::FPropertyTag::FieldName);
+			ASSERT_NE(Field, Members.end());
+			Field->FieldName = "LegacyNestedValue";
+			if (Collision)
+			{
+				auto Current = *Field;
+				Current.FieldName = "Value";
+				Members.push_back(std::move(Current));
+			}
+		}));
+		RestartAssetRuntimeForTests();
+		FAssetLoadAudit Audit;
+		FScopedAssetLoadAudit Scope(Audit);
+		std::optional<UnifiedError::FError> Error;
+		auto* Loaded = LoadPackage(Path, &Error);
+		if (Collision)
+		{
+			ASSERT_FALSE(Loaded);
+			ASSERT_TRUE(Error);
+			EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile));
+			EXPECT_EQ(FindResidentPackage(Path), nullptr);
+			continue;
+		}
+		ASSERT_TRUE(Loaded);
+		auto* Asset = Cast<DContainerMigrationAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
+		ASSERT_TRUE(Asset);
+		EXPECT_TRUE(Asset->Values.empty());
+		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), 1u);
+		EXPECT_EQ(Audit.CanonicalizationEvidence.front().StoredIdentity, "LegacyNestedValue");
+		EXPECT_TRUE(Loaded->IsCanonicalResaveRecommended());
 	}
 }
 
