@@ -59,7 +59,7 @@ def fixture(tmp_path, platform="Win64"):
     runtime = tmp_path / "runtime"
     backend = tmp_path / "backend.json"
     backend.write_text(json.dumps(dict(SchemaVersion=1, Kind="source-stage", Games=[dict(Project="Example", Configuration="Release", ArtifactsRoot=str(tmp_path / "artifacts"), DependenciesRoot=str(engine / "External"))])))
-    component.publish(recipe, runtime, engine, "a" * 64, "test", backend, platform)
+    component.publish(recipe, runtime, engine, "test", backend, platform)
     return engine, project, runtime, recipe
 
 
@@ -103,7 +103,7 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     product = engine / "Native.dll"
     product.write_text("native product")
     receipt = tmp_path / "TargetReceipt.json"
-    receipt.write_text(json.dumps(dict(Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=hashlib.sha256(product.read_bytes()).hexdigest())])))
+    receipt.write_text(json.dumps(dict(SchemaVersion=2, Status="succeeded", Identity=dict(Project="Example", Configuration="Release"), Products=[dict(Source=dict(Root="Engine", Path="Native.dll"), Sha256=hashlib.sha256(product.read_bytes()).hexdigest())])))
     cook = tmp_path / "cook"
     (cook / "Logs").mkdir(parents=True)
     (cook / "CookManifest.bin").write_text("manifest")
@@ -145,7 +145,7 @@ def test_recipe_rejects_conflicting_loader_file_names(tmp_path):
     another.write_text("different")
     recipe.write_text(recipe.read_text() + "\n" + str(another))
     with pytest.raises(ValueError, match="Conflicting"):
-        component.publish(recipe, runtime, engine, "a" * 64, "test", tmp_path / "backend.json", "Win64")
+        component.publish(recipe, runtime, engine, "test", tmp_path / "backend.json", "Win64")
 
 
 def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path):
@@ -183,8 +183,15 @@ def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path)
 def test_bundle_checks_workspace_and_receipt_before_copying(tmp_path):
     engine, project, runtime, _ = fixture(tmp_path)
     receipt = tmp_path / "receipt.json"
-    receipt.write_text('{"Identity":{"Project":"Engine"}}')
+    receipt.write_text('{"SchemaVersion":2,"Status":"succeeded","Identity":{"Project":"Engine"}}')
     destination = tmp_path / "bundle"
+    original = receipt.read_bytes()
+    for invalid in ({"SchemaVersion": 1}, {"SchemaVersion": 2, "Status": "succeeded", "Unexpected": True}):
+        receipt.write_text(json.dumps(invalid))
+        with pytest.raises(ValueError, match="Rebuild GameReceipt"):
+            component.bundle(runtime / "ExportComponent.json", project, receipt, destination)
+        assert not destination.exists()
+    receipt.write_bytes(original)
     with pytest.raises(ValueError, match="workspace and receipt"):
         component.bundle(runtime / "ExportComponent.json", project, receipt, destination)
     (engine.parent / "Durin.dworkspace").write_text('{"Projects":["Example/Example.dproject"]}')

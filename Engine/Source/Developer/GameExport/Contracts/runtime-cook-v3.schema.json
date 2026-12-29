@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "runtime-cook-v2.schema.json",
+  "$id": "runtime-cook-v3.schema.json",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -15,14 +15,11 @@
     "Selection",
     "SelectionFingerprint",
     "Mounts",
-    "ConfigurationHashes",
-    "GameBuild",
-    "TargetReceiptSha256",
-    "CookCompatibility"
+    "ConfigurationHashes"
   ],
   "properties": {
     "SchemaVersion": {
-      "const": 2
+      "const": 3
     },
     "EngineVersion": {
       "type": "string",
@@ -123,16 +120,6 @@
           "$ref": "common-v1.schema.json#/$defs/sha256"
         }
       }
-    },
-    "GameBuild": {
-      "type": "string",
-      "minLength": 1
-    },
-    "TargetReceiptSha256": {
-      "$ref": "common-v1.schema.json#/$defs/sha256"
-    },
-    "CookCompatibility": {
-      "$ref": "common-v1.schema.json#/$defs/sha256"
     }
   }
 }

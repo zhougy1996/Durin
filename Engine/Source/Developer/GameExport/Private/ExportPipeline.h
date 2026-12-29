@@ -5,6 +5,7 @@ namespace Durin {
     {
         std::filesystem::path Engine, Project, Cook, Output, Receipt, Artifacts, Dependencies, Policy, ProjectProducts;
         std::string ProjectName, Configuration, Platform, BackendJson, ProjectDescriptorJson;
+        std::string BundledReceiptHash, BundledManifestHash;
         bool Prebuilt = false;
     };
     using FStageProgress = std::function<void(std::string_view, std::string_view, uint64, uint64)>;

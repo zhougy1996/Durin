@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from durin_dev_tool import cook, export_client, native_client, stage
+from durin_dev_tool import export_client, stage
 from durin_dev_tool.build.models import ConfigurePreset
 from durin_dev_tool.registry import CommandRegistry
 
@@ -37,17 +37,3 @@ def test_stage_forwards_generated_backend_and_selectors(tmp_path, host, options,
     assert request["AllowedPresets"] == ["Custom"]
     assert {k: request[k] for k in ("Configuration", "Preset") if k in request} == selector
     assert not (tmp_path / "Output").exists()
-
-
-def test_cook_forwards_backend_without_reading_project_or_product_catalog(tmp_path, host):
-    _, args = CommandRegistry().parse(["cook", "--project", "Example.dproject", "--output-dir", "Cook",
-                                       "--configuration", "Release", "--format", "json"])
-    with (mock.patch.object(native_client, "select_host", return_value=host),
-          mock.patch.object(native_client, "capture", return_value="report") as invoke,
-          mock.patch.object(cook, "_read_report", return_value=dict(status="succeeded"))):
-        assert cook.run(args, repository_root=tmp_path, repository_context=host.repository,
-                        stdout=io.StringIO(), stderr=io.StringIO(), executable_resolver=lambda *_: tmp_path / "tool") == 0
-    arguments = invoke.call_args.args[2]
-    assert f"--backend-metadata={tmp_path / 'Host/ExportBackend.json'}" in arguments
-    assert "--configuration=Release" in arguments
-    assert "--allowed-preset=Custom" in arguments

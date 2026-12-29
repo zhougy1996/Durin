@@ -1,5 +1,5 @@
 {
-  "SchemaVersion": 2,
+  "SchemaVersion": 3,
   "EngineVersion": "fixture-engine",
   "Platform": "Win64",
   "Architecture": "x64",
@@ -33,8 +33,5 @@
     "Project.yaml": "06c61d655a10057c73b36af18f00e78402119e3e6cf02ca630d2092fc8e5d707",
     "DurinGame.yaml": "0ff3269a11cfc870505f76e0bd74bb5cd2b6261b8919f12c987662425d0bdc0d",
     "EngineGameDefaults": "90455f4b5c755aa254a00897844bf66b7ef24e85de495efd0a046f261f492d5f"
-  },
-  "CookCompatibility": "0000000000000000000000000000000000000000000000000000000000000000",
-  "GameBuild": "fixture",
-  "TargetReceiptSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
 }

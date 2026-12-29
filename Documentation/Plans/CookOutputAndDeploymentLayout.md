@@ -2,7 +2,7 @@
 
 Summary: Separate disposable Cook work, committed content and deployment evidence while preserving Game delivery and virtual asset paths.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 Status: Active
 Completed:
@@ -155,9 +155,10 @@ AssetTool validates Cook, cache and log roots for direct and export-driven
 invocations. GameExport owns cross-checks against the invocation directory,
 delivery, evidence and phase outputs. Both use one path resolver with explicit
 target and override inputs. Before an automatic build, use the selected Game
-product for preflight. Before opening Cook logs or caches, validate the
-completed Game receipt against that selection. Direct Cook resolves its
-receipt first. A mismatch stops the operation before Cook writes.
+product for preflight. Validate required target inputs before opening Cook
+logs or caches. Direct Cook validates a receipt only when explicitly supplied.
+[Cook compatibility migration](CookCompatibilityRemoval.md) preserves both
+manifest layouts and defers product binding to Stage.
 
 GameExport owns Stage and archive projection. Keep `Delivery/Runtime.json`,
 `Binaries/`, `Config/`, `Licenses/` and `Content/` in their existing delivery

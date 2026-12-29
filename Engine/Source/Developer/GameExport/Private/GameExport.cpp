@@ -176,7 +176,7 @@ namespace Durin
             std::set<std::string> NativeBinaries,NativeLibraries,RequiredFiles;
             std::map<std::string,Path> Files;
             std::map<std::string,std::string> Hashes,ImageUuids;
-            std::string SelectedReceiptJson,AvailabilityReceiptJson,Executable;
+            std::string SelectedReceiptJson,AvailabilityReceiptJson,AvailabilityHash,Executable;
         };
         // Delivery may rename DurinGame. Select symbols by the validated input UUID
         // and original file name. The copy loop checks the delivered bytes by hash.
@@ -238,12 +238,12 @@ namespace Durin
                 Visit(Entry,Payload);
             }
             Require(P.Snapshot.IsValid() && P.RuntimeSnapshot.IsValid(),"Runtime snapshot/evidence missing; recook before staging");
-            std::string Projected,ProjectionError;
-            Require(MakeRuntimeCookSnapshot(P.Snapshot.ToString(),Projected,ProjectionError),ProjectionError);
-            FJsonDocument Projection; Require(Projection.Parse(Projected).has_value(),"Invalid runtime projection");
+            FJsonDocument Projection;
+            std::string ProjectionError;
+            if (!MakeRuntimeCookSnapshot(P.Snapshot.GetRootView(),Projection,ProjectionError))
+                throw std::runtime_error(ProjectionError);
             Require(Projection.ToString(EJsonFormat::Compact)==P.RuntimeSnapshot.ToString(EJsonFormat::Compact),"Cook runtime/evidence drift; recook");
             const auto S=P.Snapshot.GetRootView();
-            Require(S.GetView("SchemaVersion").GetInt()==1,"Unsupported Cook snapshot; recook");
             Require(GetTargetPlatformName(Manifest.TargetPlatform)==Text(S,"Platform"),"Mismatched Cook platform");
             Require(std::ranges::any_of(Manifest.Entries,[](const auto& Entry) {
                 return Entry.Kind==ECookManifestEntryKind::ShaderLibrary;
@@ -292,6 +292,9 @@ namespace Durin
             P.Native=SelectNativeDeployment(Receipt,P.Cook.RuntimeSnapshot.GetRootView(),*Current);
             ValidateNativeDeployment(P.Native,P.Cook.RuntimeSnapshot.GetRootView());
             P.AvailabilityReceiptJson=Receipt.Bytes;
+            P.AvailabilityHash=BytesSha256(std::as_bytes(std::span(Receipt.Bytes)));
+            if (Target.Prebuilt)
+                Require(P.AvailabilityHash==Target.BundledReceiptHash,"Prebuilt receipt changed; rebundle");
             P.SelectedReceiptJson=P.Native.SelectedReceipt.ToString(EJsonFormat::Compact);
             for(const auto& Product:P.Native.Products)
             {
@@ -331,7 +334,9 @@ namespace Durin
                 Require(!P.Hashes.contains(StringUtils::FoldAscii(Relative)),"Colliding delivery destination: "+Relative);
                 Add(ResolveDeploymentPath(Target.Cook,Relative),Relative,Hash);
             }
-            Add(Target.Cook/"CookManifest.bin","CookManifest.bin",BytesSha256(P.Cook.OriginalManifest));
+            const auto ManifestHash=BytesSha256(P.Cook.OriginalManifest);
+            Require(Target.BundledManifestHash.empty() || ManifestHash==Target.BundledManifestHash,"Bundled Cook changed; rebundle");
+            Add(Target.Cook/"CookManifest.bin","CookManifest.bin",ManifestHash);
             std::erase_if(CM.Entries,[](const auto& Entry){return Entry.RelativePath==CookLayout::Evidence;});
             CM.Layout=ECookLayout::Delivery;
             for (auto& Entry:CM.Entries) Entry.RelativePath.erase(0,std::string_view(CookLayout::Prefix).size());
@@ -372,6 +377,7 @@ namespace Durin
         // Content fingerprint is independent of output/correlation paths.
         std::string DigestInput; for (const auto& [Relative,Source]:Plan.Files) DigestInput+=Relative+":"+Plan.Hashes.at(StringUtils::FoldAscii(Relative))+"\n";
         // Bind the selected input bytes in the completed product fingerprint.
+        DigestInput+="AvailabilityReceipt:"+Plan.AvailabilityHash+"\n";
         DigestInput+="NativeReceipt:"+BytesSha256(std::as_bytes(std::span(Plan.SelectedReceiptJson.data(),Plan.SelectedReceiptJson.size())))+"\n";
         DigestInput+="PrerequisitePolicy:"+FileSha256(Target.Policy)+"\n";
         Fingerprint=BytesSha256(std::as_bytes(std::span(DigestInput.data(),DigestInput.size())));
@@ -448,5 +454,7 @@ namespace Durin
         const auto AdmittedOk=ReadPluginRuntimeInventory(Runtime/"Runtime.json","",TargetIdentity,AdmittedSelection,Admitted,Resources,Reason);
         Require(AdmittedOk,"Delivery admission failed: "+Reason);
         Check();
+        Require(FileSha256(Target.Receipt)==Plan.AvailabilityHash,
+            "Availability receipt changed during Stage");
     }
 }

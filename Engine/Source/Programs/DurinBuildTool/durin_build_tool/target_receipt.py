@@ -39,16 +39,9 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
     modules, products, captured, destinations = {}, [], {}, set()
     crt_minimum = None
     dependencies = []
-    cook_compatibility = None
     for row in rows:
         if row.tag == 'crt':
             crt_minimum = row.required_value()
-        elif row.tag == 'compat-file':
-            path = Path(row.required_value())
-            data = path.read_bytes()
-            cook_compatibility = data.decode('ascii').strip()
-            ref = source(path)
-            captured[canonical(ref)] = dict(**ref, Sha256=sha(data))
         elif row.tag == 'module':
             module, owner, linked, dynamic = row.fields(4)
             if module in modules:
@@ -112,8 +105,6 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
     # Build inventory is a superset. Startup-only overrides never enter these inputs.
     selection = dict(Modules=catalog_data['Modules'], Inputs=catalog_data['Inputs'])
     input_records = sorted(captured.values(), key=lambda x: (x['Root'], x['Path']))
-    if not cook_compatibility:
-        raise ValueError("Missing Cook schema/provider compatibility")
     if platform == 'Win64' and not crt_minimum:
         raise ValueError('Missing actual CRT toolset requirement')
     core = native_binary('Core')
@@ -121,8 +112,8 @@ def publish(inputs, workspace, artifacts, project, catalog, output, depfile=None
     if platform == 'Win64':
         build['Architecture'] = 'x64'
     build.update(Project=name, Target='DurinLauncher')
-    receipt = dict(SchemaVersion=1, Status='succeeded', Identity=build,
-        CookCompatibility=cook_compatibility, Inputs=input_records, BuildInputs=catalog_data["Inputs"], InputFingerprint=sha(''.join(x['Root']+'/'+x['Path']+':'+x['Sha256']+'\n' for x in input_records).encode()),
+    receipt = dict(SchemaVersion=2, Status='succeeded', Identity=build,
+        Inputs=input_records, BuildInputs=catalog_data["Inputs"], InputFingerprint=sha(''.join(x['Root']+'/'+x['Path']+':'+x['Sha256']+'\n' for x in input_records).encode()),
         SelectionFingerprint=sha(canonical(selection).encode()),
         Products=sorted(products, key=lambda x:x['Destination']), Modules=[modules[n] for n in sorted(modules)],
         Prerequisites=dict(SystemPolicy='macos-system-v1', Provenance=abi) if platform == 'MacOS' else

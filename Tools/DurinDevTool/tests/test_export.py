@@ -12,7 +12,7 @@ def test_export_client_forwards_component_and_request_without_product_policy(tmp
     worker = tmp_path / "tools/worker.exe"
     worker.parent.mkdir()
     (worker.parent / "ExportComponent.json").write_text(json.dumps(dict(
-        EngineRoot="Metadata/Engine", BackendMetadata="backend.json", DefaultBackend="source", Platform="Win64",
+        SchemaVersion=2, EngineRoot="Metadata/Engine", BackendMetadata="backend.json", DefaultBackend="source", Platform="Win64",
     )))
     _, args = CommandRegistry().parse(["export", "--project", str(project), "--output-dir", "Export1", "--configuration", "Debug", "--verify", "--archive"])
     result = dict(ExitCode=0, Message="completed")

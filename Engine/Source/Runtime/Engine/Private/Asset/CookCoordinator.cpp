@@ -1,4 +1,5 @@
 #include "Misc/FilePathPolicy.h"
+#include "Misc/TargetIdentity.h"
 #include "HAL/PlatformFile.h"
 #include "Misc/PackageWriter.h"
 #include "PackageLoadTransaction.h"
@@ -10,6 +11,7 @@
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "Asset/Cook.h"
+#include "Json/Json.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
@@ -375,14 +377,19 @@ namespace Durin
 			OutResult.InputFailure = {ECookInputStatus::InvalidDependency, std::move(Message)};
 			return Finish(ECookRunStatus::Failed, ECookRunError::InputFailed);
 		};
-        std::string PluginSnapshot;
-        if (Request.bCapturePluginSnapshot
-            && (!Request.TargetGame || !CapturePluginCookSnapshot(Request.TargetPlatform==ECookTargetPlatform::Win64?"Win64":"MacOS",*Request.TargetGame,PluginSnapshot,OutResult.ShaderDiagnostic)))
-            return PolicyFailure(OutResult.ShaderDiagnostic.empty()?"Game Cook requires an admitted target receipt":OutResult.ShaderDiagnostic);
-        if (PluginSnapshot.size()>16*1024*1024) return PolicyFailure("Plugin Cook snapshot exceeds 16 MiB");
-		// Game startup loads the default surface before the first World, even if no map references it.
+		std::string PluginSnapshot, RuntimeSnapshot;
 		if (Request.TargetGame)
 		{
+			FJsonDocument Inputs, Runtime;
+			std::string Reason;
+			if (!CaptureGameCookInputs(GetTargetPlatformName(Request.TargetPlatform), *Request.TargetGame, Inputs, Reason)
+				|| !MakeRuntimeCookSnapshot(Inputs.GetRootView(), Runtime, Reason))
+				return PolicyFailure(std::move(Reason));
+			PluginSnapshot = Inputs.ToString();
+			RuntimeSnapshot = Runtime.ToString();
+			if (PluginSnapshot.size() > 16 * 1024 * 1024) return PolicyFailure("Plugin Cook snapshot exceeds 16 MiB");
+
+			// Game startup loads the default surface even if no map references it.
 			FPackagePath DefaultMaterial;
 			if (!FPackagePath::TryCreate(DMaterial::DefaultMaterialPackagePath, DefaultMaterial))
 				return PolicyFailure("Invalid Engine default material package path.");
@@ -545,8 +552,6 @@ namespace Durin
         {
             const auto Bytes=std::as_bytes(std::span(PluginSnapshot.data(),PluginSnapshot.size()));
             AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,CookLayout::Evidence,FByteBuffer(Bytes.begin(),Bytes.end()),FXxHash128::HashBuffer(Bytes)});
-            std::string RuntimeSnapshot;
-            if (!MakeRuntimeCookSnapshot(PluginSnapshot,RuntimeSnapshot,OutResult.ShaderDiagnostic)) return PolicyFailure(OutResult.ShaderDiagnostic);
             const auto RuntimeBytes=std::as_bytes(std::span(RuntimeSnapshot.data(),RuntimeSnapshot.size()));
             AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,CookLayout::Snapshot,FByteBuffer(RuntimeBytes.begin(),RuntimeBytes.end()),FXxHash128::HashBuffer(RuntimeBytes)});
         }
@@ -778,7 +783,7 @@ namespace Durin
 					}
 					NewState.Inputs = Inputs.TakeProjections();
 					// Native runtime programs are needed even when no asset retains them.
-					if (Packages.empty() && !Request.bCapturePluginSnapshot) return true;
+					if (Packages.empty() && !Request.TargetGame) return true;
 					if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::StageAuxiliary, {}, Packages.size(), Packages.size()});
 					OutResult.Stage = ECookOperationStage::StageAuxiliary;
 					// Hits carry references in CookState. Copy only code still reachable in this generation.

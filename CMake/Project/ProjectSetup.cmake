@@ -31,13 +31,6 @@ set(_dht_implementation ${_dht_sources})
 list(FILTER _dht_implementation EXCLUDE REGEX "/durin_header_tool/(__main__|io/output_lock)[.]py$")
 list(FILTER _dht_implementation EXCLUDE REGEX "/generators/(module|project)_cmake_file_generator[.]py$")
 
-# Cook tracks descriptor semantics but not the cache implementation.
-set(DURIN_DHT_GENERATION_INPUTS ${_dht_implementation} ${_dht_descriptors}
-	"${_durin_build_dir}/schemas/durin-module.schema.json"
-	"${_durin_build_dir}/schemas/durin-project.schema.json"
-	"${_durin_build_dir}/schemas/durin-plugin.schema.json")
-list(FILTER DURIN_DHT_GENERATION_INPUTS EXCLUDE REGEX "/durin_header_tool/cache/")
-
 # Configured module inputs and dependency export digests capture graph changes.
 # Runtime variant definitions also feed the parser directly.
 set(_dht_cache_inputs ${_dht_implementation} "${_dht_runtime_variant}")

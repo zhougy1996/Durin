@@ -1,5 +1,5 @@
 {
-  "SchemaVersion": 1,
+  "SchemaVersion": 2,
   "Status": "succeeded",
   "Identity": {
     "EngineBuild": "fixture-engine",
@@ -131,6 +131,5 @@
       "Sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     }
   ],
-  "BuildInputs": [],
-  "CookCompatibility": "0000000000000000000000000000000000000000000000000000000000000000"
+  "BuildInputs": []
 }

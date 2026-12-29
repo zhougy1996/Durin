@@ -1,13 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "component-v1.schema.json",
+  "$id": "component-v2.schema.json",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "SchemaVersion",
     "Name",
     "ProtocolVersion",
-    "EngineBuild",
     "Platform",
     "Architecture",
     "ToolchainABI",
@@ -22,16 +21,13 @@
   ],
   "properties": {
     "SchemaVersion": {
-      "const": 1
+      "const": 2
     },
     "Name": {
       "const": "DurinExportTool"
     },
     "ProtocolVersion": {
       "const": 1
-    },
-    "EngineBuild": {
-      "$ref": "common-v1.schema.json#/$defs/text"
     },
     "Platform": {
       "enum": [

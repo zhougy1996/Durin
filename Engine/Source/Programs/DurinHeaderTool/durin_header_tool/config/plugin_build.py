@@ -59,9 +59,6 @@ def append_plugin_cmake(content, project_name):
     utils.generate_file(catalog_path, canonical(result.to_catalog()))
     for path in result.locations.values():
         content.append(f'set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "{path.as_posix()}")\n')
-    for path in result.plugin_descriptors:
-        if path.is_relative_to(project_root):
-            content.append(f'set_property(GLOBAL APPEND PROPERTY DURIN_PLUGIN_DESCRIPTORS "{path.as_posix()}")\n')
     content.append(f'durin_register_plugin_catalog("{project_name}" "{catalog_path.as_posix()}" '
                    f'{int(result.has_plugins)})\n')
     for entry in result.modules:

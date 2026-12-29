@@ -4,7 +4,7 @@ Summary: Define engine release, Archive, authored package, custom-version, and c
 
 Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-29
 
 Durin's engine release version is defined once in `Engine/Engine.version`.
 CMake validates that file, exposes the numeric core as the workspace project
@@ -94,12 +94,14 @@ The package domains are registered when Engine loads. Their source authority is
 | `FMaterialGraphVersion` | 12 | `DMaterial` and `DMaterialFunction` expression graphs |
 | `FMaterialInstanceVersion` | 7 | Owned instance editor-data subobject. Persistent instances require a concrete export class. Authored and cooked packages require v7. After version validation, loading a `DMaterialInstance` export reports an abstract-class error. |
 | `FMaterialFunctionVersion` | 7 | Function editor data owns the expression collection. Authored function packages require v7. Expressions retain the function as their Outer and terminals own the port definitions. |
-| `FMaterialOutputVersion` | 7 | Material editor-data subobject and connection-only Make/Set inputs |
+| `FMaterialOutputVersion` | 9 | Per-material instance grouping. Readers also accept v7 (editor-only roots) and v8 (blendable properties). |
 
 Serializers declare applicable domains during discovery and save. Materials
 require graph and output versions. Functions require graph and port versions.
 Embedded Make and Set exports also require the output version, including in standalone functions.
-Each domain accepts its current version. Missing or unsupported records fail with
+Post-process materials loaded from v7 use the before-bloom location. Both v7
+and v8 load with instance blending disabled. The other three domains require
+their current versions. Missing or unsupported records fail with
 `PackageReadErrors::UnsupportedVersion`. Material version domains participate in the Cook key.
 
 ObjectGraph, Duplicate, PropertySnapshot, and EditableCopy do not require package

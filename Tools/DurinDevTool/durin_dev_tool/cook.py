@@ -9,7 +9,7 @@ from typing import Any, Callable, Mapping, Sequence, TextIO
 from . import native_client as client
 from .context import RepositoryContext
 from .errors import DevToolError
-from .game_targets import backend_path, game_configuration
+from .game_targets import game_configuration
 
 
 def _read_report(output: str) -> dict[str, Any]:
@@ -62,12 +62,15 @@ def run(
     executable, project = client.asset_inputs(namespace, selection, executable_resolver)
     output = (repository_root / namespace.output_path).resolve()
     arguments = ["cook", f"--project={project}", f"--output={output}", f"--target={target}", "--profile=game"]
-    if receipt := getattr(namespace, "target_receipt", None):
+    if getattr(namespace, "content_only", False):
+        if getattr(namespace, "target_receipt", None) or not namespace.configuration:
+            raise DevToolError("--content-only requires --configuration and excludes --target-receipt.")
+        arguments.append(f"--configuration={namespace.configuration}")
+    elif receipt := getattr(namespace, "target_receipt", None):
         arguments.append(f"--target-receipt={(repository.root / receipt).resolve()}")
     else:
         configuration = game_configuration(selection, namespace.configuration)
-        arguments.extend([f"--backend-metadata={backend_path(selection)}", f"--configuration={configuration}"])
-        arguments.extend(f"--allowed-preset={name}" for name in selection.profile.presets)
+        arguments.append(f"--configuration={configuration}")
     arguments.append("--json")
     arguments.extend(f"--root={root}" for root in namespace.roots)
     if package := getattr(namespace, "explain_package", None):

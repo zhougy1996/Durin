@@ -57,9 +57,6 @@ def export_build(tmp_path):
     contracts.mkdir(parents=True)
     for policy in ("win64-system-v1.json", "macos-system-v1.json"):
         (contracts / policy).touch()
-    (tmp_path / "Engine/BuiltinPlugins.json").write_text('{"Descriptors":[]}')
-    (contracts.parent / "Public").mkdir()
-    (contracts.parent / "Public/Provider.hpp").write_text("// original")
     (contracts / "probe.schema.json").write_text("{}")
     (tmp_path / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
@@ -72,10 +69,6 @@ include("{rules.as_posix()}")
 set(DURIN_ENGINE_VERSION_STRING 1.0)
 file(APPEND "${{CMAKE_BINARY_DIR}}/configured" "x")
 set(DURIN_RUNTIME_VARIANT DurinEditor)
-include("{rules.parent.as_posix()}/CookCompatibility.cmake")
-add_library(Projects OBJECT CMakeLists.txt)
-set_target_properties(Projects PROPERTIES LINKER_LANGUAGE CXX)
-durin_add_cook_compatibility("${{CMAKE_SOURCE_DIR}}/Engine/Engine.dproject")
 if(APPLE)
     set(DURIN_TARGET_PLATFORM MacOS)
 else()
@@ -171,13 +164,10 @@ def test_export_excludes_build_only_dependencies(tmp_path, export_build):
     runtime = build / "runtime"
     component = runtime / "ExportComponent.json"
     assert (runtime / "Contracts/probe.schema.json").is_file()
-    digest = build / "CookCompatibility.sha256"
-    original = digest.read_text().strip()
-    assert json.loads(component.read_text())["EngineBuild"] == "source:" + original
-    (tmp_path / "Engine/Source/Developer/GameExport/Public/Provider.hpp").write_text("// updated")
+    assert json.loads(component.read_text())["SchemaVersion"] == 2
+    (tmp_path / "Engine/Source/Developer/GameExport/Contracts/probe.schema.json").write_text('{"type":"object"}')
     assert run()
-    assert digest.read_text().strip() != original
-    assert json.loads(component.read_text())["EngineBuild"] == "source:" + digest.read_text().strip()
+    assert json.loads((runtime / "Contracts/probe.schema.json").read_text()) == {"type": "object"}
     assert not run()
     (build / "BuildOnly").write_bytes(b"unrelated")
     assert not run()

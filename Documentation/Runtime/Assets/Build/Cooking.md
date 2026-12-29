@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Coordinator and input ownership
 
@@ -52,23 +52,16 @@ registry errors and checked-but-blocked plugin dependency reasons.
 The [deployment contract](../../../Workspace/Plugins.md#cooked-game-deployment)
 owns native/configuration staging and detached startup admission.
 
-Tool-hosted Game Cook accepts an explicit completed Game receipt. Projects decodes
-its target identity into FGameCookTarget; FCookRequest owns a copied optional target
-value, required when capturing deployment snapshots. Platform/architecture, project,
-engine version, compiler ABI and the build-generated CookCompatibility contract
-must match the host. Game configuration is independent: a Debug Editor host can
-produce a Release Game Cook without loading Release Game DLLs. Host build/config/
-variant are external evidence only; target configuration, GameBuild and exact
-TargetReceiptSha256 bind the committed runtime snapshot and later native admission.
-
-CookCompatibility is a conservative, configuration-independent source contract for
-runtime/provider C++ and headers, plugin declarations, and DHT/schema inputs across
-the workspace. Projects embeds the build-time digest; receipts carry the same
-value. Debug/Release and Editor/Game feature differences do not enter this digest;
-existing field-retention and family schema rules still own serialization. Native
-ABI, platform and engine checks remain separate. This is not a general binary ABI
-promise or a replacement for family provider versions/DDC keys. Changes outside
-this source contract still follow their existing input/version declarations.
+Tool-hosted Game Cook resolves a project, platform, architecture, target
+configuration and compiler ABI through Projects. Before discovery the host
+checks its Game plugin closure and captures mounts and effective configuration.
+A configuration alone is sufficient. An explicit completed receipt supplies the
+target and adds launcher and engine version checks. Both paths publish the same
+v2 evidence and v3 runtime projection without binding a native product.
+A Debug Editor can Cook for Release Game without loading Game DLLs.
+Package, shader and asset readers own their format and version checks.
+See [Cook target binding](../../Application/GameDeployment.md#cook-target-binding)
+for the resulting deployment constraints.
 
 A Cook with a Game target includes `/Engine/Materials/DefaultMaterial` as
 a startup root. World initialization requires the default surface even when
@@ -645,7 +638,7 @@ incremental state. State is excluded from the manifest and binds its exact
 bytes. A missing or stale state forces recapture. A damaged, projected or
 legacy manifest requires a fresh Cook root. No migration reader is installed.
 
-The asset tool validates the Game receipt before opening the log or DDC.
+The asset tool validates the target and any supplied Game receipt before opening the log or DDC.
 Its defaults are project-relative `DerivedDataCache/Cook/<Platform>-<Architecture>/<Configuration>/`
 and `Saved/Logs/Cook/<RunId>/`. Absolute `DURIN_COOK_DDC_ROOT` and
 `DURIN_COOK_LOG_ROOT` overrides replace the parents above the target and

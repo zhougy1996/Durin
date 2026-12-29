@@ -48,7 +48,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Project/Project.h"
-#include "Project/GameProduct.h"
 #include "Project/GameCookPaths.h"
 #include "Misc/Guid.h"
 #include "ProjectDescriptor.h"
@@ -121,9 +120,7 @@ namespace
         TargetReceipt = 1 << 12,
 		PluginContent = 1 << 13,
 		ExplainPackage = 1 << 14,
-		BackendMetadata = 1 << 15,
-		Configuration = 1 << 16,
-		AllowedPreset = 1 << 17,
+		Configuration = 1 << 15,
 	};
 
 	constexpr auto OptionBit(EOption Option) -> uint32
@@ -160,9 +157,7 @@ namespace
 		case EOption::Output: return "--output";
 		case EOption::Target: return "--target";
         case EOption::TargetReceipt: return "--target-receipt";
-		case EOption::BackendMetadata: return "--backend-metadata";
 		case EOption::Configuration: return "--configuration";
-		case EOption::AllowedPreset: return "--allowed-preset";
 		case EOption::Profile: return "--profile";
 		case EOption::Root: return "--root";
 		case EOption::ExplainPackage: return "--explain-package";
@@ -188,9 +183,7 @@ namespace
 		bool bDryRun = false;
 		std::filesystem::path OutputRoot;
 		std::filesystem::path TargetReceipt;
-		std::filesystem::path BackendMetadata;
 		std::string Configuration;
-		std::vector<std::string> AllowedPresets;
 		std::string Target;
 		std::string TargetProfile;
 		std::vector<std::string> CookRoots;
@@ -215,7 +208,7 @@ namespace
 			<< "  DurinAssetTool material-foundation --project=<project.dproject> [--apply]\n"
 			<< "  DurinAssetTool material-rust --project=<Sandbox.dproject> [--apply]\n"
 			<< "  DurinAssetTool cook --project=<project.dproject> --output=<absolute-path> "
-			<< "--target=win64|macos --profile=game (--target-receipt=<absolute-Game-receipt> | --backend-metadata=<absolute-path> --configuration=Debug|Release [--allowed-preset=NAME]...) [--root=/Game/Path]... [--explain-package=/Game/Path] "
+			<< "--target=win64|macos --profile=game (--target-receipt=<absolute-Game-receipt> | --configuration=Debug|Release) [--root=/Game/Path]... [--explain-package=/Game/Path] "
 			<< "[--no-incremental] [--dry-run] [--json]\n";
 	}
 
@@ -249,7 +242,7 @@ namespace
 								| OptionBit(EOption::Target) | OptionBit(EOption::Profile)
 								| OptionBit(EOption::Root) | OptionBit(EOption::NoIncremental)
 								| OptionBit(EOption::DryRun) | OptionBit(EOption::TargetReceipt) | OptionBit(EOption::ExplainPackage)
-								| OptionBit(EOption::BackendMetadata) | OptionBit(EOption::Configuration) | OptionBit(EOption::AllowedPreset);
+								| OptionBit(EOption::Configuration);
 		const uint32 Allowed = Options.Operation == EOperation::MaterialTemplate
 			? Storage | OptionBit(EOption::Apply) | OptionBit(EOption::Scope)
 			: (Options.Operation == EOperation::MaterialFunctions || Options.Operation == EOperation::MaterialFoundation || Options.Operation == EOperation::MaterialRust) ? Storage | OptionBit(EOption::Apply) : Options.Operation == EOperation::Resave ? Resave : Options.Operation == EOperation::Check ? Check :
@@ -259,7 +252,7 @@ namespace
 			EOption::Json, EOption::All, EOption::Apply, EOption::Scope,
 			EOption::Output, EOption::Target, EOption::Profile, EOption::Root,
 			EOption::NoIncremental, EOption::DryRun, EOption::RecompressTextures, EOption::ExplainPackage,
-			EOption::TargetReceipt, EOption::BackendMetadata, EOption::Configuration, EOption::AllowedPreset
+			EOption::TargetReceipt, EOption::Configuration
 		};
 		for (const EOption Option : OrderedOptions)
 			if ((Unexpected & OptionBit(Option)) != 0)
@@ -271,17 +264,15 @@ namespace
 		{
 			if (Options.SpecifiedOptions & OptionBit(EOption::TargetReceipt))
 			{
-				if (!Options.TargetReceipt.is_absolute() || (Options.SpecifiedOptions &
-					(OptionBit(EOption::BackendMetadata) | OptionBit(EOption::Configuration) | OptionBit(EOption::AllowedPreset))))
+				if (!Options.TargetReceipt.is_absolute() || (Options.SpecifiedOptions & OptionBit(EOption::Configuration)))
 				{
-					OutError = "cook requires an absolute --target-receipt without backend selectors.";
+					OutError = "cook requires an absolute --target-receipt without --configuration.";
 					return false;
 				}
 			}
-			else if (!Options.BackendMetadata.is_absolute() ||
-				(Options.Configuration != "Debug" && Options.Configuration != "Release"))
+			else if (Options.Configuration != "Debug" && Options.Configuration != "Release")
 			{
-				OutError = "cook requires --target-receipt or absolute --backend-metadata with --configuration=Debug|Release.";
+				OutError = "cook requires --target-receipt or --configuration=Debug|Release.";
 				return false;
 			}
 			if (Options.OutputRoot.empty())
@@ -429,21 +420,10 @@ namespace
                 if (!MarkOptionOnce(OutOptions,EOption::TargetReceipt,OutError)) return false;
                 OutOptions.TargetReceipt=Argument.substr(std::string_view("--target-receipt=").size());
             }
-			else if (const std::string_view Prefix = "--backend-metadata="; Argument.starts_with(Prefix))
-			{
-				if (!MarkOptionOnce(OutOptions, EOption::BackendMetadata, OutError)) return false;
-				OutOptions.BackendMetadata = Argument.substr(Prefix.size());
-			}
 			else if (const std::string_view Prefix = "--configuration="; Argument.starts_with(Prefix))
 			{
 				if (!MarkOptionOnce(OutOptions, EOption::Configuration, OutError)) return false;
 				OutOptions.Configuration = Argument.substr(Prefix.size());
-			}
-			else if (const std::string_view Prefix = "--allowed-preset="; Argument.starts_with(Prefix))
-			{
-				if (Argument.size() == Prefix.size()) { OutError = "Empty allowed preset."; return false; }
-				OutOptions.SpecifiedOptions |= OptionBit(EOption::AllowedPreset);
-				OutOptions.AllowedPresets.emplace_back(Argument.substr(Prefix.size()));
 			}
 			else if (Argument.starts_with("--target="))
 			{
@@ -928,39 +908,14 @@ namespace
 		return Document.ToString();
 	}
 
-	auto ResolveCookTarget(const FOptions& Options, Durin::FGameCookTarget& GameTarget) -> int
+	auto ResolveCookTarget(const FOptions& Options) -> std::expected<Durin::FGameCookTarget, std::string>
 	{
 		using namespace Durin;
-		std::string TargetError;
-        const auto Platform=ParseTargetPlatform(Options.Target).value();
-		auto Receipt = Options.TargetReceipt;
-		if (Receipt.empty())
-		{
-			FJsonDocument Backend;
-			if (!Backend.LoadFromFile(Options.BackendMetadata)
-				|| Backend.GetRootView().GetView("SchemaVersion").GetInt() != 1
-				|| Backend.GetRootView().GetView("Kind").GetString() != "source-stage")
-				TargetError = "Missing or invalid Game backend: " + Options.BackendMetadata.generic_string();
-			else
-			{
-				const auto Product = SelectGameProduct(Backend.GetRootView(), GetCurrentProject()->Name,
-					Options.Target, Options.Configuration, {}, Options.AllowedPresets);
-				if (!Product) TargetError = Product.error();
-				else if (const auto Path = Product->GetView("TargetReceipt").GetString(); !Path.empty())
-					Receipt = (Options.BackendMetadata.parent_path() / Durin::FilePathFromUtf8(Path)).lexically_normal();
-				else TargetError = "Game product has no target receipt";
-			}
-		}
-		if (!TargetError.empty() || !ReadGameCookTarget(Receipt, GetTargetPlatformName(Platform), GameTarget, TargetError)
-			|| (!Options.Configuration.empty() && Options.Configuration != GameTarget.Identity.Configuration))
-        {
-            if (TargetError.empty()) TargetError = "Cook receipt configuration differs from the selected Game product.";
-            FCookRunResult Result; Result.TargetPlatform=Platform; Result.TargetProfile=ECookTargetProfile::Game;
-            Result.Error=ECookRunError::InputFailed; Result.InputFailure={ECookInputStatus::InvalidDependency,std::move(TargetError)};
-            if(Options.Format==EOutputFormat::Json) std::cout<<SerializeCookRunResult(Result)<<'\n'; else std::cerr<<FormatCookRunError(Result)<<'\n';
-            return 1;
-        }
-		return 0;
+		const auto Platform = GetTargetPlatformName(ParseTargetPlatform(Options.Target).value());
+		std::optional<std::filesystem::path> Receipt;
+		if (!Options.TargetReceipt.empty())
+			Receipt = Options.TargetReceipt;
+		return ResolveGameCookTarget(Platform, Options.Configuration, Receipt);
 	}
 
 	auto RunCook(const FOptions& Options, Durin::FGameCookTarget GameTarget) -> int
@@ -1031,8 +986,7 @@ namespace
 			.IncrementalPolicy = Options.bIncremental ? ECookIncrementalPolicy::Enabled : ECookIncrementalPolicy::Disabled,
 			.bDryRun = Options.bDryRun,
 			.IsCancelled = [] { return GCancelled.load(std::memory_order_relaxed); },
-            .bCapturePluginSnapshot = true,
-            .TargetGame = std::move(GameTarget),
+			.TargetGame = std::move(GameTarget),
 			.ExplainPackage = ExplainPackage
 		};
 		(void)Coordinator.Run(Request, Result);
@@ -1120,9 +1074,21 @@ int main(int ArgC, char** ArgV)
 	std::filesystem::path LogDirectory;
 	if (Options.Operation == EOperation::Cook)
 	{
-		if (const int Code = ResolveCookTarget(Options, GameTarget)) return Code;
+		auto Target = ResolveCookTarget(Options);
+		if (!Target)
+		{
+			Durin::FCookRunResult Result;
+			Result.TargetPlatform = Durin::ParseTargetPlatform(Options.Target).value();
+			Result.TargetProfile = Durin::ECookTargetProfile::Game;
+			Result.Error = Durin::ECookRunError::InputFailed;
+			Result.InputFailure = {Durin::ECookInputStatus::InvalidDependency, Target.error()};
+			if (Options.Format == EOutputFormat::Json) std::cout << SerializeCookRunResult(Result) << '\n';
+			else std::cerr << FormatCookRunError(Result) << '\n';
+			return 1;
+		}
+		GameTarget = std::move(*Target);
 		const auto Paths = Durin::ResolveGameCookPaths(Durin::GetCurrentProject()->ProjectDir, Options.OutputRoot,
-			GameTarget.Identity.Platform, GameTarget.Identity.Configuration);
+			GameTarget.Platform, GameTarget.Configuration);
 		if (!Paths)
 		{
 			std::cerr << Paths.error() << '\n';

@@ -12,7 +12,7 @@ function(durin_load_workspace_projects out_project_files)
 	set(${out_project_files} "${_projects}" PARENT_SCOPE)
 endfunction()
 
-function(add_durin_workspace out_project_files)
+function(add_durin_workspace)
 	durin_load_workspace_projects(DURIN_WORKSPACE_PROJECT_FILES)
 	foreach(_project_file IN LISTS DURIN_WORKSPACE_PROJECT_FILES)
 		list(APPEND _project_args --project-file "${_project_file}")
@@ -38,6 +38,4 @@ function(add_durin_workspace out_project_files)
 	get_target_property(_core_dir Core BINARY_DIR)
 	file(GENERATE OUTPUT "${_core_dir}/Generated/Modules/ModulePaths.gen.h"
 		CONTENT "#pragma once\nnamespace Durin { inline constexpr const char* GModulePaths[][2] = {\n${_module_paths}}; }\n")
-
-	set(${out_project_files} "${DURIN_WORKSPACE_PROJECT_FILES}" PARENT_SCOPE)
 endfunction()

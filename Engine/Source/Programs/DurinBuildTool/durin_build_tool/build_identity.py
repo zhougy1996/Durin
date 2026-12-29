@@ -45,7 +45,7 @@ class BuildIdentity(NamedTuple):
 
 def graph_identity(header: Record, *, game: bool) -> tuple[BuildIdentity, list[str]]:
     size = len(BuildIdentity._fields)
-    values = header.fields(size + (4 if game else 0), tagged=False)
+    values = header.fields(size + (3 if game else 0), tagged=False)
     identity = BuildIdentity(*values[:size])
     identity.validate(header.path, game=game, planning=True)
     return identity, values[size:]

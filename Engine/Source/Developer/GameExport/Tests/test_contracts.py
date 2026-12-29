@@ -49,14 +49,14 @@ def test_schemas_are_valid_and_all_references_resolve_offline(name):
 GOLDENS = [
     *[("runtime-v2.schema.json", f"runtime/{name}.json") for name in
       ["no-plugin", "no-plugin-debug", "content-only", "dependent-runtime-editor", "dynamic-native-data"]],
-    ("runtime-cook-v2.schema.json", "runtime-cook.json"),
-    ("target-receipt-v1.schema.json", "receipts/dynamic-native-data.json"),
+    ("runtime-cook-v3.schema.json", "runtime-cook.json"),
+    ("target-receipt-v2.schema.json", "receipts/dynamic-native-data.json"),
     *[("request-v1.schema.json", f"protocol/{name}-request.json") for name in
       ["editor", "devtool", "direct"]],
     ("cancel-v1.schema.json", "protocol/cancel.json"),
     ("event-v1.schema.json", "protocol/version-mismatch-result.json"),
     ("event-v1.schema.json", "protocol/unsupported-backend-result.json"),
-    ("component-v1.schema.json", "component.json"),
+    ("component-v2.schema.json", "component.json"),
 ]
 
 
@@ -86,7 +86,7 @@ def test_manifest_and_receipt_reject_lexical_escapes(relative):
     assert not validator("runtime-v2.schema.json").is_valid(value)
     receipt = load(FIXTURES / "receipts/dynamic-native-data.json")
     receipt["Products"][0]["Destination"] = relative
-    assert not validator("target-receipt-v1.schema.json").is_valid(receipt)
+    assert not validator("target-receipt-v2.schema.json").is_valid(receipt)
 
 
 @pytest.mark.parametrize("schema,fixture", GOLDENS)

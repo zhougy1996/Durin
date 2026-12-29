@@ -2,12 +2,18 @@
 
 Summary: Establish explicit Game paths, delivery layout and deployment declarations through an engine-owned export service and worker, shared by Editor, DevTool and CI clients.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-29
 
 Status: Active
 Completed:
 
 ## Current Status
+
+[Cook compatibility migration](CookCompatibilityRemoval.md) retired the
+source digest and exact-receipt recook rule. Follow the
+[current snapshot format](../Runtime/Application/GameDeployment.md#cook-target-binding)
+for product selection, preflight, offline provenance and failure isolation. Historical checks describe the
+formats exercised at the recorded revisions.
 
 The [macOS export follow-up](#macos-export-follow-up) passed on 2026-12-26.
 Sandbox Debug and Release exports ran from extracted archives with the

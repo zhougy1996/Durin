@@ -16,7 +16,7 @@ def register(commands) -> None:
     inputs.set_defaults(handler=_export_component_inputs)
 
     component = commands.add_parser("export-component", help="publish the Editor export component")
-    required_paths(component, "recipe", "runtime", "engine", "compatibility-file", "backend")
+    required_paths(component, "recipe", "runtime", "engine", "backend")
     component.add_argument("--abi", required=True)
     component.add_argument("--platform", required=True, choices=("Win64", "MacOS"))
     component.set_defaults(handler=_export_component)
@@ -43,8 +43,7 @@ def _export_component_inputs(args: argparse.Namespace) -> int:
 def _export_component(args: argparse.Namespace) -> int:
     from ..export_component import publish
 
-    compatibility = args.compatibility_file.read_text(encoding="ascii").strip()
-    publish(args.recipe, args.runtime, args.engine, compatibility, args.abi, args.backend, args.platform)
+    publish(args.recipe, args.runtime, args.engine, args.abi, args.backend, args.platform)
     return 0
 
 

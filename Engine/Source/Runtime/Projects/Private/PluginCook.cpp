@@ -1,5 +1,4 @@
 #include "Plugins/PluginCook.h"
-#include "CookCompatibility.h"
 #include "Plugins/PluginManagement.h"
 #include "Project/Project.h"
 #include "ProjectDescriptor.h"
@@ -18,6 +17,16 @@ namespace Durin
     auto PluginFileSha256(const std::filesystem::path& File) -> std::string { return FileSha256(File); }
     namespace
     {
+        auto HasOnly(FJsonNodeView Object, std::initializer_list<std::string_view> Keys) -> bool
+        {
+            if (!Object.IsObject()) return false;
+            bool Valid=true;
+            Object.ForEachObjectMember([&](std::string_view Key,FJsonNodeView) {
+                if (!std::ranges::contains(Keys,Key)) Valid=false;
+            });
+            return Valid;
+        }
+
         auto CookArchitecture(const std::string& Architecture) -> std::string
         {
             return Architecture=="AMD64" || Architecture=="x86_64" ? "x64" : Architecture;
@@ -25,49 +34,83 @@ namespace Durin
 
         auto ValidateGameCookTarget(const FGameCookTarget& Target,std::string_view Platform,const FPluginManagementContext& Host) -> void
         {
-            const auto Architecture=CookArchitecture(Host.Identity.Architecture);
             const auto* Project=GetCurrentProject();
-            if(Target.Identity.Platform!=Platform || Target.Identity.Platform!=Host.Identity.Platform || Target.Identity.Architecture!=Architecture
-                || Target.Identity.RuntimeVariant!="DurinGame" || (Target.Identity.Configuration!="Debug" && Target.Identity.Configuration!="Release")
-                || Host.Identity.RuntimeVariant!="DurinEditor" || Target.Identity.ToolchainABI!=Host.Identity.ToolchainABI
-                || !Target.Identity.EngineBuild.starts_with(std::string(GetEngineVersionString())+":")
-                || Target.Compatibility!=DURIN_COOK_COMPATIBILITY || Target.ReceiptSha256.size()!=64 || !Project || Target.Project!=Project->Name)
-                throw std::runtime_error("Cook host/target schema, providers, project or ABI are incompatible; rebuild matching host and Game products");
+            if (!Project || Target.Project!=Project->Name || Target.Platform!=Platform || Platform!=Host.Identity.Platform
+                || Target.Architecture!=CookArchitecture(Host.Identity.Architecture) || Target.ToolchainABI!=Host.Identity.ToolchainABI
+                || Host.Identity.RuntimeVariant!="DurinEditor" || (Target.Configuration!="Debug" && Target.Configuration!="Release"))
+                throw std::runtime_error("Cook project, target platform, configuration or ABI differs from the selected Game target");
         }
     }
-    auto ReadGameCookTarget(const std::filesystem::path& Receipt,std::string_view Platform,FGameCookTarget& OutTarget,std::string& OutReason) -> bool
+
+    auto DecodeGameCookReceipt(FJsonNodeView R, std::string_view EngineVersion)
+        -> std::expected<FGameCookTarget, std::string>
     {
-        try
+        const auto I=R.GetView("Identity");
+        if (!R.GetView("SchemaVersion").IsInt() || R.GetView("SchemaVersion").GetInt()!=2
+            || !HasOnly(R,{"SchemaVersion","Status","Identity","InputFingerprint","SelectionFingerprint",
+                "Products","Modules","Prerequisites","Inputs","BuildInputs"})
+            || R.GetView("Status").GetString()!="succeeded" || I.GetView("Target").GetString()!="DurinLauncher"
+            || I.GetView("RuntimeVariant").GetString()!="DurinGame")
+            return std::unexpected("Unsupported Game receipt. Rebuild GameReceipt or rebundle the export component.");
+        for (const auto* Key:{"Project","Platform","Architecture","Configuration","ToolchainABI","EngineBuild"})
+            if (I.GetView(Key).GetString().empty()) return std::unexpected("Missing Game receipt field: "+std::string(Key));
+        const auto Configuration=I.GetView("Configuration").GetString();
+        if (Configuration!="Debug" && Configuration!="Release") return std::unexpected("Unsupported Game configuration");
+        if (EngineVersion.empty() || !I.GetView("EngineBuild").GetString().starts_with(std::string(EngineVersion)+":"))
+            return std::unexpected("Game engine version differs. Rebuild GameReceipt or recook.");
+        return FGameCookTarget{
+            I.GetView("Project").GetString(), I.GetView("Platform").GetString(), I.GetView("Architecture").GetString(),
+            Configuration, I.GetView("ToolchainABI").GetString()};
+    }
+
+    auto ResolveGameCookTarget(std::string_view Platform, std::string_view Configuration,
+        const std::optional<std::filesystem::path>& Receipt) -> std::expected<FGameCookTarget, std::string>
+    {
+        FPluginManagementContext Host;
+        std::string Reason;
+        if (!MakePluginManagementContext(Host,Reason)) return std::unexpected(Reason);
+        const auto* Project=GetCurrentProject();
+        if (!Project) return std::unexpected("Cook requires a project");
+        FGameCookTarget Target{Project->Name, std::string(Platform), CookArchitecture(Host.Identity.Architecture),
+            std::string(Configuration), Host.Identity.ToolchainABI};
+        if (Receipt)
         {
+            if (!Receipt->is_absolute()) return std::unexpected("Cook requires an absolute completed target receipt");
             FJsonDocument Document;
-            const auto Bytes=FFileHelper::LoadFileToArray(Receipt);
-            if (!Receipt.is_absolute() || !Bytes || !Document.Parse(std::string_view(reinterpret_cast<const char*>(Bytes->data()),Bytes->size())))
-                throw std::runtime_error("Cook requires an absolute completed target receipt");
-            const auto R=Document.GetRootView(),I=R.GetView("Identity");
-            const auto Text=[](FJsonNodeView N,std::string_view K) {const auto V=N.GetView(K); if(!V.IsString() || V.GetString().empty()) throw std::runtime_error("Missing Cook target field: "+std::string(K)); return V.GetString();};
-            FGameCookTarget Target;
-            Target.Identity={Text(I,"EngineBuild"),Text(I,"Platform"),Text(I,"Architecture"),Text(I,"Configuration"),Text(I,"RuntimeVariant"),Text(I,"ToolchainABI")};
-            Target.Project=Text(I,"Project"); Target.Compatibility=Text(R,"CookCompatibility"); Target.ReceiptSha256=BytesSha256(*Bytes);
-            FPluginManagementContext Host;
-            if(!MakePluginManagementContext(Host,OutReason)) return false;
-            if(R.GetView("SchemaVersion").GetInt()!=1 || Text(R,"Status")!="succeeded" || Text(I,"Target")!="DurinLauncher")
-                throw std::runtime_error("Cook requires a completed Game launcher receipt");
-            ValidateGameCookTarget(Target,Platform,Host);
-            OutTarget=std::move(Target); OutReason.clear(); return true;
+            if (!Document.LoadFromFile(*Receipt)) return std::unexpected("Cannot read completed Game receipt: "+Receipt->generic_string());
+            auto Decoded=DecodeGameCookReceipt(Document.GetRootView(),GetEngineVersionString());
+            if (!Decoded) return std::unexpected(Decoded.error());
+            if (!Configuration.empty() && Configuration!=Decoded->Configuration)
+                return std::unexpected("Cook receipt configuration differs from the selected Game product.");
+            Target=std::move(*Decoded);
         }
-        catch(const std::exception& Error) {OutReason=Error.what(); return false;}
+        try { ValidateGameCookTarget(Target,Platform,Host); }
+        catch (const std::exception& Error) { return std::unexpected(Error.what()); }
+        return Target;
     }
-    auto MakeRuntimeCookSnapshot(std::string_view EvidenceJson,std::string& OutJson,std::string& OutReason) -> bool
+    auto FGameCookTarget::MatchesTarget(FJsonNodeView Snapshot) const -> bool
+    {
+        return Platform==Snapshot.GetView("Platform").GetString()
+            && Architecture==CookArchitecture(Snapshot.GetView("Architecture").GetString())
+            && Configuration==Snapshot.GetView("Configuration").GetString()
+            && ToolchainABI==Snapshot.GetView("ToolchainABI").GetString();
+    }
+
+    auto MakeRuntimeCookSnapshot(FJsonNodeView E,FJsonDocument& OutSnapshot,std::string& OutReason) -> bool
     {
         try
         {
-            FJsonDocument Evidence,Selection,Descriptor;
-            if (!Evidence.Parse(EvidenceJson)) throw std::runtime_error("Invalid Cook evidence");
-            const auto E=Evidence.GetRootView();
-            if (E.GetView("SchemaVersion").GetInt()!=1 || !Selection.Parse(E.GetView("Selection").GetString())
-                || !Descriptor.Parse(E.GetView("ProjectDescriptor").GetString())) throw std::runtime_error("Unsupported Cook evidence; recook");
-            FJsonDocument Runtime,Frozen; auto R=Runtime.GetMutableRoot(); R.EnsureObject(); R.SetChildValue("SchemaVersion",2);
-            for (const auto* Key:{"EngineVersion","Platform","Architecture","Configuration","ToolchainABI","GameBuild","TargetReceiptSha256","CookCompatibility"}) R.SetChildValue(Key,E.GetView(Key).GetString());
+            FJsonDocument Selection,Descriptor;
+            if (!E.GetView("SchemaVersion").IsInt() || E.GetView("SchemaVersion").GetInt()!=2
+                || !HasOnly(E,{"SchemaVersion","Selection","EngineVersion","Platform","Architecture","Configuration",
+                    "Host","ToolchainABI","ProjectDescriptor","ApplicationId","PluginStartupConfig","Mounts",
+                    "EngineGameDefaults","Project.yaml","DurinGame.yaml"})
+                || (E.Contains("Host") && !HasOnly(E.GetView("Host"),{"EngineBuild","Configuration","RuntimeVariant","Platform","Architecture","ToolchainABI"}))
+                || !Selection.Parse(E.GetView("Selection").GetString()) || !Descriptor.Parse(E.GetView("ProjectDescriptor").GetString()))
+                throw std::runtime_error("Unsupported Cook evidence. Recook and restage.");
+            FJsonDocument Runtime,Frozen; auto R=Runtime.GetMutableRoot(); R.EnsureObject(); R.SetChildValue("SchemaVersion",3);
+            for (const auto* Key:{"EngineVersion","Platform","Architecture","Configuration","ToolchainABI"})
+                R.SetChildValue(Key,E.GetView(Key).GetString());
             const auto D=Descriptor.GetRootView(); const auto Name=D.GetView("ProjectName").GetString();
             R.SetChildValue("ApplicationId",E.GetView("ApplicationId").GetString("org.durin."+Name));
             auto P=R.AddObject("Project"); P.SetChildValue("Name",Name); auto Roots=P.AddArray("BaseModules");
@@ -93,16 +136,17 @@ namespace Durin
                 const auto V=E.GetView(Key); if (!V.IsString()) throw std::runtime_error("Missing frozen config");
                 const auto Text=V.GetString(); Hashes.SetChildValue(Key,BytesSha256(std::as_bytes(std::span(Text.data(),Text.size()))));
             }
-            OutJson=Runtime.ToString(); OutReason.clear(); return true;
+            OutSnapshot=std::move(Runtime); OutReason.clear(); return true;
         }
         catch (const std::exception& Error) { OutReason=Error.what(); return false; }
     }
-    auto CapturePluginCookSnapshot(std::string_view Platform, const FGameCookTarget& Target, std::string& OutJson, std::string& OutReason) -> bool
+    auto CaptureGameCookInputs(std::string_view Platform, const FGameCookTarget& Target, FJsonDocument& OutInputs, std::string& OutReason) -> bool
     {
         try
         {
             FPluginManagementContext Context;
             if (!MakePluginManagementContext(Context,OutReason)) return false;
+            ValidateGameCookTarget(Target,Platform,Context);
             Context.Request.Platform=Platform; Context.Request.RuntimeVariant="DurinGame";
             const auto Selection=ResolvePlugins(Context.Request);
             if (!Selection) { OutReason=Selection.error(); return false; }
@@ -113,19 +157,15 @@ namespace Durin
             FPluginResources Resources;
             if (!ResolvePluginResources(*Selection,Resources,OutReason)) return false;
             FJsonDocument Snapshot; auto Root=Snapshot.GetMutableRoot(); Root.EnsureObject();
-            Root.SetChildValue("SchemaVersion",1); Root.SetChildValue("Selection",Selection->ManifestJson);
+            Root.SetChildValue("SchemaVersion",2); Root.SetChildValue("Selection",Selection->ManifestJson);
             Root.SetChildValue("EngineVersion",GetEngineVersionString());
             Root.SetChildValue("Platform",Context.Request.Platform);
             Root.SetChildValue("Architecture",Context.Identity.Architecture);
-            ValidateGameCookTarget(Target,Platform,Context);
-            Root.SetChildValue("Configuration",Target.Identity.Configuration);
-            Root.SetChildValue("GameBuild",Target.Identity.EngineBuild);
-            Root.SetChildValue("TargetReceiptSha256",Target.ReceiptSha256);
-            Root.SetChildValue("CookCompatibility",Target.Compatibility);
+            Root.SetChildValue("Configuration",Target.Configuration);
             auto Host=Root.AddObject("Host"); Host.SetChildValue("EngineBuild",Context.Identity.EngineBuild);
             Host.SetChildValue("Configuration",Context.Identity.Configuration); Host.SetChildValue("RuntimeVariant",Context.Identity.RuntimeVariant);
             Host.SetChildValue("Platform",Context.Identity.Platform); Host.SetChildValue("Architecture",Context.Identity.Architecture);
-            Host.SetChildValue("ToolchainABI",Context.Identity.ToolchainABI); Host.SetChildValue("CookCompatibility",DURIN_COOK_COMPATIBILITY);
+            Host.SetChildValue("ToolchainABI",Context.Identity.ToolchainABI);
             Root.SetChildValue("ToolchainABI",Context.Identity.ToolchainABI);
             const auto* Project=GetCurrentProject();
             if (!Project) throw std::runtime_error("Cook requires a project");
@@ -160,7 +200,9 @@ namespace Durin
                 if (!LoadConfigLayers(Layers,Effective,OutReason)) return false;
                 Root.SetChildValue(Config,Effective.ToString());
             }
-            OutJson=Snapshot.ToString(); OutReason.clear(); return true;
+            OutInputs=std::move(Snapshot);
+            OutReason.clear();
+            return true;
         }
         catch (const std::exception& Error) { OutReason=Error.what(); return false; }
     }
@@ -205,7 +247,9 @@ namespace Durin
             if (!Snapshot.LoadFromFile(SnapshotFile) || !Frozen.Parse(Snapshot.GetRootView().GetView("Selection").GetString()))
                 Fail("Invalid frozen Cook plugin selection");
             const auto Captured=Snapshot.GetRootView();
-            if (!Captured.GetView("SchemaVersion").IsInt() || Captured.GetView("SchemaVersion").GetInt()!=2)
+            if (!Captured.GetView("SchemaVersion").IsInt() || Captured.GetView("SchemaVersion").GetInt()!=3
+                || !HasOnly(Captured,{"SchemaVersion","EngineVersion","Platform","Architecture","Configuration","ToolchainABI",
+                    "ApplicationId","Project","Selection","SelectionFingerprint","Mounts","ConfigurationHashes"}))
                 Fail("Unsupported frozen runtime Cook schema; recook/restage");
             if (Text(Cook,"SelectionFingerprint")!=Text(Captured,"SelectionFingerprint")) Fail("Cook/runtime selection identity differs");
             const auto SelectionJson=Text(Captured,"Selection");
@@ -218,7 +262,7 @@ namespace Durin
             if (!BaseModules.IsArray() || !FrozenBaseModules.IsArray() || BaseModules.Num()!=FrozenBaseModules.Num()) Fail("Cook/runtime base modules differ");
             for (size_t I=0;I<BaseModules.Num();++I)
                 if (BaseModules.GetView(I).GetString()!=FrozenBaseModules.GetView(I).GetString()) Fail("Cook/runtime base modules differ");
-            if (Text(Captured,"GameBuild")!=Host.EngineBuild) Fail("Cook/runtime Game build differs; recook/restage");
+            if (!Host.EngineBuild.starts_with(Text(Captured,"EngineVersion")+":")) Fail("Cook/runtime engine version differs; recook/restage");
             const auto FrozenRoot=Frozen.GetRootView();
             if (!FrozenRoot.GetView("SchemaVersion").IsInt() || FrozenRoot.GetView("SchemaVersion").GetInt()!=1
                 || Text(FrozenRoot,"RuntimeVariant")!="DurinGame" || Text(FrozenRoot,"Platform")!=Host.Platform

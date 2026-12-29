@@ -1,6 +1,6 @@
 # Cook Compatibility Source Digest Removal Plan
 
-Summary: Remove the workspace source digest from native builds and check cooked data against the readers in the selected Game product.
+Summary: Let Cook produce reusable content without a Game build, verify native products at deployment and remove the workspace source digest.
 
 Last reviewed: 2026-12-29
 
@@ -9,31 +9,31 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete for Win64 at `e361d4c39`. Stage 1 is planned and
-paused by request while object serialization is being refactored in another
-worktree. No Stage 1 implementation has landed. Resume from the integrated
-serialization revision. macOS execution is deferred until platform qualification.
-The current [build rules](../Development/Build/BuildSystem.md) feed one
-source digest to Projects, GameReceipt and ExportComponent. A Vulkan buffer
-edit can recompile PluginCook and relink Projects. A source comment can also
-reject an otherwise compatible Cook. Conversely, equal source bytes cannot
-prove that conditional compilation produced matching readers.
+**Paused after Stage 3.** Stage 4 has not started. Direct Cook and
+export-driven Cook now commit the same content evidence. A matching
+Game build can follow Cook. [Stage](../Runtime/Application/GameDeployment.md#cook-target-binding)
+binds the verified native products without rewriting Cook. The workspace
+digest and component source identity have been removed. Earlier stage
+notes describe the contracts exercised at the time.
 
-The Win64 experiment supports a smaller implementation. Reuse CoreDObject's
-existing registration batch in a short-lived process and stop after metadata
-linking. Do not initialize the Game application, add a second reflection
-generator, or enumerate exported symbols in production. Keep the existing
-guard during qualification. All experimental code and raw logs are local to
-`Build/Stage0/`. The only Stage 0 product change is the Release CRT policy.
+Rebuild GameReceipt and ExportComponent, recook older snapshots and
+regenerate prebuilt bundles. Keep the existing build trees. No legacy
+reader, conversion step or compatibility bypass is provided.
+
+Stage 0 recorded Win64 results under revision `e361d4c39`, which this checkout
+could not resolve. Treat the measurements as historical. Recover the raw
+samples under `Build/Stage0/` and map their inputs or repeat the baseline
+before claiming a speedup. The Release CRT policy was the only Stage 0
+product change. The loader experiment established feasibility only.
 
 ## Goal
 
-Delete the source scan, generated header, build target and all serialized
-copies of CookCompatibility. Keep Debug Editor tools capable of producing
-Release Game content. Reject incompatible products before publishing a Cook,
-including on warm reuse. Explain failures by naming the provider, type or
-format and the conflicting versions. Keep ordinary native builds independent
-of Cook admission.
+A developer can Cook Sandbox for a named Game target before building Game,
+then stage that content with a matching build. A Debug Editor can produce
+content for Debug or Release Game. An unrelated native rebuild requires a
+fresh deployment with verified products and reuses unchanged Cook output.
+A change to an actual Cook input invalidates the affected output. A failed
+operation preserves the last successful result.
 
 ## Design decisions
 
@@ -52,99 +52,54 @@ The reference paths below are relative to UE 5.8 Engine/Source.
   combines property schemas and class contributions. Epic documents
   [explicit native version changes](https://dev.epicgames.com/documentation/unreal-engine/cplusplus-cooking-development-reference).
   [Unversioned packages](https://dev.epicgames.com/documentation/en-us/unreal-engine/cooking-content-in-unreal-engine)
-  can assume a matching reader. Durin supports separately supplied receipts
-  and retains an explicit check between actual products.
+  can assume a matching reader. Durin keeps explicit package and payload
+  validation in its loaders.
 
-### One owner per question
+These examples motivate separate Build, Cook and Stage responsibilities.
+They do not establish compatibility between arbitrary builds. Durin also
+supports standalone Stage and offline prebuilt delivery, so native product
+verification must work without access to the producer workspace.
 
-| Question | Authority | Consequence of a change |
+### Target workflow and ownership
+
+| Operation | Inputs and owner | Observable result |
 |---|---|---|
-| Is the native product current and intact? | Existing GameReceipt inputs, product hashes, plugin inventory and export component file inventory | Rebuild stale source products or reject invalid supplied products |
-| Can this package reuse earlier output? | Engine CookState, class and object declarations, producer versions, target settings and DDC recipes | Invalidate affected outputs, or the whole cache for a global serialization change |
-| Can Game interpret the bytes being emitted? | Runtime format owners and the selected Game readers described below | Reject incompatible Cook with a specific diagnostic |
-| Is Stage deploying the Game admitted by Cook? | Exact availability receipt hash in the snapshot, selected receipt and verified product closure | Reject swapped receipts or products even when formats match |
+| Native build | Build system and Projects use the selected target and actual source dependencies | Ordinary builds perform no workspace compatibility scan or reader inspection. Explicit GameReceipt production records product identity, inputs and inventory. |
+| Independent Cook | Projects resolves project, platform, architecture, target configuration, settings, mounts and selected plugins. Engine uses those facts, startup roots and target formats. | AssetTool can publish a content manifest and frozen Cook inputs without Game binaries or a receipt. Missing target facts fail before writes. Existing untargeted Engine requests remain available. |
+| Incremental Cook | Engine CookState, serializer and producer versions, asset dependencies and DDC recipes | Cold and warm results agree. Rebuild changed packages and dependents, preserve independent hits and invalidate globally only for global inputs. |
+| Source export | GameExport coordinates the requested Build and Cook policies | Auto may build the selected Game. Build reuse invokes no compiler. Cook reuse requires valid existing content. Preview stays read-only. Independent inputs permit either production order without requiring parallel execution. |
+| Stage | GameExport validates frozen Cook inputs against the selected target and verifies the availability receipt, selected projection, manifest and reachable product files | Bind exact receipt and file hashes, GameBuild and runtime configuration in a new delivery. Never edit a committed Cook to attach a new receipt. Standalone Stage starts no children. |
+| Game startup and load | Core verifies the delivered native identity. Package, shader and asset readers apply their own supported formats and versions. | A detached Game loads the expected content. Unsupported bytes fail at the owning reader with a useful diagnostic. |
 
-Preserve [native receipt selection](../Runtime/Application/GameDeployment.md#native-receipt-selection).
-The availability receipt binds the Cook. The selected receipt binds delivery.
-Keep GameBuild where startup verifies Core identity. A changed receipt still
-requires a new bound Cook snapshot, even when every package can be reused.
-Do not silently rebind old snapshots. Removing this scan does not remove
-legitimate GameReceipt source freshness checks.
+Keep [native receipt selection](../Runtime/Application/GameDeployment.md#native-receipt-selection)
+and [export completion](../Runtime/Application/GameExport.md#invocation-and-completion).
+Source reuse still checks freshness. Offline prebuilt reuse accepts only its
+verified bundle without compilation, fresh Cook or source access. Preserve
+the original availability receipt and selected projection. A different
+receipt **before a new source Stage** may reuse content after validation.
+A substitution **after selection** or inside a sealed bundle must fail.
+A deployment failure leaves the new destination without a success marker.
+Earlier deliveries and committed Cook output stay intact.
 
-### Obtain reader information from the product
+### Compatibility boundary
 
-Use the existing GameReceipt as the only persisted inventory of reader
-capabilities. At explicit GameReceipt production, run a bounded, headless
-inspection of the just-built Game modules in a minimal Game-variant process
-linked to Core and CoreDObject. Supply the build's candidate product list
-and verified module paths before final receipt publication. Never load Game
-DLLs in the Editor. Never require a completed receipt or cooked content to
-produce that same receipt. Scope inspection to supported native host targets.
+Qualify matching Editor and Game sources across the configurations below.
+Compare project, engine, target, ABI, selected providers and frozen settings
+where applicable. A different host configuration alone is valid. Reject
+known mismatches before deployment and identify the conflicting input.
+Require recooking for changed content inputs, rebuilding for stale native
+products and restaging for a new verified product set.
 
-Record canonical, sorted declarations by stable module/provider and type or
-format ID. Keep optional plugin entries attributable to their owners. Resolve
-only the frozen selection at admission. Bind inspection to the exact inspected
-product bytes, verify them again before atomically publishing the receipt, and
-reject missing, duplicate, inconsistent or stale records. Fail closed if
-inspection cannot complete. No second mutable sidecar or global equality hash.
+Do not promise arbitrary historical Editor/Game pairing, automatic detection
+of undeclared C++ semantic changes or proof that every package will load
+before Stage. Actual read failures can first surface at load. Require
+explicit owner versions for native interpretation changes and exercise real
+loads in qualification. Startup verification stays optional for users.
 
-Use the platform library loader on the verified dependency closure. Keep
-libraries resident until process exit. Initialize thread identity, names
-and InitDObject. Share the part of ProcessNewlyLoadedDObjects through class,
-struct and function linking with normal startup. Visit the linked batch
-directly. Only normal startup constructs defaults, completes registrants and
-marks the object runtime ready. Keep inspection terminal with no global
-mode toggle. Deduplicate intrinsic and repeated registrations by stable type
-identity, preserving origin. Isolate mutually exclusive dependency closures
-in separate processes. Never unload one provider and reuse its registries
-for another. Reject an undeclared transitive load or an origin conflict.
-
-The running Cook host obtains writer requirements from its loaded types and
-format owners. Engine compares them with the copied target data after plugin
-selection and before reuse or emission. Check global formats first, then
-class and payload requirements for reachable runtime exports. Cover nested
-types, default-elided fields, generated exports, cooked-only serializers,
-bulk payloads and the shader library even with zero ordinary packages.
-Recheck any requirements discovered during emission before commit. Warm hits
-must supply equivalent requirements through existing discovery or verified
-package metadata. Force discovery again when that evidence is incomplete.
-
-| Owner | Check | Exclude from reader comparison |
-|---|---|---|
-| ObjectSystem and package codec | DAST and object stream support, retained property identities, recursive types and encodings | Editor-only declarations, offsets, pointers, compiler layout |
-| Core registry and family serializers | Required custom GUIDs, emitted versions within actual supported ranges, family-specific restrictions and native payload versions | Unused registrations and producer-only changes |
-| RenderCore and target format providers | Library schema, target backend, payload format and compatible decoder versions | Shader compilation cache keys and scheduling |
-| Projects | Project, platform, architecture, toolchain, engine, variant, plugin selection and provider ownership | Host configuration equality with Game |
-
-Start with exact equality for the retained wire schema of each used type
-unless its owner already defines a stronger compatibility rule. Use the same
-field retention policy on both sides. A writer algorithm change bumps a
-producer declaration. A change to interpretation, including implicit defaults,
-also needs a reader-visible version change. Unversioned native behavior is a
-release blocker until its owner declares coverage. Reuse existing constants
-and loader predicates. Add no universal Cook GUID in parallel with CookState.
-
-Projects owns target identity and plugin selection. Keep the low-level receipt
-view independent of Engine, RenderCore and GameExport. Pass owned plain data
-through the existing target value. Engine coordinates comparisons through
-owner APIs. GameExport validates evidence and stages products without a second
-implementation of serialization rules. DBT packages declarations without
-interpreting asset types.
-
-### Build and reuse policy
-
-- Ordinary Editor, Game, Projects and test targets never run inspection.
-  The explicit GameReceipt target owns it and reuses unchanged results.
-- Keep [source export](../Runtime/Application/GameExport.md) Build=auto and
-  Build=reuse. Auto builds the requested GameReceipt incrementally. Reuse
-  performs no build. Use prepared host tools. Keep preview read-only.
-- Keep existing target-bound AssetTool Cook and standalone Stage. Stage
-  starts no children. Prebuilt export remains reuse-only with no compiler,
-  source tree, inspection or fresh Cook. Validate the original receipt,
-  snapshot, manifest and products before staging.
-- A new receipt-free CookOnly command is outside this migration. It would
-  require separate rules for startup roots, plugin selection and promotion
-  into a deployable snapshot. Preserve existing untargeted Engine requests.
+No production Game inspector, receipt-wide type inventory, second reflection
+generator or universal compatibility version is planned. Reopen inspection
+only with a reproducible supported failure that existing owners cannot
+detect, a reason it must fail earlier and platform feasibility evidence.
 
 ## Implementation Stages
 
@@ -191,12 +146,15 @@ fixtures, EngineTests/GameExportTests, PluginResolutionTests, DBT CLI and
 CMake record tests, DHT plugin build tests and GameExport's compatibility,
 receipt, runtime dependency and receipt-input Python tests. The older
 GameExportPipeline preservation note records a v1 projection fix. Retain the
-history and test that the new projection preserves selected reader facts.
+history and verify selected product identity and provenance at Stage.
 Keep the two v4 manifest layouts and Stage's verified single-manifest read
 from [Cook output layout](CookOutputAndDeploymentLayout.md). Schema changes
 inside evidence do not require new layout magic.
 
 #### Reader audit at the tested revision
+
+Historical design notes below describe the inspection candidate. The Stage 1
+review supersedes its proposed implementation and admission requirements.
 
 Values below identify test inputs. Production code must call the owners.
 Test names identify coverage to extend, not tests run during the investigation.
@@ -349,170 +307,265 @@ rebuilt ExportComponent and reused the same Release receipt and Cook.
 binds the delivered manifest. The VC redistributable remains a prerequisite.
 This does not qualify clean-machine startup.
 
-### Stage 1: Separate format ownership from producer invalidation
+### Stage 1: Define observable contracts and reduce test coupling
 
-Requires the Win64 Stage 0 evidence and the integrated object serialization
-changes. Keep the old guard active through Stage 2. This stage establishes
-the data that a host and a Game can each describe locally. Leave process
-launch, receipt serialization, deployment admission and graph removal to
-Stages 2 and 3.
+#### Contract and test review
 
-#### 1A. Reconcile ownership after integration
+- [x] Compare UE 5.8 CookOnly, Package, incremental invalidation and property
+  schemas with Durin's direct Cook, source export and offline Stage.
+- [x] Separate the target workflow above from current receipt-bound behavior.
+  Defer the inspector and remove its implementation gates from this plan.
+- [x] Classify tests by the failure each protects. The last column applies
+  only when the corresponding production behavior changes.
 
-- [ ] Record the integrated revision and trace one reflected field, one
-  default-omitted field, one native field and one nested container from
-  declaration through Cook save and Game load. Refresh the Stage 0 table
-  where registration timing, field retention or supported versions changed.
-- [ ] Identify the serialization owner's canonical field traversal, logical
-  type representation, version checks and handling of defaults. Use its
-  existing read-only view where possible. If it requires live objects,
-  isolate the metadata portion at that owner before adding Cook consumers.
-  Do not copy the previous Archive implementation into Engine or DHT.
-- [ ] Repeat the Win64 metadata probe if registration, linking or default
-  construction moved. Stop if linked metadata requires constructors or
-  provider startup. Resolve that boundary before choosing an API.
-
-#### 1B. Derive a runtime class description
-
-- [ ] Project a single linked class and its bases using the Game save
-  policy before per-instance omission. Include stable declaring identity,
-  serialized name, logical encoding, fixed dimensions, nested containers,
-  struct serialization versions, enum storage and reference constraints.
-  Keep aliases used solely for authored migration and editor presentation
-  in the existing producer projection. Preserve all current reuse inputs.
-- [ ] Traverse in canonical order with explicit recursion and size limits.
-  Report the class and member on unresolved metadata, duplicate identities
-  or overflow. Exercise this with no class defaults, graphics device, DDC,
-  editor builders or calls to AppendCookSchema. Compare canonical records
-  before considering compact per-class digests.
-- [ ] Use the same projection in host and Game. Avoid a second type parser,
-  per-platform C++ layout measurements, raw property flag masks and a new
-  global registry. Preserve required plugin ownership for later selection.
-
-#### 1C. Consolidate native reader and producer declarations
-
-- [ ] Reuse [version checks](../Runtime/ObjectSystem/Versioning.md) for
-  supported ranges, mandatory GUIDs and inheritance. Let each owner declare
-  any narrower serializer predicate once. Check missing versions independently
-  of out-of-range values. Recheck MaterialOutput against the merged serializer
-  and correct its documentation with the implementation.
-- [ ] Separate always-required manifest, registry, package and shader formats
-  from per-family requirements. Cover texture shape and codec support, mesh
-  render and collision data, material programs, typed parameter arrays,
-  shader bindings, instance limits and plugin-defined payloads. Keep each
-  declaration beside the relevant reader. Avoid an Engine-wide type switch.
-- [ ] For an omitted native default, declare the interpretation change in
-  the owning family or class version. Demonstrate that old data is rejected
-  or explicitly migrated. If the merged serializer always writes the value,
-  prove that property with a fixture and omit the extra version.
-- [ ] Keep builder, compiler, source-only and recipe revisions in
-  [Cook dependencies](../Runtime/Assets/Build/Cooking.md). Feed byte-format
-  changes into reuse as well as reader admission. Delete a duplicate literal,
-  check or recipe contribution only after proving the surviving owner reaches
-  both warm reuse and cold emission. Keep CookState and the global serializer
-  version independent of Game reader identity.
-
-#### 1D. Prove the separation
-
-| Controlled change | Expected reader result | Expected Cook behavior |
+| Existing coverage | Keep | Change at the owning cutover |
 |---|---|---|
-| Same runtime type across Debug host, Debug Game and Release Game | Equal retained records, including inherited and nested fields | Existing target and receipt binding remains in force |
-| Editor-only field, tool path or producer-only version | Same reader requirements | A producer bump recaptures affected packages and leaves an independent control reusable |
-| Nested element type, fixed dimension, required native encoding or omitted default semantics | Detect mismatch or an owner-supported migration | Invalidate affected cached output |
-| Missing mandatory GUID, below minimum, supported endpoints and future version | Reject missing and unsupported values, admit both supported endpoints | Cold and warm paths agree |
-| Only the global package serializer version changes | Same runtime description when bytes remain compatible | Reject previous serializer records, then hit on the next unchanged run |
-| Water disabled, enabled and loaded late | Stable base records and attributable plugin additions | No requirement on an unselected provider |
+| GameExport Python `test_cook_compatibility.py` and DBT `test_cli.py` | Incremental build behavior and remaining CLI command isolation | Retire the digest-only suite and command case with the digest. Measure unrelated rebuilds on the real graph. |
+| DHT `test_plugin_build.py`, GameExport `test_game_receipt_inputs.py` and `test_runtime_dependencies.py` | Plugin discovery, dependency changes, source freshness and product closure | Remove digest fixtures, input membership and recompute assertions. Keep independent DHT invalidation coverage. |
+| `test_receipts.py`, GameExport JSON fixtures and PluginResolutionTests | Strict schema decoding, target identity, mounts and selected providers | Drop synthetic compatibility fields with their schemas. Keep malformed and mixed-version rejection. |
+| GameExportContractTests | Offline bundle identity, selected receipt provenance, copy-time substitution, cancellation and previous delivery preservation | Replace `ReceiptBoundCookRejectsReencodedReceipt` with the new Stage and substitution cases. Retire digest copy assertions. |
+| CookFunctionalTests | Discovery, startup roots, transactional failure, generated exports, warm hits and retired publisher invalidation | Vary a producer revision and a global serializer revision independently. Assert outputs and reuse decisions without pinning private hash values. |
+| Package, asset-family and shader tests | Actual reads, mandatory versions, unsupported formats and migrations | Add fixtures only for uncovered behavior. Avoid duplicating loader rules in export tests. |
 
-- [ ] Extend the owning serialization and asset-family tests. In
-  CookFunctionalTests vary the producer revision and stored serializer
-  version independently. Preserve the existing retired-publisher test.
-  Compare actual records across configurations, since counts alone can
-  conceal changed types. Run affected consumers in Engine and Sandbox
-  following the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
-  workflows. Retain the tested revision, selectors and results here.
+#### Stage 1 baseline and target inputs
 
-Exit when each row has evidence, the projection is usable without editor
-services, and no new persisted compatibility contract has been introduced.
+- [x] Scope the receipt-first rule in [Cook output layout](CookOutputAndDeploymentLayout.md)
+  and the projection and recook checks in [Game Export Pipeline](GameExportPipeline.md)
+  to today's formats. Keep preflight, product provenance and both v4 layouts.
+- [x] Trace receipt fields and distinguish inputs already available to Cook
+  from evidence that only a completed native build can provide.
 
-### Stage 2: Bind Game readers to the receipt and enforce admission
+| Fact | Current source and check | Owner after separation |
+|---|---|---|
+| Project, platform, architecture, variant, configuration | AssetTool ResolveCookTarget selects a receipt directly or via backend. Projects ReadGameCookTarget and ValidateGameCookTarget check it against the request and host. | Projects resolves the project and named Game target. Use the target platform's architecture and an explicit or unambiguous target configuration. Never infer Release from the Editor. |
+| EngineBuild, engine version, toolchain ABI | Projects checks the version prefix and ABI and snapshots the host engine version and ABI. Runtime checks GameBuild against Core. | Keep engine version and target constraints with the Cook inputs. Stage checks ABI and binds the actual GameBuild for startup. Host evidence remains external. |
+| ReceiptSha256 and Compatibility | Projects hashes availability bytes, compares the compiled digest and projects both into evidence. NativeDeployment verifies them before selection. | Stage owns exact availability and selected receipt hashes. Retire the source comparison with its readers and writers. |
+| Project descriptor, application ID, defaults, plugin startup, Water mounts and selection | CapturePluginCookSnapshot reads project and Engine configuration, resolves Game plugins, checks the admitted host closure and derives resources. Startup checks frozen selection and mounts. | Keep Projects as the source. Require matching providers even without a native inventory at Cook time. |
+| Startup assets and shaders | CookCoordinator gates the default material on TargetGame presence. Game.DefaultLevel and Game.DefaultData come from project settings. TargetPlatform and Game profile select the shader library. | Preserve the default material for every project Game Cook even without a receipt. Keep settings, target resolution and untargeted Engine behavior independent. |
+| Launcher, prerequisites, Inputs, BuildInputs, modules and products | NativeDeployment checks launcher identity, policy, source freshness, plugin inputs and the reachable file inventory. | Keep native checks in deployment, including offline verification from bundled evidence. No synthetic build identity is needed by standalone Cook. |
 
-Requires Stage 1.
+#### Test reductions and evidence
 
-- [ ] Add inspection to explicit receipt production. Test deterministic
-  output, incremental scheduling, failure cleanup, module substitution during
-  capture and retirement of stale success markers. Keep metadata external
-  to the runnable tree. Use an internal migration fixture until schema cutover.
-- [ ] Compare actual host requirements with selected reader declarations on
-  cold and warm Cook paths. Exercise the new decision independently of the
-  old guard in tests. Report rejection before transactional publication and
-  preserve previously committed output. Prove an old host cannot borrow a
-  newer identity by reading current workspace files.
-- [ ] Verify the selected receipt projection excludes unselected providers,
-  preserves original receipt provenance and supports offline validation.
-  Test absent and conflicting providers, incompatible shader-only output,
-  a swapped Game receipt and an incompatible cached package.
+- [x] Remove the second digest implementation from the Ninja test. Exercise
+  source, header, descriptor and membership changes, stable no-op outputs,
+  restored inputs and missing output recovery. Exact private hash framing
+  is retired. ExportComponent consumes a controlled digest and verifies
+  republication without building a second source discovery graph.
+- [x] Isolate exact receipt rejection from previous delivery protection.
+  CorruptCookPreservesCommittedOutput now checks a real prior manifest.
+  ChangedProjectDescriptorRequiresRecook starts from an intact Cook so a
+  corrupt shader cannot mask descriptor drift. Reading the selected receipt
+  and comparing whole manifests cover the removed file-existence and
+  individual application-ID equality checks.
 
-Exit when the replacement rejects every incompatible fixture with the old
-comparison disabled in tests. Do not ship a bypass flag or two public formats.
+Coverage at the Stage 1 baseline, in final matrix order:
 
-### Stage 3: Remove the source digest and obsolete contracts atomically
+| Scenario | Existing evidence or gap |
+|---|---|
+| Independent Cook | ProjectDefaultDataTracksReferencesAndRejectsInvalidOrBlockedInputs and PreservesSourcesAndPriorOutputsOnFailure cover inputs and publication. Receipt-free AssetTool remains untested until supported. |
+| Native edits | GameExport Ninja tests cover dependency changes. Full graph replay remains a qualification gate. |
+| New receipt | ReceiptBoundCookRejectsReencodedReceipt protects today's opposite expectation. A compatible rebuild needs a future positive test. |
+| Invalidation | CooksSavedFamiliesAndReusesValidatedOutputs, SecondaryClassSchemasControlReuseAndConflicts and CustomVersionsInvalidateStoredObjectDeclarations cover reuse. Independent version changes remain to qualify. |
+| Target and plugins | CookedInventoryBindsDetachedSelectionConfigurationAndMounts and ReceiptRejectsWrongIdentityMissingEdgesEditorAndInactiveOwners cover frozen selection and native admission. |
+| Corruption and formats | CorruptCookPreservesCommittedOutput covers Stage integrity. The Stage 0 reader table identifies loader fixtures and remaining negative cases. |
+| Offline and mutation | PrebuiltRequiresMatchingReceiptAndCompleteGameInputs, ChangedPayloadDuringCopyLeavesNoMarker and test_game_receipt_incremental_publication cover distinct boundaries. |
 
-Requires Stage 2. Migrate writers, readers, fixtures and build rules together.
+On 2026-12-29 before and after the test edits, Win64-Debug-DurinEditor
+`GameExportContractTests` passed via DevTool (CTest logs under
+`Build/.agent-state/logs/`, `20261229-221611-610637-26292-ctest.log` and
+`20261229-221729-731903-67524-ctest.log`). Pytest passed 14 cases with no
+skips in GameExport's `test_cook_compatibility.py`, `test_runtime_dependencies.py`,
+`test_receipts.py` and `test_game_receipt_inputs.py` using the checkout venv
+and VS 2022 CMake and Ninja. Other cases above are mapped, not rerun.
+These results qualify only the current contracts.
 
-- [ ] Remove CookCompatibility.cmake, top-level registration, Projects
-  dependency and include directory, generated header, manifest, depfile,
-  sha256 output and DBT command, input registration and implementation.
-  Preserve independent DHT, native source discovery and receipt dependencies.
-- [ ] Remove the compatibility macro, FGameCookTarget comparison string,
-  Host and target evidence copies, runtime snapshot field, receipt field,
-  compat-file row, component argument and Stage comparisons. Consolidate
-  repeated parsing in shared typed readers. Keep checks at independent trust
-  boundaries, including admission of directly constructed target values.
-- [ ] Remove the component's synthetic source-based EngineBuild if unused.
-  For consumers needing component identity, use the existing verified file
-  inventory and protocol metadata. Keep Game Core identity independent.
-  Audit protocol consumers before dropping required fields.
-- [ ] Advance affected strict schemas and decoders together, including target
-  receipt v1 and runtime Cook v2. Reject obsolete or mixed evidence with
-  rebuild, recook or rebundle guidance. Preserve unrelated wire versions.
-  Replace digest tests with behavioral tests and migrate all fixtures.
-- [ ] Reconfigure an existing tree with stale generated artifacts present
-  and configure a fresh tree. Confirm no build edge or tool reads them.
-  Search active source, schemas and tests for old names, flags and paths.
+### Stage 2: Separate Cook inputs from deployment identity
 
-Exit when no ordinary or export target computes the workspace digest and
-no compatibility fallback accepts the retired formats.
+Requires Stage 1. Keep the source guard on existing bound paths until Stage 3.
 
-### Stage 4: Qualify deployment and incremental cost
+- [x] Resolve the same target inputs for direct and export-driven Cook.
+  Preserve existing startup roots, plugin selection and path preflight.
+  A standalone Cook cannot by itself authorize delivery.
+- [x] Isolate binary evidence in the deployment projection under the v2 boundary below. Keep frozen content inputs
+  immutable. Check target and selection on every Stage entry point, including
+  reuse, and preserve the verified single-manifest read. Keep the existing
+  export preflight before automatic Cook when a receipt is available.
+- [x] Prove a valid re-encoded receipt and a compatible native rebuild can
+  each start a new source Stage against unchanged content. Independently
+  test a changed selection, tampering after admission and a modified sealed
+  bundle. Check failure state as well as the diagnostic.
+- [x] Review the merged Structured Archive traversal and `PackageCapture.cpp`.
+  Cooking disables ordinary delta capture. Trace reflected, nested and
+  native fields before adding default-related rules. Version omitted values
+  only where the reader actually relies on their interpretation.
+- [x] Reuse [version checks](../Runtime/ObjectSystem/Versioning.md) and
+  [Cook dependencies](../Runtime/Assets/Build/Cooking.md). Verify native
+  material parameter arrays, MaterialOutput versions, mesh/collision,
+  texture codecs and shader libraries at their owners. Correct stale
+  documentation with the implementation. Feed format changes into reuse
+  keys and keep producer-only changes out of loader compatibility.
 
-- [ ] Deferred from Stage 0 by request. Before adopting inspection on macOS,
-  repeat the loader experiment there. Revise the design if startup violates
-  isolation. Never substitute unverified source declarations.
+Exit when independent Cook and verified deployment work together, including
+warm reuse. If strict evidence schemas require a coordinated switch, exercise
+the new path in internal fixtures until Stage 3. Ship no public bypass or
+intermediate format.
 
-Requires Stage 3. Follow the [build](../Agents/BuildAndRun.md),
-[test](../Agents/Testing.md) and [documentation](../Agents/Documentation.md)
-workflows. Reuse passing results when inputs and environment still match.
+#### Implementation boundary
 
-- [ ] Run affected DBT, DHT, GameExport, PluginResolutionTests, EngineTests
-  and format-owner tests across both workspace projects. Build all native
-  products for the affected Editor and Game presets once because the shared
-  Projects dependency and build graph change. Select native tests separately.
-- [ ] Qualify Win64 and macOS native loading and staging with Debug host to
-  Debug and Release Game, plus Release host to Release Game. Cover Water
-  enabled and disabled, automatic source build, source reuse, standalone
-  Stage, isolated prebuilt reuse and detached startup. Verify an old receipt,
-  stale source product or altered module fails without modifying delivery.
-- [ ] Replay Stage 0 edits under identical conditions. Require zero digest
-  tasks, zero inspection during ordinary builds, and zero PluginCook
-  recompiles or Projects relinks caused solely by unrelated changes.
-  Distinguish legitimate header dependencies. Report wall time, task counts,
-  explicit inspection cost and warm Cook cost separately.
-- [ ] Demonstrate that rebuilding Game after an unrelated edit can refresh
-  the receipt and snapshot without rebuilding unaffected packages. Verify
-  incompatible changes still fail and a compatible rebuild restores export.
-- [ ] Update BuildSystem, Cooking, GameDeployment, GameExport, plugin and
-  schema contracts with final ownership and migration instructions. Record
-  revision, fixtures, results, log locations and outstanding gates here.
+Like UE CookOnly, `DevTool cook --content-only --configuration Release`
+uses prepared Editor tools. It requires no Game catalog, compiler or receipt.
+The existing backend and explicit receipt routes still select a bound Cook.
+AssetTool validates the target before log/cache writes. Projects captures
+the same plugin closure, mounts and settings for both modes. The coordinator
+retains the project default material, level/data and Game shader profile.
 
-Exit when all required platform and rejection cases pass and both fresh and
-incremental graphs demonstrate removal of the cross-module cost.
+Projects decodes completed receipts for both tools. A binding can project
+only fresh inputs. The original workspace manifest remains the single read
+authority during Stage. Stage checks selection and product closure, then
+rechecks the availability hash after copying. CopyPrebuiltCook retains the sealed
+receipt check. No inspector or schema upgrade was added.
+
+#### Serialization audit
+
+- PackageCapture disables ordinary delta saves for Cook. Keep the existing
+  struct baseline rules. Reflected fields use the structured traversal and
+  editor-only filtering. CookDependencyDiscovery records dimensions, nested
+  array/map types and struct operation versions for reuse.
+- DMaterial writes bounded typed parameter sequences through SerializeCooked.
+  MaterialOutput v9 retains explicit v7 and v8 post-process migrations.
+  Custom version dependencies and MaterialCook's map schema remain in reuse.
+  [Versioning](../Runtime/ObjectSystem/Versioning.md#material-package-versions)
+  records the corrected reader range.
+- StaticMeshCookIdentity records both mesh and collision payload schemas.
+  TextureCookIdentity records the container schema alongside the build
+  recipe. The corresponding loaders own byte and codec checks. Shader
+  library open checks schema, profile, target and bindings. Warm Cook checks
+  prior shader code before reuse and rebuilds the library for publication.
+  No changed byte format or newly omitted value requires a version bump.
+
+#### Win64 verification, 2026-12-29
+
+Tested base `6ad913752` plus Stage 2 edits. The first two Stage attempts
+with bound content exposed missing OS policy entries for ApplicationCore
+(IMM32) and Mona (ICU). The isolated fix `7b8dedcbd` records the Microsoft
+references and exact names. No compiler, content or receipt change was
+needed to stage the same inputs after rebuilding ExportComponent.
+
+- Win64-Debug-DurinEditor, Sandbox with Water, prepared ExportComponent,
+  Sandbox and SandboxPluginBuild. Debug content-only Cook published 11
+  packages under `Build/Stage2/DebugContent`, including the default
+  material, project level and data. With a completed Win64-Debug-DurinGame
+  SandboxGameReceipt, direct Stage rejected the unbound workspace for
+  absent evidence and left no completion marker.
+- Bound Cook in the same directory reused 11/11 packages (5,950,963
+  bytes, zero changed package bytes). All 17 existing content files had
+  identical SHA-256 values before and after binding. Stage to
+  `Build/Stage2/Staged` passed, including the runtime manifest hash in
+  ExportComplete.json and comparison of all delivered content files.
+  Debug host to Release content-only warm Cook under `Build/Stage2/Standalone`
+  reused 11/11 packages. Release Game deployment, detached startup and macOS
+  remain Stage 4 checks.
+- DevTool passed GameExportContractTests, PluginResolutionTests,
+  CookFunctionalTests, MaterialCookTests, MaterialPackageTests,
+  CookedMeshLoadingTests, RenderShaderCookedLibraryTests, AssetCookTests
+  and AssetPackageTests. CTest logs under `Build/.agent-state/logs/` are
+  `20261229-223519-069702-68708-ctest.log` and the final GameExportContractTests
+  rerun `20261229-224352-566102-63372-ctest.log`. The other eight targets
+  do not consume the revised import policy or export fixture.
+- FreshBindingsStageTheSameFrozenContentWithoutChangingPriorCook uses
+  the production projection and Stage with a re-encoded receipt and
+  changed Core bytes. Only the test constructs fresh workspace envelopes
+  from frozen inputs. Tests also reject wrong configuration, source guard
+  drift, changed plugin startup, receipt substitution during Stage and a
+  mismatched prebuilt receipt. No public rebinding mode exists.
+- Checkout venv pytest passed 116 tests across DevTool `test_cook.py`
+  and GameExport `test_contracts.py`. Later edits affected only native
+  tests and documentation.
+
+### Stage 3: Retire the workspace digest and obsolete evidence
+
+Requires Stage 2. Switch writers, readers, tests and build rules together.
+
+- [x] Remove CookCompatibility.cmake, top-level registration, Projects
+  dependency and include path, generated header, manifest, depfile, digest,
+  DBT command and component arguments. Preserve DHT and native receipt
+  dependencies. Audit component EngineBuild consumers before retiring the
+  synthetic source identity. Preserve verified file and protocol checks.
+- [x] Remove the macro, target comparison string, evidence copies and
+  compat-file row. Migrate strict target receipt v1 and runtime Cook v2
+  consumers together. Reject obsolete or mixed evidence with rebuild,
+  recook or rebundle guidance. Preserve unrelated versions and Game Core
+  identity. Apply the Stage 1 test inventory in the same changes.
+- [x] Check fresh and existing build trees with stale generated files.
+  Search both projects, tooling, schemas and tests for retired dependencies.
+  Update BuildSystem, Cooking, GameDeployment, GameExport, plugin and schema
+  contracts with the implemented behavior.
+
+Exit when no build computes or consumes the retired digest and neither
+direct nor offline callers can bypass the remaining checks.
+
+#### Implementation and validation
+
+- Removed the workspace scan, generated header and DBT command, including
+  the DHT descriptor export used only by that scan. DHT retains its own
+  discovery and generation inputs. GameReceipt tracks its native closure.
+- Direct Cook defaults to the host configuration. An explicit target receipt
+  supplies target facts only. Export still owns Build policy. Both paths
+  freeze ExportEvidence v2 and RuntimeCook v3 in one manifest. Stage binds
+  the original and selected v2 receipts, validates the Core product and
+  rejects replacement during copy. The outer Runtime.json stays v2.
+- ExportComponent v2 uses its file inventory and protocol v1. Its old
+  synthetic EngineBuild had no independent consumer. Prebuilt Stage checks
+  the admitted receipt and any bundled Cook manifest against the inventory
+  even if the process cached the component during preview.
+- Win64 x64, changes on `2b1d2c48f`. Regenerated existing Debug Editor
+  and Game trees with stale digest files in place. Configured a fresh
+  Release Editor tree for graph inspection only. No Stage 4 timing or
+  cross-platform qualification is claimed. No retired dependency appeared
+  in the three regenerated Ninja graphs, CMake rules, receipt specifications
+  or Engine/Sandbox source and test trees. Old generated files retained
+  their timestamps. The fresh tree created none.
+- Built ExportComponent, Sandbox, SandboxPluginBuild and SandboxGameReceipt.
+  Default Debug Cook published 11 packages before rebuilding GameReceipt.
+  The warm repeat reused 11/11 (5,950,963 bytes, zero changed).
+  `Build/Stage3/Staged` and `Build/Stage3/Rebuilt` used different availability
+  receipts (`8715514078c5` and `fb285af8260a`) with no intervening Cook.
+  Both retained identical CookManifest (`4a1ca0544134`) and ExportEvidence
+  (`ef4ac48dd2ed`) bytes. Both receipt forms, component and runtime snapshot
+  passed their schemas. Stage rejected Stage 2 evidence with recook guidance
+  and left no completion marker.
+- GameExportContractTests, PluginResolutionTests, CookFunctionalTests and
+  MaterialCookTests passed in `Build/.agent-state/logs/20261229-230202-413304-63988-ctest.log`.
+  Fixtures cover receipt re-encoding, a changed Core, replacement during
+  Stage, replacement after offline preview and mixed or obsolete evidence.
+- Checkout venv pytest passed 276 cases across DBT, DHT plugin build and
+  discovery, GameExport and DevTool Cook, export, target selection and
+  workspace manifest tests, with CMake and Ninja available.
+
+### Stage 4: Qualify the final workflow
+
+| Acceptance case | Required observation |
+|---|---|
+| Fresh independent Cook, then warm repeat without Game products | Correct roots, plugin selection and shader library. Repeat reuses unchanged packages. Missing required settings fail without replacing committed output. |
+| Vulkan comment, Mona header edit and no-op build | Zero digest or inspection tasks. No PluginCook compile or Projects relink solely from unrelated edits. Account separately for real header dependencies. |
+| Compatible native rebuild | Fresh source Stage verifies the new receipt and binaries. Cook reuse leaves content and committed Cook evidence unchanged. Detached Game starts. |
+| Producer revision, global serializer revision, format change | Affected packages miss with a reusable independent control for a local change. Global change invalidates old records. Next unchanged run hits. Unsupported bytes fail at the reader. |
+| Water on/off, wrong project, platform, configuration or missing selected module | Matching selections work. Mismatches fail before successful delivery. Unselected optional providers are unnecessary. |
+| Corrupt package, unsupported payload, shader-only Cook with no ordinary exports | Exercise the actual package, family and shader loaders, including missing mandatory versions, supported endpoints and future versions. |
+| Offline reuse, stale source products, changed files during copy or swapped receipt after selection | Intact offline bundle stages without source tools. Invalid cases fail without a new completion marker or damage to prior output. |
+
+- [ ] Follow the [build](../Agents/BuildAndRun.md), [test](../Agents/Testing.md)
+  and [documentation](../Agents/Documentation.md) workflows. Run affected
+  DBT, DHT, GameExportContractTests, PluginResolutionTests, CookFunctionalTests and
+  format-owner coverage across Engine and Sandbox. Build all affected Editor
+  and Game presets because the shared Projects dependency changes.
+- [ ] Qualify Win64 and macOS with Debug host to Debug and Release Game,
+  and Release host to Release Game. Cover source auto and reuse, standalone
+  Stage, offline prebuilt reuse and detached loading of representative
+  assets. Use targeted negative fixtures without repeating every permutation.
+- [ ] Replay comparable Stage 0 edits. Record revisions, selectors, raw log
+  locations, task counts, build time, cold and warm Cook and reuse export
+  separately. Distinguish an unavailable baseline from a measured improvement.
+
+Exit when every row has evidence on its owning path, both platforms pass
+deployment qualification and the ordinary build graph is independent of Cook.

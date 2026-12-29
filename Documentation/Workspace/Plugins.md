@@ -392,15 +392,14 @@ bytes and publish no resident package; ordinary saves enforce read-only mounts.
 
 `DurinAssetTool cook` resolves the effective Game selection for its target before
 discovery and requires the admitted tool host to own the same plugin closure.
-The explicit Game receipt fixes target configuration/build independently of the
-host. A configuration-independent CookCompatibility source contract, native ABI
-and existing family schema/version checks admit compatible host providers; target
-Game DLLs are never loaded into the host. Host build/configuration remain external
-evidence, while the runtime snapshot binds GameBuild and TargetReceiptSha256.
-The full version 1 `ExportEvidence.json` captures that selection, mount permissions,
+Target configuration comes from the request or an explicit Game receipt.
+The host checks target architecture and ABI without loading Game DLLs.
+Host build and configuration remain external evidence. Stage admits the
+completed native products against the frozen Game selection.
+The full version 2 `ExportEvidence.json` captures that selection, mount permissions,
 project descriptor, startup configuration, target/ABI identity, Engine Game template
 and merged Project/Game defaults. The same Cook transaction also commits reduced
-version 2 `RuntimeCook.json`, containing runtime identity, minimal selection, mount
+version 3 `RuntimeCook.json`, containing runtime identity, minimal selection, mount
 permissions and configuration hashes. Both use existing auxiliary outputs bound by
 `CookManifest.bin`; asset entries remain solely in that manifest. Delivery excludes
 full evidence and its manifest record while retaining all asset records unchanged.

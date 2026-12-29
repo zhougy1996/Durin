@@ -479,7 +479,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(Project.Create(Root));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto WithDefault = Request;
-	WithDefault.TargetGame.emplace().Identity.Configuration = "Debug";
+	WithDefault.ExplicitRoots.push_back(DefaultPath);
 	// Loading shipped graphs may collect previously cooked, unreferenced package exports.
 	TStrongObjectPtr<DMaterialInstanceConstant> KeepLeaf(TextureInstance);
 	WithDefault.ExplicitRoots.push_back(MapPath);

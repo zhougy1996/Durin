@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from .commands import cook, export_component, game_receipt, native_tests, plugin_inventory, workspace
+from .commands import export_component, game_receipt, native_tests, plugin_inventory, workspace
 
 
 def _info(args: argparse.Namespace) -> int:
@@ -25,7 +25,6 @@ def main(argv: list[str] | None = None) -> int:
     workspace.register(commands)
     native_tests.register(commands)
     game_receipt.register(commands)
-    cook.register(commands)
     export_component.register(commands)
     plugin_inventory.register(commands)
 

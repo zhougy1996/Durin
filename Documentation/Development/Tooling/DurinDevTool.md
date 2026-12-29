@@ -2,7 +2,7 @@
 
 Summary: Define command output, the interactive shell, repository path discovery, and workspace scaffolding.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-29
 
 For documentation and lifecycle commands, see [DocTool](DocTool.md).
 
@@ -207,15 +207,14 @@ an absolute path. `--profile` continues to select the host build profile, while
 `--target` optionally selects `win64` or `macos`; omission derives it from the
 selected host build profile's platform. An unsupported platform requires an
 explicit target. Cook uses the `game` runtime profile.
-`--configuration Debug|Release` selects the target Game configuration independently
-of `--preset`, which selects the Cook host (default target configuration: host
-configuration). DevTool forwards the host build's generated `ExportBackend.json`
-path, target configuration and permitted presets to `DurinAssetTool`. Cook and
-Stage use the same native Game product selector. Passing `--target-receipt <path>`
-bypasses catalog selection. Missing receipts require an explicit GameReceipt
-build. The native tool validates host/target compatibility before discovery.
-No Game DLL is loaded into
-the host. For example, a Debug host can cook for Release:
+
+Cook defaults to the host configuration. Select a different Game configuration
+with `--configuration`. No product catalog or Game build is required.
+`--content-only` explicitly requires a configuration and excludes a receipt.
+`--target-receipt <path>` selects the configuration from a completed receipt
+and checks target identity before discovery. All paths produce a workspace
+that Stage can reuse once matching native products are available.
+The host never loads Game DLLs. For example, a Debug host can cook for Release:
 
 ```powershell
 .\DevTool.bat cook --preset Win64-Debug-DurinEditor --configuration Release --project Sandbox/Sandbox.dproject --output-dir Build/Exports/ReleaseCook

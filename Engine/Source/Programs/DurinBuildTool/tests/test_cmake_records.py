@@ -10,7 +10,7 @@ import pytest
 
 ENTRY = Path(__file__).resolve().parents[1] / "durin_build_tool/__main__.py"
 IDENTITY = "1.0\tMacOS\tarm64\tDebug\tDurinGame\tabi"
-GAME = IDENTITY + "\tDemo\tclang\t\tcook\n"
+GAME = IDENTITY + "\tDemo\tclang\t\n"
 PREAMBLE = IDENTITY.replace("\t", "\n") + "\n"
 REGISTRY = ["native-test-registry", "--records", "data.tsv", "--output", "out", "--source-dir", ".", "--binary-dir", "."]
 PLUGIN_PLAN = ["plugin-inventory-inputs", "--graph", "data.tsv", "--output", "out"]
@@ -83,7 +83,7 @@ def test_plan_preserves_empty_columns_lists_and_expressions(tmp_path):
     result = subprocess.run([sys.executable, "-I", ENTRY, *GAME_PLAN], cwd=tmp_path, capture_output=True, check=True)
     assert result.stderr == b""
     assert result.stdout == (
-        PREAMBLE + "Demo\ncompat-file\tcook\nmodule\tCore\tEngine\tA;B\t\n"
+        PREAMBLE + "Demo\nmodule\tCore\tEngine\tA;B\t\n"
         "product\tCore\tNativeLibrary\t$<TARGET_FILE:Core>\tBinaries/MacOS/lib.dylib\t\t\n"
     ).encode()
 

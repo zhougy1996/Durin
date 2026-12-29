@@ -1,4 +1,5 @@
 #include "NativeDeployment.h"
+#include "Plugins/PluginCook.h"
 #include "Misc/FilePath.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
@@ -65,16 +66,14 @@ namespace Durin
         const auto Bytes=FFileHelper::LoadFileToArray(File);
         Need(Bytes.has_value(),"Missing completed Game receipt; build the project GameReceipt target");
         Result.Bytes.assign(reinterpret_cast<const char*>(Bytes->data()),Bytes->size());
-        Need(Result.Document.Parse(Result.Bytes).has_value(),"Invalid completed Game receipt");
-        Need(BytesSha256(std::as_bytes(std::span(Result.Bytes.data(),Result.Bytes.size())))==Str(Snapshot,"TargetReceiptSha256"),"Cook target receipt differs; recook for the selected Game build");
+        Need(Result.Document.Parse(Result.Bytes).has_value(),"Invalid completed Game receipt. Rebuild GameReceipt.");
+        const auto Target=DecodeGameCookReceipt(Result.Document.GetRootView(),Str(Snapshot,"EngineVersion"));
+        if (!Target) throw std::runtime_error(Target.error());
+        const bool Mac=Target->Platform=="MacOS";
+        Need((Mac || Target->Platform=="Win64") && Target->Architecture==(Mac?"arm64":"x64") && Target->MatchesTarget(Snapshot)
+            && Target->Project==Str(Snapshot.GetView("Project"),"Name"),"Wrong receipt project, platform, configuration or ABI");
         const auto R=Result.Document.GetRootView(),Identity=R.GetView("Identity");
-        Need(R.GetView("SchemaVersion").GetInt()==1 && Str(R,"Status")=="succeeded","Unsupported/incomplete target receipt");
-        for(const auto* Key:{"Platform","Configuration","ToolchainABI"}) Need(Str(Identity,Key)==Str(Snapshot,Key),"Wrong receipt target/ABI: "+std::string(Key));
-        const bool Mac=Str(Identity,"Platform")=="MacOS";
-        Need((Mac || Str(Identity,"Platform")=="Win64") && Str(Identity,"Architecture")==(Mac?"arm64":"x64") && Str(Identity,"RuntimeVariant")=="DurinGame"
-            && Str(Identity,"Target")=="DurinLauncher" && Str(Identity,"Project")==Str(Snapshot.GetView("Project"),"Name"),"Wrong receipt project/runtime identity");
         Result.EngineBuild=Str(Identity,"EngineBuild");
-        Need(Result.EngineBuild==Str(Snapshot,"GameBuild") && Str(R,"CookCompatibility")==Str(Snapshot,"CookCompatibility"),"Cook Game identity/compatibility differs from receipt");
         const auto Prerequisites=R.GetView("Prerequisites");
         if(Mac)
         {
@@ -167,7 +166,7 @@ namespace Durin
         for(const auto& Name:Selected) for(const auto& File:Receipt.Modules.at(Name).RuntimeFiles) Need(Required.insert(File).second,"Duplicate declared runtime file");
         FNativeDeployment Result; Result.EngineBuild=Receipt.EngineBuild;
         FJsonDocument Filtered; auto Out=Filtered.GetMutableRoot(); Out.EnsureObject();
-        for(const auto* Key:{"SchemaVersion","Status","Identity","Inputs","BuildInputs","InputFingerprint","Prerequisites","CookCompatibility"}) Copy(Out.AddObject(Key),R.GetView(Key));
+        for(const auto* Key:{"SchemaVersion","Status","Identity","Inputs","BuildInputs","InputFingerprint","Prerequisites"}) Copy(Out.AddObject(Key),R.GetView(Key));
         auto Products=Out.AddArray("Products"),Modules=Out.AddArray("Modules");
         for(const auto& Name:Selected) Copy(Modules.AppendObject(),R.GetView("Modules").GetView(Receipt.Modules.at(Name).Record));
         for(const auto& Product:Receipt.Products) if(Selected.contains(Product.Module))

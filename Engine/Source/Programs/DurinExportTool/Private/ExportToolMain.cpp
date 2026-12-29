@@ -69,6 +69,7 @@ int main(int ArgC,char** ArgV)
             Durin::FJsonDocument Component;
             if(!Component.LoadFromFile(Directory/"ExportComponent.json")) {std::cerr<<"Missing export component metadata beside worker\n"; return 3;}
             const auto C=Component.GetRootView();
+            if(C.GetView("SchemaVersion").GetInt()!=2 || C.Contains("EngineBuild")) {std::cerr<<"Rebuild or rebundle the export component.\n"; return 3;}
             if(!ExplicitBackend) R.SetChildValue("Backend",C.GetView("DefaultBackend").GetString("source"));
             if(!R.GetView("EngineRoot").IsString()) {auto P=Durin::FilePathFromUtf8(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
             if(!R.GetView("BackendMetadata").IsString()) R.SetChildValue("BackendMetadata",(Directory/C.GetView("BackendMetadata").GetString()).generic_string());

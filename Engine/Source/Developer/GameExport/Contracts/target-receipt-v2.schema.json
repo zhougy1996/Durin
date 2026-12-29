@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "target-receipt-v1.schema.json",
+  "$id": "target-receipt-v2.schema.json",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,12 +13,11 @@
     "Modules",
     "Prerequisites",
     "Inputs",
-    "BuildInputs",
-    "CookCompatibility"
+    "BuildInputs"
   ],
   "properties": {
     "SchemaVersion": {
-      "const": 1
+      "const": 2
     },
     "Status": {
       "const": "succeeded"
@@ -253,9 +252,6 @@
           }
         }
       }
-    },
-    "CookCompatibility": {
-      "$ref": "common-v1.schema.json#/$defs/sha256"
     }
   },
   "allOf": [

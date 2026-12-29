@@ -22,7 +22,7 @@ outside Delivery. GameExport selects the request's Cook directory, then the back
 `CookDirectory`, then the source project default
 `Saved/Cooked/<Platform>-<Architecture>/<Configuration>/`. The selected
 Game product determines the directory even under a Debug Editor host.
-A prebuilt backend requires an explicit or bundled Cook. Preview and
+A prebuilt backend with a bundled Cook requires that workspace. Otherwise supply an explicit Cook. Preview and
 reuse never initialize Cook caches. Automatic Cook checks canonical output,
 cache and log roots against the export destination and phase outputs before
 starting children. See [Cook ownership](../Assets/Build/Cooking.md#output-transaction).
@@ -47,15 +47,14 @@ completion marking does not undo success.
 ## Component and backends
 
 CMake generates ExportBackend.json from resolved visible Game presets and actual
-binaryDir values, with platform/project/configuration product sets. DevTool Cook
-and Stage pass the selected tool-host build's catalog path and allowed presets
-to the native tools. Cook and GameExport share the Projects module's Game product
-selector. It requires a unique match within those presets. A Stage or preview
+binaryDir values, with platform/project/configuration product sets. DevTool Stage
+passes the host catalog path and allowed presets to the native Game product
+selector. Direct Cook needs only a target configuration. It requires a unique match within those presets. A Stage or preview
 request with an explicit `Preset` may omit `Configuration` to use the matched
 product's configuration. Export uses the published component backend.
 
 The CMake ExportComponent target builds the worker, Cook host and declared provider
-DLLs and publishes a hashed ExportComponent.json beside the worker. Its file set
+DLLs and publishes a hashed v2 ExportComponent.json beside the worker. Its file set
 follows concrete link/dynamic dependencies, the asset tool's explicit provider
 build dependencies, non-Engine project Game roots and Runtime plugin providers.
 Editor-only companion roots and unrelated/test DLL targets are not inventory roots;
@@ -82,7 +81,7 @@ from that recipe, a completed Game receipt, project catalog metadata and committ
 Cook input. The native worker copies only verified manifest entries. Before
 publishing the original manifest it requires the shader library, checks the
 runtime snapshot against the evidence projection and validates the bundled
-Game receipt identity and digest using the same checks as Stage. The component includes the built-in plugin catalog,
+Game receipt target identity using the same checks as Stage. The component includes the built-in plugin catalog,
 project plugin settings, declared native products and tool files. On macOS
 the tools prefer colocated libraries packaged under their Mach-O install
 names. The component includes logical project/module/plugin descriptors; native C++/headers, DevTool, .agents and a Python
@@ -95,8 +94,8 @@ per client/worker process; successful immutable metadata is retained. Failed
 validation is not cached. Tool installations must stay stable while those
 processes are running; restart them after updating the tools.
 
-Prebuilt admission checks the component's file inventory, exact Cook/target receipt
-binding, input fingerprint, logical selection and product hashes. Engine/SDK source
+Prebuilt admission checks the component's file inventory, sealed receipt bytes,
+bundled manifest, input fingerprint, logical selection and product hashes. Engine/SDK source
 and host compiler inputs are recorded provenance rather than required installed
 files. Present project-native inputs still undergo freshness checks. Source-backed
 admission retains its full physical native-input validation. A prebuilt backend

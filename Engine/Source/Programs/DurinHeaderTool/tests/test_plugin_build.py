@@ -132,18 +132,7 @@ def test_generated_plugin_registration_uses_dht_facts(workspace, monkeypatch, va
     builtin = workspace / "Engine/Plugins/Builtin"
     builtin.mkdir(parents=True)
     (workspace / "Engine/BuiltinPlugins.json").write_text('{"Descriptors":["Builtin/Builtin.dplugin"]}')
-    (builtin / "Builtin.dplugin").write_text(json.dumps({
-        "SchemaVersion": 1, "Id": "Builtin", "Platforms": ["MacOS"],
-        "Modules": [{"Name": "Probe", "Path": "Custom"}],
-    }))
-    builtin_source = builtin / "Custom/Public/Detail.inl"
-    editor_source = workspace / "Game/Plugins/Water/Source/WaterTools/Private/Editor.hpp"
-    ignored = (workspace / "Engine/Plugins/Unlisted/Private/Test.cpp",
-               workspace / "Game/Plugins/Water/Intermediate/Private/Noise.hpp",
-               workspace / "Game/Plugins/Water/Nested/Other.dplugin")
-    for path in (builtin_source, editor_source, *ignored):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+    (builtin / "Builtin.dplugin").write_text('{"SchemaVersion":1,"Id":"Builtin"}')
     content = workspace / "Content/Content.dproject"
     plugin = content.parent / "Plugins/Assets/Assets.dplugin"
     plugin.parent.mkdir(parents=True)
@@ -181,19 +170,11 @@ endfunction()
 load_project_metadata(Engine)
 load_project_metadata(Game)
 load_project_metadata(Content)
-include("${{DURIN_WORKSPACE_DIR}}/CMake/Deployment/CookCompatibility.cmake")
-add_library(Projects OBJECT CMakeLists.txt)
-set_target_properties(Projects PROPERTIES LINKER_LANGUAGE CXX)
-durin_add_cook_compatibility("${{CMAKE_SOURCE_DIR}}/Engine/Engine.dproject;${{CMAKE_SOURCE_DIR}}/Game/Game.dproject;${{CMAKE_SOURCE_DIR}}/Content/Content.dproject")
 get_property(projects GLOBAL PROPERTY DURIN_PLUGIN_PROJECTS)
 file(WRITE "${{CMAKE_BINARY_DIR}}/projects" "${{projects}}")
 """, encoding="utf-8")
     subprocess.run(["cmake", "-G", "Ninja", "-S", workspace, "-B", build], check=True)
     assert (build / "projects").read_text() == "Engine;Game;Content"
-    inputs = set((build / "CookCompatibility.inputs").read_text(encoding="utf-8").splitlines()[2:])
-    for path in (builtin / "Builtin.dplugin", plugin, builtin_source, editor_source):
-        assert path.as_posix() in inputs
-    assert not inputs.intersection(path.as_posix() for path in ignored)
     modules = plugin_build.BUILD_RESULTS["Game"].modules
     assert (build / "Game.txt").read_text().splitlines() == [
         ";".join(m.descriptor.name for m in modules), ";".join(m.plugin for m in modules),
@@ -215,17 +196,6 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/projects" "${{projects}}")
     (workspace / "Game/Configs/Plugins.json").touch()
     subprocess.run(command, check=True)
     assert configured.read_text() == "xxx"
-    cook = [*command, "CookCompatibility"]
-    subprocess.run(cook, check=True)
-    digest = build / "CookCompatibility.sha256"
-    previous = digest.read_bytes()
-    editor_source.write_text("// changed")
-    subprocess.run(cook, check=True)
-    assert digest.read_bytes() != previous
-    assert configured.read_text() == "xxx"
-    builtin_source.unlink()
-    subprocess.run(cook, check=True)
-    assert builtin_source.as_posix() not in (build / "CookCompatibility.inputs").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("resolve", [enumerate_plugin_build, resolve_plugins])

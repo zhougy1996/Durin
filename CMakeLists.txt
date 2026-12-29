@@ -40,12 +40,10 @@ endif()
 include("${DURIN_CMAKE_DIR}/Deployment/RuntimeFiles.cmake")
 include("${DURIN_CMAKE_DIR}/Deployment/PluginBuild.cmake")
 include("${DURIN_CMAKE_DIR}/Deployment/GameReceipt.cmake")
-add_durin_workspace(_project_files)
+add_durin_workspace()
 
 # Resolve deployment products only after all workspace targets exist.
-include("${DURIN_CMAKE_DIR}/Deployment/CookCompatibility.cmake")
 include("${DURIN_CMAKE_DIR}/Deployment/ExportComponent.cmake")
-durin_add_cook_compatibility("${_project_files}")
 durin_generate_plugin_builds()
 durin_generate_game_receipts()
 durin_generate_export_component()

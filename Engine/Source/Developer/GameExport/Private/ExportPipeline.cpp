@@ -5,6 +5,8 @@
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
 #include "Project/GameProduct.h"
+#include "Plugins/PluginCook.h"
+#include "Misc/Version.h"
 #include "Project/GameCookPaths.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
@@ -107,7 +109,6 @@ namespace Durin
             Category="capability";
             const auto Metadata=Absolute(Text(V,"BackendMetadata")); auto Backend=Read(Metadata); const auto B=Backend.GetRootView();
             Need(B.GetView("Kind").GetString()!="prebuilt-stage" || B.GetView("Component").IsString(),"Prebuilt backend requires an export component");
-            if(B.GetView("Component").IsString()) (void)ReadExportComponent(Resolve(Metadata,Text(B,"Component")));
             Need(B.GetView("SchemaVersion").GetInt()==1 && (Text(B,"Kind")=="source-stage" || Text(B,"Kind")=="prebuilt-stage"),"Unsupported export backend metadata");
             auto Game=B; const auto Games=B.GetView("Games"); auto Descriptor=Read(Project); const auto ProjectName=Text(Descriptor.GetRootView(),"ProjectName");
             if (Games.IsValid() || InferConfiguration || !AllowedPresets.empty())
@@ -164,6 +165,29 @@ namespace Durin
                 Need(Text(V,"Cook")=="reuse","This prebuilt component requires compatible committed Cook; offline Cook capability is not declared");
             }
             Target.Prebuilt=BackendKind=="prebuilt";
+            if (B.GetView("Component").IsString())
+            {
+                const auto ComponentFile=Resolve(Metadata,Text(B,"Component"));
+                const auto Component=ReadExportComponent(ComponentFile).GetRootView();
+                if (Target.Prebuilt)
+                {
+                    const auto Files=Component.GetView("Files");
+                    const auto BundledHash=[&](const Path& File) {
+                        const auto Relative=File.lexically_relative(ComponentFile.parent_path()).generic_string();
+                        for (size_t I=0;I<Files.Num();++I)
+                            if (Files.GetView(I).GetView("Path").GetString()==Relative)
+                                return Text(Files.GetView(I),"Sha256");
+                        throw std::runtime_error("File outside prebuilt inventory; rebundle: "+Relative);
+                    };
+                    Need(BundledHash(Metadata)==FileSha256(Metadata),"Prebuilt backend changed; rebundle");
+                    Target.BundledReceiptHash=BundledHash(Receipt);
+                    if (B.Contains("CookDirectory"))
+                    {
+                        Need(Cook==Resolve(Metadata,Text(B,"CookDirectory")),"Cannot override bundled Cook; rebundle");
+                        Target.BundledManifestHash=BundledHash(Cook/"CookManifest.bin");
+                    }
+                }
+            }
             const bool Preview=Operation=="preview" || V.GetView("Preview").GetBool(false), Verify=V.GetView("Verify").GetBool(), Archive=V.GetView("Archive").GetBool();
             const auto Progress=[&](std::string_view Phase,std::string_view Message) {Send("progress",[&](FJsonNodeRef E){E.SetChildValue("Phase",Phase); E.SetChildValue("Completed",0); E.SetChildValue("Total",0); E.SetChildValue("Message",Message);});};
             const auto Run=[&](std::string_view Phase,const Path& Exe,const std::vector<std::string>& Args,const Path& Cwd) {
@@ -196,9 +220,10 @@ namespace Durin
             Category="identity"; Need(std::filesystem::is_regular_file(Receipt),"Missing completed Game receipt; build compatible products");
             if(Text(V,"Cook")=="auto") {
                 const auto Identity=Read(Receipt);
-                const auto GameIdentity=Identity.GetRootView().GetView("Identity");
-                Need(Text(GameIdentity,"Configuration")==Configuration && Text(GameIdentity,"Platform")==Target.Platform
-                    && Text(GameIdentity,"Project")==ProjectName, "Receipt differs from the selected Game product");
+                const auto GameIdentity=DecodeGameCookReceipt(Identity.GetRootView(),GetEngineVersionString());
+                if (!GameIdentity) throw std::runtime_error(GameIdentity.error());
+                Need(GameIdentity->Configuration==Configuration && GameIdentity->Platform==Target.Platform
+                    && GameIdentity->Project==ProjectName, "Receipt differs from the selected Game product");
                 Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),Target.Platform=="MacOS"?"--target=macos":"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
             }
             Check(); Category="stage";

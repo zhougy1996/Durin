@@ -19,7 +19,7 @@ from durin_build_tool.game_receipt_inputs import assemble
 def test_macos_plan_keeps_link_only_targets_and_checks_redistribution(tmp_path):
     graph = tmp_path / "Targets.tsv"
     facts = (
-        "1.0\tMacOS\tarm64\tRelease\tDurinGame\tabi\tSample\tclang\t\tcompat\n"
+        "1.0\tMacOS\tarm64\tRelease\tDurinGame\tabi\tSample\tclang\t\n"
         "target\tDurinLauncher\tEXECUTABLE\t\t\tSDK::Headers\tRenderer\tlauncher\tlauncher\t\t\n"
         "target\tSDK::Headers\tINTERFACE_LIBRARY\t\t\t\t\tunused\tunused\t\t\n"
         "target\tRenderer\tMODULE_LIBRARY\tPlugin\t\t\t\tlib.dylib\tlib.dylib\tMIT\tvendor\n"
@@ -51,7 +51,6 @@ def receipt_project(tmp_path):
     (engine / "extra file").write_bytes(b"extra")
     (engine / "Water.dll").touch()
     (engine / "Water.dmodule").touch()
-    (engine / "compat").write_text("0" * 64)
     inline = engine / "Source/Runtime/Core/Private/Detail.inl"
     inline.parent.mkdir(parents=True)
     inline.write_text("// original")
@@ -78,7 +77,6 @@ set(WIN32 TRUE)
 set(CMAKE_SYSTEM_PROCESSOR AMD64)
 set(CMAKE_CXX_COMPILER "VS/MSVC/14.44.35207/bin/cl.exe")
 set(CMAKE_EXECUTABLE_SUFFIX ".exe")
-set(DURIN_COOK_COMPATIBILITY_FILE "{engine.as_posix()}/compat")
 add_executable(DurinLauncher IMPORTED)
 set_target_properties(DurinLauncher PROPERTIES IMPORTED_LOCATION "{engine.as_posix()}/launcher.exe"
     DURIN_DYNAMIC_DEPENDENCIES Core)
@@ -162,7 +160,7 @@ def test_game_receipt_incremental_publication(receipt_project):
     configure()
     assert not receipt.exists()
     first = run()
-    validator("target-receipt-v1.schema.json").validate(first)
+    validator("target-receipt-v2.schema.json").validate(first)
     shared = "Source/Programs/DurinBuild/durin_build/"
     assert {item["Path"] for item in first["Inputs"] if item["Path"].startswith(shared)} == {
         shared + "__init__.py", shared + "deployment_paths.py", shared + "build_depfile.py",

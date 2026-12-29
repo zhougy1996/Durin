@@ -234,9 +234,8 @@ namespace Durin
 		bool bDryRun = false;
 		FCookCancellationCheck IsCancelled;
 		FCookProgressCallback ReportProgress;
-        // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
-        bool bCapturePluginSnapshot = false;
-        std::optional<FGameCookTarget> TargetGame;
+		// A project Game target freezes content settings and includes Game startup roots.
+		std::optional<FGameCookTarget> TargetGame;
 		// Observe this package during the normal run, without adding a root.
 		FPackagePath ExplainPackage;
 	};

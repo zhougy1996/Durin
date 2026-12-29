@@ -36,9 +36,10 @@ def implementations():
 
 assert main(["info"]) == 0
 assert not implementations(), implementations()
-assert main(["cook-compatibility", "--workspace", ".", "--inputs", "missing.txt",
-             "--output", "digest", "--header", "header", "--depfile", "deps"]) == 1
-assert implementations() == {"durin_build_tool.cook_compatibility", "durin_build_tool.file_utils", "durin_build.build_depfile"}, implementations()
+assert main(["native-test-registry", "--records", "missing.txt", "--output", "out",
+             "--source-dir", ".", "--binary-dir", "."]) == 1
+assert "durin_build_tool.native_test_registry" in implementations()
+assert "durin_build_tool.target_receipt" not in implementations()
 """
     result = subprocess.run([sys.executable, "-I", "-c", probe, TOOL], cwd=tmp_path, capture_output=True, check=True)
     assert json.loads(result.stdout)["tool"] == "DurinBuildTool"

@@ -61,22 +61,22 @@ namespace
         Save("CookManifest.bin","manifest"); Save("Shaders/ShaderLibrary.dslb","library");
         FJsonDocument Snapshot;
         const auto ResetSnapshot=[&] {
-            ASSERT_TRUE(Snapshot.Parse(R"({"SchemaVersion":1,"Platform":"Win64","Architecture":"x64","Configuration":"Debug","ToolchainABI":"abi","EngineVersion":"fixture","GameBuild":"host","TargetReceiptSha256":"fixture","CookCompatibility":"fixture","EngineGameDefaults":"{}","Project.yaml":"{}","DurinGame.yaml":"{}","Mounts":[{"VirtualRoot":"/Plugins/Water/","CanReference":["/Engine/"]}]})"));
+            ASSERT_TRUE(Snapshot.Parse(R"({"SchemaVersion":2,"Platform":"Win64","Architecture":"x64","Configuration":"Debug","ToolchainABI":"abi","EngineVersion":"fixture","EngineGameDefaults":"{}","Project.yaml":"{}","DurinGame.yaml":"{}","Mounts":[{"VirtualRoot":"/Plugins/Water/","CanReference":["/Engine/"]}]})"));
             Snapshot.GetMutableRoot().SetChildValue("Selection",R"({"SchemaVersion":1,"Platform":"Win64","RuntimeVariant":"DurinGame","Plugins":[{"Id":"Water"}],"Modules":[]})");
             Snapshot.GetMutableRoot().SetChildValue("ProjectDescriptor",Project);
             Snapshot.GetMutableRoot().SetChildValue("PluginStartupConfig",Startup);
         };
         ResetSnapshot();
-        const FPluginBuildIdentity Host{"host","Win64","x64","Debug","DurinGame","abi"};
+        const FPluginBuildIdentity Host{"fixture:host","Win64","x64","Debug","DurinGame","abi"};
         const auto Inventory=Root/"Runtime.json";
         const auto Publish=[&](bool ChangedMount=false) {
-            std::string RuntimeJson,Reason; ASSERT_TRUE(MakeRuntimeCookSnapshot(Snapshot.ToString(),RuntimeJson,Reason))<<Reason;
-            Save("PluginCook.json",RuntimeJson);
+            FJsonDocument RuntimeSnapshot; std::string Reason;
+            ASSERT_TRUE(MakeRuntimeCookSnapshot(Snapshot.GetRootView(),RuntimeSnapshot,Reason))<<Reason;
+            Save("PluginCook.json",RuntimeSnapshot.ToString());
             FJsonDocument Document;
-            ASSERT_TRUE(Document.Parse(R"({"SchemaVersion":2,"Identity":{"EngineBuild":"host","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"abi"},"Project":{"Name":"Game","BaseModules":[]},"Plugins":["Water"],"Binaries":[],"Cook":{"Manifest":{"Path":"CookManifest.bin"},"Snapshot":{"Path":"PluginCook.json"},"ShaderLibrary":{"Path":"Shaders/ShaderLibrary.dslb"}},"Mounts":[{"VirtualRoot":"/Engine/","Path":"Engine","CanReference":[]},{"VirtualRoot":"/Game/","Path":"Game","CanReference":["/Engine/"]},{"VirtualRoot":"/Plugins/Water/","Path":"Plugins/Water","CanReference":["/Engine/"]}],"ConfigurationFiles":{"Project":"Project/Configs/Project.yaml","Application":"Project/Configs/DurinGame.yaml","Defaults":"Defaults.yaml"}})"));
+            ASSERT_TRUE(Document.Parse(R"({"SchemaVersion":2,"Identity":{"EngineBuild":"fixture:host","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"abi"},"Project":{"Name":"Game","BaseModules":[]},"Plugins":["Water"],"Binaries":[],"Cook":{"Manifest":{"Path":"CookManifest.bin"},"Snapshot":{"Path":"PluginCook.json"},"ShaderLibrary":{"Path":"Shaders/ShaderLibrary.dslb"}},"Mounts":[{"VirtualRoot":"/Engine/","Path":"Engine","CanReference":[]},{"VirtualRoot":"/Game/","Path":"Game","CanReference":["/Engine/"]},{"VirtualRoot":"/Plugins/Water/","Path":"Plugins/Water","CanReference":["/Engine/"]}],"ConfigurationFiles":{"Project":"Project/Configs/Project.yaml","Application":"Project/Configs/DurinGame.yaml","Defaults":"Defaults.yaml"}})"));
             auto Output=Document.GetMutableRoot();
             Output.SetChildValue("ApplicationId","org.durin.Game");
-            FJsonDocument RuntimeSnapshot; ASSERT_TRUE(RuntimeSnapshot.Parse(RuntimeJson));
             Output.GetRef("Cook").SetChildValue("SelectionFingerprint",RuntimeSnapshot.GetRootView().GetView("SelectionFingerprint").GetString());
             if (ChangedMount) Output.GetRef("Mounts").GetRef(2).AddArray("CanReference").AppendValue("/Game/");
             auto Files=Output.AddArray("Files");

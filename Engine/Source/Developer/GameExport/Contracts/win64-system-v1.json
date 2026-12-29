@@ -57,6 +57,7 @@
   "SystemDirectoryProbeAuthorizesImport": false,
   "ApiSetPrefixAuthorizesImport": false,
   "Provenance": [
+    "https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immgetcontext",
     "https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-",
     "https://learn.microsoft.com/en-us/windows/win32/apiindex/windows-apisets",
     "https://learn.microsoft.com/en-us/windows/win32/apiindex/detect-api-set-availability",

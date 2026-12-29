@@ -51,7 +51,6 @@ class PluginBuildResult:
     inputs: Mapping[str, str]
     locations: Mapping[str, Path]
     discovery_directories: tuple[Path, ...]
-    plugin_descriptors: tuple[Path, ...]
 
     def to_catalog(self) -> dict:
         """Only portable module metadata and input hashes belong in PluginCatalog.json."""
@@ -111,7 +110,6 @@ def _resolve_plugins(engine_root: Path, project_file: Path, *, platform="Win64",
         inputs=discovery.inputs,
         locations=discovery.locations,
         discovery_directories=tuple(sorted(discovery.discovery_directories)),
-        plugin_descriptors=discovery.plugin_descriptors(),
     )
     if build_catalog:
         return result

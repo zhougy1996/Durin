@@ -23,8 +23,7 @@ The root loads test declarations only when `BUILD_TESTING` is enabled.
 captures direct links and runtime inputs in the declaring directory before
 GoogleTest discovery is registered.
 The root loads runtime file helpers and project registration functions from
-`CMake/Deployment/` before adding projects. Once all targets exist, it uses
-the returned project list for Cook compatibility and generates plugin inventories,
+`CMake/Deployment/` before adding projects. Once all targets exist, it generates plugin inventories,
 Game receipts and the Editor export component for the applicable variant.
 
 [NativeTestDeclaration.cmake](../../../CMake/Testing/NativeTestDeclaration.cmake)
@@ -66,7 +65,7 @@ in either `execute_process` or `add_custom_command`. In that file,
 `_durin_declare_dbt_inputs` combines the common entry files with DBT modules
 (`MODULES`), DurinBuild modules (`SHARED`) and schema filenames (`SCHEMAS`).
 List the domain registration module and its implementation under `MODULES`
-without `.py`, for example `MODULES commands/cook cook_compatibility`.
+without `.py`, for example `MODULES commands/export_component export_component file_utils`.
 Commands that write depfiles include `build_depfile` under `SHARED`.
 Consumers track the resulting `DURIN_DBT_<name>_INPUTS` with
 `CMAKE_CONFIGURE_DEPENDS` for configure-time commands or `DEPENDS` for build rules.
@@ -400,28 +399,18 @@ The publisher hashes completed products, source/build inputs and the generated
 build specification. Inputs cover target source/header/generated files, descriptors,
 CMakeCache settings, imported artifacts and build rules; startup-only Plugins.json is excluded.
 CMake discovers `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp` and `.inl` files for module
-targets and CookCompatibility. Game receipts follow the selected targets'
-sources, including explicitly added files. Cook covers every workspace
-project's Runtime and Developer trees across platforms and runtime variants.
-For plugins, DHT supplies the discovered declarations before host and platform
-selection. Cook includes each plugin descriptor and scans the declared module
-directories under Public and Private. Prebuilt component bundles use the same
-discovery rules to copy plugin and module descriptors without native sources.
+targets. Game receipts follow the selected targets' sources, including
+explicitly added files. DHT tracks generation inputs separately. Prebuilt
+components copy plugin and module descriptors without native sources.
 Engine plugins come from `BuiltinPlugins.json`. Project discovery stops at
 the first plugin descriptor in each directory branch.
 
-CMake tracks file membership at configure time. During the build,
-DBT's [`cook-compatibility`](../../../Engine/Source/Programs/DurinBuildTool/durin_build_tool/cook_compatibility.py)
-command hashes runtime/provider sources, plugin declarations, DHT generation
-code, descriptor logic and project/module/plugin schemas. Changes to tool
-requirements, output locks, CMake emitters, cache bookkeeping, deployment paths
-or depfile formatting still invalidate the DHT fingerprint. They leave Cook compatibility
-unchanged. DBT implementation changes can rerun the command. It updates the
-digest and generated header only when their contents change. A depfile
-tracks edits without making ordinary sources CMake configuration inputs.
-Only PluginCook.cpp includes the generated digest header. Completed receipts
-and ExportComponent read the same digest file. See [Cook input ownership](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
-for its compatibility boundary and host/target admission.
+[Cook inputs](../../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership)
+are independent of native build freshness. Neither Projects nor the export
+component needs a workspace source hash. Rebuild GameReceipt for a completed
+v2 receipt and ExportComponent for a v2 file inventory after this transition.
+Existing build trees can regenerate in place.
+
 The receipt also retains catalog BuildInputs and plugin module Binary/Phase
 bindings, so export does not need PluginBuild.json. Existing source admission
 continues to consume its own inventory. The receipt binds target/ABI, module
@@ -449,7 +438,7 @@ destination. DBT and DevTool share DurinBuild's
 [preset resolver](../../../Engine/Source/Programs/DurinBuild/durin_build/cmake_presets.py)
 for inherited cache values and `binaryDir`. The generated Games
 records carry preset name, platform, project, configuration and exact receipt/
-artifact/dependency paths. The same records serve DevTool Cook/Stage and the
+artifact/dependency paths. The same records serve DevTool Stage and the
 published standalone export component. These are declared product sets, not
 completed-build evidence; missing/stale receipts still require a GameReceipt build.
 DHT registers Game roots using the Game variant even in an Editor tool build.

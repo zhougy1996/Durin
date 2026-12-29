@@ -34,14 +34,13 @@ def target_records(row, platform, project, suffix):
 
 def assemble(graph: Path) -> str:
     header, *rows = read_records(graph, minimum=1)
-    identity, (project, compiler, suffix, compatibility) = graph_identity(header, game=True)
+    identity, (project, compiler, suffix) = graph_identity(header, game=True)
     lines = [*identity, project]
     if identity.Platform == "Win64":
         toolset = re.search(r"/MSVC/([0-9.]+)/bin/", compiler.replace("\\", "/"))
         if not toolset:
             raise header.error("Win64 Game receipts require the explicit MSVC runtime toolset version")
         lines.append(f"crt\t{toolset[1]}.0")
-    lines.append(f"compat-file\t{compatibility}")
     inputs = []
     for row in rows:
         if row.tag == "target":

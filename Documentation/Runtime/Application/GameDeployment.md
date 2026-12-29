@@ -4,7 +4,7 @@ Summary: Explicit source Game and Runtime.json v2 startup paths and the native p
 
 Modules: Core, Launch, Projects, GameExport
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 ## Startup modes
 
@@ -155,7 +155,7 @@ directories and report failures without falling back to the installation or
 working directory. The user data root override is available only for staged Game.
 The old `ExecutableSaved` manifest policy is rejected.
 
-Cook atomically commits both full `Metadata/ExportEvidence.json` and reduced schema-v2
+Cook atomically commits both full `Metadata/ExportEvidence.json` and reduced schema-v3
 `Content/RuntimeCook.json` as existing PluginSnapshot auxiliary outputs. The reduced
 snapshot contains project/base-module identity, target/ABI, stable application ID,
 frozen Runtime plugin/module selection, mount permissions and configuration hashes.
@@ -175,7 +175,7 @@ partial evidence; only the final completion marker denotes successful publicatio
 
 ## Native receipt selection
 
-GameExport reads the availability receipt once into an owning document and concrete
+GameExport decodes the v2 availability receipt into an owning document and concrete
 module/product values. ReadNativeReceipt validates target/ABI, prerequisites,
 source input hashes and logical BuildInputs captured from the build catalog.
 Plugin modules carry explicit Binary and Phase bindings in that same receipt.
@@ -187,7 +187,8 @@ without filesystem access. ValidateNativeDeployment checks selected artifact has
 executable/Core identity and loader-name collisions; PE inspection then verifies
 imports. Preflight fixes final destinations, required files and native library
 categories. Publication executes this file plan and rechecks bytes before copying,
-then validates the copied delivery before final completion marking. Exclusive directory
+then validates the copied delivery and rechecks the original availability
+receipt hash before Stage returns. Exclusive directory
 creation establishes writer ownership; cancellation retains unmarked partial files.
 The selected document is serialized for evidence without being parsed again.
 The original availability bytes are captured at read time and retained unchanged.
@@ -230,13 +231,16 @@ Replacing binaries in older exports requires restaging with their matching manif
 
 ## Cook target binding
 
-Project Cook takes a completed target Game receipt separately from its Editor/tool
-host. The copied target identity supplies configuration and GameBuild; the exact
-receipt hash and schema/provider compatibility digest are committed with Cook.
-Stage requires that receipt and Game identity, so a different build/configuration
-requires recooking. Host identity stays in external ExportEvidence.json. The runtime
-snapshot admits only the matching Game build. See
-[Cook input ownership](../Assets/Build/Cooking.md#coordinator-and-input-ownership).
+[Cook admission](../Assets/Build/Cooking.md#coordinator-and-input-ownership)
+freezes the project, engine version, target configuration, ABI, selection,
+mounts and settings. Stage can reuse that workspace after receipt re-encoding
+or a compatible native rebuild. It validates the selected Game Core identity
+and binds the original receipt bytes and selected projection to the new delivery.
+A receipt change during staging fails publication. Startup validates the
+delivered Game identity. Host identity stays in external ExportEvidence.json.
+
+Rebuild old Game receipts, recook old snapshots and regenerate prebuilt
+bundles. Mixed evidence is rejected. The outer Runtime.json remains v2.
 
 ## Remaining migration boundary
 

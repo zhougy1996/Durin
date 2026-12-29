@@ -11,8 +11,8 @@ namespace Durin {
         FJsonDocument D;
         if(!D.LoadFromFile(File)) throw std::runtime_error("Missing export component: "+File.generic_string());
         const auto R=D.GetRootView(), Files=R.GetView("Files");
-        if(R.GetView("SchemaVersion").GetInt()!=1 || R.GetView("ProtocolVersion").GetInt()!=1 || R.GetView("Name").GetString()!="DurinExportTool"
-            || !Files.IsArray() || !Files.Num() || Files.Num()>131072) throw std::runtime_error("Invalid export component metadata");
+        if(R.GetView("SchemaVersion").GetInt()!=2 || R.Contains("EngineBuild") || R.GetView("ProtocolVersion").GetInt()!=1 || R.GetView("Name").GetString()!="DurinExportTool"
+            || !Files.IsArray() || !Files.Num() || Files.Num()>131072) throw std::runtime_error("Invalid export component metadata. Rebuild ExportComponent or rebundle.");
         std::set<std::string> Names;
         for(size_t I=0;I<Files.Num();++I) {
             auto F=Files.GetView(I); auto P=F.GetView("Path").GetString();

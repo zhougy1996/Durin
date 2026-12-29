@@ -1,8 +1,7 @@
 {
-  "SchemaVersion": 1,
+  "SchemaVersion": 2,
   "Name": "DurinExportTool",
   "ProtocolVersion": 1,
-  "EngineBuild": "fixture-engine",
   "Platform": "Win64",
   "Architecture": "x64",
   "ToolchainABI": "fixture-msvc-x64-md",

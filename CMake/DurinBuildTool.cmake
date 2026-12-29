@@ -50,7 +50,6 @@ _durin_declare_dbt_inputs(EXPORT_BACKEND MODULES commands/export_component expor
 _durin_declare_dbt_inputs(EXPORT_PLAN MODULES cmake_records commands/export_component export_component_inputs file_utils)
 _durin_declare_dbt_inputs(PLUGIN_PLAN MODULES build_identity cmake_records commands/plugin_inventory plugin_inventory_inputs file_utils)
 _durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES build_identity cmake_records commands/plugin_inventory plugin_inventory file_utils SHARED build_depfile)
-_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES commands/cook cook_compatibility file_utils SHARED build_depfile)
 
 unset(_dbt_workspace_inputs)
 unset(_dbt_package)

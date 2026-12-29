@@ -39,7 +39,7 @@ function(durin_generate_game_receipts)
         set(_receipt_inputs ${_catalog} "${_descriptor}" ${_workspace_inputs})
         # Pass target facts in traversal order. Only file(GENERATE) resolves artifact paths.
         durin_tsv_record(_game_fields "${_project}" "${CMAKE_CXX_COMPILER}"
-            "${CMAKE_EXECUTABLE_SUFFIX}" "${DURIN_COOK_COMPATIBILITY_FILE}")
+            "${CMAKE_EXECUTABLE_SUFFIX}")
         durin_build_identity_record(_facts "${_game_fields}")
         foreach(_target IN LISTS _modules)
             foreach(_key IN ITEMS TYPE IMPORTED DURIN_DEPLOY_OWNER DURIN_MODULE_DESCRIPTOR
@@ -118,7 +118,7 @@ function(durin_generate_game_receipts)
             # Source inputs are tracked by the publisher's depfile, including
             # headers that can disappear before DHT refreshes its manifest.
             DEPENDS ${_build_inputs} "${_inputs}" ${DURIN_DBT_GAME_RECEIPT_INPUTS}
-                "${DURIN_COOK_COMPATIBILITY_FILE}" "${_catalog}"
+                "${_catalog}"
             DEPFILE "${_root}/Build.d"
             COMMENT "Publishing completed ${_project} Game receipt"
             VERBATIM)

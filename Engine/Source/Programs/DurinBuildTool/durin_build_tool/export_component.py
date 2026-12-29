@@ -20,7 +20,7 @@ def mac_loader_name(source):
     return Path(lines[1]).name
 
 
-def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform):
+def publish(recipe, runtime, engine, abi, backend_file, platform):
     runtime.mkdir(parents=True, exist_ok=True)
     files = {}
     for line in recipe.read_text(encoding="utf-8").splitlines():
@@ -51,8 +51,8 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(schema, target)
         files[target.relative_to(runtime).as_posix()] = file_sha256(target)
-    component = dict(SchemaVersion=1, Name="DurinExportTool", ProtocolVersion=1,
-                     EngineBuild="source:" + compatibility, Platform=platform, Architecture="arm64" if mac else "x64", ToolchainABI=abi,
+    component = dict(SchemaVersion=2, Name="DurinExportTool", ProtocolVersion=1,
+                     Platform=platform, Architecture="arm64" if mac else "x64", ToolchainABI=abi,
                      DefaultBackend="source", EngineRoot=str(engine), Worker="DurinExportTool" if mac else "DurinExportTool.exe", AssetTool=asset_tool,
                      Capabilities=["preview", "stage-prebuilt", "export-prebuilt", "build-source", "cook", "verify", "archive"],
                      Files=[dict(Path=p, Sha256=h) for p, h in sorted(files.items())],
@@ -69,7 +69,14 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     if destination.exists():
         raise ValueError("Bundle destination must be new")
     component = json.loads(component_file.read_text(encoding="utf-8"))
-    receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    if component.get("SchemaVersion") != 2 or component.get("ProtocolVersion") != 1 or "EngineBuild" in component:
+        raise ValueError("Unsupported export component. Rebuild ExportComponent before bundling.")
+    receipt_bytes = receipt_file.read_bytes()
+    receipt = json.loads(receipt_bytes)
+    fields = {"SchemaVersion", "Status", "Identity", "InputFingerprint", "SelectionFingerprint",
+              "Products", "Modules", "Prerequisites", "Inputs", "BuildInputs"}
+    if receipt.get("SchemaVersion") != 2 or receipt.get("Status") != "succeeded" or receipt.keys() - fields:
+        raise ValueError("Unsupported Game receipt. Rebuild GameReceipt before bundling.")
     engine = Path(component["EngineRoot"]).resolve()
     workspace = engine.parent
     project = project.resolve()
@@ -118,7 +125,7 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
         shutil.copy2(source, target)
     for target in targets.values():
         target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(receipt_file, destination / "TargetReceipt.json")
+    (destination / "TargetReceipt.json").write_bytes(receipt_bytes)
     backend = dict(SchemaVersion=1, Kind="prebuilt-stage", Component="ExportComponent.json",
                    TargetReceipt="TargetReceipt.json", ArtifactsRoot="Products/Artifacts",
                    DependenciesRoot="Products/Dependencies", ProjectProductsRoot="Products/Project",

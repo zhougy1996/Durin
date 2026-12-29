@@ -306,5 +306,29 @@ def test_target_game_configuration_is_independent_of_host(configuration):
         executable_resolver=lambda *_:REPOSITORY_ROOT/'tool.exe')==0
     arguments=runner.call_args.args[0]
     assert f"--configuration={configuration}" in arguments
-    assert any(arg.endswith("ExportBackend.json") for arg in arguments if arg.startswith("--backend-metadata="))
-    assert not any(arg.startswith("--target-receipt=") for arg in arguments)
+    assert not any(arg.startswith(("--backend-metadata=", "--allowed-preset=", "--target-receipt=")) for arg in arguments)
+
+
+def test_content_only_cook_needs_no_game_product():
+    _, namespace = CommandRegistry().parse([
+        "cook", "--output-dir", "Build/TestCook", "--content-only", "--configuration", "Release",
+    ])
+    runner = mock.Mock(return_value=report())
+
+    def run():
+        return cook.run(namespace, repository_root=REPOSITORY_ROOT, repository_context=REPOSITORY,
+                        stdout=io.StringIO(), stderr=io.StringIO(), command_runner=runner,
+                        executable_resolver=lambda *_: REPOSITORY_ROOT / "tool.exe")
+
+    assert run() == 0
+    arguments = runner.call_args.args[0]
+    assert "--configuration=Release" in arguments
+    assert not any(arg.startswith(("--allowed-preset=", "--backend-metadata=", "--target-receipt=")) for arg in arguments)
+    namespace.target_receipt = Path("TargetReceipt.json")
+    with pytest.raises(DevToolError, match="--content-only"):
+        run()
+    namespace.target_receipt = None
+    namespace.configuration = None
+    with pytest.raises(DevToolError, match="--configuration"):
+        run()
+    runner.assert_called_once()

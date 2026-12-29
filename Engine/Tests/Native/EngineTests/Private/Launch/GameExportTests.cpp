@@ -3,6 +3,7 @@
 #include "Asset/Cook.h"
 #include "Json/Json.h"
 #include "Misc/RuntimePaths.h"
+#include "Misc/Version.h"
 #include "Plugins/PluginResolution.h"
 #include "Misc/FileHelper.h"
 #include "Plugins/PluginCook.h"
@@ -60,18 +61,18 @@ namespace Durin
                 FPluginResolveRequest Resolve; Resolve.EngineRoot=Engine; Resolve.ProjectFile=Project;
                 Resolve.ProjectFiles={Engine/"Engine.dproject",Project}; Resolve.RuntimeVariant="DurinGame";
                 const auto Selection=ResolvePlugins(Resolve); ASSERT_TRUE(Selection) << Selection.error();
-                FJsonDocument Snapshot; auto S=Snapshot.GetMutableRoot(); S.EnsureObject(); S.SetChildValue("SchemaVersion",1);
-                S.SetChildValue("EngineVersion","fixture"); S.SetChildValue("Platform","Win64"); S.SetChildValue("Architecture","x64"); S.SetChildValue("Configuration","Debug"); S.SetChildValue("ToolchainABI","fixture-abi");
+                FJsonDocument Snapshot; auto S=Snapshot.GetMutableRoot(); S.EnsureObject(); S.SetChildValue("SchemaVersion",2);
+                S.SetChildValue("EngineVersion",GetEngineVersionString()); S.SetChildValue("Platform","Win64"); S.SetChildValue("Architecture","x64"); S.SetChildValue("Configuration","Debug"); S.SetChildValue("ToolchainABI","fixture-abi");
                 S.SetChildValue("Selection",Selection->ManifestJson); S.SetChildValue("ProjectDescriptor",R"({"ProjectName":"Example","BaseModules":[]})");
                 S.SetChildValue("PluginStartupConfig","{}");
                 S.SetChildValue("EngineGameDefaults","{}\n"); S.SetChildValue("Project.yaml","{}\n"); S.SetChildValue("DurinGame.yaml","{}\n"); S.AddArray("Mounts");
                 Write(Cook/"Metadata/ExportEvidence.json",Snapshot.ToString()); Write(Cook/"Content/Shaders/ShaderLibrary.dslb","fixture shader");
                 FJsonDocument Backend; auto B=Backend.GetMutableRoot(); B.EnsureObject(); B.SetChildValue("SchemaVersion",1); B.SetChildValue("Kind","source-stage"); B.SetChildValue("TargetReceipt",(Root/"build/TargetReceipt.json").generic_string()); B.SetChildValue("ArtifactsRoot",(Root/"build").generic_string()); B.SetChildValue("DependenciesRoot",Engine.generic_string());
                 Backend.SaveToFile((Root/"backend.json").generic_string());
-                ASSERT_TRUE(Receipt.Parse(R"({"SchemaVersion":1,"Status":"succeeded","Identity":{"EngineBuild":"fixture","Project":"Example","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"fixture-abi","Target":"DurinLauncher"},"Products":[],"Modules":[],"Inputs":[],"SelectionFingerprint":"fixture","BuildInputs":[],"CookCompatibility":"fixture-compat","Prerequisites":{"SystemPolicy":"win64-system-v1","CRT":"developer-debug-crt","MinimumVersion":"14.44.0.0","Provenance":"fixture-abi","License":"fixture"}})"));
+                ASSERT_TRUE(Receipt.Parse(R"({"SchemaVersion":2,"Status":"succeeded","Identity":{"EngineBuild":"fixture","Project":"Example","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"fixture-abi","Target":"DurinLauncher"},"Products":[],"Modules":[],"Inputs":[],"SelectionFingerprint":"fixture","BuildInputs":[],"Prerequisites":{"SystemPolicy":"win64-system-v1","CRT":"developer-debug-crt","MinimumVersion":"14.44.0.0","Provenance":"fixture-abi","License":"fixture"}})"));
                 AddNativeModule("Core","Engine"); AddNativeModule("DurinLauncher","Engine").GetRef("Linked").AppendValue("Core");
                 AddNativeProduct("Core",Runtime/"DurinGame-Core.dll","Binaries/Win64/DurinGame-Core.dll","NativeLibrary");
-                AddNativeProduct("DurinLauncher",Runtime/"DurinGame.exe","Binaries/Win64/Example.exe","Executable"); CommitReceipt();
+                AddNativeProduct("DurinLauncher",Runtime/"DurinGame.exe","Binaries/Win64/Example.exe","Executable"); PublishReceipt(); CommitCook();
                 auto R=Request.GetMutableRoot(); R.EnsureObject(); R.SetChildValue("ProtocolVersion",1); R.SetChildValue("Kind","request"); R.SetChildValue("RequestId","Test1"); R.SetChildValue("Operation","stage");
                 R.SetChildValue("ProjectFile",Project.generic_string()); R.SetChildValue("EngineRoot",Engine.generic_string()); R.SetChildValue("Platform","Win64"); R.SetChildValue("Configuration","Debug"); R.SetChildValue("Output",Output.generic_string()); R.SetChildValue("Backend","source"); R.SetChildValue("BackendMetadata",(Root/"backend.json").generic_string()); R.SetChildValue("Build","reuse"); R.SetChildValue("Cook","reuse"); R.SetChildValue("Verify",false); R.SetChildValue("Archive",false); R.SetChildValue("CookDirectory",Cook.generic_string());
             }
@@ -94,28 +95,22 @@ namespace Durin
                 P.SetChildValue("Destination",Destination); P.SetChildValue("Kind",Kind); P.SetChildValue("Sha256",FileSha256(File));
                 NativeModule(Module).GetRef("RuntimeFiles").AppendValue(Destination);
             }
-            void CommitReceipt()
+            void PublishReceipt()
             {
                 auto R=Receipt.GetMutableRoot(); auto Products=R.GetRef("Products");
                 for(size_t I=0;I<Products.Num();++I) {auto P=Products.GetRef(I); const auto Ref=P.GetView("Source"); P.SetChildValue("Sha256",FileSha256((Ref.GetView("Root").GetString()=="Engine"?Engine:Root/"build")/Ref.GetView("Path").GetString()));}
-                R.GetRef("Identity").SetChildValue("EngineBuild","fixture:"+FileSha256(Runtime/"DurinGame-Core.dll"));
+                R.GetRef("Identity").SetChildValue("EngineBuild",std::string(GetEngineVersionString())+":"+FileSha256(Runtime/"DurinGame-Core.dll"));
                 auto Inputs=R.AddArray("Inputs"); std::string Fingerprint;
                 for(const auto& [Kind,File]:{std::pair{"Engine",Engine/"Engine.dproject"},std::pair{"Project",Project}})
                 {auto I=Inputs.AppendObject(); I.SetChildValue("Root",Kind); I.SetChildValue("Path",File.filename().generic_string()); const auto Hash=FileSha256(File); I.SetChildValue("Sha256",Hash); Fingerprint+=std::string(Kind)+"/"+File.filename().generic_string()+":"+Hash+"\n";}
                 R.SetChildValue("InputFingerprint",BytesSha256(std::as_bytes(std::span(Fingerprint.data(),Fingerprint.size()))));
                 Write(Root/"build/TargetReceipt.json",Receipt.ToString());
-                CommitCook();
             }
             void CommitCook()
             {
-                std::ifstream File(Cook/"Metadata/ExportEvidence.json",std::ios::binary); const std::string Evidence((std::istreambuf_iterator<char>(File)),{});
-                FJsonDocument TargetEvidence; ASSERT_TRUE(TargetEvidence.Parse(Evidence));
-                TargetEvidence.GetMutableRoot().SetChildValue("GameBuild","fixture:"+FileSha256(Runtime/"DurinGame-Core.dll"));
-                TargetEvidence.GetMutableRoot().SetChildValue("TargetReceiptSha256",FileSha256(Root/"build/TargetReceipt.json"));
-                TargetEvidence.GetMutableRoot().SetChildValue("CookCompatibility","fixture-compat");
-                Write(Cook/"Metadata/ExportEvidence.json",TargetEvidence.ToString());
-                std::string RuntimeJson,Reason; ASSERT_TRUE(MakeRuntimeCookSnapshot(TargetEvidence.ToString(),RuntimeJson,Reason))<<Reason;
-                Write(Cook/"Content/RuntimeCook.json",RuntimeJson);
+                FJsonDocument TargetEvidence; ASSERT_TRUE(TargetEvidence.LoadFromFile(Cook/"Metadata/ExportEvidence.json"));
+                FJsonDocument RuntimeSnapshot; std::string Reason; ASSERT_TRUE(MakeRuntimeCookSnapshot(TargetEvidence.GetRootView(),RuntimeSnapshot,Reason))<<Reason;
+                Write(Cook/"Content/RuntimeCook.json",RuntimeSnapshot.ToString());
                 FCookManifest CM; CM.TargetPlatform=TargetEvidence.GetRootView().GetView("Platform").GetString()=="MacOS"
                     ? ECookTargetPlatform::MacOS : ECookTargetPlatform::Win64; CM.TargetProfile=ECookTargetProfile::Game;
                 for (const auto& [Path,Kind]:{std::pair{"Metadata/ExportEvidence.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Content/RuntimeCook.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Content/Shaders/ShaderLibrary.dslb",ECookManifestEntryKind::ShaderLibrary}})
@@ -180,14 +175,14 @@ namespace Durin
         };
         Write(Runtime/"DurinGame-Core.dll",Image(MH_DYLIB,"/usr/lib/libSystem.B.dylib"));
         Write(Runtime/"DurinGame.exe",Image(MH_EXECUTE,"@rpath/libDurinGame-Core.dylib"));
-        CommitReceipt();
+        PublishReceipt(); CommitCook();
         ASSERT_EQ(Execute(),0) << Events.back();
         EXPECT_TRUE(std::filesystem::exists(Output/"Binaries/MacOS/Example"));
         EXPECT_FALSE(std::filesystem::exists(Output/"RunGame.bat"));
         for (const auto* Import : {"@rpath/missing.dylib", "/build/libDurinGame-Core.dylib"})
         {
             Write(Runtime/"DurinGame.exe",Image(MH_EXECUTE,Import));
-            CommitReceipt();
+            PublishReceipt();
             EXPECT_NE(ExecuteFresh(),0);
             EXPECT_NE(Events.back().find(Import[0]=='@'?"Missing declared dylib":"Non-relocatable Mach-O"),std::string::npos) << Events.back();
         }
@@ -232,24 +227,31 @@ namespace Durin
         Request.GetMutableRoot().SetChildValue("Preview",true);
         EXPECT_EQ(Execute(),3); EXPECT_FALSE(std::filesystem::exists(Output));
     }
-    TEST_F(FGameExportTests, ComponentIsValidatedOncePerProcessAndFailuresAreNotCached)
+    TEST_F(FGameExportTests, PrebuiltReceiptRemainsSealedAfterComponentAdmission)
     {
+        Request.GetMutableRoot().SetChildValue("Backend","prebuilt");
         const auto Component=Root/"ExportComponent.json", Worker=Root/"worker.exe";
         Write(Worker,"worker");
         FJsonDocument B; ASSERT_TRUE(B.LoadFromFile(Root/"backend.json"));
+        B.GetMutableRoot().SetChildValue("Kind","prebuilt-stage");
+        B.GetMutableRoot().SetChildValue("CookDirectory","cook");
         B.GetMutableRoot().SetChildValue("Component",Component.generic_string()); Write(Root/"backend.json",B.ToString());
         FJsonDocument C; auto V=C.GetMutableRoot(); V.EnsureObject();
-        V.SetChildValue("SchemaVersion",1); V.SetChildValue("ProtocolVersion",1); V.SetChildValue("Name","DurinExportTool");
+        V.SetChildValue("SchemaVersion",2); V.SetChildValue("ProtocolVersion",1); V.SetChildValue("Name","DurinExportTool");
         V.SetChildValue("Worker","worker.exe"); V.SetChildValue("BackendMetadata","backend.json");
         auto Files=V.AddArray("Files");
-        for(const auto* Name:{"worker.exe","backend.json"}) {auto F=Files.AppendObject(); F.SetChildValue("Path",Name); F.SetChildValue("Sha256",FileSha256(Root/Name));}
+        for(const auto* Name:{"worker.exe","backend.json","build/TargetReceipt.json","cook/CookManifest.bin"}) {auto F=Files.AppendObject(); F.SetChildValue("Path",Name); F.SetChildValue("Sha256",FileSha256(Root/Name));}
         Write(Component,C.ToString()); Write(Worker,"corrupt");
         Request.GetMutableRoot().SetChildValue("Preview",true);
         EXPECT_EQ(Execute(),3);
         Write(Worker,"worker"); ASSERT_EQ(Execute(),0) << Events.back();
         // Simulate inventory access becoming unavailable after admission: cached immutable metadata is reused.
         std::filesystem::remove(Worker); std::filesystem::remove(Component);
-        EXPECT_EQ(Execute(),0);
+        Request.GetMutableRoot().SetChildValue("Preview",false);
+        ASSERT_EQ(Execute(),0) << Events.back();
+        Write(Root/"build/TargetReceipt.json",Receipt.ToString()+"\n");
+        EXPECT_NE(ExecuteFresh(),0);
+        EXPECT_NE(Events.back().find("rebundle"),std::string::npos) << Events.back();
     }
     TEST_F(FGameExportTests, ExportUsesFreshDirectoryAndBindsCompletionMarker)
     {
@@ -373,21 +375,78 @@ namespace Durin
         EXPECT_TRUE(ReadRuntimePathContext(Output/"Runtime.json",Output/"Binaries/Win64/Example.exe",false));
         EXPECT_FALSE(std::filesystem::exists(Output/"Example.dproject"));
     }
-    TEST_F(FGameExportTests, ChangedTargetReceiptRequiresRecookAndPreservesCommittedOutput)
+    TEST_F(FGameExportTests, StageReusesOneCookAcrossReceiptEncodingAndCompatibleRebuild)
     {
-        ASSERT_EQ(Execute(),0) << Events.back();
-        const auto Previous=FileSha256(Output/"Runtime.json");
-        // Even an equivalent re-encoded receipt differs from the captured Cook input.
-        Write(Root/"build/TargetReceipt.json",Receipt.ToString()+"\n");
-        EXPECT_NE(ExecuteFresh(),0);
-        EXPECT_EQ(FileSha256(Output/"Runtime.json"),Previous);
-        EXPECT_NE(Events.back().find("Cook target receipt differs"),std::string::npos);
+        const auto OriginalManifest=FileSha256(Cook/"CookManifest.bin");
+        const auto OriginalEvidence=FileSha256(Cook/"Metadata/ExportEvidence.json");
+        const auto ReceiptFile=Root/"build/TargetReceipt.json";
+        const auto Shader=Cook/"Content/Shaders/ShaderLibrary.dslb";
+        const auto OriginalShader=FileSha256(Shader);
+        const auto OriginalRuntime=FileSha256(Cook/"Content/RuntimeCook.json");
+        for (const bool Rebuild:{false,true})
+        {
+            if (Rebuild)
+            {
+                Write(Runtime/"DurinGame-Core.dll",EmptyPE()+"compatible rebuild");
+                PublishReceipt();
+            }
+            else Write(ReceiptFile,Receipt.ToString()+"\n");
+            const auto Delivery=Root/(Rebuild?"rebuilt-game":"reencoded-game");
+            Request.GetMutableRoot().SetChildValue("Output",Delivery.generic_string());
+            ASSERT_EQ(Execute(),0) << Events.back();
+            EXPECT_EQ(FileSha256(Delivery/"Content/Shaders/ShaderLibrary.dslb"),OriginalShader);
+            EXPECT_EQ(FileSha256(Delivery/"Binaries/Win64/DurinGame-Core.dll"),FileSha256(Runtime/"DurinGame-Core.dll"));
+            EXPECT_EQ(FileSha256(std::filesystem::path(Delivery.generic_string()+".evidence")/"AvailabilityReceipt.json"),FileSha256(ReceiptFile));
+        }
+        EXPECT_EQ(FileSha256(Cook/"CookManifest.bin"),OriginalManifest);
+        EXPECT_EQ(FileSha256(Cook/"Metadata/ExportEvidence.json"),OriginalEvidence);
+        EXPECT_EQ(FileSha256(Cook/"Content/RuntimeCook.json"),OriginalRuntime);
+        EXPECT_EQ(FileSha256(Shader),OriginalShader);
     }
+
+    TEST_F(FGameExportTests, AvailabilityReceiptChangedDuringStageLeavesNoMarker)
+    {
+        bool Changed=false;
+        const auto Code=Execute({},[&](std::string_view Event) {
+            if (!Changed && Event.find("Content/Shaders/ShaderLibrary.dslb")!=std::string_view::npos)
+            {
+                Changed=true;
+                Write(Root/"build/TargetReceipt.json",Receipt.ToString()+"\n");
+            }
+        });
+        ASSERT_TRUE(Changed);
+        EXPECT_NE(Code,0);
+        EXPECT_FALSE(std::filesystem::exists(Output/"ExportComplete.json"));
+        ASSERT_FALSE(Events.empty());
+        EXPECT_NE(Events.back().find("Availability receipt changed"),std::string::npos);
+    }
+
+    TEST_F(FGameExportTests, ObsoleteAndMixedEvidenceRequiresRegeneration)
+    {
+        FJsonDocument Snapshot;
+        ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"Metadata/ExportEvidence.json"));
+        for (const bool Mixed:{false,true})
+        {
+            for (auto* Document:{&Receipt,&Snapshot})
+            {
+                Document->GetMutableRoot().SetChildValue("SchemaVersion",Mixed?2:1);
+                if (Mixed) Document->GetMutableRoot().SetChildValue("Unexpected",true);
+            }
+            Write(Root/"build/TargetReceipt.json",Receipt.ToString());
+            EXPECT_NE(ExecuteFresh(),0);
+            FJsonDocument RuntimeSnapshot; std::string Reason;
+            EXPECT_FALSE(MakeRuntimeCookSnapshot(Snapshot.GetRootView(),RuntimeSnapshot,Reason));
+        }
+    }
+
     TEST_F(FGameExportTests, PrebuiltRequiresMatchingReceiptAndCompleteGameInputs)
     {
         const auto ReceiptPath=Root/"build/TargetReceipt.json";
-        Write(Root/"Other.json",Receipt.ToString()+"\n");
-        EXPECT_FALSE(CopyPrebuiltCook(Cook,Root/"Other.json",Output));
+        Receipt.GetMutableRoot().GetRef("Identity").SetChildValue("Configuration","Release");
+        Write(Root/"Other.json",Receipt.ToString());
+        const auto Rejected=CopyPrebuiltCook(Cook,Root/"Other.json",Output);
+        ASSERT_FALSE(Rejected);
+        EXPECT_NE(Rejected.error().find("Wrong receipt"),std::string::npos);
         EXPECT_FALSE(std::filesystem::exists(Output/"CookManifest.bin"));
         const auto File=Cook/"CookManifest.bin";
         FCookManifest Original;
@@ -491,12 +550,22 @@ namespace Durin
         EXPECT_NE(Events.back().find("conflicting cooked package"), std::string::npos);
     }
 
-    TEST_F(FGameExportTests, CorruptCookAndChangedSelectionPreserveCommittedOutput)
+    TEST_F(FGameExportTests, CorruptCookPreservesCommittedOutput)
     {
-        Write(Output/"previous","keep"); Write(Cook/"Content/Shaders/ShaderLibrary.dslb","corrupt");
-        EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
-        Write(Project,R"({"ProjectName":"Changed","BaseModules":[]})"); EXPECT_NE(ExecuteFresh(),0);
-        EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
+        ASSERT_EQ(Execute(),0) << Events.back();
+        const auto Previous=FileSha256(Output/"Runtime.json");
+        Write(Cook/"Content/Shaders/ShaderLibrary.dslb","corrupt");
+        EXPECT_NE(ExecuteFresh(),0);
+        EXPECT_EQ(FileSha256(Output/"Runtime.json"),Previous);
+        ASSERT_FALSE(Events.empty());
+        EXPECT_NE(Events.back().find("ShaderLibrary.dslb"),std::string::npos);
+    }
+    TEST_F(FGameExportTests, ChangedProjectDescriptorRequiresRecook)
+    {
+        Write(Project,R"({"ProjectName":"Example","BaseModules":["NewModule"]})");
+        EXPECT_NE(Execute(),0);
+        ASSERT_FALSE(Events.empty());
+        EXPECT_NE(Events.back().find("Project changed since Cook"),std::string::npos);
     }
     TEST_F(FGameExportTests, ChangedPluginStartupConfigurationRequiresRecook)
     {
@@ -527,7 +596,7 @@ namespace Durin
         AddNativeProduct("Core",Runtime/"leaf.dll","Binaries/Win64/leaf.dll","NativeLibrary");
         for (bool Delay:{false,true})
         {
-            Write(Runtime/"DurinGame-Core.dll",ImportPE(Delay)); CommitReceipt();
+            Write(Runtime/"DurinGame-Core.dll",ImportPE(Delay)); PublishReceipt();
             if(std::filesystem::exists(Output)) { Testing::RemoveTestWorkDirectory(Output); Testing::RemoveTestWorkDirectory(std::filesystem::path(Output.generic_string()+".evidence")); }
             ASSERT_EQ(Execute(),0) << Events.back();
             const auto Staged=Output/"Binaries/Win64";
@@ -581,20 +650,20 @@ namespace Durin
         auto Water=AddNativeModule("Water","Water"); Water.GetRef("Linked").AppendValue("Core");
         Water.SetChildValue("Phase","Providers"); Water.SetChildValue("Binary","Binaries/Win64/Water.dll");
         AddNativeProduct("Water",Inventory.parent_path()/"Runtime/Water.dll","Binaries/Win64/Water.dll","NativeLibrary");
-        AddNativeProduct("Water",Inventory.parent_path()/"Runtime/native.dll","Binaries/Win64/native.dll","NativeLibrary"); CommitReceipt();
+        AddNativeProduct("Water",Inventory.parent_path()/"Runtime/native.dll","Binaries/Win64/native.dll","NativeLibrary"); PublishReceipt();
         Write(Inventory,"not a valid legacy inventory");
         ASSERT_EQ(Execute(),0) << Events.back();
         const auto Previous=FileSha256(Output/"Runtime.json"),Original=Receipt.ToString();
-        const auto RejectReceipt=[&] {Write(Root/"build/TargetReceipt.json",Receipt.ToString()); CommitCook(); EXPECT_NE(ExecuteFresh(),0); EXPECT_EQ(FileSha256(Output/"Runtime.json"),Previous); ASSERT_TRUE(Receipt.Parse(Original));};
+        const auto RejectReceipt=[&] {Write(Root/"build/TargetReceipt.json",Receipt.ToString()); EXPECT_NE(ExecuteFresh(),0); EXPECT_EQ(FileSha256(Output/"Runtime.json"),Previous); ASSERT_TRUE(Receipt.Parse(Original));};
         NativeModule("Water").SetChildValue("Phase","EngineReady"); RejectReceipt();
         NativeModule("Water").SetChildValue("Binary","Binaries/Win64/Missing.dll"); RejectReceipt();
         auto BuiltInputs=Receipt.GetMutableRoot().GetRef("BuildInputs");
         for(size_t I=0;I<BuiltInputs.Num();++I) if(BuiltInputs.GetView(I).GetView("Path").GetString().starts_with("Plugin/Water")) {BuiltInputs.GetRef(I).SetChildValue("Hash","stale"); break;}
-        RejectReceipt(); CommitReceipt();
+        RejectReceipt(); PublishReceipt();
         FJsonDocument RuntimeManifest; ASSERT_TRUE(RuntimeManifest.LoadFromFile(Output/"Runtime.json"));
         const auto View=RuntimeManifest.GetRootView(); EXPECT_EQ(View.GetView("Plugins").GetView(0).GetString(),"Water"); EXPECT_EQ(View.GetView("Binaries").Num(),1u);
         FPluginResolution Admitted; std::vector<FAdmittedPluginBinary> Binaries; FPluginResources Resources; std::string Error;
-        const FPluginBuildIdentity Host{"fixture:"+FileSha256(Runtime/"DurinGame-Core.dll"),"Win64","x64","Debug","DurinGame","fixture-abi"};
+        const FPluginBuildIdentity Host{std::string(GetEngineVersionString())+":"+FileSha256(Runtime/"DurinGame-Core.dll"),"Win64","x64","Debug","DurinGame","fixture-abi"};
         EXPECT_TRUE(ReadPluginRuntimeInventory(Output/"Runtime.json","",Host,Admitted,Binaries,Resources,Error)) << Error;
         EXPECT_EQ(Binaries.size(),1u);
         std::filesystem::remove(Inventory.parent_path()/"Runtime/native.dll"); EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"Runtime.json"));
@@ -636,12 +705,10 @@ namespace Durin
         const auto Evidence=std::filesystem::path(Output.generic_string()+".evidence");
         ASSERT_TRUE(std::filesystem::is_directory(Evidence));
         EXPECT_TRUE(std::filesystem::is_regular_file(Evidence/"ExportEvidence.json"));
-        EXPECT_TRUE(std::filesystem::is_regular_file(Evidence/"TargetReceipt.json"));
         FJsonDocument Selected; ASSERT_TRUE(Selected.LoadFromFile(Evidence/"TargetReceipt.json"));
-        EXPECT_EQ(Selected.GetRootView().GetView("CookCompatibility").GetString(),Receipt.GetRootView().GetView("CookCompatibility").GetString());
+        EXPECT_EQ(Selected.GetRootView().GetView("Identity").GetView("EngineBuild").GetString(),Receipt.GetRootView().GetView("Identity").GetView("EngineBuild").GetString());
         Request.GetMutableRoot().SetChildValue("Output",(Root/"RenamedExport").generic_string()); ASSERT_EQ(Execute(),0);
         FJsonDocument A,B; ASSERT_TRUE(A.LoadFromFile(Output/"Runtime.json")); ASSERT_TRUE(B.LoadFromFile(Root/"RenamedExport/Runtime.json"));
-        EXPECT_EQ(A.GetRootView().GetView("ApplicationId").GetString(),B.GetRootView().GetView("ApplicationId").GetString());
         EXPECT_EQ(A.ToString(),B.ToString());
     }
     TEST_F(FGameExportTests, MissingFrozenConfigOrRuntimeSnapshotPreservesOutput)
@@ -655,7 +722,7 @@ namespace Durin
         AddNativeModule("Dynamic","Engine").GetRef("Linked").AppendValue("Core");
         NativeModule("DurinLauncher").GetRef("Dynamic").AppendValue("Dynamic");
         AddNativeProduct("Dynamic",Runtime/"Dynamic.dll","Binaries/Win64/Dynamic.dll","NativeLibrary");
-        AddNativeProduct("Dynamic",Runtime/"payload.bin","Resources/payload.bin","RuntimeData"); CommitReceipt();
+        AddNativeProduct("Dynamic",Runtime/"payload.bin","Resources/payload.bin","RuntimeData"); PublishReceipt();
         ASSERT_EQ(Execute(),0)<<Events.back();
         EXPECT_TRUE(std::filesystem::exists(Output/"Binaries/Win64/Dynamic.dll"));
         EXPECT_TRUE(std::filesystem::exists(Output/"Resources/payload.bin"));
@@ -668,7 +735,7 @@ namespace Durin
     TEST_F(FGameExportTests, ReceiptRejectsWrongIdentityMissingEdgesEditorAndInactiveOwners)
     {
         Write(Output/"previous","keep"); const auto Original=Receipt.ToString();
-        const auto Reject=[&] { Write(Root/"build/TargetReceipt.json",Receipt.ToString()); CommitCook(); EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"previous")); ASSERT_TRUE(Receipt.Parse(Original)); };
+        const auto Reject=[&] { Write(Root/"build/TargetReceipt.json",Receipt.ToString()); EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"previous")); ASSERT_TRUE(Receipt.Parse(Original)); };
         Receipt.GetMutableRoot().GetRef("Identity").SetChildValue("ToolchainABI","wrong"); Reject();
         NativeModule("Core").SetChildValue("Host","Editor"); Reject();
         NativeModule("Core").GetRef("Dynamic").AppendValue("Absent"); Reject();
@@ -680,18 +747,18 @@ namespace Durin
     }
     TEST_F(FGameExportTests, UndeclaredImportsNeverAuthorizeFilesFoundBesideTheExecutable)
     {
-        Write(Runtime/"leaf.dll",EmptyPE()); Write(Runtime/"DurinGame-Core.dll",ImportPE(false)); CommitReceipt();
+        Write(Runtime/"leaf.dll",EmptyPE()); Write(Runtime/"DurinGame-Core.dll",ImportPE(false)); PublishReceipt();
         Write(Output/"previous","keep"); EXPECT_NE(ExecuteFresh(),0);
         EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
         EXPECT_NE(Events.back().find("Missing declared native dependency"),std::string::npos);
-        AddNativeProduct("Core",Runtime/"leaf.dll","Binaries/Win64/leaf.dll","RuntimeData"); CommitReceipt();
+        AddNativeProduct("Core",Runtime/"leaf.dll","Binaries/Win64/leaf.dll","RuntimeData"); PublishReceipt();
         EXPECT_NE(ExecuteFresh(),0); EXPECT_NE(Events.back().find("Missing declared native dependency"),std::string::npos);
     }
 
     TEST_F(FGameExportTests, WrongPEMachineCannotMasqueradeAsAnX64Receipt)
     {
         auto Binary=EmptyPE(); const uint16 Machine=0x14c; std::memcpy(Binary.data()+68,&Machine,2);
-        Write(Runtime/"DurinGame-Core.dll",Binary); CommitReceipt(); Write(Output/"previous","keep");
+        Write(Runtime/"DurinGame-Core.dll",Binary); PublishReceipt(); Write(Output/"previous","keep");
         EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
         EXPECT_NE(Events.back().find("x64 PE machine"),std::string::npos);
     }
@@ -701,7 +768,7 @@ namespace Durin
         Write(Output/"previous","keep"); Write(Runtime/"data.bin","native data"); const auto Original=Receipt.ToString();
         for(const auto* Destination:{"Config/DurinGame.yaml","Content/Shaders/ShaderLibrary.dslb"})
         {
-            AddNativeProduct("Core",Runtime/"data.bin",Destination,"RuntimeData"); CommitReceipt();
+            AddNativeProduct("Core",Runtime/"data.bin",Destination,"RuntimeData"); PublishReceipt();
             EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::is_regular_file(Output/"previous"));
             EXPECT_NE(Events.back().find("Colliding delivery destination"),std::string::npos);
             ASSERT_TRUE(Receipt.Parse(Original));
