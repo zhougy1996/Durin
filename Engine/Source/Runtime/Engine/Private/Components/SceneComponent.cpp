@@ -88,10 +88,11 @@ namespace Durin
 			&& IsRelativeTransformProperty(Event.MemberProperty->NamePrivate)) UpdateComponentToWorld();
 	}
 
-	auto DSceneComponent::Serialize(FArchive& Ar) -> void
+	auto DSceneComponent::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		auto* Previous = GetAttachParent();
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 		if (Ar.IsLoading() && Ar.IsTransacting() && Previous && Previous != GetAttachParent())
 			Previous->RemoveAttachChild(this);
 	}

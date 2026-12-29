@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "DObject/Archive.h"
 
@@ -25,9 +26,10 @@ namespace Durin::TexturePrivate
 {
 	// The caller supplies the historical wire owner; storage ownership must not
 	// change the native field identity or the family-specific payload codec.
-	inline auto SerializeCookedPlatformData(FArchive& Ar, FBulkData& CookedData,
+	inline auto SerializeCookedPlatformData(FStructuredArchive::FRecord& Record, FBulkData& CookedData,
 		const DTexture& Texture, FName WireOwner, std::string_view Family) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if ((Ar.GetTarget().Platform != "Win64"
 				&& Ar.GetTarget().Platform != "MacOS")
 			|| Ar.GetTarget().Profile != "Game")
@@ -47,9 +49,8 @@ namespace Durin::TexturePrivate
 			}
 			Value = &Prepared->Primary;
 		}
-		auto Field = EnterArchiveField(Ar, {WireOwner,
-			FName("PlatformData"), FArchiveLogicalTypeDescriptor::BulkData()});
-		Value->Serialize(Ar, {.Alignment = TexturePayloadAlignment,
+		SerializeBulkField(Record, {WireOwner,
+			FName("PlatformData"), FArchiveLogicalTypeDescriptor::BulkData()}, *Value, {.Alignment = TexturePayloadAlignment,
 			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 	}
 

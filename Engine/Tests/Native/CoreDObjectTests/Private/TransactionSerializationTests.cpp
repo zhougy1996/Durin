@@ -1,4 +1,5 @@
 #include "DObject/TransactionDiff.h"
+#include "DObject/Archive.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
@@ -64,23 +65,21 @@ namespace
 			}();
 			return Class;
 		}
-		auto Serialize(FArchive& Ar) -> void override
+		auto Serialize(FStructuredArchive::FRecord& Record) -> void override
 		{
+			auto& Ar = Record.GetArchive();
 			if (CaptureTrace && Ar.IsSaving()) CaptureTrace->push_back("serialize");
-			DObject::Serialize(Ar);
+			DObject::Serialize(Record);
 			{
 				auto Type = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
 				Type.NativeFieldVersion = NativeVersion;
-				auto Field = EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "Native", Type});
-				Ar << Native;
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Native", Type}, Native);
 			}
 			{
-				auto Field = EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "NativeHard", FArchiveLogicalTypeDescriptor::Object()});
-				SerializeArchiveObjectReference(Ar, NativeHard);
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeHard", FArchiveLogicalTypeDescriptor::Object()}, NativeHard);
 			}
 			{
-				auto Field = EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "NativeWeak", FArchiveLogicalTypeDescriptor::WeakObject()});
-				SerializeArchiveWeakObjectReference(Ar, NativeWeak.GetBase());
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeWeak", FArchiveLogicalTypeDescriptor::WeakObject()}, NativeWeak.GetBase());
 			}
 			Ar << RawNative;
 		}

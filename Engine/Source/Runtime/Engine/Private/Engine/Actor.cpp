@@ -694,8 +694,9 @@ namespace Durin
 			NotifyComponentsVisibilityChanged();
 	}
 
-	auto AActor::Serialize(FArchive& Ar) -> void
+	auto AActor::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (Ar.GetPurpose() == EArchivePurpose::Duplicate && Ar.GetDuplicateMode() == EDuplicateMode::PIE)
 		{
 			// Visit even unreferenced components for PIE. PostLoad rebuilds live ownership.
@@ -707,9 +708,15 @@ namespace Durin
 					if (Component && !Component->HasAnyObjectFlags(EObjectFlags::Transient))
 						Components.push_back(Component.Get());
 			}
-			SerializeBoundedSequence(Ar, Components, Ar.GetRemainingPayloadBytes(), SerializeArchiveObjectReference);
+			uint64 Count = Components.size();
+			using Type = FArchiveLogicalTypeDescriptor;
+			SerializeArrayField(Record, {StaticClass()->GetQualifiedName(), "OwnedComponents", Type::Array(Type::Object())},
+				Count, Ar.GetRemainingPayloadBytes(), [&](auto& Item, uint64 Index) {
+					DObject* Component = Ar.IsSaving() ? Components[Index] : nullptr;
+					Item << Component;
+				});
 		}
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
 		{
 			PendingDuplicateMode = Ar.GetDuplicateMode();

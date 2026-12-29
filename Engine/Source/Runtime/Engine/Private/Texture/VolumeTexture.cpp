@@ -150,10 +150,10 @@ namespace Durin
 		PlatformData = std::move(Data);
 	}
 
-	auto DVolumeTexture::SerializeCooked(FArchive& Ar) -> void
+	auto DVolumeTexture::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
-		Super::SerializeCooked(Ar);
-		TexturePrivate::SerializeCookedPlatformData(Ar, GetMutableCookedPlatformData(),
+		Super::SerializeCooked(Record);
+		TexturePrivate::SerializeCookedPlatformData(Record, GetMutableCookedPlatformData(),
 			*this, FName("Durin::DVolumeTexture"), "VolumeTexture");
 	}
 

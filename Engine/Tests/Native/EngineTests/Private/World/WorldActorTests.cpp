@@ -37,11 +37,12 @@ namespace
 		}
 
 		Durin::FWeakObjectPtr WeakTarget;
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
-			AActor::Serialize(Ar);
+			auto& Ar = Record.GetArchive();
+			AActor::Serialize(Record);
 			if (Ar.GetPurpose() == Durin::EArchivePurpose::Duplicate)
-				Durin::SerializeArchiveWeakObjectReference(Ar, WeakTarget);
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "WeakTarget", Durin::FArchiveLogicalTypeDescriptor::WeakObject()}, WeakTarget);
 		}
 
 		std::vector<std::pair<Durin::FActorGeneratedComponentKey, Durin::DClass*>> Desired;
@@ -353,7 +354,7 @@ TEST(FWorldActorTests, PIEVisitsUnreferencedNativeComponentsButSkipsGeneratedCom
 	FComponentWriter Writer(Bytes);
 	{
 		auto Scope = Writer.EnterObject(*Actor);
-		Actor->Serialize(Writer);
+		Writer.SerializeObject(*Actor);
 	}
 	ASSERT_FALSE(Writer.IsError());
 	EXPECT_EQ(std::ranges::count(Writer.References, Loose), 1);

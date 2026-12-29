@@ -1,4 +1,5 @@
 #include "Profiling/Profiling.h"
+#include "DObject/Archive.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshInputTask.h"
@@ -198,10 +199,11 @@ namespace Durin
 
 	}
 
-	auto DStaticMesh::Serialize(FArchive& Ar) -> void
+	auto DStaticMesh::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (!FStaticMeshSourceVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 	}
 
 	namespace
@@ -325,15 +327,16 @@ namespace Durin
 		return {};
 	}
 
-	auto DStaticMesh::SerializeCooked(FArchive& Ar) -> void
+	auto DStaticMesh::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		auto* Prepared = Ar.IsSaving() ? FCookedPlatformData::Find(*this, Ar.GetTarget()) : nullptr;
 		if (Ar.IsSaving() && !Prepared)
 		{
 			Ar.Fail(EArchiveFailureCode::InvalidData, "StaticMesh serialization requires current prepared Cook data.");
 			return;
 		}
-		Super::SerializeCooked(Ar);
+		Super::SerializeCooked(Record);
 		if (Ar.IsError()) return;
 		if (!ParseTargetPlatform(Ar.GetTarget().Platform) || Ar.GetTarget().Profile != "Game")
 		{
@@ -347,15 +350,13 @@ namespace Durin
 			RenderField = &Prepared->Primary; CollisionField = &Prepared->Collision;
 		}
 		{
-			auto Field = EnterArchiveField(Ar, {FName("Durin::DStaticMesh"),
-				FName("CollisionData"), FArchiveLogicalTypeDescriptor::BulkData()});
-			CollisionField->Serialize(Ar, {.Alignment = EditorBulkDataExternalAlignment,
+			SerializeBulkField(Record, {FName("Durin::DStaticMesh"),
+				FName("CollisionData"), FArchiveLogicalTypeDescriptor::BulkData()}, *CollisionField, {.Alignment = EditorBulkDataExternalAlignment,
 				.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 		}
 		{
-			auto Field = EnterArchiveField(Ar, {FName("Durin::DStaticMesh"),
-				FName("RenderData"), FArchiveLogicalTypeDescriptor::BulkData()});
-			RenderField->Serialize(Ar, {.Alignment = EditorBulkDataExternalAlignment,
+			SerializeBulkField(Record, {FName("Durin::DStaticMesh"),
+				FName("RenderData"), FArchiveLogicalTypeDescriptor::BulkData()}, *RenderField, {.Alignment = EditorBulkDataExternalAlignment,
 				.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 		}
 	}

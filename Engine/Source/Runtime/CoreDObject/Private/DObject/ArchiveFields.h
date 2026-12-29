@@ -14,17 +14,6 @@ namespace Durin::Private
 
 	auto BuildUniqueMapKeys(FArchive& Ar, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys*;
 
-	// Reflected package containers can consume the payload after its count.
-	// Entry addresses and array bytes are borrowed for the duration of each call.
-	struct IContainerCapture
-	{
-		virtual auto WriteNumericArray(FByteView Bytes) -> void = 0;
-		// Return ordered keys only if individual key and value scopes are needed.
-		virtual auto PrepareMap(const FMapProperty& Property, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys* = 0;
-	protected:
-		~IContainerCapture() = default;
-	};
-
 	// Persisted field keys use display spelling and lexical numeric suffixes.
 	// Borrow the pooled text for ordinary names instead of formatting every comparison.
 	struct FArchiveFieldKey

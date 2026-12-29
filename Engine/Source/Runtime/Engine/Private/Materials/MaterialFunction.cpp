@@ -142,10 +142,11 @@ namespace Durin
 	}
 #endif
 
-	auto DMaterialFunction::Serialize(FArchive& Ar) -> void
+	auto DMaterialFunction::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialFunctionVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!Ar.IsError() && !IsTemplateObject() && Ar.IsSaving() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 		{

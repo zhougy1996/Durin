@@ -50,12 +50,13 @@ namespace Durin
 		{ ++ConstructionCount; SetRelativeLocation({3.0, 0.0, 0.0}); }
 		TWeakObjectPtr<DObject> Peer;
 		inline static bool RejectRead = false;
-		auto Serialize(FArchive& Ar) -> void override
+		auto Serialize(FStructuredArchive::FRecord& Record) -> void override
 		{
-			Super::Serialize(Ar);
+			auto& Ar = Record.GetArchive();
+			Super::Serialize(Record);
 			if (Ar.GetPurpose() != EArchivePurpose::EditableCopy && Ar.GetPurpose() != EArchivePurpose::Duplicate) return;
 			auto* Value = Peer.Get();
-			SerializeArchiveObjectReference(Ar, Value);
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "Peer", FArchiveLogicalTypeDescriptor::Object()}, Value);
 			if (Ar.IsLoading())
 			{
 				if (RejectRead) Ar.SetError("Rejected test component");

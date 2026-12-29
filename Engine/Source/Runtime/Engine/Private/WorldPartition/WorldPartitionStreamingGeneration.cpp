@@ -17,7 +17,7 @@ namespace Durin::WorldPartition
 		{
 		public:
 			explicit FActorReferences(bool RetainEditorOnly) : FObjectArchive({.Purpose = EArchivePurpose::AuthoredPackage,
-				.Capabilities = EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+				.Capabilities = EArchiveCapability::RawBytes
 					| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences | EArchiveCapability::Position,
 				.bPersistent = true, .bFilterEditorOnly = !RetainEditorOnly}) {}
 			std::vector<DObject*> Targets;
@@ -109,7 +109,7 @@ namespace Durin::WorldPartition
 			FActorReferences References(RetainEditorOnly);
 			{
 				auto Scope = References.EnterObject(*Object);
-				Object->Serialize(References);
+				References.SerializeObject(*Object);
 			}
 			if (References.IsError()) throw std::runtime_error("Cannot inspect hard references on " + Object->GetObjectPath());
 			const auto From = Actors.find(Source);

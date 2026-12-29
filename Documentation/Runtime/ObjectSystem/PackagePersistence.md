@@ -81,7 +81,9 @@ provides detached read-back.
 CoreDObject interns immutable property types. Each `FPropertyTypeName` is a
 four-byte process-local handle. Zero denotes an empty handle. Capture maps
 archive descriptors directly to tag types, preserving declared enum signedness,
-native Struct versions and the reflected Bool correction. Struct types identify
+native Struct versions and fixed dimensions. Reflected Bool uses its own
+tag. A native Boolean with an unsigned eight-bit descriptor uses U8 and
+accepts only zero or one. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
 

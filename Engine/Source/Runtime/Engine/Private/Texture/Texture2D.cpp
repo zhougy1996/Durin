@@ -82,10 +82,10 @@ namespace Durin
 
 	DTexture2D::~DTexture2D() = default;
 
-	auto DTexture2D::SerializeCooked(FArchive& Ar) -> void
+	auto DTexture2D::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
-		Super::SerializeCooked(Ar);
-		TexturePrivate::SerializeCookedPlatformData(Ar, GetMutableCookedPlatformData(),
+		Super::SerializeCooked(Record);
+		TexturePrivate::SerializeCookedPlatformData(Record, GetMutableCookedPlatformData(),
 			*this, FName("Durin::DTexture2D"), "Texture2D");
 	}
 

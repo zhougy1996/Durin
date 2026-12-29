@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #if DURIN_WITH_EDITOR
 #include "DObject/CookLifecycle.h"
 #endif
@@ -363,7 +364,7 @@ namespace Durin
 		ENGINE_API auto GetMaterialContentRevision() const -> uint64;
 #endif
 
-		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
+		ENGINE_API auto SerializeCooked(FStructuredArchive::FRecord& Record) -> void override;
 #if DURIN_WITH_EDITOR
 		ENGINE_API auto OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void override;
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "EngineAPI.h"
 #include "Engine/EndPlayReason.h"
@@ -114,7 +115,7 @@ namespace Durin
 		ENGINE_API virtual auto Tick(float DeltaSeconds) -> void;
 		ENGINE_API virtual auto EndPlay(EEndPlayReason Reason) -> void;
 		ENGINE_API auto BeginDestroy() -> void override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto Modify(bool bAlwaysMarkDirty = true) -> bool override;
 		ENGINE_API auto CanEditChange(const FProperty* Property) const -> bool override;

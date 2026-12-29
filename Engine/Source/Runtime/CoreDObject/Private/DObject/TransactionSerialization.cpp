@@ -147,8 +147,9 @@ namespace Durin
 				}
 				Available.push_back(Include);
 			}
-			auto OnLeaveField() -> void override
+			auto OnLeaveValue(EPropertyVisitorSegmentKind Kind) -> void override
 			{
+				if (Kind != EPropertyVisitorSegmentKind::Field) return;
 				if (Available.size() == 1 && !bOmittedRoot && !Fields.empty()) Fields.back().End = Tell();
 				if (!Available.empty()) Available.pop_back();
 			}
@@ -341,8 +342,13 @@ namespace Durin
 				auto Scope = Writer.EnterObject(Object);
 				if (!Writer.IsError())
 				{
-					if (SnapshotProperties) SerializeDObjectProperties(Writer, Object);
-					else Object.Serialize(Writer);
+					if (SnapshotProperties)
+					{
+						FStructuredArchive Structured(Writer.GetFormatter());
+						auto Record = Structured.Open().EnterRecord();
+						SerializeDObjectProperties(Record, Object);
+					}
+					else Writer.SerializeObject(Object);
 				}
 			}
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
@@ -407,7 +413,7 @@ namespace Durin
 		auto Excluded = Capture.SerializationContext->ExcludedMembers;
 		FSerializedObjectDataReader Reader(Object, Capture, Excluded);
 		Reader.RestoreMetadata();
-		{ auto Scope = Reader.EnterObject(Object); if (!Reader.IsError()) Object.Serialize(Reader); }
+		{ auto Scope = Reader.EnterObject(Object); if (!Reader.IsError()) Reader.SerializeObject(Object); }
 		if (!Reader.IsError() && (Reader.GetRemainingPayloadBytes() != 0 || Reader.Schema != Capture.SerializationContext->Schema))
 			Reader.SetError("Transaction object state did not consume its complete matching schema.");
 		if (Reader.IsError()) throw std::runtime_error(std::string(Reader.GetError()));

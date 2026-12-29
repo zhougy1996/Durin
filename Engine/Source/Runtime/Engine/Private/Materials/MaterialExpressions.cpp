@@ -429,16 +429,18 @@ namespace Durin
 	}
 #endif
 
-	auto DMaterialExpressionSetMaterialAttributes::Serialize(FArchive& Ar) -> void
+	auto DMaterialExpressionSetMaterialAttributes::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (!FMaterialOutputVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 	}
 
-	auto DMaterialExpressionMakeMaterialAttributes::Serialize(FArchive& Ar) -> void
+	auto DMaterialExpressionMakeMaterialAttributes::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (!FMaterialOutputVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 	}
 
 	auto GetMaterialDomainInputProperties(EMaterialDomain Domain) -> std::span<const EMaterialProperty>

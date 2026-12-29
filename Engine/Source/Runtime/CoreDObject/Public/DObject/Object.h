@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "CoreDObjectAPI.h"
 #include "DObject/DObjectFwd.h"
@@ -146,11 +147,11 @@ namespace Durin
 		// Loading Archives may update object state. Saving, discovery, and duplication
 		// Archives must not modify persistent object semantics; transient diagnostics or
 		// caches may change only when they cannot affect emitted bytes or later passes.
-		COREDOBJECT_API virtual auto Serialize(FArchive& Ar) -> void;
+		COREDOBJECT_API virtual auto Serialize(FStructuredArchive::FRecord& Record) -> void;
 
 		// Projects target-specific persistent state when a cooked Archive explicitly
 		// selects it. The default preserves the ordinary serialization contract.
-		COREDOBJECT_API virtual auto SerializeCooked(FArchive& Ar) -> void;
+		COREDOBJECT_API virtual auto SerializeCooked(FStructuredArchive::FRecord& Record) -> void;
 
 		// Preparation completes before capture; completion does not imply success.
 		COREDOBJECT_API virtual auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void;

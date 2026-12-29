@@ -1,4 +1,5 @@
 #include "MaterialCookedProgram.h"
+#include "DObject/Archive.h"
 #include "MaterialPreshaderSerialization.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/CookedPreparation.h"
@@ -23,9 +24,10 @@
 namespace Durin
 {
 
-	auto DMaterialInterface::SerializeCooked(FArchive& Ar) -> void
+	auto DMaterialInterface::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
-		Super::SerializeCooked(Ar);
+		auto& Ar = Record.GetArchive();
+		Super::SerializeCooked(Record);
 		if (Ar.IsError() || IsDynamicInstance()) return;
 		if (!ParseTargetPlatform(Ar.GetTarget().Platform) || Ar.GetTarget().Profile != "Game")
 		{
@@ -48,9 +50,8 @@ namespace Durin
 			return;
 #endif
 		}
-		auto Field = EnterArchiveField(Ar, {FName("Durin::DMaterialInterface"),
-			FName("ProgramData"), FArchiveLogicalTypeDescriptor::BulkData()});
-		Data->Serialize(Ar, {.Alignment = EditorBulkDataExternalAlignment,
+		SerializeBulkField(Record, {FName("Durin::DMaterialInterface"),
+			FName("ProgramData"), FArchiveLogicalTypeDescriptor::BulkData()}, *Data, {.Alignment = EditorBulkDataExternalAlignment,
 			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 	}
 

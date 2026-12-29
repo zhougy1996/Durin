@@ -81,6 +81,7 @@ namespace Durin::AssetPrivate
 
 		class FPackageLoadArchive final : public FObjectArchive
 		{
+			using K = ObjectPackage::EValueKind;
 		public:
 			FPackageLoadArchive(
 				DObject& InObject,
@@ -285,68 +286,74 @@ namespace Durin::AssetPrivate
 			{ return !Scopes.empty() && Scopes.back().Value != nullptr; }
 
 		protected:
-			auto TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind Kind, void* Out) -> bool override
+			auto EnterArray(uint64& Count) -> void override
 			{
-				if (IsError() || !IsCurrentFieldAvailable()) return true;
 				auto& Scope = Scopes.back();
-				if (Scope.Type.GetKind() == K::Bytes) return false; // Opaque native data retains its authored byte representation.
-				using P = EArchiveLogicalPrimitiveKind;
-				K StoredKind = Scope.Type.GetKind();
-				if (StoredKind == K::Array || StoredKind == K::Map)
-				{
-					if (Kind != P::UInt64 || Scope.Cursor.Position != 0) { Invalid("Containers require one unsigned 64-bit count read."); return true; }
-					*static_cast<uint64*>(Out) = Scope.Count;
-					++Scope.Cursor.Position;
-					return true;
-				}
-				if (StoredKind == K::Enum) StoredKind = static_cast<K>(Scope.Type.GetNumericParameter());
-				if (Scope.IsIntrinsicComponent()) StoredKind = Scope.Type.GetNumericParameter() == 6 ? K::F32 : K::F64;
-				if (StoredKind == K::Byte) StoredKind = K::U8;
-				const auto& V = *Scope.Value;
-				// Native boolean fields use the scalar U8 descriptor. Reflected
-				// booleans instead have their own Bool kind; both encode only 0 or 1.
-				if (Kind == P::Bool && StoredKind == K::U8)
-				{
-					if (V.Unsigned > 1 || !TakeAtomic(Scope)) Invalid("Native boolean storage requires one zero-or-one byte.");
-					else *static_cast<bool*>(Out) = V.Unsigned != 0;
-					return true;
-				}
-				auto Load = [&]<typename T>(K Expected, T Value) {
-					if (StoredKind != Expected || !TakeAtomic(Scope))
-						Invalid(std::format("Primitive read does not match the stored logical value (stored kind={}, requested kind={}).",
-							static_cast<uint32>(Scope.Type.GetKind()), static_cast<uint32>(Expected)));
-					else *static_cast<T*>(Out) = Value;
-				};
-				const uint64 Bits = Scope.IsIntrinsicComponent() ? V.ComponentBits[Scope.ComponentOffset] : V.FloatingBits;
-				switch (Kind)
-				{
-				case P::Bool: Load(K::Bool, V.Bool); break;
-				case P::Int8: Load(K::I8, static_cast<int8>(V.Signed)); break;
-				case P::Int16: Load(K::I16, static_cast<int16>(V.Signed)); break;
-				case P::Int32: Load(K::I32, static_cast<int32>(V.Signed)); break;
-				case P::Int64: Load(K::I64, V.Signed); break;
-				case P::UInt8: Load(K::U8, static_cast<uint8>(V.Unsigned)); break;
-				case P::UInt16: Load(K::U16, static_cast<uint16>(V.Unsigned)); break;
-				case P::UInt32: Load(K::U32, static_cast<uint32>(V.Unsigned)); break;
-				case P::UInt64: Load(K::U64, V.Unsigned); break;
-				case P::Float32: Load(K::F32, std::bit_cast<float>(static_cast<uint32>(Bits))); break;
-				case P::Float64: Load(K::F64, std::bit_cast<double>(Bits)); break;
-				case P::Guid: Load(K::Guid, V.Guid); break;
-				}
-				return true;
+				const auto Kind = Scope.Type.GetKind();
+				if ((Kind != K::Array && Kind != K::Map) || Scope.Cursor.Position)
+					return Invalid("Expected an array or map count.");
+				Count = Scope.Count;
+				++Scope.Cursor.Position;
 			}
 
-			auto TryLoadLogicalText(EArchiveLogicalTextKind Kind, std::string& Out, uint64 MaximumBytes) -> bool override
+			template<typename T>
+			auto Load(T& Out, K Expected) -> void
 			{
-				if (IsError() || !IsCurrentFieldAvailable()) return true;
 				auto& Scope = Scopes.back();
-				if (Scope.Type.GetKind() == K::Bytes) return false;
-				const auto Expected = Kind == EArchiveLogicalTextKind::Name ? K::Name : K::String;
-				if (Scope.Type.GetKind() != Expected || !TakeAtomic(Scope)) { Invalid("Text read does not match the stored logical value."); return true; }
+				K Stored = Scope.Type.GetKind();
+				if (Stored == K::Enum) Stored = static_cast<K>(Scope.Type.GetNumericParameter());
+				if (Scope.IsIntrinsicComponent()) Stored = Scope.Type.GetNumericParameter() == 6 ? K::F32 : K::F64;
+				if (Stored == K::Byte) Stored = K::U8;
+				const auto& V = *Scope.Value;
+				if constexpr (std::is_same_v<T, bool>)
+				{
+					if (Stored == K::U8)
+					{
+						if (V.Unsigned > 1 || !TakeAtomic(Scope)) return Invalid("Native boolean storage requires one zero-or-one byte.");
+						Out = V.Unsigned != 0;
+						return;
+					}
+				}
+				if (Stored != Expected || !TakeAtomic(Scope))
+					return Invalid("Primitive read does not match the stored logical value.");
+				if constexpr (std::is_same_v<T, bool>) Out = V.Bool;
+				else if constexpr (std::is_same_v<T, FGuid>) Out = V.Guid;
+				else if constexpr (std::is_floating_point_v<T>)
+				{
+					const auto Bits = Scope.IsIntrinsicComponent() ? V.ComponentBits[Scope.ComponentOffset] : V.FloatingBits;
+					using U = std::conditional_t<sizeof(T) == 4, uint32, uint64>;
+					Out = std::bit_cast<T>(static_cast<U>(Bits));
+				}
+				else if constexpr (std::is_signed_v<T>) Out = static_cast<T>(V.Signed);
+				else Out = static_cast<T>(V.Unsigned);
+			}
+			auto Serialize(bool& Value) -> void override { Load(Value, K::Bool); }
+			auto Serialize(int8& Value) -> void override { Load(Value, K::I8); }
+			auto Serialize(int16& Value) -> void override { Load(Value, K::I16); }
+			auto Serialize(int32& Value) -> void override { Load(Value, K::I32); }
+			auto Serialize(int64& Value) -> void override { Load(Value, K::I64); }
+			auto Serialize(uint8& Value) -> void override { Load(Value, K::U8); }
+			auto Serialize(uint16& Value) -> void override { Load(Value, K::U16); }
+			auto Serialize(uint32& Value) -> void override { Load(Value, K::U32); }
+			auto Serialize(uint64& Value) -> void override { Load(Value, K::U64); }
+			auto Serialize(float& Value) -> void override { Load(Value, K::F32); }
+			auto Serialize(double& Value) -> void override { Load(Value, K::F64); }
+			auto Serialize(FGuid& Value) -> void override { Load(Value, K::Guid); }
+
+			auto Serialize(FName& Out) -> void override
+			{
+				auto& Scope = Scopes.back();
+				if (Scope.Type.GetKind() != K::Name || !TakeAtomic(Scope)) return Invalid("Expected a name.");
+				Out = FName(Scope.Value->Text);
+			}
+
+			auto SerializeString(std::string& Out, uint64 MaximumBytes) -> void override
+			{
+				auto& Scope = Scopes.back();
+				if (Scope.Type.GetKind() != K::String || !TakeAtomic(Scope)) return Invalid("Expected a string.");
 				if (Scope.Value->Text.size() > MaximumBytes)
-				{ FailLoad(EArchiveFailureCode::LimitExceeded, Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "String exceeds its serialization limit."}); return true; }
+					return FailLoad(EArchiveFailureCode::LimitExceeded, UnifiedError::FError{PackageReadErrors::CorruptFile, "String exceeds its serialization limit."});
 				Out = Scope.Value->Text;
-				return true;
 			}
 
 			auto OnEnterObject(DObject& EnteredObject) -> void override
@@ -416,11 +423,12 @@ namespace Durin::AssetPrivate
 				Scopes.emplace_back();
 			}
 
-			auto OnEnterFixedArrayElement(uint64 Index) -> void override { EnterElement(K::FixedArray, Index, 0); }
-			auto OnEnterArrayElement(uint64 Index) -> void override { EnterElement(K::Array, Index, 0); }
-			auto OnEnterMapKey(uint64 Index) -> void override { EnterElement(K::Map, Index, 0); }
-			auto OnEnterMapValue(uint64 Index) -> void override
+			auto OnSelectElement(EPropertyVisitorSegmentKind Kind, uint64 Index) -> void override
 			{
+				using S = EPropertyVisitorSegmentKind;
+				if (Kind == S::FixedArrayElement) return EnterElement(K::FixedArray, Index, 0);
+				if (Kind == S::ArrayElement) return EnterElement(K::Array, Index, 0);
+				if (Kind == S::MapKey) return EnterElement(K::Map, Index, 0);
 				if (!IsError() && IsCurrentFieldAvailable())
 				{
 					const auto& Parent = Scopes.back();
@@ -436,11 +444,9 @@ namespace Durin::AssetPrivate
 				}
 				EnterElement(K::Map, Index, 1);
 			}
-			auto OnLeavePath() -> void override { LeaveValue(); }
-			auto OnLeaveField() -> void override { LeaveValue(); }
+			auto OnLeaveValue(EPropertyVisitorSegmentKind) -> void override { LeaveValue(); }
 
 		private:
-			using K = ObjectPackage::EValueKind;
 			// Only traversal state is owned here. Values and component storage belong to Linker.
 			struct FLoadScope
 			{
@@ -595,7 +601,7 @@ namespace Durin::AssetPrivate
 		: Linker(Tables),
 		  State{EArchiveDirection::Load,
 			Options.bCooking ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
-			EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+			EArchiveCapability::RawBytes
 				| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences
 				| EArchiveCapability::RemainingPayload | EArchiveCapability::CustomVersions,
 			true, Options.bCooking, Options.bCooking || Options.bFilterEditorOnly,
@@ -688,8 +694,7 @@ namespace Durin::AssetPrivate
 			&& !FLoadingObjectEvent::Allows(ELoadingOperation::Restore, Read.Object.GetClass(), &Read.Object))
 			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Worker restore requires access to this export."});
 		InvokeExport(Read, [&](auto& Archive) {
-			if (Archive.IsCooking()) Read.Object.SerializeCooked(Archive);
-			else Read.Object.Serialize(Archive);
+			Archive.SerializeObject(Read.Object);
 		});
 	}
 

@@ -153,6 +153,12 @@ namespace AssetStructTest
 	};
 	inline uint32 DefaultReferenceCallbacks = 0;
 
+	struct FReferenceGroup
+	{
+		Durin::TSoftObjectPtr<Durin::DObject> Target;
+		std::vector<FDefaultReferenceValue> Items;
+	};
+
 	struct FCodecSource
 	{
 		int32 Value = 0;
@@ -196,9 +202,6 @@ namespace Durin
 		static auto Serialize(FArchive& Ar, AssetStructTest::FCodecSource& Value) -> void
 		{
 			if (Ar.IsLoading()) ++AssetStructTest::CodecSerializeLoadCount;
-			auto Type = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-			auto Field = EnterArchiveField(
-				Ar, {FName("Tests::FCodecSource"), FName("Value"), Type});
 			Ar << Value.Value;
 		}
 
@@ -634,7 +637,7 @@ namespace
 	uint64 GPackageAssetPostLoadCount = 0;
 	std::function<void()> GPackageConstructorLoadProbe;
 	std::function<void()> GPackagePostLoadProbe;
-	std::function<void(Durin::FArchive&)> GPackageVersionProbe;
+	std::function<void(Durin::DObject&, Durin::FStructuredArchive::FRecord&)> GPackageVersionProbe;
 
 	class DPackageAssetForTest : public Durin::DObject
 	{
@@ -675,10 +678,11 @@ namespace
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& X) { new (X.GetObj()) DPackageAssetForTest(X); }
 
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
-			DObject::Serialize(Ar);
-			if (GPackageVersionProbe) GPackageVersionProbe(Ar);
+			auto& Ar = Record.GetArchive();
+			DObject::Serialize(Record);
+			if (GPackageVersionProbe) GPackageVersionProbe(*this, Record);
 			if (Ar.IsLoading() && GAuthoredLoadProbe) GAuthoredLoadProbe(*this, Ar);
 		}
 
@@ -934,7 +938,7 @@ namespace
 	uint64 GAuthoredConstructCount = 0;
 	uint64 GAuthoredLoadSerializeCount = 0;
 	uint64 GCookedSerializeCount = 0;
-	std::function<void(Durin::FArchive&)> GCookedLoadProbe;
+	std::function<void(Durin::FStructuredArchive::FRecord&)> GCookedLoadProbe;
 
 	const Durin::FGuid ArchiveCustomVersionGuid{0xac057, 1, 2, 3};
 	const Durin::FCustomVersionRegistration ArchiveCustomVersionRegistration{
@@ -984,8 +988,9 @@ namespace
 			return Class;
 		}
 
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
+			auto& Ar = Record.GetArchive();
 			Ar.UsingCustomVersion(ArchiveCustomVersionGuid);
 			if (Ar.IsLoading() && GRequireCustomVersion)
 			{
@@ -1005,40 +1010,26 @@ namespace
 				++GAuthoredLoadSerializeCount;
 				if (GAuthoredLoadProbe) GAuthoredLoadProbe(*this, Ar);
 			}
-			if (!bSkipSuper) DObject::Serialize(Ar);
+			if (!bSkipSuper) DObject::Serialize(Record);
 			const Durin::FName DeclaringType("Tests::DAuthoredArchiveAssetForTest");
 			auto NativeType = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32);
 			NativeType.NativeFieldVersion = 7;
-			{
-				auto Field = Durin::EnterArchiveField(
-					Ar, {DeclaringType, Durin::FName("NativeValue"), NativeType});
-				Ar << NativeValue;
-			}
-			if (bDuplicateField)
-			{
-				auto Field = Durin::EnterArchiveField(
-					Ar, {DeclaringType, Durin::FName("NativeValue"), NativeType});
-				Ar << NativeValue;
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("HardReference"),
-					Durin::FArchiveLogicalTypeDescriptor::Object(Durin::DObject::StaticClass()->GetQualifiedName())});
-				Durin::DObject* Value = HardReference.Get();
-				Durin::SerializeArchiveObjectReference(Ar, Value);
-				if (Ar.IsLoading() && !Ar.IsError()) HardReference = Value;
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("SoftReference"),
-					Durin::FArchiveLogicalTypeDescriptor::SoftObject(Durin::DObject::StaticClass()->GetQualifiedName())});
-				Durin::SerializeArchiveSoftObjectValue(Ar, SoftReference);
-			}
+			SerializeField(Record, {DeclaringType, Durin::FName("NativeValue"), NativeType}, NativeValue);
+			if (bDuplicateField) SerializeField(Record, {DeclaringType, Durin::FName("NativeValue"), NativeType}, NativeValue);
+			Durin::DObject* Value = HardReference.Get();
+			SerializeField(Record, {DeclaringType, Durin::FName("HardReference"),
+				Durin::FArchiveLogicalTypeDescriptor::Object(Durin::DObject::StaticClass()->GetQualifiedName())}, Value);
+			if (Ar.IsLoading() && !Ar.IsError()) HardReference = Value;
+			SerializeField(Record, {DeclaringType, Durin::FName("SoftReference"),
+				Durin::FArchiveLogicalTypeDescriptor::SoftObject(Durin::DObject::StaticClass()->GetQualifiedName())}, SoftReference);
 			if (bUnsupportedCustomVersion)
 				Ar.Fail(Durin::EArchiveFailureCode::UnsupportedVersion,
 					"The package object stream cannot persist the requested authored custom version.");
 		}
 
-		auto SerializeCooked(Durin::FArchive& Ar) -> void override
+		auto SerializeCooked(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
+			auto& Ar = Record.GetArchive();
 			Ar.UsingCustomVersion(ArchiveCustomVersionGuid);
 			++GCookedSerializeCount;
 			if (!Ar.IsCooking() || !Ar.IsFilterEditorOnly()
@@ -1048,24 +1039,14 @@ namespace
 					"Cooked test projection requires an explicit Win64 Game context.");
 				return;
 			}
-			DObject::Serialize(Ar);
-			if (Ar.IsLoading() && GCookedLoadProbe) GCookedLoadProbe(Ar);
+			DObject::Serialize(Record);
+			if (Ar.IsLoading() && GCookedLoadProbe) GCookedLoadProbe(Record);
 			const Durin::FName DeclaringType("Tests::DAuthoredArchiveAssetForTest");
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType,
-					Durin::FName("CookedValue"),
-					Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-				int32 Projection = NativeValue * 2;
-				Ar << Projection;
-			}
-			{
-				auto BulkField = Durin::EnterArchiveField(Ar, {DeclaringType,
-					Durin::FName("CookedBulk"),
-					Durin::FArchiveLogicalTypeDescriptor::BulkData()});
-				CookedBulk.Serialize(Ar, {
-					.Alignment = 16,
-					.StoragePolicy = CookedStoragePolicy});
-			}
+			int32 Projection = NativeValue * 2;
+			SerializeField(Record, {DeclaringType, Durin::FName("CookedValue"),
+				Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, Projection);
+			SerializeBulkField(Record, {DeclaringType, Durin::FName("CookedBulk"),
+				Durin::FArchiveLogicalTypeDescriptor::BulkData()}, CookedBulk, {.Alignment = 16, .StoragePolicy = CookedStoragePolicy});
 		}
 
 		auto PostLoad() -> void override
@@ -1350,6 +1331,27 @@ namespace
 		return ConstructDStruct(Params);
 	}
 
+	auto GetReferenceGroupStruct() -> Durin::DStruct*
+	{
+		using namespace Durin;
+		using namespace Durin::DurinCodeGen;
+		using V = AssetStructTest::FReferenceGroup;
+		auto NoRegister = []() -> DStruct* {
+			static DStruct* Struct = new DStruct(EC_StaticConstructor, "Tests::FReferenceGroup", "FReferenceGroup",
+				sizeof(V), alignof(V), EObjectFlags::Transient);
+			return Struct;
+		};
+		static const auto Target = FSoftObjectPropertyParams::Create<decltype(V::Target)>(
+			"Target", EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(V, Target), &DObject::StaticClass);
+		static const FStructPropertyParams Inner{"Items_Inner", EPropertyFlags::None, 1, 0, &GetDefaultReferenceStruct};
+		static const FArrayPropertyParams Items{"Items", EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(V, Items),
+			&Inner, &ResolveArrayOps<decltype(V::Items)>};
+		static const FPropertyParamsBase* Properties[]{&Target, &Items};
+		static const FStructParams Params{NoRegister, "Tests::FReferenceGroup", "FReferenceGroup",
+			sizeof(V), alignof(V), Properties, std::size(Properties), &GetDStructOps<V>()};
+		return ConstructDStruct(Params);
+	}
+
 	class DMathStructAssetForTest : public Durin::DObject
 	{
 	public:
@@ -1447,9 +1449,16 @@ namespace
 			static const Durin::DurinCodeGen::FArrayPropertyParams ReferencesProp{
 				"References", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DMathStructAssetForTest, References),
 				&ReferencesInner, &Durin::ResolveArrayOps<std::vector<AssetStructTest::FDefaultReferenceValue>>};
+			static const Durin::DurinCodeGen::FStructPropertyParams GroupElement{
+				"Groups_Inner", Durin::EPropertyFlags::None, 1, 0, &GetReferenceGroupStruct};
+			static const Durin::DurinCodeGen::FArrayPropertyParams Groups{
+				"Groups", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DMathStructAssetForTest, Groups),
+				&GroupElement, &Durin::ResolveArrayOps<decltype(DMathStructAssetForTest::Groups)>};
+			static const Durin::DurinCodeGen::FBoolPropertyParams FlagsProp{
+				"Switches", Durin::EPropertyFlags::None, 2, STRUCT_OFFSET_UINT16(DMathStructAssetForTest, Switches)};
 			static const Durin::DurinCodeGen::FPropertyParamsBase* Properties[] = {
-				&VectorProp, &TransformProp, &FloatQuatProp, &FloatMatrixProp,
-				&VectorsProp, &VectorMapProp, &FixedProp, &TransformsProp, &ReferencesProp, &GroupsProp
+				&FlagsProp, &VectorProp, &TransformProp, &FloatQuatProp, &FloatMatrixProp,
+				&VectorsProp, &VectorMapProp, &FixedProp, &TransformsProp, &ReferencesProp, &GroupsProp, &Groups
 			};
 			static const Durin::DurinCodeGen::FClassParams Params = {
 				&StaticClassNoRegister, "Tests::DMathStructAssetForTest",
@@ -1466,9 +1475,11 @@ namespace
 		std::vector<Durin::FVector3> Vectors;
 		FVectorMap VectorMap;
 		std::vector<std::vector<Durin::FVector3>> VectorGroups;
+		bool Switches[2]{};
 		Durin::FVector3 FixedVectors[2]{Durin::FVector3(0.0), Durin::FVector3(0.0)};
 		std::vector<Durin::FTransform> Transforms;
 		std::vector<AssetStructTest::FDefaultReferenceValue> References;
+		std::vector<AssetStructTest::FReferenceGroup> Groups;
 	};
 
 	// Pure reflected schema isolates eligibility from the callback-bearing math fixture.
@@ -5333,20 +5344,16 @@ TEST_F(FPackageAssetTests, NativeReferenceWithRetiredSpellingMustBindOrFail)
 	const auto File = FindPackageExact(TargetPath)->PhysicalPath;
 	struct FReset { ~FReset() { GPackageVersionProbe = {}; GAuthoredLoadProbe = {}; } } Reset;
 	DObject* Reference = Target;
-	GPackageVersionProbe = [&](FArchive& Ar) {
-		auto Field = EnterArchiveField(Ar, {FName("Tests::DPackageAssetForTest"), FName("RetiredReference"),
-			FArchiveLogicalTypeDescriptor::Object(DObject::StaticClass()->GetQualifiedName())});
-		SerializeArchiveObjectReference(Ar, Reference);
+	GPackageVersionProbe = [&](DObject& Object, FStructuredArchive::FRecord& Record) {
+		if (Object.GetPackage()->GetPackagePathIdentity() == Path)
+			SerializeField(Record, {FName("Tests::DPackageAssetForTest"), FName("RetiredReference"),
+				FArchiveLogicalTypeDescriptor::Object(DObject::StaticClass()->GetQualifiedName())}, Reference);
 	};
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	const auto References = ReadAssetPackageReferences(FindPackageExact(Path)->PhysicalPath, Path);
 	ASSERT_TRUE(References) << References.error().ToString();
 	ASSERT_EQ(References->Edges.size(), 1u);
 	EXPECT_EQ(References->Edges.front().TargetPath.GetPackagePath(), TargetPath);
-	GAuthoredLoadProbe = [&, Read = std::move(GPackageVersionProbe)](DObject& Object, FArchive& Ar) {
-		if (Object.GetPackage()->GetPackagePathIdentity() == Path) Read(Ar);
-	};
-	GPackageVersionProbe = {};
 	Reference = nullptr;
 	RestartAssetRuntimeForTests();
 	ASSERT_NE(LoadPackage(Path), nullptr);
@@ -6478,6 +6485,58 @@ TEST_F(FPackageAssetTests, OmittedDefaultReferenceStillContributesImportAndDepen
 	EXPECT_EQ(Linker.Imports.front().ObjectPath, MakeFormerMainObjectPath(External));
 }
 
+TEST_F(FPackageAssetTests, DeltaSoftDependenciesFollowRetainedContainerTags)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	const std::array Structs{GetDefaultReferenceStruct(), GetReferenceGroupStruct()};
+	ASSERT_TRUE(Private::CreateDStructDefaultsForBatch(Structs));
+	const std::array Classes{DMathStructAssetForTest::StaticClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	auto* Defaults = const_cast<DMathStructAssetForTest*>(static_cast<const DMathStructAssetForTest*>(Classes[0]->GetDefaultObject()));
+	ASSERT_NE(Defaults, nullptr);
+	struct FRestore
+	{
+		DMathStructAssetForTest* Object;
+		std::vector<AssetStructTest::FReferenceGroup> Original;
+		~FRestore() { Object->Groups = std::move(Original); }
+	} Restore{Defaults, std::move(Defaults->Groups)};
+	FPackagePath Path, Target;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DefaultGroup", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/GroupTarget", Target));
+	DMathStructAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	Source->Groups.resize(1);
+	Source->Groups.front().Target = MakeFormerMainObjectPath(Target);
+	for (bool Populated : {false, true})
+	{
+		if (Populated) Source->Groups.front().Items.emplace_back();
+		Defaults->Groups = Source->Groups;
+		ObjectPackage::FLinkerTables Tables;
+		const auto Result = CapturePackage(Source->GetPackage(), Tables, EPackageSaveMode::Delta);
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		EXPECT_EQ(Testing::FindTestTag(Tables, "Groups") != nullptr, Populated);
+		EXPECT_EQ(Tables.Metadata.SoftPackageDependencies, Populated ? std::vector{Target} : std::vector<FPackagePath>{});
+	}
+}
+
+TEST_F(FPackageAssetTests, FixedBoolArrayRetainsItsDimensionAcrossReload)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/FixedBool", Path));
+	DMathStructAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	Source->Switches[1] = true;
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto* Loaded = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Loaded, nullptr);
+	EXPECT_FALSE(Loaded->Switches[0]);
+	EXPECT_TRUE(Loaded->Switches[1]);
+}
+
 TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 {
 	using namespace Durin;
@@ -7436,13 +7495,12 @@ TEST_F(FPackageAssetTests, StructuredLoadMatchesNamedFieldsOutOfOrderAndRejectsU
 	struct FReset { ~FReset() { GCookedLoadProbe = {}; } } Reset;
 	bool bSkipB = false;
 	std::vector<int32> Values;
-	GCookedLoadProbe = [&](FArchive& Ar) {
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
 		for (FName Name : {FName("C"), FName("Absent"), FName("A"), FName("B")})
 		{
 			if (bSkipB && Name == FName("B")) continue;
-			auto Field = EnterArchiveField(Ar, {FName(Owner), Name, FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
 			int32 Value = -1;
-			Ar << Value;
+			SerializeField(Record, {FName(Owner), Name, FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, Value);
 			Values.push_back(Value);
 		}
 	};
@@ -7481,26 +7539,20 @@ TEST_F(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 	DObject* Objects[] = {Asset};
 	uint32 Mode = 0;
 	std::vector<int32> Values;
-	GCookedLoadProbe = [&](FArchive& Ar) {
-		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName("Probe"),
-			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Scalar(true, 32))});
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
 		uint64 Count = 0;
-		if (Mode == 1) { uint32 WrongCount = 0; Ar << WrongCount; return; }
-		if (Mode != 3) Ar << Count;
-		for (uint64 Index = 0; Index < (Mode == 3 ? 1 : Count) && !Ar.IsError(); ++Index)
-		{
-			if (Mode == 4 && Index == 1) break;
-			const auto Requested = Mode == 8 ? Count - 1 - Index : Index;
-			auto Element = EnterArchiveArrayElement(Ar, Mode == 2 ? 0 : Mode == 7 ? Count : Requested);
-			if (Mode == 5) { int64 WrongValue = 0; Ar << WrongValue; }
-			else if (Mode != 6) { int32 Value = 0; Ar << Value; if (!Ar.IsError()) Values.push_back(Value); }
-		}
+		SerializeArrayField(Record, {FName(Field.DeclaringType), FName("Probe"),
+			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Scalar(true, 32))},
+			Count, Mode == 1 ? 1 : 2, [&](auto& Item, uint64) {
+				if (Mode == 2) { int64 WrongValue = 0; Item << WrongValue; }
+				else if (Mode != 3) { int32 Value = 0; Item << Value; Values.push_back(Value); }
+			});
 	};
 	auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context); };
 	const auto Before = Field;
 	ASSERT_TRUE(Read());
 	EXPECT_EQ(Values, (std::vector<int32>{17, 29}));
-	for (Mode = 1; Mode <= 8; ++Mode)
+	for (Mode = 1; Mode <= 3; ++Mode)
 		EXPECT_FALSE(Read()) << "Malformed traversal mode " << Mode;
 	EXPECT_EQ(Field, Before);
 	Mode = 0;
@@ -7526,11 +7578,11 @@ TEST_F(FPackageAssetTests, EmptyNativeArrayChecksStructElementVersion)
 	Context.Target.Profile = "Game";
 	struct FReset { ~FReset() { GCookedLoadProbe = {}; } } Reset;
 	uint32 Version = 2;
-	GCookedLoadProbe = [&](FArchive& Ar) {
-		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName(Field.FieldName),
-			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct("Tests::NativeElement", Version))});
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
 		uint64 Count = 0;
-		Ar << Count;
+		SerializeArrayField(Record, {FName(Field.DeclaringType), FName(Field.FieldName),
+			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct("Tests::NativeElement", Version))},
+			Count, 0, [](auto&, uint64) {});
 	};
 	FLinkerTables Linker;
 	auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context); };
@@ -7567,22 +7619,20 @@ TEST_F(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope
 	Context.bCooking = Context.bFilterEditorOnly = true;
 	Context.Target.Platform = "Win64";
 	Context.Target.Profile = "Game";
-	GCookedLoadProbe = [&](FArchive& Ar) {
-		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))});
-		{
-			auto* Property = GetMigratingValueStruct()->FindPropertyByName(FName("Value_DEPRECATED"), EPropertyScope::DeclaredOnly);
-			ASSERT_NE(Property, nullptr);
-			auto Deprecated = RequireObjectArchive(Ar)->EnterField(*Property, FName(Owner));
-			int32 Value = 0;
-			Ar << Value;
-			EXPECT_EQ(Value, 17);
-		}
-		EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
-		{
-			auto Nested = EnterArchiveField(Ar, {FName(Owner), FName("Nested"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))});
-			EXPECT_TRUE(Ar.GetLoadedDeprecatedProperties(FName(Owner)).empty());
-		}
-		EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		SerializeStructField(Record, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))},
+			[&](FStructuredArchive::FRecord& Item) {
+				auto& Ar = Item.GetArchive();
+				auto* Property = GetMigratingValueStruct()->FindPropertyByName(FName("Value_DEPRECATED"), EPropertyScope::DeclaredOnly);
+				ASSERT_NE(Property, nullptr);
+				AssetStructTest::FMigratingValue Value{};
+				SerializeReflectedField(Item, *Property, FName(Owner), &Value);
+				EXPECT_EQ(Value.Value_DEPRECATED, 17);
+				EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
+				SerializeStructField(Item, {FName(Owner), FName("Nested"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))},
+					[&](auto&) { EXPECT_TRUE(Ar.GetLoadedDeprecatedProperties(FName(Owner)).empty()); });
+				EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
+			});
 	};
 	DObject* Objects[] = {Asset};
 	const auto Before = Field;
@@ -7617,10 +7667,12 @@ TEST_F(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalRea
 	uint64 Limit = 32;
 	bool bRaw = false;
 	std::string Text = "unchanged";
-	GCookedLoadProbe = [&](FArchive& Ar) {
-		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::String()});
-		if (bRaw) { uint64 Bytes = 0; Ar.Serialize(&Bytes, sizeof(Bytes)); }
-		else SerializeBoundedString(Ar, Text, Limit);
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		VisitField(Record, {FName(Field.DeclaringType), FName("Probe"), FArchiveLogicalTypeDescriptor::String()},
+			[&](auto& Slot) {
+				if (bRaw) Slot.SerializeWith([&] { uint64 Bytes = 0; Record.GetArchive().Serialize(&Bytes, sizeof(Bytes)); });
+				else Slot.SerializeString(Text, Limit);
+			});
 	};
 	auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context); };
 	ASSERT_TRUE(Read());
@@ -7665,10 +7717,9 @@ TEST_F(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
 		if constexpr (std::is_signed_v<T>) Field.Value = {.Signed = -1};
 		else Field.Value = {.Unsigned = std::numeric_limits<T>::max()};
 		T Value = 0;
-		GCookedLoadProbe = [&](FArchive& Ar) {
-			auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName(Field.FieldName),
-				FArchiveLogicalTypeDescriptor::Enum(FName(Field.Type.GetQualifiedName()), std::is_signed_v<T>, sizeof(T) * 8)});
-			Ar << Value;
+		GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+			SerializeField(Record, {FName(Field.DeclaringType), FName(Field.FieldName),
+				FArchiveLogicalTypeDescriptor::Enum(FName(Field.Type.GetQualifiedName()), std::is_signed_v<T>, sizeof(T) * 8)}, Value);
 		};
 		EXPECT_TRUE(Read());
 		EXPECT_EQ(Value, static_cast<T>(-1));
@@ -7686,10 +7737,9 @@ TEST_F(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
 	CheckEnum.operator()<int64>(K::I64); CheckEnum.operator()<uint64>(K::U64);
 	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(K::U8);
 	bool Value = false;
-	GCookedLoadProbe = [&](FArchive& Ar) {
-		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName(Field.FieldName),
-			FArchiveLogicalTypeDescriptor::Scalar(false, 8)});
-		Ar << Value;
+	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
+		SerializeField(Record, {FName(Field.DeclaringType), FName(Field.FieldName),
+			FArchiveLogicalTypeDescriptor::Scalar(false, 8)}, Value);
 	};
 	for (uint64 Encoded : {0u, 1u, 2u, 255u})
 	{
@@ -10344,6 +10394,12 @@ TEST_F(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveSta
 	ASSERT_NE(DirectProperty, nullptr);
 	DSoftPackageAssetForTest::FSoftReference ReplacementSoft(MakeFormerMainObjectPath(ForeignPath));
 	auto SoftOverrides = std::make_shared<Durin::FObjectSaveOverrides>();
+	const auto* Fixed = SoftOwner->GetClass()->FindPropertyByName("Fixed");
+	ASSERT_NE(Fixed, nullptr);
+	const auto Partial = SoftOverrides->AddPropertyValue(*SoftOwner, *Fixed, ReplacementSoft);
+	ASSERT_FALSE(Partial);
+	EXPECT_EQ(Partial.error().Code, Durin::ESaveOverrideError::StorageMismatch);
+	EXPECT_TRUE(SoftOverrides->IsEmpty());
 	auto* WeakProperty = SoftOwner->GetClass()->FindPropertyByName("Weak");
 	ASSERT_TRUE(WeakProperty);
 	EXPECT_FALSE(SoftOverrides->AddPropertyValue(*SoftOwner, *WeakProperty, Durin::TWeakObjectPtr<DPackageAssetForTest>(Foreign)));
@@ -12050,13 +12106,14 @@ TEST_F(FPackageAssetTests, DirtyOwnerChecksDiskAtFirstMatchingPath)
 	const FAssetRenameData Repair{Old, New, true};
 	auto Value = New;
 	int Visits = 0;
-	GPackageVersionProbe = [&](FArchive& Ar) {
+	GPackageVersionProbe = [&](DObject&, FStructuredArchive::FRecord& Record) {
+		auto& Ar = Record.GetArchive();
 		if (!Ar.IsDiscovering()) return;
 		++Visits;
 		// A concurrent edit after traversal starts must still veto the first write.
 		if (Value == Old) std::ofstream(File, std::ios::binary | std::ios::app).put('x');
-		SerializeArchiveSoftObjectValue(Ar, Value);
-		SerializeArchiveSoftObjectValue(Ar, Value);
+		SerializeField(Record, {"Tests::DPackageAssetForTest", "First", FArchiveLogicalTypeDescriptor::SoftObject()}, Value);
+		SerializeField(Record, {"Tests::DPackageAssetForTest", "Second", FArchiveLogicalTypeDescriptor::SoftObject()}, Value);
 	};
 	EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
 	EXPECT_EQ(Visits, 1);
@@ -12309,13 +12366,10 @@ TEST_F(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaI
 	ASSERT_NE(FloatMatrix, nullptr);
 	ASSERT_NE(Vectors, nullptr);
 	ASSERT_NE(VectorMap, nullptr);
-	ASSERT_EQ(Class->GetChildProperties(), Vector);
-	EXPECT_EQ(Vector->GetNext(), Transform);
-	EXPECT_EQ(Transform->GetNext(), FloatQuat);
-	EXPECT_EQ(FloatQuat->GetNext(), FloatMatrix);
-	EXPECT_EQ(FloatMatrix->GetNext(), Vectors);
-	EXPECT_EQ(Vectors->GetNext(), VectorMap);
-	EXPECT_EQ(VectorMap->GetNext(), Class->FindPropertyByName("FixedVectors", Durin::EPropertyScope::DeclaredOnly));
+	auto* Fixed = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("FixedVectors", Durin::EPropertyScope::DeclaredOnly));
+	ASSERT_NE(Fixed, nullptr);
+	EXPECT_EQ(Fixed->GetArrayDim(), 2);
+	EXPECT_EQ(Fixed->GetStruct(), VectorStruct);
 
 	EXPECT_EQ(Vector->GetStruct(), VectorStruct);
 	EXPECT_EQ(Transform->GetStruct(), TransformStruct);
@@ -14268,7 +14322,7 @@ TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmission)
 	using namespace Durin;
 	InitializeAssetTests();
 	struct FProbeScope { ~FProbeScope() { GPackageVersionProbe = {}; } } Scope;
-	GPackageVersionProbe = [](FArchive& Ar) { Ar.UsingCustomVersion(ArchiveCustomVersionGuid); };
+	GPackageVersionProbe = [](DObject&, FStructuredArchive::FRecord& Record) { Record.GetArchive().UsingCustomVersion(ArchiveCustomVersionGuid); };
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DefaultCustomVersions", Path));
 	DPackageAssetForTest* Source = nullptr;

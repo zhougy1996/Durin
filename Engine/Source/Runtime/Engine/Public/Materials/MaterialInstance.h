@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "RHITextureReference.h"
 
 #include "Materials/MaterialInterface.h"
@@ -119,7 +120,7 @@ namespace Durin
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>;
 
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
 #if DURIN_WITH_EDITOR

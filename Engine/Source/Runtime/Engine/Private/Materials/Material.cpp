@@ -321,10 +321,11 @@ namespace Durin
 	}
 #endif
 
-	auto DMaterial::Serialize(FArchive& Ar) -> void
+	auto DMaterial::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialOutputVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 		if (Ar.IsLoading() && Domain == EMaterialDomain::PostProcess)
 		{
 			if (const auto* Version = Ar.GetVersionContext().FindCustom(FMaterialOutputVersion::Guid))
@@ -352,8 +353,9 @@ namespace Durin
 		for (auto& Definition : ParameterSchema) Definition.Value.AddReferencedObjects(Collector);
 	}
 
-	auto DMaterial::SerializeCooked(FArchive& Ar) -> void
+	auto DMaterial::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
 			&& (!GetEditorOnlyData() || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
@@ -362,7 +364,7 @@ namespace Durin
 			return;
 		}
 #endif
-		Super::SerializeCooked(Ar);
+		Super::SerializeCooked(Record);
 		if (Ar.IsError()) return;
 		std::vector<FMaterialParameterDefinition> Loaded;
 		for (const auto Type : {EMaterialParameterType::Scalar, EMaterialParameterType::Vector2,
@@ -378,22 +380,18 @@ namespace Durin
 			}
 #endif
 			const FName RecordName(std::format("Durin::CookedMaterialParameter{}", static_cast<uint32>(Type)));
-			auto Field = EnterArchiveField(Ar, {FName("Durin::DMaterial"),
+			SerializeSequenceField(Record, {FName("Durin::DMaterial"),
 				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
-				FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct(RecordName))});
-			uint64 Index = 0;
-			SerializeBoundedSequence(Ar, Values, MaterialProgramMaxNodeCount,
-				[&](FArchive& Inner, FMaterialParameterDefinition& Definition) {
-					auto Element = EnterArchiveArrayElement(Inner, Index++);
-					Inner.GetStructBaseline();
+				FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct(RecordName))},
+				Values, MaterialProgramMaxNodeCount, [&](FStructuredArchive::FRecord& Item, FMaterialParameterDefinition& Definition) {
+					auto& Inner = Item.GetArchive();
 					auto Member = [&](const char* Name, auto& Value, FArchiveLogicalTypeDescriptor LogicalType) {
-						auto Scope = EnterArchiveField(Inner, {RecordName, FName(Name), std::move(LogicalType)});
-						Inner << Value;
+						SerializeField(Item, {RecordName, FName(Name), std::move(LogicalType)}, Value);
 					};
 					Member("Name", Definition.Name, FArchiveLogicalTypeDescriptor::Name());
 					{
-						auto Scope = EnterArchiveField(Inner, {RecordName, FName("DisplayName"), FArchiveLogicalTypeDescriptor::String()});
-						SerializeBoundedString(Inner, Definition.DisplayName, MaterialMaxParameterTextBytes);
+						VisitField(Item, {RecordName, FName("DisplayName"), FArchiveLogicalTypeDescriptor::String()},
+							[&](auto& Slot) { Slot.SerializeString(Definition.DisplayName, MaterialMaxParameterTextBytes); });
 					}
 					Member("GroupName", Definition.GroupName, FArchiveLogicalTypeDescriptor::Name());
 					Member("SortOrder", Definition.SortOrder, FArchiveLogicalTypeDescriptor::Scalar(true, 32));
@@ -437,9 +435,8 @@ namespace Durin
 					{
 						auto& Texture = Definition.Value.GetTexture();
 						{
-							auto Scope = EnterArchiveField(Inner, {RecordName, FName("Texture"), FArchiveLogicalTypeDescriptor::Object(FName("Durin::DTexture"))});
 							DObject* Object = Texture.Texture.Get();
-							SerializeArchiveObjectReference(Inner, Object);
+							SerializeField(Item, {RecordName, FName("Texture"), FArchiveLogicalTypeDescriptor::Object(FName("Durin::DTexture"))}, Object);
 							if (Object && !Object->IsA(DTexture::StaticClass())) Inner.Fail(EArchiveFailureCode::InvalidData, "Cooked texture parameter has a non-texture reference.");
 							Texture.Texture = Cast<DTexture>(Object);
 						}

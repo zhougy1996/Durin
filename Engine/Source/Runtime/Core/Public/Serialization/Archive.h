@@ -44,7 +44,6 @@ namespace Durin
 	enum class EArchiveCapability : uint32
 	{
 		None = 0,
-		StructuredFields = 1 << 0,
 		RawBytes = 1 << 1,
 		CanonicalMapOrder = 1 << 2,
 		ObjectReferences = 1 << 3,
@@ -172,16 +171,6 @@ namespace Durin
 		std::string Message;
 	};
 
-	enum class EArchiveLogicalPrimitiveKind : uint8
-	{
-		Bool,
-		Int8, Int16, Int32, Int64,
-		UInt8, UInt16, UInt32, UInt64,
-		Float32, Float64,
-		Guid,
-	};
-	enum class EArchiveLogicalTextKind : uint8 { String, Name };
-
 	// Provides canonical little-endian primitives, context and sticky failure state.
 	class FArchive
 	{
@@ -257,7 +246,6 @@ namespace Durin
 			const FArchiveBulkDataParameters& Parameters) -> void;
 		virtual auto Tell() const -> uint64 { return 0; }
 		virtual auto GetRemainingPayloadBytes() const -> uint64 { return std::numeric_limits<uint64>::max(); }
-		virtual auto IsCurrentFieldAvailable() const -> bool { return true; }
 
 		CORE_API auto operator<<(bool& Value) -> FArchive&;
 		CORE_API auto operator<<(int8& Value) -> FArchive&;
@@ -277,7 +265,6 @@ namespace Durin
 		template<typename T> requires std::is_enum_v<T>
 		auto operator<<(T& Value) -> FArchive&
 		{
-			if (!IsCurrentFieldAvailable()) return *this;
 			using Underlying = std::underlying_type_t<T>;
 			Underlying Encoded = static_cast<Underlying>(Value);
 			*this << Encoded;
@@ -289,10 +276,6 @@ namespace Durin
 		auto SetDuplicateMode(EDuplicateMode Mode) -> void { State.DuplicateMode = Mode; }
 		auto EnableCapabilities(EArchiveCapability Capabilities) -> void { State.Capabilities |= Capabilities; }
 		virtual auto GetPathString() const -> std::string { return {}; }
-		// Structured readers handle logical values here; byte archives retain canonical decoding.
-		// A handled read returns true even on failure, so malformed values cannot fall back to bytes.
-		virtual CORE_API auto TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind Kind, void* Value) -> bool;
-		virtual CORE_API auto TryLoadLogicalText(EArchiveLogicalTextKind Kind, std::string& Value, uint64 MaximumBytes) -> bool;
 
 	private:
 		CORE_API auto FormatFailure() const -> std::string;

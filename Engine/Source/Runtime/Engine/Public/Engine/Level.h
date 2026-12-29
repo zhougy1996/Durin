@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "DObject/Object.h"
@@ -89,7 +90,7 @@ namespace Durin
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		auto IsVisible() const -> bool { return bIsVisible; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 
 	private:

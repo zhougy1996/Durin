@@ -54,6 +54,26 @@ DAST uses its own [package file summary](../Assets/Packages/AssetPackages.md#fil
 The raw companion segment is bound by the package summary and BulkData
 descriptors. Embedded family payloads and raw DDC values use their owning codecs.
 
+### Structured archive values
+
+`Serialization/StructuredArchive.h` provides one root slot over a
+`FStructuredArchiveFormatter`. Consume a present slot with one scalar,
+bounded string, byte buffer, record or counted array. Finish each child
+before advancing its parent. Leaving a present slot unused, reusing a
+consumed slot or supplying the wrong number of elements fails the
+underlying archive. Close the root scope before testing for success.
+The formatter shares that archive's direction, versions and first error.
+
+`Serialization/BinaryArchiveFormatter.h` uses positional canonical bytes.
+Records and required field names add no headers. Optional fields encode
+a canonical Boolean before any value. A missing field has no slot to
+consume. Array counts and bounded string and byte lengths use unsigned
+64-bit prefixes. Validate counts before allocating destination storage.
+Fixed arrays take their count from the declaration and add no prefix.
+The object walk uses the same slots with a formatter selected by its
+object archive. Semantic operations such as references and Bulk consume
+one slot through the object context.
+
 ### Compact Binary
 
 `Serialization/CompactBinary.h` owns Durin's bounded structured-value format.
@@ -139,10 +159,10 @@ routing, cycle semantics and publication boundaries.
 
 Core writes primitive and text values through canonical byte serialization.
 The package archive interprets these bytes using the active field descriptor.
-Structured readers can consume typed values through `TryLoadLogicalPrimitive`
-and `TryLoadLogicalText`. A handled read reports malformed data directly.
-Byte archives decode canonical bytes. Bounded text reads carry their allocation limit through
-the logical hook. Object, field and container dispatch remains in `FObjectArchive`.
+Package formatters transfer typed scalars, names, strings and GUIDs directly
+between slots and linker values. Bounded strings carry the allocation
+limit to the reader. A type mismatch fails the operation. Only opaque
+byte fields and independent binary codecs use raw transfers.
 
 CoreDObject also owns the format-neutral construct-free package-linker
 vocabulary in `DObject/PackageLinker.h`: checked null/import/export indices,
@@ -176,36 +196,43 @@ replaces neither caller output on failure.
 
 ### Object state and field selection
 
-`DObject::Serialize(FArchive&)` is the one complete-object state-transfer entry.
-Its base implementation calls `SerializeDObjectProperties(...)`, which enters
-stable reflected-field scopes and walks supported save-selected properties.
-A derived override calls its superclass implementation exactly once and may add
-native state only through explicitly named `FArchiveFieldDescriptor` scopes and
-semantic value operations. Missing or duplicate base calls, nested object entry
-and unbalanced scopes fail deterministically. Except for Duplicate, structured
-archives reject a repeated declaring type and field name within the same
-open record, even if the logical type changes. Closing the record releases
-its sibling identities. Reopening a container selector starts a new record
-where the archive permits it. Package capture and loading both require
-ascending container indices and each Map key before its value. Duplicate keeps
-the active property chain for diagnostics and replays values in order.
-Matching order and meaning are the serializer's responsibility. Exact byte
-consumption cannot detect a same-size substitution.
+`DObject::Serialize(FStructuredArchive::FRecord&)` transfers ordinary object state.
+`FObjectArchive::SerializeObject` opens one root record inside the caller's
+object scope. The object scope may outlive that record during asynchronous
+loading. A derived override calls its superclass exactly once on the same
+record. The base walks reflected properties. Declare native fields with
+`SerializeField`, `SerializeStructField`, `SerializeArrayField`,
+`SerializeSequenceField` or `SerializeBulkField`. Use `VisitField` for a bounded
+or specialized slot operation. Obtain purpose, versions, preload access
+and failure reporting through `Record.GetArchive()`. Independent payload
+codecs keep their byte archive signatures.
+
+Missing or duplicate base calls and unbalanced scopes fail. Package
+serializers cannot enter another export. Except for Duplicate, repeated
+declaring type and field name pairs fail within a record. Closing that
+record releases its sibling identities. Container slots advance in order.
+Each reflected Map entry holds a typed key followed by its value. Writers
+that require canonical order build unique keys once. A numeric bulk transfer
+consumes the same element count and uses the same layout as individual
+visits. Duplicate retains paths for diagnostics and replays positional
+bytes. The serializer remains responsible for matching order and meaning.
 
 The active chain identifies fields by declaring type and name. Container
 segments retain their selectors. Full schema lives outside the chain.
-During `OnEnterField`, `FArchiveFieldView` borrows either the reflected
+During field entry, `FArchiveFieldView` borrows either the reflected
 `FProperty` or the explicit native descriptor. Consumers that need an owned
-schema call `MakeDescriptor()` during that callback. The view and its
+schema call `MakeDescriptor()` before returning. The view and its
 bindings must not be retained by path readers. Duplicate needs neither
 recursive logical types nor a separate schema cache.
 
 Object and reflected Struct walks share field selection and fixed-array
-iteration. Duplicate saves the live value. Other writers resolve element zero
-before field entry. An excluded field opens no scope. A Delta field can
-still need a visit for dependencies or bulk validation without emitting a
-tag. Later elements may supply replacements but cannot omit part of a fixed
-array.
+iteration. Writers resolve the first element before field entry. An
+excluded field opens no scope. A Delta field can still require a visit
+for dependencies or bulk validation without emitting a tag. Duplicate
+normally uses live values. PIE can replace a selected array element
+without changing its siblings or the source. A package save override
+cannot substitute a single value for a fixed array. Once a field opens,
+later elements cannot be omitted individually.
 
 The persistence save-selection predicate omits `Transient` fields and deprecated
 fields outside their migration window. Transaction-purpose archives instead
@@ -221,16 +248,16 @@ container elements do not carry a separate policy.
 
 Purpose selects Discovery, ObjectGraph, Duplicate, PropertySnapshot, Transaction,
 EditableCopy, AuthoredPackage, DerivedDataKey, DerivedDataPayload,
-CookedPackage, CookedPayload, or BulkData. Capabilities describe structured
-fields, bounded raw payloads, canonical Map order, hard and soft references,
+CookedPackage, CookedPayload, or BulkData. Capabilities describe bounded raw
+payloads, canonical Map order, hard and soft references,
 unknown-field retention, remaining-byte and position queries, and custom
 versions. Discovery supports independent tools such as reference repair.
 Package saves use the authored or cooked purpose throughout export capture.
 Serializers leave persistent state unchanged.
 
 `DObject::Serialize` remains the ordinary authored/object-state entry.
-`DObject::SerializeCooked` is the materially different target projection entry;
-its default delegates to `Serialize` for compatibility. A cooked package
+`DObject::SerializeCooked(FStructuredArchive::FRecord&)` selects the target projection.
+Its default calls virtual `Serialize` with the same record. A cooked package
 Archive selects `SerializeCooked` during capture and cooked load, and supplies
 persistent/Cook/editor-filter and explicit target facts. Overrides call the
 appropriate base entry once, serialize a detached or stack-local PlatformData projection, and do not
@@ -323,7 +350,8 @@ supported Maps do not depend on bucket or insertion history.
 Each relative export is paired with its own default graph. References to
 corresponding template objects compare equal even when pointers differ.
 Filters and substitutions take precedence over default comparison.
-A fixed array shares one omission decision across all elements.
+A fixed array shares one omission decision across all elements. Its tag
+preserves the dimension and element type, including reflected Bool elements.
 Persistent identity uses exact name spelling, serialized soft paths,
 bitwise numeric identity and canonical Map keys. Floating-point keys
 normalize zero. Editor identity retains its own name and lookup semantics
@@ -462,7 +490,8 @@ Forced complete-field intent and Complete emission remain distinct.
 
 Structs use the shared reflected save-selected field walk by default. A declared
 `FDStructOps::Serialize(FArchive&, void*)` callback replaces that complete walk
-for every Archive purpose and is invoked exactly once per value. Loading decodes into managed storage initialized according to the explicit
+once per value for purposes that admit a custom codec. Package capture
+requires complete reflected Struct fields and rejects custom byte codecs. Loading decodes into managed storage initialized according to the explicit
 Struct baseline described above. After the complete field walk
 or custom serializer succeeds, an optional `PostDeserialize` callback receives
 the Archive purpose and source format version and returns `std::expected<void, FObjectValidationError>`.

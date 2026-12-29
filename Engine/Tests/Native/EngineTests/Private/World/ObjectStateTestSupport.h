@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "Components/SceneComponent.h"
 #include "DObject/Archive.h"
 #include "DObject/Class.h"
@@ -94,11 +95,10 @@ namespace Durin::Tests::ObjectState
 		static void __DefaultConstructor(const Durin::FObjectInitializer& Initializer) { new (Initializer.GetObj()) DTransactionConstructionActor(Initializer); }
 		static auto StaticClass() -> Durin::DClass* { static auto* Class = MakeTransactionEngineTestClass<DTransactionConstructionActor, Durin::AActor>("TransactionConstructionActor"); return Class; }
 		static auto Key(uint32 Index) -> Durin::FActorGeneratedComponentKey { return {"TransactionGenerated", Durin::FGuid(0x5452414e, 0x53414354, 0, Index + 1)}; }
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
-			AActor::Serialize(Ar);
-			auto Scope = Durin::EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "GeneratedCount", Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-			Ar << GeneratedCount;
+			AActor::Serialize(Record);
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "GeneratedCount", Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, GeneratedCount);
 		}
 		int32 GeneratedCount = 1;
 		uint32 ConstructionCalls = 0;

@@ -1,4 +1,5 @@
 #include "NativePackageNotificationTestSupport.h"
+#include "DObject/Archive.h"
 #include "DObject/Package.h"
 #include "DObject/PackageCapture.h"
 #include "DObject/PackageSaveQueue.h"
@@ -60,19 +61,17 @@ namespace
 			}();
 			return Class;
 		}
-		auto Serialize(FArchive& Ar) -> void override
+		auto Serialize(FStructuredArchive::FRecord& Record) -> void override
 		{
-			DObject::Serialize(Ar);
-			if (CaptureHook) CaptureHook(Ar);
+			auto& Ar = Record.GetArchive();
+			DObject::Serialize(Record);
+			if (CaptureHook) CaptureHook(Record);
 			if (!Payload.IsEmpty())
 			{
-				auto* ObjectArchive = RequireObjectArchive(Ar);
-				if (!ObjectArchive) return;
-				auto Scope = ObjectArchive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Payload"),
-					.LogicalType = FArchiveLogicalTypeDescriptor::BulkData()});
 				FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = Payload.GetSize(),
 					.StoredSize = Payload.GetSize(), .ContentHash = FXxHash128::HashBuffer(Payload.GetBytes()), .Buffer = Payload};
-				Ar.SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16});
+				VisitField(Record, {FName("DPersistedObject"), FName("Payload"), FArchiveLogicalTypeDescriptor::BulkData()},
+					[&](auto& Slot) { Slot.SerializeWith([&] { Ar.SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16}); }); });
 			}
 		}
 		auto PreSave(FObjectPreSaveContext& Context) -> void override
@@ -87,7 +86,7 @@ namespace
 			if (DependencyHook) DependencyHook(Context);
 		}
 		std::function<void(FObjectCookContext&)> DependencyHook;
-		std::function<void(FArchive&)> CaptureHook;
+		std::function<void(FStructuredArchive::FRecord&)> CaptureHook;
 		int32 Value = 7;
 		TObjectPtr<DObject> Reference;
 		FSharedByteBuffer Payload;
@@ -207,10 +206,9 @@ TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
 	using namespace ObjectPackage;
 	auto* Child = NewObject<DPersistedObject>(Asset, "Child");
 	auto SetPayload = [](DPersistedObject* Object, auto Value) {
-		Object->CaptureHook = [Value](FArchive& Ar) mutable {
-			auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Data"),
-				FArchiveLogicalTypeDescriptor::Scalar(true, sizeof(Value) * 8)});
-			Ar << Value;
+		Object->CaptureHook = [Value](FStructuredArchive::FRecord& Record) mutable {
+			SerializeField(Record, {FName("DPersistedObject"), FName("Data"),
+				FArchiveLogicalTypeDescriptor::Scalar(true, sizeof(Value) * 8)}, Value);
 		};
 	};
 	SetPayload(Asset, int32{7});
@@ -285,18 +283,14 @@ TEST_F(FPackagePersistenceTests, WeakUsesResolveAgainstLaterHardImportsByExactPa
 	auto* Other = CreatePackage(External);
 	auto* Target = NewObject<DObject>(Other, "Target", EObjectFlags::Public);
 	auto* Child = NewObject<DObject>(Target, "Child");
-	Asset->CaptureHook = [Target, Child](FArchive& Ar) {
-		auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("WeakUses"),
-			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::WeakObject(
-				DObject::StaticClass()->GetQualifiedName()))});
+	Asset->CaptureHook = [Target, Child](FStructuredArchive::FRecord& Record) {
 		uint64 Count = 2;
-		Ar << Count;
-		for (uint64 I = 0; I < Count; ++I)
-		{
-			auto Element = EnterArchiveArrayElement(Ar, I);
-			FWeakObjectPtr Weak(I ? Target : Child);
-			SerializeArchiveWeakObjectReference(Ar, Weak);
-		}
+		SerializeArrayField(Record, {FName("DPersistedObject"), FName("WeakUses"),
+			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::WeakObject(
+				DObject::StaticClass()->GetQualifiedName()))}, Count, 2, [&](auto& Item, uint64 I) {
+				FWeakObjectPtr Weak(I ? Target : Child);
+				Item << Weak;
+			});
 	};
 	auto* Later = NewObject<DPersistedObject>(Asset, "Later");
 	Later->Reference = Target;
@@ -321,8 +315,8 @@ TEST_F(FPackagePersistenceTests, WeakUsesResolveAgainstLaterHardImportsByExactPa
 
 TEST_F(FPackagePersistenceTests, NestedObjectScopeCannotAppendAnExport)
 {
-	Asset->CaptureHook = [&](FArchive& Ar) {
-		auto Nested = EnterArchiveObject(Ar, *Package);
+	Asset->CaptureHook = [&](FStructuredArchive::FRecord& Record) {
+		auto Nested = RequireObjectArchive(Record.GetArchive())->EnterObject(*Package);
 	};
 	ObjectPackage::FLinkerTables Linker;
 	auto Result = CapturePackage(Package, Linker, EPackageSaveMode::Complete);
@@ -336,12 +330,11 @@ TEST_F(FPackagePersistenceTests, DuplicateFieldsPreservePriorCapture)
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
 	const auto Original = Linker;
-	Asset->CaptureHook = [](FArchive& Ar) {
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		for (int32 Value : {1, 2})
 		{
-			auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Repeated"),
-				FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
-			Ar << Value;
+			SerializeField(Record, {FName("DPersistedObject"), FName("Repeated"),
+				FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)}, Value);
 		}
 	};
 	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
@@ -351,19 +344,58 @@ TEST_F(FPackagePersistenceTests, DuplicateFieldsPreservePriorCapture)
 	}
 }
 
+TEST_F(FPackagePersistenceTests, NestedNativeFieldsRestoreSiblingsAcrossExports)
+{
+	using namespace ObjectPackage;
+	using Type = FArchiveLogicalTypeDescriptor;
+	auto* Child = NewObject<DPersistedObject>(Asset, "Child");
+	auto Install = [](DPersistedObject* Object, int32 Marker) {
+		Object->CaptureHook = [Marker](FStructuredArchive::FRecord& Record) {
+			const FName Owner("NativeData");
+			auto Write = [&](auto& Self, FStructuredArchive::FRecord& Node, int32 Depth) -> void {
+				if (Depth)
+					SerializeStructField(Node, {Owner, FName("Next"), Type::Struct(Owner, 1)},
+						[&](auto& Child) { Self(Self, Child, Depth - 1); });
+				int32 Value = Marker + Depth;
+				SerializeField(Node, {Owner, FName("Marker"), Type::Scalar(true, 32)}, Value);
+			};
+			Write(Write, Record, 16);
+		};
+	};
+	Install(Asset, 100);
+	Install(Child, 200);
+	FLinkerTables Tables;
+	ASSERT_TRUE(CapturePackage(Package, Tables, EPackageSaveMode::Complete, Options.Capture));
+	ASSERT_EQ(Tables.Exports.size(), 2u);
+	for (const auto& Export : Tables.Exports)
+	{
+		const auto* Fields = &Export.Properties;
+		for (int Depth = 16; Depth >= 0; --Depth)
+		{
+			const auto Marker = std::ranges::find(*Fields, "Marker", &FPropertyTag::FieldName);
+			ASSERT_NE(Marker, Fields->end());
+			EXPECT_EQ(Marker->Value.Signed, (Export.ObjectName == "Child" ? 200 : 100) + Depth);
+			if (!Depth) break;
+			const auto Next = std::ranges::find(*Fields, "Next", &FPropertyTag::FieldName);
+			ASSERT_NE(Next, Fields->end());
+			Fields = &Next->Value.Properties;
+		}
+	}
+}
+
 TEST_F(FPackagePersistenceTests, CompleteBoundsNestedFieldDepthAndPath)
 {
 	Options.Mode = EPackageSaveMode::Complete;
 	for (bool LongPath : {false, true})
 	{
-		Asset->CaptureHook = [LongPath](FArchive& Ar) {
+		Asset->CaptureHook = [LongPath](FStructuredArchive::FRecord& Record) {
 			const FName Owner("NativeData");
 			const FName Name(LongPath ? std::string(64, 'A') : std::string("Next"));
-			auto Nest = [&](auto& Self, uint32 Depth) -> void {
-				auto Field = EnterArchiveField(Ar, {Owner, Name, FArchiveLogicalTypeDescriptor::Struct(Owner, 1)});
-				if (!Ar.IsError() && Depth < ArchiveMaxDepth) Self(Self, Depth + 1);
+			auto Nest = [&](auto& Self, FStructuredArchive::FRecord& Node, uint32 Depth) -> void {
+				SerializeStructField(Node, {Owner, Name, FArchiveLogicalTypeDescriptor::Struct(Owner, 1)},
+					[&](auto& Child) { if (Depth < ArchiveMaxDepth) Self(Self, Child, Depth + 1); });
 			};
-			Nest(Nest, 0);
+			Nest(Nest, Record, 0);
 		};
 		ObjectPackage::FLinkerTables Linker;
 		const auto Result = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
@@ -380,13 +412,12 @@ TEST_F(FPackagePersistenceTests, CompleteRejectsMissingElementsAndOversizedConta
 	Options.Mode = EPackageSaveMode::Complete;
 	for (uint64 Count : {uint64(1), ArchiveMaxFields + 1})
 	{
-		Asset->CaptureHook = [Count](FArchive& Ar) {
-			auto* Archive = RequireObjectArchive(Ar);
-			ASSERT_NE(Archive, nullptr);
-			auto Field = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Values"),
-				.LogicalType = Type::Array(Type::Scalar(true, 32, false))});
-			uint64 Size = Count;
-			Ar << Size;
+		Asset->CaptureHook = [Count](FStructuredArchive::FRecord& Record) {
+			VisitField(Record, {FName("DPersistedObject"), FName("Values"), Type::Array(Type::Scalar(true, 32))},
+				[&](auto& Slot) {
+					uint64 Size = Count;
+					auto Incomplete = Slot.EnterArray(Size, ArchiveMaxFields);
+				});
 		};
 		ObjectPackage::FLinkerTables Linker;
 		const auto Result = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
@@ -434,7 +465,7 @@ TEST_F(FPackagePersistenceTests, PreSaveRunsOnceBeforeSerialization)
 		EXPECT_FALSE(Context.IsCooking());
 		++Calls;
 	};
-	Asset->CaptureHook = [&](FArchive&) { EXPECT_EQ(Calls, 1u); };
+	Asset->CaptureHook = [&](FStructuredArchive::FRecord&) { EXPECT_EQ(Calls, 1u); };
 	ASSERT_TRUE(Package->Save(Options));
 	EXPECT_EQ(Calls, 1u);
 }
@@ -499,7 +530,7 @@ TEST_F(FPackagePersistenceTests, PreSaveCannotRenameOrRemoveExistingExports)
 
 TEST_F(FPackagePersistenceTests, SerializationCannotGrowTheFrozenSelection)
 {
-	Asset->CaptureHook = [&](FArchive&) { NewObject<DObject>(Asset, "TooLate"); };
+	Asset->CaptureHook = [&](FStructuredArchive::FRecord&) { NewObject<DObject>(Asset, "TooLate"); };
 	ObjectPackage::FLinkerTables Linker;
 	const auto Result = CapturePackage(Package, Linker);
 	ASSERT_FALSE(Result);
@@ -1208,9 +1239,9 @@ TEST_F(FPackagePersistenceTests, CaptureValidationPreservesOutputAndOverrideIden
 
 TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 {
-	Asset->CaptureHook = [](FArchive& Ar) {
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		uint32 Value = 12;
-		Ar.SerializeRawBytes(std::as_writable_bytes(std::span{&Value, 1}));
+		Record.GetArchive().SerializeRawBytes(std::as_writable_bytes(std::span{&Value, 1}));
 	};
 	ObjectPackage::FLinkerTables Linker;
 	Linker.Names.push_back("sentinel");
@@ -1238,11 +1269,10 @@ TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 TEST_F(FPackagePersistenceTests, DeltaEmitsConditionalNativeFieldAbsentFromClassDefault)
 {
 	using namespace ObjectPackage;
-	Asset->CaptureHook = [](FArchive& Ar) {
-		auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Optional"),
-			FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		int32 Value = 42;
-		Ar << Value;
+		SerializeField(Record, {FName("DPersistedObject"), FName("Optional"),
+			FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, Value);
 	};
 	FLinkerTables Linker;
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
@@ -1262,21 +1292,22 @@ TEST_F(FPackagePersistenceTests, FilteredCaptureMatchesReorderedNativeFieldsByDe
 	Options.Capture.PropertyFilter = [](const DObject*, const FProperty* Property) {
 		return Property->NamePrivate != FName("Reference");
 	};
-	Asset->CaptureHook = [](FArchive& Ar) {
-		auto* Archive = RequireObjectArchive(Ar);
-		ASSERT_NE(Archive, nullptr);
-		auto Write = [&](const char* Owner, const char* Name, int32 Value) {
-			auto Field = Archive->EnterField({.DeclaringType = FName(Owner), .Name = FName(Name),
-				.LogicalType = FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
-			Ar << Value;
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
+		using Type = FArchiveLogicalTypeDescriptor;
+		auto Write = [](FStructuredArchive::FRecord& Node, const char* Owner, const char* Name, int32 Value) {
+			SerializeField(Node, {FName(Owner), FName(Name), Type::Scalar(true, 32)}, Value);
 		};
-		Write("ZBase", "Value", 99);
-		auto Struct = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Data"),
-			.LogicalType = FArchiveLogicalTypeDescriptor::Struct(FName("NativeData"), 1)});
-		Write("NativeData", "Field_2", 2);
-		Write("NativeData", "Field_10", 10);
-		Write("NativeData", "Field_11", 11);
-		Write("NativeData", "Alpha", 1);
+		uint64 Count = 1;
+		SerializeArrayField(Record, {FName("DPersistedObject"), FName("Reference"), Type::Array(Type::Struct(FName("NativeData"), 1))},
+			Count, 1, [](auto&, uint64) { FAIL() << "Filtered field visited"; });
+		Write(Record, "ZBase", "Value", 99);
+		SerializeStructField(Record, {FName("DPersistedObject"), FName("Data"), Type::Struct(FName("NativeData"), 1)},
+			[&](auto& Child) {
+				Write(Child, "NativeData", "Field_2", 2);
+				Write(Child, "NativeData", "Field_10", 10);
+				Write(Child, "NativeData", "Field_11", 11);
+				Write(Child, "NativeData", "Alpha", 1);
+			});
 	};
 	FLinkerTables Captured, Loaded;
 	const auto Result = CapturePackage(Package, Captured, Options.Mode, Options.Capture);
@@ -1308,15 +1339,13 @@ TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 	using namespace ObjectPackage;
 	Options.Mode = EPackageSaveMode::Complete;
 	Asset->Payload = FSharedByteBuffer::Take(FByteBuffer(300 * 1024, std::byte{0x5a}));
-	Asset->CaptureHook = [](FArchive& Ar) {
-		auto* Archive = RequireObjectArchive(Ar);
-		ASSERT_NE(Archive, nullptr);
-		auto Struct = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Data"),
-			.LogicalType = FArchiveLogicalTypeDescriptor::Struct(FName("NativeData"), 7)});
-		auto Field = Archive->EnterField({.DeclaringType = FName("NativeData"), .Name = FName("Mode"),
-			.LogicalType = FArchiveLogicalTypeDescriptor::Enum(FName("NativeMode"), true, 16)});
-		int16 Mode = -42;
-		Ar << Mode;
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
+		using Type = FArchiveLogicalTypeDescriptor;
+		SerializeStructField(Record, {FName("DPersistedObject"), FName("Data"), Type::Struct(FName("NativeData"), 7)},
+			[](auto& Child) {
+				int16 Mode = -42;
+				SerializeField(Child, {FName("NativeData"), FName("Mode"), Type::Enum(FName("NativeMode"), true, 16)}, Mode);
+			});
 	};
 	FLinkerTables Captured, Loaded;
 	ASSERT_TRUE(CapturePackage(Package, Captured, Options.Mode, Options.Capture));
@@ -1394,7 +1423,7 @@ TEST_F(FPackagePersistenceTests, CookFollowsCyclesAndOutersWithoutSerializingUnr
 	Options.Capture.bCooking = true;
 	Options.Capture.Target = {"Windows", "Game"};
 	auto* Unused = NewObject<DPersistedObject>(Asset, "Unused");
-	Unused->CaptureHook = [](FArchive& Ar) { Ar.Fail(EArchiveFailureCode::InvalidData, "Unreachable export"); };
+	Unused->CaptureHook = [](FStructuredArchive::FRecord& Record) { Record.GetArchive().Fail(EArchiveFailureCode::InvalidData, "Unreachable export"); };
 	auto* Parent = NewObject<DObject>(Asset, "Parent");
 	auto* Leaf = NewObject<DPersistedObject>(Parent, "Leaf");
 	auto* Bridge = NewObject<DPersistedObject>(Asset, "Bridge");
@@ -1431,7 +1460,7 @@ TEST_F(FPackagePersistenceTests, CaptureDistinguishesUnrelatedChangesFromExportM
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
 	Asset->SaveHook = {};
 	auto* Sibling = NewObject<DPersistedObject>(Package, "Sibling", EObjectFlags::Public);
-	Asset->CaptureHook = [Sibling](FArchive&) {
+	Asset->CaptureHook = [Sibling](FStructuredArchive::FRecord&) {
 		Sibling->SetTransient(true);
 	};
 	const auto Result = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
@@ -1442,13 +1471,10 @@ TEST_F(FPackagePersistenceTests, CaptureDistinguishesUnrelatedChangesFromExportM
 
 TEST_F(FPackagePersistenceTests, CaptureRejectsInconsistentBulkSizes)
 {
-	Asset->CaptureHook = [](FArchive& Ar) {
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		ASSERT_NE(ObjectArchive, nullptr);
-		auto Scope = ObjectArchive->EnterField({.DeclaringType = FName("DPersistedObject"),
-			.Name = FName("BrokenBulk"), .LogicalType = FArchiveLogicalTypeDescriptor::BulkData()});
+	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = 9, .StoredSize = 8};
-		Ar.SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16});
+		VisitField(Record, {FName("DPersistedObject"), FName("BrokenBulk"), FArchiveLogicalTypeDescriptor::BulkData()},
+			[&](auto& Slot) { Slot.SerializeWith([&] { Record.GetArchive().SerializeBulkData(Bulk, {.ElementSize = 1, .Alignment = 16}); }); });
 	};
 	ObjectPackage::FLinkerTables Linker;
 	const auto Bulk = CapturePackage(Package, Linker, Options.Mode, Options.Capture);

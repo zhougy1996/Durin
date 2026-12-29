@@ -1,6 +1,9 @@
 #pragma once
 
 #include "LevelEditorAPI.h"
+#include "Serialization/StructuredArchive.h"
+#include "DObject/Archive.h"
+#include "DObject/Class.h"
 #include "DObject/Object.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Components/ActorComponent.h"
@@ -30,13 +33,18 @@ namespace Durin
 			Super::PostEditUndo();
 		}
 
-		void Serialize(FArchive& Ar) override
+		void Serialize(FStructuredArchive::FRecord& Record) override
 		{
-			Super::Serialize(Ar);
+			auto& Ar = Record.GetArchive();
+			Super::Serialize(Record);
 			if (Ar.IsTransacting())
-				SerializeBoundedSequence(Ar, Elements, Elements.max_size(), [](FArchive& Archive, auto& Element) {
-					Archive << Element.Kind << Element.Index;
-				});
+				SerializeSequenceField(Record, {StaticClass()->GetQualifiedName(), "Elements",
+					FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct("FEditorSubElementSelection"))},
+					Elements, Elements.max_size(), [](FStructuredArchive::FRecord& Item, auto& Element) {
+						using Type = FArchiveLogicalTypeDescriptor;
+						SerializeField(Item, {"FEditorSubElementSelection", "Kind", Type::Enum("EEditorSubElementKind", false, 8)}, Element.Kind);
+						SerializeField(Item, {"FEditorSubElementSelection", "Index", Type::Scalar(true, 32)}, Element.Index);
+					});
 		}
 	};
 }

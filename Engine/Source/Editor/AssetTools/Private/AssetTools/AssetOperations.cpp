@@ -113,7 +113,7 @@ namespace Durin
 		public:
 			FRedirectArchive(DPackage* InOwner, std::span<const FAssetRenameData> InMappings)
 				: FObjectArchive({.Purpose = EArchivePurpose::Discovery,
-					.Capabilities = EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+					.Capabilities = EArchiveCapability::RawBytes
 						| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences
 						| EArchiveCapability::CustomVersions, .bPersistent = true}), Owner(InOwner), Mappings(InMappings) {}
 
@@ -289,7 +289,7 @@ namespace Durin
 				if (Object == Package || Object->HasAnyObjectFlags(EObjectFlags::Transient) || Cast<DAssetRedirector>(Object)) continue;
 				{
 					auto Scope = Archive.EnterObject(*Object);
-					Object->Serialize(Archive);
+					Archive.SerializeObject(*Object);
 				}
 				if (Archive.IsError())
 				{

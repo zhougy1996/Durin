@@ -136,10 +136,10 @@ namespace Durin
 
 	DTextureCube::~DTextureCube() = default;
 
-	auto DTextureCube::SerializeCooked(FArchive& Ar) -> void
+	auto DTextureCube::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
-		Super::SerializeCooked(Ar);
-		TexturePrivate::SerializeCookedPlatformData(Ar, GetMutableCookedPlatformData(),
+		Super::SerializeCooked(Record);
+		TexturePrivate::SerializeCookedPlatformData(Record, GetMutableCookedPlatformData(),
 			*this, FName("Durin::DTextureCube"), "TextureCube");
 	}
 

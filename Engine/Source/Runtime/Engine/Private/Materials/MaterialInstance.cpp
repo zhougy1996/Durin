@@ -169,8 +169,9 @@ namespace Durin
 		return Result;
 	}
 
-	auto DMaterialInstance::Serialize(FArchive& Ar) -> void
+	auto DMaterialInstance::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		if (IsDynamicInstance())
 		{
 			// Package planning needs the normal field manifest before excluding
@@ -184,7 +185,7 @@ namespace Durin
 			}
 		}
 		if (!FMaterialInstanceVersion::Serialize(Ar)) return;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 		if (Ar.IsError()) return;
 		if (Ar.IsLoading())
 		{

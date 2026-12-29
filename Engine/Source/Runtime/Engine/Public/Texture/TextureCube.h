@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "EngineAPI.h"
 #include "Texture/TextureBuildOperation.h"
@@ -34,7 +35,7 @@ namespace Durin
 #endif
 		ENGINE_API explicit DTextureCube(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API ~DTextureCube() override;
-		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
+		ENGINE_API auto SerializeCooked(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
 
 #if DURIN_WITH_EDITORONLY_DATA

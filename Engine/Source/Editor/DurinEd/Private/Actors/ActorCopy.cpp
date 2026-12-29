@@ -130,7 +130,7 @@ namespace Durin
 			}
 			{
 				auto Scope = Writer.EnterObject(*Object);
-				Object->Serialize(Writer);
+				Writer.SerializeObject(*Object);
 			}
 			if (Writer.IsError()) return {};
 			Copy.Objects[Index].End = Writer.Tell();
@@ -226,7 +226,7 @@ namespace Durin
 				End = Copy.Objects[Index].End;
 				{
 					auto Scope = EnterObject(*Object);
-					Object->Serialize(*this);
+					SerializeObject(*Object);
 				}
 				if (IsError() || GetRemainingPayloadBytes()) return false;
 				if (Actor)

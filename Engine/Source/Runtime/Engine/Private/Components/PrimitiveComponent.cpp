@@ -1,4 +1,5 @@
 #include "Components/PrimitiveComponent.h"
+#include "DObject/Archive.h"
 #include "Components/ScopedTransformOverlapUpdate.h"
 
 #include "Engine/Actor.h"
@@ -21,13 +22,14 @@ namespace Durin
 		std::atomic<uint64> GNextPrimitiveComponentId = 1;
 	}
 
-	auto DPrimitiveComponent::Serialize(FArchive& Ar) -> void
+	auto DPrimitiveComponent::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
+		auto& Ar = Record.GetArchive();
 		const auto Purpose = Ar.GetPurpose();
 		if (Ar.IsSaving() && (Purpose == EArchivePurpose::Discovery || Purpose == EArchivePurpose::AuthoredPackage
 			|| Purpose == EArchivePurpose::CookedPackage) && !Ar.GetVersionContext().FindCustom(CollisionResponseVersion))
 			Ar.UsingCustomVersion(CollisionResponseVersion);
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 	}
 
 	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>

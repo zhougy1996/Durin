@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Editor/EditorTransactionTestSupport.h"
+#include "Serialization/StructuredArchive.h"
+#include "DObject/Archive.h"
 #include "Transactions/Transactor.h"
 #include "Editor/EditorEngine.h"
 #include "PropertyEditor/PropertyEditing.h"
@@ -266,16 +268,16 @@ namespace Durin::Tests::ObjectState
 			if (bRejectNewEdits) return Durin::RejectPropertyEdit(*this, Proposal, Durin::EPropertyEditRejection::Rejected);
 			return {};
 		}
-		auto Serialize(Durin::FArchive& Archive) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
+			auto& Archive = Record.GetArchive();
 			if (CaptureTrace && Archive.IsSaving() && Archive.IsTransacting()) CaptureTrace->push_back("serialize");
-			DObject::Serialize(Archive);
+			DObject::Serialize(Record);
 			if (Archive.IsSaving() && Archive.IsTransacting()) ++SerializationSaves;
 			if (Archive.IsLoading() && Archive.IsTransacting()) ++SerializationLoads;
 			auto Type = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32);
 			Type.NativeFieldVersion = NativeFieldVersion;
-			auto Field = Durin::EnterArchiveField(Archive, {StaticClass()->GetQualifiedName(), "NativeValue", Type, 1});
-			Archive << NativeValue;
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeValue", Type, 1}, NativeValue);
 		}
 		uint32 NativeFieldVersion = 1;
 		int32 NativeValue = 0;

@@ -745,30 +745,21 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			new (X.GetObj()) DDefaultGraphOwnerForTest(X);
 		}
 
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
-			DObject::Serialize(Ar);
+			DObject::Serialize(Record);
 			const Durin::FName Owner("Tests::DDefaultGraphOwnerForTest");
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {Owner, Durin::FName("NativeFirst"),
-					Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-				Ar << NativeFirst;
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {Owner, Durin::FName("NativeOnlyStruct"),
-					Durin::FArchiveLogicalTypeDescriptor::Struct(
-						Durin::FName("Tests::FNativeOnlyStruct"), 1)});
-				auto ValueField = Durin::EnterArchiveField(Ar, {Durin::FName("Tests::FNativeOnlyStruct"),
-					Durin::FName("Value"), Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-				Ar << NativeOnlyStructValue;
-			}
+			using Type = Durin::FArchiveLogicalTypeDescriptor;
+			SerializeField(Record, {Owner, "NativeFirst", Type::Scalar(true, 32)}, NativeFirst);
+			const Durin::FName Nested("Tests::FNativeOnlyStruct");
+			SerializeStructField(Record, {Owner, "NativeOnlyStruct", Type::Struct(Nested, 1)}, [&](auto& Child) {
+				SerializeField(Child, {Nested, "Value", Type::Scalar(true, 32)}, NativeOnlyStructValue);
+			});
 			if (bEmitOversizedArray)
 			{
-				auto Field = Durin::EnterArchiveField(Ar, {Owner, Durin::FName("OversizedArray"),
-					Durin::FArchiveLogicalTypeDescriptor::Array(
-						Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32))});
 				uint64 Count = Durin::ArchiveMaxFields + 1;
-				Ar << Count;
+				SerializeArrayField(Record, {Owner, "OversizedArray", Type::Array(Type::Scalar(true, 32))},
+					Count, Durin::ArchiveMaxFields, [](auto&, uint64) {});
 			}
 		}
 
@@ -1351,74 +1342,35 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			if (PinDuringTrace) PinDuringTrace();
 		}
 
-		auto Serialize(Durin::FArchive& Ar) -> void override
+		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
+			auto& Ar = Record.GetArchive();
 			SerializePurposes.push_back(Ar.GetPurpose());
 			LastDuplicateMode = Ar.GetDuplicateMode();
-			DObject::Serialize(Ar);
+			DObject::Serialize(Record);
 			if (Ar.IsError()) return;
 
 			const Durin::FName DeclaringType("Tests::DLifecycleReferenceOwnerForTest");
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("NativeSoftReference"),
-					Durin::FArchiveLogicalTypeDescriptor::SoftObject()});
-				Durin::SerializeArchiveSoftObjectValue(Ar, NativeSoftReference);
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("NativeScalar"),
-					Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-				Ar << NativeScalar;
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("NativeStruct"),
-					Durin::FArchiveLogicalTypeDescriptor::Struct(
-						Durin::FName("Tests::DLifecycleReferenceOwnerForTest::FNativeStruct"), 1)});
-				{
-					auto ValueField = Durin::EnterArchiveField(Ar, {
-						Durin::FName("Tests::DLifecycleReferenceOwnerForTest::FNativeStruct"),
-						Durin::FName("Value"), Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
-					Ar << NativeStruct.Value;
-				}
-				{
-					auto LabelField = Durin::EnterArchiveField(Ar, {
-						Durin::FName("Tests::DLifecycleReferenceOwnerForTest::FNativeStruct"),
-						Durin::FName("Label"), Durin::FArchiveLogicalTypeDescriptor::Name()});
-					Ar << NativeStruct.Label;
-				}
-			}
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("NativeValues"),
-					Durin::FArchiveLogicalTypeDescriptor::Array(
-						Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32))});
-				uint64 Count = static_cast<uint64>(NativeValues.size());
-				Ar << Count;
-				if (Ar.IsLoading() && !Ar.IsError())
-				{
-					if (Count > 1024)
-					{
-						Ar.Fail(Durin::EArchiveFailureCode::InvalidData,
-							"NativeValues exceeds its test serializer bound.");
-					}
-					else
-					{
-						std::vector<int32> Loaded(static_cast<size_t>(Count));
-						for (int32& Value : Loaded) Ar << Value;
-						if (!Ar.IsError()) NativeValues = std::move(Loaded);
-					}
-				}
-				else
-				{
-					for (int32& Value : NativeValues) Ar << Value;
-				}
-			}
+			using Type = Durin::FArchiveLogicalTypeDescriptor;
+			SerializeField(Record, {DeclaringType, "NativeSoftReference", Type::SoftObject()}, NativeSoftReference);
+			SerializeField(Record, {DeclaringType, "NativeScalar", Type::Scalar(true, 32)}, NativeScalar);
+			const Durin::FName Nested("Tests::DLifecycleReferenceOwnerForTest::FNativeStruct");
+			SerializeStructField(Record, {DeclaringType, "NativeStruct", Type::Struct(Nested, 1)}, [&](auto& Child) {
+				SerializeField(Child, {Nested, "Value", Type::Scalar(true, 32)}, NativeStruct.Value);
+				SerializeField(Child, {Nested, "Label", Type::Name()}, NativeStruct.Label);
+			});
+			std::vector<int32> Loaded;
+			uint64 Count = NativeValues.size();
+			SerializeArrayField(Record, {DeclaringType, "NativeValues", Type::Array(Type::Scalar(true, 32))},
+				Count, 1024, [&](auto& Item, uint64 Index) {
+					Item << (Ar.IsLoading() ? Loaded.emplace_back() : NativeValues[Index]);
+				});
+			if (Ar.IsLoading() && !Ar.IsError()) NativeValues.swap(Loaded);
 			if (!bOmitNativeReference)
 			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("SerializedNativeReference"),
-					Durin::FArchiveLogicalTypeDescriptor::Object(Durin::DObject::StaticClass()->GetQualifiedName())});
-				Durin::DObject* ReferenceValue = Ar.IsSaving()
-					? SerializedNativeReference : nullptr;
-				Durin::SerializeArchiveObjectReference(Ar, ReferenceValue);
-				if (Ar.IsLoading() && !Ar.IsError()) SerializedNativeReference = ReferenceValue;
+				Durin::DObject* Value = SerializedNativeReference;
+				SerializeField(Record, {DeclaringType, "SerializedNativeReference", Type::Object(Durin::DObject::StaticClass()->GetQualifiedName())}, Value);
+				if (Ar.IsLoading() && !Ar.IsError()) SerializedNativeReference = Value;
 			}
 		}
 
@@ -3098,84 +3050,6 @@ namespace
 		ASSERT_EQ(Tags.front().Value.Properties.size(), 1u);
 		EXPECT_EQ(Tags.front().Value.Properties.front().Value.Text, "different");
 		MarkObjectHierarchyAsGarbage(Package);
-	}
-
-	TEST(FCoreDObjectReflectionTests, NestedMapPathsKeepIndependentKeysAndDoNotReuseMissingTokens)
-	{
-		using namespace Durin;
-		FByteBuffer Bytes;
-		FObjectMemoryWriter Archive(Bytes);
-		const auto& Chain = Archive.GetSerializedPropertyChain();
-		auto Field = Archive.EnterField({.DeclaringType = FName("Tests::Native"), .Name = FName("Nested")});
-		const FByteBuffer OuterKey{std::byte{1}};
-		const FByteBuffer InnerKey{std::byte{2}};
-		Archive.NotifyCanonicalMapKey(0, OuterKey);
-		{
-			auto Outer = Archive.EnterMapValue(0);
-			Archive.NotifyCanonicalMapKey(0, InnerKey);
-			{
-				auto Inner = Archive.EnterMapValue(0);
-				const auto Path = Chain.GetVisitorPath().ToDurablePath();
-				ASSERT_TRUE(Path);
-				ASSERT_EQ(Path->size(), 3u);
-				EXPECT_EQ((*Path)[1].MapKeyToken, OuterKey);
-				EXPECT_EQ((*Path)[2].MapKeyToken, InnerKey);
-			}
-			const auto Path = Chain.GetVisitorPath().ToDurablePath();
-			ASSERT_TRUE(Path);
-			EXPECT_EQ(Path->back().MapKeyToken, OuterKey);
-		}
-		auto Missing = Archive.EnterMapValue(1);
-		const auto Path = Chain.GetVisitorPath().ToDurablePath();
-		ASSERT_FALSE(Path);
-		EXPECT_EQ(Path.error(), EAuthoredOverrideFailureReason::MapKeyUnavailable);
-	}
-
-	TEST(FCoreDObjectReflectionTests, SerializedPropertyChainBalancesNativeContainersAndInvalidatesViews)
-	{
-		using namespace Durin;
-		FPropertyVisitorPath Escaped;
-		FAuthoredOverridePath Durable;
-		{
-			FByteBuffer Bytes;
-			FObjectMemoryWriter Archive(Bytes);
-			const auto& Chain = Archive.GetSerializedPropertyChain();
-			EXPECT_TRUE(Chain.GetSegments().empty());
-			{
-				auto Field = Archive.EnterField({.DeclaringType = FName("Tests::Native"), .Name = FName("Map")});
-				const FByteBuffer Key{std::byte{7}};
-				Archive.NotifyCanonicalMapKey(0, Key);
-				{
-					auto KeyScope = Archive.EnterMapKey(0);
-					EXPECT_EQ(Chain.GetVisitorPath().ToDurablePath().error(), EAuthoredOverrideFailureReason::InvalidToken);
-				}
-				{
-					auto Value = Archive.EnterMapValue(0);
-					auto Array = Archive.EnterArrayElement(3);
-					auto Fixed = Archive.EnterFixedArrayElement(1);
-					auto Nested = Archive.EnterField({.DeclaringType = FName("Tests::Value"), .Name = FName("Count")});
-					auto View = Chain.GetVisitorPath();
-					ASSERT_TRUE(View.IsValid());
-					const auto Path = View.ToDurablePath();
-					ASSERT_TRUE(Path);
-					Durable = *Path;
-					ASSERT_EQ(Durable.size(), 5u);
-					EXPECT_EQ(Durable.front().DeclaringType, FName("Tests::Native"));
-					EXPECT_EQ(Durable.back().FieldName, FName("Count"));
-					EXPECT_EQ(Durable[1].MapKeyToken, Key);
-					EXPECT_EQ(Durable[2].Index, 3u);
-					Escaped = View;
-				}
-				EXPECT_FALSE(Escaped.IsValid());
-				EXPECT_EQ(Chain.GetSegments().size(), 1u);
-			}
-			EXPECT_TRUE(Chain.GetSegments().empty());
-			Escaped = Chain.GetVisitorPath();
-			EXPECT_TRUE(Escaped.IsValid());
-		}
-		EXPECT_FALSE(Escaped.IsValid());
-		EXPECT_EQ(Escaped.ToDurablePath().error(), EAuthoredOverrideFailureReason::StaleTraversal);
-		EXPECT_EQ(Durable.back().FieldName, FName("Count"));
 	}
 
 	TEST(FCoreDObjectReflectionTests, OverrideManagerReportsStructuralAncestorsAndInheritedReplacement)
@@ -6147,7 +6021,7 @@ namespace
 		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>();
 		auto Serialize = [&](FFieldRecordingArchive& Archive) {
 			auto Scope = Archive.EnterObject(*Owner);
-			Owner->Serialize(Archive);
+			Archive.SerializeObject(*Owner);
 			ASSERT_FALSE(Archive.IsError()) << Archive.GetError();
 		};
 		FFieldRecordingArchive Authored(false);
@@ -6162,37 +6036,6 @@ namespace
 		EXPECT_EQ(std::ranges::count(Authored.Fields, Durin::FName("RuntimeValue")), 5u);
 		EXPECT_EQ(std::ranges::count(Filtered.Fields, Durin::FName("RuntimeValue")), 5u);
 		Durin::MarkAsGarbage(Owner);
-	}
-
-	TEST(FCoreDObjectReflectionTests, DuplicateTracksOnlyActiveReflectedAndNativeFields)
-	{
-		using namespace Durin;
-		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>();
-		auto* Property = Owner->GetClass()->FindPropertyByName(FName("RuntimeTop"), EPropertyScope::DeclaredOnly);
-		ASSERT_NE(Property, nullptr);
-		const auto Type = Owner->GetClass()->GetQualifiedName();
-		auto Visit = [&](FObjectArchive& Archive) {
-			auto Object = Archive.EnterObject(*Owner);
-			Archive.MarkBaseReflectedFieldsSerialized();
-			const auto& Chain = Archive.GetSerializedPropertyChain();
-			{
-				auto Reflected = Archive.EnterField(*Property);
-				ASSERT_EQ(Chain.GetSegments().size(), 1u);
-				EXPECT_EQ(Chain.GetSegments().front().DeclaringType, Type);
-				EXPECT_EQ(Chain.GetSegments().front().Name, Property->NamePrivate);
-			}
-			auto Native = Archive.EnterField({.DeclaringType = Type, .Name = Property->NamePrivate});
-			ASSERT_EQ(Chain.GetSegments().size(), 1u);
-			EXPECT_EQ(Chain.GetSegments().front().Name, Property->NamePrivate);
-		};
-		FByteBuffer Bytes;
-		FObjectMemoryWriter Writer(Bytes, EArchivePurpose::Duplicate);
-		Visit(Writer);
-		EXPECT_FALSE(Writer.IsError());
-		FObjectMemoryReader Reader(Bytes, EArchivePurpose::Duplicate);
-		Visit(Reader);
-		EXPECT_FALSE(Reader.IsError());
-		MarkAsGarbage(Owner);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DuplicateArchiveRemapsInternalReferencesAndSharesExternal)
@@ -6375,6 +6218,28 @@ namespace
 		EXPECT_LT(Copy(First)->PostLoadOrder, Copy(Second)->PostLoadOrder);
 		MarkObjectHierarchyAsGarbage(Source);
 		MarkObjectHierarchyAsGarbage(Destination);
+	}
+
+	TEST(FCoreDObjectReflectionTests, PIEReplacementChangesOnlyTheSelectedFixedArrayElement)
+	{
+		using namespace Durin;
+		auto* Source = NewObject<DDefaultGraphOwnerForTest>();
+		auto* Destination = NewObject<DObject>();
+		Source->Fixed[0] = 13;
+		Source->Fixed[1] = 17;
+		FPIEDuplicationGraph Graph;
+		auto& Replacement = Graph.Replacements[Source];
+		ASSERT_TRUE(Replacement.DefaultConstruct(Source->GetClass()->FindPropertyByName("Fixed"), 1));
+		*static_cast<int32*>(Replacement.GetValue()) = 29;
+		const auto Result = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = Destination,
+			.DuplicateMode = EDuplicateMode::PIE, .PIEGraph = &Graph});
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		const auto* Copy = static_cast<DDefaultGraphOwnerForTest*>(*Result);
+		EXPECT_EQ(Copy->Fixed[0], 13);
+		EXPECT_EQ(Copy->Fixed[1], 29);
+		EXPECT_EQ(Source->Fixed[1], 17);
+		MarkObjectHierarchyAsGarbage(Destination);
+		MarkObjectHierarchyAsGarbage(Source);
 	}
 
 	TEST(FCoreDObjectReflectionTests, PIEStreamedSubtreeCannotReenterThroughNativeOrWeakReferences)
@@ -7742,94 +7607,6 @@ namespace
 		ASSERT_NE(DuplicateBaseWriter.GetFailure(), nullptr);
 		EXPECT_EQ(DuplicateBaseWriter.GetFailure()->Code,
 			Durin::EArchiveFailureCode::DuplicateBaseReflectedFields);
-
-		Durin::FByteBuffer DuplicateBytes;
-		Durin::FMemoryWriter DuplicateWriter(DuplicateBytes);
-		{
-			auto ObjectScope = DuplicateWriter.EnterObject(*Object);
-			DuplicateWriter.MarkBaseReflectedFieldsSerialized();
-			Durin::FArchiveFieldDescriptor Field{
-				.DeclaringType = Durin::FName("Tests::SemanticArchiveScopeObject"),
-				.Name = Durin::FName("Value"),
-				.LogicalType = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)};
-			auto Parent = DuplicateWriter.EnterField(Field);
-			Field.Name = Durin::FName("Child_7");
-			for (uint64 Index : {0u, 1u})
-			{
-				auto Element = DuplicateWriter.EnterArrayElement(Index);
-				auto Child = DuplicateWriter.EnterField(Field);
-			}
-			{
-				auto Fixed = DuplicateWriter.EnterFixedArrayElement(0);
-				auto Child = DuplicateWriter.EnterField(Field);
-			}
-			{
-				auto Key = DuplicateWriter.EnterMapKey(0);
-				auto Element = DuplicateWriter.EnterArrayElement(0);
-				auto Child = DuplicateWriter.EnterField(Field);
-			}
-			{
-				auto Value = DuplicateWriter.EnterMapValue(0);
-				auto Element = DuplicateWriter.EnterArrayElement(0);
-				auto Child = DuplicateWriter.EnterField(Field);
-			}
-			// A new record can reuse a selector. Only siblings in the open record collide.
-			auto Revisited = DuplicateWriter.EnterArrayElement(0);
-			{
-				auto Child = DuplicateWriter.EnterField(Field);
-				for (uint32 Index = 0; Index < 128; ++Index)
-				{
-					auto Nested = Field;
-					Nested.Name = Durin::FName(std::format("Child_{}", Index));
-					auto Member = DuplicateWriter.EnterField(Nested);
-				}
-			}
-			{
-				auto OtherType = Field;
-				OtherType.DeclaringType = Durin::FName("Tests::Other");
-				auto Child = DuplicateWriter.EnterField(OtherType);
-			}
-			ASSERT_FALSE(DuplicateWriter.IsError());
-			Field.LogicalType = Durin::FArchiveLogicalTypeDescriptor::Scalar(false, 64);
-			auto DuplicateChild = DuplicateWriter.EnterField(Field);
-		}
-		ASSERT_NE(DuplicateWriter.GetFailure(), nullptr);
-		EXPECT_EQ(DuplicateWriter.GetFailure()->Code, Durin::EArchiveFailureCode::DuplicateField);
-		EXPECT_TRUE(DuplicateWriter.GetFailure()->Path.ends_with(".Field[Tests::SemanticArchiveScopeObject::Value].Array[0]"));
-		EXPECT_TRUE(DuplicateWriter.GetFailure()->Message.contains("Tests::SemanticArchiveScopeObject::Child_7"));
-
-		Durin::FByteBuffer NestedBytes;
-		Durin::FMemoryWriter NestedWriter(NestedBytes);
-		{
-			const Durin::FArchiveFieldDescriptor Field{.Name = Durin::FName("Nested")};
-			auto Outer = NestedWriter.EnterObject(*Object);
-			NestedWriter.MarkBaseReflectedFieldsSerialized();
-			auto OuterField = NestedWriter.EnterField(Field);
-			auto Inner = NestedWriter.EnterObject(*Object);
-			NestedWriter.MarkBaseReflectedFieldsSerialized();
-			auto InnerField = NestedWriter.EnterField(Field);
-			auto Element = NestedWriter.EnterMapValue(3);
-			ASSERT_FALSE(NestedWriter.IsError());
-			NestedWriter.Fail(Durin::EArchiveFailureCode::InvalidData, "test");
-		}
-		ASSERT_NE(NestedWriter.GetFailure(), nullptr);
-		const std::string ObjectPath = std::format("Object[?:{}:{}]", Object->GetClass()->GetQualifiedName().ToString(), Object->GetObjectPath());
-		const std::string FieldPath = ".Field[" + Durin::FName{}.ToString() + "::Nested]";
-		EXPECT_EQ(NestedWriter.GetFailure()->Path, ObjectPath + FieldPath + ObjectPath + FieldPath + ".MapValue[3]");
-
-		Durin::FByteBuffer UnbalancedBytes;
-		Durin::FMemoryWriter UnbalancedWriter(UnbalancedBytes);
-		{
-			auto ObjectScope = UnbalancedWriter.EnterObject(*Object);
-			UnbalancedWriter.MarkBaseReflectedFieldsSerialized();
-			Durin::FArchiveFieldDescriptor Field{
-				.Name = Durin::FName("OpenField"),
-				.LogicalType = Durin::FArchiveLogicalTypeDescriptor::Guid()};
-			auto FieldScope = UnbalancedWriter.EnterField(Field);
-			ObjectScope = {};
-		}
-		ASSERT_NE(UnbalancedWriter.GetFailure(), nullptr);
-		EXPECT_EQ(UnbalancedWriter.GetFailure()->Code, Durin::EArchiveFailureCode::UnbalancedScope);
 
 		Durin::DStruct IncompleteStruct(
 			Durin::EC_StaticConstructor,

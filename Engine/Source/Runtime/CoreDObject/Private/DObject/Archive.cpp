@@ -314,63 +314,69 @@ namespace Durin
 			}
 		}
 
-		auto WriteString(FArchive& Ar, std::string& Value) -> void { Ar << Value; }
 
-		auto CheckPropertyValueResult(FArchive& Ar, const std::expected<void, FPropertyValueError>& Result) -> bool
+		auto CheckPropertyValueResult(FObjectArchive& Ar, const std::expected<void, FPropertyValueError>& Result) -> bool
 		{
 			if (Result) return true;
-			if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar))
-				ObjectArchive->FailPropertyValue(Result.error());
-			else Ar.Fail(EArchiveFailureCode::UnsupportedOperation, ToString(Result.error()));
+			Ar.FailPropertyValue(Result.error());
 			return false;
 		}
 
-		auto SerializePropertyValue(FArchive& Ar, FProperty* Property, void* Container, uint32 ArrayIndex, bool bIncludeRawObjectReferences = false) -> void;
+		auto SerializePropertyValue(FObjectArchive& Ar, FStructuredArchive::FSlot&& Slot, FProperty* Property, void* Container, uint32 ArrayIndex, bool bIncludeRawObjectReferences = false) -> void;
 
-		auto SerializeReflectedFields(FArchive& InArchive, const DStructBase& Type, FName Owner, void* Container,
+		auto TransferReflectedField(FObjectArchive& Ar, FStructuredArchive::FRecord& Record, FProperty& Property, FName Owner, void* Container,
+			bool bIncludeRawObjectReferences, std::vector<FName>* OmittedProperties) -> void
+		{
+			if (Ar.IsError()) return;
+			const bool bResolveSaveValues = Ar.IsSaving();
+			// Resolve element zero before entering the field so an omitted field emits no scope.
+			FArchivePropertySaveValue Value{Container, 0};
+			if (bResolveSaveValues && Ar.ResolvePropertySaveValue(Property, Container, 0, Value)
+				== EArchivePropertySaveDisposition::Omit) return;
+
+			auto FieldScope = Ar.OpenField({Private::FieldOwner(Property, Owner), Property.NamePrivate, &Property, nullptr}, Value.Container);
+			if (Ar.IsError()) return;
+			if (!FieldScope)
+			{
+				if (OmittedProperties) OmittedProperties->push_back(Property.NamePrivate);
+				return;
+			}
+			auto Slot = Record.EnterField(Property.NamePrivate.GetPlainNameView());
+			const uint32 Count = Property.GetArrayDim();
+			if (Count == 1)
+				return SerializePropertyValue(Ar, std::move(Slot), &Property, const_cast<void*>(Value.Container), Value.ArrayIndex, bIncludeRawObjectReferences);
+			auto Elements = Slot.EnterFixedArray(Count);
+			for (uint32 Index = 0; Index < Count && !Ar.IsError(); ++Index)
+			{
+				if (Index != 0)
+				{
+					Value = {Container, Index};
+					if (bResolveSaveValues && Ar.ResolvePropertySaveValue(Property, Container, Index, Value)
+						== EArchivePropertySaveDisposition::Omit)
+					{
+						Ar.Fail(EArchiveFailureCode::MalformedSerializer,
+							"A reflected fixed-array property cannot be partially omitted.");
+						return;
+					}
+				}
+				auto Element = Ar.SelectElement(EPropertyVisitorSegmentKind::FixedArrayElement, Index);
+				SerializePropertyValue(Ar, Elements.EnterElement(), &Property, const_cast<void*>(Value.Container), Value.ArrayIndex, bIncludeRawObjectReferences);
+			}
+		}
+
+		auto SerializeReflectedFields(FObjectArchive& Ar, FStructuredArchive::FRecord& Record, const DStructBase& Type, FName Owner, void* Container,
 			EPropertyScope Scope, bool bIncludeRawObjectReferences, std::vector<FName>* OmittedProperties = nullptr) -> void
 		{
-			auto* Archive = RequireObjectArchive(InArchive);
-			if (!Archive) return;
-			auto& Ar = *Archive;
-			const bool bResolveSaveValues = Ar.IsSaving();
 			Type.ForEachProperty([&](FProperty* Field) {
-				if (Ar.IsError() || !Private::ShouldSerializeReflectedProperty(Ar, Field)) return;
-
-				// Resolve element zero before entering the field so an omitted field emits no scope.
-				FArchivePropertySaveValue Value{Container, 0};
-				if (bResolveSaveValues && Ar.ResolvePropertySaveValue(*Field, Container, 0, Value)
-					== EArchivePropertySaveDisposition::Omit) return;
-
-				auto FieldScope = Ar.EnterField(*Field, Owner);
-				if (OmittedProperties && !Ar.IsCurrentFieldAvailable())
-				{
-					OmittedProperties->push_back(Field->NamePrivate);
-					return;
-				}
-				const uint32 Count = Field->GetArrayDim();
-				for (uint32 Index = 0; Index < Count && !Ar.IsError(); ++Index)
-				{
-					if (Index != 0)
-					{
-						Value = {Container, Index};
-						if (bResolveSaveValues && Ar.ResolvePropertySaveValue(*Field, Container, Index, Value)
-							== EArchivePropertySaveDisposition::Omit)
-						{
-							Ar.Fail(EArchiveFailureCode::MalformedSerializer,
-								"A reflected fixed-array property cannot be partially omitted.");
-							return;
-						}
-					}
-					auto Element = Count > 1 ? Ar.EnterFixedArrayElement(Index) : FArchivePathScope();
-					SerializePropertyValue(Ar, Field, const_cast<void*>(Value.Container), Value.ArrayIndex, bIncludeRawObjectReferences);
-				}
+				if (Private::ShouldSerializeReflectedProperty(Ar, Field))
+					TransferReflectedField(Ar, Record, *Field, Owner, Container, bIncludeRawObjectReferences, OmittedProperties);
 			}, Scope);
 		}
 
 		struct FArchiveArrayVisitContext
 		{
-			FArchive& Archive;
+			FObjectArchive& Archive;
+			FStructuredArchive::FArray& Items;
 			FProperty* Inner;
 			bool bIncludeRawObjectReferences;
 		};
@@ -378,15 +384,16 @@ namespace Durin
 		auto SerializeArrayElement(void* RawContext, uint64 Index, const void* Element) -> bool
 		{
 			auto& Context = *static_cast<FArchiveArrayVisitContext*>(RawContext);
-			auto ElementScope = EnterArchiveArrayElement(Context.Archive, Index);
-			SerializePropertyValue(Context.Archive, Context.Inner, const_cast<void*>(Element), 0,
+			auto ElementScope = Context.Archive.SelectElement(EPropertyVisitorSegmentKind::ArrayElement, Index);
+			SerializePropertyValue(Context.Archive, Context.Items.EnterElement(), Context.Inner, const_cast<void*>(Element), 0,
 				Context.bIncludeRawObjectReferences);
 			return !Context.Archive.IsError();
 		}
 
 		struct FArchiveMapVisitContext
 		{
-			FArchive& Archive;
+			FObjectArchive& Archive;
+			FStructuredArchive::FArray& Items;
 			FMapProperty* Property;
 			bool bIncludeRawObjectReferences;
 			uint64 NextIndex = 0;
@@ -396,55 +403,55 @@ namespace Durin
 		{
 			auto& Context = *static_cast<FArchiveMapVisitContext*>(RawContext);
 			const uint64 Index = Context.NextIndex++;
+			auto Pair = Context.Items.EnterElement().EnterRecord();
 			{
-				auto KeyScope = EnterArchiveMapKey(Context.Archive, Index);
-				SerializePropertyValue(Context.Archive, Context.Property->GetKeyProp(), const_cast<void*>(Key), 0,
+				auto KeyScope = Context.Archive.SelectElement(EPropertyVisitorSegmentKind::MapKey, Index);
+				SerializePropertyValue(Context.Archive, Pair.EnterField("Key"), Context.Property->GetKeyProp(), const_cast<void*>(Key), 0,
 					Context.bIncludeRawObjectReferences);
 			}
 			{
-				auto ValueScope = EnterArchiveMapValue(Context.Archive, Index);
-				SerializePropertyValue(Context.Archive, Context.Property->GetValueProp(), const_cast<void*>(Value), 0,
+				auto ValueScope = Context.Archive.SelectElement(EPropertyVisitorSegmentKind::MapValue, Index);
+				SerializePropertyValue(Context.Archive, Pair.EnterField("Value"), Context.Property->GetValueProp(), const_cast<void*>(Value), 0,
 					Context.bIncludeRawObjectReferences);
 			}
 			return !Context.Archive.IsError();
 		}
 
-		auto SerializePropertyValue(FArchive& Ar, FProperty* Property, void* Container, uint32 ArrayIndex, bool bIncludeRawObjectReferences) -> void
+		auto SerializePropertyValue(FObjectArchive& Ar, FStructuredArchive::FSlot&& Slot, FProperty* Property, void* Container, uint32 ArrayIndex, bool bIncludeRawObjectReferences) -> void
 		{
 			if (Ar.IsError()) return;
-			if (!Ar.IsCurrentFieldAvailable()) return;
 			if (!Property || !Container)
 			{
 				Ar.SetError("Invalid reflected property serialization request.");
 				return;
 			}
-			NotifyArchiveReflectedPropertyValue(Ar, *Property, Container, ArrayIndex);
+			Ar.NotifyReflectedPropertyValue(*Property, Container, ArrayIndex);
 			switch (Property->GetKind())
 			{
-			case DurinCodeGen::EPropertyGenFlags::Bool: Ar << *static_cast<bool*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Int8: Ar << *static_cast<int8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Int16: Ar << *static_cast<int16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Int32: Ar << *static_cast<int32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Int64: Ar << *static_cast<int64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::UInt8: Ar << *static_cast<uint8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::UInt16: Ar << *static_cast<uint16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::UInt32: Ar << *static_cast<uint32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::UInt64: Ar << *static_cast<uint64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Float: Ar << *static_cast<float*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-			case DurinCodeGen::EPropertyGenFlags::Double: Ar << *static_cast<double*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Bool: Slot << *static_cast<bool*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Int8: Slot << *static_cast<int8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Int16: Slot << *static_cast<int16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Int32: Slot << *static_cast<int32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Int64: Slot << *static_cast<int64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::UInt8: Slot << *static_cast<uint8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::UInt16: Slot << *static_cast<uint16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::UInt32: Slot << *static_cast<uint32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::UInt64: Slot << *static_cast<uint64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Float: Slot << *static_cast<float*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+			case DurinCodeGen::EPropertyGenFlags::Double: Slot << *static_cast<double*>(Property->GetValuePtr(Container, ArrayIndex)); break;
 			case DurinCodeGen::EPropertyGenFlags::Enum:
 			{
 				using U = DurinCodeGen::EEnumUnderlyingType;
 				switch (static_cast<FEnumProperty*>(Property)->GetUnderlyingType())
 				{
-				case U::Int8: Ar << *static_cast<int8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::Int16: Ar << *static_cast<int16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::Int32: Ar << *static_cast<int32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::Int64: Ar << *static_cast<int64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::UInt8: Ar << *static_cast<uint8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::UInt16: Ar << *static_cast<uint16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::UInt32: Ar << *static_cast<uint32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
-				case U::UInt64: Ar << *static_cast<uint64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::Int8: Slot << *static_cast<int8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::Int16: Slot << *static_cast<int16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::Int32: Slot << *static_cast<int32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::Int64: Slot << *static_cast<int64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::UInt8: Slot << *static_cast<uint8*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::UInt16: Slot << *static_cast<uint16*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::UInt32: Slot << *static_cast<uint32*>(Property->GetValuePtr(Container, ArrayIndex)); break;
+				case U::UInt64: Slot << *static_cast<uint64*>(Property->GetValuePtr(Container, ArrayIndex)); break;
 				default: Ar.Fail(EArchiveFailureCode::UnsupportedType, "Enum underlying width is unsupported."); break;
 				}
 				break;
@@ -453,14 +460,14 @@ namespace Durin
 			{
 				auto* StringProperty = static_cast<FStringProperty*>(Property);
 				std::string* Value = StringProperty->GetStringValuePtr(Container, ArrayIndex);
-				Ar << *Value;
+				Slot << *Value;
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Name:
 			{
 				auto* NameProperty = static_cast<FNameProperty*>(Property);
 				FName* Value = NameProperty->GetNameValuePtr(Container, ArrayIndex);
-				Ar << *Value;
+				Slot << *Value;
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Guid:
@@ -468,7 +475,7 @@ namespace Durin
 				auto* GuidProperty = static_cast<FGuidProperty*>(Property);
 				FGuid* Value = GuidProperty->GetGuidValuePtr(Container, ArrayIndex);
 				FGuid SerializedValue = Ar.IsSaving() ? *Value : FGuid();
-				Ar << SerializedValue;
+				Slot << SerializedValue;
 				if (Ar.IsLoading() && !Ar.IsError()) *Value = SerializedValue;
 				break;
 			}
@@ -476,7 +483,7 @@ namespace Durin
 			{
 				auto* Value = static_cast<std::byte*>(Property->GetValuePtr(Container, ArrayIndex));
 				std::byte Encoded = Ar.IsSaving() ? *Value : std::byte{};
-				Ar.SerializeRawBytes(std::span(&Encoded, 1));
+				Slot.SerializeWith([&] { Ar.SerializeRawBytes(std::span(&Encoded, 1)); });
 				if (Ar.IsLoading() && !Ar.IsError()) *Value = Encoded;
 				break;
 			}
@@ -484,15 +491,17 @@ namespace Durin
 			{
 				auto* Value = static_cast<FByteBuffer*>(
 					Property->GetValuePtr(Container, ArrayIndex));
-				Ar.SerializeByteBlob(*Value);
+				Slot.SerializeWith([&] { Ar.SerializeByteBlob(*Value); });
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::BulkData:
 			{
-				if (!Property->SerializeBulkDataValue(
-					Ar, Property->GetValuePtr(Container, ArrayIndex)))
-					Ar.Fail(EArchiveFailureCode::UnsupportedType,
-						"Bulk data property has no semantic Archive operation.");
+				Slot.SerializeWith([&] {
+					if (!Property->SerializeBulkDataValue(
+						Ar, Property->GetValuePtr(Container, ArrayIndex)))
+						Ar.Fail(EArchiveFailureCode::UnsupportedType,
+							"Bulk data property has no semantic Archive operation.");
+				});
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Object:
@@ -503,10 +512,11 @@ namespace Durin
 					if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 						Ar.Fail(EArchiveFailureCode::UnsupportedType,
 							"Raw object pointer properties are not serializable in authored packages.");
+					else Slot.SerializeWith([] {});
 					break;
 				}
 				DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
-				SerializeArchiveObjectReference(Ar, ReferencedObject);
+				Slot << ReferencedObject;
 				if (Ar.IsLoading() && !Ar.IsError())
 				{
 					ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
@@ -523,7 +533,7 @@ namespace Durin
 					break;
 				}
 				FSoftObjectPath Path = Ar.IsSaving() ? Value->ToSoftObjectPath() : FSoftObjectPath();
-				SerializeArchiveSoftObjectValue(Ar, Path);
+				Slot << Path;
 				if (Ar.IsLoading() && !Ar.IsError())
 				{
 					if (!Path.IsValid()) Value->Reset();
@@ -540,7 +550,7 @@ namespace Durin
 					Ar.SetError("Weak object property has no typed value accessor.");
 					break;
 				}
-				SerializeArchiveWeakObjectReference(Ar, *Value);
+				Slot << *Value;
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Struct:
@@ -569,7 +579,7 @@ namespace Durin
 								return;
 							}
 						}
-						Struct->GetOps().Serialize(Ar, StructValue);
+						Slot.SerializeWith([&] { Struct->GetOps().Serialize(Ar, StructValue); });
 						return;
 					}
 					if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
@@ -579,7 +589,8 @@ namespace Durin
 							"CustomStructCodecRequired: authored struct fallback does not declare AuthoredFieldsComplete.");
 						return;
 					}
-					SerializeReflectedFields(Ar, *Struct, Struct->GetQualifiedName(), StructValue,
+					auto Nested = Slot.EnterRecord();
+					SerializeReflectedFields(Ar, Nested, *Struct, Struct->GetQualifiedName(), StructValue,
 						EPropertyScope::DeclaredOnly, bIncludeRawObjectReferences, OmittedProperties);
 				};
 				if (Ar.IsSaving())
@@ -649,8 +660,7 @@ namespace Durin
 					{
 						Validation.error().StructName = Struct->GetQualifiedName().ToString();
 						Validation.error().SourceVersion = Context.SourceVersion;
-						if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar)) ObjectArchive->FailValidation(Validation.error());
-						else Ar.Fail(EArchiveFailureCode::InvalidData, ToString(Validation.error()));
+						Ar.FailValidation(Validation.error());
 						break;
 					}
 				}
@@ -675,13 +685,8 @@ namespace Durin
 					Ar.SetError("ArrayOperationFailed: Count failed.");
 					break;
 				}
-				Ar << Num;
+				auto Items = Slot.EnterArray(Num, 10000000);
 				if (Ar.IsError()) break;
-				if (Ar.IsLoading() && Num > 10000000)
-				{
-					Ar.SetError("Array element count exceeds the supported limit.");
-					break;
-				}
 				if (Ar.IsSaving())
 				{
 					if (!ArrayProperty->HasCapability(EArrayOpsFlags::ConstTraversal))
@@ -692,15 +697,12 @@ namespace Durin
 					}
 					if (Num && std::endian::native == std::endian::little && Private::HasContiguousNumericLayout(*ArrayProperty))
 					{
-						if (auto* Writer = dynamic_cast<Private::IContainerCapture*>(&Ar))
-						{
+						if (Items.TryBulk([&] {
 							const auto Bytes = Private::GetNumericArrayBytes(*ArrayProperty, Container, ArrayIndex, Num);
-							if (Bytes.empty()) Ar.SetError("ArrayOperationFailed: contiguous array data unavailable.");
-							else Writer->WriteNumericArray(Bytes);
-							break;
-						}
+							return !Bytes.empty() && Ar.TryWriteNumericArray(Bytes);
+						})) break;
 					}
-					FArchiveArrayVisitContext Context{Ar, Inner, bIncludeRawObjectReferences};
+					FArchiveArrayVisitContext Context{Ar, Items, Inner, bIncludeRawObjectReferences};
 					if (ArrayProperty->VisitElements(Container, &SerializeArrayElement, &Context, ArrayIndex)
 						!= EContainerOpResult::Success && !Ar.IsError())
 						Ar.SetError("ArrayOperationFailed: ConstTraversal failed.");
@@ -739,8 +741,8 @@ namespace Durin
 						Ar.SetError(std::format("ArrayOperationFailed: element {} access returned {}.", Index, static_cast<uint32>(Result)));
 						break;
 					}
-					auto ElementScope = EnterArchiveArrayElement(Ar, Index);
-					SerializePropertyValue(Ar, Inner, Element, 0, bIncludeRawObjectReferences);
+					auto ElementScope = Ar.SelectElement(EPropertyVisitorSegmentKind::ArrayElement, Index);
+					SerializePropertyValue(Ar, Items.EnterElement(), Inner, Element, 0, bIncludeRawObjectReferences);
 				}
 				if (!Ar.IsError())
 				{
@@ -766,13 +768,8 @@ namespace Durin
 					Ar.SetError("MapOperationFailed: Count failed.");
 					break;
 				}
-				Ar << Num;
+				auto Items = Slot.EnterArray(Num, 10000000);
 				if (Ar.IsError()) break;
-				if (Ar.IsLoading() && Num > 10000000)
-				{
-					Ar.SetError("Map element count exceeds the supported limit.");
-					break;
-				}
 				if (Ar.IsSaving())
 				{
 					if (!MapProperty->HasCapability(EMapOpsFlags::ConstTraversal))
@@ -781,7 +778,7 @@ namespace Durin
 							"MapOperationUnavailable: ConstTraversal is required for save.");
 						break;
 					}
-					FArchiveMapVisitContext Context{Ar, MapProperty, bIncludeRawObjectReferences};
+					FArchiveMapVisitContext Context{Ar, Items, MapProperty, bIncludeRawObjectReferences};
 					if (!Ar.HasCapability(EArchiveCapability::CanonicalMapOrder))
 					{
 						if (MapProperty->VisitEntries(Container, &SerializeMapEntry, &Context, ArrayIndex)
@@ -795,23 +792,22 @@ namespace Durin
 						Ar.SetError("MapOperationFailed: ConstTraversal failed.");
 						break;
 					}
-					auto* Capture = dynamic_cast<Private::IContainerCapture*>(&Ar);
-					const auto* Keys = Capture ? Capture->PrepareMap(*MapProperty, Map) : Private::BuildUniqueMapKeys(Ar, Map);
+					const auto* Keys = Private::BuildUniqueMapKeys(Ar, Map);
 					if (!Keys)
 					{
 						if (Map.Error)
 						{
-							if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar)) ObjectArchive->FailMapKey(*Map.Error);
-							else Ar.SetError(ToString(*Map.Error));
+							Ar.FailMapKey(*Map.Error);
 						}
 						break;
 					}
+					if (Items.TryBulk([&] { return Ar.TryWriteNumericMap(*MapProperty, Map, *Keys); })) break;
 					for (const auto& Key : Keys->Order)
 					{
 						const auto& Entry = Map.Entries[Key.Index];
 						// Authored overrides stop at the container. Other archives may expose
 						// the complete key to visitors while serializing the mapped value.
-						if (!Capture) NotifyArchiveCanonicalMapKey(Ar, Context.NextIndex, Keys->Token(Key));
+						Ar.NotifyCanonicalMapKey(Context.NextIndex, Keys->Token(Key));
 						if (!SerializeMapEntry(&Context, Entry.Key, Entry.Value)) break;
 					}
 				}
@@ -859,12 +855,13 @@ namespace Durin
 								return;
 							}
 						}
+						auto Pair = Items.EnterElement().EnterRecord();
 						{
-							auto KeyScope = EnterArchiveMapKey(Ar, Index);
-							SerializePropertyValue(Ar, MapProperty->GetKeyProp(), KeyStorage.GetContainer(), 0, bIncludeRawObjectReferences);
+							auto KeyScope = Ar.SelectElement(EPropertyVisitorSegmentKind::MapKey, Index);
+							SerializePropertyValue(Ar, Pair.EnterField("Key"), MapProperty->GetKeyProp(), KeyStorage.GetContainer(), 0, bIncludeRawObjectReferences);
 						}
 						{
-							auto ValueScope = EnterArchiveMapValue(Ar, Index);
+							auto ValueScope = Ar.SelectElement(EPropertyVisitorSegmentKind::MapValue, Index);
 							if (Ar.PreservesContainerParentValues() && Ops.Lookup)
 							{
 								const void* ParentValue = nullptr;
@@ -874,7 +871,7 @@ namespace Durin
 								if (Lookup != EContainerOpResult::Success && Lookup != EContainerOpResult::NotFound)
 								{ Ar.SetError("Transaction map parent baseline lookup failed."); return; }
 							}
-							SerializePropertyValue(Ar, MapProperty->GetValueProp(), ValueStorage.GetContainer(), 0, bIncludeRawObjectReferences);
+							SerializePropertyValue(Ar, Pair.EnterField("Value"), MapProperty->GetValueProp(), ValueStorage.GetContainer(), 0, bIncludeRawObjectReferences);
 						}
 						if (Ar.IsError()) return;
 						OpResult = Ops.InsertCopy(Detached.Get(), KeyStorage.GetValue(), ValueStorage.GetValue());
@@ -1051,10 +1048,9 @@ namespace Durin
 	}
 
 	FObjectArchive::FObjectArchive(FArchiveState State, FArchiveVersionContext Versions)
-		: FArchive(std::move(State), std::move(Versions))
+		: FArchive(std::move(State), std::move(Versions)), FBinaryArchiveFormatter(static_cast<FArchive&>(*this))
 	{
-		EnableCapabilities(EArchiveCapability::StructuredFields
-			| EArchiveCapability::SoftObjectReferences);
+		EnableCapabilities(EArchiveCapability::SoftObjectReferences);
 	}
 	auto FObjectArchive::PrepareOverriddenPropertyRestoration(DObject& Object) -> void
 	{
@@ -1176,14 +1172,8 @@ namespace Durin
 
 	auto FObjectArchive::EnterObject(DObject& Object) -> FArchiveObjectScope
 	{
-		if (!HasCapability(EArchiveCapability::StructuredFields))
-		{
-			Fail(EArchiveFailureCode::UnsupportedCapability, "Object scopes require StructuredFields.");
-			return {};
-		}
 		auto& Scope = ObjectScopes.emplace_back();
 		Scope.Object = &Object;
-		Scope.PreviousOpenFields = OpenFieldScopes;
 		Scope.bCheckFields = GetPurpose() != EArchivePurpose::Duplicate;
 		if (OverrideRestoration)
 		{
@@ -1233,23 +1223,16 @@ namespace Durin
 		return Fallback;
 	}
 
-	auto FObjectArchive::EnterField(FProperty& Property, FName FallbackOwner) -> FArchiveFieldScope
+	auto FObjectArchive::SerializeObject(DObject& Object) -> void
 	{
-		return EnterFieldView({Private::FieldOwner(Property, FallbackOwner), Property.NamePrivate, &Property, nullptr});
+		FStructuredArchive Structured(GetFormatter());
+		auto Record = Structured.Open().EnterRecord();
+		if (IsCooking()) Object.SerializeCooked(Record);
+		else Object.Serialize(Record);
 	}
 
-	auto FObjectArchive::EnterField(const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope
+	auto FObjectArchive::OpenField(const FArchiveFieldView& Field, const void*) -> FArchiveValueScope
 	{
-		return EnterFieldView({Field.DeclaringType, Field.Name, nullptr, &Field});
-	}
-
-	auto FObjectArchive::EnterFieldView(const FArchiveFieldView& Field) -> FArchiveFieldScope
-	{
-		if (!HasCapability(EArchiveCapability::StructuredFields))
-		{
-			Fail(EArchiveFailureCode::UnsupportedCapability, "Field scopes require StructuredFields.");
-			return {};
-		}
 		if (!ObjectScopes.empty())
 		{
 			auto& Scope = ObjectScopes.back();
@@ -1257,38 +1240,17 @@ namespace Durin
 				Fail(EArchiveFailureCode::DuplicateField, std::format("Field '{}::{}' was serialized more than once.",
 					Field.DeclaringType.ToString(), Field.Name.ToString()));
 		}
-		++OpenFieldScopes;
 		PropertyChain.Push(EPropertyVisitorSegmentKind::Field, 0, Field.DeclaringType, Field.Name);
-		FArchiveFieldScope Result(this);
+		FArchiveValueScope Result(this);
 		OnEnterField(Field);
+		if (!IsCurrentFieldAvailable()) return {};
 		return Result;
 	}
-	auto FObjectArchive::EnterFixedArrayElement(uint64 Index) -> FArchivePathScope
+	auto FObjectArchive::SelectElement(EPropertyVisitorSegmentKind Kind, uint64 Index) -> FArchiveValueScope
 	{
-		PropertyChain.Push(EPropertyVisitorSegmentKind::FixedArrayElement, Index);
-		FArchivePathScope Result(this);
-		OnEnterFixedArrayElement(Index);
-		return Result;
-	}
-	auto FObjectArchive::EnterArrayElement(uint64 Index) -> FArchivePathScope
-	{
-		PropertyChain.Push(EPropertyVisitorSegmentKind::ArrayElement, Index);
-		FArchivePathScope Result(this);
-		OnEnterArrayElement(Index);
-		return Result;
-	}
-	auto FObjectArchive::EnterMapKey(uint64 Index) -> FArchivePathScope
-	{
-		PropertyChain.Push(EPropertyVisitorSegmentKind::MapKey, Index);
-		FArchivePathScope Result(this);
-		OnEnterMapKey(Index);
-		return Result;
-	}
-	auto FObjectArchive::EnterMapValue(uint64 Index) -> FArchivePathScope
-	{
-		PropertyChain.Push(EPropertyVisitorSegmentKind::MapValue, Index);
-		FArchivePathScope Result(this);
-		OnEnterMapValue(Index);
+		PropertyChain.Push(Kind, Index);
+		FArchiveValueScope Result(this);
+		OnSelectElement(Kind, Index);
 		return Result;
 	}
 
@@ -1311,7 +1273,6 @@ namespace Durin
 			else Chain.Segments[Chain.Depth - 1].CanonicalMapKey.assign(Token.begin(), Token.end());
 		}
 		++Chain.Revision;
-		OnCanonicalMapKey(Index, Token);
 	}
 
 	auto FObjectArchive::MarkBaseReflectedFieldsSerialized() -> void
@@ -1326,18 +1287,14 @@ namespace Durin
 		Scope.bBaseMarked = true;
 	}
 
-	auto FObjectArchive::CloseFieldScope() -> void
+	auto FObjectArchive::CloseValueScope() -> void
 	{
-		if (OpenFieldScopes == 0)
-		{
-			Fail(EArchiveFailureCode::UnbalancedScope, "A field scope closed without a matching open scope.");
-			return;
-		}
-		OnLeaveField();
+		auto Segments = PropertyChain.GetSegments();
+		if (Segments.empty())
+			return Fail(EArchiveFailureCode::UnbalancedScope, "A value scope closed without a matching open scope.");
+		OnLeaveValue(Segments.back().Kind);
 		PopPropertySegment();
-		--OpenFieldScopes;
 	}
-	auto FObjectArchive::ClosePathScope() -> void { OnLeavePath(); PopPropertySegment(); }
 
 	auto FObjectArchive::CloseObjectScope() -> void
 	{
@@ -1347,7 +1304,7 @@ namespace Durin
 			return;
 		}
 		const FObjectScopeState& Scope = ObjectScopes.back();
-		if (OpenFieldScopes != Scope.PreviousOpenFields)
+		if (PropertyChain.State->Depth != PropertyChain.State->Base)
 			Fail(EArchiveFailureCode::UnbalancedScope, "An object scope closed while a field scope remained active.");
 		else if (!Scope.bBaseMarked)
 			Fail(EArchiveFailureCode::MissingBaseReflectedFields, "The base reflected field walk was not serialized.");
@@ -1365,31 +1322,13 @@ namespace Durin
 		return *this;
 	}
 	FArchiveObjectScope::~FArchiveObjectScope() { if (Archive) Archive->CloseObjectScope(); }
-	FArchiveFieldScope::FArchiveFieldScope(FArchiveFieldScope&& Other) noexcept : Archive(std::exchange(Other.Archive, nullptr)) {}
-	auto FArchiveFieldScope::operator=(FArchiveFieldScope&& Other) noexcept -> FArchiveFieldScope&
-	{
-		if (this != &Other) { if (Archive) Archive->CloseFieldScope(); Archive = std::exchange(Other.Archive, nullptr); }
-		return *this;
-	}
-	FArchiveFieldScope::~FArchiveFieldScope() { if (Archive) Archive->CloseFieldScope(); }
-	FArchivePathScope::FArchivePathScope(FArchivePathScope&& Other) noexcept : Archive(std::exchange(Other.Archive, nullptr)) {}
-	auto FArchivePathScope::operator=(FArchivePathScope&& Other) noexcept -> FArchivePathScope&
-	{
-		if (this != &Other) { if (Archive) Archive->ClosePathScope(); Archive = std::exchange(Other.Archive, nullptr); }
-		return *this;
-	}
-	FArchivePathScope::~FArchivePathScope() { if (Archive) Archive->ClosePathScope(); }
+	FArchiveValueScope::FArchiveValueScope(FArchiveValueScope&& Other) noexcept : Archive(std::exchange(Other.Archive, nullptr)) {}
+	FArchiveValueScope::~FArchiveValueScope() { if (Archive) Archive->CloseValueScope(); }
 
 	auto FObjectArchive::OnEnterObject(DObject&) -> void {}
 	auto FObjectArchive::OnLeaveObject() -> void {}
 	auto FObjectArchive::OnEnterField(const FArchiveFieldView&) -> void {}
-	auto FObjectArchive::OnLeaveField() -> void {}
-	auto FObjectArchive::OnEnterFixedArrayElement(uint64) -> void {}
-	auto FObjectArchive::OnEnterArrayElement(uint64) -> void {}
-	auto FObjectArchive::OnEnterMapKey(uint64) -> void {}
-	auto FObjectArchive::OnEnterMapValue(uint64) -> void {}
-	auto FObjectArchive::OnCanonicalMapKey(uint64, FByteView) -> void {}
-	auto FObjectArchive::OnLeavePath() -> void {}
+	auto FObjectArchive::OnLeaveValue(EPropertyVisitorSegmentKind) -> void {}
 	auto FObjectArchive::OnReflectedPropertyValue(FProperty&, const void*, uint32) -> void {}
 	auto FObjectArchive::OnResolvePropertySaveValue(
 		FProperty&, const void* Container, uint32 ArrayIndex,
@@ -1462,7 +1401,7 @@ namespace Durin
 
 	FObjectMemoryWriter::FObjectMemoryWriter(FByteBuffer& InBytes, EArchivePurpose Purpose)
 		: FObjectArchive({EArchiveDirection::Save, Purpose,
-			EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+			EArchiveCapability::RawBytes
 			| EArchiveCapability::Position
 			| EArchiveCapability::SoftObjectReferences
 			| ((Purpose == EArchivePurpose::PropertySnapshot || Purpose == EArchivePurpose::Transaction) ? EArchiveCapability::CanonicalMapOrder : EArchiveCapability::None)})
@@ -1478,7 +1417,7 @@ namespace Durin
 
 	FObjectMemoryReader::FObjectMemoryReader(FByteView InBytes, EArchivePurpose Purpose)
 		: FObjectArchive({EArchiveDirection::Load, Purpose,
-			EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+			EArchiveCapability::RawBytes
 			| EArchiveCapability::Position
 			| EArchiveCapability::SoftObjectReferences
 			| EArchiveCapability::RemainingPayload
@@ -1506,77 +1445,6 @@ namespace Durin
 			Ar.Fail(EArchiveFailureCode::UnsupportedCapability,
 				"Reflected object serialization requires a CoreDObject object Archive.");
 		return ObjectArchive;
-	}
-
-	auto EnterArchiveObject(FArchive& Ar, DObject& Object) -> FArchiveObjectScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterObject(Object) : FArchiveObjectScope{};
-	}
-
-	auto EnterArchiveField(FArchive& Ar, const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterField(Field) : FArchiveFieldScope{};
-	}
-
-	auto EnterArchiveFixedArrayElement(FArchive& Ar, uint64 Index) -> FArchivePathScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterFixedArrayElement(Index) : FArchivePathScope{};
-	}
-
-	auto EnterArchiveArrayElement(FArchive& Ar, uint64 Index) -> FArchivePathScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterArrayElement(Index) : FArchivePathScope{};
-	}
-
-	auto EnterArchiveMapKey(FArchive& Ar, uint64 Index) -> FArchivePathScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterMapKey(Index) : FArchivePathScope{};
-	}
-
-	auto EnterArchiveMapValue(FArchive& Ar, uint64 Index) -> FArchivePathScope
-	{
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		return ObjectArchive ? ObjectArchive->EnterMapValue(Index) : FArchivePathScope{};
-	}
-
-	auto NotifyArchiveCanonicalMapKey(
-		FArchive& Ar, uint64 Index, FByteView Token) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar))
-			ObjectArchive->NotifyCanonicalMapKey(Index, Token);
-	}
-
-	auto MarkArchiveBaseReflectedFieldsSerialized(FArchive& Ar) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar))
-			ObjectArchive->MarkBaseReflectedFieldsSerialized();
-	}
-
-	auto NotifyArchiveReflectedPropertyValue(
-		FArchive& Ar, FProperty& Property, const void* Container, uint32 ArrayIndex) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar))
-			ObjectArchive->NotifyReflectedPropertyValue(Property, Container, ArrayIndex);
-	}
-
-	auto SerializeArchiveObjectReference(FArchive& Ar, DObject*& Value) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar)) ObjectArchive->SerializeObjectReference(Value);
-	}
-
-	auto SerializeArchiveSoftObjectValue(FArchive& Ar, FSoftObjectPath& Value) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar)) ObjectArchive->SerializeSoftObjectValue(Value);
-	}
-
-	auto SerializeArchiveWeakObjectReference(FArchive& Ar, FWeakObjectPtr& Value) -> void
-	{
-		if (auto* ObjectArchive = RequireObjectArchive(Ar)) ObjectArchive->SerializeWeakObjectReference(Value);
 	}
 
 	auto FPropertyValueSnapshot::operator=(const FPropertyValueSnapshot& Other) -> FPropertyValueSnapshot&
@@ -1792,7 +1660,8 @@ namespace Durin
 		Payload.Property = Property;
 		Payload.bTransacting = bTransacting;
 		FSnapshotWriter Writer(Payload);
-		SerializePropertyValue(Writer, const_cast<FProperty*>(Property), const_cast<void*>(Container), ArrayIndex, true);
+		FStructuredArchive Structured(Writer.GetFormatter());
+		SerializePropertyValue(Writer, Structured.Open(), const_cast<FProperty*>(Property), const_cast<void*>(Container), ArrayIndex, true);
 		if (Writer.IsError())
 		{
 			return SnapshotArchiveFailure(Writer, Property, ArrayIndex, Operation);
@@ -1978,17 +1847,28 @@ namespace Durin
 	{
 		auto* Archive = RequireObjectArchive(Ar);
 		if (!Archive) return;
-		auto FieldScope = Archive->EnterField(Property);
+		auto FieldScope = Archive->OpenField({Private::FieldOwner(Property, {}), Property.NamePrivate, &Property, nullptr}, Container);
+		if (!FieldScope || Ar.IsError()) return;
 		auto FixedScope = Property.GetArrayDim() > 1
-			? Archive->EnterFixedArrayElement(ArrayIndex) : FArchivePathScope();
-		SerializePropertyValue(Ar, &Property, Container, ArrayIndex, bIncludeRawObjectReferences);
+			? Archive->SelectElement(EPropertyVisitorSegmentKind::FixedArrayElement, ArrayIndex) : FArchiveValueScope();
+		FStructuredArchive Structured(Archive->GetFormatter());
+		SerializePropertyValue(*Archive, Structured.Open(), &Property, Container, ArrayIndex, bIncludeRawObjectReferences);
 	}
 
-	auto SerializeDObjectProperties(FArchive& Ar, DObject& Object) -> void
+	auto SerializeReflectedField(FStructuredArchive::FRecord& Record, FProperty& Property, FName Owner, void* Container) -> void
 	{
-		MarkArchiveBaseReflectedFieldsSerialized(Ar);
+		if (auto* Ar = RequireObjectArchive(Record.GetArchive()))
+			TransferReflectedField(*Ar, Record, Property, Owner, Container, Ar->IsTransacting(), nullptr);
+	}
+
+	auto SerializeDObjectProperties(FStructuredArchive::FRecord& Record, DObject& Object) -> void
+	{
+		auto* Context = RequireObjectArchive(Record.GetArchive());
+		if (!Context) return;
+		auto& Ar = *Context;
+		Ar.MarkBaseReflectedFieldsSerialized();
 		if (auto* Class = Object.GetClass())
-			SerializeReflectedFields(Ar, *Class, Class->GetQualifiedName(), &Object,
+			SerializeReflectedFields(Ar, Record, *Class, Class->GetQualifiedName(), &Object,
 				EPropertyScope::IncludeInherited, Ar.IsTransacting());
 	}
 
@@ -2267,7 +2147,7 @@ namespace Durin
 			auto* Source = Entries[I].Source;
 			{
 				auto Scope = Writer.EnterObject(*Source);
-				Source->Serialize(Writer);
+				Writer.SerializeObject(*Source);
 			}
 			if (Writer.IsError())
 			{
@@ -2284,7 +2164,7 @@ namespace Durin
 			Reader.End = Entry.End;
 			{
 				auto Scope = Reader.EnterObject(*Entry.Copy);
-				Entry.Copy->Serialize(Reader);
+				Reader.SerializeObject(*Entry.Copy);
 			}
 			if (Reader.IsError() || Reader.GetRemainingPayloadBytes() != 0)
 				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyRead, .ObjectName = Entry.Source->GetObjectPath(),

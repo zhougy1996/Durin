@@ -2722,9 +2722,9 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveArchivesReconstructGeometryAndTrace
 		for (const auto Purpose : {EArchivePurpose::AuthoredPackage, EArchivePurpose::CookedPackage, EArchivePurpose::Duplicate})
 		{
 			FByteBuffer Bytes; FObjectMemoryWriter Writer(Bytes, Purpose);
-			Source->Serialize(Writer); ASSERT_FALSE(Writer.IsError());
+			Writer.SerializeObject(*Source); ASSERT_FALSE(Writer.IsError());
 			auto* Loaded = NewObject<DBodySetup>();
-			FObjectMemoryReader Reader(Bytes, Purpose); Loaded->Serialize(Reader); ASSERT_FALSE(Reader.IsError());
+			FObjectMemoryReader Reader(Bytes, Purpose); Reader.SerializeObject(*Loaded); ASSERT_FALSE(Reader.IsError());
 			ASSERT_EQ(Loaded->GetSimpleCollision().size(), 1u);
 			EXPECT_EQ(Loaded->GetCollisionTraceMode(), EBodySetupCollisionTraceMode::SimpleAsComplex);
 			FCollisionGeometryRef Geometry;

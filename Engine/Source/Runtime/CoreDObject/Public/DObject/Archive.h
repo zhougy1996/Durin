@@ -10,11 +10,14 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/OverriddenPropertyRestore.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Serialization/Archive.h"
+#include "Serialization/BinaryArchiveFormatter.h"
+#include "Serialization/StructuredArchive.h"
 
 namespace Durin
 {
 	class FProperty;
+	class FMapProperty;
+	namespace Private { struct FCanonicalMapEntries; struct FCanonicalMapKeys; }
 	class FObjectReplacementMap;
 	class FPersistentObjectRef;
 	class FPropertyValueSnapshotPayload;
@@ -70,7 +73,7 @@ namespace Durin
 		EPropertyFlags PropertyFlags = EPropertyFlags::None;
 	};
 
-	// Borrowed for OnEnterField only. Schema consumers materialize an owned descriptor.
+	// Borrowed during field selection and entry. Schema consumers materialize an owned descriptor.
 	struct FArchiveFieldView
 	{
 		FName DeclaringType;
@@ -150,21 +153,6 @@ namespace Durin
 	};
 
 	class FObjectArchive;
-	class FArchivePathScope
-	{
-	public:
-		FArchivePathScope() = default;
-		FArchivePathScope(const FArchivePathScope&) = delete;
-		auto operator=(const FArchivePathScope&) -> FArchivePathScope& = delete;
-		COREDOBJECT_API FArchivePathScope(FArchivePathScope&& Other) noexcept;
-		COREDOBJECT_API auto operator=(FArchivePathScope&& Other) noexcept -> FArchivePathScope&;
-		COREDOBJECT_API ~FArchivePathScope();
-	private:
-		explicit FArchivePathScope(FObjectArchive* InArchive) : Archive(InArchive) {}
-		FObjectArchive* Archive = nullptr;
-		friend class FObjectArchive;
-	};
-
 	class FArchiveObjectScope
 	{
 	public:
@@ -180,23 +168,23 @@ namespace Durin
 		friend class FObjectArchive;
 	};
 
-	class FArchiveFieldScope
+	class FArchiveValueScope
 	{
 	public:
-		FArchiveFieldScope() = default;
-		FArchiveFieldScope(const FArchiveFieldScope&) = delete;
-		auto operator=(const FArchiveFieldScope&) -> FArchiveFieldScope& = delete;
-		COREDOBJECT_API FArchiveFieldScope(FArchiveFieldScope&& Other) noexcept;
-		COREDOBJECT_API auto operator=(FArchiveFieldScope&& Other) noexcept -> FArchiveFieldScope&;
-		COREDOBJECT_API ~FArchiveFieldScope();
+		FArchiveValueScope() = default;
+		explicit operator bool() const { return Archive != nullptr; }
+		FArchiveValueScope(const FArchiveValueScope&) = delete;
+		auto operator=(const FArchiveValueScope&) -> FArchiveValueScope& = delete;
+		COREDOBJECT_API FArchiveValueScope(FArchiveValueScope&& Other) noexcept;
+		COREDOBJECT_API ~FArchiveValueScope();
 	private:
-		explicit FArchiveFieldScope(FObjectArchive* InArchive) : Archive(InArchive) {}
+		explicit FArchiveValueScope(FObjectArchive* InArchive) : Archive(InArchive) {}
 		FObjectArchive* Archive = nullptr;
 		friend class FObjectArchive;
 	};
 
 	// Adds reflected fields and object-reference semantics over the Core byte Archive.
-	class FObjectArchive : public FArchive
+	class FObjectArchive : public FArchive, private FBinaryArchiveFormatter
 	{
 	public:
 		COREDOBJECT_API explicit FObjectArchive(FArchiveState State, FArchiveVersionContext Versions = {});
@@ -211,12 +199,14 @@ namespace Durin
 
 		COREDOBJECT_API auto EnterObject(DObject& Object) -> FArchiveObjectScope;
 		auto GetSerializedPropertyChain() const -> const FArchiveSerializedPropertyChain& { return PropertyChain; }
-		COREDOBJECT_API auto EnterField(FProperty& Property, FName FallbackOwner = {}) -> FArchiveFieldScope;
-		COREDOBJECT_API auto EnterField(const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope;
-		COREDOBJECT_API auto EnterFixedArrayElement(uint64 Index) -> FArchivePathScope;
-		COREDOBJECT_API auto EnterArrayElement(uint64 Index) -> FArchivePathScope;
-		COREDOBJECT_API auto EnterMapKey(uint64 Index) -> FArchivePathScope;
-		COREDOBJECT_API auto EnterMapValue(uint64 Index) -> FArchivePathScope;
+		COREDOBJECT_API auto SerializeObject(DObject& Object) -> void;
+		using FArchive::Serialize;
+		auto GetFormatter() -> FStructuredArchiveFormatter& { return *this; }
+		virtual COREDOBJECT_API auto OpenField(const FArchiveFieldView& Field, const void* Source) -> FArchiveValueScope;
+		COREDOBJECT_API auto SelectElement(EPropertyVisitorSegmentKind Kind, uint64 Index) -> FArchiveValueScope;
+		virtual auto TryWriteNumericArray(FByteView) -> bool { return false; }
+		virtual auto TryWriteNumericMap(const FMapProperty&, const Private::FCanonicalMapEntries&,
+			const Private::FCanonicalMapKeys&) -> bool { return false; }
 		COREDOBJECT_API auto NotifyCanonicalMapKey(
 			uint64 Index, FByteView Token) -> void;
 		COREDOBJECT_API auto MarkBaseReflectedFieldsSerialized() -> void;
@@ -241,15 +231,10 @@ namespace Durin
 		COREDOBJECT_API auto TakeOverriddenPropertyRestoration() -> std::unique_ptr<FOverriddenPropertyRestoreContext>;
 		virtual COREDOBJECT_API auto OnEnterObject(DObject& Object) -> void;
 		virtual COREDOBJECT_API auto OnLeaveObject() -> void;
+		virtual auto IsCurrentFieldAvailable() const -> bool { return true; }
 		virtual COREDOBJECT_API auto OnEnterField(const FArchiveFieldView& Field) -> void;
-		virtual COREDOBJECT_API auto OnLeaveField() -> void;
-		virtual COREDOBJECT_API auto OnEnterFixedArrayElement(uint64 Index) -> void;
-		virtual COREDOBJECT_API auto OnEnterArrayElement(uint64 Index) -> void;
-		virtual COREDOBJECT_API auto OnEnterMapKey(uint64 Index) -> void;
-		virtual COREDOBJECT_API auto OnEnterMapValue(uint64 Index) -> void;
-		virtual COREDOBJECT_API auto OnCanonicalMapKey(
-			uint64 Index, FByteView Token) -> void;
-		virtual COREDOBJECT_API auto OnLeavePath() -> void;
+		virtual COREDOBJECT_API auto OnLeaveValue(EPropertyVisitorSegmentKind Kind) -> void;
+		virtual auto OnSelectElement(EPropertyVisitorSegmentKind, uint64) -> void {}
 		virtual COREDOBJECT_API auto OnReflectedPropertyValue(
 			FProperty& Property,
 			const void* Container,
@@ -261,10 +246,13 @@ namespace Durin
 			FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition;
 
 	private:
+		auto Serialize(DObject*& Value) -> void override { SerializeObjectReference(Value); }
+		auto Serialize(FWeakObjectPtr& Value) -> void override { SerializeWeakObjectReference(Value); }
+		auto Serialize(FSoftObjectPath& Value) -> void override { SerializeSoftObjectValue(Value); }
+
 		struct FObjectScopeState
 		{
 			size_t PreviousChainBase = 0;
-			size_t PreviousOpenFields = 0;
 			const DObject* Object = nullptr;
 			bool bBaseMarked = false;
 			bool bCheckFields = true;
@@ -285,20 +273,92 @@ namespace Durin
 		};
 
 		COREDOBJECT_API auto GetPathString() const -> std::string override;
-		auto EnterFieldView(const FArchiveFieldView& Field) -> FArchiveFieldScope;
 		auto PopPropertySegment() -> void;
 		COREDOBJECT_API auto CloseObjectScope() -> void;
-		COREDOBJECT_API auto CloseFieldScope() -> void;
-		COREDOBJECT_API auto ClosePathScope() -> void;
+		COREDOBJECT_API auto CloseValueScope() -> void;
 		std::vector<FObjectScopeState> ObjectScopes;
-		size_t OpenFieldScopes = 0;
 		FArchiveSerializedPropertyChain PropertyChain;
 		std::unique_ptr<FOverriddenPropertyRestoreContext> OverrideRestoration;
 
 		friend class FArchiveObjectScope;
-		friend class FArchiveFieldScope;
-		friend class FArchivePathScope;
+		friend class FArchiveValueScope;
 	};
+
+	COREDOBJECT_API auto RequireObjectArchive(FArchive& Ar) -> FObjectArchive*;
+	COREDOBJECT_API auto SerializeReflectedField(FStructuredArchive::FRecord& Record, FProperty& Property,
+		FName Owner, void* Container) -> void;
+
+	// The descriptor is borrowed only while selecting the field. Absent fields
+	// skip the visitor. A present empty array still transfers its count.
+	template<typename Visitor>
+	auto VisitField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor, Visitor&& Transfer) -> bool
+	{
+		auto* Context = RequireObjectArchive(Record.GetArchive());
+		if (!Context || Context->IsError()) return false;
+		auto Scope = Context->OpenField({Descriptor.DeclaringType, Descriptor.Name, nullptr, &Descriptor}, nullptr);
+		if (!Scope || Context->IsError()) return false;
+		auto Slot = Record.EnterField(Descriptor.Name.GetPlainNameView());
+		if (!Slot) return false;
+		Transfer(Slot);
+		return !Context->IsError();
+	}
+
+	template<typename T>
+	auto SerializeField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor, T& Value) -> void
+	{
+		VisitField(Record, Descriptor, [&](auto& Slot) { Slot << Value; });
+	}
+
+	template<typename T>
+	auto SerializeBulkField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor,
+		T& Value, const FArchiveBulkDataParameters& Parameters) -> void
+	{
+		VisitField(Record, Descriptor, [&](auto& Slot) {
+			Slot.SerializeWith([&] { Value.Serialize(Record.GetArchive(), Parameters); });
+		});
+	}
+
+	template<typename Visitor>
+	auto SerializeStructField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor,
+		Visitor&& Transfer) -> void
+	{
+		VisitField(Record, Descriptor, [&](auto& Slot) {
+			auto Nested = Slot.EnterRecord();
+			Transfer(Nested);
+		});
+	}
+
+	template<typename Visitor>
+	auto SerializeArrayField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor,
+		uint64& Count, uint64 Limit, Visitor&& Transfer) -> bool
+	{
+		return VisitField(Record, Descriptor, [&](auto& Slot) {
+			// VisitField has checked the object context.
+			auto& Context = static_cast<FObjectArchive&>(Record.GetArchive());
+			auto Items = Slot.EnterArray(Count, Limit);
+			for (uint64 Index = 0; Index < Count && !Context.IsError(); ++Index)
+			{
+				auto Path = Context.SelectElement(EPropertyVisitorSegmentKind::ArrayElement, Index);
+				auto Item = Items.EnterElement();
+				if (Item) Transfer(Item, Index);
+			}
+		});
+	}
+
+	template<typename T, typename Visitor>
+	auto SerializeSequenceField(FStructuredArchive::FRecord& Record, const FArchiveFieldDescriptor& Descriptor,
+		std::vector<T>& Values, uint64 Limit, Visitor&& Transfer) -> void
+	{
+		auto& Ar = Record.GetArchive();
+		uint64 Count = Values.size();
+		std::vector<T> Loaded;
+		const bool Present = SerializeArrayField(Record, Descriptor, Count, std::min<uint64>(Limit, Loaded.max_size()),
+			[&](auto& Slot, uint64 Index) {
+				auto Item = Slot.EnterRecord();
+				Transfer(Item, Ar.IsLoading() ? Loaded.emplace_back() : Values[Index]);
+			});
+		if (Present && Ar.IsLoading() && !Ar.IsError()) Values.swap(Loaded);
+	}
 
 	// Object-aware canonical memory writer used by graph and reflection adapters.
 	class FObjectMemoryWriter : public FObjectArchive
@@ -335,23 +395,6 @@ namespace Durin
 	// canonical archives directly, while existing object consumers migrate by stage.
 	using FMemoryWriter = FObjectMemoryWriter;
 	using FMemoryReader = FObjectMemoryReader;
-
-	COREDOBJECT_API auto RequireObjectArchive(FArchive& Ar) -> FObjectArchive*;
-	COREDOBJECT_API auto EnterArchiveObject(FArchive& Ar, DObject& Object) -> FArchiveObjectScope;
-	COREDOBJECT_API auto EnterArchiveField(
-		FArchive& Ar, const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope;
-	COREDOBJECT_API auto EnterArchiveFixedArrayElement(FArchive& Ar, uint64 Index) -> FArchivePathScope;
-	COREDOBJECT_API auto EnterArchiveArrayElement(FArchive& Ar, uint64 Index) -> FArchivePathScope;
-	COREDOBJECT_API auto EnterArchiveMapKey(FArchive& Ar, uint64 Index) -> FArchivePathScope;
-	COREDOBJECT_API auto EnterArchiveMapValue(FArchive& Ar, uint64 Index) -> FArchivePathScope;
-	COREDOBJECT_API auto NotifyArchiveCanonicalMapKey(
-		FArchive& Ar, uint64 Index, FByteView Token) -> void;
-	COREDOBJECT_API auto MarkArchiveBaseReflectedFieldsSerialized(FArchive& Ar) -> void;
-	COREDOBJECT_API auto NotifyArchiveReflectedPropertyValue(
-		FArchive& Ar, FProperty& Property, const void* Container, uint32 ArrayIndex) -> void;
-	COREDOBJECT_API auto SerializeArchiveObjectReference(FArchive& Ar, DObject*& Value) -> void;
-	COREDOBJECT_API auto SerializeArchiveSoftObjectValue(FArchive& Ar, FSoftObjectPath& Value) -> void;
-	COREDOBJECT_API auto SerializeArchiveWeakObjectReference(FArchive& Ar, FWeakObjectPtr& Value) -> void;
 
 	// Owns property-snapshot bytes and exact hard-reference identities without retaining them.
 	class FPropertyValueSnapshotPayload
@@ -426,7 +469,7 @@ namespace Durin
 	COREDOBJECT_API auto CapturePropertyValue(const FProperty* Property, const void* Container, uint32 ArrayIndex, FPropertyValueSnapshot& OutSnapshot) -> std::expected<void, FPropertySnapshotError>;
 	COREDOBJECT_API auto RestorePropertyValue(const FProperty* Property, void* Container, uint32 ArrayIndex, const FPropertyValueSnapshot& Snapshot) -> std::expected<void, FPropertySnapshotError>;
 	COREDOBJECT_API auto SerializeReflectedPropertyValue(FArchive& Ar, FProperty& Property, void* Container, uint32 ArrayIndex = 0, bool bIncludeRawObjectReferences = false) -> void;
-	COREDOBJECT_API auto SerializeDObjectProperties(FArchive& Ar, DObject& Object) -> void;
+	COREDOBJECT_API auto SerializeDObjectProperties(FStructuredArchive::FRecord& Record, DObject& Object) -> void;
 	enum class EObjectGraphError : uint8
 	{
 		None, InvalidRoot, TemplateRoot, PropertyWrite, Construction,

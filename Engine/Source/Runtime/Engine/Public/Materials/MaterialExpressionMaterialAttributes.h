@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
@@ -48,7 +49,7 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Refraction;
 
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 
 #if DURIN_WITH_EDITOR
 		ENGINE_API auto GetExpressionInputForProperty(EMaterialProperty Property) const -> const FMaterialExpressionInput*;
@@ -165,7 +166,7 @@ namespace Durin
 		DPROPERTY()
 		std::vector<FMaterialExpressionAttributeBinding> Attributes;
 
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 
 #if DURIN_WITH_EDITOR
 		using Super::GetInput;

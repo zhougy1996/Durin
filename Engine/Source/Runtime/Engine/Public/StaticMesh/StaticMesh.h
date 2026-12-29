@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "Asset/CookedMeshLoading.h"
 
@@ -131,8 +132,8 @@ namespace Durin
 		// Owner-thread guard against compilation submitted from retirement callbacks.
 		auto IsCompilationMutationBlocked() const -> bool { return bCompilationMutationBlocked; }
 
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
-		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
+		ENGINE_API auto SerializeCooked(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;
 		ENGINE_API auto OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void override;
 		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;

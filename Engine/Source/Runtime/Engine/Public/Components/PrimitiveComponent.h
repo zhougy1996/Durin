@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "Components/SceneComponent.h"
 #include "DObject/ObjectKey.h"
 #include "Delegates/Delegate.h"
@@ -50,7 +51,7 @@ namespace Durin
 		ENGINE_API auto BeginPlay() -> void override;
 		ENGINE_API auto EndPlay(EEndPlayReason Reason) -> void override;
 		ENGINE_API auto OnRegister() -> void override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API virtual auto PrecachePSOs() -> void;
 		ENGINE_API virtual auto CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void;

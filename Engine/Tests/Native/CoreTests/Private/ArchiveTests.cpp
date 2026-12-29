@@ -1,4 +1,6 @@
 #include "Serialization/Archive.h"
+#include "Serialization/BinaryArchiveFormatter.h"
+#include "Serialization/StructuredArchive.h"
 
 #include <gtest/gtest.h>
 
@@ -114,6 +116,145 @@ TEST(FArchiveTests, WritesCanonicalLittleEndianPrimitivesAndRoundTrips)
 	EXPECT_EQ(LoadedI32, I32);
 	EXPECT_EQ(LoadedFloat, Float);
 	EXPECT_EQ(LoadedBoolean, Boolean);
+}
+
+TEST(FStructuredArchiveTests, BinaryRecordsMatchCanonicalValuesInBothDirections)
+{
+	using namespace Durin;
+	FName Name("Point_7");
+	FGuid Guid{1, 2, 3, 4};
+	std::string Label("test");
+	FByteBuffer Payload{std::byte{0xa5}};
+	uint64 Count = 2;
+	bool Present = true, Absent = false;
+	int32 First = -42, Second = 71;
+	FByteBuffer Expected;
+	FCanonicalMemoryWriter Canonical(Expected);
+	Canonical << Name << Guid << Absent << Present << Label << Count << First << Second;
+	SerializeByteBuffer(Canonical, Payload, 8);
+	ASSERT_FALSE(Canonical.IsError());
+
+	auto Transfer = [&](FArchive& Ar) {
+		FBinaryArchiveFormatter Formatter(Ar);
+		FStructuredArchive Archive(Formatter);
+		auto Root = Archive.Open().EnterRecord();
+		Root.EnterField("Name") << Name;
+		Root.EnterField("Guid") << Guid;
+		if (auto Missing = Root.TryEnterField("Skipped", false)) ADD_FAILURE();
+		if (auto Text = Root.TryEnterField("Label", Ar.IsSaving())) Text.SerializeString(Label, 4);
+		{
+			auto Items = Root.EnterField("Items").EnterArray(Count, 2);
+			ASSERT_EQ(Count, 2u);
+			for (auto* Number : {&First, &Second})
+			{
+				auto Item = Items.EnterElement().EnterRecord();
+				Item.EnterField("Value") << *Number;
+			}
+		}
+		Root.EnterField("Payload").SerializeBytes(Payload, 8);
+	};
+	FByteBuffer Bytes;
+	FCanonicalMemoryWriter Writer(Bytes);
+	Transfer(Writer);
+	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
+	EXPECT_EQ(Bytes, Expected);
+
+	Name = FName{};
+	Guid = {};
+	Count = 0;
+	First = Second = 0;
+	Label.clear();
+	Payload.clear();
+	FCanonicalMemoryReader Reader(Expected);
+	Transfer(Reader);
+	ASSERT_TRUE(RequireArchiveEnd(Reader)) << Reader.GetError();
+	EXPECT_EQ(Name, FName("Point_7"));
+	EXPECT_EQ(Guid, (FGuid{1, 2, 3, 4}));
+	EXPECT_EQ(Label, "test");
+	EXPECT_EQ(First, -42);
+	EXPECT_EQ(Second, 71);
+	EXPECT_EQ(Payload, FByteBuffer{std::byte{0xa5}});
+}
+
+TEST(FStructuredArchiveTests, EmptyValuesAndBoundedReads)
+{
+	using namespace Durin;
+	auto Transfer = [](FArchive& Ar, uint64& Count, std::string& Text, FByteBuffer& Data) {
+		FBinaryArchiveFormatter Formatter(Ar);
+		FStructuredArchive Archive(Formatter);
+		auto Root = Archive.Open().EnterRecord();
+		{ auto Empty = Root.EnterField("Empty").EnterArray(Count, 0); }
+		Root.EnterField("Text").SerializeString(Text, 4);
+		Root.EnterField("Bytes").SerializeBytes(Data, 4);
+	};
+	FByteBuffer Bytes, Data;
+	std::string Text;
+	uint64 Count = 0;
+	FCanonicalMemoryWriter Writer(Bytes);
+	Transfer(Writer, Count, Text, Data);
+	ASSERT_FALSE(Writer.IsError());
+	ASSERT_EQ(Bytes, FByteBuffer(3 * sizeof(uint64)));
+	Count = 17;
+	Text = "old";
+	Data = {std::byte{1}};
+	FCanonicalMemoryReader Reader(Bytes);
+	Transfer(Reader, Count, Text, Data);
+	ASSERT_TRUE(RequireArchiveEnd(Reader));
+	EXPECT_EQ(Count, 0u);
+	EXPECT_TRUE(Text.empty());
+	EXPECT_TRUE(Data.empty());
+
+	Bytes[0] = std::byte{1};
+	FCanonicalMemoryReader Invalid(Bytes);
+	Text = "keep";
+	Transfer(Invalid, Count, Text, Data);
+	ASSERT_TRUE(Invalid.IsError());
+	EXPECT_EQ(Invalid.GetFailure()->Code, EArchiveFailureCode::LimitExceeded);
+	EXPECT_EQ(Count, 0u);
+	EXPECT_EQ(Text, "keep");
+
+	Bytes[0] = std::byte{0};
+	Bytes[2 * sizeof(uint64)] = std::byte{2};
+	Data = {std::byte{7}};
+	FCanonicalMemoryReader Truncated(Bytes);
+	Transfer(Truncated, Count, Text, Data);
+	ASSERT_TRUE(Truncated.IsCriticalError());
+	EXPECT_EQ(Truncated.GetFailure()->Code, EArchiveFailureCode::TruncatedPayload);
+	EXPECT_EQ(Data, FByteBuffer{std::byte{7}});
+}
+
+TEST(FStructuredArchiveTests, RejectsInvalidSlotUseAndIncompleteArrays)
+{
+	using namespace Durin;
+	auto Reject = [](auto Write, EArchiveFailureCode Code) {
+		FByteBuffer Bytes;
+		FCanonicalMemoryWriter Writer(Bytes);
+		FBinaryArchiveFormatter Formatter(Writer);
+		FStructuredArchive Archive(Formatter);
+		Write(Archive.Open());
+		ASSERT_TRUE(Writer.IsError());
+		EXPECT_EQ(Writer.GetFailure()->Code, Code);
+	};
+	Reject([](auto Slot) { uint32 Value = 1; Slot << Value; Slot << Value; }, EArchiveFailureCode::UnbalancedScope);
+	Reject([](auto Slot) {
+		auto Record = Slot.EnterRecord();
+		auto First = Record.EnterField("First");
+		int32 Value = 0;
+		Record.EnterField("Next") << Value;
+	}, EArchiveFailureCode::UnbalancedScope);
+	Reject([](auto Slot) {
+		uint64 Count = 1;
+		auto Items = Slot.EnterArray(Count, 1);
+	}, EArchiveFailureCode::MalformedSerializer);
+	Reject([](auto Slot) {
+		uint64 Count = 0;
+		auto Items = Slot.EnterArray(Count, 1);
+		Items.EnterElement() << Count;
+	}, EArchiveFailureCode::MalformedSerializer);
+	Reject([](auto Slot) {
+		uint64 Count = 2;
+		auto Items = Slot.EnterArray(Count, 1);
+	}, EArchiveFailureCode::LimitExceeded);
 }
 
 TEST(FArchiveTests, SpanRegionsBoundsAndFailureAreTransactionalAndSticky)

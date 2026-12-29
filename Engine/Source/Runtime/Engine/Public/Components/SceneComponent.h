@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 
 #include "Components/ActorComponent.h"
 #include "DObject/ObjectPtr.h"
@@ -43,7 +44,7 @@ namespace Durin
 
 		ENGINE_API explicit DSceneComponent(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API auto GetComponentInstanceData() const -> std::shared_ptr<FActorComponentInstanceData> override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto OnComponentPendingKill() -> void override;
 		ENGINE_API auto OnRegister() -> void override;
 		ENGINE_API auto OnUnregister() -> void override;

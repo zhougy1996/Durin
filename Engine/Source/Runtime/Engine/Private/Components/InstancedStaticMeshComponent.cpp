@@ -1,4 +1,5 @@
 #include "Components/InstancedStaticMeshComponent.h"
+#include "DObject/Archive.h"
 #include "Engine/World.h"
 #include "InstanceUniformShaderParameters.h"
 #include "Rendering/InstanceSceneDataBuffers.h"
@@ -277,13 +278,14 @@ namespace Durin
 		SetRenderInstances({});
 	}
 
-	auto DInstancedStaticMeshComponent::Serialize(FArchive& Ar) -> void
+	auto DInstancedStaticMeshComponent::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
-		if (!Ar.IsLoading()) return Super::Serialize(Ar);
+		auto& Ar = Record.GetArchive();
+		if (!Ar.IsLoading()) return Super::Serialize(Record);
 
 		// Reflected loading writes in place. Keep the prior rows paired with their index on failure.
 		auto Previous = PerInstanceData;
-		Super::Serialize(Ar);
+		Super::Serialize(Record);
 		if (!Ar.IsError() && (PerInstanceData.size() > MaximumStaticMeshRenderInstances
 			|| std::ranges::any_of(PerInstanceData, [](const auto& Row) { return Row.CustomData.size() > PrimitiveCustomDataFloatCount; })))
 			Ar.SetError("Instanced static mesh exceeds the supported instance or custom float count.");

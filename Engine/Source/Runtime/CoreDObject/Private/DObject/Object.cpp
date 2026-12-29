@@ -374,14 +374,14 @@ namespace Durin
 		return Result;
 	}
 
-	auto DObject::Serialize(FArchive& Ar) -> void
+	auto DObject::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
-		SerializeDObjectProperties(Ar, *this);
+		SerializeDObjectProperties(Record, *this);
 	}
 
-	auto DObject::SerializeCooked(FArchive& Ar) -> void
+	auto DObject::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
-		Serialize(Ar);
+		Serialize(Record);
 	}
 
 	auto DObject::PostInitProperties() -> void {}

@@ -23,6 +23,8 @@
 #include "DObject/DObjectArray.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Asset/BulkData.h"
+#include "Asset/PackageResourceError.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
@@ -468,7 +470,6 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 
 TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc)
 {
-	std::optional<Durin::UnifiedError::FError> CorruptBulkLoadError;
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
 	std::string Error;
 	const std::filesystem::path Root =
@@ -944,17 +945,17 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(AssetRuntime.RestartCooked(CorruptRoot, "TextureCookTests"));
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
-	const auto CorruptBulkLoad =
-		Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, &CorruptBulkLoadError);
-		CookedTexture = CorruptBulkLoad;
-	EXPECT_FALSE(CorruptBulkLoad);
-	EXPECT_EQ(CookedTexture, nullptr);
-	if (!CorruptBulkLoad)
+	// A valid range can attach before the external bytes are verified.
+	CookedTexture = Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath);
+	ASSERT_NE(CookedTexture, nullptr);
 	{
-		EXPECT_FALSE(CorruptBulkLoad);
-		ASSERT_TRUE(CorruptBulkLoadError);
-		EXPECT_TRUE(CorruptBulkLoadError->Is(Durin::PackageReadErrors::CorruptFile));
+		auto Payload = CookedTexture->GetCookedPlatformData();
+		const auto Read = Payload.ReloadAsync().GetResult();
+		ASSERT_FALSE(Read);
+		EXPECT_EQ(Read.error().Status, Durin::EPackageResourceReadStatus::SegmentDigestMismatch);
 	}
+	EXPECT_FALSE(CookedTexture->FinishCachePlatformData(10.0));
+	EXPECT_FALSE(CookedTexture->HasPlatformData());
 	ASSERT_TRUE(AssetRuntime.Restore());
 }
 

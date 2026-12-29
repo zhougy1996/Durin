@@ -1,4 +1,5 @@
 #include "NativeTestEnvironments.h"
+#include "DObject/Archive.h"
 #include "NativeObjectEnvironment.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/Class.h"
@@ -124,18 +125,16 @@ namespace
 			DObject::AddReferencedObjects(Collector);
 			Collector.AddReferencedObject(NativeReference);
 		}
-		auto Serialize(FArchive& Ar) -> void override
+		auto Serialize(FStructuredArchive::FRecord& Record) -> void override
 		{
-			DObject::Serialize(Ar);
+			DObject::Serialize(Record);
 			{
-				auto Field = EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "Weak", FArchiveLogicalTypeDescriptor::WeakObject()});
-				SerializeArchiveWeakObjectReference(Ar, Weak.GetBase());
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Weak", FArchiveLogicalTypeDescriptor::WeakObject()}, Weak.GetBase());
 			}
 			{
 				auto Type = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
 				Type.NativeFieldVersion = NativeVersion;
-				auto Field = EnterArchiveField(Ar, {StaticClass()->GetQualifiedName(), "Value", Type});
-				Ar << Value;
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Value", Type}, Value);
 			}
 		}
 		Ptr Reference;

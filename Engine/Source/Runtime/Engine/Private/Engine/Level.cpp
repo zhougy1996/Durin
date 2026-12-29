@@ -1,4 +1,5 @@
 #include "Asset/RegistryOperations.h"
+#include "DObject/Archive.h"
 #include "Engine/LevelPackageResolution.h"
 #include "EditorSupportDelegates.h"
 #include "Misc/UnifiedError.h"
@@ -480,9 +481,10 @@ namespace Durin
 		return {};
 	}
 
-	auto DLevel::Serialize(FArchive& Ar) -> void
+	auto DLevel::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
-		Super::Serialize(Ar);
+		auto& Ar = Record.GetArchive();
+		Super::Serialize(Record);
 		if (!Ar.IsLoading()) return;
 		InvalidateActorLabels();
 		bPendingDuplicatePostLoad = Ar.GetPurpose() == EArchivePurpose::Duplicate;

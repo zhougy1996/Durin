@@ -6,7 +6,7 @@ namespace Durin::GameplayTags
 {
 	auto BeginValue(FArchive& Ar) -> bool
 	{
-		if (Ar.IsError() || !Ar.IsCurrentFieldAvailable()) return false;
+		if (Ar.IsError()) return false;
 		uint8 Version = 1;
 		Ar << Version;
 		if (Version != 1) Ar.SetError("Unsupported gameplay tag format version.");

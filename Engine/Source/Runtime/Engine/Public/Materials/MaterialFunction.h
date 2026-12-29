@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "Materials/MaterialExpression.h"
 
 #include "Materials/MaterialFunctionInterface.h"
@@ -38,7 +39,7 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DMaterialFunction(const FObjectInitializer& Initializer);
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetFunctionSignature() const -> const FMaterialFunctionSignature& override;
 		ENGINE_API auto GetFunctionDependencies() const

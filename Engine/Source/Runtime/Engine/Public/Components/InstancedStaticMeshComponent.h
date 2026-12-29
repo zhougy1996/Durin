@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/StructuredArchive.h"
 #include "Components/StaticMeshComponent.h"
 #include "Rendering/InstancedStaticMeshRenderData.h"
 #include "InstancedStaticMeshComponent.gen.h"
@@ -37,7 +38,7 @@ namespace Durin
 		ENGINE_API explicit DInstancedStaticMeshComponent(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API auto CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void override;
 		ENGINE_API auto GetStreamingBounds() const -> FBox override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
 		ENGINE_API auto SetInstanceTransform(uint32 InstanceId, const FMatrix& LocalToPrimitive) -> bool;
 		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
