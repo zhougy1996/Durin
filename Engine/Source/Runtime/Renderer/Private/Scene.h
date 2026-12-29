@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectKey.h"
 #include "UniformBuffer.h"
 #include "Tasks/Task.h"
 
@@ -107,7 +108,8 @@ namespace Durin
 		RENDERER_API auto Release() -> void override;
 		RENDERER_API auto UpdatePrimitiveTransform(FPrimitiveComponentId PrimitiveId, const FMatrix& Transform) -> void override;
 		RENDERER_API auto UpdatePrimitiveVisibility(FPrimitiveComponentId PrimitiveId, bool bVisible) -> void override;
-		RENDERER_API auto UpdatePrimitiveLevelVisibility(std::vector<FPrimitiveComponentId> Ids, bool bLevelVisible) -> void override;
+		RENDERER_API auto OnLevelAddedToWorld(FObjectKey LevelKey) -> void override;
+		RENDERER_API auto OnLevelRemovedFromWorld(FObjectKey LevelKey) -> void override;
 		RENDERER_API auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override;
 		RENDERER_API auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void override;
 		RENDERER_API auto UpdateMaterialParameterCollection(
@@ -167,7 +169,9 @@ namespace Durin
 		static auto GetAllocatedSceneCount() -> size_t;
 		auto Clear_RenderThread() -> void;
 		auto RemovePrimitiveSceneInfo_RenderThread(std::unique_ptr<FPrimitiveSceneInfo> Info) -> void;
-		auto ApplyPrimitiveUpdates() -> void;
+		enum class ELevelCommand : uint8 { Add, Remove };
+		auto EnqueueLevelCommand(FObjectKey LevelKey, ELevelCommand Command) -> void;
+		auto ApplySceneUpdates() -> void;
 		auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		auto ResetCachedMeshDrawCommands() -> void;
 		auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
@@ -185,6 +189,8 @@ namespace Durin
 		bool bNeedsStaticMeshElementUpdate = false;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
 		FScenePrimitiveUpdates PrimitiveUpdates;
+		std::unordered_map<FObjectKey, ELevelCommand> LevelCommands;
+		std::unordered_map<FObjectKey, std::vector<FPrimitiveSceneInfo*>> PrimitivesByLevel;
 		std::vector<FPrimitiveSceneInfo*> Primitives;
 		std::vector<FPrimitiveBounds> PrimitiveBounds;
 		std::vector<FPrimitiveFlagsCompact> PrimitiveFlagsCompact;

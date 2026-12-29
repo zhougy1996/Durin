@@ -47,6 +47,13 @@ namespace Durin
 		RequiredReturnNull
 	};
 
+	// A null key leaves visibility entirely to the primitive.
+	struct FPrimitiveLevelVisibility
+	{
+		FObjectKey LevelKey;
+		bool bForceHidden = false;
+	};
+
 	// Owns the ordered actor set and stable actor names.
 	DCLASS()
 	class DLevel : public DObject
@@ -89,7 +96,11 @@ namespace Durin
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		auto IsVisible() const -> bool { return bIsVisible; }
-		auto AllowsPrimitiveRendering() const -> bool { return !bRequireFullVisibilityToRender || bIsVisible; }
+		auto GetPrimitiveLevelVisibility() const -> FPrimitiveLevelVisibility
+		{
+			if (!bRequireFullVisibilityToRender) return {};
+			return {FObjectKey(this), !bIsVisible};
+		}
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;

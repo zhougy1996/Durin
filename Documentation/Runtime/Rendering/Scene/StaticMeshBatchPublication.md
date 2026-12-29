@@ -95,8 +95,11 @@ for the independent instance-data contract.
 also accounts for a hidden owner and guides PSO priority. A separate proxy
 flag keeps [partition cell primitives](../../World/LevelSystem.md#incremental-streaming-work)
 hidden while their Level is invisible. New and recreated proxies read the
-current Level state. At a transition the Level sends existing primitive IDs
-in a batch. The scene combines both visibility inputs before view culling.
+current Level state. The [scene update](SceneRepresentation.md#primitive-scene-updates)
+applies transitions to attached members and combines both visibility inputs
+before view culling. Changing actor visibility while a cell is hidden updates
+the intent used when the cell becomes visible again. A level-only change
+does not require resubmission of static mesh batches.
 
 The render thread publishes dirty uniform caches before dispatch. Workers
 classify batches from the installed material and populate mesh relevance.

@@ -25,6 +25,7 @@
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "SceneView.h"
+#include "HitProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/CookedMeshLoadManager.h"
@@ -35,6 +36,13 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Actors/CameraActor.h"
+#include "Actors/SkyLightActor.h"
+#include "Components/SkyLightComponent.h"
+#include "Rendering/SkyLightSceneProxy.h"
+#include "Actors/StaticMeshActor.h"
+#include "WorldPartition/WorldPartition.h"
+#include "Scene.h"
+#include "SceneInfo.h"
 #include "Components/CameraComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Engine/Actor.h"
@@ -90,6 +98,18 @@ namespace Durin::Tests
 namespace
 {
 	using namespace Durin::Tests::Preparation;
+
+	struct FCellSceneCleanup
+	{
+		Durin::DWorld* World;
+		Durin::DStaticMesh* Mesh = nullptr;
+		~FCellSceneCleanup()
+		{
+			World->CleanupWorld();
+			if (Mesh) Mesh->ReleaseResources();
+			Durin::FlushRenderingCommands();
+		}
+	};
 
 	class FScopedRenderThreadBlocker final
 	{
@@ -364,6 +384,112 @@ TEST(FStaticMeshStartupVulkanTests,
 
 using FStaticMeshRenderPreparationVulkanTests = Durin::Testing::FRenderingTest;
 
+TEST_F(FStaticMeshRenderPreparationVulkanTests, CellPrimitivesSurviveProxyReplacementAndDrainOnRelease)
+{
+	using namespace Durin;
+	Testing::FScopedMountRegistryFixture OriginalMounts;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	FSoftObjectPath Path;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Models/Box.Box", Path));
+	auto* Box = LoadObject<DStaticMesh>(Path);
+	ASSERT_TRUE(Box);
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Box);
+
+	FRendererModule Renderer;
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+	FCellSceneCleanup Cleanup{World.Get(), Box};
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Tests/SceneCell.SceneCell", Path));
+	auto* Source = NewObject<DWorld>();
+	Source->InitializePersistentLevel();
+	auto* Cell = NewObject<DWorldPartitionCell>(World.Get());
+	auto* Other = NewObject<DWorldPartitionCell>(World.Get());
+	for (auto* Entry : {Cell, Other})
+	{
+		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Path)));
+		Entry->PlayCellSource = Source;
+		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		Entry->SetShouldBeLoaded(true);
+		Entry->SetShouldBeVisible(true);
+		for (int Step = 0; Step < 8 && !Entry->IsLevelVisible(); ++Step) World->UpdateLevelStreaming();
+		ASSERT_TRUE(Entry->IsLevelVisible()) << Entry->GetLastError();
+	}
+
+	auto* Level = Cell->GetLoadedLevel();
+	auto* OtherActor = Other->GetLoadedLevel()->SpawnActor<AStaticMeshActor>();
+	ASSERT_TRUE(OtherActor);
+	auto* Unaffected = OtherActor->GetStaticMeshComponent();
+	Unaffected->SetStaticMesh(Box);
+	ASSERT_TRUE(Unaffected->HasSceneProxy());
+	// Leave enough earlier registrations for the mesh actors to survive incremental withdrawal.
+	for (int Index = 0; Index < 16; ++Index) ASSERT_TRUE(Level->SpawnActor<ACameraActor>());
+	auto* FirstActor = Level->SpawnActor<AStaticMeshActor>();
+	auto* SecondActor = Level->SpawnActor<AStaticMeshActor>();
+	ASSERT_TRUE(FirstActor && SecondActor);
+	auto* First = FirstActor->GetStaticMeshComponent();
+	auto* Second = SecondActor->GetStaticMeshComponent();
+	First->SetStaticMesh(Box);
+	Second->SetStaticMesh(Box);
+	ASSERT_TRUE(First->HasSceneProxy() && Second->HasSceneProxy());
+	const auto FirstId = First->GetPrimitiveComponentId();
+	const auto SecondId = Second->GetPrimitiveComponentId();
+	const auto OtherId = Unaffected->GetPrimitiveComponentId();
+	const auto Publish = [Scene = static_cast<FScene*>(World->GetRenderScene()), FirstId, SecondId, OtherId](bool bVisible) {
+		EnqueueRenderCommand("PublishCellPrimitives", [=](FRHICommandListImmediate&) {
+			Scene->UpdateAllPrimitiveSceneInfos();
+			const auto& Members = Scene->GetPrimitiveSceneInfos();
+			for (const auto Id : {FirstId, SecondId, OtherId})
+			{
+				ASSERT_EQ(std::ranges::count(Members, Id, &FPrimitiveSceneInfo::GetId), 1);
+				const auto* Info = *std::ranges::find(Members, Id, &FPrimitiveSceneInfo::GetId);
+				const bool bExpected = Id == OtherId || bVisible;
+				EXPECT_EQ(Info->IsVisible(), bExpected);
+				EXPECT_EQ(bool(Scene->GetPrimitiveFlagsCompact()[Info->GetIndex()].bVisible), bExpected);
+			}
+		});
+		FlushRenderingCommands();
+	};
+	Publish(true);
+	// Removing the first member moves the second. The intermediate proxy never publishes.
+	First->RecreateRenderState();
+	First->RecreateRenderState();
+	Publish(true);
+
+	// Remove and re-associate without publishing. New proxies were born hidden.
+	World->LevelStreamingUnregisterComponentsTimeLimit = 0;
+	Cell->SetShouldBeVisible(false);
+	World->UpdateLevelStreaming();
+	ASSERT_FALSE(Level->GetWorld());
+	Cell->SetShouldBeVisible(true);
+	for (int Step = 0; Step < 8 && !Cell->IsLevelVisible(); ++Step) World->UpdateLevelStreaming();
+	ASSERT_TRUE(Cell->IsLevelVisible());
+	Publish(true);
+
+	// Publish a partially associated level. Then show and withdraw before the next publication.
+	Cell->SetShouldBeVisible(false);
+	World->UpdateLevelStreaming();
+	World->LevelStreamingActorsUpdateTimeLimit = 1.e-6;
+	Cell->SetShouldBeVisible(true);
+	for (size_t Step = 0; Step <= Level->GetActors().size() && !Second->HasSceneProxy(); ++Step)
+		World->UpdateLevelStreaming();
+	ASSERT_FALSE(Level->IsVisible());
+	Publish(false);
+	World->LevelStreamingUnregisterComponentsTimeLimit = 1.e-6;
+	Cell->OnLevelShown.AddLambda([&] {
+		First->RecreateRenderState();
+		Cell->SetShouldBeVisible(false);
+	});
+	World->UpdateLevelStreaming();
+	ASSERT_TRUE(Level->GetWorld() && !Level->IsVisible());
+	ASSERT_EQ(Cell->GetCurrentState(), DLevelStreaming::ECurrentState::MakingInvisible);
+	Publish(false);
+	// Release with both a pending deletion and an unpublished replacement.
+	Second->RecreateRenderState();
+}
+
 TEST_F(FStaticMeshRenderPreparationVulkanTests, ReplacementRetiresOldResourcesAndInitializesNewResources)
 {
 	using namespace Durin;
@@ -521,6 +647,74 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ConcurrentShaderPublicationSurvi
 	EXPECT_EQ(Executed.load(), Count);
 }
 
+namespace
+{
+	using namespace Durin;
+
+	void CheckCellPicking(FRendererModule& Renderer, FSceneInterface* Scene, const FSceneViewInitOptions& View,
+		FPrimitiveComponentId Id, bool bExpectedHit)
+	{
+		FHitProxyRenderRequest Request;
+		Request.View = FSceneView(View);
+		Request.View.SetViewRectangle(View.UnconstrainedViewRect);
+		Request.Primitives.push_back({Id.Value, {1}});
+		std::shared_ptr<const FHitProxyMap> Map;
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		do
+		{
+			EnqueueRenderCommand("PickCell", [&](FRHICommandListImmediate& Commands) {
+				FGeometryQualificationFrame Frame(Commands);
+				Map = Renderer.RenderHitProxies(Commands, Scene, Request);
+			});
+			FlushRenderingCommands();
+			if (!Map) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		} while (!Map && std::chrono::steady_clock::now() < Deadline);
+		ASSERT_TRUE(Map);
+		bool bHit = false;
+		for (uint32 Y = 0; Y < View.UnconstrainedViewRect.Height && !bHit; ++Y)
+			for (uint32 X = 0; X < View.UnconstrainedViewRect.Width && !bHit; ++X)
+			{
+				FHitProxyPixel Pixel;
+				ASSERT_TRUE(Map->ReadPixel(X, Y, Pixel));
+				bHit = Pixel.Id.Value == 1;
+			}
+		EXPECT_EQ(bHit, bExpectedHit);
+	}
+
+	void CheckCellEnvironment(FRendererModule& Renderer, DWorld& World, FPrimitiveComponentId Id)
+	{
+		auto* Scene = World.GetRenderScene();
+		auto* SkyActor = World.SpawnActor<ASkyLightActor>();
+		ASSERT_TRUE(SkyActor);
+		auto* Sky = SkyActor->GetSkyLightComponent();
+		Sky->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
+		Sky->SetRefreshPolicy(false, 1.f);
+		Sky->Recapture();
+		const auto Status = Sky->GetUpdateStatus();
+		Scene->UpdateEnvironmentLighting();
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		do
+		{
+			EnqueueRenderCommand("CaptureCellEnvironment", [&](FRHICommandListImmediate& Commands) {
+				FGeometryQualificationFrame Frame(Commands);
+				Renderer.BeginFrame_RenderThread(Commands);
+			});
+			FlushRenderingCommands();
+			if (Status->CompletedUpdates.load()) break;
+			ASSERT_NE(Status->State.load(), ESkyLightUpdateState::Unsupported);
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		} while (std::chrono::steady_clock::now() < Deadline);
+		ASSERT_GT(Status->CompletedUpdates.load(), 0u);
+		EnqueueRenderCommand("CheckCapturedCell", [Scene, Id](FRHICommandListImmediate&) {
+			const auto& Members = static_cast<FScene*>(Scene)->GetPrimitiveSceneInfos();
+			const auto Found = std::ranges::find(Members, Id, &FPrimitiveSceneInfo::GetId);
+			ASSERT_NE(Found, Members.end());
+			EXPECT_TRUE((*Found)->IsVisible());
+		});
+		FlushRenderingCommands();
+	}
+}
+
 TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 {
 	using namespace Durin;
@@ -545,9 +739,20 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Levels/GPUInstanceCulling64", Path));
 	std::optional<UnifiedError::FError> Error;
-	auto* World = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &Error);
-	ASSERT_TRUE(World) << (Error ? Error->ToString() : "");
-	auto* Level = World->GetPersistentLevel();
+	const auto AssetPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	auto* Source = LoadObject<DWorld>(AssetPath, &Error);
+	ASSERT_TRUE(Source) << (Error ? Error->ToString() : "");
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+	FCellSceneCleanup Cleanup{World.Get()};
+	auto* Cell = NewObject<DWorldPartitionCell>(World.Get());
+	ASSERT_TRUE(Cell->SetWorldAsset(TSoftObjectPtr<DWorld>(AssetPath)));
+	Cell->PlayCellSource = Source;
+	ASSERT_TRUE(World->AddStreamingLevel(Cell));
+	Cell->SetShouldBeLoaded(true);
+	Cell->SetShouldBeVisible(false);
+	for (int Step = 0; Step < 8 && !Cell->IsLevelLoaded(); ++Step) World->UpdateLevelStreaming();
+	auto* Level = Cell->GetLoadedLevel();
 	ASSERT_TRUE(Level);
 	auto* Boxes = Level->FindActorByName("Boxes");
 	ASSERT_TRUE(Boxes);
@@ -560,7 +765,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
 	Mesh->RequestRenderDataAndResources();
 	FlushRenderingCommands();
-	struct FMeshCleanup { DStaticMesh* Mesh; ~FMeshCleanup() { Mesh->ReleaseResources(); FlushRenderingCommands(); } } MeshCleanup{Mesh};
+	Cleanup.Mesh = Mesh;
 	const auto Instances = ISM->ExportRenderInstances();
 	ASSERT_EQ(Instances.size(), 64u);
 	for (uint32 I = 0; I < Instances.size(); ++I)
@@ -572,34 +777,51 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		Expected.CustomData.Values[0] = float(I + 1) / 64;
 		EXPECT_EQ(Instances[I], Expected);
 	}
-	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = World->GetRenderScene();
-	struct FWorldCleanup
-	{
-		DWorld* World;
-		~FWorldCleanup()
-		{
-			World->CleanupWorld();
-		}
-	} WorldCleanup{World};
 	ASSERT_TRUE(Scene);
-	const auto Capture = [&](const char* Name, FByteBuffer& Pixels) {
-		SCOPED_TRACE(Name);
+	const auto CameraView = [&](const char* Name, FSceneViewInitOptions& View) {
 		const auto* Actor = Cast<ACameraActor>(Level->FindActorByName(Name));
 		ASSERT_TRUE(Actor);
 		const auto* Camera = Actor->GetCameraComponent();
-		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = 320;
 		View.UnconstrainedViewRect.Height = 180;
 		View.ViewLocation = Camera->GetWorldLocation();
 		View.ViewMatrix = Camera->GetViewMatrix();
 		View.ProjectionMatrix = Camera->GetProjectionMatrix(320.f / 180.f);
+	};
+	const auto Capture = [&](const char* Name, FByteBuffer& Pixels) {
+		SCOPED_TRACE(Name);
+		FSceneViewInitOptions View;
+		ASSERT_NO_FATAL_FAILURE(CameraView(Name, View));
 		const auto Desc = FRHITextureCreateDesc::Create2D("AuthoredInstances", 320, 180, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Desc, &Pixels), ERenderViewResult::Success);
 		ASSERT_EQ(Pixels.size(), 320u * 180u * 4u);
 	};
-	FByteBuffer Visible, Away, Hidden, HiddenAway;
+	// Publish before association completes. Restoring actor intent cannot reveal a hidden cell.
+	const auto NormalBudget = World->LevelStreamingActorsUpdateTimeLimit;
+	World->LevelStreamingActorsUpdateTimeLimit = 1.e-6;
+	Cell->SetShouldBeVisible(true);
+	for (size_t Step = 0; Step <= Level->GetActors().size() && !ISM->HasSceneProxy(); ++Step)
+		World->UpdateLevelStreaming();
+	ASSERT_TRUE(ISM->HasSceneProxy());
+	ASSERT_FALSE(Level->IsVisible());
+	Boxes->SetActorHiddenInGame(true);
+	World->SendAllEndOfFrameUpdates();
+	FByteBuffer BothHidden, LevelHidden, Visible, Away, Hidden, HiddenAway;
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", BothHidden));
+	Boxes->SetActorHiddenInGame(false);
+	World->SendAllEndOfFrameUpdates();
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", LevelHidden));
+	EXPECT_EQ(LevelHidden, BothHidden);
+	FSceneViewInitOptions PickingView;
+	ASSERT_NO_FATAL_FAILURE(CameraView("AllVisible", PickingView));
+	ASSERT_NO_FATAL_FAILURE(CheckCellPicking(Renderer, Scene, PickingView, ISM->GetPrimitiveComponentId(), false));
+	World->LevelStreamingActorsUpdateTimeLimit = NormalBudget;
+	for (int Step = 0; Step < 8 && !Cell->IsLevelVisible(); ++Step) World->UpdateLevelStreaming();
+	ASSERT_TRUE(Cell->IsLevelVisible());
+	// Picking must publish the level-only change before the next main view.
+	ASSERT_NO_FATAL_FAILURE(CheckCellPicking(Renderer, Scene, PickingView, ISM->GetPrimitiveComponentId(), true));
 	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Visible));
 	ASSERT_NO_FATAL_FAILURE(Capture("AllCulled", Away));
 	Boxes->SetActorHiddenInGame(true);
@@ -609,16 +831,9 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	EXPECT_NE(Visible, Hidden);
 	EXPECT_EQ(Away, HiddenAway);
 
-	// Restoring the actor while its level is hidden must not reveal the instances.
-	Scene->UpdatePrimitiveLevelVisibility({ISM->GetPrimitiveComponentId()}, false);
+	EXPECT_EQ(LevelHidden, Hidden);
 	Boxes->SetActorHiddenInGame(false);
 	World->SendAllEndOfFrameUpdates();
-	FByteBuffer LevelHidden, Restored;
-	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", LevelHidden));
-	Scene->UpdatePrimitiveLevelVisibility({ISM->GetPrimitiveComponentId()}, true);
-	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Restored));
-	EXPECT_EQ(LevelHidden, Hidden);
-	EXPECT_NE(Restored, LevelHidden);
 
 	// Replace a published proxy and its unpublished successor before the next view.
 	const auto Origin = ISM->GetWorldLocation();
@@ -631,4 +846,14 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	ISM->SetWorldLocation(Origin);
 	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Returned));
 	EXPECT_NE(Returned, Moved);
+
+	// Re-associate without a main view. The environment update is the only publisher.
+	World->LevelStreamingUnregisterComponentsTimeLimit = 0;
+	Cell->SetShouldBeVisible(false);
+	World->UpdateLevelStreaming();
+	ASSERT_FALSE(Level->GetWorld());
+	Cell->SetShouldBeVisible(true);
+	for (int Step = 0; Step < 8 && !Cell->IsLevelVisible(); ++Step) World->UpdateLevelStreaming();
+	ASSERT_TRUE(Cell->IsLevelVisible() && ISM->HasSceneProxy());
+	ASSERT_NO_FATAL_FAILURE(CheckCellEnvironment(Renderer, *World, ISM->GetPrimitiveComponentId()));
 }

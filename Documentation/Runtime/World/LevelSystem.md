@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 A package can contain at most one top-level `DWorld`. Authored maps use
 `.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
@@ -272,8 +272,12 @@ restored by callbacks.
 | LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
 
 World Partition cells allow [primitive drawing](../Rendering/Scene/StaticMeshBatchPublication.md#capture-and-update-rules)
-when the Level finishes joining the World. A proxy waiting for resources can
-appear later. Direct placements, lights and collision keep their usual
+when the Level finishes joining the World. The Level sends its runtime key
+to `FSceneInterface::OnLevelAddedToWorld` at that boundary and to
+`OnLevelRemovedFromWorld` when withdrawal begins, before incremental
+unregistration and the eventual Hidden event. Each runtime instance has its
+own key even when two cells share a source map. A proxy waiting for resources
+can appear later. Direct placements, lights and collision keep their usual
 registration behavior.
 
 Once the World starts an addition, it finishes registration and any required

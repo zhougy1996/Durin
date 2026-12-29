@@ -11,7 +11,6 @@
 
 #include "AssetRegistry/Catalog.h"
 #include "Components/ActorComponent.h"
-#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "DObject/Class.h"
 #include "Serialization/Archive.h"
@@ -400,24 +399,13 @@ namespace Durin
 	{
 		if (bIsVisible == bVisible) return;
 		bIsVisible = bVisible;
-		if (!bRequireFullVisibilityToRender) return;
+		const auto Visibility = GetPrimitiveLevelVisibility();
+		if (Visibility.LevelKey.IsNull()) return;
 		auto* Scene = OwningWorld->GetRenderScene();
 		if (!Scene) return;
 
-		// Late or recreated proxies read the current level visibility when published.
-		std::vector<FPrimitiveComponentId> Ids;
-		for (const auto& Actor : Actors)
-		{
-			if (!Actor) continue;
-			for (const auto& Component : Actor->GetComponents())
-			{
-				const auto* Primitive = Cast<DPrimitiveComponent>(Component.Get());
-				if (Primitive && Primitive->HasSceneProxy() && Primitive->GetRenderScene() == Scene)
-					Ids.push_back(Primitive->GetPrimitiveComponentId());
-			}
-		}
-		if (Ids.empty()) return;
-		Scene->UpdatePrimitiveLevelVisibility(std::move(Ids), bVisible);
+		if (bVisible) Scene->OnLevelAddedToWorld(Visibility.LevelKey);
+		else Scene->OnLevelRemovedFromWorld(Visibility.LevelKey);
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::InvalidateHitProxies.Broadcast(*this);
 #endif

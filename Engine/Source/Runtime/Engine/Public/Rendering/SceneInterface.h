@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "DObject/ObjectKey.h"
 #include "RHIFeatureLevel.h"
 #include "Misc/Guid.h"
 #include "Rendering/PrimitiveComponentId.h"
@@ -70,8 +71,9 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId,
 			bool bVisible
 		) -> void = 0;
-		// Level visibility is independent of actor and component visibility.
-		virtual auto UpdatePrimitiveLevelVisibility(std::vector<FPrimitiveComponentId>, bool) -> void {}
+		// Levels requiring full visibility notify on completed association and start of withdrawal.
+		virtual auto OnLevelAddedToWorld(FObjectKey LevelKey) -> void = 0;
+		virtual auto OnLevelRemovedFromWorld(FObjectKey LevelKey) -> void = 0;
 
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;

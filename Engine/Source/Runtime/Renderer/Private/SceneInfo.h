@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectKey.h"
 
 #include "RendererAPI.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
@@ -20,6 +21,7 @@ namespace Durin
 		class FCachedPassMeshDrawListContextDeferred;
 	}
 	class FScene;
+	struct FPrimitiveLevelVisibility;
 	class FRHICommandListBase;
 	class FMaterial;
 	class FSplineMeshSceneProxy;
@@ -74,7 +76,7 @@ namespace Durin
 	public:
 		RENDERER_API FPrimitiveSceneInfo(
 			FPrimitiveComponentId InId,
-			std::unique_ptr<FPrimitiveSceneProxy> InProxy, bool bInVisible);
+			std::unique_ptr<FPrimitiveSceneProxy> InProxy, bool bInVisible, FPrimitiveLevelVisibility LevelVisibility);
 
 		RENDERER_API ~FPrimitiveSceneInfo();
 		RENDERER_API auto AddStaticMeshes() -> void;
@@ -141,6 +143,9 @@ namespace Durin
 		auto RefreshVisibility() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
+		// Membership outlives render resource release until scene publication.
+		int32 LevelMemberIndex = INDEX_NONE;
+		const FObjectKey LevelKey;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
 		uint64 StaticMeshCommandRevision = 0;

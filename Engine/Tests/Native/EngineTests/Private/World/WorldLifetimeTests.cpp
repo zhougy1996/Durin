@@ -134,6 +134,10 @@ namespace
 		{
 		}
 
+		std::unordered_set<Durin::FObjectKey> VisibleLevels;
+		auto OnLevelAddedToWorld(Durin::FObjectKey Key) -> void override { VisibleLevels.insert(Key); }
+		auto OnLevelRemovedFromWorld(Durin::FObjectKey Key) -> void override { VisibleLevels.erase(Key); }
+
 		uint32 CollectionUpdates = 0;
 		std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot> Collection;
 		auto UpdateMaterialParameterCollection(
@@ -2308,7 +2312,10 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	bool Mutated = false;
 	Scene.AfterAddLight = [&] {
 		if (std::exchange(Mutated, true)) return;
-		EXPECT_FALSE(Level->AllowsPrimitiveRendering());
+		const auto Visibility = Level->GetPrimitiveLevelVisibility();
+		EXPECT_EQ(Visibility.LevelKey, FObjectKey(Level));
+		EXPECT_TRUE(Visibility.bForceHidden);
+		EXPECT_FALSE(Scene.VisibleLevels.contains(Visibility.LevelKey));
 		ASSERT_TRUE(Host->DestroyActor(Level->GetActors().back().Get()));
 		ASSERT_TRUE(Level->SpawnActor<ACameraActor>());
 	};
@@ -2319,7 +2326,10 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
 	Scene.AfterAddLight = {};
 	ASSERT_TRUE(Mutated);
-	EXPECT_TRUE(Level->AllowsPrimitiveRendering());
+	const auto Visible = Level->GetPrimitiveLevelVisibility();
+	EXPECT_EQ(Visible.LevelKey, FObjectKey(Level));
+	EXPECT_FALSE(Visible.bForceHidden);
+	EXPECT_TRUE(Scene.VisibleLevels.contains(Visible.LevelKey));
 	EXPECT_EQ(Shown, 1);
 	EXPECT_EQ(Scene.Lights.size(), Count - 1);
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + Count - 1);
@@ -2328,6 +2338,7 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 
 	Controller->bEnableStreamingSource = false;
 	ASSERT_TRUE(AdvanceUntil(EState::Unloaded));
+	EXPECT_TRUE(Scene.VisibleLevels.empty());
 	EXPECT_EQ(Hidden, Shown);
 	EXPECT_TRUE(Scene.Lights.empty());
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
@@ -2335,12 +2346,15 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	Controller->bEnableStreamingSource = true;
 	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
 	EXPECT_EQ(Shown, 2);
+	EXPECT_NE(Cell->GetLoadedLevel()->GetPrimitiveLevelVisibility().LevelKey, Visible.LevelKey);
+	EXPECT_TRUE(Scene.VisibleLevels.contains(FObjectKey(Cell->GetLoadedLevel())));
 	EXPECT_EQ(Scene.Lights.size(), Count);
 	Host->EndPlay();
 	EXPECT_TRUE(Cell->IsLevelVisible());
 	for (const auto& Actor : Cell->GetLoadedLevel()->GetActors())
 		EXPECT_FALSE(Actor->HasBegunPlay());
 	Host->CleanupWorld();
+	EXPECT_TRUE(Scene.VisibleLevels.empty());
 	EXPECT_EQ(Hidden, Shown);
 	EXPECT_EQ(Cell->GetCurrentState(), EState::Unloaded);
 	EXPECT_TRUE(Scene.Lights.empty());
@@ -2643,7 +2657,9 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
 
 	Scene.AfterAddLight = [&] {
-		EXPECT_TRUE(East->GetLoadedLevel()->AllowsPrimitiveRendering());
+		const auto Visibility = East->GetLoadedLevel()->GetPrimitiveLevelVisibility();
+		EXPECT_TRUE(Visibility.LevelKey.IsNull());
+		EXPECT_FALSE(Visibility.bForceHidden);
 		East->SetShouldBeLoaded(false);
 	};
 	East->SetShouldBeLoaded(true);

@@ -170,10 +170,24 @@ for pending deletions even after the renderer has released asset references.
 
 `FScene::UpdateAllPrimitiveSceneInfos` waits for outstanding
 [static command publication](StaticMeshBatchPublication.md#publication-boundary)
-before changing membership. It removes old members, applies the latest
-transform to surviving proxies, adds new members and refreshes GPUScene CPU
-data. A proxy created and removed between updates skips scene attachment.
-Scene shutdown sends remaining proxies through the same removal path.
+before changing membership. `ApplySceneUpdates` removes old members, applies
+the latest transform to surviving proxies, adds new members and applies
+pending level visibility before refreshing GPUScene CPU data. A proxy created
+and removed between updates skips scene attachment. Scene shutdown drains
+both kinds of updates through this same path.
+
+For [levels requiring full visibility](../../World/LevelSystem.md#incremental-streaming-work),
+Engine supplies a runtime `FObjectKey` even when the level is visible.
+`FScene` indexes attached scene infos by this key. The reverse index stays
+valid independently of packed slots, component IDs and GPUScene handles.
+Removal repairs the swapped member's index and drops empty entries.
+
+The render thread keeps the last operation per level between publications.
+It applies that operation to final membership, including replacement proxies,
+even when only level visibility changed. It then discards the operations.
+Each publication, including picking and environment capture, can observe a
+different transition within one frame. Effective visibility changes refresh
+compact flags and invalidate occlusion history.
 
 The scene info owns one compact array of command indices for all retained
 sections. Relevance masks and base offsets become readable together with
@@ -209,8 +223,11 @@ material resource independently.
 Scene attachment and batch republication snapshot main-pass and shadow
 intent from the proxy and record whether it published static batches.
 These flags follow the packed bounds through swap removal. Visibility
-updates change the visible bit independently. Occlusion eligibility is
-populated separately when history is requested.
+updates change the visible bit independently. Main views, hit proxies and
+sky capture reject hidden members before frustum classification. Directional
+shadow gathering checks the same bit and requires shadow participation,
+including for primitives excluded from the main pass. Occlusion eligibility
+is populated separately when history is requested.
 
 The family populates occlusion eligibility and depth stability before
 dispatch because these bits share storage with flags read by frustum tasks.

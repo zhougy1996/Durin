@@ -9,12 +9,16 @@ Completed:
 
 ## Current Status
 
-Ready for Stage 0. Revision `102a789ee` introduced independent level hiding
+Stage 3 is complete. Stage 4 is next. World sends runtime level keys and
+Renderer applies the final transition to attached members at publication.
+The ID batch and component scan have been removed.
+
+Revision `102a789ee` introduced independent level hiding
 and a game-thread scan that sends primitive IDs. Revision `5ebc3074c` moved
 scene info creation to the game thread and unified primitive additions,
 deletions and transforms in `FScenePrimitiveUpdates`. The latter passed the
 Win64 Debug editor build and nine native targets. These are baseline results.
-Level commands, renderer membership and streaming changes remain open.
+Stage 0 used source inspection at `6290245a9` against UE 5.8.2 (CL 56702186).
 
 ## Goal
 
@@ -34,42 +38,53 @@ shadow caches are outside this plan.
 
 ### Stage 0: Resolve level command ordering
 
-Start from the baseline above. Record the chosen ordering and any departure
-from UE here before implementing the renderer changes.
+- [x] Trace UE under `Engine/Source/Runtime`. In `Engine/Private`,
+  `LevelStreaming.cpp` notifies the scene after association and when
+  `World.cpp` clears visibility for levels requiring full visibility.
+  `PrimitiveSceneProxy.cpp` initializes hiding and notification eligibility.
+  In `Renderer/Private`, `PrimitiveSceneInfo.cpp` indexes subscribers by
+  package name and `RendererScene.cpp` processes Remove before primitive
+  changes and Add afterwards.
+- [x] Identify the ordering hazard. Durin's `DLevelStreaming::UpdateStreamingState`
+  can call `Hide` immediately after a shown callback changes demand.
+  `DWorld::RemoveFromWorld` clears visibility before incremental unregistration
+  finishes. Processing every Add last could reveal surviving primitives.
+- [x] Define the publication boundary. Main views in a family share one
+  update in `BeginInitViews`. Hit proxy rendering and environment capture
+  can each publish independently. Both overloads of
+  `UpdateAllPrimitiveSceneInfos` share the same update body, including the
+  path used by `Clear_RenderThread`.
 
-- [ ] Trace local UE 5.8 under `Engine/Source/Runtime`. Follow
-  `Engine/Private/LevelStreaming.cpp` and `World.cpp` into
-  `Renderer/Private/RendererScene.cpp` (`FScene::Update` and
-  `ProcessLevelCommands`). Check `PrimitiveSceneInfo.cpp` membership changes
-  and `Engine/Private/PrimitiveSceneProxy.cpp` initial hiding.
-- [ ] Compare the interval between consecutive scene updates in Durin,
-  including sky capture, picking and multiple views. Trace show → hide with
-  partial unregistration, hide → show with a replacement proxy, and an
-  intervening scene update. Distinguish the level becoming invisible from
-  completion of gameplay removal.
-- [ ] Establish whether opposite commands for one live level can reach a
-  single update with surviving members. Prefer UE's early Remove and late
-  Add phases. If a stale Add can reveal survivors, resolve the final intent
-  per level within that update while preserving required removal work.
-  Include newly attached proxies that missed the early Remove. Do not delay
-  streaming or require a rendered frame to separate transitions.
+Within each scene update, keep only the latest visibility operation received
+on the render thread per runtime level instance. Apply it to final membership.
+Only rendering visibility coalesces. Preserve primitive teardown, World
+events and editor invalidations independently. Never wait for a rendered frame.
 
-Exit when each sequence has a defined observable result for retained, new
-and deleted proxies without a second persistent visibility authority.
+| Operation sequence | Result for retained and newly attached members |
+|---|---|
+| None | Retained proxies keep their state. New proxies use their creation snapshot. |
+| Last operation is Add (including Remove → Add) | Clear level hiding, including on a replacement proxy. |
+| Last operation is Remove (including Add → Remove) | Force hidden, including additions queued before withdrawal. |
+| Add → publication → Remove | Clear level hiding at the first publication and restore it at the next. |
+
+Deleted proxies never participate. Actor and component intent still applies
+when level hiding clears. Discard pending operations after publication even
+if a level has no members. World remains the sole authority for later proxies.
 
 ### Stage 1: Index level membership in Renderer
 
-After Stage 0, build membership alongside the existing visibility path.
+After Stage 0, build the index without adding a second visibility writer.
 
-- [ ] Capture a process-local `FObjectKey` for the runtime level instance
-  when its primitives require complete visibility. Capture identity even
-  when the level is already visible. Keep initial `bForceHidden` derived from
-  the current level state. Compare keys on the render thread without
-  resolving game objects.
-- [ ] Maintain scene-local arrays of non-owning `FPrimitiveSceneInfo*` by
+- [x] Have Engine derive an optional runtime level `FObjectKey` and initial
+  `bForceHidden` together from the level's full-visibility policy and current
+  state at proxy creation. Include the key even when visible. Runtime
+  duplicates of one source map need distinct identities. Renderer consumes
+  the snapshot without classifying placements or resolving objects on the
+  render thread.
+- [x] Maintain scene-local arrays of non-owning `FPrimitiveSceneInfo*` by
   level key. Use a reverse index and swap removal as in UE. Keep this index
   independent of packed slots, GPUScene handles and component IDs.
-- [ ] Join and leave through `AddPrimitiveToScene` and
+- [x] Join and leave through `AddPrimitiveToScene` and
   `RemovePrimitiveFromScene`. Drop empty entries and skip pending deletions
   before accessing released resources. Use the existing shutdown path.
 
@@ -78,48 +93,77 @@ proxy can share a component ID, and scene release can drain outstanding
 changes without retaining stale members. Avoid a separate level registration
 protocol or test-only membership queries.
 
+Stage 1 validation on 2026-12-29 used `f82deec51` plus the Stage 1 changes
+on Win64-Debug-DurinEditor. `WorldTests`, `RendererSceneTests`,
+`RendererSceneContractTests` and `StaticMeshRenderPreparationVulkanTests`
+passed. World coverage checks partial activation, visible snapshots, instance
+replacement and direct placements. The Vulkan case publishes two cell
+members, replaces one twice between updates and releases the scene with
+another replacement pending. Removal uses only scene info identity and
+indices after resource release.
+
 ### Stage 2: Publish level transitions through scene updates
 
 After Stage 1, switch producers and consumers together.
 
-- [ ] Introduce `OnLevelAddedToWorld` and `OnLevelRemovedFromWorld` at
+- [x] Introduce `OnLevelAddedToWorld` and `OnLevelRemovedFromWorld` at
   `FSceneInterface`. Publish the instance key on completed association and
   at the beginning of withdrawal. Cover forced cleanup and preserve editor
   hit-proxy invalidation. Do not use the later Hidden callback as the trigger.
-- [ ] Collect `LevelCommands` on the render thread and consume them in the
-  shared scene update according to Stage 0. Keep the queue scoped to the
-  scene and drain it during shutdown, including updates with no primitive
-  additions or deletions.
-- [ ] Update `bForceHidden` independently of actor and component intent.
+- [x] Let `FScene` own pending `LevelCommands` alongside
+  `FScenePrimitiveUpdates`. Keep the latter dedicated to primitive lifetime
+  and transforms. Rename the shared private `ApplyPrimitiveUpdates` body to
+  `ApplySceneUpdates`. Preserve the wait for outstanding mesh command work.
+- [x] Remove old members, apply transforms, attach surviving additions,
+  apply Stage 0 visibility to final members, update GPUScene CPU data and
+  clear both queues. Use this path for level-only updates and shutdown.
+  No separate level flush or persistent visibility map is needed.
+- [x] Update `bForceHidden` independently of actor and component intent.
   Reuse compact visibility and occlusion invalidation. Check whether any
   other current consumer stores visibility before adding invalidations.
-- [ ] Remove the `DLevel::SetVisible` component scan and the ID batch API.
-  Migrate Engine, Sandbox and test callers. Replace the Vulkan test's
+- [x] Delete the `DLevel::SetVisible` component scan and
+  `UpdatePrimitiveLevelVisibility` in the same change that migrates all
+  Engine and Sandbox implementations, callers and test doubles. Keep no
+  compatibility overload, adapter or fallback. Replace the Vulkan test's
   synthetic ID batch with behavior exercised through actual level ownership.
 
 Exit when a cell transition needs only the level identity and operation,
 and late or recreated proxies use current visibility without replaying old
 commands. No game-thread component walk or per-view cell lookup remains.
 
+Stage 2 validation on 2026-12-29 used `66fea0ae0` plus the Stage 2 changes
+on Win64-Debug-DurinEditor. `build all` including Sandbox passed, as did
+`WorldTests`, `RendererSceneTests`, `RendererSceneContractTests`,
+`StaticMeshRenderPreparationVulkanTests`, `CookedMeshLoadingTests`,
+`LevelMutationTests` and `EditorHostToolTests`. The Vulkan cases exercised
+opposite transitions, partial withdrawal with a replacement and a retained
+member, and rendered a real cell before and after association. World tests
+covered forced cleanup.
+
 ### Stage 3: Verify renderer integration
 
 After Stage 2, qualify the renderer independently of any streaming rewrite.
 
-- [ ] Reuse existing world and rendering fixtures. Observe partial activation,
+- [x] Reuse existing world and rendering fixtures. Observe partial activation,
   withdrawal with survivors, rapid reversal, proxy recreation and actor
   visibility changes while hidden. Check an unaffected level or second
   instance for isolation. Avoid assertions on frame counts, array layout,
   command counts and intermediate images that no view requested.
-- [ ] Cover the main view, directional shadows, picking and environment
+- [x] Exercise Add → Remove without publication between them. Keep an old
+  member through partial unregistration and queue a new proxy while visible.
+  Both must be hidden at publication. Cover Remove → Add with a replacement
+  sharing the deleted proxy's component ID, a level-only update and an
+  intervening publication that observes the first transition.
+- [x] Cover the main view, directional shadows, picking and environment
   capture through their existing scene publication paths. Exercise release
   before the next view. Record which cases were verified by execution and
   which by inspection.
-- [ ] Select relevant targets from `WorldTests`,
+- [x] Select relevant targets from `WorldTests`,
   `WorldPartitionLifecycleQualificationTests`, `RendererSceneTests`,
   `StaticMeshRenderPreparationVulkanTests` and `ViewportTests`. Include
   affected consumers discovered during migration. Build `all` for the shared
   scene interface ABI change across editor, runtime and Sandbox.
-- [ ] Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
+- [x] Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
   [static mesh publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
   and [level behavior](../Runtime/World/LevelSystem.md). Record the tested
   revision, results and remaining gaps here.
@@ -127,22 +171,53 @@ After Stage 2, qualify the renderer independently of any streaming rewrite.
 Exit when the renderer works with existing streaming progression and the
 old ID batch path has no remaining consumers.
 
+Stage 3 validation on 2026-12-29 used `431c85074` plus the Stage 3 tests
+on Win64-Debug-DurinEditor (Vulkan, RTX 3090). The following passed.
+
+- `StaticMeshRenderPreparationVulkanTests` checked main-view pixels, two
+  instances of one source, both reversal orders, retained and replacement
+  proxies, and release with pending changes. Hit-proxy readback missed the
+  hidden cell and picked it after association before another main view.
+  Environment updates alone completed a captured-sky request and published
+  the reattached primitive as visible.
+- `DirectionalShadowBaselineVulkanTests` compared receiver pixels with a
+  shadow-only cell caster before, during and after association. Partial
+  registration and removal matched the empty baseline. Only the visible
+  cell darkened the receiver.
+- `WorldPartitionLifecycleQualificationTests` and `ViewportTests` passed.
+  Reuse Stage 2's `build all` and remaining test results. Only the two
+  rerun Vulkan test sources and documentation changed. Runtime, other
+  fixtures, toolchain and runtime settings are unchanged.
+
+Inspection confirmed that sky capture classifies each face through shared
+visibility before selecting sky materials. The capture test checks
+publication and completion, without comparing irradiance pixels. Engine and
+Sandbox source and test searches found no remaining ID batch consumers.
+
 ### Stage 4: Align streaming state progression independently
 
 Use Stage 3 as the rendering baseline. Keep changes in a separate commit.
 
-- [ ] Compare UE's target recomputation and update-again loop with
-  `DLevelStreaming::DetermineTargetState`, `UpdateStreamingState` and the
-  partition scheduler. Identify the actual start of World association
-  before introducing any cancellation branch.
-- [ ] Replace the special Show → Hide continuation with common target
-  reevaluation after progress. Stop when blocked, out of budget or unable
-  to advance. Preserve activation accounting and handle callback changes
-  without spinning or repeatedly admitting a cell.
+- [ ] Give `DLevelStreaming` responsibility for transitions, target
+  recomputation and lifecycle events. Replace the special Show → Hide
+  continuation with reevaluation after progress, including callback changes.
+  Stop on blocked work, exhausted budget, loss of host liveness or lack of
+  progress. Defer cyclic callback requests instead of spinning.
+- [ ] Keep association, removal and shared elapsed-time budgets in `DWorld`.
+  Keep priority, concurrent load slots and activation admission in
+  `DWorldPartitionStreamingPolicy`. Yield to the scheduler whenever the next
+  step needs fresh permission. Charge each admitted activation once and
+  resume partial work without charging again.
 - [ ] Allow withdrawal before association starts where that interval exists.
+  UE checks `IsLevelMakingVisible` in `DetermineTargetState`. Durin currently
+  enters `MakingVisible` and immediately calls `AddToWorld`, which establishes
+  membership on entry. Do not manufacture a waiting state for cancellation.
   Finish work already underway before reversing normal demand. Keep fault
   and shutdown cleanup distinct. Preserve events for completed boundaries
   without promising a same-frame transition or minimum visible duration.
+- [ ] Complete a load with the activation allowance exhausted. The cell must
+  stay loaded and hidden until admitted, even if the target is already
+  visible. Verify that callback-driven reactivation respects the same gate.
 - [ ] Revisit fixed event sequences in `WorldLifetimeTests`. Verify
   cancellation, reactivation, direct placements, partial teardown and
   gameplay cleanup through observable outcomes. Reuse Stage 3 coverage
