@@ -11,7 +11,7 @@ Target interpretation and immutable operation capabilities follow
 request before callbacks. Each asset family declares its native recipe inputs.
 
 Engine package capture prepares material shader maps, texture and StaticMesh render/collision
-products before Archive discovery/emission. Each asset owns `FCookedPlatformData`
+products before export serialization. Each asset owns `FCookedPlatformData`
 keyed by target platform, including pending work, input stamps and detached bulk.
 Serializers borrow completed products directly from the asset; there is no TLS
 product table. Direct Engine package serialization uses the same preparation

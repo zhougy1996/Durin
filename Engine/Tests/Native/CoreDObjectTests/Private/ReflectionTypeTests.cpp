@@ -1049,13 +1049,6 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::vector<double> Samples{0.0, std::bit_cast<double>(uint64{0x7ff8000000000042ull})};
 		TTestMap<std::string, int32> Lookup;
 		TTestMap<double, int32> Weights{{0.0, 5}};
-		std::function<void()> BeforeExport;
-
-		auto Serialize(Durin::FArchive& Ar) -> void override
-		{
-			if (BeforeExport && Ar.GetPurpose() == Durin::EArchivePurpose::AuthoredPackage) BeforeExport();
-			DObject::Serialize(Ar);
-		}
 	};
 
 	class DLifecycleReferenceOwnerForTest : public Durin::DObject
@@ -2538,7 +2531,7 @@ namespace
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
-	TEST(FCoreDObjectReflectionTests, ReflectedMapCaptureRebindsReorderedEntriesAndRejectsKeyDrift)
+	TEST(FCoreDObjectReflectionTests, ReflectedMapCaptureUsesCanonicalOrderAcrossRehash)
 	{
 		using namespace Durin;
 		EnsurePackageTestMount();
@@ -2549,12 +2542,7 @@ namespace
 		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 		{
 			ObjectPackage::FLinkerTables Linker;
-			Owner->Lookup = {{"a", 1}, {"b", 2}, {"c", 3}};
-			Owner->BeforeExport = [Owner] {
-				TTestMap<std::string, int32> Replacement{{"c", 30}, {"b", 20}, {"a", 10}};
-				Replacement.rehash(97);
-				Owner->Lookup.swap(Replacement);
-			};
+			Owner->Lookup = {{"c", 30}, {"b", 20}, {"a", 10}};
 			const auto Result = CapturePackage(Package, Linker, Mode);
 			ASSERT_TRUE(Result) << ToString(Result.error());
 			ASSERT_EQ(Linker.Exports.size(), 1u);
@@ -2569,13 +2557,9 @@ namespace
 			EXPECT_EQ(Items[5].Signed, 30);
 
 			const auto Original = Linker;
-			Owner->BeforeExport = [Owner] {
-				Owner->Lookup.erase("b");
-				Owner->Lookup.emplace("d", 20);
-			};
-			const auto Drift = CapturePackage(Package, Linker, Mode);
-			ASSERT_FALSE(Drift);
-			EXPECT_EQ(Drift.error().Reason, EPackageCaptureReason::EmissionMutation);
+			Owner->Lookup = {{"a", 10}, {"b", 20}, {"c", 30}};
+			Owner->Lookup.rehash(97);
+			ASSERT_TRUE(CapturePackage(Package, Linker, Mode));
 			EXPECT_EQ(Linker, Original);
 		}
 		MarkObjectHierarchyAsGarbage(Package);
@@ -2643,6 +2627,16 @@ namespace
 		FByteBuffer Expected(12);
 		Expected[8] = std::byte{5};
 		Check(Expected);
+		// The detached writer must also reject different encodings of the
+		// same key, even when a caller bypasses reflected map capture.
+		auto Duplicate = Linker;
+		auto& Rows = Duplicate.Exports.front().Properties.front().Value.Bytes;
+		Rows.insert(Rows.end(), Expected.begin(), Expected.end());
+		Rows[Expected.size() + 7] = std::byte{0x80}; // -0.0 collides with +0.0
+		FByteBuffer Main, Bulk;
+		const auto Invalid = ObjectPackage::WritePackage(Duplicate, Main, Bulk);
+		ASSERT_FALSE(Invalid);
+		EXPECT_EQ(Invalid.Reason, ObjectPackage::EPackageWriterReason::DuplicateMapKey);
 		Owner->Weights.emplace(-1.0, -2);
 		Expected.insert(Expected.begin(), {std::byte{}, {}, {}, {}, {}, {}, std::byte{0xf0}, std::byte{0xbf},
 			std::byte{0xfe}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff}});

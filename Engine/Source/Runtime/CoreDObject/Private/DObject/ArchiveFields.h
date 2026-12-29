@@ -32,11 +32,6 @@ namespace Durin::Private
 		const FName& DeclaringType;
 		const FName& Name;
 
-		static auto From(const FArchiveFieldDescriptor& Field) -> FArchiveFieldKey
-		{
-			return {Field.DeclaringType, Field.Name};
-		}
-
 		auto operator==(const FArchiveFieldKey& Other) const -> bool
 		{
 			return DeclaringType.Equals(Other.DeclaringType, ENameCase::CaseSensitive)
@@ -55,11 +50,6 @@ namespace Durin::Private
 		}
 	};
 
-	inline auto DescriptorEquivalent(const FArchiveFieldDescriptor& Left, const FArchiveFieldDescriptor& Right) -> bool
-	{
-		return FArchiveFieldKey::From(Left) == FArchiveFieldKey::From(Right)
-			&& Left.ArrayDimension == Right.ArrayDimension
-			&& Left.PropertyFlags == Right.PropertyFlags
-			&& AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType);
-	}
+	auto ShouldSerializeReflectedProperty(const FArchive& Ar, const FProperty* Property) -> bool;
+	auto FieldOwner(FProperty& Property, FName Fallback) -> FName;
 }

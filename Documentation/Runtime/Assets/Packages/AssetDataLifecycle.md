@@ -435,8 +435,8 @@ may be reused from DDC, but Cook copies it into package ownership; cooked
 runtime never follows a DDC reference or rebuilds from authored/source data.
 
 A cooked Archive supplies persistent, Cook, editor-filter, platform, and
-profile context and dispatches `DObject::SerializeCooked` during harvest,
-export writing and load. Family overrides serialize detached
+profile context and dispatches `DObject::SerializeCooked` during capture
+and load. Family overrides serialize detached
 or stack-local projections and never mutate authored fields, dirty state,
 diagnostics, build revisions, DDC state, or live residency. Editor-only source
 provenance, `FTextureSource` bulk, offline build settings, and operation-owned

@@ -61,10 +61,6 @@ namespace Durin
 		COREDOBJECT_API static auto FixedArray(FArchiveLogicalTypeDescriptor Element, uint32 Dimension) -> FArchiveLogicalTypeDescriptor;
 	};
 
-	COREDOBJECT_API auto AreArchiveLogicalTypesEquivalent(
-		const FArchiveLogicalTypeDescriptor& Left,
-		const FArchiveLogicalTypeDescriptor& Right) -> bool;
-
 	struct FArchiveFieldDescriptor
 	{
 		FName DeclaringType;
@@ -243,8 +239,6 @@ namespace Durin
 		COREDOBJECT_API auto PrepareOverriddenPropertyRestoration(DObject& Object) -> void;
 		COREDOBJECT_API auto ObserveOverriddenProperty() -> void;
 		COREDOBJECT_API auto TakeOverriddenPropertyRestoration() -> std::unique_ptr<FOverriddenPropertyRestoreContext>;
-		// Call from OnEnterObject when replay verifies every field against an already checked schema.
-		auto ReplayValidatedFieldSchema() -> void { ObjectScopes.back().bCheckFields = false; }
 		virtual COREDOBJECT_API auto OnEnterObject(DObject& Object) -> void;
 		virtual COREDOBJECT_API auto OnLeaveObject() -> void;
 		virtual COREDOBJECT_API auto OnEnterField(const FArchiveFieldView& Field) -> void;

@@ -52,7 +52,6 @@ namespace Durin
 		UnknownFieldRetention = 1 << 5,
 		RemainingPayload = 1 << 6,
 		CustomVersions = 1 << 7,
-		MultiPassDiscovery = 1 << 8,
 		Position = 1 << 9
 	};
 

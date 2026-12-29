@@ -69,9 +69,12 @@ its cook enums and concrete redirector objects at this boundary. Bulk capture
 consumes immutable archive buffers and generic descriptors; family compilation,
 source-data preparation and asset dependency policy remain in Engine.
 
-Object identities, reference ordering, format version, bulk placement and
-hashing are unchanged. `ObjectPackage::ReadPackage` provides detached read-back;
-this API does not add a general object loader.
+Delta, Complete and Cook each serialize a retained export once.
+Capture assigns local indices. Consumers resolve them through the returned
+linker, including Outer and top-level asset links. The format writer orders
+imports and exports by serialized path, remaps indices and assigns physical
+bulk offsets. Only disk order is canonical. `ObjectPackage::ReadPackage`
+provides detached read-back.
 
 ## Property type identity
 
@@ -93,7 +96,7 @@ that representation recursively, including Array elements and Map values.
 The live descriptor selects the wrapper during deserialization. A type-default
 Struct must serialize both kinds explicitly to preserve the saved indices.
 
-Capture includes strong imports. Cook also harvests weak
+Capture includes strong imports. Cook also includes weak
 references, as does a cross-package link between exports with the same
 logical outermost object. `FPackageCaptureOptions::ExternalPackageRoots`
 provides save-scoped bindings from external top-level exports to that object.
@@ -142,11 +145,11 @@ A typed hook failure, removal, replacement, rename or reparenting of an
 existing export aborts the capture. The authored revision includes edits
 made by PreSave. Changes after that boundary remain dirty.
 
-After selection, Engine can prepare platform data for the exact export list
-before archive discovery. Export identity, name, Outer and membership must
-remain stable during preparation, harvest and emission. Cook may prune
-unreachable exports from its detached representation. Changes in unrelated
-packages do not invalidate the selection.
+Engine prepares platform data for the frozen candidates. Export identity,
+name, Outer, saved flags and eligibility must remain stable through capture.
+An unreachable candidate can fail platform preparation. Filtered Cook skips
+its serializer entirely. Changes in unrelated packages do not invalidate
+the selection.
 
 Authored capture also invokes `OnCookEvent(PlatformCookDependencies)` with
 `bCooking == false`. Valid package declarations populate the separate

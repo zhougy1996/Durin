@@ -43,11 +43,11 @@ survive module unload and cannot be changed or removed during the process lifeti
 
 `FArchive::UsingCustomVersion` records the registered current version when saving,
 including discovery, and is a no-op when loading. Saving an unregistered GUID or
-overriding its current version fails. Package capture unions declarations across
-objects independently of default-value omission, sorts the records, and rejects
-version-manifest drift between discovery and emission. Authored and cooked capture
-share this contract. Other Archive users must persist their version context in
-their own format; declaration alone does not inject bytes into a raw stream.
+overriding its current version fails. Package capture collects declarations from
+the exports being written, including exports with all default values
+omitted. It sorts the resulting records before encoding. Other Archive users
+persist their version context in their own format. Declaring a version
+does not inject bytes into a raw stream.
 
 The writer emits GUID, version, and a zero reserved framing byte. Nonzero
 framing flags, invalid GUIDs, negative/out-of-range versions, and duplicate

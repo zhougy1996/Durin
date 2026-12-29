@@ -1032,13 +1032,6 @@ namespace
 					Durin::FArchiveLogicalTypeDescriptor::SoftObject(Durin::DObject::StaticClass()->GetQualifiedName())});
 				Durin::SerializeArchiveSoftObjectValue(Ar, SoftReference);
 			}
-			if (bLateField && !Ar.IsDiscovering())
-			{
-				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("EmissionOnly"),
-					Durin::FArchiveLogicalTypeDescriptor::Scalar(false, 8)});
-				uint8 Value = 1;
-				Ar << Value;
-			}
 			if (bUnsupportedCustomVersion)
 				Ar.Fail(Durin::EArchiveFailureCode::UnsupportedVersion,
 					"The package object stream cannot persist the requested authored custom version.");
@@ -1089,7 +1082,6 @@ namespace
 		Durin::FSoftObjectPath SoftReference;
 		bool bSkipSuper = false;
 		bool bDuplicateField = false;
-		bool bLateField = false;
 		bool bUnsupportedCustomVersion = false;
 	};
 
@@ -6420,6 +6412,40 @@ TEST_F(FPackageAssetTests, DeltaReloadFollowsChangedDefaultsAndPreservesAuthored
 	EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
+TEST_F(FPackageAssetTests, DeltaOmitsUnchangedExternalBulkAndCompletePinsIt)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DefaultPayload", Path));
+	DBulkPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	const std::array Classes{DBulkPackageAssetForTest::StaticClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	auto* Defaults = const_cast<DBulkPackageAssetForTest*>(
+		static_cast<const DBulkPackageAssetForTest*>(Classes[0]->GetDefaultObject()));
+	struct FRestore
+	{
+		DBulkPackageAssetForTest* Target;
+		FEditorBulkData Original;
+		~FRestore() { Target->Payload = Original; }
+	} Restore{Defaults, Defaults->Payload};
+	const FByteBuffer Bytes(EditorBulkDataExternalThreshold + 1, std::byte{0x71});
+	ASSERT_TRUE(Defaults->Payload.UpdatePayload(Bytes));
+	ASSERT_TRUE(Asset->Payload.UpdatePayload(Bytes));
+	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+	{
+		ObjectPackage::FLinkerTables Linker;
+		ASSERT_TRUE(CapturePackage(Asset->GetPackage(), Linker, Mode));
+		ASSERT_EQ(Linker.Exports.size(), 1u);
+		EXPECT_EQ(Linker.Exports.front().Properties.empty(), Mode == EPackageSaveMode::Delta);
+		FByteBuffer Main, Bulk;
+		ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
+		if (Mode == EPackageSaveMode::Delta) EXPECT_TRUE(Bulk.empty());
+		else EXPECT_EQ(Bulk, Bytes);
+	}
+}
+
 TEST_F(FPackageAssetTests, OmittedDefaultReferenceStillContributesImportAndDependency)
 {
 	using namespace Durin;
@@ -6471,6 +6497,10 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	DObject* Dependency = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DependencyPath, Dependency));
+	// A required member of the element type cannot force an empty default array.
+	ObjectPackage::FLinkerTables Empty;
+	ASSERT_TRUE(CapturePackage(Asset->GetPackage(), Empty));
+	EXPECT_FALSE(Testing::FindTestTag(Empty, "References"));
 	Default->Reference = Dependency;
 	Default->Weak = Dependency;
 	Asset->References = {*Default};
@@ -9802,7 +9832,6 @@ TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailur
 	auto ExpectAtomicFailure = [&](auto Configure, Durin::UnifiedError::FErrorId ExpectedError) {
 		Source->bSkipSuper = false;
 		Source->bDuplicateField = false;
-		Source->bLateField = false;
 		Source->bUnsupportedCustomVersion = false;
 		Configure();
 		Durin::FByteBuffer Sentinel{std::byte{9}, std::byte{8}, std::byte{7}};
@@ -9817,8 +9846,6 @@ TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailur
 	ExpectAtomicFailure([&] { Source->bSkipSuper = true; },
 		Durin::UnifiedError::FErrorId{"PackageCapture", "UnsupportedProperty"});
 	ExpectAtomicFailure([&] { Source->bDuplicateField = true; },
-		Durin::UnifiedError::FErrorId{"PackageCapture", "UnsupportedProperty"});
-	ExpectAtomicFailure([&] { Source->bLateField = true; },
 		Durin::UnifiedError::FErrorId{"PackageCapture", "UnsupportedProperty"});
 	ExpectAtomicFailure([&] { Source->bUnsupportedCustomVersion = true; },
 		Durin::UnifiedError::FErrorId{"PackageCapture", "UnsupportedVersion"});
@@ -14236,7 +14263,7 @@ TEST_F(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 		EXPECT_FALSE(Object->GetLoadedCustomVersion(ArchiveCustomVersionGuid).has_value());
 }
 
-TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRejectPassDrift)
+TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmission)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -14258,12 +14285,6 @@ TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRej
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
 	EXPECT_GT(Linker.Exports.size(), 2u);
 	EXPECT_EQ(Linker.Metadata.CustomVersions.size(), 1u);
-	const auto Before = Bytes;
-	GPackageVersionProbe = [](FArchive& Ar) {
-		if (!Ar.IsDiscovering()) Ar.UsingCustomVersion(ArchiveCustomVersionGuid);
-	};
-	EXPECT_FALSE(SerializeAssetPackageBytes(Source->GetPackage(), Bytes));
-	EXPECT_EQ(Bytes, Before);
 }
 
 TEST_F(FPackageAssetTests, RuntimeShutdownCompletesSubmittedSave)

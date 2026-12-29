@@ -31,8 +31,7 @@ namespace Durin
 		ValueOutsideField,
 		ValueManifest = 14,
 		ObjectTopology,
-		OuterTopology,
-		AssetIdentity,
+		AssetIdentity = 17,
 		PackageType,
 		MissingAssets,
 		CookTarget,
@@ -40,9 +39,8 @@ namespace Durin
 		ClassDefaults,
 		OverrideOutsideGraph,
 		OmittedAsset,
-		DiscoveryMutation,
+		SelectionMutation,
 		CookGraph,
-		EmissionMutation,
 		MissingChildType = 33,
 		InvalidFieldType,
 		ReplacementValue,
@@ -84,7 +82,7 @@ namespace Durin
 		std::shared_ptr<const FObjectSaveOverrides> SaveOverrides;
 		std::function<bool(const DObject*, const FProperty*)> PropertyFilter;
 		std::function<bool(const DObject*)> ObjectFilter;
-		// Called synchronously after PreSave selection and before archive discovery.
+		// Called synchronously after PreSave selection and before export serialization.
 		std::function<std::expected<void, FPackageCaptureError>(std::span<DObject* const>)> PrepareExports;
 		std::function<std::expected<FSoftObjectPath, FPackageCaptureError>(DObject*)> ResolveRedirect;
 		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;

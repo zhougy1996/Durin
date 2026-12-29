@@ -343,7 +343,7 @@ uses an existing export or an exact import from the completed table. Importing
 another object in the same package is insufficient. A missing index writes
 null without changing the live weak handle or creating a soft dependency.
 
-Cook harvests live weak targets like hard references. An ordinary save also
+Cook treats live weak targets as hard references. An ordinary save also
 does this for external exports sharing a logical root. Supply
 `ExternalPackageRoots` on the save or serialization options to associate
 each external top-level export with its owning root, such as a World.
@@ -679,20 +679,17 @@ schemas, interpretation, and [data lifecycle](AssetDataLifecycle.md).
 ## Production Save And Load
 
 Engine passes its save policy to CoreDObject.
-[Package harvest and export writing](../../ObjectSystem/Serialization.md#package-harvest-and-export-writing)
-use the live serializer to collect schema and dependencies, then emit selected
-tags into the detached linker. `WritePackage` encodes that linker without
-dereferencing the live graph.
+[Package capture](../../ObjectSystem/Serialization.md#package-harvest-and-export-writing)
+produces detached linker tables. `WritePackage` orders and encodes them
+without dereferencing live objects.
 
-CoreDObject routes PreSave over the original traversal and discovers any
-new exports before harvest. The final selection drives platform preparation,
-archive discovery and writing. Resolve redirect destinations from the
-selected assets. See [capture lifetime](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
-for identity checks. Canonical linker order is independent of traversal IDs.
-
-Cook follows internal references from each selected asset and retains the
-Outer chain of each target. It repeats discovery only when pruning removed
-objects that could have contributed imports, bulk data or custom versions.
+CoreDObject routes PreSave over the original traversal and discovers new
+exports before selection. Engine prepares platform data for the selected
+candidates and resolves redirects from selected assets. See
+[capture lifetime](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
+for identity checks. Filtered Cook follows references from top-level assets
+and includes the Outer chain of each target. Unreachable candidates contribute
+no serialized values, imports, bulk data or custom versions.
 
 Save options select `Authored` or `Cooked`. Cooked capture carries the exact
 target profile and omits `EditorOnly` fields unless diagnostic retention is

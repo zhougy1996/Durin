@@ -65,7 +65,7 @@ require loading/rebuilding. The common publisher is independent of export order;
 the generic coordinator does not compose builder versions.
 
 Engine package capture prepares target-specific material shader maps, texture
-payloads and StaticMesh payloads before Archive discovery and emission.
+payloads and StaticMesh payloads before export serialization.
 Assets own their target-keyed pending state and detached BulkData, guarded by
 package identity and family input stamps. Nested captures of disjoint assets are
 independent; concurrent capture of the same asset/target is rejected. Preparation observes cancellation,

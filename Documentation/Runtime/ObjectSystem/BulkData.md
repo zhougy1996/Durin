@@ -113,10 +113,10 @@ fields; moving their C++ declarations does not rename package declaring identity
 See [StaticMesh source ownership](../Assets/Families/StaticMeshBuilding.md).
 
 Package capture selects external storage only above 256 KiB and honors
-`ForceInline` at every size. Discovery records descriptors. Emission
-verifies the same placement and content identity, snapshots payload bytes
-once and transfers the captured buffers to Linker values. The package
-writer computes the digest of the assembled external segment.
+`ForceInline` at every size. Capture checks source metadata, alignment and
+resident content identity before copying emitted payloads into linker values.
+The package writer assigns physical offsets in disk order, checks aggregate
+segment limits and computes the digest of the assembled external segment.
 
 CoreDObject can emit a flat directory of `FPackageBulkDataEntry` records
 while decoding DAST values. One-based indices follow wire order across

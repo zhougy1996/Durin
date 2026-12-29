@@ -9,6 +9,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Image/ImageEncoder.h"
@@ -227,44 +228,126 @@ TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
 	}
 }
 
-TEST_F(FPackagePersistenceTests, RejectsNativeContainerDriftBeforePublishing)
+TEST_F(FPackagePersistenceTests, CaptureOrderDoesNotChangeTheEncodedPackage)
 {
-	using Type = FArchiveLogicalTypeDescriptor;
+	using namespace ObjectPackage;
+	auto* A = NewObject<DPersistedObject>(Asset, "First");
+	auto* B = NewObject<DPersistedObject>(Asset, "Second");
+	NewObject<DObject>(Asset, "Unreferenced");
+	Asset->Payload = FSharedByteBuffer::Take(FByteBuffer(300 * 1024, std::byte{0x5a}));
+	for (int Case = 0; Case < 3; ++Case)
+	{
+		Options.Mode = Case == 0 ? EPackageSaveMode::Delta : EPackageSaveMode::Complete;
+		Options.Capture.bCooking = Case == 2;
+		if (Options.Capture.bCooking) Options.Capture.Target = {"Windows", "Game"};
+		FByteBuffer ExpectedMain, ExpectedBulk;
+		for (int Order = 0; Order < 2; ++Order)
+		{
+			Asset->Reference = A;
+			A->Reference = B;
+			B->Reference = Asset;
+			FLinkerTables Tables, Loaded;
+			auto Result = CapturePackage(Package, Tables, Options.Mode, Options.Capture);
+			ASSERT_TRUE(Result) << ToString(Result.error());
+			FByteBuffer Main, Bulk;
+			ASSERT_TRUE(WritePackage(Tables, Main, Bulk));
+			ASSERT_TRUE(ReadPackage(Main, Bulk, Path, Loaded));
+			EXPECT_EQ(Loaded.Exports.size(), Options.Capture.bCooking ? 3u : 4u);
+			EXPECT_EQ(Bulk.size(), Asset->Payload.GetSize());
+			FPackageDirectory Directory;
+			ASSERT_TRUE(ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
+			size_t Edges = 0;
+			for (const auto& Range : Directory.Ranges) Edges += Range.Dependencies.size();
+			EXPECT_GE(Edges, 3u);
+			if (Order == 0)
+			{
+				ExpectedMain = std::move(Main);
+				ExpectedBulk = std::move(Bulk);
+			}
+			else
+			{
+				EXPECT_EQ(Main, ExpectedMain);
+				EXPECT_EQ(Bulk, ExpectedBulk);
+			}
+			A->Rename("Temp");
+			B->Rename("First");
+			A->Rename("Second");
+			std::swap(A, B);
+		}
+	}
+}
+
+TEST_F(FPackagePersistenceTests, WeakUsesResolveAgainstLaterHardImportsByExactPath)
+{
+	using namespace ObjectPackage;
+	FPackagePath External;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Persistence/External", External));
+	auto* Other = CreatePackage(External);
+	auto* Target = NewObject<DObject>(Other, "Target", EObjectFlags::Public);
+	auto* Child = NewObject<DObject>(Target, "Child");
+	Asset->CaptureHook = [Target, Child](FArchive& Ar) {
+		auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("WeakUses"),
+			FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::WeakObject(
+				DObject::StaticClass()->GetQualifiedName()))});
+		uint64 Count = 2;
+		Ar << Count;
+		for (uint64 I = 0; I < Count; ++I)
+		{
+			auto Element = EnterArchiveArrayElement(Ar, I);
+			FWeakObjectPtr Weak(I ? Target : Child);
+			SerializeArchiveWeakObjectReference(Ar, Weak);
+		}
+	};
+	auto* Later = NewObject<DPersistedObject>(Asset, "Later");
+	Later->Reference = Target;
+	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+	{
+		FLinkerTables Tables;
+		ASSERT_TRUE(CapturePackage(Package, Tables, Mode));
+		ASSERT_EQ(Tables.Imports.size(), 1u);
+		EXPECT_EQ(Tables.Metadata.HardPackageDependencies, std::vector{External});
+		auto RootExport = std::ranges::find(Tables.Exports, "Asset", &FPackageExport::ObjectName);
+		ASSERT_NE(RootExport, Tables.Exports.end());
+		auto Uses = std::ranges::find(RootExport->Properties, "WeakUses", &FPropertyTag::FieldName);
+		ASSERT_NE(Uses, RootExport->Properties.end());
+		ASSERT_EQ(Uses->Value.Elements.size(), 2u);
+		EXPECT_TRUE(Uses->Value.Elements[0].Reference.IsNull());
+		const FPackageImport* Import = nullptr;
+		ASSERT_TRUE(Tables.TryGetImport(Uses->Value.Elements[1].Reference, Import));
+		EXPECT_EQ(Import->ObjectPath.ToString(), Target->GetObjectPath());
+	}
+	MarkObjectHierarchyAsGarbage(Other);
+}
+
+TEST_F(FPackagePersistenceTests, NestedObjectScopeCannotAppendAnExport)
+{
+	Asset->CaptureHook = [&](FArchive& Ar) {
+		auto Nested = EnterArchiveObject(Ar, *Package);
+	};
+	ObjectPackage::FLinkerTables Linker;
+	auto Result = CapturePackage(Package, Linker, EPackageSaveMode::Complete);
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::ObjectOutsideGraph);
+	EXPECT_TRUE(Linker.Exports.empty());
+}
+
+TEST_F(FPackagePersistenceTests, DuplicateFieldsPreservePriorCapture)
+{
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
 	const auto Original = Linker;
-	enum class EDrift { Count, Key, MissingToken };
-	for (auto Drift : {EDrift::Count, EDrift::Key, EDrift::MissingToken})
-	{
-		Asset->CaptureHook = [Drift](FArchive& Ar) {
-			auto* Archive = RequireObjectArchive(Ar);
-			ASSERT_NE(Archive, nullptr);
-			const auto Scalar = Type::Scalar(true, 32, false);
-			auto Field = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Pairs"),
-				.LogicalType = Type::Map(Scalar, Scalar)});
-			const bool Writing = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
-			uint64 Count = Writing && Drift == EDrift::Count ? 0 : 1;
-			Ar << Count;
-			if (!Count) return;
-			int32 Key = Writing && Drift == EDrift::Key ? 2 : 1;
-			if (!Writing || Drift != EDrift::MissingToken)
-				NotifyArchiveCanonicalMapKey(Ar, 0, std::as_bytes(std::span{&Key, 1}));
-			{
-				auto Scope = EnterArchiveMapKey(Ar, 0);
-				Ar << Key;
-			}
-			auto Scope = EnterArchiveMapValue(Ar, 0);
-			int32 Value = 5;
-			Ar << Value;
-		};
-		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+	Asset->CaptureHook = [](FArchive& Ar) {
+		for (int32 Value : {1, 2})
 		{
-			Options.Mode = Mode;
-			auto Result = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
-			ASSERT_FALSE(Result);
-			EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::EmissionMutation);
-			EXPECT_EQ(Linker, Original);
+			auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Repeated"),
+				FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
+			Ar << Value;
 		}
+	};
+	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+	{
+		EXPECT_FALSE(CapturePackage(Package, Linker, Mode, Options.Capture));
+		EXPECT_EQ(Linker, Original);
 	}
 }
 
@@ -414,13 +497,13 @@ TEST_F(FPackagePersistenceTests, PreSaveCannotRenameOrRemoveExistingExports)
 	EXPECT_TRUE(Package->IsDirty());
 }
 
-TEST_F(FPackagePersistenceTests, GrowthAfterPreSaveRejectsTheFrozenHarvest)
+TEST_F(FPackagePersistenceTests, SerializationCannotGrowTheFrozenSelection)
 {
 	Asset->CaptureHook = [&](FArchive&) { NewObject<DObject>(Asset, "TooLate"); };
 	ObjectPackage::FLinkerTables Linker;
 	const auto Result = CapturePackage(Package, Linker);
 	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::DiscoveryMutation);
+	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::SelectionMutation);
 	EXPECT_TRUE(Linker.Exports.empty());
 }
 
@@ -1306,11 +1389,12 @@ TEST_F(FPackagePersistenceTests, PreSaveTransientParentExcludesDescendantsAndNul
 	EXPECT_EQ(Asset->Reference.Get(), Leaf);
 }
 
-TEST_F(FPackagePersistenceTests, CookPrunesUnusedObjectsAndRemapsReachableCyclesAndOuters)
+TEST_F(FPackagePersistenceTests, CookFollowsCyclesAndOutersWithoutSerializingUnreachableObjects)
 {
 	Options.Capture.bCooking = true;
 	Options.Capture.Target = {"Windows", "Game"};
-	NewObject<DObject>(Asset, "Unused");
+	auto* Unused = NewObject<DPersistedObject>(Asset, "Unused");
+	Unused->CaptureHook = [](FArchive& Ar) { Ar.Fail(EArchiveFailureCode::InvalidData, "Unreachable export"); };
 	auto* Parent = NewObject<DObject>(Asset, "Parent");
 	auto* Leaf = NewObject<DPersistedObject>(Parent, "Leaf");
 	auto* Bridge = NewObject<DPersistedObject>(Asset, "Bridge");
@@ -1334,25 +1418,29 @@ TEST_F(FPackagePersistenceTests, CookPrunesUnusedObjectsAndRemapsReachableCycles
 		ASSERT_TRUE(Linker.TryResolvePath(It->Value.Reference, Path));
 		EXPECT_TRUE(Path.ends_with(Export.ObjectName == "Bridge" ? "Leaf" : "Bridge"));
 	}
+	Options.Capture.bRetainEditorOnlyData = true;
+	EXPECT_FALSE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
+	EXPECT_EQ(Linker.Exports.size(), 5u);
 }
 
 TEST_F(FPackagePersistenceTests, CaptureDistinguishesUnrelatedChangesFromExportMutation)
 {
+	Options.Mode = EPackageSaveMode::Complete;
 	Asset->SaveHook = [](FObjectPreSaveContext&) { (void)NewObject<DObject>(); };
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
 	Asset->SaveHook = {};
 	auto* Sibling = NewObject<DPersistedObject>(Package, "Sibling", EObjectFlags::Public);
-	Asset->CaptureHook = [Sibling](FArchive& Ar) {
-		if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage) Sibling->SetTransient(true);
+	Asset->CaptureHook = [Sibling](FArchive&) {
+		Sibling->SetTransient(true);
 	};
 	const auto Result = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
 	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::EmissionMutation);
+	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::SelectionMutation);
 	EXPECT_EQ(Linker.Exports.size(), 1u);
 }
 
-TEST_F(FPackagePersistenceTests, CaptureRetainsBulkBoundsAndFrozenManifestFailure)
+TEST_F(FPackagePersistenceTests, CaptureRejectsInconsistentBulkSizes)
 {
 	Asset->CaptureHook = [](FArchive& Ar) {
 		auto* ObjectArchive = RequireObjectArchive(Ar);
@@ -1367,16 +1455,6 @@ TEST_F(FPackagePersistenceTests, CaptureRetainsBulkBoundsAndFrozenManifestFailur
 	EXPECT_EQ(Bulk.error().Reason, EPackageCaptureReason::BulkMetadata);
 	EXPECT_EQ(Bulk.error().Actual, 0u);
 	EXPECT_EQ(Bulk.error().Expected, 9u);
-	Asset->CaptureHook = [](FArchive& Ar) {
-		if (Ar.GetPurpose() != EArchivePurpose::AuthoredPackage) return;
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		ASSERT_NE(ObjectArchive, nullptr);
-		auto Scope = ObjectArchive->EnterField({.DeclaringType = FName("DPersistedObject"),
-			.Name = FName("LateField"), .LogicalType = FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
-		int32 Value = 2; Ar << Value;
-	};
-	const auto Manifest = CapturePackage(Package, Linker, Options.Mode, Options.Capture);
-	EXPECT_EQ(Manifest.error().Reason, EPackageCaptureReason::EmissionMutation);
 }
 
 TEST_F(FPackagePersistenceTests, AsyncCompletionRejectsReentrantSaveAndDrain)

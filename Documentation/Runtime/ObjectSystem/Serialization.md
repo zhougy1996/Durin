@@ -202,8 +202,10 @@ recursive logical types nor a separate schema cache.
 
 Object and reflected Struct walks share field selection and fixed-array
 iteration. Duplicate saves the live value. Other writers resolve element zero
-once before field entry so an omitted field opens no scope. Later elements
-may supply replacements but cannot omit part of a fixed array.
+before field entry. An excluded field opens no scope. A Delta field can
+still need a visit for dependencies or bulk validation without emitting a
+tag. Later elements may supply replacements but cannot omit part of a fixed
+array.
 
 The persistence save-selection predicate omits `Transient` fields and deprecated
 fields outside their migration window. Transaction-purpose archives instead
@@ -221,20 +223,17 @@ Purpose selects Discovery, ObjectGraph, Duplicate, PropertySnapshot, Transaction
 EditableCopy, AuthoredPackage, DerivedDataKey, DerivedDataPayload,
 CookedPackage, CookedPayload, or BulkData. Capabilities describe structured
 fields, bounded raw payloads, canonical Map order, hard and soft references,
-unknown-field retention, remaining-byte and position queries, custom versions,
-and multi-pass discovery. Consumers branch on capabilities and Archive context
-rather than implementation type. Discovery is save-like and may call a
-serializer once before emission; a serializer must therefore expose the same
-fields, logical types, versions, and references in both passes and must not
-mutate persistent state.
+unknown-field retention, remaining-byte and position queries, and custom
+versions. Discovery supports independent tools such as reference repair.
+Package saves use the authored or cooked purpose throughout export capture.
+Serializers leave persistent state unchanged.
 
 `DObject::Serialize` remains the ordinary authored/object-state entry.
 `DObject::SerializeCooked` is the materially different target projection entry;
 its default delegates to `Serialize` for compatibility. A cooked package
-Archive selects `SerializeCooked` during package harvest, export writing
-and cooked load, and supplies persistent/Cook/editor-filter and
-explicit target facts in every pass. Overrides call the appropriate base entry
-once, serialize a detached or stack-local PlatformData projection, and do not
+Archive selects `SerializeCooked` during capture and cooked load, and supplies
+persistent/Cook/editor-filter and explicit target facts. Overrides call the
+appropriate base entry once, serialize a detached or stack-local PlatformData projection, and do not
 mutate the live graph, package dirty state, build state, diagnostics, or
 residency. Cooked native fields absent from reflection are admitted only as
 provisional compatibility candidates; the exact cooked Archive manifest and
@@ -347,9 +346,9 @@ Property identity compares logical size and verified content identity, never dom
 schema, physical placement, or authority state. Multi-megabyte values still
 contribute one Delta decision. Complete exports copy the payload directly.
 
-DAST v19 preserves field ownership from the Archive declaration. Engine captures
-the ordinary object-aware Archive graph into detached `FLinkerTables`, and
-CoreDObject emits the canonical tagged-value sections from that model. Each
+DAST v19 preserves field ownership from the Archive declaration. CoreDObject captures
+the selected objects into detached `FLinkerTables`. The package writer emits
+the canonical tagged-value sections from that model. Each
 logical BulkData field becomes one linker value with explicit inline/external
 placement; capture never writes offsets, handles, flags, or residency back into
 the live value. Complete package validation binds every range and segment before
@@ -404,7 +403,7 @@ to paired templates are remapped to loaded skeletons. A template weak reference
 without an exported instance is cleared. An unmapped hard template reference
 fails initialization. Native object fields are emitted completely because they lack a
 reflected default-copy contract. An instance can emit a native field absent
-from its CDO. Discovery and emission must still agree for each object.
+from its CDO.
 Only reflected properties can carry authored replacement intent. Failure discards the unpublished graph. Cooked packages keep
 complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
@@ -412,8 +411,8 @@ A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
 Ordinary saving selects v19 delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
-Missing defaults, unsupported identity, graph or archive failures, schema
-drift, duplicate fields and limit violations return a typed diagnostic.
+Missing defaults, unsupported identity, graph or archive failures,
+duplicate fields and limit violations return a typed diagnostic.
 Capture preserves any previously published linker on failure.
 
 ### Package harvest and export writing
@@ -421,20 +420,33 @@ Capture preserves any previously published linker on failure.
 `CapturePackage` selects Delta only for authored saves without
 per-save substitutions or omissions. `EPackageSaveMode::Complete`, cooking and
 nonempty save overrides bypass default pairing and comparison.
-A saved revision must describe one consistent selection of exports, references,
-versions, bulk descriptors and fields. Cook accounts for the final reachable
-graph after pruning. Omitted values still require valid dependency and bulk
-storage information.
+All modes collect tags, imports and versions during one serialization
+of each retained export. A filtered Cook starts with all eligible top-level
+assets. A local reference schedules its target and any missing Outers.
+Scheduled objects have stable indices even in cycles. Retaining editor data
+includes every selected candidate. Only serialized objects contribute
+references, payloads and version declarations.
 
-Sibling fields must be unique. Check field order and parent scopes, native
-descriptors, container counts, positional elements and Map keys for consistency.
-Reflected Map overrides replace the entire container. Changes in iteration
-order are allowed when the canonical key set is unchanged. Duplicate canonical
-keys are invalid. Count logical keys and values toward archive limits regardless
+Sibling fields must be unique. The active archive checks native descriptors,
+parent scopes, container counts and positional elements. Native fields
+always supply their own complete value.
+
+Delta uses reflected declarations to identify reference-bearing fields,
+bulk values and required descendants. It skips equal values that need no
+further work. Only emitted tags contribute soft dependencies. Omitted hard
+references can still contribute imports. Omitted bulk values still require
+valid source data without a detached payload copy.
+An empty ordinary Struct patch disappears on scope close. An equal container
+retains a tag when an actual element contributes a required field. A required
+field in the element type alone cannot force an empty default container.
+
+Reflected Map overrides replace the entire container. Iteration order does
+not affect canonical key order. Duplicate canonical keys are invalid.
+Count logical keys and values toward archive limits regardless
 of storage layout. See [detached container storage](PackagePersistence.md#detached-container-storage).
 
 Malformed shapes, unsupported reflected custom Structs, limit violations and
-changes to the selection or schema during serialization fail before publication.
+changes to the frozen export selection fail before publication.
 Complete Struct values have a Complete baseline. Only existing reflected
 replacement boundaries carry Forced provenance in authored packages.
 Cook ignores authored intent.

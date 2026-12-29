@@ -20,23 +20,6 @@
 
 namespace Durin
 {
-	auto AreArchiveLogicalTypesEquivalent(
-		const FArchiveLogicalTypeDescriptor& Left,
-		const FArchiveLogicalTypeDescriptor& Right) -> bool
-	{
-		if (Left.Kind != Right.Kind || Left.bSigned != Right.bSigned
-			|| Left.bFloating != Right.bFloating || Left.BitWidth != Right.BitWidth
-			|| Left.QualifiedType != Right.QualifiedType
-			|| Left.NativeFieldVersion != Right.NativeFieldVersion
-			|| Left.FixedArrayDimension != Right.FixedArrayDimension) return false;
-		auto ChildEqual = [](const auto& A, const auto& B) {
-			return (!A && !B) || (A && B && AreArchiveLogicalTypesEquivalent(*A, *B));
-		};
-		return ChildEqual(Left.ElementType, Right.ElementType)
-			&& ChildEqual(Left.KeyType, Right.KeyType)
-			&& ChildEqual(Left.ValueType, Right.ValueType);
-	}
-
 	auto Private::BuildUniqueMapKeys(FArchive& Ar, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys*
 	{
 		const auto* Keys = Map.BuildKeys();
@@ -270,22 +253,6 @@ namespace Durin
 			return ContainsWeak(Property);
 		}
 
-		auto ShouldSerializeReflectedProperty(const FArchive& Ar, const FProperty* Property) -> bool
-		{
-			if (!Property) return false;
-			if (Ar.GetPurpose() == EArchivePurpose::Transaction)
-			{
-				if (Property->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated)) return false;
-			}
-			else if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient)
-				&& !ShouldSerializeTransientWeakProperty(Ar, Property)) return false;
-			if (Property->IsDeprecated()
-				&& (Ar.IsSaving()
-					|| !Ar.HasCapability(EArchiveCapability::CustomVersions))) return false;
-			return !Ar.IsFilterEditorOnly()
-				|| !Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
-		}
-
 		auto MakeLogicalTypeDescriptor(FProperty* Property) -> FArchiveLogicalTypeDescriptor
 		{
 			if (!Property) return FArchiveLogicalTypeDescriptor::Bytes();
@@ -368,7 +335,7 @@ namespace Durin
 			auto& Ar = *Archive;
 			const bool bResolveSaveValues = Ar.IsSaving();
 			Type.ForEachProperty([&](FProperty* Field) {
-				if (Ar.IsError() || !ShouldSerializeReflectedProperty(Ar, Field)) return;
+				if (Ar.IsError() || !Private::ShouldSerializeReflectedProperty(Ar, Field)) return;
 
 				// Resolve element zero before entering the field so an omitted field emits no scope.
 				FArchivePropertySaveValue Value{Container, 0};
@@ -533,9 +500,7 @@ namespace Durin
 				auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
 				if (!bIncludeRawObjectReferences && !ObjectProperty->IsObjectPtrWrapper())
 				{
-					if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
-						|| (Ar.GetPurpose() == EArchivePurpose::Discovery
-							&& Ar.HasCapability(EArchiveCapability::CanonicalMapOrder)))
+					if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 						Ar.Fail(EArchiveFailureCode::UnsupportedType,
 							"Raw object pointer properties are not serializable in authored packages.");
 					break;
@@ -1244,12 +1209,33 @@ namespace Durin
 		return {DeclaringType, Name, std::move(Type), Dimension, Property->GetPropertyFlags()};
 	}
 
-	auto FObjectArchive::EnterField(FProperty& Property, FName FallbackOwner) -> FArchiveFieldScope
+	auto Private::ShouldSerializeReflectedProperty(const FArchive& Ar, const FProperty* Property) -> bool
+	{
+		if (!Property) return false;
+		if (Ar.GetPurpose() == EArchivePurpose::Transaction)
+		{
+			if (Property->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated)) return false;
+		}
+		else if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient)
+			&& !ShouldSerializeTransientWeakProperty(Ar, Property)) return false;
+		if (Property->IsDeprecated()
+			&& (Ar.IsSaving()
+				|| !Ar.HasCapability(EArchiveCapability::CustomVersions))) return false;
+		return !Ar.IsFilterEditorOnly()
+			|| !Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+	}
+
+	auto Private::FieldOwner(FProperty& Property, FName Fallback) -> FName
 	{
 		auto* Owner = Property.GetOwnerVariant().ToDObject();
-		if (auto* Class = Cast<DClass>(Owner)) FallbackOwner = Class->GetQualifiedName();
-		else if (auto* Struct = Cast<DStruct>(Owner)) FallbackOwner = Struct->GetQualifiedName();
-		return EnterFieldView({FallbackOwner, Property.NamePrivate, &Property, nullptr});
+		if (auto* Class = Cast<DClass>(Owner)) return Class->GetQualifiedName();
+		if (auto* Struct = Cast<DStruct>(Owner)) return Struct->GetQualifiedName();
+		return Fallback;
+	}
+
+	auto FObjectArchive::EnterField(FProperty& Property, FName FallbackOwner) -> FArchiveFieldScope
+	{
+		return EnterFieldView({Private::FieldOwner(Property, FallbackOwner), Property.NamePrivate, &Property, nullptr});
 	}
 
 	auto FObjectArchive::EnterField(const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope
