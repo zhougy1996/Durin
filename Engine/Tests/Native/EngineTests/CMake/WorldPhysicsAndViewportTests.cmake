@@ -86,7 +86,6 @@ durin_add_native_test(MonaCoreBoundaryTests
 	DOMAINS viewport
 	MODULES mona-core
 	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp Private/Viewport/MonaRetainedTests.cpp
-		Private/Viewport/DockLayoutTests.cpp
 	LIBRARIES MonaCore
 )
 
@@ -95,6 +94,7 @@ durin_add_native_test(MonaViewportTests
 	MODULES mona
 	PRIVATE_SOURCE_OWNER Launch
 	SOURCES
+		Private/Viewport/DockLayoutTests.cpp
 		Private/Viewport/MonaEllipsisTests.cpp
 		Private/Viewport/ViewportDisplaySourceTests.cpp
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MonaSettings.cpp
