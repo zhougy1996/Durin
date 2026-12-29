@@ -4,7 +4,7 @@ Summary: Define process log ordering, bounded admission and history, sink durabi
 
 Modules: Core
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-29
 
 `FLogger` owns log ordering, sink delivery, and bounded structured history for
 one process session. Editor presentation is a consumer of this contract and
@@ -33,10 +33,15 @@ readers receive an explicit gap count instead of a silent discontinuity.
 
 Structured-log consumers call `FLogger::ReadRecords` with the next desired
 sequence. Reads return ascending records in a bounded batch, the retained
-oldest/newest sequences, the next cursor, and any history-eviction count. They
-copy owned records while holding only the history lock and never execute
-consumer code inside the logger. UI visibility and consumer speed therefore do
-not affect producer admission or sink completion.
+oldest/newest sequences, the next cursor, and any history-eviction count.
+Each batch owns its records and remains usable after eviction or shutdown.
+Reads are safe during publication. The logger never calls consumer code when
+publishing or reading history. Sink completion and admission do not wait for
+the UI to consume a batch.
+
+`FLogRecord::Module` identifies the source module. `GetCategory()` returns the
+effective category, defaulting to the module. Presentation and search use
+both values and show the label once when they agree.
 
 ## Sink Durability And Shutdown
 
@@ -45,8 +50,9 @@ after active sink attempts and the intentional flush path complete; they never
 wait for editor UI work. Sink failures use the fallback stderr path and still
 release reliable producers.
 
-Shutdown drains accepted records in sequence, wakes producers waiting for
-capacity or durability, flushes and releases sinks, and then ends the session
+Shutdown wakes producers waiting for capacity or durability. An accepted
+reliable call can then return before its sink flush. Shutdown still drains
+accepted records in sequence, flushes and releases sinks, and ends the session
 history. Log files are closed before shutdown returns, so callers can remove
 the log directory while the logger object remains alive. Public flush operations
 serialize with initialization and shutdown.

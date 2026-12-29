@@ -1,4 +1,5 @@
 #include "Misc/Name.h"
+#include "Misc/NameIndex.h"
 
 #include "HAL/PlatformMisc.h"
 #include "Misc/StringHelper.h"
@@ -330,27 +331,11 @@ namespace Durin
 			Blocks[0] = AllocBlock();
 		}
 
-		auto ReserveBlocks(uint32 Num) -> bool
+		auto AddStorageStats(FNamePoolStats& Stats) -> void
 		{
-			if (Num > FNameMaxBlockCount) return false;
-			std::unique_lock<std::mutex> _(Lock);
-			for (uint32 Idx = AllocatedBlocks; Idx < Num; ++Idx)
-			{
-				Blocks[Idx] = AllocBlock();
-				++AllocatedBlocks;
-			}
-			return true;
-		}
-
-		auto GetStats(FNamePoolStats& Stats) -> void
-		{
-			std::unique_lock<std::mutex> _(Lock);
-			Stats.EntryBytes = EntryBytes;
-			Stats.ActiveBlocks = CurrentBlock.load() + 1;
-			Stats.AllocatedBlocks = AllocatedBlocks;
-			Stats.BlockSizeBytes = BlockSizeBytes;
-			Stats.MaxBlocks = FNameMaxBlockCount;
-			Stats.AllocatedBlockBytes = uint64(AllocatedBlocks) * BlockSizeBytes;
+			std::scoped_lock Guard(Lock);
+			Stats.UsedBytes += EntryBytes;
+			Stats.AllocatedBytes += uint64(CurrentBlock + 1) * BlockSizeBytes;
 		}
 
 		static auto GetDefaultNameSize(std::string_view Name) -> uint32
@@ -423,15 +408,9 @@ namespace Durin
 
 		void AllocateNewBlock()
 		{
-			require(CurrentBlock.load() + 1 < FNameMaxBlockCount);
-			++CurrentBlock;
+			require(CurrentBlock + 1 < FNameMaxBlockCount);
+			Blocks[++CurrentBlock] = AllocBlock();
 			CurrentByteCursor = 0;
-
-			if (Blocks[CurrentBlock] == nullptr)
-			{
-				Blocks[CurrentBlock] = AllocBlock();
-				++AllocatedBlocks;
-			}
 		}
 
 		auto GetBlocksForDebugVisualizer() -> std::byte** { return reinterpret_cast<std::byte**>(Blocks); }
@@ -439,9 +418,8 @@ namespace Durin
 	private:
 		std::mutex Lock;
 
-		std::atomic<uint32> CurrentBlock = 0;
+		uint32 CurrentBlock = 0;
 		uint32 CurrentByteCursor = 0;
-		uint32 AllocatedBlocks = 1;
 		uint64 EntryBytes = 0;
 		std::atomic<std::byte*> Blocks[FNameMaxBlockCount] = {};
 	};
@@ -494,10 +472,12 @@ namespace Durin
 			return CapacityMask + 1;
 		}
 
-		auto GetStats() const -> FNamePoolShardStats
+		auto AddIndexStats(FNamePoolStats& Stats) const -> uint32
 		{
-			std::shared_lock<std::shared_mutex> _(Lock);
-			return {NumCreatedEntries, UsedSlots, Capacity()};
+			std::shared_lock Guard(Lock);
+			Stats.UsedBytes += uint64(UsedSlots) * sizeof(FNameSlot);
+			Stats.AllocatedBytes += uint64(Capacity()) * sizeof(FNameSlot);
+			return UsedSlots;
 		}
 
 		template<ENameCase Sensitivity>
@@ -521,8 +501,6 @@ namespace Durin
 		FNameSlot* Slots = nullptr;
 
 		FNameEntryAllocator* Entries = nullptr;
-
-		uint32 NumCreatedEntries = 0; // Protected by the shard lock.
 	};
 
 	template<ENameCase Sensitivity>
@@ -590,7 +568,6 @@ namespace Durin
 
 			ClaimSlot(Slot, FNameSlot(NewEntryId, Value.Hash.SlotProbeHash));
 
-			++NumCreatedEntries;
 
 			return NewEntryId;
 		}
@@ -699,26 +676,8 @@ namespace Durin
 		FNamePool();
 		~FNamePool() = default;
 
-		auto ReserveBlocks(uint32 Num) -> bool { return Entries.ReserveBlocks(Num); }
-
-		auto GetStats() -> FNamePoolStats
-		{
-			FNamePoolStats Stats;
-			const auto Sample = [&](const auto& Shards, auto& Output) {
-				Output.reserve(FNamePoolShardCount);
-				for (const auto& Shard : Shards)
-				{
-					const auto Snapshot = Shard.GetStats();
-					Output.push_back(Snapshot);
-					Stats.CreatedEntries += Snapshot.CreatedEntries;
-					Stats.SlotBytes += uint64(Snapshot.Capacity) * sizeof(FNameSlot);
-				}
-			};
-			Sample(ComparisonShards, Stats.ComparisonShards);
-			Sample(DisplayShards, Stats.DisplayShards);
-			Entries.GetStats(Stats);
-			return Stats;
-		}
+		friend auto Private::GetNameIndexStats() -> FNamePoolStats;
+		friend auto GetNamePoolStats() -> FNamePoolStats;
 
 		auto Store(std::string_view Name) -> FNameEntryId;
 
@@ -744,16 +703,20 @@ namespace Durin
 		FNamePoolShard<ENameCase::CaseSensitive> DisplayShards[FNamePoolShardCount];
 	};
 
-	auto GetNamePoolStats() -> FNamePoolStats
+	auto Private::GetNameIndexStats() -> FNamePoolStats
 	{
-		return FNamePool::Get().GetStats();
+		const auto& Pool = FNamePool::Get();
+		FNamePoolStats Stats;
+		for (const auto& Shard : Pool.ComparisonShards) Stats.NameCount += Shard.AddIndexStats(Stats);
+		for (const auto& Shard : Pool.DisplayShards) Shard.AddIndexStats(Stats);
+		return Stats;
 	}
 
-	auto ReserveNamePoolBlocks(uint32 TotalBlocks) -> bool
+	auto GetNamePoolStats() -> FNamePoolStats
 	{
-		if (TotalBlocks > FNameMaxBlockCount) return false;
-		if (TotalBlocks == 0) return true;
-		return FNamePool::Get().ReserveBlocks(TotalBlocks);
+		auto Stats = Private::GetNameIndexStats();
+		FNamePool::Get().Entries.AddStorageStats(Stats);
+		return Stats;
 	}
 
 	bool FNamePool::bInitialized = false;

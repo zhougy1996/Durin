@@ -129,8 +129,7 @@ namespace Durin::MainFrame
 	TEST(FConsolePresentationTests, HiddenSourceRemainsSearchableAndCopyable)
 	{
 		FConsoleRecord Record;
-		Record.Log.Module = "Renderer";
-		Record.Log.CategoryOverride = "ShaderCache";
+		Record.Log = FLogRecord("Renderer", "ShaderCache");
 		Record.Log.Message = "Loaded";
 		EXPECT_TRUE(Record.Matches(ELogLevel::Info, "shadercache"));
 		const auto Text = FormatConsoleRecord(Record);
@@ -250,7 +249,7 @@ namespace Durin::MainFrame
 		EXPECT_EQ((std::vector<std::string>{"core.namepool/stats"}), Adapter->FindCompletions("core.namepool/"));
 		const auto Help = Adapter->Execute("help core.namepool/stats");
 		ASSERT_TRUE(Help.bSuccess);
-		EXPECT_NE(std::string::npos, Help.Message.find("sampled independently"));
+		EXPECT_TRUE(Help.Message.contains("name_count"));
 		auto Descriptor = Tools()->DescribeTool({"core.namepool", "stats"});
 		ASSERT_TRUE(Descriptor);
 		EXPECT_EQ(EToolEffect::ReadOnly, Descriptor->Effects);
@@ -260,16 +259,10 @@ namespace Durin::MainFrame
 		FJsonDocument Output;
 		ASSERT_TRUE(Output.Parse(Result.Message));
 		const auto Root = Output.GetRootView();
-		const auto Comparison = Root.GetView("comparison"), Display = Root.GetView("display");
-		EXPECT_GT(Comparison.GetView("shard_count").GetUInt(), 0u);
-		EXPECT_EQ(Comparison.GetView("shard_count").GetUInt(), Display.GetView("shard_count").GetUInt());
-		EXPECT_EQ(Root.GetView("created_entries").GetUInt(),
-			Comparison.GetView("created_entries").GetUInt() + Display.GetView("created_entries").GetUInt());
-		EXPECT_LE(Comparison.GetView("used_slots").GetUInt(), Comparison.GetView("capacity").GetUInt());
-		EXPECT_LE(Display.GetView("used_slots").GetUInt(), Display.GetView("capacity").GetUInt());
-		EXPECT_LE(Root.GetView("active_blocks").GetUInt(), Root.GetView("allocated_blocks").GetUInt());
-		EXPECT_EQ(Root.GetView("allocated_block_bytes").GetUInt(),
-			Root.GetView("allocated_blocks").GetUInt() * Root.GetView("block_size_bytes").GetUInt());
+		EXPECT_EQ(Descriptor->Output.Properties.size(), 3u);
+		EXPECT_GT(Root.GetView("name_count").GetUInt(), 0u);
+		EXPECT_GT(Root.GetView("used_bytes").GetUInt(), 0u);
+		EXPECT_LE(Root.GetView("used_bytes").GetUInt(), Root.GetView("allocated_bytes").GetUInt());
 		EXPECT_FALSE(Adapter->Execute("core.namepool/stats --unknown true").bSuccess);
 		EXPECT_FALSE(Adapter->Execute("core.namepool/stats unexpected").bSuccess);
 	}

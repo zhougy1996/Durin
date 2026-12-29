@@ -1,4 +1,5 @@
 #include "Logging/Logger.h"
+#include "Logging/LogDispatchQueue.h"
 #include "Diagnostics/ProcessCrashContext.h"
 #include "NativeTestSupport.h"
 
@@ -42,20 +43,6 @@ namespace
 	{
 		std::ifstream Stream(Path, std::ios::binary);
 		return {std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
-	}
-
-	auto ReadAll(Durin::FLogger& Logger) -> std::vector<Durin::FLogRecord>
-	{
-		std::vector<Durin::FLogRecord> Records;
-		uint64_t NextSequence = 1;
-		for (;;)
-		{
-			Durin::FLogReadResult Read = Logger.ReadRecords(NextSequence);
-			if (Read.Records.empty()) break;
-			NextSequence = Read.NextSequence;
-			Records.insert(Records.end(), std::make_move_iterator(Read.Records.begin()), std::make_move_iterator(Read.Records.end()));
-		}
-		return Records;
 	}
 }
 
@@ -186,12 +173,12 @@ TEST(FLoggerTests, RetainsOwnedStructuredRecords)
 	Logger.Flush();
 
 	const Durin::FLogReadResult Read = Logger.ReadRecords(1);
+	Logger.Shutdown();
 	ASSERT_EQ(Read.Records.size(), 1u);
 	const Durin::FLogRecord& Record = Read.Records.front();
 	EXPECT_GT(Record.Sequence, 0u);
 	EXPECT_EQ(Record.Level, Durin::ELogLevel::Info);
 	EXPECT_EQ(Record.Module, "LoggerTests");
-	EXPECT_TRUE(Record.CategoryOverride.empty());
 	EXPECT_EQ(Record.GetCategory(), "LoggerTests");
 	EXPECT_EQ(Record.Message, "Value 42");
 	EXPECT_FALSE(Record.ThreadName.empty());
@@ -211,7 +198,6 @@ TEST(FLoggerTests, RetainsExplicitCategoryWithoutLosingModuleProvenance)
 	const Durin::FLogReadResult Read = Logger.ReadRecords(1);
 	ASSERT_EQ(Read.Records.size(), 1u);
 	EXPECT_EQ(Read.Records.front().Module, "Launch");
-	EXPECT_EQ(Read.Records.front().CategoryOverride, "GC");
 	EXPECT_EQ(Read.Records.front().GetCategory(), "GC");
 	EXPECT_EQ(Read.Records.front().Message, "Collected 42 objects");
 
@@ -220,7 +206,7 @@ TEST(FLoggerTests, RetainsExplicitCategoryWithoutLosingModuleProvenance)
 	EXPECT_NE(ReadFile(Files.front()).find("[Launch][GC] Collected 42 objects"), std::string::npos);
 }
 
-TEST(FLoggerTests, DiscardsRedundantCategoryOverride)
+TEST(FLoggerTests, ExplicitModuleCategoryHasOneEffectiveLabel)
 {
 	Durin::FLogger Logger;
 	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("RedundantCategory"))));
@@ -229,7 +215,7 @@ TEST(FLoggerTests, DiscardsRedundantCategoryOverride)
 
 	const Durin::FLogReadResult Read = Logger.ReadRecords(1);
 	ASSERT_EQ(Read.Records.size(), 1u);
-	EXPECT_TRUE(Read.Records.front().CategoryOverride.empty());
+	EXPECT_EQ(Read.Records.front().Module, "Launch");
 	EXPECT_EQ(Read.Records.front().GetCategory(), "Launch");
 }
 
@@ -291,42 +277,58 @@ TEST(FLoggerTests, ShutdownCompletesWithConcurrentReliableProducers)
 	}
 }
 
-TEST(FLoggerTests, ReportsDroppedLowPriorityRecordsAfterQueueRecovers)
+TEST(FLogDispatchQueueTests, ReportsLowPriorityDropsInOrderAfterDispatchResumes)
 {
-	Durin::FLogger Logger;
-	Durin::FLogSettings Settings = MakeSettings(MakeTestDirectory("Overflow"));
-	Settings.QueueCapacity = 256;
-	Settings.HistoryCapacity = 65536;
-	Settings.FileLevel = Durin::ELogLevel::Fatal;
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	constexpr int ProducerCount = 16;
-	constexpr int RecordsPerProducer = 2000;
-	std::barrier Start(ProducerCount);
-	std::vector<std::thread> Producers;
-	for (int ProducerIndex = 0; ProducerIndex < ProducerCount; ++ProducerIndex)
+	using namespace Durin;
+	Private::FLogDispatchQueue Queue;
+	Queue.Open(2);
+	// Hold the consumer until the queue is full and both excess records have arrived.
+	for (auto Level : {ELogLevel::Info, ELogLevel::Warn, ELogLevel::Trace, ELogLevel::Debug})
 	{
-		Producers.emplace_back([&Logger, &Start, ProducerIndex] {
-			Start.arrive_and_wait();
-			for (int Index = 0; Index < RecordsPerProducer; ++Index)
-			{
-				Logger.Log(Durin::ELogLevel::Trace, std::source_location::current(), "LoggerTests",
-					"Overflow {}:{}", ProducerIndex, Index);
-			}
-		});
+		FLogRecord Record("LoggerTests");
+		Record.Level = Level;
+		Queue.Submit(std::move(Record));
 	}
-	for (std::thread& Producer : Producers) Producer.join();
-	Logger.Flush();
 
-	const std::vector<Durin::FLogRecord> Records = ReadAll(Logger);
-	const size_t AcceptedOverflowRecords = std::ranges::count_if(Records, [](const Durin::FLogRecord& Record) {
-		return Record.Message.starts_with("Overflow ");
+	FLogRecord Record;
+	const auto Read = [&] { return Queue.TakeUntil(Record, std::chrono::steady_clock::now()); };
+	using ERead = Private::FLogDispatchQueue::ERead;
+	for (auto Level : {ELogLevel::Info, ELogLevel::Warn})
+	{
+		ASSERT_EQ(Read(), ERead::Record);
+		EXPECT_EQ(Record.Level, Level);
+		EXPECT_EQ(Record.Module, "LoggerTests");
+		Queue.Complete(Record);
+	}
+	const auto LastAccepted = Record.Sequence;
+	ASSERT_EQ(Read(), ERead::Record);
+	EXPECT_GT(Record.Sequence, LastAccepted);
+	EXPECT_EQ(Record.Level, ELogLevel::Warn);
+	EXPECT_EQ(Record.GetCategory(), "Logging");
+	EXPECT_TRUE(Record.Message.contains("Dropped 2"));
+	Queue.Complete(Record);
+	EXPECT_EQ(Read(), ERead::Timeout);
+}
+
+TEST(FLogDispatchQueueTests, ClosingReleasesReliableProducerBeforeSinkCompletion)
+{
+	using namespace Durin;
+	Private::FLogDispatchQueue Queue;
+	Queue.Open(1);
+	auto Producer = std::async(std::launch::async, [&] {
+		FLogRecord Record("LoggerTests");
+		Record.Level = ELogLevel::Error;
+		return Queue.Submit(std::move(Record));
 	});
-	const size_t SummaryRecords = std::ranges::count_if(Records, [](const Durin::FLogRecord& Record) {
-		return Record.Message.starts_with("Dropped ");
-	});
-	EXPECT_LT(AcceptedOverflowRecords, static_cast<size_t>(ProducerCount * RecordsPerProducer));
-	EXPECT_GE(SummaryRecords, 1u);
-	EXPECT_TRUE(std::ranges::is_sorted(Records, {}, &Durin::FLogRecord::Sequence));
+
+	FLogRecord Record;
+	const auto Taken = Queue.TakeUntil(Record, std::chrono::steady_clock::now() + std::chrono::seconds(5));
+	EXPECT_EQ(Producer.wait_for(std::chrono::seconds(0)), std::future_status::timeout);
+	Queue.Close();
+	EXPECT_EQ(Producer.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+	ASSERT_EQ(Taken, Private::FLogDispatchQueue::ERead::Record);
+	Queue.Complete(Record);
+	EXPECT_TRUE(Producer.get());
 }
 
 TEST(FLoggerTests, OnlyRetainsRecordsFromTheCurrentSession)

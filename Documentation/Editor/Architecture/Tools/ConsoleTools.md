@@ -4,7 +4,7 @@ Summary: Define Console discovery, typed Toolset invocation, explicit PIE contro
 
 Modules: MainFrame, LevelEditor, DurinEd, Core
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 ## Ownership and Routing
 
@@ -95,13 +95,15 @@ arguments for an on-demand process-wide snapshot from Core's `GetNamePoolStats()
 The read-only, idempotent tool is available to Console and native callers; it does
 not declare external exposure. Console help and completion use the shared catalog.
 
-Results contain created-entry counts, entry/block/hash-slot byte counts, active
-and allocated block counts, block size and limit, and `comparison`/`display`
-summaries with shard count, created entries, used slots, and capacity. Byte fields
-use bytes; entry storage includes headers and alignment, allocated blocks include
-spare capacity, and hash slots are separate. Each shard is sampled independently,
-so concurrent inserts do not produce a globally atomic snapshot. No sampling
-history, growth rate, per-shard listing, or capacity mutation is retained.
+The result contains three unsigned totals. Concurrent inserts may occur
+between samples.
+
+- `name_count` counts distinct case-insensitive base names including `None`.
+  Display case variants and parsed numeric suffixes share a base name.
+- `used_bytes` includes occupied index storage and stored entries, including
+  their headers and alignment.
+- `allocated_bytes` covers the same index and entry storage including spare
+  capacity. Neither byte count includes allocator overhead.
 
 ## Tracy Tools
 

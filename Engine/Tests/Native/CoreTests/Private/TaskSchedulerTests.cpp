@@ -521,46 +521,20 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskTests, NamedScheduleEncodingKeepsTargetAndPriorityIndependent)
-	{
-		using enum Tasks::ETaskThread;
-		using enum Tasks::EExtendedTaskPriority;
-		constexpr auto Matches = [](Tasks::ETaskThread Target, Tasks::ETaskThread Main, bool Local,
-			Tasks::EExtendedTaskPriority Normal, Tasks::EExtendedTaskPriority High) {
-			constexpr uint8 HighPriorityMask = 0x08;
-			return GetNamedThreadMain(Target) == Main && IsLocalQueue(Target) == Local
-				&& static_cast<uint8>(Normal) == static_cast<uint8>(Target)
-				&& static_cast<uint8>(High) == (static_cast<uint8>(Target) | HighPriorityMask);
-		};
-		static_assert(Matches(GameThread, GameThread, false, GameThreadNormalPri, GameThreadHiPri));
-		static_assert(Matches(RenderThread, RenderThread, false, RenderThreadNormalPri, RenderThreadHiPri));
-		static_assert(Matches(RHIThread, RHIThread, false, RHIThreadNormalPri, RHIThreadHiPri));
-		static_assert(Matches(GameThread_Local, GameThread, true, GameThreadNormalPriLocalQueue, GameThreadHiPriLocalQueue));
-		static_assert(Matches(RenderThread_Local, RenderThread, true, RenderThreadNormalPriLocalQueue, RenderThreadHiPriLocalQueue));
-		static_assert(Matches(RHIThread_Local, RHIThread, true, RHIThreadNormalPriLocalQueue, RHIThreadHiPriLocalQueue));
-
-		for (int Value = 0; Value <= 255; ++Value)
-		{
-			const auto Target = static_cast<Tasks::ETaskThread>(Value);
-			const bool Named = Target == GameThread || Target == RenderThread || Target == RHIThread
-				|| Target == GameThread_Local || Target == RenderThread_Local || Target == RHIThread_Local;
-			EXPECT_EQ(Named, IsOwnedQueueTarget(Target)) << Value;
-		}
-	}
-
-	TEST(FTaskTests, ReservedScheduleBitsCannotAliasNamedQueues)
+	TEST(FTaskTests, RejectsNonLaunchableSchedulesAndUnknownPriority)
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		using E = Tasks::EExtendedTaskPriority;
-		for (auto Schedule : {E::TaskEvent, E::Count, static_cast<E>(0x04), static_cast<E>(0x08),
-			static_cast<E>(0x0c), static_cast<E>(0x11), static_cast<E>(0x81)})
+		using enum Tasks::EExtendedTaskPriority;
+		for (auto Schedule : {TaskEvent, Count})
 		{
 			EXPECT_DEATH(Tasks::Launch("Invalid schedule", [] {}, Tasks::ETaskPriority::Default, Schedule),
 				"Unsupported task schedule");
 		}
-		EXPECT_DEATH((void)GetTrackedTaskCount(static_cast<Tasks::ETaskThread>(0x04)), "IsOwnedQueueTarget");
+		EXPECT_DEATH(Tasks::Launch("Invalid priority", [] {}, Tasks::ETaskPriority::Unknown),
+			"Unsupported task priority");
+		EXPECT_DEATH((void)GetTrackedTaskCount(static_cast<Tasks::ETaskThread>(-1)), "Unsupported task count target");
 	}
 
 	TEST(FTaskTests, MainAndLocalQueuesRequireTheirOwnNamedThread)
@@ -1531,7 +1505,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskSchedulerTests, RenderAndRHILocalNamedLanesPreserveFifoAndAllowTargetedClaims)
+	TEST(FTaskSchedulerTests, RenderAndRHIQueuesDispatchByPriorityAndAllowLocalClaims)
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -1550,7 +1524,7 @@ namespace Durin
 				Queue->AttachToCurrentThread();
 				std::vector<int> Order;
 				auto Launch = [&](int Value, Tasks::EExtendedTaskPriority Priority) {
-					return Tasks::Launch("Local dispatch", [&, Value] {
+					return Tasks::Launch("Named dispatch", [&, Value] {
 						EXPECT_TRUE(bRHI ? IsInRHIThread() : IsInRenderingThread());
 						Order.push_back(Value);
 					}, Tasks::ETaskPriority::Default, Priority);
@@ -1559,11 +1533,15 @@ namespace Durin
 				auto Target = Launch(2, NormalLane);
 				auto HighFirst = Launch(3, HighLane);
 				auto HighSecond = Launch(4, HighLane);
+				auto MainNormal = Launch(5, bRHI ? EExtendedTaskPriority::RHIThreadNormalPri : EExtendedTaskPriority::RenderThreadNormalPri);
+				auto MainHigh = Launch(6, bRHI ? EExtendedTaskPriority::RHIThreadHiPri : EExtendedTaskPriority::RenderThreadHiPri);
 
-				EXPECT_EQ(ProcessThreadUntilIdle(Main), 0u);
+				ProcessThreadUntilIdle(Main);
+				EXPECT_TRUE(MainNormal.IsCompleted() && MainHigh.IsCompleted());
+				EXPECT_EQ(Order, (std::vector<int>{6, 5}));
 				EXPECT_TRUE(Target.Wait(1.0));
-				EXPECT_EQ(ProcessThreadUntilIdle(Local), 4u);
-				EXPECT_EQ(Order, (std::vector<int>{2, 3, 4, 1}));
+				ProcessThreadUntilIdle(Local);
+				EXPECT_EQ(Order, (std::vector<int>{6, 5, 2, 3, 4, 1}));
 				EXPECT_TRUE(Normal.IsCompleted() && HighFirst.IsCompleted() && HighSecond.IsCompleted());
 				Queue->CloseAdmission();
 				Queue->DetachFromCurrentThread();

@@ -727,8 +727,6 @@ namespace Durin
 		check(MainFrameContext == nullptr);
 		check(StartupWindow != nullptr);
 		check(StartupWindow->GetNativeWindow() != nullptr);
-		// Reserve a small entry-storage floor before workspace bootstrap creates names.
-		ReserveNamePoolBlocks(4);
 		MainFrameContext = std::make_shared<FMainFrameContext>();
 		FMainFrameContext& Context = *MainFrameContext;
 		Context.Editor = &Editor;

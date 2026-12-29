@@ -1,4 +1,5 @@
 #include "Logging/Logger.h"
+#include "Logging/LogDispatchQueue.h"
 #include "Diagnostics/ProcessCrashContext.h"
 #include "Profiling/Profiling.h"
 
@@ -131,8 +132,6 @@ namespace Durin
 	class FLogger::FImpl
 	{
 	public:
-		enum class EState { Stopped, Running, Stopping };
-
 		auto ShouldLog(ELogLevel Level) const -> bool
 		{
 			// Session history is intentionally unfiltered; sink thresholds are presentation policies.
@@ -145,15 +144,13 @@ namespace Durin
 		auto BuildRecord(ELogLevel Level, std::source_location Loc, std::string_view Module, std::string_view Category,
 			std::string Message) const -> FLogRecord
 		{
-			FLogRecord Record;
+			FLogRecord Record(Module, Category);
 			Record.Timestamp = std::chrono::system_clock::now();
 			Record.Level = Level;
 			Record.ThreadId = FPlatformLTS::GetCurrentThreadId();
 			if (const FRunnableThread* CurrentThread = GetCurrentThread()) Record.ThreadName = CurrentThread->GetThreadName();
 			else if (GIsGameThreadIdInitialized && Record.ThreadId == GGameThreadId) Record.ThreadName = "GameThread";
 			else Record.ThreadName = "Unknown";
-			Record.Module = Module;
-			if (!Category.empty() && Category != Module) Record.CategoryOverride = Category;
 			Record.File = Loc.file_name();
 			Record.Line = Loc.line();
 			Record.Function = Loc.function_name();
@@ -161,112 +158,27 @@ namespace Durin
 			return Record;
 		}
 
-		auto Enqueue(FLogRecord Record) -> void
-		{
-			const bool bReliable = Record.Level >= ELogLevel::Error;
-			std::unique_lock Lock(QueueMutex);
-			if (State != EState::Running)
-			{
-				WriteFallback(Record);
-				return;
-			}
-
-			const auto HasSpace = [this] { return State != EState::Running || Queue.size() < Settings.QueueCapacity; };
-			if (Queue.size() >= Settings.QueueCapacity)
-			{
-				if (Record.Level <= ELogLevel::Debug)
-				{
-					++Dropped[static_cast<size_t>(Record.Level)];
-					return;
-				}
-				if (Record.Level <= ELogLevel::Warn)
-				{
-					if (!SpaceAvailable.wait_for(Lock, std::chrono::milliseconds(5), HasSpace) || Queue.size() >= Settings.QueueCapacity)
-					{
-						++Dropped[static_cast<size_t>(Record.Level)];
-						return;
-					}
-				}
-				else
-				{
-					SpaceAvailable.wait(Lock, HasSpace);
-				}
-			}
-			if (State != EState::Running)
-			{
-				WriteFallback(Record);
-				return;
-			}
-			Record.Sequence = NextSequence++;
-			const uint64 Sequence = Record.Sequence;
-			PublishProcessCrashLogAccepted(Sequence);
-			LastQueuedSequence = Sequence;
-			Queue.push_back(std::move(Record));
-			WorkAvailable.notify_one();
-			if (!bReliable) return;
-			Durable.wait(Lock, [this, Sequence] { return LastDurableSequence >= Sequence || State != EState::Running; });
-		}
-
 		auto DispatchLoop() -> void
 		{
 			DURIN_PROFILE_THREAD("Logging");
-			auto NextFlush = std::chrono::steady_clock::now() + std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
+			const auto Interval = std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
+			auto NextFlush = std::chrono::steady_clock::now() + Interval;
 			for (;;)
 			{
 				FLogRecord Record;
+				const auto Result = Queue.TakeUntil(Record, NextFlush);
+				if (Result == Private::FLogDispatchQueue::ERead::Closed) return;
+				if (Result == Private::FLogDispatchQueue::ERead::Record)
 				{
-					std::unique_lock Lock(QueueMutex);
-					if (!WorkAvailable.wait_until(Lock, NextFlush, [this] {
-						return !Queue.empty() || State == EState::Stopping;
-					}))
-					{
-						Lock.unlock();
-						FlushSinks();
-						NextFlush = std::chrono::steady_clock::now() + std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
-						continue;
-					}
-					if (Queue.empty()) break;
-					Record = std::move(Queue.front());
-					Queue.pop_front();
-					SpaceAvailable.notify_all();
+					ProcessRecord(Record);
+					Queue.Complete(Record);
 				}
-
-				ProcessRecord(Record);
-				{
-					std::scoped_lock Lock(QueueMutex);
-					LastProcessedSequence = Record.Sequence;
-					PublishProcessCrashLogProcessed(Record.Sequence);
-					QueueDropSummaryLocked();
-				}
-				Processed.notify_all();
 				if (std::chrono::steady_clock::now() >= NextFlush)
 				{
 					FlushSinks();
-					NextFlush = std::chrono::steady_clock::now() + std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
+					NextFlush = std::chrono::steady_clock::now() + Interval;
 				}
 			}
-		}
-
-		auto QueueDropSummaryLocked() -> void
-		{
-			uint64 Total = 0;
-			for (uint64 Count : Dropped) Total += Count;
-			if (Total == 0 || Queue.size() >= Settings.QueueCapacity) return;
-			FLogRecord Summary;
-			Summary.Sequence = NextSequence++;
-			PublishProcessCrashLogAccepted(Summary.Sequence);
-			LastQueuedSequence = Summary.Sequence;
-			Summary.Timestamp = std::chrono::system_clock::now();
-			Summary.Level = ELogLevel::Warn;
-			Summary.ThreadId = FPlatformLTS::GetCurrentThreadId();
-			Summary.ThreadName = "LogDispatcher";
-			Summary.Module = "Core";
-			Summary.CategoryOverride = "Logging";
-			Summary.Message = std::format("Dropped {} log records (trace {}, debug {}, info {}, warn {}) because the async queue was full.",
-				Total, Dropped[0], Dropped[1], Dropped[2], Dropped[3]);
-			Dropped.fill(0);
-			Queue.push_back(std::move(Summary));
-			WorkAvailable.notify_one();
 		}
 
 		auto AppendHistory(const FLogRecord& Record) -> void
@@ -348,16 +260,7 @@ namespace Durin
 					WriteFallbackText("File log sink failed with an unknown exception.");
 				}
 			}
-			if (Record.Level >= ELogLevel::Error)
-			{
-				FlushSinks();
-				{
-					std::scoped_lock Lock(QueueMutex);
-					LastDurableSequence = Record.Sequence;
-					PublishProcessCrashLogDurable(Record.Sequence);
-				}
-				Durable.notify_all();
-			}
+			if (Record.Level >= ELogLevel::Error) FlushSinks();
 		}
 
 		auto FlushSinks() const -> void
@@ -399,19 +302,8 @@ namespace Durin
 			std::fflush(stderr);
 		}
 
-		mutable std::mutex QueueMutex;
 		std::mutex LifecycleMutex;
-		std::condition_variable WorkAvailable;
-		std::condition_variable SpaceAvailable;
-		std::condition_variable Processed;
-		std::condition_variable Durable;
-		std::deque<FLogRecord> Queue;
-		std::array<uint64, 6> Dropped{};
-		uint64 NextSequence = 1;
-		uint64 LastQueuedSequence = 0;
-		uint64 LastProcessedSequence = 0;
-		uint64 LastDurableSequence = 0;
-		EState State = EState::Stopped;
+		Private::FLogDispatchQueue Queue;
 		FLogSettings Settings;
 		std::jthread DispatchThread;
 		std::atomic<uint32> HistoryCapacity = DefaultHistoryCapacity;
@@ -460,7 +352,7 @@ namespace Durin
 			Message = std::format("Log formatting failed: {} (format: {})", Error.what(), Fmt);
 		}
 		FLogRecord Record = Impl->BuildRecord(Level, Loc, Module, Category, std::move(Message));
-		Impl->Enqueue(std::move(Record));
+		if (!Impl->Queue.Submit(std::move(Record))) Impl->WriteFallback(Record);
 	}
 
 	auto FLogger::SetConsoleLogLevel(ELogLevel Level) -> void
@@ -477,11 +369,7 @@ namespace Durin
 	auto FLogger::Initialize(const FLogSettings& InSettings) -> bool
 	{
 		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-		{
-			std::scoped_lock Lock(Impl->QueueMutex);
-			if (Impl->State == FImpl::EState::Running) return true;
-			if (Impl->State == FImpl::EState::Stopping) return false;
-		}
+		if (Impl->DispatchThread.joinable()) return true;
 
 		FLogSettings Settings = InSettings;
 		Settings.QueueCapacity = std::clamp(Settings.QueueCapacity, 256u, 1024u * 1024u);
@@ -542,86 +430,40 @@ namespace Durin
 		if (FileLogger) FileLogger->set_error_handler(ErrorHandler);
 		PublishProcessCrashLogPath(ActiveLogPath);
 
-		{
-			std::scoped_lock Lock(Impl->QueueMutex);
-			Impl->Dropped.fill(0);
-			Impl->NextSequence = 1;
-			Impl->LastQueuedSequence = 0;
-			Impl->LastProcessedSequence = 0;
-			Impl->LastDurableSequence = 0;
-			Impl->Settings = std::move(Settings);
-			Impl->HistoryCapacity.store(Impl->Settings.HistoryCapacity, std::memory_order_relaxed);
-			Impl->ConsoleLogger = std::move(ConsoleLogger);
-			Impl->FileLogger = std::move(FileLogger);
-			Impl->ConsoleLevel.store(static_cast<int32>(Impl->Settings.ConsoleLevel), std::memory_order_relaxed);
-			Impl->FileLevel.store(static_cast<int32>(Impl->Settings.FileLevel), std::memory_order_relaxed);
-			if (!FileFailure.empty())
-			{
-				FLogRecord Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core", "Logging",
-					std::format("File logging disabled: {}", FileFailure));
-				Warning.Sequence = Impl->NextSequence++;
-				PublishProcessCrashLogAccepted(Warning.Sequence);
-				Impl->LastQueuedSequence = Warning.Sequence;
-				Impl->Queue.push_back(std::move(Warning));
-			}
-			Impl->State = FImpl::EState::Running;
-			Impl->DispatchThread = std::jthread([Impl = Impl.get()] { Impl->DispatchLoop(); });
-		}
-		Impl->WorkAvailable.notify_one();
+		Impl->Settings = std::move(Settings);
+		Impl->HistoryCapacity.store(Impl->Settings.HistoryCapacity, std::memory_order_relaxed);
+		Impl->ConsoleLogger = std::move(ConsoleLogger);
+		Impl->FileLogger = std::move(FileLogger);
+		Impl->ConsoleLevel.store(static_cast<int32>(Impl->Settings.ConsoleLevel), std::memory_order_relaxed);
+		Impl->FileLevel.store(static_cast<int32>(Impl->Settings.FileLevel), std::memory_order_relaxed);
+		std::optional<FLogRecord> Warning;
+		if (!FileFailure.empty())
+			Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core", "Logging",
+				std::format("File logging disabled: {}", FileFailure));
+		Impl->Queue.Open(Impl->Settings.QueueCapacity, std::move(Warning));
+		Impl->DispatchThread = std::jthread([Impl = Impl.get()] { Impl->DispatchLoop(); });
 		return true;
 	}
 
 	auto FLogger::Flush() -> void
 	{
 		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-		std::unique_lock Lock(Impl->QueueMutex);
-		if (Impl->State != FImpl::EState::Running)
-		{
-			Lock.unlock();
-			Impl->FlushSinks();
-			return;
-		}
-		for (;;)
-		{
-			Impl->QueueDropSummaryLocked();
-			const uint64 Target = Impl->LastQueuedSequence;
-			Impl->Processed.wait(Lock, [this, Target] { return Impl->LastProcessedSequence >= Target || Impl->State != FImpl::EState::Running; });
-			if (Impl->State != FImpl::EState::Running) break;
-			Impl->QueueDropSummaryLocked();
-			if (Impl->LastProcessedSequence >= Impl->LastQueuedSequence) break;
-		}
-		Lock.unlock();
+		Impl->Queue.WaitUntilIdle();
 		Impl->FlushSinks();
 	}
 
 	auto FLogger::Shutdown() -> void
 	{
 		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-		{
-			std::scoped_lock Lock(Impl->QueueMutex);
-			if (Impl->State == FImpl::EState::Stopped) return;
-			Impl->State = FImpl::EState::Stopping;
-			Impl->QueueDropSummaryLocked();
-		}
-		Impl->WorkAvailable.notify_all();
-		Impl->SpaceAvailable.notify_all();
-		Impl->Durable.notify_all();
-		if (Impl->DispatchThread.joinable()) Impl->DispatchThread.join();
+		if (!Impl->DispatchThread.joinable()) return;
+		Impl->Queue.Close();
+		Impl->DispatchThread.join();
 		Impl->FlushSinks();
-		// Close files before publishing Stopped so callers can remove or move
-		// the log directory on hosts that disallow deleting open files.
+		// Release file handles before callers remove the session directory.
 		Impl->FileLogger.reset();
 		Impl->ConsoleLogger.reset();
-		{
-			std::scoped_lock Lock(Impl->QueueMutex);
-			Impl->State = FImpl::EState::Stopped;
-		}
-		{
-			std::scoped_lock Lock(Impl->HistoryMutex);
-			Impl->History.clear();
-		}
-		Impl->Processed.notify_all();
-		Impl->Durable.notify_all();
+		std::scoped_lock Lock(Impl->HistoryMutex);
+		Impl->History.clear();
 	}
 
 	auto StringToLogLevel(std::string_view InLogLevel, ELogLevel DefaultLevel) -> ELogLevel

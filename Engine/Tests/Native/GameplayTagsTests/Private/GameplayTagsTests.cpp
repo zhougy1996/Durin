@@ -11,11 +11,11 @@ namespace Durin
 	{
 		for (auto Name : {"A", "Damage.Fire_0", "damage.Fire_01", "A.1", "_", "NoneSuch"})
 			EXPECT_TRUE(GameplayTags::IsValidName(Name)) << Name;
-		const auto Before = GetNamePoolStats().CreatedEntries;
+		const auto Before = GetNamePoolStats().NameCount;
 		for (auto Name : {"", ".Fire", "A.", "A..B", " A", "A B", "A-B", "A/B", "None", "Tag.nOnE.X", "A.火"})
 			EXPECT_FALSE(GameplayTags::IsValidName(Name)) << Name;
 		EXPECT_FALSE(GameplayTags::IsValidName(std::string_view("A\0B", 3)));
-		EXPECT_EQ(GetNamePoolStats().CreatedEntries, Before);
+		EXPECT_EQ(GetNamePoolStats().NameCount, Before);
 	}
 
 	TEST(FGameplayTagNameTests, BoundsNamesAndHierarchyDepth)
@@ -78,9 +78,9 @@ namespace Durin
 		EXPECT_FALSE(Tags.Find("Unrelated").IsValid());
 		EXPECT_FALSE(Manager.RegisterNativeTags("Late", More));
 		EXPECT_EQ(Manager.Finalize().Num(), Tags.Num());
-		const auto Before = GetNamePoolStats().CreatedEntries;
+		const auto Before = GetNamePoolStats().NameCount;
 		EXPECT_FALSE(Tags.Require("NotRegistered.NeverInternMe"));
-		EXPECT_EQ(GetNamePoolStats().CreatedEntries, Before);
+		EXPECT_EQ(GetNamePoolStats().NameCount, Before);
 	}
 
 	TEST(FGameplayTagDictionaryTests, LimitsDistinctDeclarationsAndBatchSize)

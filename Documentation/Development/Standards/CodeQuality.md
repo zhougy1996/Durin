@@ -135,9 +135,17 @@ cases and verify what remains observable after failure. For the instance
 example, test rejection of duplicate IDs, preservation of the last valid
 snapshot on rejection when promised, and safe execution after unregistration.
 
-Avoid fixing private call order, helper counts, or storage layout in tests
-unless the behavior itself depends on them. Prefer an existing public operation
-or a narrow internal test fixture over exposing mutable production state.
+Apply the implementation replacement test. If a different implementation meets
+every supported caller requirement, including format, lifetime, concurrency
+and explicit performance guarantees, the public contract tests should pass
+unchanged. Check that the tests would still exercise the intended failure or
+race after the replacement. Inputs derived from a private hash or growth rule
+can silently lose coverage.
+
+Keep checks of private call order, helper counts or storage layout with the
+algorithm they exercise. Replace or retire those tests with the algorithm.
+Prefer an existing public operation or a narrow internal test fixture over
+exposing mutable production state.
 When simplifying a contract, retain coverage for every guarantee that survives.
 
 ## Review the diff

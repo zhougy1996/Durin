@@ -26,11 +26,9 @@ TEST(FConsoleRecordModelTests, BoundsCombinedLogAndCommandRecords)
 TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
 {
 	Durin::MainFrame::FConsoleRecordModel Model;
-	Durin::FLogRecord FatalRecord;
+	Durin::FLogRecord FatalRecord("Engine", "Runtime");
 	FatalRecord.Sequence = 38;
 	FatalRecord.Level = Durin::ELogLevel::Fatal;
-	FatalRecord.Module = "Engine";
-	FatalRecord.CategoryOverride = "Runtime";
 	FatalRecord.Message = "Fatal failure";
 	Model.AddLog(std::move(FatalRecord));
 	Model.SetHistoryGap(37);
@@ -42,7 +40,6 @@ TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
 	EXPECT_EQ(Records.front().Issue(), Durin::MainFrame::EConsoleIssue::Error);
 	EXPECT_EQ(Records.back().Issue(), Durin::MainFrame::EConsoleIssue::Warning);
 	EXPECT_EQ(Records.front().Log.Module, "Engine");
-	EXPECT_EQ(Records.front().Log.CategoryOverride, "Runtime");
 	EXPECT_EQ(Records.front().Log.GetCategory(), "Runtime");
 	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::HistoryGap);
 	EXPECT_NE(Records.back().Text.find("37"), std::string::npos);
@@ -87,11 +84,9 @@ TEST(FConsoleRecordModelTests, BurstFiltersRetainedLogsAndKeepsManualScroll)
 	FConsoleRecordModel Model;
 	for (size_t I = 1; I <= 6000; ++I)
 	{
-		FLogRecord Log;
+		FLogRecord Log("Editor", "Preview");
 		Log.Sequence = I;
 		Log.Level = I % 10 == 0 ? ELogLevel::Error : ELogLevel::Info;
-		Log.Module = "Editor";
-		Log.CategoryOverride = "Preview";
 		Log.Message = "Missing texture";
 		Model.AddLog(std::move(Log));
 	}

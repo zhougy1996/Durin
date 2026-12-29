@@ -21,10 +21,15 @@ namespace Durin
 	// Captures an immutable log event with source and thread provenance.
 	struct FLogRecord
 	{
+		FLogRecord() = default;
+		explicit FLogRecord(std::string_view InModule, std::string_view InCategory = {})
+			: Module(InModule), Category(InCategory == InModule ? std::string_view{} : InCategory)
+		{
+		}
+
 		std::chrono::system_clock::time_point Timestamp;
 		ELogLevel Level = ELogLevel::Info;
 		std::string Module;
-		std::string CategoryOverride;
 		std::string Message;
 
 		uint64 Sequence = 0;
@@ -36,8 +41,11 @@ namespace Durin
 
 		auto GetCategory() const -> std::string_view
 		{
-			return CategoryOverride.empty() ? std::string_view(Module) : std::string_view(CategoryOverride);
+			return Category.empty() ? std::string_view(Module) : std::string_view(Category);
 		}
+
+	private:
+		std::string Category;
 	};
 
 	// Configures asynchronous queueing, retained history, and rotating file sinks.

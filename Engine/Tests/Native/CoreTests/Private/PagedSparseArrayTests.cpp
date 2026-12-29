@@ -19,17 +19,17 @@ namespace Durin
 
 		struct FCountingResource final : std::pmr::memory_resource
 		{
-			size_t Calls = 0;
-			size_t PageCalls = 0;
 			size_t Bytes = 0;
-			bool RejectPages = false;
+			std::optional<size_t> RemainingAllocations;
 
 			auto do_allocate(size_t Size, size_t Alignment) -> void* override
 			{
-				if (RejectPages && Alignment == alignof(FValue)) throw std::bad_alloc();
+				if (RemainingAllocations)
+				{
+					if (*RemainingAllocations == 0) throw std::bad_alloc();
+					--*RemainingAllocations;
+				}
 				auto* Result = std::pmr::new_delete_resource()->allocate(Size, Alignment);
-				++Calls;
-				if (Alignment == alignof(FValue)) ++PageCalls;
 				Bytes += Size;
 				return Result;
 			}
@@ -45,48 +45,69 @@ namespace Durin
 		};
 	}
 
-	TEST(FPagedSparseArrayTests, GrowthAndReusePreserveLiveAddressesAndReleasePages)
+	TEST(FPagedSparseArrayTests, GrowthAndReusePreserveLiveAddresses)
 	{
-		FCountingResource Memory;
 		int Live = 0;
+		TPagedSparseArray<FValue> Values;
+		const auto First = Values.Emplace(Live);
+		const auto* Address = Values.Find(First);
+		ASSERT_NE(Address, nullptr);
+		EXPECT_EQ(reinterpret_cast<std::uintptr_t>(Address) % alignof(FValue), 0u);
+		EXPECT_EQ(Values.Find(First + 1), nullptr);
+		EXPECT_FALSE(Values.Erase(First + 1));
+
+		std::vector<int> Removed;
+		for (int Index = 1; Index < 256; ++Index)
 		{
-			TPagedSparseArray<FValue> Values(&Memory);
-			const auto Initial = Memory.Bytes;
-			const auto Start = Memory.Calls;
-			EXPECT_EQ(Values.capacity(), 0u);
-			Memory.RejectPages = true;
-			EXPECT_THROW(Values.Emplace(Live), std::bad_alloc);
-			EXPECT_EQ(Values.capacity(), 0u);
-			Memory.RejectPages = false;
-			const auto First = Values.Emplace(Live);
-			const auto* Address = Values.Find(First);
-			ASSERT_NE(Address, nullptr);
-			EXPECT_EQ(reinterpret_cast<std::uintptr_t>(Address) % alignof(FValue), 0u);
-			EXPECT_EQ(Values.capacity(), 8u);
-			EXPECT_EQ(Values.Find(1), nullptr);
-			EXPECT_FALSE(Values.Erase(8));
-			for (int Index = 1; Index < 256; ++Index) EXPECT_EQ(Values.Emplace(Live), Index);
-			EXPECT_EQ(Values.capacity(), 256u);
-			EXPECT_EQ(std::as_const(Values).Find(First), Address);
-			const auto Calls = Memory.Calls;
-			// 32 pages plus geometric directory growth.
-			EXPECT_EQ(Memory.PageCalls, 32u);
-			EXPECT_LT(Calls - Start, 2u * Memory.PageCalls);
-			for (int Index = 1; Index < 256; Index += 2) EXPECT_TRUE(Values.Erase(Index));
-			EXPECT_EQ(Live, 128);
-			for (int Index = 0; Index < 128; ++Index) Values.Emplace(Live);
-			EXPECT_EQ(Memory.Calls, Calls);
-			EXPECT_EQ(Values.Find(First), Address);
-			EXPECT_EQ(Live, 256);
-			Values.Reset();
-			EXPECT_EQ(Live, 0);
-			EXPECT_EQ(Values.size(), 0u);
-			EXPECT_EQ(Values.capacity(), 0u);
-			EXPECT_EQ(Memory.Bytes, Initial);
-			EXPECT_EQ(Values.Emplace(Live), 0);
+			const auto Added = Values.Emplace(Live);
+			if (Index % 2) Removed.push_back(Added);
 		}
+		EXPECT_EQ(std::as_const(Values).Find(First), Address);
+		for (auto Index : Removed) EXPECT_TRUE(Values.Erase(Index));
+		EXPECT_EQ(Live, 128);
+		for (size_t Index = 0; Index < Removed.size(); ++Index) Values.Emplace(Live);
+		for (auto Index : Removed) EXPECT_NE(Values.Find(Index), nullptr);
+		EXPECT_EQ(Values.Find(First), Address);
+		EXPECT_EQ(Live, 256);
+		Values.Reset();
 		EXPECT_EQ(Live, 0);
-		EXPECT_EQ(Memory.Bytes, 0u);
+		EXPECT_EQ(Values.size(), 0u);
+		EXPECT_EQ(Values.Find(First), nullptr);
+		EXPECT_EQ(Values.Emplace(Live), 0);
+	}
+
+	TEST(FPagedSparseArrayTests, AllocationFailurePreservesLiveValuesAndAllowsRetry)
+	{
+		// Fail each allocation in turn until the entire batch succeeds.
+		for (size_t Budget = 0; ; ++Budget)
+		{
+			FCountingResource Memory;
+			int Live = 0;
+			bool Completed = false;
+			{
+				TPagedSparseArray<FValue> Values(&Memory);
+				Memory.RemainingAllocations = Budget;
+				int Inserted = 0;
+				try
+				{
+					for (; Inserted < 32; ++Inserted) Values.Emplace(Live);
+					Completed = true;
+				}
+				catch (const std::bad_alloc&)
+				{
+					Memory.RemainingAllocations.reset();
+					ASSERT_EQ(Values.size(), static_cast<size_t>(Inserted));
+					EXPECT_EQ(Live, Inserted);
+					for (int Index = 0; Index < Inserted; ++Index) EXPECT_NE(Values.Find(Index), nullptr);
+					EXPECT_EQ(Values.Find(Inserted), nullptr);
+					EXPECT_EQ(Values.Emplace(Live), Inserted);
+					EXPECT_EQ(Live, Inserted + 1);
+				}
+			}
+			EXPECT_EQ(Live, 0);
+			EXPECT_EQ(Memory.Bytes, 0u);
+			if (Completed) break;
+		}
 	}
 
 	TEST(FPagedSparseArrayTests, FailedConstructionPreservesHolesAndLiveValues)

@@ -57,7 +57,7 @@ namespace Durin::MainFrame
 	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string
 	{
 		auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LevelName(Record.Level), Record.GetCategory());
-		if (!Record.CategoryOverride.empty() && Record.Module != Record.CategoryOverride && !Record.Module.empty())
+		if (!Record.Module.empty() && Record.Module != Record.GetCategory())
 			Text += std::format(" [module {}]", Record.Module);
 		if (Record.ThreadId || !Record.ThreadName.empty())
 			Text += std::format(" [thread {} {}]", Record.ThreadId, Record.ThreadName);

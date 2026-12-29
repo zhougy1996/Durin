@@ -90,7 +90,7 @@ durin_add_native_test(CoreUtilityTests
 	LIBRARIES Core
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	DATA_FILES "${DURIN_PROJECT_ROOT_DIR}/Configs/TP_DurinEditor.yaml"
-	INCLUDE_DIRECTORIES "${_durin_assertion_fixture_dir}"
+	INCLUDE_DIRECTORIES "${_durin_assertion_fixture_dir}" "${DURIN_PROJECT_SOURCE_DIR}/Runtime/Core/Private"
 	DEPENDENCIES CoreAssertionHeaderNoPCH CoreAssertionHeaderSharedPCH CoreAssertionHeaderModuleConsumer
 )
 

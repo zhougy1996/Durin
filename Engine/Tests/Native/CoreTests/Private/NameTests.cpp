@@ -1,150 +1,76 @@
 #include "Misc/Name.h"
+#include "Misc/NameIndex.h"
 #include "IO/PackageId.h"
 
 #include <gtest/gtest.h>
+#include <barrier>
 
 namespace
 {
-	constexpr uint32 NamePoolShardCount = 1 << 10;
-
-	auto GetDisplayShard(std::string_view Name) -> uint32
+	TEST(FNameTests, ConcurrentInterningPreservesIdentityAndDisplaySpelling)
 	{
-		const uint64 Hash = std::hash<std::string_view>{}(Name);
-		return static_cast<uint32>(Hash >> 32) & (NamePoolShardCount - 1);
-	}
-
-	auto MakeNamesAcrossDistinctDisplayShards(size_t Count) -> std::vector<std::string>
-	{
-		std::array<bool, NamePoolShardCount> UsedShards{};
-		std::vector<std::string> Names;
-		Names.reserve(Count);
-
-		for (uint32 Candidate = 0; Names.size() < Count; ++Candidate)
+		std::array<std::vector<Durin::FName>, 4> Results;
+		std::barrier Start(static_cast<std::ptrdiff_t>(Results.size()));
+		std::vector<std::jthread> Writers;
+		for (size_t Writer = 0; Writer < Results.size(); ++Writer)
 		{
-			std::string Name = "FNameDistributedShardValue" + std::to_string(Candidate);
-			const uint32 Shard = GetDisplayShard(Name);
-			if (!UsedShards[Shard])
+			Writers.emplace_back([&, Writer] {
+				Start.arrive_and_wait();
+				for (int Index = 0; Index < 512; ++Index)
+				{
+					const auto Base = (Writer % 2 ? "ConcurrentName" : "concurrentname") + std::to_string(Index);
+					Results[Writer].emplace_back(Base + "_7");
+				}
+			});
+		}
+		const auto Snapshot = Durin::GetNamePoolStats();
+		EXPECT_LE(Snapshot.UsedBytes, Snapshot.AllocatedBytes);
+		for (auto& Writer : Writers) Writer.join();
+		EXPECT_GE(Durin::GetNamePoolStats().NameCount, Snapshot.NameCount);
+
+		for (size_t Index = 0; Index < Results.front().size(); ++Index)
+		{
+			const auto Base = "ConcurrentName" + std::to_string(Index);
+			const Durin::FName Expected(Base, 7);
+			EXPECT_NE(Expected, Durin::FName(Base, 8));
+			for (size_t Writer = 0; Writer < Results.size(); ++Writer)
 			{
-				UsedShards[Shard] = true;
-				Names.emplace_back(std::move(Name));
+				const auto& Name = Results[Writer][Index];
+				EXPECT_EQ(Name, Expected);
+				EXPECT_EQ(Name.ToString(), (Writer % 2 ? Base : "concurrentname" + std::to_string(Index)) + "_7");
 			}
 		}
-
-		return Names;
 	}
 
-	auto MakeNamesForDisplayShard(uint32 TargetShard, size_t Count) -> std::vector<std::string>
-	{
-		std::vector<std::string> Names;
-		Names.reserve(Count);
-
-		for (uint32 Candidate = 0; Names.size() < Count; ++Candidate)
-		{
-			std::string Name = "FNameGrowingShardValue" + std::to_string(Candidate);
-			if (GetDisplayShard(Name) == TargetShard)
-			{
-				Names.emplace_back(std::move(Name));
-			}
-		}
-
-		return Names;
-	}
-
-	auto ExpectNamesRoundTrip(const std::vector<std::string>& Names) -> void
-	{
-		std::vector<Durin::FName> StoredNames;
-		StoredNames.reserve(Names.size());
-		for (const std::string& Name : Names)
-		{
-			StoredNames.emplace_back(Name);
-		}
-
-		for (size_t Index = 0; Index < Names.size(); ++Index)
-		{
-			EXPECT_EQ(StoredNames[Index].ToString(), Names[Index]);
-			EXPECT_EQ(Durin::FName(Names[Index]).ToString(), Names[Index]);
-		}
-	}
-
-	TEST(FNameTests, DiagnosticsDistinguishCreatedEntriesFromReusedSlots)
+	TEST(FNameTests, CountsBaseNamesOnceAcrossCaseAndSuffixVariants)
 	{
 		const auto Before = Durin::GetNamePoolStats();
-		const Durin::FName First("NamePoolDiagnosticsUniqueMixedCase");
-		const auto FirstStats = Durin::GetNamePoolStats();
-		EXPECT_EQ(FirstStats.CreatedEntries, Before.CreatedEntries + 1);
-		const Durin::FName Repeated("NamePoolDiagnosticsUniqueMixedCase");
-		EXPECT_EQ(Durin::GetNamePoolStats().CreatedEntries, FirstStats.CreatedEntries);
-		const Durin::FName Variant("NAMEPOOLDIAGNOSTICSUNIQUEMIXEDCASE");
+		const auto Base = "PoolCount" + std::to_string(Before.NameCount);
+		const Durin::FName First(Base);
+		const Durin::FName Variant("poolcount" + std::to_string(Before.NameCount) + "_2");
+		EXPECT_NE(First, Variant);
 		const auto After = Durin::GetNamePoolStats();
-		EXPECT_EQ(After.CreatedEntries, FirstStats.CreatedEntries + 1);
-		EXPECT_GT(After.EntryBytes, FirstStats.EntryBytes);
-		uint64 ComparisonCreated = 0, DisplayCreated = 0, DisplaySlots = 0;
-		for (size_t Index = 0; Index < Before.ComparisonShards.size(); ++Index)
-		{
-			ComparisonCreated += After.ComparisonShards[Index].CreatedEntries - Before.ComparisonShards[Index].CreatedEntries;
-			DisplayCreated += After.DisplayShards[Index].CreatedEntries - Before.DisplayShards[Index].CreatedEntries;
-			DisplaySlots += After.DisplayShards[Index].UsedSlots - Before.DisplayShards[Index].UsedSlots;
-		}
-		EXPECT_EQ(ComparisonCreated, 1);
-		EXPECT_EQ(DisplayCreated, 1);
-		EXPECT_EQ(DisplaySlots, 2);
+		EXPECT_EQ(After.NameCount, Before.NameCount + 1);
+		EXPECT_GT(After.UsedBytes, Before.UsedBytes);
+		EXPECT_LE(After.UsedBytes, After.AllocatedBytes);
 	}
 
-	TEST(FNameTests, PreallocationIsBoundedIdempotentAndPreservesNames)
+	TEST(FNameTests, RetainsViewsAndRoundTripsAfterBulkInsertion)
 	{
-		const Durin::FName Existing("NamePoolPreallocationPreserved");
-		const auto Before = Durin::GetNamePoolStats();
-		ASSERT_LT(Before.AllocatedBlocks, Before.MaxBlocks);
-		const uint32 Target = Before.AllocatedBlocks + 1;
-		EXPECT_TRUE(Durin::ReserveNamePoolBlocks(Target));
-		EXPECT_TRUE(Durin::ReserveNamePoolBlocks(Target));
-		EXPECT_TRUE(Durin::ReserveNamePoolBlocks(0));
-		EXPECT_TRUE(Durin::ReserveNamePoolBlocks(1));
-		EXPECT_FALSE(Durin::ReserveNamePoolBlocks(Before.MaxBlocks + 1));
-		EXPECT_FALSE(Durin::ReserveNamePoolBlocks(~uint32(0)));
-		const auto After = Durin::GetNamePoolStats();
-		EXPECT_EQ(After.AllocatedBlocks, Target);
-		EXPECT_EQ(After.ActiveBlocks, Before.ActiveBlocks);
-		EXPECT_EQ(After.CreatedEntries, Before.CreatedEntries);
-		EXPECT_EQ(After.EntryBytes, Before.EntryBytes);
-		EXPECT_EQ(After.AllocatedBlockBytes, uint64(Target) * After.BlockSizeBytes);
-		EXPECT_EQ(Existing.ToString(), "NamePoolPreallocationPreserved");
-	}
+		const Durin::FName Original("BeforeBulkInsertion_12");
+		const auto View = Original.GetPlainNameView();
+		std::vector<Durin::FName> Stored;
+		for (int Index = 0; Index < 4096; ++Index)
+			Stored.emplace_back("BulkName" + std::to_string(Index));
 
-	TEST(FNameTests, SamplesConcurrentInsertionAndConsumesReservedBlocks)
-	{
-		const auto Before = Durin::GetNamePoolStats();
-		const uint32 Target = Before.AllocatedBlocks + 2;
-		ASSERT_TRUE(Durin::ReserveNamePoolBlocks(Target));
-		// Enough unique payload to cross a block boundary, with no numeric suffix folding.
-		const uint32 Count = Before.BlockSizeBytes / 900 + 2;
-		std::vector<std::string> Names;
-		for (uint32 Index = 0; Index < Count; ++Index)
-			Names.push_back("NamePoolConcurrent" + std::to_string(Index) + std::string(900, 'x'));
-		std::atomic<bool> bStart{false};
-		std::jthread Writer([&] {
-			while (!bStart.load()) std::this_thread::yield();
-			for (const auto& Name : Names) { const Durin::FName Stored(Name); }
-		});
-		bStart.store(true);
-		uint64 PreviousCreated = Before.CreatedEntries;
-		for (int Sample = 0; Sample < 32; ++Sample)
+		EXPECT_EQ(View, "BeforeBulkInsertion");
+		EXPECT_EQ(Original.ToString(), "BeforeBulkInsertion_12");
+		for (size_t Index = 0; Index < Stored.size(); ++Index)
 		{
-			EXPECT_TRUE(Durin::ReserveNamePoolBlocks(Target));
-			const auto Snapshot = Durin::GetNamePoolStats();
-			EXPECT_GE(Snapshot.CreatedEntries, PreviousCreated);
-			EXPECT_LE(Snapshot.ActiveBlocks, Snapshot.AllocatedBlocks);
-			EXPECT_LE(Snapshot.EntryBytes, Snapshot.AllocatedBlockBytes);
-			for (const auto& Shard : Snapshot.DisplayShards)
-				EXPECT_LE(Shard.UsedSlots, Shard.Capacity);
-			PreviousCreated = Snapshot.CreatedEntries;
+			const auto Text = "BulkName" + std::to_string(Index);
+			EXPECT_EQ(Stored[Index].ToString(), Text);
+			EXPECT_EQ(Stored[Index], Durin::FName(Text));
 		}
-		Writer.join();
-		const auto After = Durin::GetNamePoolStats();
-		EXPECT_EQ(After.CreatedEntries, Before.CreatedEntries + Count);
-		EXPECT_GT(After.ActiveBlocks, Before.ActiveBlocks);
-		EXPECT_EQ(After.AllocatedBlocks, Target);
-		for (const auto& Name : Names) EXPECT_EQ(Durin::FName(Name).ToString(), Name);
 	}
 
 	TEST(FNameTests, CanonicalizesNoneAndExplicitOrDetectedNumbers)
@@ -306,17 +232,26 @@ namespace
 		EXPECT_FALSE(UpperNumberedName.Equals(LowerNumberedName, Durin::ENameCase::CaseSensitive));
 	}
 
-	TEST(FNameTests, RoutesDisplayEntriesAcrossTheirHashedShards)
+	TEST(FNamePoolShardTests, RehashPreservesCollidingDisplaySpellings)
 	{
-		// More entries than one shard can hold would expose accidental routing to
-		// shard zero, while the selected hashes keep the intended shards sparse.
-		ExpectNamesRoundTrip(MakeNamesAcrossDistinctDisplayShards(300));
-	}
-
-	TEST(FNameTests, PreservesEntriesWhenGrowingADisplayShard)
-	{
-		// A shard grows above 90% of its initial 256 slots.
-		ExpectNamesRoundTrip(MakeNamesForDisplayShard(511, 240));
+		// The current display table hashes folded bytes but compares exact spellings.
+		const auto Before = Durin::Private::GetNameIndexStats();
+		std::vector<std::pair<std::string, Durin::FName>> Names;
+		constexpr std::string_view Lower = "collision", Upper = "COLLISION";
+		std::string Text = std::string(Lower) + std::to_string(Before.NameCount);
+		for (unsigned Variant = 0; Variant < (1u << Lower.size()); ++Variant)
+		{
+			for (unsigned Bit = 0; Bit < Lower.size(); ++Bit)
+				Text[Bit] = (Variant & (1u << Bit)) ? Upper[Bit] : Lower[Bit];
+			Names.emplace_back(Text, Durin::FName(Text));
+		}
+		ASSERT_GT(Durin::Private::GetNameIndexStats().AllocatedBytes, Before.AllocatedBytes);
+		for (const auto& [Spelling, Name] : Names)
+		{
+			EXPECT_EQ(Name, Names.front().second);
+			EXPECT_EQ(Name.ToString(), Spelling);
+			EXPECT_EQ(Durin::FName(Spelling).GetDisplayNameEntry(), Name.GetDisplayNameEntry());
+		}
 	}
 }
 
