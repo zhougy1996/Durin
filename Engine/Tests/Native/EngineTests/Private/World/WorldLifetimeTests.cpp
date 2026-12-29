@@ -546,7 +546,8 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 		auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("VisibilityLight");
 		auto* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("VisibilityMesh");
 		// Actor visibility must not overwrite the component's independent visibility.
-		Mesh->GetStaticMeshComponent()->SetVisible(false);
+		auto* Component = Mesh->GetStaticMeshComponent();
+		Component->SetVisible(false);
 		Light->SetActorHiddenInGame(bInitiallyHidden);
 		Mesh->SetActorHiddenInGame(bInitiallyHidden);
 		Durin::Tests::FTestTransactorOwner Transactions;
@@ -561,7 +562,8 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 			EXPECT_EQ(Light->IsHidden(), bHidden);
 			EXPECT_EQ(Mesh->IsHidden(), bHidden);
 			EXPECT_EQ(Scene.Lights.contains(Light->GetLightComponent()), !bHidden);
-			EXPECT_FALSE(Mesh->GetStaticMeshComponent()->IsVisible());
+			EXPECT_FALSE(Component->IsVisible());
+			EXPECT_FALSE(Component->ShouldRender());
 		};
 		ExpectVisibility(!bInitiallyHidden);
 		ASSERT_TRUE(Transactions->Undo());
@@ -571,6 +573,8 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 		ASSERT_TRUE(Transactions->Undo());
 		ExpectVisibility(bInitiallyHidden);
 		Transactions->Reset();
+		Component->SetVisible(true);
+		EXPECT_EQ(Component->ShouldRender(), !bInitiallyHidden);
 		World->CleanupWorld();
 		Durin::MarkObjectHierarchyAsGarbage(World);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

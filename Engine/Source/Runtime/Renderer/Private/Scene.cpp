@@ -108,12 +108,10 @@ namespace Durin
 		std::unique_ptr<FPrimitiveSceneProxy> Proxy = Primitive->CreateSceneProxy();
 		if (Proxy == nullptr) return;
 		const FPrimitiveComponentId Id = Primitive->EnsurePrimitiveComponentId();
-		const AActor* Owner = Primitive->GetOwner();
-		const bool bVisible = Primitive->IsVisible() && (Owner == nullptr || !Owner->IsHidden());
 		FPrimitiveSceneProxy* Token = Proxy.get();
 		Proxy->CustomPrimitiveData = Primitive->GetCustomPrimitiveData();
 		Proxy->SetRenderParticipation(Primitive->GetRenderParticipation());
-		AddPrimitiveProxy(Id, std::move(Proxy), Primitive->GetRenderMatrix(), bVisible);
+		AddPrimitiveProxy(Id, std::move(Proxy), Primitive->GetRenderMatrix(), Primitive->ShouldRender());
 		Primitive->SceneProxy = Token;
 	}
 

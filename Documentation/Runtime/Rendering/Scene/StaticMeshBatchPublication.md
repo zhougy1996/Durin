@@ -90,6 +90,11 @@ for the independent instance-data contract.
 
 ## Capture and update rules
 
+`DPrimitiveComponent::IsVisible()` reads the component flag. `ShouldRender()`
+also accounts for a hidden owner. Initial proxy publication and later
+visibility updates use the same result. Each view selects draws from that
+published state using its own culling and pass rules.
+
 The render thread publishes dirty uniform caches before dispatch. Workers
 classify batches from the installed material and populate mesh relevance.
 Collection invalidation checks the proxies on the published meshes and

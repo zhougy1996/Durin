@@ -296,8 +296,9 @@ proxies. A subsequent draw may compile a cold pipeline. Renderer draw-cache
 invalidation remains independent of automatic warming.
 
 `CheckPSOPrecachingAndBoostPriority` submits the current IDs in one batch
-only when the component is waiting and its priority increases. Visible
-components use Highest, hidden components High and optional warming Low. The native queue selects the most urgent queued task with
+only when the component is waiting and its priority increases. Proxy creation
+requests Highest when [the component and its owner allow rendering](../Scene/StaticMeshBatchPublication.md#capture-and-update-rules)
+and High otherwise. Optional warming uses Low. The native queue selects the most urgent queued task with
 FIFO order within each ready priority queue. Promoted work joins the
 destination tail. An executing driver call is never preempted.
 

@@ -86,6 +86,8 @@ namespace Durin
 		ENGINE_API auto SetCustomPrimitiveData(uint32 First, std::span<const float> Values) -> bool;
 		auto GetCustomPrimitiveData() const -> const FPrimitiveCustomData& { return CustomPrimitiveData; }
 		auto IsVisible() const -> bool { return bVisible; }
+		// Component and owner visibility before per-view selection.
+		ENGINE_API auto ShouldRender() const -> bool;
 		auto IsSelectable() const -> bool { return bSelectable; }
 		ENGINE_API auto SetSelectable(bool bInSelectable) -> void;
 		ENGINE_API auto SetCollisionProfileName(FName ProfileName) -> bool;

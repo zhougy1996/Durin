@@ -445,6 +445,12 @@ namespace Durin
 		MarkPackageDirty();
 	}
 
+	auto DPrimitiveComponent::ShouldRender() const -> bool
+	{
+		const auto* Owner = GetOwner();
+		return IsVisible() && (!Owner || !Owner->IsHidden());
+	}
+
 	auto DPrimitiveComponent::SetVisible(bool bInVisible) -> void
 	{
 		if (bVisible == bInVisible) return;
@@ -499,7 +505,7 @@ namespace Durin
 		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
 		if (!Event.MemberProperty)
 		{
-			MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::Proxy | EPrimitiveRenderStateDirtyFlags::Visibility);
+			MarkRenderStateDirty();
 			return;
 		}
 		if (Event.MemberProperty->NamePrivate == FName("bCastShadow")
@@ -583,17 +589,10 @@ namespace Durin
 		}
 		if (!IsRegistered() || !Scene || !SceneProxy) return;
 		const FPrimitiveComponentId SceneId = EnsurePrimitiveComponentId();
-		const AActor* Owner = GetOwner();
-		const bool bPrimitiveVisible = bVisible && (Owner == nullptr || !Owner->IsHidden());
 		if (EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::Visibility))
-		{
-			Scene->UpdatePrimitiveVisibility(SceneId, bPrimitiveVisible);
-		}
-
+			Scene->UpdatePrimitiveVisibility(SceneId, ShouldRender());
 		if (EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::Transform))
-		{
 			Scene->UpdatePrimitiveTransform(SceneId, GetRenderMatrix());
-		}
 	}
 
 	auto DPrimitiveComponent::OnComponentPendingKill() -> void

@@ -2,7 +2,6 @@
 
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
-#include "Engine/Actor.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Rendering/SceneInterface.h"
@@ -60,8 +59,8 @@ namespace Durin
 	}
 	auto DPrimitiveComponent::IsPSOPrecacheReadyForProxyCreation() -> bool
 	{
-		const bool bVisible = IsVisible() && (!GetOwner() || !GetOwner()->IsHidden());
-		const bool Pending = CheckPSOPrecachingAndBoostPriority(bVisible ? EPSOPrecachePriority::Highest : EPSOPrecachePriority::High);
+		const auto Priority = ShouldRender() ? EPSOPrecachePriority::Highest : EPSOPrecachePriority::High;
+		const bool Pending = CheckPSOPrecachingAndBoostPriority(Priority);
 		return !Pending || PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::AlwaysCreate;
 	}
 	auto DPrimitiveComponent::SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy Strategy) -> void
