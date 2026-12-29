@@ -23,6 +23,7 @@ namespace Durin::MainFrame
 	private:
 		auto Reload(bool bReadDisk = true) -> void;
 		auto Describe(ISettingsForm& Form) -> void;
+		auto HasChanges() const -> bool;
 		auto CanEdit() const -> bool;
 		auto Apply(std::string& Error) -> bool;
 

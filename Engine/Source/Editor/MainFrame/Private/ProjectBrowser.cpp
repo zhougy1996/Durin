@@ -1,5 +1,6 @@
 #include "ProjectBrowser.h"
 #include "EditorToolbar.h"
+#include "MainFrameButtons.h"
 #include "Misc/StringHelper.h"
 #include "Widgets/MSearchBox.h"
 #include "Application/MonaApplication.h"
@@ -30,18 +31,6 @@ namespace Durin::MainFrame
 				return {true};
 			}
 		};
-
-		auto ProjectButton(EEditorIcon Icon, const char* Caption, std::function<void()> OnClick) -> std::shared_ptr<MButton>
-		{
-			auto Content = std::make_shared<MHorizontalBox>();
-			Content->AddChild(std::make_shared<MEditorIcon>(Icon), {},
-				{.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-			Content->AddChild(std::make_shared<MLabel>(Caption), {}, {.Vertical = EMonaAlign::Center});
-			auto Button = MNew<MButton>({.OnClick = std::move(OnClick), .Content = Content,
-				.Layout = {.Padding = {12, 5, 12, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center}});
-			Button->SetName(Caption);
-			return Button;
-		}
 
 		auto ProjectRow(const FRecentProjectInfo& Entry) -> std::shared_ptr<MWidget>
 		{
@@ -105,7 +94,7 @@ namespace Durin::MainFrame
 		View->Search->SetName("Search recent projects");
 		View->Search->SetKeepDraftOnFocusLoss(true);
 		Header->AddChild(SearchBox, FMonaBoxSize::Fill(), {.Padding = {0, 0, 12, 0}});
-		Header->AddChild(ProjectButton(EEditorIcon::DirectoryOpen, "Browse...", [Weak] {
+		Header->AddChild(MakeActionButton(EEditorIcon::DirectoryOpen, "Browse...", [Weak] {
 			Mona::FMonaApplication::Get().Defer([Weak] {
 				if (auto V = Weak.lock(); V && V->IsMounted()) V->Browse();
 			});
@@ -158,20 +147,20 @@ namespace Durin::MainFrame
 		View->Message = std::make_shared<MEllipsisLabel>("");
 		View->AddChild(View->Message, {}, {.Padding = {20, 6, 20, 6}});
 		auto Actions = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-		View->Remove = ProjectButton(EEditorIcon::Close, "Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
+		View->Remove = MakeActionButton(EEditorIcon::Close, "Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
 		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
 		View->Remove->SetStyleRole(&FMonaStyles::Tool);
 		Actions->AddChild(View->Remove, {}, {.Padding = {10, 10, 0, 10}, .Vertical = EMonaAlign::Center});
 		Actions->AddChild(std::make_shared<MLabel>(""), FMonaBoxSize::Fill());
 		if (View->Close)
 		{
-			auto Back = ProjectButton(EEditorIcon::Back, "Back", [Weak] {
+			auto Back = MakeActionButton(EEditorIcon::Back, "Back", [Weak] {
 				if (auto V = Weak.lock()) V->Close();
 			});
 			Back->SetToolTipText("Return to the current project (Esc)");
 			Actions->AddChild(Back, {}, {.Padding = {0, 10, 10, 10}});
 		}
-		View->Open = ProjectButton(EEditorIcon::Forward, "Open Project", List->Activate);
+		View->Open = MakeActionButton(EEditorIcon::Forward, "Open Project", List->Activate);
 		View->Open->SetStyleRole(&FMonaStyles::Primary);
 		Actions->AddChild(View->Open, {}, {.Padding = {0, 10, 20, 10}});
 		View->AddChild(Actions);

@@ -9,6 +9,7 @@
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/MountPaths.h"
 #include "Misc/StringHelper.h"
+#include "EditorSlider.h"
 #include "EditorToolbar.h"
 #include "Widgets/MClippingHorizontalBox.h"
 #include "Widgets/MControls.h"
@@ -51,63 +52,6 @@ namespace Durin::ContentBrowser::Private
 			}
 			return EEditorIcon::File;
 		}
-
-		class MThumbnailZoom final : public MLeafWidget
-		{
-		public:
-			std::function<void(float)> Commit;
-			auto SetSize(float Size) -> void
-			{
-				if (Size == Value) return;
-				Value = Size;
-				Invalidate(EMonaInvalidateWidgetReason::Paint);
-			}
-
-		private:
-			static constexpr float Min = FPresentationSettings::MinimumIconSize;
-			static constexpr float Max = FPresentationSettings::MaximumIconSize;
-			static constexpr float Radius = 5;
-			float Value = Min;
-			std::optional<float> Drag;
-
-			auto ComputeDesiredSize() const -> FVector2f override { return {104, 22}; }
-			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-			{
-				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
-				const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
-				const float Left = Bounds.Min.x + Radius, Right = Bounds.Max.x - Radius;
-				if (Right <= Left) return;
-				const float X = std::lerp(Left, Right, (Drag.value_or(Value) - Min) / (Max - Min));
-				const auto Accent = Style.TableRow.Selector.Tint;
-				FMonaBrush::Rounded(Style.Separator.Tint, 1).Paint(Out, {{Left, Y - 1}, {Right, Y + 1}}, Clip);
-				FMonaBrush::Rounded(Accent, 1).Paint(Out, {{Left, Y - 1}, {X, Y + 1}}, Clip);
-				FMonaBrush::Rounded(Accent, Radius).Paint(Out, {{X - Radius, Y - Radius}, {X + Radius, Y + Radius}}, Clip);
-			}
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				const bool Start = Event.Type == EMonaInput::Down;
-				const bool Done = Event.Type == EMonaInput::Up;
-				const bool Cancel = Event.Type == EMonaInput::CaptureLost || Event.IsCancel();
-				if (!Start && (!Drag || (!Done && !Cancel && Event.Type != EMonaInput::Move))) return {};
-				Invalidate(EMonaInvalidateWidgetReason::Paint);
-				const auto Point = Event.GetLocalPosition();
-				const float Width = Event.Geometry.GetLocalSize().x - 2 * Radius;
-				if (Cancel || !Point || Width <= 0)
-				{
-					Drag.reset();
-					return {.bHandled = true, .bRelease = true};
-				}
-				// Preview the thumb while dragging. Reflow and persist only on release.
-				const float Size = std::round(std::lerp(Min, Max, std::clamp((Point->x - Radius) / Width, 0.f, 1.f)));
-				if (Done)
-				{
-					Drag.reset();
-					Commit(Size);
-				}
-				else Drag = Size;
-				return {.bHandled = true, .bCapture = Start, .bRelease = Done};
-			}
-		};
 
 		class MBrowserResults final : public MVerticalBox
 		{
@@ -546,7 +490,7 @@ namespace Durin::ContentBrowser::Private
 			}
 			ProjectSelection();
 			UpdateBody(Changed);
-			ZoomTrack->SetSize(Browser.IconSize);
+			ZoomTrack->SetValue(Browser.IconSize);
 			PresentThumbnails();
 			const auto Count = Browser.SelectionState.Selected.size();
 			std::string Message = std::format("{} {}", Items.size(), Items.size() == 1 ? "item" : "items");
@@ -1428,7 +1372,8 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
 		std::shared_ptr<MTableView> Details;
 		std::shared_ptr<MComboBox> Sort;
-		std::shared_ptr<MThumbnailZoom> ZoomTrack = std::make_shared<MThumbnailZoom>();
+		std::shared_ptr<MEditorSlider> ZoomTrack = std::make_shared<MEditorSlider>(
+			FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize, 1);
 		std::shared_ptr<MBrowserGrid> Grid;
 		MListView::FSelectionIntent IntentHandler;
 		MListView::FOnMouseButtonDoubleClick DoubleClickHandler;

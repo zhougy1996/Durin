@@ -16,11 +16,14 @@ namespace Durin::MainFrame
 			.Id = PageId,
 			.Label = "Maps",
 			.Keywords = "project settings level startup game default",
-			.Description = "Select a map path to change it.",
+			.Description = "Choose the levels to load when the editor and game start.",
 			.bProject = true,
 			.Describe = [this](ISettingsForm& Form) { Describe(Form); },
 			.OnOpen = [this] { Reload(); },
 			.CanEdit = [this] { return CanEdit(); },
+			.Draft = FSettingsDraft{
+				.HasChanges = [this] { return HasChanges(); },
+				.Apply = [this](std::string& Error) { return Apply(Error); }},
 		})
 	{}
 
@@ -47,6 +50,12 @@ namespace Durin::MainFrame
 		Draft->GameDefaultMap = SavedDefaultMap;
 	}
 
+	auto FGameMapsSettingsPage::HasChanges() const -> bool
+	{
+		return Draft && (Draft->EditorStartupMap.ToSoftObjectPath() != SavedStartupMap
+			|| Draft->GameDefaultMap.ToSoftObjectPath() != SavedDefaultMap);
+	}
+
 	auto FGameMapsSettingsPage::CanEdit() const -> bool
 	{
 		const auto* Host = Editor.Get();
@@ -58,28 +67,32 @@ namespace Durin::MainFrame
 	{
 		const auto* Project = GetCurrentProject();
 		if (!Project) return Form.Note("No project is currently open.");
-		Form.Note("Project  ·  " + Project->Name, Project->ProjectFile);
 		if (!LoadError.empty()) Form.Note(LoadError);
-		Form.Note("Stop Play to edit these maps.");
-		auto Map = [&](const char* Label, auto Member, std::string Mount) {
-			Form.Asset(Label, DWorld::StaticClass(), std::move(Mount), (Draft.Get()->*Member).ToSoftObjectPath(),
+		auto Map = [&](std::string Label, auto Member, const FSoftObjectPath& Saved, std::string Mount) {
+			const auto Value = (Draft.Get()->*Member).ToSoftObjectPath();
+			if (Value != Saved) Label += "  ·  Modified";
+			Form.Section(std::move(Label));
+			Form.Asset("", DWorld::StaticClass(), std::move(Mount), Value,
 				[this, Member](const FSoftObjectPath& Path) {
 					if (!CanEdit()) return false;
 					Draft.Get()->*Member = Path;
 					return true;
 				});
 		};
-		Map("Editor startup map", &DGameMapsSettings::EditorStartupMap, Project->MountRoot);
-		Map("Game default map", &DGameMapsSettings::GameDefaultMap, {});
-		Form.Action("Revert", true, [this](std::string&) { Reload(); return true; });
-		Form.Action("Apply", Draft->EditorStartupMap.ToSoftObjectPath() != SavedStartupMap
-			|| Draft->GameDefaultMap.ToSoftObjectPath() != SavedDefaultMap,
-			[this](std::string& Error) { return Apply(Error); });
+		Map("Editor startup map", &DGameMapsSettings::EditorStartupMap, SavedStartupMap, Project->MountRoot);
+		Form.Note("Choose a level from " + Project->MountRoot + " to open with this project.");
+		Map("Game default map", &DGameMapsSettings::GameDefaultMap, SavedDefaultMap, {});
+		Form.Note("The game loads this level when no map is specified.");
+		Form.Action("Revert", HasChanges() || !LoadError.empty(), [this](std::string&) { Reload(); return true; });
 	}
 
 	auto FGameMapsSettingsPage::Apply(std::string& Error) -> bool
 	{
-		if (!CanEdit()) return false;
+		if (!CanEdit())
+		{
+			Error = "Stop Play and check that the same project is still open before applying maps.";
+			return false;
+		}
 		const auto Startup = Draft->EditorStartupMap.ToSoftObjectPath();
 		const auto Default = Draft->GameDefaultMap.ToSoftObjectPath();
 		if (!DGameMapsSettings::SaveMaps(*GetCurrentProject(),

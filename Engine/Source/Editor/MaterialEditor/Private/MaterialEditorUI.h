@@ -31,7 +31,7 @@ namespace Durin::MaterialEditor
 		size_t EntryIndex) -> void;
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
 		std::function<void(bool)> OnCompileChanged = {}) -> void;
-	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool;
+	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, bool ResetCompilation) -> bool;
 	class MMaterialStatistics final : public MVerticalBox
 	{
 	public:

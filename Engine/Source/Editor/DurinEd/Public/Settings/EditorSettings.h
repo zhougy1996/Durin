@@ -9,22 +9,40 @@ namespace Durin
 	class DClass;
 	class FSoftObjectPath;
 
+	struct FSettingsNumber
+	{
+		double Min, Max;
+		double Step = 1;
+		int Precision = 0;
+		bool Integer = false;
+		bool Slider = false;
+		std::vector<double> Presets;
+	};
+
 	// Pages describe current values and operations. The host owns controls and edit lifetimes.
 	class ISettingsForm
 	{
 	public:
 		virtual ~ISettingsForm() = default;
+		virtual auto Section(std::string Title) -> void = 0;
 		virtual auto Note(std::string Text, std::string_view Tooltip = {}) -> void = 0;
 		virtual auto Toggle(std::string Label, bool Value, std::function<bool(bool)> Save) -> void = 0;
 		virtual auto Choice(std::string Label, std::vector<std::string> Options, size_t Index,
 			std::function<bool(size_t)> Save) -> void = 0;
-		virtual auto Number(std::string Label, double Value, double Min, double Max,
-			std::function<bool(double)> Save, bool Integer = false) -> void = 0;
+		virtual auto Number(std::string Label, double Value, FSettingsNumber Format,
+			std::function<bool(double)> Save) -> void = 0;
 		virtual auto Asset(std::string Label, const DClass* ExactClass, std::string Mount,
 			const FSoftObjectPath& Value, std::function<bool(const FSoftObjectPath&)> Assign) -> void = 0;
-		virtual auto Action(std::string Label, bool Enabled, std::function<bool(std::string&)> Execute) -> void = 0;
+		virtual auto Action(std::string Label, bool Enabled, std::function<bool(std::string&)> Execute, bool Primary = false) -> void = 0;
 	};
 
+
+	// A staged page shares the same apply operation between its footer and the leave prompt.
+	struct FSettingsDraft
+	{
+		std::function<bool()> HasChanges;
+		std::function<bool(std::string&)> Apply;
+	};
 
 	struct FEditorSettingsPage
 	{
@@ -37,6 +55,7 @@ namespace Durin
 		std::function<bool()> Reset;
 		std::function<void()> OnOpen;
 		std::function<bool()> CanEdit;
+		std::optional<FSettingsDraft> Draft;
 		uint64 RegistrationId = 0;
 	};
 

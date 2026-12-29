@@ -20,8 +20,11 @@ namespace Durin::MainFrame
 		auto GetUIScale() const -> float { return UIScale; }
 		auto GetColorTheme() const -> EEditorColorTheme { return ColorTheme; }
 		auto IsWindowMaximized() const -> bool { return bWindowMaximized; }
+		auto IsFrameRateLimited() const -> bool { return bLimitFrameRate; }
+		auto SetLimitFrameRate(bool Enabled) -> void { bLimitFrameRate = Enabled; }
+		auto GetEffectiveFrameRateLimit() const -> int32 { return bLimitFrameRate ? FrameRateLimit : 0; }
 		auto GetFrameRateLimit() const -> int32 { return FrameRateLimit; }
-		auto SetFrameRateLimit(int32 FPS) -> void { FrameRateLimit = std::max(0, FPS); }
+		auto SetFrameRateLimit(int32 FPS) -> void { FrameRateLimit = std::max(1, FPS); }
 		auto IsBackgroundFrameRateLimited() const -> bool { return bLimitBackgroundFrameRate; }
 		auto SetLimitBackgroundFrameRate(bool bEnabled) -> void { bLimitBackgroundFrameRate = bEnabled; }
 		auto GetBackgroundFrameRateLimit() const -> int32 { return BackgroundFrameRateLimit; }
@@ -44,7 +47,8 @@ namespace Durin::MainFrame
 	private:
 		bool bWindowMaximized = true;
 		bool bVSyncEnabled = true;
-		int32 FrameRateLimit = 0;
+		bool bLimitFrameRate = false;
+		int32 FrameRateLimit = 60;
 		bool bLimitBackgroundFrameRate = true;
 		int32 BackgroundFrameRateLimit = 30;
 		int32 WindowWidth = 1280;

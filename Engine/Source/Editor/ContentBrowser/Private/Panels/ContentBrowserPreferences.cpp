@@ -75,10 +75,17 @@ namespace Durin::ContentBrowser::Private
 				return ApplyPreferences(Next);
 			};
 		};
+		Form.Section("View");
 		Form.Choice("View mode", {"Grid", "Details"}, Current.ViewMode, Edit(&FPresentationSettings::ViewMode));
-		Form.Number("Thumbnail size (px)", Current.IconSize, FPresentationSettings::MinimumIconSize,
-			FPresentationSettings::MaximumIconSize, Edit(&FPresentationSettings::IconSize));
-		Form.Toggle("Lock Ctrl + wheel resizing", Current.bIconSizeLocked, Edit(&FPresentationSettings::bIconSizeLocked));
+		if (Current.ViewMode == static_cast<uint8>(EContentBrowserViewMode::Grid))
+		{
+			Form.Number("Thumbnail size (px)", Current.IconSize,
+				{.Min = FPresentationSettings::MinimumIconSize, .Max = FPresentationSettings::MaximumIconSize,
+					.Precision = 1, .Slider = true},
+				Edit(&FPresentationSettings::IconSize));
+			Form.Toggle("Lock Ctrl + wheel resizing", Current.bIconSizeLocked, Edit(&FPresentationSettings::bIconSizeLocked));
+		}
+		Form.Section("Files and assets");
 		Form.Toggle("Show hidden files and folders", Current.bShowHiddenFiles, Edit(&FPresentationSettings::bShowHiddenFiles));
 		Form.Toggle("Automatically save pasted assets", Current.bSaveAssetsOnPaste, Edit(&FPresentationSettings::bSaveAssetsOnPaste));
 	}

@@ -11,6 +11,7 @@ namespace Durin
 	auto FEditorSettingsRegistry::Register(FEditorSettingsPage Page) -> uint64
 	{
 		if (Page.Id.empty() || Page.Label.empty() || !Page.Describe
+			|| (Page.Draft && (!Page.Draft->HasChanges || !Page.Draft->Apply))
 			|| std::ranges::find(Pages, Page.Id, &FEditorSettingsPage::Id) != Pages.end())
 			return 0;
 		const uint64 Handle = NextHandle++;

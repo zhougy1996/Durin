@@ -28,7 +28,8 @@ namespace Durin::MainFrame
 			for (float Y = 6; Y < 540; Y += 12)
 				for (float X = 6; X < 960; X += 24)
 					for (const auto& Entry : Root.GetBubblePath({X, Y}))
-						if (auto Button = std::dynamic_pointer_cast<MButton>(Entry.Widget); Button && Button->GetCaption() == Caption)
+						if (auto Button = std::dynamic_pointer_cast<MButton>(Entry.Widget); Button &&
+							(Button->GetCaption() == Caption || Button->GetName() == FName(Caption)))
 							return Button;
 			return {};
 		}

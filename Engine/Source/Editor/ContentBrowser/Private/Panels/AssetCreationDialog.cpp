@@ -45,24 +45,23 @@ namespace Durin::ContentBrowser::Private
 			Name->Submit = [Weak = std::weak_ptr(Prompt)] { if (auto P = Weak.lock()) P->bSubmit = true; };
 			std::string Directory = Invocation.Context.VirtualDirectory;
 			if (!Directory.ends_with('/')) Directory += '/';
-			auto Form = MWorkspaceDialogForm::Create(Prompt, 460, 224);
-			auto Body = std::make_shared<MVerticalBox>();
-			Body->AddChild(std::make_shared<MWrappedLabel>(Directory, &FMonaStyles::Caption));
-			Body->AddChild(std::make_shared<MLabel>("Name"), {}, {.Padding = {0, 8, 0, 4}});
-			Body->AddChild(Name);
-			auto Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
-			Body->AddChild(Issue, {}, {.Padding = {0, 6, 0, 0}});
+			auto Form = MWorkspaceDialogForm::Create(Prompt, 460, 240, MWorkspaceDialogForm::EKind::Edit);
+			const auto Folder = Directory == "/" ? Directory : Directory.substr(0, Directory.size() - 1);
+			auto Location = std::make_shared<MEllipsisLabel>("Folder: " + Folder, &FMonaStyles::Caption);
+			Location->SetMiddleEllipsis(true, '/');
+			Form->AddChild(Location, {}, {.Padding = {16, 0, 16, 4}});
+			Name->SetName("Asset name");
+			auto Field = std::make_shared<MHorizontalBox>();
+			Field->AddChild(std::make_shared<MLabel>("Name"), {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			Field->AddChild(Name, FMonaBoxSize::Fill());
+			Form->AddChild(Field, {}, {.Padding = {16, 0, 16, 6}});
+			auto Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
 			auto Scroll = std::make_shared<MScrollBox>();
-			Scroll->AddChild(Body);
-			Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
-			auto Buttons = std::make_shared<MHorizontalBox>();
+			Scroll->AddChild(Issue);
+			Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 			auto Create = MNew<MButton>({.Caption = "Create", .OnClick = Name->Submit});
-			Create->SetStyleRole(&FMonaStyles::Primary);
-			Buttons->AddChild(Create);
-			Buttons->AddChild(MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(Prompt)] {
-				if (auto P = Weak.lock()) P->bCancelled = true;
-			}}), {}, {.Padding = {8, 0, 0, 0}});
-			Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+			Prompt->InitialFocus = Name;
+			Form->AddActions(Create);
 
 			auto Window = std::make_shared<MWindow>();
 			Window->SetTitle(Prompt->Title);
@@ -70,7 +69,7 @@ namespace Durin::ContentBrowser::Private
 			std::string CreatedPath, ClassName;
 			bool WasAllowed = false;
 			const auto& Host = Invocation.Host;
-			const bool Opened = Mounted && App.AddModalWindow(Window, {.Parent = Parent, .InitialFocus = Name, .OnTick = [&] {
+			const bool Opened = Mounted && App.AddModalWindow(Window, {.Parent = Parent, .InitialFocus = Prompt->InitialFocus, .OnTick = [&] {
 				if (Prompt->bCancelled || Host.IsExpired() || Provider.expired()) return Window->RequestDestroyWindow();
 				const bool Changed = std::exchange(Prompt->bNameChanged, false);
 				const bool Submit = std::exchange(Prompt->bSubmit, false);
@@ -93,6 +92,7 @@ namespace Durin::ContentBrowser::Private
 					}
 					if (Error.empty()) Error = "Could not create the asset.";
 				}
+				Scroll->ScrollBy(-Scroll->GetOffset());
 				Issue->SetText(std::move(Error));
 			}});
 			if (!Opened)
@@ -144,7 +144,7 @@ namespace Durin::ContentBrowser
 	auto RegisterAssetCreation(FAssetCreationDescriptor Descriptor, std::string& OutError) -> FScopedExtensionRegistration
 	{
 		return Private::RegisterAssetCreationWithMount(std::move(Descriptor), OutError, [](const auto& Window, const auto& Content) {
-			return MountEditorWindow(Window, Content, {460, 224}, {320, 180});
+			return MountEditorWindow(Window, Content, {460, 240}, {320, 220});
 		});
 	}
 }

@@ -41,6 +41,7 @@ namespace Durin::MainFrame
 			Panel->SetCloseRequestHandler([this] { RequestClose(); });
 			Window = std::move(Panel);
 		}
+		else Window->SetTitle(Title);
 		if (Focus != Window->GetNativeWindow()) Previous = Focus;
 		Reveal(Window);
 		return true;
@@ -52,6 +53,13 @@ namespace Durin::MainFrame
 		PendingClose = std::make_shared<bool>();
 		Mona::FMonaApplication::Get().Defer([this, Request = std::weak_ptr(PendingClose)] {
 			if (Request.expired()) return;
+			const bool Allowed = !CanClose || CanClose();
+			if (Request.expired()) return;
+			if (!Allowed)
+			{
+				PendingClose.reset();
+				return;
+			}
 			auto Target = Previous.lock();
 			const bool Restore = Window->GetNativeWindow()->IsFocused();
 			Close();

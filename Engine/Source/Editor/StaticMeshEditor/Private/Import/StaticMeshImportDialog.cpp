@@ -18,6 +18,7 @@
 #include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
 #include "Editor/EditorWindowPresentation.h"
+#include "Framework/WorkspaceDialogForm.h"
 #include "Widgets/MWindow.h"
 #include "Application/MonaApplication.h"
 #include "Misc/Clipboard.h"
@@ -92,13 +93,13 @@ namespace Durin::StaticMeshEditor
 		Root->Cancel = [Weak] {
 			if (auto Self = Weak.lock(); Self && !Self->Operation) Self->bCloseRequested = true;
 		};
-		Scroll = std::make_shared<MScrollBox>(6.f);
+		auto Scroll = std::make_shared<MScrollBox>(6.f);
 		Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 6}});
 		auto Fields = std::make_shared<MVerticalBox>();
 		Form = Fields;
 		Scroll->AddChild(Fields);
 		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only", &FMonaStyles::Heading));
-		Fields->AddChild(std::make_shared<MLabel>("Use Scene Source to import a scene with materials and textures."));
+		Fields->AddChild(std::make_shared<MWrappedLabel>("Use Scene Source to import a scene with materials and textures.", &FMonaStyles::Caption));
 		auto SourceRow = std::make_shared<MHorizontalBox>();
 		auto Source = std::make_shared<MEllipsisLabel>(TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
 			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
@@ -147,16 +148,17 @@ namespace Durin::StaticMeshEditor
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
 		}}));
 		Fields->AddChild(DestinationRow);
-		Scroll->AddChild(Status = std::make_shared<MWrappedLabel>(""));
-		auto Actions = std::make_shared<MHorizontalBox>();
-		Actions->AddChild(Submit = MNew<MButton>({.Caption = "Import Static Mesh", .OnClick = [Weak] {
+		Status = std::make_shared<MEllipsisLabel>("");
+		Root->AddChild(Status, {}, {.Padding = {16, 0, 16, 8}});
+		Submit = MNew<MButton>({.Caption = "Import Static Mesh", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
-		}}));
-		Actions->AddChild(Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = Root->Cancel}), {}, {.Padding = {8, 0, 0, 0}});
-		Actions->AddChild(MNew<MButton>({.Caption = "Copy message", .OnClick = [Text = Status] {
+		}});
+		Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = Root->Cancel});
+		auto Copy = MNew<MButton>({.Caption = "Copy message", .OnClick = [Text = Status] {
 			Clipboard::Copy(Text->GetText());
-		}}), {}, {.Padding = {8, 0, 0, 0}});
-		Root->AddChild(Actions, {}, {.Padding = {16, 0, 16, 12}});
+		}});
+		Copy->SetStyleRole(&FMonaStyles::Tool);
+		AddDialogFooter(*Root, Cancel, Submit, Copy);
 		return Root;
 	}
 
@@ -362,7 +364,6 @@ namespace Durin::StaticMeshEditor
 
 	auto FStaticMeshImportDialog::SetError(std::string Message) -> void
 	{
-		if (Scroll) Scroll->RevealRow(1);
 		LastError = Message;
 		Callbacks.Report(std::move(Message));
 	}

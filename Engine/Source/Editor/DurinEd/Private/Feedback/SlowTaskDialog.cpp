@@ -4,6 +4,7 @@
 #include "CoreGlobals.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/EditorWindowPresentation.h"
+#include "Framework/WorkspaceDialogForm.h"
 #include "Misc/Time.h"
 #include "Templates/SmartPointers.h"
 #include "Widgets/MControls.h"
@@ -27,11 +28,8 @@ namespace Durin
 			Scroll->AddChild(Text);
 			AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {18, 14, 18, 8}});
 			AddChild(Track, {}, {.Padding = {22, 0, 22, 12}});
-			auto Footer = std::make_shared<MHorizontalBox>();
-			Footer->AddChild(Elapsed, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 			Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(SharedThis(this))] { if (auto View = Weak.lock()) View->RequestCancel(); }});
-			Footer->AddChild(Cancel);
-			AddChild(Footer, {}, {.Padding = {18, 0, 18, 14}});
+			AddDialogFooter(*this, Cancel, {}, Elapsed);
 		}
 
 		auto RequestCancel() -> void

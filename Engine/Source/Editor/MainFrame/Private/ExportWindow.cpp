@@ -1,6 +1,8 @@
 #include "ExportWindow.h"
 #include "Application/MonaApplication.h"
 #include "GameExport.h"
+#include "MainFrameButtons.h"
+#include "Misc/Clipboard.h"
 #include "Misc/Paths.h"
 
 #include "HAL/PlatformProcess.h"
@@ -20,8 +22,7 @@ namespace Durin::MainFrame
 			if (Error) return {};
 			const auto Path = Temp / "DurinExports"
 				/ std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-			const auto Text = Path.generic_u8string();
-			return {Text.begin(), Text.end()};
+			return FilePathToUtf8(Path);
 		}
 	}
 
@@ -38,6 +39,8 @@ namespace Durin::MainFrame
 		};
 		std::shared_ptr<MExportForm> Root;
 		std::shared_ptr<MWrappedLabel> Message;
+		std::shared_ptr<MScrollBox> Details;
+		std::shared_ptr<MButton> Copy;
 
 		auto Phase() const -> EPhase
 		{
@@ -48,16 +51,39 @@ namespace Durin::MainFrame
 
 		auto ShowMessage() -> void
 		{
-			Message->SetText(Owner.Message.empty() ? "Preview checks the configuration without building or writing files." : Owner.Message);
+			Details->ScrollBy(-Details->GetOffset());
+			Copy->SetCollapsed(Confirming || Owner.Message.empty());
+			if (Confirming)
+			{
+				Message->SetText(Owner.Options.Output);
+				return;
+			}
+			if (!Owner.Message.empty())
+			{
+				Message->SetText(Owner.Message);
+				return;
+			}
+			std::string Plan = Owner.Options.Configuration ? "Release" : "Debug";
+			Plan += "  ·  Stage game files";
+			if (Owner.Options.Verify) Plan += "  ·  Verify startup";
+			if (Owner.Options.Archive) Plan += "  ·  Create Game.zip";
+			Message->SetText(Plan + "\nPreview checks the configuration without building or writing files.");
 		}
 
 		auto Validate() -> bool
 		{
 			if (Owner.Worker.joinable()) return false;
 			Owner.Options.Project = FPaths::ProjectFile();
-			if (!Owner.Options.Project.empty() && FilePathFromUtf8(Owner.Options.Output).is_absolute()) return true;
+			const auto Path = FilePathFromUtf8(Owner.Options.Output);
+			std::error_code Error;
+			std::string Problem;
+			if (Owner.Options.Project.empty()) Problem = "Open a project first.";
+			else if (!Path.is_absolute()) Problem = "Enter an absolute path or choose New path.";
+			else if (std::filesystem::exists(Path, Error)) Problem = "This directory already exists. Choose New path or enter an unused location.";
+			else if (Error) Problem = "Cannot check the destination. " + Error.message();
+			else return true;
 			Owner.Status = "Cannot export";
-			Owner.SetMessage(Owner.Options.Project.empty() ? "Open a project first." : "Enter an absolute path for a new export directory.");
+			Owner.SetMessage(std::move(Problem));
 			return false;
 		}
 
@@ -65,9 +91,9 @@ namespace Durin::MainFrame
 		{
 			if (!Confirming) return;
 			Confirming = false;
-			if (Validate() && Owner.CanSave())
+			if (Validate())
 			{
-				const bool Saved = Owner.SaveAll();
+				const bool Saved = Owner.CanSave() && Owner.SaveAll();
 				if (Owner.View.get() != this) return;
 				if (Saved && Owner.CanSave()) Owner.Start(false);
 				else
@@ -90,6 +116,16 @@ namespace Durin::MainFrame
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MExportForm>();
+			auto Header = std::make_shared<MHorizontalBox>();
+			Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Vertical = EMonaAlign::Center});
+			Header->AddChild(std::make_shared<MLabel>("Export Game", &FMonaStyles::Heading), {}, {.Padding = {8, 0, 12, 0}});
+			const auto Project = FilePathToUtf8(FilePathFromUtf8(FPaths::ProjectFile()).filename());
+			Header->AddChild(std::make_shared<MEllipsisLabel>(Project, &FMonaStyles::Caption), FMonaBoxSize::Fill());
+			Root->AddChild(Header, {}, {.Padding = {18, 12, 18, 12}});
+			auto Panel = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Form = std::make_shared<MVerticalBox>();
+			Panel->AddChild(Form, FMonaBoxSize::Fill(), {.Padding = {18, 10, 18, 12}});
+			Root->AddChild(Panel);
 			auto Choices = std::make_shared<MHorizontalBox>();
 			Choices->AddChild(std::make_shared<MLabel>("Configuration"), {}, {.Vertical = EMonaAlign::Center});
 			auto Configuration = MNew<MComboBox>(MComboBox::FArguments{}.Options({"Debug", "Release"})
@@ -108,12 +144,14 @@ namespace Durin::MainFrame
 			};
 			auto Verify = Option("Verify startup", &FOptions::Verify);
 			auto Archive = Option("Create archive", &FOptions::Archive);
+			Verify->SetToolTipText("Launch the exported game briefly to check startup.");
+			Archive->SetToolTipText("Package the delivery folder as Game.zip.");
 			Choices->AddChild(Verify);
 			Choices->AddChild(Archive, {}, {.Padding = {10, 0, 0, 0}});
-			Root->AddChild(Choices, {}, {.Padding = {12, 12, 12, 8}});
+			Form->AddChild(Choices, {}, {.Padding = {0, 0, 0, 12}});
 
 			auto Path = std::make_shared<MHorizontalBox>();
-			Path->AddChild(std::make_shared<MLabel>("New export directory"), {}, {.Vertical = EMonaAlign::Center});
+			Form->AddChild(std::make_shared<MLabel>("Export destination"), {}, {.Padding = {0, 0, 0, 4}});
 			auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Options.Output; });
 			auto Output = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Value, EMonaTextCommit) {
 				auto V = Weak.lock();
@@ -122,68 +160,89 @@ namespace Durin::MainFrame
 				return true;
 			});
 			Output->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Phase() != EPhase::Ready; }, true));
+			Output->SetName("Export destination");
 			Output->SetToolTipText("Enter an absolute path to a directory that does not exist yet.");
-			Path->AddChild(Output, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
-			auto Fresh = MNew<MButton>({.Caption = "New path", .OnClick = [Weak] {
+			Path->AddChild(Output, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
+			auto Fresh = MakeActionButton(EEditorIcon::Reset, "New path", [Weak] {
 				if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.Output, NewDirectory());
-			}});
+			});
 			Fresh->SetToolTipText("Suggest a fresh temporary directory without creating it.");
 			Path->AddChild(Fresh);
-			Root->AddChild(Path, {}, {.Padding = {12, 0, 12, 10}});
+			Form->AddChild(Path);
+			Form->AddChild(std::make_shared<MWrappedLabel>("Use an absolute path to a new directory. New path suggests a temporary location.",
+				&FMonaStyles::Caption), {}, {.Padding = {0, 4, 0, 0}});
 
 			auto Status = std::make_shared<MLabel>(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 				auto V = Weak.lock();
 				if (!V) return {};
-				if (V->Confirming) return "Confirm export";
+				if (V->Confirming) return "Confirm destination";
 				return V->Phase() == EPhase::Cancelling ? "Cancelling..." : V->Owner.Status;
 			}), &FMonaStyles::Heading);
-			Root->AddChild(Status, {}, {.Padding = {12, 2, 12, 4}});
-			auto Scroll = std::make_shared<MScrollBox>();
+			auto ResultRow = std::make_shared<MHorizontalBox>();
+			ResultRow->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Activity), {},
+				{.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			ResultRow->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+			Copy = MakeActionButton(EEditorIcon::List, "Copy details", [Weak] {
+				if (auto V = Weak.lock()) Clipboard::Copy(V->Owner.Message);
+			});
+			Copy->SetStyleRole(&FMonaStyles::Tool);
+			ResultRow->AddChild(Copy);
+			Root->AddChild(ResultRow, {}, {.Padding = {18, 10, 18, 4}});
+			Details = std::make_shared<MScrollBox>();
 			Message = std::make_shared<MWrappedLabel>("");
 			ShowMessage();
-			Scroll->AddChild(Message);
-			Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 4}});
+			Details->AddChild(Message);
+			Root->AddChild(Details, FMonaBoxSize::Fill(), {.Padding = {18, 0, 18, 10}});
 
-			auto Warning = std::make_shared<MWrappedLabel>("Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.");
-			Root->AddChild(Warning, {}, {.Padding = {12, 0, 12, 6}});
+			Root->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+			auto Warning = std::make_shared<MWrappedLabel>("Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.",
+				&FMonaStyles::Alert);
+			Root->AddChild(Warning, {}, {.Padding = {18, 8, 18, 0}});
 			auto Buttons = std::make_shared<MHorizontalBox>();
-			Buttons->AddChild(MNew<MButton>({.Caption = "Preview", .OnClick = [Weak] {
-				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready)
-				{
-					if (V->Validate()) V->Owner.Start(true);
-				}
-			}}));
+			auto Preview = MakeActionButton(EEditorIcon::Search, "Preview", [Weak] {
+				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready && V->Validate()) V->Owner.Start(true);
+			});
 			auto CanSave = TAttribute<bool>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V && V->Owner.CanSave();
 			});
-			auto Export = MNew<MButton>({.Caption = "Export...", .OnClick = [Weak] {
+			auto Blocked = std::make_shared<MWrappedLabel>(CanSave.Transform([](bool Allowed) -> std::string {
+				return Allowed ? "" : "Finish pending edits to export.";
+			}), &FMonaStyles::Alert);
+			Buttons->AddChild(Blocked, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+			Buttons->AddChild(Preview);
+			auto Export = MakeActionButton(EEditorIcon::Forward, "Export...", [Weak] {
 				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready)
 				{
 					V->Confirming = V->Validate() && V->Owner.CanSave();
+					if (V->Confirming) V->ShowMessage();
 				}
-			}});
+			});
 			Export->SetEnabled(CanSave);
 			Export->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Export, {}, {.Padding = {8, 0, 0, 0}});
 			auto Consent = std::make_shared<MHorizontalBox>();
-			auto Save = MNew<MButton>({.Caption = "Save All and Export", .OnClick = [Weak] {
+			auto Save = MakeActionButton(EEditorIcon::Save, "Save All and Export", [Weak] {
 				Mona::FMonaApplication::Get().Defer([Weak] {
 					if (auto V = Weak.lock()) V->ExportAfterSave();
 				});
-			}});
+			});
 			Save->SetEnabled(CanSave);
 			Save->SetStyleRole(&FMonaStyles::Primary);
-			Consent->AddChild(Save);
-			Consent->AddChild(MNew<MButton>({.Caption = "Cancel export", .OnClick = [Weak] {
-				if (auto V = Weak.lock()) V->Confirming = false;
-			}}), {}, {.Padding = {8, 0, 0, 0}});
-			auto Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
+			Consent->AddChild(MakeActionButton(EEditorIcon::Back, "Back", [Weak] {
+				if (auto V = Weak.lock())
+				{
+					V->Confirming = false;
+					V->ShowMessage();
+				}
+			}));
+			Consent->AddChild(Save, {}, {.Padding = {8, 0, 0, 0}});
+			auto Cancel = MakeActionButton(EEditorIcon::Close, "Cancel", [Weak] {
 				if (auto V = Weak.lock()) V->Owner.Worker.request_stop();
-			}});
-			for (const auto& Row : {Buttons, Consent})
-				Root->AddChild(Row, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});
-			Root->AddChild(Cancel, {}, {.Padding = {12, 0, 12, 12}, .Horizontal = EMonaAlign::End});
+			});
+			Root->AddChild(Buttons, {}, {.Padding = {18, 10, 18, 12}});
+			Root->AddChild(Consent, {}, {.Padding = {18, 10, 18, 12}, .Horizontal = EMonaAlign::End});
+			Root->AddChild(Cancel, {}, {.Padding = {18, 10, 18, 12}, .Horizontal = EMonaAlign::End});
 			Root->Phase.Assign(*Root, TAttribute<std::optional<EPhase>>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V ? V->Phase() : EPhase::Ready;
@@ -315,6 +374,7 @@ namespace Durin::MainFrame
 			});
 		// Only publish completion after the client validates the terminal event and process exit.
 		std::lock_guard Lock(Mutex);
+		if (Terminal.empty()) Terminal = Code == 130 ? "Export cancelled." : std::format("Export worker exited with code {}.", Code);
 		Progress = Phases + Terminal;
 		Result = Code == 0 ? (Preview ? "Preview complete" : "Export complete")
 			: Code == 130 ? "Cancelled" : "Failed";

@@ -24,7 +24,10 @@ namespace Durin::MainFrame
 			Settings.SetColorTheme(Display.GetView("ColorTheme").GetString("Dark") == "Light"
 				? EEditorColorTheme::Light : EEditorColorTheme::Dark);
 			Settings.SetWindowMaximized(Display.GetView("WindowMaximized").GetBool(true));
-			Settings.SetFrameRateLimit(static_cast<int32>(std::clamp<int64>(Display.GetView("FrameRateLimit").GetInt(0), 0, std::numeric_limits<int32>::max())));
+			const auto Limit = Display.GetView("FrameRateLimit").GetInt(0);
+			Settings.SetLimitFrameRate(Limit > 0);
+			const auto Preferred = Limit > 0 ? Limit : Display.GetView("LastFrameRateLimit").GetInt(FMainFrameSettings{}.GetFrameRateLimit());
+			Settings.SetFrameRateLimit(static_cast<int32>(std::clamp<int64>(Preferred, 1, std::numeric_limits<int32>::max())));
 			Settings.SetVSyncEnabled(Display.GetView("VSyncEnabled").GetBool(true));
 			Settings.SetLimitBackgroundFrameRate(Display.GetView("LimitBackgroundFrameRate").GetBool(true));
 			Settings.SetBackgroundFrameRateLimit(static_cast<int32>(std::clamp<int64>(
@@ -42,7 +45,7 @@ namespace Durin::MainFrame
 	{
 		if (Engine)
 		{
-			Engine->SetFrameRateLimit(Settings.GetFrameRateLimit());
+			Engine->SetFrameRateLimit(Settings.GetEffectiveFrameRateLimit());
 			Engine->SetBackgroundFrameRateLimit(Settings.GetEffectiveBackgroundFrameRateLimit());
 		}
 		if (auto* Renderer = Mona::FMonaApplication::Get().GetRenderer())
@@ -83,7 +86,9 @@ namespace Durin::MainFrame
 		Display.SetChildValue("ColorTheme", ColorTheme == EEditorColorTheme::Light ? "Light" : "Dark");
 		Display.SetChildValue("WindowMaximized", bWindowMaximized);
 		Display.SetChildValue("VSyncEnabled", bVSyncEnabled);
-		Display.SetChildValue("FrameRateLimit", FrameRateLimit);
+		// Keep zero as the unlimited value for existing settings readers.
+		Display.SetChildValue("FrameRateLimit", GetEffectiveFrameRateLimit());
+		if (!bLimitFrameRate) Display.SetChildValue("LastFrameRateLimit", FrameRateLimit);
 		Display.SetChildValue("LimitBackgroundFrameRate", bLimitBackgroundFrameRate);
 		Display.SetChildValue("BackgroundFrameRateLimit", BackgroundFrameRateLimit);
 		if (!Document.SaveToFile(FPaths::LaunchConfigsDir() + MainFrameSettingsFileName))

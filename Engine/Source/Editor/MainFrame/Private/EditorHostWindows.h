@@ -25,6 +25,7 @@ namespace Durin::MainFrame
 			FVector2f Desired = {840, 460}, FVector2f Minimum = {620, 240}) -> bool;
 		auto IsOpen() const -> bool { return Window != nullptr; }
 		auto RequestClose() -> void;
+		std::function<bool()> CanClose;
 		std::function<void()> OnClosed;
 		auto Close() -> void;
 

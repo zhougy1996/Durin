@@ -255,7 +255,7 @@ namespace Durin::ContentBrowser
 			.ReportError = [&](std::string Message) { ADD_FAILURE() << Message; }};
 		Dialog.Run(Invocation, {[&] { Dialog.Type("Discard"); Dialog.Press(EKey::Escape); }});
 		Dialog.Run(Invocation, {[&] { Dialog.App.OnWindowCloseRequested(Dialog.App.GetActiveModalWindow()->GetNativeWindow()); }});
-		Dialog.Run(Invocation, {[&] { Dialog.Press(EKey::Tab); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
+		Dialog.Run(Invocation, {[&] { Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
 		EXPECT_EQ(Creations, 0);
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
 
@@ -307,7 +307,7 @@ namespace Durin::ContentBrowser
 		Dialog.Run(Invocation, {
 			[&] { Allowed = false; Dialog.Press(EKey::Enter); },
 			[&] { EXPECT_EQ(Attempts, 0); Allowed = true; Dialog.Press(EKey::Enter); },
-			[&] { EXPECT_EQ(Attempts, 1); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
+			[&] { EXPECT_EQ(Attempts, 1); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
 		EXPECT_EQ(Attempts, 2);
 		Dialog.Run(Invocation, {[&] { Lifetime.reset(); Dialog.Press(EKey::Enter); }});
 		Invocation.Host = {};
