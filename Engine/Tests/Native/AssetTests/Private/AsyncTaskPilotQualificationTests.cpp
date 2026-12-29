@@ -256,8 +256,6 @@ namespace
 					});
 			}
 			for (uint32 Index = 0; Index < BatchSize; ++Index) Results[Index] = Requests[Index].Wait();
-			// Wait() can publish before task-body return in the legacy API. Retire
-			// all reads and reach scheduler quiescence before the next measured batch.
 			FinishMeasurement(Package, Start, Batch >= WarmupBatches);
 			for (uint32 Index = 0; Index < BatchSize; ++Index)
 			{
@@ -268,10 +266,6 @@ namespace
 			}
 			Package.RetainedResultBytes = RangeBytes * BatchSize;
 			Resource->Retire();
-			const auto Deadline = FClock::now() + std::chrono::seconds(5);
-			while (GetTrackedTaskCount() && FClock::now() < Deadline)
-				std::this_thread::yield();
-			ASSERT_EQ(GetTrackedTaskCount(), 0u);
 		}
 		Package.Print("package_64k_read_xor");
 

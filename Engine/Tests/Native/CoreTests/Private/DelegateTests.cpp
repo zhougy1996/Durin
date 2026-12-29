@@ -196,25 +196,25 @@ namespace Durin
 		EXPECT_EQ(13, Moved.Execute(3));
 	}
 
-	TEST(FMulticastDelegateTests, PreservesOrderAndSupportsEveryBindingKind)
+	TEST(FMulticastDelegateTests, InvokesEachBindingKindOnce)
 	{
 		TMulticastDelegate<void(int)> Delegate;
 		std::vector<int> StaticValues;
 		GStaticBroadcastValues = &StaticValues;
 		FDelegateTestReceiver RawReceiver;
 		auto SharedReceiver = std::make_shared<FDelegateTestReceiver>();
-		std::vector<int> Order;
+		std::vector<int> LambdaValues;
 
 		Delegate.AddStatic(&RecordStaticValue);
 		Delegate.AddRaw(&RawReceiver, &FDelegateTestReceiver::Record);
 		Delegate.AddSP(SharedReceiver, &FDelegateTestReceiver::RecordConst);
-		Delegate.AddLambda([&Order](int Value) { Order.push_back(Value); });
+		Delegate.AddLambda([&LambdaValues](int Value) { LambdaValues.push_back(Value); });
 		Delegate.Broadcast(5);
 
 		EXPECT_EQ(std::vector<int>{ 5 }, StaticValues);
 		EXPECT_EQ(std::vector<int>{ 5 }, RawReceiver.Values);
 		EXPECT_EQ(std::vector<int>{ 5 }, SharedReceiver->ConstValues);
-		EXPECT_EQ(std::vector<int>{ 5 }, Order);
+		EXPECT_EQ(std::vector<int>{ 5 }, LambdaValues);
 		GStaticBroadcastValues = nullptr;
 	}
 
@@ -227,7 +227,6 @@ namespace Durin
 		Delegate.AddRaw(&FirstReceiver, &FDelegateTestReceiver::Record);
 		Delegate.AddRaw(&SecondReceiver, &FDelegateTestReceiver::Record);
 
-		EXPECT_EQ(3u, Delegate.Num());
 		EXPECT_TRUE(Delegate.Remove(FirstHandle));
 		EXPECT_FALSE(Delegate.Remove(FirstHandle));
 		EXPECT_EQ(1u, Delegate.RemoveAll(&FirstReceiver));
@@ -237,79 +236,57 @@ namespace Durin
 
 		Delegate.Clear();
 		EXPECT_FALSE(Delegate.IsBound());
-		EXPECT_EQ(0u, Delegate.Num());
 	}
 
-	TEST(FMulticastDelegateTests, ExpiredWeakBindingsAreSkippedAndCompacted)
+	TEST(FMulticastDelegateTests, ExpiredWeakBindingsAreSkipped)
 	{
 		TMulticastDelegate<void(int)> Delegate;
 		auto Receiver = std::make_shared<FDelegateTestReceiver>();
 		Delegate.AddSP(Receiver, &FDelegateTestReceiver::Record);
-		EXPECT_EQ(1u, Delegate.Num());
+		EXPECT_TRUE(Delegate.IsBound());
 
 		Receiver.reset();
 		EXPECT_FALSE(Delegate.IsBound());
 		Delegate.Broadcast(1);
-		EXPECT_EQ(0u, Delegate.Num());
 	}
 
-	TEST(FMulticastDelegateTests, RemovalSkipsPendingCallAndAdditionWaitsForNextBroadcast)
+	TEST(FMulticastDelegateTests, FirstListenerCanRemoveTheOther)
 	{
 		TMulticastDelegate<void()> Delegate;
-		std::vector<int> Calls;
-		FDelegateHandle SecondHandle;
-		bool bAddedThird = false;
-
-		Delegate.AddLambda([&]() {
-			Calls.push_back(1);
-			Delegate.Remove(SecondHandle);
-			if (!bAddedThird)
-			{
-				bAddedThird = true;
-				Delegate.AddLambda([&Calls]() { Calls.push_back(3); });
-			}
-		});
-		SecondHandle = Delegate.AddLambda([&Calls]() { Calls.push_back(2); });
-
+		FDelegateHandle First, Second;
+		int Calls = 0;
+		First = Delegate.AddLambda([&] { ++Calls; EXPECT_TRUE(Delegate.Remove(Second)); });
+		Second = Delegate.AddLambda([&] { ++Calls; EXPECT_TRUE(Delegate.Remove(First)); });
 		Delegate.Broadcast();
-		EXPECT_EQ((std::vector<int>{ 1 }), Calls);
-		Calls.clear();
-		Delegate.Broadcast();
-		EXPECT_EQ((std::vector<int>{ 1, 3 }), Calls);
+		EXPECT_EQ(1, Calls);
 	}
 
-	TEST(FMulticastDelegateTests, NestedBroadcastObservesLatestState)
+	TEST(FMulticastDelegateTests, OnlyNestedBroadcastSeesNewListener)
 	{
-		TMulticastDelegate<void(int)> Delegate;
-		std::vector<int> Calls;
-		Delegate.AddLambda([&](int Depth) {
-			Calls.push_back(Depth * 10 + 1);
-			if (Depth == 0)
-			{
-				Delegate.AddLambda([&Calls](int NestedDepth) { Calls.push_back(NestedDepth * 10 + 3); });
-				Delegate.Broadcast(1);
-			}
+		TMulticastDelegate<void(bool)> Delegate;
+		int Outer = 0, Nested = 0, Added = 0;
+		Delegate.AddLambda([&](bool IsNested) {
+			if (IsNested) { ++Nested; return; }
+			++Outer;
+			Delegate.AddLambda([&](bool Inner) { EXPECT_TRUE(Inner); ++Added; });
+			Delegate.Broadcast(true);
 		});
-		Delegate.AddLambda([&Calls](int Depth) { Calls.push_back(Depth * 10 + 2); });
-
-		Delegate.Broadcast(0);
-		EXPECT_EQ((std::vector<int>{ 1, 11, 12, 13, 2 }), Calls);
+		Delegate.Broadcast(false);
+		EXPECT_EQ(1, Outer);
+		EXPECT_EQ(1, Nested);
+		EXPECT_EQ(1, Added);
 	}
 
 	TEST(FMulticastDelegateTests, ClearDuringBroadcastSkipsPendingCalls)
 	{
 		TMulticastDelegate<void()> Delegate;
-		std::vector<int> Calls;
-		Delegate.AddLambda([&]() {
-			Calls.push_back(1);
-			Delegate.Clear();
-		});
-		Delegate.AddLambda([&Calls]() { Calls.push_back(2); });
-
+		int Calls = 0;
+		auto Clear = [&] { ++Calls; Delegate.Clear(); };
+		Delegate.AddLambda(Clear);
+		Delegate.AddLambda(Clear);
 		Delegate.Broadcast();
-		EXPECT_EQ((std::vector<int>{ 1 }), Calls);
-		Delegate.Broadcast();
-		EXPECT_EQ((std::vector<int>{ 1 }), Calls);
+		EXPECT_EQ(1, Calls);
+		EXPECT_FALSE(Delegate.IsBound());
 	}
 
 	TEST(FMulticastDelegateTests, MoveTransfersListenersAndHandles)
@@ -319,7 +296,7 @@ namespace Durin
 		const FDelegateHandle Handle = Source.AddLambda([&Calls]() { ++Calls; });
 		TMulticastDelegate<void()> Destination = std::move(Source);
 
-		EXPECT_EQ(0u, Source.Num());
+		EXPECT_FALSE(Source.IsBound());
 		Destination.Broadcast();
 		EXPECT_EQ(1, Calls);
 		EXPECT_TRUE(Destination.Remove(Handle));

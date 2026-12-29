@@ -8,17 +8,17 @@ using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 
 namespace
 {
-	// The audit worker dispatches its Game continuation before retiring.
-	// Leave that continuation pending until the test cancels or shuts down.
-	auto WaitForQueuedPublication() -> void
+	// Observe the record without pumping the Game queue that publishes terminal state.
+	auto WaitForAuditRecord(Durin::FAssetCompatibilityAuditModel& Model) -> void
 	{
-		using Durin::Tasks::ETaskThread;
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-		while (Durin::GetTrackedTaskCount(ETaskThread::Worker) != 0
-			&& std::chrono::steady_clock::now() < Deadline)
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		while (Model.GetProgress().Completed == 0 && std::chrono::steady_clock::now() < Deadline)
+		{
+			Model.DrainMailbox();
 			std::this_thread::yield();
-		ASSERT_EQ(0u, Durin::GetTrackedTaskCount(ETaskThread::Worker));
-		ASSERT_EQ(1u, Durin::GetTrackedTaskCount(ETaskThread::GameThread));
+		}
+		ASSERT_EQ(1u, Model.GetProgress().Completed);
+		ASSERT_EQ(Durin::EAssetCompatibilityAuditState::Running, Model.GetState());
 	}
 }
 
@@ -279,7 +279,7 @@ TEST_F(FAssetCompatibilityAuditTests, StreamsProgressBeforeTypedTerminalPublicat
 	EXPECT_EQ(2u, Model.GetProgress().Completed);
 }
 
-TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublication)
+TEST_F(FAssetCompatibilityAuditTests, ProjectChangeDiscardsUnpublishedAudit)
 {
 	Durin::FAssetCompatibilityAuditModel Model(
 		[](const auto& Input, const auto&, const auto&) { return MakeCompletedRecord(Input); });
@@ -287,7 +287,7 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublicat
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 
-	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
+	ASSERT_NO_FATAL_FAILURE(WaitForAuditRecord(Model));
 	const uint64 Serial = Model.GetRequestSerial();
 	Model.ProjectChanged();
 	Durin::ProcessThreadUntilIdle();
@@ -304,7 +304,7 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 	const auto Data = MakeData("/AuditTests/ShutdownQueuedTerminal");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
+	ASSERT_NO_FATAL_FAILURE(WaitForAuditRecord(Model));
 	const uint64 Serial = Model.GetRequestSerial();
 	uint32 UnrelatedRuns = 0;
 	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [&] { ++UnrelatedRuns; },
@@ -320,20 +320,16 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
 }
 
-TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonoredAtPublication)
+TEST_F(FAssetCompatibilityAuditTests, CancellationAfterLastRecordIsHonoredAtPublication)
 {
 	Durin::FAssetCompatibilityAuditModel Model(
 		[](const auto& Input, const auto&, const auto&) { return MakeCompletedRecord(Input); });
 	const auto Data = MakeData("/AuditTests/CancelPublication");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
+	ASSERT_NO_FATAL_FAILURE(WaitForAuditRecord(Model));
 	ASSERT_TRUE(Model.Cancel());
-	Durin::Tasks::FTaskEvent Done("Game main serviced");
-	auto Marker = Durin::Tasks::Launch("After audit publication", [&] { Done.Trigger(); }, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-	ASSERT_TRUE(Durin::Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2, Durin::Tasks::ETaskThread::GameThread));
-	EXPECT_TRUE(Marker.IsCompleted());
-	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Cancelled);
+	ASSERT_TRUE(WaitUntil([&] { return Model.GetState() == Durin::EAssetCompatibilityAuditState::Cancelled; }));
 }
 
 using FAssetCompatibilityAuditShutdownTests = TAssetCompatibilityAuditFixture<testing::Test>;

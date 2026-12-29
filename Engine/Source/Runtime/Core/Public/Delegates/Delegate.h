@@ -327,7 +327,8 @@ namespace Durin
 		mutable FMutex Mutex;
 	};
 
-	// Owns an ordered set of listeners and broadcasts from a stable binding snapshot.
+	// Listener order is unspecified. Each broadcast considers its initial bindings at most once.
+	// Nested broadcasts see current membership. Removal skips pending calls but does not join in-flight calls.
 	template<typename Signature, EDelegateThreadSafety ThreadSafety = EDelegateThreadSafety::NotThreadSafe>
 	class TMulticastDelegate
 	{
@@ -350,7 +351,6 @@ namespace Durin
 		{
 			std::lock_guard Lock(Other.Mutex);
 			Listeners = std::move(Other.Listeners);
-			Other.Listeners.clear();
 		}
 
 		auto operator=(TMulticastDelegate&& Other) noexcept -> TMulticastDelegate&
@@ -360,15 +360,13 @@ namespace Durin
 				return *this;
 			}
 
-			std::vector<FListener> NewListeners;
+			std::shared_ptr<FList> NewListeners;
 			{
 				std::lock_guard Lock(Other.Mutex);
 				NewListeners = std::move(Other.Listeners);
-				Other.Listeners.clear();
 			}
 			{
 				std::lock_guard Lock(Mutex);
-				InvalidateListeners();
 				Listeners = std::move(NewListeners);
 			}
 			return *this;
@@ -433,85 +431,66 @@ namespace Durin
 
 		auto Remove(const FDelegateHandle& Handle) -> bool
 		{
-			if (!Handle.IsValid())
-			{
-				return false;
-			}
-
-			std::lock_guard Lock(Mutex);
-			const auto It = std::find_if(Listeners.begin(), Listeners.end(), [&Handle](const FListener& Listener) {
-				return Listener.Handle == Handle;
-			});
-			if (It == Listeners.end())
-			{
-				return false;
-			}
-			It->Active->store(false);
-			Listeners.erase(It);
-			return true;
+			return Handle.IsValid() && RemoveIf([&](const FListener& Entry) { return Entry.Handle == Handle; }) != 0;
 		}
 
 		template<typename T>
 		auto RemoveAll(const T* InInstance) -> size_t
 		{
-			const void* Object = InInstance;
-			std::lock_guard Lock(Mutex);
-			const size_t PreviousNum = Listeners.size();
-			std::erase_if(Listeners, [Object](const FListener& Listener) {
-				if (Listener.Binding.Object != Object) return false;
-				Listener.Active->store(false);
-				return true;
-			});
-			return PreviousNum - Listeners.size();
+			return RemoveIf([&](const FListener& Entry) { return Entry.Binding.Object == InInstance; });
 		}
 
 		auto Clear() -> void
 		{
+			std::shared_ptr<FList> Removed;
 			std::lock_guard Lock(Mutex);
-			InvalidateListeners();
-			Listeners.clear();
+			Removed = std::move(Listeners);
 		}
 
 		auto IsBound() const -> bool
 		{
 			std::lock_guard Lock(Mutex);
-			return std::ranges::any_of(Listeners, [](const FListener& Listener) {
-				return Listener.Binding.IsBound();
+			return Listeners && std::ranges::any_of(Listeners->Entries, [](const FListener& Entry) {
+				return Entry.Binding.IsBound();
 			});
-		}
-
-		auto Num() const -> size_t
-		{
-			std::lock_guard Lock(Mutex);
-			return Listeners.size();
 		}
 
 		auto Broadcast(Args... InArgs) -> void
 		{
-			std::vector<FListener> Snapshot;
+			std::shared_ptr<FList> List;
+			size_t Remaining;
 			{
 				std::lock_guard Lock(Mutex);
-				Snapshot = Listeners;
+				if (!Listeners) return;
+				List = Listeners;
+				Remaining = List->Entries.size();
 			}
 
-			// Additions are visible to later broadcasts. Removals also invalidate pending calls in this snapshot.
-			bool bHasExpiredListener = false;
-			for (const FListener& Listener : Snapshot)
+			// Walk the initial range backwards. Never keep a vector reference across user code.
+			while (Remaining)
 			{
-				const std::shared_ptr<const void> Lifetime = Listener.Binding.Pin();
-				if (!Listener.Binding.Callback || (Listener.Binding.bIsWeak && !Lifetime))
+				FCallback Callback;
+				std::shared_ptr<const void> Lifetime;
 				{
-					bHasExpiredListener |= Listener.Binding.bIsWeak;
-					continue;
+					std::lock_guard Lock(Mutex);
+					if (List != Listeners) return;
+					auto& Entry = List->Entries[--Remaining];
+					if (!Entry.Handle.IsValid()) continue;
+					Lifetime = Entry.Binding.Pin();
+					if (Entry.Binding.bIsWeak && !Lifetime)
+					{
+						List->Remove(Entry);
+						continue;
+					}
+					Callback = Entry.Binding.Callback;
 				}
-				if (!Listener.Active->load()) continue;
-				// Named arguments remain lvalues so every listener receives its own copy for by-value parameters.
-				Listener.Binding.Callback(InArgs...);
+				if (Callback) Callback(InArgs...);
 			}
-
-			if (bHasExpiredListener)
+			std::lock_guard Lock(Mutex);
+			if (List == Listeners)
 			{
-				RemoveExpired();
+				List.reset();
+				Compact();
 			}
 		}
 
@@ -523,33 +502,53 @@ namespace Durin
 		{
 			FDelegateHandle Handle;
 			FBinding Binding;
-			std::shared_ptr<std::atomic_bool> Active;
+		};
+
+		struct FList
+		{
+			std::vector<FListener> Entries;
+			bool NeedsCompaction = false;
+
+			auto Remove(FListener& Entry) -> void
+			{
+				Entry = {};
+				NeedsCompaction = true;
+			}
 		};
 
 		auto AddBinding(FBinding InBinding) -> FDelegateHandle
 		{
-			FListener Listener{ FDelegateHandle::GenerateNewHandle(), std::move(InBinding), std::make_shared<std::atomic_bool>(true) };
-			const FDelegateHandle Handle = Listener.Handle;
+			const auto Handle = FDelegateHandle::GenerateNewHandle();
 			std::lock_guard Lock(Mutex);
-			Listeners.push_back(std::move(Listener));
+			if (!Listeners) Listeners = std::make_shared<FList>();
+			Listeners->Entries.push_back({Handle, std::move(InBinding)});
 			return Handle;
 		}
 
-		auto InvalidateListeners() -> void
-		{
-			for (const auto& Listener : Listeners)
-				Listener.Active->store(false);
-		}
-
-		auto RemoveExpired() -> void
+		auto RemoveIf(auto Matches) -> size_t
 		{
 			std::lock_guard Lock(Mutex);
-			std::erase_if(Listeners, [](const FListener& Listener) {
-				return Listener.Binding.bIsWeak && !Listener.Binding.IsBound();
-			});
+			if (!Listeners) return 0;
+			size_t Removed = 0;
+			for (auto& Entry : Listeners->Entries)
+			{
+				if (!Entry.Handle.IsValid() || !Matches(Entry)) continue;
+				Listeners->Remove(Entry);
+				++Removed;
+			}
+			Compact();
+			return Removed;
 		}
 
-		std::vector<FListener> Listeners;
+		auto Compact() -> void
+		{
+			// Each active broadcast holds one reference and relies on stable indices.
+			if (!Listeners->NeedsCompaction || Listeners.use_count() != 1) return;
+			std::erase_if(Listeners->Entries, [](const FListener& Entry) { return !Entry.Handle.IsValid(); });
+			Listeners->NeedsCompaction = false;
+		}
+
+		std::shared_ptr<FList> Listeners;
 		mutable FMutex Mutex;
 	};
 

@@ -545,7 +545,6 @@ namespace
 		struct FRelease { Tasks::FTaskEvent& Gate; ~FRelease() { Gate.Trigger(); } } Cleanup{ReleasePressure};
 		for (uint32 Index = 0; Index < DeferredCount; ++Index)
 			ASSERT_TRUE(Tasks::Launch("Pending during cancellation", [] {}, ReleasePressure).IsValid());
-		EXPECT_GE(GetTrackedTaskCount(Tasks::ETaskThread::Worker), DeferredCount);
 		auto ImageResult2 = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 		ASSERT_TRUE(ImageResult2);
@@ -605,6 +604,5 @@ namespace
 		EXPECT_EQ(0u, GetMeshBuildDiagnosticsForTests().EstimatedWorkingSetBytes);
 		for (uint32 Count : Completed) EXPECT_EQ(1u, Count);
 		EXPECT_EQ(1u, SaturatedCompleted);
-		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 }

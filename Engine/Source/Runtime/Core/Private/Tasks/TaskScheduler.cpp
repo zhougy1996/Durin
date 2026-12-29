@@ -94,37 +94,26 @@ namespace Durin
 		if (--Count == 0) Quiescence.Notify();
 	}
 
-	auto FTaskScheduler::GetTrackedTaskCount() const -> uint64
+	auto FTaskScheduler::GetActiveTaskCount() const -> uint64
 	{
-		uint64 Count = 0;
+		// Once admission closes, dispatch of accepted work cannot increase these counts.
+		uint64 Count = LimiterItems.load();
 		for (const auto& Nodes : ExecutorTaskCounts)
 			Count += Nodes.load();
 		return Count;
 	}
 
-	auto FTaskScheduler::GetActiveTaskCount() const -> uint64
-	{
-		// Once admission closes, dispatch of accepted work can only leave these counts unchanged or lower them.
-		return GetTrackedTaskCount() + LimiterItems.load();
-	}
-
 	auto FTaskScheduler::ReportShutdownLongWait() -> void
 	{
 		if (GetActiveTaskCount() == 0) return;
-		const auto Limited = LimiterItems.load();
+		const auto Count = [this](Tasks::ETaskThread Target) {
+			return ExecutorTaskCounts[static_cast<size_t>(Target)].load();
+		};
 		using enum Tasks::ETaskThread;
 		DURIN_WARN("Task scheduler shutdown is waiting for accepted tasks. Remaining by executor: "
 			"Worker={}, limiter items={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
-			GetTrackedTaskCount(Worker), Limited, GetTrackedTaskCount(GameThread), GetTrackedTaskCount(GameThread_Local),
-			GetTrackedTaskCount(RenderThread), GetTrackedTaskCount(RenderThread_Local), GetTrackedTaskCount(RHIThread), GetTrackedTaskCount(RHIThread_Local));
-	}
-
-	auto FTaskScheduler::GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64
-	{
-		const auto Index = static_cast<size_t>(Target);
-		requiref(Target == Tasks::ETaskThread::Worker || IsOwnedQueueTarget(Target),
-			"Unsupported task count target {}.", Index);
-		return ExecutorTaskCounts[Index].load();
+			Count(Worker), LimiterItems.load(), Count(GameThread), Count(GameThread_Local),
+			Count(RenderThread), Count(RenderThread_Local), Count(RHIThread), Count(RHIThread_Local));
 	}
 
 	auto FTaskScheduler::RecordAdmission(Tasks::ETaskThread Target) -> void
@@ -218,20 +207,5 @@ namespace Durin
 	auto GetTaskSchedulerWorkerCount() -> uint32
 	{
 		return IsTaskSchedulerRunning() ? LowLevelTasks::FScheduler::Get().GetNumWorkers() : 0;
-	}
-
-	auto GetTrackedTaskCount() -> uint64
-	{
-		return FTaskScheduler::Get().GetTrackedTaskCount();
-	}
-
-	auto GetTrackedTaskCount(Tasks::ETaskThread Target) -> uint64
-	{
-		return FTaskScheduler::Get().GetTrackedTaskCount(Target);
-	}
-
-	auto GetWorkerQueueDepth() -> uint32
-	{
-		return LowLevelTasks::FScheduler::Get().GetNumQueuedTasks();
 	}
 } // namespace Durin

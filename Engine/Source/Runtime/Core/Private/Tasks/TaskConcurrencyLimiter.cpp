@@ -6,7 +6,7 @@
 #include "Tasks/Private/LowLevelTask.h"
 #include "Tasks/Private/TaskRefCount.h"
 #include "Templates/RefCounting.h"
-#include "Threading/ThreadEvent.h"
+#include "Threading/Private/EventCount.h"
 
 namespace Durin
 {
@@ -38,38 +38,36 @@ namespace Durin
 		struct FTaskConcurrencyLimiterState
 		{
 			std::mutex Mutex;
-			std::unique_ptr<FThreadEvent> CompletionEvent;
+			Durin::Private::FEventCount Progress;
 			std::deque<TRefCountPtr<FLimiterTask>> Pending;
-			uint64 TaskCount = 0;
 			std::vector<uint32> FreeSlots;
 			std::vector<TRefCountPtr<FLimiterTask>> Scheduled;
 
-			// Called with Mutex held. Publish the slot before launching the low-level delivery.
-			auto AssignSlot(uint32 Slot) -> TRefCountPtr<FLimiterTask>
+			// A slot stays occupied while a helper has claimed its scheduled task.
+			auto IsCompletedLocked() const -> bool { return FreeSlots.size() == Scheduled.size(); }
+
+			auto AssignSlot(uint32 Slot, const TRefCountPtr<FLimiterTask>& Task) -> void
 			{
-				auto Task = std::move(Pending.front());
-				Pending.pop_front();
 				Task->Slot = Slot;
 				// Reserve the delivery reference before either execution path can win.
 				// LowLevelTask releases it after direct execution or queue retirement.
 				Task->AddRef();
 				Scheduled[Slot] = Task;
-				return Task;
 			}
 
 			auto Push(const TRefCountPtr<FLimiterTask>& Item) -> void
 			{
-				TRefCountPtr<FLimiterTask> Next;
 				{
 					std::lock_guard Lock(Mutex);
-					Pending.push_back(Item);
-					++TaskCount;
-					if (FreeSlots.empty()) return;
-					const uint32 Slot = FreeSlots.back();
+					if (FreeSlots.empty())
+					{
+						Pending.push_back(Item);
+						return;
+					}
+					AssignSlot(FreeSlots.back(), Item);
 					FreeSlots.pop_back();
-					Next = AssignSlot(Slot);
 				}
-				Next->Dispatch();
+				Item->Dispatch();
 			}
 
 			auto Complete(uint32 Slot) -> void
@@ -77,11 +75,21 @@ namespace Durin
 				TRefCountPtr<FLimiterTask> Next;
 				{
 					std::lock_guard Lock(Mutex);
-					Scheduled[Slot] = nullptr;
-					if (Pending.empty()) FreeSlots.push_back(Slot);
-					else Next = AssignSlot(Slot);
-					if (--TaskCount == 0 && CompletionEvent) CompletionEvent->Trigger();
+					if (Pending.empty())
+					{
+						Scheduled[Slot] = nullptr;
+						FreeSlots.push_back(Slot);
+						if (!IsCompletedLocked()) return;
+					}
+					else
+					{
+						Next = std::move(Pending.front());
+						Pending.pop_front();
+						AssignSlot(Slot, Next);
+					}
 				}
+				// Wake helpers for a new handoff as well as the end of the batch.
+				Progress.Notify();
 				if (Next) Next->Dispatch();
 			}
 		};
@@ -115,38 +123,40 @@ namespace Durin
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 	Tasks::FTaskConcurrencyLimiter::~FTaskConcurrencyLimiter() = default;
 
+	auto Tasks::FTaskConcurrencyLimiter::IsCompleted() const -> bool
+	{
+		std::lock_guard Lock(State->Mutex);
+		return State->IsCompletedLocked();
+	}
+
 	auto Tasks::FTaskConcurrencyLimiter::Wait(double TimeoutSeconds) -> bool
 	{
+		if (!(TimeoutSeconds > 0)) return IsCompleted();
+		const FTaskWaitDeadline Deadline(TimeoutSeconds);
 		const auto Limiter = State;
-		FThreadEvent* Completion;
-		{
-			std::lock_guard Lock(Limiter->Mutex);
-			if (Limiter->TaskCount == 0) return true;
-			if (!Limiter->CompletionEvent) Limiter->CompletionEvent = std::make_unique<FThreadEvent>();
-			Completion = Limiter->CompletionEvent.get();
-		}
-
 		for (;;)
 		{
-			for (size_t Slot = 0; Slot < Limiter->Scheduled.size(); ++Slot)
+			TRefCountPtr<Private::FLimiterTask> Task;
+			uint64 Token = 0;
 			{
-				TRefCountPtr<Private::FLimiterTask> Task;
-				{
-					std::lock_guard Lock(Limiter->Mutex);
-					Task = std::move(Limiter->Scheduled[Slot]);
-				}
-				if (Task && !Task->LowLevelTask.TryExecute())
-					Task->LowLevelTask.TryExpedite();
+				std::lock_guard Lock(Limiter->Mutex);
+				if (Limiter->IsCompletedLocked()) return true;
+				auto& Slots = Limiter->Scheduled;
+				auto It = std::ranges::find_if(Slots, [](const auto& Item) { return bool(Item); });
+				if (Deadline.IsExpired()) return false;
+				if (It != Slots.end()) Task = std::move(*It);
+				else Token = Limiter->Progress.PrepareWait();
 			}
-			std::lock_guard Lock(Limiter->Mutex);
-			if (Limiter->TaskCount == 0) break;
+
+			if (Task)
+			{
+				if (!Task->LowLevelTask.TryExecute()) Task->LowLevelTask.TryExpedite();
+			}
+			else if (!Limiter->Progress.WaitFor(Token, Deadline.Remaining()))
+			{
+				return IsCompleted();
+			}
 		}
-		if (TimeoutSeconds == std::numeric_limits<double>::infinity())
-		{
-			Completion->Wait();
-			return true;
-		}
-		return Completion->WaitFor(std::max(0.0, TimeoutSeconds));
 	}
 
 } // namespace Durin

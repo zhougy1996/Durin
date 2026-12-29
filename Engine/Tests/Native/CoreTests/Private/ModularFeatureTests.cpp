@@ -178,23 +178,27 @@ namespace Durin::Tests
 		EXPECT_EQ(6u, Listener.Counts.size());
 	}
 
-	TEST(FModularFeatureTests, RemovingRawSubscriberSkipsPendingNotification)
+	TEST(FModularFeatureTests, RawSubscriberCanDisconnectAndDestroyItsPeer)
 	{
 		FArithmeticFeature Feature;
-		auto& Registry = IModularFeatures::Get();
-		auto& Event = Registry.OnModularFeatureRegistered();
+		auto& Event = IModularFeatures::Get().OnModularFeatureRegistered();
 		struct FListener
 		{
-			int Calls = 0;
-			auto OnRegistered(const FName&, IModularFeature*) -> void { ++Calls; }
-		} Listener;
-		const auto Removal = Event.AddLambda([&](const FName&, IModularFeature*) {
-			EXPECT_EQ(1u, Event.RemoveAll(&Listener));
-		});
-		Event.AddRaw(&Listener, &FListener::OnRegistered);
+			std::unique_ptr<FListener>& Peer;
+			auto OnRegistered(const FName&, IModularFeature*) -> void
+			{
+				EXPECT_EQ(1u, IModularFeatures::Get().OnModularFeatureRegistered().RemoveAll(Peer.get()));
+				Peer.reset();
+			}
+		};
+		std::unique_ptr<FListener> First, Second;
+		First = std::make_unique<FListener>(Second);
+		Second = std::make_unique<FListener>(First);
+		Event.AddRaw(First.get(), &FListener::OnRegistered);
+		Event.AddRaw(Second.get(), &FListener::OnRegistered);
 		auto Registration = RegisterModularFeature(Feature);
-		EXPECT_EQ(0, Listener.Calls);
-		EXPECT_TRUE(Event.Remove(Removal));
+		EXPECT_NE(bool(First), bool(Second));
+		EXPECT_EQ(1u, Event.RemoveAll(First ? First.get() : Second.get()));
 	}
 
 	TEST(FModularFeatureDeathTests, RejectsWrongThreadAccessAndMutationDuringDispatch)

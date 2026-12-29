@@ -7,8 +7,8 @@ namespace Durin::Tasks
 {
 	namespace Private { struct FTaskConcurrencyLimiterState; }
 
-	// Limits low-level callable bodies, excluding capture destruction. Work is
-	// accepted by the scheduler immediately; no worker blocks on a permit.
+	// Limits concurrent bodies. Accepted work survives the limiter handle.
+	// Execution order is unspecified.
 	class CORE_API FTaskConcurrencyLimiter final
 	{
 	public:
@@ -28,10 +28,12 @@ namespace Durin::Tasks
 
 		catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
 
-		// Stop producers before waiting. The caller helps drain scheduled bodies,
-		// even for Wait(0). TimeoutSeconds applies only to the final event wait.
-		// The completion event is one-shot. Use a fresh limiter for a new batch.
-		// A body must never wait on a limiter whose slot it holds on this stack.
+		// Stop producers before joining a batch. Completion covers returned bodies,
+		// not capture retirement. This query never executes work.
+		auto IsCompleted() const -> bool;
+
+		// Only the owner should join, outside this limiter's bodies and capture destructors.
+		// Nonpositive timeouts poll. A helping wait cannot interrupt a body it starts.
 		auto Wait(double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool;
 
 	private:

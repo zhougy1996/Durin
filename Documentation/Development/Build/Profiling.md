@@ -393,9 +393,8 @@ Use GPU timestamps to measure device execution.
 
 A task opens the `Task.Execute` CPU zone after it claims execution and releases
 the scheduler and queue locks. Use these zones to inspect overlapping task execution.
-Use `GetWorkerQueueDepth()` for queued deliveries and `GetTrackedTaskCount()`
-for registered graph tasks. `GetTrackedTaskCount(Target)` reports one
-executor's current node count, including tasks waiting for prerequisites.
+Inspect `Task.ProcessThreadUntilIdle` and its nested execution zones for
+named-thread pump activity. See [CPU task waits and diagnostics](../../Runtime/Core/TaskSystem.md#shutdown-and-diagnostics).
 
 ## Runtime Ownership
 

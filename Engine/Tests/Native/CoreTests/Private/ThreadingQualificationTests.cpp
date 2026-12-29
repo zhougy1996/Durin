@@ -165,7 +165,6 @@ namespace Durin
 		const uint64 ExpectedAccepted = static_cast<uint64>(RoundCount)
 			* (SucceededPerRound + OverloadedPerRound + FailedPerRound + CanceledPerRound);
 		EXPECT_EQ(ExpectedAccepted, Executed.load());
-		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST(FTaskOwnershipQualificationTests, MeasuresCopyableMoveOnlyCallablesAndSharedResultFanout)
@@ -336,10 +335,9 @@ namespace Durin
 
 		ASSERT_EQ(0u, ExecutedCount.load());
 		const auto PumpStart = std::chrono::steady_clock::now();
-		const uint64 Pump = ProcessThreadUntilIdle();
+		ProcessThreadUntilIdle();
 		const uint64 PumpNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - PumpStart).count());
-		ASSERT_EQ(CallbackCount, Pump);
 		EXPECT_EQ(CallbackCount, ExecutedCount.load(std::memory_order::acquire));
 
 		for (const auto& Handle : Handles) EXPECT_TRUE(Handle.IsCompleted());

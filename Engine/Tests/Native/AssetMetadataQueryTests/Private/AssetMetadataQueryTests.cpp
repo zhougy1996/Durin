@@ -470,7 +470,7 @@ namespace
 		ExpectModified();
 	}
 
-	TEST(FAssetMetadataQueryTests, RestoredExportIsVisibleDuringPackageNotification)
+	TEST(FAssetMetadataQueryTests, RestoredExportIsVisibleDuringQueryPublication)
 	{
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryRestore/", "QueryRestore/");
@@ -485,13 +485,13 @@ namespace
 		ASSERT_FALSE(FindAssetExact(Export));
 
 		bool bObserved = false;
-		const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Edited) {
-			if (Edited && *Edited == Path) bObserved = static_cast<bool>(FindAssetExact(Export));
+		const auto Handle = OnAssetQueryChanged().AddLambda([&](const FContentChangeBatch&) {
+			bObserved = static_cast<bool>(FindAssetExact(Export));
 		});
 		Asset->ClearGarbage();
-		OnAssetPackagesChanged().Remove(Handle);
-		EXPECT_TRUE(bObserved);
 		EXPECT_TRUE(FindAssetExact(Export));
+		OnAssetQueryChanged().Remove(Handle);
+		EXPECT_TRUE(bObserved);
 	}
 
 	TEST(FAssetMetadataQueryTests, PrivateCandidatesAppearOnlyAfterRegistration)
@@ -543,7 +543,7 @@ namespace
 			ProcessThreadUntilIdle();
 			EXPECT_FALSE(Events.Changes.bFullRefresh);
 			SetAssetQueryPublicationEnabled(true);
-			EXPECT_EQ(ProcessThreadUntilIdle(), 0u);
+			ProcessThreadUntilIdle();
 			EXPECT_FALSE(Events.Changes.bFullRefresh);
 			Events.Changes = {};
 		}

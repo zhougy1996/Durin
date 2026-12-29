@@ -21,8 +21,6 @@ namespace Durin
 		auto RecordAdmission(Tasks::ETaskThread Target) -> void;
 		auto Shutdown() -> void;
 		auto OnTaskTerminal(Tasks::ETaskThread Target) -> void;
-		auto GetTrackedTaskCount() const -> uint64;
-		auto GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64;
 
 	private:
 		FTaskScheduler() = default;

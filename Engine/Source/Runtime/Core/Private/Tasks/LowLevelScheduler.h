@@ -29,7 +29,6 @@ namespace Durin::LowLevelTasks
 				"Background priority requires a background Worker group.");
 		}
 
-		auto GetNumQueuedTasks() const -> uint32 { return Queued.load(std::memory_order_relaxed); }
 
 		auto StartWorkers(uint32 Foreground, uint32 Background, float Ratio) -> bool;
 		auto StopWorkers() -> void;

@@ -25,18 +25,12 @@ namespace Durin
 	CORE_API auto InitializeGameThreadTaskExecutor() -> bool;
 	// Snapshot of the published Game queue admission state.
 	CORE_API auto IsGameThreadAcceptingTasks() -> bool;
-	// Run ready tasks on the calling named thread's selected main or local queue. Return the number of entries removed, including previously claimed tasks. Ordered commands belong to the host loop.
+	// Pump the selected named queue on its owner. Nonzero indicates progress.
+	// Use task completion for synchronization. Ordered commands belong to the host loop.
 	CORE_API auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue = Tasks::ETaskThread::GameThread) -> uint64;
 	// GameThread closes admission, drains accepted work and joins workers before returning.
 	CORE_API auto ShutdownTaskSystem() -> void;
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.
 	CORE_API auto GetTaskSchedulerWorkerCount() -> uint32;
-	// Graph tasks from admission through terminal accounting, excluding limiter items.
-	// Executors are sampled independently. Concurrent changes can skew the diagnostic total.
-	CORE_API auto GetTrackedTaskCount() -> uint64;
-	// Graph tasks tracked by a single executor.
-	CORE_API auto GetTrackedTaskCount(Tasks::ETaskThread Target) -> uint64;
-	// Physical worker queue entries, including deliveries already claimed by waiters.
-	CORE_API auto GetWorkerQueueDepth() -> uint32;
 } // namespace Durin

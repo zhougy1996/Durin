@@ -58,8 +58,8 @@ during a Game main wait or a frame pump.
 Game, Render and RHI each have independent main and local queues.
 `ProcessThreadUntilIdle` pumps the selected queue on its owner thread, taking
 High before Normal and preserving FIFO within each lane. It also processes
-arrivals until the queue is empty. Its return value counts removed entries,
-including those already claimed by a waiter. A queue already on the processing
+arrivals until the queue is empty. A nonzero return value indicates progress.
+Use task handles to check completion. A queue already on the processing
 stack cannot be pumped recursively. Ordered Render and RHI commands remain
 under host-loop control.
 
@@ -110,21 +110,12 @@ Core does not coalesce submissions or expire stale work. Owners enforce their
 own payload budgets and freshness checks before publishing results. Game queue
 depth does not limit admission. Drain covers all accepted work.
 
-`GetTrackedTaskCount(Target)` samples the current node count for one executor.
-`GetWorkerQueueDepth()` counts
-physical worker deliveries, including entries already claimed by waiters.
-The counters are sampled independently. Nodes count from admission through terminal
-accounting, including time spent waiting for prerequisites or dispatch. Events alone
-do not register scheduler work.
-
-When a waiter claims a Game task, its entry remains in the queue.
-`ProcessThreadUntilIdle` counts that entry when it removes it, even if
-nested completion is still pending.
-Requesting cancellation keeps a pending callback in its original position so
-it can observe the request. Use the Tracy zone `Task.ProcessThreadUntilIdle`
-to measure a pump and nested `Task.Execute` zones to inspect individual callbacks.
-Terminal publication removes scheduler tracking exactly once; retained
-terminal handles/results have separate lifetimes.
+A successful claim executes the body exactly once. Its queue entry can be
+removed immediately or retired later. Neither a pump result nor a queue
+position determines whether the task and its nested work have completed.
+Pending callbacks can still observe cancellation. Use the Tracy zone
+`Task.ProcessThreadUntilIdle` to measure a pump and its nested `Task.Execute`
+zones to inspect individual callbacks.
 
 Use standalone futures for data delivery and events for result-free ordering.
 Register accepted consumers and producer
@@ -140,33 +131,22 @@ index in `[0, MaxConcurrency)`, unique among active tasks. Capture cancellation
 tokens explicitly, as for ordinary tasks. Cancellation remains cooperative and
 an exception escaping a body terminates the process.
 
-The limiter assigns available slots to pending items in FIFO order. Each item
-runs exactly once. A waiting thread may execute it before a worker picks it up.
-Callbacks in different slots can overlap and finish in either order.
-Returning from the callable releases the slot before capture retirement.
-Limited callbacks have no graph-task identity or parent for `AddNested`.
-Launch an ordinary task when the work needs graph dependencies. Graph-task
-diagnostics count ordinary tasks. Scheduler shutdown also drains limiter
-callbacks and their captures.
-A callable must stop using its slot's scratch storage before returning and
-must not wait for work queued behind its own slot.
+Each accepted body runs exactly once, even if the owner destroys the limiter.
+Execution order and slot assignment are unspecified. Stop using slot-local
+scratch storage before returning. Limited callbacks have no graph-task parent
+for `AddNested`. Use ordinary tasks for graph dependencies.
 
-Stop producers before calling `Wait`. Any waiter can help execute scheduled
-bodies until the outstanding count reaches zero. This includes `Wait(0)`.
-The timeout applies only to the final completion wait, so a running body can
-hold up even a zero-timeout wait. An empty limiter returns immediately.
-Use a fresh limiter for each independently waited batch.
+Stop producers before joining a batch. Completion means every accepted body
+has returned. Capture destruction can still be pending. Scheduler shutdown
+drains both bodies and captures. Join from the owning code, never from a body
+or capture destructor of the same limiter.
 
-Waiting while the current stack holds a slot in the same limiter deadlocks.
-After a callable returns and releases its slot, its capture destructor may drain
-remaining bodies. On RenderThread the wait leaves
-the render-local queue to its owner loop. Arrange independent progress for any
-render work that a running body synchronously requires.
-Timeouts do not interrupt an executing callable. Destroying the
-limiter does not cancel accepted work: bodies retain its state through capture
-retirement, and
-scheduler shutdown still drains all pending tasks. Completed tasks are not
-retained by the limiter.
+`IsCompleted()` and `Wait(0)` only inspect completion. A positive or unbounded
+`Wait` can execute limited work even when all workers are occupied. The
+deadline covers helping and blocking. A waiter finishes any body it starts
+and stops claiming more work once the deadline expires. On RenderThread this
+wait leaves the render-local queue to its owner loop. Arrange independent
+progress for render work that a body synchronously requires.
 
 ### Shared Task Results
 
@@ -499,10 +479,11 @@ only inspects completion. Registrations that survive a timeout retain neither
 input handles nor task results.
 
 All wait APIs accept an optional timeout in seconds; omission waits indefinitely.
-Timeout does not request cancellation or consume results. Except for concurrency limiter waits, nonpositive timeouts
-only inspect completion, without executing user code or requiring blocking authority; for those same APIs, positive
-timeouts stop starting work after the deadline. Executed callables cannot be
-interrupted, so a helping wait may exceed its timeout. NaN is treated as zero.
+Timeout does not request cancellation or consume results. Nonpositive timeouts
+only inspect completion, without executing user code or requiring blocking
+authority. Positive timeouts stop starting work after the deadline. Executed
+callables cannot be interrupted, so a helping wait may exceed its timeout.
+NaN is treated as zero.
 
 During retraction each unfinished node checks the executing physical thread.
 Core diagnoses the current body or a suspended same-thread task when encountered during the attempt.
@@ -537,12 +518,10 @@ and collection waits execute only eligible tasks in the target graph. An untimed
 single-task wait first attempts targeted retraction. If the target remains
 incomplete, a wait may service the caller's idle main queue when the task
 is bound to that same physical Game, Render or RHI owner (main or local).
-Completion places a return request in the main queue's Normal lane. It needs no
-new admission and adds no tracked task. The wait processes main tasks up to that
-request, leaving ordered host commands in place. If a local target becomes ready
-after initial retraction, its owner must explicitly service or claim it. An already
-completed or successfully retracted target returns immediately. Timed task waits use the
-deadline path and do not enqueue a return request.
+The wait may return as soon as the target completes. Do not rely on which
+unrelated callbacks have run by then. Ordered host commands remain under
+host-loop control. If a local target becomes ready after initial retraction,
+its owner must explicitly service or claim it.
 Worker, I/O, event and foreign-owner targets use targeted retraction only. Targeted retraction may still claim a local dependency from its actual
 queue. An explicit local wait services local arrivals. Nested named callbacks
 may retract their dependencies. A wait may drive unrelated work only on a selected queue outside the current processing stack. Directly claiming a task does not enter its queue loop. A host command can pump ready tasks while later ordered commands remain queued.
@@ -553,7 +532,6 @@ Targeted retraction helps only the waited task and its transitive execution
 and nested dependencies. It never runs unrelated queue entries. Eligible Worker
 bodies can run on the waiting thread. Release locks needed by the target graph
 before waiting. On a named queue only the owner can claim a published body.
-A claim does not remove its physical delivery from the queue.
 
 Each attempt helps available prerequisites before claiming the target. Only
 the executor that runs the body can retract its newly registered nested work.
@@ -580,17 +558,11 @@ Explicit group counts set the base sizes. A positive total passed to
 the only worker belongs to the background group so it can service every lane.
 A foreground-only configuration rejects background-priority submissions at admission.
 
-A worker blocked on an engine event, task, future or pipe can activate a
-standby in the same group. Each group has its own budget. Capacity is the base
-count multiplied by `OversubscriptionRatio`, rounded up, with the base count
-as a minimum. The default ratio is two. A ratio of one keeps capacity fixed.
-A single blocking wait requests compensation at most once. Surplus standbys
-park again when the blocking demand ends and their current work finishes.
-For external blocking calls, bracket the blocking region with
-`LowLevelTasks::FOversubscriptionScope`. Mutex contention, scheduler idle waits,
-polls and already-signaled events request no compensation.
-
-Workers can steal ready work from busy peers within their priority eligibility.
+Blocking on an engine event, task, future or pipe allows eligible workers
+to make progress within each group's capacity. `OversubscriptionRatio`
+limits extra capacity. A ratio of one keeps capacity fixed. Configuration
+rejects nonfinite ratios and worker count overflow. For external blocking
+calls, bracket the blocking region with `LowLevelTasks::FOversubscriptionScope`.
 Queue pressure preserves accepted work and its priority.
 
 #### ParallelFor
@@ -607,10 +579,9 @@ index once. Callers implementing cooperative cancellation check their own cancel
 state in the body and decide whether to publish the result after the join. An unhandled
 callback exception is fatal under the ordinary task contract on both caller and worker.
 
-`ParallelFor` contributes no graph nodes to scheduler diagnostics. The caller
-can help finish queued work. The loop releases its callable on return even if
-a physical delivery still awaits retirement. It joins only its batches and creates no graph
-parent for `AddNested`. Caller-side iterations retain any enclosing task context.
+The caller can help finish queued work. `ParallelFor` joins its batches
+and releases its callable before returning. It creates no graph parent for
+`AddNested`. Caller-side iterations retain any enclosing task context.
 Worker iterations without a current graph task reject `AddNested`. Register
 asynchronous children explicitly in the enclosing task outside the loop.
 Pass `EParallelForFlags::PumpRenderingThread` to let a waiting render owner service
@@ -639,8 +610,7 @@ accepted producer even if publication is skipped, canceled or unsuccessful.
 Engine startup/exit placement is defined by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 Only the registered GameThread may start or stop the process scheduler, even
 without Game queues. Initialization validates the configuration. Failure to
-create a worker or standby is fatal. A new run starts with fresh counters
-after the previous workers have joined.
+create a worker or standby is fatal. A new run can start after the previous workers have joined.
 
 Before shutdown, stop and join external callers that submit tasks, trigger
 dependencies or help execute work. Their calls must have returned, including
@@ -658,17 +628,11 @@ retires remaining deliveries and detaches the Game owner. Reinstalling the
 owner reopens admission. Recursive shutdown and shutdown from a Game callback
 are rejected. Successful shutdown leaves no queued work or tracked tasks.
 
-`GetTrackedTaskCount()` sums the executor node counts on demand, excluding
-limiter items. Concurrent admissions and completions can change the counts
-between reads, so the total is a diagnostic estimate while submissions are open.
-Shutdown also waits for limiter captures to retire. Each named-thread owner
-counts accepted tasks across its main and local lanes through completion publication.
-After a successful wait on its last task, the owner can close admission immediately,
+Shutdown also waits for limiter captures to retire.
+After a successful wait on its last task, a named owner can close admission immediately,
 even while the task is still releasing its dependents.
 `GetTaskSchedulerWorkerCount()` returns the worker count while the scheduler
 accepts work and zero during drain and after shutdown.
-Terminal accounting follows completion publication. A successful task wait
-does not guarantee an immediate drop in the sampled count.
 During a prolonged drain Core logs one snapshot of outstanding graph tasks
 by executor and outstanding limiter items. This warning does not cancel work
 or impose a shutdown deadline.
@@ -676,8 +640,7 @@ Completed handles keep their nodes and results alive across scheduler shutdown
 until the final reference is released.
 
 Routine task acceptance and queued-work start/finish do not emit text logs.
-Use scheduler counters and Tracy execution zones to inspect
-normal activity. Text logs retain executor lifecycle summaries, rejected/invalid
+Use Tracy execution zones to inspect normal activity. Text logs retain executor lifecycle summaries, rejected/invalid
 operations and exceptions. Tracy zones `Task.Wait` and
 `Task.WaitWithNamedThreadSupport` cover the wait, including any work the waiter
 executes to help the target complete. Completed tasks and immediate polls skip these zones.
@@ -710,9 +673,8 @@ See [CPU Profiling](../../Development/Build/Profiling.md).
 - A worker and a helping waiter compete for one execution claim. A ready body
   can be claimed before queue insertion or after dequeue. Keep the executing
   node alive through nested completion even if its delivery retires first.
-- Each successful low-level submission requires one consumer. When a helper
-  executes a queued item, release its delivery reference exactly once, after
-  both the helper and consumer have finished their parts in either order.
+- Retire each delivery reference exactly once after all users release it.
+  The current queue consumer and helper can finish in either order.
   Direct execution and successful submission are mutually exclusive.
 - Publish the result and nested effects before observers can see completion.
   A task may publish completion before its pipe drains or its executor finishes
@@ -728,8 +690,10 @@ See [CPU Profiling](../../Development/Build/Profiling.md).
 
 ### Admission And Drain
 
-Account for an accepted task before enabling execution. Closing admission
-preserves internal dispatch without new admission. Once external producers
+Account for an accepted task before enabling execution. Each named owner
+tracks accepted work on both lanes through completion publication.
+Executor accounting can finish later and must retire each admission once.
+Closing admission preserves internal dispatch without new admission. Once external producers
 have stopped and admission closes, an executor or limiter count that reaches
 zero must stay there until restart. Events alone carry no admission or drain
 obligation. Keep limiter work accounted for through capture retirement.
@@ -737,6 +701,15 @@ Shutdown must wake for arrivals on either Game queue and for the last outstandin
 work in each category, even after the diagnostic warning has fired.
 
 ## Current Implementation Strategies
+
+Automatic sizing uses the default thread-pool count with a minimum of two.
+A total worker count reserves at least one background worker and assigns up
+to two foreground workers. Each group rounds its scaled capacity up, never
+below its base. Blocking demand wakes eligible standbys within that budget.
+Surplus standbys park after their current work.
+
+Untimed waits that service a named main queue currently enqueue a Normal-lane
+return request on completion without admitting another graph task.
 
 Core uses bounded local queues, shared overflow queues and work stealing.
 These choices do not establish an execution order across submission sources.

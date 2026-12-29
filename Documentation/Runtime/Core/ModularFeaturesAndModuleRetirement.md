@@ -4,7 +4,7 @@ Summary: Define named feature discovery, scoped provider access, and explicit na
 
 Modules: Core
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-29
 
 ## Feature Contract
 
@@ -39,11 +39,12 @@ single-owner helper acquires a token only for a new registration. Listeners shou
 return without throwing. Nested notifications are synchronous. Toolset providers
 use these APIs as described in [toolset contracts](Tools.md).
 
-Multicast removal and clearing skip callbacks that are still pending in the
-current broadcast. A broadcast sees additions made before it began, including
-when it is nested inside another broadcast. Removing a binding does not join a
-call that already started. Use a shared-pointer binding or synchronize lifetime
-externally when raw listeners can be destroyed on a different thread.
+Multicast listener order is unspecified. A broadcast calls each eligible
+binding at most once. Additions wait for a later broadcast, including a nested
+one. Same-thread removal and clearing skip pending calls. Weak bindings pin
+their target during the call and skip expired targets. Callbacks run outside
+the delegate lock. Concurrent removal does not wait for or cancel a call
+already in flight. Synchronize raw target destruction with those calls.
 
 ## Main-Thread and Safe-Point Contract
 
