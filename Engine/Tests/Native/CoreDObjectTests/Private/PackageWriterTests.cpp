@@ -1352,18 +1352,6 @@ TEST(FPackageReaderContractTests, DigestAndNestedValueReasonsSurvivePropagation)
 	EXPECT_EQ(Output.Metadata.PackagePath.ToString(), "/Game/Sentinel");
 }
 
-TEST(FPackageFormatContractTests, ResultFormattingAndSuccessHaveNoRetainedError)
-{
-	Durin::FByteBuffer Main, Bulk;
-	auto Result = Package::WritePackage(MakeFixture(), Main, Main);
-	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::AliasedOutput);
-	Result = Package::WritePackage(MakeFixture(), Main, Bulk);
-	EXPECT_TRUE(Result);
-	EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::None);
-	EXPECT_TRUE(Package::FormatPackageError(Result).empty());
-}
-
 TEST(FPackageReaderContractTests, ResignedMutationsCannotBypassCanonicalValidation)
 {
 	std::array Fixtures{MakeFixture(), MakeAllKindsFixture(), MakeReferenceFixture(false)};

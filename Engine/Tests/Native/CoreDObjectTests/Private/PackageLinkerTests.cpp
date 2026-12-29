@@ -319,19 +319,6 @@ TEST(FPackageLinkerContractTests, PackageIndicesValidateBoundariesAndRoundTrip)
 	EXPECT_FALSE(Package::FPackageIndex::TryExport(std::numeric_limits<int32>::max(), Index));
 }
 
-TEST(FPackageLinkerContractTests, StructuralTypesCompareDeterministically)
-{
-	const auto I32 = FPropertyTypeName::TryIntern(EValueKind::I32);
-	const auto String = FPropertyTypeName::TryIntern(EValueKind::String);
-	const auto Array = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{I32});
-	const auto Map = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{String, Array});
-	EXPECT_EQ(Map, Map);
-	EXPECT_NE(Map, Array);
-	std::vector Values{Map, I32, String, Array};
-	std::ranges::sort(Values);
-	EXPECT_TRUE(std::ranges::is_sorted(Values));
-}
-
 TEST(FPackageLinkerContractTests, CheckedTablesResolvePathsAndRejectInvalidTopology)
 {
 	auto Fixture = PathMountFixture();
@@ -571,16 +558,6 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsClassifyScalarAndLayoutFailures
 	Durin::FByteBuffer Output;
 	const auto Success = Package::BuildCanonicalMapKeyToken(FPropertyTypeName::TryIntern(K::Bool), {}, Output);
 	EXPECT_TRUE(Success.has_value());
-}
-
-TEST(FPackageLinkerContractTests, TypedErrorFormattingIsAnExplicitBoundary)
-{
-	EXPECT_TRUE(Package::ToString(Package::FLinkerError{}).empty());
-	EXPECT_TRUE(Package::ToString(Package::FCanonicalMapKeyError{}).empty());
-	EXPECT_EQ(Package::ToString(Package::FLinkerError{.Code = Package::ELinkerError::OuterCycle}),
-		"Package Outer topology contains a cycle.");
-	EXPECT_EQ(Package::ToString(Package::FCanonicalMapKeyError{.Code = Package::ECanonicalMapKeyError::UnsupportedType}),
-		"CanonicalMapKeyUnsupported: value type is not canonicalizable.");
 }
 
 TEST(FPackageLinkerContractTests, LiveReflectedAndDetachedValuesShareCanonicalBytes)

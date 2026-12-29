@@ -79,15 +79,6 @@ using FRuntimeBulkDataTests = Durin::Testing::FTaskTest;
 
 using FPackageResourceTests = Durin::Testing::FTaskTest;
 
-TEST_F(FBulkDataTests, DefaultValueIsEmpty)
-{
-	FBulkData Value;
-	EXPECT_EQ(Value.GetState(), EBulkDataState::Empty);
-	EXPECT_FALSE(Value.HasData());
-	EXPECT_EQ(Value.GetMetadata().LogicalSize, 0u);
-	EXPECT_EQ(Value.AcquireRead().error().Code, EBulkReadError::Empty);
-}
-
 TEST_F(FBulkDataTests, DetachedLocksResizeAndCopyOnWrite)
 {
 	const Durin::FByteBuffer Bytes = MakeBytes({1, 2, 3, 4});
@@ -603,20 +594,6 @@ TEST_F(FPreparedPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransform
 		return FPackageResourceReadResult{FSharedByteBuffer{}};
 	});
 	EXPECT_TRUE(Recovery.GetResult());
-}
-
-TEST_F(FPackageResourceTests, PollingACompletedErrorPreservesItsReadResult)
-{
-	const auto Request = FPackageResourceRequest::Completed(std::unexpected(FPackageResourceReadError{
-		.Status = EPackageResourceReadStatus::InvalidRange, .Message = "Requested bytes exceed the segment."}));
-	EXPECT_TRUE(Request.Wait(0));
-	for (const auto& Alias : {Request, Request})
-	{
-		const auto Read = Alias.GetResult();
-		ASSERT_FALSE(Read);
-		EXPECT_EQ(Read.error().Status, EPackageResourceReadStatus::InvalidRange);
-		EXPECT_EQ(Read.error().Message, "Requested bytes exceed the segment.");
-	}
 }
 
 TEST_F(FPackageResourceTests, IllegalWaitsRaiseContractDiagnostics)

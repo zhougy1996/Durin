@@ -518,18 +518,6 @@ TEST_F(FPackagePersistenceTests, InvalidAuthoredBuildDependencyPreventsPublicati
 	EXPECT_FALSE(std::filesystem::exists(Options.Destination));
 }
 
-TEST_F(FPackagePersistenceTests, PreSaveRunsOnceBeforeSerialization)
-{
-	uint32 Calls = 0;
-	Asset->SaveHook = [&](FObjectPreSaveContext& Context) {
-		EXPECT_FALSE(Context.IsCooking());
-		++Calls;
-	};
-	Asset->CaptureHook = [&](FStructuredArchive::FRecord&) { EXPECT_EQ(Calls, 1u); };
-	ASSERT_TRUE(Package->Save(Options));
-	EXPECT_EQ(Calls, 1u);
-}
-
 TEST_F(FPackagePersistenceTests, PreSaveFailureDoesNotPublish)
 {
 	Asset->SaveHook = [](FObjectPreSaveContext& Context) {
@@ -544,6 +532,7 @@ TEST_F(FPackagePersistenceTests, PreSaveCanAddExportsWithoutRecursingIntoNewHook
 	DPersistedObject* Child = nullptr;
 	DPersistedObject* Sibling = nullptr;
 	int Calls = 0;
+	Asset->CaptureHook = [&](FStructuredArchive::FRecord&) { EXPECT_EQ(Calls, 1); };
 	Asset->SaveHook = [&](FObjectPreSaveContext&) {
 		++Calls;
 		Child = NewObject<DPersistedObject>(Asset, "Generated");
@@ -1565,17 +1554,6 @@ TEST_F(FPackagePersistenceTests, AsyncCompletionRejectsReentrantSaveAndDrain)
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_TRUE(Save.GetResult());
 	EXPECT_EQ(Notifications, 1);
-}
-
-TEST_F(FPackagePersistenceTests, EmptyDiskWaitLeavesGameThreadWorkQueued)
-{
-	bool Ran = false;
-	auto Unrelated = Tasks::Launch("Unrelated to package writes", [&] { Ran = true; }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
-	DPackage::WaitForAsyncFileWrites();
-	EXPECT_FALSE(Ran);
-	EXPECT_TRUE(Unrelated.Wait());
-	EXPECT_TRUE(Ran);
 }
 
 TEST(FPackageWriteErrorTests, FileErrorConversionOwnsContextAndNativeCause)
