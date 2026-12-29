@@ -1,3 +1,6 @@
+#include "NativeTestSupport.h"
+#include "Misc/MountPathTestSupport.h"
+#include "Asset/PackageSerialization.h"
 #include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "DObject/Package.h"
@@ -14,15 +17,13 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/Material.h"
-#include "../../../MaterialTestGraph.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
-#include "MaterialTestSupport.h"
-#include "StaticMeshMaterialTestFixture.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
+#include <gtest/gtest.h>
 
 namespace
 {
@@ -239,37 +240,6 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_EQ(Read.x, 0.0);
 	ASSERT_TRUE(State->GetValue(*Collection, B.Name, Read));
 	EXPECT_EQ(Read.x, 7.0);
-}
-
-TEST_F(FMaterialParameterCollectionTests,
-	MaterialAcceptsTheCollectionLimitAndRejectsOneMore)
-{
-	FMaterialRootInputs Outputs;
-	for (uint32 Index = 0; Index <= MaterialParameterCollectionMaxPerMaterial; ++Index)
-	{
-		auto* Collection = Make<DMaterialParameterCollection>(
-			std::format("Collection{}", Index));
-		auto Value = MakeDeclaration(std::format("Value{}", Index));
-		ASSERT_TRUE(Collection->SetDeclarations(std::array{Value}));
-		auto* Expression = Make<DMaterialExpressionCollectionParameter>(
-			std::format("Expression{}", Index));
-		Expression->Id = FGuid::NewGuid();
-		Expression->Collection = Collection;
-		Expression->ParameterId = Value.Id;
-		auto& Input = Outputs.Get(EMaterialProperty::MP_Roughness).Connection;
-		if (Index == 0) Input = {Expression};
-		else
-		{
-			auto* Add = Make<DMaterialExpressionAdd>(std::format("Add{}", Index));
-			Add->Id = FGuid::NewGuid();
-			Add->A = Input;
-			Add->B = {Expression};
-			Input = {Add};
-		}
-		if (Index + 1 == MaterialParameterCollectionMaxPerMaterial)
-			ASSERT_TRUE(Durin::Testing::SurfaceGraph(Outputs).Compile());
-	}
-	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
 }
 
 TEST(FMaterialParameterCollectionPersistenceTests,

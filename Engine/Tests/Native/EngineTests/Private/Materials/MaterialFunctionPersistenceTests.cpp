@@ -1,3 +1,13 @@
+#include "AssetTools/IAssetTools.h"
+#include "Editor/EditorTransactionTestSupport.h"
+#include "Asset/OfflinePreparation.h"
+#include "Misc/MountPathTestSupport.h"
+#include "NativeAssetTestSupport.h"
+#include "NativeTestSupport.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
+#include "Materials/MaterialProgramTypes.h"
+#include "Asset/PackageSerialization.h"
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -15,6 +25,7 @@
 #include "MaterialEditorModule.h"
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include <gtest/gtest.h>
 
 namespace
 {
@@ -186,7 +197,7 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAllowsAnUnboundInputOnADisconnectedC
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	TStrongObjectPtr<DMaterialGraph> NestedGraph(DMaterialGraph::Create(*Nested));
-	auto Required = FunctionPort(90, EMaterialProgramValueType::Float, "Required value");
+	auto Required = Testing::FunctionPort(90, EMaterialProgramValueType::Float, "Required value");
 	ASSERT_TRUE(NestedGraph->AddPort(false, Required, {}, 0, 0, false));
 	TStrongObjectPtr<DMaterialGraph> DependencyGraph(DMaterialGraph::Create(*Dependency));
 	ASSERT_TRUE(DependencyGraph->InsertFunctionCall(*Nested, 100, 200, false));
@@ -470,4 +481,30 @@ TEST_F(FMaterialFunctionEditorTests, ReloadAdmissionRejectsPublicationAndChanges
 	GetMaterialFunctionChangedEvent().Remove(Handle);
 	ASSERT_TRUE(Saved);
 	EXPECT_TRUE(Notified);
+}
+
+TEST(FMaterialFunctionPreviewTests, PreviewOnlyExpandsCallsNeededByTheSelectedOutput)
+{
+	using namespace Durin;
+	using namespace Durin::MaterialEditor;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
+	Input->Port = Testing::FunctionPort(1, EMaterialProgramValueType::Float, "Value");
+	auto Valid = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	Valid->Port = Testing::FunctionPort(2, Input->Port.Type, "Valid");
+	Valid->Source = {Input.Get()};
+	auto Missing = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	Missing->FunctionOutputs.push_back({FGuid::NewGuid(), Input->Port.Type});
+	auto Broken = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	Broken->Port = Testing::FunctionPort(3, Input->Port.Type, "Broken");
+	Broken->Source = {Missing.Get()};
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Input.Get(), Valid.Get(), Missing.Get(), Broken.Get()}));
+	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Valid->Port.Id, *Preview));
+	ASSERT_TRUE(Preview->CompileEdits());
+	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Broken->Port.Id, *Preview));
+	EXPECT_FALSE(Preview->CompileEdits());
+	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
+	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
 }

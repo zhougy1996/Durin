@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "StaticMesh/StaticMeshDerivedDataKeyTestSupport.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "StaticMesh/StaticMeshBuildTestSupport.h"
@@ -1112,7 +1113,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Sta
 	const std::filesystem::path Cache = Testing::GetTestWorkDirectory() / "CollisionDDC";
 	Testing::RemoveTestWorkDirectory(Cache);
 	FPaths::SetDerivedDataCacheDir(Cache.generic_string());
-	DStaticMesh* Mesh = DStaticMesh::CreateDebugTriangle();
+	DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 	std::string Error;
 	std::expected<FPhysicsCookResult, std::string> Cold;

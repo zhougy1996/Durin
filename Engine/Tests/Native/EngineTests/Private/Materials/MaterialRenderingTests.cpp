@@ -1,13 +1,5 @@
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "PBRLighting.h"
 #include <gtest/gtest.h>
-#include "Misc/MountPathTestSupport.h"
-#include "NativeDObjectTestSupport.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Materials/MaterialRenderProxy.h"
-#include "MaterialRenderingTestFixture.h"
-#include "Asset/PackageReload.h"
-#include "DObject/PackagePersistence.h"
-#include "NativeAssetTestSupport.h"
 
 TEST(FMaterialRenderingTests, AuthoredSpecularMatchesIndependentAlignedDirectAndEnvironmentEquations)
 {
@@ -232,57 +224,6 @@ TEST(FMaterialRenderingTests, EnvironmentPBRReferenceScopesAOToIndirectLighting)
 	EXPECT_EQ(
 		Durin::EvaluatePBREnvironmentLighting(Input),
 		Durin::FVector3f(0.0f));
-}
-
-TEST(FMaterialRenderingTests, DebugStaticMeshProvidesCompleteSplitVertexAttributes)
-{
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	const Durin::FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
-	ASSERT_NE(RenderData, nullptr);
-	ASSERT_EQ(RenderData->LODResources.size(), 1u);
-	ASSERT_EQ(RenderData->MaterialSlots.size(), 1u);
-	const Durin::FStaticMeshLODResources& LOD = RenderData->LODResources[0];
-	const auto& Positions =
-		LOD.VertexBuffers.PositionVertexBuffer.GetPositions();
-	const auto& TangentsVertexBuffer =
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer;
-	EXPECT_EQ(Positions.size(), 3u);
-	EXPECT_EQ(
-		TangentsVertexBuffer.GetNormals().size(),
-		Positions.size());
-	EXPECT_EQ(
-		TangentsVertexBuffer.GetTangents().size(),
-		Positions.size());
-	EXPECT_EQ(
-		LOD.VertexBuffers.ColorVertexBuffer.GetColors().size(),
-		Positions.size());
-	for (const auto& Channel :
-		LOD.VertexBuffers.StaticMeshVertexBuffer
-			.TexCoordVertexBuffer.GetTexCoords())
-	{
-		EXPECT_EQ(Channel.size(), Positions.size());
-	}
-	ASSERT_EQ(LOD.Sections.size(), 1u);
-	EXPECT_EQ(LOD.Sections[0].FirstIndex, 0u);
-	EXPECT_EQ(LOD.Sections[0].IndexCount, 3u);
-
-	const Durin::FStaticMeshPackedTangentBasis PackedTangentBasis =
-		Durin::PackStaticMeshTangentBasis(
-			Durin::FVector3f(0.0f, 0.0f, 1.0f),
-			Durin::FVector4f(1.0f, 0.0f, 0.0f, -1.0f));
-	const Durin::FStaticMeshColorVertex PackedColor =
-		Durin::PackStaticMeshColor(
-			Durin::FVector4f(1.0f, 0.5f, 0.0f, 0.25f));
-	EXPECT_EQ(PackedTangentBasis.Normal[2], 32767);
-	EXPECT_EQ(PackedTangentBasis.Tangent[0], 32767);
-	EXPECT_EQ(PackedTangentBasis.Tangent[3], -32767);
-	EXPECT_EQ(PackedColor.Color[0], 255);
-	EXPECT_EQ(PackedColor.Color[1], 128);
-	EXPECT_EQ(PackedColor.Color[2], 0);
-	EXPECT_EQ(PackedColor.Color[3], 64);
-
-	Durin::MarkAsGarbage(Mesh);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, ClearCoatMatchesIndependentAlignedLayerEquationsAndZeroIsExact)

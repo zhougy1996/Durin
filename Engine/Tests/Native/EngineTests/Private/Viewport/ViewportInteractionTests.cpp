@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "LevelEditorModeTestHost.h"
 #include "AssetRegistry/Scan.h"
 #include "BufferVisualizationData.h"
@@ -998,7 +999,7 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->GetPersistentLevel();
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(Level);
+	Durin::DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle(Level);
 	Durin::AStaticMeshActor* Actor = Level->SpawnActor<Durin::AStaticMeshActor>("SelectedMesh");
 	ASSERT_NE(Actor, nullptr);
 	Durin::DStaticMeshComponent* Component = Actor->GetStaticMeshComponent();

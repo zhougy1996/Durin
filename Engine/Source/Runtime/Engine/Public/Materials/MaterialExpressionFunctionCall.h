@@ -68,7 +68,7 @@ namespace Durin
 		ENGINE_API auto FindInputBindingIndex(FGuid PortId) const -> int32;
 		ENGINE_API auto FindOutputBindingIndex(FGuid PortId) const -> int32;
 		// Returns whether bindings changed. Load and batched updates publish their owner separately.
-		ENGINE_API auto UpdateFromFunctionResource(bool bRecreateAndLinkNode = true) -> bool;
+		auto RefreshFunctionBindings() -> bool;
 		ENGINE_API auto SetMaterialFunction(DMaterialFunctionInterface* NewFunction) -> bool;
 		ENGINE_API auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void override;
 		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(FunctionInputs.size()); }

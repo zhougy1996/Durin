@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "Workspace/LevelEditorCommands.h"
 #include "NativeDObjectTestSupport.h"
 #include "Customizations/SplineEditorOperations.h"
@@ -1354,7 +1355,7 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<Durin::ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	Actor->SetPathMesh(Mesh);
 	Actor->GetSplineComponent()->SetSplinePoints({
 		Durin::FSplinePoint({0.0, 0.0, 0.0}), Durin::FSplinePoint({100.0, 0.0, 0.0}),

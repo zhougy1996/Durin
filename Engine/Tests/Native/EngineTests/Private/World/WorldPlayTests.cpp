@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "Misc/MountPathTestSupport.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "WorldTestSupport.h"
@@ -67,7 +68,7 @@ TEST(FNativeConstructionPIETests, SplineMeshActorRegeneratesTransientSegmentsAnd
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests()) Durin::InitializeAssetCompilingManager();
 	auto* SourceActor = EditorWorld->SpawnActor<Durin::ASplineMeshActor>("SplinePath");
 	ASSERT_NE(SourceActor, nullptr);
-	auto* SharedMesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* SharedMesh = Durin::Testing::CreateDebugTriangle();
 	SourceActor->SetPathMesh(SharedMesh);
 	SourceActor->GetSplineComponent()->SetSplinePoints({
 		Durin::FSplinePoint({0.0, 0.0, 0.0}),

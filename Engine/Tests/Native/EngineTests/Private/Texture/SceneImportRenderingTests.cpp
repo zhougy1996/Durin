@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "Rendering/MeshGeometryRecord.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "EngineTestEnvironment.h"
@@ -292,7 +293,7 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	MutableLODContractRenderData->RecalculateBounds();
 
 	Durin::DStaticMesh* LifecycleMesh =
-		Durin::DStaticMesh::CreateDebugTriangle();
+		Durin::Testing::CreateDebugTriangle();
 	Durin::AddToRoot(LifecycleMesh);
 	const Durin::FStaticMeshRenderResourceStatus InitialLifecycleStatus =
 		LifecycleMesh->GetRenderResourceStatus();
@@ -393,7 +394,7 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		6u);
 
 	Durin::DStaticMesh* InvalidMesh =
-		Durin::DStaticMesh::CreateDebugTriangle();
+		Durin::Testing::CreateDebugTriangle();
 	Durin::AddToRoot(InvalidMesh);
 	Durin::FStaticMeshTestAccess::GetMutableRenderData(InvalidMesh)
 		->LODResources.push_back(
@@ -743,7 +744,7 @@ TEST_F(FSceneImportRenderingTests, PendingMeshDestructionDrainsAfterRenderFenceW
 			FlushRenderingCommands();
 		}
 	} Cleanup;
-	auto* Mesh = DStaticMesh::CreateDebugTriangle(nullptr);
+	auto* Mesh = Durin::Testing::CreateDebugTriangle(nullptr);
 	ASSERT_NE(Mesh, nullptr);
 	Mesh->InitResources();
 	FlushRenderingCommands();

@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "NativeCookFixture.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
@@ -777,7 +778,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::TStrongObjectPtr<Durin::DWorld> SampleWorld(Durin::NewObject<Durin::DWorld>());
 	ASSERT_TRUE(SampleWorld->InitWorld({.Renderer = &Renderer}));
 	auto& Scene = *SampleWorld->GetRenderScene();
-	auto* SampleMesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* SampleMesh = Durin::Testing::CreateDebugTriangle();
 	auto& LOD = Durin::FStaticMeshTestAccess::GetMutableRenderData(SampleMesh)->LODResources.front();
 	const float Width = static_cast<float>(ExpectedPlatformData.Mips.front().Width);
 	std::array<std::vector<Durin::FVector2f>, Durin::MaxStaticMeshUVChannels> UVs;

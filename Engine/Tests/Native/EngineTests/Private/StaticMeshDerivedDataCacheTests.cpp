@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "NativeCookFixture.h"
 #include "NativePackageTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -4323,7 +4324,7 @@ TEST(FPhysicsMeshLifecycleTests, BatchedRecipeAndExplicitRequestDoNotScheduleASe
 		auto GetPhysicsTriMeshData() const -> std::expected<FTriMeshCollisionData, std::string> override
 		{ return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}}; }
 	} Provider;
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	auto* Body = NewObject<DBodySetup>(Mesh, "ExplicitBatchBody"); ASSERT_TRUE(Mesh->SetBodySetup(Body));
 	const auto Revision = Body->GetRevision();
 	uint64 Request = 0;

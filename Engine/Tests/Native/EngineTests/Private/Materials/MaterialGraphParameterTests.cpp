@@ -1,3 +1,9 @@
+#include "DObject/Class.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialInstance.h"
+#include "DObject/ObjectLifecycle.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include <gtest/gtest.h>
 #include "DObject/Package.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -22,9 +28,12 @@
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "PropertyEditor/PropertyEditing.h"
 
+using namespace Durin;
+using namespace Durin::MaterialEditor;
+
 TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 {
-	auto* Material = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
@@ -59,7 +68,7 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 {
 	using Type = EMaterialProgramValueType;
 	constexpr auto Setup = false;
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> CalleeGraph(DMaterialGraph::Create(*Callee));
@@ -108,7 +117,7 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 
 		const auto* Input = Testing::InputView(*Graph, Address);
 		ASSERT_NE(Input, nullptr);
-		const auto* PromotedParameter = FindExpression<DMaterialExpressionParameter>(*Material, Input->Link.SourceNodeId);
+		const auto* PromotedParameter = Testing::FindExpression<DMaterialExpressionParameter>(*Material, Input->Link.SourceNodeId);
 		ASSERT_NE(PromotedParameter, nullptr);
 		const auto* Definition = Material->FindParameterDefinition(PromotedParameter->Metadata.Id);
 		ASSERT_TRUE(Definition);
@@ -150,7 +159,7 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 
 TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclarationsAndUndoAtomically)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -165,7 +174,7 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 		ASSERT_EQ(Created->size(), 1u);
 
 		EXPECT_EQ(Material->GetParameterDefinitions().size(), DefinitionCount + 1);
-		const auto* Parameter = FindExpression<DMaterialExpressionParameter>(*Material, Created->front());
+		const auto* Parameter = Testing::FindExpression<DMaterialExpressionParameter>(*Material, Created->front());
 		ASSERT_NE(Parameter, nullptr);
 		const bool bVectorParameter = Cast<DMaterialExpressionVector4Parameter>(Parameter) != nullptr;
 		EXPECT_EQ(Parameter->GetOutputValueType(0), bVectorParameter ? EMaterialProgramValueType::Float3
@@ -179,14 +188,14 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 		EXPECT_EQ(Material->FindParameterDefinition(FirstId), nullptr);
 		EXPECT_EQ(Material->GetParameterDefinitions().size(), DefinitionCount);
 		ASSERT_TRUE(Transactions->Redo());
-		const auto* Restored = FindExpression<DMaterialExpressionParameter>(*Material, Created->front());
+		const auto* Restored = Testing::FindExpression<DMaterialExpressionParameter>(*Material, Created->front());
 		ASSERT_NE(Restored, nullptr);
 		EXPECT_EQ(Restored->Metadata.Id, FirstId);
 
 		const auto Second = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Class, {}, 0, 0, true);
 		ASSERT_TRUE(Second);
 		ASSERT_EQ(Second->size(), 1u);
-		const auto* SecondParameter = FindExpression<DMaterialExpressionParameter>(*Material, Second->front());
+		const auto* SecondParameter = Testing::FindExpression<DMaterialExpressionParameter>(*Material, Second->front());
 		ASSERT_NE(SecondParameter, nullptr);
 		const auto SecondId = SecondParameter->Metadata.Id;
 		EXPECT_NE(SecondId, FirstId);
@@ -206,32 +215,28 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 
 TEST(FMaterialGraphOperationsTests, ParameterDefaultUndoPreservesLaterLayout)
 {
-	auto* Material = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Root = EMaterialProperty::MP_BaseColor;
 	ASSERT_TRUE(Graph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*Graph->GetRootNode(), Root), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float3, .Literal = {0.2f, 0.3f, 0.4f, 0.0f}}, false));
 	ASSERT_TRUE(Graph->PromoteInputToParameter(Testing::ResolvePin(*Graph, Root), false));
 
-	const FGuid ParameterId = Material->GetParameterDefinitions().front().Id;
-	FVector4 OriginalBaseColor;
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, OriginalBaseColor));
+	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
+	const auto ParameterId = Material->GetParameterDefinitions().front().Id;
+	const auto OriginalBaseColor = Material->GetParameterDefinitions().front().Value.GetVector4();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, ParameterId, FVector4(0.7, 0.8, 0.9, 0)));
-	FVector4 BaseColor;
 	ASSERT_TRUE(Graph->MoveSelection(std::array{FMaterialGraphNodePosition{Graph->GetRootNode()->GetView().Node.Id, 713, -91}}, false));
 
 	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
-	EXPECT_EQ(BaseColor, OriginalBaseColor);
+	ASSERT_NE(Material->FindParameterDefinition(ParameterId), nullptr);
+	EXPECT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetVector4(), OriginalBaseColor);
 	EXPECT_EQ(Material->GetRootPosition().first, 713);
 	EXPECT_EQ(Material->GetRootPosition().second, -91);
 	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
-	EXPECT_EQ(BaseColor, FVector4(0.7, 0.8, 0.9, 0));
+	ASSERT_NE(Material->FindParameterDefinition(ParameterId), nullptr);
+	EXPECT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetVector4(), FVector4(0.7, 0.8, 0.9, 0));
 	Transactions->Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -239,7 +244,7 @@ TEST(FMaterialGraphOperationsTests, ParameterDefaultUndoPreservesLaterLayout)
 
 TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShareAtomicHistory)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Missing = MaterialEditing::RenameParameter(*Material, FGuid::NewGuid(), "NewName");
@@ -283,7 +288,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	const auto Promoted = MaterialEditing::ConvertConstantToParameter(*Material, Constant->Id, "Tint");
 	ASSERT_TRUE(Promoted) << FormatMaterialGraphCommandResult(Promoted);
 
-	const auto* Tint = FindExpression<DMaterialExpressionParameter>(*Material, Constant->Id);
+	const auto* Tint = Testing::FindExpression<DMaterialExpressionParameter>(*Material, Constant->Id);
 	ASSERT_NE(Tint, nullptr);
 	const auto TintId = Tint->Metadata.Id;
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
@@ -295,7 +300,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Material->FindParameterDefinition(TintId), nullptr);
-	const auto* Restored = FindExpression<DMaterialExpressionVector4Constant>(*Material, Constant->Id);
+	const auto* Restored = Testing::FindExpression<DMaterialExpressionVector4Constant>(*Material, Constant->Id);
 	ASSERT_NE(Restored, nullptr);
 	EXPECT_EQ(Restored->Value, FVector4(1, 2, 3, 4));
 	ASSERT_TRUE(Transactions->Redo());
@@ -307,7 +312,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 
 TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 {
-	auto* Material = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -377,7 +382,7 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 
 TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnchanged)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto A = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	A->Metadata = {FGuid::NewGuid(), "Amount"};
 	A->DefaultValue = .4f;
@@ -392,7 +397,7 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	const auto Conflict = Material->SetMaterialExpressions(Nodes, {});
 	EXPECT_FALSE(Conflict);
 	EXPECT_FALSE(Conflict.Diagnostics.empty());
-	const auto* Stored = FindExpression<DMaterialExpressionScalarParameter>(*Material, B->Id);
+	const auto* Stored = Testing::FindExpression<DMaterialExpressionScalarParameter>(*Material, B->Id);
 	ASSERT_NE(Stored, nullptr);
 	EXPECT_FLOAT_EQ(Stored->DefaultValue, .4f);
 	B->DefaultValue = A->DefaultValue;
@@ -432,7 +437,7 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 
 TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParameterForRG)
 {
-	auto* Material = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Color = Testing::CreateGraphCatalogNode(*AuthoringGraph, Testing::GetConstantExpressionClass(EMaterialProgramValueType::Float3));
@@ -451,16 +456,16 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	EXPECT_EQ(Definition->Type, EMaterialParameterType::Vector4);
 	EXPECT_NEAR(Definition->Value.GetVector4().z, .6, 1.e-6);
 	const auto ParameterId = Definition->Id;
-	const auto* Owner = FindExpression<DMaterialExpressionVector4Parameter>(*Material, Id);
+	const auto* Owner = Testing::FindExpression<DMaterialExpressionVector4Parameter>(*Material, Id);
 	ASSERT_TRUE(Owner);
 	const auto* Link = Material->GetExpressionInputForProperty(EMaterialProperty::MP_BaseColor);
 	EXPECT_EQ(Link->GetExpressionId(), Id);
 	const auto RGB = Owner->GetOutput(0)->StoredIndex.value_or(0);
 	EXPECT_EQ(Link->OutputIndex, RGB);
-	const auto ReadConsumer = [&] { return FindExpression<DMaterialExpressionComponentMask>(*Material, *ConsumerId)->Input; };
+	const auto ReadConsumer = [&] { return Testing::FindExpression<DMaterialExpressionComponentMask>(*Material, *ConsumerId)->Input; };
 	EXPECT_EQ(ReadConsumer(), *Link);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_NE(FindExpression<DMaterialExpressionVector3Constant>(*Material, Id), nullptr);
+	EXPECT_NE(Testing::FindExpression<DMaterialExpressionVector3Constant>(*Material, Id), nullptr);
 	EXPECT_EQ(ReadConsumer().GetExpressionId(), Id);
 	EXPECT_EQ(ReadConsumer().OutputIndex, 0);
 	ASSERT_TRUE(Transactions->Redo());
@@ -470,7 +475,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	const auto Reused = MaterialEditing::ConvertConstantToParameter(*Material, UV->front(), "Tint", false);
 	ASSERT_TRUE(Reused) << FormatMaterialGraphCommandResult(Reused);
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 1u);
-	const auto* UVMask = FindExpression<DMaterialExpressionComponentMask>(*Material, UV->front());
+	const auto* UVMask = Testing::FindExpression<DMaterialExpressionComponentMask>(*Material, UV->front());
 	ASSERT_NE(UVMask, nullptr);
 	const auto* MaskSource = Cast<DMaterialExpressionParameter>(UVMask->Input.Expression.Get());
 	ASSERT_NE(MaskSource, nullptr);
@@ -480,7 +485,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 
 TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsOnRelease)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	const auto Id = FGuid::NewGuid();
 	const auto Node = MaterialEditing::CreateParameter(*Material, {.Id = Id, .Name = "SharedScalar",
 		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.25f)},
@@ -515,7 +520,7 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 
 TEST(FMaterialGraphOperationsTests, ParameterDefaultRespectsHistoryAvailability)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	FMaterialParameterDefinition Definition;
 	Definition.Name = "DirectValue";
 	Definition.Type = EMaterialParameterType::Scalar;
@@ -536,7 +541,7 @@ TEST(FMaterialGraphOperationsTests, ParameterDefaultRespectsHistoryAvailability)
 
 TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePublication)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	const auto Invalid = Material->SetParameterValueByInfo({}, FMaterialParameterValue::MakeScalar(.5f));
 	EXPECT_FALSE(Invalid);
 	const FName MissingName("MissingParameter");
@@ -566,7 +571,7 @@ TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePu
 TEST(FMaterialGraphOperationsTests, ExpressionParameterWritesMatchByNameAndTypeAndNotifyOnChange)
 {
 	using Flags = EMaterialExpressionSetParameterValueFlags;
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "Weight";
@@ -613,7 +618,7 @@ TEST(FMaterialGraphOperationsTests, ParameterDefinitionFailurePreservesExpressio
 
 TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsDeclarationsAndRetainsTextures)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto* Original = NewObject<DTexture2D>();
 	auto* Replacement = NewObject<DTexture2D>();
 	const TWeakObjectPtr<DTexture2D> Before(Original), After(Replacement);

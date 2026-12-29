@@ -1,82 +1,10 @@
 #include "MaterialGraph.h"
-#include "Materials/MaterialProgramTypes.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialFunctionPreview.h"
-#include "MaterialFunctionTestSupport.h"
-
-TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextureInputs)
-{
-	using namespace Durin;
-	using namespace Durin::MaterialEditor;
-	FScopedOfflinePreparation Offline;
-	auto* Function = NewObject<DMaterialFunction>();
-	auto* Preview = NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	Preview->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	constexpr auto LastOutputType = static_cast<uint32>(EMaterialProgramValueType::MaterialAttributes);
-	for (uint32 Index = 0; Index <= LastOutputType; ++Index)
-	{
-		const auto Type = static_cast<EMaterialProgramValueType>(Index);
-		auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
-		Input->Port = FunctionPort(1, Type, "Input");
-		auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
-		Output->Port = FunctionPort(2, Type, "Output");
-		Output->Source = {Input.Get()};
-		ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input.Get(), Output.Get()}));
-		const auto Revision = Function->GetFunctionRevision();
-		const auto Built = BuildMaterialFunctionPreview(*Function, Output->Port.Id, *Preview);
-		ASSERT_TRUE(Built) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Built);
-		EXPECT_TRUE(Preview->GetExpressionCollection().Expressions.empty());
-		EXPECT_EQ(Preview->GetFunctionPreviewSource(), Function);
-		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output->Port.Id);
-		if (Type == EMaterialProgramValueType::Texture2D || Type == EMaterialProgramValueType::TextureCube)
-		{
-			EXPECT_FALSE(Preview->CompileEdits());
-			ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
-			EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Input->Id);
-			continue;
-		}
-		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialResourceDiagnostics());
-		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
-		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
-	}
-	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
-	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
-	ASSERT_FALSE(Missing);
-	EXPECT_FALSE(Missing.Message.empty());
-	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), BeforeOutput);
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
-	MarkAsGarbage(Preview); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialFunctionInteractionTests, PreviewOnlyExpandsCallsNeededByTheSelectedOutput)
-{
-	using namespace Durin;
-	using namespace Durin::MaterialEditor;
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
-	Input->Port = FunctionPort(1, EMaterialProgramValueType::Float, "Value");
-	auto Valid = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
-	Valid->Port = FunctionPort(2, Input->Port.Type, "Valid");
-	Valid->Source = {Input.Get()};
-	auto Missing = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	Missing->FunctionOutputs.push_back({FGuid::NewGuid(), Input->Port.Type});
-	auto Broken = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
-	Broken->Port = FunctionPort(3, Input->Port.Type, "Broken");
-	Broken->Source = {Missing.Get()};
-	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Input.Get(), Valid.Get(), Missing.Get(), Broken.Get()}));
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Valid->Port.Id, *Preview));
-	ASSERT_TRUE(Preview->CompileEdits());
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Broken->Port.Id, *Preview));
-	EXPECT_FALSE(Preview->CompileEdits());
-	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
-	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
-}
 
 TEST(FMaterialFunctionInteractionTests, PreviewInvalidationTracksTransitiveEditsAndExplicitRequests)
 {

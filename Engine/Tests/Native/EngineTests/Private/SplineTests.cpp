@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "Components/SplineComponent.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -644,7 +645,7 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Level));
 	auto* Actor = Level->SpawnActor<Durin::ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
-	Actor->SetPathMesh(Durin::DStaticMesh::CreateDebugTriangle(Level));
+	Actor->SetPathMesh(Durin::Testing::CreateDebugTriangle(Level));
 	Actor->GetSplineComponent()->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}),
 		MakePoint({100.0, 0.0, 0.0}), MakePoint({200.0, 0.0, 0.0})});
 	auto Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
@@ -778,7 +779,7 @@ TEST(FSplineMeshActorEditingTests, ActorModifyRestoresInputsAfterGeneratedCompon
 	auto* Level = NewObject<DLevel>();
 	TStrongObjectPtr<DLevel> Root(Level);
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("GeneratedTransactionActor");
-	Actor->SetPathMesh(DStaticMesh::CreateDebugTriangle(Level));
+	Actor->SetPathMesh(Durin::Testing::CreateDebugTriangle(Level));
 	Actor->GetSplineComponent()->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}), MakePoint({100.0, 0.0, 0.0}), MakePoint({200.0, 0.0, 0.0})});
 	ASSERT_EQ(Actor->FindComponentsByClass<DSplineMeshComponent>().size(), 2u);
 	Tests::FTestEditorTransactorOwner Transactions;

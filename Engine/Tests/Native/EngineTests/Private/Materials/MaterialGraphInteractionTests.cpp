@@ -1,3 +1,8 @@
+#include "Graph/MaterialGraphNodeDisplay.h"
+#include "AssetRegistry/Scan.h"
+#include "Misc/MountPathTestSupport.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MonaPublicationChecks.h"
@@ -30,6 +35,9 @@
 #include "Misc/FileHelper.h"
 #include "Asset/PackageSerialization.h"
 
+using namespace Durin;
+using namespace Durin::MaterialEditor;
+
 TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingExpressionsByAddress)
 {
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -54,7 +62,7 @@ TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingEx
 
 TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopiedNodePositions)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeExpandedGraphMaterial("MixedDuplicate"));
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial("MixedDuplicate"));
 	ASSERT_NE(Material.Get(), nullptr);
 	Tests::FTestEditorTransactorOwner Transactions;
 

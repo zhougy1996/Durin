@@ -27,11 +27,6 @@ namespace Durin
 	};
 	// Rebinds native parameter-schema texture references alongside reflected graph owners.
 	ENGINE_API auto MakeMaterialReferenceReplacementParticipant() -> std::shared_ptr<IObjectReplacementParticipant>;
-	// Accepted writes distinguish unchanged sanitized state from an actual edit.
-	enum class EMaterialGraphPresentationResult : uint8
-	{
-		Rejected, NoChange, Changed,
-	};
 
 	DCLASS()
 	class DMaterialEditorOnlyData : public DMaterialInterfaceEditorOnlyData
@@ -142,13 +137,7 @@ namespace Durin
 		// Explicitly submits the current root and all loaded dependent variants, using caches.
 		ENGINE_API auto CompileEdits() -> bool;
 		ENGINE_API auto SetMaterialGraphPresentation(
-			FMaterialGraphPresentation InPresentation) -> EMaterialGraphPresentationResult;
-		// Applies bounded graph-position edits without copying or sanitizing the
-		// complete authored program/presentation. ExpectedAuthoredRevision keeps
-		// an interactive edit from crossing a semantic material change.
-		ENGINE_API auto ApplyMaterialGraphNodePositions(
-			std::span<const FMaterialGraphNodePresentation> Positions,
-			uint64 ExpectedAuthoredRevision) -> EMaterialGraphPresentationResult;
+			FMaterialGraphPresentation InPresentation) -> void;
 #endif
 		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
 		auto GetStaticProperties() const -> const FMaterialStaticProperties& override { return StaticProperties; }

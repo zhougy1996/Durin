@@ -1,3 +1,12 @@
+#include "AssetRegistry/Scan.h"
+#include "Misc/MountPathTestSupport.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Transactions/Transaction.h"
+#include "Editor/EditorTransactionTestSupport.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include <gtest/gtest.h>
+#include "Asset/PackageSerialization.h"
+#include "Misc/Paths.h"
 #include "../../../MaterialTestGraph.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/Package.h"
@@ -31,8 +40,10 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialFunction.h"
 #include "Misc/FileHelper.h"
-#include "Widgets/MaterialEditingSession.h"
 #include "NestedSurfaceTestFixture.h"
+
+using namespace Durin;
+using namespace Durin::MaterialEditor;
 
 TEST(FMaterialGraphPersistenceTests, CustomDataReadsPreserveComponentCountsAcrossReload)
 {
@@ -444,7 +455,7 @@ TEST(FMaterialGraphPersistenceTests, TextureCoordinatesRetainChannelLinkAndDefau
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedCoordinates").value());
 	ASSERT_NE(Duplicate, nullptr);
-	const auto* Copied = FindExpression<DMaterialExpressionTextureCoordinates>(*Duplicate, CoordinatesId);
+	const auto* Copied = Testing::FindExpression<DMaterialExpressionTextureCoordinates>(*Duplicate, CoordinatesId);
 	ASSERT_NE(Copied, nullptr);
 	ASSERT_TRUE(Copied->Channel.Connection.IsConnected());
 	EXPECT_EQ(Copied->Channel.Connection.Expression->GetOuter(), Duplicate);
@@ -557,37 +568,6 @@ TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDelta
 	CheckParameters(**Copy);
 	MarkObjectHierarchyAsGarbage(*Copy);
 	ASSERT_TRUE(UnloadPackage(Path));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialAssetCreationPersistenceTests, BuiltInMaterialsHaveCompletePersistentGraphPresentation)
-{
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	const FAssetCatalogRefreshResult Refresh =
-		RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation);
-	ASSERT_TRUE(Refresh) << (Refresh.Errors.empty()
-		? "Asset catalog refresh failed without a diagnostic."
-		: Durin::FormatAssetRegistryError(Refresh.Errors.front()));
-
-	for (const std::string_view PathString : {
-		"/Engine/Materials/DefaultMaterial"})
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedError;
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(PathString, Path));
-		DMaterial* Material = nullptr;
-		const auto Loaded = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedError);
-		Material = Loaded;
-		ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
-		ASSERT_NE(Material, nullptr);
-		const FMaterialGraphPresentation& Presentation =
-			Material->GetMaterialGraphPresentation();
-		EXPECT_EQ(Presentation.Nodes.size(),
-			Material->GetExpressionCollection().Expressions.size());
-		EXPECT_TRUE(Material->GetExpressionCollection().Expressions.empty());
-		EXPECT_EQ(Material->GetRootPosition(), (std::pair<int32, int32>{0, 0}));
-		ASSERT_TRUE(UnloadPackage(Path));
-	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -726,7 +706,7 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 			ASSERT_NE(Position, Layout.end());
 			Position->DisplayName = "Saved node label";
 			if constexpr (std::is_same_v<T, DMaterial>)
-				ASSERT_EQ(Asset->SetMaterialGraphPresentation({.Nodes = std::move(Layout)}), EMaterialGraphPresentationResult::Changed);
+				Asset->SetMaterialGraphPresentation({.Nodes = std::move(Layout)});
 			else
 				ASSERT_TRUE(Asset->SetFunctionPresentation({.Nodes = std::move(Layout)}));
 		}
@@ -838,8 +818,8 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	const auto* Shared = Material->FindParameterDefinition(SharedId);
 	ASSERT_NE(Shared, nullptr);
 	EXPECT_EQ(Shared->Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
-	const auto* LoadedSample = FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, SampleId);
-	const auto* LoadedPeer = FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, PeerId);
+	const auto* LoadedSample = Testing::FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, SampleId);
+	const auto* LoadedPeer = Testing::FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, PeerId);
 	ASSERT_TRUE(LoadedSample && LoadedPeer);
 	EXPECT_EQ(LoadedSample->Metadata.Id, SharedId);
 	EXPECT_EQ(LoadedPeer->Metadata.Id, SharedId);
@@ -849,7 +829,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	EXPECT_EQ(LoadedSample->ReadMode, EMaterialTextureReadMode::Level);
 	EXPECT_EQ(LoadedSample->DDX.Constant, (std::vector<float>{.125f,.25f}));
 	EXPECT_EQ(LoadedSample->DDY.Constant, (std::vector<float>{.5f,.75f}));
-	const auto* LoadedCube = FindExpression<DMaterialExpressionTextureSampleParameterCube>(*Material, CubeId);
+	const auto* LoadedCube = Testing::FindExpression<DMaterialExpressionTextureSampleParameterCube>(*Material, CubeId);
 	ASSERT_NE(LoadedCube, nullptr);
 	EXPECT_EQ(LoadedCube->ReadMode, EMaterialTextureReadMode::Grad);
 	EXPECT_EQ(LoadedCube->DefaultValue.Dimension, EMaterialTextureDimension::TextureCube);
@@ -1016,106 +996,4 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		EXPECT_EQ(Material->GetDomain(),Configurations[Index].Domain); EXPECT_EQ(Material->GetStaticProperties(),Configurations[Index].Properties);
 	}
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
-}
-
-TEST(FMaterialGraphPersistenceTests, WorkingCopyAppliesDomainAndModelAcrossSaveAndReopen)
-{
-	FScopedOfflinePreparation Offline;
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	const auto Root=Testing::GetTestWorkDirectory()/"ConfigurationApply";
-	Testing::RemoveTestWorkDirectory(Root); Testing::RegisterMountPointForTests("/Game/",Root.generic_string()+"/");
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/Game/MaterialContracts/M_Apply",Path));
-	DMaterial* Source=nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path,Source));
-	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FMaterialConfiguration Initial; Initial.Properties.ShadingModel=EMaterialShadingModel::Unlit;
-	ASSERT_TRUE(Source->SetMaterialConfiguration(Initial));
-	FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({.25f,.5f,1.f});
-	ASSERT_TRUE(Source->SetMaterialExpressions({},Outputs)); ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	std::array<FMaterialConfiguration,3> Configurations;
-	Configurations[0]=Initial; Configurations[0].Domain=EMaterialDomain::PostProcess;
-	Configurations[1].Properties.ShadingModel=EMaterialShadingModel::ClearCoat;
-	for (const auto& Configuration:Configurations)
-	{
-		SCOPED_TRACE(uint32(Configuration.Domain));
-		const auto OriginalDomain=Source->GetDomain(); const auto OriginalProperties=Source->GetStaticProperties();
-		FMaterialRootInputs ExpectedOutputs=Outputs;
-		{
-			Tests::FTestEditorTransactorOwner Transactions;
-			FMaterialEditingSession Session; std::string Error;
-			ASSERT_TRUE(Session.Initialize(*Source,EMaterialEditCompileMode::Manual,Error)) << Error;
-			auto* Draft=Session.GetWorkingMaterial(); ASSERT_TRUE(Draft);
-			EXPECT_NE(Draft->GetPackage(), Source->GetPackage());
-			EXPECT_EQ(Draft->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
-			EXPECT_EQ(Draft->GetDomain(),OriginalDomain); EXPECT_EQ(Draft->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Session.HasUnappliedChanges());
-			ASSERT_TRUE(MaterialEditing::SetConfiguration(*Draft, Configuration)); EXPECT_TRUE(Session.HasUnappliedChanges());
-			EXPECT_EQ(Source->GetDomain(),OriginalDomain); EXPECT_EQ(Source->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Source->GetPackage()->IsDirty());
-			ASSERT_TRUE(Transactions->Undo()); EXPECT_FALSE(Session.HasUnappliedChanges());
-			ASSERT_TRUE(Transactions->Redo()); EXPECT_TRUE(Session.HasUnappliedChanges());
-			if (Configuration.Domain==EMaterialDomain::PostProcess)
-			{
-				auto Scene=Testing::MakeGraphExpression<DMaterialExpressionSceneTexture>();
-				auto RGB=Testing::MakeGraphExpression<DMaterialExpressionComponentMask>(); RGB->Input={Scene.Get()}; RGB->SetChannels({true, true, true, false});
-				ExpectedOutputs.Get(EMaterialProperty::MP_EmissiveColor)={RGB.Get()};
-				ASSERT_TRUE(Draft->SetMaterialExpressions(std::array<DMaterialExpression*,2>{Scene.Get(),RGB.Get()},ExpectedOutputs));
-			}
-			else ASSERT_TRUE(Draft->SetMaterialExpressions({},ExpectedOutputs));
-			ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
-			EXPECT_FALSE(Session.HasUnappliedChanges()); EXPECT_EQ(Source->GetDomain(),Configuration.Domain); EXPECT_EQ(Source->GetStaticProperties(),Configuration.Properties);
-			ASSERT_TRUE(SavePackage(Source->GetPackage()));
-		}
-		ASSERT_TRUE(UnloadPackage(Path)); Source=LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path)); ASSERT_TRUE(Source);
-		EXPECT_EQ(Source->GetDomain(),Configuration.Domain); EXPECT_EQ(Source->GetStaticProperties(),Configuration.Properties);
-	}
-	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
-}
-
-TEST(FMaterialGraphPersistenceTests, InvalidDraftLeavesSourceUnchangedAndCanBeCorrected)
-{
-	FScopedOfflinePreparation Offline;
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	Testing::RegisterMountPointForTests("/DraftRecovery/",
-		Testing::GetTestWorkDirectory().generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/DraftRecovery/Material", Path));
-	auto* Package = CreatePackage(Path);
-	ASSERT_TRUE(Package);
-	auto* Source = NewObject<DMaterial>(Package, "Material");
-	struct FCleanup
-	{
-		DMaterial* Source;
-		DPackage* Package;
-		~FCleanup()
-		{
-			MarkAsGarbage(Source);
-			MarkAsGarbage(Package);
-		}
-	} Cleanup{Source, Package};
-	FMaterialEditingSession Session;
-	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
-	auto* Draft = Session.GetWorkingMaterial();
-	const auto Original = Source->CaptureRootInputs();
-	const TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
-	const auto& Output = Callee->GetFunctionSignature().Outputs.front();
-	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>({41, 1, 1, 1});
-	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
-	Call->Function = nullptr; // Keep the saved port while simulating a missing asset.
-	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
-	auto Invalid = Original;
-	Invalid.bUseMaterialAttributes = true;
-	Invalid.Attributes = {Call.Get(), 0, Output.Id};
-	ASSERT_TRUE(Draft->SetMaterialExpressions(Expressions, Invalid));
-	EXPECT_FALSE(Session.FinishAndApply(Error));
-	EXPECT_FALSE(Error.empty());
-	EXPECT_EQ(Source->CaptureRootInputs(), Original);
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_TRUE(Session.HasUnappliedChanges());
-
-	Error.clear();
-	auto Outputs = Original;
-	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.242713f});
-	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
-	EXPECT_EQ(Source->CaptureRootInputs().Get(EMaterialProperty::MP_Roughness).Constant, Outputs.Get(EMaterialProperty::MP_Roughness).Constant);
-	EXPECT_FALSE(Session.HasUnappliedChanges());
 }

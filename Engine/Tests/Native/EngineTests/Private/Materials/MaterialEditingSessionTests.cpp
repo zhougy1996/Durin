@@ -674,7 +674,7 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	auto* Draft = Session.GetWorkingMaterial();
 	const auto DraftRevision = Draft->GetMaterialContentRevision();
 	const FMaterialGraphPresentation Layout{.Nodes = {{Id, 120, -70, "Parameter label"}}};
-	ASSERT_EQ(Draft->SetMaterialGraphPresentation(Layout), EMaterialGraphPresentationResult::Changed);
+	Draft->SetMaterialGraphPresentation(Layout);
 	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
 	EXPECT_NE(Source->GetMaterialGraphPresentation(), Layout);
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;

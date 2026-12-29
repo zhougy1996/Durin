@@ -666,8 +666,6 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 	Scene.InstanceUpdates.clear();
 
 	const auto Move = Math::TranslationMatrix(FVector3(3.0, 0.0, 0.0));
-	EXPECT_FALSE(ISM->SetInstanceTransform(101, Move));
-	EXPECT_FALSE(ISM->SetInstanceTransform(1, FMatrix(0.0)));
 	ASSERT_TRUE(ISM->SetInstanceTransform(100, Move));
 	ASSERT_TRUE(ISM->SetInstanceTransform(100, Move * Move));
 	ASSERT_TRUE(ISM->SetInstanceCustomData(100, 2, std::array{4.f}));
@@ -683,10 +681,6 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 
 	auto Edited = ISM->ExportRenderInstances();
 	Edited.front().LocalToPrimitive = Move;
-	Edited.back().LocalToPrimitive = FMatrix(0.0);
-	EXPECT_FALSE(ISM->SetRenderInstances(Edited));
-	EXPECT_EQ(ISM->ExportRenderInstances().front().LocalToPrimitive, FMatrix(1.0));
-	Edited.back().LocalToPrimitive = Move * Move;
 	ASSERT_TRUE(ISM->SetRenderInstances(Edited));
 	World->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);

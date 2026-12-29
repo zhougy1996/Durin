@@ -356,13 +356,28 @@ editing and applying a library function.
 
 ## Native validation
 
-`MaterialGraphEditingTests` exercises graph commands, pins and history without
-initializing ShaderBuild. `MaterialEditorInteractionTests` covers canvas and
-preview interaction. `MaterialEditingPersistenceTests` covers editing sessions
-and package round trips. `MaterialPackageTests` covers malformed expression
-collections and retained connections across output mode changes.
+Three editing targets run without starting ShaderBuild. Use
+`MaterialGraphEditingTests` for graph commands, pins and history,
+`MaterialEditorInteractionTests` for canvas, property and parameter panel
+interaction, and `MaterialEditingPersistenceTests` for graph package round trips.
 
-Build editing fixtures with typed expressions and their authored inputs.
-Check the affected link or default after an edit. Use `MaterialCompilerTests`
-for expression evaluation and compilation diagnostics.
+`MaterialEditingSessionTests` starts ShaderBuild for working copies, Apply
+and function previews. For expression ownership and reflected links, use
+`MaterialExpressionTests`. For malformed packages and connections retained
+across output mode changes, use `MaterialPackageTests`. Both storage targets
+run without ShaderBuild.
+
+Build editing fixtures with the typed expressions and inputs involved in the
+edit. For example, switching output modes needs a property link and a material
+attributes link. Check that both survive undo and redo.
+
+`MaterialGraphEditingTests` covers port edits and call wiring.
+`MaterialFunctionTests` checks signatures, dependency validation, call binding
+and package round trips without starting ShaderBuild. Neither target links
+AssetForge recipes. Keep imported surface defaults and PBR template checks
+with the asset import workflow.
+
+Use `MaterialCompilerTests` for function expansion, expression evaluation and
+compilation diagnostics. Its `FMaterialFunctionCompilerTests` suite exercises
+function calls that require a compiled material.
 Select the affected target using the [native test workflow](../../../Agents/Testing.md#select-validation).

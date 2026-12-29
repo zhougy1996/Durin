@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "Serialization/BinaryArchiveFormatter.h"
 #include "Tasks/TaskScheduler.h"
@@ -2294,7 +2295,7 @@ TEST(FPhysicsWorldTests, QualifiedBoxUsesGeometryNotificationsAndRenderPublicati
 	auto* Package = Mesh->GetPackage();
 	Package->ClearDirty();
 	Mesh->SetLODForCollision(1);
-	auto* Proxy = DStaticMesh::CreateDebugTriangle();
+	auto* Proxy = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Proxy, nullptr);
 	ASSERT_TRUE(Mesh->SetComplexCollisionMesh(Proxy));
 	auto* Replacement = NewObject<DBodySetup>(Mesh, "ReplacementCollision");
@@ -2436,7 +2437,7 @@ TEST(FPhysicsWorldTests, StaticMeshPrefersAuthoredSimpleAndExposesBothRepresenta
 	auto* World = CreatePhysicsWorld();
 	auto* Actor = World->SpawnActor<ACameraActor>("DualMeshOwner");
 	auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass(), "DualMesh"));
-	auto* Mesh = DStaticMesh::CreateDebugTriangle(World);
+	auto* Mesh = Durin::Testing::CreateDebugTriangle(World);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	auto* Body = Mesh->GetBodySetup(); ASSERT_NE(Body, nullptr); Body->FinishPhysicsMeshes();
 	ASSERT_TRUE(Body->GetResidentComplexGeometry());

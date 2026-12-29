@@ -43,7 +43,6 @@ namespace Durin
 		ENGINE_API auto SetInstanceTransform(uint32 InstanceId, const FMatrix& LocalToPrimitive) -> bool;
 		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
 		ENGINE_API auto RemoveRenderInstance(uint32 InstanceId) -> bool;
-		ENGINE_API auto ClearRenderInstances() -> void;
 		ENGINE_API auto ExportRenderInstances() const -> std::vector<FStaticMeshRenderInstance>;
 		ENGINE_API auto OnUnregister() -> void override;
 

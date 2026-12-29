@@ -1,3 +1,4 @@
+#include "Materials/MaterialShaderInventoryTestSupport.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"

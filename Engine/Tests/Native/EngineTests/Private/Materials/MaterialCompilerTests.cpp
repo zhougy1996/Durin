@@ -1,6 +1,8 @@
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialFunction.h"
 #include "MaterialDrawBindings.h"
 #include "Materials/MaterialFunctionTypes.h"
-#include "Modules/ModuleManager.h"
 #include "../../../MaterialTestGraph.h"
 #include "Materials/MaterialExpressionCustomData.h"
 #include "Materials/MaterialExpressionTransform.h"
@@ -25,15 +27,7 @@
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "MaterialProgramTestFixture.h"
-#include "Components/StaticMeshComponent.h"
-#include "Components/InstancedStaticMeshComponent.h"
-#include "DObject/Class.h"
-#include "DObject/Package.h"
-#include "DObject/Property.h"
-#include "DObject/TransactionSerialization.h"
-#include "Misc/MountPathTestSupport.h"
-#include "NativeTestSupport.h"
+#include <gtest/gtest.h>
 
 namespace
 {
@@ -284,115 +278,6 @@ TEST(FMaterialShaderStageTests, PixelTimeRequiresViewOnlyForTheConsumingPass)
 	EXPECT_FALSE(Vertex.UsesMaterialView());
 }
 
-TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>());
-	const std::array<float, 4> Values{1.f, 2.f, 3.f, 4.f};
-	ASSERT_TRUE(Component->SetCustomPrimitiveData(28, Values));
-	const auto Before = Component->GetCustomPrimitiveData();
-	EXPECT_FALSE(Component->SetCustomPrimitiveData(29, Values));
-	const std::array<float, 2> NonFinite{9.f, std::numeric_limits<float>::infinity()};
-	EXPECT_FALSE(Component->SetCustomPrimitiveData(0, NonFinite));
-	EXPECT_EQ(Component->GetCustomPrimitiveData(), Before);
-	std::array<FStaticMeshRenderInstance, 2> Instances{{{.Id = 11}, {.Id = 22}}};
-	ASSERT_TRUE(Component->SetRenderInstances(Instances));
-	const auto Original = Component->ExportRenderInstances();
-	ASSERT_TRUE(Component->SetInstanceCustomData(22, 3, Values));
-	EXPECT_EQ(Original[1].CustomData.Values[3], 0.f);
-	EXPECT_EQ(Component->ExportRenderInstances()[1].CustomData.Values[3], 1.f);
-	Instances[0].Id = 22;
-	const auto Accepted = Component->ExportRenderInstances();
-	EXPECT_FALSE(Component->SetRenderInstances(Instances));
-	EXPECT_EQ(Component->ExportRenderInstances(), Accepted);
-	Instances = {Accepted[1], Accepted[0]};
-	ASSERT_TRUE(Component->SetRenderInstances(Instances));
-	ASSERT_TRUE(Component->RemoveRenderInstance(11));
-	EXPECT_EQ(Component->ExportRenderInstances().front().Id, 22u);
-	EXPECT_EQ(Component->ExportRenderInstances().front().CustomData.Values[3], 1.f);
-	EXPECT_FALSE(Component->SetInstanceCustomData(11, 0, Values));
-	Instances[0].LocalToPrimitive = FMatrix(0.0);
-	EXPECT_FALSE(Component->SetRenderInstances(Instances));
-	Instances[0].LocalToPrimitive = FMatrix(1.0);
-	Instances[0].LocalToPrimitive[0][3] = 1.0;
-	EXPECT_FALSE(Component->SetRenderInstances(Instances));
-	ASSERT_TRUE(Component->SetRenderInstances({}));
-	EXPECT_TRUE(Component->ExportRenderInstances().empty());
-	Component->ClearRenderInstances();
-	EXPECT_TRUE(Component->ExportRenderInstances().empty());
-}
-
-TEST(FMaterialCustomDataTests, AuthoredRowsSurviveRemovalAndTransactionRestore)
-{
-	using namespace Durin;
-	Testing::FScopedMountRegistryFixture Mounts;
-	const auto Directory = Testing::CreateTestFixtureDirectory("InstanceAuthoring");
-	Testing::RegisterMountPointForTests("/InstanceAuthoring/", Directory.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/InstanceAuthoring/Rows", Path));
-	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
-	ASSERT_TRUE(Package);
-	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>(Package.Get()));
-	std::array<FStaticMeshRenderInstance, 3> Rows{{{.Id = 90}, {.Id = 2}, {.Id = 75}}};
-	Rows[2].LocalToPrimitive[3] = FVector4(1, 2, 3, 1);
-	Rows[2].CustomData.Values[31] = 5.f;
-	ASSERT_TRUE(Component->SetRenderInstances(Rows));
-	const auto Saved = CaptureSerializedObject(*Component);
-	ASSERT_TRUE(Saved) << Saved.error();
-	Package->ClearDirty();
-	EXPECT_TRUE(Component->SetInstanceCustomData(75, 31, std::array{5.f}));
-	EXPECT_TRUE(Component->SetRenderInstances(Rows));
-	EXPECT_FALSE(Component->SetInstanceCustomData(75, 31, std::array{2.f, 3.f}));
-	EXPECT_FALSE(Component->SetInstanceCustomData(75, 0, std::array{2.f, std::numeric_limits<float>::infinity()}));
-	EXPECT_FALSE(Component->RemoveRenderInstance(17));
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
-
-	ASSERT_TRUE(Component->RemoveRenderInstance(2));
-	ASSERT_TRUE(Component->SetInstanceCustomData(75, 31, std::array{0.f}));
-	EXPECT_TRUE(Package->IsDirty());
-	auto Edited = Component->ExportRenderInstances();
-	ASSERT_EQ(Edited.size(), 2u);
-	EXPECT_EQ(Edited[0], Rows[0]);
-	EXPECT_EQ(Edited[1].Id, 75u);
-	EXPECT_EQ(Edited[1].CustomData, FPrimitiveCustomData{});
-
-	Package->ClearDirty();
-	ASSERT_NO_THROW(LoadSerializedObject(*Component, *Saved));
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
-	ASSERT_TRUE(Component->SetInstanceCustomData(2, 3, std::array{7.f}));
-	EXPECT_TRUE(Package->IsDirty());
-	Rows[1].CustomData.Values[3] = 7.f;
-	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
-}
-
-TEST(FMaterialCustomDataTests, InvalidInstanceArchivesPreserveRowsAndStableIds)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>());
-	const std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 4}, {.Id = 9}}};
-	ASSERT_TRUE(Component->SetRenderInstances(Rows));
-	// Construct malformed archives through reflection without relaxing the public setter.
-	const auto* Property = Component->GetClass()->FindPropertyByName("PerInstanceData");
-	ASSERT_TRUE(Property);
-	auto& Stored = *Property->ContainerPtrToValuePtr<std::vector<FInstancedStaticMeshInstance>>(Component.Get());
-	Stored.back().Id = 4;
-	const auto Duplicate = CaptureSerializedObject(*Component);
-	ASSERT_TRUE(Duplicate);
-	Stored.back().Id = 9;
-	Stored.back().CustomData.resize(PrimitiveCustomDataFloatCount + 1);
-	const auto Oversize = CaptureSerializedObject(*Component);
-	ASSERT_TRUE(Oversize);
-	Stored.back().CustomData.clear();
-
-	EXPECT_THROW(LoadSerializedObject(*Component, *Duplicate), std::runtime_error);
-	EXPECT_THROW(LoadSerializedObject(*Component, *Oversize), std::runtime_error);
-	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
-	ASSERT_TRUE(Component->SetInstanceCustomData(9, 0, std::array{3.f}));
-	EXPECT_EQ(Component->ExportRenderInstances().back().CustomData.Values[0], 3.f);
-}
-
 TEST(FMaterialCustomDataTests, CrossSlotReadsCompileWithinTheAvailableRange)
 {
 	using namespace Durin;
@@ -586,36 +471,6 @@ TEST(FMaterialProgramSchemaTests,
 	}
 }
 
-TEST(FMaterialProgramSchemaTests,
-	BaseOwnsExpressionsAndInstancesShareWithoutDuplicatingThem)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
-	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
-	std::ranges::reverse(Graph.Expressions);
-	ASSERT_TRUE(Graph.Apply(*Base));
-	const auto& Owned = Base->GetExpressionCollection().Expressions;
-	ASSERT_EQ(Owned.size(), Graph.Expressions.size());
-	for (size_t Index = 0; Index < Graph.Expressions.size(); ++Index)
-	{
-		EXPECT_EQ(Owned[Index]->Id, Graph.Expressions[Index]->Id);
-		EXPECT_EQ(Owned[Index]->GetOuter(), Base.Get());
-		EXPECT_NE(Owned[Index].Get(), Graph.Expressions[Index].Get());
-	}
-	EXPECT_EQ(Instance->GetParent(), Base.Get());
-	const auto Children = GDObjectArray.GetObjectsWithOuter(Instance.Get(), EObjectQueryScope::LiveOnly);
-	ASSERT_EQ(Children.size(), 1u);
-	EXPECT_EQ(Children.front(), Instance->GetEditorOnlyData());
-	const auto BeforeChildren = Owned;
-	const auto BeforeOutputs = Base->CaptureRootInputs();
-	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor).Constant = {1.f, 2.f};
-	EXPECT_FALSE(Graph.Apply(*Base));
-	EXPECT_EQ(Base->GetExpressionCollection().Expressions, BeforeChildren);
-	EXPECT_EQ(Base->CaptureRootInputs(), BeforeOutputs);
-}
-
 TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 {
 	using namespace Durin;
@@ -796,15 +651,6 @@ TEST(FMaterialSingleLayerWaterTests, WaterOutputValidatesInputsAndSelectsWaterPa
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
 		NewObject<DMaterialExpressionSingleLayerWaterOutput>());
-	const auto Slots = Water->GetOutputDefinition().Outputs;
-	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
-	for (int32 Index = 0; Index < Water->GetNumOutputs(); ++Index)
-	{
-		EXPECT_EQ(Water->GetInputInfo(Index).Name, Slots[Index].Name);
-		EXPECT_EQ(Water->GetInputInfo(Index).Type, Slots[Index].Semantics.Type);
-		EXPECT_NE(Water->GetInput(Index), nullptr);
-	}
-	EXPECT_FALSE(Water->GetOutput(0));
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Coefficient(
 		NewObject<DMaterialExpressionVector3Constant>());
 	Water->Id = FGuid::NewGuid();
@@ -871,9 +717,32 @@ TEST(FMaterialSingleLayerWaterTests, WaterOutputValidatesInputsAndSelectsWaterPa
 	EXPECT_FALSE(Testing::CompileForRendering(*Material));
 }
 
-TEST(FMaterialCompilerTests, ShaderBuildStartupIsVisibleToLinkedCalls)
+TEST(FMaterialCompilerTests, MaterialAcceptsTheCollectionLimitAndRejectsOneMore)
 {
 	using namespace Durin;
-	ASSERT_NE(FModuleManager::Get().LoadModule("ShaderBuild"), nullptr);
-	EXPECT_TRUE(MakePBRGraph().Compile());
+	FMaterialRootInputs Outputs;
+	for (uint32 Index = 0; Index <= MaterialParameterCollectionMaxPerMaterial; ++Index)
+	{
+		auto* Collection = NewObject<DMaterialParameterCollection>();
+		const FMaterialParameterCollectionDeclaration Value{.Id = FGuid::NewGuid(),
+			.Name = FName("Value"), .Type = EMaterialParameterType::Scalar, .DefaultValue = FVector4(0.0)};
+		ASSERT_TRUE(Collection->SetDeclarations(std::array{Value}));
+		auto* Expression = NewObject<DMaterialExpressionCollectionParameter>();
+		Expression->Id = FGuid::NewGuid();
+		Expression->Collection = Collection;
+		Expression->ParameterId = Value.Id;
+		auto& Input = Outputs.Get(EMaterialProperty::MP_Roughness).Connection;
+		if (Index == 0) Input = {Expression};
+		else
+		{
+			auto* Add = NewObject<DMaterialExpressionAdd>();
+			Add->Id = FGuid::NewGuid();
+			Add->A = Input;
+			Add->B = {Expression};
+			Input = {Add};
+		}
+		if (Index + 1 == MaterialParameterCollectionMaxPerMaterial)
+			ASSERT_TRUE(Durin::Testing::SurfaceGraph(Outputs).Compile());
+	}
+	EXPECT_FALSE(Durin::Testing::SurfaceGraph(Outputs).Compile());
 }

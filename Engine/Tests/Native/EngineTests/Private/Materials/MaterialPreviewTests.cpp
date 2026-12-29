@@ -1,3 +1,12 @@
+#include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "AssetRegistry/Scan.h"
+#include "Asset/AssetRetention.h"
+#include "Misc/MountPathTestSupport.h"
+#include "DObject/Package.h"
+#include "StaticMesh/StaticMeshResources.h"
+#include "StaticMesh/StaticMesh.h"
+#include "PreviewSceneHarness.h"
 #include "Actors/PostProcessVolume.h"
 #include "Client/SceneViewport.h"
 #include "DObject/Property.h"
@@ -15,7 +24,6 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
-#include "MaterialRenderingTestFixture.h"
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MViewport.h"
@@ -64,16 +72,16 @@ namespace
 TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
 {
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
-	FMaterialPreviewHarness Harness;
-	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
-	std::string Error;
-	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
+	Durin::Testing::FPreviewSceneHarness Harness;
+	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(Durin::RefreshAssetRegistry());
+	auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), "RetainedMaterial");
 	Durin::TStrongObjectPtr<Durin::DEditorEngine> Editor(Durin::NewObject<Durin::DEditorEngine>());
 	Durin::FEditorEngineTestAccess::StartEditor(*Editor);
 	auto* AssetEditorSubsystem = Editor->GetEditorSubsystem<Durin::DAssetEditorSubsystem>();
 	ASSERT_NE(AssetEditorSubsystem, nullptr);
 	auto* Instance = AssetEditorSubsystem->OpenAssetEditor(Durin::MaterialEditor::Z_Construct_DClass_DMaterialAssetEditor(), {
-		.OpenArgs = {.AssetEditors = AssetEditorSubsystem}, .Assets = {Fixtures.Material}});
+		.OpenArgs = {.AssetEditors = AssetEditorSubsystem}, .Assets = {Material}});
 	ASSERT_NE(Instance, nullptr);
 	const auto Toolkit = Instance->GetToolkit();
 	ASSERT_NE(Toolkit, nullptr);
@@ -86,7 +94,7 @@ TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	Root.Update();
 	ASSERT_EQ(Harness.GetPreviewWorlds().size(), 1u);
 
-	auto* Function = Durin::NewObject<Durin::DMaterialFunction>(Fixtures.Material->GetPackage(), "RetainedFunction");
+	auto* Function = Durin::NewObject<Durin::DMaterialFunction>(Material->GetPackage(), "RetainedFunction");
 	auto* FunctionInstance = AssetEditorSubsystem->OpenAssetEditor(
 		Durin::MaterialEditor::Z_Construct_DClass_DMaterialFunctionAssetEditor(), {
 			.OpenArgs = {.AssetEditors = AssetEditorSubsystem}, .Assets = {Function}});
@@ -114,7 +122,7 @@ TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 
 TEST_F(FMaterialSceneTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -146,7 +154,7 @@ TEST_F(FMaterialSceneTests, MaterialViewportRoutesCameraInputAndFramesWithoutCha
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	MaterialEditor::FMaterialPreview Preview("Orbit");
 	ASSERT_NO_FATAL_FAILURE(PreparePreviewMeshes());
 	FMonaWidgetRoot Root;
@@ -192,7 +200,7 @@ TEST_F(FMaterialSceneTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialConfiguration Configuration;
@@ -243,7 +251,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
@@ -318,7 +326,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
@@ -462,7 +470,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProperties)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
@@ -493,7 +501,7 @@ TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProper
 TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
@@ -554,7 +562,7 @@ TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)
 TEST_F(FMaterialSceneTests, RestartPlayRetiresQueuedVolumeInstances)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
@@ -611,7 +619,7 @@ TEST_F(FMaterialSceneTests, RestartPlayRetiresQueuedVolumeInstances)
 TEST_F(FMaterialSceneTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgain)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};
 	Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
@@ -640,7 +648,7 @@ TEST_F(FMaterialSceneTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgai
 TEST_F(FMaterialSceneTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	TStrongObjectPtr<DMaterial> Effect(NewObject<DMaterial>());
 	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};

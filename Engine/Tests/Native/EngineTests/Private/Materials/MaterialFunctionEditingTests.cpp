@@ -90,7 +90,6 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditable)
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -100,10 +99,10 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditable)
 	TStrongObjectPtr<DMaterialGraph> NestedAuthoringGraph(DMaterialGraph::Create(*Wrapper));
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
 	Tests::FTestEditorTransactorOwner Transactions;
-	auto Input = FunctionPort(401, EMaterialProgramValueType::Float, "Amount");
+	auto Input = Testing::FunctionPort(401, EMaterialProgramValueType::Float, "Amount");
 	const auto InputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(InputNode);
-	const auto Output = FunctionPort(402, EMaterialProgramValueType::Float, "Result");
+	const auto Output = Testing::FunctionPort(402, EMaterialProgramValueType::Float, "Result");
 	const auto OutputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, Output, {}, 10, 20));
 	ASSERT_TRUE(OutputNode);
 	EXPECT_TRUE(Function->FindOutputTerminal(Output.Id));
@@ -114,9 +113,9 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditable)
 	const auto Call = Testing::CreatedNodeId(NestedAuthoringGraph->InsertFunctionCall(*Function, 30, 40, true));
 	ASSERT_TRUE(Call);
 	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_TRUE(GetFunctionCalls(*Wrapper).empty());
+	EXPECT_TRUE(Testing::GetFunctionCalls(*Wrapper).empty());
 	ASSERT_TRUE(Transactions.Get()->Redo());
-	EXPECT_EQ(GetFunctionCalls(*Wrapper)[0]->Id, Call.value());
+	EXPECT_EQ(Testing::GetFunctionCalls(*Wrapper)[0]->Id, Call.value());
 	// An unfinished dependency can be referenced and copied, but cannot recurse.
 	ASSERT_TRUE(RootAuthoringGraph->InsertFunctionCall(*Wrapper, 0, 0, false));
 	EXPECT_FALSE(AuthoringGraph->InsertFunctionCall(*Wrapper, 0, 0, false));
@@ -156,7 +155,7 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
-	auto Port = FunctionPort(50, EMaterialProgramValueType::Float, "Required Amount");
+	auto Port = Testing::FunctionPort(50, EMaterialProgramValueType::Float, "Required Amount");
 	const auto Input = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Port, {}, 0, 0, false));
 	ASSERT_TRUE(Input);
 	const auto Constant = Testing::CreateGraphConstant(*RootAuthoringGraph, 0.6f);
@@ -169,10 +168,10 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 	Retyped.front().ExpectedType = EMaterialProgramValueType::Float3;
 	EXPECT_FALSE(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, Retyped, false));
 	EXPECT_FALSE(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, std::array{Inputs.front(), Inputs.front()}, false));
-	EXPECT_TRUE(GetFunctionCalls(*Material).empty());
+	EXPECT_TRUE(Testing::GetFunctionCalls(*Material).empty());
 	const auto Call = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, Inputs, false));
 	ASSERT_TRUE(Call);
-	const auto Output = FunctionPort(51, EMaterialProgramValueType::Float, "New Amount");
+	const auto Output = Testing::FunctionPort(51, EMaterialProgramValueType::Float, "New Amount");
 	ASSERT_TRUE(AuthoringGraph->AddPort(true, Output, {Input.value()}, 0, 0, false));
 	ASSERT_TRUE(Testing::TryCreateConnection(*RootAuthoringGraph, EMaterialProperty::MP_Roughness, FMaterialProgramLink{Call.value(), 0, Output.Id}, true, false));
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.GetOutputId(), Output.Id);
@@ -189,9 +188,9 @@ TEST(FMaterialFunctionEditingTests, ConnectingFunctionCallsIsUndoable)
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 
-	auto Input = FunctionPort(52, EMaterialProgramValueType::Float, "Amount");
+	auto Input = Testing::FunctionPort(52, EMaterialProgramValueType::Float, "Amount");
 	Input.DisplayOrder = -1;
-	auto Output = FunctionPort(53, EMaterialProgramValueType::Float, "Weight");
+	auto Output = Testing::FunctionPort(53, EMaterialProgramValueType::Float, "Weight");
 	Output.DisplayOrder = -1;
 	const auto Terminal = Testing::CreatedNodeId(FunctionGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(Terminal);
@@ -252,19 +251,19 @@ TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesW
 	EXPECT_FALSE(FunctionAuthoringGraph->InsertFunctionCall(*Wrapper, 0, 0, false));
 	const auto Inserted = Testing::CreatedNodeId(MaterialAuthoringGraph->InsertFunctionCall(*Wrapper, 30, 40, true));
 	ASSERT_TRUE(Inserted);
-	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
+	ASSERT_EQ(Testing::GetFunctionCalls(*Material).size(), 1u);
 	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_TRUE(GetFunctionCalls(*Material).empty());
+	EXPECT_TRUE(Testing::GetFunctionCalls(*Material).empty());
 	ASSERT_TRUE(Transactions.Get()->Redo());
-	EXPECT_EQ(GetFunctionCalls(*Material)[0]->Id, Inserted.value());
+	EXPECT_EQ(Testing::GetFunctionCalls(*Material)[0]->Id, Inserted.value());
 	const auto InputNode = Wrapper->GetExpressionCollection().Expressions[0]->Id;
 	const auto InputPort = Function->GetFunctionSignature().Inputs[0].Id;
 	ASSERT_TRUE(Testing::TryCreateConnection(*WrapperDocumentAuthoringGraph, Testing::ExpressionInput(Nested.value(), 0, InputPort), FMaterialProgramLink{InputNode}, false, true));
-	EXPECT_EQ(GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].InputId, InputPort);
+	EXPECT_EQ(Testing::GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].InputId, InputPort);
 	ASSERT_TRUE(WrapperDocumentAuthoringGraph->GetSchema().BreakPinLinks(Testing::ResolvePin(*WrapperDocumentAuthoringGraph, Testing::ExpressionInput(Nested.value(), 0, InputPort))).DidChange());
-	EXPECT_FALSE(GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].Input.IsConnected());
+	EXPECT_FALSE(Testing::GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].Input.IsConnected());
 	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].Input.GetExpressionId(), InputNode);
+	EXPECT_EQ(Testing::GetFunctionCalls(*Wrapper)[0]->FunctionInputs[0].Input.GetExpressionId(), InputNode);
 	MarkAsGarbage(Material);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Function);
@@ -275,7 +274,6 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndSelectAnOutput
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	FScopedOfflinePreparation Offline;
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -283,7 +281,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndSelectAnOutput
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> CallerAuthoringGraph(DMaterialGraph::Create(*Material));
 	Tests::FTestEditorTransactorOwner Transactions;
-	auto Input = FunctionPort(90, EMaterialProgramValueType::Float, "Amount");
+	auto Input = Testing::FunctionPort(90, EMaterialProgramValueType::Float, "Amount");
 	Input.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.X = 0.37f}};
 	const auto AddedInput = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Input, {}, -200, 0));
 	ASSERT_TRUE(AddedInput);
@@ -296,7 +294,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndSelectAnOutput
 	EXPECT_EQ(Cast<DMaterialExpressionFunctionInput>(Terminal->Get())->Port.Id, Input.Id);
 	const auto AddedNode = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionSaturate::StaticClass(), {AddedInput.value()}, 100, 0, true);
 	ASSERT_TRUE(AddedNode);
-	const auto Output = FunctionPort(91, EMaterialProgramValueType::Float, "Clamped Amount");
+	const auto Output = Testing::FunctionPort(91, EMaterialProgramValueType::Float, "Clamped Amount");
 	const auto AddedOutput = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, Output, {AddedNode.value()[0]}, 400, 0));
 	ASSERT_TRUE(AddedOutput);
 	EXPECT_FALSE(AuthoringGraph->RemovePort(false, Input.Id, false));
@@ -320,10 +318,10 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndSelectAnOutput
 	}
 	const auto CallId = Inserted.value();
 	ASSERT_TRUE(CallerAuthoringGraph->RemoveNodes(std::span(&CallId, 1), true));
-	EXPECT_TRUE(GetFunctionCalls(*Material).empty());
+	EXPECT_TRUE(Testing::GetFunctionCalls(*Material).empty());
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.IsConnected());
 	ASSERT_TRUE(Transactions.Get()->Undo());
-	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
+	ASSERT_EQ(Testing::GetFunctionCalls(*Material).size(), 1u);
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.GetOutputId(), Output.Id);
 	const auto BeforeRemoval = Function->GetFunctionSignature();
 	const auto* SourceExpression = AuthoringGraph->FindNode(AddedNode->front())->GetMaterialExpression();
@@ -348,7 +346,6 @@ TEST(FMaterialFunctionEditingTests, TerminalPortEditsUpdateTheSignatureAndReplay
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	Tests::FTestEditorTransactorOwner Transactions;

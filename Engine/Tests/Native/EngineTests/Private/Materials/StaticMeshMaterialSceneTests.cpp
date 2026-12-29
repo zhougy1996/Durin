@@ -1,16 +1,26 @@
+#include "Misc/MountPathTestSupport.h"
+#include "NativeTestSupport.h"
+#include "DObject/Package.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Components/StaticMeshComponent.h"
+#include "StaticMeshMaterialSlotDetails.h"
+#include "Materials/Material.h"
+#include "Asset/PackageSerialization.h"
+#include "RenderSceneHarness.h"
 #include "RenderingTest.h"
 #include "NativeDObjectTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "StaticMeshMaterialTestFixture.h"
+#include "StaticMesh/MaterialSlotTestFixture.h"
+#include <gtest/gtest.h>
 
 using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
 TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 {
-	FRenderSceneHarness Harness;
+	Durin::Testing::FRenderSceneHarness Harness;
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotEndToEnd";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/StaticMeshSlotEndToEnd/", Root.generic_string() + "/");

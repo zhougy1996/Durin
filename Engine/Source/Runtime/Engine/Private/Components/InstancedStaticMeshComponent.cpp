@@ -273,11 +273,6 @@ namespace Durin
 		return true;
 	}
 
-	auto DInstancedStaticMeshComponent::ClearRenderInstances() -> void
-	{
-		SetRenderInstances({});
-	}
-
 	auto DInstancedStaticMeshComponent::Serialize(FStructuredArchive::FRecord& Record) -> void
 	{
 		auto& Ar = Record.GetArchive();

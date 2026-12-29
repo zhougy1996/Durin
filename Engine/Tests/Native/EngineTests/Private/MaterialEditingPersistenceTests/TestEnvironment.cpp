@@ -1,3 +1,3 @@
-#include "Materials/MaterialCompileTestEnvironment.h"
+#include "Materials/MaterialAuthoringEnvironment.h"
 
-static Durin::Testing::FMaterialCompileTestEnvironments Environments;
+static Durin::Testing::FMaterialAuthoringEnvironments Environments;

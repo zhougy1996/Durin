@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "LevelEditorModeTestHost.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Workspace/LevelEditorContext.h"
@@ -59,7 +60,7 @@ namespace
 		{
 			World = Editor.GetWorld();
 			Level = World->GetCurrentLevel();
-			Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(MeshOuter ? MeshOuter : Level);
+			Durin::DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle(MeshOuter ? MeshOuter : Level);
 			Actor = Level->SpawnActor<Durin::AStaticMeshActor>("Target");
 			expect_ne(Actor, nullptr);
 			Actor->GetStaticMeshComponent()->SetStaticMesh(Mesh);

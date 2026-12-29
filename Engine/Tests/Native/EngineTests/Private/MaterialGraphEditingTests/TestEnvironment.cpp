@@ -1,7 +1,4 @@
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeTaskEnvironment.h"
-#include "NativeAssetEnvironment.h"
+#include "Materials/MaterialAuthoringEnvironment.h"
 
 #if DURIN_MATERIAL_GRAPH_WATER_TESTS
 #include "Misc/MountPathTestSupport.h"
@@ -33,5 +30,5 @@ namespace Durin::Testing
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment> Environments;
+	static FMaterialAuthoringEnvironments Environments;
 }

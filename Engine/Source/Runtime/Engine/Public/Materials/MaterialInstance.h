@@ -84,10 +84,6 @@ namespace Durin
 		}
 		ENGINE_API virtual auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto IsParameterValueOrphanByInfo(const FMaterialParameterInfo& Info) const -> bool;
-		auto GetLocalParameterValueCount() const -> size_t
-		{
-			return ScalarParameterValues.size() + VectorParameterValues.size() + TextureParameterValues.size();
-		}
 		// Visits selected values directly from typed storage; no cached alternate record array.
 		template<typename TVisitor> auto VisitLocalParameterOverrides(TVisitor&& Visitor) const -> void
 		{

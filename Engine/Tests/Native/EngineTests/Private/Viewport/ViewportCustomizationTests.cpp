@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "Editor/DetailRowTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
@@ -221,7 +222,7 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 	EXPECT_EQ(Actor->GetRootComponent(), nullptr);
 	auto* Level = Durin::NewObject<Durin::DLevel>();
 	auto* SplineActor = Level->SpawnActor<Durin::ASplineMeshActor>("GeneratedDetailsActor");
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	SplineActor->SetPathMesh(Mesh);
 	SplineActor->GetSplineComponent()->SetSplinePoints({
 		Durin::FSplinePoint({0.0, 0.0, 0.0}), Durin::FSplinePoint({100.0, 0.0, 0.0})});

@@ -1,12 +1,14 @@
+#include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "RenderSceneHarness.h"
+#include "PreviewSceneHarness.h"
+#include "../StaticMesh/DebugTriangle.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
-#include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
 #include "RenderingTest.h"
 #include "StaticMesh/StaticMeshTestEnvironment.h"
@@ -22,32 +24,21 @@
 #include "Materials/ObjectCacheContext.h"
 #include "Physics/BodySetup.h"
 #include "Asset/AssetCompilingManager.h"
+#include <gtest/gtest.h>
 
 static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;
 using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
-namespace
-{
-	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
-	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
-		if (!Material || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Material)) return nullptr;
-		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
-		return Material;
-	}
-}
-
 TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
 {
 	using namespace Durin;
-	FRenderSceneHarness Harness;
-	auto* Base = MakeExpandedMaterial("CacheBase");
-	auto* Other = MakeExpandedMaterial("CacheOther");
+	Durin::Testing::FRenderSceneHarness Harness;
+	auto* Base = NewObject<DMaterial>();
+	auto* Other = NewObject<DMaterial>();
 	ASSERT_TRUE(Base && Other);
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
-	auto* Second = DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
+	auto* Second = Durin::Testing::CreateDebugTriangle(nullptr, {"Extra"});
 	Mesh->SetMaterialSlotDefaultMaterial(0, Base);
-	AddDebugMaterialSlot(Second, "Extra");
 	auto* Inherited = Harness.CreateStaticMeshComponent("CacheDefault");
 	auto* Overridden = Harness.CreateStaticMeshComponent("CacheOverride");
 	auto* Dynamic = Harness.CreateStaticMeshComponent("CacheDynamic");
@@ -97,7 +88,7 @@ TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMateria
 TEST_F(FStaticMeshSceneTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
 {
 	using namespace Durin;
-	FRenderSceneHarness Harness;
+	Durin::Testing::FRenderSceneHarness Harness;
 	FRendererModule Renderer;
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
@@ -105,23 +96,23 @@ TEST_F(FStaticMeshSceneTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
 	ASSERT_TRUE(Actor);
 	auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass(), "Mesh"));
 	ASSERT_TRUE(Component);
-	Component->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
+	Component->SetStaticMesh(Durin::Testing::CreateDebugTriangle());
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_TRUE(Component->SetMaterial(0, Material));
 	Component->RegisterComponent();
 	const FObjectKey WorldKey(World), MaterialKey(Material);
 	CollectGarbage(EObjectFlags::Standalone);
-	WaitForRenderingThread();
+	Durin::FlushRenderingCommands();
 	EXPECT_FALSE(WorldKey.ResolveObjectPtr());
 	EXPECT_FALSE(MaterialKey.ResolveObjectPtr());
 }
 
 TEST_F(FStaticMeshSceneTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
 {
-	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial("SplineSlotDefault");
+	Durin::Testing::FRenderSceneHarness Harness;
+	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("SplineDefaultOwner");
 	ASSERT_NE(Owner, nullptr);
 	auto* Spline = Durin::Cast<Durin::DSplineMeshComponent>(Owner->AddInstanceComponent(
@@ -166,9 +157,9 @@ TEST_F(FStaticMeshSceneTests, DefaultMaterialChangesPreserveSplineGeometryAndPen
 TEST_F(FStaticMeshSceneTests, PreviewRejectsMissingAndDegenerateGeometryAndRecovers)
 {
 	using namespace Durin;
-	FMaterialPreviewHarness Harness;
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
-	auto* Point = DStaticMesh::CreateDebugTriangle();
+	Durin::Testing::FPreviewSceneHarness Harness;
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
+	auto* Point = Durin::Testing::CreateDebugTriangle();
 	auto* Missing = NewObject<DStaticMesh>();
 	ASSERT_TRUE(Mesh && Point && Missing);
 	StaticMeshEditor::FStaticMeshPreview Preview(2);
@@ -204,7 +195,7 @@ TEST_F(FStaticMeshSceneTests, PreviewRejectsMissingAndDegenerateGeometryAndRecov
 
 TEST_F(FStaticMeshSceneTests, PreviewTogglesWireframeAndReleasesItsWorld)
 {
-	FMaterialPreviewHarness Harness;
+	Durin::Testing::FPreviewSceneHarness Harness;
 	Durin::FObjectKey World;
 	Durin::FMonaWidgetRoot Root;
 	{

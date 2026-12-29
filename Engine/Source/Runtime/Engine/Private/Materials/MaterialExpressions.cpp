@@ -443,11 +443,6 @@ namespace Durin
 		return {Components.begin(), Components.begin() + static_cast<uint32>(Field->Semantics.Type) + 1};
 	}
 
-	auto ReadMaterialOutputDefault(const FMaterialRootInputs& Outputs, EMaterialProperty Property) -> std::vector<float>
-	{
-		return FMaterialAttributeDefinitionMap::Find(Property) ? ReadMaterialNumericDefault(Outputs.Get(Property), Property) : std::vector<float>{};
-	}
-
 #if DURIN_WITH_EDITOR
 	auto DMaterialExpression::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{

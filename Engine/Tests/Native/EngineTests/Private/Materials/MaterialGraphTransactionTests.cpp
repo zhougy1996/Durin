@@ -1,3 +1,7 @@
+#include "DObject/ObjectLifecycle.h"
+#include "Transactions/Transaction.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include <gtest/gtest.h>
 #include "DObject/Class.h"
 #include "Texture/Texture2D.h"
 #include "DObject/DObjectArray.h"
@@ -20,6 +24,9 @@
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "PropertyEditor/PropertyEditing.h"
+
+using namespace Durin;
+using namespace Durin::MaterialEditor;
 
 TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsReplayInBothOrders)
 {
@@ -60,7 +67,7 @@ TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsRep
 
 TEST(FMaterialGraphOperationsTests, RejectedConfigurationPreservesTransactionStartedEdit)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterial> Other(NewObject<DMaterial>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	const auto OriginalName = Other->GetFName();
 	const auto OriginalDomain = Material->GetDomain();
@@ -85,7 +92,7 @@ TEST(FMaterialGraphOperationsTests, RejectedConfigurationPreservesTransactionSta
 
 TEST(FMaterialGraphOperationsTests, AnonymousConfigurationRestoresDomainAndProperties)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	const FMaterialConfiguration Original{Material->GetDomain(), Material->GetStaticProperties()};
 	const FMaterialConfiguration Configuration{EMaterialDomain::PostProcess, {.ShadingModel = EMaterialShadingModel::Unlit}};
 	Tests::FTestEditorTransactorOwner History;
@@ -102,7 +109,7 @@ TEST(FMaterialGraphOperationsTests, AnonymousConfigurationRestoresDomainAndPrope
 
 TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSemanticAndPresentationState)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	const uint64 OriginalRevision =
 		Material->GetMaterialContentRevision();
@@ -112,7 +119,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	ASSERT_TRUE(Created);
 
 	const FGuid CreatedId = Created.value();
-	EXPECT_NE(FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId), nullptr);
+	EXPECT_NE(Testing::FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId), nullptr);
 	EXPECT_GT(Material->GetMaterialContentRevision(),
 		OriginalRevision);
 	const uint64 SemanticRevision =
@@ -135,7 +142,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	const FMaterialGraphCommandResult Rejected = EditorGraph->FindNode(CreatedId)->SetConstantValue(FMaterialParameterValue::MakeScalar(std::numeric_limits<float>::quiet_NaN()));
 	EXPECT_EQ(Rejected.GetStatus(), EMaterialGraphCommandStatus::Rejected);
 	EXPECT_FALSE(Rejected.Diagnostics.empty());
-	const auto* Unchanged = FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId);
+	const auto* Unchanged = Testing::FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId);
 	ASSERT_NE(Unchanged, nullptr);
 	EXPECT_FLOAT_EQ(Unchanged->Value, .25f);
 	EXPECT_EQ(Material->GetMaterialContentRevision(),
@@ -157,7 +164,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 
 TEST(FMaterialGraphOperationsTests, TexturePropertyHistoryRetainsOriginalAcrossCollection)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto* Original = NewObject<DTexture2D>();
 	auto* Replacement = NewObject<DTexture2D>();
 	TWeakObjectPtr<DTexture2D> WeakOriginal(Original);
@@ -180,7 +187,7 @@ TEST(FMaterialGraphOperationsTests, MoveAndDefaultHistoryDoNotGrowWithUnrelatedN
 	std::optional<size_t> SmallMoveBytes, SmallDefaultBytes;
 	for (uint32 UnrelatedCount : {0u, 128u})
 	{
-		TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+		TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 		auto Add = Testing::MakeGraphExpression<DMaterialExpressionAdd>();
 		const auto Created = Testing::CreatedNodeId(DMaterialGraph::Create(*Material)->CreateExpression(*Add.Get(), 10, 20, false));
 		ASSERT_TRUE(Created);
@@ -216,7 +223,7 @@ TEST(FMaterialGraphOperationsTests, MoveAndDefaultHistoryDoNotGrowWithUnrelatedN
 
 TEST(FMaterialGraphOperationsTests, TypedHistoryRestoresDeletedChildrenWithoutSharingReplayState)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(
 		NewObject<DMaterialExpressionScalarParameter>());
 	Parameter->Id = FGuid::NewGuid();
@@ -288,7 +295,7 @@ TEST(FMaterialGraphOperationsTests, ChangeSetCoalescesNodeLifetimeAndReset)
 
 TEST(FMaterialGraphOperationsTests, OwnerPublishesCompleteCommandAndHistoryOnce)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
 	std::vector<FMaterialGraphChangeSet> Events;
@@ -315,7 +322,7 @@ TEST(FMaterialGraphOperationsTests, OwnerPublishesCompleteCommandAndHistoryOnce)
 
 TEST(FMaterialGraphOperationsTests, GraphObservesDirectAndReflectedEditsWithoutCompilePolling)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto Constant = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	Constant->Value = .25f;
 	const std::array<DMaterialExpression*, 1> Expressions{Constant.Get()};
@@ -348,7 +355,7 @@ TEST(FMaterialGraphOperationsTests, GraphObservesDirectAndReflectedEditsWithoutC
 
 TEST(FMaterialGraphOperationsTests, GraphSubscriptionsTrackReplacementDependenciesAndStayDocumentLocal)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -387,7 +394,7 @@ TEST(FMaterialGraphOperationsTests, GraphSubscriptionsTrackReplacementDependenci
 
 TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationAreCoherent)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	const auto Created = Testing::CreateGraphConstant(*DMaterialGraph::Create(*Material.Get()), .25f);
 	ASSERT_TRUE(Created);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -404,14 +411,14 @@ TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationA
 		{
 			auto Position = Material->GetMaterialGraphPresentation();
 			Position.Nodes[0].X = 222;
-			EXPECT_TRUE(Material->SetMaterialGraphPresentation(Position) != Durin::EMaterialGraphPresentationResult::Rejected);
+			Material->SetMaterialGraphPresentation(Position);
 		}
 		--Depth;
 	});
 	auto Position = Material->GetMaterialGraphPresentation();
 	Position.Nodes[0].X = 111;
 	const auto CompileRevision = Material->GetMaterialContentRevision();
-	ASSERT_TRUE(Material->SetMaterialGraphPresentation(Position) != Durin::EMaterialGraphPresentationResult::Rejected);
+	Material->SetMaterialGraphPresentation(Position);
 	EXPECT_EQ(Events, 2);
 	EXPECT_EQ(MaximumDepth, 1);
 	EXPECT_EQ(Node->GetView().Presentation.X, 222);
@@ -454,7 +461,7 @@ TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatchAndSup
 
 TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Source = Testing::CreateGraphConstant(*AuthoringGraph, .5f);
@@ -485,7 +492,7 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 
 TEST(FMaterialGraphOperationsTests, CancelPendingNodeCreationPreservesTheOriginalRedo)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner History;
 	const auto Original = Testing::CreateGraphConstant(*Graph, .25f, 12, 34, true);
@@ -509,7 +516,7 @@ TEST(FMaterialGraphOperationsTests, CancelPendingNodeCreationPreservesTheOrigina
 
 TEST(FMaterialGraphOperationsTests, CompoundCreationAndDeletionReplayAcrossGC)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner History;
 	ASSERT_GE(History->Begin("MaterialGraph", "Create and edit"), 0);
@@ -555,7 +562,7 @@ TEST(FMaterialGraphOperationsTests, CompoundCreationAndDeletionReplayAcrossGC)
 
 TEST(FMaterialGraphOperationsTests, MissingAllocationFaultIdentifiesTheDeletedExpression)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Created = Testing::CreateGraphConstant(*Graph, .25f);
 	ASSERT_TRUE(Created);
@@ -585,7 +592,7 @@ TEST(FMaterialGraphOperationsTests, StructuralReplayPreservesEachInstancesNameAn
 			SCOPED_TRACE(bFunction ? "function" : "material");
 			SCOPED_TRACE(bUndo ? "undo deletion" : "redo creation");
 			TStrongObjectPtr<DObject> Owner(bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>())
-				: static_cast<DObject*>(MakeGraphMaterial()));
+				: static_cast<DObject*>(Testing::MakeGraphMaterial()));
 			TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Owner));
 			Durin::Tests::FTestEditorTransactorOwner History;
 			auto Draft = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
@@ -648,7 +655,7 @@ TEST(FMaterialGraphOperationsTests, StructuralReplayPreservesEachInstancesNameAn
 
 TEST(FMaterialGraphOperationsTests, RemovedExpressionReplaysOnItsRetainedIdentity)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
 	ASSERT_TRUE(Created);
@@ -671,7 +678,7 @@ TEST(FMaterialGraphOperationsTests, RemovedExpressionReplaysOnItsRetainedIdentit
 
 TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto Scalar = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	auto Vector = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
 	auto OtherVector = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
@@ -736,7 +743,7 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 
 TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
 	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Testing::GetConstantExpressionClass(EMaterialProgramValueType::Float));
 	ASSERT_TRUE(Created);
@@ -750,14 +757,14 @@ TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.5f)));
 	ASSERT_TRUE(Transactions->Undo());
-	const auto* Restored = FindExpression<DMaterialExpressionScalarConstant>(*Material, NodeId);
+	const auto* Restored = Testing::FindExpression<DMaterialExpressionScalarConstant>(*Material, NodeId);
 	ASSERT_NE(Restored, nullptr);
 	EXPECT_FLOAT_EQ(Restored->Value, .75f);
 }
 
 TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvailableHistory)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto First = Testing::CreateGraphConstant(*AuthoringGraph, .25f, 0, 0, true);
 	ASSERT_TRUE(First);
@@ -785,7 +792,7 @@ TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvaila
 
 TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUndo)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	auto Expression = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	Tests::FTestEditorTransactorOwner History;
@@ -803,7 +810,7 @@ TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUnd
 
 TEST(FMaterialGraphOperationsTests, MoveNodesPublishesWhenOneExpressionCannotBeRecorded)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	for (int X : {0, 128})
 	{

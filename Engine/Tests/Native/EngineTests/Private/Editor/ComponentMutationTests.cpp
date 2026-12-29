@@ -1,3 +1,4 @@
+#include "../StaticMesh/DebugTriangle.h"
 #include "WorldSceneTestRenderer.h"
 #include "World/WorldLevelTestAccess.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
@@ -591,7 +592,7 @@ TEST(FActorMutationTests, ImportReplaysNativeCyclesAndRebuildsSplineAfterSourceC
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ActorImport/Mesh", Path));
 	auto* Package = CreatePackage(Path);
-	TStrongObjectPtr<DStaticMesh> Mesh(DStaticMesh::CreateDebugTriangle(Package));
+	TStrongObjectPtr<DStaticMesh> Mesh(Durin::Testing::CreateDebugTriangle(Package));
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(Package, "SharedMaterial"));
 	auto* Surface = Cast<AStaticMeshActor>(Parent)->GetStaticMeshComponent();
 	Surface->SetStaticMesh(Mesh.Get());

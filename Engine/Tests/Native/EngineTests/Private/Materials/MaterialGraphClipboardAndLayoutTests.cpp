@@ -1,3 +1,8 @@
+#include "Graph/MaterialGraphNodeDisplay.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Transactions/Transaction.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include <gtest/gtest.h>
 #include "../../../MaterialTestGraph.h"
 #include "DObject/Package.h"
 #include "Texture/Texture2D.h"
@@ -24,6 +29,9 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 
+using namespace Durin;
+using namespace Durin::MaterialEditor;
+
 namespace
 {
 	auto NodesOverlap(const FMaterialGraphNodeView& A, const FMaterialGraphNodeView& B) -> bool
@@ -33,60 +41,6 @@ namespace
 			&& A.Presentation.Y < B.Presentation.Y + GraphNodeHeight(B)
 			&& A.Presentation.Y + GraphNodeHeight(A) > B.Presentation.Y;
 	}
-}
-
-TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticState)
-{
-	DMaterial* Material = MakeExpandedGraphMaterial("PresentationResults");
-	ASSERT_NE(Material, nullptr);
-	const auto AuthoredRevision = Material->GetMaterialContentRevision();
-	const auto Definitions = Material->GetParameterDefinitions();
-	const std::vector<FMaterialParameterDefinition> BeforeDefinitions(Definitions.begin(), Definitions.end());
-	int Notifications = 0;
-	const auto Observer = Material->GetGraphChanges().Subscribe(*Material,
-		[&](const FMaterialGraphChangeSet&) { ++Notifications; });
-
-	FMaterialGraphPresentation Presentation = Material->GetMaterialGraphPresentation();
-	ASSERT_FALSE(Presentation.Nodes.empty());
-	auto& Output = Presentation.Nodes.front();
-	Output.X += 64;
-	const auto Position = Output;
-	EXPECT_EQ(Material->SetMaterialGraphPresentation(Presentation), EMaterialGraphPresentationResult::Changed);
-	EXPECT_EQ(Notifications, 1);
-	EXPECT_EQ(Material->SetMaterialGraphPresentation(Presentation), EMaterialGraphPresentationResult::NoChange);
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions({&Position, 1}, AuthoredRevision),
-		EMaterialGraphPresentationResult::NoChange);
-	EXPECT_EQ(Notifications, 1);
-	auto Unsanitized = Presentation;
-	Unsanitized.Nodes.push_back({FGuid::NewGuid(), 10, 20});
-	EXPECT_EQ(Material->SetMaterialGraphPresentation(Unsanitized), EMaterialGraphPresentationResult::NoChange);
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions({}, AuthoredRevision),
-		EMaterialGraphPresentationResult::NoChange);
-	EXPECT_EQ(Notifications, 1);
-
-	auto Moved = Position;
-	Moved.X += 32;
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions({&Moved, 1}, AuthoredRevision),
-		EMaterialGraphPresentationResult::Changed);
-	EXPECT_EQ(Notifications, 2);
-	const auto AfterMove = Material->GetMaterialGraphPresentation();
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions({&Position, 1}, AuthoredRevision + 1),
-		EMaterialGraphPresentationResult::Rejected);
-	const std::array Duplicate{Position, Position};
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions(Duplicate, AuthoredRevision),
-		EMaterialGraphPresentationResult::Rejected);
-	auto Unknown = Position;
-	Unknown.NodeId = FGuid::NewGuid();
-	const std::array InvalidBatch{Position, Unknown};
-	EXPECT_EQ(Material->ApplyMaterialGraphNodePositions(InvalidBatch, AuthoredRevision),
-		EMaterialGraphPresentationResult::Rejected);
-	EXPECT_EQ(Material->GetMaterialGraphPresentation(), AfterMove);
-	EXPECT_EQ(Notifications, 2);
-	EXPECT_EQ(Material->GetMaterialContentRevision(), AuthoredRevision);
-	EXPECT_TRUE(std::ranges::equal(Material->GetParameterDefinitions(), BeforeDefinitions));
-	Material->GetGraphChanges().Unsubscribe(Observer);
-	MarkAsGarbage(Material);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialGraphOperationsTests, PresentationSanitizationIsIndependentAndBounded)
@@ -123,15 +77,16 @@ TEST(FMaterialGraphOperationsTests, PresentationSanitizationIsIndependentAndBoun
 
 TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndTransactional)
 {
-	DMaterial* Material = MakeExpandedGraphMaterial("MaterialOutputMovement");
+	DMaterial* Material = Testing::MakeGraphMaterial("MaterialOutputMovement");
 	ASSERT_NE(Material, nullptr);
+	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
+	ASSERT_TRUE(Testing::CreateGraphConstant(*EditorGraph, 0.25f, 100, 200));
 	const uint64 Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const FMaterialGraphPresentation OriginalPresentation =
 		Material->GetMaterialGraphPresentation();
 	const auto OriginalRoot = Material->GetRootPosition();
 
-	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	{
 		FScopedTransaction Scope("Grouped graph layout");
 		ASSERT_TRUE(EditorGraph->MoveSelection(std::array{FMaterialGraphNodePosition{EditorGraph->GetRootNode()->GetView().Node.Id, 520, -80}}));
@@ -147,7 +102,7 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 	ASSERT_NE(Unrelated, UnrelatedPresentation.Nodes.end());
 	Unrelated->X += 37;
 	const FMaterialGraphNodePresentation UnrelatedPosition = *Unrelated;
-	ASSERT_TRUE(Material->SetMaterialGraphPresentation(UnrelatedPresentation) != Durin::EMaterialGraphPresentationResult::Rejected);
+	Material->SetMaterialGraphPresentation(UnrelatedPresentation);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Material->GetRootPosition().first,
 		OriginalRoot.first);
@@ -171,8 +126,8 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 
 TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordinates)
 {
-	auto* Material = MakeGraphMaterial();
-	auto* Target = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
+	auto* Target = Testing::MakeGraphMaterial();
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -215,7 +170,7 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 
 TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependenciesAndPreservesLabels)
 {
-	auto* Material = MakeGraphMaterial();
+	auto* Material = Testing::MakeGraphMaterial();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
 	Base->Id = FGuid::NewGuid();
@@ -234,7 +189,7 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 	FMaterialRootInputs Outputs;
 	Outputs.Attributes = {Call, 0, OutputPort}; Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 4>{Call, Override, Base, Constant}, Outputs));
-	ASSERT_TRUE(Material->SetMaterialGraphPresentation({.Nodes = {{ConstantId, 100, 100, "Retained label"}}}) != Durin::EMaterialGraphPresentationResult::Rejected);
+	Material->SetMaterialGraphPresentation({.Nodes = {{ConstantId, 100, 100, "Retained label"}}});
 	const auto Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
@@ -262,7 +217,7 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 
 TEST(FMaterialGraphOperationsTests, LargeGraphLayoutIsDeterministicAndPresentationOnly)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Testing::FMaterialTestGraph Graph;
 	while (Graph.Nodes.size() < 320u)
@@ -292,7 +247,7 @@ TEST(FMaterialGraphOperationsTests, LargeGraphLayoutIsDeterministicAndPresentati
 
 TEST(FMaterialGraphOperationsTests, LayoutRejectsCyclesWithoutMovingNodes)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	auto A = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 	auto B = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 	A->Input = {B.Get()};
@@ -307,7 +262,7 @@ TEST(FMaterialGraphOperationsTests, LayoutRejectsCyclesWithoutMovingNodes)
 
 TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelectedCollisions)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
 	Testing::FMaterialTestGraph Graph;
 	std::array<FGuid, 8> Sources;
@@ -367,7 +322,7 @@ TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelected
 TEST(FMaterialGraphOperationsTests,
 	ClipboardPasteRemapsIdentityPreservesExternalLinksAndRejectsAtomically)
 {
-	DMaterial* Material = MakeExpandedGraphMaterial("ClipboardMaterial");
+	DMaterial* Material = Testing::MakeGraphMaterial("ClipboardMaterial");
 	ASSERT_NE(Material, nullptr);
 	auto Constant = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
 	Constant->Value = {.2f, .4f, .6f};
@@ -428,7 +383,7 @@ TEST(FMaterialGraphOperationsTests,
 	for (const auto& Id : Pasted)
 		EXPECT_NE(MaterialEditorGraph->FindNode(Id), nullptr);
 
-	const auto* Dependent = FindExpression<DMaterialExpressionSaturate>(*Material, Saturate->Id);
+	const auto* Dependent = Testing::FindExpression<DMaterialExpressionSaturate>(*Material, Saturate->Id);
 	ASSERT_NE(Dependent, nullptr);
 	const FGuid DependentId = Dependent->Id;
 	const auto ExternalInput = Dependent->Input;
@@ -441,7 +396,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(CopiedExpression->Input, ExternalInput);
 	const auto PartialPaste = MaterialEditorGraph->Paste(*Partial, 0, 0);
 	ASSERT_EQ(PartialPaste.size(), 1u);
-	const auto* PastedDependent = FindExpression<DMaterialExpressionSaturate>(*Material, PartialPaste.front());
+	const auto* PastedDependent = Testing::FindExpression<DMaterialExpressionSaturate>(*Material, PartialPaste.front());
 	ASSERT_NE(PastedDependent, nullptr);
 	EXPECT_EQ(PastedDependent->Input, ExternalInput);
 	ASSERT_TRUE(Transactions->Undo());
@@ -467,7 +422,7 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndReplaysOutputSlots)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
@@ -537,8 +492,8 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemapsCompleteLinks)
 {
 	auto* Function = NewObject<DMaterialFunction>();
-	auto* Source = MakeGraphMaterial();
-	auto* Target = MakeGraphMaterial();
+	auto* Source = Testing::MakeGraphMaterial();
+	auto* Target = Testing::MakeGraphMaterial();
 	TStrongObjectPtr<DObject> RetainedTarget(Target);
 	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Target->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -565,7 +520,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	EXPECT_NE(Pasted[0], Call.value());
 	EXPECT_EQ(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetOutputId(), OutputId);
 	EXPECT_EQ(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Pasted[0]);
-	const auto* PastedCall = FindExpression<DMaterialExpressionFunctionCall>(*Target, Pasted[0]);
+	const auto* PastedCall = Testing::FindExpression<DMaterialExpressionFunctionCall>(*Target, Pasted[0]);
 	ASSERT_NE(PastedCall, nullptr); EXPECT_EQ(PastedCall->Function.Get(), WeakFunction.Get());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->IsConnected());
@@ -649,8 +604,8 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 
 TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndRejectsConflictsAtomically)
 {
-	DMaterial* Source = MakeGraphMaterial();
-	DMaterial* Target = MakeGraphMaterial();
+	DMaterial* Source = Testing::MakeGraphMaterial();
+	DMaterial* Target = Testing::MakeGraphMaterial();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTint";
@@ -725,7 +680,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 
 TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotOwners)
 {
-	DMaterial* Material = MakeGraphMaterial();
+	DMaterial* Material = Testing::MakeGraphMaterial();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "Amount";
@@ -754,7 +709,7 @@ TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotO
 
 TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCollection)
 {
-	DMaterial* Source = MakeGraphMaterial();
+	DMaterial* Source = Testing::MakeGraphMaterial();
 	DTexture2D* Texture = NewObject<DTexture2D>();
 	TWeakObjectPtr<DTexture2D> WeakTexture(Texture);
 	FMaterialParameterDefinition Definition;
@@ -777,7 +732,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_NE(WeakTexture.Get(), nullptr);
 	EXPECT_EQ(Payload->SourceRoot.Get(), nullptr);
-	DMaterial* Target = MakeGraphMaterial();
+	DMaterial* Target = Testing::MakeGraphMaterial();
 	ASSERT_TRUE(Target->SetMaterialExpressions({}, {}));
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
 	ASSERT_FALSE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
@@ -792,7 +747,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 
 TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsTheReplayBaseline)
 {
-	TStrongObjectPtr<DMaterial> Material(MakeGraphMaterial());
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Moved = Testing::CreateGraphConstant(*Graph, .5f, 40, 80);
 	const auto Stationary = Testing::CreateGraphConstant(*Graph, .7f, 200, 80);

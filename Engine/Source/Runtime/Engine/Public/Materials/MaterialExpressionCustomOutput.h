@@ -20,8 +20,7 @@ namespace Durin
 		virtual auto GetOutputDefinition() const -> const FMaterialCustomOutputDefinition& = 0;
 		auto GetFunctionName() const -> std::string_view { return GetOutputDefinition().FunctionName; }
 		auto GetDisplayName() const -> std::string_view { return GetOutputDefinition().DisplayName; }
-		auto GetNumOutputs() const -> int32 { return static_cast<int32>(GetOutputDefinition().Outputs.size()); }
-		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(GetNumOutputs()); }
+		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(GetOutputDefinition().Outputs.size()); }
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			const auto Slots = GetOutputDefinition().Outputs;

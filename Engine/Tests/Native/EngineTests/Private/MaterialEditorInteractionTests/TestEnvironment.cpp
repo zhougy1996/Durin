@@ -1,10 +1,3 @@
-#include "AssetForgeBuiltinsEnvironment.h"
-#include "NativeTaskEnvironment.h"
-#include "NativeAssetBuildEnvironment.h"
-#include "NativeAuthoredShaderEnvironment.h"
-#include "RenderingThreadTest.h"
+#include "Materials/MaterialAuthoringEnvironment.h"
 
-namespace Durin::Testing
-{
-	static TAssetBuildTestEnvironments<FTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment, FRenderingThreadEnvironment> Environments;
-}
+static Durin::Testing::FMaterialAuthoringEnvironments Environments;

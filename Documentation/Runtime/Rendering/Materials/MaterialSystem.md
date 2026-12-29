@@ -53,7 +53,13 @@ Unused or incompatible overrides remain available for inspection and removal.
 `DMaterialInstanceConstant` is the persistent concrete instance. It stores an
 authored parent, typed local overrides, static switches, and independent
 property override flags. Values resolve through the bounded parent chain to
-the base declaration. A compatible named override can survive a change of
+the base declaration. In the editor, authored instances resolve names,
+types and inherited values from declarations before any shader map exists.
+Setting an override requires a reachable parameter. The editor checks the
+authored graph for reachability without compiling shaders.
+Use `ResolveParameterValueByInfo` for the effective value and its source,
+and `GetLocalParameterValueByInfo` for the stored override.
+A compatible named override can survive a change of
 parent, and an editor rename can preserve an override through its declaration
 GUID. Unmatched or retyped overrides are excluded from the active render values.
 
@@ -217,6 +223,11 @@ GUID, so renaming and reordering preserve compatible links. Removed or
 incompatible ports produce diagnostics. Functions receive material values from
 their callers. They do not own root material parameter declarations.
 
+Loading an authored caller and propagating a signature change refresh its
+bindings without requiring ShaderBuild. The owner publishes the batched edit.
+Explicitly replacing the function on an owned call publishes the change
+through the call itself.
+
 See [standard function authoring](../../../Editor/Architecture/Materials/MaterialGraphOperations.md#standard-function-authoring)
 for the Engine library and authoring recipes, and
 [expression building](MaterialExpressionBuilding.md#traversal-and-invocation-state)
@@ -264,9 +275,8 @@ Unqualified rendering queries use the active RHI and scalability quality. A
 material preview scene supplies its feature level and quality for mesh bindings,
 post process proxies, and component PSO preparation. Compiling a configuration
 does not select it for another scene.
-An explicit preview returns its local configuration resource. The caller queries,
-finishes, or cancels compilation on that resource. Asset compile queries report
-local requests and authored edit state. Code that needs draw readiness queries
+Asset compile queries report local requests and authored edit state.
+Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
 
 Rendering and Cook resolve effective static overrides, referenced functions,
@@ -303,7 +313,12 @@ bound resources. A full reload checks the complete shader map ID of prepared
 resources, including the compiler and permutation environment, even when
 source hashes match.
 
-`RequestMaterialRecompile` selects the default configuration and configurations
+Authored packages can load and ordinary instances can change parents without
+ShaderBuild. In that environment, instance loading skips shader preparation and
+`RequestMaterialRecompile` returns false before selecting a rendering backend.
+Cooked packages still load their shader resources.
+
+With ShaderBuild available, `RequestMaterialRecompile` selects the default configuration and configurations
 bound by scenes or persistent viewport post-process settings on the active
 backend. An instance that inherits its program contributes demand to the
 program owner. Queued commands and detached view snapshots can retain a
@@ -575,6 +590,11 @@ program. CPU evaluation can precede GPU readiness. A ShaderMap is
 noncopyable. Compilation transfers completed content to a new map for
 publication. Map inspection, resident reuse and owner binding do not
 repeat program validation.
+
+`MaterialRuntimeTests` exercises ordinary instance overrides, dependencies,
+parameter collections and lighting math without starting ShaderBuild.
+`MaterialResourceTests` starts ShaderBuild for dynamic instances, component
+bindings and render resource publication.
 
 `MaterialCompilerTests` compiles authored expressions to exercise concurrent
 evaluation, arithmetic failure, texture rebinding and recovery after missing

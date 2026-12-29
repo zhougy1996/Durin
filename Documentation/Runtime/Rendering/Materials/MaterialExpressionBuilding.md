@@ -468,6 +468,12 @@ Graph editing can inspect pins and change connections without compiling.
 Compilation validates the reachable graph for the requested quality, feature
 level and stage. Draw tests cover the resulting pixel values and bindings.
 
+`MaterialExpressionTests` exercises expression replacement, rejected edits
+and reflected connections after duplication. `MaterialPackageTests` checks
+that a failed save preserves the previous graph and that loading rejects
+an invalid collection. Both targets run without starting ShaderBuild.
+Use `MaterialCompilerTests` for expression emission and shader diagnostics.
+
 ## Compiler input capture
 
 Engine resolves the material's dependencies and shader selection before

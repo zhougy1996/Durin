@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "StaticMeshMaterialSlotDetails.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
@@ -51,7 +52,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantO
 {
 	auto* Default = Durin::NewObject<Durin::DMaterial>();
 	auto* Override = Durin::NewObject<Durin::DMaterial>();
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	auto* FirstSlot = const_cast<Durin::FMeshMaterialSlotDefinition*>(Mesh->GetMaterialSlot(0));
 	FirstSlot->Name = Durin::FName("Body");
 	FirstSlot->DefaultMaterial = Default;
@@ -83,7 +84,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantO
 		EXPECT_TRUE(DrawEntry.SearchKeywords.empty());
 	}
 
-	auto* OtherMesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* OtherMesh = Durin::Testing::CreateDebugTriangle();
 	Component->SetStaticMesh(OtherMesh);
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel SmallerMeshModel(Component);
 	ASSERT_EQ(SmallerMeshModel.GetCurrentEntries().size(), 1u);
@@ -111,7 +112,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 {
 	auto* First = Durin::NewObject<Durin::DMaterial>();
 	auto* Second = Durin::NewObject<Durin::DMaterial>();
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	const uint32 SecondIndex = AddSlot(Mesh, "Second");
 	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
@@ -144,7 +145,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);
 
-	Component->SetStaticMesh(Durin::DStaticMesh::CreateDebugTriangle());
+	Component->SetStaticMesh(Durin::Testing::CreateDebugTriangle());
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel SmallerMesh(Component, false);
 	ASSERT_TRUE(SmallerMesh.HasStoredOverrides());
 	ASSERT_TRUE(SmallerMesh.ClearOverrides(Report));
@@ -178,7 +179,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 	// The low-level fixture helper supplies Public only; editor-created objects
 	// participate in whole-object recording through Transactional.
 	Component->SetFlags(Durin::EObjectFlags::Transactional);
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	Component->SetStaticMesh(Mesh);
 	Component->GetPackage()->ClearDirty();

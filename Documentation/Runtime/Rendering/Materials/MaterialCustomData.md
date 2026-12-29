@@ -18,7 +18,7 @@ updates validate the full array before queuing a copy. The render thread
 assigns that copy to the live proxy and updates the uniform and GPUScene data.
 
 `DMaterialExpressionPrimitiveCustomData` and
-`DMaterialExpressionInstanceCustomData` expose `DataIndex` and `ResultType`.
+`DMaterialExpressionInstanceCustomData` expose `DataIndex` and `ComponentCount`.
 Float, Float2, Float3 and Float4 reads consume consecutive channels; the complete
 range must fit within 0-31, including reads that cross a four-component slot.
 Unsupported types and indices fail graph/MIR validation. Both reads are legal
@@ -27,8 +27,7 @@ it does not fall back to primitive data.
 
 Runtime values live outside material parameter declarations, render proxies and
 shader identities. Changing a node's index or type changes material code;
-changing an object's values does not compile or publish a material. The node
-types use the reflected graph catalog and authored package persistence.
+changing an object's values does not compile or publish a material.
 ISM channel values persist with the authored rows described below. Render
 packets and tracking state are transient.
 
@@ -40,18 +39,17 @@ packets and tracking state are transient.
 float channels. Invalid records reject the whole snapshot. The instance
 transform composes after the component transform in local-to-world evaluation.
 
-The component owns the authored rows in reflected `PerInstanceData`. Each row
-stores four matrix columns and a custom float vector with omitted trailing
-zeros. Load and transaction restore validate rows and rebuild the ID lookup.
-Failed validation preserves the previous rows and lookup. `ExportRenderInstances()`
-returns an independent vector in authored order with zero-filled channels.
+The component owns the authored rows. Serialization and transaction replay
+preserve row order, transforms, custom channels and stable IDs. Failed validation
+preserves the previous rows and lookup. `ExportRenderInstances()` returns an
+independent vector in authored order with zero-filled channels.
 
 `SetInstanceTransform(Id, LocalToPrimitive)`,
 `SetInstanceCustomData(Id, First, Values)` and `RemoveRenderInstance(Id)` use
 stable IDs. Transform and channel edits validate and update one row. Identical values
 succeed without dirtying the package or publishing. Removal preserves order
 and repairs shifted indices. Proxy creation and structural edits use full
-replacements. `ClearRenderInstances()` schedules an empty replacement. An ordinary
+replacements. `SetRenderInstances({})` removes all instances. An ordinary
 static mesh has one implicit instance with zeroed instance channels.
 
 Component reads and saves see edits immediately. Until the next
@@ -136,6 +134,13 @@ their maximum displacement, as required by [vertex evaluation](MaterialVertexEva
 The [shader stage selection contract](MaterialShaderStages.md) describes how
 the compiler shares stage products that consume these channels. The material
 parameter layout version is independent of primitive and instance channels.
+
+## Native validation
+
+`StaticMeshComponentTests` covers channel writes, invalid batches and component
+serialization. `EditorObjectTests` checks instance removal through undo and redo.
+Both targets run without starting ShaderBuild. Use `WorldTests` for deferred
+scene updates and `MaterialCompilerTests` for shader reads across channel slots.
 
 ## Design references
 

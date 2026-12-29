@@ -316,12 +316,6 @@ namespace Durin
 			EMaterialShaderPrecompileMode PrecompileMode = EMaterialShaderPrecompileMode::Default) -> void;
 		// Effective textures of the accepted program; replaces OutTextures.
 		ENGINE_API virtual auto GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void;
-#if DURIN_WITH_EDITOR
-		// Returns the local configuration resource for status, completion and cancellation.
-		// Unsupported preview configurations return an empty handle.
-		ENGINE_API auto RequestPreviewProgramCompile(
-			EMaterialQualityLevel Quality, ERHIFeatureLevel FeatureLevel) -> std::shared_ptr<FMaterialResource>;
-#endif
 
 		auto GetMaterialResourceDiagnostics() const
 			-> std::span<const FMaterialProgramDiagnostic>

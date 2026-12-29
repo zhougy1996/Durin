@@ -1,9 +1,14 @@
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "DObject/Class.h"
+#include "DObject/Property.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/DObjectGlobals.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "DObject/DObjectArray.h"
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "../../../MaterialTestGraph.h"
 #include "DObject/Package.h"
-#include "MaterialTestSupport.h"
 #include "Materials/ObjectCacheContext.h"
+#include <gtest/gtest.h>
 
 namespace
 {
@@ -89,14 +94,15 @@ TEST(FMaterialDependencyTests, ReflectedInstanceEditsPropagateShaderPropertiesTo
 TEST(FMaterialDependencyTests, ParameterNotificationsFollowCompleteDependentPublication)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
-	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
+	Durin::Testing::FMaterialTestGraph Graph;
+	const Durin::FName Name("Weight");
+	Graph.Outputs.Get(Durin::EMaterialProperty::MP_Roughness) = {Graph.Parameter(Name)};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Instance));
 	uint32 InstanceNotifications = 0, ChildNotifications = 0, BaseNotifications = 0;
-	const auto Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName();
 	auto CheckPublished = [&] {
 		float Inherited = 0;
 		ASSERT_TRUE(Child->GetScalarParameterValue(Name, Inherited));

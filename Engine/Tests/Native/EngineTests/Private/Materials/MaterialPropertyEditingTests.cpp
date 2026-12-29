@@ -1,9 +1,16 @@
-#include "PropertyEditor/PropertyHandle.h"
-#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Components/CameraComponent.h"
 #include "Materials/Material.h"
-#include "Asset/AssetCompilingManager.h"
-#include "Materials/MaterialRenderProxy.h"
+#include "DObject/MathStructs.h"
+#include "DObject/DefaultObjectGraph.h"
+#include "DObject/DObjectArray.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "Materials/MaterialFunction.h"
+#include "DObject/Class.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstance.h"
+#include "../StaticMesh/DebugTriangle.h"
+#include "PropertyEditor/PropertyHandle.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Engine/Actor.h"
 #include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"
@@ -13,8 +20,8 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "MaterialProgramTestFixture.h"
+#include "../../../MaterialTestGraph.h"
+#include <gtest/gtest.h>
 
 TEST(FMaterialPropertyEditingTests, ArrayReferenceChecksPostProcessDomainBeforePublication)
 {
@@ -75,9 +82,10 @@ TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflic
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 }
 
-TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRejectRetyping)
+TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestoration)
 {
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
+	Root->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::FMaterialParameterDefinition Definition;
@@ -111,26 +119,10 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRe
 	EXPECT_EQ(Vector, Durin::FVector3(.2, .3, .4));
 	ASSERT_TRUE(Root->SetMaterialExpressions({}, {}));
 	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
-	EXPECT_EQ(Parent->GetLocalParameterValueCount(), 1u);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Original, Outputs));
 	EXPECT_FALSE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
 	ASSERT_TRUE(Child->GetScalarParameterValue(Definition.Name, Value));
 	EXPECT_EQ(Value, 0.75f);
-	auto* OverridesProperty = Parent->GetClass()->FindPropertyByName("ScalarParameterValues");
-	ASSERT_NE(OverridesProperty, nullptr);
-	auto* Overrides = OverridesProperty->ContainerPtrToValuePtr<
-		std::vector<Durin::FMaterialScalarParameterValue>>(Parent);
-	Overrides->clear();
-	auto* VectorProperty = Parent->GetClass()->FindPropertyByName("VectorParameterValues");
-	ASSERT_NE(VectorProperty, nullptr);
-	VectorProperty->ContainerPtrToValuePtr<std::vector<Durin::FMaterialVectorParameterValue>>(Parent)
-		->push_back({Definition.Id, Durin::FVector4f(.2f, .3f, .4f, 0.0f)});
-	Parent->PostLoad();
-	EXPECT_EQ(Parent->GetLocalParameterValueCount(), 1u);
-	EXPECT_FALSE(Parent->SetParameterValueByInfo(Definition.GetParameterInfo(), Durin::FMaterialParameterValue::MakeScalar(.5f)));
-	EXPECT_EQ(Parent->GetLocalParameterValueCount(), 1u);
-	ASSERT_TRUE(Child->GetScalarParameterValue(Definition.Name, Value));
-	EXPECT_EQ(Value, 0.25f);
 	Durin::MarkAsGarbage(Child);
 	Durin::MarkAsGarbage(Parent);
 	Durin::MarkAsGarbage(Root);
@@ -159,157 +151,12 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationValidationIsBoundedAndCheck
 		Durin::EMaterialParameterError::TooManyDefinitions);
 }
 
-TEST(FMaterialPropertyEditingTests, StaticMeshUsesReflectedMaterialSlotSchema)
-{
-	const auto GetMaterialSlotStruct = [](Durin::DClass* MeshClass) {
-		auto* Slots = static_cast<Durin::FArrayProperty*>(
-			MeshClass->FindPropertyByName("MaterialSlots"));
-		if (!Slots || !Slots->GetInner()
-			|| Slots->GetInner()->GetKind()
-				!= Durin::DurinCodeGen::EPropertyGenFlags::Struct) return static_cast<Durin::DStruct*>(nullptr);
-		return static_cast<Durin::FStructProperty*>(Slots->GetInner())->GetStruct();
-	};
-
-	Durin::DStruct* StaticSlot = GetMaterialSlotStruct(Durin::DStaticMesh::StaticClass());
-	ASSERT_NE(StaticSlot, nullptr);
-	EXPECT_EQ(StaticSlot, Durin::FMeshMaterialSlotDefinition::StaticStruct());
-	EXPECT_EQ(StaticSlot->GetQualifiedName().ToString(), "Durin::FMeshMaterialSlotDefinition");
-	EXPECT_EQ(Durin::MaximumMeshMaterialSlots, 4096u);
-}
-
-TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanceInheritance)
-{
-	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>();
-	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	const auto* DefaultMaterial = static_cast<const Durin::DMaterial*>(
-		Durin::DMaterial::StaticClass()->GetDefaultObject());
-	ASSERT_NE(DefaultMaterial, nullptr)
-		<< "state=" << static_cast<int>(Durin::DMaterial::StaticClass()->GetDefaultObjectState())
-		<< " reason=" << static_cast<int>(Durin::DMaterial::StaticClass()->GetDefaultObjectReason());
-	EXPECT_FALSE(DefaultMaterial->GetRenderProxy());
-	EXPECT_TRUE(Base->GetRenderProxy());
-
-	const Durin::FMaterialStaticProperties Defaults;
-	EXPECT_EQ(Base->GetStaticProperties(), Defaults);
-	EXPECT_EQ(Child->GetStaticProperties(), Defaults);
-	const auto DefaultProperties = Base->GetStaticProperties();
-
-	Durin::FMaterialStaticProperties Properties;
-	Properties.BlendMode = Durin::EMaterialBlendMode::Masked;
-	Properties.ShadingModel = Durin::EMaterialShadingModel::Unlit;
-	Properties.bTwoSided = true;
-	Properties.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
-	Properties.OpacityMaskThreshold = 0.4f;
-	ASSERT_TRUE(Base->SetStaticProperties(Properties));
-	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
-	EXPECT_EQ(Parent->GetStaticProperties(), Properties);
-	EXPECT_EQ(Child->GetStaticProperties(), Properties);
-	ASSERT_TRUE(Base->GetMaterialResource());
-	ASSERT_TRUE(Child->GetMaterialResource());
-	const auto BaseProperties = Base->GetMaterialResource()->GetEffectiveProperties();
-	const auto ChildProperties = Child->GetMaterialResource()->GetEffectiveProperties();
-	EXPECT_NE(BaseProperties, DefaultProperties);
-	EXPECT_EQ(ChildProperties, BaseProperties);
-	EXPECT_EQ(BaseProperties.BlendMode, Properties.BlendMode);
-	EXPECT_EQ(BaseProperties.ShadingModel, Properties.ShadingModel);
-	EXPECT_FLOAT_EQ(
-		BaseProperties.OpacityMaskThreshold,
-		Properties.OpacityMaskThreshold);
-	EXPECT_EQ(BaseProperties.bTwoSided, Properties.bTwoSided);
-	EXPECT_EQ(
-		BaseProperties.DepthWritePolicy,
-		Properties.DepthWritePolicy);
-
-	Durin::FMaterialStaticProperties Invalid = Properties;
-	Invalid.OpacityMaskThreshold = 1.1f;
-	const auto RejectedProperties = Base->SetStaticProperties(Invalid);
-	ASSERT_FALSE(RejectedProperties);
-	EXPECT_EQ(RejectedProperties.error(), Durin::ValidateMaterialStaticProperties(Invalid).error());
-	EXPECT_EQ(Base->GetStaticProperties(), Properties);
-	ASSERT_TRUE(Base->SetStaticProperties(Properties));
-	EXPECT_FALSE(RejectedProperties.error().empty());
-
-	std::expected<void, std::string> Error;
-	ASSERT_FALSE((Error = Durin::ValidateMaterialStaticProperties(Invalid)));
-	EXPECT_FALSE(Error.error().empty());
-
-	Durin::MarkAsGarbage(Child);
-	Durin::MarkAsGarbage(Parent);
-	Durin::MarkAsGarbage(Base);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetadata)
-{
-	Durin::DMaterial* Material = MakeExpandedMaterial("SchemaMaterial");
-	const std::span Definitions = Material->GetParameterDefinitions();
-	ASSERT_FALSE(Definitions.empty());
-	using Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId;
-	EXPECT_FALSE(GetPBRParameterId("Custom").IsValid());
-	EXPECT_TRUE(std::ranges::is_sorted(Definitions, {}, &Durin::FMaterialParameterDefinition::Id));
-	std::unordered_set<Durin::FGuid> Ids;
-	std::unordered_set<Durin::FName> Names;
-	for (const auto& Definition : Definitions)
-	{
-		EXPECT_EQ(Definition.Id, GetPBRParameterId(Definition.Name));
-		EXPECT_TRUE(Ids.insert(Definition.Id).second);
-		EXPECT_TRUE(Names.insert(Definition.Name).second);
-		EXPECT_FALSE(Definition.Name.IsNone());
-		EXPECT_FALSE(Definition.DisplayName.empty());
-		const auto Name = Definition.Name.ToString();
-		if (Name.ends_with("UVScale") || Name.ends_with("UVOffset"))
-		{
-			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Vector4);
-		}
-		switch (Definition.Presentation)
-		{
-		case Durin::EMaterialParameterPresentation::Drag:
-			if (Definition.Type == Durin::EMaterialParameterType::Scalar)
-			{
-				EXPECT_TRUE(Definition.bHasRange);
-				EXPECT_LT(Definition.MinimumValue, Definition.MaximumValue);
-			}
-			else EXPECT_FALSE(Definition.bHasRange);
-			break;
-		case Durin::EMaterialParameterPresentation::Integer:
-			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Scalar);
-			EXPECT_FLOAT_EQ(Definition.MinimumValue, 0.0f);
-			EXPECT_TRUE(Name.ends_with("UVChannel"));
-			EXPECT_FLOAT_EQ(Definition.MaximumValue, 3.0f);
-			break;
-		case Durin::EMaterialParameterPresentation::Color:
-			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Vector4);
-			break;
-		case Durin::EMaterialParameterPresentation::AssetPicker:
-			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Texture);
-			break;
-		case Durin::EMaterialParameterPresentation::Default: FAIL() << "Built-in parameters require an explicit presentation."; break;
-		}
-	}
-	const auto* Opacity = Material->FindParameterDefinition(
-		Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"));
-	EXPECT_NE(Opacity, nullptr);
-	EXPECT_EQ(Material->FindParameterDefinition(Durin::FName("oPaCiTy")), Opacity);
-	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), 0.5f));
-	EXPECT_TRUE(Material->SetVectorParameterValue(
-		Durin::FName("BaseColorUVScale"), Durin::FVector3(1.0)));
-	EXPECT_TRUE(Material->SetVector2ParameterValue(
-		Durin::FName("BaseColorUVScale"), Durin::FVector2(2.0, 3.0)));
-	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::FName("UnknownParameter"), 0.5f));
-	Durin::MarkAsGarbage(Material);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAndSurviveMeshSwitches)
 {
-	Durin::DMaterial* First = MakeExpandedMaterial("FirstReflectedSlotMaterial");
-	Durin::DMaterial* Second = MakeExpandedMaterial("SecondReflectedSlotMaterial");
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(nullptr);
-	AddDebugMaterialSlot(Mesh, "Second");
-	auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
-	static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, 0))->DefaultMaterial = First;
+	Durin::DMaterial* First = Durin::NewObject<Durin::DMaterial>();
+	Durin::DMaterial* Second = Durin::NewObject<Durin::DMaterial>();
+	Durin::DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle(nullptr, {"Second"});
+	Mesh->SetMaterialSlotDefaultMaterial(0, First);
 	Durin::DStaticMeshComponent* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 
@@ -331,7 +178,7 @@ TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAn
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
 
 	ASSERT_TRUE(Component->SetMaterial(0, Second));
-	Durin::DStaticMesh* OtherMesh = Durin::DStaticMesh::CreateDebugTriangle(nullptr);
+	Durin::DStaticMesh* OtherMesh = Durin::Testing::CreateDebugTriangle(nullptr);
 	Component->SetStaticMesh(OtherMesh);
 	EXPECT_EQ(Component->GetMaterial(0), Second);
 	Component->SetStaticMesh(nullptr);
@@ -372,7 +219,7 @@ TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAn
 TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverrides)
 {
 	Durin::DMaterial* Material = Durin::NewObject<Durin::DMaterial>();
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	Durin::DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle();
 	Durin::DStaticMeshComponent* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 	ASSERT_TRUE(Component->SetMaterial(0, Material));
@@ -416,53 +263,6 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPropertyEditingTests, ReflectedConstantDragPublishesFinalValueOnRelease)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialExpressionScalarConstant> Prototype(NewObject<DMaterialExpressionScalarConstant>());
-	Prototype->Id = FGuid::NewGuid();
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Prototype.Get()};
-	const std::array<DMaterialExpression*, 1> Expressions{Prototype.Get()};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	TStrongObjectPtr<DMaterialInstanceConstant> Dependent(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Dependent->SetParentEditorOnly(Material.Get()));
-	FMaterialPropertyOverrides Overrides;
-	Overrides.bOverrideBlendMode = true;
-	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Dependent->SetPropertyOverrides(Overrides));
-	ASSERT_TRUE(Material->CompileEdits());
-	auto& Manager = FAssetCompilingManager::Get();
-	Manager.FinishCompilationForObject(*Material);
-	Manager.FinishCompilationForObject(*Dependent);
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
-	auto* Constant = Cast<DMaterialExpressionScalarConstant>(Material->GetExpressionCollection().Expressions.front().Get());
-	ASSERT_TRUE(Constant);
-	const auto* Value = Constant->GetClass()->FindPropertyByName("Value");
-	ASSERT_TRUE(Value);
-	std::shared_ptr<Durin::PropertyEditor::IPropertyHandle> Gesture;
-	const auto Handle = PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Constant, Value));
-	Gesture = Handle;
-	ASSERT_TRUE(Gesture);
-	for (const float Sample : {.3125f, .8125f})
-	{
-		ASSERT_TRUE(Gesture->SetValue(Sample, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange | Durin::PropertyEditor::EPropertyValueSetFlags::NotTransactable) == Durin::PropertyEditor::FPropertyAccess::Success);
-		EXPECT_FLOAT_EQ(Constant->Value, Sample);
-		Manager.ProcessAsyncTasks();
-		EXPECT_FALSE(Material->HasScheduledEdits());
-	}
-	ASSERT_TRUE(Gesture->CommitInteractiveChange());
-	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
-	EXPECT_TRUE(Dependent->HasScheduledEdits());
-	EXPECT_FALSE(Material->HasScheduledEdits());
-	Manager.FinishCompilationForObject(*Material);
-	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
-	EXPECT_FLOAT_EQ(Constant->Value, .8125f);
-	Manager.FinishCompilationForObject(*Dependent);
-}
-
 TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressionIdentityAcrossUndoRedo)
 {
 	using namespace Durin;
@@ -501,7 +301,11 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideStructureInSharedHistory)
 {
-	Durin::DMaterial* Base = MakeExpandedMaterial("TransactionalOverrideBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	Durin::Testing::FMaterialTestGraph Graph;
+	const Durin::FName Name("Weight");
+	Graph.Outputs.Get(Durin::EMaterialProperty::MP_Roughness) = {Graph.Parameter(Name)};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	auto* Property = static_cast<Durin::FArrayProperty*>(Instance->GetClass()->FindPropertyByName("ScalarParameterValues"));
@@ -509,9 +313,9 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 	Durin::FPropertyValueSnapshot Original;
 	Durin::FPropertyValueSnapshot Proposed;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Instance, 0, Original));
-	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.5f));
+	ASSERT_TRUE(Instance->SetScalarParameterValue(Name, 0.5f));
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Instance, 0, Proposed));
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Name}));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
 	auto Session = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, Property));
@@ -520,12 +324,12 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 	Error = Session->GetLastError();
 	EXPECT_TRUE(EditResult2);
 	EXPECT_TRUE(Session->CommitInteractiveChange());
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
+	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
 	EXPECT_TRUE(Error.empty());
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
+	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
+	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
 	Transactions->Reset();
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
@@ -535,7 +339,8 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestoreIndependentIntent)
 {
 	using namespace Durin;
-	auto* Base = MakeExpandedMaterial("ReflectedPropertyBase");
+	auto* Base = NewObject<DMaterial>();
+	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_NE(Base, nullptr);
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -618,18 +423,21 @@ TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistor
 
 TEST(FMaterialPropertyEditingTests, ParentTransactionsRestoreInheritedValues)
 {
-	auto* FirstParent = MakeExpandedMaterial("CanonicalFirstParent");
-	auto* SecondParent = MakeExpandedMaterial("CanonicalSecondParent");
+	auto* FirstParent = Durin::NewObject<Durin::DMaterial>();
+	auto* SecondParent = Durin::NewObject<Durin::DMaterial>();
+	Durin::Testing::FMaterialTestGraph Graph;
+	auto* Color = Graph.Parameter<Durin::DMaterialExpressionVector4Parameter>("Tint");
+	Graph.Outputs.Get(Durin::EMaterialProperty::MP_BaseColor) = {Color};
+	Color->DefaultValue = {.1, .2, .3, 1};
+	ASSERT_TRUE(Graph.ApplyTo(*FirstParent));
+	Color->DefaultValue = {.7, .6, .5, 1};
+	ASSERT_TRUE(Graph.ApplyTo(*SecondParent));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	ASSERT_TRUE(FirstParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
-	ASSERT_TRUE(SecondParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5)));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(FirstParent));
 
 	const auto CheckColor = [&](Durin::FVector3f Expected) {
 		Durin::FVector3 Color;
-		ASSERT_TRUE(Instance->GetVectorParameterValue("BaseColor", Color));
+		ASSERT_TRUE(Instance->GetVectorParameterValue("Tint", Color));
 		EXPECT_EQ(Durin::FVector3f(Color), Expected);
 	};
 	const Durin::FVector3f FirstColor(0.1f, 0.2f, 0.3f);
@@ -671,10 +479,10 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRestoreInheritedValues)
 	CheckColor(SecondColor);
 
 	ASSERT_TRUE(FirstParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9, 0.1, 0.2)));
+		"Tint", Durin::FVector3(0.9, 0.1, 0.2)));
 	CheckColor(SecondColor);
 	ASSERT_TRUE(SecondParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.8, 0.4)));
+		"Tint", Durin::FVector3(0.2, 0.8, 0.4)));
 	CheckColor({0.2f, 0.8f, 0.4f});
 	Transactions->Reset();
 

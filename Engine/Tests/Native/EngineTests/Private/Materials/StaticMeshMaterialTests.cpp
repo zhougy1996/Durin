@@ -1,3 +1,12 @@
+#include "Misc/MountPathTestSupport.h"
+#include "NativeTestSupport.h"
+#include "Materials/Material.h"
+#include "Asset/PackageSerialization.h"
+#include "Asset/AssetCompilingManager.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "DObject/Class.h"
+#include "StaticMesh/StaticMeshResources.h"
+#include "DObject/Package.h"
 #include "NativeDObjectTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/Load.h"
@@ -6,9 +15,10 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "StaticMesh/StaticMeshMaterialBinding.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
-#include "StaticMeshMaterialTestFixture.h"
+#include "StaticMesh/MaterialSlotTestFixture.h"
 #include "Components/SplineMeshComponent.h"
 #include "StaticMesh/StaticMeshCompilation.h"
+#include <gtest/gtest.h>
 
 TEST(FStaticMeshMaterialTests, ImportedStaticMeshBuildsLODSectionsAndMaterialSlots)
 {

@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -79,7 +80,7 @@ namespace
 	auto MakeComponentWithMesh() -> std::pair<DSplineMeshComponent*, DStaticMesh*>
 	{
 		auto* Component = NewObject<DSplineMeshComponent>();
-		auto* Mesh = DStaticMesh::CreateDebugTriangle();
+		auto* Mesh = Durin::Testing::CreateDebugTriangle();
 		EXPECT_NE(Component, nullptr);
 		EXPECT_NE(Mesh, nullptr);
 		Component->SetStaticMesh(Mesh);
@@ -294,7 +295,7 @@ TEST(FSplineMeshCollisionTests, ProxyChangesRebuildCollisionWithoutChangingRende
 TEST(FSplineMeshCollisionTests, ProxySelectionIsOneHopAndInvalidProxyNeverFallsBackToVisualMesh)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
-	auto* Proxy = DStaticMesh::CreateDebugTriangle();
+	auto* Proxy = Durin::Testing::CreateDebugTriangle();
 	auto* Empty = NewObject<DStaticMesh>();
 	const auto ProxyOwnData = Proxy->GetPhysicsTriMeshData();
 	ASSERT_TRUE(ProxyOwnData);
@@ -324,7 +325,7 @@ TEST(FSplineMeshCollisionTests, ComplexProxyNeverFeedsConvexCookingAndTriangleBo
 	Section.Indices = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
 	Section.SourceMaterialIndex = 0;
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
-	auto* Proxy = DStaticMesh::CreateDebugTriangle();
+	auto* Proxy = Durin::Testing::CreateDebugTriangle();
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
 	Mesh->GetBodySetup()->FinishPhysicsMeshes();
 	const auto OriginalHull = Mesh->GetBodySetup()->GetResidentSimpleGeometry();
@@ -401,7 +402,7 @@ TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("SplineMeshParams")), nullptr);
 	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("OverrideMaterials")), nullptr);
 
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 	static_cast<const FObjectProperty*>(MeshField)->SetObjectPropertyValue(Component, Mesh);
 	Component->PostEditChangeProperty({.MemberProperty = MeshField});
@@ -411,7 +412,7 @@ TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 
 TEST(FSplineMeshComponentTests, PlanarStaticMeshPublishesZeroThicknessLocalBounds)
 {
-	DStaticMesh* Mesh = DStaticMesh::CreateDebugTriangle();
+	DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 	const std::optional<FBox> Bounds = Mesh->GetLOD0LocalBounds();
 	ASSERT_TRUE(Bounds.has_value());
@@ -509,7 +510,7 @@ TEST(FSplineMeshComponentTests, ChangingSourceImmediatelyAppliesPendingEdits)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	const auto Initial = Component->GetDerivedState();
-	auto* Replacement = DStaticMesh::CreateDebugTriangle();
+	auto* Replacement = Durin::Testing::CreateDebugTriangle();
 	auto Params = Component->GetSplineMeshParams();
 	Params.EndPosition.z += 3.0;
 	Component->SetSplineMeshParams(Params, false);
@@ -922,7 +923,7 @@ TEST(FSplineMeshCollisionTests, RegisteredMutationReplacesBodiesWithoutStaleHand
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(
 		DSplineMeshComponent::StaticClass(), "SplineMesh"));
 	ASSERT_NE(Component, nullptr);
-	Component->SetStaticMesh(DStaticMesh::CreateDebugTriangle(Level));
+	Component->SetStaticMesh(Durin::Testing::CreateDebugTriangle(Level));
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	FPhysicsScene& PhysicsScene = World->GetPhysicsScene();
@@ -1152,7 +1153,7 @@ TEST(FSplineMeshActorTests, ClosedLoopReorderRebuildsIndexedSegments)
 	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
-	Actor->SetPathMesh(DStaticMesh::CreateDebugTriangle());
+	Actor->SetPathMesh(Durin::Testing::CreateDebugTriangle());
 	FSplinePoint A({0.0, 0.0, 0.0});
 	FSplinePoint B({100.0, 0.0, 0.0});
 	FSplinePoint C({200.0, 0.0, 0.0});
@@ -1275,7 +1276,7 @@ TEST(FSplineMeshCollisionTests, CombinedCollisionRoutesWorldQueriesAndRefreshesS
 	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));
-	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);
+	auto* Mesh = Durin::Testing::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);
 	auto* Source = NewObject<DBodySetup>(Mesh, "Body"); ASSERT_TRUE(Mesh->SetBodySetup(Source));
 	FSimpleCollisionElement Sphere; Sphere.Type = EBodySetupShapeType::Sphere; Sphere.Dimensions = FVector3(0.2); Sphere.Transform.Translation = {0, 4, 0};
 	ASSERT_TRUE(Source->SetSimpleCollision({Sphere}));
@@ -1334,7 +1335,7 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 {
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->GetPersistentLevel();
-	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level);
+	auto* Mesh = Durin::Testing::CreateDebugTriangle(Level);
 	auto* Source = NewObject<DBodySetup>(Mesh, "Source"); ASSERT_TRUE(Mesh->SetBodySetup(Source));
 	Source->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Source->FinishPhysicsMeshes(); ASSERT_TRUE(Source->GetResidentComplexGeometry());
@@ -1373,7 +1374,7 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 	EXPECT_EQ(Component->GetDerivedState(), Render);
 	FCollisionGeometryRef ChangedSimple; ASSERT_TRUE(Body->BuildSimpleGeometry(ChangedSimple));
 	EXPECT_NE(ChangedSimple.GetIdentity(), Simple.GetIdentity());
-	auto* Proxy = DStaticMesh::CreateDebugTriangle(Level);
+	auto* Proxy = Durin::Testing::CreateDebugTriangle(Level);
 	ASSERT_TRUE(Mesh->SetComplexCollisionMesh(Proxy)); Source->FinishPhysicsMeshes();
 	ASSERT_TRUE(Component->GetCollisionBuildError().empty());
 	FCollisionGeometryRef Preserved; ASSERT_TRUE(Body->BuildSimpleGeometry(Preserved));
@@ -1469,7 +1470,7 @@ TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPubli
 	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));
-	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);
+	auto* Mesh = Durin::Testing::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);
 	auto* Source = NewObject<DBodySetup>(Mesh, "SourceBody"); ASSERT_TRUE(Mesh->SetBodySetup(Source));
 	ASSERT_TRUE(Source->SetSphere(0.2, {0, 4, 0}));
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);

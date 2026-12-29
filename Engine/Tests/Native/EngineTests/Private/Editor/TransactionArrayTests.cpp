@@ -1,3 +1,4 @@
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Editor/TransactionRecordTestSupport.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
@@ -172,4 +173,27 @@ TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 		EXPECT_EQ(Object->Numbers, (std::vector<int32>{1, 3}));
 		EXPECT_EQ(Object->Value, 42);
 	}
+}
+
+TEST(FTransactionArrayTests, UndoAndRedoRestoreInstanceIdsAfterRemoval)
+{
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>(
+		Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
+	const std::array<FStaticMeshRenderInstance, 3> Rows{{{.Id = 90}, {.Id = 2}, {.Id = 75}}};
+	ASSERT_TRUE(Component->SetRenderInstances(Rows));
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Remove a mesh instance"});
+		ASSERT_TRUE(Component->Modify(false));
+		ASSERT_TRUE(Component->RemoveRenderInstance(2));
+		ASSERT_TRUE(Scope.End());
+	}
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_FALSE(Component->SetInstanceCustomData(2, 0, std::array{1.f}));
+	ASSERT_TRUE(Component->SetInstanceCustomData(75, 0, std::array{4.f}));
+	auto Expected = std::vector{Rows.front(), Rows.back()};
+	Expected.back().CustomData.Values[0] = 4.f;
+	EXPECT_EQ(Component->ExportRenderInstances(), Expected);
 }

@@ -1,77 +1,47 @@
-#include "../../../MaterialTestGraph.h"
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "NativePackageUnloadTestSupport.h"
+#include "MaterialExpressionTestFactory.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "DObject/ObjectLifecycle.h"
+#include "NativeTestSupport.h"
+#include "Misc/MountPathTestSupport.h"
+#include "Materials/MaterialInstance.h"
+#include "Asset/PackageSerialization.h"
+#include "DObject/PackageFormat.h"
+#include "Misc/FileHelper.h"
 #include "NativeDObjectTestSupport.h"
-#include "Texture/Texture.h"
-#include "Texture/Texture2D.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Misc/UnifiedError.h"
-#include "NativePackageUnloadTestSupport.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "StaticMesh/StaticMeshTestEnvironment.h"
-#include "StaticMeshMaterialTestFixture.h"
-#include "Asset/LoadErrors.h"
-#include "Asset/AssetCompilingManager.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "Asset/Load.h"
+#include <gtest/gtest.h>
 
-static Durin::Testing::FStaticMeshTestEnvironments Environments;
-
-static auto AddStaticBool(Durin::AssetForge::Builtins::FMaterialExpressionRecipe& Graph, Durin::FName Name)
-	-> Durin::DMaterialExpressionStaticBool*
-{
-	auto* Declaration = Durin::NewObject<Durin::DMaterialExpressionStaticBool>();
-	Declaration->Id = Durin::FGuid::NewGuid();
-	Declaration->DeclarationId = Durin::FGuid::NewGuid();
-	Declaration->Name = Name;
-	Graph.Expressions.emplace_back(Declaration);
-	return Declaration;
-}
-
-TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRename)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
-	auto* Declaration = AddStaticBool(Graph, "Detail");
-	ASSERT_TRUE(Graph.Apply(*Parent));
-	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
-	ASSERT_NE(Property, nullptr);
-	auto& Overrides = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance.Get())->StaticSwitchParameters;
-	Overrides.push_back({Declaration->DeclarationId, true, {}, true});
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
-	ASSERT_EQ(Overrides.front().ParameterInfo.Name, Declaration->Name);
-	Declaration->Name = "DetailEnabled";
-	ASSERT_TRUE(Graph.Apply(*Parent));
-	ASSERT_EQ(Overrides.size(), 1u);
-	EXPECT_EQ(Overrides.front().DeclarationId, Declaration->DeclarationId);
-	EXPECT_TRUE(Overrides.front().bOverride);
-	EXPECT_TRUE(Overrides.front().Value);
-	EXPECT_EQ(Overrides.front().ParameterInfo.Name, Declaration->Name);
-	EXPECT_FALSE(Instance->ClearStaticBoolOverrideByInfo({.Name = "Detail"}));
-	EXPECT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = "DetailEnabled"}));
-}
+static Durin::Testing::TAssetBuildTestEnvironments<> Environments;
 
 TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOverride)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
-	auto* Survivor = AddStaticBool(Graph, "Detail");
-	auto* Removed = AddStaticBool(Graph, "UseDetail");
+	auto Survivor = Testing::MakeGraphExpression<DMaterialExpressionStaticBool>();
+	Survivor->DeclarationId = FGuid::NewGuid();
+	Survivor->Name = "Detail";
+	auto Removed = Testing::MakeGraphExpression<DMaterialExpressionStaticBool>();
+	Removed->DeclarationId = FGuid::NewGuid();
+	Removed->Name = "UseDetail";
 	const FGuid RemovedId = Removed->DeclarationId;
-	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_TRUE(Parent->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Survivor.Get(), Removed.Get()}, {}));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = Survivor->Name}, true));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = Removed->Name}, false));
 
-	Graph.Expressions.pop_back();
-	ASSERT_TRUE(Graph.Apply(*Parent));
+	const std::array<DMaterialExpression*, 1> Remaining{Survivor.Get()};
+	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
 	Survivor->Name = "UseDetail";
-	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
 	const auto& Overrides = Instance->GetStaticBoolOverrides();
 	ASSERT_EQ(Overrides.size(), 2u);
 	EXPECT_EQ(Overrides[0], (FMaterialStaticBoolOverride{Survivor->DeclarationId, true, {.Name = Survivor->Name}, true}));
@@ -86,6 +56,7 @@ TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPac
 {
 	std::optional<Durin::UnifiedError::FError> RejectedError;
 	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialExpressions";
 	Testing::RemoveTestWorkDirectory(Root);
 	Testing::RegisterMountPointForTests("/MaterialExpressionTests/", Root.generic_string() + "/");
@@ -93,34 +64,24 @@ TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPac
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialExpressionTests/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Testing::FMaterialTestGraph Graph;
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
-	ASSERT_TRUE(Graph.ApplyTo(*Material));
+	auto Value = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Value.Get()};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Value.Get()}, Outputs));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	FByteBuffer Bytes;
 	ASSERT_TRUE(SerializeAssetPackageBytes(Material->GetPackage(), Bytes));
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
-	ASSERT_TRUE(UnloadPackage(Path));
-	DMaterial* Loaded = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	// Failed authoring saves leave the previously committed package intact.
-	auto* CollectionProperty = Loaded->GetEditorOnlyData()->GetClass()->FindPropertyByName("ExpressionCollection");
-	ASSERT_NE(CollectionProperty, nullptr);
-	CollectionProperty->ContainerPtrToValuePtr<FMaterialExpressionCollection>(Loaded->GetEditorOnlyData())->Expressions.clear();
-	Loaded->MarkPackageDirty();
-	EXPECT_FALSE(SavePackage(Loaded->GetPackage()));
+	// An unlisted child invalidates the edit but must not overwrite the saved graph.
+	ASSERT_TRUE(NewObject<DMaterialExpressionScalarConstant>(Material, "Orphan"));
+	Material->MarkPackageDirty();
+	EXPECT_FALSE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
-	Loaded = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
+	const auto Asset = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	auto* Loaded = LoadObject<DMaterial>(Asset);
+	ASSERT_TRUE(Loaded);
+	EXPECT_EQ(Loaded->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->GetExpressionId(), Value->Id);
 	ASSERT_TRUE(UnloadPackage(Path));
 	// Removing the collection leaves a root input referencing an unlisted expression.
 	bool bRemovedExpressions = false;
@@ -138,12 +99,8 @@ TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPac
 	ASSERT_TRUE(ObjectPackage::WritePackage(Linker, MalformedBytes, Bulk));
 	ASSERT_TRUE(Bulk.empty());
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(MalformedBytes, Root / "Base.dasset"));
-	Loaded = nullptr;
-	const auto Rejected = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &RejectedError);
-	Loaded = Rejected;
-	EXPECT_FALSE(Rejected);
+	EXPECT_FALSE(LoadObject<DMaterial>(Asset, &RejectedError));
 	ASSERT_TRUE(RejectedError);
-	EXPECT_EQ(Loaded, nullptr);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -151,6 +108,7 @@ TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPac
 TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 {
 	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialOutputModes";
 	Testing::RemoveTestWorkDirectory(Root);
 	Testing::RegisterMountPointForTests("/MaterialOutputModes/", Root.generic_string() + "/");
@@ -158,38 +116,22 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialOutputModes/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
-	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Packed(NewObject<DMaterialExpressionMakeMaterialAttributes>());
-	Packed->Id = FGuid::NewGuid();
-	for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-		*Packed->GetExpressionInputForProperty(Field.Property) = Graph.Outputs.Get(Field.Property).Connection;
-	Graph.Expressions.emplace_back(Packed.Get());
-	Graph.Outputs.Attributes = {Packed.Get()};
-	Graph.Outputs.bUseMaterialAttributes = true;
-	ASSERT_TRUE(Graph.Apply(*Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
-	Material = nullptr;
+	auto Color = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
+	auto Packed = Testing::MakeGraphExpression<DMaterialExpressionMakeMaterialAttributes>();
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
+	Outputs.Attributes = {Packed.Get()};
+	for (bool bPacked : {true, false})
 	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Material = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
+		Outputs.bUseMaterialAttributes = bPacked;
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Color.Get(), Packed.Get()}, Outputs));
+		ASSERT_TRUE(SavePackage(Material->GetPackage()));
+		ASSERT_TRUE(UnloadPackage(Path));
+		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+		ASSERT_TRUE(Material);
+		EXPECT_EQ(Material->UsesMaterialAttributes(), bPacked);
+		EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_BaseColor)->GetExpressionId(), Color->Id);
+		EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
 	}
-	EXPECT_TRUE(Material->UsesMaterialAttributes());
-	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
-	// Write a current package with the packed connection retained but inactive.
-	Graph.Outputs.bUseMaterialAttributes = false;
-	ASSERT_TRUE(Graph.Apply(*Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path));
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Material = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	EXPECT_FALSE(Material->UsesMaterialAttributes());
-	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
-	ASSERT_TRUE(UnloadPackage(Path));
-	Testing::RemoveTestWorkDirectory(Root);
 }

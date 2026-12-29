@@ -126,6 +126,11 @@ collision there; rebuilding the same accepted geometry preserves physics resourc
 projection of the current accepted geometry. It does not change source, BodySetup,
 collision readiness, or collision scheduling.
 
+Native tests construct synthetic triangles in the static mesh test fixtures.
+They prepare the asset slots and corresponding render slots together before
+publishing the mesh. Tests that exercise source reconciliation use authored
+geometry or import fixtures.
+
 Build consumes fixed material-slot definitions and never reconciles, appends,
 renames or retires asset slots. Import/reimport owns that policy through
 `ReconcileStaticMeshMaterialSlots`, preserving matched bindings and stable positions.

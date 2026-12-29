@@ -10,6 +10,9 @@
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/IShaderBuildModule.h"
+#endif
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionSwitch.h"
@@ -430,7 +433,8 @@ namespace Durin
 			}
 		}
 		const bool bStaticSwitchesChanged = RefreshStaticSwitchCompileInputs();
-		if (!GetLocalParameterValueCount()) return bStaticSwitchesChanged;
+		if (ScalarParameterValues.empty() && VectorParameterValues.empty() && TextureParameterValues.empty())
+			return bStaticSwitchesChanged;
 		std::unordered_set<FGuid> PreviousIds;
 		VisitParameterValueArrays([&](const auto& Records) {
 			for (const auto& Record : Records)
@@ -894,7 +898,10 @@ namespace Durin
 			DURIN_ERROR("PostLoad '{}': {}; disabling static property overrides.", GetObjectPath(), Error.error());
 			PropertyOverrides = {};
 		}
-		CacheResourceShadersForRendering();
+#if DURIN_WITH_EDITOR
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload() || IShaderBuildModule::Get())
+#endif
+			CacheResourceShadersForRendering();
 		InstallMaterialResources();
 		NotifyParameterChanges();
 	}

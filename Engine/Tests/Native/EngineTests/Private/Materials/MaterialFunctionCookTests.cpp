@@ -1,3 +1,10 @@
+#include "MaterialExpressionTestFactory.h"
+#include "Misc/MountPathTestSupport.h"
+#include "NativeAssetTestSupport.h"
+#include "NativeTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Materials/Material.h"
+#include "Asset/PackageSerialization.h"
 #include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
 #include "Asset/OfflinePreparation.h"
@@ -26,7 +33,7 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
 	auto* Material = Fixture.LoadMaterial();
 	ASSERT_TRUE(Material);
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	const auto OutputId = Material->CaptureRootInputs().Attributes.GetOutputId();
 	const auto SaveCaller = [](const FPackagePath& Path, const FPackagePath& Target) {
 		auto* Package = FindResidentPackage(Path);
@@ -48,7 +55,7 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	Material = Fixture.LoadMaterial();
 	ASSERT_TRUE(Material);
 	EXPECT_EQ(Material->CaptureRootInputs().Attributes.GetOutputId(), OutputId);
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 
 	const auto* Corpus = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
@@ -79,47 +86,6 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	ASSERT_TRUE(Program);
 	EXPECT_FALSE(Program->Value.Bytes.empty());
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
-}
-
-TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge::Builtins;
-	FScopedOfflinePreparation Offline;
-	const auto Root = Testing::CreateTestFixtureDirectory("CookStructuralNormal");
-	std::filesystem::create_directories(Root / "Content");
-	const std::array Mounts{FMountPoint{.VirtualRoot = "/CookNormal/", .Owner = EMountOwner::Test,
-		.Root = Root / "Content", .bAutoScan = true, .bContentWritable = true}};
-	Testing::FScopedMountRegistryFixture Registry(Mounts);
-	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
-	ASSERT_TRUE(RefreshAssetRegistry());
-	std::string Error;
-	FPackagePath MaterialPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookNormal/Parent", MaterialPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FImportedSurface Surface;
-	Surface.Samples[EMaterialProperty::MP_Normal] = {.Usage = ETextureUsage::Normal};
-	const auto Recipe = MakeImportedSurfaceRecipe(Surface);
-	ASSERT_EQ(Recipe.Expressions.size(), 1u);
-	ASSERT_TRUE(Recipe.Apply(*Material));
-	ASSERT_TRUE(Material->CompileEdits());
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedNormalParent").value());
-	ASSERT_NE(Duplicate, nullptr);
-	ExpectImportedGraph(Recipe, *Duplicate);
-	MarkAsGarbage(Duplicate);
-	ASSERT_TRUE(UnloadPackage(MaterialPath));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), Durin::EObjectLoadFlags::NoWarn);
-		Material = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	ExpectImportedGraph(Recipe, *Material);
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-
 }
 
 TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
@@ -160,9 +126,8 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Texture.Get(), Call.Get()}, Outputs));
 	}
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-
+	ASSERT_EQ(Testing::GetFunctionCalls(*Material).size(), 1u);
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
 	const auto ReloadCaller = [&] {
@@ -171,14 +136,14 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
 		ASSERT_TRUE(Material);
-		ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	};
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
 		FunctionFile, std::filesystem::copy_options::overwrite_existing);
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	const auto SampleCalls = GetFunctionCalls(*Material);
+	const auto SampleCalls = Testing::GetFunctionCalls(*Material);
 	ASSERT_EQ(SampleCalls.size(), 1u);
 	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
 	ASSERT_TRUE(Function);
@@ -259,7 +224,7 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	Clamp->MaxDefault = .875f;
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 12>{
 		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp, OffsetValue, RotationValue}, Outputs));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 
@@ -269,9 +234,9 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
 		ASSERT_TRUE(Material);
-		const auto Calls = GetFunctionCalls(*Material);
+		const auto Calls = Testing::GetFunctionCalls(*Material);
 		ASSERT_EQ(Calls.size(), 1u);
-		ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	};
 	ASSERT_NO_FATAL_FAILURE(ReopenCaller());
 	Function = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath));

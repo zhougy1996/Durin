@@ -68,11 +68,9 @@ does not alter the asset, global game quality, or RHI capability. Unsupported
 feature choices are clamped to the active device capability. Preview, Apply, and
 Save continue to use the same compiler lifecycle and accepted-program rules;
 there is no editor-only selector evaluator.
-Preview selection holds an `FMaterialResource` with an immutable backend,
-feature level and quality key. Switching selectors preserves the other resources
-and their proxies. `FinishCompilation` waits for the selected request, including
-installation. Canceling a preview detaches that subscriber. Another preview
-can still receive the shared result and its program diagnostics.
+The preview requests background compilation through
+`CacheResourceShadersForRendering` for the selected feature level and quality.
+Switching selectors preserves the other resources and their proxies.
 Thumbnail sessions and texture-node images follow the shared
 [texture preview contract](../Assets/AssetThumbnails.md#identity-and-output-size). Texture
 nodes sample published built allocations for every usage, including normals;
@@ -148,7 +146,9 @@ the reserved header. Loads and constants do not count as instructions.
 See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
 
 Instance Parameters reads `GetAuthoredParameterReachability` once per
-refresh. This query works before a shader map exists. Base Parameters lists
+refresh. Parent changes, undo and redo refresh inherited values from the
+authored declarations even when the material has no compiled shader map.
+Base Parameters lists
 all parameter definitions, including disconnected owners, for shared metadata
 editing. Base Details edits the selected owner. Numeric inline edits and Details update the same
 node-owned default through parameter commands/sessions. Dynamic value changes do

@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
@@ -196,7 +197,7 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	Durin::DStaticMesh* Mesh = Durin::Testing::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 
 	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();

@@ -20,10 +20,11 @@ until queued scene deletion has completed. Scene submission reads capabilities
 from that device. CPU asset processing and mock `FSceneInterface` endpoints
 can run without a device.
 
-The host rendering fixture runs scene publication and lifetime cases in
-`RendererSceneTests`, `MaterialSceneTests`,
-`StaticMeshSceneTests` and `SkyBoxTests`. Preview suites finish asset
-compilation and collect standalone assets before releasing the device.
+Scene tests that register components use `FRenderSceneHarness` to host a game
+world. Material and static mesh preview tests use `FPreviewSceneHarness` to
+start the renderer and observe the editor preview worlds owned by the tools.
+The asset scene suite finishes compilation and collects standalone assets
+before releasing the device.
 GPUScene and viewport recording tests install their own RHI implementations.
 
 A [rendered World](../../World/WorldSubsystems.md) owns its scene handle.

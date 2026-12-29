@@ -89,7 +89,7 @@ namespace Durin
 		bSignatureCached = false;
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetExpressionCollection().Expressions)
-				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
+				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
 		GraphChanges.Publish(*this);
 	}
 

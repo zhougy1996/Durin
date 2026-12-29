@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "StaticMesh/DebugTriangle.h"
 #include "Actors/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "DObject/StrongObjectPtr.h"
@@ -21,7 +23,7 @@ namespace Durin::Tests
 			auto* Actor = World->SpawnActor<AStaticMeshActor>();
 			ASSERT_TRUE(Actor);
 			Surface = Actor->GetStaticMeshComponent();
-			auto* Mesh = DStaticMesh::CreateDebugTriangle();
+			auto* Mesh = Durin::Testing::CreateDebugTriangle();
 			ASSERT_TRUE(Mesh);
 			Surface->SetStaticMesh(Mesh);
 			Surface->SetWorldLocation({0, 0, Depth});

@@ -270,7 +270,7 @@ TEST_F(FMaterialCustomDataVulkanTests, RemovingAndRestoringInstancesUpdatesTheIm
 	ASSERT_TRUE(Mesh->RemoveRenderInstance(Instances.front().Id));
 	ASSERT_NO_FATAL_FAILURE(Capture(Reduced));
 	EXPECT_NE(Reduced, Original);
-	Mesh->ClearRenderInstances();
+	ASSERT_TRUE(Mesh->SetRenderInstances({}));
 	ASSERT_NO_FATAL_FAILURE(Capture(Empty));
 	EXPECT_NE(Empty, Reduced);
 	ASSERT_TRUE(Mesh->SetRenderInstances(Instances));

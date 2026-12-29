@@ -19,7 +19,7 @@ namespace Durin
 	namespace
 	{
 		auto RefreshCall(DMaterialExpressionFunctionCall& Call, DMaterialFunctionInterface* Function,
-			const FMaterialFunctionSignature* PreviousSignature, bool bPublish) -> bool
+			const FMaterialFunctionSignature* PreviousSignature) -> bool
 		{
 			FMaterialFunctionSignature Signature;
 			if (Function) Signature = Function->GetFunctionSignature();
@@ -67,11 +67,6 @@ namespace Durin
 			Call.Function = Function;
 			Call.FunctionInputs = std::move(Inputs);
 			Call.FunctionOutputs = std::move(Outputs);
-			auto* Owner = Call.GetOuter();
-			if (bPublish && (Cast<DMaterial>(Owner) || Cast<DMaterialFunction>(Owner))
-				&& std::ranges::any_of(FMaterialExpressionEditing::GetExpressions(*Owner),
-					[&](const auto& Expression) { return Expression.Get() == &Call; }))
-				FMaterialExpressionEditing::Publish(*Owner);
 			return true;
 		}
 	}
@@ -130,21 +125,26 @@ namespace Durin
 			.PortId = Port.Id, .FunctionPort = &Port};
 	}
 
-	auto DMaterialExpressionFunctionCall::UpdateFromFunctionResource(bool bRecreateAndLinkNode) -> bool
+	auto DMaterialExpressionFunctionCall::RefreshFunctionBindings() -> bool
 	{
-		return RefreshCall(*this, Function.Get(), nullptr, bRecreateAndLinkNode);
+		return RefreshCall(*this, Function.Get(), nullptr);
 	}
 
 	auto DMaterialExpressionFunctionCall::SetMaterialFunction(DMaterialFunctionInterface* NewFunction) -> bool
 	{
-		if (NewFunction && (Cast<DMaterialFunction>(GetOuter()) || Cast<DMaterial>(GetOuter())))
+		auto* Owner = GetOuter();
+		const bool bGraphOwner = Cast<DMaterialFunction>(Owner) || Cast<DMaterial>(Owner);
+		if (NewFunction && bGraphOwner)
 		{
 			const std::array<DMaterialFunctionInterface*, 1> Roots{NewFunction};
-			if (!ValidateMaterialFunctionDependencies(Roots, GetOuter()->GetObjectPath()))
+			if (!ValidateMaterialFunctionDependencies(Roots, Owner->GetObjectPath()))
 				return false;
 		}
 		const auto* Previous = Function && NewFunction != Function.Get() ? &Function->GetFunctionSignature() : nullptr;
-		RefreshCall(*this, NewFunction, Previous, true);
+		if (RefreshCall(*this, NewFunction, Previous) && bGraphOwner
+			&& std::ranges::any_of(FMaterialExpressionEditing::GetExpressions(*Owner),
+				[this](const auto& Expression) { return Expression.Get() == this; }))
+			FMaterialExpressionEditing::Publish(*Owner);
 		return NewFunction != nullptr;
 	}
 

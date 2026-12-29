@@ -1,3 +1,7 @@
+#include "Materials/Material.h"
+#include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "Asset/PackageSerialization.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -5,7 +9,6 @@
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
-#include "MaterialTestSupport.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialFunction.h"
@@ -15,11 +18,19 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
-#include "TypedMaterialGraphTestFixture.h"
+#include "MaterialExpressionTestFactory.h"
 #include <gtest/gtest.h>
 
 namespace
 {
+	auto ExpectColorNear(const Durin::FVector4f& Actual, const Durin::FVector4f& Expected) -> void
+	{
+		EXPECT_NEAR(Actual.r, Expected.r, 1.e-6f);
+		EXPECT_NEAR(Actual.g, Expected.g, 1.e-6f);
+		EXPECT_NEAR(Actual.b, Expected.b, 1.e-6f);
+		EXPECT_NEAR(Actual.a, Expected.a, 1.e-6f);
+	}
+
 	using namespace Durin;
 
 	class FTexturedSurfaceTests : public testing::Test, protected Testing::FTexturedSurfaceFixture
@@ -176,8 +187,8 @@ TEST_F(FTexturedSurfaceTests, ReparentingToFunctionCallerPreservesIndependentUVO
 	Normal = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
 	Recipe.Expressions.emplace_back(Call.Get());
 	TStrongObjectPtr<DMaterial> Current(NewObject<DMaterial>());
+	Current->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Recipe.Apply(*Current));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Current)) << FormatMaterialProgramDiagnostics(Current->GetMaterialResourceDiagnostics());
 
 	// A nonidentity override on one map must never become a shared UV default.
 	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());

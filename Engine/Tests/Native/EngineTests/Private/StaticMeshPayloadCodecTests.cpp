@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "Physics/PhysicsSharedOutput.h"
 #include <gtest/gtest.h>
@@ -1466,7 +1467,7 @@ TEST(FStaticMeshUpdateTests, UnpublishedMeshCanBeCollectedWithoutRendering)
 {
 	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	const Durin::FObjectKey Handle = Durin::FObjectKey(Mesh);
 
 	Durin::MarkAsGarbage(Mesh);

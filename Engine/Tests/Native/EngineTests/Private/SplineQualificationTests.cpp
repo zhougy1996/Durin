@@ -1,3 +1,4 @@
+#include "StaticMesh/DebugTriangle.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -84,7 +85,7 @@ TEST(FSplineMeshActorQualificationTests, FrozenThirtyTwoSegmentEditsMeetCpuAndSt
 	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Mesh = Durin::Testing::CreateDebugTriangle();
 	Actor->SetPathMesh(Mesh);
 	std::vector<FSplinePoint> Points;
 	Points.reserve(33);

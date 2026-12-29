@@ -236,10 +236,6 @@ namespace Durin
 		ENGINE_API auto IsReadyForAsyncPostLoad() const -> bool override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
-	private:
-	public:
-
-		ENGINE_API static auto CreateDebugTriangle(DObject* Outer = nullptr) -> DStaticMesh*;
 		// Requires an existing slot index on the owner thread. Null clears its default.
 		ENGINE_API auto SetMaterialSlotDefaultMaterial(
 			uint32 SlotIndex, DMaterialInterface* Material) -> void;

@@ -110,50 +110,12 @@ namespace Durin
 	}
 
 	auto DMaterial::SetMaterialGraphPresentation(
-		FMaterialGraphPresentation InPresentation) -> EMaterialGraphPresentationResult
+		FMaterialGraphPresentation InPresentation) -> void
 	{
 		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), InPresentation))
-			return EMaterialGraphPresentationResult::NoChange;
+			return;
 		MarkPackageDirty();
 		GraphChanges.PublishPresentation(*this);
-		return EMaterialGraphPresentationResult::Changed;
-	}
-
-	auto DMaterial::ApplyMaterialGraphNodePositions(
-		std::span<const FMaterialGraphNodePresentation> Positions,
-		uint64 ExpectedAuthoredRevision) -> EMaterialGraphPresentationResult
-	{
-		if (CompilationState.AuthoredRevision != ExpectedAuthoredRevision)
-			return EMaterialGraphPresentationResult::Rejected;
-		std::unordered_set<FGuid> RequestedNodes;
-		std::vector<DMaterialExpression*> Targets;
-		Targets.reserve(Positions.size());
-		for (const auto& Position : Positions)
-		{
-			auto* Expression = FindMaterialExpression(GetExpressionCollection().Expressions, Position.NodeId);
-			if (!Position.NodeId.IsValid() || !Expression || !RequestedNodes.insert(Position.NodeId).second
-				|| Position.X < -MaterialGraphPresentationCoordinateLimit || Position.X > MaterialGraphPresentationCoordinateLimit
-				|| Position.Y < -MaterialGraphPresentationCoordinateLimit || Position.Y > MaterialGraphPresentationCoordinateLimit)
-				return EMaterialGraphPresentationResult::Rejected;
-			Targets.push_back(Expression);
-		}
-
-		bool bChanged = false;
-		for (size_t Index = 0; Index < Positions.size(); ++Index)
-		{
-			const auto& Position = Positions[Index];
-			auto& Layout = Targets[Index]->EditorLayout;
-			if (Layout.bAuthored && Layout.X == Position.X && Layout.Y == Position.Y) continue;
-			if (!Layout.bAuthored) Layout.DisplayName = Position.DisplayName;
-			Layout.bAuthored = true;
-			Layout.X = Position.X;
-			Layout.Y = Position.Y;
-			bChanged = true;
-		}
-		if (!bChanged) return EMaterialGraphPresentationResult::NoChange;
-		MarkPackageDirty();
-		GraphChanges.PublishPresentation(*this);
-		return EMaterialGraphPresentationResult::Changed;
 	}
 #endif
 
@@ -475,7 +437,7 @@ namespace Durin
 		// An editor working copy starts with the source's exact stored call bindings.
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
-				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
+				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
 		const auto SchemaValidation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, ParameterSchema);
 		if (!SchemaValidation)
 		{

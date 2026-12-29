@@ -533,44 +533,6 @@ namespace Durin
 		Super::FinishDestroy();
 	}
 
-	auto DStaticMesh::CreateDebugTriangle(DObject* Outer) -> DStaticMesh*
-	{
-		DStaticMesh* Mesh = NewObject<DStaticMesh>(Outer ? Outer : GetTransientPackage());
-		Mesh->MaterialSlots.push_back({.Name = FName("Default")});
-		auto RenderData = std::make_unique<FStaticMeshRenderData>();
-		RenderData->MaterialSlots.push_back({"Default", 0});
-		FStaticMeshLODResources& LOD = RenderData->LODResources.emplace_back();
-		LOD.ScreenSize = GenerateDefaultStaticMeshLODScreenSizes(1).front();
-		LOD.VertexBuffers.PositionVertexBuffer.Init({
-			FVector3f(-0.65f, -0.45f, 0.0f),
-			FVector3f(0.65f, -0.45f, 0.0f),
-			FVector3f(0.0f, 0.65f, 0.0f)
-		});
-		LOD.IndexBuffer.Init({0, 1, 2});
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(
-			std::vector<FVector3f>(
-				3, FVector3f(0.0f, 0.0f, 1.0f)),
-			std::vector<FVector4f>(
-				3, FVector4f(1.0f, 0.0f, 0.0f, 1.0f)));
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(
-			{}, 3, 0);
-		LOD.VertexBuffers.ColorVertexBuffer.Init({}, 3);
-		LOD.VertexBuffers.Finalize(
-			LOD.NumTexCoords, LOD.bHasColorVertexData);
-		LOD.Sections.push_back({"Default", 0, 3, 0, 2, 0, {}});
-		RenderData->RecalculateBounds();
-		if (const auto Published = Mesh->CommitPreparedMeshData(
-			std::move(RenderData), nullptr); !Published)
-		{
-			DURIN_ERROR(
-				"Failed to create debug static mesh: {}",
-				Published.error());
-			Mesh->MarkAsGarbage();
-			return nullptr;
-		}
-		return Mesh;
-	}
-
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DStaticMesh::SetImportedSource(FStaticMeshSource InSource,
 		std::vector<FMeshMaterialSlotDefinition> Slots, DAssetImportData& ImportData)

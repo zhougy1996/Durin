@@ -1,4 +1,5 @@
 #if DURIN_WITH_EDITOR
+#include "Shader/IShaderBuildModule.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -338,7 +339,7 @@ namespace Durin
 
 	auto RequestMaterialRecompile(DMaterialInterface& Material, FObjectCacheContext* Context) -> bool
 	{
-		if (Material.IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
+		if (Material.IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !IShaderBuildModule::Get()) return false;
 		if (FWeakObjectPtr(&Material).GetKey().IsNull() && IsMaterialCompilationAcceptingRequests()) return true;
 		const auto Default = Material.GetDefaultCompilationResource(true);
 		// A resident hit can publish proxies inline, so select configurations before submitting.

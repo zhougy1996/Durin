@@ -1,11 +1,21 @@
+#include "Misc/MountPathTestSupport.h"
+#include "NativeAssetRenameTestSupport.h"
+#include "NativeTestSupport.h"
+#include "AssetForge/Builtins/StaticMeshImport.h"
+#include "AssetForge/Builtins/StaticMeshImportData.h"
+#include "StaticMesh/StaticMeshFactoryTestSupport.h"
+#include "StaticMesh/StaticMesh.h"
+#include "StaticMesh/StaticMeshResources.h"
+#include "DObject/Package.h"
+#include "Asset/AssetCompilingManager.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "Asset/PackageInventory.h"
-#include "StaticMeshMaterialTestFixture.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
+#include <gtest/gtest.h>
 
 TEST(FStaticMeshImportTests, StaticMeshSourceProvenanceLivesOutsideContentAndSurvivesAssetOperations)
 {
@@ -38,7 +48,7 @@ TEST(FStaticMeshImportTests, StaticMeshSourceProvenanceLivesOutsideContentAndSur
 	Durin::FPackagePath NewPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/StaticMeshSourceProvenance/Environment/Mesh", OldPath));
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/StaticMeshSourceProvenance/Moved/Mesh", NewPath));
-	ASSERT_TRUE(RenameAssetForTest(OldPath, NewPath));
+	ASSERT_TRUE(Durin::Testing::RenamePackageLeafAssetForTesting(OldPath, NewPath));
 	EXPECT_TRUE(std::filesystem::is_regular_file(StoredSource));
 	ASSERT_NE(Import.Asset->GetAssetImportData(), nullptr);
 	ImportedSource = Import.Asset->GetAssetImportData()->GetSourceData().FindByRole("source");

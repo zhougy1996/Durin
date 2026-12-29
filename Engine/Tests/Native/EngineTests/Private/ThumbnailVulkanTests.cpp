@@ -1,3 +1,6 @@
+#include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "Misc/FileHelper.h"
 #include "../../TestShaderCode.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
@@ -40,7 +43,6 @@
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
-#include "Materials/MaterialTestSupport.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
@@ -263,8 +265,12 @@ namespace
 		}
 		auto ImportTexture() -> Durin::DTexture2D*
 		{
+			constexpr uint8 MaterialTexturePngBytes[] = {
+				137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138,
+				0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 159, 129, 129, 129, 1, 0, 12, 252, 1, 255, 253, 45, 119, 109,
+				0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
 			const auto Source = Durin::Testing::GetTestWorkDirectory() / "Preview.png";
-			WriteMaterialTextureFixture(Source);
+			if (!Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(MaterialTexturePngBytes)), Source)) return nullptr;
 			const auto Result = Durin::AssetForge::Builtins::ImportTexture2DForTest(
 				Source.generic_string(), Package("T_Preview").ToString()
 			);
@@ -1298,7 +1304,8 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	Durin::TStrongObjectPtr<Durin::DMaterialExpressionTime> Time(Durin::NewObject<Durin::DMaterialExpressionTime>());
 	Position->Id = Durin::FGuid::NewGuid(); Time->Id = Durin::FGuid::NewGuid();
 	Recipe.Expressions.emplace_back(Position.Get()); Recipe.Expressions.emplace_back(Time.Get());
-	Recipe.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Position.Get()}; Recipe.Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
+	Recipe.Outputs.Get(Durin::EMaterialProperty::MP_EmissiveColor) = {Position.Get()};
+	Recipe.Outputs.Get(Durin::EMaterialProperty::MP_Roughness) = {Time.Get()};
 	ASSERT_TRUE(Recipe.Apply(*StaticMeshAssetMaterial));
 	ASSERT_TRUE(StaticMeshAssetMaterial->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),

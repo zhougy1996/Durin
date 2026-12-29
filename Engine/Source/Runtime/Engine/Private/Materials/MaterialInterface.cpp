@@ -114,7 +114,7 @@ namespace Durin
 				bool Changed = false;
 				for (const auto& Expression : FMaterialExpressionEditing::GetExpressions(*Object))
 					if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function.Get() == &Function)
-						Changed |= Call->UpdateFromFunctionResource(false);
+						Changed |= Call->RefreshFunctionBindings();
 				if (Changed) ChangedOwners.emplace_back(Object);
 			}
 			for (auto& Owner : ChangedOwners)
@@ -345,18 +345,6 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto DMaterialInterface::RequestPreviewProgramCompile(
-		EMaterialQualityLevel Quality, ERHIFeatureLevel FeatureLevel) -> std::shared_ptr<FMaterialResource>
-	{
-		if (!IsSupportedMaterialQualityLevel(Quality)
-			|| !IsSupportedMaterialFeatureLevel(FeatureLevel)
-			|| IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return {};
-		if (FeatureLevel > GetRenderingConfiguration().FeatureLevel) return {};
-		auto Resource = GetCompilationResource(FeatureLevel, Quality, true);
-		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
-		return Resource;
-	}
-
 	auto DMaterialInterface::InvalidateMaterialCompilation(bool bIncludeSelf, bool bOnlyIfShaderChanged, FObjectCacheContext* Context) -> void
 	{
 		CheckMaterialQueryThread();
