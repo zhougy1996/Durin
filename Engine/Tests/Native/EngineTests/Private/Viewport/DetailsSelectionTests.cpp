@@ -4,6 +4,7 @@
 #include "Math/Operations.h"
 #include "Application/MonaInputBindingManager.h"
 #include "Widgets/MListView.h"
+#include "Widgets/MTreeView.h"
 #include "Widgets/MControls.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
@@ -372,6 +373,52 @@ TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscri
 	View->Close();
 }
 
+TEST(FDetailsPanelTargetingTests, ScrollingAwayCancelsDragAndRemountReadsCurrentValue)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	Camera->SetFlags(EObjectFlags::Transactional);
+	auto& Settings = Camera->PostProcessSettings;
+	Settings.ExposureEV = 3.25f;
+	Settings.WeightedBlendables.resize(64);
+	auto View = CreateDetailView({});
+	View->SetObject(Camera.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({585, 500}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	Root.TickWidgets();
+	Root.Update();
+	auto Exposure = FindControl<MNumericDrag>(Root, [](auto& Number) { return Number.GetNumber() == 3.25; });
+	ASSERT_TRUE(Exposure);
+	std::shared_ptr<MTreeView> Tree;
+	for (auto Parent = Exposure->GetParent(); Parent && !Tree; Parent = Parent->GetParent())
+		Tree = std::dynamic_pointer_cast<MTreeView>(Parent);
+	ASSERT_TRUE(Tree);
+	Root.Update();
+	const auto Point = Exposure->GetArrangedGeometry().Clip.Min + FVector2f{5, 5};
+	Root.Dispatch({EMonaInput::Down, Point});
+	Root.Dispatch({EMonaInput::Move, Point + FVector2f{30, 0}});
+	ASSERT_TRUE(Root.GetCapture());
+	ASSERT_NE(Settings.ExposureEV, 3.25f);
+	Tree->SetScrollOffset(Tree->GetScrollMetrics().MaxOffset());
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(Settings.ExposureEV, 3.25f);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	EXPECT_FALSE(Exposure->IsMounted());
+	std::weak_ptr<MNumericDrag> Released = Exposure;
+	Exposure.reset();
+	EXPECT_TRUE(Released.expired());
+	Settings.ExposureEV = 2.75f;
+	Tree->SetScrollOffset(0);
+	Root.Update();
+	View->FocusSearch();
+	Root.Update();
+	EXPECT_TRUE(FindControl<MNumericDrag>(Root, [](auto& Number) { return Number.GetNumber() == 2.75; }));
+	View->Close();
+}
+
 TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
 {
 	using namespace Durin;
@@ -478,7 +525,9 @@ TEST(FDetailsPanelTargetingTests, CategoryExpansionSurvivesDetailsRebuild)
 TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueChanges)
 {
 	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
 	TStrongObjectPtr<DSceneComponent> Scene(NewObject<DSceneComponent>());
+	Scene->SetFlags(EObjectFlags::Transactional);
 	Scene->SetRelativeLocationAndRotation({0, 12, 0}, Math::MakeQuaternionFromEulerDegrees({0, -45, 0}));
 	Scene->SetRelativeScale3D({1, 2, 1});
 	auto View = CreateDetailView({});
@@ -519,6 +568,23 @@ TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueCh
 		if (Width == 310) EXPECT_LT(Left(Location), Initial);
 		if (Width == 410) EXPECT_FLOAT_EQ(Left(Location), Initial);
 	}
+
+	// Resizing during a drag must keep capture and finish stacking without another resize.
+	const auto Point = Location->GetArrangedGeometry().Clip.Min + FVector2f{5, 5};
+	Root.Dispatch({EMonaInput::Down, Point});
+	Root.Dispatch({EMonaInput::Move, Point + FVector2f{25, 0}});
+	ASSERT_TRUE(Root.GetCapture());
+	ASSERT_TRUE(Root.SetSurface({240, 900}, 1));
+	Root.TickWidgets();
+	Root.Update();
+	ASSERT_TRUE(Root.GetCapture());
+	Root.Dispatch({EMonaInput::Up, Point + FVector2f{25, 0}});
+	Root.TickWidgets();
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FLOAT_EQ(Left(Location), Left(X));
+	EXPECT_FLOAT_EQ(Left(Location), Left(Rotation));
+	EXPECT_FLOAT_EQ(Left(Location), Left(Scale));
 	View->Close();
 }
 

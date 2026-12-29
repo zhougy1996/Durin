@@ -6,22 +6,13 @@
 
 namespace Durin::PropertyEditor
 {
-	class MDetailRowBox final : public MVerticalBox
-	{
-	public:
-		auto Reconcile(std::vector<std::shared_ptr<MWidget>> Order) -> void;
-	};
-
 	class MDetailGroupRow : public MVerticalBox
 	{
 	public:
 		auto Initialize(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> InSave,
 			bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void;
-		auto Expand(bool Open) -> void;
-		auto SetRows(std::vector<std::shared_ptr<MWidget>> Order, const std::shared_ptr<MWidget>& Actions) -> void;
-		auto UpdateHeader(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> InSave, bool Favorite) -> void;
-		auto ContainsRow(const MWidget& Row) const -> bool { return Row.GetParent() == Body; }
-		auto IsFavorite() const -> bool { return bFavorite; }
+		auto SetExpanded(bool Open) -> void;
+		auto AddCell(const std::shared_ptr<MWidget>& Cell) -> void;
 		auto ComponentReset(const FDetailMenuHost& Menu, const FDetailWidgetContext& Context,
 			const FDetailFilterTarget& Target) -> std::shared_ptr<MButton>&;
 
@@ -40,7 +31,7 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<MEllipsisLabel> Caption;
 		std::shared_ptr<MImage> Arrow;
 		std::shared_ptr<MSizeBox> ActionSlot;
-		std::shared_ptr<MDetailRowBox> Body = std::make_shared<MDetailRowBox>();
+		std::shared_ptr<MVerticalBox> Body;
 		std::shared_ptr<MDetailColumns> Components;
 		std::shared_ptr<MButton> Reset;
 
@@ -72,8 +63,7 @@ namespace Durin::PropertyEditor
 	struct FDetailRowInstance
 	{
 		FDetailBindingSet Bindings;
-		MDetailSingleItemRow::FItem Item;
-		std::weak_ptr<MDetailGroupRow> Parent;
-		bool Starred = false;
+		std::vector<std::shared_ptr<MWidget>> Controls;
+		std::shared_ptr<MWidget> Custom;
 	};
 }

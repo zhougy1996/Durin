@@ -146,6 +146,8 @@ namespace Durin
 		auto GetItemsSource() const -> FSource { return Source; }
 		// Keyed lists can retain measured heights across source refreshes.
 		MONACORE_API auto EnableMeasuredRows() -> void;
+		// Forms can tab across unrealized rows. Ordinary lists keep tab traversal local.
+		auto SetTabThroughRows(bool Enabled) -> void { bTabThroughRows = Enabled; }
 		MONACORE_API auto RebuildList() -> void;
 
 		auto GetSelection() const -> const FMonaListSelectionModel& { return Selection; }
@@ -218,7 +220,7 @@ namespace Durin
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
-		MONACORE_API auto RequestAdjacentChild(const MWidget& Child, bool Reverse) const -> FNavigationRequest override;
+		MONACORE_API auto RequestAdjacentChild(const MWidget& Child, EMonaNavigation Direction) const -> FNavigationRequest override;
 		auto GetLineCount() const -> int32 override { return ItemCount() ? 1 + (ItemCount() - 1) / ItemsPerLine : 0; }
 		auto OnManualScroll() -> void override { ScrollTarget.reset(); }
 		MONACORE_API auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override;
@@ -248,5 +250,6 @@ namespace Durin
 		int32 Count = 0;
 		int32 First = 0;
 		bool bControlSpaceSelection = true;
+		bool bTabThroughRows = false;
 	};
 }

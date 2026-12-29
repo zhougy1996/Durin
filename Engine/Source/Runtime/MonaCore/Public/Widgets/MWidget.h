@@ -474,7 +474,7 @@ namespace Durin
 			// Realization may retire the source before the destination is ready.
 			std::function<std::shared_ptr<MWidget>(bool LostSource)> Resolve;
 		};
-		virtual auto RequestAdjacentChild(const MWidget&, bool) const -> FNavigationRequest { return {}; }
+		virtual auto RequestAdjacentChild(const MWidget&, EMonaNavigation) const -> FNavigationRequest { return {}; }
 		// Only registered peers of the active menu can bypass outside-press dismissal.
 		virtual auto GetMenuOwner() const -> std::shared_ptr<MWidget> { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.

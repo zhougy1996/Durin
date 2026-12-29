@@ -2,9 +2,9 @@
 
 Summary: Define Details composition, layout cache invalidation, and property view ownership.
 
-Modules: DurinEd, Mona, EditorStyle, CoreDObject
+Modules: DurinEd, MonaCore, Mona, EditorStyle, CoreDObject
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## View Ownership And Submission
 
@@ -21,17 +21,25 @@ selection matches placements by identity and path before `FDetailItemNode`
 combines their handles. `IDetailTreeNode::GenerateChildren` delegates to each
 item to generate its own binding and reflected children. Adjacent fixed slots share a count under the first matching item.
 
-`MDetailsViewBase` supplies the current generation, bindings and saved expansion
-state to `MDetailsRows`. The list invokes `GenerateWidgetForTableView` on those
-same roots. A group mounts when its first visible descendant produces a widget.
-Hidden edit conditions remain observed even in empty groups.
-`MDetailCategoryTableRow` provides top-level category actions and `MDetailGroupRow`
-owns the expander, body and shared component reset. Filtered groups open
-temporarily without writing to the saved expansion state.
+`IDetailTreeNode::ProjectRows` visits eligible placements in display order.
+Each layout placement owns a view-local ID. A rebuilt collection branch gets
+fresh IDs even when indices repeat. Inline axes and collection actions share
+their heading's ID. Empty groups disappear. Custom factories can decline a
+row, so projection evaluates them before pruning the group. A surviving
+custom placement keeps its widget, including while offscreen.
+
+`MDetailsRows` publishes the hierarchy and expansion to one nonselectable
+[measured tree](../../../Runtime/Application/MonaWidgets.md#tree-views).
+Mona supplies depth, scrolling and row lifetime. Details applies the category
+offset and compact padding. `MDetailCategoryTableRow` and `MDetailGroupRow`
+render independent headings. Filtering opens matches temporarily. Ordinary
+expansion persists by group path across layout rebuilds.
 
 `MDetailSingleItemRow` combines the property editor with its caption and actions.
 `MDetailColumns` arranges existing cells at the row's available width, preserving
-mounted controls and drafts across reflow. The view owns one column preference
+mounted controls and drafts across reflow. A captured value drag defers
+reflow until capture ends. The next tick resumes layout even if the host
+width stays unchanged. The view owns one column preference
 shared by scalar and diagnostic rows.
 Dragging previews the split without changing property history. Losing capture
 restores the previous split. Narrow layouts constrain or stack the cells without
@@ -90,7 +98,7 @@ filters transient properties. Keep any supplied workspace commands alive until c
 
 `MDetailsView` builds the
 property maps. `MDetailsViewBase` owns the widget tree, search, expansion,
-subscriptions, row bindings and active numeric gesture. DurinEd uses EditorStyle
+subscriptions and the active numeric gesture. DurinEd uses EditorStyle
 privately for group arrows and reset icons.
 
 The private [property editor factory](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyEditorFactory.cpp)
@@ -104,7 +112,7 @@ without retaining the view or the factory. Discrete edits go through the row's
 `PrepareWrite` callback. Numeric gestures use the view's generation-checked edit
 callback so switching rows or closing the view can settle the active transaction.
 Keep type-specific control construction in these factories and row placement in
-`MDetailsViewBase` when adding a new editor.
+`MDetailsRows` when adding a new editor.
 
 The view drains deferred actions in order before checking live targets. Nested
 ticks cannot traverse a partially updated form. Layout invalidation requests
@@ -116,11 +124,17 @@ validation pass. Multiple requests coalesce. A structure change checks collectio
 counts and revisions, including nested containers and changes on secondary
 owners. A captured map-key edit defers validation until release.
 
-Search and filter changes reconcile the visible children in layout order.
-`MDetailsRows` retains its scroll box. Surviving editors keep focus, drafts,
-bindings and notifications. Inline axes share a reset and retire together.
-When a row leaves the view, its callback guard expires independently of
-the view generation. `ForceRefresh` still retires the whole generation.
+Search and filter changes publish a new snapshot and restore the scroll
+anchor after projection. A surviving visible editor keeps focus, drafts and
+pending notifications. Inline axes share one reset and retire together.
+`MDetailsRows` generates reflected editors on demand. Detach settles focus
+and cancels a captured drag before `OnRowReleased` invalidates callbacks
+and removes the editor's subscriptions. A later mount reads current values.
+`ForceRefresh` retires the entire generation.
+
+Permission and Modified watches have a separate index for the projection.
+They continue to cover collapsed and offscreen properties. Scrolling only
+updates the mounted editor index.
 
 Property notifications queue the affected member on every matching row. A
 whole-object notification or transaction replay queues the affected owner's rows.

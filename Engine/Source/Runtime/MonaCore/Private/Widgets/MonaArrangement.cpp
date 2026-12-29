@@ -1,4 +1,5 @@
 #include "Widgets/MonaWidgetRoot.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
@@ -64,13 +65,20 @@ namespace Durin
 				if (auto Captor = State.Capture.Leaf(); Captor && !Captor->IsCaptureGeometryValid()) Root.LoseCapture();
 			}
 
-			Root.bFlushing = true;
-			// Updating one parent can detach other dynamic parents.
-			const auto Parents = DynamicParents;
-			for (const auto& Entry : Parents)
-				if (auto Parent = Entry.Pin()) Parent->UpdateChildrenAfterLayout();
-			Root.bFlushing = false;
-			Root.FlushEdits();
+			// Virtual rows mount after the frame's attribute pass. Sample them before
+			// their first measurement without polling surviving controls twice.
+			FUpdateDriver::FAttributeWidgets Mounted;
+			{
+				const TGuardValue Collect(Root.Driver.Mounts, &Mounted);
+				Root.bFlushing = true;
+				// Updating one parent can detach other dynamic parents.
+				const auto Parents = DynamicParents;
+				for (const auto& Entry : Parents)
+					if (auto Parent = Entry.Pin()) Parent->UpdateChildrenAfterLayout();
+				Root.bFlushing = false;
+				Root.FlushEdits();
+			}
+			FUpdateDriver::EvaluateAttributes(Mounted);
 			if (Root.User().RevealBudget) Root.RevealFocus(Root.FocusPath());
 			// A reflow can temporarily clip the anchor while its scroll owner catches up.
 			if (!Root.Invalidation.NeedsLayout())

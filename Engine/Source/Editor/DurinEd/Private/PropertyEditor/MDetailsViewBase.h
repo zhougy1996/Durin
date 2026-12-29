@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "PropertyEditor/IDetailsViewPrivate.h"
 #include "PropertyEditor/DetailColumns.h"
-#include "PropertyEditor/DetailRowBindings.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Delegates/Delegate.h"
@@ -59,7 +59,6 @@ namespace Durin
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;
 		FDelegateHandle PropertyChanged, Transacted;
-		PropertyEditor::FDetailRowBindings Rows;
 		std::shared_ptr<FBinding> Active;
 		std::weak_ptr<PropertyEditor::FDetailRowInstance> ActiveRow;
 		uint64 RowGeneration = 0;

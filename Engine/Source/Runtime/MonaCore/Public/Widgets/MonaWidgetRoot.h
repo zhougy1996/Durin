@@ -185,7 +185,7 @@ namespace Durin
 		auto RequestRevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
-		auto FindVertical(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
+		auto FindInScrollOwner(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
 		auto DetectDrag(const FMonaInput& Event) -> bool;
 		auto RouteDrag(const FMonaInput& Event) -> void;
 		auto ChangeDragTarget(const FWidgetPath& Next) -> void;
@@ -302,6 +302,8 @@ namespace Durin
 		struct FUpdateDriver
 		{
 			using FAttributeWidgets = std::vector<FAttachment>;
+			FAttributeWidgets* Mounts = nullptr;
+			static auto EvaluateAttributes(const FAttributeWidgets& Widgets) -> void;
 			auto EditAttributeWidgets() -> FAttributeWidgets&;
 			auto Tick(double Now) -> void;
 			std::vector<std::shared_ptr<FTimer>> Timers;

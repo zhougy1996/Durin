@@ -153,16 +153,6 @@ namespace Durin::PropertyEditor
 			ToolTip = Leaf->GetTypedMetadata().ToolTip;
 	}
 
-	auto FDetailRowBindings::Clear() -> void
-	{
-		Observed.clear();
-		Pending.clear();
-		LiveRows.clear();
-		ByOwner.clear();
-		ActiveWatches.reset();
-		EditStateEpoch = GetPropertyEditStateEpoch();
-	}
-
 	auto FDetailBindingSet::Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update, bool Live) -> void
 	{
 		if (!Handle) return;
@@ -171,7 +161,6 @@ namespace Durin::PropertyEditor
 
 	auto FDetailRowBindings::Include(FDetailBindingSet& Set) -> void
 	{
-		if (std::exchange(Set.Indexed, true)) return;
 		for (auto& Row : Set.Rows)
 		{
 			Observed.push_back(&Row);
@@ -194,18 +183,13 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	auto FDetailRowBindings::FinishRefresh() -> void
+	auto FDetailRowBindings::RemoveRetired() -> void
 	{
-		// Retired instances are still alive here. Keep existing subscriptions (including
-		// pending invalidations) and replace only watches derived from this filter pass.
-		if (ActiveWatches) ActiveWatches->Current = false;
 		auto Retired = [](const FRow* Row) { return !Row->Owner.Current; };
 		std::erase_if(Observed, Retired);
 		std::erase_if(Pending, Retired);
 		std::erase_if(LiveRows, Retired);
 		std::erase_if(ByOwner, [&](const auto& Entry) { return Retired(Entry.second); });
-		ActiveWatches = std::exchange(NextWatches, std::make_unique<FDetailBindingSet>());
-		Include(*ActiveWatches);
 	}
 
 	auto FDetailRowBindings::Invalidate(DObject& Owner, const FProperty* Member) -> void

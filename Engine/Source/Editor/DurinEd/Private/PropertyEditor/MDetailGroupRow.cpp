@@ -5,18 +5,6 @@
 
 namespace Durin::PropertyEditor
 {
-	auto MDetailRowBox::Reconcile(std::vector<std::shared_ptr<MWidget>> Order) -> void
-	{
-		if (std::ranges::equal(Order, GetChildren())) return;
-		const std::unordered_set<std::shared_ptr<MWidget>> Keep(Order.begin(), Order.end());
-		const auto Previous = std::ranges::to<std::vector>(GetChildren());
-		for (const auto& Child : Previous)
-			if (!Keep.contains(Child)) RemoveChild(Child);
-		for (const auto& Child : Order)
-			if (!Child->GetParent()) AddChild(Child);
-		SetChildOrder(std::move(Order));
-	}
-
 	class MDetailHeader final : public MDetailRow
 	{
 	public:
@@ -38,43 +26,26 @@ namespace Durin::PropertyEditor
 		bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void
 	{
 		Band = std::make_shared<MDetailHeader>(Group.bInlineComponents);
-		UpdateHeader(Group, Depth, Expanded, std::move(InSave), Favorite);
-		if (Group.bInlineComponents)
-		{
-			Components = std::make_shared<MDetailColumns>(Size);
-			Components->SetComponents(Band, Body);
-			AddChild(Components, {}, {.Padding = {0, 1, 0, 1}});
-			return;
-		}
-		AddChild(Band, {}, {.Padding = {0, Depth ? 0.f : 3.f, 0, 0}});
-		AddChild(Body);
-	}
-
-	auto MDetailGroupRow::UpdateHeader(const FDetailGroup& Group, size_t Depth, bool Expanded,
-		std::function<void(bool)> InSave, bool Favorite) -> void
-	{
-		if (Title && bool(Save) == bool(InSave) && bFavorite == Favorite) return;
 		bFavorite = Favorite;
 		Save = std::move(InSave);
 		GroupDepth = Depth;
-		Wide.reset();
 		bExpanded = Expanded;
-		Body->SetCollapsed(!bExpanded);
-		if (!Group.bInlineComponents) Band->Open = {};
 		Header = std::make_shared<MHorizontalBox>();
 		Caption = std::make_shared<MEllipsisLabel>(Favorite ? "★ " + Group.Label : Group.Label,
 			Depth ? &FMonaStyles::Label : &FMonaStyles::Heading);
 		// Keep the distinguishing suffix when vector labels share a long prefix.
 		if (Group.bInlineComponents) Caption->SetMiddleEllipsis(true);
 		Title = Header;
-		Arrow.reset();
 		if (Save)
 		{
 			Arrow = std::make_shared<MImage>();
 			Header->AddChild(Arrow);
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
-					Self->Expand(!Self->bExpanded);
+				{
+					Self->SetExpanded(!Self->bExpanded);
+					Self->Save(Self->bExpanded);
+				}
 			}});
 			Button->SetName("DetailsGroup");
 			Button->SetContent(Header);
@@ -95,6 +66,16 @@ namespace Durin::PropertyEditor
 			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
 		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
+		if (Group.bInlineComponents)
+		{
+			Body = std::make_shared<MVerticalBox>();
+			Body->SetCollapsed(!bExpanded);
+			Components = std::make_shared<MDetailColumns>(Size);
+			Components->SetComponents(Band, Body);
+			AddChild(Components, {}, {.Padding = {0, 1, 0, 1}});
+			return;
+		}
+		AddChild(Band, {}, {.Padding = {0, Depth ? 0.f : 3.f, 0, 0}});
 	}
 
 	auto MDetailGroupRow::UpdateChildrenAfterLayout() -> void
@@ -132,12 +113,11 @@ namespace Durin::PropertyEditor
 			Hovered ? Text.Text.Foreground : Styles.Caption.Text.Foreground));
 	}
 
-	auto MDetailGroupRow::Expand(bool Open) -> void
+	auto MDetailGroupRow::SetExpanded(bool Open) -> void
 	{
 		if (!Save || bExpanded == Open) return;
 		bExpanded = Open;
-		Body->SetCollapsed(!bExpanded);
-		Save(Open);
+		if (Body) Body->SetCollapsed(!Open);
 		UpdateCaption();
 	}
 
@@ -148,12 +128,10 @@ namespace Durin::PropertyEditor
 		};
 	}
 
-	auto MDetailGroupRow::SetRows(std::vector<std::shared_ptr<MWidget>> Order, const std::shared_ptr<MWidget>& Actions) -> void
+	auto MDetailGroupRow::AddCell(const std::shared_ptr<MWidget>& Cell) -> void
 	{
-		if (ActionSlot) ActionSlot->SetContent(Actions);
-		if (!Components) return Body->Reconcile(std::move(Order));
-		for (const auto& Cell : Order)
-			if (!Cell->GetParent()) Components->AddComponent(Cell, Reset);
+		if (Components) Components->AddComponent(Cell, Reset);
+		else if (ActionSlot) ActionSlot->SetContent(Cell);
 	}
 
 	auto MDetailGroupRow::ComponentReset(const FDetailMenuHost& Menu, const FDetailWidgetContext& Context,

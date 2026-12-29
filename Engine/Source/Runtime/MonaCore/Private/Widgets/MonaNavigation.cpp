@@ -113,25 +113,27 @@ namespace Durin
 	}
 
 	// A realized destination or a consumed virtual request ends the search.
-	auto FMonaWidgetRoot::FindVertical(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction,
+	auto FMonaWidgetRoot::FindInScrollOwner(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction,
 		MWidget*& Found) -> bool
 	{
-		const bool Reverse = Direction == EMonaNavigation::Up;
+		const bool Reverse = Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Previous;
+		const bool Sequential = Direction == EMonaNavigation::Next || Direction == EMonaNavigation::Previous;
 		for (size_t I = 1; I < Path.size() && Path[I - 1].Widget.get() != &Scope; ++I)
 		{
 			auto& Owner = *Path[I].Widget;
 			if (!Owner.IsVerticalScrollOwner()) continue;
-			Found = FindDirectional(*Path.front().Widget, Owner, Direction, false);
+			Found = Sequential ? FindSequential(Path, Owner, Reverse, false)
+				: FindDirectional(*Path.front().Widget, Owner, Direction, false);
 			if (Found) return true;
 			// Retained rows can be focused before layout. Do not substitute
 			// a visible sideways candidate for a vertical miss.
-			auto* Next = FindSequential(Path, Owner, Reverse, false);
+			auto* Next = Sequential ? nullptr : FindSequential(Path, Owner, Reverse, false);
 			if (Next && !Next->GetArrangedGeometry().IsArranged())
 			{
 				Found = Next;
 				return true;
 			}
-			auto Request = Owner.RequestAdjacentChild(*Path[I - 1].Widget, Reverse);
+			auto Request = Owner.RequestAdjacentChild(*Path[I - 1].Widget, Direction);
 			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds)) continue;
 
 			// A one-row viewport can recycle the source itself. The owner must
@@ -180,14 +182,18 @@ namespace Durin
 		else
 		{
 			MWidget* Found = nullptr;
-			if (Sequential || Linear)
+			if (Sequential && !Path.empty() && FindInScrollOwner(Path, *Scope, Direction, Found))
+			{
+				if (!Found) return true;
+			}
+			else if (Sequential || Linear)
 				Found = FindSequential(Path, *Scope, Direction == EMonaNavigation::Previous
 					|| Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Left,
 					Wrap || Reply.Rule == EMonaNavigationRule::Escape);
 			else
 			{
 				if ((Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Down)
-					&& FindVertical(Path, *Scope, Direction, Found) && !Found) return true;
+					&& FindInScrollOwner(Path, *Scope, Direction, Found) && !Found) return true;
 				if (!Found) Found = FindDirectional(*Path.front().Widget, *Scope, Direction, false);
 				if (!Found && Wrap) Found = FindDirectional(*Path.front().Widget, *Scope, Direction, true);
 			}

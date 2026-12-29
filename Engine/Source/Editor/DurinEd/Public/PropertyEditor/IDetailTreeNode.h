@@ -44,7 +44,7 @@ namespace Durin
 		virtual auto GetRebuildRevision() const -> uint64 { return 0; }
 		virtual auto GenerateChildren(FDetailNodeGeneration& Generation) const -> void = 0;
 		virtual auto GetPropertyEditor() const -> const PropertyEditor::FRetainedPropertyRow* = 0;
-		virtual auto GenerateWidgetForTableView(PropertyEditor::FDetailRowContext& Context) const -> void = 0;
+		virtual auto ProjectRows(PropertyEditor::FDetailRowContext& Context) const -> void = 0;
 		virtual auto GetNodeType() const -> EDetailNodeType = 0;
 		virtual auto GetChildren() const -> FDetailTreeNodes = 0;
 		virtual auto GetRow() const -> const IDetailPropertyRow* = 0;

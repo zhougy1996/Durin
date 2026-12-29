@@ -248,7 +248,13 @@ source. The constructor height is the minimum and the estimate for unmeasured
 items. Layout measures realized rows and retains heights by item ID across
 refreshes. Use `GetLineAtOffset` and `GetLineOffset` for scroll anchors. The
 end of the content maps to the item count. Offscreen heights are estimates
-until the corresponding rows return to the viewport.
+until the corresponding rows return to the viewport. Widgets attached during
+dynamic layout evaluate their bound attributes before first measurement.
+Existing controls keep their regular evaluation schedule.
+
+Forms can call `SetTabThroughRows(true)` to let Tab and Shift+Tab reveal an
+adjacent virtual row after exhausting the mounted focus targets. By default,
+Tab visits only mounted controls before continuing in the enclosing scope.
 
 Keep IDs stable across sorting and filtering. Use `FindIndex` for the current position. Bind callbacks to IDs by value and resolve the current model value when invoked. Publishing the same snapshot again is a no-op. A surviving focused item stays at its previous screen position within scroll limits. Preserve focus, drafts and capture for surviving visible items. Removing an item, hiding the list or scrolling a row out cancels ownership before reuse. Returning an item later does not restore a cancelled interaction.
 
@@ -285,7 +291,7 @@ For an existing hierarchy, call `FMonaTreeItemsSource::Bind` with ordered roots,
 
 The source holds a weak provider reference. Release the provider when the revision ends and request a replacement or unmount the view. A revoked source cannot query the model. The next table update skips stale requests and clears a revoked active tree if no replacement arrives. Use `GetInfo` and `GetChildren` for either source type, or `GetRowInfo` for visible row geometry. Persistent `Find` results and built-in reparenting require an owned snapshot.
 
-Each `MTreeView` starts collapsed and owns its expansion state. `GetTreeItemsSource` returns the active forest. The inherited `GetItemsSource` contains the visible preorder, including offscreen nodes. The list virtualizes this order using the same fixed-height rows, selection, scrolling and drop zones as a flat list. The tree rejects flat source refreshes.
+Each `MTreeView` starts collapsed and owns its expansion state. `GetTreeItemsSource` returns the active forest. The inherited `GetItemsSource` contains the visible preorder, including offscreen nodes. The list virtualizes this order with the same fixed or measured row heights, selection, scrolling and drop zones as a flat list. The tree rejects flat source refreshes.
 
 Call `CaptureScrollAnchor` before replacing a tree to remember the first visible ID and logical scroll offset. Call `RestoreScrollAnchor` after restoring expansion, before requesting any explicit selection reveal. For deferred publication use `SetOnItemsProjected`, as the Outliner does. With a fixed line height, a surviving item retains its partial row offset. When the item disappears, the old offset is clamped to the new scroll range. Details maps temporary row IDs through component keys between headers.
 

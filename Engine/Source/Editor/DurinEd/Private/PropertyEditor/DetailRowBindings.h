@@ -50,7 +50,6 @@ namespace Durin::PropertyEditor
 	private:
 		friend class FDetailRowBindings;
 		bool bRebuild = false;
-		bool Indexed = false;
 		struct FRow
 		{
 			std::shared_ptr<IPropertyHandle> Handle;
@@ -64,21 +63,17 @@ namespace Durin::PropertyEditor
 		std::deque<FRow> Rows;
 	};
 
-	// The view owns transient filter watches and indexes the surviving editor bindings.
+	// Index one lifetime at a time. Releasing a widget must never scan the full projection.
 	class FDetailRowBindings
 	{
 	public:
 		auto Invalidate(DObject& Owner, const FProperty* Member = nullptr) -> void;
 		auto Update() -> bool;
-		auto Clear() -> void;
+		auto RemoveRetired() -> void;
 		auto Include(FDetailBindingSet& Set) -> void;
-		auto FinishRefresh() -> void;
-		auto Watches() -> FDetailBindingSet& { return *NextWatches; }
 
 	private:
 		using FRow = FDetailBindingSet::FRow;
-		std::unique_ptr<FDetailBindingSet> ActiveWatches;
-		std::unique_ptr<FDetailBindingSet> NextWatches = std::make_unique<FDetailBindingSet>();
 		std::vector<FRow*> Observed;
 		std::unordered_multimap<FObjectKey, FRow*, FObjectKeyHash> ByOwner;
 		std::vector<FRow*> Pending;

@@ -35,6 +35,29 @@ namespace
 		std::shared_ptr<MLabel> Name = std::make_shared<MLabel>("");
 	};
 
+	TEST(MonaVirtualizedWidgetTests, TabThroughRowsSkipsDisabledControlsOnFirstLayout)
+	{
+		auto List = std::make_shared<MListView>(32.f, [](int32 Index, std::shared_ptr<MWidget>) {
+			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
+			Button->SetEnabled(TAttribute<bool>::CreateLambda([Index] { return Index != 1; }));
+			return Button;
+		});
+		List->SetTabThroughRows(true);
+		List->RefreshItems(4);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({120, 64}, 1));
+		ASSERT_TRUE(Root.SetContent(List));
+		Root.Update();
+		ASSERT_TRUE(List->GetVisibleRow(1));
+		EXPECT_FALSE(List->GetVisibleRow(1)->IsEnabled());
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+		ASSERT_TRUE(Root.GetFocus());
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(2));
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Previous));
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0));
+	}
+
 	TEST(MonaVirtualizedWidgetTests, TilesNavigateAndReflowByItemWithoutBuildingTheWholeSource)
 	{
 		std::vector<FMonaListItemId> Items;

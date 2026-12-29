@@ -11,7 +11,6 @@ namespace Durin
 	{
 		struct FRootPropertyNodeList;
 		struct FDetailRowInstance;
-		class MDetailGroupRow;
 	}
 	class FDetailLayoutBuilderImpl;
 	class FDetailItemNode;
@@ -32,7 +31,7 @@ namespace Durin
 		auto RequestRebuildChildren() const -> void override;
 		auto GenerateChildren(FDetailNodeGeneration& Generation) const -> void override;
 		auto GetPropertyEditor() const -> const PropertyEditor::FRetainedPropertyRow* override { return nullptr; }
-		auto GenerateWidgetForTableView(PropertyEditor::FDetailRowContext& Context) const -> void override;
+		auto ProjectRows(PropertyEditor::FDetailRowContext& Context) const -> void override;
 		auto GetChildren() const -> FDetailTreeNodes override { return {}; }
 		auto GetRow() const -> const IDetailPropertyRow* override { return nullptr; }
 		auto GetWidgetRow() const -> const FDetailWidgetRow* override { return nullptr; }
@@ -41,7 +40,7 @@ namespace Durin
 		auto GetChildFilter() const -> std::string_view override { return {}; }
 
 	protected:
-		mutable std::weak_ptr<PropertyEditor::MDetailGroupRow> GroupWidget;
+		mutable uint64 PlacementId = 0;
 	};
 
 	// Stores category presentation and forwards its rows to the host layout.
@@ -138,7 +137,7 @@ namespace Durin
 		{
 			return Editor ? &*Editor : nullptr;
 		}
-		auto GenerateWidgetForTableView(PropertyEditor::FDetailRowContext& Context) const -> void override;
+		auto ProjectRows(PropertyEditor::FDetailRowContext& Context) const -> void override;
 		auto ResetGeneratedContent() const -> void;
 		auto GetRebuildRevision() const -> uint64 override { return RebuildRevision; }
 		auto RequestRebuildChildren() const -> void override;
@@ -152,8 +151,8 @@ namespace Durin
 	private:
 		friend struct FDetailNodeGeneration;
 		auto RefreshSubtree() const -> void;
-		auto GeneratePropertyWidget(PropertyEditor::FDetailRowContext& Context) const -> void;
-		auto GenerateCustomWidget(PropertyEditor::FDetailRowContext& Context) const -> void;
+		auto ProjectProperty(PropertyEditor::FDetailRowContext& Context) const -> void;
+		auto ProjectCustom(PropertyEditor::FDetailRowContext& Context) const -> void;
 		auto AddChild() const -> FDetailItemNode&;
 		auto AddPropertyChild(DObject& Owner, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 			std::string_view Label, std::string_view Filter, size_t Depth) const -> FDetailItemNode*;

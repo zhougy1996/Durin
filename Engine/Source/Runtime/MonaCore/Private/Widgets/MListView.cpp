@@ -109,12 +109,19 @@ namespace Durin
 		return true;
 	}
 
-	auto MListView::RequestAdjacentChild(const MWidget& Child, bool Reverse) const -> FNavigationRequest
+	auto MListView::RequestAdjacentChild(const MWidget& Child, EMonaNavigation Direction) const -> FNavigationRequest
 	{
-		if (IsPendingRefresh() || GetChildren().empty() || (Reverse ? GetChildren().front() : GetChildren().back()).get() != &Child) return {};
+		const bool Sequential = Direction == EMonaNavigation::Next || Direction == EMonaNavigation::Previous;
+		if ((Sequential && !bTabThroughRows) || IsPendingRefresh() || GetChildren().empty()) return {};
+		const bool Reverse = Direction == EMonaNavigation::Previous || Direction == EMonaNavigation::Up;
+		// Tab has already searched every mounted control. A disabled or read-only row
+		// between the focus and the viewport edge must not prevent revealing the next row.
+		if (!Sequential && (Reverse ? GetChildren().front() : GetChildren().back()).get() != &Child) return {};
 		const int32 Index = Reverse ? First - 1 : First + static_cast<int32>(GetChildren().size());
 		if (Index < 0 || Index >= ItemCount()) return {};
-		const int32 SourceIndex = Reverse ? Index + 1 : Index - 1;
+		const auto It = std::ranges::find(GetChildren(), &Child, &std::shared_ptr<MWidget>::get);
+		if (It == GetChildren().end()) return {};
+		const int32 SourceIndex = First + static_cast<int32>(It - GetChildren().begin());
 		return {LineBounds(Index / ItemsPerLine), [this, Index, SourceIndex, Version = GetRefreshVersion()](bool LostSource) -> std::shared_ptr<MWidget> {
 			if (Version != GetRefreshVersion() || (LostSource && GetVisibleRow(SourceIndex))) return {};
 			return GetVisibleRow(Index);

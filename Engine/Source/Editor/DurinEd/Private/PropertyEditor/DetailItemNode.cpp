@@ -55,7 +55,7 @@ namespace Durin
 	auto FDetailItemNode::ClearChildren() const -> void
 	{
 		Widget.reset();
-		GroupWidget.reset();
+		PlacementId = 0;
 		ChildNodes.clear();
 		Children.clear();
 		Editor.reset();
@@ -99,7 +99,11 @@ namespace Durin
 				GenerateProperty(*Owner, Source->Handle, Source->Label, Source->Filter, Source->Depth);
 			return;
 		}
-		if (Requested) Widget.reset();
+		if (Requested)
+		{
+			Widget.reset();
+			PlacementId = 0;
+		}
 		for (const auto& Child : Children) Child->RefreshSubtree();
 	}
 

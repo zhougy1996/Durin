@@ -95,7 +95,11 @@ namespace Durin
 		{
 			if (HasDynamicChildren()) Owner->Arrangement.DynamicParents.emplace_back(*this);
 			if (CanTick()) Owner->Driver.TickableWidgets.emplace_back(*this);
-			if (Attributes) Owner->Driver.EditAttributeWidgets().emplace_back(*this);
+			if (Attributes)
+			{
+				Owner->Driver.EditAttributeWidgets().emplace_back(*this);
+				if (Owner->Driver.Mounts) Owner->Driver.Mounts->emplace_back(*this);
+			}
 		}
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};

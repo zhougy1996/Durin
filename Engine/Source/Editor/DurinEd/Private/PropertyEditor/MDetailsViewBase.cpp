@@ -84,11 +84,13 @@ namespace Durin
 		Args = std::move(InArgs);
 		const auto Weak = WeakView();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
-			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event.MemberProperty);
+			if (auto Self = Weak.lock(); Self && Self->Form && Self->Form->Results)
+				Self->Form->Results->InvalidateProperty(Object, Event.MemberProperty);
 		});
 		Transacted = OnObjectTransacted().AddLambda([Weak](DObject& Object, const FTransactionObjectEvent& Event) {
-			if (Event.Type == ETransactionObjectEventType::UndoRedo)
-				if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object);
+			if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
+			if (auto Self = Weak.lock(); Self && Self->Form && Self->Form->Results)
+				Self->Form->Results->InvalidateProperty(Object);
 		});
 		return true;
 	}
@@ -104,7 +106,6 @@ namespace Durin
 		Transacted.Reset();
 		++RowGeneration;
 		if (IsMounted()) ReplaceContent(nullptr);
-		Rows.Clear();
 		Form.reset();
 		DetailLayouts.clear();
 		SelectedObjects.clear();
@@ -162,7 +163,10 @@ namespace Durin
 			return;
 		}
 		if (EditingKey || !Form || !Form->Search) return;
-		const bool Project = !Rows.Update() || Validation != EValidation::DataValid
+		// Releasing capture only invalidates paint. Finish any column reflow deferred during the drag.
+		if (ColumnSize->bDeferReflow && !Form->Results->HasCapturedRow())
+			Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		const bool Project = !Form->Results->UpdateBindings() || Validation != EValidation::DataValid
 			|| (!Active && Filters.NeedsRefresh())
 			|| (!Filter.empty() && std::ranges::any_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
 		if (Project)
@@ -245,7 +249,6 @@ namespace Durin
 	auto MDetailsViewBase::Build() -> void
 	{
 		++RowGeneration;
-		Rows.Clear();
 		DetailLayouts.clear();
 		Form = std::make_shared<MDetailsForm>(Args.Commands);
 		bReadOnly = Args.IsReadOnly && Args.IsReadOnly();
@@ -352,21 +355,27 @@ namespace Durin
 		const auto& Results = Form->Results;
 		Results->Populate(GenerateDetailNodes(DetailLayouts),
 			DetailLayouts.front()->GetObject()->GetClass()->GetQualifiedName().ToString(), {
-				.Rows = Rows, .Filters = Filters, .Searching = !Filter.empty(),
-				.Expansion = Expansion, .ColumnSize = ColumnSize,
-				.Menu = {Form, Form->Menu, Form->Search->GetInput()}, .ContextActor = ContextActor,
-				.WidgetContext = [this](DObject& Owner, auto Row) { return WidgetContext(Owner, Row); },
-				.EditNumber = [Weak, Version](auto Row, const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Next)
-					-> std::optional<FNumericValue> {
-					const auto Item = Row.lock();
-					auto Self = Weak.lock();
-					if (!Item || !Item->Bindings.Current || !Self || Version != Self->RowGeneration) return {};
-					auto Result = Self->Edit(Binding, Phase, Next);
-					if (Phase == EMonaEdit::Begin && Result) Self->ActiveRow = Item;
-					return Result;
-				},
-				.SaveExpansion = [Weak, Version](const auto& Path, bool Open) {
-					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Expansion[Path] = Open;
+				.Filters = Filters, .Searching = !Filter.empty(),
+				.Expansion = Expansion, .Factory = {
+					.ColumnSize = ColumnSize,
+					.Menu = {Form, Form->Menu, Form->Search->GetInput()}, .ContextActor = ContextActor,
+					.WidgetContext = [Weak, Version](DObject& Owner, auto Row) {
+						auto Self = Weak.lock();
+						if (!Self || Version != Self->RowGeneration) return FDetailWidgetContext{.IsCurrent = [] { return false; }};
+						return Self->WidgetContext(Owner, Row);
+					},
+					.EditNumber = [Weak, Version](auto Row, const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Next)
+						-> std::optional<FNumericValue> {
+						const auto Item = Row.lock();
+						auto Self = Weak.lock();
+						if (!Item || !Item->Bindings.Current || !Self || Version != Self->RowGeneration) return {};
+						auto Result = Self->Edit(Binding, Phase, Next);
+						if (Phase == EMonaEdit::Begin && Result) Self->ActiveRow = Item;
+						return Result;
+					},
+					.SaveExpansion = [Weak, Version](const auto& Path, bool Open) {
+						if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Expansion[Path] = Open;
+					},
 				},
 				.ModifiedChanged = [Weak, Version] {
 					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Filters.Dirty = true;

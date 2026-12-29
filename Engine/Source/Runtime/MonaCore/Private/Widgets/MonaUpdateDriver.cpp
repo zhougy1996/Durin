@@ -199,13 +199,18 @@ namespace Durin
 		if (!AttributeWidgets->empty())
 		{
 			const auto Widgets = AttributeWidgets;
-			for (const auto& Entry : *Widgets)
-			{
-				auto Widget = Entry.Pin();
-				if (!Widget) continue;
-				const auto Parent = Widget->GetParent();
-				if (!Parent || !Parent->IsEffectivelyCollapsed()) Widget->UpdateAttributes();
-			}
+			EvaluateAttributes(*Widgets);
+		}
+	}
+
+	auto FMonaWidgetRoot::FUpdateDriver::EvaluateAttributes(const FAttributeWidgets& Widgets) -> void
+	{
+		for (const auto& Entry : Widgets)
+		{
+			auto Widget = Entry.Pin();
+			if (!Widget) continue;
+			const auto Parent = Widget->GetParent();
+			if (!Parent || !Parent->IsEffectivelyCollapsed()) Widget->UpdateAttributes();
 		}
 	}
 
