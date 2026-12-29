@@ -7,7 +7,6 @@
 #include "RDG/RDGDiagnostics.h"
 #include "RDG/RDGParameters.h"
 #include "RHICommandList.h"
-#include "RHIDrawCounter.h"
 #include "RHICompletion.h"
 #include "Tasks/Task.h"
 
@@ -152,8 +151,6 @@ namespace Durin
 		// 1. Declare graph resources, uploads, and outputs. No GPU work runs here.
 		// Qualify subsequent resource and pass declarations for a repeated graph section.
 		RENDERCORE_API auto SetNameScope(std::string_view Scope) -> void;
-		// Subsequent callbacks contribute until replaced or cleared. The counter must outlive recording.
-		RENDERCORE_API auto SetDrawCounter(FRHIDrawCounter* Counter) -> void;
 		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
 			std::string_view Name, ERHIAccess InitialAccess,
 			ERHIAccess FinalAccess) -> FRDGTextureRef;

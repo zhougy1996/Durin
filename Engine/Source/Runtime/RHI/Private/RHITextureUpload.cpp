@@ -1,6 +1,5 @@
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIValidation.h"
-#include "RHIBufferUploadData.h"
 #include "PixelFormat.h"
 
 namespace Durin
@@ -102,7 +101,6 @@ namespace Durin
 		const auto Layout = ComputeTextureUploadLayout(Format, Region, RowPitch, DepthPitch, Source.size());
 		if (!Layout) return std::unexpected(Layout.error());
 		auto Result = std::shared_ptr<FRHITextureUploadData>(new FRHITextureUploadData);
-		Result->Reservation = FRHIBufferUploadAccounting::Track(Layout->Size);
 		Result->Bytes = std::make_unique_for_overwrite<std::byte[]>(Layout->Size);
 		CopyTextureUploadData(*Layout, Source, {Result->Bytes.get(), Layout->Size});
 		Result->Layout = *Layout;

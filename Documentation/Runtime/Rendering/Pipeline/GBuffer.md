@@ -64,7 +64,7 @@ IDs in order and preserves direct draw counts. Eligible indexed ISM ranges
 use `Generic` and indirect drawing. Individual ISM inputs use `Generic` when
 visibility tests are enabled and `UnCulled` otherwise. With tests disabled,
 setup supplies the final indirect counts and all lanes write ordered IDs
-without reading bounds, incrementing counters or requesting visibility readback. Both modes use the same graphics shaders and material bindings.
+without reading bounds or incrementing counters. Both modes use the same graphics shaders and material bindings.
 
 Only adjacent commands sharing a valid state bucket can share an indirect
 argument across draws. A dynamically built draw keeps its own argument
@@ -222,7 +222,7 @@ packing.
 ## Diagnostics and Qualification
 
 GBuffer tracks recording completion only for views requesting occlusion
-feedback or instance visibility capture. Both readbacks require at least
+feedback. The HZB tester accepts results only after at least
 one native draw and successful submission of every command after instancing.
 If a required cached command is missing, visibility discards the pending
 occlusion batch before scheduling HZB work. This leaves the current frame's
@@ -234,24 +234,8 @@ SceneDepthWorldUnits for linear view depth. The
 uses the shared material decode for these channels. Repeated tiles and
 exports share one geometry submission per view.
 
-After successful recording, primary-view graph capture counts non-spline
-direct draws in the final GBuffer command list. Each merged group counts
-once. Direct fallback counts as direct. The editor shows `N/A` if recording
-was incomplete or no GBuffer result was published.
 Compiled logical queue roles and physical graphics/compute queue
-counts are separate. A scoped subscription to the GPU culling timing channel
-samples the compute interval across frames independently of graph capture.
-
-Setting `FSceneViewFamily::bCaptureGraph` requests an asynchronous visibility
-query for the primary view when the GBuffer uses GPU instance culling. Read it
-through `Result.InstanceCulling.PollVisibility`. A rooted RDG copy pass declares the indirect argument byte range
-and enqueues a buffer readback. Its explicit prerequisite orders the observation
-after the GBuffer draw. A skipped culling dispatch or incomplete draw batch cancels the query.
-The graph adds the readback only when requested. Rendering never waits
-for, or consumes, the result. Queries distinguish Pending, Ready, Failed and
-Canceled, validate immutable argument fields and per-group capacity, then cache
-visible/culled counts for repeated readers. Pending or failed observation never
-reports a fabricated zero. A real zero-visible result is Ready with visible=0.
+counts are separate.
 
 `GrayboxSceneQualificationTests` loads the authored Sandbox arena and checks
 floor and wall picking, shadows, sky lighting, exposure and antialiasing in the

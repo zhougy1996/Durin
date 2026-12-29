@@ -118,9 +118,9 @@ With selected local lights and a grid consumer, the view uploads all selected
 local lights and builds one grid shared by its shading passes. Otherwise the shader
 local count is zero and the view skips the grid dispatch.
 
-`PerViewStatistics.Lights` reports the size of the view's visible directional list,
+`PrimaryViewStatistics` reports the size of the primary view's visible directional list,
 independent of which shading paths consume the list.
-When a view requests statistics, publication counts point and spot lights by
+When requested, its `Lights` field counts point and spot lights by
 type in its visible range, including lights selected for views without lit
 receivers. Gathering and visibility filtering do not track rejection reasons.
 

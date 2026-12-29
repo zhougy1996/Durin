@@ -501,12 +501,7 @@ namespace Durin::VulkanRHI
 			EXPECT_TRUE(Before.Availability.bMessengerActive);
 			EXPECT_GE(Before.Timing.IntervalCapacity, Before.Timing.LiveIntervals);
 			EXPECT_EQ(Before.Timing.LiveIntervals, 1u);
-			EXPECT_EQ(Before.Executor.Mode, ERHICommandListExecutorMode::Threaded);
 			EXPECT_GT(Before.Naming.NamingAttempts, 0u);
-			EXPECT_EQ(Repeated.Executor.RecordedCommandCount,
-				Before.Executor.RecordedCommandCount);
-			EXPECT_EQ(Repeated.Executor.SynchronousOperationCount,
-				Before.Executor.SynchronousOperationCount);
 			EXPECT_EQ(Repeated.Completion.LastSubmittedToken,
 				Before.Completion.LastSubmittedToken);
 			EXPECT_EQ(Repeated.Messages.Total, Before.Messages.Total);
@@ -516,8 +511,6 @@ namespace Durin::VulkanRHI
 
 			EXPECT_EQ(After.Availability.bDebugUtilsActive,
 				Before.Availability.bDebugUtilsActive);
-			EXPECT_EQ(After.Executor.RecordedCommandCount,
-				Before.Executor.RecordedCommandCount);
 			EXPECT_EQ(After.PipelineCache.GraphicsPipelines.Capacity,
 				Before.PipelineCache.GraphicsPipelines.Capacity);
 			EXPECT_EQ(After.PipelineCache.GraphicsPipelines.Occupancy,
@@ -573,9 +566,6 @@ namespace Durin::VulkanRHI
 				EXPECT_FALSE(Snapshot.Availability.bRequested);
 				EXPECT_FALSE(Snapshot.Availability.bDebugUtilsActive);
 				EXPECT_EQ(Snapshot.Timing.LiveIntervals, 1u);
-				EXPECT_EQ(Snapshot.Executor.Mode, Index == 0
-					? ERHICommandListExecutorMode::Inline
-					: ERHICommandListExecutorMode::Threaded);
 				Query = nullptr;
 				FRHICommandListImmediate::Get().ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);

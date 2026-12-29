@@ -182,11 +182,6 @@ and volume passes each prepare their own RDG parameters and draw state.
 Both load scene color. The volume pass binds read-only depth and runs only
 when the standard deferred range is nonempty.
 
-`FViewInfo::Observation` owns the GPU timing queries for each view. Scene
-color timing starts at bootstrap and deferred lighting timing starts at the
-fullscreen pass. Both end after the final lighting draw. Each interval can
-be sampled independently without adding passes to the graph.
-
 The fullscreen shader evaluates grid indices below `StandardDeferredStart`. It stops at
 the first index outside that range because each cell lists indices in ascending
 order. Standard deferred adds each remaining light to HDR with an indexed draw.

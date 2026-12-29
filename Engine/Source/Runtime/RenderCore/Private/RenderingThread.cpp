@@ -37,33 +37,6 @@ namespace Durin
 			FRHICommandListImmediate::Get().ImmediateFlush(
 				EImmediateFlushType::FlushRHIThreadFlushResources,
 				ERHISubmitFlags::FlushRHIThread);
-			const FRHICommandListExecutorStats ExecutorStats =
-				GCommandListExecutor.GetStats();
-			const char* ExecutorMode = ExecutorStats.Mode
-				== ERHICommandListExecutorMode::Threaded ? "threaded" : "inline";
-			DURIN_TRACE(
-				"RHI executor drained (mode: {}): {} command(s), {} payload byte(s), "
-				"{} batch(es), {} submission group(s), {} ns replay, {} wait(s), "
-				"{} synchronous operation(s), "
-				"{} ns wait duration, peak queue {} entry(s)/{} batch(es)/{} byte(s).",
-				ExecutorMode,
-				ExecutorStats.RecordedCommandCount,
-				ExecutorStats.RecordedPayloadBytes,
-				ExecutorStats.SubmittedBatchCount,
-				ExecutorStats.SubmissionGroupCount,
-				ExecutorStats.ReplayDurationNanoseconds,
-				ExecutorStats.WaitCount,
-				ExecutorStats.SynchronousOperationCount,
-				ExecutorStats.WaitDurationNanoseconds,
-				ExecutorStats.PeakQueueEntryCount,
-				ExecutorStats.PeakQueueBatchCount,
-				ExecutorStats.PeakQueuePayloadBytes);
-			const auto UploadStats = GetBufferUploadStats();
-			DURIN_TRACE("RHI upload bounds: "
-				"CPU upload live/peak={}/{}, backing reserved live/peak/capacity={}/{}/{}.",
-				UploadStats.LiveBytes, UploadStats.PeakBytes,
-				UploadStats.BackingLiveBytes, UploadStats.BackingPeakBytes,
-				UploadStats.BackingReservedCapacity);
 			const size_t PendingRHIDeletes =
 				FRHIResource::GetNumPendingDeletes();
 			if (PendingRHIDeletes != 0)
@@ -77,8 +50,6 @@ namespace Durin
 				"Rendering thread shutdown found live render resources.");
 			checkf(PendingRHIDeletes == 0,
 				"Rendering thread shutdown left pending RHI deletions.");
-			checkf(ExecutorStats.PendingBatchCount == 0,
-				"Rendering thread shutdown left unreplayed RHI command batches.");
 			checkf(GCommandListExecutor.GetLastSubmittedSerial()
 				== GCommandListExecutor.GetCompletedSerial(),
 				"Rendering thread shutdown left incomplete RHI submissions.");

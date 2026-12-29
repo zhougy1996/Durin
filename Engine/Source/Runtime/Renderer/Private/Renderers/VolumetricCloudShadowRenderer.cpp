@@ -167,7 +167,6 @@ namespace Durin
 		: FullscreenGeometry(InFullscreenGeometry),
 		  State(std::make_unique<FState>()) {}
 	FVolumetricCloudShadowRenderer::~FVolumetricCloudShadowRenderer() = default;
-	TRendererSampleChannel<FVolumetricCloudShadowRenderer::FTimingQuerySink> FVolumetricCloudShadowRenderer::TimingSamples;
 
 	auto FVolumetricCloudShadowRenderer::DescribeFragmentTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
@@ -352,23 +351,11 @@ namespace Durin
 			Parameters.Params = Uniform;
 		};
 
-		auto WithTimingAndStats = [&](auto RecordDraw) {
+		auto WithStats = [&](auto RecordDraw) {
 			return [RecordDraw = std::move(RecordDraw), Decision, TargetBytes = CalculateTargetBytes(Width, Height),
 			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
 			 &Stats = Inputs.Statistics](FRHICommandListImmediate& Cmd) {
-				const auto TimingSink = FVolumetricCloudShadowRenderer::TimingSamples.Get();
-				FGPUTimingQueryRHIRef Query;
-				if (TimingSink && ShouldSampleRHIGPUTiming())
-				{
-					Query = GDynamicRHI->RHICreateGPUTimingQuery();
-					if (Query) Cmd.BeginGPUTimingQuery(Query);
-				}
 				RecordDraw(Cmd);
-				if (Query)
-				{
-					Cmd.EndGPUTimingQuery(Query);
-					TimingSink(Query, Decision.Route);
-				}
 				Stats.ShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
 				Stats.ShadowActiveBytes += TargetBytes;
 				Stats.ShadowSamples += Samples;
@@ -388,7 +375,7 @@ namespace Durin
 			const auto* Params = Parameters;
 			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
 			Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassType::Compute, Parameters,
-				WithTimingAndStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
+				WithStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
 				}));
 		}
@@ -402,7 +389,7 @@ namespace Durin
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), Parameters,
-				WithTimingAndStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
+				WithStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
 						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
 				}), Options);

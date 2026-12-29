@@ -28,7 +28,6 @@ namespace Durin
 		const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
 		uint32 SourceDepthPitch, size_t SourceSize)
 		-> std::expected<FRHITextureUploadLayout, ERHITextureUploadDataError>;
-	class FRHIBufferUploadAccounting;
 	// Immutable packed CPU bytes shared by graph declarations and recorded commands.
 	class FRHITextureUploadData final
 	{
@@ -54,7 +53,6 @@ namespace Durin
 			FByteView Source, bool bVolume, bool bFullOverwrite)
 			-> std::expected<std::shared_ptr<const FRHITextureUploadData>, ERHITextureUploadDataError>;
 		FRHITextureUploadData() = default;
-		std::shared_ptr<const FRHIBufferUploadAccounting> Reservation;
 		std::unique_ptr<std::byte[]> Bytes;
 		FRHITextureUploadLayout Layout;
 		FUpdateTextureRegion3D Region;

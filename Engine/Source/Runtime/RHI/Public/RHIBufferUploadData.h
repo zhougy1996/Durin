@@ -2,27 +2,11 @@
 
 #include "CoreMinimal.h"
 
-#include "RHIResources.h"
+#include "RHIAPI.h"
 
 namespace Durin
 {
-	// Accounts for owned CPU upload sources and Uniform reservation capacity.
-	class FRHIBufferUploadAccounting final
-	{
-	public:
-		RHI_API static auto Track(uint64 Bytes)
-			-> std::shared_ptr<const FRHIBufferUploadAccounting>;
-		RHI_API ~FRHIBufferUploadAccounting();
-		RHI_API static auto RecordBackingAdmission(uint64 Bytes, uint64 Capacity, bool bAcquire) -> void;
-		FRHIBufferUploadAccounting(const FRHIBufferUploadAccounting&) = delete;
-		auto operator=(const FRHIBufferUploadAccounting&) -> FRHIBufferUploadAccounting& = delete;
-		auto GetBytes() const -> uint64 { return Bytes; }
-	private:
-		explicit FRHIBufferUploadAccounting(uint64 InBytes) : Bytes(InBytes) {}
-		uint64 Bytes;
-	};
-
-	// Immutable CPU payload, not an RHI resource. Sharing it never duplicates bytes.
+	// Immutable CPU payload shared by graph declarations and recorded commands.
 	class FRHIBufferUploadData final
 	{
 	public:
@@ -42,10 +26,8 @@ namespace Durin
 			if constexpr (Raw) static_assert(std::is_same_v<T, Output>);
 			else static_assert(std::is_nothrow_invocable_v<decltype(Encode), std::span<const T>, std::span<std::byte>>);
 			auto Result = std::shared_ptr<FRHIBufferUploadData>(new FRHIBufferUploadData);
-			uint64 Capacity = 0;
 			for (const auto& Segment : Segments)
 			{
-				Capacity += Segment.capacity() * sizeof(T);
 				if (Segment.empty()) continue;
 				require(Segment.size() <= (UINT32_MAX - Result->Size) / sizeof(Output));
 				if constexpr (Raw)
@@ -64,7 +46,6 @@ namespace Durin
 					Out += Bytes;
 				}
 			};
-			Result->Accounting = FRHIBufferUploadAccounting::Track(Capacity);
 			return Result;
 		}
 
@@ -73,17 +54,15 @@ namespace Durin
 		{
 			require(!Fill || !Contiguous.empty());
 			if (Fill) return Contiguous;
-			return CopiedBytes ? FByteView(CopiedBytes.get(), Size) : FByteView(Owned);
+			return Owned;
 		}
 		auto GetContiguousData() const -> FByteView { return Fill ? Contiguous : GetData(); }
 		RHI_API auto CopyTo(void* Destination) const -> void;
-		auto GetOwnedPayloadBytes() const -> uint64 { return Accounting->GetBytes(); }
 	private:
 		FRHIBufferUploadData() = default;
-		// Declared first so storage is freed before its accounting owner.
-		std::shared_ptr<const FRHIBufferUploadAccounting> Accounting;
+		FRHIBufferUploadData(const FRHIBufferUploadData&) = delete;
+		auto operator=(const FRHIBufferUploadData&) -> FRHIBufferUploadData& = delete;
 		FByteBuffer Owned;
-		std::unique_ptr<std::byte[]> CopiedBytes;
 		std::shared_ptr<const void> SegmentOwner;
 		FByteView Contiguous;
 		void (*Fill)(const void*, std::byte*) = nullptr;

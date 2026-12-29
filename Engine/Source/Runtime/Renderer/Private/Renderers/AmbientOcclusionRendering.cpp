@@ -3,7 +3,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "GBufferGraphOutput.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ScreenPass.h"
 #include "Math/Operations.h"
 #include "RDG/RDG.h"
@@ -186,63 +185,6 @@ namespace Durin
 		constexpr FRHITextureSubresourceRange GTAOColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		constexpr FRHITextureSubresourceRange GTAODepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 
-		using FGTAOQuery = TScopedRendererGPUTimingQuery<FGPUQuerySample>;
-
-		// All GTAO stages record on the graphics command list. The raw, filter,
-		// and feature samples each span more than one pass on the half route.
-		struct FGTAOTiming
-		{
-			std::optional<FGTAOQuery> Feature, Raw, Filter, Resolve;
-
-			auto Begin(FRHICommandListImmediate& Commands, EGTAOStage Stage) -> void
-			{
-				switch (Stage)
-				{
-				case EGTAOStage::Selector:
-				case EGTAOStage::Raw:
-					if (!Raw)
-					{
-						Feature.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionFeature.Get());
-						Raw.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusion.Get());
-					}
-					break;
-				case EGTAOStage::Horizontal:
-					Filter.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionFilter.Get());
-					break;
-				case EGTAOStage::Resolve:
-					Resolve.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionResolve.Get());
-					break;
-				default: break;
-				}
-			}
-
-			auto EndStage(FRHICommandListImmediate& Commands, EGTAOStage Stage, bool bHalf) -> void
-			{
-				switch (Stage)
-				{
-				case EGTAOStage::Raw:
-					Raw->Commit();
-					break;
-				case EGTAOStage::Vertical:
-					Filter->Commit();
-					if (!bHalf)
-					{
-						// Keep the zero-work resolve timing sample for the full route.
-						Resolve.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionResolve.Get());
-						Resolve->Commit();
-						Feature->Commit();
-					}
-					break;
-				case EGTAOStage::Resolve:
-					Resolve->Commit();
-					Feature->Commit();
-					break;
-				default: break;
-				}
-			}
-
-		};
-
 		auto ToViewport(GTAO::FRectangle Rect) -> FVector4f
 		{
 			return {static_cast<float>(Rect.X), static_cast<float>(Rect.Y),
@@ -354,35 +296,16 @@ namespace Durin
 			Lighting.Resolved = Graph.CreateSRV(Resolved, GTAOColorRange);
 		}
 
-		// A timing interval can span multiple stages and must stay on one list.
-		const bool bTiming = RendererSamples::GroundTruthAmbientOcclusionFeature.Get()
-			|| RendererSamples::GroundTruthAmbientOcclusion.Get()
-			|| RendererSamples::GroundTruthAmbientOcclusionFilter.Get()
-			|| RendererSamples::GroundTruthAmbientOcclusionResolve.Get();
-		const auto Timing = bTiming ? std::make_shared<FGTAOTiming>() : nullptr;
-		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
+		auto AddStage = [&]<typename Shader>(std::string_view Name, const TShaderMapRef<Shader>& Pixel,
 			typename Shader::FParameters* Parameters, FRDGTextureRef Output,
 			const FGraphicsPipelineStateInitializer& Pipeline, GTAO::FRectangle Rect) {
 			Parameters->RenderTargets[0] = {Output, GTAOColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = Output->Desc.ClearValue;
 			const FSceneViewRect OutputRect{Rect.X, Rect.Y, Rect.Width, Rect.Height};
-			if (!Timing)
-			{
-				const RendererPrivate::TPreparedFullscreenPass<Shader, FGTAOVertexShader> Draw{
-					Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(), Pipeline};
-				RendererPrivate::AddFullscreenPass(Graph, Name, Parameters, Geometry, Draw, OutputRect, Options);
-				return;
-			}
-			Graph.AddRasterPass(Name, Parameters,
-				[&Geometry, Timing, Pixel, Pipeline, OutputRect,
-				 Stage, bHalf](
-					FRHICommandListImmediate& PassCommands, const typename Shader::FParameters& Params) {
-					Timing->Begin(PassCommands, Stage);
-					RendererPrivate::DrawScreenPass(PassCommands, Geometry, OutputRect,
-						Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, Params); });
-					Timing->EndStage(PassCommands, Stage, bHalf);
-				}, Options);
+			const RendererPrivate::TPreparedFullscreenPass<Shader, FGTAOVertexShader> Draw{
+				Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(), Pipeline};
+			RendererPrivate::AddFullscreenPass(Graph, Name, Parameters, Geometry, Draw, OutputRect, Options);
 		};
 
 		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureRef Output) {
@@ -393,7 +316,7 @@ namespace Durin
 			Parameters->RawSelector = bHalf && Stage != EGTAOStage::Selector
 				? Lighting.Selector : Surface;
 			Parameters->View = ViewBuffer;
-			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
+			return AddStage(Name, Map.GetShader<Shader>(), Parameters, Output,
 				Stage == EGTAOStage::Selector ? SelectorPipeline : RawPipeline, DrawRect);
 		};
 		auto AddFilter = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureSRVRef Input,
@@ -405,7 +328,7 @@ namespace Durin
 			Parameters->FilterSceneDepth = Depth;
 			Parameters->FilterSelector = bHalf ? Lighting.Selector : Parameters->FilterInputVisibility;
 			Parameters->Filter = Uniform;
-			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
+			return AddStage(Name, Map.GetShader<Shader>(), Parameters, Output,
 				Stage == EGTAOStage::Resolve ? ResolvePipeline : FilterPipeline, Stage == EGTAOStage::Resolve ? FullRect : DrawRect);
 		};
 

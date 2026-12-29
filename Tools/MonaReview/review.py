@@ -16,7 +16,7 @@ def distribution(values):
 
 
 def pass_metrics(rows, native):
-    fields = ("scissor_sets", "parameter_sets", "skipped", "recorded_draws", "rhi_ms")
+    fields = ("scissor_sets", "parameter_sets", "skipped", "rhi_ms")
     splits = ("clip_only", "texture_only", "both", "neither")
     if native:
         fields += splits + ("clip_runs", "scissor_runs", "receipt_changes", "receipt_batches",
@@ -28,8 +28,8 @@ def pass_metrics(rows, native):
         if serial <= previous or (previous and serial != previous + 1):
             raise ValueError("failed or discontinuous presentation")
         previous = serial
-        if float(row["rhi_ms"]) <= 0 or int(row["draws"]) != int(row["recorded_draws"]):
-            raise ValueError("missing replay or draw count mismatch")
+        if float(row["rhi_ms"]) <= 0:
+            raise ValueError("missing replay")
         batches = int(row["batches"])
         if batches != int(row["draws"]) + int(row["skipped"]):
             raise ValueError("inconsistent skipped draw count")

@@ -102,8 +102,6 @@ namespace Durin
 	}
 
 
-	std::atomic<uint64> FRHIGPUTimingQuery::InvalidRecordingCount = 0;
-
 	FRHIGPUTimingQuery::FRHIGPUTimingQuery()
 		: FRHIResource(ERHIResourceType::GPUTimingQuery)
 	{
@@ -121,33 +119,11 @@ namespace Durin
 	{
 		ERecordingState Expected = ERecordingState::Idle;
 		if (!RecordingState.compare_exchange_strong(Expected,
-			ERecordingState::Recorded, std::memory_order_acq_rel))
-		{
-			RecordInvalidRecording();
-			return false;
-		}
+			ERecordingState::Recorded, std::memory_order_acq_rel)) return false;
 		DurationNanoseconds.store(0, std::memory_order_relaxed);
 		ResultState.store(ERHIGPUTimingResultState::Pending,
 			std::memory_order_release);
 		return true;
-	}
-
-	auto FRHIGPUTimingQuery::RecordInvalidRecording() -> void
-	{
-		uint64 Current = InvalidRecordingCount.load(std::memory_order_relaxed);
-		while (Current != std::numeric_limits<uint64>::max()
-			&& !InvalidRecordingCount.compare_exchange_weak(Current, Current + 1,
-				std::memory_order_relaxed, std::memory_order_relaxed)) {}
-	}
-
-	auto FRHIGPUTimingQuery::GetInvalidRecordingCount() -> uint64
-	{
-		return InvalidRecordingCount.load(std::memory_order_relaxed);
-	}
-
-	auto FRHIGPUTimingQuery::ResetInvalidRecordingCount() -> void
-	{
-		InvalidRecordingCount.store(0, std::memory_order_relaxed);
 	}
 
 	auto FRHIGPUTimingQuery::CommitRecording() -> bool

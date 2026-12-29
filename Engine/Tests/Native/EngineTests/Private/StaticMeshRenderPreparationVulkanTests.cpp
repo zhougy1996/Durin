@@ -500,7 +500,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ConcurrentShaderPublicationSurvi
 			List.EnqueueLambda([Shader = Results[Index], &Executed] {
 				EXPECT_EQ(Shader->GetFrequency(), EShaderFrequency::Vertex);
 				++Executed;
-			}, 0);
+			});
 			List.FinishRecording();
 		});
 	}

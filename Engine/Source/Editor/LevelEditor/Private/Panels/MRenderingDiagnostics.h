@@ -4,6 +4,11 @@
 #include "Panels/RenderingDiagnostics.h"
 #include "Widgets/MControls.h"
 
+namespace Durin
+{
+	struct FSceneViewportRenderGraphSnapshot;
+}
+
 namespace Durin::LevelEditor
 {
 	class MPassDiagram;

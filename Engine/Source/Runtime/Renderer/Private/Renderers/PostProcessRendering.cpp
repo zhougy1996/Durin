@@ -8,7 +8,6 @@
 #include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/RendererRDGAllocator.h"
 
-#include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -199,9 +198,7 @@ namespace Durin
 			: FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		const auto Display = Graph.AddRasterPass(RDG_EVENT_NAME(PostProcessPassName), Parameters,
 			[Draw = std::move(Draw), &FullscreenGeometry = Inputs.FullscreenGeometry, &View, OutputRect](FRHICommandListImmediate& Cmd, const FPostProcessPassResources& Params) {
-				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::PostProcess.Get());
 				PostProcess::Draw(Cmd, FullscreenGeometry, Params.SceneColor, Draw, OutputRect, View, Params.Bloom);
-				Timing.Commit();
 			}, Raster);
 		for (const auto Pass : BeforeDisplay) Graph.AddPassDependency(Pass, Display);
 		if (View.GetBufferVisualizationSettings().OutputCount)

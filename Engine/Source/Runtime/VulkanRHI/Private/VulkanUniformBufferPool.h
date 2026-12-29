@@ -23,7 +23,6 @@ namespace Durin::VulkanRHI
 			VULKANRHI_API ~FReservation();
 		};
 		explicit FVulkanUniformBufferAdmission(uint64 InAlignment) : Alignment(InAlignment) {}
-		VULKANRHI_API ~FVulkanUniformBufferAdmission();
 		VULKANRHI_API auto Reserve(uint64 Size) -> std::shared_ptr<FReservation>;
 	private:
 		// Sorted, disjoint half-open intervals. A packed page has only its free tail.
@@ -38,7 +37,6 @@ namespace Durin::VulkanRHI
 		auto Release(const FSlot& Slot) -> void;
 		std::mutex Mutex;
 		uint64 Alignment;
-		uint64 Capacity = 0;
 		std::vector<FPage> Pages;
 	};
 

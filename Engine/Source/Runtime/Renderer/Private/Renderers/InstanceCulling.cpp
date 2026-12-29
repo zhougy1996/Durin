@@ -6,7 +6,6 @@
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/MeshRenderPreparationCommon.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ComputePass.h"
 #include "ComputeShaderUtils.h"
 #include "Math/Operations.h"
@@ -436,7 +435,6 @@ namespace Durin
 		FCullingBatchSize Size;
 		uint32 MaxStorageBytes = 0;
 		uint32 MaxGroups = 0;
-		bool bObserveVisibility = false;
 		template<typename T>
 		struct TBin
 		{
@@ -543,12 +541,10 @@ namespace Durin
 	auto FInstanceCullingManager::AddBatch(FInstanceCullingContext& Context, FInstanceCullingDrawParams& Output,
 		const Tasks::FTask& Setup) -> void
 	{
-		const bool Observe = Context.bVisibilityReadback;
-		if (!DeferredContext || (Observe && !DeferredContext->bObserveVisibility))
+		if (!DeferredContext)
 		{
 			DeferredContext = Graph.AllocObject<FInstanceCullingMergedContext>();
 			DeferredContext->Scene = Context.Scene;
-			DeferredContext->bObserveVisibility = Observe;
 			DeferredContext->MaxStorageBytes = MaxStorageBytes;
 			DeferredContext->MaxGroups = MaxGroups;
 			DeclareBatch(*DeferredContext, Context.GetPass());
@@ -579,8 +575,7 @@ namespace Durin
 		// RDG resolves this first size callback before the packed tables and uploads.
 		Merged.VisibleInstances = Graph.CreateBuffer({
 			.Buffer = FRHIBufferDesc(0, sizeof(uint32),
-				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy
-				| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None))},
+				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy)},
 			"Scene.InstanceCulling.VisibleInstances", sizeof(uint32), [&Merged] {
 				Merged.MergeBatches();
 				return std::max<uint64>(1, Merged.Size.Instances);
@@ -625,11 +620,9 @@ namespace Durin
 					require(Groups.has_value());
 					const FCullingDispatch Dispatch{static_cast<uint32>(Size.Groups)};
 					const auto Range = Commands.CreateUniformBufferRange(&Dispatch, sizeof(Dispatch));
-					TScopedRendererGPUTimingQuery Timing(Commands, RendererSamples::GPUCulling.Get());
 					SetComputePipelineState(Commands, Kernel.Pipeline, Single ? "UnCulledInstancePipeline" : "InstanceCullingPipeline");
 					SetShaderParameters(Commands, Kernel.Shader, P, {.Dispatch = Range});
 					Commands.Dispatch((*Groups)[0], (*Groups)[1], (*Groups)[2]);
-					Timing.Commit();
 				});
 			Graph.SetPassAsyncComputeEligible(Pass);
 		};
@@ -638,8 +631,7 @@ namespace Durin
 		{
 			Merged.IndirectArgsBuffer = Graph.CreateBuffer({
 				.Buffer = FRHIBufferDesc(0, sizeof(uint32),
-					EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::DestinationCopy
-						| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None))},
+					EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::DestinationCopy)},
 				"Scene.InstanceCulling.IndirectArguments", sizeof(FRHIDrawIndexedIndirectArguments), [&Merged] {
 					if (Merged.Arguments.empty()) Merged.Arguments.resize(sizeof(FRHIDrawIndexedIndirectArguments));
 					return std::max<uint64>(1, Merged.Size.Arguments);
@@ -672,11 +664,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FInstanceCullingContext::IsIndirect(const RendererPrivate::FVisibleMeshDrawCommand& Draw) const -> bool
-	{
-		return !bDirectFallback && Draw.DrawInfo.UsesIndirectArgs();
-	}
-
 	auto FInstanceCullingContext::SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
 		const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands,
 		FRHICommandList& Commands, FMeshDrawCommandStateCache* StateCache) const -> bool
@@ -693,7 +680,7 @@ namespace Durin
 				if (Visible.DrawInfo.UsesIndirectArgs() && Visible.DrawInfo.Offset >= IndirectArgs.size()) return false;
 				if (!bDirectFallback && Visible.DrawInfo.UsesGeneratedIds() && !OverrideArgs.InstanceBuffer) return false;
 				const auto Index = Visible.DrawInfo.Offset;
-				if (!IsIndirect(Visible))
+				if (bDirectFallback || !Visible.DrawInfo.UsesIndirectArgs())
 				{
 					uint32 Offset = Index;
 					if (Visible.DrawInfo.UsesIndirectArgs()) Offset = IndirectArgs[Index].FirstInstance;

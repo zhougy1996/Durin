@@ -76,10 +76,7 @@ namespace Durin::VulkanRHI
 		-> FVulkanGPUTimingStatistics
 	{
 		std::lock_guard Lock(Mutex);
-		FVulkanGPUTimingStatistics Result = Statistics;
-		Result.InvalidRecordingCount =
-			FRHIGPUTimingQuery::GetInvalidRecordingCount();
-		return Result;
+		return Statistics;
 	}
 
 	auto FVulkanGPUTimingManager::ResetStatistics() -> void
@@ -96,7 +93,6 @@ namespace Durin::VulkanRHI
 		Statistics.PendingIntervals = Pending;
 		Statistics.ReadyIntervals = Ready;
 		Statistics.IntervalHighWater = Live;
-		FRHIGPUTimingQuery::ResetInvalidRecordingCount();
 	}
 
 	auto FVulkanGPUTimingManager::AddPage() -> void

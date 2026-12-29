@@ -218,11 +218,11 @@ namespace Durin::LevelEditor
 	auto FMonaRenderingDiagnostics::ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void
 	{
 		const auto& Data = *Graph.Capture;
-		Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies\n{}",
-			Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size(), InstanceCounts(Graph)));
 		if (DisplayedRevision != Graph.Revision)
 		{
 			DisplayedRevision = Graph.Revision;
+			Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies",
+				Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size()));
 			Selected.reset();
 			Inspected.reset();
 			RebuildPasses(Data);

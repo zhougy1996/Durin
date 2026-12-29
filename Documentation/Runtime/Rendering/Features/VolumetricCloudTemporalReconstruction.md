@@ -117,8 +117,7 @@ target costs 16,588,800 bytes. Spatial and composite targets use the shared
 [RDG allocator](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes); committed,
 pending, and spare history stay outside that allocator. Actual retained bytes
 depend on demanded routes, descriptor reuse, and live histories, rather than
-fixed per-route cache quotas. Complete-cloud qualification budgets are owned by
-[Cloud Lighting and Shadows](VolumetricCloudLightingAndShadows.md#qualification).
+fixed per-route cache quotas.
 
 Resource or shader failure returns the current spatial cloud when possible and
 publishes no temporal candidate. Outer cleanup retains any cloud result already published, and leaves the prior
@@ -132,19 +131,7 @@ route, composite, temporal-pipeline, and per-view history resources.
 composite passes on a fitted view. It checks transmission from below, inside
 and above the layer, history reuse and release on a
 switch to `Reference`, composite values, debug channels and a synthetic
-opaque-depth edge. The spatial qualification matrix adds odd fitted extents
-and compute/fragment parity.
-
-The 4K image matrix uses six static/translation/rotation/cut frames against
-`Reference`. Production-tier mean RGB errors are bounded by 0.08/0.06/0.04;
-at most 5%/1%/0.5% of RGB components may exceed 0.35/0.30/0.25 for
-`Performance`/`High`/`Epic`. Maximum error remains diagnostic. Reference accepts
-no history and has zero reference-relative error. Production tiers require
-four accepted and two rejected histories, with at most 32 MiB retained history
-in the fixture.
-
-Current complete-route timing and memory gates are defined by
-[Cloud Lighting and Shadows](VolumetricCloudLightingAndShadows.md#qualification).
+opaque-depth edge.
 The original spatial/temporal calibration, rejected filter, and measured runs
 remain in the [Temporal Reconstruction plan](../../../Plans/Archive/2026-08/VolumetricCloudTemporalReconstruction.md).
 

@@ -41,7 +41,6 @@ namespace Durin
 		auto UpdateEnvironmentLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
 		auto GetPreparationConfig_RenderThread(ERHIFeatureLevel FeatureLevel) const -> FSceneRenderPreparationConfig;
 		std::unordered_set<FScene*> PendingEnvironmentScenes;
-		std::function<void(FGPUTimingQueryRHIRef)> ViewGPUTimingSink;
 		FSceneRenderPreparationConfig PreparationConfigRenderThread;
 		FRendererResourceCoordinator Coordinator;
 		FRendererRDGAllocator RDGAllocator;

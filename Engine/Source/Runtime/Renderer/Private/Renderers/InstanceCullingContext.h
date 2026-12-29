@@ -53,24 +53,12 @@ namespace Durin
 			const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs,
 			uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands,
 			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
-		auto GetIndirectArgs() const -> std::span<const FRHIDrawIndexedIndirectArguments>
-		{
-			return bDirectFallback ? std::span<const FRHIDrawIndexedIndirectArguments>{} : std::span(IndirectArgs);
-		}
-		auto GetCandidateCount() const -> uint32 { return bCullInstances && !bDirectFallback ? Generic.GetTotalNumInstances() : 0; }
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> RendererPrivate::FMeshDrawCommandRun
 		{
 			return BasePassRanges[static_cast<uint32>(Bucket)];
 		}
 		auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return Pass; }
 		auto UsesGeneratedIds() const -> bool { return InstanceCullingManager != nullptr; }
-		auto IsIndirect(const RendererPrivate::FVisibleMeshDrawCommand& Draw) const -> bool;
-		// Request copy-source usage before BuildRenderingCommands declares the batch.
-		auto RequestVisibilityReadback() -> bool
-		{
-			bVisibilityReadback = bCullInstances;
-			return bVisibilityReadback;
-		}
 		RENDERER_API static auto UploadInstanceIds(FRDGBuilder& Graph, std::vector<uint32> Ids) -> FRDGBufferRef;
 
 	private:
@@ -93,6 +81,5 @@ namespace Durin
 		bool bDirectFallback = false;
 		RendererPrivate::EMeshPipelinePass Pass;
 		bool bCullInstances = false;
-		bool bVisibilityReadback = false;
 	};
 } // namespace Durin

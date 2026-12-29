@@ -3,7 +3,6 @@
 #include "ShaderCore.h"
 #include "Shader/Shader.h"
 #include "Tasks/TaskScheduler.h"
-#include "Threading/ThreadEvent.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanTestSupport.h"
 #include "NativeTestEnvironmentVariable.h"
@@ -43,7 +42,7 @@ namespace Durin::VulkanRHI
 		Options.Frequencies = {EShaderFrequency::Fragment};
 		const auto Sample = Compiler.Compile((ShaderPath.parent_path() / "ComputeGraphicsInterop.slang").string(), Options);
 		ASSERT_TRUE(Sample) << FormatShaderCompilerErrors(Sample.Errors);
-		auto CheckVariant = [&](uint32 Variant, std::optional<EPrimaryOrder> Order, FByteBuffer& Baseline) {
+		auto CheckVariant = [&](uint32 Variant, bool DeferredPair, FByteBuffer& Baseline) {
 			const bool Deferred = Variant != 0;
 			auto& Commands = FRHICommandListImmediate::Get();
 			{
@@ -125,11 +124,11 @@ namespace Durin::VulkanRHI
 					List.SetViewport(0, 0, 0, 4, 8, 1);
 					List.SetShaderParameters(Fragment, First);
 					List.Draw({.VertexCount = 3});
-					if (!Order && !Deferred)
+					if (!DeferredPair && !Deferred)
 						List.EnqueueLambda([&InitialCreations] {
 							InitialCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations;
 						});
-					if (Order && Variant == 2)
+					if (DeferredPair && Variant == 2)
 					{
 						// The second pass must preserve the left half from the first.
 						List.EndRenderPass();
@@ -142,14 +141,14 @@ namespace Durin::VulkanRHI
 					List.SetViewport(4, 0, 0, 8, 8, 1);
 					List.SetShaderParameters(Fragment, Second);
 					List.Draw({.VertexCount = 3});
-					if (!Order && !Deferred)
+					if (!DeferredPair && !Deferred)
 						List.EnqueueLambda([&InitialCreations] {
 							EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations, InitialCreations);
 						});
 					List.EndRenderPass();
 				};
 				constexpr auto Read = ERHIAccess::GraphicsShaderRead;
-				if (!Order)
+				if (!DeferredPair)
 				{
 					Commands.Transition({Target, ERHIAccess::Discard, Color});
 					DrawColors(Commands);
@@ -187,7 +186,9 @@ namespace Durin::VulkanRHI
 					B.TransitionInternal({Output, Color, Read});
 					B.FinishRecording();
 
-					SubmitPrimaryPair(std::move(A), std::move(B), *Order);
+					Commands.QueueCommandList(std::move(A));
+					Commands.QueueCommandList(std::move(B));
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 					// Publish the internal transitions at the graph boundary before readback.
 					Commands.SetTrackedAccess(std::array{FRHITrackedAccessInfo{Output.GetReference(), Read, ERHIPipeline::Graphics}});
 					Target = std::move(Output);
@@ -197,7 +198,7 @@ namespace Durin::VulkanRHI
 				FByteBuffer Pixels;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 256u);
-				if (!Order) Baseline = Pixels;
+				if (!DeferredPair) Baseline = Pixels;
 				else EXPECT_EQ(Pixels, Baseline);
 				const size_t Left = (4 * 8 + 1) * 4;
 				const size_t Right = (4 * 8 + 6) * 4;
@@ -214,14 +215,10 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Variant);
 			FByteBuffer Baseline;
-			RunVulkanTestFrame([&] { CheckVariant(Variant, std::nullopt, Baseline); });
+			RunVulkanTestFrame([&] { CheckVariant(Variant, false, Baseline); });
 			ASSERT_FALSE(HasFatalFailure());
-			for (const auto Order : {EPrimaryOrder::Serial, EPrimaryOrder::AFirst, EPrimaryOrder::BFirst, EPrimaryOrder::Combined})
-			{
-				SCOPED_TRACE(static_cast<int>(Order));
-				RunVulkanTestFrame([&] { CheckVariant(Variant, Order, Baseline); });
-				ASSERT_FALSE(HasFatalFailure());
-			}
+			RunVulkanTestFrame([&] { CheckVariant(Variant, true, Baseline); });
+			ASSERT_FALSE(HasFatalFailure());
 		}
 	}
 
@@ -364,18 +361,12 @@ namespace Durin::VulkanRHI
 							SubmitImmediateContextForTesting();
 							WaitForAllVulkanSubmissionsForTesting();
 						});
-					std::atomic<size_t> Translated = 0;
-					FRHIRenderPassTranslationProbe Probe{.bForceSerial = Index == 0};
-					Probe.OnPrimary = [&](size_t) { ++Translated; };
-					SetRenderPassTranslationProbe(&Probe);
-					struct FClearProbe { ~FClearProbe() { SetRenderPassTranslationProbe(nullptr); } } Clear;
 					Commands.QueueCommandList(std::move(Chunks[Index]));
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 					ASSERT_EQ(Pixels.size(), 256u);
 					const size_t Center = (4 * 8 + 4) * 4;
 					EXPECT_EQ(Pixels[Center], Index == 1 ? std::byte{0} : std::byte{255});
 					EXPECT_EQ(Pixels[Center + 1], Index == 1 ? std::byte{255} : std::byte{0});
-					EXPECT_EQ(Translated.load(), Index == 0 ? 0u : 1u);
 				}
 				// Independent recorders publish constants without submitting the creating lists.
 				auto CreateMaterial = [&](uint32 Index) {
@@ -395,18 +386,9 @@ namespace Durin::VulkanRHI
 
 				// Child A covers the whole target, B only the right half. Reverse their
 				// input order on the last pass so both geometry and overlap are observable.
-				std::atomic<int> ReleasedPrefixes = 0;
-				const FRHIRenderPassTranslationProbe SplitEveryList{
-					.MaxCommandsPerTranslate = -1,
-					.OnListRetired = [&](FRHIRenderPassTranslationProbe::ERetiredList Role) {
-						if (Role == FRHIRenderPassTranslationProbe::ERetiredList::Prefix) ++ReleasedPrefixes;
-					}};
-				SetRenderPassTranslationProbe(&SplitEveryList);
-				struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
 				for (int Round = 0; Round < 3; ++Round)
 				{
 					const bool Reverse = Round == 2;
-					const auto BuffersBefore = GetVulkanMemoryBaselineStatistics();
 					auto Info = std::make_shared<FRHIParallelRenderPassInfo>(Pass, "SecondaryDraws");
 					FRHICommandList::FIndependentChildren Children;
 					for (auto& Material : {Red, Green})
@@ -423,14 +405,7 @@ namespace Durin::VulkanRHI
 					if (Reverse) std::ranges::reverse(Children);
 					Commands.InsertIndependentRenderPass(std::move(Info), std::move(Children));
 					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-					EXPECT_EQ(ReleasedPrefixes.load(), Round + 1);
-					const auto BuffersAfter = GetVulkanMemoryBaselineStatistics();
-					// Leave both secondaries referenced by the open primary, without a GPU submit.
 					if (Round == 0) continue;
-					if (Round == 1)
-						EXPECT_EQ(BuffersAfter.CommandBufferAllocationCount - BuffersBefore.CommandBufferAllocationCount, 2u);
-					else
-						EXPECT_GE(BuffersAfter.CommandBufferReuseCount - BuffersBefore.CommandBufferReuseCount, 2u);
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 					ASSERT_EQ(Pixels.size(), 256u);
 					const size_t Left = (4 * 8 + 2) * 4, Right = (4 * 8 + 6) * 4;
@@ -454,8 +429,7 @@ namespace Durin::VulkanRHI
 					List.FinishRecording();
 					Commands.QueueCommandList(std::move(List));
 				};
-				// Independent workers write distinct targets. The second framebuffer
-				// is first resolved during worker replay.
+				// The second framebuffer is first resolved during deferred replay.
 				auto Other = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("GroupedPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
@@ -466,35 +440,15 @@ namespace Durin::VulkanRHI
 					ERHITextureViewUsage::ColorAttachment).Range;
 				Commands.Transition({Other.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				FThreadEvent Entered[2];
-				std::thread::id Threads[2];
-				auto BufferAcquisitions = [] {
-					const auto Stats = GetVulkanMemoryBaselineStatistics();
-					return Stats.CommandBufferAllocationCount + Stats.CommandBufferReuseCount;
-				};
-				const auto BeforeWorkers = BufferAcquisitions();
-				FRHIRenderPassTranslationProbe PrimaryProbe{.MaxCommandsPerTranslate = -1};
-				PrimaryProbe.OnPrimary = [&](size_t Index) {
-					ASSERT_LT(Index, 2u);
-					Threads[Index] = std::this_thread::get_id();
-					// Both jobs reach replay before either can start recording.
-					EXPECT_EQ(BufferAcquisitions(), BeforeWorkers);
-					Entered[Index].Trigger();
-					EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
-				};
-				SetRenderPassTranslationProbe(&PrimaryProbe);
 				QueueDraw(Pass, Red);
 				QueueDraw(OtherPass, Green);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				SetRenderPassTranslationProbe(nullptr);
-				EXPECT_NE(Threads[0], Threads[1]);
-				EXPECT_EQ(BufferAcquisitions(), BeforeWorkers + 2);
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Other, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 256u);
 				EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
 				EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
-				// One job resolves both framebuffers and retains both sets of resources.
+				// Repeat after using both framebuffers on the immediate list.
 				Commands.Transition({Target.GetReference(),
 					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite});
 				for (const auto* Info : {&Pass, &OtherPass})
@@ -506,19 +460,9 @@ namespace Durin::VulkanRHI
 					FRHITransitionInfo::Whole(Target.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite),
 					FRHITransitionInfo::Whole(Other.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				FRHIRenderPassTranslationProbe Grouped;
-				Grouped.OnPrimary = [&](size_t Index) {
-					ASSERT_LT(Index, 2u);
-					Threads[Index] = std::this_thread::get_id();
-				};
-				Threads[0] = Threads[1] = {};
-				SetRenderPassTranslationProbe(&Grouped);
 				QueueDraw(Pass, Red);
 				QueueDraw(OtherPass, Green);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				SetRenderPassTranslationProbe(nullptr);
-				EXPECT_NE(Threads[0], std::thread::id{});
-				EXPECT_EQ(Threads[0], Threads[1]);
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 256u);
 				EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{255});

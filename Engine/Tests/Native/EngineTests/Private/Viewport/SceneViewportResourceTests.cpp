@@ -497,7 +497,7 @@ namespace Durin
 		EXPECT_FALSE(Pane->TakeStatisticsToggle());
 		ASSERT_TRUE(Pane->ShowStatistics(true));
 		FSceneViewStatistics Sample;
-		Sample.Summary.Triangles = 2300;
+		Sample.StaticMesh.Triangles = 2300;
 		Pane->UpdateStatistics(&Sample, 16.7f);
 		Root.Update();
 		EXPECT_EQ(Scene->GetArrangedGeometry().Bounds, Before);
@@ -1582,8 +1582,8 @@ namespace Durin
 				Targets.emplace_back(Target);
 				Cuts.push_back(View.bDiscardHistory);
 				FSceneViewFamilyResult Result{.Result = ERenderViewResult::Success};
-				if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView)
-					Result.PerViewStatistics.emplace_back().Summary.DrawCalls = 37;
+				if (Family.bCollectPrimaryViewStatistics)
+					Result.PrimaryViewStatistics.emplace().StaticMesh.Triangles = 37;
 				if (Family.bCaptureGraph)
 				{
 					auto Capture = std::make_shared<FRDGCapture>();
@@ -1642,7 +1642,7 @@ namespace Durin
 		const auto Stats = Viewport->GetRenderStatisticsSnapshot();
 		const auto Graph = Viewport->GetRenderGraphSnapshot();
 		ASSERT_TRUE(Stats.bAvailable);
-		EXPECT_EQ(Stats.Statistics.Summary.DrawCalls, 37u);
+		EXPECT_EQ(Stats.Statistics.GetMainPassTriangles(), 37u);
 		ASSERT_TRUE(Graph.bAvailable);
 		ASSERT_EQ(Graph.Capture->Passes.size(), 1u);
 		EXPECT_EQ(Graph.Capture->Passes.front().Name, "ViewportTestPass");

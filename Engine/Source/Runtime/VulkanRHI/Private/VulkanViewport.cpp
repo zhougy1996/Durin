@@ -383,7 +383,7 @@ namespace Durin::VulkanRHI
 		{
 			InRHICmdList.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled, [Viewport = TRefCountPtr<FVulkanViewport>(this), BackBuffer] {
 				BackBuffer->OnGetBackBufferImage(*Viewport->Device.GetImmediateContext());
-			}, 0);
+			});
 		}
 		return BackBuffer;
 	}

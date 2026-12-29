@@ -87,12 +87,6 @@ namespace Durin
 		}
 	}
 
-	auto FRendererModule::SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void
-	{
-		CheckRenderingThread();
-		if (State) State->Resources.ViewGPUTimingSink = std::move(Sink);
-	}
-
 	auto FRendererModule::StartupModule() -> void
 	{
 		CheckGameThread();

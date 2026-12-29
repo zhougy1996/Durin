@@ -252,7 +252,7 @@ namespace Durin
 		EXPECT_EQ((std::vector<int>{1, 2}), Order);
 	}
 
-	TEST_F(FRHIThreadTests, QueuePeaksIncludeRunningAndQueuedWork)
+	TEST_F(FRHIThreadTests, OutstandingEntriesIncludeRunningAndQueuedWork)
 	{
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -262,19 +262,13 @@ namespace Durin
 		First.Execute = [&] { Started.Trigger(); EXPECT_TRUE(Release.WaitFor(5.0)); };
 		ASSERT_TRUE(Thread.Enqueue(std::move(First)));
 		ASSERT_TRUE(Started.WaitFor(1.0));
-		constexpr uint64 PayloadPerEntry = 5ull * 1024 * 1024;
 		for (int Index = 0; Index < 8; ++Index)
 		{
 			FRHIThreadWork Ordinary;
-			Ordinary.BatchCount = 3;
-			Ordinary.PayloadBytes = PayloadPerEntry;
 			Ordinary.Execute = [] {};
 			Thread.Enqueue(std::move(Ordinary));
 		}
-		const auto Stats = Thread.GetStats();
-		EXPECT_EQ(Stats.PeakOutstandingEntryCount, 9u);
-		EXPECT_EQ(Stats.PeakOutstandingBatchCount, 24u);
-		EXPECT_EQ(Stats.PeakOutstandingPayloadBytes, 8 * PayloadPerEntry);
+		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 9u);
 		Release.Trigger();
 		Thread.Flush();
 		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 0u);
@@ -297,7 +291,6 @@ namespace Durin
 		};
 
 		FRHIThreadWork Accepted;
-		Accepted.PayloadBytes = 8;
 		Accepted.Execute = [Tracked = std::make_shared<FTrackedCapture>(AcceptedDestroyedCount)]() {
 		};
 		Thread.EnqueueSynchronous(std::move(Accepted));
@@ -313,7 +306,6 @@ namespace Durin
 		auto Owner = std::make_shared<int>(1);
 		std::weak_ptr<int> Lifetime = Owner;
 		FRHIThreadWork Work;
-		Work.BatchCount = 1;
 		Work.Execute = [&, Owner] {
 			++Calls;
 			Entered.Trigger();
@@ -325,7 +317,7 @@ namespace Durin
 		EXPECT_TRUE(Entered.WaitFor(5.0));
 		Thread.BeginDrain();
 		EXPECT_EQ(Thread.GetStats().CompletedSerial, 0u);
-		EXPECT_EQ(Thread.GetStats().OutstandingBatchCount, 1u);
+		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 1u);
 		EXPECT_FALSE(Lifetime.expired());
 		Release.Trigger();
 		Thread.WaitForSerial(Accepted);
@@ -334,7 +326,6 @@ namespace Durin
 		Thread.Stop();
 		EXPECT_EQ(Calls, 1u);
 		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 0u);
-		EXPECT_EQ(Thread.GetStats().OutstandingBatchCount, 0u);
 	}
 
 	TEST_F(FRHIThreadTests, RHIThreadSelfWaitIsFatal)

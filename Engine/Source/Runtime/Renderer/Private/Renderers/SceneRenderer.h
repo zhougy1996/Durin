@@ -16,7 +16,6 @@
 namespace Durin
 {
 	class FInstanceCullingManager;
-	struct FInstanceCullingCapture;
 	class FScene;
 	struct FRendererResources;
 	struct FDeferredDirectionalLightingPassResources;
@@ -33,13 +32,12 @@ namespace Durin
 		auto operator=(FSceneRenderer&&) -> FSceneRenderer& = delete;
 		auto ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult;
 	private:
-		auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager,
-			FInstanceCullingCapture* Capture) -> bool;
+		auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
 		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			size_t ViewIndex, FInstanceCullingCapture* Capture) -> void;
+			size_t ViewIndex) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-			const FSortedLightSetSceneInfo& SortedLightSet, FInstanceCullingCapture* Capture) -> bool;
+			const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> bool;
 		bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FViewInfo& View, FDeferredDirectionalLightingPassResources& Lighting,

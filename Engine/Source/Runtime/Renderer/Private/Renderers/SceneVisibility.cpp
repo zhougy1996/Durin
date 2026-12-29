@@ -3,7 +3,6 @@
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/SceneOcclusion.h"
 #include "Renderers/ViewInfo.h"
 #include "Tasks/TaskScheduler.h"
@@ -281,7 +280,6 @@ namespace Durin
 		{
 			if (!Counts[Slot]) continue;
 			View.Get(static_cast<EMeshPipelinePass>(Slot)).ReservePassInputs(Counts[Slot]);
-			if (auto* Work = GetMeshWorkCounts()) Work->StaticHits += Counts[Slot];
 		}
 
 		for (auto& Range : CommandPackets)

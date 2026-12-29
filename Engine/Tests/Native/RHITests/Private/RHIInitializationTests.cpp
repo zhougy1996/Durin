@@ -229,7 +229,7 @@ namespace Durin
 				FRHICommandListImmediate::Get().EnqueueLambda([Held = std::move(Resource), bThreaded] {
 					EXPECT_EQ(IsInRHIThread(), bThreaded);
 					EXPECT_TRUE(Held);
-				}, 0);
+				});
 			}
 			EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks);
 			EXPECT_EQ(Previous, ExecutionOverride());

@@ -920,7 +920,6 @@ namespace Durin
 				EXPECT_EQ(View->GetDesc().Buffer.Size, 16u);
 			}
 		}
-		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
 	}
 
 	TEST_F(FShaderFoundationTests, ResolvedTypedParametersSnapshotUniformArrays)

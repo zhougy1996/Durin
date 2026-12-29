@@ -47,7 +47,6 @@ namespace Durin::Mona::Review
 		uint64 FullUpdates = 0, PartialUpdates = 0, Visited = 0, Painted = 0;
 		uint64 CompiledInstances = 0, ReusedRanges = 0, CachedBytes = 0, ElementBytes = 0, BatchBytes = 0, TextureBytes = 0;
 		uint64 Parameters = 0, Scissors = 0, TextureUpload = 0;
-		std::optional<uint64> RecordedDraws;
 		double ReplayStart = 0, ReplayMilliseconds = 0;
 		uint64 PresentationSerial = 0;
 	};

@@ -53,8 +53,7 @@ namespace Durin
 	{
 		const bool bStatistics = Viewport->ConsumePrimaryViewStatisticsRequest();
 		const bool bCapture = Viewport->ConsumeRenderGraphCaptureRequest();
-		if (bStatistics && Family.StatisticsScope == EViewStatisticsScope::None)
-			Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+		Family.bCollectPrimaryViewStatistics |= bStatistics;
 		Family.bCaptureGraph |= bCapture;
 
 		const auto Generation = Viewport->GetSceneGeneration();
@@ -63,10 +62,10 @@ namespace Durin
 			const bool bSuccess = Result.Result == ERenderViewResult::Success;
 			if (bStatistics)
 			{
-				const bool bAvailable = bSuccess && !Result.PerViewStatistics.empty();
-				Viewport->PublishRenderStatistics_RenderThread(bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
+				const bool bAvailable = bSuccess && Result.PrimaryViewStatistics.has_value();
+				Viewport->PublishRenderStatistics_RenderThread(bAvailable ? *Result.PrimaryViewStatistics : FSceneViewStatistics{}, bAvailable);
 			}
-			if (bCapture) Viewport->PublishRenderGraphCapture_RenderThread(std::move(Result.GraphCapture), bSuccess, std::move(Result.InstanceCulling));
+			if (bCapture) Viewport->PublishRenderGraphCapture_RenderThread(std::move(Result.GraphCapture), bSuccess);
 			if (bHasTarget)
 			{
 				Receipt->RecordProduced(bSuccess ? Generation : 0,
@@ -306,14 +305,13 @@ namespace Durin
 
 	auto FSceneViewport::PublishRenderGraphCapture_RenderThread(
 		std::shared_ptr<const FRDGCapture> Capture,
-		bool bAvailable, FInstanceCullingCapture InstanceCulling) -> void
+		bool bAvailable) -> void
 	{
 		check(IsInRenderingThread());
 		std::scoped_lock Lock(RenderGraphMutex);
 		if (RenderGraphSnapshot.Revision != std::numeric_limits<uint64>::max())
 			++RenderGraphSnapshot.Revision;
 		RenderGraphSnapshot.bAvailable = bAvailable && Capture != nullptr;
-		RenderGraphSnapshot.InstanceCulling = RenderGraphSnapshot.bAvailable ? std::move(InstanceCulling) : FInstanceCullingCapture{};
 		RenderGraphSnapshot.Capture = RenderGraphSnapshot.bAvailable
 			? std::move(Capture) : nullptr;
 	}

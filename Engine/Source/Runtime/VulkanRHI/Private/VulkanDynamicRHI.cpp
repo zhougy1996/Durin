@@ -291,7 +291,6 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		FRHIDiagnosticSnapshot Result;
-		Result.Executor = GCommandListExecutor.GetStats();
 		Result.Availability = {
 				.bRequested = DiagnosticAvailability.bRequested,
 				.bDebugUtilsSupported = DiagnosticAvailability.bDebugUtilsSupported,
@@ -331,8 +330,6 @@ namespace Durin::VulkanRHI
 				.LabelBegins = Naming.LabelBeginCount,
 				.LabelEnds = Naming.LabelEndCount,
 				.LabelUnavailableSkips = Naming.LabelUnavailableSkipCount,
-				.InvalidRegionCount =
-					FRHICommandListBase::GetInvalidDiagnosticRegionCount(),
 				.ActiveRegionDepth = Naming.ActiveLabelDepth,
 				.RegionHighWater = Naming.LabelHighWater,
 		};
@@ -348,7 +345,6 @@ namespace Durin::VulkanRHI
 				.ExhaustionCount = Timing.ExhaustionCount,
 				.AllocationFailureCount = Timing.AllocationFailureCount,
 				.ReuseCount = Timing.ReuseCount,
-				.InvalidRecordingCount = Timing.InvalidRecordingCount,
 				.ResultPollCount = Timing.ResultPollCount,
 				.ReadyResultCount = Timing.ReadyResultCount,
 				.ConversionOverflowCount = Timing.ConversionOverflowCount,
@@ -367,7 +363,6 @@ namespace Durin::VulkanRHI
 		}
 		DebugCallbackState.Reset();
 		DebugUtils.ResetStatistics();
-		FRHICommandListBase::ResetInvalidDiagnosticRegionCount();
 	}
 
 	auto FVulkanDynamicRHI::RHIGetVkDevice() const -> vk::Device

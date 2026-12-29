@@ -43,10 +43,10 @@ class ReviewTests(unittest.TestCase):
             r.update(kind="native", paint_items=6, batches=4, glyph_bytes=0, artwork_bytes=0, clip_runs=5, scissor_runs=3, clip_only=1,
                      texture_only=1, both=1, neither=0, receipt_changes=2, receipt_batches=1,
                      mask_pages=1, art_pages=1, texture_upload=0, scissor_sets=3, parameter_sets=4,
-                     skipped=1, recorded_draws=3, rhi_ms=1.2, present_serial=int(r["frame"]) + 1)
+                     skipped=1, rhi_ms=1.2, present_serial=int(r["frame"]) + 1)
         result = summarize(rows, "idle-mona")
         self.assertEqual(next(v["rhi_mean_ms"] for v in result.values() if "rhi_mean_ms" in v), 1.2)
-        for field in ("paint_items", "present_serial", "recorded_draws", "both", "scissor_runs", "skipped", "rhi_ms"):
+        for field in ("paint_items", "present_serial", "draws", "both", "scissor_runs", "skipped", "rhi_ms"):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 summarize(rows[:-1] + [dict(rows[-1], **{field: 0})], "idle-mona")
 

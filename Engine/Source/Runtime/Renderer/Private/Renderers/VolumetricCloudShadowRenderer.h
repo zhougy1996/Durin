@@ -1,8 +1,7 @@
 #pragma once
 
-#include "Renderers/RendererProfilingSamples.h"
-
 #include "CoreMinimal.h"
+#include "RendererAPI.h"
 #include "Renderers/CloudShadowProjection.h"
 
 #include "RDG/RDGDefinitions.h"
@@ -60,8 +59,6 @@ namespace Durin
 			bool bFragmentReady = false;
 			bool bComputeExtentSupported = false;
 		};
-		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		static constexpr uint32 MapResolution = 512;
 		static constexpr uint64 BytesPerPixel = 8;

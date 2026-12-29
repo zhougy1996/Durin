@@ -296,16 +296,13 @@ namespace Durin
 				}
 				FRHIDiagnosticSnapshot Result;
 				Result.Availability = {.bRequested = true, .bDebugUtilsSupported = true, .bDebugUtilsActive = true};
-				Result.Executor = GCommandListExecutor.GetStats();
 				Result.PipelineCache = RHIGetPipelineCacheStatistics();
 				auto& Stats = *State->Diagnostics;
 				std::lock_guard Lock(State->Mutex);
 				std::lock_guard StatsLock(Stats.Mutex);
 				Result.Memory = CaptureMemoryLocked();
 				Result.Naming = Stats.Naming;
-				Result.Naming.InvalidRegionCount = FRHICommandListBase::GetInvalidDiagnosticRegionCount();
 				Result.Timing = Stats.Timing;
-				Result.Timing.InvalidRecordingCount = FRHIGPUTimingQuery::GetInvalidRecordingCount();
 				Result.Completion = Stats.Completion;
 				Result.Completion.CompletedToken = State->Timeline->GetCompletedValue();
 				Result.Completion.PendingSubmissions = State->PendingCallbacks;
@@ -315,7 +312,6 @@ namespace Durin
 			void RHIResetDiagnosticStatistics() override
 			{
 				FDynamicRHI::RHIResetDiagnosticStatistics();
-				FRHIGPUTimingQuery::ResetInvalidRecordingCount();
 				if (!State) return;
 				auto& Stats = *State->Diagnostics;
 				std::lock_guard Lock(Stats.Mutex);

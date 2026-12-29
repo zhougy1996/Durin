@@ -106,9 +106,6 @@ Skipping a conditional draw must preserve synchronization and resource
 cleanup. Owned recorders must avoid unsynchronized writes to shared state,
 immediate-only operations and waits that depend on RHI replay.
 
-`SetDrawCounter` applies to subsequent declarations until replaced or
-cleared. Keep the counter alive through recording and read totals after
-`Execute` returns. Only executed callbacks contribute.
 See [caller-owned raster recording](RenderGraph.md#caller-owned-raster-recording)
 for delegated draws and borrowed inputs.
 

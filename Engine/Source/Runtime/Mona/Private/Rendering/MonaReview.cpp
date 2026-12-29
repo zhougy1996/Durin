@@ -65,19 +65,14 @@ namespace Durin::Mona::Review
 	auto BeginPass(FRHICommandListImmediate& Cmd) -> std::shared_ptr<FPass>
 	{
 		auto Pass = std::make_shared<FPass>();
-		Pass->RecordedDraws = Cmd.TryGetNumRecordedDrawCommands();
-		Cmd.EnqueueLambda([Pass] { Pass->ReplayStart = Now(); }, sizeof(FPass));
+		Cmd.EnqueueLambda([Pass] { Pass->ReplayStart = Now(); });
 		return Pass;
 	}
 
 	auto EndPass(FRHICommandListImmediate& Cmd, const std::shared_ptr<FPass>& Pass,
 		FConsumedViewportOutputs& Outputs) -> void
 	{
-		Cmd.EnqueueLambda([Pass] { Pass->ReplayMilliseconds = Now() - Pass->ReplayStart; }, 0);
-		const auto After = Cmd.TryGetNumRecordedDrawCommands();
-		if (After && Pass->RecordedDraws && *After >= *Pass->RecordedDraws)
-			Pass->RecordedDraws = *After - *Pass->RecordedDraws;
-		else Pass->RecordedDraws.reset();
+		Cmd.EnqueueLambda([Pass] { Pass->ReplayMilliseconds = Now() - Pass->ReplayStart; });
 		Outputs.PresentationSerial = std::shared_ptr<uint64>(Pass, &Pass->PresentationSerial);
 	}
 
@@ -116,7 +111,7 @@ namespace Durin::Mona::Review
 			"panel,paint_items,batches,glyph_bytes,artwork_bytes";
 		if (CapturePasses)
 			Out << ",clip_runs,scissor_runs,clip_only,texture_only,both,neither,receipt_changes,receipt_batches,"
-				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,recorded_draws,rhi_ms,present_serial,"
+				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,rhi_ms,present_serial,"
 				"batch_ms,full_updates,partial_updates,paint_visited,painted,compiled_instances,reused_ranges,element_bytes,batch_bytes,texture_bytes,cached_bytes";
 		else Out << ",batch_ms";
 		Out << ",details_ms";
@@ -137,14 +132,13 @@ namespace Durin::Mona::Review
 					Out << ',' << B.ClipRuns << ',' << B.ScissorRuns << ',' << B.ClipOnly << ',' << B.TextureOnly
 						<< ',' << B.Both << ',' << B.Neither << ',' << B.ReceiptChanges << ',' << B.ReceiptBatches
 						<< ',' << B.MaskPages << ',' << B.ArtPages << ',' << P.TextureUpload << ',' << P.Scissors
-						<< ',' << P.Parameters << ',' << S.Batches - S.Draws << ',';
-					if (P.RecordedDraws) Out << *P.RecordedDraws;
-					Out << ',' << P.ReplayMilliseconds << ',' << P.PresentationSerial
+						<< ',' << P.Parameters << ',' << S.Batches - S.Draws
+						<< ',' << P.ReplayMilliseconds << ',' << P.PresentationSerial
 						<< ',' << S.BatchMilliseconds << ',' << P.FullUpdates << ',' << P.PartialUpdates << ',' << P.Visited
 						<< ',' << P.Painted << ',' << P.CompiledInstances << ',' << P.ReusedRanges << ',' << P.ElementBytes
 						<< ',' << P.BatchBytes << ',' << P.TextureBytes << ',' << P.CachedBytes;
 				}
-				else Out << ",,,,,,,,,,,,,,,,,,,,,,,,,,,,";
+				else Out << std::string(27, ',');
 			}
 			else Out << ',' << S.BatchMilliseconds;
 			Out << ',' << S.DetailsMilliseconds;

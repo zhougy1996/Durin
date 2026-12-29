@@ -9,7 +9,6 @@
 #include "SceneViewStateReference.h"
 #include "SceneViewExtension.h"
 #include "ViewRenderStatistics.h"
-#include "InstanceCullingCapture.h"
 #include "RHIResources.h"
 #include "RHIFeatureLevel.h"
 #include "SceneRenderPreparationConfig.h"
@@ -30,17 +29,13 @@ namespace Durin
 		RendererResourcesPending
 	};
 
-	enum class EViewStatisticsScope : uint8 { None, PrimaryView, AllViews };
-
 	struct FSceneViewFamilyResult
 	{
 		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
 		// The primary view resolved a published environment instead of the default black textures.
 		bool bPrimaryViewHasEnvironment = false;
-		// Requested prefix of the views in family order: empty, primary only, or all views.
-		std::vector<FSceneViewStatistics> PerViewStatistics;
+		std::optional<FSceneViewStatistics> PrimaryViewStatistics;
 		std::shared_ptr<const FRDGCapture> GraphCapture;
-		FInstanceCullingCapture InstanceCulling;
 	};
 
 	ENGINE_API auto AddSceneView(FSceneViewInitOptions InitOptions) -> void;
@@ -67,7 +62,7 @@ namespace Durin
 		auto GetViews() const -> const std::vector<FSceneView>& { return Views; }
 		FSceneViewRenderOptions Options;
 		bool bPresentOutput = false;
-		EViewStatisticsScope StatisticsScope = EViewStatisticsScope::None;
+		bool bCollectPrimaryViewStatistics = false;
 		bool bCaptureGraph = false;
 
 		// Explicit extensions also work for synchronous render-thread submissions.
@@ -99,9 +94,6 @@ namespace Durin
 		virtual auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr { return {}; }
 		// Called inside an active RHI frame, independently of viewport submission.
 		virtual auto BeginFrame_RenderThread(FRHICommandListImmediate&) -> void {}
-		// Opt-in GPU graph timing. Set/clear on the render thread; the sink owns
-		// each query until its nonblocking completion. Empty disables all overhead.
-		virtual auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void {}
 		// Game thread. Keep the owner alive until the last family has been queued.
 		virtual auto AllocateViewState() -> FSceneViewStateReference = 0;
 		virtual auto InvalidateViewState(FSceneViewStateInterface*) -> void = 0;

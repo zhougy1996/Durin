@@ -46,26 +46,16 @@ callback borrows it for a selected binding.
 
 ### Check GPU instance culling in the Level Editor
 
-The main viewport's **Render Options > GPU Instance Culling** starts off for
-each new viewport. Enabling it admits eligible GBuffer groups to indirect
-submission. The Render Graph tab reports local direct draws for the primary
-GBuffer and indirect draws for the primary view's GBuffer or forward pass.
-A completed pass with no indirect submissions reports zero. Missing or
-incomplete passes show `N/A` for their counts. When the renderer queues an
-indirect argument readback, the panel also reports its pending, failed,
-canceled or ready state. Ready counts describe that capture.
+Use the final image to check instance visibility. The graph shows the
+passes and resources involved in rendering the view. Capturing it leaves
+instance processing unchanged.
 
 1. In Sandbox, open the level `/Game/Levels/GPUInstanceCulling64`. The Boxes actor has
    one `DInstancedStaticMeshComponent` with 64 saved instances. Both cameras observe
    that same component. Moving between the cameras preserves the instance data.
-2. Run `viewport.camera.actor AllVisible` in the editor console. With **GPU Instance Culling**
-   off, open **Window > Panels > Rendering Diagnostics > Render Graph** and choose
-   **Capture next frame**. Expect one GBuffer local direct draw and zero indirect draws.
-3. Enable **GPU Instance Culling** and capture again. Expect zero local direct draws,
-   one indirect draw, and 64 visible out of 64 candidates when the readback completes.
-4. Run `viewport.camera.actor AllCulled` and capture again. The aggregate bounds
-   span the frustum between the two clusters. Expect one indirect draw with zero
-   visible and 64 culled. The indexed indirect argument occupies 20 bytes.
+2. Run `viewport.camera.actor AllVisible` and compare the boxes with **Render Options > GPU Instance Culling** off and on. Both images should show the same boxes.
+3. Run `viewport.camera.actor AllCulled`. The aggregate bounds span the frustum between the clusters, but neither cluster should appear in either mode.
+
 
 ## Pass Output Observation
 

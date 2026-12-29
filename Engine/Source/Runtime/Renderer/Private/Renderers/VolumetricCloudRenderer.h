@@ -1,8 +1,7 @@
 #pragma once
 
-#include "Renderers/RendererProfilingSamples.h"
-
 #include "CoreMinimal.h"
+#include "RendererAPI.h"
 #include "Shader/Shader.h"
 
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
@@ -36,9 +35,6 @@ namespace Durin
 		using ERouteReason = FSpatial::ERouteReason;
 		using FParameters = FSpatial::FParameters;
 		using EQualityTier = FSpatial::EQualityTier;
-
-		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		struct FRenderInput
 		{

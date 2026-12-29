@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
 #include "Profiling/Profiling.h"
-#include "RHICommandList.h"
 
 namespace Durin::RendererPrivate
 {
@@ -14,7 +13,7 @@ namespace Durin::RendererPrivate
 		explicit FRenderStageTimings(const char* InGroup = "RenderView", double InMinimumMS = 20.0)
 			: bEnabled(Profiling::AreStartupDiagnosticsEnabled()), Group(InGroup), MinimumMS(InMinimumMS)
 		{
-			if (bEnabled) { Started = Last = std::chrono::steady_clock::now(); Stats = GCommandListExecutor.GetStats(); }
+			if (bEnabled) Started = Last = std::chrono::steady_clock::now();
 		}
 		~FRenderStageTimings()
 		{
@@ -24,24 +23,20 @@ namespace Durin::RendererPrivate
 			if (Total < MinimumMS) return;
 			DURIN_DEBUG("Render stages: group={} | frame={} | total={:.3f} ms", Group, GRenderFrameCounterRenderThread, Total);
 			for (size_t Index = 0; Index < Count; ++Index)
-				DURIN_DEBUG("Render stage: group={} | {} | wall={:.3f} ms | rhi-wait={:.3f} ms | sync-ops={}",
-					Group, Entries[Index].Name, Entries[Index].WallMS, Entries[Index].WaitMS, Entries[Index].SyncOps);
+				DURIN_DEBUG("Render stage: group={} | {} | wall={:.3f} ms",
+					Group, Entries[Index].Name, Entries[Index].WallMS);
 		}
 		auto Next(const char* Name) -> void
 		{
 			if (!bEnabled) return;
 			const auto Now = std::chrono::steady_clock::now();
-			const auto Current = GCommandListExecutor.GetStats();
 			check(Count < Entries.size());
-			Entries[Count++] = {Stage, std::chrono::duration<double, std::milli>(Now - Last).count(),
-				static_cast<double>(Current.WaitDurationNanoseconds - Stats.WaitDurationNanoseconds) / 1e6,
-				Current.SynchronousOperationCount - Stats.SynchronousOperationCount};
+			Entries[Count++] = {Stage, std::chrono::duration<double, std::milli>(Now - Last).count()};
 			Stage = Name;
 			Last = Now;
-			Stats = Current;
 		}
 	private:
-		struct FEntry { const char* Name; double WallMS; double WaitMS; uint64 SyncOps; };
+		struct FEntry { const char* Name; double WallMS; };
 		std::array<FEntry, 16> Entries{};
 		size_t Count = 0;
 		bool bEnabled;
@@ -49,7 +44,6 @@ namespace Durin::RendererPrivate
 		double MinimumMS;
 		const char* Stage = "Setup";
 		std::chrono::steady_clock::time_point Started{}, Last{};
-		FRHICommandListExecutorStats Stats{};
 	};
 
 }

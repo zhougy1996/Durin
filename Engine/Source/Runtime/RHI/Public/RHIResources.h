@@ -231,9 +231,6 @@ namespace Durin
 		RHI_API auto TryReserveRecording() -> bool;
 		RHI_API auto CommitRecording() -> bool;
 		RHI_API auto CancelRecording() -> void;
-		RHI_API static auto RecordInvalidRecording() -> void;
-		RHI_API static auto GetInvalidRecordingCount() -> uint64;
-		RHI_API static auto ResetInvalidRecordingCount() -> void;
 
 	protected:
 		RHI_API ~FRHIGPUTimingQuery() override = default;
@@ -246,7 +243,6 @@ namespace Durin
 		std::atomic<ERHIGPUTimingResultState> ResultState =
 			ERHIGPUTimingResultState::Invalid;
 		std::atomic<uint64> DurationNanoseconds = 0;
-		static std::atomic<uint64> InvalidRecordingCount;
 	};
 
 	struct FRHIStaticUniformBinding
@@ -1597,15 +1593,6 @@ namespace Durin
 		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
 		auto operator==(const FRHIUniformBufferLayout&) const -> bool = default;
 	};
-	struct FRHIBufferUploadStats
-	{
-		uint64 LiveBytes = 0;
-		uint64 PeakBytes = 0;
-		uint64 BackingLiveBytes = 0;
-		uint64 BackingPeakBytes = 0;
-		uint64 BackingReservedCapacity = 0;
-	};
-	RHI_API auto GetBufferUploadStats() -> FRHIBufferUploadStats;
 
 	// GPU buffer identity; usage and views describe how commands consume its contents.
 	class FRHIBuffer : public FRHIViewableResource

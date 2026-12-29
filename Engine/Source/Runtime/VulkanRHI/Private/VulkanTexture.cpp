@@ -427,7 +427,7 @@ namespace Durin::VulkanRHI
 				RHICmdList.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled,
 					[View = TRefCountPtr<TVulkanShaderView>(this)] {
 						FVulkanBuffer::Cast(View->GetBuffer())->LinkView(*View->BufferView);
-					}, 0);
+					});
 			}
 			return;
 		}

@@ -9,12 +9,9 @@
 #include "Renderers/ViewInfo.h"
 #include "ViewRenderStatistics.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 
-#include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
-#include "RHIDrawCounter.h"
 #include "RDG/RDG.h"
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
@@ -36,13 +33,6 @@ namespace Durin
 				if (!Gather.IsCompleted()) require(Gather.Wait());
 		}
 	};
-
-	auto RendererPrivate::GetLastMeshWorkSample() -> const FMeshWorkSample*
-	{
-		check(IsInRenderingThread());
-		const auto* Counts = GetMeshWorkCounts();
-		return Counts ? &Counts->Last : nullptr;
-	}
 
 	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> ERenderViewResult
 	{
@@ -113,8 +103,6 @@ namespace Durin
 				Output.GetSizeX(), Output.GetSizeY(), GRenderFrameCounterRenderThread, FTime::Seconds());
 		}
 		Visibility.LaunchVisibilityTasks(*Scene, Views, Family.Options);
-		const auto GatherSample = RendererSamples::LocalLightGather.Get();
-		const auto Start = GatherSample ? FTime::Nanoseconds() : 0;
 		if (!Visibility.FinishLightVisibility()) return false;
 		SortedLights.GatherAndSortLights(Scene->GetLightSceneInfos(), Views);
 		for (auto& View : Views)
@@ -122,7 +110,6 @@ namespace Durin
 			View.UpdateLocalLightCounts(SortedLights);
 			View.SelectDirectionalLights(SortedLights);
 		}
-		if (GatherSample) GatherSample(FTime::Nanoseconds() - Start);
 		return true;
 	}
 
@@ -238,11 +225,8 @@ namespace Durin
 						Selection, GPUSceneDynamicContext, Projection.Passes, ERenderPreparationMode::ShadowDepth,
 						std::array{Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp});
 					if (!Built) return ERenderViewResult::RendererResourcesUnavailable;
-					if (Index < Result.PerViewStatistics.size())
-					{
-						auto& Statistics = Result.PerViewStatistics[Index].Shadow;
-						Statistics.Triangles += Selection.StaticMesh.Triangles + Selection.SplineMesh.Triangles;
-					}
+					if (Index == 0 && Result.PrimaryViewStatistics)
+						Result.PrimaryViewStatistics->Shadow.Triangles += Selection.StaticMesh.Triangles + Selection.SplineMesh.Triangles;
 				}
 			}
 		}
@@ -277,19 +261,11 @@ namespace Durin
 	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
 	{
 		FSceneViewFamilyResult Result;
-		if (Family.StatisticsScope == EViewStatisticsScope::AllViews) Result.PerViewStatistics.resize(Views.size());
-		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
-		const bool bCountInvocation = Views.size() == 1 && !Result.PerViewStatistics.empty();
-		const uint64 DrawsBefore = bCountInvocation ? Commands.WaitAndGetNumRecordedDrawCommands() : 0;
+		if (Family.bCollectPrimaryViewStatistics) Result.PrimaryViewStatistics.emplace();
 		FRDGBuilder Graph;
 		if (Family.bCaptureGraph) Graph.BeginCapture();
-		if (Views.size() > 1)
-			for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
-				Views[Index].DrawCounter = Graph.AllocObject<FRHIDrawCounter>();
 		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
-		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
-		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		{
 			FInitViewTasks InitTasks;
 			Result.Result = BeginInitViews(Graph, Commands, InitTasks);
@@ -298,11 +274,9 @@ namespace Durin
 			else if (Scene)
 				Scene->WaitForCacheMeshDrawCommandsTask();
 		}
-		if (InitViewsTimingSink)
-			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		if (Result.Result == ERenderViewResult::Success)
 		{
-			if (Render(Graph, Commands, InstanceCullingManager, Family.bCaptureGraph ? &Result.InstanceCulling : nullptr))
+			if (Render(Graph, Commands, InstanceCullingManager))
 			{
 				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
@@ -310,26 +284,12 @@ namespace Durin
 			}
 			else Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 		}
-		if (auto* Counts = RendererPrivate::GetMeshWorkCounts()) Counts->Report();
 		// Finalize the family upload even when setup or graph authoring stopped early.
 		if (!GPUSceneDynamicContext.RegisterGraphUse(Graph) && Result.Result == ERenderViewResult::Success)
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 		if (Result.Result == ERenderViewResult::Success) FinishViews(Result);
-		if (Result.Result != ERenderViewResult::Success)
-		{
-			Result.PerViewStatistics.clear();
-			Result.InstanceCulling = {};
-			return Result;
-		}
-		if (bCountInvocation && !Result.PerViewStatistics.empty())
-			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.WaitAndGetNumRecordedDrawCommands() - DrawsBefore;
+		else Result.PrimaryViewStatistics.reset();
 		return Result;
-	}
-
-	static auto AddSaturated(uint64 A, uint64 B) -> uint64
-	{
-		return B > std::numeric_limits<uint64>::max() - A
-			? std::numeric_limits<uint64>::max() : A + B;
 	}
 
 	static void FinishSceneViewStatistics(const FViewInfo& RenderView,
@@ -338,9 +298,6 @@ namespace Durin
 		Result.Visibility = RenderView.Visibility.Counts;
 		Result.StaticMesh = RenderView.Visibility.StaticMesh;
 		Result.SplineMesh = RenderView.Visibility.SplineMesh;
-		Result.Summary.Triangles = AddSaturated(
-			Result.StaticMesh.Triangles, Result.SplineMesh.Triangles
-		);
 		for (const auto& Shadow : RenderView.DirectionalShadows)
 		{
 			++Result.Shadow.ShadowedLights;
@@ -367,27 +324,12 @@ namespace Durin
 		const auto& Primary = Views.front();
 		if (Primary.SceneResult != ERenderViewResult::Success)
 		{
+			Result.PrimaryViewStatistics.reset();
 			if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
-			{
 				Result.Result = Primary.SceneResult;
-				return;
-			}
-			if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.clear();
 		}
-		for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
-		{
-			const auto& View = Views[Index];
-			auto& Statistics = Result.PerViewStatistics[Index];
-			if (View.SceneResult != ERenderViewResult::Success)
-			{
-				Statistics = {};
-				continue;
-			}
-			FinishSceneViewStatistics(View, SortedLights, Statistics);
-			if (View.DrawCounter) Statistics.Summary.DrawCalls = View.DrawCounter->GetDrawCount();
-		}
-		if (!Result.GraphCapture || Primary.SceneResult != ERenderViewResult::Success)
-			Result.InstanceCulling = {};
+		else if (Result.PrimaryViewStatistics)
+			FinishSceneViewStatistics(Primary, SortedLights, *Result.PrimaryViewStatistics);
 	}
 
 	auto FSceneRenderer::ExecuteGraph_RenderThread(
@@ -397,17 +339,7 @@ namespace Durin
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGraph");
-		FGPUTimingQueryRHIRef Timing;
-		if (SharedResources.ViewGPUTimingSink && ShouldSampleRHIGPUTiming()) Timing = GDynamicRHI->RHICreateGPUTimingQuery();
-		if (Timing) CommandList.BeginGPUTimingQuery(Timing);
 		Graph.Execute(CommandList, &SharedResources.RDGAllocator);
-		if (Timing)
-		{
-			CommandList.EndGPUTimingQuery(Timing);
-			SharedResources.ViewGPUTimingSink(std::move(Timing));
-		}
-		// A whole-view GPU timing query prevents dispatch inside the graph.
-		// Hand its closed prefix to RHI before later view/UI work is recorded.
 		if (CommandList.IsRHIThreadEnabled() && CommandList.CanDispatchToRHIThread())
 			CommandList.DispatchToRHIThread();
 		if (OutRenderGraphCapture) *OutRenderGraphCapture = Graph.Capture();

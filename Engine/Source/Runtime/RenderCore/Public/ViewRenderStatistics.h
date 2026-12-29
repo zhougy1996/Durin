@@ -31,14 +31,6 @@ namespace Durin
 			-> bool = default;
 	};
 
-	struct FSceneViewSummaryStatistics
-	{
-		uint64 Triangles = 0;
-		uint64 DrawCalls = 0;
-
-		auto operator==(const FSceneViewSummaryStatistics&) const -> bool = default;
-	};
-
 	struct FSceneViewGeometryStatistics
 	{
 		uint64 Primitives = 0;
@@ -105,14 +97,17 @@ namespace Durin
 	struct FSceneViewStatistics
 	{
 		FSceneViewVisibilityStatistics Visibility;
-		// Headline totals cover the complete scene-view invocation and need not
-		// equal the sum of the feature-owned breakdowns.
-		FSceneViewSummaryStatistics Summary;
 		FSceneViewGeometryStatistics StaticMesh;
 		FSceneViewGeometryStatistics SplineMesh;
 		FSceneViewShadowStatistics Shadow;
 		FSceneViewLightStatistics Lights;
 		FSceneViewVolumetricCloudStatistics VolumetricCloud;
+
+		auto GetMainPassTriangles() const -> uint64
+		{
+			constexpr auto Max = std::numeric_limits<uint64>::max();
+			return SplineMesh.Triangles > Max - StaticMesh.Triangles ? Max : StaticMesh.Triangles + SplineMesh.Triangles;
+		}
 
 		auto operator==(const FSceneViewStatistics&) const -> bool = default;
 	};

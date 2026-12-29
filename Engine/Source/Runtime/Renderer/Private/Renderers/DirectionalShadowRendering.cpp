@@ -10,22 +10,13 @@
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneViewPreparation.h"
-#include "Renderers/RendererProfilingSamples.h"
 
-#include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Resources/RenderTargetLayouts.h"
 
 namespace Durin
 {
-	namespace
-	{
-		BEGIN_RDG_PARAMETERS(FShadowControlParameters)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FShadowControlParameters)
-	}
-
 	DEFINE_RDG_PARAMETERS(FDirectionalShadowPassResources)
 
 	auto AddDirectionalShadowPasses(FRDGBuilder& Graph, const FDirectionalShadowFeatureInputs& Inputs) -> FRDGTextureRef
@@ -51,23 +42,13 @@ namespace Durin
 				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 		}
 		// Prepare every view while the cascades are still sorting and grouping draws.
-		// Resolve exact ID streams before the first raster declaration and timing marker.
+		// Resolve exact ID streams before the first raster declaration.
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
 			if (auto* Depth = Shadow.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
 				Depth && !Depth->BuildRenderingCommands(Graph, P->InstanceCulling)) return nullptr;
 		}
-		const auto TimingSink = RendererSamples::ShadowDepth.Get();
-		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
-		FRDGPassHandle BeginTiming;
-		if (Query)
-			BeginTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.BeginTiming"), ERDGPassType::Graphics,
-				Graph.AllocParameters<FShadowControlParameters>(), [Query](FRHICommandListImmediate& Cmd) {
-					Cmd.BeginGPUTimingQuery(Query);
-				});
-
-		FRDGPassHandle LastCascade;
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
@@ -77,20 +58,7 @@ namespace Durin
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params.InstanceCulling);
 			};
-			LastCascade = Query
-				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd, const auto& Params) { Record(Cmd, Params); })
-				: Graph.AddRasterPass(Name, P, Record);
-			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
-		}
-		if (Query)
-		{
-			const auto EndTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.EndTiming"), ERDGPassType::Graphics,
-				Graph.AllocParameters<FShadowControlParameters>(), [Query, TimingSink](FRHICommandListImmediate& Cmd) {
-					Cmd.EndGPUTimingQuery(Query);
-					TimingSink(Query);
-				});
-			Graph.AddPassDependency(LastCascade, EndTiming);
-			Graph.MarkPassRoot(EndTiming);
+			Graph.AddRasterPass(Name, P, Record);
 		}
 		return Atlas;
 	}

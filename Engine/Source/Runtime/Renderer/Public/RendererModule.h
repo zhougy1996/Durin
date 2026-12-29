@@ -27,7 +27,6 @@ namespace Durin
 		RENDERER_API auto CreateScene() -> FScenePtr override;
 		RENDERER_API auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr override;
 		RENDERER_API auto BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void override;
-		RENDERER_API auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void override;
 		RENDERER_API auto AllocateViewState() -> FSceneViewStateReference override;
 		RENDERER_API auto InvalidateViewState(FSceneViewStateInterface*) -> void override;
 		RENDERER_API auto InvalidateAllViewStates() -> void override;

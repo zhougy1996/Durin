@@ -14,7 +14,6 @@
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/RendererProfilingSamples.h"
 #include "ViewRenderStatistics.h"
 #include "Renderers/SceneViewTemporalContext.h"
 #include "Renderers/SceneVisibility.h"
@@ -24,7 +23,6 @@
 namespace Durin
 {
 	class FSceneViewState;
-	class FRHIDrawCounter;
 
 	struct FViewInfo final : FSceneView
 	{
@@ -72,8 +70,6 @@ namespace Durin
 		FSceneViewTemporalContext CloudTemporal;
 		EContactShadowExecutionRoute ContactShadowRoute = EContactShadowExecutionRoute::None;
 		FSceneViewVolumetricCloudStatistics CloudStatistics;
-		FSceneColorTiming SceneColorTiming;
-		FRHIDrawCounter* DrawCounter = nullptr;
 		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;

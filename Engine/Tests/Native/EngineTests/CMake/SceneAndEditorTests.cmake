@@ -392,37 +392,6 @@ durin_add_native_test(DirectionalShadowPerformanceVulkanTests
 	${_box_scene_fixture}
 )
 
-durin_add_native_test(HDRDisplayMappingQualificationTests
-	KIND qualification
-	DOMAINS render-performance renderer viewport
-	MODULES engine renderer vulkan-rhi
-	WIN64_ONLY
-	BACKENDS vulkan
-	TIMEOUT 900
-	SOURCES Private/HDRDisplayMappingQualificationTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data/HDRDisplayMapping
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
-durin_add_native_test(VolumetricCloudQualificationTests
-	KIND qualification
-	DOMAINS render-performance renderer
-	MODULES engine renderer vulkan-rhi
-	WIN64_ONLY
-	BACKENDS vulkan
-	TIMEOUT 900
-	SOURCES Private/VolumetricCloudQualificationTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
 durin_add_native_test(EditorRenderingTests
 	DOMAINS renderer
 	MODULES asset-tools durin-ed engine renderer static-mesh-build texture-compressor asset-forge-builtins

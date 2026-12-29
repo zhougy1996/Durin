@@ -104,8 +104,8 @@ types always use the same typed command representation:
   cannot begin or end a render pass, change pipeline domain, or be submitted as
   an independent list. `FinishRecording()` seals its locally balanced scopes.
   `InsertParallelRenderPass()` transfers ownership of children to their parent in
-  array order, including command storage, resource ownership, pipeline creation
-  dependencies and draw counts. It preserves the parent's single clear,
+  array order, including command storage, resource ownership and pipeline creation
+  dependencies. It preserves the parent's single clear,
   load/store, diagnostic and timing scopes without a flush or GPU submission.
 - `FRHIIndependentSubCommandList` exposes draws, vertex/index buffers, dynamic
   raster state, a ready native graphics pipeline and graphics-stage
@@ -137,9 +137,7 @@ owner was dropped. A standalone parent still drains its children.
 
 `QueueCommandList` seals the earlier immediate segment and transfers a
 finished value or a stable owner. Each `FBatch` owns its list at registration.
-`Submit` dispatches in queue order. Dispatch snapshots whether local counts
-are ready. Unpublished local commands and bytes are charged at retirement
-along with late child groups. Polling never reads a live writer's storage.
+`Submit` dispatches in queue order.
 A writer signals `DispatchEvent` as its final list access. A finished root
 uses its recorded dispatch prerequisites directly. Only a root still being
 recorded at submission needs an inline continuation. After the writer
@@ -148,17 +146,16 @@ Its completion gates ordered dispatch. A separate `PendingRecordings` handle
 covers the writer and child groups for discard without waiting for PSOs.
 Discard before submission rechecks for children once the root writer finishes.
 
-An asynchronous child saves command, byte and draw totals, independent
-translation eligibility and a PSO gate in one `FRHIChildPublication`.
+An asynchronous child publishes independent translation eligibility and a
+PSO gate in one `FRHIChildPublication`.
 Insertion consumes the snapshot if ready. Otherwise the late group keeps
 it until all writers publish, even if a ready child has already translated
-and retired. The group publishes counts before waiting for PSOs. Restricted
-children can translate on their own recording events. The continuation
-of their parent waits for final group counts.
+and retired. Restricted children can translate on their own recording events.
+Their parent resumes once all child recordings are published.
 
 Sealing moves the immediate recorder's command list into the batch. The next
-recording segment continues the logical state, including open scopes,
-bindings and pending draw counts. The execution thread carries only the active
+recording segment continues the logical state, including open scopes and
+bindings. The execution thread carries only the active
 interfaces and submission state across segments. Neither thread accesses
 the other thread's mutable recorder.
 
@@ -194,8 +191,7 @@ an outstanding writer defers destruction through its recording event.
 On inline failure, unwinding destroys the current list. Unconsumed entries
 remain owned through cancellation and outstanding borrowers. A lambda
 capture guarantees CPU replay lifetime only. Native work must retain its
-own GPU dependencies. Queue byte charges track admission and late publication
-through ordered retirement independently of live block capacity.
+own GPU dependencies.
 
 Before replay, `RHISetReplayResourceView` installs a recording owner and a
 borrowed view on each context. The translator appends references before
@@ -222,18 +218,8 @@ compile requests, lambdas and recording tasks stay outside this set.
 Each parallel translation job has one writer. A complete parallel pass
 contributes one begin command and one end command in addition to the child
 commands. Inserting children inside an already open pass adds no pass commands.
-Each segment contributes its own command count to the chain budget. Submission
-statistics include attached segments and count late publications once.
+Each segment contributes its own command count to the chain budget.
 
-Only the recorder owner reads list counts. `TryGetNumRecordedCommands`
-covers the current storage and attached segments. `TryGetNumRecordedDrawCommands`
-counts non-empty graphics draws across immediate seals. The storage and
-recorder reference the same late groups because sealing resets command
-totals but preserves draw totals. Both queries return an empty
-optional while a contributing group is unpublished. The last recorder publishes
-counts before PSO readiness or replay is required. Exact scope deltas use
-`WaitAndGetNumRecordedCommands` or `WaitAndGetNumRecordedDrawCommands` only
-where recording can finish independently. Disabled draw counters skip both reads.
 
 Each payload must own the dependencies it needs, including intermediate
 uploads, readbacks and pending work without `SubmitToGPU`. Serial segments
@@ -292,8 +278,7 @@ reservations without executing them.
 
 ## Submission And Completion
 
-A single ordered close joins nested replay tasks, accounts for late
-publication, performs requested backend handoffs and releases executor
+A single ordered close joins nested replay tasks, performs requested backend handoffs and releases executor
 storage. Its completion event gates both the CPU fence and subsequent
 replay. A CPU fence can complete while the driver still has work to
 accept. Each platform payload independently retains the objects needed
@@ -311,9 +296,8 @@ UE 5.8 limits frame lead at `FFrameEndSync::Sync` in
 already keeps one Render fence and two RHI fences at normal frame end.
 A full thread sync drains both. GPU pacing limits device lead. Vulkan admission
 has no fixed request limit. Readback has an allocation budget and upload
-pages can grow beyond the cache size during a burst. Recorded bytes include commands already
-destroyed during replay. They cannot measure resident memory or justify
-a second replay throttle. Producers outside the frame loop and individual
+pages can grow beyond the cache size during a burst.
+Producers outside the frame loop and individual
 frames with many submissions still have no hard CPU queue bound.
 
 `Submit(None)` seals the immediate segment and publishes ready work immediately.
@@ -429,8 +413,8 @@ RenderTracing reports the decision and derives the legacy work tag for
 diagnostics.
 
 Ordered dispatch resolves parallel translation once per ordinary list or
-child group. Both paths require a backend, at least two scheduler workers
-and no forced serial override. A complete pass needs at least two eligible
+child group. Both paths require a backend and at least two scheduler workers.
+A complete pass needs at least two eligible
 children and `RHISupportsParallelRenderPasses`. Restricted groups guarantee
 eligibility during recording. Other groups wait for published results.
 Children inserted into an open pass replay serially. The parent's submission
@@ -450,8 +434,7 @@ leaves the current chain open and gates translation of its siblings. Both main a
 RHI tasks can run before that recording publishes.
 Disabling parallel translation removes
 the budget limit. Otherwise the next list starts a new chain if it would
-exceed the 256-command budget. An oversized list stays intact. Zero combines
-compatible lists and a negative budget splits every list.
+exceed the 256-command budget. An oversized list stays intact.
 
 `TranslateSlice` consumes each list and retires it before advancing to the
 next one. The serial caller selects the `Translate` overload that takes an
@@ -500,8 +483,8 @@ is terminal.
 A ready finite list can dispatch on its own when the scheduler has at least
 two workers and the backend accepts it. The scheduler can start independent
 chains while the owner is busy. Each independent primary job acquires one native context
-and finalizes one result after the last list. Retirement still counts every
-source list. Serial work and command budgets bound primary jobs. Cached graphics pipeline
+and finalizes one result after the last list. Serial work and command budgets
+bound primary jobs. Cached graphics pipeline
 bindings retain the compilation request and resolve the native object during
 replay. Publication and required validation still precede use.
 
@@ -569,8 +552,6 @@ resource lease within the job. Typed pools grow from 32 to 64
 and then 128 allocations per pool. Successful results retain native descriptor pools
 through GPU completion. Enqueuing a completed batch does not advance the
 submission fence or trigger an extra GPU submit.
-The translation probe can force serial execution or observe entry to each
-ordinary list by its index in the wave. Install and clear the probe only with replay drained.
 
 Each command list executes its own nodes through `FRHICommandListBase::Execute`.
 Each job releases the list after translating it. Serial and parallel
@@ -680,8 +661,7 @@ after a later submission completes. Only the outer consumer loop executes
 the final retirement command. A serial covers accepted submissions through that
 serial, including nested dependencies of their translation tasks.
 
-RHI queue admission is independent of frame pacing. Entry count, batch count
-and owned payload bytes are tracked for peak diagnostics. Producers outside
+RHI queue admission is independent of frame pacing. Producers outside
 the game frame loop can accumulate queued work and retained payloads.
 Vulkan's two-slot GPU pacing operates independently. Admission is explicit
 `Stopped -> Running -> Draining -> Stopped`. Once stopped, a thread object
@@ -1181,9 +1161,6 @@ With both rendering threads stopped, the game thread destroys the pipeline cache
 drains deferred RHI resources (including deletes produced by destructors), and
 shuts down the backend. Backends drain resources released by their own teardown
 before destroying the corresponding native device objects.
-
-`FRHICommandListExecutor::GetStats()` exposes CPU-side queue and replay counters
-for diagnosing stalls and backpressure. GPU timing uses separate measurements.
 
 ## Related Documentation
 

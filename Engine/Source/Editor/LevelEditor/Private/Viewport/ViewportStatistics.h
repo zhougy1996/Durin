@@ -23,7 +23,6 @@ namespace Durin::LevelEditor
 		Row("Occlusion culled", FormatViewportStatistic(Statistics.Visibility.OcclusionCulledPrimitives));
 		Row("Visible", FormatViewportStatistic(Statistics.Visibility.VisiblePrimitives));
 		Row("Main pass relevant", FormatViewportStatistic(Statistics.Visibility.DrawRelevantPrimitives));
-		Row("Triangles", FormatViewportStatistic(Statistics.Summary.Triangles));
-		Row("Draw calls", FormatViewportStatistic(Statistics.Summary.DrawCalls));
+		Row("Triangles", FormatViewportStatistic(Statistics.GetMainPassTriangles()));
 	}
 }

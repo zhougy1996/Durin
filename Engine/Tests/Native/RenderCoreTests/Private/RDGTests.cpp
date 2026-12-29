@@ -23,7 +23,6 @@
 #include "RDG/RDGParameterStruct.h"
 
 #include "RHICommandList.h"
-#include "RHIDrawCounter.h"
 #include "RHIContext.h"
 #include "Shader/Shader.h"
 #include "CoreGlobals.h"
@@ -128,6 +127,7 @@ namespace Durin
 				FRHIBuffer* Buffer = nullptr;
 				uint32 Offset = 0;
 				FByteBuffer Data;
+				uintptr_t SourceAddress;
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
@@ -136,7 +136,7 @@ namespace Durin
 				EXPECT_EQ(LastAccess(Buffer), ERHIAccess::TransferWrite);
 				FByteBuffer Bytes(Data.GetSize());
 				Data.CopyTo(Bytes.data());
-				Uploads.push_back({Buffer, Offset, std::move(Bytes)});
+				Uploads.push_back({Buffer, Offset, std::move(Bytes), reinterpret_cast<uintptr_t>(Data.GetContiguousData().data())});
 			}
 		};
 
@@ -767,7 +767,7 @@ namespace Durin
 			P->Input = {Words, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
 				bStore ? ERHIAccess::GraphicsShaderReadWrite : ERHIAccess::GraphicsShaderRead};
 			Graph.AddRasterPass(bStore ? "Store" : "Read", P, [&](FRHICommandListImmediate& Commands) {
-				Commands.EnqueueLambda([&Context, Buffer] { Context.Uses.push_back(Context.LastAccess(Buffer.GetReference())); }, 0);
+				Commands.EnqueueLambda([&Context, Buffer] { Context.Uses.push_back(Context.LastAccess(Buffer.GetReference())); });
 			});
 		}
 		Graph.Execute(Executor.GetImmediateCommandList());
@@ -1430,7 +1430,6 @@ namespace Durin
 		FTextureUploadRecordingContext Context;
 		FRHICommandListExecutor Executor(Context);
 		FTestRDGAllocator Allocator;
-		const uint64 BeforeBytes = GetBufferUploadStats().LiveBytes;
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 2, 1};
 		{
 			FRDGBuilder Builder;
@@ -1442,7 +1441,6 @@ namespace Durin
 			FByteBuffer Source(16);
 			for (size_t Index = 0; Index < Source.size(); ++Index) Source[Index] = std::byte(Index);
 			Builder.QueueTextureUpload(Texture, 1, 2, {0, 0, 1, 1, 2, 2}, 4, Source);
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, BeforeBytes + 4);
 			std::fill(Source.begin(), Source.end(), std::byte{99});
 			auto Params = Builder.AllocParameters<FInstanceAccessParameters>();
 			Params->Textures[0] = FRDGTextureAccess{Texture, Range, ERDGUse::Read,
@@ -1456,14 +1454,12 @@ namespace Durin
 				}));
 			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, BeforeBytes + 4);
 			const auto Capture = Builder.Capture();
 			const auto Fields = PresentFields(Capture);
 			ASSERT_EQ(Fields.size(), 2u);
 			EXPECT_EQ(Fields[0].TextureRange, Range);
 			EXPECT_TRUE(Fields[0].bDiscard);
 		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, BeforeBytes + 4);
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 1u);
 		EXPECT_EQ(Context.Uploads[0].Mip, 1u);
@@ -1674,8 +1670,9 @@ namespace Durin
 		std::array<std::byte, 4> Source{
 			std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
 		Builder.MarkPassRoot(Builder.QueueBufferUpload(Buffer, 0, Source));
-		Builder.MarkPassRoot(Builder.QueueBufferUploadOwned(Buffer, 8,
-			FByteBuffer{std::byte{5}, std::byte{6}}));
+		FByteBuffer Owned{std::byte{5}, std::byte{6}};
+		const auto Address = reinterpret_cast<uintptr_t>(Owned.data());
+		Builder.MarkPassRoot(Builder.QueueBufferUploadOwned(Buffer, 8, std::move(Owned)));
 		std::fill(Source.begin(), Source.end(), std::byte{9});
 
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
@@ -1686,6 +1683,7 @@ namespace Durin
 		EXPECT_EQ(Context.Uploads[0].Data,
 			(FByteBuffer{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}}));
 		EXPECT_EQ(Context.Uploads[1].Offset, 8u);
+		EXPECT_EQ(Context.Uploads[1].SourceAddress, Address);
 		EXPECT_EQ(Context.Uploads[1].Data,
 			(FByteBuffer{std::byte{5}, std::byte{6}}));
 		const auto Capture = Builder.Capture();
@@ -1695,40 +1693,6 @@ namespace Durin
 		EXPECT_EQ(Fields[0].BufferSize, 4u);
 		EXPECT_EQ(Fields[1].BufferOffset, 8u);
 		EXPECT_EQ(Fields[1].BufferSize, 2u);
-	}
-
-	TEST_F(FRDGTests, QueuedUploadsTransferSourceOwnershipWithoutCpuShadows)
-	{
-		for (int Index = 0; Index < 3; ++Index)
-		{
-			std::vector<FRHIResource*> Pending;
-			FRHIResource::GatherResourcesToDelete(Pending);
-			FRHIResource::DeleteResources(Pending);
-		}
-		ASSERT_EQ(GetBufferUploadStats().LiveBytes, 0u);
-		constexpr uint32 Size = 64;
-		FUploadRecordingContext Context;
-		FRHICommandListExecutor Executor(Context);
-		FTestRDGAllocator Allocator;
-		{
-			FRDGBuilder Graph;
-			const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc(Size, 4, EBufferUsageFlags::DestinationCopy)};
-			Graph.MarkPassRoot(Graph.QueueBufferUploadOwned(Graph.CreateBuffer(Desc, "SharedUpload"), 0, FByteBuffer(Size)));
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size);
-			Graph.MarkPassRoot(Graph.QueueBufferUploadOwned(Graph.CreateBuffer(Desc, "AdditionalUpload"), 0, FByteBuffer(4)));
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size + 4u);
-			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
-			// Recording transfers the source owners without copying their bytes.
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size + 4u);
-		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size + 4u);
-		Executor.Submit(ERHISubmitFlags::None);
-		Executor.CreateFence().Wait();
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, 0u);
-		std::vector<FRHIResource*> Pending;
-		FRHIResource::GatherResourcesToDelete(Pending);
-		FRHIResource::DeleteResources(Pending);
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, 0u);
 	}
 
 	TEST_F(FScheduledRDGTests, QueuedUploadsOwnReplayDataAcrossGraphDestruction)
@@ -2304,7 +2268,7 @@ namespace Durin
 					[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
 						auto Payload = std::make_shared<int>(static_cast<int>(Index));
 						Owners[Index] = Payload;
-						Recorded.EnqueueLambda([Payload, &Replay] { Replay.push_back(*Payload); }, sizeof(int));
+						Recorded.EnqueueLambda([Payload, &Replay] { Replay.push_back(*Payload); });
 					});
 				Builder.MarkPassRoot(Pass);
 			}
@@ -2845,37 +2809,6 @@ namespace Durin
 		EXPECT_FALSE(bExecuted);
 	}
 
-	TEST_F(FScheduledRDGTests, DrawCountersFollowRetainedCallbacksAcrossRecordersAndRepeatedNames)
-	{
-		FIndirectRecordingContext Backend;
-		FRHICommandListExecutor Executor(Backend);
-		FRHIDrawCounter Left, Right;
-		FRDGBuilder Graph;
-		const auto Draw = [](FRHICommandList& Commands) {
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.BeginRenderPass({}, "Counter");
-			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
-			Commands.Draw({.VertexCount = 0, .InstanceCount = 1});
-			Commands.Draw({.VertexCount = 3, .InstanceCount = 1});
-			Commands.EndRenderPass();
-		};
-		const auto Add = [&](FRHIDrawCounter* Counter, auto Record) {
-			Graph.SetDrawCounter(Counter);
-			return Graph.AddPass("Same", ERDGPassType::Graphics, Graph.AllocParameters<RDGTest::FEmpty>(), Record);
-		};
-		Graph.MarkPassRoot(Add(&Left, Draw));
-		Graph.MarkPassRoot(Add(&Right, Draw));
-		Graph.MarkPassRoot(Add(&Left, Draw));
-		Add(&Right, Draw);
-		Graph.MarkPassRoot(Add(nullptr, [Draw](FRHICommandListImmediate& Commands) { Draw(Commands); }));
-		Graph.MarkPassRoot(Add(&Left, [Draw](FRHICommandListImmediate& Commands) { Draw(Commands); }));
-		Graph.Execute(Executor.GetImmediateCommandList());
-		EXPECT_EQ(Left.GetDrawCount(), 3u);
-		EXPECT_EQ(Right.GetDrawCount(), 1u);
-		Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_EQ(std::ranges::count(Backend.Operations, "Draw"), 5);
-	}
-
 	TEST_F(FScheduledRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
 	{
 		FIndirectRecordingContext Backend;
@@ -2888,8 +2821,6 @@ namespace Durin
 
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
-		FRHIDrawCounter DrawCounter;
-		Builder.SetDrawCounter(&DrawCounter);
 		const auto DrawArguments = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess
 				| EBufferUsageFlags::DrawIndirect)}, "DrawArguments");
@@ -2955,7 +2886,6 @@ namespace Durin
 			ASSERT_EQ(Capture.Resources.size(), 2u);
 			EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "pending");
 			EXPECT_EQ(Capture.Resources.front().PhysicalAllocationId, 0u);
-			EXPECT_EQ(DrawCounter.GetDrawCount(), 0u);
 		};
 		Builder.Execute(
 			Executor.GetImmediateCommandList(), &Allocator);
@@ -2966,7 +2896,6 @@ namespace Durin
 		ASSERT_EQ(Capture.Resources.size(), 2u);
 		EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "allocated");
 		EXPECT_NE(Capture.Resources.front().PhysicalAllocationId, 0u);
-		EXPECT_EQ(DrawCounter.GetDrawCount(), 1u);
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Backend.IndirectOperations.size(), 2u);
 		EXPECT_EQ(Backend.IndirectOperations[0].second, 16u);

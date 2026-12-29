@@ -9,7 +9,7 @@ Last reviewed: 2026-12-19
 ## Ownership and input
 
 `FVolumetricCloudRenderer` owns cloud shader payloads, the optional-white
-weather fallback, timing/capture hooks, and composition. Spatial/composite
+weather fallback, and composition. Spatial/composite
 targets are frame-transient graph resources. RHI and VulkanRHI remain
 cloud-agnostic. Generic volume and 2D
 textures remain owned by their asset/render-resource producers.
@@ -86,35 +86,16 @@ allocator owns transient release. Committed temporal history remains view-owned.
 
 Per-view counters publish route and reason, dispatch and draw counts,
 primary/light sample budgets, active and retained target bytes, and composite
-draws. Timing and capture sinks receive the complete selected cloud target.
+draws.
 Optional producer unavailability disables clouds for that view. Failure of the
 shared graph allocation or required final output follows the frame-level abort
 contract rather than publishing a partial frame.
 
 ## Qualification
 
-`VolumetricCloudQualificationTests` runs the frozen 1280x720, 1920x1080,
-1919x1079-with-1601x901-fitted-viewport, and 1279x719-with-1101x623-fitted-viewport matrix. Each compute and forced-fragment
-route receives 30 warm-up frames and 120 timestamped frames. The test always
-requires compute/fragment agreement within 2/1024 per half-float channel,
-one dispatch or draw per route and bounded allocator retention. The spatial
-timer surrounds the production dispatch or draw. Only the 1920x1080 case
-on NVIDIA GeForce RTX 3090 with Vulkan 1.4.325 enforces a 12 ms compute
-median, a 32 ms compute p95 and a fragment median at most twice the compute
-median. Other devices report timings for observation only.
-
 Scene tests use the renderer's default settings. See the
 [cloud scene contract](VolumetricCloudSceneContract.md) for offscreen and
 windowed coverage.
-
-Run both executor lanes explicitly:
-
-```powershell
-$env:DURIN_RHI_EXECUTION='inline'
-.\DevTool.bat test VolumetricCloudQualificationTests
-$env:DURIN_RHI_EXECUTION='threaded'
-.\DevTool.bat test VolumetricCloudQualificationTests
-```
 
 ## Related documentation
 

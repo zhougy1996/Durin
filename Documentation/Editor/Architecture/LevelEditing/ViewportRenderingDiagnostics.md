@@ -115,7 +115,7 @@ has its own toggle. Cloud quality and cloud diagnostics are independent.
 The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
 
 Click the FPS button to toggle **Frame Summary**. The card shows [summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
-for frame interval, visibility, triangles and draw calls. The Mona toolbar
+for frame interval, visibility and triangles. The Mona toolbar
 reserves a fixed width for FPS so digit changes can repaint the label alone.
 The card overlays the top right of the scene without resizing the render
 target. Pointer input over the card stays outside scene navigation, selection,
@@ -176,7 +176,7 @@ an explicit pass dependency. In the [Mona inspector](../../../../Engine/Source/E
 wide diagrams separate graphics, compute and copy passes into lanes. Narrow
 diagrams label each pass in one column. Select a pass to inspect bindings
 and ranges below the splitter. Toggle **Resources** to see texture dimensions,
-buffer sizes and allocation outcomes. GPU visibility readback is polled only on the graph page.
+buffer sizes and allocation outcomes.
 
 Opening the panel without a capture requests the next frame once. If the
 viewport is hidden, show it to let the request complete. Later captures

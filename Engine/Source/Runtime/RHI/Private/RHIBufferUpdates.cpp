@@ -6,16 +6,6 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<uint64> LivePayloadBytes = 0;
-		std::atomic<uint64> PeakPayloadBytes = 0;
-		std::atomic<uint64> BackingLiveBytes = 0, BackingPeakBytes = 0, BackingCapacity = 0;
-
-		struct FPayloadAccountingGuard
-		{
-			uint64 Bytes = 0;
-			~FPayloadAccountingGuard() { LivePayloadBytes.fetch_sub(Bytes, std::memory_order_relaxed); }
-		};
-
 		auto ValidateUniformBufferLayout(const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage) -> bool
 		{
@@ -66,55 +56,10 @@ namespace Durin
 		}
 	}
 
-	auto GetBufferUploadStats() -> FRHIBufferUploadStats
-	{
-		return {LivePayloadBytes.load(std::memory_order_relaxed),
-			PeakPayloadBytes.load(std::memory_order_relaxed),
-			BackingLiveBytes.load(), BackingPeakBytes.load(), BackingCapacity.load()};
-	}
-
-	auto FRHIBufferUploadAccounting::RecordBackingAdmission(uint64 Bytes, uint64 Capacity, bool bAcquire) -> void
-	{
-		if (!bAcquire)
-		{
-			BackingLiveBytes.fetch_sub(Bytes);
-			BackingCapacity.fetch_sub(Capacity);
-			return;
-		}
-		BackingCapacity.fetch_add(Capacity);
-		const auto Live = BackingLiveBytes.fetch_add(Bytes) + Bytes;
-		auto Peak = BackingPeakBytes.load();
-		while (Peak < Live && !BackingPeakBytes.compare_exchange_weak(Peak, Live)) {}
-	}
-
-	FRHIBufferUploadAccounting::~FRHIBufferUploadAccounting()
-	{
-		LivePayloadBytes.fetch_sub(Bytes, std::memory_order_relaxed);
-	}
-
-	auto FRHIBufferUploadAccounting::Track(uint64 Bytes)
-		-> std::shared_ptr<const FRHIBufferUploadAccounting>
-	{
-		const uint64 Live = LivePayloadBytes.fetch_add(Bytes, std::memory_order_relaxed) + Bytes;
-		FPayloadAccountingGuard Guard{Bytes};
-		uint64 Peak = PeakPayloadBytes.load(std::memory_order_relaxed);
-		while (Peak < Live && !PeakPayloadBytes.compare_exchange_weak(
-			Peak, Live, std::memory_order_relaxed)) {}
-		auto Result = std::unique_ptr<FRHIBufferUploadAccounting>(new FRHIBufferUploadAccounting(Bytes));
-		Guard.Bytes = 0;
-		return std::shared_ptr<const FRHIBufferUploadAccounting>(std::move(Result));
-	}
-
 	auto FRHIBufferUploadData::Copy(FByteView Data)
 		-> std::shared_ptr<const FRHIBufferUploadData>
 	{
-		require(!Data.empty());
-		auto Result = std::shared_ptr<FRHIBufferUploadData>(new FRHIBufferUploadData);
-		Result->Accounting = FRHIBufferUploadAccounting::Track(Data.size());
-		Result->Size = Data.size();
-		Result->CopiedBytes = std::make_unique<std::byte[]>(Data.size());
-		std::memcpy(Result->CopiedBytes.get(), Data.data(), Data.size());
-		return Result;
+		return Take(FByteBuffer(Data.begin(), Data.end()));
 	}
 
 	auto FRHIBufferUploadData::Take(FByteBuffer Data)
@@ -122,7 +67,6 @@ namespace Durin
 	{
 		require(!Data.empty());
 		auto Result = std::shared_ptr<FRHIBufferUploadData>(new FRHIBufferUploadData);
-		Result->Accounting = FRHIBufferUploadAccounting::Track(Data.capacity());
 		Result->Size = Data.size();
 		Result->Owned = std::move(Data);
 		return Result;
@@ -203,7 +147,6 @@ namespace Durin
 		auto Upload = Data.empty() ? nullptr : FRHIBufferUploadData::Copy(Data);
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 		for (auto* Reference : References) Owners.emplace_back(Reference);
-		const auto Bytes = Data.size() + Owners.size() * sizeof(TRefCountPtr<FRHIResource>);
 		EnqueueLambda(EThreadFence::Enabled, [Buffer = TRefCountPtr<FRHIUniformBuffer>(Buffer),
 			Upload = std::move(Upload), Owners = std::move(Owners)]() mutable {
 			std::vector<FRHIResource*> References;
@@ -212,7 +155,7 @@ namespace Durin
 			Upload.reset();
 			Owners.clear();
 			Buffer = nullptr;
-		}, Bytes);
+		});
 	}
 
 }

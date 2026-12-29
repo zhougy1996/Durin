@@ -11,12 +11,9 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/InstanceCullingContext.h"
-#include "InstanceCullingCapture.h"
 #include "RDG/RDG.h"
 #include "Renderers/StaticMeshRenderer.h"
 
-#include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -33,9 +30,8 @@ namespace Durin
 			FStaticMeshRenderer& StaticMeshRenderer;
 			FMeshDrawCommandPassSet& MeshPasses;
 			const FSceneView& View;
-			const FSceneColorTiming& Timing;
 			void RenderBootstrap(FRHICommandListImmediate&, const FInstanceCullingDrawParams&);
-			auto RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FInstanceCullingDrawParams&) -> bool;
+			void RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FInstanceCullingDrawParams&);
 		};
 	} // namespace
 
@@ -106,7 +102,7 @@ namespace Durin
 
 	auto AddBaseScenePass(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
 	{
-		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.MeshPasses, Inputs.View, Inputs.Timing};
+		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.MeshPasses, Inputs.View};
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = Inputs.ViewUniform;
@@ -138,7 +134,6 @@ namespace Durin
 				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.Sky"), Sky, [Recorder](
 					FRHICommandListImmediate& Commands, const FBaseScenePassResources& Pass) mutable {
 					const auto& View = Recorder.View;
-					Recorder.Timing.BeginSceneColor(Commands);
 					RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
 					Recorder.StaticMeshRenderer.ExecutePass_RenderThread(Commands, Recorder.MeshPasses,
 						P::Sky, EMeshBasePass::Opaque, View, &Pass.InstanceCulling);
@@ -146,16 +141,9 @@ namespace Durin
 			}
 			SetGeometryParameters(*Parameters, !HasSky && !Inputs.bLoadSceneTextures);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters,
-				[Recorder, HasSky, Capture = Inputs.Capture](FRHICommandListImmediate& Commands,
+				[Recorder](FRHICommandListImmediate& Commands,
 					const FBaseScenePassResources& Pass) mutable {
-					if (!HasSky) Recorder.Timing.BeginSceneColor(Commands);
-					const bool bComplete = Recorder.RenderForwardScene_RenderThread(Commands, Pass.InstanceCulling);
-					Recorder.Timing.Finish(Commands);
-					if (Capture && bComplete)
-					{
-						const auto& Forward = std::as_const(Recorder.MeshPasses).Get(P::Forward);
-						Capture->IndirectDraws = Forward.GetInstanceCullingContext().GetIndirectArgs().size();
-					}
+					Recorder.RenderForwardScene_RenderThread(Commands, Pass.InstanceCulling);
 				}, Raster);
 		}
 		else
@@ -166,7 +154,6 @@ namespace Durin
 				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder](
 				FRHICommandListImmediate& Cmd, const FBaseScenePassResources& P) mutable {
-				Recorder.Timing.BeginSceneColor(Cmd);
 				Recorder.RenderBootstrap(Cmd, P.InstanceCulling);
 			}, Raster);
 		}
@@ -182,23 +169,21 @@ namespace Durin
 			RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, &DrawParams);
 	}
 
-	auto FBaseSceneRecorder::RenderForwardScene_RenderThread(
+	void FBaseSceneRecorder::RenderForwardScene_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FInstanceCullingDrawParams& DrawParams
-	) -> bool
+	)
 	{
 		check(IsInRenderingThread());
 		check(CommandList.IsInsideRenderPass());
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderScene");
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
-		bool bComplete = true;
 		for (const auto Bucket : {EMeshBasePass::Opaque, EMeshBasePass::Masked, EMeshBasePass::Translucent})
 		{
-			bComplete &= StaticMeshRenderer.ExecutePass_RenderThread(CommandList, MeshPasses,
+			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, MeshPasses,
 				RendererPrivate::EMeshPipelinePass::Forward, Bucket, View, &DrawParams);
 		}
-		return bComplete;
 	}
 } // namespace Durin
 

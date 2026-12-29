@@ -30,32 +30,7 @@ namespace Durin
 	class FRHICommandStorage;
 	struct FRHIReplayResources;
 	namespace RHIPrivate { class FTranslationExecutor; }
-	struct FRHIChildRecordingCounts;
 	struct FRHIChildPublication;
-
-	inline constexpr int32 DefaultMaxCommandsPerTranslate = 256;
-
-	// Install or remove only with replay drained. Report runs on the parent replay thread after execution is recorded.
-	struct FRHIRenderPassTranslationProbe
-	{
-		bool bForceSerial = false;
-		void (*Report)(FName Name, size_t Children, size_t NativeContexts, uint64 Draws, double Microseconds) = nullptr;
-		// Target RHI commands per job. Zero combines all compatible lists, negative splits every list.
-		int32 MaxCommandsPerTranslate = DefaultMaxCommandsPerTranslate;
-		// Optional concurrency probe, called inside each isolated primary translation.
-		std::function<void(size_t)> OnPrimary = {};
-		// Called on the producer just before waiting for unfinished recording work.
-		std::function<void()> OnRecordingWait = {};
-		// Observation after normal list destruction and before chain close.
-		enum class ERetiredList { Root, Prefix, Child };
-		std::function<void(ERetiredList)> OnListRetired = {};
-		// Positive deltas on allocation, negative on release. Arm for the full fixture lifetime.
-		std::function<void(int)> OnStorage = {};
-		std::function<void(int64)> OnBlockBytes = {};
-		// Last list index in the finalized primary chain, before ordered collection.
-		std::function<void(size_t)> OnPrimaryFinalized = {};
-	};
-	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 
 	// Immutable pass identity shared by the parent and every child recorder.
 	class FRHIParallelRenderPassInfo final
@@ -109,26 +84,15 @@ namespace Durin
 
 		// Stores an owned callable in the command arena. Captures must own every
 		// value they need when the callable eventually replays. Native work must
-		// retain its own GPU dependencies beyond that CPU batch. Callers must report
-		// heap storage exclusively owned by the capture so queue byte limits remain
-		// accurate; retained external resource objects are not payload bytes.
+		// retain its own GPU dependencies beyond that CPU batch.
 		template<typename CallableType>
-		requires std::is_trivially_copyable_v<std::remove_cvref_t<CallableType>>
 		auto EnqueueLambda(CallableType&& Callable) -> void
 		{
-			EnqueueLambda(std::forward<CallableType>(Callable), 0);
+			EnqueueLambda(EThreadFence::Disabled, std::forward<CallableType>(Callable));
 		}
 
 		template<typename CallableType>
-		auto EnqueueLambda(
-			CallableType&& Callable,
-			size_t OwnedPayloadBytes) -> void
-		{
-			EnqueueLambda(EThreadFence::Disabled, std::forward<CallableType>(Callable), OwnedPayloadBytes);
-		}
-
-		template<typename CallableType>
-		auto EnqueueLambda(EThreadFence ThreadFence, CallableType&& Callable, size_t OwnedPayloadBytes) -> void
+		auto EnqueueLambda(EThreadFence ThreadFence, CallableType&& Callable) -> void
 		{
 			using FStoredCallable = std::remove_cvref_t<CallableType>;
 			static_assert(std::is_invocable_r_v<void, FStoredCallable&>);
@@ -138,22 +102,12 @@ namespace Durin
 				auto Execute(FRHICommandListBase&) -> void { std::invoke(Function); }
 			};
 			auto* Node = ConstructCommand<FLambdaCommand>(ECommandAccess::Serial, std::forward<CallableType>(Callable));
-			CommitCommand(*Node, sizeof(FStoredCallable), OwnedPayloadBytes);
+			CommitCommand(*Node);
 			if (ThreadFence == EThreadFence::Enabled) MarkMutationFence();
 		}
 
 		RHI_API auto IsRecording() const -> bool;
-		// Recorder owner only. Commands cover the current segment, draws accumulate across seals.
-		// Polling returns no value until every contributing child has published its counts.
-		RHI_API auto TryGetNumRecordedCommands() const -> std::optional<size_t>;
-		RHI_API auto TryGetNumRecordedDrawCommands() const -> std::optional<uint64>;
-		// Producers must be able to finish independently. Neither read waits for PSOs or replay.
-		RHI_API auto WaitAndGetNumRecordedCommands() const -> size_t;
-		RHI_API auto WaitAndGetNumRecordedDrawCommands() const -> uint64;
 		auto IsInsideRenderPass() const -> bool { return bool(ActiveRenderPass); }
-		auto GetDiagnosticRegionDepth() const -> uint32 { return DiagnosticRegionDepth; }
-		RHI_API static auto GetInvalidDiagnosticRegionCount() -> uint64;
-		RHI_API static auto ResetInvalidDiagnosticRegionCount() -> void;
 
 		// Select one execution pipeline (or None) and return the previous selection.
 		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline;
@@ -234,7 +188,7 @@ namespace Durin
 
 		enum class ECommandAccess : uint8 { Serial, Graphics, Primary, Transfer };
 		RHI_API auto AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*;
-		RHI_API auto CommitCommand(FRHICommandBase& Command, size_t PayloadSize, size_t OwnedPayloadBytes) -> void;
+		RHI_API auto CommitCommand(FRHICommandBase& Command) -> void;
 
 		template<typename CommandType, typename... ArgumentTypes>
 		auto ConstructCommand(ECommandAccess Access, ArgumentTypes&&... Arguments) -> TRHICommand<CommandType>*
@@ -249,10 +203,7 @@ namespace Durin
 		auto RecordCommand(ArgumentTypes&&... Arguments) -> CommandType*
 		{
 			auto* Node = ConstructCommand<CommandType>(Access, std::forward<ArgumentTypes>(Arguments)...);
-			size_t OwnedPayloadBytes = 0;
-			if constexpr (requires(const CommandType& Command) { Command.GetOwnedPayloadBytes(); })
-				OwnedPayloadBytes = Node->Payload.GetOwnedPayloadBytes();
-			CommitCommand(*Node, sizeof(CommandType), OwnedPayloadBytes);
+			CommitCommand(*Node);
 			return &Node->Payload;
 		}
 		RHI_API auto MarkMutationFence() -> void;
@@ -269,7 +220,6 @@ namespace Durin
 		{
 			RecordCommand<CommandType, ECommandAccess::Graphics>(std::forward<ArgumentTypes>(Arguments)...);
 		}
-		static auto RecordInvalidDiagnosticRegion() -> void;
 		friend auto PipelineStateCache::GetAndOrCreateGraphicsPipelineState(FRHICommandList&,
 			const FGraphicsPipelineStateInitializer&, FName) -> FGraphicsPipelineStateRef;
 		friend auto PipelineStateCache::GetAndOrCreateComputePipelineState(FRHIComputeCommandList&,
@@ -327,8 +277,6 @@ namespace Durin
 		uint32 DiagnosticRegionDepth = 0;
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
 		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;
-		mutable uint64 NumRecordedDrawCommands = 0;
-		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
 		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
@@ -471,7 +419,6 @@ namespace Durin
 		auto ValidateIndirectDrawRecording(const char* OperationName, FRHIBuffer* ArgumentBuffer,
 			uint64 Offset, size_t ArgumentSize) -> void;
 		auto ApplyGraphicsStaticSlots() -> void;
-		auto CountRecordedDrawCommand() -> void;
 
 		friend class FRHISubCommandList;
 		friend class FRHICommandListExecutor;
@@ -656,32 +603,26 @@ namespace Durin
 		RHI_API auto GetLastSubmittedSerial() const -> uint64;
 		RHI_API auto GetCompletedSerial() const -> uint64;
 		RHI_API auto GetFrameNumber() const -> uint64;
-		RHI_API auto GetStats() const -> FRHICommandListExecutorStats;
 		RHI_API auto SetThreadedMode(FRHIThread& InRHIThread) -> void;
 		RHI_API auto SetInlineMode() -> void;
 		// Runs one ordered operation on the active replay owner. Threaded callers
 		// block for the exact queue serial; inline diagnostics execute locally.
-		// Callers report heap storage exclusively owned by the queued callback so
-		// the RHI queue accounts it together with command payloads.
 		RHI_API auto ExecuteSynchronousOperation(
 			bool bFlushRecordedCommands,
-			std::function<void()> Operation,
-			size_t OwnedPayloadBytes = 0) -> void;
+			std::function<void()> Operation) -> void;
 
 	private:
 		class FState;
 
 		auto Dispatch(ERHISubmitFlags SubmitFlags) -> Tasks::FTask;
 		auto PrepareSynchronousOperation(bool bFlushRecordedCommands) -> void;
-		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
-			size_t OwnedPayloadBytes = 0) -> FRHICommandListFence;
+		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation) -> FRHICommandListFence;
 		auto QueueCommandList(FRHICommandList::FOwner CommandList) -> void;
 		auto SealImmediateSegment() -> void;
 		auto WaitForCompletion(const Tasks::FTask& Completion) const -> void;
 		auto ExecuteSynchronousContextOperation(
 			bool bFlushRecordedCommands,
-			std::function<void(IRHICommandContext&)> Operation,
-			size_t OwnedPayloadBytes = 0) -> void;
+			std::function<void(IRHICommandContext&)> Operation) -> void;
 		std::unique_ptr<FState> State;
 		FRHICommandListImmediate CommandListImmediate;
 

@@ -12,7 +12,6 @@
 #include "RHICommandList.h"
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Rendering/MeshGeometryRecord.h"
 
 #include "DynamicRHI.h"
@@ -238,7 +237,6 @@ namespace Durin::RendererPrivate
 		// Uniform publication belongs to the render thread. Binding failures never retry another material.
 		const auto& Cache = Proxy.GetUniformExpressionCache();
 		const auto* Map = Material.GetShaderMapToUse();
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->MaterialChecks;
 		const auto Uniform = Cache.GetRetainedUniformRange(Map);
 		if (!Uniform.Buffer) return true;
 		std::vector<FRHIUniformBufferRange> Collections;
@@ -251,7 +249,6 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::TryGetMeshShaders(const FMaterial& Material, const FVertexFactoryType& Factory,
 		const FMaterialShaderTypes& Types, FMaterialShaders& Shaders) -> bool
 	{
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->ShaderSelections;
 		return Material.TryGetShaders(Types, &Factory, Shaders);
 	}
 
@@ -292,7 +289,6 @@ namespace Durin::RendererPrivate
 		require(DrawListContext && BatchElementMask);
 		if (size_t(std::bit_width(BatchElementMask)) > Mesh.GetNumElements())
 			return false;
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->Pipelines;
 		auto* Vertex = Shaders.GetMeshShader(EShaderFrequency::Vertex);
 		auto* Fragment = Shaders.GetMeshShader(EShaderFrequency::Fragment);
 		FGraphicsMinimalPipelineStateInitializer State{.PrimitiveTopology = Mesh.GetTopology(), .RenderState = RenderState};
@@ -308,7 +304,6 @@ namespace Durin::RendererPrivate
 		if (GetPass() == EMeshPipelinePass::ShadowDepth)
 			Shared.DepthBias = {DirectionalShadowDepthBiasConstant, DirectionalShadowDepthBiasSlope, DirectionalShadowDepthBiasClamp};
 		const auto& VertexLayout = Vertex->GetMaterialBindingLayout();
-		if (auto* Counts = GetMeshWorkCounts()) Counts->RecordBinding(&VertexLayout);
 		if (!PrepareCompiledSurfaceMaterial(VertexLayout, Uniform, {}, Collections,
 			Shared.VertexBindings.Parameters)) return false;
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();

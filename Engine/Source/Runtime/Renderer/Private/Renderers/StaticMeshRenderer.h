@@ -3,8 +3,6 @@
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassProcessor.h"
 
-#include "Renderers/SceneRendererProfiling.h"
-
 #include "Misc/CoreTypes.h"
 #include "RendererAPI.h"
 #include "Renderers/MeshRenderPreparationCommon.h"

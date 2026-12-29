@@ -102,7 +102,7 @@ namespace Durin
 			<< "resident_pipeline_cache=cold per lifetime; persisted_driver_cache=default and uncontrolled\n";
 		WriteCreationHost(Manifest);
 		std::ofstream Frames(Output / "frames.csv");
-		Frames << "round,frame,producer_begin_ns,render_begin_ns,render_end_ns,gpu_complete_ns,producer_complete_ns,prewarm_trigger_ns,synchronous_operations,submission_serials,graphics_native,compute_native,queue_entries_peak,queue_payload_peak"
+		Frames << "round,frame,producer_begin_ns,render_begin_ns,render_end_ns,gpu_complete_ns,producer_complete_ns,prewarm_trigger_ns,submission_serials,graphics_native,compute_native"
 			<< CreationMemoryColumns << ",replay_complete_ns\n";
 		std::vector<FByteBuffer> FrozenShaders;
 		std::vector<uint64> FirstFrameNanoseconds;
@@ -159,7 +159,7 @@ namespace Durin
 			for (uint32 Frame = 0; Frame <= 120; ++Frame)
 			{
 				std::array<uint64, 4> RenderTimes{};
-				const auto Before = GCommandListExecutor.GetStats();
+				const auto BeforeSerial = GCommandListExecutor.GetLastSubmittedSerial();
 				const auto CacheBefore = GDynamicRHI->RHIGetPipelineCacheStatistics();
 				FCreationMemorySampler MemorySampler;
 				const auto ProducerStart = VulkanCreationTimestamp();
@@ -194,13 +194,10 @@ namespace Durin
 				ASSERT_TRUE(Memory.bAvailable);
 				Frames << Round << ',' << Frame << ',' << ProducerStart << ',' << RenderTimes[0] << ','
 					<< RenderTimes[1] << ',' << RenderTimes[2] << ',' << ProducerEnd << ',' << PrewarmTrigger;
-				const auto After = GCommandListExecutor.GetStats();
 				const auto CacheAfter = GDynamicRHI->RHIGetPipelineCacheStatistics();
-				Frames << ',' << After.SynchronousOperationCount - Before.SynchronousOperationCount
-					<< ',' << After.LastSubmittedSerial - Before.LastSubmittedSerial
+				Frames << ',' << GCommandListExecutor.GetLastSubmittedSerial() - BeforeSerial
 					<< ',' << CacheAfter.GraphicsPipelines.NativeCreations - CacheBefore.GraphicsPipelines.NativeCreations
-					<< ',' << CacheAfter.ComputePipelines.NativeCreations - CacheBefore.ComputePipelines.NativeCreations
-					<< ',' << After.PeakQueueEntryCount << ',' << After.PeakQueuePayloadBytes;
+					<< ',' << CacheAfter.ComputePipelines.NativeCreations - CacheBefore.ComputePipelines.NativeCreations;
 				WriteCreationMemorySample(Frames, Memory); Frames << ',' << RenderTimes[3] << '\n';
 				if (Frame == 0 || Frame == 120)
 				{

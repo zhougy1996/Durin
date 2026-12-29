@@ -23,9 +23,7 @@
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
-#include "Misc/Time.h"
 #include "RHICommandList.h"
 #include "Scene.h"
 #include "Resources/RenderTargetLayouts.h"
@@ -69,12 +67,9 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager,
-		FInstanceCullingCapture* Capture) -> bool
+	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool
 	{
 		if (!FamilyPipelineState.SceneColorRoute) return false;
-		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
-		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !PostProcess::AddFamilyClearPass(Graph, Commands, SharedResources.FullscreenGeometry, Views, SceneTextures.Color, SceneTextures.Depth))
@@ -98,10 +93,8 @@ namespace Durin
 			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent);
 		}
 
-		const auto CaptureForView = [Capture](size_t Index) { return Index == 0 ? Capture : nullptr; };
 		const auto SetViewScope = [&](size_t Index) {
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			Graph.SetDrawCounter(Views[Index].DrawCounter);
 		};
 
 		InstanceCullingManager.BeginDeferredCulling();
@@ -111,7 +104,7 @@ namespace Durin
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
 			if (!AddLightGridPass(Graph, View, SortedLights)) return false;
-			AddBasePasses(Graph, Commands, Index, CaptureForView(Index));
+			AddBasePasses(Graph, Commands, Index);
 			if (View.GBufferOutput.Textures)
 				for (const auto& Extension : Extensions)
 					Extension->PostRenderBasePass_RenderThread(Graph, View, View.GBufferOutput);
@@ -126,7 +119,7 @@ namespace Durin
 			auto& View = Views[Index];
 			SetViewScope(Index);
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			if (!AddLightingPasses(Graph, Commands, View, SortedLights, CaptureForView(Index))) return false;
+			if (!AddLightingPasses(Graph, Commands, View, SortedLights)) return false;
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -137,36 +130,30 @@ namespace Durin
 			if (!AddOutputPasses(Graph, Commands, View, static_cast<uint32>(Index))) return false;
 			for (const auto& Extension : Extensions) Extension->PostRenderView_RenderThread(Graph, View, OutputTexture);
 		}
-		Graph.SetDrawCounter(nullptr);
 		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
 		for (const auto& Extension : Extensions) Extension->PostRenderViewFamily_RenderThread(Graph, Family, OutputTexture);
-		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
 	}
 
 	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		size_t ViewIndex, FInstanceCullingCapture* Capture) -> void
+		size_t ViewIndex) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeBasePass");
 		auto& View = Views[ViewIndex];
-		FGBufferFeedback* Feedback = nullptr;
-		if (SceneTextures.GBuffer && (View.Visibility.PendingTests || Capture))
-		{
-			Feedback = Graph.AllocObject<FGBufferFeedback>();
-			Feedback->Capture = Capture;
-		}
+		auto* Feedback = SceneTextures.GBuffer && View.ViewState && View.Visibility.PendingTests
+			? Graph.AllocObject<FGBufferFeedback>() : nullptr;
 		View.GBufferOutput = AddGBufferPasses(Graph, { .View = View, .ViewUniform = View.GetShaderParameters(),
 			.SceneUniform = SceneUniforms.GetBuffer(Graph),
 			.MeshPasses = View.MeshPasses,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.bLoadColors = ViewIndex != 0, .Feedback = Feedback});
-		if (Feedback && View.Visibility.PendingTests && View.ViewState)
+		if (Feedback)
 			View.ViewState->HZBOcclusionTester.Submit(Graph, Commands, View.GBufferOutput,
 				*Feedback, std::move(View.Visibility.PendingTests));
 	}
 
 	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		const FSortedLightSetSceneInfo& SortedLightSet, FInstanceCullingCapture* Capture) -> bool
+		const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
 		const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
@@ -254,14 +241,13 @@ namespace Durin
 			}
 			View.AmbientOcclusion = PassLighting.Composition.GroundTruthAmbientOcclusionResolved->Texture;
 		}
-		View.SceneColorTiming.Setup(bDeferredSceneColor);
 		const auto ViewUniform = View.GetShaderParameters();
 		const auto BaseSceneOutput = AddBaseScenePass(Graph, { .View = View, .ViewUniform = ViewUniform,
-			.SceneUniform = SceneUniform, .BasePass = BasePass, .Timing = View.SceneColorTiming,
+			.SceneUniform = SceneUniform, .BasePass = BasePass,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.MeshPasses = View.MeshPasses,
-			.bDeferredSceneColor = bDeferredSceneColor, .Capture = Capture});
+			.bDeferredSceneColor = bDeferredSceneColor});
 		if (!BaseSceneOutput)
 		{
 			View.SceneResult = BaseSceneOutput.error();

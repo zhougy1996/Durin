@@ -653,23 +653,9 @@ The recorder bounds each argument index by the published view range.
 
 Mesh submission reports whether all commands succeeded. A failed range
 marks parallel recording incomplete without stopping other ranges.
-The RHI counts recorded draws for the view summary.
-After successful submission, graph capture reads the indirect argument
-count from the primary view's GBuffer or forward pass. Other receiver
-passes use direct draws. Each indirect group owns one argument,
-even if GPU culling rejects all its instances. Direct fallback exposes no
-arguments. Only visibility readback requires copy-source usage on the GPU
-culling buffers.
-
-When GPU culling runs for a captured GBuffer, the GBuffer schedules a rooted
-copy pass after drawing. Incomplete submission or an empty candidate set
-cancels the readback. The copy declares the shared argument buffer for transfer
-reads and uses the published byte offset and size for this view.
-`FInstanceCullingReadback` snapshots the expected arguments before the graph
-releases the culling context. The family capture retains the readback via
-`PollVisibility`, which validates the argument layout and per-group instance
-counts once and caches the result. Polling never waits for GPU completion.
-See [buffer readback](../RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-buffer-readback).
+Each indirect group owns one argument even when GPU culling rejects all
+its instances. Direct fallback uses the original instance ranges. Graph
+capture leaves batch boundaries and buffer usage unchanged.
 
 ## Instance Culling Contexts
 
@@ -688,10 +674,7 @@ the family's capability snapshot and prepares both kernels once on success.
 Unsupported hardware and unavailable resources retain direct submission.
 Only successful GPU preparation snapshots a view in RDG.
 
-The context enables visibility observation only for requested GBuffer
-culling on generated work. Observation requests copy usage before candidate counts are known. Collecting
-counters alone does not require a readback. Other entries prepare
-independent direct streams. Standalone capture and
+Standalone capture and
 picking dispatch their own pass with merging disabled. Every scheduled entry exclusively
 owns its embedded context. Successful dispatch moves the selected value
 into the pass once. The graph binding guards against repeat dispatch.
@@ -808,14 +791,7 @@ compute resources. During `EndInitViews`, all family uploads are queued before
 Draw setup supplies receiver views and directional shadow caster views.
 Only the selected mesh pass can generate IDs on the GPU. Other passes
 use ordered direct IDs in their own contexts. Setup uses the command's draw
-arguments and scene address to choose indirect submission. The context
-freezes visibility observation during setup. Observed batches allow copies
-from both the indirect argument and visible ID buffers. GBuffer observation
-reads only arguments. The Vulkan dispatch test submits cached visible commands
-through mesh pass setup and reads back both IDs and indexed arguments. Its
-large dispatch replay (recorded in `2ca325e4a:Documentation/Plans/UE58RendererFrameFlow.md`)
-uses native device limits and compares an explicit phase split with one
-merged phase. Input generation and pass setup finish before timing begins.
+arguments and scene address to choose indirect submission.
 Each cascade uses its own context with visibility tests disabled. The existing
 CPU caster selection, winding, LOD and depth bias determine the shadow draws.
 The pass owns its final command mapping through the last serial or parallel
@@ -844,8 +820,8 @@ in an instance culling result. Durin has no caller for that separate output.
 
 Durin binds both shared buffers when the consumer registers its graph-owned
 draw parameters. Each batch holds the context, its setup task and a reference
-to the embedded CPU result. Resource declarations stay fixed. The raster and
-readback passes consume that same result after resource resolution.
+to the embedded CPU result. Resource declarations stay fixed. Raster passes
+consume the result after resource resolution.
 
 During resource resolution, merge waits for setup, applies capacity limits
 and writes the instance and indirect argument byte intervals directly into
@@ -869,11 +845,6 @@ the same stream layout with the IDs expanded on the CPU.
 
 The context keeps the initial indirect arguments. Compute passes consume
 the merged buffers and group counts without writing back to contexts.
-Visibility candidate count is the Generic instance count when culling is
-enabled and zero otherwise. The copy pass depends on GBuffer. It copies expected
-arguments from the context into the query only after successful draws.
-Once recorded, the query may outlive the graph and the view. Only the RHI
-readback and query data are needed to resolve counts.
 Setup validates scene IDs and uses the same bucket boundaries as CPU
 instancing. An eligible unbucketed draw receives its own indirect argument.
 Dense or sparse ISM ranges within that draw share the argument. Intervening
@@ -925,15 +896,14 @@ Each bin hands its ordered segments to the [upload payload](../RHI/RHIResourceVi
 without revisiting the contexts. The payload owns the allocations until
 replay or cancellation. The backend copies Generic packed items and encodes
 UnCulled scene IDs directly into one contiguous GPU table per populated bin.
-Per-view instance counts remain available for raster ranges and statistics.
+Per-view instance counts determine raster ranges.
 The merged view table uses the same base indices as the draw parameters.
-Readback uses the raster pass's indirect range.
 Within each view, `Generic` uses the prefix for indirect draws and
 `UnCulled` writes directly into the remaining slots in draw order. Only
-`Generic` consumes indirect arguments or contributes to visibility counts.
+`Generic` consumes indirect arguments.
 Draw offsets are relative to the receiver or cascade slice. With visibility tests disabled, setup
-fills indirect instance counts from the admitted ranges and sets the visibility
-candidate count to zero. The shader writes both intervals in order.
+fills indirect instance counts from the admitted ranges. The shader writes
+both intervals in order.
 
 Each pass context contains two load balancers. The Generic
 builder splits ranges at batch boundaries and coalesces adjacent rows
@@ -961,8 +931,7 @@ for 64 singletons. Two or three items use a short search. Larger mixed
 batches distribute item indices by a group-shared prefix maximum. Padding
 lanes participate in barriers before checking the item length. Only
 visibility-tested lanes decode the 18-float4 instance ABI and high/low
-origins. Primary-view graph capture reports local direct GBuffer submissions
-and indirect draws, including ID generation with visibility tests disabled.
+origins.
 
 Setup selects direct submission for unavailable resources, unrepresentable
 view parameters and groups outside encoding limits. RDG establishes

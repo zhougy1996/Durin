@@ -11,7 +11,6 @@
 
 namespace Durin
 {
-	struct FInstanceCullingCapture;
 	struct FMeshDrawCommandPassSet;
 	struct FSceneView;
 
@@ -23,7 +22,6 @@ namespace Durin
 
 	struct FGBufferFeedback
 	{
-		FInstanceCullingCapture* Capture = nullptr;
 		bool bDrawsComplete = false;
 	};
 

@@ -138,8 +138,6 @@ namespace Durin::RendererPrivate
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { WaitForSetupTask(); return InstanceCullingContext.GetBasePassRange(Bucket); }
 		RENDERER_API auto AddCachedMeshDrawCommand(FVisibleMeshDrawCommand Draw,
 			std::optional<std::array<float, 3>> Bias = {}) -> void;
-		auto GetInstanceCullingContext() -> FInstanceCullingContext& { return InstanceCullingContext; }
-		auto GetInstanceCullingContext() const -> const FInstanceCullingContext& { return InstanceCullingContext; }
 		RENDERER_API auto Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
 			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
 		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,

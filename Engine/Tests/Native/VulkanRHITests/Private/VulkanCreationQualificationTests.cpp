@@ -318,7 +318,7 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(InitialData, Output / "initial-data.bin"));
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Compiled.CompiledShaders[0].GetShaderCode().GetCode(), Output / "Shader0.spv"));
 		std::ofstream Rounds(Output / "rounds.csv");
-		Rounds << "round,creation_ns,upload_record_ns,upload_wait_ns,synchronous_operations,queue_entries_peak,queue_payload_peak"
+		Rounds << "round,creation_ns,upload_record_ns,upload_wait_ns"
 			<< CreationMemoryColumns << '\n';
 		std::ofstream Host(Output / "device.txt");
 		WriteCreationHost(Host);
@@ -333,7 +333,6 @@ namespace Durin::VulkanRHI
 			std::array<FShaderResourceViewRHIRef, 64> BufferViews;
 			std::array<FShaderResourceViewRHIRef, 64> TextureViews;
 			std::array<FVertexDeclarationRHIRef, 64> Declarations;
-			const auto Before = GCommandListExecutor.GetStats();
 			FCreationMemorySampler MemorySampler;
 			const auto Start = VulkanCreationTimestamp();
 			const auto& Shader = Compiled.CompiledShaders[0].GetShaderCode();
@@ -375,10 +374,8 @@ namespace Durin::VulkanRHI
 			const auto UploadReady = VulkanCreationTimestamp();
 			const auto Memory = MemorySampler.Stop();
 			EXPECT_TRUE(Memory.bAvailable);
-			const auto After = GCommandListExecutor.GetStats();
 			Rounds << Round << ',' << Created - Start << ',' << UploadRecorded - UploadStart << ','
-				<< UploadReady - UploadRecorded << ',' << After.SynchronousOperationCount - Before.SynchronousOperationCount
-				<< ',' << After.PeakQueueEntryCount << ',' << After.PeakQueuePayloadBytes;
+				<< UploadReady - UploadRecorded;
 			WriteCreationMemorySample(Rounds, Memory);
 			Rounds << '\n';
 			BufferViews = {}; TextureViews = {}; Shaders = {}; Samplers = {};

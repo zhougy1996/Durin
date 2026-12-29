@@ -43,7 +43,6 @@ namespace Durin
 		std::vector<FTextureCapture> TextureCaptures;
 		bool bInCapturePass = false;
 		std::string NameScope;
-		FRHIDrawCounter* DrawCounter = nullptr;
 		auto Qualify(std::string_view Name) const -> std::string
 		{
 			return Name.empty() || NameScope.empty() ? std::string(Name) : std::format("{}/{}", NameScope, Name);

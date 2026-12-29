@@ -96,10 +96,9 @@ distinct logical view objects.
 `FRHICommandListBase::BeginDiagnosticRegion` and `EndDiagnosticRegion` record
 owned names and replay identically inline or on the RHI thread. Names and nesting
 depth do not gate admission. Empty names use `Unnamed`; Vulkan bounds native names
-to 255 UTF-8 bytes at a code-point boundary. An unmatched end increments the
-saturating invalid-region observation and records no command, including in Shipping.
-Finishing a regular or render-pass subcommand list with open regions records one
-invalid-region observation and appends the matching ends before sealing. Thus a
+to 255 UTF-8 bytes at a code-point boundary. The recorder ignores unmatched
+ends in all builds, including Shipping. Regular and render-pass subcommand lists
+append matching ends for any open regions before sealing. A
 child cannot close or leak regions into its parent. Immediate-list regions may
 remain open across dispatch, regular-list insertion, and GPU submissions on the
 same physical queue; names remain owned by the backend logical stack after replay.
@@ -225,12 +224,11 @@ thread. It composes each existing authority once and never waits for GPU work:
 | Section | Authority and stable meaning |
 | --- | --- |
 | Availability | requested/supported/active diagnostic configuration |
-| Executor | existing command executor counters, serials, backlog, and queue peaks |
 | Graphics cache | existing capacities, occupancy, hits/misses, native creation, eviction/failure, descriptor and persistence observations |
 | Memory | existing allocation classes, heap budgets, transfer/wait pressure, arena gauges, and native retirement |
 | Completion | submitted/completed tokens, pending submissions, successful and failed native buffers, total and maximum completion latency |
 | Messages | saturating severity/type, truncation, and recursion-drop counters |
-| Naming/regions | naming/label attempts, failures/skips, invalid regions, active depth, and high-water |
+| Naming/regions | naming/label attempts, failures/skips, active depth, and high-water |
 | Timing | fixed capacity, allocated pages, live/pending/ready intervals, high-water, failure/reuse/poll/result/overflow counters |
 
 On Metal, heap zero reports `currentAllocatedSize` and
@@ -260,8 +258,8 @@ the value structs remain the machine-readable contract and no per-frame log is
 emitted by default.
 
 `RHIResetDiagnosticStatistics` delegates to reset-capable authorities on the
-same owner thread. It preserves diagnostic availability, executor lifetime
-statistics, cache capacity/occupancy, heap budgets, live allocations and arena
+same owner thread. It preserves diagnostic availability,
+cache capacity/occupancy, heap budgets, live allocations and arena
 bytes, completion tokens and pending work, active region depth, timing pages,
 and live/pending/ready queries. Interval counters clear; high-water values
 restart from their corresponding live gauge. Repeated snapshots do not change
@@ -285,7 +283,7 @@ does not synthesize those driver results and records that limitation honestly.
 
 Conformance requires identical functional bytes/pixels and ordering in inline
 and threaded modes. Optional diagnostic activation and measured timing values
-may differ. Stress observations must remain within declared executor, cache,
+may differ. Stress observations must remain within declared cache,
 arena, query, and viewport ownership bounds.
 
 ## Shutdown

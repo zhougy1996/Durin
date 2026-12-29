@@ -329,7 +329,7 @@ namespace Durin::VulkanRHI
 		EXPECT_TRUE(bool(State.AccessMask2 & vk::AccessFlagBits2::eShaderRead));
 	}
 
-	TEST(FVulkanResourceTransitionTests, GraphicsPrimariesEncodeInterleavedBarriersAndCopiesInEitherOrder)
+	TEST(FVulkanResourceTransitionTests, GraphicsPrimariesEncodeInterleavedBarriersAndCopies)
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
@@ -340,52 +340,50 @@ namespace Durin::VulkanRHI
 				constexpr auto Read = ERHIAccess::TransferRead;
 				constexpr auto Sample = ERHIAccess::GraphicsShaderRead;
 				constexpr auto Discard = ERHIAccess::Discard;
-				for (auto Order : {EPrimaryOrder::BFirst, EPrimaryOrder::AFirst, EPrimaryOrder::Combined, EPrimaryOrder::Serial})
-				{
-					SCOPED_TRACE(Mode);
-					SCOPED_TRACE(int(Order));
-					auto MakeBuffer = [](const char* Name) {
-						return RHICreateBuffer(FRHIBufferCreateDesc::Create(Name, 32, 4,
-							EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
-					};
-					auto Source = MakeBuffer("ParallelSource");
-					auto Middle = MakeBuffer("ParallelMiddle");
-					auto Output = MakeBuffer("ParallelOutput");
-					auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D("ParallelTarget", 4, 1,
-						EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy |
-							ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
-					ASSERT_TRUE(Source && Middle && Output && Texture);
-					const std::array<uint32, 4> Expected{0x01234567, 0x89abcdef, 0x76543210, 0xfedcba98};
-					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					Commands.WriteBuffer(Source, 8, std::as_bytes(std::span{Expected}));
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Middle, Discard, Write),
-						FRHITransitionInfo::Whole(Output, Discard, Write), FRHITransitionInfo::Whole(Texture, Discard, Write)});
-					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				SCOPED_TRACE(Mode);
+				auto MakeBuffer = [](const char* Name) {
+					return RHICreateBuffer(FRHIBufferCreateDesc::Create(Name, 32, 4,
+						EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
+				};
+				auto Source = MakeBuffer("ParallelSource");
+				auto Middle = MakeBuffer("ParallelMiddle");
+				auto Output = MakeBuffer("ParallelOutput");
+				auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D("ParallelTarget", 4, 1,
+					EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy |
+						ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
+				ASSERT_TRUE(Source && Middle && Output && Texture);
+				const std::array<uint32, 4> Expected{0x01234567, 0x89abcdef, 0x76543210, 0xfedcba98};
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				Commands.WriteBuffer(Source, 8, std::as_bytes(std::span{Expected}));
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Middle, Discard, Write),
+					FRHITransitionInfo::Whole(Output, Discard, Write), FRHITransitionInfo::Whole(Texture, Discard, Write)});
+				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 
-					FRHICommandList A, B;
-					A.SwitchPipeline(ERHIPipeline::Graphics);
-					A.TransitionInternal(std::array{FRHITransitionInfo{Source, Write, Read},
-						FRHITransitionInfo::Whole(Texture, Write, Sample)});
-					A.CopyBuffer(Source, Middle, std::array{FRHIBufferCopyRegion{8, 12, 16}});
-					A.TransitionInternal({Source, Read, Write});
-					A.FinishRecording();
-					B.SwitchPipeline(ERHIPipeline::Graphics);
-					B.TransitionInternal(std::array{FRHITransitionInfo{Middle, Write, Read},
-						FRHITransitionInfo::Whole(Texture, Sample, Write)});
-					B.CopyBuffer(Middle, Output, std::array{FRHIBufferCopyRegion{12, 4, 16}});
-					B.TransitionInternal({Output, Write, Read});
-					B.FinishRecording();
+				FRHICommandList A, B;
+				A.SwitchPipeline(ERHIPipeline::Graphics);
+				A.TransitionInternal(std::array{FRHITransitionInfo{Source, Write, Read},
+					FRHITransitionInfo::Whole(Texture, Write, Sample)});
+				A.CopyBuffer(Source, Middle, std::array{FRHIBufferCopyRegion{8, 12, 16}});
+				A.TransitionInternal({Source, Read, Write});
+				A.FinishRecording();
+				B.SwitchPipeline(ERHIPipeline::Graphics);
+				B.TransitionInternal(std::array{FRHITransitionInfo{Middle, Write, Read},
+					FRHITransitionInfo::Whole(Texture, Sample, Write)});
+				B.CopyBuffer(Middle, Output, std::array{FRHIBufferCopyRegion{12, 4, 16}});
+				B.TransitionInternal({Output, Write, Read});
+				B.FinishRecording();
 
-					SubmitPrimaryPair(std::move(A), std::move(B), Order);
-					EXPECT_EQ(Output->GetTrackedAccess().Access, Write);
-					Commands.CopyBufferToTexture(Output, Texture, std::array{FRHIBufferTextureCopyRegion{
-						.BufferOffset = 4, .TextureExtent = {4, 1, 1}}});
-					Commands.Transition({Texture, Write, Sample});
-					FByteBuffer Actual;
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
-					const auto Bytes = std::as_bytes(std::span{Expected});
-					EXPECT_EQ(Actual, FByteBuffer(Bytes.begin(), Bytes.end()));
-				}
+				Commands.QueueCommandList(std::move(A));
+				Commands.QueueCommandList(std::move(B));
+				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				EXPECT_EQ(Output->GetTrackedAccess().Access, Write);
+				Commands.CopyBufferToTexture(Output, Texture, std::array{FRHIBufferTextureCopyRegion{
+					.BufferOffset = 4, .TextureExtent = {4, 1, 1}}});
+				Commands.Transition({Texture, Write, Sample});
+				FByteBuffer Actual;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
+				const auto Bytes = std::as_bytes(std::span{Expected});
+				EXPECT_EQ(Actual, FByteBuffer(Bytes.begin(), Bytes.end()));
 			});
 		}
 	}
@@ -410,14 +408,9 @@ namespace Durin::VulkanRHI
 			List.TransitionInternal({Buffer, Write, Read});
 			List.TransitionInternal({Buffer, Read, ERHIAccess::Tracked});
 			List.FinishRecording();
-			std::atomic<int> Primaries = 0;
-			FRHIRenderPassTranslationProbe Probe;
-			Probe.OnPrimary = [&](size_t) { ++Primaries; };
-			SetRenderPassTranslationProbe(&Probe);
 			Commands.QueueCommandList(std::move(List));
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-			SetRenderPassTranslationProbe(nullptr);
-			EXPECT_EQ(Primaries.load(), 0);
+			EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
 		});
 	}
 
@@ -1007,8 +1000,6 @@ namespace Durin::VulkanRHI
 					RDGTest::FBuffer{{External, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Next.Execute(Commands);
 
-				const auto CommandCount = Commands.WaitAndGetNumRecordedCommands();
-				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), CommandCount);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::TransferWrite);

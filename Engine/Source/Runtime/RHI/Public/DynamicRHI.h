@@ -17,31 +17,6 @@
 
 namespace Durin
 {
-	enum class ERHICommandListExecutorMode : uint8
-	{
-		Inline,
-		Threaded,
-	};
-
-	struct FRHICommandListExecutorStats
-	{
-		ERHICommandListExecutorMode Mode = ERHICommandListExecutorMode::Inline;
-		uint64 RecordedCommandCount = 0;
-		uint64 RecordedPayloadBytes = 0;
-		uint64 SubmittedBatchCount = 0;
-		uint64 SubmissionGroupCount = 0;
-		uint64 ReplayDurationNanoseconds = 0;
-		uint64 WaitCount = 0;
-		uint64 SynchronousOperationCount = 0;
-		uint64 PendingBatchCount = 0;
-		uint64 PendingPayloadBytes = 0;
-		uint64 LastSubmittedSerial = 0;
-		uint64 CompletedSerial = 0;
-		uint64 WaitDurationNanoseconds = 0;
-		uint64 PeakQueueEntryCount = 0;
-		uint64 PeakQueueBatchCount = 0;
-		uint64 PeakQueuePayloadBytes = 0;
-	};
 	// Reports occupancy and counters. Zero capacity means no fixed entry limit.
 	struct FRHICacheStatistics
 	{
@@ -151,7 +126,7 @@ namespace Durin
 	{
 		uint64 NamingAttempts = 0, NamingFailures = 0, NamingUnavailableSkips = 0;
 		uint64 LabelBegins = 0, LabelEnds = 0, LabelUnavailableSkips = 0;
-		uint64 InvalidRegionCount = 0, ActiveRegionDepth = 0, RegionHighWater = 0;
+		uint64 ActiveRegionDepth = 0, RegionHighWater = 0;
 	};
 
 	struct FRHICompletionDiagnosticStatistics
@@ -169,7 +144,7 @@ namespace Durin
 		uint64 IntervalCapacity = 0, AllocatedPages = 0, LiveIntervals = 0;
 		uint64 PendingIntervals = 0, ReadyIntervals = 0, IntervalHighWater = 0;
 		uint64 ExhaustionCount = 0, AllocationFailureCount = 0;
-		uint64 ReuseCount = 0, InvalidRecordingCount = 0;
+		uint64 ReuseCount = 0;
 		uint64 ResultPollCount = 0, ReadyResultCount = 0;
 		uint64 ConversionOverflowCount = 0, InvalidResultCount = 0;
 	};
@@ -177,7 +152,6 @@ namespace Durin
 	struct FRHIDiagnosticSnapshot
 	{
 		FRHIDiagnosticAvailability Availability;
-		FRHICommandListExecutorStats Executor;
 		FRHIPipelineCacheStatistics PipelineCache;
 		FRHIMemoryStatistics Memory;
 		FRHICompletionDiagnosticStatistics Completion;

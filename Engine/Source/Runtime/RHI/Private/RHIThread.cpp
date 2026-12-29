@@ -38,12 +38,6 @@ namespace Durin
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
 		uint64 OutstandingEntryCount = 0;
-		uint64 OutstandingBatchCount = 0;
-		uint64 OutstandingPayloadBytes = 0;
-		uint64 ActivePayloadGrowth = 0;
-		uint64 PeakOutstandingEntryCount = 0;
-		uint64 PeakOutstandingBatchCount = 0;
-		uint64 PeakOutstandingPayloadBytes = 0;
 		bool bConsumerReady = false;
 		mutable std::mutex Mutex;
 		mutable std::condition_variable CompletionCV;
@@ -51,15 +45,6 @@ namespace Durin
 		// Final submission is a queue command. It runs after the named task
 		// has completed, so the last serial can safely close task admission.
 		auto AdmitLocked(const FRHIThreadWork& Work) -> uint64;
-		auto AccountLocked(uint32 Count, uint64 Bytes) -> void
-		{
-			require(Bytes <= std::numeric_limits<uint64>::max() - OutstandingPayloadBytes);
-			require(Count <= std::numeric_limits<uint64>::max() - OutstandingBatchCount);
-			OutstandingBatchCount += Count;
-			OutstandingPayloadBytes += Bytes;
-			PeakOutstandingBatchCount = std::max(PeakOutstandingBatchCount, OutstandingBatchCount);
-			PeakOutstandingPayloadBytes = std::max(PeakOutstandingPayloadBytes, OutstandingPayloadBytes);
-		}
 
 
 		auto BeginDrain() -> void
@@ -212,12 +197,9 @@ namespace Durin
 		}
 
 		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Enqueue.Admit");
-		AccountLocked(Work.BatchCount, Work.PayloadBytes);
 		const uint64 Serial = ++LastSubmittedSerial;
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={} batches={} payloadBytes={}", Serial, OutstandingEntryCount, Work.BatchCount, Work.PayloadBytes));
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={}", Serial, OutstandingEntryCount));
 		++OutstandingEntryCount;
-		PeakOutstandingEntryCount = std::max(
-			PeakOutstandingEntryCount, OutstandingEntryCount);
 		return Serial;
 	}
 
@@ -241,11 +223,9 @@ namespace Durin
 		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::exchange(Work, {})]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
-				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Serial, Entry.BatchCount, Entry.PayloadBytes));
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={}", Serial));
 				Entry.Execute();
 			}
-			const auto BatchCount = Entry.BatchCount;
-			const auto PayloadBytes = Entry.PayloadBytes;
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.ReleaseWork");
 				Entry = {};
@@ -254,8 +234,6 @@ namespace Durin
 				std::lock_guard CompletionLock(Owner->Mutex);
 				check(Owner->CompletedSerial + 1 == Serial);
 				--Owner->OutstandingEntryCount;
-				Owner->OutstandingBatchCount -= BatchCount;
-				Owner->OutstandingPayloadBytes -= PayloadBytes + std::exchange(Owner->ActivePayloadGrowth, 0);
 				Owner->CompletedSerial = Serial;
 				if (!Owner->OutstandingEntryCount && Owner->AdmissionState == ERHIThreadAdmissionState::Draining)
 					Owner->Queue->CloseAdmission();
@@ -282,16 +260,6 @@ namespace Durin
 	auto FRHIThread::EnqueueSynchronous(FRHIThreadWork&& Work) -> void
 	{
 		WaitForSerial(Enqueue(std::move(Work)));
-	}
-
-	auto FRHIThread::AccountPublishedPayload(uint64 Bytes) -> void
-	{
-		CheckRHIThread();
-		std::lock_guard Lock(State->Mutex);
-		require(Bytes <= std::numeric_limits<uint64>::max() - State->OutstandingPayloadBytes);
-		State->OutstandingPayloadBytes += Bytes;
-		State->ActivePayloadGrowth += Bytes;
-		State->PeakOutstandingPayloadBytes = std::max(State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
 	}
 
 	auto FRHIThread::WaitForSerial(uint64 Serial) const -> void
@@ -328,11 +296,6 @@ namespace Durin
 			.LastSubmittedSerial = State->LastSubmittedSerial,
 			.CompletedSerial = State->CompletedSerial,
 			.OutstandingEntryCount = State->OutstandingEntryCount,
-			.OutstandingBatchCount = State->OutstandingBatchCount,
-			.OutstandingPayloadBytes = State->OutstandingPayloadBytes,
-			.PeakOutstandingEntryCount = State->PeakOutstandingEntryCount,
-			.PeakOutstandingBatchCount = State->PeakOutstandingBatchCount,
-			.PeakOutstandingPayloadBytes = State->PeakOutstandingPayloadBytes,
 		};
 	}
 } // namespace Durin

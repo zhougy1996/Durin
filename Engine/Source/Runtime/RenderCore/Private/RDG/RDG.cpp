@@ -268,12 +268,6 @@ namespace Durin
 		return Ref && Ref.GetUniformBuffer()->Owner == State->Owner;
 	}
 
-	auto FRDGBuilder::SetDrawCounter(FRHIDrawCounter* Counter) -> void
-	{
-		RequireBuilding();
-		State->DrawCounter = Counter;
-	}
-
 	auto FRDGBuilder::SetNameScope(std::string_view Scope) -> void
 	{
 		RequireBuilding();
@@ -718,7 +712,6 @@ namespace Durin
 	void FRDGPass::Execute(FRHICommandList& Commands) const
 	{
 		require(!IsSentinel());
-		const FRHIDrawCounter::FScope CountDraws(DrawCounter, Commands);
 		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents());
 	}
 
@@ -754,7 +747,6 @@ namespace Durin
 		// Leave room for an export pass and the graph epilogue.
 		requiref(State->Passes.size() < UINT32_MAX - 2, "RDG pass index overflow");
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
-		Pass.DrawCounter = State->DrawCounter;
 		State->SetupPassResources(Index, Pass);
 		State->Passes.push_back(std::move(Owner));
 		if (!State->TextureCaptures.empty() && !State->bInCapturePass) VisualizePassOutputs(Index);

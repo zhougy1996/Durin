@@ -160,7 +160,7 @@ namespace Durin::RendererPrivate
 		require(bFinalized || VisibleMeshDrawCommands.empty());
 		if (VisibleMeshDrawCommands.empty()) return StartIndex == 0 && NumMeshDrawCommands == 0;
 		if (RenderFrame != GRenderFrameCounterRenderThread) return false;
-		return GetInstanceCullingContext().SubmitDrawCommands(VisibleMeshDrawCommands, MinimalPipelineStatePassSet,
+		return InstanceCullingContext.SubmitDrawCommands(VisibleMeshDrawCommands, MinimalPipelineStatePassSet,
 			OverrideArgs, StartIndex, NumMeshDrawCommands, Commands, StateCache);
 	}
 

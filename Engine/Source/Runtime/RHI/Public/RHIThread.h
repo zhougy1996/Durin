@@ -35,8 +35,6 @@ namespace Durin
 
 		// Exceptions escaping work are fatal; the queue does not translate them.
 		std::function<void()> Execute;
-		uint32 BatchCount = 0;
-		uint64 PayloadBytes = 0;
 	};
 
 	struct FRHIThreadStats
@@ -45,11 +43,6 @@ namespace Durin
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
 		uint64 OutstandingEntryCount = 0;
-		uint64 OutstandingBatchCount = 0;
-		uint64 OutstandingPayloadBytes = 0;
-		uint64 PeakOutstandingEntryCount = 0;
-		uint64 PeakOutstandingBatchCount = 0;
-		uint64 PeakOutstandingPayloadBytes = 0;
 	};
 
 	// Owns the single FIFO consumer used by threaded RHI execution.
@@ -74,8 +67,6 @@ namespace Durin
 		// Returns after execution and capture retirement.
 		RHI_API auto EnqueueSynchronous(FRHIThreadWork&& Work) -> void;
 		// Serial must be zero or an accepted submission from this queue.
-		// Called by the replay owner once previously unfinished command storage has published its size.
-		RHI_API auto AccountPublishedPayload(uint64 Bytes) -> void;
 		RHI_API auto WaitForSerial(uint64 Serial) const -> void;
 		RHI_API auto Flush() const -> void;
 		RHI_API auto CaptureLastSubmittedSerial() const -> uint64;

@@ -191,15 +191,12 @@ namespace Durin::VulkanRHI
 				// Force the recorded acquire to outlive the swapchain it was recorded for.
 				Commands.EnqueueLambda([Viewport] {
 					static_cast<FVulkanViewport*>(Viewport.GetReference())->RecreateSwapchain();
-				}, 0);
-				const auto Recorded = Commands.WaitAndGetNumRecordedCommands();
+				});
 				auto BackBuffer = Viewport->GetBackBuffer(Commands);
 				ASSERT_TRUE(BackBuffer);
-				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 1);
 				EXPECT_EQ(Viewport->GetBackBuffer(Commands), BackBuffer);
 				const auto Desc = MakeDefaultTextureViewDesc(*BackBuffer, ERHITextureViewUsage::ColorAttachment);
 				EXPECT_TRUE(IsTextureViewDescValid(BackBuffer, Desc));
-				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 2);
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				auto& Attachment = Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget;
@@ -514,11 +511,11 @@ namespace Durin::VulkanRHI
 				auto Released = Release.get_future().share();
 				if (GRHIThread)
 				{
-					Commands.EnqueueLambda([&] { Entered.set_value(); Released.wait(); }, 0);
+					Commands.EnqueueLambda([&] { Entered.set_value(); Released.wait(); });
 					GCommandListExecutor.Submit(ERHISubmitFlags::None);
 					EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 				}
-				const auto Before = GCommandListExecutor.GetStats();
+				const auto Before = GCommandListExecutor.GetLastSubmittedSerial();
 				std::vector<std::future<bool>> Workers;
 				for (uint32 Index = 0; Index < 16; ++Index)
 					Workers.push_back(std::async(std::launch::async, [&] {
@@ -529,9 +526,7 @@ namespace Durin::VulkanRHI
 				for (auto& Worker : Workers) EXPECT_EQ(Worker.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 				Release.set_value();
 				for (auto& Worker : Workers) EXPECT_TRUE(Worker.get());
-				const auto After = GCommandListExecutor.GetStats();
-				EXPECT_EQ(After.SynchronousOperationCount, Before.SynchronousOperationCount);
-				EXPECT_EQ(After.LastSubmittedSerial, Before.LastSubmittedSerial);
+				EXPECT_EQ(GCommandListExecutor.GetLastSubmittedSerial(), Before);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 				GDynamicRHI->RHIBlockUntilGPUIdle();
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
@@ -564,12 +559,11 @@ namespace Durin::VulkanRHI
 					GCommandListExecutor.GetImmediateCommandList().EnqueueLambda([Started, Released] {
 						Started->set_value();
 						Released.wait();
-					}, 0);
+					});
 					GCommandListExecutor.Submit(ERHISubmitFlags::None);
 					HeldFence = GCommandListExecutor.CreateFence();
 					EXPECT_EQ(StartedFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 				}
-				const auto Before = GCommandListExecutor.GetStats();
 				const auto BeforeSerial = GCommandListExecutor.GetLastSubmittedSerial();
 				FVertexDeclarationElementList Elements{};
 				Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
@@ -588,8 +582,6 @@ namespace Durin::VulkanRHI
 				auto Updated = GDynamicRHI->RHICreateVertexDeclaration(Elements);
 				ASSERT_TRUE(Updated);
 				EXPECT_EQ(Updated->GetElements()[0].Offset, 4);
-				const auto After = GCommandListExecutor.GetStats();
-				EXPECT_EQ(After.SynchronousOperationCount, Before.SynchronousOperationCount);
 				EXPECT_EQ(GCommandListExecutor.GetLastSubmittedSerial(), BeforeSerial);
 				Updated = nullptr;
 				Declaration = nullptr;

@@ -5,7 +5,6 @@
 #include "Client/Viewport.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "ViewRenderStatistics.h"
-#include "InstanceCullingCapture.h"
 #include "SceneViewStateReference.h"
 
 #include "MonaCoreFwd.h"
@@ -43,7 +42,6 @@ namespace Durin
 	struct FSceneViewportRenderGraphSnapshot
 	{
 		std::shared_ptr<const FRDGCapture> Capture;
-		FInstanceCullingCapture InstanceCulling;
 		uint64 Revision = 0;
 		bool bAvailable = false;
 	};
@@ -111,7 +109,7 @@ namespace Durin
 		ENGINE_API auto ConsumeRenderGraphCaptureRequest() -> bool;
 		ENGINE_API auto PublishRenderGraphCapture_RenderThread(
 			std::shared_ptr<const FRDGCapture> Capture,
-			bool bAvailable, FInstanceCullingCapture InstanceCulling = {}) -> void;
+			bool bAvailable) -> void;
 		ENGINE_API auto GetRenderGraphSnapshot() const
 			-> FSceneViewportRenderGraphSnapshot;
 

@@ -19,7 +19,6 @@
 
 #include "RenderingThread.h"
 #include "SceneRenderPreparationConfig.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/GPUSceneRendering.h"
@@ -361,7 +360,6 @@ namespace Durin
 			if (Participates && !Item->UncachedMeshes.empty())
 			{
 				const auto& List = Info->GetStaticMeshes();
-				if (auto* Counts = GetMeshWorkCounts()) Counts->UncachedStaticMeshes += Item->UncachedMeshes.size();
 				for (const auto& [Index, Passes, Expand] : Item->UncachedMeshes)
 				{
 					auto Batch = List->Meshes.at(Index).CaptureMeshBatch(*Info);
@@ -402,12 +400,6 @@ namespace Durin
 			}
 		}
 		if (Output.GPUSceneView.NumDynamicInstances != NumDynamic) return false;
-		if (auto* Counts = GetMeshWorkCounts())
-		{
-			size_t DynamicBuilds = 0;
-			for (const auto& Source : Work.Sources) DynamicBuilds += std::popcount(Source.PassMask);
-			Counts->DynamicBuilds += DynamicBuilds;
-		}
 
 		for (size_t Slot = 0; Slot < MeshPassSlotCount; ++Slot)
 		{

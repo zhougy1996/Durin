@@ -11,7 +11,6 @@ namespace Durin
 	struct FRDGResourceCapture;
 	struct FEngineFrameTiming;
 	struct FSceneViewportStatisticsSnapshot;
-	struct FSceneViewportRenderGraphSnapshot;
 }
 
 namespace Durin::LevelEditor::Diagnostics
@@ -26,7 +25,6 @@ namespace Durin::LevelEditor::Diagnostics
 	auto Overview(const FSceneViewportStatisticsSnapshot& Snapshot, const FEngineFrameTiming& Timing,
 		const FRDGCapture* Capture) -> FMetrics;
 	auto Scene(const FSceneViewportStatisticsSnapshot& Snapshot) -> FMetrics;
-	auto InstanceCounts(const FSceneViewportRenderGraphSnapshot& Graph) -> std::string;
 
 	// Declaration indices need not be contiguous or in execution order.
 	struct FPassFilter

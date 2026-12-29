@@ -296,7 +296,7 @@ namespace Durin::VulkanRHI
 						auto Native = std::static_pointer_cast<FVulkanTransition>(Weak.lock());
 						ASSERT_TRUE(Native);
 						ASSERT_TRUE(Native->GetEvent()) << "This gate must actually create a Vulkan event.";
-					}, 0);
+					});
 				}
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);

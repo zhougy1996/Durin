@@ -73,10 +73,8 @@ unspecified. A family with any completed view succeeds and can present.
 If every view fails, the caller receives the first view's error. Family layout
 and submission setup errors are reported before the graph runs.
 
-For a partially rendered family, all-view statistics retain their indices, with default entries for skipped views. Primary-only statistics are empty when the primary view fails.
+The output owner receives one completion for the family. Requested statistics are available only when the primary view succeeds.
 
-The output owner receives one completion and the requested statistics in view
-order in `PerViewStatistics`. The viewport publishes statistics for the first (primary) view.
 A requested `GraphCapture` describes the whole family, including all split views. Split-view pass
 names carry a view index. The viewport diagnostics panel displays the first
 view. Window presentation and its receipt follow completion. Scene lifetime must extend through queued rendering.
@@ -416,20 +414,10 @@ hidden and frustum-culled primitives from submitted primitives to obtain
 participants before material readiness, batching and instancing. A
 shadow-only object can remain visible without contributing a receiver.
 
-A family requests `None` (default), `PrimaryView`, or `AllViews` statistics. Each requested view produces one bounded `FSceneViewStatistics` value on success. Its visibility, mesh, shadow, and light
-breakdowns are feature-owned subvalues. Renderer publishes them after
-successful command recording. For a single view, the headline draw count
-uses the immediate command list's draw delta over the invocation. For multiple
-views, Renderer assigns a counter to each requested view across its base,
-lighting and output stages. Shared family work stays outside those counters.
-Pass names have no role in attribution. Immediate, parallel raster and owned
-recorders contribute non-empty RHI draws, including indirect draws. Compute
-dispatches and later UI work do not contribute. The RHI counts a merged
-draw once. Static mesh, spline and shadow statistics describe prepared
-geometry. Draw counts belong to the view summary. GBuffer feedback requires
-a nonempty command list with no failed submissions. Primary-view graph
-capture collects local direct submissions and requests GPU visibility
-independently of view statistics.
+Set `bCollectPrimaryViewStatistics` to request `PrimaryViewStatistics` in the family result.
+The renderer collects visibility, geometry, shadow, light and cloud data from
+the first view. Reporting uses prepared results without waiting for command
+list draw totals.
 Contact-shadow statistics carry the actual `Compute`, `Fragment`,
 or inactive route so editor A/B controls cannot confuse a requested preference
 with the producer that completed the view.

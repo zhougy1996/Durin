@@ -5,7 +5,6 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/DirectionalLightParameters.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/ScreenPass.h"
@@ -230,12 +229,6 @@ namespace Durin::DeferredLighting
 		Base.RenderTargets[0] = LoadSceneColor(SceneTextures);
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
-		const auto Begin = [&Timing = View.SceneColorTiming](FRHICommandListImmediate& Cmd) {
-			Timing.BeginLighting(Cmd);
-		};
-		const auto End = [&Timing = View.SceneColorTiming, bLastPass = View.NumStandardDeferredLights() == 0](FRHICommandListImmediate& Cmd) {
-			if (bLastPass) Timing.Finish(Cmd);
-		};
 		const auto Rect = View.ViewRect;
 		const bool bDiagnostic = IsDirectionalDiagnosticEnabled(View, Lighting);
 		const auto* MainLight = View.GetMainDirectionalLight();
@@ -247,7 +240,6 @@ namespace Durin::DeferredLighting
 		}
 		else
 			Lights = View.VisibleDirectionalLights;
-		const bool bHasLights = !Lights.empty();
 
 		if (!bDiagnostic)
 		{
@@ -257,10 +249,8 @@ namespace Durin::DeferredLighting
 				Composition->Deferred = Base.Deferred;
 				Composition->RenderTargets = Base.RenderTargets;
 				Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Composition,
-					[&Geometry, &Resources, Rect, Vertex, Pixel, Begin, End, bHasLights](FRHICommandListImmediate& Cmd, const typename T::FParameters& Params) {
-						Begin(Cmd);
+					[&Geometry, &Resources, Rect, Vertex, Pixel](FRHICommandListImmediate& Cmd, const typename T::FParameters& Params) {
 						DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, true, Params);
-						if (!bHasLights) End(Cmd);
 					});
 			};
 			if (const auto* Captures = Lighting.Reflections)
@@ -293,7 +283,7 @@ namespace Durin::DeferredLighting
 			}
 		}
 
-		if (!bHasLights) return;
+		if (Lights.empty()) return;
 		const auto LightVertex = Map.GetShader<FDeferredDirectionalVertexShader>();
 		const auto LightPixel = Map.GetShader<FDeferredDirectionalLightPS>();
 		for (const auto* Light : Lights)
@@ -309,13 +299,10 @@ namespace Durin::DeferredLighting
 			const auto Uniform = MakeDirectionalUniform(View, *Light, Visibility);
 			Parameters->Directional = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 			Parameters->RenderTargets = Base.RenderTargets;
-			const bool bLast = Light == Lights.back();
 			Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredDirectionalLight"), Parameters,
-				[&Geometry, &Resources, Rect, LightVertex, LightPixel, Begin, End, bDiagnostic, bLast](
+				[&Geometry, &Resources, Rect, LightVertex, LightPixel, bDiagnostic](
 					FRHICommandListImmediate& Cmd, const FDeferredDirectionalLightPS::FParameters& Params) {
-					if (bDiagnostic) Begin(Cmd);
 					DrawFullscreen(Cmd, Geometry, Rect, Resources, LightVertex, LightPixel, !bDiagnostic, Params);
-					if (bLast) End(Cmd);
 				});
 		}
 	}
@@ -390,7 +377,7 @@ namespace Durin::DeferredLighting
 
 		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters,
 			[VolumeVS, VolumePS, &Resources, LightDraws = std::move(LightDraws),
-			 Rect = View.ViewRect, &Timing = View.SceneColorTiming](FRHICommandListImmediate& Cmd,
+			 Rect = View.ViewRect](FRHICommandListImmediate& Cmd,
 				const FLightVolumePS::FParameters& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FGraphicsPipelineStateInitializer Pipeline;
@@ -413,7 +400,6 @@ namespace Durin::DeferredLighting
 					SetShaderParameters(Cmd, VolumePS, Params, {.Volume = Volume.Uniform});
 					Cmd.DrawIndexed(FDeferredLightingResources::NumIndices, 0, 0);
 				}
-				Timing.Finish(Cmd);
 			});
 	}
 } // namespace Durin::DeferredLighting

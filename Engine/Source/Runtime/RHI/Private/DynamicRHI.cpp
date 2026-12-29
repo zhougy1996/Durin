@@ -153,7 +153,6 @@ namespace Durin
 	{
 		return std::format(
 			"availability(requested={},debugUtils={},validation={},messenger={}) "
-			"executor(commands={},pendingBatches={},pendingBytes={}) "
 			"completion(submitted={},completed={},pending={},buffers={},failed={},latencyNs={},maxNs={},retirement={}/{}/{}/{}) "
 			"memory(heap0Bytes={},uploads={},readbacks={},waits={},waitNs={}) "
 			"pipelines(graphicsCreated={},graphicsHits={},computeCreated={},computeHits={}) "
@@ -162,8 +161,7 @@ namespace Durin
 			"timing(pages={},live={},pending={},ready={},invalid={},exhaustion={},failures={})",
 			S.Availability.bRequested, S.Availability.bDebugUtilsActive,
 			S.Availability.bValidationLayerActive, S.Availability.bMessengerActive,
-			S.Executor.RecordedCommandCount, S.Executor.PendingBatchCount,
-			S.Executor.PendingPayloadBytes, S.Completion.LastSubmittedToken,
+			S.Completion.LastSubmittedToken,
 			S.Completion.CompletedToken, S.Completion.PendingSubmissions,
 			S.Completion.CompletedCommandBuffers, S.Completion.FailedCommandBuffers,
 			S.Completion.CompletionLatencyNanoseconds, S.Completion.MaxCompletionLatencyNanoseconds,
@@ -199,11 +197,8 @@ namespace Durin
 		-> FRHIDiagnosticSnapshot
 	{
 		FRHIDiagnosticSnapshot Result;
-		Result.Executor = GCommandListExecutor.GetStats();
 		Result.PipelineCache = RHIGetPipelineCacheStatistics();
 		Result.Memory = RHIGetMemoryStatistics();
-		Result.Naming.InvalidRegionCount =
-			FRHICommandListBase::GetInvalidDiagnosticRegionCount();
 		return Result;
 	}
 
@@ -211,7 +206,6 @@ namespace Durin
 	{
 		RHIResetPipelineCacheStatistics();
 		RHIResetMemoryStatistics();
-		FRHICommandListBase::ResetInvalidDiagnosticRegionCount();
 	}
 
 	auto CreateShaderBufferView(FRHICommandListBase& RHICmdList, FRHIBuffer* Buffer, ERHIBindingType Type, uint64 Offset, uint64 Size, EPixelFormat Format)

@@ -1,10 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RendererAPI.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-
-#include "Renderers/SceneRendererProfiling.h"
 
 #include "Renderers/BaseSceneRendering.h"
 #include "RDG/RDGParameterStruct.h"

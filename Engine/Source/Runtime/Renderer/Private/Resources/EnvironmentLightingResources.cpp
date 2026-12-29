@@ -12,7 +12,6 @@
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Resources/TextureSubresourceRange.h"
@@ -24,6 +23,7 @@
 #include "Shader/GlobalShader.h"
 #include "Scene.h"
 #include "RHI.h"
+#include "RHIGlobals.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 

@@ -5,7 +5,6 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "ViewRenderStatistics.h"
 #include "Renderers/ScreenPass.h"
 #include "PSOPrecache.h"
@@ -290,9 +289,6 @@ namespace Durin
 		return State->DensitySampler.GetReference();
 	}
 
-	TRendererSampleChannel<FVolumetricCloudRenderer::FTimingQuerySink> FVolumetricCloudRenderer::TimingSamples;
-
-
 	auto FVolumetricCloudRenderer::DescribeFragmentTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
@@ -366,23 +362,6 @@ namespace Durin
 		Candidate.PipelineInitializer = Initializer;
 		State->FragmentResources.emplace(std::move(Candidate));
 		return true;
-	}
-
-	static void RecordObservedSpatial(FRHICommandListImmediate& CommandList, FVolumetricCloudRenderer::ERoute Route, auto&& Record)
-	{
-		FGPUTimingQueryRHIRef TimingQuery;
-		const auto TimingSink = FVolumetricCloudRenderer::TimingSamples.Get();
-		if (TimingSink != nullptr && ShouldSampleRHIGPUTiming())
-		{
-			TimingQuery = GDynamicRHI->RHICreateGPUTimingQuery();
-			if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);
-		}
-		Record();
-		if (TimingQuery)
-		{
-			CommandList.EndGPUTimingQuery(TimingQuery);
-			TimingSink(TimingQuery, Route);
-		}
 	}
 
 	static auto CloudRasterOptions() -> FRDGRasterPassOptions
@@ -524,17 +503,15 @@ namespace Durin
 			.SceneDepth = Sampled(Depth),
 			.DensitySampler = Sampler,
 			.Params = Draw.Uniform};
-		auto WithTimingAndStats = [&](auto Record) {
+		auto WithStats = [&](auto Record) {
 			return [Record = std::move(Record), Route = Draw.Decision.Route, &Statistics,
 				PrimarySamples = Draw.PrimarySamples, LightSamples = Draw.LightSamples](FRHICommandListImmediate& Cmd) {
-				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::VolumetricCloud.Get());
-				RecordObservedSpatial(Cmd, Route, [&] { Record(Cmd); });
+				Record(Cmd);
 				Statistics.Route = Route == ERoute::Compute
 					? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
 				Statistics.PrimarySamples = PrimarySamples;
 				Statistics.LightSamples = LightSamples;
 				Statistics.ActiveBytes = FSpatial::CalculateTargetBytes(Statistics.TargetWidth, Statistics.TargetHeight);
-				Timing.Commit();
 			};
 		};
 		if (bCompute)
@@ -545,7 +522,7 @@ namespace Durin
 			const std::array GroupCount{FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.x),
 				FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.y), 1u};
 			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
-				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Parameters](FRHICommandListImmediate& Cmd) {
+				WithStats([Payload = *State->ComputeResources, GroupCount, Parameters](FRHICommandListImmediate& Cmd) {
 					SetComputePipelineState(Cmd, Payload.PipelineInitializer);
 					SetShaderParameters(Cmd, Payload.ComputeShader, *Parameters);
 					Cmd.Dispatch(GroupCount[0], GroupCount[1], GroupCount[2]);
@@ -558,7 +535,7 @@ namespace Durin
 			Parameters->RenderTargets[0] = {SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1},
 				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), Parameters,
-				WithTimingAndStats([Payload = *State->FragmentResources, Viewport = Draw.Viewport, &Geometry = FullscreenGeometry,
+				WithStats([Payload = *State->FragmentResources, Viewport = Draw.Viewport, &Geometry = FullscreenGeometry,
 					Parameters](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, {Viewport.X, Viewport.Y, Viewport.Width, Viewport.Height},
 						Payload.PipelineInitializer, [&] { SetShaderParameters(Cmd, Payload.FragmentShader, *Parameters); });
@@ -744,13 +721,11 @@ namespace Durin
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
 		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
-			 OutputRect, PublishHistory, bAccepted, TimingSink = RendererSamples::VolumetricCloud.Get()](FRHICommandListImmediate& Commands) {
+			 OutputRect, PublishHistory, bAccepted](FRHICommandListImmediate& Commands) {
 				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
-				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
 				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Payload.PipelineInitializer, [&] {
 					SetShaderParameters(Commands, Payload.FragmentShader, *Params);
 				});
-				Timing.Commit();
 				PublishHistory(Output, bAccepted);
 			}, CloudRasterOptions());
 		Graph.MarkPassRoot(Pass);
@@ -759,7 +734,7 @@ namespace Durin
 
 	static void AddCloudCompositeDraw(FRDGBuilder& Graph, const auto& Draw, const FFullscreenGeometryResources& Geometry,
 		FRDGTextureRef CompositeTexture, FRDGTextureRef SceneColor, FRDGTextureRef Cloud, FRDGTextureRef Depth, FRDGTextureRef Visibility,
-		FRHIUniformBufferRange Uniform, auto RecordStats, FGPUQuerySample TimingSink)
+		FRHIUniformBufferRange Uniform, auto RecordStats)
 	{
 		auto* Parameters = Graph.AllocParameters<FCloudCompositeFragmentShader::FParameters>();
 		Parameters->Params = Uniform;
@@ -773,13 +748,11 @@ namespace Durin
 		const auto* Params = Parameters;
 		const FSceneViewRect OutputRect{0, 0, static_cast<uint32>(CompositeTexture->Desc.Extent.x), static_cast<uint32>(CompositeTexture->Desc.Extent.y)};
 		Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudCompositePassName), Parameters,
-			[Params, Draw, &Geometry, OutputRect, RecordStats, TimingSink](
+			[Params, Draw, &Geometry, OutputRect, RecordStats](
 				FRHICommandListImmediate& Commands) {
-				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
 				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Draw.PipelineInitializer,
 					[&] { SetShaderParameters(Commands, Draw.FragmentShader, *Params); });
 				RecordStats();
-				Timing.Commit();
 			}, CloudRasterOptions());
 	}
 
@@ -805,12 +778,11 @@ namespace Durin
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
 		};
 		AddCloudCompositeDraw(Graph, *State->CompositeResources, FullscreenGeometry, CompositeTexture, SceneColor,
-			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.DebugShadowMap, Uniform, RecordStats, RendererSamples::VolumetricCloud.Get());
+			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.DebugShadowMap, Uniform, RecordStats);
 		auto Output = Inputs.BaseScene;
 		Output.Color.Texture = CompositeTexture;
 		return Output;
 	}
-
 
 	auto FVolumetricCloudRenderer::PrepareCompositeUniform(FRHICommandListImmediate& CommandList,
 		FIntPoint SceneExtent, FIntPoint CloudExtent, bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View)

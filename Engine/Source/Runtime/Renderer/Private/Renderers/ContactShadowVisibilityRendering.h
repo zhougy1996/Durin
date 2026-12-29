@@ -4,7 +4,6 @@
 #include "ViewRenderStatistics.h"
 #include "Math/Vector.h"
 #include "RendererAPI.h"
-#include "Renderers/RendererProfilingSamples.h"
 #include "RHIResources.h"
 #include "Renderers/SceneTextures.h"
 #include "RDG/RDGParameters.h"
@@ -41,9 +40,6 @@ namespace Durin
 			FragmentUnavailable,
 			Count
 		};
-		using FTimingQuerySink = void (*)(
-			const FGPUTimingQueryRHIRef& Query, ERoute Route);
-		extern RENDERER_API TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		// Carries only backend-neutral facts consumed by the pure route decision.
 		struct FRouteInputs

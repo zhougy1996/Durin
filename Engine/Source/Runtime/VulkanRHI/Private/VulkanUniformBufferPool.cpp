@@ -1,6 +1,5 @@
 #include "VulkanUniformBufferPool.h"
 
-#include "RHIBufferUploadData.h"
 #include "VulkanDevice.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanDynamicRHI.h"
@@ -53,12 +52,6 @@ namespace Durin::VulkanRHI
 	{
 		std::lock_guard Lock(Mutex);
 		Pages[Slot.Page].Release({Slot.Offset, Slot.Offset + Slot.Size});
-		FRHIBufferUploadAccounting::RecordBackingAdmission(Slot.Size, 0, false);
-	}
-
-	FVulkanUniformBufferAdmission::~FVulkanUniformBufferAdmission()
-	{
-		FRHIBufferUploadAccounting::RecordBackingAdmission(0, Capacity, false);
 	}
 
 	auto FVulkanUniformBufferAdmission::Reserve(uint64 Size) -> std::shared_ptr<FReservation>
@@ -74,16 +67,13 @@ namespace Durin::VulkanRHI
 			const auto Offset = Page.TryReserve(Size);
 			if (!Offset) continue;
 			Result->Slot = {Index, Page.Size, *Offset, Size};
-			FRHIBufferUploadAccounting::RecordBackingAdmission(Size, 0, true);
 			return Result;
 		}
 		const uint64 PageSize = std::max<uint64>(4ull * 1024 * 1024, Size);
 		FPage Page{PageSize};
 		if (Size < PageSize) Page.Free.push_back({Size, PageSize});
 		Pages.push_back(std::move(Page));
-		Capacity += PageSize;
 		Result->Slot = {static_cast<uint32>(Pages.size() - 1), PageSize, 0, Size};
-		FRHIBufferUploadAccounting::RecordBackingAdmission(Size, PageSize, true);
 		return Result;
 	}
 

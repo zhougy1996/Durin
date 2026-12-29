@@ -3,8 +3,6 @@
 #include "Renderers/SceneRenderer.h"
 #include "Renderers/SceneVisibility.h"
 #include "Resources/RendererResources.h"
-#include "Renderers/RendererProfilingSamples.h"
-#include "Misc/Time.h"
 #include "Renderers/ViewInfo.h"
 #include "RDG/RDG.h"
 #include "Renderers/ComputePass.h"
@@ -294,8 +292,6 @@ namespace Durin
 					{B, O, S, 0}, DepthRow, 0, uint32(InputBytes), uint32(sizeof(FHeader) + NumLights * sizeof(FForwardLocalLightUniform)), 0};
 				FLocalLightGrid Result{FByteBuffer(size_t(InputBytes)), uint32(Bytes), {(Columns+3)/4, (Rows+3)/4, (Slices+3)/4}};
 				std::memcpy(Result.Upload.data(), &Header, sizeof(Header));
-				const auto PackSample = RendererSamples::LocalLightPack.Get();
-				const auto PackStart = PackSample ? FTime::Nanoseconds() : 0;
 				auto* Dest = Result.Upload.data() + sizeof(Header);
 				for (const auto& Entry : View.GetVisibleLocalLights(SortedLightSet))
 				{
@@ -303,7 +299,6 @@ namespace Durin
 					std::memcpy(Dest, &Record, sizeof(Record));
 					Dest += sizeof(Record);
 				}
-				if (PackSample) PackSample(FTime::Nanoseconds() - PackStart);
 				std::memcpy(Result.Upload.data() + Header.BoundsOffset, Bounds.data(), Bounds.size() * sizeof(FBounds));
 
 				return Result;

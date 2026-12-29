@@ -93,10 +93,6 @@ namespace Durin::RHICommandListTest
 		ASSERT_TRUE(Accepted.IsValid());
 		Executor.CreateFence().Wait();
 		EXPECT_TRUE(Accepted.IsCompleted());
-		const auto Stats = Executor.GetStats();
-		EXPECT_EQ(Stats.RecordedCommandCount, 2u);
-		EXPECT_GE(Stats.PeakQueuePayloadBytes, BufferSource.size() + TextureSource.size());
-		EXPECT_EQ(Stats.PendingBatchCount, 0u);
 		EXPECT_EQ(Context.ObservedBufferData, BufferSource);
 		EXPECT_EQ(Context.ObservedTextureData, TextureSource);
 		RHIThread.Stop();
@@ -132,7 +128,6 @@ namespace Durin::RHICommandListTest
 		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{16, 4,
 			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy});
 		Immediate.WriteBuffer(Buffer, 4, MakeByteVector({1, 2, 3, 4}));
-		EXPECT_EQ(Immediate.WaitAndGetNumRecordedCommands(), 1u);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_TRUE(Context.ObservedBufferTransitions.empty());
 
@@ -189,20 +184,20 @@ namespace Durin::RHICommandListTest
 			auto Source = MakeByteVector({1, 2, 3, 4, 5, 6, 7, 8});
 			Immediate.WriteBuffer(Buffer, 0, Source);
 			std::fill(Source.begin(), Source.end(), std::byte{0});
-			Immediate.EnqueueLambda(Observe, 0);
+			Immediate.EnqueueLambda(Observe);
 
 			FRHICommandList First, Second;
 			auto Patch = MakeByteVector({9});
 			FByteBuffer Data(16, std::byte{2});
 			First.WriteBuffer(Buffer, 0, Patch);
 			First.UpdateUniformBuffer(Uniform, Data);
-			First.EnqueueLambda(Observe, 0);
+			First.EnqueueLambda(Observe);
 			First.FinishRecording();
 			Patch[0] = std::byte{8};
 			Data[0] = std::byte{3};
 			Second.WriteBuffer(Buffer, 1, Patch);
 			Second.UpdateUniformBuffer(Uniform, Data);
-			Second.EnqueueLambda(Observe, 0);
+			Second.EnqueueLambda(Observe);
 			Second.FinishRecording();
 			Patch[0] = Data[0] = std::byte{0};
 
@@ -236,13 +231,13 @@ namespace Durin::RHICommandListTest
 			Versions.push_back({Buffer->GetPendingData(),
 				{Buffer->GetPendingReferences().begin(), Buffer->GetPendingReferences().end()}});
 		};
-		Immediate.EnqueueLambda(Observe, 0);
+		Immediate.EnqueueLambda(Observe);
 		References[0] = ReferenceB;
 		std::fill(Data.begin(), Data.end(), std::byte{2});
 		Immediate.UpdateUniformBuffer(Buffer, Data, References);
 		References[0] = nullptr;
 		std::fill(Data.begin(), Data.end(), std::byte{0});
-		Immediate.EnqueueLambda(Observe, 0);
+		Immediate.EnqueueLambda(Observe);
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Versions.size(), 2u);
 		EXPECT_EQ(Versions[0].Data->GetData()[0], std::byte{1});
@@ -256,28 +251,24 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(ReferenceA->GetRefCount(), 1u);
 	}
 
-	TEST_F(FUploadReplayTests, DeferredCanceledUpdatesReleaseBytesWithoutChangingContents)
+	TEST_F(FUploadReplayTests, CanceledUniformUpdatePreservesPendingData)
 	{
 		const FByteBuffer Initial(16, std::byte{1});
 		auto Buffer = Immediate.CreateUniformBuffer({16},
 			ERHIBufferLifetimeUsage::MultiFrame, Initial);
 		ASSERT_TRUE(Buffer);
-		const uint64 Before = GetBufferUploadStats().LiveBytes;
 		{
 			FRHICommandList Canceled;
 			Canceled.UpdateUniformBuffer(Buffer, FByteBuffer(16, std::byte{2}));
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 16);
 		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 		Immediate.EnqueueLambda([Buffer]() {
 			EXPECT_EQ(Buffer->GetPendingData()->GetData()[0], std::byte{1});
-		}, 0);
+		});
 		Executor.Submit(ERHISubmitFlags::None);
 	}
 
-	TEST_F(FUploadReplayTests, BufferUploadsOwnOnlyPatchBytesAndCancellationDoesNotWrite)
+	TEST_F(FUploadReplayTests, CanceledWriteLeavesOnlyTheSubmittedPatch)
 	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
 		constexpr uint32 Size = 64;
 		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{Size, 4,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy});
@@ -286,72 +277,58 @@ namespace Durin::RHICommandListTest
 			FRHICommandList Canceled;
 			Canceled.WriteBuffer(Buffer, 0, FByteBuffer(Size, std::byte{7}));
 			Second.WriteBuffer(Buffer, 0, MakeByteVector({1}));
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Size + 1);
-			EXPECT_EQ(Second.WaitAndGetNumRecordedCommands(), 1u);
 			EXPECT_EQ(Buffer->Contents, FByteBuffer(Size));
 		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 1);
 		Second.FinishRecording();
 		Immediate.QueueCommandList(std::move(Second));
 		Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 		EXPECT_EQ(Buffer->Contents[0], std::byte{1});
 		EXPECT_EQ(Buffer->Contents[1], std::byte{0});
 	}
 
 	TEST_F(FUploadReplayTests, SegmentedUploadRetainsTypedStorageAndReplaysOneOrderedWrite)
 	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
 		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{32, 4,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy});
 		const std::array<uint32, 3> Expected{11, 22, 33};
 		FRHICommandList List;
 		{
 			std::vector<std::vector<uint32>> Parts{{11, 22}, {}, {33}};
-			Parts[0].reserve(128);
-			const auto Capacity = (Parts[0].capacity() + Parts[2].capacity()) * sizeof(uint32);
 			auto Upload = FRHIBufferUploadData::TakeSegments(std::move(Parts));
 			EXPECT_EQ(Upload->GetSize(), sizeof(Expected));
 			EXPECT_TRUE(Upload->GetContiguousData().empty());
 			List.WriteBuffer(Buffer, 4, Upload);
 			FRHICommandList Canceled;
 			Canceled.WriteBuffer(Buffer, 16, Upload);
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Capacity);
 		}
-		EXPECT_EQ(List.WaitAndGetNumRecordedCommands(), 1u);
 		List.FinishRecording();
 		Immediate.QueueCommandList(std::move(List));
 		Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 		EXPECT_EQ(std::memcmp(Buffer->Contents.data() + 4, Expected.data(), sizeof(Expected)), 0);
 		EXPECT_EQ(Buffer->Contents[16], std::byte{});
 	}
 
-	TEST(FRHICommandListTests, SharedUploadDataChargesCapacityUntilLastCommandIsCanceled)
+	TEST(FRHICommandListTests, SharedUploadSurvivesUntilLastCommandIsCanceled)
 	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
+		std::weak_ptr<const FRHIBufferUploadData> Lifetime;
 		const auto Buffer = MakeRefCount<FTestBuffer>(16);
 		{
-			FByteBuffer Source;
-			Source.reserve(4096);
-			Source.resize(4, std::byte{7});
-			const auto Capacity = Source.capacity();
+			FByteBuffer Source(4, std::byte{7});
 			const auto* Address = Source.data();
 			auto Owned = FRHIBufferUploadData::Take(std::move(Source));
 			ASSERT_TRUE(Owned);
 			EXPECT_EQ(Owned->GetData().data(), Address);
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Capacity);
+			Lifetime = Owned;
 			FRHICommandList First;
 			First.WriteBuffer(Buffer, 0, Owned);
 			{
 				FRHICommandList Second;
 				Second.WriteBuffer(Buffer, 4, Owned);
 				Owned.reset();
-				EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Capacity);
 			}
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Capacity);
+			EXPECT_FALSE(Lifetime.expired());
 		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
+		EXPECT_TRUE(Lifetime.expired());
 	}
 
 	TEST(FRHICommandListTests, IntermediateUploadRetainsDestinationButReleasesSource)
@@ -377,38 +354,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 	}
 
-	TEST(FRHICommandListTests, NativeBuffersDoNotRetainCpuUploadContents)
-	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
-		constexpr uint32 Size = 64;
-		const FByteBuffer Bytes(Size);
-		const auto Native = MakeRefCount<FTestBuffer>(Size);
-		{
-			FRHICommandList First, Second;
-			First.WriteBuffer(Native, 0, Bytes);
-			Second.WriteBuffer(Native, 0, Bytes);
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 2ull * Size);
-			EXPECT_EQ(First.WaitAndGetNumRecordedCommands(), 1u);
-			EXPECT_EQ(Second.WaitAndGetNumRecordedCommands(), 1u);
-		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
-	}
-
-	TEST(FRHICommandListTests, ConcurrentUploadSourcesAccountForAllOwners)
-	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
-		const FByteBuffer Source(64, std::byte{3});
-		std::vector<std::future<std::shared_ptr<const FRHIBufferUploadData>>> Futures;
-		for (int Index = 0; Index < 16; ++Index)
-			Futures.push_back(std::async(std::launch::async, [&] { return FRHIBufferUploadData::Copy(Source); }));
-		std::vector<std::shared_ptr<const FRHIBufferUploadData>> Owners;
-		for (auto& Future : Futures) Owners.push_back(Future.get());
-		EXPECT_EQ(Owners.size(), 16u);
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Source.size() * Owners.size());
-		Owners.clear();
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
-	}
-
 	namespace
 	{
 		auto MakeUploadTexture2D(EPixelFormat Format = EPixelFormat::RGBA8_UNORM) -> FRHITextureCreateDesc
@@ -421,22 +366,6 @@ namespace Durin::RHICommandListTest
 			return FRHITextureCreateDesc::Create3D("VolumeUpload")
 				.SetExtent(2, 2).SetDepth(2).SetFormat(EPixelFormat::R8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy);
 		}
-	}
-
-	TEST(FRHICommandListTests, WritesAndTextureUpdatesAccountForRetainedBytes)
-	{
-		const auto Before = GetBufferUploadStats().LiveBytes;
-		const FByteBuffer Bytes(16);
-		const auto Buffer = MakeRefCount<FTestBuffer>(16);
-		const auto Texture = MakeRefCount<FRHITexture>(MakeUploadTexture2D());
-		{
-			FRHICommandList Commands;
-			Commands.WriteBuffer(Buffer, 0, Bytes);
-			Commands.UpdateTexture2D(Texture, 0, 0, {0, 0, 0, 0, 2, 2}, 8, Bytes);
-			EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 2u);
-			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 2 * Bytes.size());
-		}
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 	}
 
 	TEST_F(FUploadReplayTests, TextureUploadsOwnPackedSourceBytesUntilReplay)
@@ -487,9 +416,12 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Data->GetLayout().SourceOffset, 0u);
 			EXPECT_EQ(Data->GetLayout().RequiredSourceBytes, Data->GetData().size());
 			const auto Address = reinterpret_cast<uintptr_t>(Data->GetData().data());
+			std::weak_ptr<const FRHITextureUploadData> Lifetime = Data;
 			Executor.GetImmediateCommandList().UpdateTexture(*Texture, std::move(Data));
+			EXPECT_FALSE(Lifetime.expired());
 			std::fill(Source.begin(), Source.end(), std::byte{0});
 			Executor.Submit(ERHISubmitFlags::None);
+			EXPECT_TRUE(Lifetime.expired());
 			EXPECT_EQ(Context.ObservedTextureDataAddress, Address);
 			EXPECT_EQ(Context.ObservedTextureData, FByteBuffer(Source.size(), std::byte{7}));
 		}
@@ -572,7 +504,6 @@ namespace Durin::RHICommandListTest
 	TEST_F(FUploadReplayTests, DiscardLocksUseExactMappedRangeAndHoldItThroughReplay)
 	{
 		auto Buffer = MakeRefCount<FTestMappedBuffer>();
-		const auto Before = GetBufferUploadStats();
 		auto* Data = static_cast<std::byte*>(Immediate.LockBuffer(Buffer, 2, 3, EResourceLockMode::WriteOnlyDiscard));
 		EXPECT_EQ(Data, Buffer->Memory->data() + 2);
 		Data[0] = std::byte{4}; Data[1] = std::byte{5}; Data[2] = std::byte{6};
@@ -580,7 +511,6 @@ namespace Durin::RHICommandListTest
 		Immediate.UnlockBuffer(Buffer);
 		EXPECT_FALSE(Buffer->Pool.TryAcquire(8, 1));
 		EXPECT_TRUE(Context.ObservedBufferData.empty());
-		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before.LiveBytes);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Context.ObservedBufferDataAddress, reinterpret_cast<uintptr_t>(Data));
 		EXPECT_EQ(Context.ObservedBufferOffset, 2u);
@@ -657,7 +587,7 @@ namespace Durin::RHICommandListTest
 		FRHICommandListExecutor Executor(Context);
 		Executor.GetImmediateCommandList().EnqueueLambda([Buffer = Range.ResourceOwner] {
 			EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Buffer.GetReference())->GetPendingData()->GetData().size(), 16u);
-		}, 0);
+		});
 		Range = {};
 		Executor.Submit(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources);
 	}
@@ -686,9 +616,6 @@ namespace Durin::RHICommandListTest
 			Commands.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::EndFrame);
 		}
 		EXPECT_EQ(Executor.GetFrameNumber(), 0u);
-		EXPECT_EQ(Executor.GetStats().WaitCount, 0u);
-		EXPECT_EQ(Executor.GetStats().SynchronousOperationCount, 0u);
-		EXPECT_GE(GetBufferUploadStats().LiveBytes, 64u);
 		Release.Trigger();
 		Thread.Flush();
 		EXPECT_EQ(Executor.GetFrameNumber(), 4u);

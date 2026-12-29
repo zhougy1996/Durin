@@ -14,8 +14,7 @@ namespace Durin
 		};
 		auto Observation = std::make_shared<FObservation>();
 		Observation->Outputs = std::move(Outputs);
-		const size_t PayloadBytes = sizeof(FObservation) + Observation->Outputs.Receipts.capacity() * sizeof(decltype(Outputs.Receipts)::value_type);
-		Commands.EnqueueLambda([Observation, Viewport] { Observation->Before = Viewport->GetPresentationSerial(); }, PayloadBytes);
+		Commands.EnqueueLambda([Observation, Viewport] { Observation->Before = Viewport->GetPresentationSerial(); });
 		Commands.EndDrawingViewport(Viewport, true, false);
 		Commands.EnqueueLambda([Observation, Viewport] {
 			const auto Serial = Viewport->GetPresentationSerial();
@@ -23,6 +22,6 @@ namespace Durin
 			if (Observation->Outputs.PresentationSerial) *Observation->Outputs.PresentationSerial = Serial;
 			for (const auto& [Receipt, Generation] : Observation->Outputs.Receipts)
 				Receipt->RecordPresented(Generation, Viewport);
-		}, 0);
+		});
 	}
 }

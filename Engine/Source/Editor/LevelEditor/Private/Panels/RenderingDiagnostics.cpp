@@ -99,25 +99,6 @@ namespace Durin::LevelEditor::Diagnostics
 		return It == Indices.end() ? Matches.size() : It->second;
 	}
 
-	auto InstanceCounts(const FSceneViewportRenderGraphSnapshot& Graph) -> std::string
-	{
-		const auto& Culling = Graph.InstanceCulling;
-		const auto Count = [](std::optional<size_t> Value) { return Value ? std::to_string(*Value) : "N/A"; };
-		auto Result = std::format("GBuffer local direct draws: {}  |  Indirect draws: {}",
-			Count(Culling.LocalDirectDraws), Count(Culling.IndirectDraws));
-		if (!Culling.PollVisibility) return Result;
-		FGPUCullingVisibilityCounts Counts;
-		switch (Culling.PollVisibility(Counts))
-		{
-		case ERHIGPUReadbackState::Ready:
-			return Result + std::format("\nGPU instances: {} visible  |  {} culled  |  {} candidates", Counts.Visible, Counts.Culled, Counts.Candidates);
-		case ERHIGPUReadbackState::Pending: return Result + "\nGPU instance readback pending";
-		case ERHIGPUReadbackState::Failed: return Result + "\nGPU instance readback failed";
-		case ERHIGPUReadbackState::Canceled: return Result + "\nGPU instance readback canceled";
-		}
-		return Result;
-	}
-
 	namespace
 	{
 		struct FReport
@@ -193,8 +174,7 @@ namespace Durin::LevelEditor::Diagnostics
 				Row("Render sync wait", std::format("{:.2f} ms",
 					Timing.RenderSyncWaitMilliseconds),
 					"Time blocked on render-thread pacing; may include RHI, GPU, Present, and VSync backlog.");
-				CountRow("Triangles", Statistics.Summary.Triangles);
-				CountRow("Draw calls", Statistics.Summary.DrawCalls);
+				CountRow("Triangles", Statistics.GetMainPassTriangles());
 				VisibilityRows(Statistics.Visibility);
 			}
 

@@ -5,7 +5,6 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGParameters.h"
 #include "RDGExecutionPlan.h"
-#include "RHIDrawCounter.h"
 
 #include <memory_resource>
 
@@ -157,7 +156,6 @@ namespace Durin
 		const FRDGBufferTransfer* BufferTransfer = nullptr;
 		bool bRoot = false;
 
-		FRHIDrawCounter* DrawCounter = nullptr;
 
 	private:
 		friend class FRDGBuilder;

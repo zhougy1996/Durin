@@ -33,7 +33,6 @@ namespace Durin::VulkanRHI
 		uint64 IntervalHighWater = 0;
 		uint64 ExhaustionCount = 0;
 		uint64 AllocationFailureCount = 0;
-		uint64 InvalidRecordingCount = 0;
 		uint64 ReuseCount = 0;
 		uint64 ResultPollCount = 0;
 		uint64 ReadyResultCount = 0;

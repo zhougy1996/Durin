@@ -5,22 +5,12 @@
 #include "RDG/RDG.h"
 #include "Renderers/StaticMeshRenderer.h"
 
-#include "Renderers/SceneRendererProfiling.h"
-#include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "SceneView.h"
 
 namespace Durin
 {
 	DEFINE_RDG_PARAMETERS(FSceneColorPassResources)
-
-	namespace
-	{
-		BEGIN_RDG_PARAMETERS(FTranslucencyTimestampParameters)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FTranslucencyTimestampParameters)
-
-	} // namespace
 
 	auto AddSceneColorPasses(
 		FRDGBuilder& Graph, const FSceneColorFeatureInputs& Inputs
@@ -40,18 +30,7 @@ namespace Durin
 			.Texture = Inputs.BaseScene.Depth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}
 		};
-		const auto TimingSink = RendererSamples::SortedTranslucency.Get();
-		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
-		std::optional<FRDGPassHandle> BeginTiming;
-		if (Query)
-		{
-			// Vulkan resets the timestamp slots at Begin, outside the raster pass.
-			BeginTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.Color.BeginTiming"), ERDGPassType::Graphics,
-				Graph.AllocParameters<FTranslucencyTimestampParameters>(), [Query](FRHICommandListImmediate& Cmd) {
-					Cmd.BeginGPUTimingQuery(Query);
-				});
-		}
-		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
+		Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
 			[&View = Inputs.View, &StaticMeshRenderer = Inputs.StaticMeshes,
 			 &Meshes = Inputs.MeshPasses](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
@@ -61,17 +40,6 @@ namespace Durin
 				StaticMeshRenderer.ExecutePass_RenderThread(CommandList, Meshes,
 					RendererPrivate::EMeshPipelinePass::SortedTranslucency, EMeshBasePass::Translucent, View, &Params.InstanceCulling);
 			});
-		if (BeginTiming)
-		{
-			const auto EndTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.Color.EndTiming"), ERDGPassType::Graphics,
-				Graph.AllocParameters<FTranslucencyTimestampParameters>(), [Query, TimingSink](FRHICommandListImmediate& Cmd) {
-					Cmd.EndGPUTimingQuery(Query);
-					TimingSink(Query);
-				});
-			Graph.AddPassDependency(*BeginTiming, Translucency);
-			Graph.AddPassDependency(Translucency, EndTiming);
-			Graph.MarkPassRoot(EndTiming);
-		}
 		return true;
 	}
 } // namespace Durin

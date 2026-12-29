@@ -13,9 +13,7 @@
 
 namespace Durin
 {
-	struct FInstanceCullingCapture;
 	struct FSceneView;
-	class FSceneColorTiming;
 	struct FMeshDrawCommandPassSet;
 	class FStaticMeshRenderer;
 
@@ -38,13 +36,11 @@ namespace Durin
 		FViewUniformBufferRef ViewUniform;
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
 		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
-		const FSceneColorTiming& Timing;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		FStaticMeshRenderer& StaticMeshes;
 		FMeshDrawCommandPassSet& MeshPasses;
 		bool bDeferredSceneColor = false;
-		FInstanceCullingCapture* Capture = nullptr;
 	};
 
 	inline constexpr std::string_view BaseScenePassName = "Scene.Forward";

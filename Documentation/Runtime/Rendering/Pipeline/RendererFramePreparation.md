@@ -166,15 +166,6 @@ The current geometry implementation uses three boundaries.
    independently. A missing required capture or picking resource fails that
    output. Passes retain dynamic batches and uniform ranges through recording.
 
-In non-shipping builds, set `DURIN_MESH_WORK_COUNTS=1` before startup
-to log command selection and binding work at the end of InitViews. Counts
-accumulate between reports. `uncached_static_meshes` counts published mesh
-indices sent to pass processors. Dynamic providers are separate.
-`hits` counts borrowed pass commands, including shadow cascades. The frozen
-shadow and cooked water fixtures check that warm hits need zero uncached
-meshes, frame material checks, pipelines, shader selections, bindings and builds.
-Disable the probe for timing comparisons.
-
 LOD threshold equality selects higher detail. Invalid inputs request LOD zero.
 Availability searches lower detail before higher detail. Published
 `FMeshGeometryRecord` values retain checked draw and index ranges. Inline
@@ -324,17 +315,16 @@ Sky uses its own direct IDs and never rebases Forward's instance offsets.
 Renderer owns mesh recording and keeps the resolved view and finalized draws
 alive through their last use. GBuffer and Forward preserve visible draw order
 and pass bindings across [command lists](../RHI/RHICommandExecution.md#command-list-roles).
-The GBuffer callback publishes draw success for dependent occlusion and
-instance visibility readbacks. See [GBuffer feedback](GBuffer.md#diagnostics-and-qualification).
+The GBuffer callback records whether all draws completed so the HZB tester
+can discard results from incomplete depth. See [GBuffer feedback](GBuffer.md#diagnostics-and-qualification).
 GPUScene registration follows recording. A failed registration skips
 publication. Setup and authoring failures also finalize the upload.
 
 Each shadow cascade owns its mesh passes and writes one array layer.
-Recording writes draw counts only to that cascade. Workers do not access
+Workers do not access
 renderer caches or publish global telemetry. Independent cascades can record
 concurrently when the scheduler is running. After recording, `FinishViews`
-builds the requested view statistics on the render thread without a graph pass.
-An active GPU timing query brackets all cascades on the immediate path.
+builds the requested primary view statistics on the render thread without a graph pass.
 
 PSO collection and draw preparation share the vertex factory type and
 [material shader selection](../Materials/MaterialShaderStages.md). The binding
@@ -448,20 +438,12 @@ imported boundary access without competing manual transitions.
 
 ## Telemetry and Observation
 
-For each requested successful view, `FinishViews` reads visibility, mesh and
+When requested, `FinishViews` reads the successful primary view's visibility, mesh and
 shadow results from their owners. Cloud passes populate the cloud statistics
-directly. Contact shadow passes record the executed route. Native draw counts
-and asynchronous GPU visibility
-follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-instancing).
+directly. Contact shadow passes record the executed route.
 Capacity, admitted upload traffic and backend residency are distinct measurements.
-The `RendererSamples::LocalLightGather` clock starts after visibility launch.
-It includes the light wait, gathering, sorting and selection. Inline visibility
-classification falls outside the sample. Subscribe to `LocalLightPack`
-for writing local light records into the grid upload. Views
-without a grid emit no packing sample. RDG can reuse physical allocations for
+RDG can reuse physical allocations for
 transient light grids, so grid capacity alone does not measure device memory growth.
-Both samples gate their own clock reads independently of view statistics.
-Capture and timing passes are explicit graph roots.
 
 Plugins use [scene view extensions](SceneViewExtensions.md) for family and view passes.
 Tests register [texture observations](RenderGraphDiagnostics.md#pass-output-observation)

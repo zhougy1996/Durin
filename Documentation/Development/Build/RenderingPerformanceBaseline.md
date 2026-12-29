@@ -46,8 +46,6 @@ with a smaller worker pool provides no timing baseline.
 | `GPUScenePerformanceVulkanTests` | 64 colored box instances and an optional wrapped dispatch benchmark | Mean batch wall time per rendered frame and optional dispatch CSV |
 | `DirectionalShadowPerformanceVulkanTests` | Five boxes and a receiver under a directional light, 1920x1080 | Mean batch wall time per rendered frame through GPU completion, 30 warm-up and 120 measured frames |
 | `MetalReassociationTests` | Native Metal paired shader comparison on macOS | GPU command-buffer median/p95, paired deltas, output differences and a split-origin visibility check |
-| `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
-| `VolumetricCloudQualificationTests` | Spatial compute/fragment routes and temporal quality tiers | GPU median/p95, samples, route counters, history and retained target bytes, output parity |
 
 Do not add a target to this domain merely because it initializes Vulkan. It must
 own a stable performance, scale, or memory workload and publish reproducible

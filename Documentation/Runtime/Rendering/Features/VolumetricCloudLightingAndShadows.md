@@ -89,8 +89,7 @@ camera projection and viewport leaves each map byte-identical.
 
 Per-view diagnostics expose enabled state, route/reason, draw or dispatch
 count, sample work, active bytes, retained bytes, identity fallback, and
-lighting-sensitive history behavior. Timing and capture sinks identify the
-shadow route independently from complete cloud-route timing.
+lighting-sensitive history behavior.
 
 Each light uses 2 MiB of logical texture storage at any output resolution.
 The selected route declares a transient graph target. The
@@ -101,39 +100,13 @@ payloads and views without a device-idle wait.
 
 ## Qualification
 
-The [`VolumetricCloudQualificationTests`](../../../../Engine/Tests/Native/EngineTests/Private/VolumetricCloudQualificationTests.cpp)
-frozen gate is NVIDIA GeForce RTX 3090 / Vulkan 1.4.325 at 3840x2160. It
-runs six deterministic frames per tier with static, translated, rotated, and
-cut cameras, and executes explicit inline and threaded lanes. Production tiers
-render the cloud body at 1920x1080 and reconstruct temporally. The shadow
-map stays at 512x512. Image and history acceptance are defined by
-[Temporal Reconstruction](VolumetricCloudTemporalReconstruction.md#qualification).
-Each timed frame executes the shadow, spatial, temporal and composite passes
-in one RDG graph. The complete-route query surrounds graph execution. Shadow
-timing uses a separate run. Each run uses 12 warm-up and 48 measured frames
-per tier. The budget counts allocator retention, the extracted full-resolution
-output and the view history. Extraction removes the output from the pool.
-
-| Tier | Complete median / p95 | Shadow median / p95 |
-| --- | ---: | ---: |
-| `Performance` | 20 / 32 ms | 4 / 32 ms |
-| `High` | 26 / 40 ms | 6 / 32 ms |
-| `Epic` | 32 / 48 ms | 8 / 32 ms |
-| `Reference` | 60 / 80 ms | 12 / 32 ms |
-
-`High` median must be at most 80% of `Reference`. The fixture requires at most
-224 MiB complete-cloud retained bytes, exact target extent and sample work,
-complete output, and the selected compute route. These are qualification
-budgets, distinct from the shared allocator's structural policy.
 Historical measurements and rollout decisions remain in the
 [Cloud Lighting and Shadows plan](../../../Plans/Archive/2026-08/VolumetricCloudLightingAndShadows.md).
 
 `VolumetricCloudSceneContractTests`, `RendererSceneTests`,
 `RenderShaderContractTests`,
-`VolumetricCloudVulkanTests`, `VolumetricCloudSceneVulkanTests`, and
-`VolumetricCloudQualificationTests` cover shader layout, compute/fragment
-parity, scene integration and the named 4K gate. Scene tests leave the
-execution path to the renderer.
+`VolumetricCloudVulkanTests`, and `VolumetricCloudSceneVulkanTests` cover
+shader layout, shadow output parity, scene integration and shader reload.
 
 ## Related documentation
 
