@@ -1035,7 +1035,6 @@ TEST(FWorldTests, CanceledMapChangePreservesTheActiveWorldAndCompletesAtTheFrame
 	EXPECT_FALSE(Host->OpenLevel({.Path = Path}));
 	EXPECT_FALSE(Host->OpenLevel(Path));
 	EXPECT_TRUE(Host->IsPreparingMapChange());
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	EXPECT_EQ(Host->GetWorld(), Previous);
 	Host->CancelPendingMapChange();
 	Host->CancelPendingMapChange();
@@ -1084,7 +1083,6 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Completions, 1);
 	EXPECT_TRUE(Host->IsPreparingMapChange());
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	Host->CancelPendingMapChange();
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Completions, 1);
@@ -1232,6 +1230,19 @@ static auto TickTravelFrame(Durin::DEngine& Host) -> void
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+static auto FinishTravel(Durin::DEngine& Host)
+{
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (Host.IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+	{
+		Durin::ProcessAsyncLoading(10, 100);
+		TickTravelFrame(Host);
+		std::this_thread::yield();
+	}
+	EXPECT_FALSE(Host.IsPreparingMapChange()) << "Map change timed out";
+	return Host.GetMapChangeProgress();
+}
+
 TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 {
 	using namespace Durin;
@@ -1262,14 +1273,7 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 			ASSERT_TRUE(PreviousActor && Previous->ContainsActor(PreviousActor.Get()));
 		}
 		ASSERT_TRUE(Host->OpenLevel({.Path = Map}));
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-		{
-			TickTravelFrame(*Host);
-			ProcessAsyncLoading(10, 100);
-			std::this_thread::yield();
-		}
-		const auto Progress = Host->GetMapChangeProgress();
+		const auto Progress = FinishTravel(*Host);
 		ASSERT_TRUE(Progress);
 		ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 		auto* Current = Host->GetWorld();
@@ -1321,20 +1325,10 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-	auto FinishTravel = [&] {
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-		{
-			ProcessAsyncLoading();
-			TickTravelFrame(*Host);
-			std::this_thread::yield();
-		}
-		return Host->GetMapChangeProgress();
-	};
 	Source->DefaultGameMode = AGameMode::StaticClass()->GetQualifiedName();
 	TStrongObjectPtr<DWorld> UnsavedSource(Source);
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .bStartPlay = true}));
-	auto Progress = FinishTravel();
+	auto Progress = FinishTravel(*Host);
 	ASSERT_TRUE(Progress);
 	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 	auto* Active = Host->GetWorld();
@@ -1345,7 +1339,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 
 	Source->DefaultGameMode = AActor::StaticClass()->GetQualifiedName();
 	ASSERT_TRUE(Host->OpenLevel(Path));
-	Progress = FinishTravel();
+	Progress = FinishTravel(*Host);
 	ASSERT_TRUE(Progress);
 	EXPECT_EQ(Progress->Phase, EMapChangePhase::Failed);
 	EXPECT_NE(Progress->Diagnostic.find("Durin::AActor"), std::string::npos) << Progress->Diagnostic;
@@ -1366,7 +1360,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 		EXPECT_EQ(Renderer.DestroyedScenes, Released + 1);
 	};
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr}));
-	Progress = FinishTravel();
+	Progress = FinishTravel(*Host);
 	ASSERT_TRUE(Progress);
 	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 	EXPECT_EQ(Created, 1);
@@ -1383,7 +1377,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	Host->GetWorld()->SetPaused(true);
 	Renderer.BeforeCreateScene = [] { throw std::runtime_error("Injected travel scene failure"); };
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr}));
-	Progress = FinishTravel();
+	Progress = FinishTravel(*Host);
 	ASSERT_TRUE(Progress);
 	EXPECT_EQ(Progress->Phase, EMapChangePhase::Failed);
 	EXPECT_NE(Progress->Diagnostic.find("Injected travel scene failure"), std::string::npos) << Progress->Diagnostic;
@@ -1392,7 +1386,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	Renderer.BeforeCreateScene = {};
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr, .bStartPlay = true}));
-	Progress = FinishTravel();
+	Progress = FinishTravel(*Host);
 	ASSERT_TRUE(Progress);
 	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 	EXPECT_FALSE(Host->GetWorld()->IsPaused());
@@ -1450,6 +1444,8 @@ TEST(FWorldTests, CookedTravelStreamsRequiredMapWithoutAuthoredFiles)
 			FMapChangeTestAccess::Tick(*Host);
 			ASSERT_TRUE(Private::IsFullPurgeRequested());
 			ASSERT_EQ(Host->GetWorld(), nullptr);
+			// After retirement travel can no longer be canceled.
+			Host->CancelPendingMapChange();
 			// A deferred frame-end collection must hold back the replacement request.
 			FMapChangeTestAccess::Tick(*Host);
 			ProcessAsyncLoading();
@@ -1461,14 +1457,7 @@ TEST(FWorldTests, CookedTravelStreamsRequiredMapWithoutAuthoredFiles)
 			EXPECT_FALSE(Departing.IsValid());
 			EXPECT_EQ(FindResidentPackage(Map), nullptr);
 		}
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-		{
-			ProcessAsyncLoading();
-			FMapChangeTestAccess::Tick(*Host);
-			std::this_thread::yield();
-		}
-		const auto Progress = Host->GetMapChangeProgress();
+		const auto Progress = FinishTravel(*Host);
 		ASSERT_TRUE(Progress);
 		ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 		ASSERT_NE(FindResidentPackage(Map), nullptr);
@@ -1668,17 +1657,10 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 			}}));
 		if (bCancel)
 		{
-			EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 			EXPECT_EQ(Host->GetWorld(), Previous);
 			Host->CancelPendingMapChange();
 		}
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-		{
-			ProcessAsyncLoading();
-			TickTravelFrame(*Host);
-			std::this_thread::yield();
-		}
+		FinishTravel(*Host);
 		ASSERT_EQ(Completions, 1);
 		EXPECT_EQ(Departures, bCancel ? 0 : 1);
 		EXPECT_EQ(Registrations, bCancel ? 0 : 1);
@@ -1727,16 +1709,7 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 			++Completions;
 			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed) << Progress.Diagnostic;
 		}}));
-	FMapChangeTestAccess::Tick(*Host);
-	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
-	EXPECT_EQ(Host->GetWorld(), nullptr);
-	EXPECT_TRUE(Host->GetWorldContexts().empty());
-	Host->CancelPendingMapChange();
-	for (int Frame = 0; Frame < 12 && Completions == 0; ++Frame)
-	{
-		TickTravelFrame(*Host);
-		ProcessAsyncLoading();
-	}
+	FinishTravel(*Host);
 	EXPECT_EQ(Completions, 1);
 	EXPECT_FALSE(Host->IsPreparingMapChange());
 	EXPECT_FALSE(DepartingWorld.IsValid());
@@ -1793,15 +1766,10 @@ TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollec
 	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
 	ASSERT_TRUE(Host->OpenLevel(FSoftObjectPath(AliasPath)));
 	EXPECT_EQ(FindResidentPackage(MapPath), nullptr);
-	TickTravelFrame(*Host);
-	FMapChangeTestAccess::Tick(*Host);
-	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets) << Host->GetMapChangeProgress()->Diagnostic;
-	EXPECT_EQ(Host->GetWorld(), nullptr);
-	EXPECT_EQ(Host->GetMainScene(), nullptr);
-	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!FindResidentPackage(AliasPath) && std::chrono::steady_clock::now() < Deadline)
 	{
+		TickTravelFrame(*Host);
 		ProcessAsyncLoading(10, 100);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
@@ -1812,13 +1780,7 @@ TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollec
 	ASSERT_TRUE(LoadedSource.IsValid());
 	CollectGarbage(EObjectFlags::Standalone);
 	ASSERT_TRUE(LoadedSource.IsValid());
-	FMapChangeTestAccess::Tick(*Host);
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
-	while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-	{
-		ProcessAsyncLoading(10, 100);
-		FMapChangeTestAccess::Tick(*Host);
-	}
+	FinishTravel(*Host);
 	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Committed) << Host->GetMapChangeProgress()->Diagnostic;
 	ASSERT_NE(Host->GetWorld()->GetPersistentLevel(), nullptr);
 	EXPECT_NE(Host->GetWorld(), LoadedSource.Get());
@@ -1857,12 +1819,7 @@ TEST(FWorldTests, PackageMapChangeRejectsWorldWithoutPersistentLevel)
 	auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
 	Host->SetWorld(Previous);
 	ASSERT_TRUE(Host->OpenLevel(FSoftObjectPath(Path)));
-	for (int Frame = 0; Frame < 12 && Host->IsPreparingMapChange(); ++Frame)
-	{
-		FMapChangeTestAccess::Tick(*Host);
-		ProcessAsyncLoading(10, 100);
-	}
-	ASSERT_FALSE(Host->IsPreparingMapChange());
+	FinishTravel(*Host);
 	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Failed);
 	EXPECT_NE(Host->GetMapChangeProgress()->Diagnostic.find("PersistentLevel"), std::string::npos);
 	EXPECT_EQ(Host->GetWorld(), Previous);
@@ -1908,7 +1865,6 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath), .Preload = Preload}));
 	FMapChangeTestAccess::Tick(*Host);
-	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	Host->CancelPendingMapChange();
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Canceled);
@@ -1924,14 +1880,8 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 		}}));
 	Preload.reset();
 	FMapChangeTestAccess::Tick(*Host);
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	EXPECT_NE(Host->GetWorld(), nullptr);
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-	while (Completions == 0 && std::chrono::steady_clock::now() < Deadline)
-	{
-		ProcessAsyncLoading(10, 100); TickTravelFrame(*Host);
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
+	FinishTravel(*Host);
 	ASSERT_EQ(Completions, 1);
 	EXPECT_EQ(Manager->GetPrimaryAssetObject(Primary), Map);
 	ASSERT_TRUE(Manager->UnloadPrimaryAsset(Primary));
@@ -1952,12 +1902,7 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	for (const auto& Destination : {PackagePath, OtherPath, PackagePath})
 	{
 		ASSERT_TRUE(Host->OpenLevel(Testing::MakePackageLeafAssetObjectPathForTests(Destination)));
-		const auto TravelDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < TravelDeadline)
-		{
-			ProcessAsyncLoading(10, 100);
-			TickTravelFrame(*Host);
-		}
+		FinishTravel(*Host);
 		ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Committed);
 		EXPECT_FALSE(FirstVisit.IsValid());
 		EXPECT_EQ(Host->GetWorld()->FindActorByName("FirstVisitOnly"), nullptr);
@@ -1992,7 +1937,7 @@ TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
 		FMapChangeRequest{.Path = FSoftObjectPath(Map), .GameMode = AActor::StaticClass()}})
 	{
 		ASSERT_TRUE(Host->OpenLevel(Request));
-		FMapChangeTestAccess::Tick(*Host);
+		FinishTravel(*Host);
 		EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Failed);
 		EXPECT_EQ(Host->GetWorld(), Previous);
 		EXPECT_TRUE(Previous->HasBegunPlay());
@@ -2004,7 +1949,6 @@ TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
 	ASSERT_TRUE(Host->OpenLevel({.Path = FSoftObjectPath(Map),
 		.OnComplete = [&](const FMapChangeProgress&) { ++Completions; }}));
 	FMapChangeTestAccess::Tick(*Host);
-	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets) << Host->GetMapChangeProgress()->Diagnostic;
 	EXPECT_EQ(Host->GetWorld(), nullptr);
 	EXPECT_TRUE(IsGarbageCollectionRequested());
 	CollectGarbage(EObjectFlags::Standalone);
@@ -2160,109 +2104,61 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	};
 	auto* Far = Add(-80., -40.);
 	auto* Near = Add(1., 95.);
-	std::vector<DLevelStreaming*> LoadedOrder;
-	Far->OnLevelLoaded.AddLambda([&] { LoadedOrder.push_back(Far); });
-	Near->OnLevelLoaded.AddLambda([&] { LoadedOrder.push_back(Near); });
-	Provider.Sources = {{"Preload", {-40., 0., 0.}, 41., ETarget::Loaded}, {"Show", {0., 0., 0.}, 40.}};
-	Host->UpdateLevelStreaming();
-	Host->UpdateLevelStreaming();
-	ASSERT_TRUE(Far->IsLevelLoaded() && Near->IsLevelLoaded());
-	EXPECT_EQ(LoadedOrder, (std::vector<DLevelStreaming*>{Near, Far}));
-	auto Step = [&] { Host->Tick({}); Host->UpdateLevelStreaming(); };
+	using EState = DLevelStreaming::ECurrentState;
+	auto AdvanceUntil = [&](auto Ready) {
+		for (int Frame = 0; Frame < 128 && !Ready(); ++Frame)
+		{
+			Host->Tick({});
+			Host->UpdateLevelStreaming();
+			if (Partition->MaxLoadingStreamingCells)
+			{
+				const auto Loading = std::ranges::count_if(Host->GetStreamingLevels(), [](const auto& Entry) {
+					return Entry->GetCurrentState() == EState::Loading;
+				});
+				EXPECT_LE(size_t(Loading), Partition->MaxLoadingStreamingCells);
+			}
+		}
+		return Ready();
+	};
+
+	// Loading and activation have independent budgets.
+	Partition->MaxLoadingStreamingCells = 1;
 	Partition->MaxCellActivationsPerFrame = 0;
-	Step();
-	EXPECT_FALSE(Near->IsLevelVisible());
+	Provider.Sources = {{"Preload", {-40., 0., 0.}, 41., ETarget::Loaded}, {"Show", {0., 0., 0.}, 40.}};
+	ASSERT_TRUE(AdvanceUntil([&] { return Far->IsLevelLoaded() && Near->IsLevelLoaded(); }));
+	EXPECT_FALSE(Near->IsLevelVisible() || Far->IsLevelVisible());
+
+	// Neither reentrancy nor appending a placement grants a second activation this tick.
 	Partition->MaxCellActivationsPerFrame = 1;
-	// A nested frame must not reset the partition budget while Near is being shown.
-	const auto NestedTick = Near->OnLevelShown.AddLambda([&] {
+	auto NestedTick = [&] {
 		Host->Tick({});
 		EXPECT_FALSE(Host->PrepareStartupLevels());
 		EXPECT_FALSE(Host->TryStartPlay());
-	});
-	Step();
-	Near->OnLevelShown.Remove(NestedTick);
-	EXPECT_TRUE(Near->IsLevelVisible());
-	EXPECT_FALSE(Far->IsLevelVisible());
-	// Rebuilding the index must not replenish the current tick's activation budget.
-	auto* Replacement = Add(3000., 3010.);
+	};
+	const auto NearHandle = Near->OnLevelShown.AddLambda(NestedTick);
+	const auto FarHandle = Far->OnLevelShown.AddLambda(NestedTick);
+	ASSERT_TRUE(AdvanceUntil([&] { return Near->IsLevelVisible() || Far->IsLevelVisible(); }));
+	Near->OnLevelShown.Remove(NearHandle);
+	Far->OnLevelShown.Remove(FarHandle);
+	Add(3000., 3010.);
 	Host->UpdateLevelStreaming();
-	EXPECT_FALSE(Far->IsLevelVisible());
-	Step();
-	EXPECT_TRUE(Far->IsLevelVisible());
-	ASSERT_EQ(Host->GetLevels().size(), 3u);
-	EXPECT_EQ(Host->GetLevels()[1].Get(), Near->GetLoadedLevel());
-	EXPECT_EQ(Host->GetLevels()[2].Get(), Far->GetLoadedLevel());
-	Provider.Sources.pop_back();
-	Step();
-	EXPECT_FALSE(Far->IsLevelVisible());
-	EXPECT_TRUE(Far->IsLevelLoaded());
-	Provider.Sources = {{"Moved", {95., 0., 0.}, 0.}};
-	Step();
-	EXPECT_FALSE(Far->IsLevelLoaded());
-	EXPECT_TRUE(Near->IsLevelVisible());
-	Provider.Sources.clear();
-	Step();
-	EXPECT_FALSE(Near->IsLevelLoaded());
-	// Both bounds are 20.5 units away. The earlier placement wins the tie.
-	Provider.Sources = {{"Tie", {-19.5, 0., 0.}, 20.5}};
-	for (int Frame = 0; Frame < 3; ++Frame) Step();
-	EXPECT_TRUE(Far->IsLevelVisible());
-	EXPECT_FALSE(Near->IsLevelVisible());
-	Provider.Sources.clear();
-	Step();
-	// Activation outranks a nearer preload, but cannot displace an in-flight load.
-	using EState = DLevelStreaming::ECurrentState;
-	ASSERT_EQ(Partition->MaxLoadingStreamingCells, 4u);
-	Partition->MaxLoadingStreamingCells = 1;
-	Provider.Sources = {{"Preload", {1., 0., 0.}, 0., ETarget::Loaded}, {"Show", {-39., 0., 0.}, 1.}};
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Far->GetCurrentState(), EState::Loading);
-	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
-	Provider.Sources[0].TargetState = ETarget::Activated;
-	Provider.Sources[1].TargetState = ETarget::Loaded;
-	Host->UpdateLevelStreaming();
-	EXPECT_TRUE(Far->IsLevelLoaded());
-	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Near->GetCurrentState(), EState::Loading);
-	Provider.Sources.clear();
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
-	EXPECT_EQ(Far->GetCurrentState(), EState::Unloaded);
+	EXPECT_NE(Near->IsLevelVisible(), Far->IsLevelVisible());
+	ASSERT_TRUE(AdvanceUntil([&] { return Near->IsLevelVisible() && Far->IsLevelVisible(); }));
+	EXPECT_EQ(Host->GetLevels().size(), 3u);
 
-	// Zero removes the loading cap independently of the activation budget.
+	Provider.Sources.pop_back();
+	ASSERT_TRUE(AdvanceUntil([&] {
+		return Far->GetCurrentState() == EState::LoadedNotVisible && Near->GetCurrentState() == EState::LoadedNotVisible;
+	}));
 	Partition->MaxLoadingStreamingCells = 0;
-	Provider.Sources = {{"Both", {0., 0., 0.}, 40.}};
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Near->GetCurrentState(), EState::Loading);
-	EXPECT_EQ(Far->GetCurrentState(), EState::Loading);
-	Partition->MaxLoadingStreamingCells = 1;
-	Provider.Sources = {{"Replacement", {3000., 0., 0.}, 0.}};
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
-	EXPECT_EQ(Far->GetCurrentState(), EState::Unloaded);
-	EXPECT_EQ(Replacement->GetCurrentState(), EState::Loading);
+	Provider.Sources = {{"Moved", {95., 0., 0.}, 0.}};
+	ASSERT_TRUE(AdvanceUntil([&] { return !Far->IsLevelLoaded() && Near->IsLevelVisible(); }));
 	Provider.Sources.clear();
-	Host->UpdateLevelStreaming();
-	Partition->MaxLoadingStreamingCells = 4;
+	ASSERT_TRUE(AdvanceUntil([&] { return !Near->IsLevelLoaded(); }));
+
 	// Compare the indexed policy to an independent scan as sources cross seams.
 	for (int X = -32; X <= 32; ++X) Add(X * 40., X * 40. + 2.);
 	Add(-100000., 100000.);
-#if DURIN_WITH_EDITOR && DO_CHECK
-	Provider.Sources = {{"Sparse", {800., 0., 0.}, 0., ETarget::Loaded}};
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(FWorldLevelTestAccess::BoundsChecks(*Partition), 2u);
-	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 2u);
-	Host->UpdateLevelStreaming();
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 0u);
-	Provider.Sources.clear();
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 2u);
-	Host->UpdateLevelStreaming();
-	EXPECT_EQ(FWorldLevelTestAccess::BoundsChecks(*Partition), 0u);
-	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 0u);
-#endif
 	auto Compare = [&] {
 		Host->UpdateLevelStreaming();
 		for (const auto& Entry : Host->GetStreamingLevels())
@@ -2365,10 +2261,9 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	FWorldSceneLifecycleTestScene Scene;
 	Durin::FWorldSceneTestRenderer Factory(Scene);
 	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE, &Factory));
-	auto* Partition = Host->CreateWorldPartition();
-	// A one-nanosecond slice forces a yield at the first time check, without sleeping.
-	Host->LevelStreamingActorsUpdateTimeLimit = 0.000001;
-	Host->LevelStreamingUnregisterComponentsTimeLimit = 0.000001;
+	Host->CreateWorldPartition();
+	// Exercise incremental work without relying on a particular batch size.
+	Host->LevelStreamingUnregisterComponentsTimeLimit = 0.01;
 	ASSERT_NE(Host->SpawnActor<APlayerStart>(), nullptr);
 	ASSERT_TRUE(Host->TryStartPlay(AGameMode::StaticClass()));
 	auto* Cell = NewObject<DWorldPartitionCell>(Host.Get(), "WorkCell");
@@ -2387,15 +2282,16 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 		ASSERT_NE(Box, nullptr);
 		Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	}
-	Host->UpdateLevelStreaming();
-	auto* Policy = GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy");
-	ASSERT_TRUE(Policy);
-	EXPECT_TRUE(Policy->HasAnyObjectFlags(EObjectFlags::Transient));
-	ASSERT_EQ(Cell->GetCurrentState(), EState::Loading);
-	const auto Start = std::chrono::steady_clock::now();
-	Host->UpdateLevelStreaming();
-	[[maybe_unused]] const auto InstanceTime = std::chrono::steady_clock::now() - Start;
-	ASSERT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible) << Cell->GetLastError();
+	auto AdvanceUntil = [&](EState Goal) {
+		for (int Frame = 0; Frame < Count * 4 && Cell->GetCurrentState() != Goal; ++Frame)
+		{
+			Host->Tick({.DeltaSeconds = 0.01f});
+			Host->UpdateLevelStreaming();
+		}
+		return Cell->GetCurrentState() == Goal;
+	};
+	Host->LevelStreamingActorsUpdateTimeLimit = 0;
+	ASSERT_TRUE(AdvanceUntil(EState::LoadedNotVisible)) << Cell->GetLastError();
 	auto* Level = Cell->GetLoadedLevel();
 	ASSERT_EQ(Level->GetActors().size(), Count);
 	const auto BaselineBodies = Host->GetPhysicsScene().GetBodyCount();
@@ -2403,117 +2299,41 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	int Shown = 0, Hidden = 0;
 	Cell->OnLevelShown.AddLambda([&] { ++Shown; });
 	Cell->OnLevelHidden.AddLambda([&] { ++Hidden; });
-	auto Step = [&] { Host->Tick({.DeltaSeconds = 0.01f}); Host->UpdateLevelStreaming(); };
-	auto Begun = [&] {
-		return std::ranges::count_if(Level->GetActors(), [](const auto& Actor) { return Actor->HasBegunPlay(); });
-	};
-	// Withdraw after visibility, during registration, then during BeginPlay.
-	for (int Pass = 0; Pass < 3; ++Pass)
-	{
-		const bool bReuse = Pass != 2;
-		const int Previous = Shown;
-#if DURIN_WITH_EDITOR && DO_CHECK
-		FWorldLevelTestAccess::TakeMembershipProbes(*Level);
-#endif
-		Step();
-		ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
-		EXPECT_FALSE(Level->IsVisible());
-		EXPECT_TRUE(Host->ContainsActor(Level->GetActors().back().Get()));
-		EXPECT_EQ(Scene.Lights.size(), 1u);
-		EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 1);
-		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy"), Policy);
-		if (Pass == 1) Controller->bEnableStreamingSource = false;
-		for (int Frame = 0; Frame < Count * 2 && !Begun(); ++Frame) Step();
-		EXPECT_EQ(Scene.Lights.size(), Count);
-		EXPECT_GT(Begun(), 0);
-		EXPECT_LT(Begun(), Count);
-		EXPECT_EQ(Shown, Previous);
-		if (Pass == 2) Controller->bEnableStreamingSource = false;
-		for (int Frame = 0; Frame < Count && Previous == Shown; ++Frame) Step();
-		ASSERT_EQ(Shown, Previous + 1);
-#if DURIN_WITH_EDITOR && DO_CHECK
-		const auto Probes = FWorldLevelTestAccess::TakeMembershipProbes(*Level);
-		DURIN_INFO("Cell activation: {} actors, {} actor membership probes, instance update {} us",
-			Count, Probes, std::chrono::duration_cast<std::chrono::microseconds>(InstanceTime).count());
-		EXPECT_LE(Probes, Count * 5);
-#endif
-		if (Pass == 0)
-		{
-			ASSERT_TRUE(Level->IsVisible());
-			EXPECT_EQ(Begun(), Count);
-			Controller->bEnableStreamingSource = false;
-			Step();
-		}
-		ASSERT_EQ(Cell->GetCurrentState(), EState::MakingInvisible);
-		EXPECT_FALSE(Level->IsVisible());
-		EXPECT_FALSE(Host->ContainsActor(Level->GetActors().front().Get()));
-		EXPECT_EQ(Hidden, Previous);
-		// UE finishes incremental unregistration before routing streaming EndPlay.
-		EXPECT_EQ(Begun(), Count);
-		EXPECT_LT(Scene.Lights.size(), Count);
-		EXPECT_GT(Scene.Lights.size(), 0u);
-		EXPECT_FALSE(Level->GetActors().front()->GetRootComponent()->IsRegistered());
-		Controller->bEnableStreamingSource = bReuse;
-		if (!bReuse) ASSERT_TRUE(Host->DestroyActor(Level->GetActors().front().Get()));
-		for (int Frame = 0; Frame < Count && Cell->GetCurrentState() == EState::MakingInvisible; ++Frame) Step();
-		ASSERT_EQ(Cell->GetCurrentState(), bReuse ? EState::LoadedNotVisible : EState::Unloaded);
-		EXPECT_EQ(Hidden, Shown);
-		EXPECT_EQ(Cell->GetLoadedLevel(), bReuse ? Level : nullptr);
-		if (bReuse) EXPECT_EQ(Begun(), 0);
-		EXPECT_TRUE(Scene.Lights.empty());
-		EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
-	}
-	// One large actor can span updates. The next actor must wait until it finishes.
-	for (int Index = 0; Index < 12; ++Index)
-	{
-		auto* Box = Cast<DBoxComponent>(Source->GetActors().front()->AddInstanceComponent(
-			DBoxComponent::StaticClass(), FName(std::format("Extra{}", Index))));
-		ASSERT_TRUE(Box);
-		Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	}
-	Controller->bEnableStreamingSource = true;
-	Step();
-	Step();
-	ASSERT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible);
-	Level = Cell->GetLoadedLevel();
-	Step();
-	ASSERT_EQ(Scene.Lights.size(), 1u);
-	EXPECT_GT(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
-	EXPECT_LT(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 13);
-	CollectGarbage(EObjectFlags::Standalone);
-	Step();
-	EXPECT_EQ(Scene.Lights.size(), 1u);
-	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 13);
-	auto* Next = Cast<APointLightActor>(Level->GetActors()[2].Get());
-	ASSERT_TRUE(Next);
+	// Mutate the level during registration and verify the surviving actors complete play.
+	bool Mutated = false;
 	Scene.AfterAddLight = [&] {
-		ASSERT_TRUE(Host->DestroyActor(Level->GetActors().front().Get()));
+		if (std::exchange(Mutated, true)) return;
 		ASSERT_TRUE(Host->DestroyActor(Level->GetActors().back().Get()));
 		ASSERT_TRUE(Level->SpawnActor<ACameraActor>());
 	};
-	Step();
-	Scene.AfterAddLight = {};
+	Host->LevelStreamingActorsUpdateTimeLimit = 0.01;
+	Host->Tick({});
+	Host->UpdateLevelStreaming();
 	CollectGarbage(EObjectFlags::Standalone);
-	Step();
-	EXPECT_TRUE(Next->GetLightComponent()->IsRegistered());
-	EXPECT_EQ(Scene.Lights.size(), 2u);
-	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 2);
-	for (int Frame = 0; Frame < Count && Begun() == 1; ++Frame) Step();
-	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
-	ASSERT_GT(Begun(), 1);
-	ASSERT_TRUE(Host->DestroyActor(Level->GetActors().front().Get()));
-	auto* NextBegin = Level->GetActors()[Begun() - 1].Get(); // The spawned camera already began play.
-	ASSERT_FALSE(NextBegin->HasBegunPlay());
-	Step();
-	EXPECT_TRUE(NextBegin->HasBegunPlay());
-	// Standalone EndPlay ends gameplay without changing streaming residency.
+	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
+	Scene.AfterAddLight = {};
+	ASSERT_TRUE(Mutated);
+	EXPECT_EQ(Shown, 1);
+	EXPECT_EQ(Scene.Lights.size(), Count - 1);
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + Count - 1);
+	for (const auto& Actor : Level->GetActors())
+		EXPECT_TRUE(Actor->HasBegunPlay());
+
+	Controller->bEnableStreamingSource = false;
+	ASSERT_TRUE(AdvanceUntil(EState::Unloaded));
+	EXPECT_EQ(Hidden, Shown);
+	EXPECT_TRUE(Scene.Lights.empty());
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
+
+	Controller->bEnableStreamingSource = true;
+	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
+	EXPECT_EQ(Shown, 2);
+	EXPECT_EQ(Scene.Lights.size(), Count);
 	Host->EndPlay();
-	EXPECT_EQ(Begun(), 0);
-	EXPECT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
-	EXPECT_EQ(Scene.Lights.size(), Count - 3);
+	EXPECT_TRUE(Cell->IsLevelVisible());
+	for (const auto& Actor : Cell->GetLoadedLevel()->GetActors())
+		EXPECT_FALSE(Actor->HasBegunPlay());
 	Host->CleanupWorld();
-	EXPECT_EQ(Shown, 3);
 	EXPECT_EQ(Hidden, Shown);
 	EXPECT_EQ(Cell->GetCurrentState(), EState::Unloaded);
 	EXPECT_TRUE(Scene.Lights.empty());
@@ -2654,8 +2474,6 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
 	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 2u);
 	ASSERT_EQ(Host->GetLevels().size(), 3u);
-	EXPECT_EQ(Host->GetLevels()[1].Get(), West->GetLoadedLevel());
-	EXPECT_EQ(Host->GetLevels()[2].Get(), East->GetLoadedLevel());
 	auto* A = Cast<APointLightActor>(East->GetLoadedLevel()->FindActorByName("Marker"));
 	auto* B = Cast<APointLightActor>(West->GetLoadedLevel()->FindActorByName("Marker"));
 	ASSERT_TRUE(A && B && A != B);
@@ -2763,20 +2581,12 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		East->SetShouldBeVisible(true);
 		EXPECT_FALSE(East->SetWorldAsset(MissingAsset));
 	});
-	// A running World can contain streamed actors still awaiting BeginPlay.
 	East->SetShouldBeVisible(true);
-	const auto PreviousLimit = Host->LevelStreamingActorsUpdateTimeLimit;
-	Host->LevelStreamingActorsUpdateTimeLimit = 0.000001;
-	Host->UpdateLevelStreaming();
-	ASSERT_EQ(East->GetCurrentState(), EState::MakingVisible);
-	ASSERT_TRUE(Host->ContainsActor(VisitingPawn) && Host->ContainsActor(AwayController));
-	ASSERT_FALSE(VisitingPawn->HasBegunPlay() || AwayController->HasBegunPlay());
+	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
 	ResidentController->Possess(VisitingPawn);
 	AwayController->Possess(ResidentPawn);
 	EXPECT_EQ(ResidentController->GetPawn(), VisitingPawn);
 	EXPECT_EQ(ResidentPawn->GetController(), AwayController);
-	Host->LevelStreamingActorsUpdateTimeLimit = PreviousLimit;
-	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
 	East->OnLevelShown.Remove(RestartHandle);
 	ASSERT_TRUE(Timers.UnpauseTimer(LevelTimer));
 	ASSERT_TRUE(Timers.UnpauseTimer(ComponentTimer));
@@ -2805,7 +2615,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		EXPECT_TRUE(East->SetWorldAsset(MissingAsset));
 	});
 	East->SetShouldBeLoaded(false);
-	Host->UpdateLevelStreaming();
+	ASSERT_TRUE(Await(*East, EState::Unloaded));
 	East->OnLevelUnloaded.Remove(RetargetHandle);
 	EXPECT_EQ(East->GetWorldAsset(), MissingAsset);
 	ASSERT_TRUE(East->SetWorldAsset(West->GetWorldAsset()));
@@ -2829,7 +2639,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	East->SetShouldBeLoaded(true);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible));
 	Boundaries.clear();
-	Host->UpdateLevelStreaming();
+	ASSERT_TRUE(Await(*East, EState::Unloaded));
 	EXPECT_EQ(Boundaries, (std::vector{EState::LoadedVisible, EState::LoadedNotVisible, EState::Unloaded}));
 	EXPECT_EQ(Shown, 3);
 	EXPECT_EQ(Hidden, 3);

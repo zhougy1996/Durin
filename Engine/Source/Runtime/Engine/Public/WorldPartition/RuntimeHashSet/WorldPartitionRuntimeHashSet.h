@@ -17,7 +17,7 @@ namespace Durin
 		~DWorldPartitionRuntimeHashSet() override;
 		auto GetMainPartition() const -> DRuntimePartition* override { return MainLayer.Get(); }
 		auto ForEachStreamingCellsSources(FEntries Entries, std::span<const FWorldPartitionStreamingSource> Sources,
-			const FVisitCell& Visit) -> size_t override;
+			const FVisitCell& Visit) -> void override;
 
 	private:
 		friend class DWorld;

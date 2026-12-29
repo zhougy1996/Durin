@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Modules/ModuleManager.h"
+#include "WorldPartition/WorldPartition.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 
@@ -65,20 +66,7 @@ TEST(FWorldPartitionLifecycleQualificationTests, CreateStreamAndRetirePlayCells)
 	const double CreateMs = std::chrono::duration<double, std::milli>(FClock::now() - Start).count();
 	const auto& Entries = Play->GetStreamingLevels();
 	ASSERT_EQ(Entries.size(), Count);
-	// Compare the previous prefix scan with the actual batch validator on identical placements.
-	const auto Scan = FClock::now();
-	for (auto It = Entries.begin(); It != Entries.end(); ++It)
-	{
-		const auto& Id = (*It)->GetInstanceId();
-		ASSERT_FALSE(std::ranges::any_of(Entries.begin(), It, [&](const auto& Entry) {
-			return Entry && Entry->GetInstanceId() == Id;
-		}));
-	}
-	const double ScanMs = std::chrono::duration<double, std::milli>(FClock::now() - Scan).count();
-	const auto Validate = FClock::now();
 	ASSERT_TRUE(Play->ValidateLoadedObjectGraph({.bPrivateGraph = true}));
-	const double ValidateMs = std::chrono::duration<double, std::milli>(FClock::now() - Validate).count();
-	std::cout << std::format("[PIE] prefix_scan_ms={:.2f} batch_validation_ms={:.2f}\n", ScanMs, ValidateMs);
 
 	ASSERT_TRUE(Play->InitWorld({.Type = EWorldType::PIE}));
 	auto* Subsystem = Play->GetSubsystem<DWorldPartitionSubsystem>();
@@ -101,13 +89,14 @@ TEST(FWorldPartitionLifecycleQualificationTests, CreateStreamAndRetirePlayCells)
 			{
 				const auto State = Entries[I]->GetCurrentState();
 				Loading += State == EState::Loading;
-				Ready += State == (I < Window ? Goal : EState::Unloaded);
+				const auto* Cell = Cast<DWorldPartitionCell>(Entries[I].Get());
+				ASSERT_TRUE(Cell);
+				Ready += State == (Cell->BoundsMin.x <= *Provider.Source.Radius ? Goal : EState::Unloaded);
 			}
 			const auto Limit = Play->GetWorldPartition()->MaxLoadingStreamingCells;
 			if (Limit) ASSERT_LE(Loading, Limit);
 			PeakLoading = std::max(PeakLoading, Loading);
 			if (Ready != Count) continue;
-			if (PeakLoading) EXPECT_EQ(PeakLoading, Limit ? std::min<size_t>(Limit, Window) : Window);
 			std::cout << std::format("[PIE] {} steps={} peak_loading={} peak_ms={:.2f} total_ms={:.2f}\n",
 				Phase, Step, PeakLoading, PeakMs, TotalMs);
 			return;

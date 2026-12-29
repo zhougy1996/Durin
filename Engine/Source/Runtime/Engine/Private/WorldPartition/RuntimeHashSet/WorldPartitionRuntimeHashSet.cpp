@@ -30,13 +30,12 @@ namespace Durin
 	DWorldPartitionRuntimeHashSet::~DWorldPartitionRuntimeHashSet() = default;
 
 	auto DWorldPartitionRuntimeHashSet::ForEachStreamingCellsSources(FEntries Entries,
-		std::span<const FWorldPartitionStreamingSource> Sources, const FVisitCell& Visit) -> size_t
+		std::span<const FWorldPartitionStreamingSource> Sources, const FVisitCell& Visit) -> void
 	{
 		const auto Grid = MainLayer->GetGrid();
 		if (!SpatialIndex || SpatialIndex->EntryCount != Entries.size())
 			SpatialIndex = std::make_unique<FSpatialIndex>(Entries);
 
-		size_t Checks = 0;
 		for (const auto& Source : Sources)
 		{
 			const auto& P = Source.Location;
@@ -51,11 +50,9 @@ namespace Durin
 					&& (QueryGrid.bIs2D || (Box.Min.z - P.z <= Radius && P.z - Box.Max.z <= Radius));
 			};
 			SpatialIndex->Tree.ForEachIntersectingElement(Overlaps, [&](size_t Index, const FBox& Box) {
-				++Checks;
 				const double Distance = QueryGrid.DistanceToBounds(P, Box.Min, Box.Max);
 				if (Distance <= Radius) Visit(Index, Source.TargetState, Distance);
 			});
 		}
-		return Checks;
 	}
 }

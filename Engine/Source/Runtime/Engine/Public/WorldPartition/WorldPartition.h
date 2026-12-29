@@ -37,11 +37,6 @@ namespace Durin
 	private:
 		friend class DWorld;
 		friend class DWorldPartitionStreamingPolicy;
-#if DURIN_WITH_EDITOR
-		friend struct FWorldLevelTestAccess;
-		size_t LastBoundsChecks = 0;
-		size_t LastCellAdvances = 0;
-#endif
 		DPROPERTY()
 		TObjectPtr<DWorldPartitionRuntimeHash> RuntimeHash;
 		DPROPERTY(Transient, NonTransactional)

@@ -50,35 +50,16 @@ LHGrid baseline. On Windows use `.\DevTool.bat`. Search the JUnit output for
 The setup time includes `SpawnActor` with distinct names and bounds creation.
 Placement and primary index construction exclude actor and cell creation.
 Each query mode reports the first call separately from 128 moving-source
-samples, including median and p95 latency, exact bounds
-checks and hits. The percentage counts exact distance tests after box pruning.
-Each mode, including the 160 m 3D query, must average fewer exact tests than
-10% of the cells in this fixture. Results are checked
-against a full scan outside the timed interval. Compare runs on the same host
-and preset. The test has no latency threshold and excludes streaming I/O.
-
-The `[StreamingPolicy]` table uses the same 3D cells and 160 m radius.
-One, four or sixteen sources move for 128 frames after warm-up. Source
-paths have centers 480 m apart (`far`) or 24 m apart (`near`). Activated and
-preload requests alternate by source. Hits and pending jobs are frame averages.
-Cells stay unloaded to measure a backlog of activation and preload requests.
-
-Each timing pair is median/p95 in microseconds. Query includes recording hits.
-Merge creates the demand map, reserves space for the tracked cells and replays
-the hits. Build reconciles tracked cells, reserves pending work for the combined
-targets, updates requests and releases the demand map. Sort orders pending work
-by priority, distance and placement index. Schedule sums merge, build and sort
-per frame before computing percentiles. It excludes query, validation and
-level transitions. Each frame checks the winning state and nearest distance
-against independent per-state minima and verifies order using tuple comparison.
+samples, including median and p95 latency and average hits. The test checks
+results against a full scan outside the timed interval. Compare runs on the
+same host and preset. The test has no latency threshold and excludes streaming I/O.
 
 Run `./DevTool test WorldPartitionLifecycleQualificationTests --report` with
 an editor preset. On Windows use `.\DevTool.bat`. The `[PIE]` rows measure
-`DuplicatePlayWorld` for 4,096 generated cells, then compare the old per-entry
-GUID scan with full batch validation on those same placements. Both comparison
-timings are outside the creation interval.
+`DuplicatePlayWorld` for 4,096 generated cells. The test validates the
+duplicated graph outside the creation interval.
 
-A source covers the first 128 cells. The test preloads, activates, unloads,
+A source covers 128 cells. The test preloads, activates, unloads,
 reloads and retires real PIE level instances. It compares reload with the
 default four loading slots and with unlimited loading. Activation is capped at
 eight starts per tick in both cases. Each row reports streaming update count,

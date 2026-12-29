@@ -21,8 +21,8 @@ namespace Durin
 		using FVisitCell = std::function<void(size_t, EStreamingSourceTargetState, double)>;
 
 		virtual auto GetMainPartition() const -> DRuntimePartition* = 0;
-		// Report each hit once per source. Return the number of exact bounds checks.
+		// Report each hit once per source.
 		virtual auto ForEachStreamingCellsSources(FEntries Entries, std::span<const FWorldPartitionStreamingSource> Sources,
-			const FVisitCell& Visit) -> size_t = 0;
+			const FVisitCell& Visit) -> void = 0;
 	};
 }

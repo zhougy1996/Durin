@@ -259,16 +259,10 @@ defaults to 1 ms for removal. A nonpositive removal limit makes removal
 synchronous. Loading, instancing and the per-tick cell admission limit are
 independent of these timers.
 
-The Level walks its actor array with separate indices for component updates,
-BeginPlay and unregistration. Erasing actors adjusts the indices. Registration
-starts with the root component. The actor checks time in batches of ten more
-components and skips registered components on resumption. Once the Level has
-registered all actors, a playing World routes BeginPlay in batches of ten
-actors. Removal completes each actor and checks time after the batch exceeds
-five components. After incremental unregistration the World routes EndPlay
-to the departing actors. A callback can re-register components on an earlier
-actor, so `ClearLevelComponents()` checks the whole Level before detachment.
-`AActor::UnregisterAllComponents()` skips the snapshot when none are registered.
+Registration and removal can span updates. In a playing World, BeginPlay
+follows component registration for the Level. Departing actors receive EndPlay
+after incremental unregistration. Detachment releases any registrations
+restored by callbacks.
 
 | Phase | World queries and gameplay | Render and collision |
 | --- | --- | --- |
@@ -460,24 +454,13 @@ enabled or disabled at runtime. Custom providers implement
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
-Generation uses `FWorldPartitionGrid` for coordinate conversion.
-PIE duplicates the authored partition settings. In PIE and cooked Worlds,
-the runtime hash uses Core's `TStaticSpatialIndexRTree<size_t>` from
-`Math/StaticSpatialIndex.h` to index cell content bounds by placement index.
-Core owns packing and traversal. The runtime hash supplies the box intersection
-test and computes exact distances for the selected projection.
-Each placement appears once, including groups that span many grid cells.
-Leaves hold up to 64 placements in XY Hilbert order. Internal nodes group up
-to 16 children and store their combined XYZ bounds. Appending placements
-rebuilds the tree on the next update. Regenerate cells to change their
-membership. The partition creates its transient `DWorldPartitionStreamingPolicy`
-on the first streaming update with placements.
+PIE duplicates the authored partition settings. The runtime hash queries
+cell content bounds, including placements appended since the previous update.
+Regenerate cells to change their membership.
 
 In 2D, the source disk intersects the cell's XY rectangle. In 3D, the source
 sphere intersects its XYZ box. Touching counts in both modes. Set `bForce2D`
 on a source or its component to query all heights in a 3D partition.
-Both modes traverse the same tree. The query skips branches and placements
-outside the source's bounding box before computing exact distances.
 Nonfinite positions and nonfinite or negative radii are ignored.
 
 `DWorldPartitionRuntimeHash::ForEachStreamingCellsSources` reports each
@@ -499,30 +482,17 @@ when the World had not yet created a Level instance.
 `DWorldPartition::MaxLoadingStreamingCells` defaults to four simultaneous
 cell loads. Zero allows unlimited loading. Activation and preload requests
 share the limit. Direct placements use their own requests outside this budget.
-Each update reserves slots for ongoing loads before admitting new requests.
-Withdrawals cancel first, so replacements can use their slots immediately.
-A load that completes during the update frees its slot for the next update.
-Lowering the limit lets existing loads finish.
+Ongoing loads count toward the limit. Lowering it lets existing loads finish.
 
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is
 one. Zero prevents new starts. Already admitted cells can continue to
 register, hide and unload. Repeated updates within a tick share this limit.
 
-After direct placements, the scheduler handles removals, ongoing activation,
-new visibility demand and hidden preload in that order. Within a group,
-the nearest source requesting the winning target determines priority.
-Distance to the content bounds uses XY for projected queries and XYZ
-otherwise. Placement order breaks ties. A nearby preload
-cannot raise the priority of a more distant activation. This order controls
-request submission and ready work. Asynchronous loads can finish in any
-order. The World appends each level when attachment starts. Reattaching a
-level places it after the other active levels.
-
-The scheduler tracks demanded cells and unfinished withdrawal. Stable
-targets skip state advancement. A withdrawn cell continues through the
-same incremental removal path until unloaded. Unrelated unloaded cells
-stay outside the work set. The PIE bounds overlay can still inspect the placement list.
+The scheduler favors activation over preload and nearer cells within a
+target state. Distance to content bounds uses XY for projected queries and
+XYZ otherwise. Loads can finish in any order. Identify placements by
+instance ID and use visibility events to track readiness.
 
 See [Incremental streaming work](#incremental-streaming-work) for the
 separate work allowance.

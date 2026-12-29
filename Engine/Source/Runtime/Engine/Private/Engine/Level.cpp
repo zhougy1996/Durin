@@ -285,21 +285,10 @@ namespace Durin
 	{
 		if (!Actor || !GDObjectArray.Contains(Actor)) return false;
 		const auto Index = Actor->LevelActorIndex;
-		if (Index < Actors.size())
-		{
-#if DURIN_WITH_EDITOR && DO_CHECK
-			++MembershipProbes;
-#endif
-			if (Actors[Index].Get() == Actor) return true;
-		}
+		if (Index < Actors.size() && Actors[Index].Get() == Actor) return true;
 		// Undo, cook and detached object graphs can replace the ordered array.
 		for (const auto& Entry : Actors)
-		{
-#if DURIN_WITH_EDITOR && DO_CHECK
-			++MembershipProbes;
-#endif
 			if (Entry.Get() == Actor) return true;
-		}
 		return false;
 	}
 

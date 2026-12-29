@@ -133,9 +133,6 @@ namespace Durin
 
 		DWorld* OwningWorld = nullptr;
 		uint64 WorldBindingSerial = 0;
-#if DURIN_WITH_EDITOR
-		mutable uint64 MembershipProbes = 0;
-#endif
 		std::optional<FTransform> InstanceTransform;
 		bool bPendingDuplicatePostLoad = false;
 		bool bStreamingInstance = false;

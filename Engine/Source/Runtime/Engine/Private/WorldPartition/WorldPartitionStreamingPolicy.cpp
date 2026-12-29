@@ -58,16 +58,12 @@ namespace Durin
 		}
 
 		auto Targets = MakeTargets();
-		[[maybe_unused]] const size_t Checks = RuntimeHash.ForEachStreamingCellsSources(Entries, Sources,
+		RuntimeHash.ForEachStreamingCellsSources(Entries, Sources,
 			[&](size_t Index, EStreamingSourceTargetState State, double Distance) {
 				Targets[Index].Merge(State, Distance);
 			});
 		auto Pending = BuildPending(Entries, std::move(Targets));
 		SortPending(Pending);
-#if DURIN_WITH_EDITOR && DO_CHECK
-		Partition.LastBoundsChecks = Checks;
-		Partition.LastCellAdvances = 0;
-#endif
 		for (size_t Index : Direct)
 		{
 			if (!Host.IsLive()) return;
@@ -98,9 +94,6 @@ namespace Durin
 					|| Partition.CellActivationsThisFrame >= Partition.MaxCellActivationsPerFrame) continue;
 				++Partition.CellActivationsThisFrame;
 			}
-#if DURIN_WITH_EDITOR && DO_CHECK
-			++Partition.LastCellAdvances;
-#endif
 			Cell->UpdateStreamingState(Host);
 		}
 	}

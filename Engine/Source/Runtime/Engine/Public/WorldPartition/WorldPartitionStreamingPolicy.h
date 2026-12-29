@@ -23,7 +23,6 @@ namespace Durin
 			std::span<const FWorldPartitionStreamingSource> Sources);
 
 	private:
-		friend struct FStreamingPolicyTestAccess;
 		using EState = DLevelStreaming::ECurrentState;
 		using ETarget = ELevelPlacementTarget;
 
