@@ -42,20 +42,6 @@ namespace
 
 }
 
-TEST(FReflectedPropertyViewTests, HidesConventionalBoolPrefixFromDisplayName)
-{
-	using Durin::DurinCodeGen::EPropertyGenFlags;
-
-	EXPECT_EQ(Durin::MakePropertyDisplayName("bSimulatePhysics", EPropertyGenFlags::Bool), "Simulate Physics");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("bUseHDR", EPropertyGenFlags::Bool), "Use HDR");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("border", EPropertyGenFlags::Bool), "border");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("b", EPropertyGenFlags::Bool), "b");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("GroundHeight", EPropertyGenFlags::Float), "Ground Height");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("URLValue", EPropertyGenFlags::String), "URL Value");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("bSimulatePhysics", EPropertyGenFlags::String), "b Simulate Physics");
-	EXPECT_EQ(Durin::MakePropertyDisplayName("bSimulatePhysics", EPropertyGenFlags::Bool, "Simulate Physics"), "Simulate Physics");
-}
-
 TEST(FReflectedPropertyViewTests, NegatedConditionsAndUnknownFlagsKeepPermissionChecks)
 {
 	using namespace Durin;
@@ -1031,6 +1017,7 @@ TEST(FReflectedPropertyViewTests, ReflectedIntegerHandleReadsAndWritesInOneTrans
 	ASSERT_EQ(Handle.GetValue(Value), Durin::PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Value, 8);
 	EXPECT_EQ(Handle.SetValue(8), Durin::PropertyEditor::FPropertyAccess::Success);
+	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::ValueSet}));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Object->Value, 5);
 	EXPECT_FALSE(Transactions->CanUndo());
@@ -1089,51 +1076,21 @@ TEST(FReflectedPropertyViewTests, PickerCancellationRestoresColorAndPreservesOut
 	EXPECT_FALSE(History->CanUndo());
 }
 
-TEST(FReflectedPropertyViewTests, SingleValueSubmissionCreatesOneUndoRedoEntry)
-{
-	using namespace Durin;
-	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	FPropertyViewTestTransactorOwner Transactions;
-	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
-
-	ASSERT_TRUE(Durin::PropertyEditor::MakePropertyHandle(Target)->SetValue(8) == Durin::PropertyEditor::FPropertyAccess::Success);
-	EXPECT_EQ(Object->Value, 8);
-	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::ValueSet}));
-	EXPECT_FALSE(Transactions.Get()->IsActive());
-
-	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(Object->Value, 5);
-	EXPECT_FALSE(Transactions.Get()->CanUndo());
-	ASSERT_TRUE(Transactions.Get()->Redo());
-	EXPECT_EQ(Object->Value, 8);
-	EXPECT_FALSE(Transactions.Get()->CanRedo());
-}
-
 TEST(FReflectedPropertyViewTests, SingleSubmissionRechecksEditabilityAfterProposal)
 {
 	using namespace Durin;
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
+	auto Handle = PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property));
+	ASSERT_TRUE(Handle);
+	EXPECT_NE(Handle->SetValue(11), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_EQ(Object->Value, 5);
 	Object->bLockOnProposal = true;
-	EXPECT_FALSE(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property))->SetValue(8) == Durin::PropertyEditor::FPropertyAccess::Success);
+	EXPECT_NE(Handle->SetValue(8), PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Object->Value, 5);
 	EXPECT_TRUE(Object->ChangeTypes.empty());
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
-}
-
-TEST(FReflectedPropertyViewTests, InvalidBoundedEditDoesNotMutateOrCreateTransaction)
-{
-	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
-	auto* ManagedObject = Durin::NewObject<DPropertyViewHostTestObject>();
-	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(ManagedObject);
-	auto& Object = *ManagedObject;
-	FPropertyViewTestTransactorOwner Transactions;
-
-	EXPECT_FALSE(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(&Object, Reflection.Property))->SetValue(11) == Durin::PropertyEditor::FPropertyAccess::Success);
-	EXPECT_EQ(Object.Value, 5);
-	EXPECT_FALSE(Transactions.Get()->Undo());
 }
 
 TEST(FReflectedPropertyViewTests, TargetValidationOwnsRejectedPathAndBounds)

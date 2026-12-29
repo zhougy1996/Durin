@@ -357,29 +357,12 @@ TEST(FReflectedPropertyHandleTests, ArrayRowsUseTypedValidationAndRebuildAfterSt
 }
 
 TEST(FReflectedPropertyHandleTests,
-	GenericVolumetricCloudPropertyCommitsAndUndoRedoes)
+	NestedCloudFrequencyNormalizesAndReplays)
 {
 	auto* Component = Durin::NewObject<Durin::DVolumetricCloudComponent>();
 	auto* Proposal = Durin::NewObject<Durin::DVolumetricCloudComponent>();
-	auto* Priority = Component->GetClass()->FindPropertyByName(
-		Durin::FName("Priority"));
-	ASSERT_NE(Priority, nullptr);
-	EXPECT_TRUE(Durin::EnumHasAnyFlags(
-		Priority->GetPropertyFlags(), Durin::EPropertyFlags::Edit));
-	Proposal->SetPriority(75);
-	Durin::FPropertyValueSnapshot Proposed;
-	ASSERT_TRUE(Durin::CapturePropertyValue(Priority, Proposal, 0, Proposed));
+	const auto Initial = Component->GetBaseFrequency();
 	FTestTransactorOwner Transactions;
-	auto Session = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Priority));
-	ASSERT_TRUE(Session);
-	EXPECT_TRUE(Session->SetValueFromSnapshot(Proposed, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange).has_value());
-	EXPECT_TRUE(Session->CommitInteractiveChange());
-	EXPECT_EQ(Component->GetPriority(), 75);
-	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(Component->GetPriority(), 0);
-	ASSERT_TRUE(Transactions.Get()->Redo());
-	EXPECT_EQ(Component->GetPriority(), 75);
-
 	auto* BaseFrequency = static_cast<Durin::FStructProperty*>(
 		Component->GetClass()->FindPropertyByName("BaseFrequency"));
 	ASSERT_NE(BaseFrequency, nullptr);
@@ -401,7 +384,7 @@ TEST(FReflectedPropertyHandleTests,
 	EXPECT_EQ(Component->GetBaseFrequency(),
 		Durin::FVector3f(1.0f, 0.25f, 0.5f));
 	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(Component->GetBaseFrequency(), Durin::FVector3f(0.00008f));
+	EXPECT_EQ(Component->GetBaseFrequency(), Initial);
 	ASSERT_TRUE(Transactions.Get()->Redo());
 	EXPECT_EQ(Component->GetBaseFrequency(),
 		Durin::FVector3f(1.0f, 0.25f, 0.5f));

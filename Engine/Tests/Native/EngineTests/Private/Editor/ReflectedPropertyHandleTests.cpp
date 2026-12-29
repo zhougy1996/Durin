@@ -292,56 +292,6 @@ TEST(FReflectedPropertyHandleTests, ScalarBindingPreservesInt32AndDoesNotPinIdle
 	EXPECT_FALSE(Binding->Begin(Error));
 }
 
-TEST(FReflectedPropertyHandleTests, ComponentRowsDescribeBoundLeavesWithoutWidgets)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
-	Camera->SetRelativeLocation({1, 2, 3});
-	const auto DefaultLayout = CreateDetailLayoutBuilder();
-	DefaultLayout->AddDefaultProperties(Camera.Get(), false);
-	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
-	auto Location = MakePropertyHandle(*Camera.Get(), "RelativeLocation");
-	auto Projection = MakePropertyHandle(*Camera.Get(), "ProjectionSettings");
-	EXPECT_FALSE(Location->GetChildHandle("FieldOfViewDegrees"));
-	EXPECT_FALSE(Projection->GetChildHandle("Missing"));
-	auto Find = [&](const auto& Parent, FName Name) -> std::shared_ptr<FNumericPropertyEdit> {
-		const auto Child = Parent->GetChildHandle(Name);
-		if (!Child) return {};
-		for (const auto& Row : Rows)
-		{
-			if (Row.GetMemberProperty() != Parent->GetProperty() || Row.GetHandle()->GetProperty() != Child->GetProperty()) continue;
-			return std::get<std::shared_ptr<FNumericPropertyEdit>>(Row.Binding);
-		}
-		return {};
-	};
-	int Axis = 0;
-	for (const char* Name : {"x", "y", "z"})
-	{
-		auto Binding = Find(Location, Name);
-		ASSERT_TRUE(Binding);
-		EXPECT_EQ(Binding->Read(), double(++Axis));
-		const auto Params = Binding->GetParameters();
-		EXPECT_NEAR(Params.Step.AsDouble(), 0.1, 1.e-7);
-		EXPECT_EQ(Params.Precision, 3);
-		EXPECT_TRUE(Params.Units.empty());
-		EXPECT_FALSE(Params.Minimum || Params.Maximum);
-	}
-	auto Angle = Find(Projection, "FieldOfViewDegrees");
-	ASSERT_TRUE(Angle);
-	EXPECT_EQ(Angle->Read(), Camera->GetFieldOfViewDegrees());
-	const auto Fov = Angle->GetParameters();
-	EXPECT_NEAR(Fov.Step.AsDouble(), 0.1, 1.e-7);
-	EXPECT_EQ(Fov.Precision, 1);
-	EXPECT_EQ(Fov.Units, "deg");
-	EXPECT_EQ(Fov.Minimum, 1);
-	EXPECT_EQ(Fov.Maximum, 170);
-	ASSERT_TRUE(Find(Projection, "NearClip"));
-	ASSERT_TRUE(Find(Projection, "FarClip"));
-	ASSERT_TRUE(Find(Projection, "CustomAspectRatio"));
-	ASSERT_TRUE(Find(MakePropertyHandle(*Camera.Get(), "RelativeScale3D"), "x"));
-}
-
 TEST(FReflectedPropertyHandleTests, QuaternionChannelsShareRotationButResetOnlyTheirOwnAngle)
 {
 	using namespace Durin;
@@ -768,6 +718,10 @@ TEST(FReflectedPropertyHandleTests, AppliesInteractiveValuesAndCommitsOnce)
 	EXPECT_TRUE(Session->SetValueFromSnapshot(Proposed, Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange | Durin::PropertyEditor::EPropertyValueSetFlags::NotTransactable).has_value());
 	ASSERT_EQ(Object.Changes.size(), 1u);
 	EXPECT_EQ(Object.Changes[0].ChangeType, Durin::EPropertyChangeType::Interactive);
+	Object.PreChange = [](Durin::FPropertyEditProposal&) -> std::expected<void, Durin::FObjectValidationError> {
+		ADD_FAILURE() << "Committing a preview must not resubmit it for validation";
+		return std::unexpected(Durin::FObjectValidationError{.Code = Durin::EObjectValidationError::PropertyRejected});
+	};
 	EXPECT_TRUE(Session->CommitInteractiveChange());
 	ASSERT_EQ(Object.Changes.size(), 2u);
 	EXPECT_EQ(Object.Changes[1].ChangeType, Durin::EPropertyChangeType::ValueSet);
@@ -878,26 +832,6 @@ TEST(FReflectedPropertyHandleTests, RejectsMutationWithoutChangingOrNotifying)
 	EXPECT_TRUE(Object.Changes.empty());
 	EXPECT_TRUE(Session->CommitInteractiveChange());
 	EXPECT_TRUE(Object.Changes.empty());
-}
-
-TEST(FReflectedPropertyHandleTests, EndingDragDoesNotValidateAnotherProposal)
-{
-	auto Property = MakeValueProperty();
-	FValueContainer Container{5};
-	FManagedEditObserver Object;
-	auto Session = Durin::PropertyEditor::MakePropertyHandle(MakeTarget(Object, Property.get(), Container));
-	ASSERT_TRUE(Session);
-	ASSERT_TRUE(Session->SetValueFromSnapshot(CaptureValue(Property.get(), Container, 8), Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange | Durin::PropertyEditor::EPropertyValueSetFlags::NotTransactable).has_value());
-
-	Object.PreChange = [](Durin::FPropertyEditProposal&) -> std::expected<void, Durin::FObjectValidationError> {
-		ADD_FAILURE() << "Committing a preview must not resubmit it for validation";
-		return std::unexpected(Durin::FObjectValidationError{.Code = Durin::EObjectValidationError::PropertyRejected});
-	};
-	ASSERT_TRUE(Session->CommitInteractiveChange()) << Session->GetLastError();
-	EXPECT_EQ(Container.Value, 8);
-	ASSERT_EQ(Object.Changes.size(), 2u);
-	EXPECT_EQ(Object.Changes[0].ChangeType, Durin::EPropertyChangeType::Interactive);
-	EXPECT_EQ(Object.Changes[1].ChangeType, Durin::EPropertyChangeType::ValueSet);
 }
 
 TEST(FReflectedPropertyHandleTests, EmitsTerminalEventAfterReturningToOriginalValue)

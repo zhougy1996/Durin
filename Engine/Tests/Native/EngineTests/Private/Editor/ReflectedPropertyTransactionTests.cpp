@@ -49,17 +49,6 @@ TEST(FReflectedPropertyHandleTests, MultiObjectValidationPrecedesPublicationAndN
 	EXPECT_EQ(A->Value, 7);
 }
 
-TEST(FReflectedPropertyHandleTests, PostEditUndoDefaultsToFullObjectChange)
-{
-	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
-	Object->Durin::DObject::PostEditUndo();
-	ASSERT_EQ(Object->Changes.size(), 1u);
-	EXPECT_EQ(Object->Changes.front().MemberProperty, nullptr);
-	EXPECT_EQ(Object->Changes.front().LeafProperty, nullptr);
-	Durin::MarkObjectHierarchyAsGarbage(Object);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FReflectedPropertyHandleTests, PostEditUndoRunsOncePerObjectAfterAllFieldsAreRestored)
 {
 	auto* First = Durin::NewObject<DReflectedTransactionTestObject>();
@@ -134,55 +123,24 @@ TEST(FReflectedPropertyHandleTests, PostEditUndoSeesRestoredStateDespiteNewEditR
 			.Code = Durin::EObjectValidationError::PropertyRejected,
 			.PropertyReason = Durin::EPropertyEditRejection::Rejected});
 	};
+	Second->PreChange = First->PreChange;
 	auto ExpectRestored = [&] {
 		EXPECT_EQ(First->Value, 0);
 		EXPECT_EQ(Second->Value, 0);
 	};
 	First->PostUndo = ExpectRestored;
 	Second->PostUndo = ExpectRestored;
-	EXPECT_TRUE(Transactions.Get()->Undo());
+	ASSERT_TRUE(Transactions.Get()->Undo());
+	EXPECT_EQ(First->PreChangeCount, 0u);
+	EXPECT_EQ(Second->PreChangeCount, 0u);
 	EXPECT_EQ(First->PostUndoCount, 1u);
 	EXPECT_EQ(Second->PostUndoCount, 1u);
 	ExpectRestored();
-	EXPECT_TRUE(Transactions.Get()->CanRedo());
-	Transactions.Get()->Reset();
-	Durin::MarkObjectHierarchyAsGarbage(First);
-	Durin::MarkObjectHierarchyAsGarbage(Second);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FReflectedPropertyHandleTests, ReplayBypassesProposalValidationForEveryTarget)
-{
-	auto* First = Durin::NewObject<DReflectedTransactionTestObject>();
-	auto* Second = Durin::NewObject<DReflectedTransactionTestObject>();
-	FTestTransactorOwner Transactions;
-	{
-		Durin::FScopedTransaction Transaction("test", "Reject first replay record", nullptr);
-		(void)First->Modify();
-		(void)Second->Modify();
-		First->Value = 11;
-		Second->Value = 22;
-	}
-	Second->PreChange = [](Durin::FPropertyEditProposal&) -> std::expected<void, Durin::FObjectValidationError> {
-		return std::unexpected(Durin::FObjectValidationError{
-			.Code = Durin::EObjectValidationError::PropertyRejected,
-			.PropertyReason = Durin::EPropertyEditRejection::Rejected});
-	};
-	EXPECT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(First->Value, 0);
-	EXPECT_EQ(Second->Value, 0);
-	EXPECT_EQ(First->PreChangeCount, 0u);
-	EXPECT_EQ(First->PreUndoCount, 1u);
-	EXPECT_EQ(First->PostUndoCount, 1u);
-	EXPECT_EQ(Second->PreUndoCount, 1u);
-	EXPECT_EQ(Second->PostUndoCount, 1u);
-	Second->PreChange = {};
+	First->PostUndo = {};
+	Second->PostUndo = {};
 	ASSERT_TRUE(Transactions.Get()->Redo());
-	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(First->Value, 0);
-	EXPECT_EQ(Second->Value, 0);
-	EXPECT_EQ(First->PreUndoCount, 3u);
-	EXPECT_EQ(First->PostUndoCount, 3u);
+	EXPECT_EQ(First->Value, 11);
+	EXPECT_EQ(Second->Value, 22);
 	Transactions.Get()->Reset();
 	Durin::MarkObjectHierarchyAsGarbage(First);
 	Durin::MarkObjectHierarchyAsGarbage(Second);
