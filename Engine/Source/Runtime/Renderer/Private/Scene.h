@@ -41,6 +41,33 @@ namespace Durin
 		FVolumetricCloudSceneProxyDesc Desc;
 	};
 
+	// One command per proxy lifetime. A replacement can reuse the component ID
+	// while the previous scene info still owns a packed slot.
+	class FScenePrimitiveUpdates
+	{
+	public:
+		struct FCommand
+		{
+			FPrimitiveSceneInfo* Info;
+			std::unique_ptr<FPrimitiveSceneInfo> Deleted;
+			int32 TransformIndex = INDEX_NONE;
+			bool bAdded = false;
+		};
+
+		auto EnqueueAdd(FPrimitiveSceneInfo& Info) -> void;
+		auto EnqueueDelete(std::unique_ptr<FPrimitiveSceneInfo> Info) -> void;
+		auto EnqueueTransform(FPrimitiveSceneInfo& Info, const FMatrix& Transform) -> void;
+		auto IsPendingDelete(const FPrimitiveSceneInfo& Info) const -> bool;
+		auto GetCommands() const -> std::span<const FCommand> { return Commands; }
+		auto GetTransform(int32 Index) const -> const FMatrix& { return Transforms[Index]; }
+		auto Reset() -> void;
+
+	private:
+		auto GetOrAdd(FPrimitiveSceneInfo& Info) -> FCommand&;
+		std::vector<FCommand> Commands;
+		std::vector<FMatrix> Transforms;
+	};
+
 	class FScene : public FSceneInterface
 	{
 	public:
@@ -63,9 +90,6 @@ namespace Durin
 			std::shared_ptr<const FReflectionCaptureProxy> Next) -> void override;
 		std::shared_ptr<FEnvironmentLightingSceneState> EnvironmentLighting = std::make_shared<FEnvironmentLightingSceneState>();
 		RENDERER_API auto WaitForCacheMeshDrawCommandsTask() -> void;
-		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
-			const FSceneRenderPreparationConfig& Config) -> Tasks::FTask;
-		RENDERER_API auto ResetCachedMeshDrawCommands() -> void;
 		// Visibility readers depend on the cache task and must never join it here.
 		// Borrowed until the next scene mutation. Reacquire even if the command index is reused.
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
@@ -76,7 +100,6 @@ namespace Durin
 		// Publish queued primitive changes before any consumer reads the packed scene.
 		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
 		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask;
-		RENDERER_API auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
 		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
@@ -84,6 +107,7 @@ namespace Durin
 		RENDERER_API auto Release() -> void override;
 		RENDERER_API auto UpdatePrimitiveTransform(FPrimitiveComponentId PrimitiveId, const FMatrix& Transform) -> void override;
 		RENDERER_API auto UpdatePrimitiveVisibility(FPrimitiveComponentId PrimitiveId, bool bVisible) -> void override;
+		RENDERER_API auto UpdatePrimitiveLevelVisibility(std::vector<FPrimitiveComponentId> Ids, bool bLevelVisible) -> void override;
 		RENDERER_API auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override;
 		RENDERER_API auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void override;
 		RENDERER_API auto UpdateMaterialParameterCollection(
@@ -127,8 +151,6 @@ namespace Durin
 			Released
 		};
 
-		auto AddPrimitiveProxy(FPrimitiveComponentId PrimitiveId, std::unique_ptr<FPrimitiveSceneProxy> Proxy, const FMatrix& Transform, bool bVisible) -> void;
-		auto RemovePrimitiveProxy(FPrimitiveComponentId PrimitiveId) -> void;
 		auto TryAddLightProxy(std::unique_ptr<FLightSceneProxy> Proxy) -> bool;
 		auto TryRemoveLightProxy(FLightSceneProxy* Proxy) -> bool;
 		auto TryAddVolumetricCloudProxy(
@@ -144,10 +166,16 @@ namespace Durin
 		static auto GetActiveSceneCount() -> size_t;
 		static auto GetAllocatedSceneCount() -> size_t;
 		auto Clear_RenderThread() -> void;
-		auto AttachPrimitive(FPrimitiveSceneInfo& Info) -> void;
+		auto RemovePrimitiveSceneInfo_RenderThread(std::unique_ptr<FPrimitiveSceneInfo> Info) -> void;
+		auto ApplyPrimitiveUpdates() -> void;
+		auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
+		auto ResetCachedMeshDrawCommands() -> void;
+		auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
+			const FSceneRenderPreparationConfig& Config) -> Tasks::FTask;
+		auto AddPrimitiveToScene(FPrimitiveSceneInfo& Info) -> void;
 		auto CheckPrimitiveArrays() const -> void;
 		auto UnregisterPrimitiveScene() -> void;
-		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
+		auto RemovePrimitiveFromScene(FPrimitiveSceneInfo& Info) -> void;
 		static auto InvalidateAllCachedMeshDrawCommands() -> void;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
 		std::array<RendererPrivate::FCachedPassMeshDrawList, RendererPrivate::MeshPassSlotCount> CachedDrawLists;
@@ -156,9 +184,7 @@ namespace Durin
 		Tasks::FTask CacheMeshDrawCommandsTask;
 		bool bNeedsStaticMeshElementUpdate = false;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
-		std::vector<FPrimitiveSceneInfo*> AddedPrimitives;
-		std::vector<std::unique_ptr<FPrimitiveSceneInfo>> RemovedPrimitives;
-		std::vector<std::pair<FPrimitiveSceneInfo*, FMatrix>> UpdatedTransforms;
+		FScenePrimitiveUpdates PrimitiveUpdates;
 		std::vector<FPrimitiveSceneInfo*> Primitives;
 		std::vector<FPrimitiveBounds> PrimitiveBounds;
 		std::vector<FPrimitiveFlagsCompact> PrimitiveFlagsCompact;

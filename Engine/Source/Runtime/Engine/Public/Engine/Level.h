@@ -89,6 +89,7 @@ namespace Durin
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		auto IsVisible() const -> bool { return bIsVisible; }
+		auto AllowsPrimitiveRendering() const -> bool { return !bRequireFullVisibilityToRender || bIsVisible; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
@@ -100,6 +101,7 @@ namespace Durin
 		auto RefreshInstanceTransform(AActor& Actor) -> void;
 		auto UpdateLevelComponents() -> void;
 		auto ClearLevelComponents() -> void;
+		auto SetVisible(bool bVisible) -> void;
 		auto IncrementalUpdateComponents(uint32 NumComponentsToUpdate, double Deadline = 0) -> void;
 		auto RouteActorInitialize(uint32 NumActorsToProcess) -> bool;
 		auto IncrementalUnregisterComponents(uint32 NumComponentsToUnregister) -> bool;
@@ -109,6 +111,7 @@ namespace Durin
 		size_t CurrentActorIndexForUnregisterComponents = 0;
 		bool bAreComponentsCurrentlyRegistered = false;
 		bool bIsVisible = false;
+		bool bRequireFullVisibilityToRender = false;
 		bool bIsBeingRemoved = false;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
 		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }

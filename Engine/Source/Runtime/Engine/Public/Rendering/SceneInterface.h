@@ -70,6 +70,8 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId,
 			bool bVisible
 		) -> void = 0;
+		// Level visibility is independent of actor and component visibility.
+		virtual auto UpdatePrimitiveLevelVisibility(std::vector<FPrimitiveComponentId>, bool) -> void {}
 
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;

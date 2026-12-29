@@ -226,7 +226,6 @@ namespace Durin
 		std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config) -> Tasks::FTask
 	{
 		CheckRenderingThread();
-		WaitForCacheMeshDrawCommandsTask();
 		if (Dirty.empty()) return {};
 		using FDeferred = FCachedPassMeshDrawListContextDeferred;
 		auto Ranges = FDeferred::Capture(Dirty);

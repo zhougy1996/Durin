@@ -244,8 +244,10 @@ namespace Durin
 			.DuplicateMode = Host.GetWorldType() == EWorldType::PIE ? EDuplicateMode::PIE : EDuplicateMode::Instancing});
 		if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 		auto* Instance = Cast<DWorld>(*Copy);
-		if (!Instance || !Instance->GetPersistentLevel()) throw std::runtime_error("Map instance has no persistent level.");
-		Instance->GetPersistentLevel()->bStreamingInstance = true;
+		auto* Level = Instance ? Instance->GetPersistentLevel() : nullptr;
+		if (!Level) throw std::runtime_error("Map instance has no persistent level.");
+		Level->bStreamingInstance = true;
+		Level->bRequireFullVisibilityToRender = Cell != nullptr;
 		SetLoadedWorld(*Instance);
 	}
 

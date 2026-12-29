@@ -3,13 +3,14 @@
 Summary: StaticMesh publishes geometry, material inputs and cached commands for independent selection by each view.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-29
 
 ## Publication boundary
 
-On registration, `FPrimitiveSceneInfo` calls the proxy's `DrawStaticElements`
-on the render thread. `FStaticMeshSceneProxy::EnumerateLOD` visits ready
-sections, resolves their material slots and assigns exclusive shadow coverage.
+At [scene attachment](SceneRepresentation.md#primitive-scene-updates),
+`FPrimitiveSceneInfo` calls the proxy's `DrawStaticElements` on the render thread.
+`FStaticMeshSceneProxy::EnumerateLOD` visits ready sections, resolves their
+material slots and assigns exclusive shadow coverage.
 Local, ISM and Spline share the virtual `GetMeshElement` and
 `GetShadowMeshElement` builders. Publication submits each variant through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
@@ -91,9 +92,11 @@ for the independent instance-data contract.
 ## Capture and update rules
 
 `DPrimitiveComponent::IsVisible()` reads the component flag. `ShouldRender()`
-also accounts for a hidden owner. Initial proxy publication and later
-visibility updates use the same result. Each view selects draws from that
-published state using its own culling and pass rules.
+also accounts for a hidden owner and guides PSO priority. A separate proxy
+flag keeps [partition cell primitives](../../World/LevelSystem.md#incremental-streaming-work)
+hidden while their Level is invisible. New and recreated proxies read the
+current Level state. At a transition the Level sends existing primitive IDs
+in a batch. The scene combines both visibility inputs before view culling.
 
 The render thread publishes dirty uniform caches before dispatch. Workers
 classify batches from the installed material and populate mesh relevance.

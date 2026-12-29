@@ -26,6 +26,7 @@
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "SceneView.h"
+#include "Rendering/SceneInterface.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/CookedMeshLoadManager.h"
 #include "Asset/CookedMeshLoadManagerPrivate.h"
@@ -608,4 +609,27 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	ASSERT_NO_FATAL_FAILURE(Capture("AllCulled", HiddenAway));
 	EXPECT_NE(Visible, Hidden);
 	EXPECT_EQ(Away, HiddenAway);
+
+	// Restoring the actor while its level is hidden must not reveal the instances.
+	Scene->UpdatePrimitiveLevelVisibility({ISM->GetPrimitiveComponentId()}, false);
+	Boxes->SetActorHiddenInGame(false);
+	World->SendAllEndOfFrameUpdates();
+	FByteBuffer LevelHidden, Restored;
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", LevelHidden));
+	Scene->UpdatePrimitiveLevelVisibility({ISM->GetPrimitiveComponentId()}, true);
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Restored));
+	EXPECT_EQ(LevelHidden, Hidden);
+	EXPECT_NE(Restored, LevelHidden);
+
+	// Replace a published proxy and its unpublished successor before the next view.
+	const auto Origin = ISM->GetWorldLocation();
+	ISM->RecreateRenderState();
+	ISM->RecreateRenderState();
+	ISM->SetWorldLocation(Origin + FVector3(0, 0, 10000));
+	FByteBuffer Moved, Returned;
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Moved));
+	EXPECT_EQ(Moved, Hidden);
+	ISM->SetWorldLocation(Origin);
+	ASSERT_NO_FATAL_FAILURE(Capture("AllVisible", Returned));
+	EXPECT_NE(Returned, Moved);
 }

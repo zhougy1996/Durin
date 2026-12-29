@@ -2307,6 +2307,7 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	bool Mutated = false;
 	Scene.AfterAddLight = [&] {
 		if (std::exchange(Mutated, true)) return;
+		EXPECT_FALSE(Level->AllowsPrimitiveRendering());
 		ASSERT_TRUE(Host->DestroyActor(Level->GetActors().back().Get()));
 		ASSERT_TRUE(Level->SpawnActor<ACameraActor>());
 	};
@@ -2317,6 +2318,7 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	ASSERT_TRUE(AdvanceUntil(EState::LoadedVisible));
 	Scene.AfterAddLight = {};
 	ASSERT_TRUE(Mutated);
+	EXPECT_TRUE(Level->AllowsPrimitiveRendering());
 	EXPECT_EQ(Shown, 1);
 	EXPECT_EQ(Scene.Lights.size(), Count - 1);
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + Count - 1);
@@ -2639,7 +2641,10 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(WestCalls, 1);
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
 
-	Scene.AfterAddLight = [&] { East->SetShouldBeLoaded(false); };
+	Scene.AfterAddLight = [&] {
+		EXPECT_TRUE(East->GetLoadedLevel()->AllowsPrimitiveRendering());
+		East->SetShouldBeLoaded(false);
+	};
 	East->SetShouldBeLoaded(true);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible));
 	Boundaries.clear();

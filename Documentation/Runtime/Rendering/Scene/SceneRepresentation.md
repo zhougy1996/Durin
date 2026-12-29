@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-29
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -39,24 +39,19 @@ requires backend completion and deferred resource processing.
 | Light | `FLightSceneProxy`, specialized by directional, point, and spot proxies | `FLightSceneInfo` with authoritative typed family views |
 | Volumetric cloud | `FVolumetricCloudSceneProxy` | `FVolumetricCloudSceneInfo` |
 
-The public virtual interface carries only component pointers and returns
-`void`. Renderer-private `FScene` validates the registered component and owning
-Scene synchronously on the game thread, invokes the component's private proxy
-builder through friendship, and passes only detached copied state to its own
-private admission helpers. For Light and VolumetricCloud the component
-retains only `Proxy.get()` as an opaque removal token after successful command
-admission. Primitive retains its stable Scene ID and a non-owning proxy pointer
-as its publication token. The
-render-command pipe temporarily carries shared ownership because its callable
-is copyable; after attachment the registry entry is the only authoritative
-owner. A null proxy caused by hidden state or an unsupported render
-representation is a legal no-publication result.
+The game thread passes the registered component to `FScene` for proxy creation.
+The component retains a non-owning publication token. A null proxy leaves it
+unpublished. Primitive updates use the component ID to find the current proxy.
 
-Primitive membership uniquely owns SceneInfo storage on the rendering thread.
-Frame sources borrow a persistent index/generation through `FPrimitiveSceneInfoRef`;
-they do not share SceneInfo ownership. Removal detaches material/cache associations
-and invalidates the membership identity before destroying SceneInfo. Reused slots
-cannot revive old references. Unpublished inputs use dynamic collector records.
+The game thread creates the primitive proxy and its owning
+`FPrimitiveSceneInfo` together. The render command takes ownership, applies
+the initial transform, binds borrowed assets and creates proxy resources.
+On removal the renderer drops cached draws and borrowed asset references and
+calls the proxy's resource destruction hook. The scene info can still occupy a
+packed slot until the next scene update.
+
+Frame sources borrow a persistent index/generation through `FPrimitiveSceneInfoRef`.
+Reused slots cannot revive old references. Unpublished inputs use dynamic collector records.
 Before worker preparation, the render thread freezes source availability alongside
 each primitive's immutable batch facts; workers never resolve SceneInfo. Scene
 release clears candidate membership before its owning map. Light typed views
@@ -162,25 +157,28 @@ dirty rebuilds need no tombstone or universal publication revision. Work that
 has an independently ordered boundary retains a feature-specific generation;
 the cloud proxy carries a unique immutable history key for temporal invalidation.
 
-Renderer-private `FScene` composes
-`FLightSceneRegistry` and `FVolumetricCloudSceneRegistry`. They own the family-specific membership,
-indexes, and candidate policy. `FScene` owns primitive membership by component ID.
-A proxy rebuild submits Remove-old and Add-new in order. Duplicate registration
-is a contract violation. Removal drops borrowed mesh data and cache references
-in the render command so asset release can proceed safely.
+Renderer-private `FScene` uses `FLightSceneRegistry` and
+`FVolumetricCloudSceneRegistry` for family-specific membership and selection.
 
-`FScene::UpdateAllPrimitiveSceneInfos` publishes the packed scene. It retires
-removed slots, applies the last transform per live scene info and attaches new
-primitives in registration order. A primitive removed before publication never
-gets a packed or GPUScene slot. A replacement with the same ID has its own scene
-info and cannot inherit an old pending transform. Before changing membership,
-detaching an owner or clearing the scene, join any outstanding
-[static command publication](StaticMeshBatchPublication.md#publication-boundary).
-The task borrows the persistent slot table while that membership is stable.
+## Primitive scene updates
+
+`FScenePrimitiveUpdates` collects additions, deletions and transforms by
+`FPrimitiveSceneInfo`. Rebuilding a proxy creates a separate entry under the
+same component ID. The delete command owns the old scene info through the
+update. Systems walking packed arrays before publication can check the queue
+for pending deletions even after the renderer has released asset references.
+
+`FScene::UpdateAllPrimitiveSceneInfos` waits for outstanding
+[static command publication](StaticMeshBatchPublication.md#publication-boundary)
+before changing membership. It removes old members, applies the latest
+transform to surviving proxies, adds new members and refreshes GPUScene CPU
+data. A proxy created and removed between updates skips scene attachment.
+Scene shutdown sends remaining proxies through the same removal path.
+
 The scene info owns one compact array of command indices for all retained
 sections. Relevance masks and base offsets become readable together with
 the commands. Removal retires these indices before another owner can reuse
-the slot. Scene release discards remaining updates without creating draw commands.
+the slot.
 
 Visibility indexes bounds, compact flags and scene infos by the same packed
 slot. Swap removal changes that slot for the moved primitive. Rebuild each
@@ -190,7 +188,8 @@ their tasks, including on an aborted submission.
 
 View families, sky capture and scene picking apply pending changes before
 collection. A render-command fence alone does not publish packed membership.
-Direct tests that inspect packed arrays call the update explicitly.
+
+## Scene consumers
 
 Light visibility and sorting share a scene light array.
 The renderer identifies each light type through its scene info. Render-thread selection, counts, and SceneInfo
@@ -247,22 +246,15 @@ The viewport owns reuse and invalidation. See the
 
 ## Failure and Thread Contracts
 
-- A Primitive whose `CreateSceneProxy` returns null has no scene publication;
-  its component token remains null. Invalid primitive IDs, null proxies passed
-  to private publication, non-finite transforms, and command-admission failure
-  violate the scene contract. Primitive Add/Remove helpers return `void` and
-  assert these preconditions. Other proxy families retain their private
-  `TryAdd/Remove*Proxy` helpers for input validation; all render commands
-  require running admission.
+- A null primitive proxy is a valid result. Render commands require a running
+  queue and capture data independent of game-thread object lifetimes.
 - Components assign their proxy token only after Add admission and clear it
   only after Remove admission. They never dereference an accepted proxy token.
 - Render-thread queries and SceneInfo mutation assert rendering-thread ownership.
 - Typed SceneInfo access asserts that the explicit primitive kind matches the
   requested proxy family.
-- Rebuild detaches the exact prior typed entry before publishing the new entry;
-  removal and release leave no typed pointer after ownership is destroyed.
-- Scene mutation adds no waits or second task system. Existing targeted
-  resource and asset-release fences retain their lifetime ownership.
+- Asset-release fences protect borrowed resources independently of packed
+  membership. A pending deletion can still have a packed index.
 - `FScene` follows `Active -> Releasing -> Released`. `Release()` is a required,
   one-shot game-thread operation that queues Registry clearing. `FScenePtr`
   deletion is queued behind that command, occurs only on the render thread,

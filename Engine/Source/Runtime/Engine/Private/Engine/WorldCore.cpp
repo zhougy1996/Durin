@@ -361,7 +361,7 @@ namespace Durin
 
 	auto DWorld::RemoveLevelMembership(DLevel* Level) -> void
 	{
-		Level->bIsVisible = false;
+		Level->SetVisible(false);
 		if (EditingLevel.Get() == Level) EditingLevel = nullptr;
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}
@@ -372,7 +372,7 @@ namespace Durin
 		if (!IsValid(Level) || Level->GetOuter() != this || Level->GetWorld()) return false;
 		TGuardValue Guard(bUpdatingLevels, true);
 		AddLevelMembership(Level);
-		Level->bIsVisible = true;
+		Level->SetVisible(true);
 		Subsystems.LevelChanged(*Level, true);
 		Level->UpdateLevelComponents();
 		if (!IsLive() || !IsValid(Level)) return false;
@@ -448,7 +448,7 @@ namespace Durin
 				Level->IncrementalUpdateComponents(bConsiderTimeLimit ? RegistrationGranularity : 0, Deadline);
 			else if (!HasBegunPlay() || Level->RouteActorInitialize(bConsiderTimeLimit ? ActorInitializationGranularity : 0))
 			{
-				Level->bIsVisible = IsLive() && IsValid(Level);
+				Level->SetVisible(IsLive() && IsValid(Level));
 				break;
 			}
 			if (bConsiderTimeLimit && FTime::Seconds() >= Deadline) break;

@@ -33,7 +33,8 @@ namespace Durin
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::SplineMesh; }
 		auto GetDynamicData() const -> const FSplineMeshRenderDynamicData& { return DynamicData; }
 		auto GetLocalBounds() const -> FBox override { return DynamicData.LocalBounds; }
-		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands);
+		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands) override;
+		ENGINE_API void DestroyRenderThreadResources() override;
 		static auto ComputeDeformationRaster(const FSplineMeshParams& Params) -> FMeshDeformationRasterState;
 		auto GetDeformationRaster() const -> FMeshDeformationRasterState { return DeformationRaster; }
 		ENGINE_API auto UpdateDynamicData_RenderThread(FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> ESplineMeshUpdate;

@@ -20,6 +20,7 @@ namespace Durin
 		class FCachedPassMeshDrawListContextDeferred;
 	}
 	class FScene;
+	class FRHICommandListBase;
 	class FMaterial;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
@@ -73,8 +74,7 @@ namespace Durin
 	public:
 		RENDERER_API FPrimitiveSceneInfo(
 			FPrimitiveComponentId InId,
-			std::shared_ptr<FPrimitiveSceneProxy> InProxy,
-			const FMatrix& InTransform, FScene* InScene = nullptr);
+			std::unique_ptr<FPrimitiveSceneProxy> InProxy, bool bInVisible);
 
 		RENDERER_API ~FPrimitiveSceneInfo();
 		RENDERER_API auto AddStaticMeshes() -> void;
@@ -112,7 +112,7 @@ namespace Durin
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }
 		auto GetOcclusionBounds() const -> const FBox& { return WorldBounds; }
-		auto IsVisible() const -> bool { return bVisible; }
+		auto IsVisible() const -> bool { return bVisible && !Proxy->bForceHidden; }
 		auto GetProxy() const -> FPrimitiveSceneProxy& { return *Proxy; }
 		RENDERER_API auto GetSplineMeshProxy() const -> FSplineMeshSceneProxy&;
 		RENDERER_API auto SetTransform(const FMatrix& InTransform) -> void;
@@ -127,23 +127,27 @@ namespace Durin
 
 	private:
 		friend class FScene;
+		friend class FScenePrimitiveUpdates;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
 		auto RemoveCachedMeshDrawCommands() -> void;
 		auto RequestStaticMeshUpdate() -> void;
-		RENDERER_API auto DetachFromScene() -> void;
+		auto CreateRenderResources(FScene& InScene, FRHICommandListBase& Commands, const FMatrix& Transform) -> void;
+		auto ReleaseRenderResources() -> void;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::vector<RendererPrivate::FCachedMeshDrawCommandInfo> StaticMeshCommandInfos;
+		// Bound only between render-thread resource creation and release.
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
+		auto RefreshVisibility() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
 		uint64 StaticMeshCommandRevision = 0;
-		int32 TransformUpdateIndex = INDEX_NONE;
+		int32 UpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;
-		std::shared_ptr<FPrimitiveSceneProxy> Proxy;
+		std::unique_ptr<FPrimitiveSceneProxy> Proxy;
 		EPrimitiveSceneProxyKind Kind = EPrimitiveSceneProxyKind::StaticMesh;
 		FBox LocalBounds;
 		FBox WorldBounds;

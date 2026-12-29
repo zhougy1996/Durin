@@ -20,6 +20,7 @@
 #include "Engine/Actor.h"
 #include "Engine/World.h"
 #include "Engine/ActorSpawnGuard.h"
+#include "Rendering/SceneInterface.h"
 
 namespace Durin
 {
@@ -393,6 +394,33 @@ namespace Durin
 		for (const auto& Component : Actor.GetComponentsSnapshot())
 			if (auto* Scene = Cast<DSceneComponent>(Component.Get()); Scene && !Scene->GetAttachParent())
 				Scene->UpdateComponentToWorld();
+	}
+
+	auto DLevel::SetVisible(bool bVisible) -> void
+	{
+		if (bIsVisible == bVisible) return;
+		bIsVisible = bVisible;
+		if (!bRequireFullVisibilityToRender) return;
+		auto* Scene = OwningWorld->GetRenderScene();
+		if (!Scene) return;
+
+		// Late or recreated proxies read the current level visibility when published.
+		std::vector<FPrimitiveComponentId> Ids;
+		for (const auto& Actor : Actors)
+		{
+			if (!Actor) continue;
+			for (const auto& Component : Actor->GetComponents())
+			{
+				const auto* Primitive = Cast<DPrimitiveComponent>(Component.Get());
+				if (Primitive && Primitive->HasSceneProxy() && Primitive->GetRenderScene() == Scene)
+					Ids.push_back(Primitive->GetPrimitiveComponentId());
+			}
+		}
+		if (Ids.empty()) return;
+		Scene->UpdatePrimitiveLevelVisibility(std::move(Ids), bVisible);
+#if DURIN_WITH_EDITOR
+		FEditorSupportDelegates::InvalidateHitProxies.Broadcast(*this);
+#endif
 	}
 
 	auto DLevel::IncrementalUnregisterComponents(uint32 NumComponentsToUnregister) -> bool

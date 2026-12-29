@@ -13,6 +13,7 @@
 namespace Durin
 {
 	struct FSceneView;
+	class FRHICommandListBase;
 	class FMaterialRenderProxy;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
@@ -37,6 +38,8 @@ namespace Durin
 		auto GetRenderParticipation() const -> const FPrimitiveRenderParticipation& { return RenderParticipation; }
 		auto SetRenderParticipation(FPrimitiveRenderParticipation Value) -> void { RenderParticipation = Value; }
 		ENGINE_API virtual ~FPrimitiveSceneProxy() = default;
+		virtual void CreateRenderThreadResources(FRHICommandListBase&) {}
+		virtual void DestroyRenderThreadResources() {}
 		auto GetCustomPrimitiveData() const -> const FPrimitiveCustomData& { return CustomPrimitiveData; }
 		virtual auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> { return {}; }
 		virtual auto GetKind() const -> EPrimitiveSceneProxyKind { return EPrimitiveSceneProxyKind::Generic; }
@@ -72,6 +75,7 @@ namespace Durin
 		virtual auto OnTransformChanged() -> void {}
 		FMatrix LocalToWorld{1.0};
 		int8 Winding = 1;
+		bool bForceHidden = false;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPrimitiveRenderParticipation RenderParticipation;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;

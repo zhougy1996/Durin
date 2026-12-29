@@ -66,6 +66,13 @@ namespace Durin
 		if (!UniformBuffer->GetRHI()) UpdateSplineUniform(Commands, *UniformBuffer, DynamicData.Params);
 	}
 
+	void FSplineMeshSceneProxy::DestroyRenderThreadResources()
+	{
+		CheckRenderingThread();
+		GeometryBindings.clear();
+		UniformBuffer.reset();
+	}
+
 	FSplineMeshSceneProxy::FSplineMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
 		std::vector<FMaterialRenderProxy*> InMaterialProxies,

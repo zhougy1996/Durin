@@ -266,10 +266,15 @@ restored by callbacks.
 
 | Phase | World queries and gameplay | Render and collision |
 | --- | --- | --- |
-| MakingVisible | All attached actors can be found. Each actor becomes tick eligible after its own BeginPlay. | Components publish as they register. |
+| MakingVisible | All attached actors can be found. Each actor becomes tick eligible after its own BeginPlay. | Components register incrementally. Partition cell primitives stay hidden. |
 | LoadedVisible | The shown event follows completed registration and any required play dispatch. | Registered components participate normally. |
-| MakingInvisible | Withdrawal excludes the Level from iteration and tick scheduling. Timers can still run on live objects. EndPlay follows incremental unregistration. | Resources may remain until each component unregisters. |
+| MakingInvisible | Withdrawal excludes the Level from iteration and tick scheduling. Timers can still run on live objects. EndPlay follows incremental unregistration. | Partition cell primitives hide when removal starts. Resources may remain until each component unregisters. |
 | LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
+
+World Partition cells allow [primitive drawing](../Rendering/Scene/StaticMeshBatchPublication.md#capture-and-update-rules)
+when the Level finishes joining the World. A proxy waiting for resources can
+appear later. Direct placements, lights and collision keep their usual
+registration behavior.
 
 Once the World starts an addition, it finishes registration and any required
 BeginPlay before processing changed demand. A withdrawn request can therefore
