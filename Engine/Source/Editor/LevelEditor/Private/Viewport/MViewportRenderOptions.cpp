@@ -38,7 +38,17 @@ namespace Durin::LevelEditor
 		struct FForm
 		{
 			std::function<Target()> Current;
-			std::vector<std::function<void(const Target&)>>& Bindings;
+			std::function<void(const Target&)>& UpdateCapture;
+
+			template<typename T, typename F>
+			auto Bind(F Read) const -> TAttribute<T>
+			{
+				return TAttribute<T>::CreateLambda([Get = Current, Read]() -> T {
+					if (auto Live = Get(); Live.Client) return Read(Live);
+					return {};
+				});
+			}
+
 			std::shared_ptr<MVerticalBox> Rows = std::make_shared<MVerticalBox>();
 
 			auto Add(const std::shared_ptr<MWidget>& Widget, const char* Name) -> void
@@ -64,12 +74,11 @@ namespace Durin::LevelEditor
 			auto Toggle(const char* Name, std::function<bool(const Target&)> Read,
 				std::function<void(const Target&, bool)> Write, bool Enabled = true) -> void
 			{
-				auto Check = MCheckBox::Create(Name, false, [Get = Current, Write](bool Value) {
+				auto Check = MCheckBox::Create(Name, Bind<std::optional<bool>>(Read), [Get = Current, Write](bool Value) {
 					if (auto T = Get(); T.Client) Write(T, Value);
 				});
 				Check->SetEnabled(Enabled);
 				Add(Check, Name);
-				Bindings.emplace_back([Check, Read](const Target& T) { Check->SetChecked(Read(T)); });
 			}
 
 			template<class F>
@@ -93,7 +102,21 @@ namespace Durin::LevelEditor
 					}
 				};
 				(Append(Options), ...);
-				auto Combo = MComboBox::Create(Name, std::move(Labels), [Get = Current, Values, Field](size_t Index) {
+				MComboBox::FArguments Args;
+				Args.Caption(Name).Options(std::move(Labels)).FallbackText("Custom");
+				if constexpr (std::is_same_v<Value, ERenderMode>)
+					Args.FallbackText(Bind<std::string>([](const Target& T) {
+						return T.Client->GetViewSettings().bVisualizeBuffer ? "Buffer Visualization" : "Custom";
+					}));
+				Args.Selection(Bind<std::optional<size_t>>([Values, Field](const Target& T) -> std::optional<size_t> {
+					const auto& S = T.Client->GetViewSettings();
+					if constexpr (std::is_same_v<Value, ERenderMode>)
+						if (S.bVisualizeBuffer) return {};
+					const auto It = std::ranges::find(Values, Field(S));
+					if (It == Values.end()) return {};
+					return It - Values.begin();
+				}));
+				Args.OnSelect([Get = Current, Values = std::move(Values), Field](size_t Index) {
 					auto T = Get();
 					if (!T.Client || Index >= Values.size()) return;
 					auto Settings = T.Client->GetViewSettings();
@@ -106,14 +129,8 @@ namespace Durin::LevelEditor
 					Field(Settings) = Values[Index];
 					T.Client->SetViewSettings(Settings);
 				});
+				auto Combo = MComboBox::Create(std::move(Args));
 				Add(Combo, Name);
-				Bindings.emplace_back([Combo, Values = std::move(Values), Field](const Target& T) {
-					const auto& S = T.Client->GetViewSettings();
-					if constexpr (std::is_same_v<Value, ERenderMode>)
-						if (S.bVisualizeBuffer) return Combo->SetSelection({}, "Buffer Visualization");
-					const auto It = std::ranges::find(Values, Field(S));
-					Combo->SetSelection(It == Values.end() ? std::nullopt : std::optional<size_t>(It - Values.begin()), "Custom");
-				});
 				return Combo;
 			}
 
@@ -121,7 +138,8 @@ namespace Durin::LevelEditor
 				std::function<void(FSceneViewSettings&, float)> Write) -> void
 			{
 				Format.Caption = Name;
-				auto Box = MNumericDrag::Create(0., Format, [Get = Current, Write](EMonaEdit Phase, FNumericValue Value)
+				auto Source = Bind<FNumericValue>([Read](const Target& T) { return Read(T.Client->GetViewSettings()); });
+				auto Box = MNumericDrag::Create(std::move(Source), Format, [Get = Current, Write](EMonaEdit Phase, FNumericValue Value)
 					-> std::optional<FNumericValue> {
 					auto T = Get();
 					if (!T.Client) return {};
@@ -135,7 +153,6 @@ namespace Durin::LevelEditor
 					return Value;
 				});
 				Add(Box, Name);
-				Bindings.emplace_back([Box, Read](const Target& T) { Box->SetNumber(Read(T.Client->GetViewSettings())); });
 			}
 
 			template<class Scalar>
@@ -144,7 +161,8 @@ namespace Durin::LevelEditor
 				std::function<void(FLevelEditorViewportClient&, Scalar)> Write) -> void
 			{
 				Format.Caption = Name;
-				auto Box = MNumericDrag::Create(0., Format, [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
+				auto Source = Bind<FNumericValue>([Read](const Target& T) { return Read(*T.Editor); });
+				auto Box = MNumericDrag::Create(std::move(Source), Format, [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
 					-> std::optional<FNumericValue> {
 					auto T = Get();
 					if (!T.Editor || !T.Access.bCanEditCamera || !std::isfinite(Value.AsDouble())) return {};
@@ -154,7 +172,6 @@ namespace Durin::LevelEditor
 					return FNumericValue(Read(*T.Editor));
 				});
 				Add(Box, Name);
-				Bindings.emplace_back([Box, Read](const Target& T) { Box->SetNumber(Read(*T.Editor)); });
 			}
 
 			auto Camera() -> void
@@ -213,10 +230,17 @@ namespace Durin::LevelEditor
 					return {};
 				}
 				Data.IterateOverAvailableMaterials(Channels);
-				auto Combo = MComboBox::Create("Buffer Visualization", std::move(Channels.Labels),
-					[Get = Current, Names = Channels.Names](size_t I) {
+				auto SelectedChannel = [Names = Channels.Names](const Target& T) -> std::optional<size_t> {
+					for (size_t I = 0; I < Names.size(); ++I)
+						if (T.Editor->IsBufferVisualizationModeSelected(Names[I])) return I;
+					return {};
+				};
+				auto Combo = MComboBox::Create(MComboBox::FArguments{}
+					.Caption("Buffer Visualization").Options(std::move(Channels.Labels)).FallbackText("Off")
+					.Selection(Bind<std::optional<size_t>>(SelectedChannel))
+					.OnSelect([Get = Current, Names = std::move(Channels.Names)](size_t I) {
 						if (auto T = Get(); T.Client && I < Names.size()) T.Editor->ChangeBufferVisualizationMode(Names[I]);
-					});
+					}));
 				Add(Combo, "Buffer Visualization");
 				auto Parent = Rows;
 				Rows = std::make_shared<MVerticalBox>();
@@ -231,11 +255,8 @@ namespace Durin::LevelEditor
 				auto PNG = Action("Export display PNG", [](const Target& T) { T.Editor->ExportBuffers(EBufferCaptureOutput::PNG); });
 				auto PFM = Action("Export linear float PFM", [](const Target& T) { T.Editor->ExportBuffers(EBufferCaptureOutput::LinearPFM); });
 				auto Cancel = Action("Cancel capture", [](const Target& T) { T.Editor->CancelBufferCapture(); });
-				Bindings.emplace_back([Combo, Names = std::move(Channels.Names), Details = Rows, PNG, PFM, Cancel](const Target& T) {
-					std::optional<size_t> Selected;
-					for (size_t I = 0; I < Names.size(); ++I)
-						if (T.Editor->IsBufferVisualizationModeSelected(Names[I])) Selected = I;
-					Combo->SetSelection(Selected, "Off");
+				UpdateCapture = [Combo, Details = Rows, PNG, PFM, Cancel, SelectedChannel](const Target& T) {
+					const auto Selected = SelectedChannel(T);
 					if (!Selected && Details->HasFocusWithin()) Combo->RequestFocus();
 					Details->SetCollapsed(!Selected);
 					const bool Busy = T.Editor->IsCapturingBuffers();
@@ -243,7 +264,7 @@ namespace Durin::LevelEditor
 					PNG->SetCollapsed(Busy);
 					PFM->SetCollapsed(Busy);
 					Cancel->SetCollapsed(!Busy);
-				});
+				};
 				Rows = Parent;
 				return Combo;
 			}
@@ -281,8 +302,8 @@ namespace Durin::LevelEditor
 			else Button->SetToolTipText(Title);
 		}
 		if (!Layer->IsCollapsed() && T != Opened) Layer->Close();
-		if (Layer->IsCollapsed()) Bindings.clear();
-		else for (auto& Bind : Bindings) Bind(T);
+		if (Layer->IsCollapsed()) UpdateCapture = {};
+		else if (UpdateCapture) UpdateCapture(T);
 	}
 
 	auto FViewportRenderOptions::Open() -> void
@@ -292,11 +313,11 @@ namespace Durin::LevelEditor
 		const auto T = Resolve();
 		if (!Scene || !Scene->IsMounted() || !T.Client || !T.Access.bCanEditRenderSettings) return;
 		Opened = T;
-		Bindings.clear();
+		UpdateCapture = {};
 		FForm Form{[Weak = weak_from_this(), T] {
 			auto Self = Weak.lock();
 			return Self && Self->Layer->IsMounted() && !Self->Layer->IsCollapsed() && Self->Resolve() == T ? T : Target{};
-		}, Bindings};
+		}, UpdateCapture};
 		auto Shading = Form.Choice("Shading", [](auto& S) -> auto& { return S.Mode.RenderMode; }, RenderModeOptions);
 		Form.Choice("Rasterization", [](auto& S) -> auto& { return S.Mode.RasterMode; }, RasterModeOptions);
 		if (T.Access.bCanEditScene && T.Client == T.Editor)
@@ -313,7 +334,7 @@ namespace Durin::LevelEditor
 					auto Self = Weak.lock();
 					auto Parent = Box.lock();
 					if (!Self || !Parent || !Get().Client) return;
-					FForm Channels{Get, Self->Bindings};
+					FForm Channels{Get, Self->UpdateCapture};
 					auto Combo = Channels.Buffers();
 					Parent->SetContent(Channels.Rows);
 					if (Combo) Combo->RequestFocus();
@@ -328,7 +349,7 @@ namespace Durin::LevelEditor
 		Form.Choice("GTAO Quality", [](auto& S) -> auto& { return S.AmbientOcclusion.Quality; }, GroundTruthAmbientOcclusionQualityOptions);
 		Form.Setting("Bloom", [](auto& S) -> auto& { return S.PostProcess.bEnableBloom; });
 		auto Bloom = Form.Choice("Bloom Resolution", [](auto& S) -> auto& { return S.PostProcess.BloomResolution; }, BloomResolutionOptions);
-		Bindings.emplace_back([Bloom](const Target& T) { Bloom->SetEnabled(T.Client->GetViewSettings().PostProcess.bEnableBloom); });
+		Bloom->SetEnabled(Form.Bind<bool>([](const Target& T) { return T.Client->GetViewSettings().PostProcess.bEnableBloom; }));
 		Form.Setting("FXAA", [](auto& S) -> auto& { return S.PostProcess.bEnableFXAA; });
 		Form.Heading("Directional Shadows");
 		Form.Setting("Enabled", [](auto& S) -> auto& { return S.DirectionalShadow.bEnabled; });
@@ -345,14 +366,13 @@ namespace Durin::LevelEditor
 		if (T.Access.bCanEditScene)
 		{
 			Form.Heading("Transform");
-			auto Space = MComboBox::Create("Space", {"World", "Local", "Parent"}, [Get = Form.Current](size_t Index) {
-				if (auto T = Get(); T.Editor && T.Access.bCanEditScene)
-					T.Editor->GetTransformGizmo().SetSpace(static_cast<ETransformGizmoSpace>(Index));
-			});
+			auto Space = MComboBox::Create(MComboBox::FArguments{}.Caption("Space").Options({"World", "Local", "Parent"})
+				.Selection(Form.Bind<std::optional<size_t>>([](const Target& T) { return size_t(T.Editor->GetTransformGizmo().GetSpace()); }))
+				.OnSelect([Get = Form.Current](size_t Index) {
+					if (auto T = Get(); T.Editor && T.Access.bCanEditScene)
+						T.Editor->GetTransformGizmo().SetSpace(static_cast<ETransformGizmoSpace>(Index));
+				}));
 			Form.Add(Space, "Transform Space");
-			Bindings.emplace_back([Space](const Target& T) {
-				Space->SetSelection(static_cast<size_t>(T.Editor->GetTransformGizmo().GetSpace()));
-			});
 			Form.Toggle("Snapping", [](auto& T) { return T.Editor->GetTransformGizmo().GetSnapSettings().bEnabled; },
 				[](auto& T, bool V) { T.Editor->GetTransformGizmo().GetSnapSettings().bEnabled = V; });
 		}
@@ -378,7 +398,7 @@ namespace Durin::LevelEditor
 		Form.Choice("Contact Visibility Route", [](auto& S) -> auto& { return S.DirectionalShadow.ContactRoutePreference; }, ContactShadowRouteOptions);
 		Form.Choice("Volumetric Clouds", [](auto& S) -> auto& { return S.VolumetricCloud.DebugMode; }, CloudDebugOptions);
 		Form.Action("Reset Debug Views", EditSettings(ResetDebugViews));
-		for (auto& Bind : Bindings) Bind(T);
+		if (UpdateCapture) UpdateCapture(T);
 		auto Content = std::make_shared<MVerticalBox>();
 		auto Header = std::make_shared<MHorizontalBox>();
 		Header->AddChild(std::make_shared<MLabel>(T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",

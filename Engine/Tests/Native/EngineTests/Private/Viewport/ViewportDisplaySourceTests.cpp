@@ -3860,6 +3860,120 @@ TEST(FMonaControls, SearchReportsOnlyChangesToVisibleText)
 	EXPECT_EQ(Queries, (std::vector<std::string>{"a", "ab", "a", ""}));
 }
 
+TEST(FMonaControls, SelectionFollowsOwnerWithoutSendingRequestsOrRetainingOwner)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({240, 240}, 1);
+	auto Model = std::make_shared<size_t>(1);
+	int Requests = 0;
+	auto Combo = MComboBox::Create(MComboBox::FArguments{}.Options({"A", "B"})
+		.Selection_Weak(std::weak_ptr(Model), [](size_t Value) { return Value; })
+		.FallbackText("Custom").OnSelect([&](size_t) { ++Requests; }));
+	ASSERT_TRUE(Root.SetContent(Combo));
+	Root.Update();
+	EXPECT_EQ(Combo->GetSelection(), 1u);
+	*Model = 3;
+	Root.Update();
+	EXPECT_FALSE(Combo->GetSelection());
+	*Model = 0;
+	Root.Update();
+	EXPECT_EQ(Combo->GetSelection(), 0u);
+	Model.reset();
+	Root.Update();
+	EXPECT_FALSE(Combo->GetSelection());
+	size_t Index = 1;
+	Combo->SetSelection(TAttribute<std::optional<size_t>>::CreateLambda([&] { return Index; }));
+	Root.Update();
+	Combo->SetSelection(1);
+	Index = 0;
+	Root.Update();
+	EXPECT_EQ(Combo->GetSelection(), 1u);
+	EXPECT_EQ(Requests, 0);
+}
+
+TEST(FMonaControls, LocalEditsPreserveSourcesAndExplicitAssignmentsReplaceThem)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({240, 80}, 1);
+	std::string Source = "before";
+	bool Locked = false;
+	auto Text = std::make_shared<MEditableText>(TAttribute<std::string>::CreateLambda([&] { return Source; }),
+		[&](const std::string& Value, EMonaTextCommit) {
+			Source = Value + "!";
+			return true;
+		});
+	Text->SetReadOnly(TAttribute<bool>::CreateLambda([&] { return Locked; }));
+	ASSERT_TRUE(Root.SetContent(Text));
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Text));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A, 0, EKeyModFlags::Control}));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'}));
+	Root.Update();
+	EXPECT_EQ(Text->GetDraft(), "x");
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	EXPECT_EQ(Text->GetText(), "x!");
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'y'}));
+	Locked = true;
+	Root.Update();
+	EXPECT_FALSE(Text->IsEditingText());
+	EXPECT_EQ(Text->GetText(), "x!");
+	Text->SetText(Source);
+	Source = "external";
+	Root.Update();
+	EXPECT_EQ(Text->GetText(), "x!");
+
+	int32 N = 4;
+	auto Number = MNumericDrag::Create(TAttribute<int32>::CreateLambda([&] { return N; }), 0, 10, {});
+	ASSERT_TRUE(Root.SetContent(Number));
+	Root.Update();
+	ASSERT_EQ(Number->GetValue(), 4);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {12, 4}}));
+	Root.Update();
+	EXPECT_EQ(Number->GetValue(), 6);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {12, 4}}));
+	Root.Update();
+	EXPECT_EQ(Number->GetValue(), N);
+	Number->SetValue(N);
+	N = 8;
+	Root.Update();
+	EXPECT_EQ(Number->GetValue(), 4);
+}
+
+TEST(FMonaControls, OptionalNumberPreservesDraftUntilTheSourceChanges)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({240, 80}, 1);
+	std::optional<FNumericValue> Source;
+	auto Field = MNumericDrag::Create(uint64(0), FMonaNumber{.bInteger = true}, {});
+	Field->SetOptionalNumber(TAttribute<std::optional<FNumericValue>>::CreateLambda([&] { return Source; }), "Mixed");
+	ASSERT_TRUE(Root.SetContent(Field));
+	Root.Update();
+	ASSERT_TRUE(Field->IsUndetermined());
+	ASSERT_TRUE(Root.SetFocus(Field));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	ASSERT_TRUE(Field->IsEditingText());
+	Source = uint64(0);
+	Root.Update();
+	EXPECT_FALSE(Field->IsEditingText());
+	EXPECT_FALSE(Field->IsUndetermined());
+	Source = std::numeric_limits<uint64>::max();
+	Root.Update();
+	EXPECT_EQ(Field->GetNumericValue(), *Source);
+	Source.reset();
+	Root.Update();
+	EXPECT_TRUE(Field->IsUndetermined());
+	Field->SetNumber(uint64(3));
+	Root.Update();
+	EXPECT_FALSE(Field->IsUndetermined());
+	EXPECT_EQ(Field->GetNumber(), 3.);
+}
+
 TEST(FMonaControls, SingleLineTextKeepsUnicodeDraftLocalUntilAccepted)
 {
 	using namespace Durin;

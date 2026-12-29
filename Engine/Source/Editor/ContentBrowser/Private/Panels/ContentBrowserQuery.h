@@ -77,6 +77,10 @@ namespace Durin::ContentBrowser::Private
 		auto empty() const -> bool { return size() == 0; }
 		auto operator[](size_t Index) const -> const FContentBrowserItem& { return *(begin() + Index); }
 		auto front() const -> const FContentBrowserItem& { return (*this)[0]; }
+		auto GetRecords() const -> std::shared_ptr<const FContentBrowserItemRecords>
+		{
+			return Storage ? Storage->Snapshot : nullptr;
+		}
 		auto GetIndices() const -> std::span<const size_t>
 		{
 			return Storage ? std::span<const size_t>(Storage->Indices) : std::span<const size_t>{};

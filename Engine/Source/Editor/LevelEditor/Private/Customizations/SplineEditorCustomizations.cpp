@@ -135,10 +135,11 @@ namespace Durin::LevelEditor
 				const bool Multiple = Mixed(Get);
 				if (Index >= Names.size()) return Text(Label + "  Unknown");
 				if (Context.bReadOnly) return Text(Label + "  " + (Multiple ? "Multiple Values" : Names.at(Index)));
-				auto Combo = MComboBox::Create(Label, std::move(Names), [Prepare, Apply](size_t Next) {
-					if (auto* Elements = Prepare()) Apply(*Elements, Next);
-				});
-				Combo->SetSelection(Multiple ? std::nullopt : std::optional(Index), "Multiple Values");
+				auto Combo = MComboBox::Create(MComboBox::FArguments{}.Caption(Label).Options(std::move(Names))
+					.Selection(Multiple ? std::nullopt : std::optional(Index)).FallbackText("Multiple Values")
+					.OnSelect([Prepare, Apply](size_t Next) {
+						if (auto* Elements = Prepare()) Apply(*Elements, Next);
+					}));
 				Box->AddChild(Combo);
 			};
 			Choice("Interpolation", {"Linear", "Cubic", "Constant"}, [](const auto& P) { return P.OutgoingInterpolation; },

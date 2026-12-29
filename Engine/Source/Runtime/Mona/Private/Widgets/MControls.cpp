@@ -341,18 +341,25 @@ namespace Durin
 	auto MComboBox::Create(std::string Caption, std::vector<std::string> Options, FSelect Select, std::optional<FMonaComboStyle> Style)
 		-> std::shared_ptr<MComboBox>
 	{
+		return Create({._Caption = std::move(Caption), ._Options = std::move(Options),
+			._OnSelect = std::move(Select), ._Style = std::move(Style)});
+	}
+
+	auto MComboBox::Create(FArguments Args) -> std::shared_ptr<MComboBox>
+	{
 		auto Combo = std::shared_ptr<MComboBox>(new MComboBox);
-		for (auto& Text : Options) Combo->Options.push_back({std::move(Text)});
-		Combo->Select = std::move(Select);
+		for (auto& Text : Args._Options) Combo->Options.push_back({std::move(Text)});
+		Combo->Select = std::move(Args._OnSelect);
 		Combo->Row = std::make_shared<MHorizontalBox>();
-		Combo->Caption = std::make_shared<MLabel>(std::move(Caption));
+		Combo->Caption = std::make_shared<MLabel>(std::move(Args._Caption));
 		Combo->ValueLabel = std::make_shared<MEllipsisLabel>("");
 		Combo->Arrow = std::make_shared<MStateImage>();
 		Combo->Caption->SetCollapsed(Combo->Caption->GetText().empty());
 		Combo->Row->AddChild(Combo->Caption);
 		Combo->Row->AddChild(Combo->ValueLabel, FMonaBoxSize::Fill());
 		Combo->Row->AddChild(Combo->Arrow);
-		Combo->InitializeStyle(std::move(Style));
+		Combo->InitializeStyle(std::move(Args._Style));
+		Combo->SetSelection(std::move(Args._Selection), std::move(Args._FallbackText));
 		return Combo;
 	}
 
@@ -383,14 +390,18 @@ namespace Durin
 		return Desired;
 	}
 
-	auto MComboBox::SetSelection(std::optional<size_t> Index, std::string_view InUnknown) -> void
+	auto MComboBox::SetSelection(TAttribute<std::optional<size_t>> Index, TAttribute<std::string> FallbackText) -> void
 	{
-		if (!CanChange() || (Index && *Index >= Options.size())) return;
-		if (Index == Selected.Get() && InUnknown == Unknown) return;
-		Selected.Assign(*this, Index);
-		Unknown = InUnknown;
-		DismissPopup();
-		ValueLabel->SetText(Index ? Options[*Index].Label.Get() : Unknown);
+		auto Valid = [Count = Options.size()](std::optional<size_t> Next) {
+			return Next && *Next < Count ? Next : std::nullopt;
+		};
+		Selected.Assign(*this, std::move(Index).Transform(Valid), [this](auto Next) {
+			DismissPopup();
+			ValueLabel->SetText(Next ? Options[*Next].Label.Get() : Fallback.Get());
+		});
+		Fallback.Assign(*this, std::move(FallbackText), [this](const auto& Text) {
+			if (!Selected.Get()) ValueLabel->SetText(Text);
+		});
 	}
 
 	auto FMonaMenuEntry::FromCommand(std::weak_ptr<const FMonaUICommandList> List, FMonaUICommand Command,
@@ -880,17 +891,18 @@ namespace Durin
 		std::weak_ptr<MNumericDrag> Owner;
 	};
 
-	auto MNumericDrag::Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style)
+	auto MNumericDrag::Create(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style)
 		-> std::shared_ptr<MNumericDrag>
 	{
-		return Create(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
+		return Create(std::move(Initial).Transform([](int32 N) { return FNumericValue(N); }),
+			FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
 			[Handler = std::move(OnEdit)](EMonaEdit Phase, FNumericValue Next) {
 				if (Handler) Handler(Phase, Next.AsInteger<int32>().value());
 				return Next;
 			}, std::move(Style));
 	}
 
-	auto MNumericDrag::Create(FNumericValue Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style)
+	auto MNumericDrag::Create(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style)
 		-> std::shared_ptr<MNumericDrag>
 	{
 		auto Field = std::shared_ptr<MNumericDrag>(new MNumericDrag);
@@ -905,7 +917,7 @@ namespace Durin
 		Field->Row->AddChild(Field->Editor, FMonaBoxSize::Fill());
 		Field->Row->AddChild(Field->Units);
 		Field->InitializeStyle(std::move(Style));
-		Field->RebindNumber(Initial, std::move(Format), std::move(OnEdit));
+		Field->RebindNumber(std::move(Initial), std::move(Format), std::move(OnEdit));
 		return Field;
 	}
 
@@ -939,7 +951,7 @@ namespace Durin
 		if (RestoreFocus) RequestFocus();
 	}
 
-	auto MNumericDrag::RebindNumber(FNumericValue Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
+	auto MNumericDrag::RebindNumber(TAttribute<FNumericValue> Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
 	{
 		if (IsMounted() || bEditing || IsEditingText()) return false;
 		Undetermined.clear();
@@ -955,7 +967,17 @@ namespace Durin
 			std::swap(Format.Minimum, Format.Maximum);
 		if (!Format.Step.IsFinite() || Format.Step <= 0 || (Format.bInteger && !Format.Step.AsInteger<uint64>())) Format.Step = 1;
 		Format.Precision = std::clamp(Format.Precision, 0, 17);
-		Display(Initial.IsFinite() ? Initial : FNumericValue{});
+		if (Initial.IsBound())
+		{
+			Display(Format.bInteger ? FNumericValue(0) : FNumericValue{});
+			SetNumber(std::move(Initial));
+		}
+		else
+		{
+			AssignAttribute(&Value, std::move(Initial), [this](FNumericValue Next) {
+				Display(Next.IsFinite() ? Next : FNumericValue{});
+			});
+		}
 		return true;
 	}
 
@@ -966,20 +988,36 @@ namespace Durin
 
 	auto MNumericDrag::SetValue(int32 NewValue) -> void { SetNumber(NewValue); }
 
-	auto MNumericDrag::SetNumber(FNumericValue NewValue) -> void
+	auto MNumericDrag::SetNumber(TAttribute<FNumericValue> NewValue) -> void
 	{
-		if (!CanChange() || bEditing || !NewValue.IsFinite() || (Undetermined.empty() && Value == NewValue)) return;
-		Undetermined.clear();
-		if (IsEditingText()) ShowDisplay(true);
-		Display(NewValue);
+		if (!bEditing) AssignAttribute(&Value, std::move(NewValue), [this](FNumericValue Next) { ApplyNumber(Next); });
 	}
 
-	auto MNumericDrag::SetUndetermined(std::string Label) -> void
+	auto MNumericDrag::ApplyNumber(FNumericValue Next) -> void
 	{
-		if (!CanChange() || bEditing || Undetermined == Label) return;
-		Undetermined = std::move(Label);
-		DisplayValue->SetText(Undetermined);
-		Invalidate(EMonaInvalidateWidgetReason::Volatility);
+		if (bEditing || !Next.IsFinite()) return;
+		// Equal signed and unsigned values still have different editing limits.
+		if (Undetermined.empty() && Value == Next)
+		{
+			auto Signed = [](auto Number) { return std::is_signed_v<decltype(Number)>; };
+			if (!Format.bInteger || Value.Visit(Signed) == Next.Visit(Signed)) return;
+		}
+		Undetermined.clear();
+		if (IsEditingText()) ShowDisplay(true);
+		Display(Next);
+	}
+
+	auto MNumericDrag::SetOptionalNumber(TAttribute<std::optional<FNumericValue>> Source, std::string MixedLabel) -> void
+	{
+		if (bEditing || MixedLabel.empty()) return;
+		AssignAttribute(&Value, std::move(Source), [this, Label = std::move(MixedLabel)](std::optional<FNumericValue> Next) {
+			if (Next) return ApplyNumber(*Next);
+			if (bEditing || Undetermined == Label) return;
+			if (IsEditingText()) ShowDisplay(true);
+			Undetermined = Label;
+			DisplayValue->SetText(Undetermined);
+			Invalidate(EMonaInvalidateWidgetReason::Volatility);
+		});
 	}
 
 	auto MNumericDrag::Display(FNumericValue Next) -> void

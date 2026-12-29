@@ -23,9 +23,9 @@ namespace Durin::PropertyEditor
 		DURINED_API static auto BindScalar(std::shared_ptr<IPropertyHandle> Handle) -> std::shared_ptr<FNumericPropertyEdit>;
 		DURINED_API ~FNumericPropertyEdit();
 		DURINED_API auto GetParameters() const -> FNumericPropertyParams;
-		DURINED_API auto Read() const -> std::optional<FNumericValue>;
-		DURINED_API auto MixedSample() const -> std::optional<FNumericValue>;
-		DURINED_API auto Begin(std::string& Error) -> bool;
+		DURINED_API auto ReadState() const -> TPropertyRead<FNumericValue>;
+		auto Read() const -> std::optional<FNumericValue> { return ReadState().Common(); }
+		DURINED_API auto Begin(std::string& Error, std::optional<FNumericValue> Expected = {}) -> bool;
 		DURINED_API auto Preview(FNumericValue Proposal, std::string& Error) -> bool;
 		DURINED_API auto PreviewSlider(FNumericValue Proposal, std::string& Error) -> bool;
 		DURINED_API auto Finish(bool bCommit, std::string& Error) -> bool;

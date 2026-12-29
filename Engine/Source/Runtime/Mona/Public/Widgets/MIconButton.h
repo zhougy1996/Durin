@@ -31,9 +31,11 @@ namespace Durin
 			Label->SetText(std::move(Text));
 			SetCompact(Compact);
 		}
-		auto SetChecked(bool Value) -> void
+		auto SetChecked(TAttribute<bool> Value) -> void
 		{
-			SetStyleRole(Value ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			CheckedState.Assign(*this, std::move(Value), [this](bool Checked) {
+				SetStyleRole(Checked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			});
 		}
 		auto SetCount(size_t Count, bool Checked) -> void
 		{
@@ -59,6 +61,7 @@ namespace Durin
 			OnStyleChanged();
 		}
 	private:
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> CheckedState;
 		std::function<void()> Click;
 		FMonaBrush Icon;
 		FTint TintRole = nullptr;

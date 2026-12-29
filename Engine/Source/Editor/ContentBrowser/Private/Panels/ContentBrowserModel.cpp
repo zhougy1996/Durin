@@ -505,19 +505,6 @@ namespace Durin::ContentBrowser::Private
 		ApplyItemUpdates(Replay, std::move(Records), Filter);
 	}
 
-	auto FContentBrowserModel::ReindexItems() -> void
-	{
-		ItemIndices.clear();
-		std::vector<size_t> Indices;
-		Indices.reserve(PublishedSnapshot->Items.size());
-		for (size_t Index = 0; Index < PublishedSnapshot->Items.size(); ++Index)
-		{
-			ItemIndices.emplace(PublishedSnapshot->Items[Index]->GetItemKey(), Index);
-			Indices.push_back(Index);
-		}
-		AllItems = {PublishedSnapshot, std::move(Indices)};
-	}
-
 	auto FContentBrowserModel::ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
 		std::shared_ptr<const FContentBrowserItemRecords> Baseline,
 		std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter) -> bool
@@ -527,7 +514,7 @@ namespace Durin::ContentBrowser::Private
 		const auto Filter = Baseline ? std::move(BaselineFilter) : ItemFilter;
 		if (!Filter) return false;
 		auto Next = std::make_shared<FContentBrowserItemRecords>(Baseline ? *Baseline : *Original);
-		auto Indices = ItemIndices;
+		auto Indices = Baseline ? decltype(ItemIndices){} : ItemIndices;
 		bool Changed = Baseline != nullptr;
 		auto Reindex = [&] {
 			Indices.clear();
@@ -624,6 +611,10 @@ namespace Durin::ContentBrowser::Private
 		}
 		if (!Changed || PublishedSnapshot != Original) return false;
 		PublishedSnapshot = std::move(Next);
+		ItemIndices = std::move(Indices);
+		std::vector<size_t> Order(PublishedSnapshot->Items.size());
+		for (size_t I = 0; I < Order.size(); ++I) Order[I] = I;
+		AllItems = {PublishedSnapshot, std::move(Order)};
 		ItemFilter = Filter;
 		RebuildItems();
 		return true;
@@ -632,7 +623,6 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserModel::RebuildItems() -> void
 	{
 		const auto Snapshot = PublishedSnapshot;
-		ReindexItems();
 		const auto Physical = Session.CurrentPhysicalPath, Virtual = Session.CurrentVirtualPath;
 		const auto Settings = Session.Query;
 		const std::weak_ptr<void> Lifetime = EventLifetime;

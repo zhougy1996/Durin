@@ -117,22 +117,22 @@ namespace Durin::AssetForge::Builtins
 			auto BuildCoordinates(MVerticalBox& Fields) -> void
 			{
 				using Model = FMeshCoordinateImportModel;
-				auto Preset = MComboBox::Create("Coordinate system", {std::begin(Model::PresetNames), std::end(Model::PresetNames)},
-					Bind([](auto& Self, size_t Index) {
+				auto Preset = MComboBox::Create(MComboBox::FArguments{}.Caption("Coordinate system").Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
+					.Selection(size_t(Coordinates.GetPreset()))
+					.OnSelect(Bind([](auto& Self, size_t Index) {
 						Self.Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
 						Self.ResetPreview();
-					}));
-				Preset->SetSelection(size_t(Coordinates.GetPreset()));
+					})));
 				Fields.AddChild(Preset, {}, {.Padding = {0, 8, 0, 6}});
 				if (Coordinates.GetPreset() != Model::EPreset::Custom) return;
 				auto Axes = std::make_shared<MHorizontalBox>();
 				auto Axis = [&](const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
-					auto Picker = MComboBox::Create(Label, {std::begin(Model::AxisNames), std::end(Model::AxisNames)},
-						Bind([Member](auto& Self, size_t Value) {
+					auto Picker = MComboBox::Create(MComboBox::FArguments{}.Caption(Label).Options({std::begin(Model::AxisNames), std::end(Model::AxisNames)})
+						.Selection(size_t(Coordinates.GetSettings().*Member))
+						.OnSelect(Bind([Member](auto& Self, size_t Value) {
 							Self.Coordinates.GetSettings().*Member = static_cast<EStaticMeshImportAxis>(Value);
 							Self.ResetPreview();
-						}));
-					Picker->SetSelection(size_t(Coordinates.GetSettings().*Member));
+						})));
 					Axes->AddChild(Picker, FMonaBoxSize::Fill());
 				};
 				Axis("Forward", &FStaticMeshImportSettings::ForwardAxis);
@@ -152,12 +152,12 @@ namespace Durin::AssetForge::Builtins
 
 			auto BuildOutputs(MVerticalBox& Fields) -> void
 			{
-				auto Layout = MComboBox::Create("Mesh layout", {"One asset per source mesh", "Combine scene instances"},
-					Bind([](auto& Self, size_t Value) {
+				auto Layout = MComboBox::Create(MComboBox::FArguments{}.Caption("Mesh layout").Options({"One asset per source mesh", "Combine scene instances"})
+					.Selection(size_t(Options.MeshMode))
+					.OnSelect(Bind([](auto& Self, size_t Value) {
 						Self.Options.MeshMode = static_cast<EAssetImportMeshMode>(Value);
 						Self.ChangeOptions();
-					}));
-				Layout->SetSelection(size_t(Options.MeshMode));
+					})));
 				Fields.AddChild(Layout);
 				auto Flag = [&](const char* Label, bool FAssetImportOptions::* Member) {
 					Fields.AddChild(MCheckBox::Create(Label, Options.*Member, Bind([Member](auto& Self, bool Value) {
@@ -183,12 +183,13 @@ namespace Durin::AssetForge::Builtins
 							Selected = Labels.size();
 						Labels.push_back(Scene.Name.empty() ? std::format("Scene {}", Scene.Index) : Scene.Name);
 					}
-					auto Scene = MComboBox::Create("Source scene", std::move(Labels), Bind([Scenes = std::move(Scenes)](auto& Self, size_t Index) {
-						Self.Options.SelectedScenes = {Scenes[Index].Index};
-						Self.Options.SelectedMeshes.clear();
-						Self.ChangeOptions();
-					}));
-					Scene->SetSelection(Selected);
+					auto Scene = MComboBox::Create(MComboBox::FArguments{}.Caption("Source scene").Options(std::move(Labels))
+						.Selection(Selected)
+						.OnSelect(Bind([Scenes = std::move(Scenes)](auto& Self, size_t Index) {
+							Self.Options.SelectedScenes = {Scenes[Index].Index};
+							Self.Options.SelectedMeshes.clear();
+							Self.ChangeOptions();
+						})));
 					Fields.AddChild(Scene);
 				}
 				for (const auto& Mesh : Import.Session->GetSourceMeshes())
@@ -219,11 +220,12 @@ namespace Durin::AssetForge::Builtins
 				auto* Current = Selection(Id);
 				if (!Current) return;
 				std::vector<std::string> Modes{"Create materials", "Use existing parent", "Create shared PBR parent", "Use existing material"};
-				auto Mode = MComboBox::Create("Mode", std::move(Modes), Bind([Id](auto& Self, size_t Index) {
-					if (auto* Item = Self.Selection(Id)) Item->Mode = static_cast<ESceneMaterialImportMode>(Index);
-					Self.Import.bPreviewDirty = true;
-				}));
-				Mode->SetSelection(size_t(Current->Mode));
+				auto Mode = MComboBox::Create(MComboBox::FArguments{}.Caption("Mode").Options(std::move(Modes))
+					.Selection(size_t(Current->Mode))
+					.OnSelect(Bind([Id](auto& Self, size_t Index) {
+						if (auto* Item = Self.Selection(Id)) Item->Mode = static_cast<ESceneMaterialImportMode>(Index);
+						Self.Import.bPreviewDirty = true;
+					})));
 				Fields.AddChild(Mode);
 				if (Current->Mode == ESceneMaterialImportMode::CreateMaterials ||
 					Current->Mode == ESceneMaterialImportMode::CreateSharedInstances) return;
@@ -245,16 +247,16 @@ namespace Durin::AssetForge::Builtins
 					Labels.push_back(Match.ToString());
 					Matches.push_back(Match);
 				}
-				auto Picker = MComboBox::Create(Parent ? "Parent material" : "Existing material", std::move(Labels),
-					Bind([Id, Parent, Config, Matches = std::move(Matches)](auto& Self, size_t Index) {
+				auto Picker = MComboBox::Create(MComboBox::FArguments{}.Caption(Parent ? "Parent material" : "Existing material").Options(std::move(Labels))
+					.Selection(Selected).FallbackText(PathName)
+					.OnSelect(Bind([Id, Parent, Config, Matches = std::move(Matches)](auto& Self, size_t Index) {
 						auto* Item = Self.Selection(Id);
 						if (!Item) return;
 						if (Index && !AssetPicker::IsSelectable(Matches[Index - 1], Config))
 							return Self.Report("The selected material is no longer available.");
 						(Parent ? Item->ParentMaterialPath : Item->ExistingMaterialPath) = Index ? Matches[Index - 1].ToString() : "";
 						Self.Import.bPreviewDirty = true;
-					}));
-				Picker->SetSelection(Selected, PathName);
+					})));
 				Fields.AddChild(Picker);
 				if (Search->IsTruncated()) Fields.AddChild(std::make_shared<MLabel>("Filter materials to narrow the results."));
 			}
@@ -291,9 +293,9 @@ namespace Durin::AssetForge::Builtins
 				})));
 				if (IntoLevel())
 				{
-					auto Picker = MComboBox::Create("Mesh pivot", {"Source", "Bounds Center", "Bounds Bottom Center"},
-						Bind([](auto& Self, size_t I) { Self.Pivot = static_cast<ESceneMeshPivot>(I); Self.ChangeOptions(); }));
-					Picker->SetSelection(size_t(Pivot));
+					auto Picker = MComboBox::Create(MComboBox::FArguments{}.Caption("Mesh pivot").Options({"Source", "Bounds Center", "Bounds Bottom Center"})
+						.Selection(size_t(Pivot))
+						.OnSelect(Bind([](auto& Self, size_t I) { Self.Pivot = static_cast<ESceneMeshPivot>(I); Self.ChangeOptions(); })));
 					Fields.AddChild(Picker);
 					Fields.AddChild(MCheckBox::Create("Bake shared uniform scale into mesh", Bake,
 						Bind([](auto& Self, bool V) { Self.Bake = V; Self.ChangeOptions(); })));

@@ -28,12 +28,13 @@ namespace Durin::MaterialEditor::Controls
 		});
 	}
 
-	inline auto Choice(std::string Label, std::vector<std::string> Options, size_t Selected, std::function<void(size_t)> Submit)
+	inline auto Choice(std::string Label, std::vector<std::string> Options, size_t Selected, std::function<void(size_t)> Submit,
+		std::string Fallback = {})
 		-> std::shared_ptr<MComboBox>
 	{
-		auto Box = MComboBox::Create(Label, std::move(Options), std::move(Submit));
+		auto Box = MComboBox::Create(MComboBox::FArguments{}.Caption(Label).Options(std::move(Options))
+			.Selection(Selected).FallbackText(std::move(Fallback)).OnSelect(std::move(Submit)));
 		Box->SetName(FName(Label));
-		Box->SetSelection(Selected);
 		return Box;
 	}
 

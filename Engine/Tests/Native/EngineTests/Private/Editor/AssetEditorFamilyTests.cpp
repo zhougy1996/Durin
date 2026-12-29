@@ -19,6 +19,8 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "MaterialEditorModule.h"
@@ -134,8 +136,7 @@ namespace
 		auto* Texture = Create<DTexture2D>("Diagnostic");
 		auto Layout = CreateDetailLayoutBuilder();
 		Layout->ApplyCustomization(Texture, Diagnostics);
-		const auto Rows = PropertyEditor::BuildDetailRows(std::array{Layout});
-		ASSERT_EQ(Rows.size(), 1u);
+		ASSERT_EQ(Layout->GetVisibleRowCount(), 1u);
 		Layout->SetSearchText("Pending");
 		EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
 		++Diagnostics.Version;
@@ -183,6 +184,71 @@ namespace
 		auto* Reopened = Cast<DMaterialInstance>(Toolkit->GetActiveAsset());
 		ASSERT_TRUE(Reopened);
 		EXPECT_NE(Reopened->GetPropertyOverrides().bOverrideTwoSided, Original);
+	}
+
+	TEST_F(FAssetEditorFamilyTests, SelectingGraphNodeKeepsParameterControlsMounted)
+	{
+		auto* Material = Cast<DMaterial>(Duplicate(*Fixtures.Material));
+		ASSERT_TRUE(Material && Open(*Material));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1440, 1800}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		auto Frame = [&] {
+			Toolkit->Tick(0.f);
+			Root.TickWidgets();
+			Root.Update();
+		};
+		Frame();
+		std::shared_ptr<MButton> Find;
+		std::shared_ptr<MComboBox> Domain;
+		FVector2f Point;
+		for (float Y = 8; Y < 1800 && !Find; Y += 10)
+			for (float X = 980; X < 1440 && !Find; X += 24)
+				for (const auto& Entry : Root.GetBubblePath({X, Y}))
+				{
+					if (Entry.Widget->GetName() == FName("Domain")) Domain = std::dynamic_pointer_cast<MComboBox>(Entry.Widget);
+					if (auto Button = std::dynamic_pointer_cast<MButton>(Entry.Widget); Button && Button->GetCaption() == "Find")
+					{
+						Find = Button;
+						Point = {X, Y};
+					}
+				}
+		ASSERT_TRUE(Find && Domain);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+		Frame();
+		EXPECT_FALSE(Domain->IsMounted());
+		EXPECT_TRUE(Find->IsMounted());
+	}
+
+	TEST_F(FAssetEditorFamilyTests, InstanceParameterEditPreservesRenderingControls)
+	{
+		auto* Instance = Cast<DMaterialInstance>(Duplicate(*Fixtures.MaterialInstance));
+		ASSERT_TRUE(Instance);
+		ASSERT_TRUE(Open(*Instance));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1280, 900}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		Root.TickWidgets();
+		Root.Update();
+		auto FindRendering = [&]() -> std::shared_ptr<MWidget> {
+			for (float Y = 6; Y < 900; Y += 10)
+				for (float X = 880; X < 1280; X += 36)
+					for (const auto& Entry : Root.GetBubblePath({X, Y}))
+						if (Entry.Widget->GetName() == FName("Override Two sided")) return Entry.Widget;
+			return {};
+		};
+		const auto Toggle = FindRendering();
+		ASSERT_TRUE(Toggle);
+		ASSERT_TRUE(Instance->SetScalarParameterValue(AssetForge::Builtins::MaterialParameters::OpacityName(), 0.375f));
+		Root.TickWidgets();
+		Root.Update();
+		EXPECT_EQ(Toggle, FindRendering());
+		Instance->GetPackage()->ClearDirty();
 	}
 
 	TEST_F(FAssetEditorFamilyTests, MaterialAndInstanceOwnSeparateToolkitsAndSaveThroughTheirEditors)
@@ -540,6 +606,38 @@ namespace
 			ASSERT_NE(nullptr, Restored);
 			EXPECT_EQ(Profile, Restored->GetToolkit()->GetLayoutProfileKey());
 		}
+	}
+
+	TEST_F(FAssetEditorFamilyTests, CollectionToolbarTracksDefaultsWithoutToolkitTick)
+	{
+		auto* Collection = Create<DMaterialParameterCollection>("ToolbarCollection");
+		ASSERT_TRUE(Collection);
+		const FMaterialParameterCollectionDeclaration Declaration{.Id = FGuid::NewGuid(), .Name = FName("Parameter"), .DefaultValue = FVector4(1)};
+		ASSERT_TRUE(Collection->SetDeclarations(std::span{&Declaration, 1}));
+		ASSERT_TRUE(SavePackage(Collection->GetPackage()));
+		ASSERT_TRUE(Open(*Collection));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1280, 720}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		Root.TickWidgets();
+		Root.Update();
+		auto FindDescription = [&]() -> std::shared_ptr<MLabel> {
+			for (float Y = 6; Y < 160; Y += 8)
+				for (float X = 6; X < 1280; X += 32)
+					if (auto Label = std::dynamic_pointer_cast<MLabel>(Root.Pick({X, Y})); Label && Label->GetText().contains("uniform bytes"))
+						return Label;
+			return {};
+		};
+		const auto Description = FindDescription();
+		ASSERT_TRUE(Description);
+		const auto Previous = Description->GetText();
+		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
+		Root.Update();
+		EXPECT_NE(Description->GetText(), Previous);
+		EXPECT_TRUE(Description->GetText().ends_with(std::format("Defaults {}", Collection->GetDefaultsRevision())));
+		Collection->GetPackage()->ClearDirty();
 	}
 
 	TEST_F(FAssetEditorFamilyTests, CollectionDiscardPublishesReplacementRootsAndAssociations)

@@ -96,12 +96,9 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<MSizeBox> DiagnosticLinks;
 		std::vector<FMaterialProgramDiagnostic> ShownDiagnostics;
-		uint64 ShownRevision = 0;
-		std::optional<FGuid> ShownNode;
-		FGuid ShownOutput;
-		std::array<bool, 2> InspectorVisibility{};
+		class MInspector;
 		auto AttachGraph(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void;
-		auto BuildInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void;
+		auto CreateInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> std::shared_ptr<MWidget>;
 		auto GetOrCreateCanvas()
 			-> FMaterialGraphCanvas&;
 		auto CaptureCanvasViewport() -> void;

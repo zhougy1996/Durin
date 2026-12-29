@@ -353,6 +353,7 @@ TEST(FTextureAssetThumbnailTests,
 	ASSERT_TRUE(Root.SetSurface({1280, 720}, 1));
 	ASSERT_TRUE(Root.SetContent(Workspace->GetWorkspaceContent()));
 	Workspace->Tick(0.f);
+	Root.TickWidgets();
 	const auto Paint = Root.Update();
 	ASSERT_TRUE(Paint && !Paint->empty());
 	Root.SetContent(nullptr);

@@ -1,0 +1,83 @@
+#include "PropertyEditor/PropertyEditorFactory.h"
+#include "PropertyEditor/DetailRowMenu.h"
+#include "PropertyEditor/MPropertyEditorColor.h"
+#include "EditorIcons.h"
+#include "Styling/MonaBrush.h"
+
+namespace Durin::PropertyEditor
+{
+	namespace
+	{
+		template<typename T, typename V>
+		auto ReadOnlyText(const T& Binding, const TPropertyRead<V>& State) -> std::string
+		{
+			if (State.IsMixed()) return "Multiple Values";
+			const auto& Current = State.Value;
+			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
+			{
+				const auto Params = Binding.GetParameters();
+				auto Text = Current.ToString(Params.Precision);
+				if (!Params.Units.empty()) Text += std::format(" {}", Params.Units);
+				return Text;
+			}
+			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) return Current ? "On" : "Off";
+			else if constexpr (std::is_same_v<T, FStringPropertyEdit>) return Current;
+			else if constexpr (std::is_same_v<T, FNamePropertyEdit>) return Current.ToString();
+			else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) return Current.Label;
+			else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) return Binding.Display(Current);
+		}
+
+		auto MakeReset(const FDetailWidgetContext& Context, const std::shared_ptr<IPropertyHandle>& Handle, std::string Label)
+			-> std::shared_ptr<MButton>
+		{
+			auto Button = std::make_shared<MButton>(ResetAction(Context, Handle));
+			Button->SetName("ResetToDefault");
+			Button->SetToolTipText("Reset " + Label + " to default");
+			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetContent(std::make_shared<MImage>(EditorIcon(EEditorIcon::Reset)),
+				{.Padding = {5, 5, 5, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+			return Button;
+		}
+	}
+
+	auto FPropertyEditorFactory::Create(const FRetainedPropertyRow& Row, const std::string& Axis, std::shared_ptr<MButton>& Reset) const
+		-> FPropertyValueWidget
+	{
+		FPropertyValueWidget Result;
+		Result.Control = std::visit([&]<typename T>(const std::shared_ptr<T>& Binding) -> std::shared_ptr<MWidget> {
+			if constexpr (std::is_same_v<T, FCollectionPropertyEdit>)
+			{
+				Result.bWholeRow = true;
+				return MakeCollection(Binding, Row.Label);
+			}
+			else
+			{
+				auto Initial = Binding->ReadState();
+				if (!Initial.IsAvailable() || Context.bReadOnly || !Binding->IsEditable())
+				{
+					auto Label = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+					const bool Disabled = !Context.bReadOnly && Binding->GetHandle()
+						&& Binding->GetHandle()->GetEditState() == EPropertyEditState::ConditionDisabled;
+					Rows.Observe(Binding, std::move(Initial), [Label, Binding, Disabled, Prefix = Axis.empty() ? "" : Axis + "  "](const auto& State) {
+						if (!State.IsAvailable()) return Label->SetText(Prefix + "unavailable");
+						Label->SetText(Prefix + ReadOnlyText(*Binding, State) + (Disabled ? " (condition not met)" : " (read only)"));
+					});
+					return Label;
+				}
+
+				const auto Handle = Axis.empty() ? Binding->GetHandle() : Row.StructHandle;
+				if (!Reset && Handle)
+					Reset = MakeReset(Context, Handle, Axis.empty() ? Row.Label : ParentGroup->Label + " (all axes)");
+				const TEditor<T> Editor{Binding, std::move(Initial), {Reset, Handle}};
+				if constexpr (std::is_same_v<T, FNumericPropertyEdit>) return MakeNumeric(Editor, Axis);
+				else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) return MakeBool(Editor);
+				else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) return MakeEnum(Editor);
+				else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) return MakeObject(Editor);
+				else return MakeText(Editor);
+			}
+		}, Row.Binding);
+		if (Axis.empty() && Row.StructHandle)
+			Result.Supplement = MakeColorEditor(Row.StructHandle, Context, Rows);
+		return Result;
+	}
+}

@@ -32,6 +32,7 @@ namespace Durin::PropertyEditor
 
 	struct FRootPropertyNodeList
 	{
+		bool bRebuildRequested = false;
 		auto EnsureDataIsValid() -> EPropertyDataValidationResult;
 		auto FindOrAdd(DObject& Owner) -> FObjectPropertyNode&;
 	private:

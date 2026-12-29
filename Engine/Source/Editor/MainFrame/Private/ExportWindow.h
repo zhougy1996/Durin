@@ -28,6 +28,7 @@ namespace Durin::MainFrame
 			bool Archive = false;
 		} Options;
 
+		auto SetMessage(std::string Text) -> void;
 		auto Start(bool Preview) -> void;
 		auto Run(const FOptions& Job, bool Preview, std::stop_token StopToken) -> void;
 		auto GetTickableEditor() const -> DEditorEngine* override { return &Editor; }

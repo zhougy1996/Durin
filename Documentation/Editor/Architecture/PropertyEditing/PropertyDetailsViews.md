@@ -11,10 +11,28 @@ Last reviewed: 2026-12-28
 ### Mona view
 
 Create a standalone view with `CreateDetailView({})`, call `SetObject` or
-`SetObjects`, mount `AsWidget()` and drive `Tick()` while the panel is open.
+`SetObjects`, and mount `AsWidget()`. The Mona root ticks the view while its branch
+is visible. Collapsed branches retain pending refreshes until expansion.
+Headless hosts call `FMonaWidgetRoot::TickWidgets()` before `Update()`.
 The view retains weak targets in selection order and ignores duplicates.
 
-`MDetailsViewBase` owns one column preference shared by scalar and diagnostic rows.
+`GenerateDetailNodes` returns the first layout's filtered roots. Multi-object
+selection matches placements by identity and path before `FDetailItemNode`
+combines their handles. `IDetailTreeNode::GenerateChildren` delegates to each
+item to generate its own binding and reflected children. Adjacent fixed slots share a count under the first matching item.
+
+`MDetailsViewBase` supplies the current generation, bindings and saved expansion
+state to `MDetailsRows`. The list invokes `GenerateWidgetForTableView` on those
+same roots. A group mounts when its first visible descendant produces a widget.
+Hidden edit conditions remain observed even in empty groups.
+`MDetailCategoryTableRow` provides top-level category actions and `MDetailGroupRow`
+owns the expander, body and shared component reset. Filtered groups open
+temporarily without writing to the saved expansion state.
+
+`MDetailSingleItemRow` combines the property editor with its caption and actions.
+`MDetailColumns` arranges existing cells at the row's available width, preserving
+mounted controls and drafts across reflow. The view owns one column preference
+shared by scalar and diagnostic rows.
 Dragging previews the split without changing property history. Losing capture
 restores the previous split. Narrow layouts constrain or stack the cells without
 changing the preference. A new selection starts at the top with the same split.
@@ -75,21 +93,48 @@ property maps. `MDetailsViewBase` owns the widget tree, search, expansion,
 subscriptions, row bindings and active numeric gesture. DurinEd uses EditorStyle
 privately for group arrows and reset icons.
 
+The private [property editor factory](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyEditorFactory.cpp)
+selects a value editor from the retained row's typed binding. It supplies the
+read-only presentation and reset action. Inline axes share a reset button for
+the entire struct. A collection occupies the whole row. A color can add a
+swatch and hex editor before its first channel.
+
+The numeric, text, choice, object and collection factories build Mona controls
+without retaining the view or the factory. Discrete edits go through the row's
+`PrepareWrite` callback. Numeric gestures use the view's generation-checked edit
+callback so switching rows or closing the view can settle the active transaction.
+Keep type-specific control construction in these factories and row placement in
+`MDetailsViewBase` when adding a new editor.
+
 The view drains deferred actions in order before checking live targets. Nested
 ticks cannot traverse a partially updated form. Layout invalidation requests
 one rebuild. A tick checks the host, registration and layout dependencies, then
 validates each root list including embedded owners. Changes to the selected
 objects, layout dependencies or customization registry rebuild the property maps.
-Container shape, search, filters and row permissions only replace the displayed
-rows. During a captured map-key edit, defer validation of the retired element
-until release.
+Call `IDetailTreeNode::RequestRebuildChildren` to mark a branch for the next
+validation pass. Multiple requests coalesce. A structure change checks collection
+counts and revisions, including nested containers and changes on secondary
+owners. A captured map-key edit defers validation until release.
+
+Search and filter changes reconcile the visible children in layout order.
+`MDetailsRows` retains its scroll box. Surviving editors keep focus, drafts,
+bindings and notifications. Inline axes share a reset and retire together.
+When a row leaves the view, its callback guard expires independently of
+the view generation. `ForceRefresh` still retires the whole generation.
 
 Property notifications queue the affected member on every matching row. A
 whole-object notification or transaction replay queues the affected owner's rows.
 Each multi-selection binding tracks all participating owners. Repeated changes
-coalesce before the next tick. Numeric, boolean and enum controls can switch
-between mixed and common values in place. The widget setters own paint and
-layout invalidation. An ordinary edit does not request a new layout.
+coalesce before the next tick. `FDetailBindingSet::Observe` publishes an
+initial typed snapshot and refreshes it on invalidation. Transform and reference
+rows also sample live state because changes can bypass property notifications.
+Mona attributes read the snapshot without walking the selected objects.
+
+Numeric, boolean, enum, name and string controls switch between mixed and common
+values in place. A mixed number accepts typed input with the original storage
+type. A mixed string displays a separate hint so it can be distinguished from
+a common empty string. Availability or edit permission changes can replace the
+row. The widgets own paint and layout invalidation.
 
 Commands and pickers use `IsCurrent` to check the selection and layout again.
 `PrepareWrite` rechecks after settling an active edit and after host handoff.
@@ -176,9 +221,13 @@ member handle and a separate fixed slot index. Search updates filtered child
 lists. Reacquire the spans from `GetRootTreeNodes` and `GetChildren` after a
 filter change. Expansion belongs to the host and leaves property nodes intact.
 
-`WalkDetailTree` traverses the ordered visible nodes. Mona collects group
-identifiers, captions and initial collapse state along the path and uses
-`IDetailTreeNode::GetRow` or `GetWidgetRow` for each placement.
+`WalkDetailTree` indexes layout placements for multi-selection. It stops at
+items because their generated descendants belong to the previous selection.
+`GetRow` and `GetWidgetRow` expose the original declaration. After generation,
+`GetPropertyEditor` exposes the current typed editor on a property leaf.
+Reacquire generated children and editor pointers after refreshing their branch.
+Filtering out an item releases its generated content.
+
 Reflected `CallInEditor`
 buttons use shared action validation and one transaction across common targets.
 Only compatible action groups appear in a multi-selection.
@@ -206,7 +255,7 @@ Stop traversing a container after structural edits invalidate its elements.
 Mona groups dynamic arrays by property, including empty arrays. Add appends
 a default item. Insert places it before the selected index. Up, Down and
 Remove operate on that index. Search retains matching element fields and
-their enclosing groups. Structural changes rebuild the rows on refresh.
+their enclosing groups. Structural changes rebuild the affected collection branch on refresh.
 Both views submit array and map mutations through shared collection handles.
 
 Mona shows the map count and Add action even for an empty map.

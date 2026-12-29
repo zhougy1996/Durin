@@ -4,12 +4,72 @@
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "MainFrameExit.h"
+#include "AssetCompatibilityWindow.h"
+#include "ExportWindow.h"
+#include "Editor/EditorEngine.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MControls.h"
 #include "Window/GenericWindow.h"
 #include "Settings/EditorSettings.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MainFrame
 {
+	namespace
+	{
+		auto FindButton(FMonaWidgetRoot& Root, std::string_view Caption) -> std::shared_ptr<MButton>
+		{
+			for (float Y = 6; Y < 540; Y += 12)
+				for (float X = 6; X < 960; X += 24)
+					for (const auto& Entry : Root.GetBubblePath({X, Y}))
+						if (auto Button = std::dynamic_pointer_cast<MButton>(Entry.Widget); Button && Button->GetCaption() == Caption)
+							return Button;
+			return {};
+		}
+	}
+
+	TEST(FMainFrameWindowTests, ExportTracksSavePermissionAndRetiresClosedControls)
+	{
+		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
+		bool Allowed = true;
+		FExportWindow Window(*Editor, [&] { return Allowed; }, [] { return false; });
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({960, 540}, 1));
+		ASSERT_TRUE(Root.SetContent(Window.Open()));
+		Root.Update();
+		auto Export = FindButton(Root, "Export...");
+		ASSERT_TRUE(Export);
+		EXPECT_TRUE(Export->IsEnabled());
+		Allowed = false;
+		Root.Update();
+		EXPECT_FALSE(Export->IsEnabled());
+		Window.Close();
+		Allowed = true;
+		Root.Update();
+		EXPECT_FALSE(Export->IsEnabled());
+		ASSERT_TRUE(Root.SetContent(Window.Open()));
+		Root.Update();
+		auto Reopened = FindButton(Root, "Export...");
+		ASSERT_TRUE(Reopened);
+		EXPECT_NE(Export, Reopened);
+		EXPECT_TRUE(Reopened->IsEnabled());
+	}
+
+	TEST(FMainFrameWindowTests, CompatibilityStartsOnResultsWithoutApplicationQueue)
+	{
+		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
+		FAssetCompatibilityWindow Window(*Editor, [] { return true; });
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({960, 540}, 1));
+		ASSERT_TRUE(Root.SetContent(Window.Open({}, {})));
+		Root.Update();
+		EXPECT_TRUE(FindButton(Root, "Check Project Assets"));
+		EXPECT_FALSE(FindButton(Root, "Cancel Check"));
+		EXPECT_FALSE(FindButton(Root, "Apply"));
+		Window.Close();
+	}
+
 	TEST(FMainFrameExitTests, PrimaryCloseCanBeCancelledThenApprovedWithIndependentWindows)
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());

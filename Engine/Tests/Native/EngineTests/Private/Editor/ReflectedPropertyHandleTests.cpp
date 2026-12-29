@@ -59,8 +59,12 @@ TEST(FReflectedPropertyHandleTests, CommonHandlesKeepPerObjectBaselinesAndOneHis
 	double Value = 99;
 	EXPECT_EQ(X->GetValue(Value), FPropertyAccess::MultipleValues);
 	EXPECT_EQ(Value, 99);
+	EXPECT_EQ(X->Read<double>().Access, FPropertyAccess::MultipleValues);
+	EXPECT_EQ(X->Read<bool>().Access, FPropertyAccess::Fail);
 	auto Edit = FNumericPropertyEdit::BindScalar(X);
 	ASSERT_TRUE(Edit);
+	EXPECT_TRUE(Edit->ReadState().IsMixed());
+	EXPECT_FALSE(Edit->Read());
 	EXPECT_FALSE(Edit->GetParameters().AllowSpin);
 	std::string Error;
 	ASSERT_TRUE(Edit->Begin(Error)) << Error;
@@ -284,6 +288,7 @@ TEST(FReflectedPropertyHandleTests, ScalarBindingPreservesInt32AndDoesNotPinIdle
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_FALSE(Weak.IsValid());
 	EXPECT_FALSE(Binding->Read());
+	EXPECT_EQ(Binding->ReadState().Access, FPropertyAccess::Fail);
 	EXPECT_FALSE(Binding->Begin(Error));
 }
 

@@ -120,7 +120,6 @@ namespace Durin
 				return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
 			})) return;
 		}
-		if (auto View = DetailsView; View && GetPresentedAsset()) View->Tick();
 	}
 
 	auto FMonaAssetEditorToolkit::GetPresentedAsset() const -> DObject*

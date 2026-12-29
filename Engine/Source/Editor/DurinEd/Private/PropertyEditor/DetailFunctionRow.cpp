@@ -1,4 +1,4 @@
-#include "PropertyEditor/DetailTreeNode.h"
+#include "PropertyEditor/DetailLayoutNode.h"
 #include "DObject/Object.h"
 #include "Widgets/MControls.h"
 

@@ -56,17 +56,20 @@ namespace Durin::StaticMeshEditor
 		Frame->SetStyleRole(&FMonaStyles::Tool);
 		Tools->AddChild(Frame, {}, {.Padding = {2, 3, 0, 3}});
 		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
-		Wireframe = MCheckBox::Create("Wireframe", false, [Weak](bool Value) {
+		auto Wireframe = MCheckBox::Create("Wireframe", TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
+			auto* State = Self.CurrentState();
+			return State && State->Preview && State->Preview->IsWireframe();
+		}), [Weak](bool Value) {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState(); State && State->Preview)
-				{
 					State->Preview->SetWireframe(Value);
-					Self->Wireframe->SetChecked(State->Preview->IsWireframe());
-				}
 		});
 		Wireframe->SetName("MeshWireframe");
 		Tools->AddChild(Wireframe, {}, {.Padding = {10, 0, 10, 0}, .Vertical = EMonaAlign::Center});
-		ShowStats = MCheckBox::Create("Stats", true, [Weak](bool Value) {
+		auto ShowStats = MCheckBox::Create("Stats", TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
+			auto* State = Self.CurrentState();
+			return State && State->bShowStats;
+		}), [Weak](bool Value) {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState())
 				{
@@ -118,13 +121,11 @@ namespace Durin::StaticMeshEditor
 		Canvas->SetCollapsed(!Status.empty());
 		Message->SetStyleRole(Status.empty() ? &FMonaStyles::Status : &FMonaStyles::Alert);
 		Message->SetText(Status);
-		Wireframe->SetChecked(State->Preview->IsWireframe());
 		UpdateStatistics(*State, *Mesh);
 	}
 
 	auto FStaticMeshEditor::UpdateStatistics(FMeshPreviewState& State, const DStaticMesh& Mesh) -> void
 	{
-		ShowStats->SetChecked(State.bShowStats);
 
 		const auto* Data = Mesh.GetRenderData();
 		const auto Count = Data ? uint32(Data->LODResources.size()) : 0u;
@@ -142,19 +143,24 @@ namespace Durin::StaticMeshEditor
 			LODCount = Count;
 			std::vector<std::string> Options;
 			for (uint32 Index = 0; Index < Count; ++Index) Options.push_back(std::format("LOD {}", Index));
-			if (!Count) { LODPicker->SetContent(nullptr); LOD.reset(); return; }
-			LOD = MComboBox::Create("Sample", std::move(Options), [Weak = weak_from_this()](size_t Index) {
-				auto Editor = std::static_pointer_cast<FStaticMeshEditor>(Weak.lock());
-				if (!Editor || !Editor->IsActiveEditor()) return;
-				if (auto* Current = Editor->CurrentState())
-				{
-					Current->SelectedLOD = uint32(Index);
-					Editor->UpdateStatistics(*Current, *static_cast<DStaticMesh*>(Editor->GetActiveAsset()));
-				}
-			});
+			if (!Count) { LODPicker->SetContent(nullptr); return; }
+			const auto Weak = std::weak_ptr(std::static_pointer_cast<FStaticMeshEditor>(shared_from_this()));
+			auto LOD = MComboBox::Create(MComboBox::FArguments{}.Caption("Sample").Options(std::move(Options))
+				.Selection_Weak(Weak, [](auto& Self) -> std::optional<size_t> {
+					if (auto* State = Self.CurrentState()) return State->SelectedLOD;
+					return {};
+				})
+				.OnSelect([Weak](size_t Index) {
+					auto Editor = Weak.lock();
+					if (!Editor || !Editor->IsActiveEditor()) return;
+					if (auto* Current = Editor->CurrentState())
+					{
+						Current->SelectedLOD = uint32(Index);
+						Editor->UpdateStatistics(*Current, *static_cast<DStaticMesh*>(Editor->GetActiveAsset()));
+					}
+				}));
 			LODPicker->SetContent(LOD);
 		}
-		if (LOD) LOD->SetSelection(State.SelectedLOD);
 	}
 
 	auto FStaticMeshEditor::ResetLayout() -> void

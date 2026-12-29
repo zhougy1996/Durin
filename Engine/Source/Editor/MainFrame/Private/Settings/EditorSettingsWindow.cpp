@@ -262,10 +262,11 @@ namespace Durin::MainFrame
 	{
 		Note(std::move(Label));
 		const bool Known = Index < Options.size();
-		auto Combo = MComboBox::Create("", std::move(Options), [Current = Guard(), Save](size_t Next) {
-			if (auto Self = Current()) Self->Finish(Save(Next));
-		});
-		Combo->SetSelection(Known ? std::optional(Index) : std::nullopt, "Custom");
+		auto Combo = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Options))
+			.Selection(Known ? std::optional(Index) : std::nullopt).FallbackText("Custom")
+			.OnSelect([Current = Guard(), Save](size_t Next) {
+				if (auto Self = Current()) Self->Finish(Save(Next));
+			}));
 		Add(Combo);
 	}
 

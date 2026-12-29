@@ -445,6 +445,12 @@ hidden key and offers both directions for every column. Header activation
 and the menu request a sort from the browser model. Only its accepted sort
 is displayed.
 
+Within one immutable record snapshot, the details list identifies a row by
+its one-based record index. Sorting and filtering publish a new order while
+retaining visible rows. The browser converts row IDs to display positions
+for input and keeps selection by item key. Replacing the snapshot or changing
+type presentation invalidates the row bindings.
+
 Type labels such as Static Mesh are presentation text. Search and sorting
 keep the original provider values. Size sorts by raw bytes and uses binary
 units for display. Folders have blank size cells, unavailable sizes show

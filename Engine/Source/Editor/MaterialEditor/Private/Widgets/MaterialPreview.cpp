@@ -114,10 +114,8 @@ namespace Durin::MaterialEditor
 
 		auto SetMaterial(DMaterialInterface* Material) -> void
 		{
-			const bool WasWater = bWaterInput;
 			if (Error.empty()) UpdateScene(Material);
 			if (!Message) return;
-			if (WasWater != bWaterInput) UpdateControls();
 			std::string Text = Error.empty() ? SceneStatus : Error;
 			if (Material && bPostProcessInput) AppendWarnings(*Material, Text);
 			Message->SetText(Text);
@@ -130,57 +128,74 @@ namespace Durin::MaterialEditor
 			auto Panel = std::make_shared<MVerticalBox>();
 			auto Row = std::make_shared<MHorizontalBox>();
 			auto Weak = weak_from_this();
-			MeshPicker = MComboBox::Create("Mesh", {"Sphere", "Box"}, [Weak](size_t Index) {
-				if (auto Self = Weak.lock())
-				{
-					Self->Shape = Index ? EMaterialPreviewShape::Box : EMaterialPreviewShape::Sphere;
-					Self->bProxyDirty = true;
-					Self->bFrameMesh = true;
-					Self->UpdateControls();
-				}
-			});
+			auto MeshPicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Mesh").Options({"Sphere", "Box"})
+				.Selection_Weak(Weak, [](auto& Self) {
+					return Self.bWaterInput || Self.Shape == EMaterialPreviewShape::Box ? 1 : 0;
+				})
+				.OnSelect([Weak](size_t Index) {
+					if (auto Self = Weak.lock())
+					{
+						Self->Shape = Index ? EMaterialPreviewShape::Box : EMaterialPreviewShape::Sphere;
+						Self->bProxyDirty = true;
+						Self->bFrameMesh = true;
+					}
+				}));
+			MeshPicker->SetEnabled(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) { return !Self.bWaterInput; }));
 			Row->AddChild(MeshPicker, FMonaBoxSize::Fill());
 			Row->AddChild(MButton::Create("Frame", [Weak] {
 				if (auto Self = Weak.lock()) Self->ViewportClient->GetController().Reset();
 			}));
-			auto Settings = ViewportClient->GetViewSettings().PostProcess;
-			Row->AddChild(Bloom = MCheckBox::Create("Bloom", Settings.bEnableBloom, [Weak](bool Enabled) {
+			auto BloomEnabled = TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
+				return Self.ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
+			});
+			Row->AddChild(MCheckBox::Create("Bloom", BloomEnabled.Transform([](bool Enabled) { return std::optional(Enabled); }), [Weak](bool Enabled) {
 				if (auto Self = Weak.lock())
 				{
 					auto View = Self->ViewportClient->GetViewSettings();
 					View.PostProcess.bEnableBloom = Enabled;
 					Self->ViewportClient->SetViewSettings(View);
-					Self->UpdateControls();
 				}
 			}));
 			Panel->AddChild(Row);
 			Row = std::make_shared<MHorizontalBox>();
-			QualityPicker = MComboBox::Create("Quality", {"Low", "High"}, [Weak](size_t Index) {
-				if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->PreviewFeatureLevel,
-					Index ? EMaterialQualityLevel::High : EMaterialQualityLevel::Low);
-			});
+			auto QualityPicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Quality").Options({"Low", "High"})
+				.Selection_Weak(Weak, [](auto& Self) {
+					return Self.PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1;
+				})
+				.OnSelect([Weak](size_t Index) {
+					if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->PreviewFeatureLevel,
+						Index ? EMaterialQualityLevel::High : EMaterialQualityLevel::Low);
+				}));
 			Row->AddChild(QualityPicker, FMonaBoxSize::Fill());
 			std::vector<std::string> Options;
-			Levels.clear();
+			std::vector<ERHIFeatureLevel> Levels;
 			for (auto Level : SupportedMaterialFeatureLevels)
 			{
 				if (GDynamicRHI && GDynamicRHI->RHIGetCapabilities() && Level > GDynamicRHI->RHIGetCapabilities()->FeatureLevel) continue;
 				Levels.push_back(Level);
 				Options.emplace_back(FeatureLevelLabel(Level));
 			}
-			FeaturePicker = MComboBox::Create("Feature", Options, [Weak](size_t Index) {
-				if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->Levels[Index], Self->PreviewQuality);
-			});
+			auto FeaturePicker = MComboBox::Create(MComboBox::FArguments{}.Caption("Feature").Options(std::move(Options))
+				.Selection_Weak(Weak, [Levels](auto& Self) {
+					return std::ranges::find(Levels, Self.PreviewFeatureLevel) - Levels.begin();
+				})
+				.OnSelect([Weak, Levels](size_t Index) {
+					if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Levels[Index], Self->PreviewQuality);
+				}));
 			Row->AddChild(FeaturePicker, FMonaBoxSize::Fill());
-			Resolution = MComboBox::Create("Bloom", {"Half", "Quarter"}, [Weak](size_t Index) {
-				if (auto Self = Weak.lock())
-				{
-					auto View = Self->ViewportClient->GetViewSettings();
-					View.PostProcess.BloomResolution = Index ? EBloomResolution::Quarter : EBloomResolution::Half;
-					Self->ViewportClient->SetViewSettings(View);
-					Self->UpdateControls();
-				}
-			});
+			auto Resolution = MComboBox::Create(MComboBox::FArguments{}.Caption("Bloom").Options({"Half", "Quarter"})
+				.Selection_Weak(Weak, [](auto& Self) {
+					return Self.ViewportClient->GetViewSettings().PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
+				})
+				.OnSelect([Weak](size_t Index) {
+					if (auto Self = Weak.lock())
+					{
+						auto View = Self->ViewportClient->GetViewSettings();
+						View.PostProcess.BloomResolution = Index ? EBloomResolution::Quarter : EBloomResolution::Half;
+						Self->ViewportClient->SetViewSettings(View);
+					}
+				}));
+			Resolution->SetEnabled(std::move(BloomEnabled));
 			Row->AddChild(Resolution, FMonaBoxSize::Fill());
 			Panel->AddChild(Row);
 			Message = std::make_shared<MLabel>("");
@@ -188,27 +203,12 @@ namespace Durin::MaterialEditor
 			Viewport = std::make_shared<MSizeBox>();
 			MountViewport();
 			Panel->AddChild(Viewport, FMonaBoxSize::Fill());
-			UpdateControls();
 			return Panel;
 		}
 
 	private:
 		std::shared_ptr<MLabel> Message;
-		std::shared_ptr<MComboBox> MeshPicker, QualityPicker, FeaturePicker, Resolution;
-		std::shared_ptr<MCheckBox> Bloom;
-		std::vector<ERHIFeatureLevel> Levels;
 		std::shared_ptr<MSizeBox> Viewport;
-		auto UpdateControls() -> void
-		{
-			const auto& Settings = ViewportClient->GetViewSettings().PostProcess;
-			Bloom->SetChecked(Settings.bEnableBloom);
-			MeshPicker->SetEnabled(!bWaterInput);
-			MeshPicker->SetSelection(bWaterInput || Shape == EMaterialPreviewShape::Box ? 1 : 0);
-			QualityPicker->SetSelection(PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1);
-			FeaturePicker->SetSelection(std::ranges::find(Levels, PreviewFeatureLevel) - Levels.begin());
-			Resolution->SetEnabled(Settings.bEnableBloom);
-			Resolution->SetSelection(Settings.BloomResolution == EBloomResolution::Quarter ? 1 : 0);
-		}
 
 		auto MountViewport() -> void
 		{
@@ -249,7 +249,6 @@ namespace Durin::MaterialEditor
 			MountViewport();
 			PreviewFeatureLevel = Level;
 			PreviewQuality = Quality;
-			UpdateControls();
 			PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
 				DStaticMeshComponent::StaticClass(), "PreviewMesh"));
 			WaterBed = nullptr;

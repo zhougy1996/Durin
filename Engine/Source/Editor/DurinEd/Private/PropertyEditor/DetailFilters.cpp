@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailFilters.h"
+#include "PropertyEditor/DetailRowBindings.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
@@ -55,10 +56,9 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	FDetailFilterTarget::FDetailFilterTarget(const FRetainedPropertyRow& Row)
+	FDetailFilterTarget::FDetailFilterTarget(const FRetainedPropertyRow& Row, bool Inline)
 	{
 		// Treat one vector or rotator as one property, even when search projects a single axis.
-		const bool Inline = !Row.Groups.empty() && Row.Groups.back().bInlineComponents;
 		Handle = std::dynamic_pointer_cast<FPropertyHandleBase>(Inline ? Row.StructHandle : Row.GetHandle());
 		if (!Handle) return;
 		const auto& First = static_cast<const FPropertyHandleBase&>(Handle->GetFirstHandle());
@@ -79,6 +79,23 @@ namespace Durin::PropertyEditor
 			}
 		}
 		if (std::holds_alternative<std::shared_ptr<FCollectionPropertyEdit>>(Row.Binding)) Key.clear();
+	}
+
+	auto FDetailFilterTarget::GetHandle() const -> std::shared_ptr<IPropertyHandle>
+	{
+		return Handle;
+	}
+
+	auto FDetailFilterTarget::MatchesModified(FDetailBindingSet& Rows, std::function<void()> OnChanged) const -> bool
+	{
+		if (!Handle) return false;
+		const bool Modified = Handle->DiffersFromDefault();
+		// An excluded row must be able to reappear after an edit or undo.
+		Rows.Bind(Handle, [Compared = Handle, Modified, OnChanged = std::move(OnChanged)](bool) {
+			if (Compared->DiffersFromDefault() != Modified) OnChanged();
+			return true;
+		});
+		return Modified;
 	}
 
 	auto FDetailFilterTarget::IsFavorite() const -> bool

@@ -213,14 +213,19 @@ namespace Durin::MainFrame
 			const auto Value = static_cast<ELogLevel>(I);
 			Levels.emplace_back(std::string(LevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
 		}
-		Level = MComboBox::Create("", std::move(Levels), [Weak](size_t I) {
-			if (auto S = Weak.lock())
-			{
-				S->SetIssueFilter(EConsoleIssue::None);
-				S->SetFilter(S->GetFilter(), static_cast<ELogLevel>(I));
-			}
-		});
-		Level->SetSelection(static_cast<size_t>(Session->GetMinimum()));
+		auto Level = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Levels))
+			.Selection_Weak(Weak, [](auto& S) -> std::optional<size_t> {
+				if (S.GetIssueFilter() != EConsoleIssue::None) return {};
+				return size_t(S.GetMinimum());
+			})
+			.FallbackText_Weak(Weak, [](auto& S) { return S.GetIssueFilter() == EConsoleIssue::Warning ? "Warn" : "Error+"; })
+			.OnSelect([Weak](size_t I) {
+				if (auto S = Weak.lock())
+				{
+					S->SetIssueFilter(EConsoleIssue::None);
+					S->SetFilter(S->GetFilter(), static_cast<ELogLevel>(I));
+				}
+			}));
 		Level->SetFitOptions(true);
 		Level->SetToolTipText("Show this log level and above");
 		Tools->AddChild(Level, {.Limits = {.Min = 92.f}}, {.Padding = {0, 4, 6, 4}});
@@ -240,10 +245,12 @@ namespace Durin::MainFrame
 		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
 		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
 
+		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
 		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records",
-			[WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()))] {
+			[WeakView] {
 				if (auto View = WeakView.lock()) View->ToggleFollow();
 			});
+		Follow->SetChecked(TAttribute<bool>::CreateWeak(WeakView, [](auto& View) { return View.Following; }));
 		Follow->SetCaption("Follow");
 		Follow->SetName("Console follow");
 		Tools->AddChild(Follow, {}, {.Padding = {2, 4, 6, 4}});
@@ -353,7 +360,6 @@ namespace Durin::MainFrame
 	{
 		const auto& Items = List->GetItemsSource()->GetItems();
 		if (Following && !Items.empty()) LastSeen = Items.back().Value;
-		Follow->SetChecked(Following);
 		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
 			Following ? "Pause following new records" : "Follow new records");
 		if (!Away) return Follow->SetCaption("Follow", Compact);
@@ -378,8 +384,6 @@ namespace Durin::MainFrame
 		const auto Issue = S->GetIssueFilter();
 		Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
 		Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
-		if (Issue == EConsoleIssue::None) Level->SetSelection(static_cast<size_t>(S->GetMinimum()));
-		else Level->SetSelection({}, Issue == EConsoleIssue::Warning ? "Warn" : "Error+");
 		Clear->SetEnabled(!S->GetRecords().empty());
 		std::vector<FMonaListItemId> Items;
 		Items.reserve(Visible.size());

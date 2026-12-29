@@ -392,6 +392,23 @@ namespace Durin
 		virtual auto OnPaintDragOver(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		MONACORE_API auto IsDragOverHandler() const -> bool;
 
+		// Editable controls can update the same storage locally without replacing its source.
+		// Apply owns validation, equality and invalidation for both literals and samples.
+		template<typename T, typename F>
+		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply, bool AffectsVisibility = false) -> void
+		{
+			if (!CanChange()) return;
+			if (!Source.IsBound())
+			{
+				if (Attributes) BindAttribute(Member, AffectsVisibility, {});
+				Apply(std::move(Source).Get());
+				return;
+			}
+			BindAttribute(Member, AffectsVisibility, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
+				Apply(Source.Get());
+			});
+		}
+
 	private:
 		friend class FMonaWidgetRoot;
 		friend class FMonaInvalidationWidgetList;
@@ -441,22 +458,12 @@ namespace Durin
 	template<typename F>
 	auto TMonaAttribute<T, Reason, AffectsVisibility>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void
 	{
-		if (!Owner.CanChange()) return;
-		auto Apply = [this, &Owner, Changed = std::move(Changed)](T Next) mutable {
+		Owner.AssignAttribute(this, std::move(Source), [this, &Owner, Changed = std::move(Changed)](T Next) mutable {
 			if (Value == Next) return;
 			Value = std::move(Next);
 			if constexpr (Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Reason);
 			Changed(Value);
-		};
-		if (!Source.IsBound())
-		{
-			if (Owner.Attributes) Owner.BindAttribute(this, AffectsVisibility, {});
-			Apply(std::move(Source).Get());
-			return;
-		}
-		Owner.BindAttribute(this, AffectsVisibility, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
-			Apply(Source.Get());
-		});
+		}, AffectsVisibility);
 	}
 
 	class MCompoundWidget : public MWidget

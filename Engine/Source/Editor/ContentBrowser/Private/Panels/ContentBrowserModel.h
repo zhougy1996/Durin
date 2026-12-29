@@ -100,7 +100,6 @@ namespace Durin::ContentBrowser::Private
 			std::shared_ptr<const FContentBrowserItemRecords> Baseline = {},
 			std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter = {}) -> bool;
 		auto ClearPublishedItems() -> void;
-		auto ReindexItems() -> void;
 		auto RequestItemsSnapshot(bool bPreserveItems) -> void;
 		auto PublishItems(FContentBrowserItemsCapture Capture, const std::vector<FContentBrowserItemDataUpdate>& Updates) -> void;
 		auto PublishDirectory(const std::string& Physical,

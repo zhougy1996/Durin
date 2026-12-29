@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "PropertyEditor/DetailCustomization.h"
-#include "PropertyEditor/DetailTreeNode.h"
+#include "PropertyEditor/DetailLayoutNode.h"
 #include "PropertyEditor/EditorFunctionAction.h"
 
 namespace Durin::PropertyEditor { enum class EPropertyDataValidationResult : uint8; struct FRootPropertyNodeList; }
@@ -87,6 +87,14 @@ namespace Durin
 		std::string SearchText;
 		std::deque<FDetailItemNode> Rows;
 		std::unordered_set<FPropertyRowKey, FPropertyRowKeyHash> SuppressedDefaultRows;
+		struct FGeneralCategory final : FDetailLayoutNode
+		{
+			auto GetNodeType() const -> EDetailNodeType override { return EDetailNodeType::Category; }
+			auto GetGroup() const -> FDetailGroup override { return {"General", "General"}; }
+			auto GetChildren() const -> FDetailTreeNodes override { return Items; }
+			std::vector<const IDetailTreeNode*> Items;
+		};
+		mutable std::map<const FDetailItemNode*, FGeneralCategory> ImplicitCategories;
 		mutable std::vector<const IDetailTreeNode*> FilteredRootTreeNodes;
 		mutable std::vector<const FDetailItemNode*> SearchDependencies;
 		mutable uint32 VisibleRowCount = 0;

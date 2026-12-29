@@ -73,16 +73,16 @@ namespace Durin::ContentBrowser::Private
 		class MBrowserRow final : public MMultiColumnTableRow
 		{
 		public:
-			FContentBrowserItemRange Items;
+			std::shared_ptr<const FContentBrowserItem> Record;
 			std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
 			auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
 			{
 				return BeginDrag ? BeginDrag(GetItemId().value_or(FId{})) : nullptr;
 			}
 
-			auto GenerateWidgetForColumn(FName Column, FId Id) -> std::shared_ptr<MWidget> override
+			auto GenerateWidgetForColumn(FName Column, FId) -> std::shared_ptr<MWidget> override
 			{
-				const auto& Item = Items[Id.Value - 1];
+				const auto& Item = *Record;
 				if (Column == "Name")
 				{
 					auto Line = std::make_shared<MHorizontalBox>();
@@ -265,11 +265,14 @@ namespace Durin::ContentBrowser::Private
 			List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}),
 				[Weak](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
-					if (!V || V->Lifetime.expired() || !Id.Value || Id.Value > V->Items.size()) return {};
+					if (!V || V->Lifetime.expired() || !Id.Value || !V->Records || Id.Value > V->Records->Items.size()) return {};
 					auto Row = std::static_pointer_cast<MBrowserRow>(Recycled);
 					if (!Row) Row = std::make_shared<MBrowserRow>();
-					Row->Items = V->Items;
-					Row->BeginDrag = V->StartDrag;
+					Row->Record = V->Records->Items[Id.Value - 1];
+					Row->BeginDrag = [Weak](FId Record) {
+						auto View = Weak.lock();
+						return View && View->Live() ? View->BeginDrag(View->Position(Record)) : nullptr;
+					};
 					return Row;
 				});
 			List->SetControlSpaceSelectionEnabled(false);
@@ -278,11 +281,16 @@ namespace Durin::ContentBrowser::Private
 				auto V = Weak.lock();
 				return V && V->Live() ? V->Select(Intent, Id, Mods) : FResult::Reject;
 			};
-			List->SetOnSelectionIntent(IntentHandler);
+			List->SetOnSelectionIntent([Weak](FIntent Intent, FId Id, EKeyModFlags Mods) {
+				auto V = Weak.lock();
+				return V && V->Live() ? V->Select(Intent, V->Position(Id), Mods) : FResult::Reject;
+			});
 			DoubleClickHandler = [Weak](FId Id) {
 				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(Id);
 			};
-			List->SetOnMouseButtonDoubleClick(DoubleClickHandler);
+			List->SetOnMouseButtonDoubleClick([Weak](FId Id) {
+				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(V->Position(Id));
+			});
 			using ESize = EMonaColumnSize;
 			MHeaderRow::FColumns Columns{
 				{"Name", "Name", ESize::Fill, 1, true, EOrder::Ascending, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center}, 160},
@@ -305,9 +313,18 @@ namespace Durin::ContentBrowser::Private
 				}
 			});
 			Details = MTableView::Create(List, Header);
-			Sort = MComboBox::Create("", std::move(OptionsForSort), [Weak](size_t Index) {
-				if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetSort(SortKeys[Index / 2], Index % 2 == 0);
-			});
+			Sort = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(OptionsForSort)).FallbackText("Sort by…")
+				.Selection_Weak(Weak, [](auto& V) -> std::optional<size_t> {
+					const auto& Model = V.Browser.Model;
+					const auto Key = std::ranges::find(SortKeys, Model.GetSortColumn());
+					if (Key == SortKeys.end()) return {};
+					const size_t Index = Key - SortKeys.begin();
+					if (V.Details->GetHeaderRow()->GetColumns()[Index].bVisible) return {};
+					return Index * 2 + !Model.IsSortAscending();
+				})
+				.OnSelect([Weak](size_t Index) {
+					if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetSort(SortKeys[Index / 2], Index % 2 == 0);
+				}));
 			Sort->SetFitOptions(true);
 			Sort->SetCollapsed(true);
 			const float Ratio = Browser.ManualTreeRatio.value_or(FPresentationSettings::DefaultTreeRatio);
@@ -417,7 +434,7 @@ namespace Durin::ContentBrowser::Private
 			const bool Changed = Items.begin() != Model.GetItems().begin();
 			if (Changed)
 			{
-				// A new publication may reuse every visible ID for a different item.
+				// A new projection invalidates positional gestures.
 				PressedKey.reset();
 				FContentBrowserItemKey Previous;
 				if (Cursor.Value && Cursor.Value <= Items.size()) Previous = Items[Cursor.Value - 1].GetItemKey();
@@ -431,10 +448,16 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (DetailsDirty && Browser.ViewMode == EContentBrowserViewMode::Details)
 			{
-				std::vector<FId> Order(Items.size());
-				for (size_t I = 0; I < Order.size(); ++I) Order[I] = {I + 1};
+				// A sort or filter changes order only. New records or presentation rules retire the old cells.
+				auto Next = Items.GetRecords();
+				const bool Rebind = Records != Next || RowPresentation != Browser.PresentationRevision;
+				Records = std::move(Next);
+				RowPresentation = Browser.PresentationRevision;
+				std::vector<FId> Order;
+				Order.reserve(Items.size());
+				for (auto Index : Items.GetIndices()) Order.push_back({Index + 1});
 				List->RefreshItems(FMonaListItemsSource::Create(Order));
-				List->RebuildList();
+				if (Rebind) List->RebuildList();
 				DetailsDirty = false;
 			}
 			ProjectSelection();
@@ -680,6 +703,19 @@ namespace Durin::ContentBrowser::Private
 			ShowCard(Rows, {});
 		}
 
+		// Browser gestures and the grid use one-based display positions. Only the details list uses record IDs.
+		auto Position(FId Record) const -> FId
+		{
+			auto Index = List->GetItemsSource()->FindIndex(Record);
+			return Index ? FId{uint64(*Index) + 1} : FId{};
+		}
+
+		auto RecordId(FId Position) const -> FId
+		{
+			const auto& Order = List->GetItemsSource()->GetItems();
+			return Position.Value && Position.Value <= Order.size() ? Order[Position.Value - 1] : FId{};
+		}
+
 		auto Primary(FId Id) const -> const FContentBrowserItem*
 		{
 			return Id.Value && Id.Value <= Items.size() ? &Items[Id.Value - 1] : nullptr;
@@ -783,7 +819,7 @@ namespace Durin::ContentBrowser::Private
 			}
 			else if (Results()->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				const auto* Target = Primary(Grid ? Grid->Hit(Point) : Hit(*List, Point));
+				const auto* Target = Primary(Grid ? Grid->Hit(Point) : Position(Hit(*List, Point)));
 				if (Target && !Target->IsFolder()) return false;
 				Physical = Target ? ItemAttributes::PhysicalPath(*Target) : Browser.Model.GetCurrentPhysicalPath();
 			}
@@ -827,7 +863,7 @@ namespace Durin::ContentBrowser::Private
 				}
 				else if (Body->GetArrangedGeometry().Clip.Contains(Point))
 				{
-					auto Id = Grid ? Grid->Hit(Point) : Hit(*List, Point);
+					auto Id = Grid ? Grid->Hit(Point) : Position(Hit(*List, Point));
 					const auto* Item = Primary(Id);
 					if (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey()))
 						Select(Item ? FIntent::Press : FIntent::Clear, Id, EKeyModFlags::None);
@@ -990,16 +1026,13 @@ namespace Durin::ContentBrowser::Private
 			}
 			const auto& Model = Browser.Model;
 			const auto Key = std::ranges::find(SortKeys, Model.GetSortColumn());
-			std::optional<size_t> HiddenSort;
 			if (Key == SortKeys.end()) Header->SetSort({}, EOrder::None);
 			else
 			{
 				const size_t Index = Key - SortKeys.begin();
 				const auto& Field = Header->GetColumns()[Index];
 				Header->SetSort(Field.Id, Model.IsSortAscending() ? EOrder::Ascending : EOrder::Descending);
-				if (!Field.bVisible) HiddenSort = Index * 2 + !Model.IsSortAscending();
 			}
-			Sort->SetSelection(HiddenSort, "Sort by…");
 		}
 
 		auto UpdateBody(bool Changed) -> void
@@ -1068,7 +1101,7 @@ namespace Durin::ContentBrowser::Private
 			if (Target.Value)
 			{
 				if (Grid) Grid->Reveal(Target);
-				else List->RequestScrollIntoView(Target);
+				else List->RequestScrollIntoView(RecordId(Target));
 			}
 		}
 
@@ -1130,7 +1163,9 @@ namespace Durin::ContentBrowser::Private
 				if (auto It = Indices.find(Key); It != Indices.end()) Visible.push_back(It->second);
 			if (Visible.empty()) Cursor = {};
 			else if (!std::ranges::contains(Visible, Cursor)) Cursor = Visible.front();
-			if (!DetailsDirty) List->SetSelectionProjection(Visible, Cursor);
+			if (DetailsDirty) return;
+			for (auto& Id : Visible) Id = RecordId(Id);
+			List->SetSelectionProjection(Visible, RecordId(Cursor));
 		}
 
 		auto BuildPath() -> void
@@ -1308,6 +1343,8 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<FDragSnapshot> Drag;
 		std::weak_ptr<FMonaDragDropOperation> Operation;
 		bool DetailsDirty = true;
+		std::shared_ptr<const FContentBrowserItemRecords> Records;
+		uint64 RowPresentation = 0;
 		std::shared_ptr<MSearchBox> Search;
 		std::shared_ptr<MTreeView> Tree;
 		FMonaTypeAhead TypeAhead;

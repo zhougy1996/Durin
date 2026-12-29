@@ -5,7 +5,7 @@
 
 namespace Durin
 {
-	// Both hosts decide expansion at the node, before visiting its children.
+	// The visitor controls descent so it can scope placement identity to the current ancestors.
 	template<typename Visitor>
 	auto WalkDetailTree(FDetailTreeNodes Nodes, const Visitor& Visit) -> void
 	{

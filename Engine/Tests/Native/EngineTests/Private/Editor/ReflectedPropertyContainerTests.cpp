@@ -11,6 +11,70 @@
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "Engine/Actor.h"
 
+TEST(FReflectedPropertyHandleTests, SecondaryRebuildRequestOnlyReplacesMatchedEditor)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DCameraComponent> A(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DCameraComponent> B(NewObject<DCameraComponent>());
+	const std::array Layouts{CreateDetailLayoutBuilder(), CreateDetailLayoutBuilder()};
+	auto AddFields = [](IDetailLayoutBuilder& Layout, DCameraComponent* Camera) {
+		for (auto Name : {"bActive", "PostProcessBlendWeight"})
+			Layout.AddProperty(Camera, Camera->GetClass()->FindPropertyByName(Name));
+	};
+	AddFields(*Layouts[0], A.Get());
+	AddFields(*Layouts[1], B.Get());
+	const auto Before = Tests::PropertyRows(Layouts);
+	ASSERT_EQ(Before.size(), 2u);
+	const auto Secondary = Layouts[1]->GetRootTreeNodes();
+	ASSERT_EQ(Secondary.size(), 1u);
+	ASSERT_EQ(Secondary.front()->GetChildren().size(), 2u);
+	Secondary.front()->GetChildren().front()->RequestRebuildChildren();
+	const auto After = Tests::PropertyRows(Layouts);
+	ASSERT_EQ(After.size(), 2u);
+	EXPECT_NE(Before[0].Binding, After[0].Binding);
+	EXPECT_EQ(Before[1].Binding, After[1].Binding);
+	const auto Again = Tests::PropertyRows(Layouts);
+	ASSERT_EQ(Again.size(), 2u);
+	EXPECT_EQ(After[0].Binding, Again[0].Binding);
+}
+
+TEST(FReflectedPropertyHandleTests, NestedArrayRefreshKeepsAdjacentSettingBinding)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->AddDefaultProperties(Camera.Get());
+	auto Read = [&] {
+		std::shared_ptr<FNumericPropertyEdit> Exposure;
+		std::shared_ptr<FCollectionPropertyEdit> Count;
+		for (const auto& Row : Tests::PropertyRows(Layout))
+		{
+			if (Row.GetMemberProperty()->NamePrivate != "PostProcessSettings") continue;
+			if (const auto* Number = std::get_if<std::shared_ptr<FNumericPropertyEdit>>(&Row.Binding);
+				Number && (*Number)->GetLeaf()->NamePrivate == "ExposureEV") Exposure = *Number;
+			if (const auto* Collection = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding);
+				Collection && !(*Collection)->GetIndex()) Count = *Collection;
+		}
+		return std::pair{Exposure, Count};
+	};
+	const auto [Initial, Empty] = Read();
+	ASSERT_TRUE(Initial && Empty);
+	Camera->PostProcessSettings.WeightedBlendables.resize(1);
+	Layout->EnsureDataIsValid();
+	const auto [Unchanged, Filled] = Read();
+	EXPECT_EQ(Initial, Unchanged);
+	ASSERT_TRUE(Filled && Filled != Empty);
+	EXPECT_FALSE(Empty->Read());
+	EXPECT_EQ(Filled->Read(), (FCollectionSize{1, 1}));
+	Layout->SetSearchText("Exposure EV");
+	const auto [Filtered, Hidden] = Read();
+	EXPECT_EQ(Initial, Filtered);
+	EXPECT_FALSE(Hidden);
+	Layout->SetSearchText({});
+	EXPECT_EQ(Initial, Read().first);
+}
+
 TEST(FReflectedPropertyHandleTests, MultiArrayLengthsControlIndexedAccessAndBatchHistory)
 {
 	using namespace Durin;
@@ -700,13 +764,12 @@ TEST(FReflectedPropertyHandleTests, CommonMapKeysKeepOwnerValuesAndRejectPartial
 	const std::array Layouts{First, Second};
 	std::shared_ptr<FCollectionPropertyEdit> Entry;
 	std::shared_ptr<FNumericPropertyEdit> NumberEdit;
-	for (const auto& Field : BuildDetailRows(Layouts))
+	for (const auto& Row : Durin::Tests::PropertyRows(Layouts))
 	{
-		const auto* Row = std::get_if<FRetainedPropertyRow>(&Field);
-		if (!Row || Row->GetMemberProperty()->NamePrivate != "Values") continue;
-		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row->Binding); Item && (*Item)->GetIndex())
+		if (Row.GetMemberProperty()->NamePrivate != "Values") continue;
+		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding); Item && (*Item)->GetIndex())
 			Entry = *Item;
-		if (auto* Item = std::get_if<std::shared_ptr<FNumericPropertyEdit>>(&Row->Binding)) NumberEdit = *Item;
+		if (auto* Item = std::get_if<std::shared_ptr<FNumericPropertyEdit>>(&Row.Binding)) NumberEdit = *Item;
 	}
 	ASSERT_TRUE(Entry && NumberEdit);
 	std::string Error;

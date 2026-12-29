@@ -83,22 +83,13 @@ namespace Durin::PropertyEditor
 		return Params;
 	}
 
-	auto FNumericPropertyEdit::Read() const -> std::optional<FNumericValue>
+	auto FNumericPropertyEdit::ReadState() const -> TPropertyRead<FNumericValue>
 	{
 		if (!Handle || !Leaf) return {};
-		return VisitNumber(Leaf->GetKind(), [&](auto Value) -> std::optional<FNumericValue> {
-			if (Handle->GetValue(Value) != FPropertyAccess::Success || !FNumericValue(Value).IsFinite()) return {};
-			return Value;
-		});
-	}
-
-	auto FNumericPropertyEdit::MixedSample() const -> std::optional<FNumericValue>
-	{
-		if (!Handle || Handle->GetNumPerObjectValues() == 1 || !Leaf) return {};
-		return VisitNumber(Leaf->GetKind(), [&](auto Value) -> std::optional<FNumericValue> {
-			if (Handle->GetValue(Value) != FPropertyAccess::MultipleValues
-				|| Handle->GetFirstHandle().GetValue(Value) != FPropertyAccess::Success) return {};
-			return Value;
+		return VisitNumber(Leaf->GetKind(), [&]<typename T>(T) -> TPropertyRead<FNumericValue> {
+			const auto State = Handle->Read<T>();
+			if (!State.IsAvailable() || !FNumericValue(State.Value).IsFinite()) return {};
+			return {State.Access, State.Value};
 		});
 	}
 
@@ -157,16 +148,16 @@ namespace Durin::PropertyEditor
 		if (IsActive()) Handle->CancelInteractiveChange();
 	}
 
-	auto FNumericPropertyEdit::Begin(std::string& Error) -> bool
+	auto FNumericPropertyEdit::Begin(std::string& Error, std::optional<FNumericValue> Expected) -> bool
 	{
-		auto Current = Read();
-		if (!Current) Current = MixedSample();
-		if (IsActive() || !Current || !IsEditable())
+		const auto Current = ReadState();
+		if (IsActive() || !Current.IsAvailable() || !IsEditable())
 		{
 			Error = "The property is no longer editable.";
 			return false;
 		}
-		Original = *Current;
+		if (Expected && !Current.IsMixed() && *Expected != Current.Value) return false;
+		Original = Current.Value;
 		return true;
 	}
 

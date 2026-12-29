@@ -100,7 +100,10 @@ namespace Durin::StaticMeshEditor
 		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only", &FMonaStyles::Heading));
 		Fields->AddChild(std::make_shared<MLabel>("Use Scene Source to import a scene with materials and textures."));
 		auto SourceRow = std::make_shared<MHorizontalBox>();
-		SourceRow->AddChild(Source = std::make_shared<MEllipsisLabel>(""), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		auto Source = std::make_shared<MEllipsisLabel>(TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
+			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
+		}));
+		SourceRow->AddChild(Source, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		SourceRow->AddChild(BrowseButton = MButton::Create("Browse...", [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
 		}));
@@ -108,28 +111,34 @@ namespace Durin::StaticMeshEditor
 
 		using Model = FMeshCoordinateImportModel;
 		Fields->AddChild(std::make_shared<MLabel>("Coordinate system", &FMonaStyles::Heading));
-		Preset = MComboBox::Create("Preset", {std::begin(Model::PresetNames), std::end(Model::PresetNames)},
-			[Weak](size_t Index) {
+		auto Preset = MComboBox::Create(MComboBox::FArguments{}.Caption("Preset")
+			.Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
+			.Selection_Weak(Weak, [](auto& Self) { return size_t(Self.Coordinates.GetPreset()); })
+			.OnSelect([Weak](size_t Index) {
 				if (auto Self = Weak.lock()) Self->Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
-			});
+			}));
 		Fields->AddChild(Preset, {}, {.Padding = {0, 4, 0, 4}});
 		auto Row = std::make_shared<MHorizontalBox>();
-		Axes = Row;
-		auto AddAxis = [&](size_t Index, const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
-			Row->AddChild(std::make_shared<MLabel>(Label), {}, {.Vertical = EMonaAlign::Center});
-			AxisPickers[Index] = MComboBox::Create(Label, {std::begin(Model::AxisNames), std::end(Model::AxisNames)},
-				[Weak, Member](size_t Value) {
+		Row->SetCollapsed(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
+			return Self.Coordinates.GetPreset() != Model::EPreset::Custom;
+		}, true));
+		auto AddAxis = [&](const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
+			auto Axis = MComboBox::Create(MComboBox::FArguments{}.Caption(Label)
+				.Options({std::begin(Model::AxisNames), std::end(Model::AxisNames)})
+				.Selection_Weak(Weak, [Member](auto& Self) { return size_t(Self.Coordinates.GetSettings().*Member); })
+				.OnSelect([Weak, Member](size_t Value) {
 					if (auto Self = Weak.lock()) Self->Coordinates.GetSettings().*Member = static_cast<EStaticMeshImportAxis>(Value);
-				});
-			Row->AddChild(AxisPickers[Index], FMonaBoxSize::Fill(), {.Padding = {6, 0, 12, 0}});
+				}));
+			Row->AddChild(Axis, FMonaBoxSize::Fill(), {.Padding = {6, 0, 12, 0}});
 		};
-		AddAxis(0, "Forward", &FStaticMeshImportSettings::ForwardAxis);
-		AddAxis(1, "Right", &FStaticMeshImportSettings::RightAxis);
-		AddAxis(2, "Up", &FStaticMeshImportSettings::UpAxis);
+		AddAxis("Forward", &FStaticMeshImportSettings::ForwardAxis);
+		AddAxis("Right", &FStaticMeshImportSettings::RightAxis);
+		AddAxis("Up", &FStaticMeshImportSettings::UpAxis);
 		Fields->AddChild(Row);
 		Fields->AddChild(std::make_shared<MLabel>("Destination asset path (.dasset)"), {}, {.Padding = {0, 12, 0, 4}});
 		auto DestinationRow = std::make_shared<MHorizontalBox>();
-		Path = std::make_shared<MEditableText>("", [Weak](const std::string& Text, EMonaTextCommit) {
+		auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) { return std::string(Self.Destination.GetPath()); });
+		Path = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Text, EMonaTextCommit) {
 			auto Self = Weak.lock();
 			return Self && Self->Destination.SetPath(Text);
 		});
@@ -193,15 +202,6 @@ namespace Durin::StaticMeshEditor
 		}
 		if (bCloseRequested || Project != FPaths::ProjectFile()) return false;
 		if (CanMutate) bAllowAssetMutation = bAllowAssetMutation && CanMutate();
-		Source->SetText(SourcePath.empty() ? "Choose a model file..." : SourcePath);
-		Preset->SetSelection(size_t(Coordinates.GetPreset()));
-		Axes->SetCollapsed(Coordinates.GetPreset() != FMeshCoordinateImportModel::EPreset::Custom);
-		const auto& Settings = Coordinates.GetSettings();
-		AxisPickers[0]->SetSelection(size_t(Settings.ForwardAxis));
-		AxisPickers[1]->SetSelection(size_t(Settings.RightAxis));
-		AxisPickers[2]->SetSelection(size_t(Settings.UpAxis));
-		if (!Path->IsEditingText()) Path->SetText(std::string(Destination.GetPath()));
-
 		const auto Validation = Path->IsEditingText()
 			? InspectAssetDestination(Path->GetDraft()) : Destination.Inspect();
 		std::optional<std::string> Reason;

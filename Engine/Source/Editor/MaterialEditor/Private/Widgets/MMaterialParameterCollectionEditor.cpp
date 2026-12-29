@@ -1,5 +1,7 @@
 #include "Widgets/MMaterialParameterCollectionEditor.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "DObject/ObjectKey.h"
+#include "Widgets/MonaAttribute.h"
 
 namespace Durin::MaterialEditor
 {
@@ -16,30 +18,37 @@ namespace Durin::MaterialEditor
 
 	auto MMaterialParameterCollectionEditor::CreatePanels() -> FAssetEditorPanels
 	{
+		struct FRevision
+		{
+			TObjectKey<DMaterialParameterCollection> Target;
+			uint64 Schema = 0, Defaults = 0;
+			auto operator==(const FRevision&) const -> bool = default;
+		};
+		struct MCollectionToolbar final : MHorizontalBox
+		{
+			TMonaAttribute<FRevision, EMonaInvalidateWidgetReason::None> Revision;
+		};
+
 		auto Panels = FDetailsAssetToolkit::CreatePanels();
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Row = std::make_shared<MCollectionToolbar>();
 		Row->AddChild(Panels.Toolbar);
-		Description = std::make_shared<MWrappedLabel>("");
+		auto Description = std::make_shared<MWrappedLabel>("");
 		Row->AddChild(Description, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Row->Revision.Assign(*Row, TAttribute<FRevision>::CreateLambda([Weak = weak_from_this()]() -> FRevision {
+			auto Self = Weak.lock();
+			auto* Collection = Self ? Cast<DMaterialParameterCollection>(Self->GetActiveAsset()) : nullptr;
+			if (!Collection) return {};
+			return {TObjectKey(Collection), Collection->GetSchemaRevision(), Collection->GetDefaultsRevision()};
+		}), [Description](const FRevision& Revision) {
+			auto* Collection = Revision.Target.ResolveObjectPtr();
+			if (!Collection) return Description->SetText("");
+			const auto Layout = Collection->BuildLayout();
+			if (!Layout) return Description->SetText(Layout.error().Message);
+			Description->SetText(std::format("{} / {} declarations (unique names, ignoring case)    {} uniform bytes    Schema {}    Defaults {}",
+				Collection->GetDeclarations().size(), MaterialParameterCollectionMaxDeclarationCount,
+				Layout->UniformLayout.UniformPayloadSize, Revision.Schema, Revision.Defaults));
+		});
 		Panels.Toolbar = Row;
 		return Panels;
-	}
-
-	auto MMaterialParameterCollectionEditor::Tick(float DeltaSeconds) -> void
-	{
-		FDetailsAssetToolkit::Tick(DeltaSeconds);
-		auto* Asset = GetPresentedAsset();
-		if (!Asset) return;
-		auto& Collection = *Cast<DMaterialParameterCollection>(Asset);
-		if (Target == FObjectKey(Asset) && Schema == Collection.GetSchemaRevision()
-			&& Defaults == Collection.GetDefaultsRevision()) return;
-		Target = FObjectKey(Asset);
-		Schema = Collection.GetSchemaRevision();
-		Defaults = Collection.GetDefaultsRevision();
-		const auto Layout = Collection.BuildLayout();
-		if (!Layout) return Description->SetText(Layout.error().Message);
-		Description->SetText(std::format("{} / {} declarations (unique names, ignoring case)    {} uniform bytes    Schema {}    Defaults {}",
-			Collection.GetDeclarations().size(), MaterialParameterCollectionMaxDeclarationCount,
-			Layout->UniformLayout.UniformPayloadSize, Schema, Defaults));
 	}
 }

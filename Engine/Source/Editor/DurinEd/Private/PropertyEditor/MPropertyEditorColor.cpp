@@ -20,15 +20,15 @@ namespace Durin::PropertyEditor
 	}
 
 	auto MakeColorEditor(const std::shared_ptr<IPropertyHandle>& Handle,
-		const FDetailWidgetContext& Context, FDetailRowBindings& Rows) -> std::shared_ptr<MWidget>
+		const FDetailWidgetContext& Context, FDetailBindingSet& Rows) -> std::shared_ptr<MWidget>
 	{
 		auto Binding = std::make_shared<TDiscretePropertyEdit<FLinearColor>>(Handle, *Handle->GetProperty());
-		const auto Value = Binding->Read();
+		const auto Initial = Binding->ReadState();
 		auto Box = std::make_shared<MVerticalBox>();
-		if (!Value)
+		if (Initial.Access != FPropertyAccess::Success)
 		{
-			Box->AddChild(std::make_shared<MLabel>(Binding->IsMixed() ? "Multiple Values" : "Unavailable"));
-			Rows.Add(Binding, Value, [](const FLinearColor&) {});
+			Box->AddChild(std::make_shared<MLabel>(Initial.IsMixed() ? "Multiple Values" : "Unavailable"));
+			Rows.Bind(Handle, [Binding, Access = Initial.Access](bool) { return Binding->ReadState().Access == Access; });
 			return Box;
 		}
 
@@ -67,8 +67,13 @@ namespace Durin::PropertyEditor
 			Preview->SetBrush(Swatch(Color));
 			Input->SetText(HexRGB(Color) + (UseAlpha ? std::format("{:02X}", Color.A) : ""));
 		};
-		Display(*Value);
-		Rows.Add(Binding, Value, std::move(Display));
+		Display(Initial.Value);
+		Rows.Bind(Handle, [Binding, Display](bool) {
+			const auto Current = Binding->Read();
+			if (!Current) return false;
+			Display(*Current);
+			return true;
+		});
 		auto Line = std::make_shared<MHorizontalBox>();
 		Line->AddChild(Toggle, FMonaBoxSize::Fill());
 		Line->AddChild(std::make_shared<MLabel>("sRGB"));

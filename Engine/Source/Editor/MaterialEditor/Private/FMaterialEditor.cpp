@@ -574,23 +574,12 @@ namespace Durin::MaterialEditor
 		Diagnostics->SetText(Message);
 		Diagnostics->SetCollapsed(Message.empty());
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
-		auto* Node = Canvas->ResolveSingleSelectedNode();
-		auto Id = Node ? std::optional(Node->GetView().Node.Id) : std::nullopt;
-		const auto Output = IsFunctionEditor() ? GetFunctionSession()->Preview.GetOutput() : FGuid{};
-		const std::array Visibility{ProfileSettings->bDetailsVisible, ProfileSettings->bParametersVisible};
-		if (Changed || ShownOutput != Output || ShownRevision != Canvas->Revision || ShownNode != Id || InspectorVisibility != Visibility)
-		{
-			ShownRevision = Canvas->Revision;
-			ShownNode = Id;
-			ShownOutput = Output;
-			InspectorVisibility = Visibility;
-			BuildInspector(Canvas);
-		}
 	}
 
 	auto FMaterialEditor::AttachGraph(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void
 	{
 		MountedCanvas = Canvas;
+		InspectorSlot->SetContent(CreateInspector(Canvas));
 		GraphWidget = std::make_shared<MMaterialGraph>(Canvas, IsReadOnly());
 		GraphWidget->SetName("MaterialGraph");
 		auto Column = std::make_shared<MVerticalBox>();

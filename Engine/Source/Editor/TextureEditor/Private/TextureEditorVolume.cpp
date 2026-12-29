@@ -33,8 +33,6 @@ namespace Durin::TextureEditor
 		else if (bSource) SliceCount = State.Axis == EVolumeTexturePreviewAxis::XY ? Source.GetDepth()
 			: State.Axis == EVolumeTexturePreviewAxis::XZ ? Source.GetHeight() : Source.GetWidth();
 		if (SliceCount) State.Slice = std::min(State.Slice, SliceCount - 1);
-		Channel->SetSelection(size_t(State.Channel));
-		Axis->SetSelection(size_t(State.Axis));
 		auto Change = [Active = CapturePreviewTarget()](bool ChangeMip, uint32 Value) {
 			if (auto Self = Active())
 			{
@@ -43,8 +41,8 @@ namespace Durin::TextureEditor
 				else Current.Slice = Value;
 			}
 		};
-		UpdateRange(Mip, MipValue, MipLimit, MipCount, State.Mip, [Change](uint32 Value) { Change(true, Value); });
-		UpdateRange(Slice, SliceValue, SliceLimit, SliceCount, State.Slice, [Change](uint32 Value) { Change(false, Value); });
+		UpdateRange(Mip, MipLimit, MipCount, [Change](uint32 Value) { Change(true, Value); });
+		UpdateRange(Slice, SliceLimit, SliceCount, [Change](uint32 Value) { Change(false, Value); });
 		if (!bPlatform && !bSource) State.Preview->Release();
 		const uint64 SelectionKey = static_cast<uint64>(State.Mip)
 			| (static_cast<uint64>(State.Slice) << 16)

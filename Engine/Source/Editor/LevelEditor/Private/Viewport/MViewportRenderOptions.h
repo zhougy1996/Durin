@@ -44,6 +44,6 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MModalLayer> Layer = std::make_shared<MModalLayer>();
 		std::weak_ptr<MWidget> View;
 		FViewportRenderTarget Opened;
-		std::vector<std::function<void(const FViewportRenderTarget&)>> Bindings;
+		std::function<void(const FViewportRenderTarget&)> UpdateCapture;
 	};
 }

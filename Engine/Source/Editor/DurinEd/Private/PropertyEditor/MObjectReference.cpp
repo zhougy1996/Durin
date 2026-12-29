@@ -53,11 +53,12 @@ namespace Durin::PropertyEditor
 		Line->AddChild(Row->Clear, FMonaBoxSize::Fill());
 		std::vector<std::string> Options{"Use Selected", "Browse to Target", "Copy Reference", "Paste Reference"};
 		if (Row->Actions.LockDetails) Options.push_back("Lock Details");
-		Row->Menu = MComboBox::Create("", std::move(Options), [Weak](size_t Index) {
-			if (auto Self = Weak.lock()) Self->Execute(static_cast<EReferenceAction>(Index));
-		});
+		Row->Menu = MComboBox::Create(MComboBox::FArguments{}.Options(std::move(Options))
+			.FallbackText("...")
+			.OnSelect([Weak](size_t Index) {
+				if (auto Self = Weak.lock()) Self->Execute(static_cast<EReferenceAction>(Index));
+			}));
 		Row->Menu->SetName("ReferenceActions");
-		Row->Menu->SetSelection({}, "...");
 		Line->AddChild(Row->Menu, FMonaBoxSize::Fill());
 		Row->AddChild(Line);
 		Row->Display(Initial);
@@ -83,17 +84,18 @@ namespace Durin::PropertyEditor
 		const auto Prompt = Labels.empty() ? "No matches" : Search->IsTruncated() ? "First 64 matches"
 			: Actors ? "Choose actor" : "Choose asset";
 		auto Weak = weak_from_this();
-		Choices = MComboBox::Create(Actors ? "Actors" : "Assets", std::move(Labels), [Weak, Revision = ++ListRevision](size_t Index) {
-			auto Self = std::static_pointer_cast<MObjectReference>(Weak.lock());
-			if (!Self || !Self->Search || Revision != Self->ListRevision || (Self->IsCurrent && !Self->IsCurrent())) return;
-			const auto Picker = Self->Search;
-			FReferenceAssignment Request{Self->Assign};
-			const bool Applied = Picker->Choose(Index, Request);
-			if (Self->Search != Picker || Revision != Self->ListRevision) return;
-			if (Applied) Self->Toggle();
-			else if (!Request.Error.empty()) Self->Error(std::move(Request.Error));
-		});
-		Choices->SetSelection({}, Prompt);
+		Choices = MComboBox::Create(MComboBox::FArguments{}.Caption(Actors ? "Actors" : "Assets").Options(std::move(Labels))
+			.FallbackText(Prompt)
+			.OnSelect([Weak, Revision = ++ListRevision](size_t Index) {
+				auto Self = std::static_pointer_cast<MObjectReference>(Weak.lock());
+				if (!Self || !Self->Search || Revision != Self->ListRevision || (Self->IsCurrent && !Self->IsCurrent())) return;
+				const auto Picker = Self->Search;
+				FReferenceAssignment Request{Self->Assign};
+				const bool Applied = Picker->Choose(Index, Request);
+				if (Self->Search != Picker || Revision != Self->ListRevision) return;
+				if (Applied) Self->Toggle();
+				else if (!Request.Error.empty()) Self->Error(std::move(Request.Error));
+			}));
 		AddChild(Choices);
 		if (RestoreFocus) Choices->RequestFocus();
 	}

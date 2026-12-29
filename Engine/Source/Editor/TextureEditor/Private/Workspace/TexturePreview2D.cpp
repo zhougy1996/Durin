@@ -21,21 +21,17 @@ namespace Durin::TextureEditor
 		const bool bRevisionChanged = PreviewState.PlatformInput.lock() != Texture->GetPlatformDataShared() || PreviewState.SourceIdentity != Texture->GetSource().GetIdentity();
 		if (bRevisionChanged) PreviewState.SelectedMipIndex = 0;
 
-		const bool UseSource = PreviewState.bPreviewSource || (!bPlatformAvailable && bSourceAvailable);
-		Channel->SetSelection(size_t(PreviewState.SelectedChannel));
-		Source->SetEnabled(bSourceAvailable && bPlatformAvailable);
-		Source->SetSelection(UseSource ? 1 : 0);
-		Checker->SetChecked(PreviewState.bShowCheckerboard);
-		Interpretation->SetSelection(size_t(PreviewState.Interpretation));
+		bUseSource = PreviewState.bPreviewSource || (!bPlatformAvailable && bSourceAvailable);
+		bCanSwitchSource = bSourceAvailable && bPlatformAvailable;
 		const FTexturePreviewOptions Options{
 			.Usage = Texture->GetUsage(), .Interpretation = PreviewState.Interpretation,
 			.Channel = PreviewState.SelectedChannel};
 
-		const uint32 MipCount = UseSource
+		const uint32 MipCount = bUseSource
 			? (bSourceAvailable ? 1u : 0u)
 			: (bPlatformAvailable ? static_cast<uint32>(Platform->Mips.size()) : 0u);
 		PreviewState.SelectedMipIndex = std::min(PreviewState.SelectedMipIndex, MipCount ? MipCount - 1 : 0);
-		UpdateRange(Mip, MipValue, MipLimit, MipCount, PreviewState.SelectedMipIndex, [Active = CapturePreviewTarget()](uint32 Value) {
+		UpdateRange(Mip, MipLimit, MipCount, [Active = CapturePreviewTarget()](uint32 Value) {
 			if (auto Self = Active())
 				Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).SelectedMipIndex = Value;
 		});
@@ -47,11 +43,11 @@ namespace Durin::TextureEditor
 		else
 		{
 			const bool bMipChanged = PreviewState.SelectedMipIndex != PreviewState.LastUploadedMipIndex;
-			const bool bPreviewModeChanged = UseSource != PreviewState.bLastUploadWasSource;
+			const bool bPreviewModeChanged = bUseSource != PreviewState.bLastUploadWasSource;
 			const bool bChannelChanged = Options != PreviewState.LastAppliedOptions;
 			if (bRevisionChanged || bMipChanged || bPreviewModeChanged || !Preview.IsValid())
 			{
-				if (UseSource)
+				if (bUseSource)
 				{
 					const auto Mips = Texture->GetSource().GetMipData();
 					const auto View = Mips.IsValid() ? Mips.GetMipImage(0, 0, 0) : Image::FImageView{};
@@ -63,7 +59,7 @@ namespace Durin::TextureEditor
 				PreviewState.LastUploadedMipIndex = PreviewState.SelectedMipIndex;
 				PreviewState.PlatformInput = Texture->GetPlatformDataShared();
 				PreviewState.SourceIdentity = Texture->GetSource().GetIdentity();
-				PreviewState.bLastUploadWasSource = UseSource;
+				PreviewState.bLastUploadWasSource = bUseSource;
 				PreviewState.LastAppliedOptions = Options;
 			}
 			else if (bChannelChanged)

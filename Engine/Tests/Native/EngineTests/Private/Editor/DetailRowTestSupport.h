@@ -6,12 +6,22 @@
 namespace Durin::Tests
 {
 	// Keep the layout alive for as long as its handles are in use.
-	inline auto PropertyRows(const std::shared_ptr<IDetailLayoutBuilder>& Layout) -> std::vector<PropertyEditor::FRetainedPropertyRow>
+	inline auto PropertyRows(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> std::vector<PropertyEditor::FRetainedPropertyRow>
 	{
 		std::vector<PropertyEditor::FRetainedPropertyRow> Rows;
-		for (auto& Row : PropertyEditor::BuildDetailRows(std::array{Layout}))
-			if (auto* Field = std::get_if<PropertyEditor::FRetainedPropertyRow>(&Row))
-				Rows.push_back(std::move(*Field));
+		auto Visit = [&](const auto& Self, FDetailTreeNodes Nodes) -> void {
+			for (const auto* Node : Nodes)
+			{
+				if (auto* Row = Node->GetPropertyEditor()) Rows.push_back(*Row);
+				Self(Self, Node->GetChildren());
+			}
+		};
+		Visit(Visit, GenerateDetailNodes(Layouts));
 		return Rows;
+	}
+
+	inline auto PropertyRows(const std::shared_ptr<IDetailLayoutBuilder>& Layout) -> std::vector<PropertyEditor::FRetainedPropertyRow>
+	{
+		return PropertyRows(std::array{Layout});
 	}
 }

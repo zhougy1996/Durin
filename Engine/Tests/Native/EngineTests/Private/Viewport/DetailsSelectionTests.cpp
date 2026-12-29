@@ -3,6 +3,7 @@
 #include "Math/Operations.h"
 #include "Application/MonaInputBindingManager.h"
 #include "Widgets/MWidget.h"
+#include "Widgets/MControls.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
@@ -10,8 +11,10 @@
 #include "Actors/SceneOutlinerDragDrop.h"
 #include "EditorSupportDelegates.h"
 #include "Editor/EditorTransactionTestSupport.h"
+#include "Components/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
 #include "Texture/TextureCube.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTableView.h"
@@ -41,6 +44,19 @@
 namespace
 {
 	using namespace Durin;
+
+	template<typename T>
+	auto FindControl(FMonaWidgetRoot& Root, auto Matches) -> std::shared_ptr<T>
+	{
+		std::unordered_set<MWidget*> Visited;
+		while (Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}))
+		{
+			const auto Focus = Root.GetFocus();
+			if (!Focus || !Visited.insert(Focus.get()).second) break;
+			if (auto Field = std::dynamic_pointer_cast<T>(Focus); Field && Matches(*Field)) return Field;
+		}
+		return {};
+	}
 
 	auto BuildComponentLayout(DSceneComponent& Component)
 	{
@@ -258,6 +274,331 @@ TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
 	EXPECT_FALSE(HasDiagnostic(false));
 }
 
+TEST(FDetailsPanelTargetingTests, ContainerResizePreservesSiblingDraftAndSubscription)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	Camera->SetFlags(EObjectFlags::Transactional);
+	auto& Settings = Camera->PostProcessSettings;
+	Settings.ExposureEV = 3.25f;
+	auto View = CreateDetailView({});
+	View->SetObject(Camera.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	auto Exposure = FindControl<MNumericDrag>(Root, [](auto& Number) { return Number.GetNumber() == 3.25; });
+	ASSERT_TRUE(Exposure);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_TRUE(Exposure->IsEditingText());
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '8'}));
+	const auto Focus = Root.GetFocus();
+	Settings.WeightedBlendables.resize(1);
+	Refresh();
+	ASSERT_TRUE(Exposure->IsMounted());
+	EXPECT_TRUE(Exposure->IsEditingText());
+	EXPECT_EQ(Root.GetFocus(), Focus);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	EXPECT_EQ(Settings.ExposureEV, 8.f);
+	EXPECT_EQ(Exposure->GetNumber(), 8.);
+	auto Remove = FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("ArrayRemove"); });
+	ASSERT_TRUE(Remove);
+	Settings.WeightedBlendables.clear();
+	Refresh();
+	EXPECT_FALSE(Remove->IsMounted());
+	EXPECT_TRUE(Exposure->IsMounted());
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	EXPECT_TRUE(Exposure->IsMounted());
+	EXPECT_EQ(Exposure->GetNumber(), 3.25);
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+	IDetailLayoutBuilder* Layout = nullptr;
+	int Kept = 0, Changed = 0;
+	std::shared_ptr<MWidget> First, Second;
+	std::function<bool()> Current;
+	auto View = CreateDetailView({.CustomizeLayout = [&](IDetailLayoutBuilder& Builder) {
+		Layout = &Builder;
+		auto& Category = Builder.EditCategory("Probe");
+		Category.AddCustomRow("Keep").WholeRowContent([&](const FDetailWidgetContext& Context) {
+			++Kept;
+			return First = Context.Button("Keep", [] {});
+		});
+		Category.AddCustomRow("Other").WholeRowContent([&](const FDetailWidgetContext& Context) {
+			++Changed;
+			Current = Context.IsCurrent;
+			return Second = Context.Button("Other", [] {});
+		});
+	}});
+	View->SetObject(Component.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	ASSERT_TRUE(Layout && First && Second);
+	const auto Roots = Layout->GetRootTreeNodes();
+	const auto Category = std::ranges::find_if(Roots, [](auto* Node) { return Node->GetGroup().Id == "Category:Probe"; });
+	ASSERT_NE(Category, Roots.end());
+	ASSERT_EQ((*Category)->GetChildren().size(), 2u);
+	auto* Target = (*Category)->GetChildren().back();
+	const auto Old = Second;
+	const auto Retired = Current;
+	First->RequestFocus();
+	Target->RequestRebuildChildren();
+	Target->RequestRebuildChildren();
+	EXPECT_EQ(Changed, 1);
+	Refresh();
+	EXPECT_EQ(Changed, 2);
+	EXPECT_FALSE(Old->IsMounted());
+	EXPECT_FALSE(Retired());
+	EXPECT_TRUE(Current());
+	EXPECT_EQ(Root.GetFocus(), First);
+	View->FocusSearch();
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'k'}));
+	Refresh();
+	EXPECT_FALSE(Second->IsMounted());
+	EXPECT_FALSE(Current());
+	EXPECT_TRUE(First->IsMounted());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Backspace}));
+	Refresh();
+	EXPECT_EQ(Kept, 1);
+	EXPECT_EQ(Changed, 3);
+	EXPECT_TRUE(Second->IsMounted());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, CategoryExpansionSurvivesDetailsRebuild)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+	auto View = CreateDetailView({});
+	View->SetObject(Component.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] {
+		Root.TickWidgets();
+		Root.Update();
+	};
+	auto ToggleCategory = [&] {
+		View->FocusSearch();
+		Root.Update();
+		ASSERT_TRUE(FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("DetailsGroup"); }));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Refresh();
+	};
+	auto HasTransform = [&] {
+		return FindControl<MNumericDrag>(Root, [](auto&) { return true; }) != nullptr;
+	};
+	Refresh();
+	ASSERT_TRUE(HasTransform());
+	ToggleCategory();
+	EXPECT_FALSE(HasTransform());
+	View->ForceRefresh();
+	Refresh();
+	EXPECT_FALSE(HasTransform());
+	ToggleCategory();
+	EXPECT_TRUE(HasTransform());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, MixedAxisReusesTheMountedFieldAcrossCommitAndUndo)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DSceneComponent> A(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DSceneComponent> B(NewObject<DSceneComponent>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	B->SetRelativeLocation({5, 0, 0});
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto View = CreateDetailView({});
+	View->SetObjects(Objects);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] {
+		Root.TickWidgets();
+		Root.Update();
+	};
+	Refresh();
+	auto Field = FindControl<MNumericDrag>(Root, [](auto& Number) { return Number.IsUndetermined(); });
+	ASSERT_TRUE(Field);
+	// Zero matches the first owner and the mixed field's type placeholder.
+	// It must still be committed to the other owner through the UI transaction.
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_TRUE(Field->IsEditingText());
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '0'}));
+	// Reflow the component grid with a draft in progress, then commit on the same field.
+	const auto Wide = Field->GetArrangedGeometry().Bounds.Min;
+	ASSERT_TRUE(Root.SetSurface({240, 900}, 1));
+	Refresh();
+	EXPECT_TRUE(Field->IsEditingText());
+	EXPECT_LT(Field->GetArrangedGeometry().Bounds.Min.x, Wide.x);
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	Refresh();
+	EXPECT_TRUE(Field->IsEditingText());
+	EXPECT_FLOAT_EQ(Field->GetArrangedGeometry().Bounds.Min.x, Wide.x);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_TRUE(Field->IsMounted());
+	EXPECT_FALSE(Field->IsUndetermined());
+	EXPECT_EQ(Field->GetNumber(), 0.);
+	EXPECT_EQ(B->GetRelativeLocation().x, 0.);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	ASSERT_TRUE(Field->IsMounted());
+	EXPECT_TRUE(Field->IsUndetermined());
+	EXPECT_EQ(A->GetRelativeLocation().x, 0.);
+	EXPECT_EQ(B->GetRelativeLocation().x, 5.);
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, SecondaryOwnerNotificationsUpdateMixedChoicesInPlace)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	using FSource = DWorldPartitionStreamingSourceComponent;
+	TStrongObjectPtr<FSource> A(NewObject<FSource>());
+	TStrongObjectPtr<FSource> B(NewObject<FSource>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	B->bForce2D = true;
+	B->TargetState = EStreamingSourceTargetState::Loaded;
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto View = CreateDetailView({});
+	View->SetObjects(Objects);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] {
+		Root.TickWidgets();
+		Root.Update();
+	};
+	Refresh();
+	auto Check = FindControl<MCheckBox>(Root, [](auto& Box) { return Box.IsUndetermined(); });
+	ASSERT_TRUE(Check);
+	Root.SetFocus({});
+	auto Combo = FindControl<MComboBox>(Root, [](auto& Box) { return !Box.GetSelection(); });
+	ASSERT_TRUE(Combo);
+	auto Flag = MakePropertyHandle(*B.Get(), "bForce2D");
+	auto Mode = MakePropertyHandle(*B.Get(), "TargetState");
+	auto FirstMode = MakePropertyHandle(*A.Get(), "TargetState");
+	ASSERT_TRUE(Flag && Mode && FirstMode);
+	auto Common = FirstMode->Read<FPropertyEnumValue>().Common();
+	ASSERT_TRUE(Common);
+	ASSERT_EQ(Flag->SetValue(false), FPropertyAccess::Success);
+	ASSERT_EQ(Mode->SetValue(*Common), FPropertyAccess::Success);
+	Refresh();
+	ASSERT_TRUE(Check->IsMounted() && Combo->IsMounted());
+	EXPECT_FALSE(Check->IsUndetermined());
+	EXPECT_FALSE(Check->IsChecked());
+	EXPECT_TRUE(Combo->GetSelection());
+	ASSERT_TRUE(History->Undo());
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	EXPECT_TRUE(Check->IsMounted() && Check->IsUndetermined());
+	EXPECT_TRUE(Combo->IsMounted() && !Combo->GetSelection());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, ValueEditorsRespectRowRetirementAndReadOnlyProjection)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	using FSource = DWorldPartitionStreamingSourceComponent;
+	TStrongObjectPtr<FSource> A(NewObject<FSource>());
+	TStrongObjectPtr<FSource> B(NewObject<FSource>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	B->bForce2D = true;
+	DObject* Objects[]{A.Get(), B.Get()};
+	bool ReadOnly = false;
+	int Writes = 0;
+	auto View = CreateDetailView({
+		.IsReadOnly = [&] { return ReadOnly; },
+		.PrepareWrite = [&] { ++Writes; return true; }
+	});
+	View->SetObjects(Objects);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] {
+		Root.TickWidgets();
+		Root.Update();
+		Root.SetFocus({});
+	};
+	auto FindMixed = [&] { return FindControl<MCheckBox>(Root, [](auto& Box) { return Box.IsUndetermined(); }); };
+	Refresh();
+	auto Old = FindMixed();
+	ASSERT_TRUE(Old);
+
+	// An input can reach the old widget before the next tick replaces it.
+	View->ForceRefresh();
+	ASSERT_TRUE(Old->IsMounted());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space}));
+	EXPECT_EQ(Writes, 0);
+	EXPECT_TRUE(B->bForce2D);
+
+	ReadOnly = true;
+	Refresh();
+	EXPECT_FALSE(Old->IsMounted());
+	EXPECT_FALSE(FindMixed());
+	EXPECT_FALSE(FindControl<MNumericDrag>(Root, [](auto&) { return true; }));
+
+	ReadOnly = false;
+	Refresh();
+	ASSERT_TRUE(FindMixed());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space}));
+	EXPECT_EQ(Writes, 1);
+	EXPECT_FALSE(B->bForce2D);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, DetailsRefreshFollowsMountedVisibleBranch)
+{
+	using namespace Durin;
+	int Builds = 0;
+	const auto View = CreateDetailView({.BuildHeader = [&](const auto&) {
+		++Builds;
+		return FDetailsViewHeader{};
+	}});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	auto Panel = std::make_shared<MVerticalBox>();
+	Panel->AddChild(View->AsWidget());
+	ASSERT_TRUE(Root.SetContent(Panel));
+	Root.TickWidgets();
+	EXPECT_EQ(Builds, 1);
+	Panel->SetCollapsed(true);
+	View->ForceRefresh();
+	View->ForceRefresh();
+	Root.TickWidgets();
+	EXPECT_EQ(Builds, 1);
+	Panel->SetCollapsed(false);
+	Root.TickWidgets();
+	Root.TickWidgets();
+	EXPECT_EQ(Builds, 2);
+	View->Close();
+}
+
 TEST(FDetailsPanelTargetingTests, ClosingViewCancelsRemainingDeferredActions)
 {
 	using namespace Durin;
@@ -271,7 +612,7 @@ TEST(FDetailsPanelTargetingTests, ClosingViewCancelsRemainingDeferredActions)
 		Closed = true;
 	});
 	View->EnqueueDeferredAction([] { ADD_FAILURE() << "Action executed after close"; });
-	View->Tick();
+	Root.TickWidgets();
 	EXPECT_TRUE(Closed);
 }
 

@@ -135,7 +135,7 @@ namespace Durin::PropertyEditor
 
 	auto FRootPropertyNodeList::EnsureDataIsValid() -> EValidation
 	{
-		EValidation Result = EValidation::DataValid;
+		EValidation Result = std::exchange(bRebuildRequested, false) ? EValidation::ChildrenRebuilt : EValidation::DataValid;
 		for (const auto& Root : Roots) Result = std::max(Result, Root->EnsureDataIsValid());
 		return Result;
 	}

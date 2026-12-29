@@ -22,6 +22,14 @@ namespace Durin
 		template<typename U> requires std::convertible_to<U, T>
 		TAttribute(U&& Value) : Source(std::in_place_index<0>, std::forward<U>(Value)) {}
 		static auto CreateLambda(FGetter Read) -> TAttribute { return TAttribute(std::move(Read)); }
+		template<typename U, typename F>
+		static auto CreateWeak(std::weak_ptr<U> Owner, F Read, T Fallback = {}) -> TAttribute
+		{
+			return CreateLambda([Owner = std::move(Owner), Read = std::move(Read), Fallback = std::move(Fallback)]() -> T {
+				if (auto Live = Owner.lock()) return Read(*Live);
+				return Fallback;
+			});
+		}
 		auto IsBound() const -> bool { return Source.index() == 1; }
 		auto Get() const & -> T { return IsBound() ? std::get<1>(Source)() : std::get<0>(Source); }
 		auto Get() && -> T { return IsBound() ? std::get<1>(Source)() : std::move(std::get<0>(Source)); }

@@ -390,6 +390,7 @@ durin_add_native_test(AssetEditorFamilyTests
 	DOMAINS asset-workflow material texture static-mesh
 	MODULES durin-ed material-editor texture-editor static-mesh-editor asset-tools
 	SOURCES Private/Editor/AssetEditorFamilyTests.cpp
+	RUNTIME_ONLY_TARGETS TextureCompressor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_material_editor_private}
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona

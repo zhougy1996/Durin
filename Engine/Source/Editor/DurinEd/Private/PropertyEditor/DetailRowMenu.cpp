@@ -89,10 +89,9 @@ namespace Durin::PropertyEditor
 		{
 			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 			{
-				auto Sample = Edit->Read();
-				if (!Sample) Sample = Edit->MixedSample();
-				if (!Sample) return {};
-				return Sample->Visit([&](auto Number) -> FSubmit {
+				const auto State = Edit->ReadState();
+				if (!State.IsAvailable()) return {};
+				return State.Value.Visit([&](auto Number) -> FSubmit {
 					const auto End = Text.data() + Text.size();
 					const auto Result = std::from_chars(Text.data(), End, Number);
 					if (Result.ec != std::errc{} || Result.ptr != End || !FNumericValue(Number).IsFinite()) return {};

@@ -13,10 +13,16 @@ namespace Durin
 
 	auto MTextBlock::SetText(TAttribute<std::string> Value) -> void
 	{
-		Text.Assign(*this, std::move(Value), [this](const auto&) {
-			Layout.reset();
-			OnTextUpdated();
-		});
+		AssignAttribute(&Text, std::move(Value), [this](std::string Next) { ApplyText(std::move(Next)); });
+	}
+
+	auto MTextBlock::ApplyText(std::string Value) -> void
+	{
+		if (!CanChange() || Text == Value) return;
+		Text = std::move(Value);
+		Layout.reset();
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+		OnTextUpdated();
 	}
 
 	auto MTextBlock::ApplyLabel(const FMonaLabelStyle& Value) -> void

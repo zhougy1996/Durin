@@ -589,6 +589,8 @@ durin_add_native_test(EditorHostToolTests
 	PRIVATE_SOURCE_OWNER MainFrame
 	SOURCES Private/ConsoleRecordModelTests.cpp Private/EditorHostToolTests.cpp Private/ConsoleToolAdapterTests.cpp Private/Editor/LevelAssetEditorTests.cpp
 	PRIVATE_SOURCES
+		${_durin_main_frame_private}/AssetCompatibilityWindow.cpp
+		${_durin_main_frame_private}/ExportWindow.cpp
 		${_durin_main_frame_private}/Panels/ConsoleRecordModel.cpp
 		${_durin_main_frame_private}/Panels/ConsoleSession.cpp
 		${_durin_main_frame_private}/Panels/MActivityHistory.cpp
@@ -597,6 +599,7 @@ durin_add_native_test(EditorHostToolTests
 		${_durin_main_frame_private}/Settings/GameMapsSettingsPage.cpp
 		${_durin_main_frame_private}/Workspace/WorkspaceMenus.cpp
 	LIBRARIES Core CoreDObject Projects Engine ApplicationCore MonaCore Mona EditorStyle DurinEd LevelEditor MainFrame MaterialEditor AssetTools ContentBrowserData ContentBrowserAssetDataSource
+		AssetMaintenance AssetRegistry GameExport
 	INCLUDE_DIRECTORIES ${_durin_main_frame_private} ${_durin_level_editor_private}
 	COMPILE_DEFINITIONS MAINFRAME_EXPORTS
 	EDITOR_ONLY

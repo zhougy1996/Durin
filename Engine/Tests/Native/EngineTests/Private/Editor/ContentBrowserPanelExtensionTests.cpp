@@ -400,6 +400,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_FALSE(Panel.TakeRevealIndex());
 		Panel.SelectItem(*Index, false, false);
 		Testing::FScopedMountRegistryFixture Empty;
+		BrowserData->Tick(0.f);
 		Panel.Tick(0.f);
 		EXPECT_TRUE(Panel.GetModel().GetItems().empty());
 		EXPECT_TRUE(Panel.GetModel().GetItemsSnapshot().empty());
@@ -1149,7 +1150,24 @@ namespace Durin::ContentBrowser::Private
 		Source.Update();
 		auto List = FindBrowserResults(Source);
 		ASSERT_TRUE(List && List->GetVisibleRow(0));
-		const auto Start = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(20, 10);
+		const auto Alpha = List->GetVisibleRow(0);
+		const auto Beta = List->GetVisibleRow(1);
+		ASSERT_TRUE(Beta);
+		Panel.SetSort(EContentBrowserSortColumn::Name, false);
+		Source.Update();
+		EXPECT_EQ(List->GetVisibleRow(0), Beta);
+		EXPECT_EQ(List->GetVisibleRow(1), Alpha);
+		EXPECT_EQ(List->GetSelectedItems().size(), 2u);
+		const auto Point = Beta->GetArrangedGeometry().Clip.Min + FVector2f(20, 10);
+		ASSERT_TRUE(Source.Dispatch({EMonaInput::Down, Point}));
+		ASSERT_TRUE(Source.Dispatch({EMonaInput::Up, Point}));
+		ASSERT_EQ(Panel.GetSelection().Selected.size(), 1u);
+		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Panel.GetModel().GetItems()[0].GetItemKey()));
+		Panel.SelectItem(1, true, false);
+		Panel.SetSort(EContentBrowserSortColumn::Name, true);
+		Source.Update();
+		ASSERT_EQ(List->GetVisibleRow(0), Alpha);
+		const auto Start = Alpha->GetArrangedGeometry().Clip.Min + FVector2f(20, 10);
 		auto Transfer = [&] {
 			ASSERT_TRUE(Source.Dispatch({EMonaInput::Down, Start}));
 			ASSERT_TRUE(Source.Dispatch({EMonaInput::Move, Start + FVector2f(10, 0)}));
@@ -1244,9 +1262,10 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Renamed.CanDuplicate());
 		FContentBrowserPanelTestAccess::Duplicate(First, Renamed);
 		EXPECT_EQ(1, Probe->Duplicates);
+		BrowserData->Tick(0.f);
 		First.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(First);
-		FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/renamed.note-copy");
+		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/renamed.note-copy").InternalItems.empty());
 		FContentBrowserPanelTestAccess::Delete(First);
 		EXPECT_EQ(1, Probe->Deletes);
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
@@ -1328,6 +1347,7 @@ namespace Durin::ContentBrowser::Private
 		auto Item = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/item.note");
 		ASSERT_FALSE(Item.InternalItems.empty());
 		Probe->Shutdown();
+		BrowserData->Tick(0.f);
 		Panel.Tick(0.f);
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		EXPECT_TRUE(FContentBrowserPanelTestAccess::Items(Panel).empty());

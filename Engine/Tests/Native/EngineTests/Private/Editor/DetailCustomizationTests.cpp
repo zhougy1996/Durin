@@ -345,6 +345,30 @@ TEST(FSharedDetailCustomizationTests, ContainerBranchesShareLiveElementsAndRelea
 	EXPECT_TRUE(Element.expired());
 }
 
+TEST(FSharedDetailCustomizationTests, GeneralCategoryFollowsSortedRootPlacement)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DFixedArrayDetailsTarget> Owner(NewObject<DFixedArrayDetailsTarget>());
+	FAssetDetails Customization;
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->ApplyCustomization(Owner.Get(), Customization);
+	Layout->EditCategory("Explicit").AddCustomRow("Inside");
+	Layout->AddCustomRow("Second");
+	auto Child = Layout->CreateChildLayout();
+	Child->ApplyCustomization(Owner.Get(), Customization);
+	Layout->AddChildLayout(std::move(Child), "Embedded", "Child");
+	Layout->AddCustomRow("Third");
+
+	const auto Roots = GenerateDetailNodes(std::array{Layout});
+	ASSERT_EQ(Roots.size(), 4u);
+	EXPECT_EQ(Roots[0]->GetGroup().Label, "General");
+	EXPECT_EQ(Roots[0]->GetChildren().size(), 2u);
+	EXPECT_EQ(Roots[1]->GetNodeType(), EDetailNodeType::Object);
+	EXPECT_EQ(Roots[2]->GetGroup().Label, "General");
+	EXPECT_EQ(Roots[2]->GetChildren().size(), 1u);
+	EXPECT_EQ(Roots[3]->GetGroup().Label, "Explicit");
+}
+
 TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditIdentity)
 {
 	using namespace Durin;
@@ -363,7 +387,8 @@ TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditI
 	const auto Roots = Layout->GetRootTreeNodes();
 	ASSERT_EQ(Roots.size(), 1u);
 	ASSERT_EQ(Roots.front()->GetChildren().size(), 1u);
-	const auto* Nested = Roots.front()->GetChildren().front();
+	const auto* Parent = Roots.front();
+	const auto* Nested = Parent->GetChildren().front();
 	EXPECT_TRUE(Nested->GetGroup().bInitiallyCollapsed);
 	ASSERT_EQ(Nested->GetChildren().size(), 1u);
 	const auto* Item = Nested->GetChildren().front();
@@ -377,12 +402,26 @@ TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditI
 	ASSERT_EQ(Nested->GetChildren().size(), 1u);
 	EXPECT_NE(Nested->GetChildren().front()->GetWidgetRow(), nullptr);
 	Layout->SetSearchText({});
-	const auto Fields = BuildDetailRows(std::array{Layout});
+	const auto Tree = GenerateDetailNodes(std::array{Layout});
 	ASSERT_EQ(Nested->GetChildren().size(), 2u);
 	EXPECT_EQ(Nested->GetChildren().front(), Item);
 	EXPECT_EQ(Item->GetRow()->GetPropertyHandle(), Member);
-	ASSERT_EQ(Fields.size(), 2u);
-	EXPECT_EQ(NodeOf(std::get<FRetainedPropertyRow>(Fields.back()).GetHandle()), NodeOf(Slot));
+	ASSERT_TRUE(std::ranges::contains(Tree, Parent));
+	ASSERT_EQ(Parent->GetChildren().front(), Nested);
+	ASSERT_EQ(Item->GetChildren().size(), 2u);
+	const auto* Element = Item->GetChildren().back()->GetPropertyEditor();
+	ASSERT_NE(Element, nullptr);
+	EXPECT_EQ(NodeOf(Element->GetHandle()), NodeOf(Slot));
+
+	Layout->SetSearchText("other");
+	GenerateDetailNodes(std::array{Layout});
+	EXPECT_TRUE(Item->GetChildren().empty());
+	Layout->SetSearchText("needle");
+	GenerateDetailNodes(std::array{Layout});
+	ASSERT_EQ(Nested->GetChildren().front(), Item);
+	ASSERT_EQ(Item->GetChildren().size(), 2u);
+	ASSERT_NE(Item->GetChildren().back()->GetPropertyEditor(), nullptr);
+	EXPECT_EQ(NodeOf(Item->GetChildren().back()->GetPropertyEditor()->GetHandle()), NodeOf(Slot));
 }
 
 TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsAndRetireHandlesTogether)
@@ -401,9 +440,9 @@ TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsAndRetireHan
 		ViewHandle = Parent->GetProperty("Values", 1);
 		EXPECT_EQ(NodeOf(ViewHandle), NodeOf(Child->GetProperty("Values", 1)));
 		Parent->AddChildLayout(std::move(Child), "Child");
-		auto Fields = BuildDetailRows(std::array{Parent});
+		const auto Fields = Tests::PropertyRows(Parent);
 		ASSERT_EQ(Fields.size(), 4u);
-		RowHandle = std::get<FRetainedPropertyRow>(Fields[2]).GetHandle();
+		RowHandle = Fields[2].GetHandle();
 		EXPECT_EQ(NodeOf(RowHandle), NodeOf(ViewHandle));
 	}
 	int32 Value = 0;

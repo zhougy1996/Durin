@@ -233,6 +233,13 @@ Struct children, rotation channels and fixed slots preserve the selection.
 `GetValue` leaves its output unchanged on `MultipleValues` or `Fail`. A failed
 read takes precedence over a difference. All owners must permit a write.
 
+Use `IPropertyHandle::Read<T>()` to obtain a typed snapshot from one call to
+`GetValue`. Check `Access` to distinguish `Success`, `MultipleValues` and `Fail`.
+`Common()` exposes a value only on success. The edit adapters expose the same
+contract through `ReadState()`. A mixed number retains the declared storage
+type for text input and paste. It has no shared baseline. The handle retains
+each object's original value for cancellation and undo.
+
 A typed write prepares each owner's draft from its own live root. Validation
 and normalization finish for the whole selection before publication. Nested
 metadata bounds apply to the leaf resolved after the owner normalizes the draft. Each
@@ -317,7 +324,7 @@ DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/P
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 
-For a customized Details view, `BuildVisibleDetailRows` interleaves reflected rows and custom widget declarations in the [visible row traversal](PropertyDetailsViews.md#layout-cache-and-search). It takes group paths and labels from the layout and uses the same scalar bindings as the standalone form. A supported component member can expand into typed leaf controls. Suppressed members stay absent. Each projected row keeps a weak reference to its actual owner. `BuildVisiblePropertyRows` selects just the reflected bindings for property-only consumers.
+A customized Details view uses the [filtered layout tree](PropertyDetailsViews.md#layout-cache-and-search) for both reflected properties and custom widgets. `GenerateDetailNodes` resolves common placements and regenerates the property children on that tree. Each leaf exposes its binding through `IDetailTreeNode::GetPropertyEditor` and keeps a weak reference to its actual owner.
 
 Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve object and enum descriptors before binding booleans or numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
 

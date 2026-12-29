@@ -19,6 +19,7 @@ namespace Durin::MainFrame
         auto Tools = std::make_shared<MHorizontalBox>();
         Tools->AddChild(std::make_shared<MLabel>("Search"), {}, {.Vertical = EMonaAlign::Center});
         Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+        Search->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& View) { return !View.Session; }, true));
         Search->SetToolTipText("Filter by plugin name or ID");
         Search->SetOnTextChanged([Weak](std::string_view) {
             if (auto View = Weak.lock()) View->ApplyFilter();
@@ -88,7 +89,12 @@ namespace Durin::MainFrame
                 Text->AddChild(std::make_shared<MWrappedLabel>(Row.Info.DisplayName, &FMonaStyles::Heading));
                 auto State = std::make_shared<MWrappedLabel>("");
                 Text->AddChild(State);
-                auto Check = MCheckBox::Create(Text, Row.bRequested,
+                auto Requested = TAttribute<std::optional<bool>>::CreateWeak(weak_from_this(),
+                    [Index = Rows.size()](auto& View) -> std::optional<bool> {
+                        if (!View.Session || Index >= View.Session->GetRows().size()) return {};
+                        return View.Session->GetRows()[Index].bRequested;
+                    });
+                auto Check = MCheckBox::Create(Text, std::move(Requested),
                     [Weak = weak_from_this(), Source = std::weak_ptr(Scroll), Id = Row.Info.Id](bool Enabled) {
                         auto View = Weak.lock();
                         if (!View || Source.expired()) return;
@@ -125,7 +131,6 @@ namespace Durin::MainFrame
     {
         const bool Dirty = Session && Session->IsDirty();
         const bool Valid = Session && Session->IsSelectionValid();
-        Search->SetReadOnly(!Session);
         Save->SetEnabled(Dirty && Valid);
         Cancel->SetEnabled(Session && (Dirty || !Error.empty()));
         Restart->SetEnabled(Valid && !Dirty && Session->RequiresRestart());
@@ -142,7 +147,6 @@ namespace Durin::MainFrame
         {
             const auto& Row = Session->GetRows()[I];
             auto& Widgets = Rows[I];
-            Widgets.Check->SetChecked(Row.bRequested);
             if (Row.bRequested) ++Selected;
             const bool Missing = Row.bNextStart && !Row.bBuildAvailable;
             std::string State = Row.bRequired ? "Required by project  ·  " : "";

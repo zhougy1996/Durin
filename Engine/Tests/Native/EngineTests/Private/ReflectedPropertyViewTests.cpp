@@ -596,13 +596,11 @@ TEST(FReflectedPropertyViewTests, CommonLayoutsRespectSuppressedSlotsAndKeepFixe
 	Second->AddDefaultProperties(B.Get(), false);
 	const std::array Layouts{First, Second};
 	size_t Found = 0;
-	for (const auto& Entry : BuildDetailRows(Layouts))
+	for (const auto& Row : Durin::Tests::PropertyRows(Layouts))
 	{
-		const auto* Row = std::get_if<FRetainedPropertyRow>(&Entry);
-		ASSERT_TRUE(Row);
-		if (Row->GetMemberProperty() != Handle->GetMemberProperty() || !Row->GetHandle()->GetIndexInArray()) continue;
-		EXPECT_EQ(Row->GetHandle()->GetIndexInArray(), 1u);
-		EXPECT_EQ(Row->GetHandle()->GetNumPerObjectValues(), 2u);
+		if (Row.GetMemberProperty() != Handle->GetMemberProperty() || !Row.GetHandle()->GetIndexInArray()) continue;
+		EXPECT_EQ(Row.GetHandle()->GetIndexInArray(), 1u);
+		EXPECT_EQ(Row.GetHandle()->GetNumPerObjectValues(), 2u);
 		++Found;
 	}
 	EXPECT_EQ(Found, 1u);

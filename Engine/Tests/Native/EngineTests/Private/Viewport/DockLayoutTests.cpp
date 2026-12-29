@@ -36,7 +36,11 @@ namespace Durin::Dock
 			EXPECT_EQ(Manager->PersistLayout().Areas[0].Root.First, .25);
 			ASSERT_TRUE(Manager->OpenTab({"Test", "Doc", "1"}));
 			ASSERT_TRUE(Manager->OpenTab({"Test", "Doc", "2"}));
-			EXPECT_EQ(Manager->PersistLayout().Areas[0].Root.Tabs.size(), 4u);
+			const auto Layout = Manager->PersistLayout();
+			const auto& Root = Layout.Areas[0].Root;
+			ASSERT_EQ(Root.Children.size(), 2u);
+			EXPECT_EQ(Root.Children[0].Tabs, (std::vector<FKey>{B, {"Test", "Doc", "1"}, {"Test", "Doc", "2"}}));
+			EXPECT_EQ(Root.Children[1].Tabs, (std::vector<FKey>{C, A}));
 			ASSERT_TRUE(Manager->ResetLayout());
 			EXPECT_EQ(Initial, Manager->PersistLayout());
 		}

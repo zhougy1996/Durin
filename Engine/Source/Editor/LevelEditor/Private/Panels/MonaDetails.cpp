@@ -122,7 +122,17 @@ namespace Durin::LevelEditor
 			if (!Panel || Panel->Surface.get() != this) return;
 			const Mona::Review::FPanelScope Timing(Mona::Review::FPanelScope::EPanel::Details);
 			Panel->UpdateSelection();
-			// Selection changes can replace the form, including its search field.
+			// The child view applies this selection during its own tick.
+			if (bFocusSearch || Panel->FocusTree || Panel->RenameEntry || !Panel->PendingRename.Part.IsNull())
+				RequestWidgetUpdate();
+		}
+
+		auto OnWidgetUpdate() -> void override
+		{
+			auto Panel = Owner.lock();
+			if (!Panel || Panel->Surface.get() != this || IsEffectivelyCollapsed()) return;
+			Panel->RefreshComponentRename();
+			Panel->FocusTree = false;
 			if (std::exchange(bFocusSearch, false) && IsMounted() && Panel->Surface.get() == this && Panel->View)
 				Panel->View->FocusSearch();
 		}
@@ -250,9 +260,6 @@ namespace Durin::LevelEditor
 				if (Key != Selection.Actor) Objects.push_back(Key.ResolveObjectPtr());
 			Current->SetObjects(Objects, true);
 		}
-		Current->Tick();
-		RefreshComponentRename();
-		FocusTree = false;
 	}
 
 	auto FMonaDetails::Settle(bool bCommit) -> bool

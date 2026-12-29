@@ -5,15 +5,20 @@
 namespace Durin::PropertyEditor
 {
 	class FPropertyHandleBase;
+	class FDetailBindingSet;
 
 	struct FDetailFilterTarget
 	{
-		explicit FDetailFilterTarget(const FRetainedPropertyRow& Row);
-		std::shared_ptr<FPropertyHandleBase> Handle;
+		explicit FDetailFilterTarget(const FRetainedPropertyRow& Row, bool Inline);
 		std::string Key;
 		bool Advanced = false;
+		auto MatchesModified(FDetailBindingSet& Rows, std::function<void()> OnChanged) const -> bool;
+		auto GetHandle() const -> std::shared_ptr<IPropertyHandle>;
 		auto IsFavorite() const -> bool;
 		auto FavoriteAction(const FDetailWidgetContext& Context) const -> FDetailMenuItem;
+
+	private:
+		std::shared_ptr<FPropertyHandleBase> Handle;
 	};
 
 	struct FDetailFilters

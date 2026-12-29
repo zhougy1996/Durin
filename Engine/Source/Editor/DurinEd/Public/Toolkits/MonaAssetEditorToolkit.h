@@ -5,6 +5,7 @@
 
 namespace Durin
 {
+	class IDetailLayoutBuilder;
 	class MWindow;
 	class MDocumentTabWell;
 	class MSplitter;

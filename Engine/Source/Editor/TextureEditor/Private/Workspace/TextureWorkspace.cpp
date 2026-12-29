@@ -5,6 +5,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
+#include "Widgets/MonaAttribute.h"
 
 namespace Durin::TextureEditor
 {
@@ -16,7 +17,18 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorWorkspace::BuildContent(FTextureEditorToolkit& Editor) -> FAssetEditorPanels
 	{
-		auto Root = std::make_shared<MVerticalBox>();
+		struct FBuildState
+		{
+			bool Pending = false, Editable = false, Built = false, CanRetry = false;
+			std::string Error;
+			auto operator==(const FBuildState&) const -> bool = default;
+		};
+		struct MTextureToolbar final : MVerticalBox
+		{
+			TMonaAttribute<std::optional<FBuildState>, EMonaInvalidateWidgetReason::None> Build;
+		};
+
+		auto Root = std::make_shared<MTextureToolbar>();
 		auto Tools = std::make_shared<MHorizontalBox>();
 		auto Command = [Weak = Owner](auto Execute) {
 			return [Weak, Execute] {
@@ -36,7 +48,8 @@ namespace Durin::TextureEditor
 			Tools->AddChild(Button, {}, {.Padding = {2, 3, 2, 3}});
 			return Button;
 		};
-		Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
+		auto Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
+		std::shared_ptr<MMenuAnchor> SourceMenu;
 		if (Editor.Mode == ETextureEditorMode::Texture2D)
 		{
 			FMonaMenu Entries;
@@ -63,43 +76,47 @@ namespace Durin::TextureEditor
 			Tools->AddChild(SourceMenu, {}, {.Vertical = EMonaAlign::Center});
 		}
 		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-		Reload = Add("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
-		Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
+		auto Reload = Add("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
+		auto Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
 		});
-		Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+		auto Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 		Root->AddChild(Tools);
-		Root->AddChild(Error = std::make_shared<MLabel>("", &FMonaStyles::ErrorText));
+		auto Error = std::make_shared<MLabel>("", &FMonaStyles::ErrorText);
+		Root->AddChild(Error);
+		Root->Build.Assign(*Root, TAttribute<std::optional<FBuildState>>::CreateLambda([Weak = Owner]() -> std::optional<FBuildState> {
+			auto Self = Weak.lock();
+			auto* Texture = Self ? Self->GetActiveTexture() : nullptr;
+			if (!Texture) return {};
+			const bool Pending = !Texture->IsAsyncCacheComplete();
+			const bool Built = Texture->HasPlatformData();
+			return FBuildState{Pending, !Self->IsReadOnly(), Built, !Pending && !Built && Texture->GetSource().IsValid(),
+				Self->ErrorTarget.Get() == Texture ? Self->ErrorMessage : std::string{}};
+		}), [Save, Reload, Cancel, SourceMenu, Status, Error](const std::optional<FBuildState>& State) {
+			const bool Pending = State && State->Pending;
+			const bool Editable = State && State->Editable;
+			const bool Ready = Editable && !Pending;
+			Save->SetEnabled(Ready);
+			if (SourceMenu) SourceMenu->SetEnabled(Ready);
+			Reload->SetCollapsed(Pending);
+			Reload->SetEnabled(Ready);
+			Reload->SetText(State && State->CanRetry ? "Retry Build" : "Refresh");
+			Cancel->SetCollapsed(!Pending);
+			Cancel->SetEnabled(Editable);
+			const char* Text = Pending ? "Building..." : State && State->Built ? "Built" : "Not built";
+			Status->SetText(Editable ? Text : std::format("Read only   {}", Text));
+			Error->SetCollapsed(!State || State->Error.empty());
+			if (State && !State->Error.empty()) Error->SetText("Error: " + State->Error);
+		});
 		Controls = std::make_shared<MBorder>();
 		Viewport = std::make_shared<MTextureEditorViewport>();
 		auto Preview = Editor.MakeViewportPanel(Controls, Viewport, Caption);
 		return {Root, Preview, Status};
 	}
 
-	auto FTextureEditorWorkspace::ObserveBuild(FTextureEditorToolkit& Editor, DTexture& Texture) -> void
+	auto FTextureEditorWorkspace::ObservePreview(FTextureEditorToolkit& Editor, DTexture& Texture) -> void
 	{
 		if (Target != FObjectKey(&Texture)) Bind(Texture);
-		const bool Pending = !Texture.IsAsyncCacheComplete();
-		const bool Editable = !Editor.IsReadOnly();
-		const bool Built = Texture.HasPlatformData();
-		const FBuildState State{Pending, Editable, Built, !Pending && !Built && Texture.GetSource().IsValid()};
-		if (Build != State)
-		{
-			Build = State;
-			Save->SetEnabled(Editable && !Pending);
-			Reload->SetCollapsed(Pending);
-			Reload->SetEnabled(Editable && !Pending);
-			Cancel->SetCollapsed(!Pending);
-			Cancel->SetEnabled(Editable);
-			Reload->SetText(State.CanRetry ? "Retry Build" : "Refresh");
-			if (SourceMenu) SourceMenu->SetEnabled(Editable && !Pending);
-			const char* Text = Pending ? "Building..." : Built ? "Built" : "Not built";
-			Status->SetText(Editable ? Text : std::format("Read only   {}", Text));
-		}
-		const bool Failed = Editor.ErrorTarget.Get() == &Texture && !Editor.ErrorMessage.empty();
-		if (Failed) Error->SetText("Error: " + Editor.ErrorMessage);
-		Error->SetCollapsed(!Failed);
-
 		// Compilation can publish or drop platform data without editing the source.
 		auto* Image = Cast<DTexture2D>(&Texture);
 		auto* Volume = Cast<DVolumeTexture>(&Texture);

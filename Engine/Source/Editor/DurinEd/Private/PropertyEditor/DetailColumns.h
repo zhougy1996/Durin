@@ -15,6 +15,7 @@ namespace Durin::PropertyEditor
 		static constexpr float MinName = 96.f;
 		static constexpr float MinValue = 156.f;
 		float NameShare = 0.5f;
+		bool bDeferReflow = false;
 
 		static auto Clamp(float Share, float Width) -> float
 		{
@@ -85,87 +86,28 @@ namespace Durin::PropertyEditor
 		FDetailMenuHost Menu;
 	};
 
-	struct FDetailColumns
+	class MDetailColumns final : public MCompoundWidget
 	{
-		std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
-		std::vector<std::shared_ptr<MWidget>> Values;
-
-		auto SetLabel(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void
-		{
-			Label = std::move(InLabel);
-			Grid->AddChild(Label, {}, {.Padding = {9, 0, 1, 0}, .Vertical = EMonaAlign::Center});
-			Handle = std::make_shared<MDetailColumnHandle>(Size);
-			Grid->AddChild(Handle, {1, 0});
-		}
-
-		auto Add(const std::shared_ptr<MWidget>& Control) -> void
-		{
-			Grid->AddChild(Control);
-			Values.push_back(Control);
-		}
-
-		static constexpr float ResetWidth = 26.f;
-
-		auto SetComponentLayout(const std::shared_ptr<MWidget>& Header, const std::shared_ptr<MWidget>& Body)
-			-> std::shared_ptr<MGridPanel>
-		{
-			Title = Header;
-			Fields = Body;
-			Line = std::make_shared<MGridPanel>();
-			Line->AddChild(Title, {}, {.Vertical = EMonaAlign::Center});
-			Line->AddChild(Fields, {1, 0});
-			return Line;
-		}
-
-		auto Arrange(float Width) -> bool
-		{
-			constexpr float SidePadding = 2;
-			bool Stack = Handle && (Width < 280 || Handle->Available(Width) < FDetailColumnSizeData::MinName + FDetailColumnSizeData::MinValue);
-			bool Reflow = false;
-			if (Line)
-			{
-				float Cell = 88.f;
-				for (const auto& Value : Values)
-					Cell = std::max(Cell, Value->GetCachedDesiredSize().x + 2 * SidePadding);
-				const float Required = Cell * Values.size() + ResetWidth;
-				const float Name = std::max(100.f, Title->GetCachedDesiredSize().x);
-				const bool Inline = Width >= Name + Required;
-				Line->SetColumnFill(0, Inline ? Name : 1.f);
-				Line->SetColumnFill(1, Inline ? Width - Name : 1.f);
-				if (InlineTitle != Inline)
-				{
-					InlineTitle = Inline;
-					Line->SetSlot(Title, {0, 0, Inline ? 1 : 2}, {.Vertical = EMonaAlign::Center});
-					Line->SetSlot(Fields, Inline ? FMonaGridCell{1, 0} : FMonaGridCell{0, 1, 2});
-					Reflow = true;
-				}
-				Stack = Width < Required;
-			}
-			if (Label && !Stack)
-			{
-				const float Share = Handle->Share(Width);
-				Grid->SetColumnFill(0, Share);
-				Grid->SetColumnFill(2, 1 - Share);
-			}
-			if (Stacked == Stack) return Reflow;
-			Stacked = Stack;
-			if (Label)
-			{
-				Handle->SetCollapsed(Stack);
-				if (Stack) Grid->SetColumnFill(0, 1);
-			}
-			for (int32 I = 0; I < int32(Values.size()); ++I)
-			{
-				if (!Label) Grid->SetColumnFill(I, 1);
-				Grid->SetSlot(Values[I], Stack ? FMonaGridCell{0, I + (Label ? 1 : 0)} : FMonaGridCell{Label ? 2 : I, 0},
-					{.Padding = {SidePadding, 1, SidePadding, 2}, .Vertical = EMonaAlign::Center});
-			}
-			return true;
-		}
+	public:
+		explicit MDetailColumns(std::shared_ptr<FDetailColumnSizeData> InSize) : Size(std::move(InSize)) {}
+		auto SetCells(std::shared_ptr<MWidget> InLabel, const std::shared_ptr<MWidget>& Value) -> void;
+		auto SetComponents(const std::shared_ptr<MWidget>& Header, const std::shared_ptr<MVerticalBox>& Body) -> void;
+		auto AddComponent(const std::shared_ptr<MWidget>& Control, const std::shared_ptr<MButton>& Reset) -> void;
+		static auto WithResetSlot(const std::shared_ptr<MWidget>& Value, const std::shared_ptr<MButton>& Reset)
+			-> std::shared_ptr<MWidget>;
 
 	private:
+		auto HasDynamicChildren() const -> bool override { return true; }
+		auto UpdateChildrenAfterLayout() -> void override;
+		auto Arrange(float Width) -> bool;
+
+		static constexpr float ResetWidth = 26.f;
+		std::shared_ptr<FDetailColumnSizeData> Size;
+		std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
+		std::vector<std::shared_ptr<MWidget>> Values;
 		std::shared_ptr<MGridPanel> Line;
-		std::shared_ptr<MWidget> Title, Fields;
+		std::shared_ptr<MWidget> Title;
+		std::shared_ptr<MVerticalBox> Fields;
 		std::optional<bool> InlineTitle;
 		std::shared_ptr<MWidget> Label;
 		std::shared_ptr<MDetailColumnHandle> Handle;

@@ -100,7 +100,6 @@ namespace Durin::MainFrame
 
         auto SetOutput() -> void
         {
-            Input->SetReadOnly(Owner.IsBusy());
             const auto* Result = !Owner.IsBusy() && Owner.Result ? &*Owner.Result : nullptr;
             Lines.clear();
             auto Append = [this](std::string_view Text) {
@@ -131,12 +130,14 @@ namespace Durin::MainFrame
             {}, {.Padding = {10, 10, 10, 4}});
         auto Row = std::make_shared<MHorizontalBox>();
         Row->AddChild(std::make_shared<MLabel>("Script path"), {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-        View->Input = std::make_shared<MEditableText>(Path, [Weak](const std::string& Value, EMonaTextCommit) {
+        auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Path; });
+        View->Input = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Value, EMonaTextCommit) {
             auto Current = Weak.lock();
             if (!Current || Current->Owner.IsBusy()) return false;
             Current->Owner.Path = Value;
             return true;
         });
+        View->Input->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Owner.IsBusy(); }, true));
         View->Input->SetToolTipText("Absolute path or path relative to the project directory");
         Row->AddChild(View->Input, FMonaBoxSize::Fill());
         View->Run = MButton::Create("Run", [Weak] {
@@ -184,7 +185,6 @@ namespace Durin::MainFrame
         if (IsBusy()) { Message = "A Python script is already running."; return false; }
         const auto Text = Script.u8string();
         Path.assign(Text.begin(), Text.end());
-        if (View) View->Input->SetText(Path);
         return Run();
     }
 
@@ -203,7 +203,6 @@ namespace Durin::MainFrame
         auto Submitted = Module->RunFileForEditor(Editor, FilePathFromUtf8(Path));
         if (!Submitted) { Message = Submitted.error(); DURIN_WARN("Python script admission failed: {}", Message); return false; }
         Job = *Submitted;
-        if (View) View->Input->SetReadOnly(true);
         Message.clear();
         return true;
     }

@@ -14,6 +14,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Widgets/MaterialParameterPanelModel.h"
 #include "Widgets/MaterialPreview.h"
+#include "Widgets/MonaAttribute.h"
 #include "Workspace/MaterialEditorWorkspace.h"
 
 namespace Durin::MaterialEditor
@@ -195,7 +196,7 @@ namespace Durin::MaterialEditor
 		auto Scroll = std::make_shared<MScrollBox>();
 		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
 		Scroll->AddChild(Statistics = MMaterialStatistics::Create(Weak));
-		Scroll->AddChild(InspectorSlot = std::make_shared<MSizeBox>());
+		Scroll->AddChild(CreateInspector());
 		auto Bar = Controls::Toolbar(Weak);
 		Bar->AddChild(MButton::Create("Compile", [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
@@ -222,10 +223,6 @@ namespace Durin::MaterialEditor
 			if (Preview) Preview->SetVisible(false);
 			return;
 		}
-		if (!Parameters || Parameters->GetInstance() != Instance || Parameters->NeedsRefresh()
-			|| ContentRevision != Instance->GetMaterialContentRevision()) BuildInspector(Instance);
-		Details->SetCollapsed(!ProfileSettings->bDetailsVisible);
-		ParameterList->SetCollapsed(!ProfileSettings->bParametersVisible);
 		if (ProfileSettings->bPreviewVisible && !Preview)
 		{
 			Preview = std::make_shared<FMaterialPreview>(GetWindowId());
@@ -244,122 +241,191 @@ namespace Durin::MaterialEditor
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
 	}
 
-	auto FMaterialInstanceEditor::BuildInspector(DMaterialInstance* Instance) -> void
+	class FMaterialInstanceEditor::MInspector final : public MVerticalBox
 	{
-		ContentRevision = Instance->GetMaterialContentRevision();
-		if (!Parameters || Parameters->GetInstance() != Instance) Parameters = std::make_shared<FMaterialParameterPanelModel>(Instance);
-		else Parameters->Refresh();
-		++RowRevision;
-		ParameterPreview = std::make_shared<FMaterialParameterPreview>(Instance);
-		const auto Current = [Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this())),
-			Revision = RowRevision]() -> std::shared_ptr<FMaterialInstanceEditor> {
-			auto Self = Weak.lock();
-			if (!Self || Revision != Self->RowRevision || !Self->Parameters || Self->Parameters->NeedsRefresh() || !Self->IsActiveEditor()
-				|| Self->IsReadOnly() || !Self->Source || Self->ContentRevision != Self->Source->GetMaterialContentRevision()) return {};
-			return Self;
+		struct FRendering
+		{
+			FObjectKey Parent;
+			FMaterialPropertyOverrides Overrides;
+			FMaterialStaticProperties Properties;
+			std::array<FObjectKey, 5> Sources;
+			std::string Error;
+			auto operator==(const FRendering&) const -> bool = default;
 		};
-		auto Body = std::make_shared<MVerticalBox>();
-		auto Panel = std::make_shared<MVerticalBox>();
-		Details = Panel;
-		Body->AddChild(Panel);
-		auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
-		Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance->GetParent(), [Current](DObject* Parent) {
-			auto Self = Current();
-			if (!Self) return false;
-			auto* Target = Self->Source.Get();
-			auto Handle = PropertyEditor::MakePropertyHandle(*Target, "Parent");
-			if (Handle->SetValue(FObjectKey(Parent)) == PropertyEditor::FPropertyAccess::Success) return true;
-			Self->SetError(Handle->GetLastError());
-			return false;
-		}, Error));
 
-		Panel->AddChild(std::make_shared<MLabel>("Rendering overrides", &FMonaStyles::Heading));
-		auto Overrides = Instance->GetPropertyOverrides();
-		auto Commit = [Current](FMaterialPropertyOverrides Next) {
-			auto Self = Current();
-			if (!Self) return false;
-			auto* Target = Self->Source.Get();
-			auto Handle = PropertyEditor::MakePropertyHandle(*Target, "PropertyOverrides");
-			if (Handle->SetValue(Next) == PropertyEditor::FPropertyAccess::Success) return true;
-			Self->SetError(Handle->GetLastError());
-			return false;
-		};
-		FResolvedMaterialProperties Resolved;
-		auto Result = ResolveMaterialProperties(*Instance, Resolved);
-		if (!Result) Panel->AddChild(std::make_shared<MWrappedLabel>(Result.error()));
-		auto Add = [&](size_t Index, std::string Label, auto Flag, auto Member, std::vector<std::string> Options = {}) {
-			using T = std::remove_cvref_t<decltype(Overrides.Values.*Member)>;
-			const T Value = (Overrides.*Flag || !Result ? Overrides.Values : Resolved.Properties).*Member;
-			auto Row = std::make_shared<MHorizontalBox>();
-			auto Toggle = MCheckBox::Create(Label, Overrides.*Flag, [=](bool Enabled) mutable {
-				Overrides.*Flag = Enabled;
-				Commit(Overrides);
-			});
-			Toggle->SetName(FName("Override " + Label));
-			Row->AddChild(Toggle, FMonaBoxSize::Fill());
-			auto Write = [=](auto Next) mutable {
-				Overrides.Values.*Member = static_cast<T>(Next);
-				return Commit(Overrides);
+		std::weak_ptr<FMaterialInstanceEditor> Owner;
+		std::shared_ptr<MSizeBox> Details = std::make_shared<MSizeBox>();
+		std::shared_ptr<MSizeBox> Parameters = std::make_shared<MSizeBox>();
+		std::optional<FRendering> Rendering;
+		uint64 ContentRevision = 0;
+
+		auto Guard(const std::shared_ptr<MVerticalBox>& Panel)
+		{
+			return [Weak = std::weak_ptr(std::static_pointer_cast<MInspector>(shared_from_this())),
+				Section = std::weak_ptr(Panel)]() -> std::shared_ptr<FMaterialInstanceEditor> {
+				auto Self = Weak.lock();
+				auto Row = Section.lock();
+				if (!Self || !Row || !Row->IsMounted()) return {};
+				auto Editor = Self->Owner.lock();
+				if (!Editor || !Editor->IsActiveEditor() || Editor->IsReadOnly() || !Editor->Source || !Editor->Parameters
+					|| Editor->Parameters->GetInstance() != Editor->Source.Get() || Editor->Parameters->NeedsRefresh()
+					|| Self->ContentRevision != Editor->Source->GetMaterialContentRevision()) return {};
+				return Editor;
 			};
-			std::shared_ptr<MWidget> Field;
-			if constexpr (std::same_as<T, bool>) Field = MCheckBox::Create("Enabled", Value, Write);
-			else if constexpr (std::is_enum_v<T>) Field = Controls::Choice(Label, Options, size_t(Value), Write);
-			else Field = Controls::Number("", Value, Write);
-			Field->SetEnabled(Overrides.*Flag);
-			Row->AddChild(Field, FMonaBoxSize::Fill());
-			Panel->AddChild(Row);
-			if (Result && !(Overrides.*Flag))
-				if (auto* Owner = Resolved.Sources[Index].ResolveObjectPtr())
-					Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Owner->GetName(), &FMonaStyles::Caption));
-		};
-		using O = FMaterialPropertyOverrides;
-		using V = decltype(Overrides.Values);
-		Add(0, "Blend mode", &O::bOverrideBlendMode, &V::BlendMode, {"Opaque", "Masked", "Translucent"});
-		Add(1, "Shading model", &O::bOverrideShadingModel, &V::ShadingModel, {"Default lit", "Unlit", "Clear coat", "Single layer water"});
-		Add(2, "Mask threshold", &O::bOverrideOpacityMaskThreshold, &V::OpacityMaskThreshold);
-		Add(3, "Two sided", &O::bOverrideTwoSided, &V::bTwoSided);
-		Add(4, "Depth write", &O::bOverrideDepthWritePolicy, &V::DepthWritePolicy, {"Automatic", "Enabled", "Disabled"});
+		}
 
-		Panel = std::make_shared<MVerticalBox>();
-		ParameterList = Panel;
-		Body->AddChild(Panel);
-		Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
-		const auto& Entries = Parameters->GetEntries();
-		FMaterialParameterGroup Root;
-		for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
-		auto AddEntry = [&](const FMaterialParameterPanelEntry& Entry) {
-			auto Label = Entry.ParameterInfo.Name.ToString();
-			if (Entry.bOrphan)
-			{
-				Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry, Error] {
-					if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
-				}));
-				return;
-			}
-			if (!Entry.Definition) return;
-			if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
-			auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry, Error](bool Enabled) {
-				if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
-			});
-			Toggle->SetEnabled(Entry.bCanOverride);
-			Panel->AddChild(Toggle);
-			if (!Entry.bHasLocalOverride && Entry.Source)
-				Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Entry.Source->GetName()));
-			auto Fields = std::make_shared<MVerticalBox>();
-			Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
+		auto BuildRendering(DMaterialInstance& Instance, const FRendering& State) -> void
+		{
+			auto Panel = std::make_shared<MVerticalBox>();
+			auto Current = Guard(Panel);
+			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
+			Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance.GetParent(), [Current](DObject* Parent) {
 				auto Self = Current();
-				return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
-			}, Error, ParameterPreview);
-			Fields->SetEnabled(Entry.bHasLocalOverride);
-			Panel->AddChild(Fields);
-		};
-		auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
-			if (!Group.Path.empty()) Panel->AddChild(std::make_shared<MLabel>(Group.Path, &FMonaStyles::Heading));
-			for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
-			for (const auto& Child : Group.Children) Visit(Visit, Child);
-		};
-		AddGroup(AddGroup, Root);
-		Body->SetEnabled(!IsReadOnly());
-		InspectorSlot->SetContent(Body);
+				if (!Self) return false;
+				auto* Target = Self->Source.Get();
+				auto Handle = PropertyEditor::MakePropertyHandle(*Target, "Parent");
+				if (Handle->SetValue(FObjectKey(Parent)) == PropertyEditor::FPropertyAccess::Success) return true;
+				Self->SetError(Handle->GetLastError());
+				return false;
+			}, Error));
+
+			Panel->AddChild(std::make_shared<MLabel>("Rendering overrides", &FMonaStyles::Heading));
+			auto Overrides = State.Overrides;
+			auto Commit = [Current](FMaterialPropertyOverrides Next) {
+				auto Self = Current();
+				if (!Self) return false;
+				auto* Target = Self->Source.Get();
+				auto Handle = PropertyEditor::MakePropertyHandle(*Target, "PropertyOverrides");
+				if (Handle->SetValue(Next) == PropertyEditor::FPropertyAccess::Success) return true;
+				Self->SetError(Handle->GetLastError());
+				return false;
+			};
+			if (!State.Error.empty()) Panel->AddChild(std::make_shared<MWrappedLabel>(State.Error));
+			auto Add = [&](size_t Index, std::string Label, auto Flag, auto Member, std::vector<std::string> Options = {}) {
+				using T = std::remove_cvref_t<decltype(Overrides.Values.*Member)>;
+				const T Value = (Overrides.*Flag || !State.Error.empty() ? Overrides.Values : State.Properties).*Member;
+				auto Row = std::make_shared<MHorizontalBox>();
+				auto Toggle = MCheckBox::Create(Label, Overrides.*Flag, [=](bool Enabled) mutable {
+					Overrides.*Flag = Enabled;
+					Commit(Overrides);
+				});
+				Toggle->SetName(FName("Override " + Label));
+				Row->AddChild(Toggle, FMonaBoxSize::Fill());
+				auto Write = [=](auto Next) mutable {
+					Overrides.Values.*Member = static_cast<T>(Next);
+					return Commit(Overrides);
+				};
+				std::shared_ptr<MWidget> Field;
+				if constexpr (std::same_as<T, bool>) Field = MCheckBox::Create("Enabled", Value, Write);
+				else if constexpr (std::is_enum_v<T>) Field = Controls::Choice(Label, Options, size_t(Value), Write);
+				else Field = Controls::Number("", Value, Write);
+				Field->SetEnabled(Overrides.*Flag);
+				Row->AddChild(Field, FMonaBoxSize::Fill());
+				Panel->AddChild(Row);
+				if (State.Error.empty() && !(Overrides.*Flag))
+					if (auto* Source = State.Sources[Index].ResolveObjectPtr())
+						Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Source->GetName(), &FMonaStyles::Caption));
+			};
+			using O = FMaterialPropertyOverrides;
+			using V = decltype(Overrides.Values);
+			Add(0, "Blend mode", &O::bOverrideBlendMode, &V::BlendMode, {"Opaque", "Masked", "Translucent"});
+			Add(1, "Shading model", &O::bOverrideShadingModel, &V::ShadingModel, {"Default lit", "Unlit", "Clear coat", "Single layer water"});
+			Add(2, "Mask threshold", &O::bOverrideOpacityMaskThreshold, &V::OpacityMaskThreshold);
+			Add(3, "Two sided", &O::bOverrideTwoSided, &V::bTwoSided);
+			Add(4, "Depth write", &O::bOverrideDepthWritePolicy, &V::DepthWritePolicy, {"Automatic", "Enabled", "Disabled"});
+			Details->SetContent(Panel);
+		}
+
+		auto BuildParameters(FMaterialInstanceEditor& Editor) -> void
+		{
+			auto Panel = std::make_shared<MVerticalBox>();
+			auto Current = Guard(Panel);
+			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
+			Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
+			const auto& Entries = Editor.Parameters->GetEntries();
+			FMaterialParameterGroup Root;
+			for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
+			auto AddEntry = [&](const FMaterialParameterPanelEntry& Entry) {
+				auto Label = Entry.ParameterInfo.Name.ToString();
+				if (Entry.bOrphan)
+				{
+					Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry, Error] {
+						if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
+					}));
+					return;
+				}
+				if (!Entry.Definition) return;
+				if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
+				auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry, Error](bool Enabled) {
+					if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
+				});
+				Toggle->SetEnabled(Entry.bCanOverride);
+				Panel->AddChild(Toggle);
+				if (!Entry.bHasLocalOverride && Entry.Source)
+					Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Entry.Source->GetName()));
+				auto Fields = std::make_shared<MVerticalBox>();
+				Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
+					auto Self = Current();
+					return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
+				}, Error, Editor.ParameterPreview);
+				Fields->SetEnabled(Entry.bHasLocalOverride);
+				Panel->AddChild(Fields);
+			};
+			auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
+				if (!Group.Path.empty()) Panel->AddChild(std::make_shared<MLabel>(Group.Path, &FMonaStyles::Heading));
+				for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
+				for (const auto& Child : Group.Children) Visit(Visit, Child);
+			};
+			AddGroup(AddGroup, Root);
+			Parameters->SetContent(Panel);
+		}
+
+		auto CanTick() const -> bool override { return true; }
+		auto Tick(const FMonaGeometry&, double, float) -> void override
+		{
+			auto Editor = Owner.lock();
+			auto* Instance = Editor ? Editor->Source.Get() : nullptr;
+			if (!Instance || Instance != Editor->GetPresentedAsset()) return;
+			auto& Model = Editor->Parameters;
+			const bool Changed = !Model || Model->GetInstance() != Instance;
+			const bool RefreshParameters = Changed || Model->NeedsRefresh();
+			if (!RefreshParameters && ContentRevision == Instance->GetMaterialContentRevision()) return;
+			ContentRevision = Instance->GetMaterialContentRevision();
+			if (Changed) Model = std::make_shared<FMaterialParameterPanelModel>(Instance);
+			else Model->Refresh();
+
+			FResolvedMaterialProperties Resolved;
+			auto Result = ResolveMaterialProperties(*Instance, Resolved);
+			FRendering Next{FObjectKey(Instance->GetParent()), Instance->GetPropertyOverrides(), Resolved.Properties,
+				Resolved.Sources, Result ? std::string{} : Result.error()};
+			if (Changed || Rendering != Next)
+			{
+				Rendering = std::move(Next);
+				BuildRendering(*Instance, *Rendering);
+			}
+			if (RefreshParameters)
+			{
+				Editor->ParameterPreview = std::make_shared<FMaterialParameterPreview>(Instance);
+				BuildParameters(*Editor);
+			}
+		}
+
+	public:
+		auto Initialize(std::weak_ptr<FMaterialInstanceEditor> Weak) -> void
+		{
+			Owner = Weak;
+			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
+			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
+			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
+			AddChild(Details);
+			AddChild(Parameters);
+		}
+	};
+
+	auto FMaterialInstanceEditor::CreateInspector() -> std::shared_ptr<MWidget>
+	{
+		auto Inspector = std::make_shared<MInspector>();
+		Inspector->Initialize(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
+		return Inspector;
 	}
 }

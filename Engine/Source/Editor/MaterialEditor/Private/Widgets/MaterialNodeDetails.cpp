@@ -175,8 +175,7 @@ namespace Durin::MaterialEditor::Controls
 					auto* Live = Cast<DMaterialExpressionCollectionParameter>(Node.GetMaterialExpression());
 					return SetCollectionInput(Node, Live ? Live->Collection.Get() : nullptr, Ids[Selected]);
 				});
-			});
-			if (!Selector->GetSelection()) Selector->SetSelection({}, "Missing parameter");
+			}, "Missing parameter");
 			Panel.AddChild(Selector);
 		}
 

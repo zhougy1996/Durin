@@ -320,6 +320,7 @@ namespace Durin
 			std::shared_ptr<MDockStack> Stack;
 			std::shared_ptr<MSplitter> Split;
 			EKind Kind = EKind::Stack;
+			double FirstShare = .5;
 			std::array<std::shared_ptr<MSizeBox>, 2> Slots;
 			std::array<std::shared_ptr<FBranch>, 2> Children;
 
@@ -331,9 +332,8 @@ namespace Durin
 			auto GatherPersistentLayout() const -> FNode
 			{
 				if (Stack) return Stack->GatherPersistentLayout();
-				// Read committed coefficients, never the temporary drag or pixel allocation.
-				const double First = *Split->GetShare(0), Second = *Split->GetShare(1);
-				return Dock::Split(Kind, First / (First + Second),
+				// Preserve the saved double until the splitter commits a resize.
+				return Dock::Split(Kind, FirstShare,
 					Children[0]->GatherPersistentLayout(), Children[1]->GatherPersistentLayout());
 			}
 			template<class Visitor>
@@ -490,6 +490,7 @@ namespace Durin
 		{
 			auto Branch = std::make_shared<FBranch>();
 			Branch->Kind = Kind;
+			Branch->FirstShare = First;
 			Branch->Children = {Left, Right};
 			for (size_t I = 0; I < 2; ++I)
 			{
@@ -502,7 +503,8 @@ namespace Durin
 				[Area = DockArea, Owner = std::weak_ptr(Branch)](size_t A, float L, size_t B, float R) {
 					auto Tabs = ManagerOf(Area);
 					auto Parent = Owner.lock();
-					if (!Tabs || !Parent) return;
+					if (!Tabs || !Parent || L + R <= 0) return;
+					Parent->FirstShare = double(L) / (double(L) + R);
 					Parent->Split->SetShare(A, L);
 					Parent->Split->SetShare(B, R);
 					Tabs->RequestSavePersistentLayout();

@@ -53,7 +53,6 @@ namespace Durin::MaterialEditor
 		auto OnAssetReloaded(DObject& Asset) -> void override;
 		std::shared_ptr<MSizeBox> PreviewSlot;
 		std::shared_ptr<FMaterialParameterPreview> ParameterPreview;
-		std::shared_ptr<MSizeBox> InspectorSlot;
 		std::shared_ptr<MLabel> Status;
 		auto ReleasePreview() -> void;
 		auto GetPreferencesPageId() const -> std::string;
@@ -61,10 +60,8 @@ namespace Durin::MaterialEditor
 		FAssetEditorSession EditorSession;
 		TStrongObjectPtr<DMaterialInstance> Source;
 		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
-		uint64 RowRevision = 0;
-		uint64 ContentRevision = 0;
-		std::shared_ptr<MVerticalBox> Details, ParameterList;
-		auto BuildInspector(DMaterialInstance* Instance) -> void;
+		class MInspector;
+		auto CreateInspector() -> std::shared_ptr<MWidget>;
 		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<FMaterialPreview> Preview;

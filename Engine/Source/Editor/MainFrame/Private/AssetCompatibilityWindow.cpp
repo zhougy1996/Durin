@@ -100,12 +100,21 @@ namespace Durin::MainFrame
 		std::function<void()> Close;
 		bool Confirming = false;
 		bool PreviewDirty = true;
-		bool UpdatePending = false;
-		std::shared_ptr<MVerticalBox> Root, Results, Preview, Confirmation;
-		std::shared_ptr<MButton> Check, Later, Cancel, Plan, Report, CopyResult, CopyDetails, Browse, Review, Replan, Apply;
-		std::shared_ptr<MLabel> Progress, Summary, Message, Details, PlanSummary, Warning, Question;
+		struct MWindowContent final : MVerticalBox
+		{
+			std::weak_ptr<FView> View;
+			using MWidget::RequestWidgetUpdate;
+			auto OnRootChanged() -> void override { if (IsMounted()) RequestWidgetUpdate(); }
+			auto OnWidgetUpdate() -> void override
+			{
+				if (auto V = View.lock()) V->Update();
+			}
+		};
+		std::shared_ptr<MWindowContent> Root;
+		std::shared_ptr<MVerticalBox> Results, Preview, Confirmation;
+		std::shared_ptr<MButton> CopyDetails, Browse;
+		std::shared_ptr<MLabel> Progress, Summary, Message, Details, PlanSummary, Question;
 		std::shared_ptr<MListView> List, Packages;
-		std::shared_ptr<MCheckBox> ShowAll;
 		bool RowsDirty = true;
 		std::vector<size_t> Indices;
 		size_t Recommended = 0;
@@ -117,7 +126,7 @@ namespace Durin::MainFrame
 					if (auto V = Weak.lock())
 					{
 						Execute(*V);
-						V->Update();
+						V->Root->RequestWidgetUpdate();
 					}
 				});
 			});
@@ -126,27 +135,19 @@ namespace Durin::MainFrame
 		auto InvalidateRows() -> void
 		{
 			RowsDirty = true;
-			RequestUpdate();
-		}
-
-		auto RequestUpdate() -> void
-		{
-			if (UpdatePending) return;
-			UpdatePending = true;
-			Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
-				if (auto V = Weak.lock(); V && V->UpdatePending) V->Update();
-			});
+			Root->RequestWidgetUpdate();
 		}
 
 		auto CatalogChanged(const FContentChangeBatch&) -> void
 		{
-			if (Owner.ReconciledCatalogRevision && Owner.ReconciledCatalogRevision != GetAssetCatalogRevision()) RequestUpdate();
+			if (Owner.ReconciledCatalogRevision && Owner.ReconciledCatalogRevision != GetAssetCatalogRevision()) Root->RequestWidgetUpdate();
 		}
 
 		auto Build() -> void
 		{
 			const auto Weak = weak_from_this();
-			Root = std::make_shared<MVerticalBox>();
+			Root = std::make_shared<MWindowContent>();
+			Root->View = Weak;
 			Results = std::make_shared<MVerticalBox>();
 			Preview = std::make_shared<MVerticalBox>();
 			Confirmation = std::make_shared<MVerticalBox>();
@@ -154,12 +155,12 @@ namespace Durin::MainFrame
 				Root->AddChild(Page, FMonaBoxSize::Fill(), {.Padding = {12, 10, 12, 10}});
 
 			auto Tools = std::make_shared<MHorizontalBox>();
-			Check = Button("Check Project Assets", [](FView& V) { V.Owner.RunAudit(); });
+			auto Check = Button("Check Project Assets", [](FView& V) { V.Owner.RunAudit(); });
 			Check->SetStyleRole(&FMonaStyles::Primary);
 			Tools->AddChild(Check);
 			Progress = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 			Tools->AddChild(Progress, FMonaBoxSize::Fill(), {.Padding = {10, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-			Cancel = MButton::Create("Cancel Check", [Weak] {
+			auto Cancel = MButton::Create("Cancel Check", [Weak] {
 				if (auto V = Weak.lock())
 				{
 					if (V->Owner.PendingMaintenancePlan) V->Owner.bCancelMaintenance = true;
@@ -167,9 +168,25 @@ namespace Durin::MainFrame
 				}
 			});
 			Tools->AddChild(Cancel);
-			Later = MButton::Create("Later", [Weak] {
+			auto Later = MButton::Create("Later", [Weak] {
 				if (auto V = Weak.lock(); V && V->Close) V->Close();
 			});
+			auto Idle = TAttribute<bool>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && !V->Owner.PendingMaintenancePlan && V->Owner.Audit.GetState() != EAssetCompatibilityAuditState::Running;
+			});
+			Check->SetEnabled(Idle);
+			Cancel->SetCollapsed(Idle);
+			Check->SetText(TAttribute<std::string>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && V->Owner.Audit.GetState() == EAssetCompatibilityAuditState::Idle ? "Check Project Assets" : "Check Again";
+			}));
+			auto Applying = TAttribute<bool>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && V->Owner.PendingMaintenancePlan.has_value();
+			});
+			Cancel->SetText(Applying.Transform([](bool Active) -> std::string { return Active ? "Cancel Upgrade" : "Cancel Check"; }));
+			Later->SetText(Applying.Transform([](bool Active) -> std::string { return Active ? "Cancel and Close" : "Later"; }));
 			Tools->AddChild(Later, {}, {.Padding = {6, 0, 0, 0}});
 			Results->AddChild(Tools);
 			Summary = std::make_shared<MEllipsisLabel>("");
@@ -178,7 +195,10 @@ namespace Durin::MainFrame
 			Results->AddChild(Message, {}, {.Padding = {0, 0, 0, 4}});
 			auto Panes = std::make_shared<MHorizontalBox>();
 			auto Left = std::make_shared<MVerticalBox>();
-			ShowAll = MCheckBox::Create("Show unchanged assets", Owner.bShowUnchangedAssets, [Weak](bool Show) {
+			auto ShowAll = MCheckBox::Create("Show unchanged assets", TAttribute<std::optional<bool>>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && V->Owner.bShowUnchangedAssets;
+			}), [Weak](bool Show) {
 				if (auto V = Weak.lock())
 				{
 					V->Owner.bShowUnchangedAssets = Show;
@@ -234,16 +254,24 @@ namespace Durin::MainFrame
 			Results->AddChild(Panes, FMonaBoxSize::Fill());
 
 			auto Footer = std::make_shared<MHorizontalBox>();
-			Report = MButton::Create("Copy Check Report", [Weak] {
+			auto Report = MButton::Create("Copy Check Report", [Weak] {
 				if (auto V = Weak.lock()) Clipboard::Copy(FormatAssetCompatibilityAuditReport(V->Owner.Audit.GetPresentationRecords()));
 			});
-			CopyResult = MButton::Create("Copy Upgrade Result", [Weak] {
+			auto CopyResult = MButton::Create("Copy Upgrade Result", [Weak] {
 				if (auto V = Weak.lock()) Clipboard::Copy(V->Owner.MaintenanceMessage);
 			});
+			Report->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return V && !V->Owner.Audit.GetPresentationRecords().empty();
+			}));
+			CopyResult->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
+				auto V = Weak.lock();
+				return !V || V->Owner.MaintenanceMessage.empty();
+			}));
 			Footer->AddChild(Report);
 			Footer->AddChild(CopyResult, {}, {.Padding = {6, 0, 0, 0}});
 			Footer->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
-			Plan = Button("Preview Recommended Upgrades", [](FView& V) { V.Owner.PreviewCanonicalResave(); });
+			auto Plan = Button("Preview Recommended Upgrades", [](FView& V) { V.Owner.PreviewCanonicalResave(); });
 			Plan->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
 				auto V = Weak.lock();
 				return V && V->Recommended && !V->Owner.PendingMaintenancePlan && V->Owner.CanWrite()
@@ -259,7 +287,7 @@ namespace Durin::MainFrame
 			const auto Weak = weak_from_this();
 			PlanSummary = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Heading);
 			Preview->AddChild(PlanSummary);
-			Warning = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+			auto Warning = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
 			Preview->AddChild(Warning);
 			Packages = std::make_shared<MListView>(52.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
@@ -280,10 +308,10 @@ namespace Durin::MainFrame
 				if (auto V = Weak.lock(); V && V->Owner.PreviewMaintenancePlan)
 					Clipboard::Copy(SerializeAssetCanonicalResavePlanReport(*V->Owner.PreviewMaintenancePlan));
 			}), {}, {.Padding = {6, 0, 6, 0}});
-			Replan = Button("Re-plan", [](FView& V) { V.Owner.PreviewCanonicalResave(); });
+			auto Replan = Button("Re-plan", [](FView& V) { V.Owner.PreviewCanonicalResave(); });
 			Actions->AddChild(Replan);
 			Actions->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
-			Review = Button("Apply...", [](FView& V) { V.Confirming = V.Owner.CanApply(); });
+			auto Review = Button("Apply...", [](FView& V) { V.Confirming = V.Owner.CanApply(); });
 			Actions->AddChild(Review);
 			Preview->AddChild(Actions);
 
@@ -294,7 +322,7 @@ namespace Durin::MainFrame
 				"Cancelling stops before the next package. Completed changes remain on disk."), {}, {.Padding = {0, 10, 0, 16}});
 			auto Choice = std::make_shared<MHorizontalBox>();
 			Choice->AddChild(Button("Cancel", [](FView& V) { V.Confirming = false; }));
-			Apply = Button("Apply", [](FView& V) {
+			auto Apply = Button("Apply", [](FView& V) {
 				if (std::exchange(V.Confirming, false)) V.Owner.BeginCanonicalResave();
 			});
 			Choice->AddChild(Apply, {}, {.Padding = {8, 0, 0, 0}});
@@ -362,7 +390,6 @@ namespace Durin::MainFrame
 					|| R.Compatibility != EAssetPackageCompatibility::Compatible
 					|| R.Freshness != EAssetCompatibilityFreshness::Current) Indices.push_back(I);
 			}
-			ShowAll->SetChecked(Owner.bShowUnchangedAssets);
 			List->RefreshItems(static_cast<int32>(Indices.size()));
 			Summary->SetText(std::format("Recommended {}   Incompatible {}   Unsupported {}   Failed {}   Stale {}",
 				Recommended, Counts.Incompatible, Counts.Unsupported, Counts.Failed, Counts.Stale));
@@ -372,7 +399,6 @@ namespace Durin::MainFrame
 		auto Update() -> void
 		{
 			Owner.ReconcileCatalog();
-			UpdatePending = false;
 			const auto& PlanData = Owner.PreviewMaintenancePlan;
 			if (PlanData && PreviewDirty)
 			{
@@ -394,11 +420,6 @@ namespace Durin::MainFrame
 			const auto State = Audit.GetState();
 			const bool Checking = State == EAssetCompatibilityAuditState::Running;
 			const bool Applying = Owner.PendingMaintenancePlan.has_value();
-			Check->SetText(State == EAssetCompatibilityAuditState::Idle ? "Check Project Assets" : "Check Again");
-			Check->SetEnabled(!Checking && !Applying);
-			Cancel->SetCollapsed(!Checking && !Applying);
-			Cancel->SetText(Applying ? "Cancel Upgrade" : "Cancel Check");
-			Later->SetText(Applying ? "Cancel and Close" : "Later");
 			if (Checking)
 			{
 				const auto P = Audit.GetProgress();
@@ -411,8 +432,6 @@ namespace Durin::MainFrame
 			else Progress->SetText(StateName(State));
 
 			const bool Completed = State == EAssetCompatibilityAuditState::Completed;
-			Report->SetEnabled(!Audit.GetPresentationRecords().empty());
-			CopyResult->SetCollapsed(Owner.MaintenanceMessage.empty());
 			std::string Info = Owner.WindowMessage;
 			if (Info.empty() && !Owner.MaintenanceMessage.empty()) Info = Owner.MaintenanceMessage.substr(0, Owner.MaintenanceMessage.find('\n'));
 			if (Info.empty() && State == EAssetCompatibilityAuditState::Failed) Info = Audit.GetFailure();
@@ -437,7 +456,6 @@ namespace Durin::MainFrame
 			View->Build();
 			Audit.OnPresentationChanged.AddSP(View, &FView::InvalidateRows);
 			OnAssetQueryChanged().AddSP(View, &FView::CatalogChanged);
-			View->Update();
 		}
 		return View->Root;
 	}
@@ -453,7 +471,7 @@ namespace Durin::MainFrame
 		{
 			if (!CanWrite()) bCancelMaintenance = true;
 			TickCanonicalResave();
-			if (View) View->RequestUpdate();
+			if (View) View->Root->RequestWidgetUpdate();
 		}
 		else Audit.DrainMailbox();
 	}

@@ -21,7 +21,7 @@ namespace Durin
 			-> std::shared_ptr<const FMonaTextLayout>;
 		explicit MTextBlock(TAttribute<std::string> Value) { MTextBlock::SetText(std::move(Value)); }
 		MONA_API virtual auto SetText(TAttribute<std::string> Value) -> void;
-		auto GetText() const -> const std::string& { return Text.Get(); }
+		auto GetText() const -> const std::string& { return Text; }
 
 	protected:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
@@ -30,13 +30,14 @@ namespace Durin
 		auto GetStyle() const -> const FMonaLabelStyle& { return Style; }
 		MONA_API auto PaintText(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const std::shared_ptr<const FMonaTextLayout>& Run) const -> void;
+		MONA_API auto ApplyText(std::string Value) -> void;
 		virtual auto OnTextUpdated() -> void {}
 		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
 	private:
 		// Only labels that shorten text need cluster boundaries alongside the layout.
 		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
-		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::MeasureLeaf> Text;
+		std::string Text;
 		FMonaLabelStyle Style;
 		mutable std::shared_ptr<const FMonaTextLayout> Layout;
 	};
@@ -357,9 +358,19 @@ namespace Durin
 	class MComboBox final : public MMenuAnchor
 	{
 	public:
+		struct FArguments
+		{
+			MONA_ARGUMENT(std::string, Caption)
+			MONA_ARGUMENT(std::vector<std::string>, Options)
+			MONA_ATTRIBUTE(std::optional<size_t>, Selection)
+			MONA_ATTRIBUTE(std::string, FallbackText)
+			MONA_EVENT(FSelect, OnSelect)
+			MONA_ARGUMENT(std::optional<FMonaComboStyle>, Style)
+		};
+		MONA_API static auto Create(FArguments Args) -> std::shared_ptr<MComboBox>;
 		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
 			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
-		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
+		MONA_API auto SetSelection(TAttribute<std::optional<size_t>> Index, TAttribute<std::string> FallbackText = {}) -> void;
 		// Opt in for short, fixed option sets in auto-sized toolbars.
 		MONA_API auto SetFitOptions(bool Enabled) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected.Get(); }
@@ -373,7 +384,7 @@ namespace Durin
 			float Scale = 0, Width = 0;
 		};
 		std::unique_ptr<FOptionMeasure> OptionMeasure;
-		std::string Unknown;
+		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Fallback;
 	};
 
 	enum class EMonaTextCommit { Enter, FocusTransfer, Accept };
@@ -392,7 +403,7 @@ namespace Durin
 		MONA_API auto HasValidationError() const -> bool;
 
 	protected:
-		MTextEntry(std::string Text, std::optional<FMonaEditableStyle> Style)
+		MTextEntry(TAttribute<std::string> Text, std::optional<FMonaEditableStyle> Style)
 			: TMonaStyled(std::move(Text)) { InitializeStyle(std::move(Style)); }
 		MONA_API auto ApplyStyle(const FMonaEditableStyle& Style) -> void override;
 		FMonaEditableStyle EditStyle;
@@ -415,9 +426,9 @@ namespace Durin
 	{
 	public:
 		using FCommit = std::function<bool(const std::string&, EMonaTextCommit)>;
-		MONA_API MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
+		MONA_API MEditableText(TAttribute<std::string> Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
 		MONA_API auto SetText(TAttribute<std::string> Value) -> void override;
-		MONA_API auto SetReadOnly(bool ReadOnly) -> void;
+		MONA_API auto SetReadOnly(TAttribute<bool> ReadOnly) -> void;
 		// External resets must discard a draft even when the committed text is unchanged.
 		MONA_API auto ResetText(std::string Value) -> void;
 		// Explicit submit or cancel only. Focus transfers already have a destination.
@@ -425,7 +436,7 @@ namespace Durin
 		auto SetBubbleUnchangedEscape(bool Value) -> void { bBubbleUnchangedEscape = Value; }
 
 	protected:
-		auto SupportsKeyboardFocus() const -> bool override { return !bReadOnly; }
+		auto SupportsKeyboardFocus() const -> bool override { return !ReadOnly.Get(); }
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool override;
@@ -435,7 +446,7 @@ namespace Durin
 		FCommit Commit;
 		std::function<void()> OnEditFinished;
 		bool bBubbleUnchangedEscape = false;
-		bool bReadOnly = false;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Paint> ReadOnly;
 	};
 
 	enum class EMonaEdit { Begin, Preview, PreviewText, Commit, Cancel };
@@ -459,18 +470,20 @@ namespace Durin
 
 	public:
 		using FEdit = std::function<void(EMonaEdit, int32)>;
-		MONA_API static auto Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
+		MONA_API static auto Create(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
 			-> std::shared_ptr<MNumericDrag>;
 		using FNumericEdit = std::function<std::optional<FNumericValue>(EMonaEdit, FNumericValue)>;
-		MONA_API static auto Create(FNumericValue Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
+		MONA_API static auto Create(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
 			-> std::shared_ptr<MNumericDrag>;
 		// Only detached, idle controls may switch editing targets.
-		MONA_API auto RebindNumber(FNumericValue Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
+		MONA_API auto RebindNumber(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
 		auto GetNumber() const -> double { return Value.AsDouble(); }
 		auto GetNumericValue() const -> FNumericValue { return Value; }
-		MONA_API auto SetNumber(FNumericValue NewValue) -> void;
-		// Keep the input type but require an explicit text proposal for mixed values.
-		MONA_API auto SetUndetermined(std::string Label) -> void;
+		MONA_API auto SetNumber(TAttribute<FNumericValue> NewValue) -> void;
+		// An empty value keeps the input type but requires an explicit text proposal.
+		MONA_API auto SetOptionalNumber(TAttribute<std::optional<FNumericValue>> Source, std::string MixedLabel) -> void;
+		auto SetUndetermined(std::string Label) -> void { SetOptionalNumber({}, std::move(Label)); }
+		auto IsUndetermined() const -> bool { return !Undetermined.empty(); }
 		MONA_API auto GetValue() const -> int32;
 		MONA_API auto SetValue(int32 NewValue) -> void;
 		MONA_API auto IsEditingText() const -> bool;
@@ -494,6 +507,7 @@ namespace Durin
 		FMonaBrush Range;
 		FMonaFrameStyle Frame;
 		auto Stepped(double Steps) const -> FNumericValue;
+		auto ApplyNumber(FNumericValue Next) -> void;
 		auto Display(FNumericValue Next) -> void;
 		auto Preview(FNumericValue Next, EMonaEdit Phase = EMonaEdit::Preview) -> bool;
 		auto Finish(bool bAccept) -> void;

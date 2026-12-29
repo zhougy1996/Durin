@@ -169,7 +169,7 @@ namespace Durin::TextureEditor
 	{
 		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
 		if (auto* Texture = Cast<DTexture>(GetPresentedAsset()))
-			WorkspaceView->ObserveBuild(*this, *Texture);
+			WorkspaceView->ObservePreview(*this, *Texture);
 	}
 
 	auto FTextureEditorToolkit::ResetLayout() -> void

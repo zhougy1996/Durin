@@ -299,8 +299,8 @@ namespace Durin
 		}
 	}
 
-	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)
-		: MTextEntry(SingleLine(std::move(Initial)), std::move(Style)), Commit(std::move(OnCommit)) {}
+	MEditableText::MEditableText(TAttribute<std::string> Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)
+		: MTextEntry(std::move(Initial).Transform(SingleLine), std::move(Style)), Commit(std::move(OnCommit)) {}
 
 	auto MEditableText::SetText(TAttribute<std::string> Value) -> void
 	{
@@ -321,17 +321,16 @@ namespace Durin
 		if (IsEditingText()) CancelText();
 	}
 
-	auto MEditableText::SetReadOnly(bool ReadOnly) -> void
+	auto MEditableText::SetReadOnly(TAttribute<bool> Value) -> void
 	{
-		if (!CanChange() || bReadOnly == ReadOnly) return;
-		bReadOnly = ReadOnly;
-		if (ReadOnly && IsEditingText()) CancelText();
-		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		ReadOnly.Assign(*this, std::move(Value), [this](bool Locked) {
+			if (Locked && IsEditingText()) CancelText();
+		});
 	}
 
 	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (bReadOnly) return {};
+		if (ReadOnly.Get()) return {};
 		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetCurrentText() == GetText()) return {};
 		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
 			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
@@ -346,7 +345,7 @@ namespace Durin
 	auto MEditableText::AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool
 	{
 		if (Commit && !Commit(Text, Reason)) return false;
-		if (IsEditingText()) SetText(Text);
+		if (IsEditingText()) ApplyText(Text);
 		return true;
 	}
 
@@ -354,6 +353,6 @@ namespace Durin
 	{
 		MTextEntry::OnPaint(Out, Bounds, Clip);
 		if (HasFocus() && !IsEditingText()) EditStyle.Frame.PaintFocus(Out, Bounds, Clip, true);
-		if (bReadOnly) EditStyle.ReadOnly.PaintLeft(Out, Bounds, Clip);
+		if (ReadOnly.Get()) EditStyle.ReadOnly.PaintLeft(Out, Bounds, Clip);
 	}
 }

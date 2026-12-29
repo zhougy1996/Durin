@@ -81,6 +81,10 @@ namespace Durin
 			-> std::shared_ptr<IDetailLayoutBuilder> = 0;
 	};
 
+	// Regenerate bindings and reflected children on the first layout's existing nodes.
+	// The returned span borrows the layout until its filter or selection changes.
+	DURINED_API auto GenerateDetailNodes(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> FDetailTreeNodes;
+
 	DURINED_API auto CreateDetailLayoutBuilder(std::string_view SearchText = {}, std::shared_ptr<IDetailHostContext> Host = {})
 		-> std::shared_ptr<IDetailLayoutBuilder>;
 }

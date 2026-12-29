@@ -62,7 +62,7 @@ namespace Durin
 	auto FDetailItemNode::GetChildren() const -> FDetailTreeNodes
 	{
 		if (const auto* Child = std::get_if<FChildLayoutRow>(&Content)) return Child->Layout->GetRootTreeNodes();
-		return {};
+		return ChildNodes;
 	}
 
 	auto FDetailItemNode::GetWidgetRow() const -> const FDetailWidgetRow*
@@ -75,6 +75,7 @@ namespace Durin
 	auto FDetailItemNode::GetObject() const -> DObject*
 	{
 		if (const auto* Field = std::get_if<FDetailPropertyRow>(&Content)) return Field->Object;
+		if (Editor) return Editor->Owner.Get();
 		if (const auto* Custom = std::get_if<FCustomRow>(&Content)) return Custom->Owner;
 		if (const auto* Child = std::get_if<FChildLayoutRow>(&Content)) return Child->Layout->GetObject();
 		if (const auto* Group = std::get_if<FFunctionGroup>(&Content)) return Group->Buttons->front().Request.Target.ResolveObjectPtr();
@@ -89,7 +90,7 @@ namespace Durin
 			const auto* Object = GetObject();
 			return {"Child:" + (IsValid(Object) ? Object->GetName() : Child->GroupLabel), Child->GroupLabel};
 		}
-		return Category ? FDetailGroup{} : FDetailGroup{"General", "General"};
+		return PropertyGroup;
 	}
 
 	auto FDetailWidgetContext::ObjectText(std::function<std::string(DObject&)> Read) const -> std::shared_ptr<MWidget>
@@ -195,8 +196,11 @@ namespace Durin
 		{
 			if (const auto* Child = std::get_if<FChildLayoutRow>(&Item->Content))
 				bFilterDirty |= Child->Layout->RefreshSearchData();
-			else
-				bFilterDirty |= !Item->GetWidgetRow()->GetSearchValidator()();
+			else if (!Item->GetWidgetRow()->GetSearchValidator()())
+			{
+				Item->ResetGeneratedContent();
+				bFilterDirty = true;
+			}
 		}
 		return bFilterDirty;
 	}
@@ -334,7 +338,7 @@ namespace Durin
 		if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return false;
 		auto RowOptions = Options;
 		if (RowOptions.Label.empty()) RowOptions.Label = MakePropertyLabel(*Property, ArrayIndex);
-		Rows.emplace_back(Category, SearchKeywords,
+		Rows.emplace_back(*RootPropertyNodes, Category, SearchKeywords,
 			FDetailPropertyRow{Object, Property, ArrayIndex, std::move(RowOptions), BindProperty(Object, Property->NamePrivate)});
 		SuppressedDefaultRows.insert({Object, Property, ArrayIndex});
 		bFilterDirty = true;
@@ -348,7 +352,7 @@ namespace Durin
 
 	auto FDetailLayoutBuilderImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&
 	{
-		Rows.emplace_back(Category, SearchKeywords,
+		Rows.emplace_back(*RootPropertyNodes, Category, SearchKeywords,
 			FCustomRow{InspectedObject, {}, std::move(DynamicKeywords)});
 		bFilterDirty = true;
 		return std::get<FCustomRow>(Rows.back().Content).Widget;
@@ -360,7 +364,7 @@ namespace Durin
 		auto Child = std::dynamic_pointer_cast<FDetailLayoutBuilderImpl>(std::move(Layout));
 		requiref(Child && Child.get() != this && Child->RootPropertyNodes == RootPropertyNodes,
 			"Construct embedded Details layouts with their parent before binding properties.");
-		Rows.emplace_back(nullptr, SearchKeywords, FChildLayoutRow{std::move(Child), std::string(GroupLabel)});
+		Rows.emplace_back(*RootPropertyNodes, nullptr, SearchKeywords, FChildLayoutRow{std::move(Child), std::string(GroupLabel)});
 		bFilterDirty = true;
 	}
 
@@ -401,7 +405,7 @@ namespace Durin
 			return Row.Category == Category && std::holds_alternative<FFunctionGroup>(Row.Content);
 		});
 		auto& Row = Existing != Rows.end() ? *Existing
-			: Rows.emplace_back(Category, std::string_view{}, FFunctionGroup{});
+			: Rows.emplace_back(*RootPropertyNodes, Category, std::string_view{}, FFunctionGroup{});
 		auto& Group = std::get<FFunctionGroup>(Row.Content);
 		const FEditorFunctionRequest Request{FObjectKey(InspectedObject), FunctionName,
 			Function.GetOuterDClass()->GetQualifiedName()};
@@ -537,6 +541,9 @@ namespace Durin
 		if (!bFilterDirty) return;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.FilterAndSortRows");
 		FilteredRootTreeNodes.clear();
+		for (auto& [Key, Category] : ImplicitCategories) Category.Items.clear();
+		const FDetailItemNode* Boundary = nullptr;
+		FGeneralCategory* General = nullptr;
 		SearchDependencies.clear();
 		VisibleRowCount = 0;
 		for (const auto& Category : Categories) Category->FilteredChildren.clear();
@@ -550,7 +557,11 @@ namespace Durin
 				if (std::holds_alternative<FChildLayoutRow>(Item.Content) || (Widget && Widget->GetSearchValidator()))
 					SearchDependencies.push_back(&Item);
 			}
-			if (!Visible) continue;
+			if (!Visible)
+			{
+				Item.ResetGeneratedContent();
+				continue;
+			}
 			++VisibleRowCount;
 			auto* Children = &FilteredRootTreeNodes;
 			if (Item.Category)
@@ -560,6 +571,21 @@ namespace Durin
 					if (Category->FilteredChildren.empty()) Children->push_back(Category);
 					Children = &Category->FilteredChildren;
 				}
+			}
+			else if (Item.GetNodeType() == EDetailNodeType::Item)
+			{
+				// Explicit categories sort before or after root items. Only an embedded layout splits them.
+				if (!General)
+				{
+					General = &ImplicitCategories[Boundary];
+					Children->push_back(General);
+				}
+				Children = &General->Items;
+			}
+			else
+			{
+				General = nullptr;
+				Boundary = &Item;
 			}
 			Children->push_back(&Item);
 		}

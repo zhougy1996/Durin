@@ -5,6 +5,7 @@
 #include "Toolkits/DetailsAssetToolkit.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
+#include "Widgets/MonaAttribute.h"
 
 namespace Durin
 {
@@ -63,21 +64,23 @@ namespace Durin
 	auto FDetailsAssetToolkit::CreatePanels() -> FAssetEditorPanels
 	{
 		auto Tools = std::make_shared<MHorizontalBox>();
-		Save = MButton::Create("Save", [Weak = weak_from_this()] {
+		const auto Weak = std::weak_ptr(std::static_pointer_cast<FDetailsAssetToolkit>(shared_from_this()));
+		auto Save = MButton::Create("Save", [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->CanSaveCurrent()) Self->SaveCurrent();
 		});
+		Save->SetEnabled(TAttribute<bool>::CreateLambda([Weak] {
+			auto Self = Weak.lock();
+			return Self && Self->CanSaveCurrent();
+		}));
 		Tools->AddChild(Save, {}, {.Padding = {8, 4, 8, 4}});
-		Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		auto Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		Issue->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
+			auto Self = Weak.lock();
+			if (!Self) return {};
+			if (!Self->Error.empty()) return Self->Error;
+			return Self->IsReadOnly() ? "Read-only" : "";
+		}));
 		return {.Toolbar = Tools, .DocumentStatus = Issue};
-	}
-
-	auto FDetailsAssetToolkit::Tick(float DeltaSeconds) -> void
-	{
-		FMonaAssetEditorToolkit::Tick(DeltaSeconds);
-		if (!GetPresentedAsset()) return;
-		Save->SetEnabled(CanSaveCurrent());
-		const std::string_view Text = !Error.empty() ? std::string_view(Error) : IsReadOnly() ? "Read-only" : "";
-		if (Issue->GetText() != Text) Issue->SetText(std::string(Text));
 	}
 
 	DGenericAssetEditor::DGenericAssetEditor(const FObjectInitializer& Initializer) : Super(Initializer) {}

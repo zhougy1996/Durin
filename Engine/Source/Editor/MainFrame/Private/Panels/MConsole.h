@@ -18,7 +18,6 @@ namespace Durin::MainFrame
 		auto Construct(const std::shared_ptr<FConsoleSession>& Session) -> void;
 		std::weak_ptr<FConsoleSession> Owner;
 		std::shared_ptr<MTextEntry> Command;
-		std::shared_ptr<MComboBox> Level;
 		std::shared_ptr<MIconButton> Warnings, Errors, Follow, Clear;
 		std::shared_ptr<MListView> List;
 		std::shared_ptr<MLabel> Empty, Count;

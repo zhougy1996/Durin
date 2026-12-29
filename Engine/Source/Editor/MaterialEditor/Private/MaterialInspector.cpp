@@ -6,6 +6,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Settings/MaterialEditorProfileSettings.h"
 #include "Widgets/MaterialControls.h"
+#include "Widgets/MonaAttribute.h"
 #include "Widgets/MaterialNodeDetails.h"
 
 namespace Durin::MaterialEditor
@@ -64,26 +65,61 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialEditor::BuildInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void
+	class FMaterialEditor::MInspector final : public MVerticalBox
 	{
-		auto Panel = std::make_shared<MVerticalBox>();
-		Panel->SetEnabled(!IsReadOnly());
-		InspectorSlot->SetContent(Panel);
-		const auto Current = [Weak = std::weak_ptr(std::static_pointer_cast<FMaterialEditor>(shared_from_this())),
-			View = std::weak_ptr(Canvas), Revision = Canvas->Revision]() -> std::shared_ptr<FMaterialGraphCanvas> {
-			auto Self = Weak.lock();
-			auto Draft = View.lock();
-			if (!Self || !Self->IsActiveEditor() || Self->IsReadOnly() || !Draft || Draft->Revision != Revision
-				|| Draft->EditorGraph->GetMaterialOrFunction() != Self->GetWorkingObject()) return {};
-			return Draft;
-		};
-		auto Heading = [&](std::string Label) { Panel->AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Heading)); };
-		auto* Base = Cast<DMaterial>(GetWorkingObject());
-		ParameterPreview = Base ? std::make_shared<FMaterialParameterPreview>(Base) : nullptr;
-		auto* Selected = Canvas->ResolveSingleSelectedNode();
-		if (!Base)
+		struct FSelection
 		{
-			const auto& Session = GetFunctionSession();
+			uint64 Revision;
+			std::optional<FGuid> Node;
+			bool Root;
+			FGuid Output;
+			auto operator==(const FSelection&) const -> bool = default;
+		};
+
+		std::weak_ptr<FMaterialEditor> Owner;
+		std::weak_ptr<FMaterialGraphCanvas> View;
+		TMonaAttribute<std::optional<FSelection>, EMonaInvalidateWidgetReason::None> Selection;
+		std::shared_ptr<MSizeBox> Output = std::make_shared<MSizeBox>();
+		std::shared_ptr<MSizeBox> Details = std::make_shared<MSizeBox>();
+		struct FParameterRow
+		{
+			FMaterialParameterDefinition Definition;
+			std::shared_ptr<MSizeBox> Slot;
+		};
+		std::shared_ptr<MVerticalBox> Parameters = std::make_shared<MVerticalBox>();
+		std::vector<FParameterRow> Rows;
+
+		auto ReadSelection() const -> std::optional<FSelection>
+		{
+			auto Editor = Owner.lock();
+			auto Canvas = View.lock();
+			if (!Editor || !Editor->IsEditorOpen() || !Canvas || Editor->MountedCanvas.lock() != Canvas
+				|| !Editor->GetWorkingObject() || Canvas->EditorGraph->GetMaterialOrFunction() != Editor->GetWorkingObject()) return {};
+			auto* Node = Canvas->ResolveSingleSelectedNode();
+			return FSelection{Canvas->Revision, Node ? std::optional(Node->GetView().Node.Id) : std::nullopt,
+				Canvas->IsMaterialRootSelected(), Editor->IsFunctionEditor() ? Editor->GetFunctionSession()->Preview.GetOutput() : FGuid{}};
+		}
+
+		// A retained section can survive unrelated graph edits. Retired controls must never edit its replacement.
+		auto Guard(const std::shared_ptr<MVerticalBox>& Panel)
+		{
+			return [Weak = std::weak_ptr(std::static_pointer_cast<MInspector>(shared_from_this())),
+				Section = std::weak_ptr(Panel)]() -> std::shared_ptr<FMaterialGraphCanvas> {
+				auto Self = Weak.lock();
+				auto Row = Section.lock();
+				if (!Self || !Row || !Row->IsMounted()) return {};
+				auto Editor = Self->Owner.lock();
+				if (!Editor || !Editor->IsActiveEditor() || Editor->IsReadOnly()
+					|| !Self->Selection.Get() || Self->Selection.Get() != Self->ReadSelection()) return {};
+				return Self->View.lock();
+			};
+		}
+
+		auto RefreshOutput(FMaterialEditor& Editor) -> void
+		{
+			auto Panel = std::make_shared<MVerticalBox>();
+			auto Current = Guard(Panel);
+			const auto& Session = Editor.GetFunctionSession();
 			std::vector<std::string> Names;
 			std::vector<FGuid> Ids;
 			for (const auto& Port : Session->Function()->GetFunctionSignature().Outputs)
@@ -93,59 +129,135 @@ namespace Durin::MaterialEditor
 			}
 			if (!Ids.empty())
 				Panel->AddChild(Controls::Choice("Preview output", Names,
-					std::ranges::find(Ids, Session->Preview.GetOutput()) - Ids.begin(), [Weak = std::weak_ptr(Session), Ids](size_t Index) {
-						if (auto Draft = Weak.lock()) Draft->Preview.SelectOutput(Ids[Index]);
+					std::ranges::find(Ids, Session->Preview.GetOutput()) - Ids.begin(), [Current, Weak = std::weak_ptr(Session), Ids](size_t Index) {
+						if (auto Draft = Weak.lock(); Draft && Current()) Draft->Preview.SelectOutput(Ids[Index]);
 					}));
+			Output->SetContent(Panel);
 		}
-		else if ((!Selected || Canvas->IsMaterialRootSelected()) && ProfileSettings->bDetailsVisible)
+
+		auto RefreshDetails(FMaterialEditor& Editor, const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void
 		{
-			Heading("Material");
-			Configuration(*Panel, *Base, [Current](auto Value) {
-				auto C = Current();
-				return C && C->CheckCommand(MaterialEditing::SetConfiguration(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Value));
-			});
-			Panel->AddChild(MCheckBox::Create("Use material attributes", Base->UsesMaterialAttributes(), [Current](bool Use) {
-				if (auto C = Current()) C->CheckCommand(MaterialEditing::SetUseMaterialAttributes(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Use));
-			}));
-		}
-		if (Selected && ProfileSettings->bDetailsVisible)
-		{
-			const auto& View = Selected->GetView();
-			Heading(View.PrimaryLabel);
-			auto Edit = [Current, Id = View.Node.Id](auto Apply) {
-				auto C = Current();
-				auto* Node = C ? C->EditorGraph->FindNode(Id) : nullptr;
-				return Node && Node == C->ResolveSingleSelectedNode() && C->CheckCommand(Apply(*Node));
-			};
-			Controls::BuildNodeDetails(*Panel, *Canvas->EditorGraph, *Selected, Edit,
-				[Current](FGuid Id) { if (auto C = Current()) C->SelectAndFrame(Id); },
-				[Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, ParameterPreview);
-			if (!View.FunctionPath.empty())
-				Panel->AddChild(MButton::Create("Open function", [Current, Id = View.Node.Id] {
-					if (auto C = Current())
-						if (auto* Node = C->ResolveSingleSelectedNode(); Node && Node->GetView().Node.Id == Id) C->OpenNode(*Node);
+			auto* Base = Cast<DMaterial>(Editor.GetWorkingObject());
+			auto* Selected = Canvas->ResolveSingleSelectedNode();
+			auto Panel = std::make_shared<MVerticalBox>();
+			auto Current = Guard(Panel);
+			auto Heading = [&](std::string Label) { Panel->AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Heading)); };
+			if (Base && (!Selected || Canvas->IsMaterialRootSelected()))
+			{
+				Heading("Material");
+				Configuration(*Panel, *Base, [Current](auto Value) {
+					auto C = Current();
+					return C && C->CheckCommand(MaterialEditing::SetConfiguration(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Value));
+				});
+				Panel->AddChild(MCheckBox::Create("Use material attributes", Base->UsesMaterialAttributes(), [Current](bool Use) {
+					if (auto C = Current()) C->CheckCommand(MaterialEditing::SetUseMaterialAttributes(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Use));
 				}));
+			}
+			if (Selected)
+			{
+				const auto& NodeView = Selected->GetView();
+				Heading(NodeView.PrimaryLabel);
+				auto Edit = [Current, Id = NodeView.Node.Id](auto Apply) {
+					auto C = Current();
+					auto* Node = C ? C->EditorGraph->FindNode(Id) : nullptr;
+					return Node && Node == C->ResolveSingleSelectedNode() && C->CheckCommand(Apply(*Node));
+				};
+				Controls::BuildNodeDetails(*Panel, *Canvas->EditorGraph, *Selected, Edit,
+					[Current](FGuid Id) { if (auto C = Current()) C->SelectAndFrame(Id); },
+					[Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, Editor.ParameterPreview);
+				if (!NodeView.FunctionPath.empty())
+					Panel->AddChild(MButton::Create("Open function", [Current, Id = NodeView.Node.Id] {
+						if (auto C = Current())
+							if (auto* Node = C->ResolveSingleSelectedNode(); Node && Node->GetView().Node.Id == Id) C->OpenNode(*Node);
+					}));
+			}
+			Details->SetContent(Panel);
 		}
-		if (!Base || !ProfileSettings->bParametersVisible) return;
-		Heading("Parameters");
-		for (const auto& Definition : Base->GetParameterDefinitions())
+
+		auto RefreshParameters(FMaterialEditor& Editor, DMaterial& Base) -> void
 		{
-			auto Id = Definition.Id;
-			auto Row = std::make_shared<MHorizontalBox>();
-			Row->AddChild(std::make_shared<MEditableText>(Definition.Name.ToString(), [Current, Id](const std::string& Text, EMonaTextCommit) {
-				auto C = Current();
-				return C && C->CheckCommand(MaterialEditing::RenameParameter(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, FName(Text)));
-			}), FMonaBoxSize::Fill());
-			Row->AddChild(MButton::Create("Find", [Current, Id] {
-				if (auto C = Current())
-					for (const auto& Node : C->EditorGraph->GetNodes())
-						if (Node->GetView().Node.GetParameterId() == Id) { C->SelectAndFrame(Node->GetView().Node.Id); break; }
-			}));
-			Panel->AddChild(Row);
-			Controls::Parameter(*Panel, Definition, Definition.Value, [Current, Id](auto Value) {
-				auto C = Current();
-				return C && C->CheckCommand(MaterialEditing::SetParameterDefault(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, Value));
-			}, [Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, ParameterPreview);
+			const auto Definitions = Base.GetParameterDefinitions();
+			while (Rows.size() > Definitions.size())
+			{
+				Parameters->RemoveChild(Rows.back().Slot);
+				Rows.pop_back();
+			}
+			for (size_t Index = 0; Index < Definitions.size(); ++Index)
+			{
+				const auto& Definition = Definitions[Index];
+				if (Index == Rows.size())
+				{
+					Rows.push_back({Definition, std::make_shared<MSizeBox>()});
+					Parameters->AddChild(Rows.back().Slot);
+				}
+				else
+				{
+					if (Rows[Index].Definition == Definition) continue;
+					Rows[Index].Definition = Definition;
+				}
+				auto Panel = std::make_shared<MVerticalBox>();
+				auto Current = Guard(Panel);
+				auto Id = Definition.Id;
+				auto Row = std::make_shared<MHorizontalBox>();
+				Row->AddChild(std::make_shared<MEditableText>(Definition.Name.ToString(), [Current, Id](const std::string& Text, EMonaTextCommit) {
+					auto C = Current();
+					return C && C->CheckCommand(MaterialEditing::RenameParameter(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, FName(Text)));
+				}), FMonaBoxSize::Fill());
+				Row->AddChild(MButton::Create("Find", [Current, Id] {
+					if (auto C = Current())
+						for (const auto& Node : C->EditorGraph->GetNodes())
+							if (Node->GetView().Node.GetParameterId() == Id) { C->SelectAndFrame(Node->GetView().Node.Id); break; }
+				}));
+				Panel->AddChild(Row);
+				Controls::Parameter(*Panel, Definition, Definition.Value, [Current, Id](auto Value) {
+					auto C = Current();
+					return C && C->CheckCommand(MaterialEditing::SetParameterDefault(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, Value));
+				}, [Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, Editor.ParameterPreview);
+				Rows[Index].Slot->SetContent(Panel);
+			}
 		}
+
+		std::optional<FSelection> Previous;
+
+	public:
+		auto Initialize(const std::shared_ptr<FMaterialEditor>& Host, const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void
+		{
+			Owner = Host;
+			const auto Weak = Owner;
+			View = Canvas;
+			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
+			if (Host->IsFunctionEditor()) AddChild(Output);
+			AddChild(Details);
+			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
+			if (!Host->IsFunctionEditor())
+			{
+				Parameters->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
+				AddChild(Parameters);
+				Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
+			}
+			Selection.Assign(*this, TAttribute<std::optional<FSelection>>::CreateLambda([this] { return ReadSelection(); }),
+				[this](const auto& Next) {
+					auto Editor = Owner.lock();
+					auto Active = View.lock();
+					if (!Next || !Editor || !Active) return;
+					const bool Changed = !Previous || Previous->Revision != Next->Revision;
+					if (Editor->IsFunctionEditor() && (Changed || Previous->Output != Next->Output))
+						RefreshOutput(*Editor);
+					if (Changed || Previous->Node != Next->Node || Previous->Root != Next->Root)
+						RefreshDetails(*Editor, Active);
+					if (Changed)
+						if (auto* Base = Cast<DMaterial>(Editor->GetWorkingObject())) RefreshParameters(*Editor, *Base);
+					Previous = Next;
+				});
+		}
+	};
+
+	auto FMaterialEditor::CreateInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> std::shared_ptr<MWidget>
+	{
+		auto* Base = Cast<DMaterial>(GetWorkingObject());
+		ParameterPreview = Base ? std::make_shared<FMaterialParameterPreview>(Base) : nullptr;
+		auto Inspector = std::make_shared<MInspector>();
+		Inspector->Initialize(std::static_pointer_cast<FMaterialEditor>(shared_from_this()), Canvas);
+		return Inspector;
 	}
 }

@@ -20,6 +20,23 @@ namespace Durin::PropertyEditor
 		enum Result { MultipleValues, Fail, Success };
 	}
 
+	// Only Success exposes a common value. An adapter may still carry presentation
+	// data for MultipleValues (for example the storage type of a numeric field).
+	template<typename T>
+	struct TPropertyRead
+	{
+		FPropertyAccess::Result Access = FPropertyAccess::Fail;
+		T Value{};
+
+		auto IsAvailable() const -> bool { return Access != FPropertyAccess::Fail; }
+		auto IsMixed() const -> bool { return Access == FPropertyAccess::MultipleValues; }
+		auto Common() const -> std::optional<T>
+		{
+			if (Access == FPropertyAccess::Success) return Value;
+			return {};
+		}
+	};
+
 	enum class EPropertyWriteFailure { Access, Value };
 
 	struct FPropertyEnumValue
@@ -103,6 +120,14 @@ namespace Durin::PropertyEditor
 		auto GetFirstHandle() const -> const IPropertyHandle& { return PerObject.empty() ? *this : *PerObject.front(); }
 		DURINED_API virtual auto CanResetToDefault() const -> bool;
 		DURINED_API virtual auto ResetToDefault() -> std::expected<bool, std::string>;
+		template<typename T>
+		auto Read() const -> TPropertyRead<T>
+		{
+			TPropertyRead<T> State;
+			State.Access = GetValue(State.Value);
+			return State;
+		}
+
 		virtual auto GetValue(int8& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(int16& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(int32& OutValue) const -> FPropertyAccess::Result = 0;

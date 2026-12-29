@@ -42,10 +42,6 @@ namespace Durin::StaticMeshEditor
 		FImportDialogDestinationModel Destination;
 		std::shared_ptr<MWindow> Window;
 		std::shared_ptr<MWidget> Form;
-		std::shared_ptr<MWidget> Axes;
-		std::shared_ptr<MComboBox> Preset;
-		std::array<std::shared_ptr<MComboBox>, 3> AxisPickers;
-		std::shared_ptr<MEllipsisLabel> Source;
 		std::shared_ptr<MLabel> Status;
 		std::shared_ptr<MButton> BrowseButton;
 		std::shared_ptr<MScrollBox> Scroll;

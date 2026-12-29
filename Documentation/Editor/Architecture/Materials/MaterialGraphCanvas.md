@@ -19,8 +19,13 @@ live preview from the scrolling inspector. The inspector follows the current
 selection. Deselect nodes to edit the material configuration. Function documents
 provide an output selector and input defaults. The instance editor places a
 parent picker, rendering overrides and grouped parameter controls beside its preview.
-Old docking records
-are ignored. Graph zoom and pan still use the material profile.
+The inspector retains separate sections for output selection, node details and
+parameters. Selecting a node preserves parameter controls. Instance parameter
+edits preserve the rendering controls while their resolved values and sources
+remain unchanged. Hidden sections collapse in place. Detached controls reject
+writes, and active controls recheck the current draft before committing.
+
+Old docking records are ignored. Graph zoom and pan still use the material profile.
 
 ## Canvas and diagnostics
 

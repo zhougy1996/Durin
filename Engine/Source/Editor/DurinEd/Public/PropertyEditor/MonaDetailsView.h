@@ -9,6 +9,7 @@
 namespace Durin
 {
 	struct FEditorHistoryCommands;
+	class IDetailLayoutBuilder;
 	class IDetailHostContext;
 
 	struct FDetailsViewHeader
@@ -44,7 +45,6 @@ namespace Durin
 		virtual auto EnqueueDeferredAction(std::function<void()> Action) -> void = 0;
 		virtual auto AsWidget() -> std::shared_ptr<MWidget> = 0;
 		virtual auto FocusSearch() -> void = 0;
-		virtual auto Tick() -> void = 0;
 		virtual auto FinishActiveEdit(bool bCommit) -> bool = 0;
 		virtual auto Close() -> void = 0;
 	};

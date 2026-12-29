@@ -4,10 +4,7 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
-#include "PropertyEditor/DetailGroup.h"
 #include "PropertyEditor/DetailWidgetRow.h"
-
-namespace Durin { class IDetailLayoutBuilder; }
 
 namespace Durin::PropertyEditor
 {
@@ -22,17 +19,8 @@ namespace Durin::PropertyEditor
 		auto GetLeaf() const -> const FProperty* { return Leaf; }
 		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
 		auto IsEditable() const -> bool { return Handle->IsEditable(); }
-		auto Read() const -> std::optional<T>
-		{
-			T Value;
-			if (Handle->GetValue(Value) == FPropertyAccess::Success) return Value;
-			return {};
-		}
-		auto IsMixed() const -> bool
-		{
-			T Value{};
-			return Handle->GetValue(Value) == FPropertyAccess::MultipleValues;
-		}
+		auto ReadState() const -> TPropertyRead<T> { return Handle->Read<T>(); }
+		auto Read() const -> std::optional<T> { return ReadState().Common(); }
 		auto Submit(T Proposal, std::string& Error) -> bool
 		{
 			if (Handle->SetValue(Proposal) == FPropertyAccess::Success) return true;
@@ -70,7 +58,8 @@ namespace Durin::PropertyEditor
 		auto GetLeaf() const -> const FProperty* { return Leaf; }
 		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
 		auto IsEditable() const -> bool { return Handle->IsEditable(); }
-		DURINED_API auto Read() const -> std::optional<FReferenceDisplay>;
+		DURINED_API auto ReadState() const -> TPropertyRead<FReferenceDisplay>;
+		auto Read() const -> std::optional<FReferenceDisplay> { return ReadState().Common(); }
 		DURINED_API auto Submit(const FReferenceValue& Value, std::string& Error) -> bool;
 		DURINED_API auto Load(std::string& Error) const -> bool;
 
@@ -135,7 +124,7 @@ namespace Durin::PropertyEditor
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
 			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
 			std::shared_ptr<FNamePropertyEdit>, std::shared_ptr<FStringPropertyEdit>, std::shared_ptr<FCollectionPropertyEdit>>;
-		FRetainedPropertyRow(DObject& InOwner, const std::vector<FDetailGroup>& InGroups, std::string_view InLabel, FBinding InBinding);
+		FRetainedPropertyRow(DObject& InOwner, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetMemberProperty(); }, Binding);
@@ -144,7 +133,6 @@ namespace Durin::PropertyEditor
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetHandle(); }, Binding);
 		}
-		std::vector<FDetailGroup> Groups;
 		std::string Label;
 		std::string ToolTip;
 		FBinding Binding;
@@ -152,14 +140,4 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<IPropertyHandle> StructHandle;
 		TWeakObjectPtr<DObject> Owner;
 	};
-
-	struct FRetainedCustomRow
-	{
-		TWeakObjectPtr<DObject> Owner;
-		std::vector<FDetailGroup> Groups;
-		FDetailWidgetRow Content;
-	};
-	using FRetainedDetailRow = std::variant<FRetainedPropertyRow, FRetainedCustomRow>;
-	// Rows borrow their layout handles. Multiple layouts intersect by reflected identity and placement.
-	DURINED_API auto BuildDetailRows(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> std::vector<FRetainedDetailRow>;
 }
