@@ -15,6 +15,19 @@ set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
 set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
 set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+
+# zstd's AddZstdCompilationFlags probes /D_UNICODE, /DUNICODE and (in Debug)
+# /DDEBUGLEVEL=1 in both languages. MSVC supports /D for C and C++. Keep
+# these defaults local to this directory and let upstream select the flags.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+	foreach(probe IN ITEMS C_FLAG_D_UNICODE CXX_FLAG_D_UNICODE
+			C_FLAG_DUNICODE CXX_FLAG_DUNICODE C_FLAG_DDEBUGLEVEL_1 CXX_FLAG_DDEBUGLEVEL_1)
+		if(NOT DEFINED ${probe})
+			set(${probe} 1)
+		endif()
+	endforeach()
+endif()
+
 add_subdirectory("${zstd_source_dir}/build/cmake" "${CMAKE_CURRENT_BINARY_DIR}/upstream" EXCLUDE_FROM_ALL)
 add_library(zstd::zstd ALIAS libzstd_static)
 set_target_properties(libzstd_static PROPERTIES POSITION_INDEPENDENT_CODE ON)

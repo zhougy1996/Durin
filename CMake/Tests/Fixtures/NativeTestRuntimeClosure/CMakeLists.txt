@@ -136,6 +136,20 @@ elseif(DURIN_CLOSURE_PROBE STREQUAL "success")
 	if(NOT deploy_files STREQUAL _durin_external_runtime)
 		message(FATAL_ERROR "Unexpected deployment files: '${deploy_files}'.")
 	endif()
+
+	# Revisit the same root after changing both kinds of downstream links.
+	add_library(late_private INTERFACE)
+	add_library(late_public INTERFACE)
+	target_link_libraries(object_bridge PRIVATE late_private)
+	target_link_libraries(interface_bridge INTERFACE late_public)
+	durin_assert_target_dependency_closure(closure_probe
+		INCLUDES late_private late_public shared_leaf_alias)
+
+	# An unchanged link expression can acquire a target later in configuration.
+	target_link_libraries(interface_bridge INTERFACE "$<TARGET_NAME_IF_EXISTS:late_optional>")
+	durin_assert_target_dependency_closure(closure_probe EXCLUDES late_optional)
+	add_library(late_optional INTERFACE)
+	durin_assert_target_dependency_closure(closure_probe INCLUDES late_optional)
 else()
 	message(FATAL_ERROR "Unknown closure probe '${DURIN_CLOSURE_PROBE}'.")
 endif()

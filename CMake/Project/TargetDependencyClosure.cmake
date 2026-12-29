@@ -188,24 +188,34 @@ function(durin_resolve_target_link_item out_var owning_target link_item)
 	set(${out_var} "${_durin_resolved_targets}" PARENT_SCOPE)
 endfunction()
 
-# Resolve concrete direct links once for closure traversal and receipt generation.
+# Reuse only concrete links in the same directory (imported targets and aliases
+# can be local). Read both properties on every visit: links can still be added,
+# and a previously unknown name or generator expression can resolve differently.
 function(durin_get_target_link_dependencies out_var target)
-	get_target_property(_durin_private_links
-		"${target}" LINK_LIBRARIES)
-	get_target_property(_durin_public_links
-		"${target}" INTERFACE_LINK_LIBRARIES)
+	get_property(_durin_private_links TARGET "${target}" PROPERTY LINK_LIBRARIES)
+	get_property(_durin_public_links TARGET "${target}" PROPERTY INTERFACE_LINK_LIBRARIES)
+	string(SHA256 _durin_key "${_durin_private_links};${_durin_public_links}")
+	get_property(_durin_cached DIRECTORY PROPERTY "DURIN_DIRECT_LINKS_${_durin_key}")
+	if(DEFINED _durin_cached)
+		set(${out_var} "${_durin_cached}" PARENT_SCOPE)
+		return()
+	endif()
+
+	set(_durin_cacheable TRUE)
 	set(_durin_direct_dependencies)
 	foreach(_durin_link IN LISTS _durin_private_links _durin_public_links)
-		durin_resolve_target_link_item(
-		_durin_resolved_links
-		"${target}"
-		"${_durin_link}"
-		)
+		if(NOT TARGET "${_durin_link}")
+			set(_durin_cacheable FALSE)
+		endif()
+		durin_resolve_target_link_item(_durin_resolved_links "${target}" "${_durin_link}")
 		list(APPEND _durin_direct_dependencies ${_durin_resolved_links})
 	endforeach()
 	list(REMOVE_DUPLICATES _durin_direct_dependencies)
 	list(SORT _durin_direct_dependencies)
-    set(${out_var} "${_durin_direct_dependencies}" PARENT_SCOPE)
+	if(_durin_cacheable)
+		set_property(DIRECTORY PROPERTY "DURIN_DIRECT_LINKS_${_durin_key}" "${_durin_direct_dependencies}")
+	endif()
+	set(${out_var} "${_durin_direct_dependencies}" PARENT_SCOPE)
 endfunction()
 
 function(durin_collect_target_dependency_closure out_var)
@@ -235,7 +245,7 @@ function(durin_extend_target_dependency_closure closure_var)
 	set(_durin_visited_dependencies "${${closure_var}}")
 	while(_durin_dependency_queue)
 		list(POP_FRONT _durin_dependency_queue _durin_dependency)
-		durin_normalize_target_alias(_durin_dependency "${_durin_dependency}")
+		# Both roots and resolved direct links already use canonical names.
 		if(_durin_dependency IN_LIST _durin_visited_dependencies)
 			continue()
 		endif()
