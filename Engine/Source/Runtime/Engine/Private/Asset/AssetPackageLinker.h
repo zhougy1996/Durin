@@ -107,14 +107,6 @@ namespace Durin::AssetPrivate
 			-> FPackageGraphPrepareResult;
 	};
 
-	auto CaptureRedirectDestinations(DPackage* Package, FPackageCaptureOptions& Capture)
-		-> std::expected<void, FPackageCaptureError>;
-
-	auto CaptureLivePackageLinker(
-		DPackage* Package,
-		const FAssetPackageCaptureOptions& Options,
-		ObjectPackage::FLinkerTables& OutLinker) -> std::expected<void, FPackageCaptureError>;
-
 	// A validated summary has no live objects. A component owns all object
 	// work from CreateExports through publication or rollback.
 	struct FLinkerEvents;

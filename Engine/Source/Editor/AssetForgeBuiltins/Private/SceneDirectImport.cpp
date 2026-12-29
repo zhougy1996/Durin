@@ -641,7 +641,7 @@ auto FSceneImportState::AdvanceSave(FAssetImportProgress& Progress, bool bCancel
 	if (const auto* Failed = Report.SaveResult->FirstFailure())
 	{
 		const auto Saved = std::ranges::count_if(Report.SaveResult->Outcomes,
-			[](const auto& Row) { return IsPackageSaveCommitted(Row.Result); });
+			[](const auto& Row) { return Row.Result.IsCommitted(); });
 		const bool Uncertain = Failed->Result.State == EPackageWriteState::RecoveryRequired
 			|| Failed->Result.State == EPackageWriteState::Unknown;
 		Report.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",

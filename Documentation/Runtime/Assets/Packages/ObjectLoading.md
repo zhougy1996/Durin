@@ -92,7 +92,9 @@ The file worker captures main and companion sizes and modification times
 under the package read lease. The owner checks those stamps before construction
 and again before publication. A mismatch fails with `StaleData`. These probes
 cannot detect external edits that preserve both attributes. The lease excludes
-cooperating writers and field reads verify external payloads separately.
+cooperating writers through publication. Release it before notifying observers
+so immediate resaves can acquire write access. Field reads verify external
+payloads separately.
 Refresh the catalog after replacing files externally.
 The owner also checks each admitted physical locator against the catalog before
 construction. At publication it checks all locators under one shared registry

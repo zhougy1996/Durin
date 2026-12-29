@@ -4,6 +4,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageWriter.h"
 #include "Misc/FileFingerprintCache.h"
 #include "Image/ImageDecoder.h"
 #include "Json/Json.h"
@@ -308,6 +309,36 @@ TEST(FFileHelperTests, ReturnsValuesAndExactTextWithoutOutputParameters)
 }
 
 #if defined(_WIN32)
+TEST(FFileHelperTests, PackageReplacementRestoresCompanionWhenMainIsLocked)
+{
+	using namespace Durin;
+	const auto Root = TestRoot("LockedMain");
+	const auto Main = Root / "Package.dasset";
+	const auto Bulk = Root / "Package.dbulk";
+	const FByteBuffer Original{std::byte{1}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Original, Main));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Original, Bulk));
+	FFilePublicationStamp MainStamp, BulkStamp;
+	ASSERT_TRUE(FFilePublicationStamp::Inspect(Main, MainStamp));
+	ASSERT_TRUE(FFilePublicationStamp::Inspect(Bulk, BulkStamp));
+	{
+		FPackageFileTransaction Write({{Bulk, BulkStamp, FByteBuffer(2)}, {Main, MainStamp, FByteBuffer(3)}});
+		ASSERT_TRUE(Write.Stage());
+		// Metadata remains readable, but the second replacement cannot rename the main file.
+		const HANDLE Native = CreateFileW(Main.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		ASSERT_NE(Native, INVALID_HANDLE_VALUE);
+		std::unique_ptr<void, decltype(&CloseHandle)> Lock(Native, &CloseHandle);
+		const auto Result = Write.Commit();
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.State, EPackageWriteState::NotCommitted);
+		EXPECT_TRUE(Result.RecoveryFiles.empty());
+	}
+	EXPECT_EQ(ReadBytes(Main), Original);
+	EXPECT_EQ(ReadBytes(Bulk), Original);
+	EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator(Root)), 2);
+}
+
 TEST(FFileHelperTests, ReadWrappersPreserveSharingFailure)
 {
 	using namespace Durin;

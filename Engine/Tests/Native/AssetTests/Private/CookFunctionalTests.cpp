@@ -742,17 +742,18 @@ TEST_F(FCookFunctionalTests, BeginsEveryObjectBeforeWaitingAndClearsAfterCapture
 	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext& Context) {
 		EXPECT_TRUE(Context.IsCooking());
 		EXPECT_NE(Context.GetTargetPlatform(), nullptr);
-		EXPECT_EQ(Joined, 2u);
-		EXPECT_EQ(DCookReferenceFixture::Clears, 0u);
+		EXPECT_EQ(DCookReferenceFixture::Begins, 0u);
+		EXPECT_EQ(Joined, 0u);
 		++Saves;
 	};
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	ASSERT_TRUE(Cook.AddPackage(Package));
 	EXPECT_EQ(Saves, 2u);
+	EXPECT_EQ(Joined, 2u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
 }
 
-TEST_F(FCookFunctionalTests, CancellationJoinsAndClearsEveryStartedOperationWithoutCapture)
+TEST_F(FCookFunctionalTests, CancellationAfterPreSaveDrainsStartedWorkWithoutPublishing)
 {
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookLifecycleCancellation");
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -781,7 +782,7 @@ TEST_F(FCookFunctionalTests, CancellationJoinsAndClearsEveryStartedOperationWith
 	// Cancellation drains started work without starting the second queued operation.
 	EXPECT_EQ(Joined, 1u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
-	EXPECT_EQ(Saves, 0u);
+	EXPECT_EQ(Saves, 2u);
 	EXPECT_EQ(FailedSave.Error.Code, ECookPlanError::Canceled);
 	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
@@ -860,6 +861,26 @@ TEST_F(FCookFunctionalTests, PreparationCannotAddAnUnpreparedPersistentObject)
 	NewObject<DCookReferenceFixture>(Package, "Root");
 	DCookReferenceFixture::PrepareHook = [](DObject& Object, std::string_view, FCookedPlatformData&) -> FObjectCookResult {
 		NewObject<DObject>(&Object, "UnpreparedChild");
+		return {};
+	};
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	const auto FailedSave = Cook.AddPackage(Package);
+	EXPECT_FALSE(FailedSave);
+	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
+	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
+}
+
+TEST_F(FCookFunctionalTests, PreparationCannotMakeAnExportTransient)
+{
+	const auto Fixture = Testing::CreateTestFixtureDirectory("CookLifecycleTransient");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/LifecycleTransient", Path));
+	auto* Package = CreatePackage(Path);
+	NewObject<DCookReferenceFixture>(Package, "Root");
+	DCookReferenceFixture::PrepareHook = [](DObject& Object, std::string_view, FCookedPlatformData&) -> FObjectCookResult {
+		Object.SetTransient(true);
 		return {};
 	};
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -980,20 +1001,37 @@ TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionB
 	EXPECT_EQ(Concurrent, Sequential);
 }
 
-TEST_F(FCookFunctionalTests, PreSaveAllowsDirtyMarksAndRejectsGraphGrowth)
+TEST_F(FCookFunctionalTests, PreSaveAddsReferencedChildBeforePlatformPreparation)
 {
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookPreSaveFreeze");
+	const auto Fixture = Testing::CreateTestFixtureDirectory("CookPreSaveGrowth");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/PreSaveFreeze", Path));
-	auto* Package = CreatePackage(Path); auto* Root = NewObject<DCookReferenceFixture>(Package, "Root");
-	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext&) { Package->MarkDirty(); };
-	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_TRUE(Cook.AddPackage(Package)); EXPECT_EQ(Cook.GetPendingPackageCount(), 1u);
-	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext&) { NewObject<DObject>(Root, "Unexpected"); };
-	FCookContext SecondCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_FALSE(SecondCook.AddPackage(Package)); EXPECT_EQ(SecondCook.GetPendingPackageCount(), 0u);
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/PreSaveGrowth", Path));
+	auto* Package = CreatePackage(Path);
+	auto* Root = NewObject<DCookReferenceFixture>(Package, "Root");
+	uint32 Calls = 0;
+	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext& Context) {
+		ASSERT_TRUE(Context.IsCooking());
+		ASSERT_EQ(++Calls, 1u);
+		Root->RuntimeReference = NewObject<DCookReferenceFixture>(Root, "Generated");
+		Package->MarkDirty();
+	};
+	FByteBuffer Bytes, Bulk;
+	const auto Saved = Testing::EncodeCookFixture(Package, Bytes, Bulk,
+		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game});
+	ASSERT_TRUE(Saved) << Saved.Diagnostic;
+	EXPECT_EQ(Calls, 1u);
 	EXPECT_EQ(DCookReferenceFixture::Begins, 2u);
+	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, Bulk, Path, Linker));
+	ASSERT_EQ(Linker.Exports.size(), 2u);
+	const auto* Field = Testing::FindTestTag(Linker.Exports.front().Properties, "RuntimeReference");
+	ASSERT_NE(Field, nullptr);
+	std::string Target;
+	ASSERT_TRUE(Linker.TryResolvePath(Field->Value.Reference, Target));
+	EXPECT_TRUE(Target.ends_with("Generated"));
 }
 
 TEST_F(FCookFunctionalTests, MacOSMeshCollisionTargetBaseline)
@@ -2052,7 +2090,7 @@ TEST_F(FCookFunctionalTests, PackagePollDefersBudgetWithoutBlockingAndOwnsCleanu
 	FCookPackagePreparationReport Report;
 	{
 		AssetPrivate::FPackageCookPreparation Preparation;
-		ASSERT_TRUE(Preparation.Begin(Package, Options, {}, Report));
+		ASSERT_TRUE(Preparation.Begin(Package, Options, Package->GetTopLevelAssets(), Report));
 		EXPECT_EQ(Preparation.Poll(), AssetPrivate::EPollStatus::Incomplete);
 		EXPECT_EQ(Started, 1u);
 		EXPECT_EQ(Preparation.Poll(), AssetPrivate::EPollStatus::Incomplete);

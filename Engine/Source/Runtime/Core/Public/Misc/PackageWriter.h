@@ -44,25 +44,22 @@ namespace Durin
 		// nullopt removes the destination. An engaged, empty buffer writes a zero-byte file.
 		std::optional<FByteBuffer> Contents;
 	};
-	// Exclusive per-save state. Drain Stage before any other call or destruction.
-	class CORE_API IPackageWriteOperation
+	// Stage on a worker or inline, then commit once on the owning thread.
+	// Commit releases file access and completes recovery or cleanup before returning.
+	class FPackageFileTransaction
 	{
 	public:
-		virtual ~IPackageWriteOperation() = default;
-		// Staging publishes no content.
-		virtual auto Stage() -> FSavePackageResult = 0;
-		virtual auto Commit() -> FSavePackageResult = 0;
-		virtual auto Finalize() -> FSavePackageResult = 0;
-		virtual auto Rollback() -> FSavePackageResult = 0;
+		CORE_API explicit FPackageFileTransaction(std::vector<FPackageWriteFile> Files);
+		CORE_API ~FPackageFileTransaction();
+		FPackageFileTransaction(const FPackageFileTransaction&) = delete;
+		auto operator=(const FPackageFileTransaction&) -> FPackageFileTransaction& = delete;
+		CORE_API auto Stage() -> FSavePackageResult;
+		CORE_API auto Commit() -> FSavePackageResult;
+
+	private:
+		struct FFileWrite;
+		std::vector<FFileWrite> Files;
+		bool bStarted = false, bStaged = false;
+		auto Restore(UnifiedError::FError Error) -> FSavePackageResult;
 	};
-	// Reusable configuration; Begin returns isolated operation state. No scheduler,
-	// object, package-format or registry knowledge belongs in this boundary.
-	class CORE_API IPackageWriter
-	{
-	public:
-		virtual ~IPackageWriter() = default;
-		virtual auto Begin(std::vector<FPackageWriteFile> Files)
-			-> std::unique_ptr<IPackageWriteOperation> = 0;
-	};
-	CORE_API auto GetFilePackageWriter() -> std::shared_ptr<IPackageWriter>;
 }

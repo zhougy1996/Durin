@@ -347,13 +347,17 @@ Incomplete during canceled-work retirement and starts no further queued work.
 Token callbacks and observer registrations are not involved.
 Cross-package overlap and simultaneous targets on one object are unsupported.
 
-`PreSave` executes once per selected object before archive discovery/emission,
-for authored and cooked saves. The persistent graph remains frozen: no new/deleted
-exports, reparenting or generated packages. Hooks may adjust supported transient
-save state but cannot rewrite authored state, accepted live programs or captured
-build inputs. Mesh source, metadata and render revisions are checked before product consumption and after capture.
-These guards supplement graph equality; direct untracked native writes remain
-unsupported. Heavy construction/DDC work stays outside serialization and PreSave.
+Package capture routes `PreSave` before platform preparation. Eligible
+objects created by the hooks join the preparation list and can contribute
+reachable exports. They receive no additional PreSave in that capture.
+Cancellation during preparation drains started work and prevents publication.
+See [capture lifetime](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
+for the identity and graph mutation rules.
+
+Hooks must preserve accepted live programs and build inputs. Mesh source,
+metadata and render revisions are checked before product consumption and
+after capture. Direct untracked native writes remain unsupported. Heavy
+construction and DDC work stay outside serialization and PreSave.
 Detached products are bounded to one capture and exact target/revision.
 
 `IsEditorOnly` and `NeedsLoadForTargetPlatform` determine Cook exclusion, including

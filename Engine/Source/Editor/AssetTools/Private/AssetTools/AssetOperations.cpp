@@ -369,7 +369,7 @@ namespace Durin
 				if (!Result)
 				{
 					FFeedbackContext::Get().Error(Package->GetPackagePath() + ": " + Result.Error->ToString());
-					if (!IsPackageSaveCommitted(Result)) Uncommitted.insert(Package);
+					if (!Result.IsCommitted()) Uncommitted.insert(Package);
 					Success = false;
 				}
 			}
@@ -778,7 +778,7 @@ namespace Durin
 			Package->MarkDirty();
 			const auto Written = SavePackageDetailed(Package);
 			const bool Saved = Written.Succeeded();
-			if (!IsPackageSaveCommitted(Written))
+			if (!Written.IsCommitted())
 			{
 				Alias->SetTransient(false);
 				Reject(Written.Error ? Written.Error->ToString() : "Could not save the remaining sibling assets.");

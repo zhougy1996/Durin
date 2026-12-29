@@ -317,7 +317,7 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesVerifiedBulkOnlyOnCompletion)
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dbulk"));
-	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
+	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
 	const auto Result = FinishSave(Save);
 	ASSERT_TRUE(Result) << (Result.Error ? Result.Error->ToString() : std::string{});
 	EXPECT_EQ(Result.State, EPackageWriteState::Committed);
@@ -488,7 +488,7 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesCapturedContentAfterPackageIs
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	auto Save = SavePackageAsync(Package);
 	ASSERT_TRUE(Save.IsValid());
-	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(Package->IsDirty());
 	DPackage::WaitForAsyncFileWrites();
 	ASSERT_FALSE(Save.IsCompleted());
 	Package->MarkDirty();

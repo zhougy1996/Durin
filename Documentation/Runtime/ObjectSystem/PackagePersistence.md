@@ -33,21 +33,14 @@ the sibling extension. `DPackage::ContainsMap()` derives the live
 these two flags are eligible for persistence. See
 [package paths](../Assets/Packages/AssetPackages.md#paths-and-mounts)
 for extension selection and transactional replacement.
-An empty destination invokes the optional `SetPackageDestinationResolver` callback;
-without either, admission fails with `InvalidPath`. The resolver is configured and
-called on GameThread and resolves once per operation. Logical package identity
-still follows the Core mount/path contract; explicit physical destinations do not
-require the asset runtime. Private prepared graphs are owned by Engine publication
-and are not admitted by these ordinary save members.
+An empty destination fails with `InvalidPath`. File-only callers supply
+the destination independently of the asset runtime. Engine resolves mounts
+and prepares assets. Ordinary saves reject private prepared graphs.
 
-`FPackageSaveOptions::Writer` selects an output backend. An empty selection
-uses the file writer. Both entry points keep the writer alive through the
-operation. CoreDObject owns completion, including failure recovery and Dirty
-state. Engine supplies an optional `IPackageSavePolicy` for metadata validation,
-destination checks and publication. A verified `FCommittedPackage` carries
-the stamp and metadata for the encoded revision even on backup cleanup
-failure. Metadata must match the encoded asset order, export indices and
-dependencies.
+CoreDObject submits a concrete `FPackageFileTransaction` to Core and owns
+package completion. Engine supplies `IPackageSavePolicy` for metadata and
+destination checks and Registry publication. Published metadata must match
+the encoded asset order, export indices and dependencies.
 
 `CapturePackage(Package, OutLinker, Mode, Policy)` produces detached linker
 tables only on success. It requires no writer, destination or scheduler.
@@ -142,9 +135,19 @@ completed task containing the original error; no admission output or invalid-tas
 failure channel exists. A successful task execution can contain a failed save
 result. Accepted admission alone is not successful persistence.
 
-Before serialization, capture invokes `DObject::PreSave` once per selected
-object with authored/cooked target context. Typed failure aborts capture, and
-persistent graph growth is rejected. Hooks must preserve authoring semantics.
+Capture calls `DObject::PreSave` once for each eligible object in the initial
+traversal. A hook may add roots and children to this package. The new objects
+join selection and dependency gathering without receiving a recursive PreSave.
+A typed hook failure, removal, replacement, rename or reparenting of an
+existing export aborts the capture. The authored revision includes edits
+made by PreSave. Changes after that boundary remain dirty.
+
+After selection, Engine can prepare platform data for the exact export list
+before archive discovery. Export identity, name, Outer and membership must
+remain stable during preparation, harvest and emission. Cook may prune
+unreachable exports from its detached representation. Changes in unrelated
+packages do not invalidate the selection.
+
 Authored capture also invokes `OnCookEvent(PlatformCookDependencies)` with
 `bCooking == false`. Valid package declarations populate the separate
 `FPackageMetadata::BuildPackageDependencies` list; non-package Cook values are
@@ -165,29 +168,30 @@ snapshot and keeps the required objects alive through completion. Dropping the
 task handle does not cancel it. A final result includes file errors and, for
 asset saves, reflects completion of Registry publication on GameThread.
 
-For authored saves, CoreDObject clears Dirty when protecting a captured snapshot unless
-`bKeepDirty` is set. An uncommitted failure restores a previously dirty
-package. Edits made during staging stay dirty. Only a committed save records
-disk exports and broadcasts the saved event. Object filters, property filters, Cook and nonempty
-save overrides preserve the original disk membership, digest and Dirty state.
-These snapshots do not emit the saved event.
+An authored save tracks the package modification revision at capture.
+Pending, rejected and abandoned writes leave Dirty alone. On commit, the
+package records disk exports and clears Dirty only for a matching revision
+unless `bKeepDirty` is set. Newer edits stay dirty, including an Undo to
+the previous disk state while a different snapshot was being saved.
+Object filters, property filters, Cook and nonempty save overrides preserve
+disk membership, digest and Dirty and emit no saved event.
 
-If a saved listener throws a standard exception, the revision remains
-committed. Cleanup and asset publication continue. The result reports
-`PackageSaveErrors::PublicationFailed` unless cleanup also failed. In that
-case it retains the cleanup error and recovery paths with the listener
-diagnostic attached.
+After Core releases file access, update the package, attempt Registry
+publication where applicable, then broadcast the saved event. A catalog
+failure reports `PackageSaveErrors::PublicationFailed` with committed state.
+A standard exception from a saved listener is logged and leaves the result
+unchanged. A listener can read the committed file or save a different package.
 
 Async saves require a running scheduler and an accepting GameThread executor.
 File and asset saves share bounded capacity for pending operations and their
 detached output. This budget does not bound peak capture memory. A snapshot
 that cannot fit returns `PackageSaveErrors::TooLarge`. Temporary pressure or a
 duplicate pending save returns `PackageSaveErrors::Busy` to a single submitter.
-`FPackageSaveQueue` owns admission and progress for a batch. A temporary
-deferral preserves any captured revision and does not repeat PreSave. A
-blocking batch makes progress without host ticks or unrelated callbacks.
-Abandoning a deferred save restores previously dirty state. Accepted saves
-finish even if the submitting queue is destroyed.
+`FPackageSaveQueue` retains each enqueued request and its selection until
+completion or cancellation. The caller advances the queue and reports the
+outcome by input index. Temporary pressure preserves the captured revision
+without another PreSave. Blocking progress waits only on required save tasks.
+Accepted saves finish even if the submitting queue is destroyed.
 
 Hosts use `DPackage::OpenAsyncSaves` with positive operation and byte limits.
 `PollAsyncSaves` reclaims completed entries. `CloseAsyncSaves` rejects new
@@ -228,9 +232,9 @@ contents. Absent contents request removal. An empty buffer writes a zero-byte
 file. The file backend owns staging and backup paths. It must leave unrelated
 files untouched and clean up only its own output. Finish staging before
 committing or destroying the operation.
-A protected commit remains reversible until finalization. Finalization
-releases backups and rollback restores previous files. Abandoning an
-unfinished operation cleans up owned stages and attempts rollback.
+Commit replaces the set, restoring prior files in reverse order on failure.
+Successful replacement releases backups. Abandoning a staged transaction
+cleans up its own stages.
 
 The file writer rejects missing or changed stages and conflicting destinations
 using existence, size and modification time. These checks cannot guarantee
@@ -247,10 +251,10 @@ context, including native causes or field routes, together with any
 
 | Producer / outcome | State and payload | Interpretation |
 | --- | --- | --- |
-| Protected commit succeeds | `Committed` | Backups remain until finalization or rollback. |
-| Protected commit fails and restoration succeeds | `NotCommitted`, original error | Previous destination content was restored. |
+| Commit succeeds | `Committed` | The replacement set is in place and released for reading. |
+| Commit fails and restoration succeeds | `NotCommitted`, original error | Previous destination content was restored. |
 | Rollback cannot restore a member | `RecoveryRequired`, error and retained `RecoveryFiles` | Manual recovery may be necessary; failure does not imply unchanged files. |
-| Finalize fails to release a backup | `Committed`, error and retained `RecoveryFiles` | Content was committed even though cleanup failed. |
+| Backup removal fails | `Committed`, warning and retained `RecoveryFiles` | Successful save. Do not retry the write. |
 
 ## Physical File Admission
 

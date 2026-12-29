@@ -84,7 +84,9 @@ namespace Durin
 		std::shared_ptr<const FObjectSaveOverrides> SaveOverrides;
 		std::function<bool(const DObject*, const FProperty*)> PropertyFilter;
 		std::function<bool(const DObject*)> ObjectFilter;
-		std::unordered_map<const DObject*, FSoftObjectPath> RedirectDestinations;
+		// Called synchronously after PreSave selection and before archive discovery.
+		std::function<std::expected<void, FPackageCaptureError>(std::span<DObject* const>)> PrepareExports;
+		std::function<std::expected<FSoftObjectPath, FPackageCaptureError>(DObject*)> ResolveRedirect;
 		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
 	// Non-owning identity of an authored image. The captured index transfers to
@@ -92,6 +94,7 @@ namespace Durin
 	class FPackageExportSnapshot
 	{
 	public:
+		uint64 ModificationRevision = 0;
 		FPackageExportSnapshot() = default;
 		FPackageExportSnapshot(FPackageExportSnapshot&&) = default;
 		auto operator=(FPackageExportSnapshot&&) -> FPackageExportSnapshot& = default;

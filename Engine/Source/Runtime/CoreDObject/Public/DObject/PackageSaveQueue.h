@@ -10,26 +10,21 @@ namespace Durin
 	class FPackageSaveQueue
 	{
 	public:
-		struct FCompleted
+		struct FCallbacks
 		{
-			size_t Index;
-			FSavePackageResult Result;
+			std::function<FSavePackageResult(size_t, DPackage*, FPackageSaveOptions&)> Prepare;
+			std::function<bool()> CanContinue;
+			// Return true to retry an uncommitted failure with a fresh capture.
+			std::function<bool(size_t, FSavePackageResult)> Complete;
 		};
-		enum class ESubmission { Accepted, Deferred, Cancelled };
-		using FSubmission = std::variant<ESubmission, FSavePackageResult>;
-		using FPrepare = std::function<FSavePackageResult(FPackageSaveOptions&)>;
 
 		COREDOBJECT_API FPackageSaveQueue();
 		COREDOBJECT_API ~FPackageSaveQueue();
-		COREDOBJECT_API auto NumRunning() const -> size_t;
-		COREDOBJECT_API auto CanSubmit() const -> bool;
-		COREDOBJECT_API auto TakeCompleted(bool bWait) -> std::optional<FCompleted>;
-		// Retry a deferred index before submitting another. Preparation runs
-		// once per revision. A result denotes synchronous completion or rejection.
-		COREDOBJECT_API auto Submit(size_t Index, DPackage* Package, const FPrepare& Prepare,
-			const std::function<bool()>& CanContinue, bool bWait) -> FSubmission;
-		COREDOBJECT_API auto HasDeferred() const -> bool;
-		COREDOBJECT_API auto DiscardDeferred() -> void;
+		COREDOBJECT_API auto Enqueue(size_t Index, DPackage& Package) -> void;
+		COREDOBJECT_API auto NumOutstanding() const -> size_t;
+		COREDOBJECT_API auto CancelPending() -> std::vector<size_t>;
+		// One step. Returns false when idle or blocked. Callbacks are never retained.
+		COREDOBJECT_API auto Advance(const FCallbacks& Callbacks, bool bWait) -> bool;
 	private:
 		struct FImpl;
 		std::unique_ptr<FImpl> Impl;

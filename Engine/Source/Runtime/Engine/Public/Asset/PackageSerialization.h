@@ -33,12 +33,6 @@ namespace Durin
 		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
 
-	// A cleanup error does not undo a committed write.
-	inline auto IsPackageSaveCommitted(const FSavePackageResult& Result) -> bool
-	{
-		return Result.State == EPackageWriteState::Committed;
-	}
-
 	// Every admission outcome is returned through the task, including immediate rejection.
 	ENGINE_API auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> Tasks::TTask<FSavePackageResult>;
 

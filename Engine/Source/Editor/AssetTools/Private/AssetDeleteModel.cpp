@@ -304,7 +304,7 @@ namespace Durin
 				const auto Report = SavePackageDetailed(Package);
 				if (!Report)
 				{
-					if (Report.State != EPackageWriteState::NotCommitted && !IsPackageSaveCommitted(Report))
+					if (Report.State != EPackageWriteState::NotCommitted && !Report.IsCommitted())
 						FenceAssetRegistryProjection(std::array{Package->GetPackagePathIdentity()});
 					if (Report.Error) FFeedbackContext::Get().Error(Report.Error->ToString());
 				}

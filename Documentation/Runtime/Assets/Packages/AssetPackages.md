@@ -684,13 +684,11 @@ use the live serializer to collect schema and dependencies, then emit selected
 tags into the detached linker. `WritePackage` encodes that linker without
 dereferencing the live graph.
 
-CoreDObject walks the package in depth-first order once. PreSave, harvest and
-export writing share that order. Filtering compacts the
-selection and updates displaced IDs in the same reverse index. Only the first
-omission requires retaining a separate copy of the original membership.
-Array, name or reachability changes trigger an ordered membership check so
-unrelated object creation can proceed. Canonical linker ordering is independent
-of these capture IDs.
+CoreDObject routes PreSave over the original traversal and discovers any
+new exports before harvest. The final selection drives platform preparation,
+archive discovery and writing. Resolve redirect destinations from the
+selected assets. See [capture lifetime](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
+for identity checks. Canonical linker order is independent of traversal IDs.
 
 Cook follows internal references from each selected asset and retains the
 Outer chain of each target. It repeats discovery only when pruning removed
@@ -793,7 +791,8 @@ Asynchronous saves return the same result. `FAssetBatchSaveResult` also records 
 | Complete synchronous save | No error, `Committed` | Both content and catalog are current. |
 | Rejection before commit or successful rollback | Error, `NotCommitted` | The previous content remains in place. |
 | Failed restoration | Error, `RecoveryRequired` | Retained backup paths identify the files to recover. |
-| Failed backup cleanup after commit | Error, `Committed` | Valid content remains committed. The result retains backup paths. A cleanup error alone does not fence the package. |
+| Failed backup cleanup after commit | Warning, `Committed` | The save succeeds and retains backup paths. |
+| Registry publication fails | Error, `Committed` | Refresh the catalog. Do not retry the file write. |
 | Batch member fails | `Outcomes` | Earlier members stay committed. Check the failed member’s physical write state. |
 
 Physical writer reports retain recovery/affected paths as described in

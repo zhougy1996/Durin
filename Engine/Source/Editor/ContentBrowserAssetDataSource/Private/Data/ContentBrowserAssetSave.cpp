@@ -103,7 +103,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		{
 			const auto& [Identity, Written] = Batch.Outcomes[Index];
 			auto* Package = Selected[Index];
-			if (IsPackageSaveCommitted(Written))
+			if (Written.IsCommitted())
 			{
 				Success = true;
 				const auto Path = Identity.ToString();

@@ -177,7 +177,7 @@ namespace Durin
 
 			const auto Report = Batch->Finish();
 			const auto Saved = std::ranges::count_if(Report.Outcomes,
-				[](const auto& Row) { return IsPackageSaveCommitted(Row.Result); });
+				[](const auto& Row) { return Row.Result.IsCommitted(); });
 			const auto Summary = std::format("Saved {} of {} packages.", Saved, Report.Outcomes.size());
 			if (const auto* Failure = Report.FirstFailure())
 				Notifications.FailProgress(Progress, Summary + " " + Failure->Path.ToString() + ": " + Failure->Result.Error->ToString());

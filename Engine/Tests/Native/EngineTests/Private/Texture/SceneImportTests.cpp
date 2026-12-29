@@ -1150,7 +1150,7 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 	EXPECT_EQ(Batch.FirstFailure()->Path, Mesh->AssetPath);
 	EXPECT_EQ(Batch.FirstFailure()->Result.State, EPackageWriteState::NotCommitted);
 	for (const auto& Row : Batch.Outcomes)
-		EXPECT_EQ(IsPackageSaveCommitted(Row.Result), Row.Path != Mesh->AssetPath);
+		EXPECT_EQ(Row.Result.IsCommitted(), Row.Path != Mesh->AssetPath);
 	EXPECT_EQ(std::ranges::count(Result.Outputs, EImportOutputState::Imported, &FImportOutputSummary::State), 5);
 	std::vector<DPackage*> Packages;
 	for (const auto& Path : Result.ImportedPackages)
@@ -1195,7 +1195,7 @@ TEST(FSceneImportTests, BatchCancellationDrainsSubmittedSavesAndPreservesUnsubmi
 	{
 		auto* Package = FindResidentPackage(Row.Path);
 		ASSERT_NE(Package, nullptr);
-		if (IsPackageSaveCommitted(Row.Result))
+		if (Row.Result.IsCommitted())
 		{
 			EXPECT_FALSE(Package->IsDirty());
 			const auto Metadata = FindPackageExact(Row.Path).Data;

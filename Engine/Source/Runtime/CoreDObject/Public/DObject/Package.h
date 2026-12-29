@@ -48,8 +48,8 @@ namespace Durin
 #endif
 
 		// Persists package files only. Use Engine save entry points for asset publication.
-		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FSavePackageResult;
-		COREDOBJECT_API auto SaveAsync(const FPackageSaveOptions& Options = {}) -> Tasks::TTask<FSavePackageResult>;
+		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options) -> FSavePackageResult;
+		COREDOBJECT_API auto SaveAsync(const FPackageSaveOptions& Options) -> Tasks::TTask<FSavePackageResult>;
 		// Host lifecycle. Closing admission leaves accepted saves running.
 		COREDOBJECT_API static auto OpenAsyncSaves(FAsyncSaveLimits Limits = {}) -> void;
 		COREDOBJECT_API static auto CloseAsyncSaves() -> void;
@@ -71,6 +71,7 @@ namespace Durin
 		COREDOBJECT_API auto RecordDiskExports(FPackageExportSnapshot&& Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
 		COREDOBJECT_API auto HasDiskExport(FObjectKey Key) const -> bool;
+		auto GetModificationRevision() const -> uint64 { return ModificationRevision; }
 		auto IsDirty() const -> bool { return bDirty; }
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
 		auto GetMapAsset() const -> DObject* { return MapAsset && !MapAsset->IsGarbage() ? MapAsset : nullptr; }
@@ -159,6 +160,7 @@ namespace Durin
 
 		// Tracks unsaved asset-package changes; compiled-in packages never become dirty.
 		DPROPERTY(Transient, NonTransactional)
+		uint64 ModificationRevision = 0;
 		bool bDirty = false;
 
 		// Maintenance state is deliberately independent from authored Dirty state.

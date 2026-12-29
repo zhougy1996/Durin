@@ -304,13 +304,12 @@ export tracking, Dirty state and the saved event. See
 [Package persistence](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion)
 for snapshot lifetime, waits and shutdown.
 
-A completed asset save includes Registry publication for committed content,
-even when backup cleanup fails. The published metadata describes the saved
-revision and its verified file stamp. Package notifications run with the
-destination protected. A listener may synchronously save a different package.
-A standard exception from a saved listener cannot retract the revision or suppress the
-Registry update. See [writer outcomes](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports)
-for handling errors after commit.
+Registry publication uses the encoded revision and committed file stamp
+after file access is released. Package notifications follow publication.
+A listener can read the new content or synchronously save a different
+package. Saving the same package recursively is rejected. Listener exceptions
+and backup cleanup warnings leave the save result unchanged. See
+[writer outcomes](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
 
 Scene import registers each validated package once its dependencies are usable and marks them Dirty before optional persistence. It submits ordinary protected tasks
 for asynchronous saves, or ordinary synchronous saves. Cancellation stops submission before the next package. The current save finishes.
@@ -325,11 +324,12 @@ bytes. `FAssetSaveBatch` records one path and native result per input in
 `FAssetBatchSaveResult::Outcomes`. Independent members can commit out of order.
 Use each member's physical write state even when its result carries an error.
 
-Engine owns selection, preparation, cancellation and retry. CoreDObject
-schedules writes and waits for progress. Cancelling a batch stops further
-submissions and lets accepted members finish. A retry creates a fresh
-revision only for a failed member known to be uncommitted. Deferral under
-capacity pressure keeps the pending revision intact.
+Engine chooses the input order, prepares each member and decides whether
+to cancel or retry. CoreDObject owns pending and running requests. A retry
+of a known uncommitted failure gets a fresh capture before untouched members,
+after any already captured revision waiting for capacity. Cancellation
+discards pending captures and drains accepted writes. Tick uses a soft
+frame budget and Finish can complete without a host tick.
 
 Editor features observe the save result once at their own completion boundary.
 Closing the UI releases its callbacks while accepted work continues.

@@ -1,6 +1,6 @@
 #include "CookedPreparation.h"
-#include "AssetPackageLinker.h"
-#include "DObject/DObjectArray.h"
+#include "AssetPackageCaptureOptions.h"
+#include "DObject/CookLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"
 #include "Asset/AssetBuildTaskContext.h"
@@ -14,16 +14,6 @@
 
 namespace Durin::AssetPrivate
 {
-	// Only accepted parents enqueue their children. Roots still check the package.
-	static auto IncludeCookExport(const DObject* Object, const DPackage* Package,
-		const ITargetPlatform* Target, const FObjectSaveOverrides* Overrides) -> bool
-	{
-		const auto* Outer = Object->GetOuter();
-		if (!IsObjectIncludedForCook(Object, Target, Outer == Package ? nullptr : Outer)) return false;
-		const auto* Override = Overrides ? Overrides->FindObject(*Object) : nullptr;
-		return !Override || !Override->OmitsObject();
-	}
-
 	FPackageCookPreparation::~FPackageCookPreparation()
 	{
 		Cancel();
@@ -40,23 +30,17 @@ namespace Durin::AssetPrivate
 		for (const auto& Operation : Operations) Operation->Cancel();
 	}
 	auto FPackageCookPreparation::Begin(DPackage* InPackage, const FCookPackagePreparationOptions& InOptions,
-		const FAssetPackageSerializationOptions& InSerialization, FCookPackagePreparationReport& OutReport) -> FObjectCookResult
+		std::span<DObject* const> Exports, FCookPackagePreparationReport& OutReport) -> FObjectCookResult
 	{
-		Package = InPackage; Options = InOptions; Serialization = InSerialization; Report = &OutReport;
+		Package = InPackage; Options = InOptions; Report = &OutReport;
 #if DURIN_WITH_EDITOR
 		Platform = ResolveTargetPlatform(Options.TargetPlatform);
-		if (Platform) Target = {std::string(GetTargetPlatformName(Platform->GetPlatform())), std::string(GetTargetProfileName(Options.TargetProfile))};
 #endif
 		if (!Package || !Platform || Options.TargetProfile != ECookTargetProfile::Game)
 			return Result = {EObjectCookError::InvalidInput, "Cook preparation requires a package and a known Game target."};
-		std::vector<DObject*> Pending(Package->GetTopLevelAssets().begin(), Package->GetTopLevelAssets().end());
-		for (size_t Index = 0; Index < Pending.size(); ++Index) {
-			if (Pending.size() > 65536) return Result = {EObjectCookError::Limit, "Cook object limit exceeded."};
+		if (Exports.size() > 65536) return Result = {EObjectCookError::Limit, "Cook object limit exceeded."};
+		for (auto* Object : Exports) {
 			if (Options.IsCancelled && Options.IsCancelled()) return Result = {EObjectCookError::Cancelled, {}};
-			auto* Object = Pending[Index];
-			if (!IncludeCookExport(Object, Package, Platform, Serialization.SaveOverrides.get())) continue;
-			const auto Children = GDObjectArray.GetObjectsWithOuter(Object, Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly);
-			Pending.insert(Pending.end(), Children.begin(), Children.end());
 			if (auto* Existing = FCookedPlatformData::Get(*Object, Platform)) {
 				if (Existing->bInUse) return Result = {EObjectCookError::Preparation, "Cook platform data is already in use."};
 				if (!Existing->Result || Existing->Package != Package->GetPackagePath()
@@ -125,21 +109,12 @@ namespace Durin::AssetPrivate
 	{
 		if (!InPackage || InPackage != Package)
 			return {EObjectCookError::InvalidInput, "Cook inputs changed during preparation or save."};
+		for (const auto* Object : Objects)
+			if (!IsObjectIncludedForCook(Object, Platform, Object->GetOuter()))
+				return {EObjectCookError::InvalidInput, "An export became ineligible during Cook preparation or save."};
 		for (const auto& Operation : Operations)
 			if (Operation->ValidatePreparedInputs && !Operation->ValidatePreparedInputs())
 				return {EObjectCookError::InvalidInput, "Cook prepared inputs changed."};
-		std::unordered_set<DObject*> Observed;
-		std::vector<DObject*> Pending(InPackage->GetTopLevelAssets().begin(), InPackage->GetTopLevelAssets().end());
-		for (size_t Index = 0; Index < Pending.size(); ++Index) {
-			if (Pending.size() > 65536) return {EObjectCookError::Limit, "Cook object limit exceeded."};
-			auto* Object = Pending[Index];
-			if (!IncludeCookExport(Object, Package, Platform, Serialization.SaveOverrides.get())) continue;
-			Observed.insert(Object);
-			auto Children = GDObjectArray.GetObjectsWithOuter(Object, InPackage->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly);
-			Pending.insert(Pending.end(), Children.begin(), Children.end());
-		}
-		if (Observed.size() != Objects.size() || std::ranges::any_of(Objects, [&](auto* Object) { return !Observed.contains(Object); }))
-			return {EObjectCookError::InvalidInput, "Cook object graph changed during preparation or save."};
 		return {};
 	}
 
@@ -148,18 +123,34 @@ namespace Durin::AssetPrivate
 		const FAssetPackageSerializationOptions& Serialization) -> FObjectCookResult
 	{
 		Report = {};
+		if (Preparation.IsCancelled && Preparation.IsCancelled()) return {EObjectCookError::Cancelled, {}};
+		auto Capture = MakeAssetCaptureOptions(Serialization);
+#if DURIN_WITH_EDITOR
+		Capture.TargetPlatform = ResolveTargetPlatform(Preparation.TargetPlatform);
+		if (Capture.TargetPlatform)
+			Capture.Target = {std::string(GetTargetPlatformName(Capture.TargetPlatform->GetPlatform())),
+				std::string(GetTargetProfileName(Preparation.TargetProfile))};
+#endif
+		if (!Capture.TargetPlatform || Preparation.TargetProfile != ECookTargetProfile::Game)
+			return {EObjectCookError::InvalidInput, "Cook preparation requires a known Game target."};
+		Capture.bCooking = true;
 		FPackageCookPreparation Prepared;
-		if (auto Result = Prepared.Begin(Package, Preparation, Serialization, Report); !Result) return Result;
-		// Only the synchronous serialization boundary waits; Poll never waits for budget or tasks.
-		while (Prepared.Poll() == AssetPrivate::EPollStatus::Incomplete)
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-		if (!Prepared.GetResult()) return Prepared.GetResult();
-		const FAssetPackageCaptureOptions Capture{
-			.Serialization = Serialization,
-			.CookTarget = Prepared.GetArchiveTarget(),
-			.TargetPlatform = Prepared.GetTargetPlatform()};
-		if (auto Result = CaptureLivePackageLinker(Package, Capture, Linker); !Result)
+		Capture.PrepareExports = [&](std::span<DObject* const> Exports) -> std::expected<void, FPackageCaptureError> {
+			if (Prepared.Begin(Package, Preparation, Exports, Report))
+			{
+				while (Prepared.Poll() == EPollStatus::Incomplete)
+					std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			if (!Prepared.GetResult())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookGraph,
+					.Message = Prepared.GetResult().Diagnostic});
+			return {};
+		};
+		if (auto Result = CapturePackage(Package, Linker, Serialization.Mode, Capture); !Result)
+		{
+			if (!Prepared.GetResult()) return Prepared.GetResult();
 			return {EObjectCookError::Preparation, ToError(Result.error()).ToString()};
+		}
 		return Prepared.Validate(Package);
 	}
 }

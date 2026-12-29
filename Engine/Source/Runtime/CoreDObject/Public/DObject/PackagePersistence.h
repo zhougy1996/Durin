@@ -28,16 +28,11 @@ namespace Durin
 
 	struct FPackageSaveOptions
 	{
-		// Explicit physical destination; an empty path uses the configured resolver.
+		// Required physical destination.
 		std::filesystem::path Destination;
 		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 		FPackageCaptureOptions Capture;
 		bool bKeepDirty = false;
-		// Null selects the default file writer.
-		std::shared_ptr<IPackageWriter> Writer;
 		std::shared_ptr<IPackageSavePolicy> Policy;
 	};
-	using FPackageDestinationResolver = std::function<std::filesystem::path(const DPackage&)>;
-	COREDOBJECT_API auto SetPackageDestinationResolver(FPackageDestinationResolver Resolver) -> void;
-
 }

@@ -344,8 +344,10 @@ namespace Durin
 
 	auto DPackage::SetDirtyFlag(bool bNewDirty) -> void
 	{
-		if (!IsAssetPackage() || bDirty == bNewDirty) return;
+		if (!IsAssetPackage()) return;
+		const bool bChanged = bDirty != bNewDirty;
 		UpdateDirtyState(bNewDirty);
+		if (!bChanged) return;
 		if (!bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
@@ -356,6 +358,8 @@ namespace Durin
 			SetFlags(EObjectFlags::Transactional);
 			GUndo->SaveObject(this);
 		}
+		// Repeated edits and transaction replay can change content without toggling Dirty.
+		++ModificationRevision;
 		bDirty = bNewDirty;
 	}
 

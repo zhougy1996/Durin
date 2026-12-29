@@ -18,31 +18,48 @@
 
 namespace Durin::PackagePrivate
 {
-	// The full traversal and the export sequence share storage until the first
-	// omission. IDs are one-based in both archive passes, before linker remapping.
+	// Retain the identity of every discovered object, including filtered subtrees.
+	// An unrelated package or lazy default construction can advance the array revision.
 	class FCaptureGraph
 	{
 	public:
-		explicit FCaptureGraph(DPackage& InPackage) : Package(InPackage)
+		explicit FCaptureGraph(DPackage& InPackage) : Package(InPackage), Path(InPackage.GetPackagePathIdentity())
 		{
-			Visit([&](DObject* Object) {
-				Objects.push_back(Object);
-				return true;
-			});
-			ObjectIds.reserve(Objects.size());
-			for (auto* Object : Objects) ObjectIds.emplace(Object, ObjectIds.size() + 1);
+			Discover();
+		}
+
+		auto StillPresent(size_t Index) const -> bool
+		{
+			const auto& Original = Frozen[Index];
+			const auto* Slot = GDObjectArray.FindSlot(Original.Key);
+			return Slot && Slot->Object == Objects[Index] && !Slot->Object->IsGarbage()
+				&& Slot->Object->GetOuter() == Original.Outer && Slot->Object->GetFName() == Original.Name;
+		}
+
+		auto FinishPreSave() -> bool
+		{
+			if (Package.GetPackagePathIdentity() != Path || !Package.IsFullyLoaded()) return false;
+			if (Revision == FRevision{}) return true;
+			for (size_t I = 0; I < Objects.size(); ++I)
+				if (!StillPresent(I)) return false;
+			// PreSave may add children or roots. Never recursively route hooks to them.
+			auto Original = std::move(Objects);
+			Discover();
+			return std::ranges::all_of(Original, [&](auto* Object) { return ObjectIds.contains(Object); });
 		}
 
 		auto IsUnchanged() -> bool
 		{
+			if (Package.GetPackagePathIdentity() != Path) return false;
 			const FRevision Current;
 			if (Revision == Current) return true;
-			// Other packages and lazy CDO creation can also advance the array.
-			const auto& Original = Frozen.empty() ? Objects : Frozen;
 			size_t Index = 0;
 			if (!Visit([&](DObject* Object) {
-				return Index < Original.size() && Original[Index++] == Object;
-			}) || Index != Original.size()) return false;
+				if (Index == Frozen.size()) return false;
+				const auto& Original = Frozen[Index++];
+				return FObjectKey(Object) == Original.Key && Object->GetOuter() == Original.Outer
+					&& Object->GetFName() == Original.Name;
+			}) || Index != Frozen.size()) return false;
 			Revision = Current;
 			return true;
 		}
@@ -56,7 +73,6 @@ namespace Durin::PackagePrivate
 				auto* Object = Objects[Read];
 				if (!Keep(Object, Read))
 				{
-					if (Frozen.empty()) Frozen = Objects;
 					ObjectIds.erase(Object);
 					continue;
 				}
@@ -83,7 +99,23 @@ namespace Durin::PackagePrivate
 			uint64 Reachability = GDObjectArray.ReachabilityEpoch;
 			auto operator==(const FRevision&) const -> bool = default;
 		} Revision;
-		std::vector<DObject*> Frozen;
+		struct FIdentity { FObjectKey Key; DObject* Outer; FName Name; };
+		std::vector<FIdentity> Frozen;
+		FPackagePath Path;
+
+		auto Discover() -> void
+		{
+			Revision = {};
+			Objects.clear();
+			Frozen.clear();
+			ObjectIds.clear();
+			Visit([&](DObject* Object) {
+				Objects.push_back(Object);
+				Frozen.push_back({FObjectKey(Object), Object->GetOuter(), Object->GetFName()});
+				ObjectIds.emplace(Object, Objects.size());
+				return true;
+			});
+		}
 
 		// No user code runs while the traversal borrows Outer buckets. Preserve
 		// pre-order and skip the entire subtree of a hidden or template object.
@@ -1381,8 +1413,12 @@ namespace Durin::PackagePrivate
 					if (!PathResult) Error.Cause = PathResult.error();
 					return std::unexpected(std::move(Error));
 				}
-				if (const auto It = Options.RedirectDestinations.find(Asset);
-					It != Options.RedirectDestinations.end()) RedirectDestination = It->second;
+				if (Options.ResolveRedirect)
+				{
+					auto Path = Options.ResolveRedirect(Asset);
+					if (!Path) return std::unexpected(std::move(Path.error()));
+					RedirectDestination = std::move(*Path);
+				}
 				if (Asset->IsMapAsset()) Linker.Metadata.Summary.PackageFlags |= EPackageFlags::ContainsMap;
 				Linker.Metadata.TopLevelAssets.push_back({.Export = Export,
 					.AssetPath = std::move(AssetPath),
@@ -1495,6 +1531,75 @@ namespace Durin
 		return Error;
 	}
 
+	static auto RoutePreSave(PackagePrivate::FCaptureGraph& Graph, const FPackageCaptureOptions& Policy,
+		const auto& Included) -> std::expected<void, FPackageCaptureError>
+	{
+		auto* Package = &Graph.Package;
+		// In pre-order, a skipped subtree ends at the first object whose
+		// parent precedes its root. No descendants need their own policy check.
+		uint64 SkippedRoot = 0;
+		const bool IncludePackage = Included(Package);
+		for (size_t I = 0; I < Graph.Objects.size(); ++I)
+		{
+			if (!Graph.StillPresent(I))
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
+			auto* Object = Graph.Objects[I];
+			if (!IncludePackage) break;
+			if (SkippedRoot)
+			{
+				const auto Parent = Graph.ObjectIds.find(Object->GetOuter());
+				if (Parent != Graph.ObjectIds.end() && Parent->second >= SkippedRoot) continue;
+				SkippedRoot = 0;
+			}
+			if (!Included(Object))
+			{
+				SkippedRoot = Graph.ObjectIds.at(Object);
+				continue;
+			}
+			if (Policy.ObjectFilter && !Policy.ObjectFilter(Object)) continue;
+			FObjectPreSaveContext Context{Policy.TargetPlatform};
+			Object->PreSave(Context);
+			if (!Graph.StillPresent(I))
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
+			if (!Context.Result)
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
+					.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
+					.Message = std::move(Context.Result.Diagnostic)});
+			if (Object->HasAnyObjectFlags(EObjectFlags::Transient)) SkippedRoot = Graph.ObjectIds.at(Object);
+		}
+		if (!Graph.FinishPreSave())
+			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation,
+				.Message = "PreSave removed, renamed or moved an existing export."});
+		return {};
+	}
+
+	static auto GatherBuildDependencies(PackagePrivate::FCaptureGraph& Graph, std::vector<FPackagePath>& BuildDependencies)
+		-> std::expected<void, FPackageCaptureError>
+	{
+		for (auto* Object : Graph.Objects)
+		{
+			FObjectCookContext Dependencies;
+			Dependencies.Package = Graph.Package.GetPackagePath();
+			Object->OnCookEvent(ECookEvent::PlatformCookDependencies, Dependencies);
+			if (!Dependencies.Result || Dependencies.Dependencies.size() > 65536)
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
+					.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
+					.Message = Dependencies.Result.Diagnostic});
+			for (const auto& Declaration : Dependencies.Dependencies)
+				if (Declaration.Kind == ECookBuildDependencyKind::DirectPackage || Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
+				{
+					FPackagePath Path;
+					if (!FPackagePath::TryCreate(Declaration.LogicalName, Path) || !Declaration.FilePath.empty()
+						|| !Declaration.Value.empty() || BuildDependencies.size() >= 65536)
+						return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
+							.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
+							.Message = "Invalid or excessive authored build dependency declarations."});
+					BuildDependencies.push_back(std::move(Path));
+				}
+		}
+		return {};
+	}
+
 	auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
 		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
 	{
@@ -1526,59 +1631,8 @@ namespace Durin
 			return Policy.bCooking ? IsObjectIncludedForCook(Object, Policy.TargetPlatform, Object->GetOuter())
 				: !Object->HasAnyObjectFlags(EObjectFlags::Transient);
 		};
-		std::vector<FPackagePath> BuildDependencies;
-		// One notification per logical capture, before either archive pass. Hooks
-		// may adjust transient save state but cannot extend the captured graph.
-		// In pre-order, a skipped subtree ends at the first object whose
-		// parent precedes its root. No descendants need their own policy check.
-		uint64 SkippedRoot = 0;
-		const bool IncludePackage = Included(Package);
-		for (DObject* Object : Graph.Objects)
-		{
-			if (!IncludePackage) break;
-			if (SkippedRoot)
-			{
-				const auto Parent = Graph.ObjectIds.find(Object->GetOuter());
-				if (Parent != Graph.ObjectIds.end() && Parent->second >= SkippedRoot) continue;
-				SkippedRoot = 0;
-			}
-			if (!Included(Object))
-			{
-				SkippedRoot = Graph.ObjectIds.at(Object);
-				continue;
-			}
-			if (Policy.ObjectFilter && !Policy.ObjectFilter(Object)) continue;
-			FObjectPreSaveContext Context{Policy.TargetPlatform};
-			Object->PreSave(Context);
-			if (!Context.Result)
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
-					.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
-					.Message = std::move(Context.Result.Diagnostic)});
-			if (!Policy.bCooking)
-			{
-				FObjectCookContext Dependencies;
-				Dependencies.Package = Package->GetPackagePath();
-				Object->OnCookEvent(ECookEvent::PlatformCookDependencies, Dependencies);
-				if (!Dependencies.Result || Dependencies.Dependencies.size() > 65536)
-					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
-						.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
-						.Message = Dependencies.Result.Diagnostic});
-				for (const auto& Declaration : Dependencies.Dependencies)
-					if (Declaration.Kind == ECookBuildDependencyKind::DirectPackage || Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
-					{
-						FPackagePath Path;
-						if (!FPackagePath::TryCreate(Declaration.LogicalName, Path) || !Declaration.FilePath.empty()
-							|| !Declaration.Value.empty() || BuildDependencies.size() >= 65536)
-							return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
-								.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
-								.Message = "Invalid or excessive authored build dependency declarations."});
-						BuildDependencies.push_back(std::move(Path));
-					}
-			}
-			if (Object->HasAnyObjectFlags(EObjectFlags::Transient)) SkippedRoot = Graph.ObjectIds.at(Object);
-		}
-		if (!Graph.IsUnchanged())
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
+		if (auto Result = RoutePreSave(Graph, Policy, Included); !Result) return Result;
+		const auto CapturedRevision = Package->GetModificationRevision();
 		if (Policy.SaveOverrides)
 		{
 			for (const auto& [Object, Override] : Policy.SaveOverrides->GetObjects())
@@ -1602,6 +1656,13 @@ namespace Durin
 		if (Graph.Objects.size() > ArchiveMaxFields)
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology,
 				.Actual = Graph.Objects.size(), .Expected = ArchiveMaxFields});
+		std::vector<FPackagePath> BuildDependencies;
+		if (!Policy.bCooking)
+			if (auto Result = GatherBuildDependencies(Graph, BuildDependencies); !Result) return Result;
+		if (Policy.PrepareExports)
+			if (auto Result = Policy.PrepareExports(Graph.Objects); !Result) return Result;
+		if (!Graph.IsUnchanged())
+			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
 		const bool bDelta = Mode == EPackageSaveMode::Delta && !Policy.bCooking
 			&& (!Policy.SaveOverrides || Policy.SaveOverrides->IsEmpty());
 		if (bDelta)
@@ -1636,7 +1697,11 @@ namespace Durin
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
 		OutLinker.Metadata.Summary.PackageFlags |= Package->GetPackageFlags() & EPackageFlags::CookGenerated;
 		OutLinker.Metadata.BuildPackageDependencies = std::move(BuildDependencies);
-		if (OutExports) *OutExports = FPackageExportSnapshot(Graph.Objects);
+		if (OutExports)
+		{
+			*OutExports = FPackageExportSnapshot(Graph.Objects);
+			OutExports->ModificationRevision = CapturedRevision;
+		}
 		return {};
 	}
 }

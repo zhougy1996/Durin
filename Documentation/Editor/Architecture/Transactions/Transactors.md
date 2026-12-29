@@ -392,7 +392,10 @@ takes effect immediately and advances the fence for the next application.
 The transaction module counts persistent saves and resident package deletions
 by package object identity. It subscribes to the package lifecycle events
 on first use and drops expired identities after collection on the next lookup.
-Persistent saves clear the dirty bit before notifying subscribers.
+Persistent saves clear Dirty before notifying subscribers only when the
+captured modification revision still matches and the save permits clearing.
+Repeated edits and checkpoint replay advance the modification revision
+independently of the transaction module's save count.
 Editing an already dirty package does not advance the count. Editors do not
 register saves or document activation with the transactor.
 

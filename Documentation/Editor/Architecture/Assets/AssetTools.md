@@ -290,8 +290,8 @@ feedback callbacks, continues after independent failures and reports false if
 any selected save fails.
 
 `DEditorLoadingAndSavingUtils::SavePackage` returns the individual write
-result. Callers that need commit evidence use `IsPackageSaveCommitted`.
-Backup cleanup can fail after a commit. Single and batch saves preserve
+result. Callers that need commit evidence use `FSavePackageResult::IsCommitted()`.
+Backup cleanup warnings do not fail a save. Single and batch saves preserve
 embedded thumbnails. The [editor pool](AssetThumbnails.md#persistence-corruption-and-shutdown)
 generates optional previews outside saving. Before capture the editor asks
 the loader to finish partial loads and rejects a failed load or a

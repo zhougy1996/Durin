@@ -41,6 +41,8 @@ namespace Durin
 	{
 		Tables.reset();
 		Bulk.reset();
+		// A completed work node can outlive publication and an immediate resave.
+		Lease.reset();
 		if (Charge) Memory->Update(Charge, 0);
 	}
 

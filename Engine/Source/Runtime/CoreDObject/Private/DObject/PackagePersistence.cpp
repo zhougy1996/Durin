@@ -1,4 +1,5 @@
 #include "DObject/PackagePersistence.h"
+#include "Logging/LogMacros.h"
 #include "Profiling/Profiling.h"
 #include "Misc/PackageFilePath.h"
 #include "Misc/FileHelper.h"
@@ -25,8 +26,7 @@ namespace Durin
 			Tasks::FTask Disk;
 			Tasks::FTask Completion;
 		};
-		FPackageDestinationResolver DestinationResolver;
-		std::unordered_set<const DPackage*> PreparingPackages;
+		std::unordered_set<const DPackage*> ActivePackages;
 		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
 		{ if (OutError) *OutError = std::move(Error); return false; }
 		auto Fail(UnifiedError::FErrorId Error, std::string Message) -> FSavePackageResult
@@ -130,66 +130,55 @@ namespace Durin
 		PollAsyncSaves();
 		return true;
 	}
-	auto SetPackageDestinationResolver(FPackageDestinationResolver Resolver) -> void
-	{
-		check(IsInGameThread());
-		DestinationResolver = std::move(Resolver);
-	}
 	namespace
 	{
+		struct FSaveGuard
+		{
+			const DPackage* Package;
+			~FSaveGuard() { ActivePackages.erase(Package); }
+		};
+
 		class FSaveContext final
 		{
 		public:
-			~FSaveContext();
 			auto Prepare(DPackage* InPackage, const FPackageSaveOptions& Options) -> FSavePackageResult;
-			auto InnerSave() -> void;
+			auto StageFiles() -> void;
 			auto EndSave() -> FSavePackageResult;
 			auto OnSubmitted(Tasks::FTask Disk, Tasks::FTask Completion) -> void;
-			auto ProtectCapturedEdits() -> void;
 
 			TStrongObjectPtr<DPackage> Package;
-			std::shared_ptr<IPackageSavePolicy> Policy;
 			uint64 DetachedBytes = 0;
 
 		private:
-			auto NotifySaved() -> void;
+			struct FTargets
+			{
+				FFilePath Bulk, Alternate;
+				FFilePublicationStamp MainStamp, BulkStamp, AlternateStamp;
+				std::shared_ptr<FPackageFileAccess> Access;
+			};
+			auto BeginSave(const FPackageSaveOptions& Options, FTargets& Targets) -> FSavePackageResult;
+			auto Encode(ObjectPackage::FLinkerTables& Linker, const FTargets& Targets) -> FSavePackageResult;
 			auto Commit() -> FSavePackageResult;
+			std::shared_ptr<IPackageSavePolicy> Policy;
 			std::vector<TStrongObjectPtr<DObject>> Exports;
 			FPackageExportSnapshot DiskExports;
 			FXxHash128 MainDigest{};
 			FPackagePath Identity;
 			std::filesystem::path Destination;
-			std::optional<FCommittedPackage> Revision;
-			std::shared_ptr<IPackageWriter> Writer;
-			std::unique_ptr<IPackageWriteOperation> Write;
+			std::optional<ObjectPackage::FPackageMetadata> Metadata;
+			std::optional<FPackageFileTransaction> Write;
 			FSavePackageResult StageResult;
 			bool bRetiringPrevious = false;
 			bool bAuthoredSave = false;
 			bool bKeepDirty = false;
-			bool bProtected = false;
-			bool bRestoreDirtyOnFailure = false;
 		};
 	}
 
-	auto FSaveContext::InnerSave() -> void
+	auto FSaveContext::StageFiles() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Stage");
 		try { StageResult = Write->Stage(); }
 		catch (const std::exception& Error) { StageResult = Fail(PackageWriteErrors::IoError, Error.what()); }
-	}
-
-	auto FSaveContext::NotifySaved() -> void
-	{
-		if (!bAuthoredSave || !Package.IsValid() || Package->GetPackagePathIdentity() != Identity) return;
-		Package->RecordDiskExports(std::move(DiskExports), MainDigest, Package->GetPackageFlags());
-		if (!bKeepDirty && !bProtected) Package->ClearDirty();
-		OnPackageSaved().Broadcast(*Package);
-	}
-
-	FSaveContext::~FSaveContext()
-	{
-		check(IsInGameThread());
-		if (bRestoreDirtyOnFailure && Package.IsValid()) Package->SetDirtyFlag(true);
 	}
 
 	auto FSaveContext::Commit() -> FSavePackageResult
@@ -197,46 +186,48 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Commit");
 		if (!StageResult) return std::move(StageResult);
 		if (Policy)
-			if (auto Ready = Policy->ValidateDestination(Revision->Metadata, Destination); !Ready) return Ready;
+			if (auto Ready = Policy->ValidateDestination(*Metadata, Destination); !Ready) return Ready;
 		if (!Package.IsValid() || Package->IsGarbage() || Package->IsGraphPrivate() || Package->GetPackagePathIdentity() != Identity)
 			return Fail(PackageSaveErrors::StaleData, "Package changed while saving.");
 		if (!bRetiringPrevious && PackageFiles::CheckAlternate(Destination))
 			return Fail(PackageSaveErrors::StaleData, "Alternate package path changed while saving.");
 		auto Result = Write->Commit();
 		if (!Result) return Result;
-		if (Policy)
+
+		// No file access is held from this point. Only catalog publication can fail the saved result.
+		if (bAuthoredSave)
 		{
-			std::optional<FFileSystemError> InspectionError;
-			if (!FFilePublicationStamp::Inspect(Destination, Revision->Stamp, &InspectionError) || !Revision->Stamp.Exists)
+			const auto CapturedRevision = DiskExports.ModificationRevision;
+			Package->RecordDiskExports(std::move(DiskExports), MainDigest, Package->GetPackageFlags());
+			if (!bKeepDirty)
 			{
-				auto Error = InspectionError ? ToError(*InspectionError)
-					: UnifiedError::FError{PackageWriteErrors::StaleData, "Committed package disappeared."};
-				Result = Write->Rollback();
-				if (Result.Error) Error.PushContext("rollback error", Result.Error->ToString());
-				Result.Error = std::move(Error);
-				return Result;
+				if (Package->GetModificationRevision() == CapturedRevision) Package->ClearDirty();
+				// Undo can restore the old disk state while a newer snapshot is in flight.
+				else if (!Package->IsDirty())
+				{
+					try { Package->MarkDirty(); }
+					catch (const std::exception& Error)
+					{
+						DURIN_WARN("Package {} saved, but a dirty listener failed: {}", Identity.ToString(), Error.what());
+					}
+				}
 			}
 		}
-
-		// Once observers can see this revision a listener failure cannot undo it.
-		std::optional<UnifiedError::FError> PublicationError;
-		auto Observe = [&](auto&& Callback) {
-			try { Callback(); }
+		if (Policy)
+		{
+			try { Result.Error = Policy->Publish(Package.Get(), Destination, std::move(*Metadata)); }
 			catch (const std::exception& Error)
 			{
-				if (PublicationError) PublicationError->PushContext("additional publication error", Error.what());
-				else PublicationError.emplace(PackageSaveErrors::PublicationFailed, Error.what());
+				Result.Error.emplace(PackageSaveErrors::PublicationFailed, Error.what());
 			}
-		};
-		// Asset listeners observe the revision under the writer lease.
-		if (Policy) Observe([&] { NotifySaved(); });
-		Result = Write->Finalize();
-		if (Policy) Observe([&] { Policy->Publish(Package.Get(), Destination, std::move(*Revision)); });
-		else Observe([&] { NotifySaved(); });
-		if (PublicationError)
+		}
+		if (bAuthoredSave)
 		{
-			if (Result.Error) Result.Error->PushContext("publication error", PublicationError->ToString());
-			else Result.Error = std::move(PublicationError);
+			try { OnPackageSaved().Broadcast(*Package); }
+			catch (const std::exception& Error)
+			{
+				DURIN_WARN("Package {} saved, but a listener failed: {}", Identity.ToString(), Error.what());
+			}
 		}
 		return Result;
 	}
@@ -244,16 +235,16 @@ namespace Durin
 	auto FSaveContext::EndSave() -> FSavePackageResult
 	{
 		check(IsInGameThread());
-		FSavePackageResult Result;
-		try { Result = Commit(); }
+		if (!ActivePackages.insert(Package.Get()).second)
+			return Fail(PackageSaveErrors::Busy, "Package save is already running.");
+		FSaveGuard Guard{Package.Get()};
+		try { return Commit(); }
 		catch (const std::exception& Error)
 		{
-			Result = Fail(PackageWriteErrors::IoError, Error.what());
+			auto Result = Fail(PackageWriteErrors::IoError, Error.what());
 			Result.State = EPackageWriteState::Unknown;
+			return Result;
 		}
-		if (std::exchange(bRestoreDirtyOnFailure, false) && Result.State != EPackageWriteState::Committed && Package.IsValid())
-			Package->SetDirtyFlag(true);
-		return Result;
 	}
 
 	static auto Launch(const std::shared_ptr<FSaveContext>& Save) -> std::expected<FAccepted, FAdmissionFailure>
@@ -264,7 +255,7 @@ namespace Durin
 		Tasks::FTaskEvent Disk("Package.WriteComplete");
 		if (!GetAsyncFileIOThreadPool().Enqueue("Package.Write", [Disk, Operation = Save]() mutable noexcept {
 			bExecutingSaveWrite = true;
-			Operation->InnerSave();
+			Operation->StageFiles();
 			Operation.reset();
 			bExecutingSaveWrite = false;
 			Disk.Trigger();
@@ -302,15 +293,6 @@ namespace Durin
 				return std::format("pending={} bytes={} retained={} charged={}", Count, Pending, AsyncSaves.size(), Retained);
 			}());
 		}
-		ProtectCapturedEdits();
-	}
-
-	auto FSaveContext::ProtectCapturedEdits() -> void
-	{
-		if (!bAuthoredSave || bKeepDirty || bProtected) return;
-		bRestoreDirtyOnFailure = Package->IsDirty();
-		Package->ClearDirty();
-		bProtected = true;
 	}
 
 	auto FSaveContext::Prepare(DPackage* InPackage, const FPackageSaveOptions& Options) -> FSavePackageResult
@@ -319,82 +301,89 @@ namespace Durin
 		check(IsInGameThread());
 		if (!InPackage || !InPackage->IsAssetPackage() || InPackage->IsGraphPrivate())
 			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPackageType, "A live persistent package is required."}};
-		if (!PreparingPackages.insert(InPackage).second)
-			return {.Error = UnifiedError::FError{PackageSaveErrors::Busy, "Package preparation is already running."}};
-		struct FPreparationGuard
-		{
-			const DPackage* Package;
-			~FPreparationGuard() { PreparingPackages.erase(Package); }
-		} Guard{InPackage};
+		if (!ActivePackages.insert(InPackage).second)
+			return {.Error = UnifiedError::FError{PackageSaveErrors::Busy, "Package save is already running."}};
+		FSaveGuard Guard{InPackage};
 		Package.Reset(InPackage);
-		for (DObject* Asset : InPackage->GetTopLevelAssets()) Exports.emplace_back(Asset);
-		Policy = Options.Policy;
-		bKeepDirty = Options.bKeepDirty;
-		FFilePublicationStamp MainStamp, BulkStamp;
-		FByteBuffer Bytes, Bulk;
-		Identity = InPackage->GetPackagePathIdentity();
-		bAuthoredSave = !Options.Capture.bCooking && !Options.Capture.ObjectFilter
-			&& !Options.Capture.PropertyFilter
-			&& (!Options.Capture.SaveOverrides || Options.Capture.SaveOverrides->IsEmpty());
-		auto Resolver = DestinationResolver;
-		Destination = Options.Destination.empty() && Resolver ? Resolver(*InPackage) : Options.Destination;
-		if (Destination.empty() || !PackageFiles::IsPackage(Destination))
-			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, "An explicit package destination or configured resolver is required."}};
-		std::error_code Ec;
-		Destination = std::filesystem::absolute(Destination, Ec).lexically_normal();
-		if (Ec) return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, Ec.message()}};
-		const auto BulkDestination = PackageFiles::Bulk(Destination);
-		const auto Previous = PackageFiles::Alternate(Destination);
-		const std::array Paths{Destination, BulkDestination, Previous};
-		auto ReadAccess = FPackageFileAccess::TryAcquire(Paths, false);
-		if (!ReadAccess) return Fail(PackageSaveErrors::Busy, "Package output is being written.");
-		FFilePublicationStamp PreviousStamp;
-		std::optional<FFileSystemError> InspectionError;
-		if (!FFilePublicationStamp::Inspect(Destination, MainStamp, &InspectionError)
-			|| !FFilePublicationStamp::Inspect(BulkDestination, BulkStamp, &InspectionError)
-			|| !FFilePublicationStamp::Inspect(Previous, PreviousStamp, &InspectionError))
-			return {.Error = ToError(*InspectionError)};
-		if (PreviousStamp.Exists)
-		{
-			if (MainStamp.Exists)
-				return Fail(PackageSaveErrors::InvalidPath, "Conflicting or stale package paths: "
-					+ Destination.generic_string() + " and " + Previous.generic_string());
-			const auto Digest = FFileHelper::HashFileXx128(Previous);
-			if (!Digest || *Digest != InPackage->GetDiskImageDigest())
-				return Fail(PackageSaveErrors::StaleData, "Cannot retire an unowned or changed package file.");
-			bRetiringPrevious = true;
-		}
+		FTargets Targets;
+		if (auto Ready = BeginSave(Options, Targets); !Ready) return Ready;
 		ObjectPackage::FLinkerTables Linker;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Capture");
 			if (auto Capture = CapturePackage(InPackage, Linker, Options.Mode, Options.Capture, bAuthoredSave ? &DiskExports : nullptr); !Capture)
 				return {.Error = ToError(Capture.error())};
 		}
+		// PreSave can add new top-level exports. Retain the final roots during staging.
+		if (Exports.size() != Package->GetTopLevelAssets().size())
+		{
+			Exports.clear();
+			for (auto* Asset : Package->GetTopLevelAssets()) Exports.emplace_back(Asset);
+		}
+		return Encode(Linker, Targets);
+	}
+
+	auto FSaveContext::BeginSave(const FPackageSaveOptions& Options, FTargets& Targets) -> FSavePackageResult
+	{
+		for (DObject* Asset : Package->GetTopLevelAssets()) Exports.emplace_back(Asset);
+		Policy = Options.Policy;
+		bKeepDirty = Options.bKeepDirty;
+		Identity = Package->GetPackagePathIdentity();
+		bAuthoredSave = !Options.Capture.bCooking && !Options.Capture.ObjectFilter
+			&& !Options.Capture.PropertyFilter
+			&& (!Options.Capture.SaveOverrides || Options.Capture.SaveOverrides->IsEmpty());
+		Destination = Options.Destination;
+		if (Destination.empty() || !PackageFiles::IsPackage(Destination))
+			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, "An explicit package destination is required."}};
+		std::error_code Ec;
+		Destination = std::filesystem::absolute(Destination, Ec).lexically_normal();
+		if (Ec) return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, Ec.message()}};
+		Targets.Bulk = PackageFiles::Bulk(Destination);
+		Targets.Alternate = PackageFiles::Alternate(Destination);
+		const std::array Paths{Destination, Targets.Bulk, Targets.Alternate};
+		Targets.Access = FPackageFileAccess::TryAcquire(Paths, false);
+		if (!Targets.Access) return Fail(PackageSaveErrors::Busy, "Package output is being written.");
+		std::optional<FFileSystemError> InspectionError;
+		if (!FFilePublicationStamp::Inspect(Destination, Targets.MainStamp, &InspectionError)
+			|| !FFilePublicationStamp::Inspect(Targets.Bulk, Targets.BulkStamp, &InspectionError)
+			|| !FFilePublicationStamp::Inspect(Targets.Alternate, Targets.AlternateStamp, &InspectionError))
+			return {.Error = ToError(*InspectionError)};
+		if (Targets.AlternateStamp.Exists)
+		{
+			if (Targets.MainStamp.Exists)
+				return Fail(PackageSaveErrors::InvalidPath, "Conflicting or stale package paths: "
+					+ Destination.generic_string() + " and " + Targets.Alternate.generic_string());
+			const auto Digest = FFileHelper::HashFileXx128(Targets.Alternate);
+			if (!Digest || *Digest != Package->GetDiskImageDigest())
+				return Fail(PackageSaveErrors::StaleData, "Cannot retire an unowned or changed package file.");
+			bRetiringPrevious = true;
+		}
+		return {};
+	}
+
+	auto FSaveContext::Encode(ObjectPackage::FLinkerTables& Linker, const FTargets& Targets) -> FSavePackageResult
+	{
+		FByteBuffer Bytes, Bulk;
 		if (PackageFiles::ParseExtension(Destination.extension().generic_string()) != PackageExtension(Linker.Metadata.Summary.PackageFlags))
 			return Fail(PackageSaveErrors::InvalidPackageType, "Package extension does not match captured package flags.");
 		// The writer rebuilds the canonical name table from the captured values.
 		Linker.Names.clear();
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Encode");
-			if (Policy) Revision.emplace();
-			if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Revision ? &Revision->Metadata : nullptr); !Encoded)
-				return {.Error = ObjectPackage::ToError(Encoded)};
-		}
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Encode");
+		if (Policy) Metadata.emplace();
+		if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Metadata ? &*Metadata : nullptr); !Encoded)
+			return {.Error = ObjectPackage::ToError(Encoded)};
 		if (Policy)
-			if (auto Ready = Policy->ValidateMetadata(Revision->Metadata); !Ready) return Ready;
-		if (InPackage->GetPackagePathIdentity() != Identity)
+			if (auto Ready = Policy->ValidateMetadata(*Metadata); !Ready) return Ready;
+		if (Package->GetPackagePathIdentity() != Identity)
 			return {.Error = UnifiedError::FError{PackageSaveErrors::StaleData, "Package changed during capture."}};
 		MainDigest = FXxHash128::HashBuffer(Bytes);
 		DetachedBytes = Bytes.size() + Bulk.size();
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("bytes={}", DetachedBytes));
 		std::vector<FPackageWriteFile> Files;
-		if (bRetiringPrevious) Files.push_back({Previous, PreviousStamp, std::nullopt});
-		if (Bulk.empty()) Files.push_back({BulkDestination, BulkStamp, std::nullopt});
-		else Files.push_back({BulkDestination, BulkStamp, std::move(Bulk)});
-		Files.push_back({Destination, MainStamp, std::move(Bytes)});
-		Writer = Options.Writer ? Options.Writer : GetFilePackageWriter();
-		Write = Writer->Begin(std::move(Files));
-		if (!Write) return Fail(PackageWriteErrors::InvalidState, "Writer did not create an operation.");
+		if (bRetiringPrevious) Files.push_back({Targets.Alternate, Targets.AlternateStamp, std::nullopt});
+		if (Bulk.empty()) Files.push_back({Targets.Bulk, Targets.BulkStamp, std::nullopt});
+		else Files.push_back({Targets.Bulk, Targets.BulkStamp, std::move(Bulk)});
+		Files.push_back({Destination, Targets.MainStamp, std::move(Bytes)});
+		Write.emplace(std::move(Files));
 		return {};
 	}
 
@@ -402,7 +391,7 @@ namespace Durin
 	{
 		FSaveContext Save;
 		if (auto Ready = Save.Prepare(this, FPackageSaveOptions(Options)); !Ready) return Ready;
-		Save.InnerSave();
+		Save.StageFiles();
 		return Save.EndSave();
 	}
 
@@ -424,10 +413,42 @@ namespace Durin
 	struct FPackageSaveQueue::FImpl
 	{
 		static constexpr size_t Window = 8;
-		struct FPending { size_t Index; FAccepted Save; };
-		std::vector<FPending> Running;
-		std::shared_ptr<FSaveContext> Deferred;
-		size_t DeferredIndex = 0;
+		struct FRequest { size_t Index; DPackage* Package; };
+		struct FRunning { FRequest Request; FAccepted Save; };
+		std::vector<TStrongObjectPtr<DObject>> Owners;
+		std::deque<FRequest> Pending;
+		std::vector<FRunning> Running;
+		// Only the front request may have already captured its revision.
+		std::shared_ptr<FSaveContext> Captured;
+
+		auto Complete(FRequest Request, FSavePackageResult Result, const FCallbacks& Callbacks) -> void
+		{
+			const bool Retryable = !Result && Result.State == EPackageWriteState::NotCommitted;
+			if (Callbacks.Complete(Request.Index, std::move(Result)) && Retryable)
+				Pending.insert(Pending.begin() + (Captured ? 1 : 0), Request);
+		}
+
+		auto Collect(const FCallbacks& Callbacks, bool bWait) -> bool
+		{
+			if (Running.empty()) return false;
+			auto Done = std::ranges::find_if(Running, [](const auto& Item) { return Item.Save.Completion.IsCompleted(); });
+			if (Done == Running.end())
+			{
+				if (!bWait) return false;
+				// Only disk tasks can progress without GameThread. Retract the
+				// matching continuation without pumping unrelated callbacks.
+				std::array<Tasks::FTask, Window> Events;
+				for (size_t I = 0; I < Running.size(); ++I) Events[I] = Running[I].Save.Disk;
+				Done = Running.begin() + Tasks::WaitAny(std::span{Events}.first(Running.size()));
+				Done->Save.Completion.Wait(std::numeric_limits<double>::infinity());
+			}
+			auto Request = Done->Request;
+			auto Result = Done->Save.Completion.GetResult();
+			Running.erase(Done);
+			DPackage::PollAsyncSaves();
+			Complete(Request, std::move(Result), Callbacks);
+			return true;
+		}
 	};
 
 	FPackageSaveQueue::FPackageSaveQueue() : Impl(std::make_unique<FImpl>())
@@ -435,75 +456,72 @@ namespace Durin
 		Impl->Running.reserve(FImpl::Window);
 	}
 	FPackageSaveQueue::~FPackageSaveQueue() = default;
-	auto FPackageSaveQueue::NumRunning() const -> size_t { return Impl->Running.size(); }
-	auto FPackageSaveQueue::CanSubmit() const -> bool { return NumRunning() < FImpl::Window; }
-	auto FPackageSaveQueue::HasDeferred() const -> bool { return Impl->Deferred != nullptr; }
-	auto FPackageSaveQueue::DiscardDeferred() -> void { Impl->Deferred.reset(); }
 
-	auto FPackageSaveQueue::TakeCompleted(bool bWait) -> std::optional<FCompleted>
+	auto FPackageSaveQueue::Enqueue(size_t Index, DPackage& Package) -> void
 	{
 		check(IsInGameThread());
-		auto& Running = Impl->Running;
-		if (Running.empty()) return {};
-		auto Done = std::ranges::find_if(Running, [](const auto& Item) { return Item.Save.Completion.IsCompleted(); });
-		if (Done == Running.end())
-		{
-			if (!bWait) return {};
-			// Only disk tasks can progress without GameThread. Retract the
-			// matching continuation without pumping unrelated callbacks.
-			std::array<Tasks::FTask, FImpl::Window> Events;
-			for (size_t I = 0; I < Running.size(); ++I) Events[I] = Running[I].Save.Disk;
-			Done = Running.begin() + Tasks::WaitAny(std::span{Events}.first(Running.size()));
-			Done->Save.Completion.Wait(std::numeric_limits<double>::infinity());
-		}
-		FCompleted Completed{Done->Index, Done->Save.Completion.GetResult()};
-		Running.erase(Done);
-		DPackage::PollAsyncSaves();
-		return Completed;
+		Impl->Owners.emplace_back(&Package);
+		for (auto* Asset : Package.GetTopLevelAssets()) Impl->Owners.emplace_back(Asset);
+		Impl->Pending.push_back({Index, &Package});
 	}
 
-	auto FPackageSaveQueue::Submit(size_t Index, DPackage* Package, const FPrepare& Prepare,
-		const std::function<bool()>& CanContinue, bool bWait) -> FSubmission
+	auto FPackageSaveQueue::NumOutstanding() const -> size_t
 	{
-		check(IsInGameThread() && CanSubmit());
-		check(!Impl->Deferred || Impl->DeferredIndex == Index);
-		const bool Async = !bWait || (IsTaskSchedulerRunning() && IsGameThreadAcceptingTasks());
-		auto Handle = [&](FAdmissionFailure Failure) -> FSubmission {
-			if (auto* Error = std::get_if<FSavePackageResult>(&Failure))
-			{
-				DiscardDeferred();
-				return std::move(*Error);
-			}
-			if (Impl->Deferred) Impl->Deferred->ProtectCapturedEdits();
-			if (bWait) std::get<FDeferred>(Failure).Blocker.Wait(std::numeric_limits<double>::infinity());
-			return ESubmission::Deferred;
+		return Impl->Pending.size() + Impl->Running.size();
+	}
+
+	auto FPackageSaveQueue::CancelPending() -> std::vector<size_t>
+	{
+		check(IsInGameThread());
+		std::vector<size_t> Cancelled;
+		Cancelled.reserve(Impl->Pending.size());
+		for (const auto& Request : Impl->Pending) Cancelled.push_back(Request.Index);
+		Impl->Pending.clear();
+		Impl->Captured.reset();
+		return Cancelled;
+	}
+
+	auto FPackageSaveQueue::Advance(const FCallbacks& Callbacks, bool bWait) -> bool
+	{
+		check(IsInGameThread());
+		const bool CanStart = !Impl->Pending.empty() && Impl->Running.size() < FImpl::Window;
+		if (Impl->Collect(Callbacks, bWait && !CanStart)) return true;
+		if (!CanStart) return false;
+
+		const auto Request = Impl->Pending.front();
+		auto Finish = [&](FSavePackageResult Result) {
+			Impl->Captured.reset();
+			Impl->Pending.pop_front();
+			Impl->Complete(Request, std::move(Result), Callbacks);
+			return true;
 		};
-		if (!Impl->Deferred)
+		auto Handle = [&](FAdmissionFailure Failure) {
+			if (auto* Error = std::get_if<FSavePackageResult>(&Failure)) return Finish(std::move(*Error));
+			if (!bWait) return false;
+			std::get<FDeferred>(Failure).Blocker.Wait(std::numeric_limits<double>::infinity());
+			return true;
+		};
+		const bool Async = !bWait || (IsTaskSchedulerRunning() && IsGameThreadAcceptingTasks());
+		if (!Impl->Captured)
 		{
 			if (Async)
-				if (auto Failure = CheckAdmission(Package)) return Handle(std::move(*Failure));
+				if (auto Failure = CheckAdmission(Request.Package)) return Handle(std::move(*Failure));
 			FPackageSaveOptions Options;
-			if (auto Ready = Prepare(Options); !Ready) return Ready;
-			auto Save = std::make_shared<FSaveContext>();
-			if (auto Ready = Save->Prepare(Package, Options); !Ready) return Ready;
-			Impl->Deferred = std::move(Save);
-			Impl->DeferredIndex = Index;
+			if (auto Ready = Callbacks.Prepare(Request.Index, Request.Package, Options); !Ready) return Finish(std::move(Ready));
+			Impl->Captured = std::make_shared<FSaveContext>();
+			if (auto Ready = Impl->Captured->Prepare(Request.Package, Options); !Ready) return Finish(std::move(Ready));
 		}
-		if (CanContinue && !CanContinue())
-		{
-			DiscardDeferred();
-			return ESubmission::Cancelled;
-		}
+		if (Callbacks.CanContinue && !Callbacks.CanContinue()) return false;
 		if (!Async)
 		{
-			auto Save = std::move(Impl->Deferred);
-			Save->InnerSave();
-			return Save->EndSave();
+			Impl->Captured->StageFiles();
+			return Finish(Impl->Captured->EndSave());
 		}
-		auto Submitted = Launch(Impl->Deferred);
+		auto Submitted = Launch(Impl->Captured);
 		if (!Submitted) return Handle(std::move(Submitted.error()));
-		Impl->Running.push_back({Index, std::move(*Submitted)});
-		Impl->Deferred.reset();
-		return ESubmission::Accepted;
+		Impl->Running.push_back({Request, std::move(*Submitted)});
+		Impl->Captured.reset();
+		Impl->Pending.pop_front();
+		return true;
 	}
 }

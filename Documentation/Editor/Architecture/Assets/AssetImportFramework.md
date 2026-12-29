@@ -287,7 +287,7 @@ set. `SaveResult` is an optional owned `FSavePackageResult`: absent when saving 
 not attempted, and present for both successful and failed saves. Failed or canceled
 reimports never attempt saving. A save error does not rewrite the reimport status,
 message or factory cause. It retains the ordinary save error and observed effects,
-including committed content when backup cleanup fails.
+including committed content when catalog publication fails. Backup cleanup warnings preserve save success.
 
 Editor completion handlers refresh source-dependent presentation after successful
 reimport even when saving fails, and display the save error separately. Discovery
