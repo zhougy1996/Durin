@@ -275,7 +275,7 @@ namespace
 		auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily&, FRHITexture*) -> FSceneViewFamilyResult override { return {.Result = ERenderViewResult::Success}; }
 	};
 
-	class FLevelMapLifecycleTests : public Testing::FTaskTest
+	class FLevelMapLifecycleTests : public Testing::TTaskTest<2, true>
 	{
 	protected:
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Mounts;
@@ -1932,30 +1932,39 @@ namespace
 	TEST_F(FLevelMapLifecycleTests, SaveAllCancellationBelongsToOneEditorTask)
 	{
 		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
-		Host->SaveAllPackages();
 		auto& Notifications = Host->GetNotificationManager();
+		const auto FinishSave = [&] {
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (Host->IsSaveAllInProgress() && std::chrono::steady_clock::now() < Deadline)
+			{
+				ProcessThreadUntilIdle();
+				Host->Tick(0.f, false);
+			}
+			Notifications.Tick(0.f);
+			return !Host->IsSaveAllInProgress();
+		};
+
+		Host->SaveAllPackages();
 		Notifications.Tick(0.f);
 		const auto& History = Notifications.GetHistory();
-		const auto Task = std::ranges::find(History, ENotificationType::Progress, &FNotification::Type);
-		ASSERT_NE(Task, History.end());
-		const auto RetainedCancel = Task->Cancel;
+		const auto First = std::ranges::find(History, ENotificationType::Progress, &FNotification::Type);
+		ASSERT_NE(First, History.end());
+		const auto RetainedCancel = First->Cancel;
 		ASSERT_TRUE(RetainedCancel);
-		ASSERT_TRUE(Notifications.RequestCancel(Task->Id));
-		Host->Tick(0.f, false);
-		EXPECT_FALSE(Host->IsSaveAllInProgress());
+		ASSERT_TRUE(Notifications.RequestCancel(First->Id));
+		ASSERT_TRUE(FinishSave());
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
 
 		Host->SaveAllPackages();
-		ASSERT_TRUE(Host->IsSaveAllInProgress());
+		Notifications.Tick(0.f);
+		const auto Second = std::ranges::find(History, ENotificationType::Progress, &FNotification::Type);
+		ASSERT_NE(Second, History.end());
+		const auto Id = Second->Id;
 		RetainedCancel();
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (Host->IsSaveAllInProgress() && std::chrono::steady_clock::now() < Deadline)
-		{
-			ProcessThreadUntilIdle();
-			Host->Tick(0.f, false);
-		}
-		EXPECT_FALSE(Host->IsSaveAllInProgress());
-		EXPECT_FALSE(Level->GetPackage()->IsDirty());
+		ASSERT_TRUE(FinishSave());
+		const auto Result = std::ranges::find(History, Id, &FNotification::Id);
+		ASSERT_NE(Result, History.end());
+		EXPECT_EQ(Result->Type, ENotificationType::Success) << Result->Message;
 	}
 
 	TEST_F(FLevelMapLifecycleTests, EditorSessionReportsRecordedEditsUndoAndRedoWithoutMainFrame)

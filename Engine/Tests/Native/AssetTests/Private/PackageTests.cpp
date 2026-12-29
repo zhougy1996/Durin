@@ -4688,33 +4688,37 @@ TEST_F(FAsyncAssetLoadTests, DeepPackageChainResolvesReferencesAcrossGCAndTarget
 		Assets.push_back(Asset);
 	}
 	const auto Root = Assets.back()->GetPackage()->GetPackagePathIdentity();
-	const auto Leaf = Assets.front()->GetPackage()->GetPackagePathIdentity();
+	const auto Dependency = Assets[Count - 2]->GetPackage()->GetPackagePathIdentity();
 	for (auto* Asset : Assets) MarkObjectHierarchyAsGarbage(Asset->GetPackage());
 	CollectGarbage(EObjectFlags::NoFlags);
 
-	int32 Notifications = 0;
-	GAuthoredPostLoadProbe = [&](DObject& Object) {
-		auto& Asset = static_cast<DPackageAssetForTest&>(Object);
-		++Notifications;
-		ASSERT_NE(Asset.ExternalReference.Get(), nullptr) << Asset.Value;
-		if (Asset.Value == 0) EXPECT_EQ(Asset.ExternalReference.Get(), &Asset);
-		else EXPECT_EQ(static_cast<DPackageAssetForTest*>(Asset.ExternalReference.Get())->Value, Asset.Value - 1);
-	};
+	// Collect while the root is waiting for its import, regardless of PostLoad scheduling.
+	FScopedPreparationGate Hold;
+	AssetPrivate::SetPreparationHooksForTests({.BeforeRead = [Gate = Hold.Gate, Dependency](const auto& Path) {
+		if (Path == Dependency) Gate->Block();
+	}});
 	auto Request = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Root));
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-	while (!Notifications && !Request->IsComplete() && std::chrono::steady_clock::now() < Deadline)
-	{
-		ProcessAsyncLoading(0.0, 1);
-		std::this_thread::yield();
-	}
-	ASSERT_GT(Notifications, 0);
+	ASSERT_TRUE(PumpUntil([&] { return Hold.Gate->Entered.IsTriggered() || Request->IsComplete(); }));
+	ASSERT_TRUE(Hold.Gate->Entered.IsTriggered()) << (Request->GetError() ? Request->GetError()->ToString() : "Unexpected completion");
 	CollectGarbage(EObjectFlags::NoFlags);
+	Hold.Gate->Release.Trigger();
+
 	auto* Loaded = LoadPackage(Root);
 	ASSERT_NE(Loaded, nullptr);
 	ASSERT_TRUE(PumpUntil([&] { return Request->IsComplete(); }));
-	EXPECT_NE(FindResidentPackage(Leaf), nullptr);
-	EXPECT_EQ(Request->GetLoadedAsset(), Loaded);
-	EXPECT_EQ(Notifications, Count);
+	EXPECT_FALSE(Hold.Gate->TimedOut.load());
+	ASSERT_EQ(Request->GetLoadedAsset(), Loaded);
+	ASSERT_EQ(Loaded->GetTopLevelAssets().size(), 1u);
+	auto* Asset = Cast<DPackageAssetForTest>(Loaded->GetTopLevelAssets().front());
+	for (int32 Index = Count - 1; Index > 0; --Index)
+	{
+		ASSERT_NE(Asset, nullptr) << Index;
+		EXPECT_EQ(Asset->Value, Index);
+		Asset = Cast<DPackageAssetForTest>(Asset->ExternalReference.Get());
+	}
+	ASSERT_NE(Asset, nullptr);
+	EXPECT_EQ(Asset->Value, 0);
+	EXPECT_EQ(Asset->ExternalReference.Get(), Asset);
 }
 
 TEST_F(FAsyncAssetLoadTests, DiamondRetryResolvesBothBranchesToTheSameAsset)
