@@ -18,6 +18,17 @@ def isolated_pool(monkeypatch):
     monkeypatch.setattr(jobserver, "_WAIT_LIMIT", 5)
 
 
+def test_slot_usage_observes_existing_pool_without_changing_it():
+    assert jobserver.slot_usage(6) == (6, 6)
+    with jobserver.shared_environment({}, 2, print):
+        assert jobserver.slot_usage(6) == (1, 2)
+        with jobserver.shared_environment({}, 2, print):
+            assert jobserver.slot_usage(6) == (0, 2)
+            assert jobserver.slot_usage(6) == (0, 2)
+        assert jobserver.slot_usage(6) == (1, 2)
+    assert jobserver.slot_usage(6) == (6, 6)
+
+
 def test_one_slot_queues_then_releases_on_failure(monkeypatch):
     monkeypatch.setattr(jobserver, "_HINT_AFTER", 0)
     messages = []

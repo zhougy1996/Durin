@@ -29,7 +29,9 @@ class TestCore:
     make_preset = staticmethod(request_fixtures.make_preset)
 
     @pytest.mark.parametrize("present", [True, False])
-    def test_status_checks_tool_paths_without_running_setup(self, tmp_path, present):
+    def test_status_checks_tool_paths_without_running_setup(self, tmp_path, present, monkeypatch):
+        monkeypatch.setattr(operations, "slot_usage", lambda _: None)
+        monkeypatch.delenv(settings.JOBS_ENV_VAR, raising=False)
         script = tmp_path / "VsDevCmd.bat"
         cmake = tmp_path / "cmake.exe"
         if present:
@@ -44,6 +46,7 @@ class TestCore:
         operations.show_status(BuildOutput(color="never", stdout=stdout, stderr=io.StringIO()), context)
         report = stdout.getvalue()
         assert "unresolved" not in report
+        assert "Jobs in use: unavailable" in report
         assert "Recovery state:" in report
         if present:
             assert f"Toolchain context: Visual Studio (configured) - {script}" in report
@@ -55,13 +58,15 @@ class TestCore:
         assert context.environment is None
 
     @pytest.mark.parametrize("args,env,configured,jobs,state", [
-        ([], "", 0, "6 shared", "enabled"),
+        ([], "", 0, "4 shared", "enabled"),
         ([], "", 5, "5", "disabled"),
         ([], "3", 0, "3", "disabled"),
         (["--jobs", "2"], "3", 0, "2", "disabled"),
         ([], "bad", 0, "DURIN_AGENT_JOBS must", "unavailable"),
     ])
     def test_status_reports_scheduling_without_toolchain(self, monkeypatch, tmp_path, args, env, configured, jobs, state):
+        usage = mock.Mock(return_value=build_core.jobserver.SlotUsage(1, 4))
+        monkeypatch.setattr(operations, "slot_usage", usage)
         monkeypatch.setenv(settings.JOBS_ENV_VAR, env)
         monkeypatch.setattr(os, "cpu_count", lambda: 8)
         path = tmp_path / "ninja.exe"
@@ -76,6 +81,13 @@ class TestCore:
         assert f"Ninja: {operations.ninja.VERSION} (managed, missing or invalid)" in report
         assert f"Parallel jobs: {jobs}" in report
         assert f"Jobserver: {state}" in report
+        if state == "enabled":
+            usage.assert_called_once_with(6)
+            assert "Jobs in use: 3 / 4 (75%)" in report
+            assert "Jobs available: 1" in report
+        else:
+            usage.assert_not_called()
+            assert "Jobs in use" not in report
         assert "Recovery state:" in report
         assert not path.exists()
 

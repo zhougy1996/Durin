@@ -6,12 +6,14 @@ import ctypes
 import time
 from contextlib import contextmanager
 from ctypes import wintypes
-from typing import Callable, Iterator, Mapping
+from typing import Callable, Iterator, Mapping, NamedTuple
 
 from .errors import BuildToolError, BuildToolInterruptedError
 
 # Use the default Windows session namespace. No checkout path or shell escaping.
 _NAME = "Durin.Ninja.Jobserver.v1"
+_SEMAPHORE_QUERY_STATE = 0x1
+_ERROR_FILE_NOT_FOUND = 2
 _WAIT_TIMEOUT = 258
 _WAIT_LIMIT = 600
 _HINT_AFTER = 60
@@ -33,6 +35,36 @@ def _kernel32():
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.restype = wintypes.BOOL
     return kernel
+
+
+class SlotUsage(NamedTuple):
+    available: int
+    capacity: int
+
+
+def slot_usage(default_capacity: int) -> SlotUsage | None:
+    """Observe the existing pool without creating it or borrowing a slot."""
+    kernel = _kernel32()
+    kernel.OpenSemaphoreW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenSemaphoreW.restype = wintypes.HANDLE
+    handle = kernel.OpenSemaphoreW(_SEMAPHORE_QUERY_STATE, False, _NAME)
+    if not handle:
+        if ctypes.get_last_error() == _ERROR_FILE_NOT_FOUND:
+            return SlotUsage(default_capacity, default_capacity)
+        return None
+    try:
+        # NtQuerySemaphore, SemaphoreBasicInformation (0): CurrentCount, MaximumCount.
+        query = ctypes.WinDLL("ntdll").NtQuerySemaphore
+        query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p]
+        query.restype = wintypes.LONG
+        counts = (wintypes.LONG * 2)()
+        if query(handle, 0, counts, ctypes.sizeof(counts), None) != 0:
+            return None
+        return SlotUsage(*counts)
+    except (AttributeError, OSError):
+        return None
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def _acquire(kernel, handle: int, info: Callable[[str], None]) -> None:

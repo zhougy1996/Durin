@@ -29,7 +29,7 @@ from .toolchain_context import (
     prepare_toolchain_environment,
     resolve_context_cmake,
 )
-from .jobserver import SLOT_HINT
+from .jobserver import SLOT_HINT, slot_usage
 from .locking import stop_active_operation
 from .output import BuildOutput
 from .native_test_registry import (
@@ -115,6 +115,31 @@ def resolve_preset_selector(value: str, context: BuildContext) -> str:
     return resolve_preset_name(value, context.profile)
 
 
+def _scheduling_status(context: BuildContext) -> dict[str, str]:
+    try:
+        prepare_scheduling(context)
+    except BuildToolError as exc:
+        return {"Parallel jobs": str(exc), "Jobserver": "unavailable (invalid jobs)"}
+    if not context.shared_jobs:
+        reason = "fixed jobs" if context.managed_ninja else "Windows only"
+        return {"Parallel jobs": context.job_description, "Jobserver": f"disabled ({reason})"}
+
+    usage = slot_usage(context.jobs)
+    values = {
+        "Parallel jobs": f"{usage.capacity} shared" if usage else context.job_description,
+        "Jobserver": "enabled (auto, shared across worktrees)",
+    }
+    if usage is None:
+        values["Jobs in use"] = "unavailable"
+        values["Jobs available"] = "unavailable"
+    else:
+        used = usage.capacity - usage.available
+        activity = f"{used / usage.capacity:.0%}" if used else "idle"
+        values["Jobs in use"] = f"{used} / {usage.capacity} ({activity})"
+        values["Jobs available"] = str(usage.available)
+    return values
+
+
 def show_status(output: BuildOutput, context: BuildContext) -> None:
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
     repository_config = context.repository.config if context.repository else RepositoryContext.load().config
@@ -126,15 +151,6 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
     except BuildToolError as exc:
         cmake = f"unavailable in current environment ({exc})"
     context.managed_ninja = managed_ninja_path(context)
-    try:
-        prepare_scheduling(context)
-        jobs = context.job_description
-        jobserver = "enabled (auto, shared across worktrees)" if context.shared_jobs else (
-            "disabled (fixed jobs)" if context.managed_ninja else "disabled (Windows only)"
-        )
-    except BuildToolError as exc:
-        jobs = str(exc)
-        jobserver = "unavailable (invalid jobs)"
     values = {
         "Profile": context.profile.name,
         "Preset": context.preset.name,
@@ -161,8 +177,7 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
         ),
         "Toolchain context": describe_toolchain(context),
         "Ninja": ninja.describe(context.managed_ninja),
-        "Parallel jobs": jobs,
-        "Jobserver": jobserver,
+        **_scheduling_status(context),
         "CMake": cmake,
         "Recovery state": (
             "recover required"
