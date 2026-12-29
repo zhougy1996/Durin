@@ -44,7 +44,7 @@ namespace Durin
 	{
 		if (!MakeTool) return {};
 		auto Bar = std::make_shared<MClippingHorizontalBox>();
-		std::vector<std::pair<std::weak_ptr<MWidget>, FMonaMenuEntry>> Blocks;
+		FOverflowItems Blocks;
 		for (const auto& Section : Sections)
 		{
 			auto Entries = MakeMenu(Section.Name);
@@ -58,14 +58,18 @@ namespace Durin
 				Blocks.emplace_back(Tool, std::move(Entry));
 			}
 		}
-		auto Overflow = [Blocks = std::move(Blocks)] {
+		Bar->SetOverflow(MMenuAnchor::CreateMenu("More", MakeOverflow(std::move(Blocks)), std::move(Capture)));
+		return Bar;
+	}
+
+	auto FMonaMultiBoxBuilder::MakeOverflow(FOverflowItems Items) -> MMenuAnchor::FOnGetMenuContent
+	{
+		return [Items = std::move(Items)] {
 			FMonaMenu Menu;
-			for (const auto& [Weak, Entry] : Blocks)
-				if (auto Tool = Weak.lock(); Tool && !Tool->GetArrangedGeometry().IsArranged() && Entry.GetState().bVisible)
+			for (const auto& [Weak, Entry] : Items)
+				if (auto Widget = Weak.lock(); Widget && !Widget->GetArrangedGeometry().IsArranged() && Entry.GetState().bVisible)
 					Menu.push_back(Entry);
 			return Menu;
 		};
-		Bar->SetOverflow(MMenuAnchor::CreateMenu("More", std::move(Overflow), std::move(Capture)));
-		return Bar;
 	}
 }

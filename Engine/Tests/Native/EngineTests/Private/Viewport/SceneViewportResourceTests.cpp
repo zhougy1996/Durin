@@ -459,6 +459,13 @@ namespace Durin
 			Tool("Rotate", Scale);
 			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), Mode);
 			Tool("Frame", Scale);
+			ASSERT_TRUE(Root.SetSurface({Left + 128, 360}, Scale));
+			Root.Update();
+			Root.Update();
+			Tool("ViewportOverflow", Scale);
+			ASSERT_TRUE(Root.GetPopupAnchor());
+			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+			EXPECT_TRUE(Pane->TakeStatisticsToggle());
 			ASSERT_TRUE(Host->SetContent(nullptr));
 			Root.Update();
 			EXPECT_FALSE(Scene->IsMounted());

@@ -112,7 +112,7 @@ has its own toggle. Cloud quality and cloud diagnostics are independent.
 
 ## Statistics and Inspection
 
-The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
+The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. When space runs out, the **…** menu exposes the FPS button and any clipped editing actions. The resolution or status label uses only spare width. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
 
 Click the FPS button to toggle **Frame Summary**. The card shows [summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
 for frame interval, visibility and triangles. Changes in FPS must

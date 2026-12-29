@@ -675,7 +675,7 @@ namespace Durin::MainFrame
 					auto Console = Weak.lock();
 					return Console ? Console->GetUnreadCount() : 0u;
 				});
-				Add("ResetHost", "Reset Editor Layout", FrameAction(Host, [](FMainFrameContext& Owner) {
+				Add("ResetHost", "Main Workspace", FrameAction(Host, [](FMainFrameContext& Owner) {
 					if (Owner.Shell) Owner.Shell->ResetHostLayout();
 				}));
 				Add("About", "About Durin...", FrameAction(Host, [](FMainFrameContext& Owner) {

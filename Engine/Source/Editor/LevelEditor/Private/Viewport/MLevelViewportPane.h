@@ -4,6 +4,7 @@
 #include "EditorToolbar.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MViewport.h"
+#include "Widgets/MonaMultiBoxBuilder.h"
 #include "Viewport/MLevelViewport.h"
 #include "Viewport/ViewportContextMenu.h"
 #include "Viewport/ViewportStatistics.h"
@@ -40,6 +41,9 @@ namespace Durin::LevelEditor
 			auto Stack = std::make_shared<MOverlay>();
 			RenderOptions = Options;
 			Options->Attach(Bar, Stack, Scene);
+			auto Tools = std::make_shared<MClippingHorizontalBox>();
+			Bar->AddChild(Tools, FMonaBoxSize::Fill());
+			FMonaMultiBoxBuilder::FOverflowItems Overflow;
 			if (Commands)
 			{
 				auto Owner = std::weak_ptr(std::static_pointer_cast<MLevelViewportPane>(shared_from_this()));
@@ -53,28 +57,43 @@ namespace Durin::LevelEditor
 						Pane->Scene->RequestFocus();
 						return true;
 					});
-					auto Tool = MNew<MEditorTool>({std::move(Entry), Icon}, Args);
-					Bar->AddChild(Tool, {}, {.Padding = {2, 2, 0, 2}});
+					auto Tool = MNew<MEditorTool>({Entry, Icon}, Args);
+					Tools->AddCommand(Tool, {.Padding = {2, 2, 0, 2}});
+					Entry.IsRegistered = [Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; };
+					Overflow.emplace_back(Tool, std::move(Entry));
 				};
 				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
 				Add(Commands->Rotate, EEditorIcon::Rotate, Gizmo);
 				Add(Commands->Scale, EEditorIcon::Scale, Gizmo);
-				Bar->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+				Tools->AddCommand(std::make_shared<MSeparator>(), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 				Add(Commands->FocusSelection, EEditorIcon::Frame,
 					std::shared_ptr<const FMonaUICommandList>(Commands, &Commands->Viewport));
 			}
-			Bar->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
-				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+			auto Readouts = std::make_shared<MHorizontalBox>();
+			auto Flexible = std::make_shared<MSizeBox>();
+			Flexible->SetConstraints({.Override = 0}, {});
+			Flexible->SetContent(Status, {.Horizontal = EMonaAlign::End});
+			Readouts->AddChild(Flexible, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
+				.Vertical = EMonaAlign::Center});
 			auto Weak = std::weak_ptr(Statistics);
-			FrameRate = MNew<MButton>({.OnClick = [Weak] {
+			auto ToggleSummary = [Weak] {
 				if (auto State = Weak.lock()) State->Toggle = true;
-			}});
+			};
+			FrameRate = MNew<MButton>({.OnClick = ToggleSummary});
 			FrameRate->SetContent(Rate, {.Vertical = EMonaAlign::Center});
 			FrameRate->SetStyleRole(&FMonaStyles::Tool);
 			FrameRate->SetName("ViewportStatistics");
 			FrameRate->SetToolTipText("Toggle frame summary");
-			Bar->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}}, {.Padding = {0, 0, 4, 0},
+			Readouts->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}}, {.Padding = {0, 0, 4, 0},
 				.Vertical = EMonaAlign::Center});
+			Tools->AddCommand(Readouts);
+			Overflow.emplace_back(Readouts, FMonaMenuEntry{
+				.Label = TAttribute<std::string>::CreateLambda([Rate = Rate] { return Rate->GetText(); }),
+				.Action = {ToggleSummary}});
+			auto More = MMenuAnchor::CreateMenu("…", FMonaMultiBoxBuilder::MakeOverflow(std::move(Overflow)));
+			More->SetName("ViewportOverflow");
+			More->SetToolTipText("More viewport actions");
+			Tools->SetOverflow(More, true);
 			AddChild(Bar);
 
 			Stack->AddChild(Scene);

@@ -10,6 +10,8 @@ namespace Durin
 	{
 	public:
 		using FExtension = std::shared_ptr<const FMonaMenu>;
+		using FOverflowItems = std::vector<std::pair<std::weak_ptr<MWidget>, FMonaMenuEntry>>;
+		MONA_API static auto MakeOverflow(FOverflowItems Items) -> MMenuAnchor::FOnGetMenuContent;
 		using FMakeTool = std::function<std::shared_ptr<MWidget>(const FMonaMenuEntry&)>;
 		MONA_API auto AddSection(std::string Hook, FMonaMenu Entries) -> bool;
 		MONA_API auto Extend(std::string_view Hook, FMonaMenu Entries) -> FExtension;

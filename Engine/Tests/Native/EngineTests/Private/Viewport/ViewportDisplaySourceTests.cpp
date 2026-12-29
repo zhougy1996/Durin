@@ -24,6 +24,7 @@
 #include "Widgets/MControls.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MMultiBoxWidget.h"
+#include "Widgets/MonaMultiBoxBuilder.h"
 #include "Widgets/MToolTip.h"
 #include "Widgets/MHeaderRow.h"
 #include "Widgets/MSplitter.h"
@@ -224,6 +225,17 @@ TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundari
 }
 #endif
 
+namespace
+{
+	// Translucent text always composes coverage before applying the tint.
+	auto LineMask(Durin::FMonaWindowElementList Paint) -> std::shared_ptr<const Durin::FMonaTextMask>
+	{
+		Paint.back().Color = 0x80ffffff;
+		const auto Packet = Durin::Mona::FMonaElementBatcher::AddElements(Paint, {800, 120}, {1000, 150});
+		return Packet.ResourceFor(Packet.BatchData.Batches.back().Mask).Text;
+	}
+}
+
 #if defined(_WIN32)
 #include <Windows.h>
 #include <objbase.h>
@@ -315,14 +327,6 @@ TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTarge
 
 namespace
 {
-	// Translucent text always composes coverage before applying the tint.
-	auto LineMask(Durin::FMonaWindowElementList Paint) -> std::shared_ptr<const Durin::FMonaTextMask>
-	{
-		Paint.back().Color = 0x80ffffff;
-		const auto Packet = Durin::Mona::FMonaElementBatcher::AddElements(Paint, {800, 120}, {1000, 150});
-		return Packet.ResourceFor(Packet.BatchData.Batches.back().Mask).Text;
-	}
-
 	auto CheckAtlasCoverage(const Durin::FMonaWindowElementList& Paint, const Durin::FMonaTextMask& Expected) -> void
 	{
 		ASSERT_FALSE(Paint.back().GetText()->Glyphs.empty());
@@ -3123,7 +3127,9 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 		return MMenuAnchor::CreateMenu(Name, {{"Action"}});
 	};
 	auto File = Make("File"), Edit = Make("Edit"), Disabled = Make("Disabled"), Help = Make("Help");
-	auto More = Make("Commands"), Other = Make("Other");
+	auto Overflow = FMonaMultiBoxBuilder::MakeOverflow({
+		{File, {"File"}}, {Edit, {"Edit"}}, {Disabled, {"Disabled"}}, {Help, {"Help"}}});
+	auto More = MMenuAnchor::CreateMenu("Commands", Overflow), Other = Make("Other");
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(Edit) && Bar->AddMenu(Disabled) && Bar->AddMenu(Help));
 	ASSERT_TRUE(Bar->SetOverflow(More));
 	Disabled->SetEnabled(false);
@@ -3136,6 +3142,7 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 	{
 		Root.SetSurface({600, 32}, Scale);
 		Root.Update();
+		EXPECT_TRUE(Overflow().empty());
 		auto Point = [&](const auto& Menu) {
 			const auto Clip = Menu->GetArrangedGeometry().Clip;
 			return (Clip.Min + Clip.Max) * (.5f * Scale);
@@ -3187,9 +3194,21 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 			Other->GetCachedDesiredSize().x + 2, 32}, Scale);
 		Root.Update();
 		ASSERT_TRUE(More->GetArrangedGeometry().IsArranged());
+		const auto Clipped = Overflow();
+		ASSERT_EQ(Clipped.size(), 3u);
+		EXPECT_EQ(Clipped.front().GetLabel(false), "Edit");
+		EXPECT_EQ(Clipped.back().GetLabel(false), "Help");
 		Click(File);
 		Move(More);
 		EXPECT_EQ(Bar->GetOpenMenu(), More);
+		Root.SetSurface({File->GetCachedDesiredSize().x + Edit->GetCachedDesiredSize().x +
+			More->GetCachedDesiredSize().x + Other->GetCachedDesiredSize().x + 2, 32}, Scale);
+		Root.Update();
+		EXPECT_FALSE(Bar->GetOpenMenu());
+		ASSERT_TRUE(More->GetArrangedGeometry().IsArranged());
+		Click(More);
+		ASSERT_EQ(Bar->GetOpenMenu(), More);
+		ASSERT_EQ(Overflow().size(), 2u);
 		ASSERT_TRUE(Key(EKey::Escape));
 		Move(File);
 		EXPECT_EQ(Root.GetMenuCount(), 0u);

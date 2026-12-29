@@ -121,7 +121,7 @@ Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. `AddChi
 
 [MSizeBox](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaLayout.cpp) measures one child. SetConstraints takes width and height independently. An explicit override, including zero, takes precedence over limits. Otherwise the padded desire is clamped to optional minimum and maximum. Missing or collapsed content measures zero. The parent still controls the actual allotment. Use a non-Fill parent alignment to honor a smaller desired extent.
 
-[MClippingHorizontalBox](../../../Engine/Source/Runtime/Mona/Public/Widgets/MClippingHorizontalBox.h) arranges whole auto-sized commands in priority order. Add the overflow menu last. It must provide access to all commands that can be omitted. When space runs out the panel reserves the menu width and hides trailing slots. After layout it disables only their wrappers, preserving the measured width and command enablement for menu queries. Focus follows the last visible enabled control when its previous slot disappears. Scrollable content keeps its own navigation rules.
+[MClippingHorizontalBox](../../../Engine/Source/Runtime/Mona/Public/Widgets/MClippingHorizontalBox.h) arranges whole auto-sized commands in priority order. Add the overflow menu last. Set `StretchLastCommand` to let the final command use spare width when all commands fit. The overflow menu must provide access to all commands that can be omitted. When space runs out the panel reserves the menu width and hides trailing slots. After layout it disables only their wrappers, preserving the measured width and command enablement for menu queries. When the visible slots change, the panel dismisses any open overflow menu so its next opening reflects the new layout. Focus follows the last visible enabled control when its previous slot disappears. Scrollable content keeps its own navigation rules.
 
 MHorizontalBox and MVerticalBox measure the sum of constrained child sizes on their main axis and the cross-axis maximum, including visible padding. During arrangement Auto reserves its clamped desire. `FMonaBoxSize::Fill(Weight)` requests a weighted share of remaining space with a zero basis. Each share is clamped independently. StretchContent starts from the clamped desired size and distributes the residual by grow weight or by shrink weight times basis. Redistribute remaining space among items that can still grow or shrink. Unused space stays at the end. Hard minimums and oversized Auto slots can overflow and are clipped by ancestors.
 
@@ -773,7 +773,8 @@ Pass an `FMonaMenu` of entries to `MMenuAnchor::CreateMenu` or supply
 `FMonaMenuEntry::FromCommand` for a mapped command or supply an `FMonaUIAction`
 for a direct action. Each row resolves its `SubMenu` once when its level opens.
 The main frame shares these definitions with the overflow menu. Open rows bind
-their action state through Mona attributes. Hiding or disabling a parent closes
+their action state through Mona attributes. A row hides its shortcut when the
+label and shortcut cannot fit together. Hiding or disabling a parent closes
 its branch. Hover, Right and Enter open a child. Left and Escape return one level.
 Leaf activation checks the current path and captured target before dispatch.
 

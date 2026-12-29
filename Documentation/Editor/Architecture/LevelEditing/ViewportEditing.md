@@ -100,7 +100,7 @@ Use `FWorldOutlinerTreeSelection::Bind` for [owner-controlled selection](../../.
 
 ### Retained World Outliner window
 
-**Window → Outliner** opens or focuses the [Mona Outliner](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). Use **Float** to move it to another display. The panel shares editor selection, visibility, rename and [Actor edits](#outliner-actor-edits). Search, expansion and folder highlights belong to the view. It supports [folder management](#outliner-folder-management) and [hierarchy drops](#world-outliner-drag-commands).
+**Window → Outliner** opens or focuses the [Mona Outliner](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). Use **Window → Float Panel** to move it to another display. The panel shares editor selection, visibility, rename and [Actor edits](#outliner-actor-edits). Search, expansion and folder highlights belong to the view. It supports [folder management](#outliner-folder-management) and [hierarchy drops](#world-outliner-drag-commands).
 
 Double-clicking the primary actor row runs Focus Selection. A folder row toggles expansion through the existing filtered tree policy. Rows act on release so a drag can cancel the gesture. The level viewport instead records the second press in a single input sample for picking and spline editing.
 
